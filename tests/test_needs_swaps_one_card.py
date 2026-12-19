@@ -101,3 +101,19 @@ def test_a_row_undone_leaves_the_rest_seen_and_a_new_swap_counts_again(language,
     assert len(two.lines) == 2 and not two.unseen, "a row gone is no news"
     more, = _cards(made + _made(language, 4)[3:], seen=seen)
     assert len(more.lines) == 4 and more.unseen, "a new swap is"
+
+
+# --- FRICTION-SETTINGS C5 / UXC 1 / UXC 7 (PROVISIONAL): what ran by itself is a toast, never asked ------------------ #
+@pytest.mark.parametrize("kind,data,how", [
+    (service.TIDIED, {"id": 4, "cards": 37}, "gone"),                       # C5: an automatic Tidy — Put back… keeps it
+    (service.TIDIED, {"id": 5, "cards": 12, "unsaved": True}, None),        # its backup didn't read back: a card
+    (service.AUTO_MOVED, {"band": "rare", "was": "common"}, "gone"),        # UXC 7: news, *Level…* on the toast
+    (service.SWAPPED, {"id": 67, "word": "冒険", "why": None}, "gone"),      # UXC 1: asked for, done — its toast's Undo
+    (service.SWAPPED, {"ids": [67, 68], "rows": ["a", "b"]}, "gone"),       # many swaps, one card: the same
+    (service.SWAPPED, {"id": 68, "word": "约定", "why": "swapped_why_hand"}, None),   # fell back, its reason: a card
+    (service.SWAP_WAITS, {"words": ["魔法"]}, None),
+    (service.SHELVED, {"runs": ["r"], "cards": 3}, None),
+])
+def test_news_of_what_ran_by_itself_is_toasted_and_only_that(kind, data, how):
+    entry = service.Entry(key=f"{kind}:x", kind=kind, title="t", lines=(), actions=(), unseen=True, say="", data=data)
+    assert service.toasted(entry) == how

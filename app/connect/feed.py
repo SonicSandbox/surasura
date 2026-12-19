@@ -116,7 +116,7 @@ UNTIMED_WARNING = ("hato matched this subtitle to its video by name only: it may
 WORDS["untimed"] = UNTIMED_WARNING
 # The line while Connect may not run (IK N4: it says why nothing runs)
 OFF_CONNECT = "Cards made for you is off: no cards are made."
-OFF_AUTOMATION = "Run things by themselves is off: no cards are made until you turn it back on."
+OFF_AUTOMATION = "Everything is paused: no cards are made until you resume."     # C7 (PROVISIONAL): an old file's D29 off
 UNREADABLE = "The cards' status can't be read just now."
 # A waiting episode with no reason of its own, nothing in flight (alpha 2's try, T2: its words were the kind's alone):
 # queued since Connect's last look — read at its next look while it runs (`runner.LOOK_EVERY_S`, or at once after a

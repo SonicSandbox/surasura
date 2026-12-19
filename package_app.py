@@ -383,6 +383,12 @@ def read_signing_key(path):
     return seed
 
 
+def _data_formats():
+    """This tree's formats on disk by number (`app/data_formats.py`, read from the source: never an import)."""
+    from app import data_formats
+    return data_formats.from_source(data_formats._read_here)
+
+
 def _build_release(final_dist, version, config, out_dir="dist", installer=None, needs_installer=False):
     """Write a 3.x release's update artifacts into `out_dir`: one zip per part (surasura_part_<name>_v<ver>.zip),
     update.json and, when a signing key is set, update.json.sig. `installer`: the built installer's path in `out_dir`
@@ -427,6 +433,7 @@ def _build_release(final_dist, version, config, out_dir="dist", installer=None, 
         "sha256": "",
         "notes_url": f"https://github.com/SonicSandbox/surasura/releases/tag/v{version}",
         "telemetry_url": config["release"]["telemetry_url"],    # where 3.x's next heartbeat goes (signed with it)
+        "data_formats": _data_formats(),    # BETA-CHANNEL: the formats on disk, so an older install sees a move first
         "format": 2,
         "package": {"parts": parts, "files": files, "needs_installer": bool(needs_installer),
                     "min_from": config["release"]["min_from"], "install_shape": install_shape()},
@@ -665,6 +672,8 @@ class _release_flag:
                 text = text.rstrip("\r\n") + f'\nBUILD_ID = "{self.build_id}"\n'
             if self.commit:                               # Report a problem's about.txt names the trees built from
                 text = text.rstrip("\r\n") + f'\nBUILD_COMMIT = "{self.commit}"\n'
+            if self.build_id:                             # BETA-CHANNEL: a frozen program has no source to read them
+                text = text.rstrip("\r\n") + f"\nDATA_FORMATS = {_data_formats()!r}\n"
             with open(BUILD_INFO, "wb") as f:
                 f.write(text.encode("utf-8"))
         return self

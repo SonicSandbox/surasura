@@ -36,6 +36,11 @@ file no note names; once a kept copy is gone (the caller purges its folder 30 da
 refused, `TOO_OLD`, and nothing is written. A write Anki didn't keep (a note open in its editor) is read back: `NOT_APPLIED`, nothing undone
 needed. Fill-only-empty stays every other caller's mode (Piyo's, the AI voice's).
 
+**A swap's old text** (FRICTION-SETTINGS, Sonic's 54 a, 2026-12-18): `fill(..., marked=swap.MARK)` also takes a field
+that starts with `marked` — the old line's text a swap kept behind （前の文） for the next fill to write again — as one
+waiting to be filled (`texts` only: Piyo's translations). Its old value goes into the record (`prior`), and its Undo
+puts it back instead of emptying the field.
+
 Light: the standard library; Anki through the adapter handed in (`AnkiConnectNotes`; tests hand a fake).
 """
 import base64
@@ -127,15 +132,22 @@ def clip_name(path):
     return f"surasura-sa-{hashlib.sha1(data).hexdigest()[:16]}{ext}", base64.b64encode(data).decode("ascii")
 
 
-def _why_not(note, field, full=HAS_AUDIO):
-    """Why `note` (a notesInfo entry, or None) isn't filled, or None when its `field` is there and empty."""
+def _why_not(note, field, full=HAS_AUDIO, marked=None):
+    """Why `note` (a notesInfo entry, or None) isn't filled, or None when its `field` is there and empty — or, with
+    `marked`, starts with it (a swap's kept old text)."""
     if not isinstance(note, dict) or not note.get("noteId"):
         return GONE
     fields = note.get("fields") or {}
     if field not in fields:
         return NO_FIELD.format(field=field)
     value = fields[field].get("value") if isinstance(fields[field], dict) else fields[field]
-    return full.format(field=field) if str(value or "") != "" else None
+    value = str(value or "")
+    return full.format(field=field) if value != "" and not (marked and value.startswith(marked)) else None
+
+
+def _value_of(note, field):
+    got = (note.get("fields") or {}).get(field) if isinstance(note, dict) else None
+    return str((got.get("value") if isinstance(got, dict) else got) or "")
 
 
 def _field_of(field, n):
@@ -201,12 +213,15 @@ def record(ledger, rid):
     return got if isinstance(got, dict) else None
 
 
-def fill(anki, ledger, clips, field=FIELD, tag=TAG, by="connect", texts=None, verb=VERB):
+def fill(anki, ledger, clips, field=FIELD, tag=TAG, by="connect", texts=None, verb=VERB, marked=None):
     """The contract above -> {"id" (None when nothing was written), "filled", "skipped"}. Raises Reviewing, the
     writer's Busy, AnkiConnect's errors (a record already written is undone as any). `texts` in place of `clips`: each
-    note's field gets its text as given, no media; `verb`: what the write lock says is writing."""
+    note's field gets its text as given, no media; `verb`: what the write lock says is writing; `marked`: a field
+    starting with it is filled too, its old value kept for the Undo (a swap's old text, `texts` only)."""
     if clips and texts:
         raise ValueError("fill writes clips or texts, never both in one call")
+    if marked and not texts:
+        raise ValueError("only a text is written over a swap's kept old text")
     if isinstance(field, dict):
         field = {int(n): f for n, f in field.items()}
     if texts:
@@ -227,7 +242,7 @@ def fill(anki, ledger, clips, field=FIELD, tag=TAG, by="connect", texts=None, ve
         info = _by_id(anki.notes(sorted(ready)))              # read again under the lock: only an empty field
         todo = {}
         for n, p in sorted(ready.items()):
-            why = _why_not(info.get(n), _field_of(field, n), full)
+            why = _why_not(info.get(n), _field_of(field, n), full, marked)
             if why:
                 skipped[n] = why
             else:
@@ -241,6 +256,9 @@ def fill(anki, ledger, clips, field=FIELD, tag=TAG, by="connect", texts=None, ve
                "media": sorted({v[0] for v in named.values()}), "state": WRITING}
         if isinstance(field, dict):                           # each note's own field, for its Undo
             rec["fields"] = {str(n): field[n] for n in todo}
+        prior = {str(n): v for n in todo for v in (_value_of(info.get(n), _field_of(field, n)),) if v}
+        if prior:                                             # a swap's kept old text: its Undo puts it back
+            rec["prior"] = prior
         _write_record(ledger, rid, rec, new=True)             # before Anki: a kill after a write is undone as any
         try:
             stored = {}
@@ -488,7 +506,7 @@ def undo(anki, ledger, rid, verb=VERB):
             if now != value:
                 kept[n] = "never written" if not now else "changed since"
                 continue
-            anki.update(n, {field: ""})
+            anki.update(n, {field: (rec.get("prior") or {}).get(str(n), "")})
             emptied.append(n)
         if emptied:
             anki.tag(emptied, rec.get("tag") or TAG, on=False)

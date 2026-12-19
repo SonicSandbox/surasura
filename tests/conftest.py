@@ -231,6 +231,14 @@ def _no_tools_entry_from_the_shell(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_preview_feed_from_the_shell(monkeypatch):
+    """🔥 Previews' switch (`update_checker.PREVIEW_FEED_ENV`) is set once per PC by the feed's own *Turn previews on
+    here.cmd* (`setx`): a developer's shell carrying it would have every update check in a test read the real feed. A
+    test that wants a feed sets it itself."""
+    monkeypatch.delenv("SURASURA_PREVIEW_FEED", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _gentle_mark_let_go():
     """GEN-YIELD: a window's scheduler a test left behind (its `_current` reset by hand, a window never closed) would
     keep holding its Generate mark (`gentle.GENERATE_WAITS`, a lock this process holds), and every later Connect loop

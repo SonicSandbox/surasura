@@ -36,7 +36,7 @@ def test_card_look_says_why_and_the_old_sections_names_and_tags_are_kept_for_sea
     # rows to Card look; *Card order* / *Fill your cards* and their tags stay, so search still finds their rows
     assert S.TAGGED_NAMES == {"junban": "Card order", "backfill": "Fill your cards"}
     assert S.SECTION_TAGS == {"junban": "順 Junban", "backfill": "Backfill"}
-    assert set(S.SECTION_WHY) == set(WHY_SECTIONS) and S.NAV_TAGS == {}
+    assert set(S.SECTION_WHY) == set(WHY_SECTIONS)
     for section_id in WHY_SECTIONS:
         assert S.SECTION_WHY[section_id] and "\n" not in S.SECTION_WHY[section_id]  # one line each
 

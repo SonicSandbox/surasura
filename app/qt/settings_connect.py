@@ -149,10 +149,13 @@ def _decks_line(settings, language):
     return S.MINER_DECKS.format(ours=ours, own=own) if ours and own and ours != own else ""
 
 
-def _read_new_cards(settings):
-    """(A worker.) -> (the deck, Anki's `Reading` or None, why it can't be read or None, the number the row shows)."""
+def _read_new_cards(settings, language):
+    """(A worker.) -> (the deck, Anki's `Reading` or None, why it can't be read or None, the number the row shows).
+    The deck is this language's (`fields.surasura_deck`): one recorded for the other language is none here, so a
+    Chinese library never reads or writes the Japanese deck's options group (FRICTION-SETTINGS, UXDEBT-CONNECT 5)."""
     from app import anki_deck_options as ado
-    deck = ado.deck_for(settings)
+    from app.connect import fields
+    deck = fields.surasura_deck(settings, language) or ""
     reading = ado.read_new_per_day(settings, deck)
     if isinstance(reading, ado.Reading):
         return deck, reading, None, reading.value
@@ -757,7 +760,8 @@ class NewCardsRow(QWidget):
             return
         self.reads += 1
         n = self.reads
-        bridge.run_in_worker(_read_new_cards, self.rows.settings(), then=lambda answer: self._shown(n, answer),
+        bridge.run_in_worker(_read_new_cards, self.rows.settings(), self.page.language,
+                             then=lambda answer: self._shown(n, answer),
                              failed=lambda info: self._shown(n, ("", None, str(info[0]), None)))
 
     def _shown(self, n, answer):
@@ -771,9 +775,9 @@ class NewCardsRow(QWidget):
 
     def _show(self, deck, reading, why, number):
         view = self.page.row(self.row.id)
-        if view is not None:
-            view.set_words(self.row.label, self.row.help.format(
-                deck=S.NEW_CARDS_DECK.format(deck=deck) if deck else S.NEW_CARDS_NO_DECK))
+        if view is not None:                      # UXDEBT-CONNECT 6: no deck — the row is the journey's pace, said so
+            view.set_words(self.row.label, self.row.help.format(deck=S.NEW_CARDS_DECK.format(deck=deck)) if deck
+                           else S.NEW_CARDS_PACE_LINE)
         if reading is not None:
             self.reading, self.unread = reading, False
             self.field.maximum = MAX_PER_DAY
@@ -785,7 +789,7 @@ class NewCardsRow(QWidget):
             self.change.show()
         else:
             self.reading, self.unread = None, True
-            tip = S.NEW_CARDS_UNREAD_TIP.format(why=why or "")
+            tip = S.NEW_CARDS_UNREAD_TIP.format(why=why or "") if deck else S.NEW_CARDS_PACE_TIP
             self.field.maximum = PACE_MAX
             if number is None:                                            # a read that broke: the pace as saved
                 number = catalog.value_of(self.rows.store.get(), "words_per_day")
@@ -820,13 +824,17 @@ class NewCardsRow(QWidget):
         if value == reading.value:
             self.rows.say(S.NEW_CARDS_SAME.format(deck=reading.deck, n=value))
             return
+        if reading.shared_with == 1:              # C2: the group is the deck's own — nothing else changes: written
+            self._answered(True, reading, value, undo=True)     # at once, the toast's Undo puts it back
+            return
         confirm.ask(self.page, S.NEW_CARDS_ASK, ado.confirmation(reading, value), S.NEW_CARDS_YES.format(n=value),
                     S.NEW_CARDS_YES_TIP, default_no=True,
                     on_answer=lambda yes: self._answered(yes, reading, value))
 
-    def _answered(self, yes, reading, value):
+    def _answered(self, yes, reading, value, undo=False):
         """The question's answer. Anki read again while it was open: a Yes goes on only when the deck and the number
-        are still the ones asked about; else refused, and the bar says why."""
+        are still the ones asked about; else refused, and the bar says why. `undo` (C2: a write with no question):
+        its toast carries an Undo to the number it replaced."""
         if not self.rows.alive() or self.busy:
             return
         now = self.reading
@@ -845,11 +853,19 @@ class NewCardsRow(QWidget):
         def written(outcome):                     # a plain function: the pace saved though the page went (S1)
             _save_pace(store, outcome)            # first: no painting can stop it
             if rows.alive():
-                self._written(outcome)
+                self._written(outcome, reading.value if undo else None)
             else:
                 self._end_press()
         bridge.run_in_worker(_write_new_cards, self.rows.settings(), reading.deck, value, reading.value,
                              self.rows.cancel, self.waits.call, then=written, failed=self._broke)
+
+    def _undo_to(self, was, deck):
+        """C2: the toast's Undo — `was` written back through the same write (expecting the number now), to the deck it
+        was written in only (another shown since: nothing)."""
+        if not self.rows.alive() or self.busy or self.reading is None or self.reading.deck != deck:
+            return
+        self.field.set_value(was)
+        self._answered(True, self.reading, was)
 
     def _waiting(self, line):
         """Anki's lock held by another writer: the press waits, the line saying for what held in the bar (its words
@@ -858,9 +874,14 @@ class NewCardsRow(QWidget):
             applog.log("settings", line)
             qpress.report(self.press, self.page.shell, "wait", line)
 
-    def _written(self, outcome):
-        """The write's end painted (the pace is saved beside it, page or not: `_save_pace`)."""
-        self.rows.say(outcome.message)
+    def _written(self, outcome, was=None):
+        """The write's end painted (the pace is saved beside it, page or not: `_save_pace`). `was` (C2): the number a
+        write with no question replaced — Anki took it, so the toast's Undo writes `was` back the same way."""
+        if was is not None and outcome.ok:
+            deck = self.reading.deck if self.reading is not None else None
+            self.page._toast(outcome.message, lambda: self._undo_to(was, deck))
+        else:
+            self.rows.say(outcome.message)
         if outcome.value is not None and self.reading is not None:
             self.reading = self.reading._replace(value=outcome.value)     # Anki's number now (a moved one too)
         self.field.set_value(self.reading.value)

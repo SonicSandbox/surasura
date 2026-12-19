@@ -294,6 +294,8 @@ def test_each_rows_change_writes_its_own_keys_and_nothing_else(language):
         # S10: Swap on Ignore's flag (or Ignore on Swap's) swaps the two — never one flag for both
         riders |= {"loop_swap_flag", "loop_ignore_flag"} if row.id in catalog.FLAG_KEYS_OF else set()
         riders |= {row.id + "_at"} if row.id in catalog.UKAI_SYNCED else set()      # UKAI-SYNC-2WAY: the change's time
+        riders |= {"junban_frequency_field"} if row.id == "junban_write_frequency" else set()
+        #                                                       (C13: on names the layout's Frequency when none is named)
         if row.id == "sentence_length" and plan_rules.SENTENCE_TABLE >= 1:      # E-LENGTH: with the table on, the
             riders |= {settings_manager.SENTENCE_LENGTH_CHOSEN}               # pair and the learner's mark
         assert set(changes) <= set(row.keys) | riders, f"{row.id} wrote {sorted(changes)}"
@@ -371,8 +373,8 @@ def test_toggles_choices_numbers_and_text_write_their_value():
     assert catalog.change(catalog.ROW["target_coverage"], settings, "ja", "95")[0] == \
         {"sentence_target_by_language": {"ja": 95}}                     # WL-4 + COVERAGE-SENT: the language's own
     # typed text is kept without the spaces around it (Junban's own windows strip it too)
-    assert catalog.change(catalog.ROW["junban_own_tag"], settings, "ja", "  immersion ")[0] == \
-        {"junban_own_tag": "immersion"}
+    assert catalog.change(catalog.ROW["junban_tag"], settings, "ja", "  immersion ")[0] == \
+        {"junban_tag": "immersion"}
     assert catalog.change(catalog.ROW["new_cards_a_day"], settings, "ja", 20)[0] == {"words_per_day": 20}
     with pytest.raises(ValueError):
         catalog.change(catalog.ROW["zh_script"], settings, "zh", "simplified")       # the mock's word, not a value
@@ -426,31 +428,24 @@ def test_tablets_write_a_list_in_the_settings_order_or_only_the_bool_keys_that_f
 
 
 @WITH_MODULES
-def test_your_own_cards_first_is_one_switch_and_their_tag_sits_under_it_never_greyed():
+def test_your_own_cards_first_is_one_switch_and_their_tag_is_not_shown_but_still_kept():
     """Q29: *Your own cards first* was a tag field and *Order all cards by the list* a toggle — the tag read as the
     "first". S12 (Sonic 2026-12-16): one switch, on, writing `junban_order_all` the other way round (On → False,
-    first; Off → True, in your list's order) and *Their tag* indented under it, shown either way (the tag keeps a card
-    from being suspended either way)."""
-    row, tag = catalog.ROW["junban_order_all"], catalog.ROW["junban_own_tag"]
+    first; Off → True, in your list's order). FRICTION-SETTINGS (2026-12-18): *Their tag* under it is not shown (found
+    by itself after the first card Connect makes); its key stays a setting, and a link to it lands on the switch."""
+    row = catalog.ROW["junban_order_all"]
     assert (row.kind, row.keys, row.section) == ("toggle", ("junban_order_all",), "ahead")
-    assert (tag.kind, tag.keys, tag.sub) == ("text", ("junban_own_tag",), True)
-    ids = [r.id for r in catalog.ROWS]
-    assert ids.index("junban_own_tag") == ids.index("junban_order_all") + 1
+    assert "junban_own_tag" not in catalog.ROW and "junban_own_tag" in catalog.NOT_SHOWN
+    assert catalog.locate("junban_own_tag") == ("ahead", "junban_order_all")
     assert catalog.change(row, {}, "ja", False) == ({"junban_order_all": True}, None)
     assert catalog.change(row, {"junban_order_all": True}, "ja", True) == ({"junban_order_all": False}, None)
     assert catalog.change(row, {"junban_order_all": False}, "ja", True) == ({}, None)
     assert catalog.change(row, {}, "zh", True) == ({}, None)          # (unset reads first: the switch on already)
     for order_all in (False, True):
         shown = _shown({"connect_enabled": True, "junban_order_all": order_all}, "ja")
-        assert {"junban_order_all", "junban_own_tag"} <= shown, order_all
-    assert "suspended" in tag.tip and "suspended" in row.tip
-    # IK-6: with *Tag the notes I move* filled in, a card of yours that moves is tagged — what never happens to it is
-    # Junban's not-on-your-list marking
-    for words in (row.help, row.tip):
-        assert "never tagged" not in words and "never marked or suspended as not on your list" in words, words
+        assert "junban_order_all" in shown and "junban_own_tag" not in shown, order_all
 
 
-@WITH_MODULES
 def test_phrases_is_a_switch_for_japanese_and_i_plus_one_first_is_no_switch_any_more():
     """Q31: *Idioms and set phrases* is a plain switch, its own key, hidden for Chinese (Junban's reorder doesn't use
     it there). Kyou-MO: the unlocking word always comes first — *i+1 first* has no row, and *At the back* (your own
@@ -664,21 +659,20 @@ def test_values_read_dotted_paths_per_language_entries_and_defaults_from_a_froze
                                                                     "logic.selection.auto": False}
     assert catalog.value(catalog.ROW["anki_decks"], settings, "ja") == ["日本語::Mining"]
     assert catalog.value(catalog.ROW["anki_decks"], settings, "zh") == []
-    assert catalog.value(catalog.ROW["automation"], settings, "ja") is True             # D29's default: on
+    assert settings_manager.automation(settings) is True             # D29's default: on (C7: the row went, the key read)
     assert catalog.value(catalog.ROW["connect_backlog_cap"], settings, "zh") == 80
     assert catalog.value(catalog.ROW["known_road"], settings, "ja") == "anki"
     assert catalog.value(catalog.ROW["known_road"], settings, "zh") == "import"
 
 
-def test_the_sync_choice_shows_a_held_value_outside_the_three_and_keeps_it():
-    """S9: 順's "5 minutes after" (5) shows as itself, beside Settings' three, until another is picked."""
-    row = catalog.ROW["anki_sync_delay_min"]
-    shown = catalog.options(row, {"anki_sync_delay_min": 5}, "ja")
-    assert [v for v, _l, _line in shown] == [1, 0, "off", 5]
-    assert shown[-1][1] == "5 minutes after"
-    assert catalog.change(row, {"anki_sync_delay_min": 5}, "ja", 5) == ({}, None)
-    assert catalog.change(row, {"anki_sync_delay_min": 5}, "ja", "off")[0] == {"anki_sync_delay_min": "off"}
-    assert row.when is None, "never greyed or hidden (IK-11)"
+def test_the_sync_delay_is_not_shown_and_a_held_value_stays_the_files():
+    """S9 showed 順's "5 minutes after" (5) as itself beside Settings' three. FRICTION-SETTINGS (C14, 2026-12-18): not
+    shown — a minute is right for everyone; the held value stays the file's (`anki_sync_rule.delay_s` reads it), and a
+    link to it lands on Ahead, where it sat."""
+    assert "anki_sync_delay_min" not in catalog.ROW and "anki_sync_delay_min" in catalog.NOT_SHOWN
+    assert catalog.locate("anki_sync_delay_min") == ("ahead", None)
+    for gone in ("anki_connect_url", "connect_card_pace", "connect_anki_miner_profile", "logic.automation"):
+        assert gone in catalog.NOT_SHOWN and catalog.locate(gone) is not None, gone
 
 
 # --- visible() -------------------------------------------------------------------------------------------------------- #
@@ -808,15 +802,17 @@ def test_junban_rows_follow_its_switch_but_put_anki_back_stays_and_backfill_leav
 
 def test_connects_rows_show_only_with_its_switch_on():
     connect_rows = {"connect_every_word", "mine_line", "connect_send_grammar", "connect_open_anki",
-                    "connect_backlog_cap", "connect_video_folders", "connect_trust_timing",
-                    "junban_own_tag", "junban_order_all", "connect_anki_miner_profile"}
+                    "connect_backlog_cap", "connect_video_folders", "connect_trust_timing", "junban_order_all"}
     assert not connect_rows & _shown({}, "ja")
     assert connect_rows <= _shown({"connect_enabled": True}, "ja")
-    # the switch itself, the sync minute, the automation switch, the address and (Kotoba-WS2) *Count as known in
-    # Anki* show either way
-    assert {"connect_enabled", "anki_sync_delay_min", "automation", "anki_connect_url", "known_from_anki"} <= \
-        _shown({}, "ja")
-    assert "junban_own_tag" not in _shown({"connect_enabled": True}, "ja", frozenset({"koe_revealed"}))
+    # the switch itself and (Kotoba-WS2) *Count as known in Anki* show either way — the latter on the Anki road
+    # (FRICTION-SETTINGS: its picks are read only in the decks chosen there)
+    decks = {"anki_sync_decks": {"ja": ["日本語::Mining"]}}
+    assert {"connect_enabled", "known_from_anki"} <= _shown(decks, "ja")
+    # FRICTION-SETTINGS: rows a learner could only get wrong, or that run by themselves — never shown, either way
+    gone = {"junban_own_tag", "connect_anki_miner_profile", "anki_sync_delay_min", "automation", "anki_connect_url",
+            "connect_card_pace"}
+    assert not gone & (_shown({"connect_enabled": True}, "ja") | _shown({}, "ja"))
 
 
 def test_the_coverage_number_shows_only_on_the_coverage_road():
@@ -939,7 +935,7 @@ def test_every_row_section_choice_and_door_has_its_words():
         assert name in S.DOORS and all(S.DOORS[name]), name
     for section in catalog.SECTIONS:
         assert section.name == S.SECTIONS[section.id]
-    words = [w for entry in S.ROWS.values() for w in entry] + [S.LEVEL_READOUT]
+    words = [w for entry in S.ROWS.values() for w in entry]
     assert not any("% known" in w for w in words)
     assert all(len(catalog.options(catalog.ROW["level"], {}, "ja")) == 7 for _ in (0,))
 
@@ -1149,7 +1145,11 @@ def test_what_counts_as_known_is_one_row_always_shown_and_red_or_green_is_never_
     row = catalog.ROW["known_from_anki"]
     assert (row.section, row.adv, row.kind, row.keys) == ("flags", False, "tablets", ("known_from_anki",))
     assert "anki_sync_include_suspended" not in catalog.ROW
-    assert "known_from_anki" in _shown(CONNECT_ON, "ja") and "known_from_anki" in _shown({}, "ja")
+    # FRICTION-SETTINGS (UXDEBT-CONNECT 12): on the Anki road, Connect on or off — its picks are read only in the
+    # decks chosen there (the sync's, and Connect's signal in the same decks); on the Import road it never shows
+    decks = {"anki_sync_decks": {"ja": ["日本語::Mining"]}}
+    assert "known_from_anki" in _shown(dict(CONNECT_ON, **decks), "ja") and "known_from_anki" in _shown(decks, "ja")
+    assert "known_from_anki" not in _shown(CONNECT_ON, "ja") and "known_from_anki" not in _shown({}, "ja")
     picks = [v for v, _label, _line in catalog.options(row, {}, "ja")]
     assert picks == ["suspended", "marked", "flag:2", "flag:4", "flag:5", "flag:6", "flag:7"]
     assert "every state you pick" in row.tip and len(row.tip.split()) <= 12 and "Suspended + Marked" in row.help
@@ -1223,15 +1223,16 @@ def test_videos_kept_elsewhere_is_an_extra_under_more_options_that_says_what_it_
 @pytest.mark.parametrize("query, row_id", [("where videos", "connect_video_folders"),
                                            ("more video", "connect_video_folders"),
                                            ("video folders", "connect_video_folders"),     # SETTINGS-PASS's rename
-                                           ("clips", "connect_card_pace"),                 # SETTINGS-PASS's fold
-                                           ("low priority", "connect_card_pace"),
                                            ("suspended", "known_from_anki"),
                                            ("count as known", "known_from_anki"),
                                            ("i+1", "connect_every_word"),
                                            ("every new word", "connect_every_word"),
                                            ("leverage", "study_order"), ("junban order", "study_order")])
 def test_the_moved_rows_are_found_by_search_under_their_old_and_new_words(query, row_id):
-    assert row_id in catalog.find(query, CONNECT_ON, "ja", EVERYTHING)
+    # (*Count as known* on the Anki road: FRICTION-SETTINGS; *While cards are made* is not shown since then)
+    settings = dict(CONNECT_ON, anki_sync_decks={"ja": ["日本語::Mining"]})
+    assert row_id in catalog.find(query, settings, "ja", EVERYTHING)
+    assert "connect_card_pace" not in catalog.find("clips", settings, "ja", EVERYTHING)
 
 
 # S2 (the Settings revamp, BUILD-PLAN register § Left): each chapter's rows in sight — the rest in its fold
@@ -1249,20 +1250,20 @@ IN_SIGHT = {
     "flags": ("loop_swap_flag", "loop_ignore_flag", "known_from_anki"),
     "library": ("library_folders", "new_episode", "finish_cards", "covers_download"),        # S11
     "journey": ("journey_word_size", "journey_sentence_size", "journey_pitch", "journey_meanings", "journey_source"),
-    "app": ("text_size", "updates", "app_motion", "telemetry_enabled"),                       # S11: the 2 × 2
+    "app": ("text_size", "updates", "update_test_versions", "app_motion", "telemetry_enabled"),   # S11 + 🧪 (BETA-CHANNEL)
 }
 
 
 def test_each_chapter_shows_the_rows_r7_draws_and_folds_the_rest():
     """S2: a chapter is its question, one picture, a few rows in sight and the fold (DESIGN-LANGUAGE § 4). The rows in
-    sight are the design's (a row added in sight by mistake grows every learner's page); the fold takes the rest, *While
-    cards are made* and *Trust my subtitles' timing* among them; no group headers inside a chapter (the fold is its
+    sight are the design's (a row added in sight by mistake grows every learner's page); the fold takes the rest, *Trust
+    my subtitles' timing* among them; no group headers inside a chapter (the fold is its
     only part)."""
     for chapter, ids in IN_SIGHT.items():
         rows = [r for r in catalog.rows(chapter) if r.id not in catalog.PICTURES]
         assert tuple(r.id for r in rows if not r.adv) == ids, chapter
         assert all(r.group is None for r in rows), chapter
-    assert {"connect_trust_timing", "connect_card_pace", "connect_video_folders"} <= \
+    assert {"connect_trust_timing", "connect_video_folders"} <= \
         {r.id for r in catalog.rows("ahead") if r.adv}
 
 
@@ -1270,6 +1271,7 @@ def test_each_chapter_shows_the_rows_r7_draws_and_folds_the_rest():
 # (SETTINGS_DEFAULTS), so with `{}` a checkout without the module (GitHub's public tree) reads the switch off and hides
 # the rows EVERYTHING says are installed — written out, the case reads the same with the modules and without
 JUNBAN_SWITCH_ON = {"enable_junban": True}
+ANKI_ROAD = {"anki_sync_decks": {"ja": ["日本語::Mining"]}}       # FRICTION-SETTINGS: *Count as known*'s road
 
 
 # --- a9.1: nothing redundant — every door closed has its words where the door still is ---------------------------- #
@@ -1284,8 +1286,8 @@ JUNBAN_SWITCH_ON = {"enable_junban": True}
     ("fields", "junban_backfill_cards", JUNBAN_SWITCH_ON), ("note type", "junban_backfill_cards", JUNBAN_SWITCH_ON),
     ("restore", "junban_backfill_cards", JUNBAN_SWITCH_ON),
     ("extract", "split_length", {}), ("add from", "enable_youtube_transcripts", {}),
-    ("suspended", "known_from_anki", {}), ("count as known", "known_from_anki", {}),
-    ("count suspended cards as known", "known_from_anki", {}), ("include suspended", "known_from_anki", {}),
+    ("suspended", "known_from_anki", ANKI_ROAD), ("count as known", "known_from_anki", ANKI_ROAD),
+    ("count suspended cards as known", "known_from_anki", ANKI_ROAD), ("include suspended", "known_from_anki", ANKI_ROAD),
     ("blacklist", "words_to_leave_out", {}), ("leave out", "words_to_leave_out", {}),
 ])
 def test_a_door_that_closed_is_found_under_its_old_words_where_its_way_still_is(query, row_id, settings):
@@ -1311,7 +1313,8 @@ def test_the_closed_doors_are_gone_and_the_links_block_holds_three_pages_each_in
 def test_count_as_known_shows_with_automation_off_too_its_picks_read_by_the_sync():
     """Review B1 (a9.1) still holds for Connect's signal (it runs only while Make cards for me AND Automation are on);
     Kotoba-WS2: with Automation off the row stays — the known-words sync reads its picks for the studied cards."""
-    off = dict(CONNECT_ON, logic={"automation": False}, anki_sync_include_suspended=True)
+    off = dict(CONNECT_ON, logic={"automation": False}, anki_sync_include_suspended=True,
+               anki_sync_decks={"ja": ["日本語::Mining"]})
     assert "known_from_anki" in _shown(off, "ja")
     row = catalog.ROW["known_from_anki"]
     assert catalog.change(row, off, "ja", ["marked"])[0] == \
@@ -1410,3 +1413,47 @@ def test_knowns_line_names_a_pick_the_loop_holds_now():
     assert line == S.KNOWN_RED_GREEN
     assert catalog.help_line(row, {"known_from_anki": ["suspended", "flag:1"], "loop_ignore_flag": 7}, "ja") != S.KNOWN_RED_GREEN
     assert set(catalog.lines_for(["loop_ignore_flag"])) == {"known_from_anki", "loop_swap_flag"}
+
+
+# --- FRICTION-SETTINGS (2026-12-18): C13 and C7 ---------------------------------------------------------------------- #
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_the_rank_switch_writes_frequency_only_and_field_shows_only_for_a_learners_own(language):
+    """C13 (PROVISIONAL; the lead's ruling): *Write Surasura's rank onto the card* — on writes the rank and the layout's
+    *Frequency* field when none is named (a blank field wrote nowhere: `touchup.options`); FreqSort, the number Anki
+    sorts new cards by, never changes along with it (Junban's rule, touchup.py) and keeps its own row, off by default.
+    *Field* shows only for a field the learner named that isn't the layout's."""
+    row = catalog.ROW["junban_write_frequency"]
+    assert "junban_write_freqsort" in catalog.ROW and "junban_write_freqsort" not in catalog.NOT_SHOWN
+    assert catalog.value_of({}, "junban_write_freqsort") is False                # off by default, as before
+    assert catalog.change(row, {}, language, True)[0] == {"junban_write_frequency": True}   # the default is the layout's
+    assert catalog.change(row, {"junban_frequency_field": " "}, language, True)[0] == \
+        {"junban_write_frequency": True, "junban_frequency_field": "Frequency"}
+    assert catalog.change(row, {"junban_frequency_field": "Back"}, language, True)[0] == \
+        {"junban_write_frequency": True}                                         # a named field is kept
+    on = {"junban_write_frequency": True, "junban_write_freqsort": True, "junban_frequency_field": "Frequency"}
+    assert catalog.change(row, on, language, False)[0] == {"junban_write_frequency": False}   # FreqSort stays on
+    assert catalog.change(row, {"junban_write_freqsort": False}, language, True)[0] == \
+        {"junban_write_frequency": True}                                         # and stays off
+    assert catalog.change(row, on, language, True) == ({}, None)                 # nothing moved: nothing written
+    base = dict(JUNBAN_SWITCH_ON)
+    assert "junban_write_freqsort" in _shown(base, language)                     # its own row, shown with 順
+    for held, shown in ((None, False), ("Frequency", False), (" Frequency ", False), ("", False), ("Back", True)):
+        settings = dict(base) if held is None else dict(base, junban_frequency_field=held)
+        assert ("junban_frequency_field" in _shown(settings, language)) is shown, held
+
+
+def test_an_old_files_automation_off_reads_as_every_circle_paused_and_a_resume_writes_both():
+    """C7 (FRICTION-SETTINGS): *Run things by themselves* is not shown — *Pause all* is the one switch. An old file's
+    D29 off reads as all five circles paused (every gate that reads the pause holds); a press at the strip writes the
+    pause and D29 back on together; with D29 on, the pause alone. A missing or malformed logic block reads on."""
+    off = {"logic": {"automation": False}, "paused": ["miner"]}
+    assert settings_manager.paused(off) == frozenset(settings_manager.PAUSABLE)
+    assert all(settings_manager.paused(off, circle) for circle in settings_manager.PAUSABLE)
+    assert settings_manager.pause_writes(off, frozenset()) == {"paused": [], "logic.automation": True}
+    assert settings_manager.pause_writes(off, {"junban", "miner"}) == {"paused": ["junban", "miner"],
+                                                                       "logic.automation": True}
+    for on in ({}, {"logic": {"automation": True}}, {"logic": "x"}):
+        assert settings_manager.paused(dict(on, paused=["miner"])) == {"miner"}
+        assert settings_manager.pause_writes(on, {"miner", "nope"}) == {"paused": ["miner"]}
+    assert "automation" not in catalog.ROW and "logic.automation" in catalog.NOT_SHOWN
+    assert "logic.automation" in catalog.RESET_KEEPS                    # a chapter's reset never turns it back

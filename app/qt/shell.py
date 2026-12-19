@@ -1008,8 +1008,14 @@ class Services:
         once `resumed` runs. -> the circles resumed by this call."""
         circles = frozenset(circles)
         before, self.paused = self.paused, circles
-        if circles != before:
-            self.settings.set({"paused": sorted(circles)})
+        if circles != before:          # (C7: an old file's D29 off read as all five paused — a resume clears it too,
+            from app import settings_manager    # and Connect's watermarks move as the retired row's on did: nothing
+            now = self.settings.get()           # that came while it was off is mined, `resume.turned_on`)
+            changes = settings_manager.pause_writes(now, circles)
+            if "logic.automation" in changes:
+                from app.qt import settings_store
+                settings_store.resume_connect(now, changes)
+            self.settings.set(changes)
         return before - circles
 
     def resumed(self, circles):
@@ -1274,6 +1280,15 @@ def fit_on_screens(rect, screens, default=DEFAULT_SIZE):
 
 
 # --- small parts ---------------------------------------------------------------------------------------------------- #
+def preview_number(version=None):
+    """A 🔥 preview's own number (`3.0.29.1` -> "1": `<published>.<n>`, BETA-CHANNEL), else "" (a release, a beta, a
+    source checkout's odd version)."""
+    if version is None:
+        from app import __version__ as version
+    parts = str(version).split(".")
+    return parts[3] if len(parts) == 4 and all(p.isdigit() for p in parts) else ""
+
+
 class Wordmark(QWidget):
     """*Surasura*, the second half in the iris (painted: a stylesheet has no gradient text)."""
 
@@ -2064,6 +2079,17 @@ class ShellWindow(QMainWindow):
         self.subline.setText(strings.LANGUAGE_NAMES.get(self.language, ""))
         names.addWidget(self.subline.holder)
         row.addLayout(names)
+        # --- BETA-CHANNEL (Sonic 2026-12-18, OPEN 62 d): a 🔥 preview's chip after the name (`🔥 .N`, N its number past
+        # the release it builds on); no widget at all in any other build
+        self.preview_chip = None
+        number = preview_number()
+        if number:
+            self.preview_chip = QLabel(strings.PREVIEW_CHIP.format(n=number), header)
+            self.preview_chip.setObjectName("previewchip")
+            from app import __version__
+            self.preview_chip.setToolTip(strings.PREVIEW_CHIP_TIP.format(version=__version__))
+            row.addWidget(self.preview_chip, 0, Qt.AlignmentFlag.AlignVCenter)
+        # --- end BETA-CHANNEL
         # --- W3.2 Q3: the search cut after the name (shown with a library); + Add at the right, before ? (the level ▾
         # goes before it: `_attach_duties`)
         from app.qt import add_menu, search as search_ui
@@ -3802,7 +3828,7 @@ class ShellWindow(QMainWindow):
             if not settings.get("connect_enabled"):
                 return (one("cards-on"),)                # EZ2-5: the consent itself (Mine now needs it, D29)
             if not settings_manager.connect_on(settings):
-                return (one("automation"),)              # D29: never turned on for you — its switch, in Settings
+                return (one("automation"),)              # D29 off (an old file): all five paused — C7's resume
             got = self._top_to_mine(first=PATH_LABEL_ROWS)
             return (one("mine", title=got[0].title) if got else one("mine-any"),)
         if step_id == "junban":
@@ -3876,7 +3902,9 @@ class ShellWindow(QMainWindow):
             return windows.launch(self, opener) if opener is not None else self.say(strings.GUIDE_NOT_HERE)
         if key == "yours":
             return self.pick_your_cards(control)
-        places = {"automation": "settings:automation", "loop": "settings:known_from_anki",
+        if key == "automation":                        # C7: an old file's D29 off reads as all five paused
+            return self.set_paused(frozenset())
+        places = {"loop": "settings:known_from_anki",
                   "audiobook": "tab:current@audiobook", "hato": "settings:hato", "piyo": "settings:practice_ai"}
         if key in places:
             return self.guide_show_me(places[key])

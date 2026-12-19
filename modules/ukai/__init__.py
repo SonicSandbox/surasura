@@ -121,7 +121,8 @@ def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=Non
     settings.json keys in one step (`SettingsService.set_if`), for Ukai's own changes of its options (None: busy)."""
     from app import __version__, door
     from app.connect import browser
-    from modules.ukai import say, score, stats as figures, study, subtitles, watch_log, youtube as links
+    from modules.ukai import held as holding, say, score, stats as figures, study, subtitles, watch_log
+    from modules.ukai import youtube as links
 
     def values():
         try:
@@ -159,7 +160,8 @@ def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=Non
             except subtitles.Busy as e:
                 raise door.RouteError(str(e) or "Surasura is busy: try again later", "busy", 503) from None
         call.note += " · added" if added else " · in already"
-        return {"added": bool(added), "item": item}
+        tier = figures.tier_of(writer(), item)          # (W10: where it went, Ukai names it: `✓ Added · 🆕 New arrivals`)
+        return dict({"added": bool(added), "item": item}, **({"tier": tier} if tier else {}))
 
     def jobs(_call):
         return {"jobs": browser.waiting(clips), "settings": say.view(values())}    # (v6: Ukai's options ride along)
@@ -200,16 +202,18 @@ def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=Non
             try:
                 numbers = arrivals() if arrivals is not None else None
                 answer = figures.stats(held, site, video, values(), arrivals=getattr(numbers, "figures", None),
-                                       running=runs.running if site == "youtube" else None)
+                                       running=runs.running if site == "youtube" else None,
+                                       client=getattr(numbers, "client", None),
+                                       kept=holding.default().kept if site == "youtube" else None)
             except sqlite3.Error:       # (the store busy; any other fault is the door's 503 *crashed*, logged)
                 answer = None
         if answer is None:              # (no library open, or its store busy: Ukai shows nothing, asks again later)
             raise door.RouteError("No library is open in Surasura", "busy", 503)
         if site == "youtube" and answer.get("removed"):
             answer["can_put_back"] = True               # (v9: Ukai offers ↩ Put back, not Send: `youtube.put_back_route`)
-        if (answer.get("in_library") or answer.get("removed")) and answer.get("fresh") and \
-                answer.get("pending") is None:
-            answer["study"] = True                      # (v10: ▶ Study this now, from its own file: `study.py`)
+        if (answer.get("in_library") or answer.get("removed")) and answer.get("pending") is None:
+            answer["study"] = True                      # (v10: ▶ Study this now, from its own file: `study.py`; W2:
+                                                        # the plan stale too, the worker's estimate answers it)
         return dict(answer, settings=say.view(values()))     # (v6: Ukai's options ride along, no request of their own)
 
     runs = links.LinkRuns()                     # one set: an automatic add's report waits while its link runs

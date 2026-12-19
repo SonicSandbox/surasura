@@ -413,9 +413,9 @@ ROWS = {
     # Kyou-SH2 (PROVISIONAL): Tidy — by itself past 1.5 × the limit; this press past the limit
     # FRICTION-SETTINGS C8 (PROVISIONAL words): the limit by the name of the row that sets it
     "connect_tidy": ("Tidy waiting cards", "Past 1.5 × Keep up to, Surasura deletes the cards it made that you never "
-                                           "studied, down to Keep up to, lowest first. A copy is kept: Undo in Needs "
-                                           "you.",
-                     "Deletes now its never-studied cards past Keep up to; Undo brings them back.",
+                                           "studied, down to Keep up to, lowest first. A copy is kept: its toast's "
+                                           "Undo, or Put back…, brings them back.",       # (C5: no Needs-you card)
+                     "Deletes never-studied cards past Keep up to now; Undo brings them back.",
                      "tidy clean clear delete cards waiting backlog clutter limit cap overflow put back undo restore"),
     # REMAKE (3.0.19, PROVISIONAL): *Make my new cards again…* — every never-studied card in Surasura's deck deleted
     # (a copy kept), then made again by Connect with the best sentence
@@ -951,8 +951,8 @@ TEXT_SIZE_RESTART_NO_TIP = "Keep working: the new size shows the next time Suras
 EXPORT = "Export"
 COVERS_REMOVE = "Remove"                    # --- W3.2 L3: *Remove downloaded covers*' button
 TIDY_NOW = "Tidy now"                       # --- Kyou-SH2: *Tidy waiting cards*' button (PROVISIONAL)
-TIDY_DONE = "{n} cards tidied · Undo in Needs you"
-TIDY_DONE_ONE = "A card tidied · Undo in Needs you"
+TIDY_DONE = "{n} cards tidied · a copy kept"       # C5 (PROVISIONAL): Undo on its toast
+TIDY_DONE_ONE = "A card tidied · a copy kept"
 TIDY_NONE = "Nothing to tidy: {why}"
 TIDY_CANT = "Not tidied: {why}"
 # Kyou-SH3 part 2 (PROVISIONAL): *Put back…* — the last 10 tidies, each with its Undo

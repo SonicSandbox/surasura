@@ -31,7 +31,7 @@ def test_an_in_place_swap_is_said_as_the_same_card_with_its_own_undo_never_a_new
     words = entry.title + " " + entry.say
     assert "new card" not in words and "suspended" not in words
     assert "same card" in entry.title and "reviews" in entry.say
-    assert entry.data == {"id": 7, "word": word}
+    assert entry.data == {"id": 7, "word": word, "why": None}       # (UXC 1: no reason said → a toast)
 
 
 def test_a_journey_swap_in_place_says_the_line_you_picked_and_never_that_you_flagged_it():
@@ -78,7 +78,7 @@ def test_a_bad_card_swap_says_its_old_card_was_deleted_never_that_you_flagged_it
     assert "deleted" in entry.say and "copy" in entry.say
     for wrong in ("flagged", "green", "suspended", "back in your reviews", "puts the old one back"):
         assert wrong not in entry.say, wrong
-    assert entry.data == {"id": 7, "word": word}
+    assert entry.data == {"id": 7, "word": word, "why": None}       # (UXC 1: no reason said → a toast)
 
 
 def test_a_bad_card_swaps_undo_button_and_its_line_say_the_old_card_stays_deleted():

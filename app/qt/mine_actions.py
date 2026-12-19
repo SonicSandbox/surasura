@@ -109,15 +109,30 @@ def _check_again(language, ids, settings):
 
 def _top_up(language, ids, settings):
     """(A worker.) TOP-UP: Connect's `actions.top_up` for the mined files `ids` (*Mine the new words*), then Connect
-    kicked when any was queued (a kick that fails leaves them queued: the next start mines them) -> the ids queued."""
+    kicked when any was queued (a kick that fails leaves them queued: the next start mines them) -> (the ids queued,
+    {item id: (carded, turned)} of those it named nothing for: NOTHING-WHY's counts, `actions.top_up`'s `why`)."""
     from app.connect import actions, kick
-    queued = actions.top_up(language, ids)
+    why = {}
+    queued = actions.top_up(language, ids, why=why)
     if queued:
         try:
             kick.kick(settings() or {})
         except Exception as e:
             print(f"Connect wasn't kicked: {e}")
-    return queued
+    return queued, why
+
+
+def nothing_line(why):
+    """NOTHING-WHY (§ 58 d ⭐, a tester's report #PZW73B; PROVISIONAL words): the bar's *Nothing new to mine* with what
+    has no card from it — *n couldn't be made* (Anki Miner turned them down), *n carded elsewhere* (made from another
+    episode), each word once over a show's episodes (a carded word is never also turned: `level.not_here`) — and where
+    to read them (the episode's ⋯ › *Words it won't mine again…*); the old line when there are none. `why`:
+    `_top_up`'s {item id: (carded, turned)}."""
+    carded = {w for c, _t in (why or {}).values() for w in c}
+    turned = {w for _c, t in (why or {}).values() for w, _r in t}
+    parts = [strings.TOP_UP_TURNED.format(n=len(turned))] if turned else []
+    parts += [strings.TOP_UP_CARDED.format(n=len(carded))] if carded else []
+    return strings.TOP_UP_NOTHING_WHY.format(parts=" · ".join(parts)) if parts else strings.TOP_UP_NOTHING
 
 
 class MineActions(QObject):
@@ -491,12 +506,14 @@ class MineActions(QObject):
             lst.press_ids(ids)
         get = self.win.services.settings.get
 
-        def done(queued):
+        def done(answer):
             if sip.isdeleted(self):
                 return
+            queued, why = answer
             if not queued:
-                self.settle(ids, why=strings.TOP_UP_NOTHING)
-                self.win.say(strings.TOP_UP_NOTHING)
+                line = nothing_line(why)
+                self.settle(ids, why=line)
+                self.win.say(line)
                 return
             took = set(queued)
             self.settle([i for i in ids if i not in took])

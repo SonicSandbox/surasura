@@ -722,3 +722,34 @@ def test_text_size_says_s_m_l_beside_its_name_with_the_full_names_in_their_tips(
         ("S", "S", "Small"), ("M", "M", "Medium"), ("L", "L", "Large")]
     assert view.stacked is False and view.width() >= view.side_by_side()
     page.close()
+
+
+# --- FIX-PKMRZK: a row and a section of one id (`level`) ------------------------------------------------------------ #
+def test_a_row_is_placed_against_every_slab_even_one_whose_section_shares_a_rows_id():
+    # The page's order once kept sections and rows in one dict: the row `level` took the section `level`'s place, so
+    # `_above(row, <the Level slab>)` compared an int with a tuple (TypeError), the build's slice died there and `ready`
+    # never came (*New cards a day* stayed on *Reading Anki…*). Every row against every slab is a plain answer: is its
+    # section earlier?
+    assert {r.id for r in catalog.ROWS} & {s.id for s in catalog.SECTIONS}     # (the clash this guards is real)
+    order = [s.id for s in catalog.SECTIONS]
+    for row in catalog.ROWS:
+        for section in catalog.SECTIONS:
+            above = sp._above(row, SimpleNamespace(section=section))
+            assert above is (order.index(row.section) < order.index(section.id)), (row.id, section.id)
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_build_kept_in_place_on_the_level_slab_finishes_and_says_ready(qapp, monkeypatch, language):
+    # The report's path: the page scrolled (or a reveal held) with the Level chapter's slab as what the slices keep in
+    # place. Every slice asks `_above(row, that slab)`: the build must still end, every row built, `ready` said once.
+    store = Recorder(dict(ALL_ON, target_language=language))
+    page = sp.SettingsPage(SimpleNamespace(settings=store), language, found=EVERYTHING)
+    monkeypatch.setattr(page, "_anchor_for_build", lambda: page.slabs.get("level"))
+    readied = []
+    page.ready.connect(lambda: readied.append(True))
+    page.resize(1100, 700)
+    page.show()
+    assert wait_until(lambda: page.built, 20)
+    QApplication.processEvents()
+    assert readied == [True] and set(page.rows) == {row.id for row in catalog.ROWS}
+    assert store.calls == []

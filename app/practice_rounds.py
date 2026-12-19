@@ -309,13 +309,38 @@ def recent_results(language, days=None, now=None):
     return passed, tried - passed
 
 
+def history(language):
+    """Every kept round, however old (the Stats tab's Piyo achievements, 2026-12-17: totals that never go backwards)
+    -> {"rounds": [each round's day, oldest first], "answers": [[day, ok], …] oldest first}. A round's day: its start,
+    else its save; an answer's: its own `at`, else its round's. A file that can't be read is passed over."""
+    rounds, answers = [], []
+    for _mtime, path in _newest(language):
+        try:
+            data = _read(path, language)
+        except ValueError:
+            continue
+        if not data:
+            continue
+        began = _when(data.get("started")) or _when(data.get("saved"))
+        if began is not None:
+            rounds.append(began)
+        for item in data.get("results") or []:
+            when = (_when(item.get("at")) or began) if isinstance(item, dict) else None
+            if when is not None and isinstance(item.get("ok"), bool):      # (an answer with no time at all: no day)
+                answers.append((when, item["ok"]))
+    rounds.sort()
+    answers.sort(key=lambda a: a[0])
+    return {"rounds": [r.date().isoformat() for r in rounds],
+            "answers": [[when.date().isoformat(), ok] for when, ok in answers]}
+
+
 def _when(value):
     """A saved time -> a naive local datetime (a hand edit's time with a zone, in local time), None when it isn't one."""
     try:
         when = datetime.fromisoformat(str(value or ""))
-    except ValueError:
+        return when.astimezone().replace(tzinfo=None) if when.tzinfo else when
+    except (ValueError, OverflowError, OSError):    # (a hand edit's year 1 with a zone can't be moved to local time)
         return None
-    return when.astimezone().replace(tzinfo=None) if when.tzinfo else when
 
 
 def level_of(right):
@@ -328,7 +353,7 @@ def level_of(right):
     return min(level, LEVEL_FEW_MOST) if len(right) < LEVEL_MIN else level
 
 
-def progress(language, now=None, files=None):
+def progress(language, now=None, files=None, detail=False):
     """How the learner's practice is going, read from the round files saved in the last PROGRESS_DAYS whole days
     (`files`: the newest that many at most; a file that can't be read is passed over; nothing is written) -> {rounds,
     answers, lately: {right, of} (the newest LEVEL_RESULTS answers), last_practised, days_in_a_row[, or_more],
@@ -336,13 +361,15 @@ def progress(language, now=None, files=None):
     accuracy: {kind: [{week, right, of[, score]}]} (the newest WEEKS weeks, oldest first), levels: {skill: 0-5}}.
     A mistake is a result not ok; its category is its own, or a produce error type's (`category_of`). A result's kind is
     its own (a workout's step), else its round's (a round with none: an older produce one). A practice day is one
-    with a round started or anything saved in it."""
+    with a round started or anything saved in it. `detail` (the Stats tab, 2026-12-17) adds days: {date: answers
+    that day} and kinds: the kinds of rounds kept, sorted."""
     from datetime import time, timedelta
     now = now or datetime.now()
     cutoff = datetime.combine(now.date() - timedelta(days=PROGRESS_DAYS), time.min)     # whole days: a day read is read whole
     weeks = {(now - timedelta(weeks=n)).isocalendar()[:2] for n in range(WEEKS)}
     days, mistakes, examples, tally, oks, every = set(), {}, {}, {}, {}, []
     rounds = answers = 0
+    per_day, kinds = {}, set()
     for mtime, path in _newest(language)[:files]:
         if datetime.fromtimestamp(mtime) < cutoff:
             break                           # newest first: every file after it is older still
@@ -354,6 +381,8 @@ def progress(language, now=None, files=None):
             continue
         rounds += 1
         round_kind = data["round"].get("kind", PRODUCE)
+        if isinstance(round_kind, str):
+            kinds.add(round_kind)
         stamps = [data.get("started"), data.get("saved")] + [item.get("at") for key in ("lines", "notes", "results")
                                                              for item in data.get(key) or [] if isinstance(item, dict)]
         days.update(when.date() for when in map(_when, stamps) if when and cutoff <= when <= now)
@@ -362,6 +391,7 @@ def progress(language, now=None, files=None):
             if when is None or not cutoff <= when <= now or not isinstance(item.get("ok"), bool):
                 continue
             answers += 1
+            per_day[when.date().isoformat()] = per_day.get(when.date().isoformat(), 0) + 1
             every.append((when, item["ok"]))
             kind = item["kind"] if isinstance(item.get("kind"), str) and item["kind"] in SKILLS else round_kind
             if not isinstance(kind, str):
@@ -408,6 +438,8 @@ def progress(language, now=None, files=None):
            "levels": {skill: level_of([ok for _w, ok in sorted(oks.get(skill, ()), key=lambda x: x[0],
                                                                  reverse=True)[:LEVEL_RESULTS]])
                       for skill in dict.fromkeys(SKILLS.values())}}
+    if detail:
+        out["days"], out["kinds"] = per_day, sorted(kinds)
     if streak and day < cutoff.date():
         out["or_more"] = True               # the run reaches the first day read: it may go back further
     return out

@@ -125,7 +125,7 @@ def _start_door_with(monkeypatch, on, chosen=False):
     monkeypatch.setattr(journey_door, "enabled", lambda: True)
     monkeypatch.setattr(shell, "refresh_ukai", lambda: None)
     started, built = [], []
-    monkeypatch.setattr(door, "start", lambda routes, folder, on_error=None, extension=None, listen=True:
+    monkeypatch.setattr(door, "start", lambda routes, folder, on_error=None, extension=None, listen=True, on_call=None:
                         started.append((extension, listen)))
 
     class Window:
@@ -781,3 +781,35 @@ def test_forget_whose_part_file_is_held_still_removes_the_pairing_file(ukai, mon
     with pytest.raises(PermissionError):
         ukai.pairing.forget()
     assert not ukai.file.exists() and up.Pairing(None, where=str(ukai.file)).pairing() is None
+
+
+# --- FIX-PKMRZK: the pairing in the log ---------------------------------------------------------------------------- #
+def test_a_pairing_is_logged_ask_waiting_allowed_and_a_send_without_its_id_or_token(ukai):
+    """A Send report held no line of Ukai's at all: was it ever paired? Each step now says one line (the route's
+    name, never its path: the pairing's id is in it; the claim's state; never the token). The card's waiting, asked
+    again and again while it is open, is said once a minute at most."""
+    lines = []
+    ukai.on_call = lines.append
+    pair = _pair_asked(ukai)["pair"]
+    assert _claim(ukai, pair)[1]["state"] == "waiting"
+    assert _claim(ukai, pair)[1]["state"] == "waiting"                # (polled: not said again)
+    ukai.pairing.answer(pair, True)
+    token = _claim(ukai, pair)[1]["token"]
+    assert _ask(ukai, "POST", "/v1/echo", {"a": 1}, token=token)[0] == 200
+    assert _ask(ukai, "POST", "/v1/echo", {"a": 1}, token="W" * 32)[0] == 401
+    claim = "ukai GET /v1/pair/(%s)" % up.PAIR_ID
+    assert lines == ["ukai POST /v1/pair → 200 · Ukai 1.0.0", f"{claim} → 200 · waiting", f"{claim} → 200 · allowed",
+                     "ukai POST /v1/echo → 200", "ukai POST /v1/echo → 401 refused"]
+    assert not any(pair in line or token in line for line in lines)
+
+
+def test_a_claim_that_crashes_is_logged_by_its_route_name_never_its_pairing_id(ukai, monkeypatch):
+    """A route's bug goes to the log through `on_error`: with the path, a claim's crash wrote the pairing's id (a
+    secret: whoever holds it takes the token after the Allow) into the log a Send report carries."""
+    pair = _pair_asked(ukai)["pair"]
+    ukai.pairing.answer(pair, True)
+    monkeypatch.setattr(ukai.pairing, "_write", lambda kept: 1 / 0)        # (not an OSError: the route's own bug)
+    status, got = _claim(ukai, pair)
+    assert status == 503 and got["kind"] == "crashed"
+    assert [p for p, _e in ukai.errors] == ["GET /v1/pair/(%s)" % up.PAIR_ID]
+    assert not any(pair in str(p) or pair in repr(e) for p, e in ukai.errors)

@@ -39,6 +39,10 @@ function say(text, cls, hint) {
 // the icon's mark. `statsHeard(stats or null)`: the box below hears it — its Send goes once the video is in Surasura.
 let statsAgain = null; // while Surasura is still bringing the video in or counting it: the line asks again
 let statsHeard = () => {};
+// The score before Send (CONTRACT.md v10, popup/score.js): `scoreLine(stats)` draws the line for a video not in Surasura
+// in place of "Not in Surasura" (null where no score can be: no video, no subtitles yet); `scoreNow` the score running;
+// `studyMake()` ▶ Study this now for the line of a video in Surasura whose figures say it can open.
+let scoreLine = null, scoreNow = null, studyMake = null, studyIn = null;
 const STATS_AGAIN_MS = 10000;
 let statsAsk = 0; // only the latest ask's answer is drawn (a slow one never undoes a newer)
 async function showStats() {
@@ -48,11 +52,19 @@ async function showStats() {
   let r = null;
   try { r = await toBackground({ type: 'stats', tabId: tab.id, url: tab.url, fresh: true }, 8000); } catch (e) { /* nothing shown */ }
   if (mine !== statsAsk) return;
-  if (!r || r.status !== 'ok') { box.hidden = true; statsHeard(null); return; }
+  if (!r || r.status !== 'ok') {
+    statsHeard(null);
+    // Surasura not running, where a score would be: said, so the line's absence isn't a mystery (no ▶)
+    if (r && r.status === 'offline' && scoreLine) drawScoreLine(box, self.UkaiStats.scoreParts({ status: 'offline' }, {}), null);
+    else box.hidden = true;
+    return;
+  }
   const s = r.stats;
   statsHeard(s);
   const p = document.createElement('p');
   p.className = 'line';
+  if (!s.in_library && !s.removed && scoreLine) return scoreLine(s); // (it draws the box)
+  if (scoreNow) scoreNow.stop(); // in Surasura now (sent meanwhile): its own line is the figure
   if (!s.in_library && !s.removed) {
     p.className = 'line muted';
     p.append(Object.assign(document.createElement('span'), { textContent: 'Not in Surasura' }));
@@ -71,7 +83,9 @@ async function showStats() {
     p.append(words, Q.mark(P.hint));
     if (P.pending) statsAgain = setTimeout(() => { if (alive()) showStats(); }, STATS_AGAIN_MS);
   }
-  box.replaceChildren(p);
+  // ▶ Study this now under the line of a video in Surasura (its figures say it can open; an older Surasura never does)
+  if (s.study === true && studyMake && !(studyIn && studyIn.gone)) studyIn = studyIn || studyMake();
+  box.replaceChildren(p, ...(s.study === true && studyIn && !studyIn.gone ? [studyIn] : []));
   box.hidden = false;
 }
 
@@ -128,6 +142,27 @@ async function init() {
     if (inLib && titleWarn) $('msg').hidden = true;
   };
   statsHeard = (s) => { inLib = !!(s && s.in_library); fit(); };
+  const v = self.UkaiStats.videoOf(tab.url || '');
+  if (v) {
+    // the score of the chosen track, scored again when another is picked (Surasura keeps each); ▶ beside Send
+    const study = makeStudy({ tab, site: v.site, id: v.id, say, open: alive });
+    study.hidden = true;
+    $('sendParts').appendChild(study);
+    studyMake = () => makeStudy({ tab, site: v.site, id: v.id, say, open: alive });
+    let scoredFor = null, lastS = null;
+    scoreLine = (s) => {
+      lastS = s;
+      const key = s.language + '|' + $('track').value;
+      if (scoreNow && scoredFor === key) return scoreNow.redraw();
+      if (scoreNow) scoreNow.stop();
+      scoredFor = key;
+      scoreNow = makeScore({ box: $('stats'), tab, site: v.site, id: v.id, language: s.language, open: alive,
+        title: () => $('title').value || st.docTitle || '', text: trackText,
+        study: (on) => { study.hidden = !on || !!study.gone; } });
+      scoreNow.run();
+    };
+    $('track').onchange = () => { if (lastS && !inLib) scoreLine(lastS); };
+  }
   showStats();
   // his episode: sending it comes first; the mining box (episodes waiting, the last run) goes under the form
   if (!(mining && mining.own)) $('main').after($('mining'));
@@ -164,6 +199,17 @@ async function init() {
     titleWarn = true;
   }
   $('send').onclick = send;
+}
+
+// The chosen track's cues, for the score: only a track in the open library's language (`lang`)
+async function trackText(lang) {
+  const track = st.tracks.find((t) => t.key === $('track').value);
+  if (!track || track.language !== lang) return { status: 'notrack' };
+  const r = await chrome.tabs.sendMessage(tab.id, { type: 'getCues', key: track.key }).catch(() => null);
+  const cues = r && Array.isArray(r.cues) ? r.cues : [];
+  if (!cues.length) return { status: 'notrack' };
+  // (`partial`: Ukai can't tell yet whether a Disney+ track is still filling; it sends what Send would send)
+  return { cues, asr: false, partial: false, source: 'page', rung: null };
 }
 
 async function send() {
@@ -276,7 +322,11 @@ async function initYoutube() {
         if (!tickRow.hidden) return;
       }
       say(...words);
-      if (r.status === 'ok') { $('stats').hidden = true; b.sent = true; draw(); } // on its way: never "Not in Surasura" meanwhile
+      if (r.status === 'ok') { // on its way: never "Not in Surasura" (nor a score) meanwhile
+        if (scoreNow) scoreNow.stop();
+        studyOn = false;
+        $('stats').hidden = true; b.sent = true; draw();
+      }
     };
     box.appendChild(b);
     return b;
@@ -295,6 +345,7 @@ async function initYoutube() {
     if (r.status === 'ok') {
       risk = r;
       if (r.ticked) chrome.runtime.sendMessage({ type: 'riskTicked' }).catch(() => {}); // refused adds asked again
+      if (r.ticked && scoreNow) scoreNow.again(); // the score that waited on the tick (state ③) comes by itself
     } else {
       tick.checked = !tick.checked;
       if (r.status === 'badtoken') self.ukaiPair.need();
@@ -327,6 +378,24 @@ async function initYoutube() {
     };
     box.appendChild(back);
   }
+  // ▶ Study this now beside Send, once the score says it can open (popup/score.js)
+  const vid = l.video ? new URL(l.video).searchParams.get('v') : null;
+  let studyOn = false;
+  const study = vid ? makeStudy({ tab, site: 'youtube', id: vid, say, open: alive }) : null;
+  if (study) box.appendChild(study);
+  if (vid) {
+    studyMake = () => makeStudy({ tab, site: 'youtube', id: vid, say, open: alive });
+    scoreLine = (s) => {
+      if (scoreNow && scoreNow.language === s.language) return scoreNow.redraw();
+      if (scoreNow) scoreNow.stop();
+      scoreNow = makeScore({ box: $('stats'), tab, site: 'youtube', id: vid, language: s.language, open: alive,
+        title: () => String(tab.title || '').replace(/\s*-\s*YouTube\s*$/, ''),
+        text: (lang, press) => youtubeText(tab, vid, lang, press, alive),
+        study: (on) => { studyOn = on; draw(); } });
+      scoreNow.language = s.language;
+      scoreNow.run();
+    };
+  }
   const playlist = l.playlist ? btn('Send the whole playlist', [l.playlist]) : null;
   let riskAsk = 0; // only the latest read applies (a set meanwhile makes it older)
   async function readRisk() {
@@ -356,8 +425,9 @@ async function initYoutube() {
     whyLine.hidden = !why;
     if (video) { video.hidden = blocked || inLib || canBack || !!video.sent; video.disabled = askTick; }
     if (back) back.hidden = !token || !canBack || !!back.sent;
+    if (study) study.hidden = !token || !studyOn || !!study.gone || inLib || canBack || !!(video && video.sent);
     if (playlist) { playlist.hidden = blocked || !!playlist.sent; playlist.disabled = askTick; }
-    box.hidden = [tickRow, whyLine, video, back, playlist].every((x) => !x || x.hidden);
+    box.hidden = [tickRow, whyLine, video, back, study, playlist].every((x) => !x || x.hidden);
     // the first button shown is the main one (the accent), also when this video's went
     const first = [video, back, playlist].find((b) => b && !b.hidden);
     for (const b of [video, back, playlist]) if (b) b.className = b === first ? 'primary' : '';

@@ -86,6 +86,9 @@ STILL_ADDING = "its transcript is still coming: send it again later"
 KEPT_BRIEF = "in Removed: watched too briefly to bring back"
 PUT_BACK_LABEL = "鵜 Watched {minutes} min or more: {title} put back"      # (PROVISIONAL)
 AUTO_OFF = "Add YouTube videos I open is off in Surasura's Settings."             # (PROVISIONAL)
+# YouTube's bot check holds every download (FIX-PKMRZK): the hold's own sentence (`youtube_hold.words`, the one every
+# YouTube path says), then this — the downloader keeps no queue for the hold's end (PROVISIONAL)
+HELD_NOT_KEPT = "Surasura keeps nothing for then: send it again after."
 # ↩ Put back from Ukai (UKAI-FOLLOW, contract 9; Sonic's yes 2026-12-17): the Put back's label in the bar and its Undo,
 # and the 409's words for a video in no Removed (PROVISIONAL)
 PUT_BACK_ASKED = "鵜 ↩ Put back from Ukai: {title}"
@@ -291,17 +294,29 @@ def _downloader_here():
         return False
 
 
-def refused(values):
-    """Why the links aren't taken (the 409's words), or None: the downloader is here, on and its risk tick given —
-    never past the tick. A downloader whose own words can't load (`risk_words`) reads as absent too: Ukai can't show
-    its tick, nor take it back, so it takes no links on it (UKAI-TIDY gates, R14)."""
+def hold_words():
+    """While YouTube's bot check holds every YouTube download (the downloader's own record, `app.youtube_hold`): its
+    sentence, with when it ends, and HELD_NOT_KEPT; else None (a record that can't be read is no hold, as there)."""
+    try:
+        from app import youtube_hold
+        until = youtube_hold.held()
+        return None if until is None else f"{youtube_hold.words(until)} {HELD_NOT_KEPT}"
+    except Exception:
+        return None
+
+
+def refused(values, hold=True):
+    """Why the links aren't taken (the 409's words), or None: the downloader is here, on, its risk tick given and no
+    bot-check hold running (`hold_words`: Ukai shows its words in Send's place, FIX-PKMRZK; `hold=False` leaves the
+    hold to the caller) — never past the tick. A downloader whose own words can't load (`risk_words`) reads as absent
+    too: Ukai can't show its tick, nor take it back, so it takes no links on it (UKAI-TIDY gates, R14)."""
     if not _downloader_here() or risk_words() is None:
         return ABSENT
     if not values.get("enable_youtube_transcripts"):
         return OFF
     if values.get("youtube_risk_acknowledged") is not True:
         return TICK
-    return None
+    return hold_words() if hold else None
 
 
 class LinkRuns:
@@ -376,10 +391,16 @@ def route(writer, settings, start, runs=None):
                 raise Bad("an automatic add is one video's watch link")
         except Bad as e:
             raise door.RouteError(str(e), "body", 400) from None
+        call.note = ("auto · " if auto else "") + "videos " + ",".join(watch_id(url) or "list" for url in urls[:5]) \
+            + (f" +{len(urls) - 5}" if len(urls) > 5 else "")      # (the log line's: video ids only)
         values = {} if start is None else settings()
-        why = ABSENT if start is None else refused(values)
+        why = ABSENT if start is None else refused(values, hold=False)
         if not why and auto and values.get("ukai_youtube_add") == "off":   # his Off here holds, whatever Ukai heard
             why = AUTO_OFF
+        if not why:                                 # the bot-check hold, read once: his Send is refused with it; Ukai's
+            why = hold_words()                      # automatic add is busy, so it asks again at the next open (a 409
+            if why and auto:                        # would skip the video a day), nothing run meanwhile
+                raise door.RouteError(why, "busy", 503)
         if why:                                     # (`risk`: the tick alone is missing — a v8 Ukai offers it in place)
             raise door.RouteError(why, "risk" if why == TICK else "refused", 409)
         held = writer()

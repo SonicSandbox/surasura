@@ -430,6 +430,7 @@ MOTION = MappingProxyType({
     "press-glint": 2400,                 # round 8 row 45: the known count's glint running along its underline once
     "phase-fade": 260,                   # the phase strip: a circle's done tick fading back to dim (after its 2 s)
     "help-clip": 1000,                   # help cards: the clip player's loop on the clock (it swaps at its frames' own times)
+    "stats-breathe": 3600,               # Stats round 3: the next milestone's halo, 55 → 100 → 55 % (still under reduced)
     "pad-flash": 320,                    # the sort screen: a pad key flashing as its key is pressed (Mado-P)
     "mark-flap": 2800,                   # setup's load screen: the mark's wings, one slow beat down and up again
     "tooltip-delay": 380, "tooltip-again": 60,
@@ -812,6 +813,42 @@ SIZES.update({
     "settings-toggle-gem": 24.5,             # the toggle's gem: 28 (its tablet: `settings-toggle-w` / `-h`)
     "settings-card-picture-w": 282,          # the card picture: 324
     "settings-help-ring": 16.5,              # the ? beside a question: 19
+})
+# The Stats tab (STATS-ADAPT, 2026-12-17; its design: TheForge tracks/window/work/stats-adapt/DESIGN.md § 3): Settings'
+# roomy frame, and a slab's picture beside its rows until the column is too narrow for both (then stacked).
+SIZES.update({
+    "stats-side-w": 261,                     # a slab's rows beside its picture: 300
+    "stats-stack-at": 713,                   # under this column width the picture and its rows stack: 820
+    "stats-chart-h": 174,                    # a chart's bars or line: 200
+    "stats-panel-w": 240,                    # Media's picked title, beside its table: 276
+    "stats-table-row": 48.5,                 # a Media row: 56
+    "stats-ring": 130,                       # Achievements' ring: 150
+    "stats-cell": 29.5,                      # a day of Piyo's five weeks: 34
+    "stats-stone": 15.5,                     # a skill's or a badge's stone: 18
+    # Round 2 (DESIGN2.md § 6): the board of six tiles, its rail, the record.
+    "stats-board": 1009,                     # the board's column: 1,160
+    "stats-tile-w": 244.5,                   # a small tile (Titles, Hours, Words & cards, Piyo): 281 × 180
+    "stats-tile-h": 143.5,                   # (165: the window's view is 626 px at 1280 × 800, not the design's 653)
+    "stats-tile-pic": 36.5,                  # a small tile's picture: 42
+    "stats-tile-hero": 156.5,                # How far's tile, a floor: 180 (round 3: its content sets it, ≈ 214)
+    "stats-board-chart": 80,                 # its chart: 92 (round 3, the board in one screen; 104 in round 2)
+    "stats-strip": 87,                       # the milestone's tile: at least 100 (round 3: the road sets it)
+    "stats-ring-small": 55.5,                # the strip's ring: 64
+    "stats-road-small": 19,                  # the strip's road stones: 22
+    "stats-rail": 41.5,                      # the rail a detail opens under: 48
+    "stats-record-row": 38.5,                # a month of the record: 44
+    "stats-record-stone": 15.5,              # its stone: 18
+    "stats-reflow": 869.5,
+    # round 3 (DESIGN3.md): the road's arc round the next stone (board / pane), its stones, steps and width bands
+    "stats-road-next": 55.5, "stats-road-next-big": 62.5, "stats-road-halo": 9,
+    "stats-road-stone": 15.5, "stats-road-stone-2": 22.5, "stats-road-stone-3": 19,
+    "stats-road-step": 45, "stats-road-step-mid": 31.5, "stats-road-step-small": 21,
+    "stats-road-band-wide": 782.5, "stats-road-band-mid": 608.5, "stats-road-band-small": 348,
+    "stats-road-plus": 35, "stats-road-next-cell": 313,
+    "stats-road-goal": 28, "stats-road-goal-big": 31.5,                         # a goal title's cover on the road: 32 / 36
+    "stats-cover-w": 62.5, "stats-cover-h": 94, "stats-cover-gap": 10.5,
+    "stats-cover-tile-w": 24.5, "stats-cover-tile-h": 36.5,
+    "stats-cover-narrow-at": 487, "stats-cover-small-at": 348,                   # under this column width the small tiles go two by two: 1,000
 })
 SPACING.update({
     "settings-column-gap": 29.5,             # the list → the column: 34

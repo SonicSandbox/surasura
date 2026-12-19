@@ -9,6 +9,10 @@
   /* the season walk stays a plain button beside Send (its own box since the send's parts are wrapped) */
   #found > #seasonBtn{background:var(--raised);border-color:var(--line-hi);color:var(--ink)}
   #found > #seasonBtn:hover{background:var(--raised);border-color:var(--accent)}
+  /* ▶ Study this now: a plain button beside Send, never the accent of a first button; the score's 📊 press, small */
+  button.study{background:var(--raised);border-color:var(--line-hi);color:var(--ink)}
+  button.study:hover{background:var(--raised);border-color:var(--accent)}
+  #stats button.score-press{margin:0;padding:3px 10px}
 </style>
 <div class="brand"><img src="../icons/icon-32.png" alt=""><i>鵜</i><b>Ukai</b><span>to Surasura</span><button id="opts" class="icon" data-hint="Settings" aria-label="Settings">⚙</button></div>
 <div class="page">
@@ -41,6 +45,8 @@
 <script src="../src/stats.js"></script>
 <script src="../src/hosts.js"></script>
 <script src="../src/auto.js"></script>
+<script src="../src/yt_captions.js"></script>
 <script src="pair.js"></script>
 <script src="mining.js"></script>
+<script src="score.js"></script>
 <script src="popup.js"></script>

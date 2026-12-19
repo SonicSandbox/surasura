@@ -68,6 +68,35 @@ def test_the_header_holds_the_mark_the_wordmark_and_the_language_and_no_dead_but
     assert window.wordmark.sizeHint().width() > 0
 
 
+def _opened(qapp, services):
+    win = shell.open_window(qapp, services)
+    win.show()
+    QApplication.processEvents()
+    return win
+
+
+def test_a_preview_build_carries_its_fire_chip_after_the_name_and_no_other_build_does(qapp, services, monkeypatch):
+    """BETA-CHANNEL (Sonic 2026-12-18, OPEN 62 d): a 🔥 preview (`<published>.<n>`) says so in the header, `🔥 .N`
+    after the name, its version in the tooltip; a release, a beta or an odd version makes no widget at all."""
+    from PyQt6.QtWidgets import QLabel
+    assert [shell.preview_number(v) for v in ("3.0.29.1", "3.0.29.12", "3.0.29", "3.0.30", "alpha7", "3.0.x.1",
+                                              "3.0.29.1.2", "")] == ["1", "12", "", "", "", "", "", ""]
+    for version, text in (("3.0.29", None), ("3.0.29.2", "🔥 .2")):
+        monkeypatch.setattr("app.__version__", version)
+        win = _opened(qapp, services)
+        try:
+            chip = win.findChild(QLabel, "previewchip")
+            if text is None:
+                assert win.preview_chip is None and chip is None
+                continue
+            assert chip is win.preview_chip and chip.text() == text and chip.isVisible()
+            assert version in chip.toolTip()
+            name = win.wordmark.mapTo(win, win.wordmark.rect().topRight()).x()
+            assert chip.mapTo(win, chip.rect().topLeft()).x() > name          # after the name, never over it
+        finally:
+            win.close()
+
+
 def test_the_tabs_switch_pages_and_needs_you_is_hidden_while_nothing_waits(window):
     assert window.current_tab() == "current"
     assert window.tab_buttons["needs"].isHidden()

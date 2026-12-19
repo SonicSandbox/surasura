@@ -285,22 +285,22 @@ def test_reveal_search_and_the_fold_work_inside_a_beside_and_a_grid_chapter(qapp
 
 
 def test_a_row_hidden_in_the_grid_closes_its_gap_in_order(qapp, journey_word):
-    """*Updates* Off hides *Motion* (the test's `when`, `_roomy`): the row after it moves up a cell, still in catalog
-    order two to a line; *Tell me* again, it is back in its cell."""
+    """*Updates* Off hides *Motion* (the test's `when`, `_roomy`) and 🧪 *Test versions* (shown while the check is on):
+    the row after them moves up, still in catalog order two to a line; *Tell me* again, they are back in their cells."""
     page, store = journey_word((1600, 760))
     try:
         app = page.slabs["app"]
-        ids = ["text_size", "updates", "app_motion", "telemetry_enabled"]
-        assert [w.row.id for w in app.main_flowed][:4] == ids
+        ids = ["text_size", "updates", "update_test_versions", "app_motion", "telemetry_enabled"]
+        assert [w.row.id for w in app.main_flowed][:5] == ids
         updates_choice = page.rows["updates"].controls[0]
         change(updates_choice, "off")
         wc.settle()
-        assert "app_motion" not in [w.row.id for w in app.main_flowed]
+        assert not {"app_motion", "update_test_versions"} & {w.row.id for w in app.main_flowed}
         assert page.rows["telemetry_enabled"].x() == page.rows["text_size"].x()    # third in sight: line 2, left
         assert page.rows["telemetry_enabled"].y() > page.rows["text_size"].y()
         change(updates_choice, "tell")
         wc.settle()
-        assert [w.row.id for w in app.main_flowed][:4] == ids
+        assert [w.row.id for w in app.main_flowed][:5] == ids
     finally:
         page.close()
         page.deleteLater()

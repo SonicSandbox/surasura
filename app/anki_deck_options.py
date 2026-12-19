@@ -19,7 +19,8 @@ reads it back, the whole group compared (`_moved`): an option Anki's save droppe
 as done. A deck's own *This deck* / *Today only* limit wins over the group's number and can't be read: the
 confirmation and the success line say it still applies (`OWN_LIMIT`). A shared options group changes for every deck
 using it; AnkiConnect's `getDeckConfig` doesn't say how many do, so the confirmation says it conditionally
-(`shared_with` is None).
+(`shared_with` is None). C2 (FRICTION-SETTINGS): the read counts the decks using the group (`_sharing`, one `multi`);
+a group only this deck uses is written without the question, its toast's Undo putting the old number back.
 
 Qt-free and Tk-free; never raises past a plain-words answer.
 """
@@ -104,10 +105,35 @@ def read_new_per_day(settings, deck):
     deck = str(deck or "").strip()
     if not deck:
         return "Choose Junban's deck first: New cards a day is that deck's option in Anki."
-    config, problem = _read(anki_connect.address(settings), deck)
+    url = anki_connect.address(settings)
+    config, problem = _read(url, deck)
     if problem:
         return problem
-    return Reading(_per_day(config), deck, str(config.get("name") or ""), None)
+    return Reading(_per_day(config), deck, str(config.get("name") or ""), _sharing(url, config))
+
+
+def _sharing(url, config):
+    """C2 (FRICTION-SETTINGS): how many decks use `config`'s options group — every deck's `getDeckConfig` in one
+    `multi` (one round trip), counted by the group's id — or None when Anki doesn't say (no id, a failed read): the
+    confirmation then asks as before. Never raises."""
+    group = config.get("id") if isinstance(config, dict) else None
+    if group is None or isinstance(group, bool):
+        return None
+    try:
+        names = anki_connect.deck_names(url)
+        replies = anki_connect.multi([{"action": "getDeckConfig", "params": {"deck": name}} for name in names], url,
+                                     timeout=TIMEOUT)
+    except anki_connect.AnkiError:
+        return None
+    if len(replies) != len(names):
+        return None
+    shared = 0
+    for reply in replies:
+        got = reply.get("result") if isinstance(reply, dict) else None
+        if not isinstance(got, dict) or (isinstance(reply, dict) and reply.get("error")):
+            return None                         # one deck not read: never a "just this deck" that isn't sure
+        shared += got.get("id") == group
+    return shared or None
 
 
 def confirmation(reading, value):

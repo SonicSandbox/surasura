@@ -157,6 +157,13 @@ class _Gate:
 
 
 @pytest.fixture(autouse=True)
+def _no_anki_seen(monkeypatch):
+    # UXC 4: the window's look asks whether an Anki runs when nothing answers — this PC's own Anki never steers a test
+    from app import ankiconnect_addon
+    monkeypatch.setattr(ankiconnect_addon, "running", lambda: False)
+
+
+@pytest.fixture(autouse=True)
 def _gates_closed(monkeypatch):
     # Asks for monkeypatch first, so the fakes are undone only after every gate of the test was closed (after `main`).
     yield
@@ -1087,3 +1094,45 @@ def test_b13_a_line_the_session_look_says_from_its_own_thread_reaches_the_bottom
     finally:
         windows.say_in_bar = real
     assert threads == [True], "painted on the window's thread (the Relay), never the look's (review F-11)"
+
+
+
+# --- FRICTION-SETTINGS UXC 4 (PROVISIONAL): Settings' connection part, in the Anki window -------------------------- #
+def test_anki_open_without_ankiconnect_shows_the_add_on_steps_never_isnt_running(main, monkeypatch):
+    # Anki on screen, AnkiConnect missing: the window said "Anki isn't running … press ⟳" — the opposite of what the
+    # learner sees. Now: the add-on's steps (Settings' and the wizard's one rule, `needs_addon`), and it looks by itself
+    from app import ankiconnect_addon
+    monkeypatch.setattr(ankiconnect_addon, "running", lambda: True)
+    monkeypatch.setattr("urllib.request.urlopen", FakeAnki(offline=True))
+    _choose(main)
+    w = _open(main)
+    assert w.state.text() == strings.ANKI_STATE_CLOSED and w.status.text() != strings.ANKI_CLOSED_LINE
+    assert w.addon_steps._want and not w.btn_open_anki.isVisibleTo(w)
+    assert w.watch.armed and w.watch.seen is True                      # it checks again by itself
+
+
+def test_anki_closed_offers_open_anki_which_starts_it_off_the_windows_thread(main, monkeypatch):
+    import threading
+    from app.connect import open_anki
+    monkeypatch.setattr("urllib.request.urlopen", FakeAnki(offline=True))
+    calls = []
+    monkeypatch.setattr(open_anki, "for_you", lambda settings=None, after=None: (
+        calls.append(threading.current_thread() is not threading.main_thread()), True)[1])
+    armed = []
+    real_arm = QAW.addon_steps.Watch.arm
+    monkeypatch.setattr(QAW.addon_steps.Watch, "arm", lambda self, on, seen=None: (armed.append((on, seen)),
+                                                                                    real_arm(self, on, seen))[1])
+    _choose(main)
+    w = _open(main)
+    assert w.status.text() == strings.ANKI_CLOSED_LINE and "⟳" not in strings.ANKI_CLOSED_LINE
+    assert w.btn_open_anki.isVisibleTo(w) and w.btn_open_anki.toolTip() and not w.addon_steps._want
+    assert armed[-1] == (True, False), "it looks again by itself, an Anki opened too"
+    w.btn_open_anki.click()
+    assert wait_until(lambda: calls == [True], 5)
+
+
+def test_connected_shows_neither_the_steps_nor_open_anki_and_stops_looking(main, anki):
+    _choose(main)
+    w = _open(main)
+    assert w.state.text() == strings.ANKI_STATE_CONNECTED
+    assert not w.addon_steps._want and not w.btn_open_anki.isVisibleTo(w) and not w.watch.armed

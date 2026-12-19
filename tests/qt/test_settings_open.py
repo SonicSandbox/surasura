@@ -72,10 +72,10 @@ def test_a_link_to_a_section_builds_it_whole_in_the_turn_after_the_click_then_br
 
 def test_a_link_to_a_row_under_more_options_still_opens_its_fold_and_lands_on_it(qapp):
     page, _calls = _page()
-    assert page.reveal("anki_connect_url") is True              # (Ahead's More options: S2)
+    assert page.reveal("connect_trust_timing") is True          # (Ahead's More options: S2)
     assert wait_until(lambda: page._section_built("ahead"), 20)
     QApplication.processEvents()
-    assert "ahead" in page.folds() and page.rows["anki_connect_url"].isVisibleTo(page)
+    assert "ahead" in page.folds() and page.rows["connect_trust_timing"].isVisibleTo(page)
     assert wait_until(lambda: page.built, 20)
     page.close()
 

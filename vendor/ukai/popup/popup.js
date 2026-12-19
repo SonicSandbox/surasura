@@ -117,11 +117,13 @@ async function showStats() {
 
 // UKAI-WATCH-FIRST (CONTRACT.md v13): the 🏁 line of a YouTube video he opened with ▶ Study this now — its finish to
 // come, taken, or waiting for Surasura (kept a week, src/yt_finish.js `stateOf`). None for a video not studied, when
-// his setting is off (hello's `watch_first`) or Surasura took it as off, or for a Surasura before 13. PROVISIONAL words.
+// his setting is off (hello's `watch_first`) or Surasura took it as off, or for a Surasura before 13. PROVISIONAL words:
+// a studied video ends ✓ Done, so its line says ✓ Done; 🏁 Finished stays for a video that lands in Finished (the
+// lead's lean, 12-19).
 const FINISH = {
   studied: ['▶ Studied · 🏁 finish it: its cards go first', 'When you watch it to the end, Surasura marks it ✓ Done and puts its cards first in Anki.'],
-  done: ['🏁 Finished · ✓ Done · cards first in Anki', 'Undo in Surasura.'],
-  waiting: ['🏁 Finished · waiting for Surasura', 'Surasura does it when it opens (kept a week).'],
+  done: ['✓ Done · cards first', 'Its cards go first in Anki. Undo in Surasura.'],
+  waiting: ['⏳ ✓ Done · waiting for Surasura', 'Surasura does it when it opens (kept a week).'],
 };
 async function finishLine() {
   const url = self.SurasuraYoutube.parse(tab.url).video;

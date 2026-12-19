@@ -694,7 +694,7 @@ ROWS = {
     "ukai_watch_first": ("🏁 Finished a video you studied? Its cards first",
                          "When you watch a video you opened with ▶ Study this now to its end, Surasura marks it ✓ Done "
                          "and puts its cards first in Anki. Undo in Surasura.",
-                         "A studied video watched to its end: ✓ Done, its cards first in Anki",
+                         "▶-studied video ends → ✓ Done, its cards first",
                          "ukai watch first finished studied study this now cards first pin anki done end"),
     "practice_ai": ("Practice with your AI",
                     "Your AI quizzes you. What it's told goes to that AI's company.",

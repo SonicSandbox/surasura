@@ -2833,7 +2833,7 @@ ITEM_EP_MINE_NEW = ("⛏ Mine these {n}", "● {n} new since you pre-studied {ep
                     "new words'")                    # (PROVISIONAL; on a mined part it is *Mine the new words* too)
 ITEM_EP_MINING = "⛏ Mining {n} new from {ep}…"                       # at the press: pending
 ITEM_EP_MINED = {"asked": "⛏ {n} new from {ep}: cards on their way", "none": "⛏ Nothing new waits in {ep}",
-                 "later": "⛏ {n} new from {ep}: gone through · cards when Connect mines it"}   # (no job queued now)
+                 "later": "⛏ {n} new from {ep}: gone through · cards when it’s mined"}   # (no job queued now)
 ITEM_EP_MINE_FAILED = "⛏ Couldn't mine the new words of {ep}: try again in a moment"
 ROWS_STONE_PRE_NAMES = "✧ Pre-studied: {names}"            # a cut group's, the ore's or a Finished row's hover
 ROWS_STONE_PRE_JOIN = " · "

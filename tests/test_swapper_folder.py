@@ -223,6 +223,43 @@ def test_a_stage_beside_a_leftover_swaps_in_like_any_other(tmp_path, monkeypatch
     assert os.path.isdir(os.path.join(updater.previous_root(), kit.OLD)), "Go back's kept version stays"
 
 
+def test_a_release_whose_templates_are_the_journey_folder_alone_checks_assembles_and_swaps(tmp_path, monkeypatch):
+    """WEBAPP-RETIRE (3.0.29): `templates/` now holds the journey's folder and no page at its top. The 2.x package check
+    (`updater.extract_and_validate` with no file list) wants a top-level `templates/*.html`, but a 3.x release never
+    reaches it: each file is checked by its own sha256 instead. So a 3.0.28-shaped install (the old page at the top of
+    its templates) takes a release carrying this tree's real `templates/` through the whole path — the signed check,
+    the assembly with its stage check, the swap and its proof — and the old page goes as a stale file."""
+    kit.isolate_registry(monkeypatch)
+    shipped = {}
+    for folder, _dirs, names in os.walk(os.path.join(PROJECT, "templates")):
+        for name in names:
+            full = os.path.join(folder, name)
+            rel = os.path.relpath(full, PROJECT).replace(os.sep, "/")
+            with open(full, "rb") as f:
+                shipped["_internal/" + rel] = f.read()
+    assert "_internal/templates/journey/page.html" in shipped
+    assert not [p for p in shipped if p.count("/") == 2], "nothing at the top of templates/: the shape under test"
+    new = {p: b for p, b in kit.program(kit.NEW).items() if not p.startswith("_internal/templates/")}
+    new.update(shipped)
+    old = kit.old_program()
+    old["_internal/templates/web_app.html"] = "<title>語彙の旅</title>\n".encode("utf-8")
+    root = kit.install(tmp_path, monkeypatch, files=old)
+    kit.build_release(tmp_path, monkeypatch, files=new)
+    legacy = []
+    monkeypatch.setattr(updater, "extract_and_validate", lambda *a, **k: legacy.append(a) or False)
+
+    info = update_checker.get_update_info()
+    assert info.format == 2 and info.signed and updater.can_auto_apply(info)
+    marker = updater.prepare_update(info)
+    assert kit.tree(marker["staged"]) == kit.digests(new), "the stage check passed: every file, its sha256"
+    code, result = _run(marker, kit.FakeOps(window=1))
+
+    assert code == 0 and result["status"] == "success" and result["to"] == kit.NEW
+    assert _program_part(kit.tree(root)) == kit.digests(new), "the installed templates are this tree's"
+    assert not (root / "_internal" / "templates" / "web_app.html").exists(), "the old page goes with the swap"
+    assert legacy == [], "the 2.x package check is never asked"
+
+
 def test_a_headless_swap_is_proven_by_its_files_and_command_line_alone(staged, monkeypatch):
     root, marker, _before = staged
     marker["window"] = False

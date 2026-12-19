@@ -440,7 +440,7 @@ def test_a_machine_track_lands_through_the_windows_own_thread_hop(lib, window, m
     asked = []
     monkeypatch.setattr(hearing.Gate, "wanted", lambda self: asked.append(threading.get_ident()) and False)
     monkeypatch.setattr(qt_youtube, "_on_window", _REAL_ON_WINDOW)
-    shell = QObject()
+    shell = QObject(QApplication.instance())        # (the window stands in: parented, deleted at the end)
     shell.services = window.shell.services
     assert _send(lib, captions_body("ja", asr=True))[1]["hear"] is True
     job, released = lib.started[0], []
@@ -450,9 +450,11 @@ def test_a_machine_track_lands_through_the_windows_own_thread_hop(lib, window, m
         QApplication.processEvents()
         time.sleep(0.01)
     main = threading.get_ident()
-    assert window.landed and released == [main] and asked and asked[0] != main
-    assert os.path.exists(page.place(lib.data_dir, job.rest[1])) and window.fetched == []
-    shell.deleteLater()
+    try:
+        assert window.landed and released == [main] and asked and asked[0] != main
+        assert os.path.exists(page.place(lib.data_dir, job.rest[1])) and window.fetched == []
+    finally:
+        shell.deleteLater()
 
 
 @pytest.mark.parametrize("case", ["other language", "too short", "partial", "numbers only"])

@@ -451,9 +451,10 @@ def route(writer, settings, start, runs=None):
 
 
 def _note(line):
+    """One line in the app's log, as the window's `applog` writes it (the door is no window: `path_utils` itself)."""
     try:
-        from app.qt import applog
-        applog.log("ukai", line)
+        from app import path_utils
+        path_utils.write_app_log(f"window (ukai): {line}")
     except Exception:
         pass
 

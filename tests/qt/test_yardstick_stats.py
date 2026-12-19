@@ -54,14 +54,15 @@ def test_a_chinese_board_has_no_jlpt_tile_nor_rail_entry(qapp):
 
 
 def test_the_headline_is_the_lowest_level_known_under_ninety_percent(qapp):
-    # Why: call 2 — N5 known at 95 % is done; N4 at 71 % is the level the learner is on. Words Surasura can't count
+    # Why: call 2 — N5 known at 95 % is done; N4 at 70 % (a hair under 71: a share shows rounded down, as every
+    # figure) is the level the learner is on. Words Surasura can't count
     # (apart) never pull a share down
     level, share = stats_board.jlpt_headline(LEVELS)
-    assert level[0] == "N4" and int(share * 100) == 71
+    assert level[0] == "N4" and int(share * 100) == 70
     board = stats_board.Board()
     board._tile_jlpt({"jlpt": LEVELS})
     fig, bars, state = board.small_parts["jlpt"]
-    assert fig.text() == "N4" and board.small_units["jlpt"].text() == "71 % you know"
+    assert fig.text() == "N4" and board.small_units["jlpt"].text() == "70 % you know"
     assert state.text() == "◌ 150 N4 words in your library" and bars.lit == "N4"
     done = [[name, 100, 100, 0, 0, 0, 3] for name in jlpt.LEVELS]
     assert stats_board.jlpt_headline(done)[0][0] == "N1", "every level known: the last one, never none"

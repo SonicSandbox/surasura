@@ -3017,6 +3017,8 @@ JLPT_NO_GENERATE = "Run a Generate to find the grammar in your content."
 JLPT_WAITING_HEAD = "Waiting in your content"
 JLPT_UNLOCKS = ("unlocks {clear} line · {files} title", "unlocks {clear} lines · {files} titles")
 JLPT_UNLOCKS_TIP = "Lines where you know every word: this grammar is the one new thing"
+# a grammar point's example line (marked) and, quieter, the title it is from (rich text)
+JLPT_EXAMPLE_LINE = "{line}&nbsp;&nbsp;<span style='color:{faint}'>{title}</span>"
 JLPT_PLAIN_TIP = "≈ also an ordinary word: counted only where it ends the line"
 JLPT_KNOW = "✓"
 JLPT_KNOW_TIP = "I know this\n• Moves it to Met"

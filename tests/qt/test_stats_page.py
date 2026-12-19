@@ -153,7 +153,7 @@ def test_the_tab_is_built_the_first_time_it_shows_and_draws_how_far(main, monkey
     assert main.stats_page is None, "never built on the first frame's path"
     page = _show(main)
     assert asked == [main.language]
-    assert page.figures == stats.plain(FIGURES)
+    assert {k: v for k, v in page.figures.items() if k != "jlpt"} == stats.plain(FIGURES)   # (+ the JLPT read's)
     assert page.eyebrow.text() == strings.STATS_YOUR.format(language=strings.LANGUAGE_NAMES[main.language])
     from app.qt.stats_board import greeting
     from app.services import achievements
@@ -183,6 +183,7 @@ def test_each_tile_shows_its_sections_one_figure(main, monkeypatch):
     page = _show(main)
     earned = sum(1 for a in page.sections["achievements"].all if a["earned"])
     assert {k: t.figure for k, t in page.board.tiles.items()} == {
+        "jlpt": "",                                                 # (no JLPT levels in these figures)
         "overview": strings.STATS_ANSWER["overview"].format(n="1,234"),
         "achievements": strings.STATS_ANSWER["achievements"].format(n=earned),
         "media": strings.STATS_ANSWER["media"][1].format(n="3"),
@@ -634,8 +635,8 @@ def test_a_tile_opens_its_section_under_the_rail_and_esc_back_and_close_give_the
     _answer(monkeypatch)
     page = _show(main)
     assert page.board.isVisible() and not page.rail.isVisible()
-    assert list(page.board.tiles) == list(stats_page.SECTIONS) == ["overview", "achievements", "media", "hours",
-                                                                   "words", "piyo"], "how far, then the milestone"
+    assert list(page.board.tiles) == list(stats_page.SECTIONS) == ["overview", "achievements", "jlpt", "media",
+                                                                   "hours", "words", "piyo"], "how far, then the milestone"
     page.board.tiles["hours"].click()
     assert page.open_key == "hours" and page.rail.isVisible() and not page.board.isVisible()
     assert page.sections["hours"].isVisible() and not page.sections["media"].isVisible()

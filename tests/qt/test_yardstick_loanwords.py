@@ -105,7 +105,7 @@ def test_setup_offers_the_loanword_sheet_on_its_known_words_page(qapp, library):
 
     from app.qt import first_run, shell
     from app.qt import wizard_strings as WS
-    from tests.qt.test_wizard import FakeApi, FakeMiner, miner_look
+    from tests.qt.test_wizard import FakeApi, FakeMiner, go_to, miner_look
     services = shell.Services()
     win = shell.open_window(qapp, services)
     win.resize(1280, 800)
@@ -113,8 +113,8 @@ def test_setup_offers_the_loanword_sheet_on_its_known_words_page(qapp, library):
     QApplication.processEvents()
     try:
         wiz = first_run.host(win, api=FakeApi(), miner=FakeMiner(miner_look("missing")))
-        QTest.mouseClick(wiz.btn_next, Qt.MouseButton.LeftButton)              # the language page → known words
-        assert wait_until(lambda: wiz.page.id == "known")
+        go_to(wiz, "known")                         # the language page (its pick) → the known words page
+        assert wiz.page.id == "known"
         page = wiz.page
         assert wiz.language == "ja" and page.loans.isVisible() and page.loans.text() == WS.KNOWN_LOANS
         assert not problems(page)[0]

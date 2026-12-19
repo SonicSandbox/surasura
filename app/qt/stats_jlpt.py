@@ -15,7 +15,7 @@ from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QFontMetrics, QPainter, QPen
 from PyQt6.QtWidgets import QButtonGroup, QHBoxLayout, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
-from app import theme
+from app import scrub, theme
 from app.qt import bridge, rows, strings
 from app.qt import stats_parts as parts
 from app.qt.stats_board import LevelBars, jlpt_headline
@@ -49,6 +49,12 @@ def mark_span(text, pattern):
             i = text.find(piece[:size], at)
             if i >= 0:
                 found = (i, i + size)
+                rest, after = piece[size:], text[i + size:i + size + 1]
+                # a verb said in another form: its stem's kana is the mark's too — する / くる's (ことにし|た), a
+                # godan ending's (てしまっ|た); never after a lone る (an ichidan stem ends before it: てみ|た)
+                if after and "\u3041" <= after <= "\u3096" and (len(rest) == 2 and rest in ("する", "くる")
+                                                                 or len(rest) == 1 and rest in "うくぐすつぬぶむ"):
+                    found = (i, i + size + 1)
                 break
         if found is None:
             return None
@@ -131,7 +137,7 @@ class WordGrid(QWidget):
                 ink = rows.c("ink-faint")
             p.drawRoundedRect(r, radius, radius)
             p.setPen(ink)
-            p.drawText(r, int(Qt.AlignmentFlag.AlignCenter), cell.word)
+            p.drawText(r, int(Qt.AlignmentFlag.AlignCenter), scrub.shown(cell.word))
         p.end()
 
 
@@ -174,8 +180,8 @@ class GrammarRow(QWidget):
                 escape(line[:span[0]]) + f'<span style="color:{amber}; text-decoration: underline;">'
                 + escape(line[span[0]:span[1]]) + "</span>" + escape(line[span[1]:]))
             title = os.path.splitext(os.path.basename(ex[0] or ""))[0]
-            self.example.setText(f"{shown}&nbsp;&nbsp;<span style='color:{rows.c('ink-faint').name()}'>"
-                                 f"{escape(title)}</span>")
+            self.example.setText(strings.JLPT_EXAMPLE_LINE.format(line=shown, faint=rows.c("ink-faint").name(),
+                                                                   title=escape(title)))
         parts.show(self.example, ex)
         text.addWidget(self.example)
         box.addLayout(text, 1)

@@ -452,7 +452,7 @@ def route(writer, settings, start, runs=None, kept=None):
     def again():
         """The hold has ended (`held.Held.fire`): each kept link of the open library's language through the same
         checks, once — one refused now (the switch turned off, in Removed, running) is dropped, said in the log.
-        -> False when no library or window can take them yet."""
+        -> False while links are still kept (no library or window yet, another language's library open)."""
         held = writer()
         if start is None or held is None:
             return False
@@ -466,7 +466,7 @@ def route(writer, settings, start, runs=None, kept=None):
                 _note(f"youtube {','.join(urls)[:200]}: kept through the hold, not run ({e})")
             except Exception as e:                  # (never the timer's end: the rest still go)
                 _note(f"youtube {','.join(urls)[:200]}: kept through the hold, not run ({e!r})")
-        return True
+        return not kept.kept()                      # (another language's links, or a take not written: looked at again)
     kept.go = again
     kept.arm()                                      # (links kept before a quit: their hold's end, armed again)
 

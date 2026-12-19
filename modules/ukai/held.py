@@ -103,7 +103,9 @@ class Held:
     def kept(self, video=None):
         """Whether links are kept (`video`: one of that video's watch links)."""
         from modules.ukai.youtube import watch_id
-        return any(video is None or any(watch_id(u) == video for u in e["urls"]) for e in self._read())
+        with self._lock:                            # (a write's replace onto a file open here fails on Windows)
+            links = self._read()
+        return any(video is None or any(watch_id(u) == video for u in e["urls"]) for e in links)
 
     def arm(self, delay=None):
         """The one timer: at the hold's end + AGAIN_S (`delay` seconds from now when given), `fire`. A timer armed

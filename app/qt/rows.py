@@ -916,6 +916,18 @@ def paint_diff(p, pct, tone, n_new, right, y_mid, dpr=1.0, new_faded=False):
                   align="right", dpr=dpr)
 
 
+def pct_width(dpr=1.0):
+    """The % slot's width (`paint_diff`'s and a Finished row's: the same tabular slot, so the figures line up)."""
+    return 4.6 * TEXT.metrics("diff", dpr=dpr).horizontalAdvance("0")
+
+
+def paint_pct(p, pct, tone, right, y_mid, dpr=1.0):
+    """FRICTION-WINDOW L1: a Finished row's *% known* alone, right-aligned at `right`, in the bands' inks."""
+    w = pct_width(dpr)
+    TEXT.draw(p, right - w, y_mid, strings.ROWS_PCT.format(pct=round(pct)), "diff", w, c(PCT_INK[tone]),
+              align="right", dpr=dpr)
+
+
 # --- the model ------------------------------------------------------------------------------------------------------ #
 class RowsModel(QAbstractListModel):
     """Entries `(kind, payload, lines_after)`; a refresh keeps the scroll place: the same keys → the payloads swapped
@@ -1253,6 +1265,11 @@ class RowDelegate(QStyledItemDelegate):
         except Exception:
             line = None                                  # (the hover never fails for its extra line)
         return tip if not line else f"{tip}\n{line}"
+
+    def _fin_pct_tip(self, row):
+        """FRICTION-WINDOW L1: a Finished row's % hover — the score shown, counted before it was finished."""
+        pct, _tone = view_rows.shown(row, self.score)
+        return strings.ROWS_FIN_PCT_TIP.format(pct=round(pct))
 
     def _hero_known(self, nxt):
         """Up next's score line (Kantan-B1's words; COMPREHENSION-1's sentences while `known_score` picks them and its
@@ -1768,6 +1785,9 @@ class RowDelegate(QStyledItemDelegate):
                 st_rect = None                         # Finished: only Mining… / ✓ N (words in its tip), no mark
             if st_rect is not None:
                 out.append(("status", st_rect, status_tip(payload.status), None))
+            pct_r = self.fin_pct_rect(payload, cols)        # FRICTION-WINDOW L1: what its % counts
+            if pct_r is not None:
+                out.append(("pct", pct_r, self._fin_pct_tip(payload), None))
             if payload.studying:
                 x0 = self.lead(kind, row_line.left())[2]
                 out.append(("studying", QRect(x0, row_line.center().y(), self._studying_w(), round(19 * f) + 4),
@@ -2814,9 +2834,19 @@ class RowDelegate(QStyledItemDelegate):
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRoundedRect(QRectF(r).adjusted(1, 1, -1, -1), radius, radius)
 
+    def fin_pct_rect(self, row, cols):
+        """FRICTION-WINDOW L1: a Finished row's % slot, just before its date (None with no % to show): the figure the
+        row was built with (`view_rows.finished_figure`), under the score `known_score` picks."""
+        pct, _tone = view_rows.shown(row, self.score)
+        if pct is None:
+            return None
+        w = math.ceil(pct_width())
+        d = cols["date"]
+        return QRect(d.left() - round(theme.SIZES["title-to-number"] * fz()) - w, d.top(), w, d.height())
+
     def _paint_row(self, p, kind, row, body, hovered, dpr, sheet=None):
         """A Finished row (today's layout, C-scope §2.3, painted by the same delegate as Current's): its cover, its title
-        over its one line, its date, and only Mining… / ✓ N of the statuses."""
+        over its one line, its % known (FRICTION-WINDOW L1), its date, and only Mining… / ✓ N of the statuses."""
         f = fz()
         h = round(theme.SIZES["row"] * f)
         line_r = QRect(body.left(), body.top(), body.width(), h)
@@ -2833,6 +2863,11 @@ class RowDelegate(QStyledItemDelegate):
             sheet.draw(p, QPointF(crect.right() - 1, crect.top() + 1), ("pre", "spark"))
         x = title_x
         cols = self.columns(line_r, kind)
+        pct_r = self.fin_pct_rect(row, cols) if kind == FINISHED else None        # FRICTION-WINDOW L1
+        if pct_r is not None:
+            cols["text_right"] = pct_r.left() - round(theme.SIZES["title-to-number"] * f)
+            pct, tone = view_rows.shown(row, self.score)
+            paint_pct(p, pct, tone, pct_r.right() + 1, line_r.center().y(), dpr)
         text_w = cols["text_right"] - x
         t_h = round(13.5 * f * 1.3)
         s_h = round(12 * f * 1.3)

@@ -583,11 +583,18 @@ def test_a_finished_title_the_plan_never_counted_shows_new_arrivals_estimate_of_
         got = stats.stats(plain, "youtube", YT, client=client)
         assert (got["in_library"], got["pct"], got["pending"], got["tier"]) == (True, None, stats.COUNTING, "graduated")
         assert client.asked == [(_path(run, run.yt), True)]
+        got = stats.stats(plain, "youtube", YT, client=client)      # (asked again before the answer: still counting)
+        assert (got["pct"], got["pending"]) == (None, stats.COUNTING) and len(client.asked) == 1
         client.tell({"known": 30, "counted": 40, "ks": None})
         got = stats.stats(plain, "youtube", YT, client=client)
         assert (got["pct"], got["new"], got["band"]) == (75, None, view_rows.pct_tone(75.0)) and "pending" not in got
         stats.stats(plain, "youtube", YT, client=client)
         assert len(client.asked) == 1                       # (kept: never asked again for the same file)
+        path = _path(run, run.yt)                           # (the file changed: its figure is asked again)
+        st = os.stat(path)
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 2_000_000_000))
+        got = stats.stats(plain, "youtube", YT, client=client)
+        assert got["pending"] == stats.COUNTING and len(client.asked) == 2
         monkeypatch.setattr(stats, "_FINISHED", stats.OrderedDict())
         failed = _Estimator()
         stats.stats(plain, "youtube", YT, client=failed)

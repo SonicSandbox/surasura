@@ -45,6 +45,10 @@ let statsHeard = () => {};
 let scoreLine = null, scoreNow = null, studyMake = null, studyIn = null;
 const STATS_AGAIN_MS = 10000;
 let statsAsk = 0; // only the latest ask's answer is drawn (a slow one never undoes a newer)
+// W5: after a YouTube Send, the line comes back by itself (Surasura's own `pending` line, then its %): until the run
+// has claimed the link, the line stays away (never "Not in Surasura" nor a score meanwhile) and asks again, a few times
+let sentAsks = 0;
+const SENT_MS = 1000, SENT_TRIES = 20;
 async function showStats() {
   if (statsAgain !== null) { clearTimeout(statsAgain); statsAgain = null; }
   const box = $('stats');
@@ -55,11 +59,19 @@ async function showStats() {
   if (!r || r.status !== 'ok') {
     statsHeard(null);
     // Surasura not running, where a score would be: said, so the line's absence isn't a mystery (no ▶)
-    if (r && r.status === 'offline' && scoreLine) drawScoreLine(box, self.UkaiStats.scoreParts({ status: 'offline' }, {}), null);
-    else box.hidden = true;
+    if (r && r.status === 'offline' && scoreLine) {
+      drawScoreLine(box, self.UkaiStats.scoreParts({ status: 'offline' }, {}), null);
+      statsAgain = setTimeout(function scoreAgain() { if (alive()) showStats(); }, self.UkaiStats.AGAIN_MS); // (W14: started meanwhile)
+    } else box.hidden = true;
     return;
   }
   const s = r.stats;
+  if (sentAsks > 0 && !s.in_library && !s.removed) {
+    box.hidden = true;
+    if (--sentAsks > 0) statsAgain = setTimeout(() => { if (alive()) showStats(); }, SENT_MS);
+    return;
+  }
+  sentAsks = 0;
   statsHeard(s);
   const p = document.createElement('p');
   p.className = 'line';
@@ -74,9 +86,12 @@ async function showStats() {
     // in his Removed: its figures still (a real watch brings it back, Surasura's rule), said first (PROVISIONAL words)
     const ok = P.removed ? Object.assign(document.createElement('span'), { className: 'removed', textContent: 'Removed' })
       : Object.assign(document.createElement('span'), { className: 'ok', textContent: '✓' });
-    ok.dataset.hint = P.removed ? 'In Surasura\'s Removed' : 'In Surasura';
+    ok.dataset.hint = P.where; // (W8: its tier; ANTICIPATE e: its % when it came in, when that moved)
     const words = document.createElement('span'); // (one item of the line's flex row: its spaces kept)
-    if (P.bare) words.append(ok, (P.removed ? '' : ' In Surasura') + (P.pending ? ' · ' + P.pending : '') + (P.cards ? ' · ' + P.cards : ''));
+    if (P.bare) {
+      words.append(ok, (P.removed ? '' : ' In Surasura') + (P.pending ? ' · ' + P.pending : P.finished ? ' · ' + self.UkaiStats.TIER.graduated : '') +
+        (P.cards ? ' · ' + P.cards : ''));
+    }
     else {
       const pct = Object.assign(document.createElement('b'), { className: 'band-' + P.band, textContent: P.pct });
       // *17 new ›*: the press that grows the popup with its words (popup/words.js, UKAI-POPUP)
@@ -93,9 +108,27 @@ async function showStats() {
   box.hidden = false;
 }
 
+// ✓ Known on a word of the *N new ›* list (ANTICIPATE a, CONTRACT.md v12): only with a Surasura that takes it
+function initMarks() {
+  const token = async () => (await chrome.storage.local.get('token').catch(() => ({}))).token || null;
+  const call = async (fn) => {
+    const t = await token();
+    if (!t) { self.ukaiPair.need(); return { status: 'badtoken' }; }
+    const r = await fn(t);
+    if (r.status === 'badtoken') self.ukaiPair.need();
+    return r;
+  };
+  self.UkaiWords.marker = {
+    ready: token().then((t) => (t ? D.hello(fetch) : null)).then((hi) => !!hi && hi.contract >= 12, () => false),
+    mark: (lang, word) => call((t) => D.markWord(t, lang, word, fetch)),
+    undo: (lang, id) => call((t) => D.undoMark(t, lang, id, fetch)),
+  };
+}
+
 async function init() {
   $('opts').onclick = () => chrome.runtime.openOptionsPage();
   [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  initMarks();
   self.ukaiPair = initPair();
   (async function queueLoop() { // the queue's line follows the background while the popup is open
     if (!alive()) return; // the extension was reloaded under this popup: nothing left to ask
@@ -123,7 +156,7 @@ async function init() {
   };
   if (!st) {
     const onSite = /:\/\/[^/]*(netflix\.com|disneyplus\.com)\//.test(tab.url || '');
-    if (!onSite) return none('▶ Open a Netflix or Disney+ episode', 'Start it with subtitles on, then open Ukai again.');
+    if (!onSite) return none('▶ Open a video', 'YouTube, Netflix or Disney+, with subtitles on.');
     none('↻ Reload this page for Ukai', 'It was open before Ukai was installed or reloaded, so Ukai can\'t read it yet. ' +
       'After the reload, start the video with subtitles on, then open Ukai again.');
     const b = document.createElement('button');
@@ -247,7 +280,10 @@ async function send() {
       say('✗ NOT kept: Ukai\'s waiting list is full. Start Surasura, then send again', 'bad');
     } else {
       if (r.status === 'added' || r.status === 'exists') showStats(); // ✓ now, its figures as Surasura has them
-      const [text, cls, hint] = WORDS[r.status];
+      const [said, cls, hint] = WORDS[r.status];
+      // W10: where it went, named as Surasura's window names it (`✓ Added · 🆕 New arrivals`)
+      const t = self.UkaiStats.tierName(r.tier);
+      const text = !t ? said : r.status === 'added' ? '✓ Added · ' + t : '✓ In Surasura · ' + t;
       say(text, cls, (hint ? hint + '\n' : '') + `${payload.title} · ${payload.language} · ${cues.length} cues · ` +
         (payload.cover ? 'cover sent' : 'no cover: ' + ((cv && cv.why) || 'unknown')));
     }
@@ -284,13 +320,22 @@ async function startSeason(m) {
   if (mining) mining.refresh(); // the running line and its Stop
 }
 
+// YouTube's wait (v12): one small ⏳ whose tip says it in a few words (Sonic 12-19: never the hold's sentence on screen)
+const HOLD_TIP = 'YouTube says wait: in by itself once it ends';
+function setHint(el, tip) { el.dataset.hint = tip; el.setAttribute('aria-label', tip); }
+function holdMark(tip) {
+  const m = Object.assign(document.createElement('span'), { className: 'hold', textContent: '⏳', tabIndex: 0 });
+  m.setAttribute('role', 'img');
+  if (tip) setHint(m, tip);
+  return m;
+}
+
 // The Send's line when its page's captions went (UKAI-CAPTIONS, spec §1.6; words PROVISIONAL)
 const CAPTION_WORDS = {
   manual: ['✓ Added to Surasura', 'ok', 'From this page\'s captions: nothing downloaded. In New arrivals.'],
   asr: ['✓ Added · 🤖 YouTube\'s captions', 'ok', 'YouTube\'s automatic captions. Surasura hears the video later when it can.'],
   hear: ['✓ Sent · 👂 heard first', 'ok', 'Surasura hears its words before it comes in.'],
 };
-const LANGUAGE_NAMES = { ja: 'Japanese', zh: 'Chinese' };
 
 // YouTube: only hands links to Surasura (POST /v1/youtube); nothing is recorded there. A button shows only when its
 // press can do something: paired (else the Connect box above is the one step), Surasura not refusing YouTube for a
@@ -318,9 +363,9 @@ async function initYoutube() {
       // "any more" only for a token Surasura refused (a 401 writes lostToken first); before any pairing: not yet
       const lost = r.status === 'badtoken' && !!(await chrome.storage.local.get('lostToken')).lostToken;
       const words = {
+        // (no explainer for a video whose page had no captions, nor for one kept through YouTube's wait: its ⏳ says it)
         ok: r.from === 'captions' ? (r.hear ? CAPTION_WORDS.hear : r.asr ? CAPTION_WORDS.asr : CAPTION_WORDS.manual)
-          : page.asked ? ['✓ Sent to Surasura', 'ok', 'This video has no ' + (LANGUAGE_NAMES[lineLanguage] || 'Japanese') +
-            ' captions on the page, so Surasura downloads them.']
+          : page.asked || r.held ? ['✓ Sent to Surasura', 'ok']
           : ['✓ Sent to Surasura', 'ok', 'It reads the ' + (urls[0].includes('/playlist') ? 'playlist' : 'video') +
           ' in the background; the videos arrive in New arrivals (a playlist can take a few minutes).'],
         // a second press while the first run goes on: Surasura answers 409, shown as `refused`
@@ -339,10 +384,12 @@ async function initYoutube() {
       }
       if (r.status === 'ok' && r.in) { b.sent = true; draw(); showStats(); return; } // in already: its episode line
       say(...words);
-      if (r.status === 'ok') { // on its way: never "Not in Surasura" (nor a score) meanwhile
+      if (r.status === 'ok' && r.held) $('msg').children[0].append(holdMark(holdTip())); // kept: in by itself after the wait
+      if (r.status === 'ok') { // on its way: never "Not in Surasura" (nor a score) meanwhile; its line comes back (W5)
         if (scoreNow) scoreNow.stop();
         studyOn = false;
         $('stats').hidden = true; b.sent = true; draw();
+        if (b === video) { sentAsks = SENT_TRIES; clearTimeout(statsAgain); statsAgain = setTimeout(() => { if (alive()) showStats(); }, SENT_MS); }
       }
     };
     box.appendChild(b);
@@ -354,6 +401,9 @@ async function initYoutube() {
   const tickRow = Object.assign(document.createElement('label'), { className: 'check' });
   const whyLine = Object.assign(document.createElement('p'), { className: 'line muted' });
   box.append(tickRow, whyLine);
+  // YouTube's wait (v12, the risk read's `hold`): one small ⏳ after the buttons, its tip in a few words — never a sentence
+  const hold = holdMark('');
+  const holdTip = () => (risk && risk.hold && risk.hold.tip) || HOLD_TIP;
   tick.onchange = async () => {
     tick.disabled = true;
     const r = await D.youtubeRisk(token, fetch, tick.checked).catch(() => ({ status: 'busy' }));
@@ -434,6 +484,7 @@ async function initYoutube() {
     };
   }
   const playlist = l.playlist ? btn('Send the whole playlist', [l.playlist]) : null;
+  box.appendChild(hold);
   let riskAsk = 0; // only the latest read applies (a set meanwhile makes it older)
   async function readRisk() {
     const mine = ++riskAsk;
@@ -464,6 +515,9 @@ async function initYoutube() {
     if (back) back.hidden = !token || !canBack || !!back.sent;
     if (study) study.hidden = !token || !studyOn || !!study.gone || inLib || canBack || !!(video && video.sent);
     if (playlist) { playlist.hidden = blocked || !!playlist.sent; playlist.disabled = askTick; }
+    const held = !!token && ok && !!risk.hold;
+    if (held) setHint(hold, risk.hold.tip);
+    hold.hidden = !held || [video, playlist].every((x) => !x || x.hidden); // (beside a Send; a kept Send's own ⏳ says it after)
     box.hidden = [tickRow, whyLine, video, back, study, playlist].every((x) => !x || x.hidden);
     // the first button shown is the main one (the accent), also when this video's went
     const first = [video, back, playlist].find((b) => b && !b.hidden);

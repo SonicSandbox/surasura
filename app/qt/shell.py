@@ -4061,7 +4061,8 @@ class ShellWindow(QMainWindow):
         routes = ukai.routes(writer=lambda: getattr(services, "writer", None), settings=services.settings.get,
                              youtube=self.bridge.run_ukai_youtube,
                              arrivals=lambda: getattr(self, "arrival_numbers", None),    # (UKAI-YT-AUTO-5)
-                             change=getattr(services.settings, "set_if", None))   # Ukai's changes (UKAI-SYNC-2WAY)
+                             change=getattr(services.settings, "set_if", None),   # Ukai's changes (UKAI-SYNC-2WAY)
+                             services=lambda: services)     # ✓ Known from Ukai's words (FRICTION-UKAI)
         self.bridge.ukai_asked.connect(self._ukai_allow, Qt.ConnectionType.QueuedConnection)
         self.bridge.ukai_youtube.connect(self._ukai_youtube, Qt.ConnectionType.QueuedConnection)
         self.ukai_pairing = ukai_pairing.Pairing(ask=self.bridge.ask_ukai, changed=self.bridge.ukai_changed)

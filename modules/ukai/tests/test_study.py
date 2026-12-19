@@ -127,6 +127,11 @@ def test_a_library_video_is_its_own_episode_with_its_stone_and_its_pre_studied_m
             pytest.fail(f"the library video's page didn't open: {got}")
         head, words = _head(scored.opened[-1])
         assert head["scope"]["in_library"] is True and head["scope"]["item"] == run.yt
+        store = ls.open_store(run.language, run.data_dir, run.uf)
+        try:                                                            # (W9: the banner names where it is)
+            assert head["scope"]["tier"] == store.item(run.yt)["tier"]
+        finally:
+            store.close()
         assert len(head["eps"]) == 1 and head["eps"][0][0] == run.yt
         assert head["eps"][0][11] is not None                           # the pre-studied mark: its date
         assert words and all(w[5] == 0 for w in words)                  # every word at its one episode

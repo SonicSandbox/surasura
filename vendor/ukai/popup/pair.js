@@ -21,6 +21,9 @@ function initPair() {
     gone: ['⏳ The question ran out: press Connect again', 'bad'],
     offline: ['⏳ Surasura stopped answering', 'bad', 'Press Connect when it runs.'],
     rejected: ['✗ Surasura said no', 'bad', r.why],
+    // (W11: while it waited for Surasura to start, Surasura answered these)
+    closed: ['Open Surasura\'s window, then press Connect', 'bad'],
+    unsupported: ['⚠ Update Surasura to connect Ukai', 'bad', 'This Surasura can\'t pair with Ukai yet.'],
   }[r.status] || null);
 
   async function draw() {
@@ -29,7 +32,13 @@ function initPair() {
     if (token && !pending) { box.hidden = true; return; }
     box.hidden = false;
     const parts = [];
-    if (pending) {
+    if (pending && !pending.pair) {
+      // W11: Surasura not running when Connect was pressed: Ukai asks by itself until it starts
+      parts.push(Q.line('⏳ Start Surasura: Ukai connects by itself', 'Then press Allow in Surasura\'s window.'));
+      const b = el('button', 'Cancel');
+      b.onclick = () => { note = null; chrome.storage.session.remove('pending'); };
+      parts.push(b);
+    } else if (pending) {
       parts.push(Q.line('🔗 Press Allow in Surasura', 'Surasura\'s window asks: Allow 鵜 Ukai?'));
       const b = el('button', 'Cancel');
       b.onclick = () => { note = null; chrome.storage.session.remove('pending'); }; // the background stops asking
@@ -52,7 +61,7 @@ function initPair() {
     await chrome.storage.session.remove('pairResult');
     // bounded: a background that failed to load answers nothing, and Connect would wait for good
     const r = await self.SurasuraDelivery.bounded(chrome.runtime.sendMessage({ type: 'pair' }), 20000).catch(() => null);
-    if (!r || r.status !== 'asked') note = askWords(r || {});
+    if (!r || (r.status !== 'asked' && r.status !== 'starting')) note = askWords(r || {});
     draw();
   }
 

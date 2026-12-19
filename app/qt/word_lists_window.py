@@ -1121,3 +1121,13 @@ def _line(change, adding, spelled=None):
 def open_window(shell):
     """The door (`windows.OPENERS`' "word-lists"): one window per main window, raised when open."""
     return show(shell, "word-lists", WordListsWindow)
+
+
+def open_loans(shell):
+    """Setup's offer (YARDSTICK, the known-words page): Your words opened on its *Loanwords…* sheet (Japanese only:
+    for another language the window opens as it is)."""
+    w = open_window(shell)
+    if w is not None and w.loans_button.isVisibleTo(w) and not w.loans_button.isChecked():
+        w.loans_button.setChecked(True)
+        w._toggle_loans()
+    return w

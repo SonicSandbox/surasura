@@ -96,3 +96,36 @@ def test_chinese_shows_no_loanwords_button(main):
     w.language = "zh"
     w._loans_shown()
     assert not w.loans_button.isVisible() and not w.loan_chips.isVisible() and not w.loans_mark.isVisible()
+
+
+def test_setup_offers_the_loanword_sheet_on_its_known_words_page(qapp, library):
+    # Why: Setup is where a new learner says what they know: the sheet is offered there once (SPEC § 2.3), opening
+    # Your words on it — the press writes through the list's Known mark as before, never on Setup's own
+    from PyQt6.QtWidgets import QApplication
+
+    from app.qt import first_run, shell
+    from app.qt import wizard_strings as WS
+    from tests.qt.test_wizard import FakeApi, FakeMiner, miner_look
+    services = shell.Services()
+    win = shell.open_window(qapp, services)
+    win.resize(1280, 800)
+    win.show()
+    QApplication.processEvents()
+    try:
+        wiz = first_run.host(win, api=FakeApi(), miner=FakeMiner(miner_look("missing")))
+        QTest.mouseClick(wiz.btn_next, Qt.MouseButton.LeftButton)              # the language page → known words
+        assert wait_until(lambda: wiz.page.id == "known")
+        page = wiz.page
+        assert wiz.language == "ja" and page.loans.isVisible() and page.loans.text() == WS.KNOWN_LOANS
+        assert not problems(page)[0]
+        QTest.mouseClick(page.loans, Qt.MouseButton.LeftButton)
+        assert wait_until(lambda: any(isinstance(t, WordListsWindow) and t.isVisible()
+                                      for t in QApplication.topLevelWidgets()))
+        w = next(t for t in QApplication.topLevelWidgets() if isinstance(t, WordListsWindow) and t.isVisible())
+        assert w.loans_button.isChecked()
+        assert wait_until(lambda: w.loan_chips.count() > 0)
+        assert "カメラ" in _chips(w) and _known(library) == {"テレビ"}, "offered, nothing written yet"
+        w.close()
+    finally:
+        win.close()
+        services.shutdown(0.5)

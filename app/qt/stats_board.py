@@ -17,6 +17,11 @@ from app.qt import rows, strings, style, tooltip
 from app.qt import settings_controls as sc
 from app.qt.stats_parts import Face, Gem, label, n, plural, px, set_text, show, size
 
+# The small tiles' row, in order — the one place it lives (the rail and the sections follow it: stats_page.SECTIONS).
+# YARDSTICK (3.0.30): JLPT first, the rest as they were; TITLES-COVERS (the same train) sets the rest of Sonic's order,
+# JLPT · Titles · Words & cards · Hours · Piyo. A tile `Board.set_row` leaves out (JLPT outside Japanese) is skipped.
+ROW = ("jlpt", "media", "hours", "words", "piyo")
+JLPT_BAR = 0.9                  # the tile's headline: the lowest level you know less than this share of (SPEC § 9 Q1)
 
 
 class Tile(QAbstractButton):
@@ -129,6 +134,107 @@ class MiniBars(QWidget):
         p.end()
 
 
+class LevelBars(QWidget):
+    """The JLPT tile's picture and its section's level switch (YARDSTICK, look.html § A): one bar a level, N5 → N1, a
+    name at its left — its solid part the words you know, a ring on the same bar the words of that level your library
+    holds and you don't know yet (one ring = *in your library, not known*, everywhere). `lit` is the level the headline
+    or the section is about. Shapes only; each bar's tooltip says its numbers. `picked(level)` on a press (the
+    section's switch: `pressable`)."""
+
+    picked = pyqtSignal(str)
+
+    def __init__(self, parent=None, pressable=False):
+        super().__init__(parent)
+        self.levels = []
+        self.lit = None
+        self.pressable = pressable
+        self.setMouseTracking(True)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        if pressable:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.restyle()
+
+    def restyle(self):
+        self.setFixedHeight(px(5 * (26 if self.pressable else 16)))       # five rows: a name and its bar each
+        self.update()
+
+    def set_levels(self, levels, lit=None):
+        levels = [tuple(level) for level in levels]
+        if (levels, lit) != (self.levels, self.lit):
+            self.levels, self.lit = levels, lit
+            self.update()
+
+    def _rows(self):
+        count = len(self.levels) or 1
+        step = self.height() / count
+        name_w = px(30)
+        return [(level, QRectF(name_w, i * step + step * 0.22, max(1.0, self.width() - name_w), step * 0.56),
+                 QRectF(0, i * step, self.width(), step)) for i, level in enumerate(self.levels)]
+
+    def level_at(self, pos):
+        for level, _bar, row in self._rows():
+            if row.contains(QPointF(pos)):
+                return level
+        return None
+
+    def mouseMoveEvent(self, event):
+        level = self.level_at(event.position())
+        tip = strings.JLPT_BAR_TIP.format(level=level[0], known=n(level[2]), total=n(level[1]),
+                                          waiting=n(level[3])) if level else ""
+        if self.toolTip() != tip:
+            self.setToolTip(tip)
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        level = self.level_at(event.position()) if self.pressable else None
+        if level is not None:
+            self.picked.emit(level[0])
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, _event):
+        if not self.levels:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        for level, bar, row in self._rows():
+            name, total, known, waiting = level[0], level[1] or 1, level[2], level[3]
+            p.setPen(rows.c("ink" if name == self.lit else "ink-dim"))
+            p.drawText(QRectF(0, row.y(), bar.x() - px(4), row.height()),
+                       int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), name)
+            radius = bar.height() / 2
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(rows.c("accent-wash"))
+            p.drawRoundedRect(bar, radius, radius)
+            k = bar.width() * min(1.0, known / total)
+            if k > 0:
+                p.setBrush(rows.c("accent"))
+                p.drawRoundedRect(QRectF(bar.x(), bar.y(), max(k, bar.height()), bar.height()), radius, radius)
+            w = bar.width() * min(1.0 - known / total, waiting / total)
+            if w > 0.5:
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(rows.c("accent"), 1))
+                p.drawRoundedRect(QRectF(bar.x() + k, bar.y(), w, bar.height()).adjusted(0.5, 0.5, -0.5, -0.5),
+                                  radius, radius)
+                p.setPen(Qt.PenStyle.NoPen)
+        p.end()
+
+
+def jlpt_headline(levels):
+    """The tile's level (look.html § A, call 2): the lowest level you know less than `JLPT_BAR` of — counted over the
+    words Surasura can count (`apart` left out) — and its share; the last level when you know them all. None: no
+    levels."""
+    if not levels:
+        return None
+    for level in levels:
+        countable = (level[1] or 0) - (level[6] or 0)
+        share = (level[2] / countable) if countable else 1.0
+        if share < JLPT_BAR:
+            return level, share
+    last = levels[-1]
+    countable = (last[1] or 0) - (last[6] or 0)
+    return last, (last[2] / countable) if countable else 1.0
+
+
 class WeekCells(QWidget):
     """Piyo's tile: this week's seven days, Monday first — a day's answers as the accent's strength, a day still to
     come only outlined (`stats.calendar`'s last seven)."""
@@ -233,7 +339,8 @@ class Board(QWidget):
         self.small = QGridLayout()
         self.small.setContentsMargins(0, 0, 0, 0)
         self.small_parts = {}
-        for key in ("media", "hours", "words", "piyo"):
+        self.small_units = {}
+        for key in ROW:
             t = self.tiles[key] = Tile(key, False, self)
             name_line = QHBoxLayout()
             name_line.setSpacing(px(8))
@@ -243,7 +350,8 @@ class Board(QWidget):
             name_line.addStretch(1)
             t.box.addLayout(name_line)
             figure = label("", "settingscount", t)
-            unit = label(strings.STATS_TILE_UNITS[key], "statsfig", t)
+            unit = label(strings.STATS_TILE_UNITS[key] if key != "jlpt" else "", "statsfig", t)
+            self.small_units[key] = unit
             figure_line = QHBoxLayout()
             figure_line.setSpacing(px(8))
             unit.setContentsMargins(0, 0, 0, px(7))
@@ -257,6 +365,8 @@ class Board(QWidget):
                 picture.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
             elif key == "piyo":
                 picture = WeekCells(t)
+            elif key == "jlpt":
+                picture = LevelBars(t)
             else:
                 picture = MiniBars(t)
             t.box.addWidget(picture)
@@ -276,8 +386,19 @@ class Board(QWidget):
             _transparent_children(t)
             t.clicked.connect(lambda _c=False, k=key: self.opened.emit(k))
         self.a_why.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
+        self.row = ROW
         self.columns = None
         self.restyle()
+
+    def set_row(self, keys):
+        """The small tiles shown, in `ROW`'s order (`keys`: those to show; JLPT only for Japanese)."""
+        row = tuple(key for key in ROW if key in keys)
+        if row != self.row:
+            self.row = row
+            for key in ROW:
+                show(self.tiles[key], key in row)
+            self.columns = None
+            self._lay(self.width() or size("stats-board"))
 
     def restyle(self):
         gap = px(12)
@@ -297,18 +418,20 @@ class Board(QWidget):
         self._lay(self.width() or size("stats-board"))
 
     def _lay(self, width):
-        """Four in a row, or two by two under `stats-reflow`; How far's two figures under its question there too."""
-        columns = 4 if width >= size("stats-reflow") else 2
+        """The row's tiles in one row, or in two (three over two) under `stats-reflow`; How far's two figures under its
+        question there too."""
+        wide = width >= size("stats-reflow")
+        columns = len(self.row) if wide else (len(self.row) + 1) // 2
         if columns == self.columns:
             return
         self.columns = columns
-        for k, key in enumerate(("media", "hours", "words", "piyo")):
-            t = self.tiles[key]
-            self.small.removeWidget(t)
-            self.small.addWidget(t, k // columns, k % columns)
-        for c in range(4):
+        for key in ROW:
+            self.small.removeWidget(self.tiles[key])
+        for k, key in enumerate(self.row):
+            self.small.addWidget(self.tiles[key], k // columns, k % columns)
+        for c in range(len(ROW)):
             self.small.setColumnStretch(c, 1 if c < columns else 0)
-        self.a_head.setDirection(QBoxLayout.Direction.LeftToRight if columns == 4 else QBoxLayout.Direction.TopToBottom)
+        self.a_head.setDirection(QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom)
         for t in self.tiles.values():                     # a tile's own height follows what it now holds
             t.box.invalidate()
             t.updateGeometry()
@@ -341,6 +464,20 @@ class Board(QWidget):
         from app.services import achievements
         all_ = achievements.read(figures) if figures else []
         road_show(self.road, figures, all_, board=True)
+
+    def _tile_jlpt(self, figures):
+        """Five bars, N5 → N1 (call 2: the original tile, look.html § A); the headline the lowest level known under
+        90 %, *n Nx words in your library* under it."""
+        levels = figures.get("jlpt") or []
+        fig, bars, state = self.small_parts["jlpt"]
+        unit = self.small_units["jlpt"]
+        head = jlpt_headline(levels)
+        bars.set_levels(levels, head[0][0] if head else None)
+        set_text(fig, head[0][0] if head else "–")
+        set_text(unit, strings.STATS_TILE_UNITS["jlpt"].format(pct=int(head[1] * 100)) if head else "")
+        waiting = head[0][3] if head else 0
+        set_text(state, strings.JLPT_WAITING_LINE.format(n=n(waiting), level=head[0][0]) if waiting else
+                 (strings.JLPT_ALL_KNOWN if head and head[1] >= JLPT_BAR else ""))
 
     def _tile_media(self, figures):
         titles = figures.get("titles") or []

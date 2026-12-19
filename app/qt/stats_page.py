@@ -27,7 +27,8 @@ from app.qt import bridge, rows, strings, style, tooltip
 from app.qt import stats_parts as parts
 
 REREAD_S = 2.0                  # shown again: read again, once this long after the last read
-SECTIONS = ("overview", "achievements", "media", "hours", "words", "piyo")    # the sections, in order (round 2)
+from app.qt.stats_board import ROW
+SECTIONS = ("overview", "achievements") + ROW     # the sections, in order: the board's row (`stats_board.ROW`)
 # The figures each section (its slab and its tile) reads: a read redraws a section only when one of them changed
 KEYS = {"overview": ("known", "made", "hours", "current", "month", "milestones", "library", "passed"),
         "achievements": ("known", "month", "hours", "titles", "sweep", "made", "piyo_history", "reach", "today",
@@ -35,7 +36,8 @@ KEYS = {"overview": ("known", "made", "hours", "current", "month", "milestones",
         "media": ("titles", "then_now", "current"),
         "hours": ("hours", "hours_finished", "titles", "ukai", "month", "kept_since", "known"),
         "words": ("known", "made", "month", "needed", "titles", "hours"),
-        "piyo": ("piyo", "piyo_keeping", "piyo_history", "today", "month")}
+        "piyo": ("piyo", "piyo_keeping", "piyo_history", "today", "month"),
+        "jlpt": ("jlpt",)}
 
 
 def _settings(shell):
@@ -368,9 +370,10 @@ class StatsPage(QWidget):
         from app.qt.stats_ach import AchievementsSection
         from app.qt.stats_figures import HoursSection, WordsSection
         from app.qt.stats_media import MediaSection
+        from app.qt.stats_jlpt import JlptSection
         from app.qt.stats_piyo import PiyoSection
         made = {"overview": OverviewSection, "achievements": AchievementsSection, "media": MediaSection,
-                "hours": HoursSection, "words": WordsSection, "piyo": PiyoSection}
+                "hours": HoursSection, "words": WordsSection, "piyo": PiyoSection, "jlpt": JlptSection}
         self.sections = {}
         for k, key in enumerate(SECTIONS):
             slab = made[key](k % 2 == 1, self.column)
@@ -378,15 +381,26 @@ class StatsPage(QWidget):
             self.column_box.addWidget(slab)
             slab.setVisible(False)
         self.overview = self.sections["overview"]
+        self.sections["jlpt"].page = self
         self.sections["hours"].covers.opened.connect(self._open_title)
         self.sections["hours"].speed.connect(self.open_speed)
         self.column_box.addStretch(1)
         self.scroll.setWidget(self.body)
         right.addWidget(self.scroll, 1)
         self.section = "overview"
+        self._row()
         self._apply_sizes()
         self._blank()
         self._from_bank()
+
+    def _row(self):
+        """The board's row and the rail for this language: JLPT only for Japanese (YARDSTICK)."""
+        keys = [key for key in SECTIONS if key != "jlpt" or self.language == "ja"]
+        self.board.set_row(keys)
+        for key, entry in self.rail.entries.items():
+            parts.show(entry, key in keys)
+        if self.open_key is not None and self.open_key not in keys:
+            self.close_section()
 
     def _apply_sizes(self):
         f = parts.f()
@@ -414,7 +428,7 @@ class StatsPage(QWidget):
     def open_section(self, key):
         """A tile or a rail entry pressed: the board folds into the rail, `key`'s slab opens under it (the window's
         router closes the rail on Esc and Back: `close_section`)."""
-        if key not in self.sections:
+        if key not in self.sections or (key == "jlpt" and self.language != "ja"):
             return
         if not self.registered:
             register = getattr(self.shell, "register_overlay", None)
@@ -510,21 +524,23 @@ class StatsPage(QWidget):
         if language != self.language or asked != self.reads:
             return
         figures["needed"] = (self.figures or {}).get("needed") or []      # W4 kept as drawn until its own read
+        figures["jlpt"] = (self.figures or {}).get("jlpt")                # the JLPT tile's too (read beside W4)
         self._show(language, asked, figures)
         self._read_needed(language, asked)
 
     def _read_needed(self, language, asked):
         from app.services import stats
         settings = _settings(self.shell)
-        bridge.run_in_worker(lambda: stats.plain(stats.read_needed(language, None, settings)),
-                             then=lambda needed: self._alive() and self._needed_back(language, asked, needed),
+        bridge.run_in_worker(lambda: (stats.plain(stats.read_needed(language, None, settings)),
+                                      stats.plain(stats.jlpt_levels(language, settings))),
+                             then=lambda got: self._alive() and self._needed_back(language, asked, *got),
                              failed=lambda _info: self._alive() and self._bank(language, asked))
 
-    def _needed_back(self, language, asked, needed):
+    def _needed_back(self, language, asked, needed, jlpt=None):
         if language != self.language or asked != self.reads or self.figures is None:
             return
-        if needed != self.figures.get("needed"):
-            self._show(language, asked, dict(self.figures, needed=needed))
+        if needed != self.figures.get("needed") or jlpt != self.figures.get("jlpt"):
+            self._show(language, asked, dict(self.figures, needed=needed, jlpt=jlpt))
         self._bank(language, asked)
 
     def _bank(self, language, asked):
@@ -555,6 +571,7 @@ class StatsPage(QWidget):
             return
         self.language = language
         self.figures = self.banked_figures = None
+        self._row()
         self._blank()
         self._from_bank()
         self.read()

@@ -730,7 +730,7 @@ def read(language, data_dir=None, user_files_dir=None, settings=None, open_token
            "month": datetime.now().strftime("%Y-%m"), "today": datetime.now().date().isoformat(), "piyo": None, "piyo_keeping": True, "titles": [],
            "sweep": {"count": 0, "first": None, "title": None}, "piyo_history": None,
            "library": {"known": 0, "counted": 0}, "passed": 0, "then_now": {}, "needed": [], "ukai": None,
-           "reach": [], "kept_since": None}
+           "reach": [], "kept_since": None, "jlpt": None}
     TIMES.clear()
     entries = _alone("known words", lambda: _timed("known", _known_entries, user_files_dir, language), [])
     out["known"] = _alone("known words", lambda: known_over_time(entries), empty())
@@ -809,6 +809,15 @@ def read_needed(language, user_files_dir=None, settings=None, open_tokens=None, 
     if not entries:
         return []
     return _alone("the words you needed", lambda: _timed("needed", _needed, entries, language, settings, open_tokens), [])
+
+
+def jlpt_levels(language, settings=None, user_files_dir=None):
+    """The JLPT tile's figures (YARDSTICK, SPEC § 2.1): [[level, total, known, waiting, aside, absent, apart]] N5 → N1
+    (`jlpt.levels`), or None — not Japanese, or no token store yet. Read beside W4 (the page's second read: the same
+    token store counts), never in the first."""
+    from app import jlpt
+    got = _alone("the JLPT levels", lambda: _timed("jlpt", jlpt.read, language, settings, None, user_files_dir), None)
+    return [list(level) for level in got.levels] if got is not None else None
 
 
 TIMES = {}                      # the last read's seconds by part (measured for the design's costs; never drawn)

@@ -976,8 +976,9 @@ def test_after_the_known_words_move_ukais_arrival_is_asked_again_as_a_press_with
     worker.release()
     target = view.arrivals[1].item_ids[0]
     assert nums.figures(target) is not None and len(worker.asked) == 10
-    time.sleep(0.02)
     known.write_text('{"words": ["猫", "犬", "鳥"]}', encoding="utf-8")
+    later = known.stat().st_mtime_ns + 2_000_000_000                            # (moved for sure: no clock tick waited)
+    os.utime(known, ns=(later, later))
     assert nums.figures(target) is None
     again = worker.pressed[10:]
     assert len(again) == 10 and [n for n, p in again if p] == [os.path.basename(view.arrivals[1].rel_paths[0])]

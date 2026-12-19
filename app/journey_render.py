@@ -50,7 +50,7 @@ MEMO_FORMAT = 1                 # in the memo's keys: bump when a meaning's JSON
 CHUNK_EPISODES = 100
 CHUNK_BYTES = 240_000           # a chunk's JSON closes past this (≈ 60–80 KB gzipped for Japanese sentences)
 AHEAD = 3                       # "its count in the next few episodes": its own and the next two
-READY_LIST_MAX = 5              # *Ready to watch*'s list: the episodes with the fewest new words (head "ready_list")
+READY_LIST_MAX = 5              # *Ready to watch*'s list: episodes ready to watch, a show's next first (head "ready_list")
 READY_RUN_MOST = 3              # … of them one show's at most: its next episode and the ready ones straight after it
 GZIP_LEVEL = 4                  # level 6 took 2.5x as long for 9 % less (2k: 0.36 s -> 0.14 s)
 KIND_TIERS = ("now", "soon", "goal")        # `library_store.ANALYSED`: the head's tier 0 · 1 · 2
@@ -1292,15 +1292,16 @@ def _ready(new_words):
 
 
 def _ready_list(new_words, eps, names=None):
-    """*Ready to watch*'s list -> [[episode index, new words], …] (Sonic's feature 2, 2026-12-13), a show at a time in
-    its own order (the user, 2026-12-19: never a show's later episode while an earlier one is unwatched).
+    """*Ready to watch*'s list -> [[episode index, 0], …] (Sonic's feature 2, 2026-12-13): only episodes ready to watch
+    (none of their words left to learn: `_ready`'s), a show at a time in its own order (the user, 2026-12-19: never a
+    show's later episode while an earlier one is unwatched; and never one that isn't ready — a show's next with words
+    still to learn, met first in an earlier episode or not, is no episode to watch yet).
 
     A show offers its next episode: its first in library order (the picker's) not watched, its file there and not a
-    set-aside namesake (`names`' None; `_new_words` left those out). With no count for that one (no plan line) the
-    show offers nothing, never one further on. After it come the episodes straight after it while each is ready (none
-    left), so a show whose next one holds words offers that one alone; `READY_RUN_MOST` of a show at most. Shows go
-    by their next episode: the fewest new words, then the higher *% known* (the picker's own figure, `eps`' 6), then
-    library order; each show's rows together, `READY_LIST_MAX` rows in all. `new_words` `_new_words`'."""
+    set-aside namesake (`names`' None; `_new_words` left those out) — only when it is ready, never one further on. After
+    it come the ready ones straight after it, `READY_RUN_MOST` of a show at most. Shows go by their next episode's
+    higher *% known* (the picker's own figure, `eps`' 6), then library order; each show's rows together,
+    `READY_LIST_MAX` rows in all. `new_words` `_new_words`'."""
     try:
         shows = {}                                      # show -> its episodes the ▶ may mark, in library order
         for e, ep in enumerate(eps):
@@ -1310,8 +1311,8 @@ def _ready_list(new_words, eps, names=None):
         for order in shows.values():
             run = []
             for e in order:
-                if e not in new_words or len(run) >= READY_RUN_MOST or (run and (new_words[run[-1]] or new_words[e])):
-                    break                               # no count (for its next: the show offers nothing) · run over
+                if new_words.get(e) != 0 or len(run) >= READY_RUN_MOST:
+                    break                               # not ready, or no count (its next: the show offers nothing)
                 run.append(e)
             if run:
                 runs.append(run)

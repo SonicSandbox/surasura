@@ -1,4 +1,4 @@
-importScripts('debug.js', 'delivery.js', 'hosts.js', 'auto.js', 'stats.js', 'yt_auto.js', 'watch_log.js');
+importScripts('debug.js', 'delivery.js', 'hosts.js', 'auto.js', 'stats.js', 'yt_auto.js', 'watch_log.js', 'yt_captions.js');
 const D = self.SurasuraDelivery;
 const H = self.SurasuraHosts;
 const A = self.SurasuraAuto;
@@ -648,7 +648,18 @@ const ytEnv = {
     const r = await statsFor(Y.watchUrl(video));
     return r.status === 'ok' ? { contract: hi.contract, language: r.stats.language, in: !!r.stats.in_library } : null;
   },
-  add: (token, url) => D.postYoutube(token, [url], deps.fetch, true),
+  // (UKAI-CAPTIONS, v11) its page's own captions first — what the hook heard, else the player asked once a video a day
+  // (src/yt_captions.js forSend over the tab's content script; the tab's own ad wait is yt_watch.js's) — or the link alone
+  add: async (token, url, o) => {
+    let caps = null;
+    if (o && o.contract >= 11 && typeof o.tab === 'number') {
+      const got = await globalThis.UkaiYtCaptions.forSend(ytTabEnv(o.tab), o.video, 'ja', { ask: true }).catch((e) => ({ none: 'error', log: [String(e)] }));
+      runLog('bg', 'yt-captions', { video: o.video, got: got.captions ? (got.captions.asr ? 'asr' : 'manual') : got.none,
+        lines: got.captions ? got.captions.cues.length : undefined, ladder: (got.log || []).join('; ') || undefined });
+      caps = got.captions || null;
+    }
+    return D.postYoutube(token, [url], deps.fetch, true, caps);
+  },
   report: async (token, body) => {
     const r = await D.postWatched(token, body, deps.fetch);
     if (r.status === 'ok' && r.put_back) await S.drop(chrome.storage.session, { site: 'youtube', id: body.video }); // its line: in again
@@ -663,6 +674,19 @@ const ytEnv = {
     ytChain = p.catch(() => {});
     return p;
   },
+};
+// A YouTube tab's content script (src/yt_score.js), as the popup's score asks it: its page's facts, what it heard, the
+// player asked (CONTRACT.md v10's rung 2, the same once-a-day claim `ytScore`)
+const ytTabEnv = (tabId) => {
+  const send = (m) => chrome.tabs.sendMessage(tabId, m, { frameId: 0 }).catch(() => null);
+  return {
+    page: async () => ((await send({ type: 'ytPage' })) || {}).page || null,
+    heard: async (l) => ((await send({ type: 'ytHeard', lang: l })) || {}).heard || null,
+    ask: (l) => send({ type: 'ytAsk', lang: l }),
+    get: async (k) => (await chrome.storage.local.get(k))[k],
+    set: (k, v) => chrome.storage.local.set({ [k]: v }),
+    now: () => Date.now(),
+  };
 };
 // The watch-time log (src/watch_log.js): `watchLog` (local storage), the sessions open and ended; sent when he leaves a
 // video (with the leave's sweep below) and, after a failed report, on the minute's look Ukai already makes.

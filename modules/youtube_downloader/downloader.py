@@ -403,6 +403,28 @@ def build_text(info, body, language, kind):
     return '\n'.join(header) + body + '\n'
 
 
+def transcript_name(info, site, channel_first):
+    """A transcript's file name, "<channel> - <title> [<id>].txt" (`channel_first`; bilibili.tv names no uploader):
+    the one rule for the downloader's runs and Ukai's page captions (UKAI-CAPTIONS, `modules/ukai/captions.py`)."""
+    vid = info.get('id', '')
+    title = info.get('title') or info.get('id') or 'unknown'
+    # A distinct token, not a bare number: "[20240101]" and fansub CRCs are bracketed
+    # digits too. It is what tells the app this is a bilibili.tv transcript.
+    token = f"[bilibili-{vid}]" if site in ('bilibili', 'bilibili.com') else f"[{vid}]"
+    stem = f"{title} {token}".strip()
+    if channel_first and site != 'bilibili':   # bilibili.tv names no uploader to prefix
+        stem = f"{slug(channel_of(info), 60)} - {stem}"
+    out_stem = slug(stem)
+    if not out_stem.endswith(token):
+        # Too long, and slug() cut from the END — through the id. Shorten the title
+        # instead: the id is how the app knows this file (the "already in your library"
+        # check, cue backfill, the source badge), and without it two long titles from
+        # one channel could share a name and the second overwrite the first.
+        head = slug(stem[:-len(token)].rstrip(), 150 - len(token) - 1)
+        out_stem = f"{head} {token}"
+    return out_stem + '.txt'
+
+
 # Written beside each transcript so the report can turn a sentence into a "jump to this moment"
 # link. Not content (the analyzer only reads .txt/.md/.srt/.ass), so it is inert everywhere else.
 # The suffix lives in the core so the report can read a sidecar without importing this module.
@@ -1123,21 +1145,7 @@ def _download_bucket(urls, target_dir, spec, lang, keep_ts, channel_first, log, 
                     log(f"  – empty transcript: {title}")
                     summary['no_transcript'] += 1
                     continue
-                # A distinct token, not a bare number: "[20240101]" and fansub CRCs are bracketed
-                # digits too. It is what tells the app this is a bilibili.tv transcript.
-                token = f"[bilibili-{vid}]" if bilibili else f"[{vid}]"
-                stem = f"{title} {token}".strip()
-                if channel_first and site != 'bilibili':   # bilibili.tv names no uploader to prefix
-                    stem = f"{slug(channel_of(info), 60)} - {stem}"
-                out_stem = slug(stem)
-                if not out_stem.endswith(token):
-                    # Too long, and slug() cut from the END — through the id. Shorten the title
-                    # instead: the id is how the app knows this file (the "already in your library"
-                    # check, cue backfill, the source badge), and without it two long titles from
-                    # one channel could share a name and the second overwrite the first.
-                    head = slug(stem[:-len(token)].rstrip(), 150 - len(token) - 1)
-                    out_stem = f"{head} {token}"
-                out_name = out_stem + '.txt'
+                out_name = transcript_name(info, site, channel_first)
                 out_path = os.path.join(target_dir, out_name)
                 if hearing is not None and site == 'youtube' and kind == 'native auto' and hearing.wanted():
                     hearing.hold(info, build_text(info, body, lang, kind),

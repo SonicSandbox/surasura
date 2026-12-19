@@ -132,11 +132,12 @@ class Bridge(QObject):
         row paints again on the window's thread (UKAI-S2)."""
         self._emit("ukai_paired", None)
 
-    def run_ukai_youtube(self, urls, release, auto=False):
+    def run_ukai_youtube(self, urls, release, auto=False, captions=None):
         """(Any thread: the door's.) Ukai's `POST /v1/youtube` (`modules/ukai/youtube.py`, UKAI-S3): the links run on
         the window's thread, as if pasted in the downloader's window; `release()` once that run ends; `auto`: Ukai's
-        automatic add of the video a tab opened (UKAI-YT-AUTO)."""
-        self._emit("ukai_youtube", (urls, release, auto))
+        automatic add of the video a tab opened (UKAI-YT-AUTO); `captions`: the video's own page captions, written with
+        no download (UKAI-CAPTIONS)."""
+        self._emit("ukai_youtube", (urls, release, auto, captions))
 
     def stop(self):
         """The window closed: no service's callback reaches a slot from here on. The quit runs on the window's thread

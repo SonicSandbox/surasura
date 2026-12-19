@@ -439,6 +439,12 @@ NEEDS_UPDATE_TITLE = "Install the update"
 NEEDS_UPDATE_LINE = "Surasura v{version} is ready to install"
 NEEDS_UPDATE_FAILED_TITLE = "The update didn't finish"
 UPDATED = "Updated to v{version} ✓"
+# BETA-AUTO: the start after a 🔥 preview went in by itself at the close (PROVISIONAL: OPEN 71's words)
+PREVIEW_UPDATED = "🔥 .{n} — what's new"
+PREVIEW_UPDATED_OPEN = "What's new"
+PREVIEW_UPDATED_TIP = "Each line's Show me takes you there."
+PREVIEW_UPDATED_BACK = "↩ Back to {version}"
+PREVIEW_UPDATED_BACK_TIP = "The program goes back; your words, cards and moves stay. A copy is in Backups."
 # The review loop's payoff (Kyou-LR; the WL mocks' 03-payoff-toast; PROVISIONAL): after a known-words sync that read
 # your moves in Anki — ✓ Known · ⇄ Swap · ✕ Ignore — once, with Undo (that sync's moves; your cards stay as they are)
 LOOP_PAYOFF = "From your phone: {known} known · {swap} to swap · {ignored} ignored"

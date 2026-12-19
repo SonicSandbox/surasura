@@ -1159,14 +1159,15 @@ class Services:
                 applog.log("shell", f"the numbers at quit: {e}")
         return done
 
-    def shutdown(self, timeout=2.0, release=None):
+    def shutdown(self, timeout=2.0, release=None, install=True):
         """At quit, after the window is gone: nothing new starts and an update under way is cancelled first (nothing it
         held starts), the duties closed on a thread of their own (Koe's stop may wait; at most `QUIT_CLOSE_WAIT`),
         the library's reader stopped, jobs told (their `on_quit`: an Anki write finishes its batch within what is left
         of `QUIT_FINISH_WAIT` — E20, IK-22), pending settings written. Then `release()` — the single-instance claim: a
         new start opens its window from now on — and only then the store's close trigger, as the Tk `on_closing` runs
         it (seconds at 100k items), for at most `QUIT_STORE_WAIT`: no hung chore keeps a windowless process holding
-        the claim."""
+        the claim. Last, `install`, a 🔥 preview staged meanwhile goes in (`UpdateService.install_on_close`,
+        BETA-AUTO) — never when the window restarts itself (the swap would wait on the new start)."""
         self._stop_starting()
         began = time.monotonic()
         closer = threading.Thread(target=self._close_duties, name="duties-close", daemon=True)
@@ -1204,6 +1205,11 @@ class Services:
             if store.is_alive():
                 applog.log("shell", f"the store's close still runs after {QUIT_STORE_WAIT} s: quitting without it "
                                     f"(the store stays the truth; its copy is written at the next trigger)")
+        if install and self.updates is not None:          # BETA-AUTO: a 🔥 preview staged meanwhile goes in now
+            try:                                          # (anything short of it waits for the next close)
+                self.updates.install_on_close()
+            except Exception as e:
+                applog.log("shell", f"the 🔥 install at quit: {e}")
 
 
 def _junban_here():
@@ -4688,13 +4694,29 @@ class ShellWindow(QMainWindow):
             self.open_update_sheet()                       # a critical release, once (the service says when)
         if state.updated and state.updated != d.updated_said:
             d.updated_said = state.updated                 # *Updated to v… ✓*, once (the Tk reconcile: IK-23)
-            self.toasts.show(strings.UPDATED.format(version=state.updated))
+            number = preview_number(state.updated)
+            panel = getattr(d, "guide_panel", None)
+            if number and panel is not None:               # BETA-AUTO: a 🔥 preview went in at the last close —
+                buttons = [(strings.PREVIEW_UPDATED_OPEN, strings.PREVIEW_UPDATED_TIP, panel.open)]   # its What's
+                if state.back_to:                          # new one press away, and ↩ Back while there is one
+                    buttons.append((strings.PREVIEW_UPDATED_BACK.format(version=state.back_to),
+                                    strings.PREVIEW_UPDATED_BACK_TIP, self._go_back_from_toast))
+                self.toasts.show(strings.PREVIEW_UPDATED.format(n=number), long=True, buttons=buttons)
+            else:
+                self.toasts.show(strings.UPDATED.format(version=state.updated))
         unseen = tuple(f.text for f in state.needs_you if not f.seen)
         if unseen != d.update_unseen:
             d.update_unseen = unseen
             self.services.status.refresh_soon()            # its newest unseen failure on, or off, the bar (HR-23)
         if d.cards.show_state(state, logs=bool(self._logs_folder)) or force_cards:
             self._paint_needs()
+
+    def _go_back_from_toast(self):
+        """The 🔥 toast's ↩ Back (BETA-AUTO): BETA-CHANNEL's `go_back` on a worker — the update's own path, its sheet's
+        wait and hand-over states."""
+        updates = self.services.updates
+        if updates is not None:
+            bridge.run_in_worker(updates.go_back)
 
     def open_update_sheet(self):
         d = self.duties
@@ -5686,7 +5708,8 @@ def main(argv=None, after_gate=None):
         unwire_idle()                                     # (the loop has ended: the quit's saves never wait for it)
         stop_door()
         try:
-            services.shutdown(release=instance.release)   # the claim goes before the store's close trigger
+            services.shutdown(release=instance.release,   # the claim goes before the store's close trigger
+                              install=not window.restart_asked)   # (a 🔥 preview waits for a close, not a restart)
         finally:
             instance.release()                            # (once: done already unless the quit failed before it)
             if window.restart_asked:                      # *Restart now* (`ShellWindow.restart`): the new start only

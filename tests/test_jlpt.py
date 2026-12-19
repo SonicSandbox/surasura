@@ -52,7 +52,7 @@ def test_the_table_carries_its_licence_and_says_the_levels_are_the_communitys():
     ("朝ごはん", ("朝御飯", "アサゴハン")),   # the content's spelling, UniDic's lemma
     ("明日", ("明日", "アシタ")),          # read アス alone: its reading in kana reaches the word it is
     ("方", ("方", "カタ")),
-    ("カメラ", ("カメラ-camera", "カメラ")),   # a loanword: UniDic's lemma names its source, as the store keeps it
+    ("カメラ", ("カメラ", "カメラ")),         # a loanword: its lemma as the store keeps it (SANITIZE_JA)
 ])
 def test_a_jlpt_word_reaches_the_store_key_the_card_ladder_gives_it(word, key):
     assert _word(word, "N5").key == key

@@ -91,6 +91,7 @@ class Reader:
     def __init__(self):
         import fugashi
         from app import analyzer
+        analyzer.SANITIZE_JA = True         # as analyzer.main sets it: the store's lemmas (ノート, never ノート-note)
         self.tok = analyzer.JapaneseTokenizer()
         self.raw = fugashi.Tagger()
 

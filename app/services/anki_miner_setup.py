@@ -654,8 +654,9 @@ def _import(path, profile, settings, language, values, folder, save, out):
     """`values` written with Anki Miner's `settings-import` (Z-3) into `profile`, the one Connect mines with, when it
     isn't the one Anki Miner's window uses, else into Surasura's own (`OWN_PROFILES`), whose name is then saved through
     `save` — `_write_settings`' write, and 66 a's card type (`set_card_type`): one writer. Fills `out` ("profile",
-    "profile_name", "settings", "said", "answer") as `_write_settings` says. -> True once written; False when
-    `out["answer"]` says why not (no profile of its own free, a value refused). Other AnkiMinerErrors raise."""
+    "profile_name", "settings", "said", "answer") as `_write_settings` says. -> True once written — `out["answer"]` may
+    still say SET_UP_REST / NOT_SAVED (written, its profile's name not saved); False when `out["answer"]` says why not
+    (no profile of its own free, a value refused). Other AnkiMinerErrors raise."""
     from app.connect import anki_miner
     kept = anki_miner.kept_look_ups(path, anki_miner.stamp(path))     # AM-START: the pair the press's look just read
     listed = kept[1] if kept else anki_miner.profiles(path)
@@ -700,10 +701,10 @@ def _import(path, profile, settings, language, values, folder, save, out):
 # card (`fields.AUDIO_CARD` / `SENTENCE_CARD`) — chosen on Settings › Card. Read from the profile Connect mines with
 # (`anki_miner.choose_profile`, as a run reads it) and written with `_import`, *Finish its setup*'s own write: never Anki
 # Miner's window, never a second writer. A run's own `card_type` (BOOK-CARD's sentence card for a line with no sound,
-# `runfile.config`) and Card sound's flip to the audio card once a card has sound follow it as before. Its files sit in Connect's folder, never in
-# SETUP_STAGING (a file moved there reads as a setup running, `setting_up`)
+# `runfile.config`) and Card sound's flip to the audio card once a card has sound follow it as before. Its files sit
+# in Connect's folder, never in SETUP_STAGING (a file moved there reads as a setup running, `setting_up`)
 CARD_TYPE_FOLDER = "card-type"
-CARD_SET = "set"
+CARD_SET, MISSING = "set", "missing"
 
 
 def card_types():
@@ -739,7 +740,7 @@ def card_type(settings, language):
         if found is None:
             return None
         path, info, profile = found
-        out = os.path.join(_card_type_folder(), f"export-{language}.{os.getpid()}.json")
+        out = os.path.join(_card_type_folder(), f"export-{language}.{os.getpid()}.{threading.get_ident()}.json")
         try:
             export = anki_miner.settings_export(path, language, out, profile,
                                                 no_keys="settings-export-no-keys" in ((info or {}).get("features") or ()))
@@ -763,7 +764,7 @@ def set_card_type(settings, language, kind, save=None):
     """66 a: the card Anki Miner makes, `kind` (one of `card_types`), written into the profile Connect mines with
     (`_import`: Surasura's own when that is the window's; `save` as `finish_setup`'s). Blocking (a worker). -> (result,
     detail): CARD_SET (detail: what else it set, said — a profile made or switched — or None) · BUSY (Anki Miner running,
-    a Connect run, an install or a setup) · "missing" · SETUP_FAILED / SET_UP_REST with the words to say."""
+    a Connect run, an install or a setup) · MISSING · SETUP_FAILED / SET_UP_REST with the words to say."""
     if kind not in card_types():
         raise ValueError(f"not a card type: {kind!r}")
     if not _ONE_INSTALL.acquire(blocking=False):
@@ -773,20 +774,19 @@ def set_card_type(settings, language, kind, save=None):
             return BUSY, None
         found = _connect_profile(settings)
         if found is None:
-            return "missing", None
+            return MISSING, None
         path, _info, profile = found
         if save is None:
             from app import settings_manager
             save = lambda changes, update=None, keys=(): settings_manager.save_keys(changes, update=update,  # noqa: E731
                                                                                     strict=True)
         out = {"profile": profile, "profile_name": None, "settings": settings, "answer": None, "said": ""}
-        try:
-            written = _import(path, profile, settings, language, {"card_type": kind}, _card_type_folder(), save, out)
-        except anki_miner.AnkiMinerError as e:
-            return (BUSY, None) if e.kind == "busy" else (SETUP_FAILED, e.message)
+        written = _import(path, profile, settings, language, {"card_type": kind}, _card_type_folder(), save, out)
         if not written or out["answer"] is not None:
             return out["answer"]
         return CARD_SET, out["said"].strip() or None
+    except anki_miner.AnkiMinerError as e:     # the profile's look or its write: busy, or Anki Miner's own words
+        return (BUSY, None) if e.kind == "busy" else (SETUP_FAILED, e.message)
     except Exception as e:          # never raises: the chapter says it didn't change
         return SETUP_FAILED, str(e)
     finally:

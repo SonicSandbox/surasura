@@ -200,6 +200,8 @@ class CardChapter:
         self.place = None                     # the module's `FillPlace` (S9), once *when* is built with the module here
         self.type_tiles = None                # 66 a: *front*'s two tiles, once built
         self.card_type = None                 # 66 a: the profile's card type as last read or written ("" none)
+        self.type_turn = 0                    # 66 a: one more each press: a read started before it is dropped
+        self.type_pending = None              # 66 a: the type a press is writing, until it answers
         self.look = card_picture.CardLook()
         slot = page.custom_row(PICTURE)
         slot.layout().addWidget(self.look)
@@ -232,15 +234,19 @@ class CardChapter:
     def _read_type(self, settings, language):
         """Anki Miner's card type for `language`, on a worker — only with Connect on (the row's own rule)."""
         if catalog.value_of(settings, "connect_enabled") is not True:
+            self.type_turn += 1                 # (a read under way answers for a Connect that is off now: dropped)
+            self.page.set_card_types(False)
             return
+        turn = self.type_turn
         bridge.run_in_worker(anki_miner_setup.card_type, settings, language,
-                             then=lambda got: self._typed(got, language),
+                             then=lambda got: self._typed(got, language, turn),
                              failed=lambda info: applog.log("settings", f"the card type not read: {info[0]!r}"))
 
-    def _typed(self, got, language):
+    def _typed(self, got, language, turn=0):
         """The read's answer: *front* shows while the profile marks both, its tile the profile's type (none lit for
-        another type: the profile keeps it until a press). Dropped when the page moved language meanwhile."""
-        if language != self.page.language or not settings_page._alive(self.look):
+        another type: the profile keeps it until a press). Dropped when the page moved language meanwhile, or a press
+        came after the read began (it read the profile before that press wrote it)."""
+        if language != self.page.language or turn != self.type_turn or not settings_page._alive(self.look):
             return
         self.card_type = got.get("type") if got else None
         self.page.set_card_types(bool(got and got.get("both")))
@@ -248,8 +254,9 @@ class CardChapter:
 
     def _light_type(self):
         tiles = self.type_tiles
+        shown = self.type_pending or self.card_type
         if tiles is not None and settings_page._alive(tiles):
-            tiles.set_value(self.card_type if self.card_type in anki_miner_setup.card_types() else None)
+            tiles.set_value(shown if shown in anki_miner_setup.card_types() else None)
 
     def _make_type(self):
         """*front*'s two tiles in its row's slot (a custom row: no settings key, so the page writes nothing for it —
@@ -266,33 +273,36 @@ class CardChapter:
     def _choose_type(self, kind):
         """A tile pressed: lit at once (the tiles' own), written into Anki Miner's profile on a worker; the toast says
         it, or the tile goes back with why."""
-        if kind == self.card_type or kind not in anki_miner_setup.card_types():
+        if kind == (self.type_pending or self.card_type) or kind not in anki_miner_setup.card_types():
             return
-        settings, language, was = self.page._settings(), self.page.language, self.card_type
+        settings, language = self.page._settings(), self.page.language
         save = getattr(self.page.store, "set", None)
 
         def done(answer):
             result, detail = answer if isinstance(answer, tuple) else (anki_miner_setup.SETUP_FAILED, None)
             if not settings_page._alive(self.look):
                 return
-            if result == anki_miner_setup.CARD_SET:
-                if language == self.page.language:
+            if language == self.page.language:
+                self.type_pending = None
+                if result == anki_miner_setup.CARD_SET:
                     self.card_type = kind
+                self._light_type()              # the type Anki Miner holds now (a failure: as it was)
+            if result == anki_miner_setup.CARD_SET:
                 said = CS.CARD_TYPE_SET.format(kind=CS.OPTIONS[CARD_TYPE][kind])
                 self.page._toast(f"{said} {detail}" if detail else said, None)
                 return
-            if language == self.page.language:
-                self.card_type = was
-                self._light_type()
-            why = CS.CARD_TYPE_BUSY if result == anki_miner_setup.BUSY else CS.CARD_TYPE_FAILED.format(
-                why=detail or result)
+            why = (CS.CARD_TYPE_BUSY if result == anki_miner_setup.BUSY else CS.CARD_TYPE_NO_MINER
+                   if result == anki_miner_setup.MISSING else CS.CARD_TYPE_FAILED.format(why=detail or CS.NO_WHY))
             self.page._toast(why, None)
 
         def failed(info):
             done((anki_miner_setup.SETUP_FAILED, str(info[0])))
-        if press.run(self.type_tiles, f"card_type:{language}:{kind}", anki_miner_setup.set_card_type, settings,
+        if press.run(self.type_tiles, f"card_type:{language}", anki_miner_setup.set_card_type, settings,
                      language, kind, save, then=done, failed=failed) is None:
-            self._light_type()          # a press still running: the tile stays on what Anki Miner holds
+            self._light_type()          # a press still running: the tile stays on the type it is writing
+            return
+        self.type_turn += 1
+        self.type_pending = kind
 
     def _language(self, language):
         """The window's language changed: that language's chips, its sample, then its cards."""
@@ -303,7 +313,7 @@ class CardChapter:
             self.chips.set_options([(key, CS.OPTIONS[catalog.CARD_ADDS][key], CS.CHIPS[key][2]) for key in keys])
             self.chips.set_value(catalog.value(catalog.ROW[catalog.CARD_ADDS], self.page._settings(), language))
         self.cards = [card_look.sample(language)]
-        self.card_type = None                   # 66 a: the other language's profile read again (`read`)
+        self.card_type = self.type_pending = None   # 66 a: the other language's profile read again (`read`)
         self.page.set_card_types(False)
         if self.place is not None and settings_page._alive(self.place):
             self.place.set_language(language)

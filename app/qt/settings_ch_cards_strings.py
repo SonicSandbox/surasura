@@ -59,6 +59,8 @@ OPTION_TIPS = {
 CARD_TYPE_SET = "New cards: {kind}."                       # the toast once Anki Miner's profile took it
 CARD_TYPE_FAILED = "The card type didn't change: {why}"
 CARD_TYPE_BUSY = "Anki Miner is busy: try again once it's done."
+CARD_TYPE_NO_MINER = "The card type didn't change: Surasura can't find Anki Miner."
+NO_WHY = "Anki Miner didn't say why"
 AUTO_EMPTY_ONLY = "empty fields only"       # *By itself*'s line while *Every field* is chosen
 PRESS_FIRST = "you see it first"            # *When I press*'s line then
 

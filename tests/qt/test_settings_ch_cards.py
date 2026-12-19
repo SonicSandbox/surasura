@@ -435,3 +435,44 @@ def test_a_profile_on_another_card_type_lights_no_tile(chapter_page, card_types)
     page, _store = chapter_page()
     assert _settle(lambda: page.row(ch.CARD_TYPE).isVisibleTo(page))
     assert page.card_chapter.type_tiles.value() is None
+
+
+def test_a_read_begun_before_a_press_never_undoes_it_and_a_second_press_waits_for_the_first(chapter_page, card_types,
+                                                                                            monkeypatch):
+    """The review's races: a read that started before a press answers after it (it read the profile before the write)
+    — dropped; a press while the first is still writing changes nothing, and the tiles end on what Anki Miner holds."""
+    from app.services import anki_miner_setup as setup
+    page, _store = chapter_page()
+    chapter = page.card_chapter
+    assert _settle(lambda: chapter.type_tiles is not None and chapter.type_tiles.value() == "audio")
+    turn = chapter.type_turn
+    chapter.type_tiles._choose(1)                                       # *Sentence card*: written
+    assert _settle(lambda: chapter.card_type == "sentence")
+    chapter._typed({"type": "audio", "both": True}, "ja", turn)         # the older read lands late
+    assert chapter.card_type == "sentence" and chapter.type_tiles.value() == "sentence"
+    gate = __import__("threading").Event()
+
+    def slow(settings, language, kind, save=None):
+        gate.wait(5)
+        card_types["writes"].append((language, kind))
+        return setup.CARD_SET, None
+    monkeypatch.setattr(setup, "set_card_type", slow)
+    chapter.type_tiles._choose(0)                                       # *Audio card*: still writing ...
+    assert chapter.type_pending == "audio"
+    chapter.type_tiles._choose(1)                                       # ... a press back meanwhile: nothing
+    assert chapter.type_tiles.value() == "audio"
+    gate.set()
+    assert _settle(lambda: chapter.type_pending is None)
+    assert card_types["writes"][-1] == ("ja", "audio") and chapter.type_tiles.value() == "audio"
+
+
+def test_no_anki_miner_at_the_press_is_said_in_words_never_a_code(chapter_page, card_types):
+    from app.services import anki_miner_setup as setup
+    page, _store = chapter_page()
+    chapter = page.card_chapter
+    assert _settle(lambda: chapter.type_tiles is not None and chapter.type_tiles.value() == "audio")
+    card_types["answer"] = (setup.MISSING, None)
+    chapter.type_tiles._choose(1)
+    assert _settle(lambda: card_types["writes"] and chapter.type_pending is None)
+    assert "can't find Anki Miner" in page.last_toast[0] and "missing" not in page.last_toast[0]
+    assert chapter.type_tiles.value() == "audio"

@@ -132,7 +132,7 @@ def test_busy_or_refused_is_said_and_nothing_is_called_set(miner):
     assert M.set_card_type({}, "ja", "audio") == (M.SETUP_FAILED, "Anki Miner didn't take the card type from Surasura.")
     miner["import_raises"] = None
     miner["found"] = None
-    assert M.set_card_type({}, "ja", "audio") == ("missing", None)
+    assert M.set_card_type({}, "ja", "audio") == (M.MISSING, None)
 
 
 def test_a_setup_running_holds_the_press_and_only_the_two_card_types_are_taken(miner):

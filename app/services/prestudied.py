@@ -237,6 +237,44 @@ def _top_up(store, lang, item):
         logging.getLogger(__name__).info("Connect's top-up of the words stepped onto wasn't queued", exc_info=True)
 
 
+def mine_new(language, item_id):
+    """FIX-PRESTUDY (Sonic's 68 b): *⛏ Mine these N* on a pre-studied part's ⋯ — the words new since its mark, all at
+    once, as if he had stepped onto each in the journey (`door_seen`'s own path: `add_seen`, then the top-up), and
+    Connect kicked. An ask, so the *Mine only episodes I've pre-studied* switch doesn't gate it (as ⧗ *Mine now* isn't
+    held). Called on a worker thread (the window's ⋯), never the GUI's. -> the words sent (0: none waits any more);
+    raises `_Refused` / `RouteError` (kind "busy") while the library is busy."""
+    from app import library_store
+    if language not in LANGUAGES:
+        _refuse("Surasura couldn't tell which library that episode is in.")
+    store = _open(language)
+    try:
+        try:
+            keys = (store.prestudy_waiting([int(item_id)]) or {}).get(int(item_id)) or []
+            if not keys:
+                return 0
+            store.add_seen(int(item_id), keys)
+        except library_store.StoreBusy:
+            _refuse("Surasura's library is busy: try again in a moment.", "busy")
+        try:
+            from app.connect import level
+            queued = level.top_up_seen(store, None, language, [int(item_id)])
+        except Exception:
+            import logging
+            logging.getLogger(__name__).info("Connect's top-up of the new words wasn't queued", exc_info=True)
+            queued = []
+    finally:
+        store.close()
+    if queued:
+        try:
+            from app import settings_manager
+            from app.connect import kick
+            kick.kick(settings_manager.load_settings())
+        except Exception:
+            import logging
+            logging.getLogger(__name__).info("Connect wasn't woken after Mine these N", exc_info=True)
+    return len(keys)
+
+
 def door_state(language, since_ns=None, app=None):
     """The door's `state` reader (its key "prestudied"): {id: {"at", "by"}} — every episode marked now (by "end" or
     "press"), whatever `since_ns`; None (nothing to say: the page keeps what it has) while the library isn't ready. A

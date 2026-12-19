@@ -1,4 +1,4 @@
-"""FIX-PRESTUDY (Send report #EWVQYJ; OPEN 68): an audiobook's part pre-studied in the journey, with words new since its
+"""FIX-PRESTUDY: an audiobook's part pre-studied in the journey, with words new since its
 mark — the learner's way through it, in the app's own page (`journey_template` + `journey_render.build` + `write_page`)
 in headless Edge, the door a recording stand-in that answers `state` as `prestudied.door_state` does (the marks, each
 one's waiting keys).
@@ -60,7 +60,7 @@ def _page(tmp_path, language):
     rows, plan, w = _setup(language)
     facts = _facts()
     items = {k: dict(v, source_type="audiobook") for k, v in facts.items.items()}
-    facts = facts._replace(items=items, works={1: {"id": 1, "title": "陰の実力者になりたくて！", "media_type": "audiobook"}},
+    facts = facts._replace(items=items, works={1: {"id": 1, "title": "夜明けの図書館", "media_type": "audiobook"}},
                            pre={1: (MARKED_AT, "end")},
                            seen={1: (frozenset({tuple(_key(language, w[0]))}), frozenset({tuple(_key(language, w[1]))}))})
     out = jr.build(language, rows, facts=facts, plan=plan, pitch=_NoPitch(), stamp="1765300000000")

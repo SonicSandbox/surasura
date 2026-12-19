@@ -358,14 +358,19 @@
       budget(ok, "a stone pressed (head)", r, ["rail-head", "toast"]);
       ok("…sent as episode/prestudied {id, on: true, why: press, at}", CALLS.some(([, rt, b]) => rt === "episode/prestudied" && b.id === page.ep(P).id && b.on === true && b.why === "press" && b.at));
       await press(() => $(`.rs-head [data-pre="${P}"]`).click());
-      ok("again un-marks it at once", !page.ep(P).pre.on && page.ep(P).pre.by === "off");
+      ok("again never un-marks it (FIX-PRESTUDY: un-marking is ⋯'s alone)", page.ep(P).pre.on);
+      J.prestudied(P, "unmark"); await settle();
+      ok("⋯'s Un-mark takes it off at once", !page.ep(P).pre.on && page.ep(P).pre.by === "off");
       const nw = J.seq(P).length;
       await goWord(P, nw);
-      ok("an un-mark sticks: reaching its end card leaves it un-marked", !page.ep(P).pre.on);
+      ok("an un-mark from ⋯ sticks: reaching its end card leaves it un-marked", !page.ep(P).pre.on);
       key(keyName("pre")); await settle();
       ok("on the end card, R marks it again (the chip follows)", page.ep(P).pre.on && $(`#stage [data-prechip="${P}"]`).classList.contains("on"));
       key(keyName("pre")); await settle();
-      ok("…and R un-marks it", !page.ep(P).pre.on && !$(`#stage [data-prechip="${P}"]`).classList.contains("on"));
+      ok("…and R again leaves it marked", page.ep(P).pre.on && $(`#stage [data-prechip="${P}"]`).classList.contains("on"));
+      $(`#stage [data-premenu="${P}"]`).click(); await settle();
+      $(`[data-unpre="${P}"]`).click(); await settle();
+      ok("the end card's ⋯ → Un-mark pre-studied un-marks it (the chip follows)", !page.ep(P).pre.on && !$(`#stage [data-prechip="${P}"]`).classList.contains("on"));
       const F = big.find((i) => !page.ep(i).pre.on && !PREBY[page.ep(i).id] && i !== P && i !== E);
       if (F != null) {
         await goWord(F, J.seq(F).length);
@@ -373,7 +378,9 @@
         ok("reaching an episode's end card marks it pre-studied by itself (why: end); the chip lit", page.ep(F).pre.on && page.ep(F).pre.by === "end" && $(`#stage [data-prechip="${F}"]`).classList.contains("on"));
         ok("pre-studied is not watched: its words stay in your order", !page.ep(F).watched && J.seq(F).length > 0);
         $(`#stage [data-prechip="${F}"]`).click(); await settle();
-        ok("one press on the chip un-marks it", !page.ep(F).pre.on);
+        ok("a press on the lit chip leaves it marked", page.ep(F).pre.on);
+        $(`#stage [data-premenu="${F}"]`).click(); await settle(); $(`[data-unpre="${F}"]`).click(); await settle();
+        ok("⋯ → Un-mark un-marks it", !page.ep(F).pre.on);
         $("#toast button").click(); await settle();
         ok("Undo after un-marking an end-card mark: marked again, set at the end card", page.ep(F).pre.on && page.ep(F).pre.by === "end");
       }
@@ -386,6 +393,7 @@
     /* ---- new since the mark (PRESTUDY-NEW): a dot on each word that joined a pre-studied episode after its mark, gone
        when he steps onto it (one episode/seen a step, never on open); the stone's sign while any is left ---- */
     if (group("pn")) {
+      const shown = async (i) => { await J.loadEp(i); J.S.ep = i; J.S.wi = 0; J.drawWord(); J.rail().update("all"); await settle(4); };   // drawn, no step (go steps onto it)
       const seenCalls = () => CALLS.filter(([, rt]) => rt === "episode/seen");
       const PNS = Object.keys(H.pn || {}).map(Number).filter((i) => page.ep(i).pre.on && !page.ep(i).watched && !page.ep(i).pre.wait);
       ok("the fixture has pre-studied episodes with words new since the mark (the render's pn)", PNS.length > 0, JSON.stringify(H.pn || {}).slice(0, 80));
@@ -400,7 +408,7 @@
       ok("…one with two dots or more left", P != null, PNS.map((i) => J.newCount(i)).join());
       if (P != null) {
         J.setFilter(0); J.setOrder("meet");
-        await goWord(P, -1);                            // its end card: the rail lists its words, nothing stepped onto
+        await shown(P);                                 // its first word drawn, not stepped onto: the rail lists its words (its end card would take them: FIX-PRESTUDY)
         const ids = J.seq(P), dotted = () => $$("#rail .rw").filter((el) => el.querySelector(".pnd")).map((el) => Number(el.dataset.id));
         const want = ids.filter((id) => J.isNew(P, id));
         ok("a dot before each new word in the left pane, the order unchanged", JSON.stringify(dotted()) === JSON.stringify(want) && want.length === J.newCount(P) && want.length >= 2, `${dotted()} vs ${want}`);
@@ -440,7 +448,7 @@
         ok("the Chinese fixture has a new word with pinyin shown (mark 16)", Z != null);
         if (Z != null) {
           const w = J.wordNow(zid), c0 = seenCalls().length;
-          await goWord(Z, -1);
+          await shown(Z);
           J.go(Z, J.seq(Z).indexOf(zid)); await settle(6);
           const bodies = MODE === "on" ? seenCalls().slice(c0).map((c) => c[2]) : J.QUEUE().filter((q) => q.route === "episode/seen" && q.body.id === page.ep(Z).id).map((q) => q.body);
           const ks = bodies.flatMap((bd) => bd.keys).filter((k) => k[0] === w[0]);
@@ -463,7 +471,7 @@
           const after = CALLS.slice(c0), at = after.findIndex(([, rt]) => rt === "episode/seen"), mk = after.findIndex(([, rt]) => rt === "episode/prestudied");
           const keys = at >= 0 ? after[at][2].keys : [];
           ok("a mark turning on: the mark, then its whole list as episode/seen (the words he saw)", mk >= 0 && at > mk && after[at][2].id === page.ep(M).id && keys.length === H.eps[M][7], `${after.map((c) => c[1])} ${keys.length}/${H.eps[M][7]}`);
-          J.prestudied(M, "press"); await settle(6);      // un-marked again (an un-mark sends no words)
+          J.prestudied(M, "unmark"); await settle(6);     // un-marked again, by ⋯ (an un-mark sends no words)
           ok("an un-mark sends no words", CALLS.slice(c0).filter(([, rt]) => rt === "episode/seen").length === 1);
         }
       }
@@ -667,7 +675,7 @@
         ok("A: a queued pre-studied press the flush hears not_yet for stays queued, ⧗ kept", qOf("p:" + page.ep(pq).id).length === 1 && page.ep(pq).pre.wait === "queued");
       }
       await reset();
-      if (pq != null && page.ep(pq).pre.on) { J.prestudied(pq, "press"); await settle(); }
+      if (pq != null && page.ep(pq).pre.on) { J.prestudied(pq, "unmark"); await settle(); }
       // B: a press made while the flush waits for an answer (Surasura busy, so it queues) is still there after it
       if (pq != null) {
         closed(); J.prestudied(pq, "press"); await settle();
@@ -675,7 +683,7 @@
         window.__J_DOOR_HOOK = async (rt) => { if (rt !== "episode/prestudied") return null; if (++n === 1) { await later(40); return null; } return { ok: false, kind: "busy" }; };
         const h = J.hello();
         for (let k = 0; k < 200 && n < 1; k++) await settle(1);
-        J.prestudied(pq, "press");                      // un-marked while the mark is on its way
+        J.prestudied(pq, "unmark");                     // un-marked (⋯) while the mark is on its way
         await h; await settle(6);
         const e = page.ep(pq), q = qOf("p:" + e.id);
         ok("B: an un-mark made while the queue sends its mark stays queued (by its own id, not its place)", q.length === 1 && q[0].body.on === false && !e.pre.on && e.pre.wait === "queued", JSON.stringify(q.map((x) => x.body)) + " " + JSON.stringify(e.pre));

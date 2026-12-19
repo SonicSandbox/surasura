@@ -586,6 +586,8 @@ def stone_tip(ep, state, leaves, counted=False):
         state += strings.ROWS_STONE_PRE.format(date=pre_day(ep.prestudied))
         if stone_plan.is_new(ep):                   # PRESTUDY-NEW: the lit core's line
             state += strings.ROWS_STONE_PRE_NEW[ep.pn_new == 1].format(n=ep.pn_new)
+            if not ep.watched:
+                state += strings.ROWS_STONE_PRE_MINE.format(n=ep.pn_new)     # FIX-PRESTUDY: where they're mined
     if counted:
         state += "\n" + (strings.ROWS_STONE_SEEN if ep.counted == "" else
                          strings.ROWS_STONE_COUNTED.format(label=ep.counted))

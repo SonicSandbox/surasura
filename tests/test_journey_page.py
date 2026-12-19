@@ -422,7 +422,7 @@ def test_the_end_cards_pre_studied_chip_fits_its_words_on_one_line_at_every_widt
                                     misses.append(f"{where}: the pill {ch['chip']} outside its card {ch['card']}")
         errs = e.errors()
     assert not errs, errs
-    assert texts == {"Pre-studied · un-mark", "Not pre-studied · mark it"}, texts
+    assert texts == {"✧ Pre-studied", "Not pre-studied · mark it"}, texts   # FIX-PRESTUDY: un-marking is ⋯'s alone
     assert seen >= 3 * (3 * 2 + 1) * 3 * 2, seen
     assert not misses, "\n".join(misses[:40]) + f"\n({len(misses)} in all)"
 

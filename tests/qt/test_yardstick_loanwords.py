@@ -100,12 +100,16 @@ def test_the_loanword_sheet_grows_the_window_and_keeps_the_word_list_its_room(ma
     # screen's room, and never shrinks back.
     w = windows.show(main, "word-lists", WordListsWindow)
     assert wait_until(lambda: w.entries is not None)
+    area = w.screen().availableGeometry()
+    w.move(area.topLeft())                                      # room below it to grow into
     list_h, window_h = w.list.height(), w.height()
     QTest.mouseClick(w.loans_button, Qt.MouseButton.LeftButton)
     assert wait_until(lambda: w.loan_chips.isVisible() and w.loan_chips.count() > 0)
     w.layout().activate()
     assert w.height() > window_h
-    assert w.list.height() >= list_h, "the word list keeps the room it had before the sheet"
+    # the list keeps the room it had — or the window filled the screen's room below it (a small screen: then it scrolls)
+    assert w.list.height() >= list_h or w.frameGeometry().bottom() >= area.bottom() - 1, \
+        (w.list.height(), list_h, w.frameGeometry().bottom(), area.bottom())
     grown = w.height()
     QTest.mouseClick(w.loans_button, Qt.MouseButton.LeftButton)  # the sheet closed: the window keeps its size
     assert not w.loan_chips.isVisible() and w.height() == grown

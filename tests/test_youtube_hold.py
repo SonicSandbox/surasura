@@ -516,3 +516,41 @@ def test_a_session_limit_held_open_for_a_moment_is_still_said_as_itself(root, mo
     _held_open(monkeypatch, 2)
     assert youtube_hold.words(until).startswith(youtube_hold.LIMITED_HEAD)
 
+
+@pytest.mark.parametrize("strikes", [-1, -3], ids=["minus-one", "minus-three"])
+def test_a_negative_count_is_no_count_the_shortest_hold(root, strikes):
+    # why (mutant N8): read as an index from the end, -1 would hold a day for the first refusal
+    folder = root / "persistent_root"
+    folder.mkdir(exist_ok=True)
+    (folder / youtube_hold.NAME).write_text(f'{{"until": 1799999000, "strikes": {strikes}}}', encoding="utf-8")
+    assert youtube_hold.hold(1_800_000_000.0) - 1_800_000_000.0 == youtube_hold.STEPS_S[0]
+
+
+def test_the_steps_clock_is_the_last_bot_checks_hold_never_a_session_limits(root):
+    # why (mutants N10, N11): a session limit after a quiet day must not carry the bot check's steps on — the steps
+    # grow only while the bot check itself comes back within a day
+    now = 1_800_000_000.0
+    bot = youtube_hold.hold(now, said=BOT)
+    limit = youtube_hold.hold(bot + youtube_hold.HOLD_S - 600, said=RATE_LIMITED)
+    later = limit + 60                              # (within a day of the limit, past a day since the bot check's hold)
+    assert later - bot > youtube_hold.HOLD_S and youtube_hold.hold(later, said=BOT) == later + 15 * 60
+
+
+def test_a_videos_wait_set_far_ahead_is_no_wait(root):
+    # why (mutant N20): a clock moved back must never leave one video waiting for days
+    folder = root / "persistent_root"
+    folder.mkdir(exist_ok=True)
+    now = 1_800_000_000.0
+    record = {"videos": {"dQw4w9WgXcQ": {"until": now + 2 * youtube_hold.HOLD_S, "said": []}}}
+    (folder / youtube_hold.NAME).write_text(json.dumps(record), encoding="utf-8")
+    assert youtube_hold.backed_off("dQw4w9WgXcQ", now) is None
+
+
+def test_a_video_turned_away_again_after_its_wait_waits_anew(root):
+    # why (mutant N21): an ended wait kept in the record would be "already waiting" and the new turn-away lost
+    now = 1_800_000_000.0
+    first = youtube_hold.back_off("dQw4w9WgXcQ", now, said=TOO_MANY)
+    again = first + 60
+    assert youtube_hold.back_off("dQw4w9WgXcQ", again, said=TOO_MANY) == again + youtube_hold.VIDEO_S
+    assert youtube_hold.backed_off("dQw4w9WgXcQ", again + 1) == again + youtube_hold.VIDEO_S
+

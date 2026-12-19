@@ -403,3 +403,24 @@ def test_youtubes_session_limit_holds_every_youtube_call_for_an_hour(ytdlp, tmp_
     core.extract([OTHER], str(tmp_path / "Processed"), lang=lang, log=lambda line: None)
     assert len(ytdlp["calls"]) == asked, "no other video asked while it runs"
 
+
+@pytest.mark.parametrize("args", [
+    ['-J', 'https://www.youtube.com/watch?v=lecture0001&list=PLsamplepodcast0000000000000000001'],
+    ['-J', VIDEO, OTHER],
+], ids=["a-playlists-video", "two-videos"])
+def test_a_429_naming_no_video_in_a_call_of_several_holds_none(args):
+    # why (mutant N23): a caption file's 429 in a playlist's (or two videos') call can't be told apart: none waits,
+    # the playlist's rest comes back to them, never the wrong video held
+    core._back_off(args, DOWNLOAD_429)
+    assert youtube_hold.backed_off("lecture0001") is None and youtube_hold.backed_off("lecture0002") is None
+
+
+def test_a_429_is_said_as_its_videos_own_wait():
+    # why (mutant N29): said as "YouTube is turning requests away (… its bot check)", the learner would think all
+    # of YouTube stopped
+    assert core.plain_reason(DOWNLOAD_429) == core.VIDEO_BUSY
+    message = "ERROR: [youtube] lecture0001: Unable to download webpage: HTTP Error 429: Too Many Requests"
+    youtube_hold.back_off("lecture0001", said=message)
+    said = core.plain_reason(message)
+    assert said.startswith(youtube_hold.VIDEO_HEAD) and " until " in said and not youtube_hold.is_words(said)
+

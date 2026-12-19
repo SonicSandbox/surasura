@@ -252,6 +252,25 @@ def test_the_kept_record_is_read_under_its_lock(tmp_path):
     assert kept.kept(VIDEO) and kept.kept() and seen == [True, True]
 
 
+def test_the_record_keeps_the_newest_fifty_and_the_timer_waits_for_the_holds_end(tmp_path):
+    """At most KEPT links, the oldest dropped first; the one timer goes at the hold's end + AGAIN_S, never sooner (a
+    run during the hold would only be kept again)."""
+    from modules.ukai import held
+    now = 1_000_000.0
+    kept = held.Held(path=str(tmp_path / "held.json"), clock=lambda: now, until=lambda: now + 600)
+    ids = [f"k3GuCkTa{n:03d}" for n in range(held.KEPT + 1)]
+    for video in ids:
+        assert kept.keep([f"https://www.youtube.com/watch?v={video}"], True, "ja")
+    got = kept._read()
+    assert len(got) == held.KEPT and not kept.kept(ids[0]) and kept.kept(ids[1]) and kept.kept(ids[-1])
+    kept.go = lambda: True
+    timer = kept.arm()
+    try:
+        assert timer.interval == 600 + held.AGAIN_S
+    finally:
+        timer.cancel()
+
+
 @pytest.mark.parametrize("urls", [
     [WATCH, "https://www.youtube.com/watch?v=dQw4w9WgXcQ"],                 # two videos
     ["https://www.youtube.com/playlist?list=PLjfPBTv1Zr1J8"],                 # a playlist

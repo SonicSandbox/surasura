@@ -14,7 +14,7 @@
 .rs-head { display:flex; align-items:center; gap:6px; padding:10px 14px 8px; font:700 13px var(--f-ja); }
 .rs-head .ht { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
 .rs-head .nn { color:var(--ink-dim); font:500 11.5px var(--f-ui); white-space:nowrap; }
-.rs-head .st { margin-left:auto; }
+.rs-head .st { margin-left:auto; } .rs-head .minep { margin-left:auto; } .rs-head .minep + .st { margin-left:0; }   /* ⛏ beside a lit stone (FIX-PRESTUDY) */
 .rs-gb { padding:0 14px 8px; } .rs-gb .gb { width:100%; }
 .rs-words { flex:1; overflow:auto; padding:4px 6px 20px; border-top:1px solid var(--line); }
 .rw { display:flex; align-items:center; gap:8px; height:34px; padding:0 10px; border-radius:8px; cursor:pointer; position:relative; font:600 14px var(--f-ja); }

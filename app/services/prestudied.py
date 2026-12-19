@@ -237,6 +237,54 @@ def _top_up(store, lang, item):
         logging.getLogger(__name__).info("Connect's top-up of the words stepped onto wasn't queued", exc_info=True)
 
 
+def mine_new(language, item_id):
+    """FIX-PRESTUDY (Sonic's 68 b): *⛏ Mine these N* on a pre-studied part's ⋯ — the words new since its mark, all at
+    once, as if he had stepped onto each in the journey (`door_seen`'s own path: `add_seen`, then the top-up), and
+    Connect kicked. An ask, so the *Mine only episodes I've pre-studied* switch doesn't gate it (as ⧗ *Mine now* isn't
+    held). The lead's ruling (one entry, 12-19): on a mined part it is *Mine the new words* too (the window hides that
+    entry while the stone is lit) — Connect's own press (`actions.top_up`) is asked after, so its job joins the one
+    just queued (`Ledger.queue_level`: one job, the press's time and source). Called on a worker thread (the window's
+    ⋯), never the GUI's. -> (the words sent, was a Connect job queued for them) — (0, False): none waits any more,
+    and nothing is asked; raises `_Refused` /
+    `RouteError` (kind "busy") while the library is busy."""
+    from app import library_store
+    if language not in LANGUAGES:
+        _refuse("Surasura couldn't tell which library that episode is in.")
+    store = _open(language)
+    try:
+        try:
+            keys = (store.prestudy_waiting([int(item_id)]) or {}).get(int(item_id)) or []
+            if not keys:
+                return 0, False
+            store.add_seen(int(item_id), keys)
+        except library_store.StoreBusy:
+            _refuse("Surasura's library is busy: try again in a moment.", "busy")
+        try:
+            from app.connect import level
+            queued = level.top_up_seen(store, None, language, [int(item_id)])
+        except Exception:
+            import logging
+            logging.getLogger(__name__).info("Connect's top-up of the new words wasn't queued", exc_info=True)
+            queued = []
+    finally:
+        store.close()
+    try:
+        from app.connect import actions
+        queued = actions.top_up(language, [int(item_id)]) or queued     # *Mine the new words*: an unmined part: []
+    except Exception:
+        import logging
+        logging.getLogger(__name__).info("Mine the new words wasn't asked with Mine these N", exc_info=True)
+    if queued:
+        try:
+            from app import settings_manager
+            from app.connect import kick
+            kick.kick(settings_manager.load_settings())
+        except Exception:
+            import logging
+            logging.getLogger(__name__).info("Connect wasn't woken after Mine these N", exc_info=True)
+    return len(keys), bool(queued)
+
+
 def door_state(language, since_ns=None, app=None):
     """The door's `state` reader (its key "prestudied"): {id: {"at", "by"}} — every episode marked now (by "end" or
     "press"), whatever `since_ns`; None (nothing to say: the page keeps what it has) while the library isn't ready. A

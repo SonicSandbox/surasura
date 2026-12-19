@@ -56,7 +56,8 @@ def token_store_lists(language, data_dir, files, busy_wait=0.0):
     rows and their text left as they are. (None, None) when a library store is there but its lists can't be read now
     (busy, read-only, an error): don't reconcile — `files` lacks its missing items, which would leave the token store
     with their text unkept. `busy_wait`: how long a busy store is waited out, at its check and at its open (none by
-    default: the 2.x window asks on its own thread; Generate's `run_lists` waits, Flake-F3)."""
+    default: the 2.x window asks on its own thread); Generate's `run_lists`, the indexer's run and the check before it
+    (`chores.index_needed`, on the chores' worker) pass `BUSY_AT_OPEN`."""
     try:
         from app import library_store
         from app.path_utils import get_user_files_path
@@ -191,7 +192,11 @@ def _index(language):
         from app.zh_script import effective
 
         data_dir = get_data_path(language)
-        files, more = token_store_lists(language, data_dir, _content_files(data_dir, language))
+        # START-INDEX: the window starts this child and the store's helper together: a store busy for a moment is
+        # waited out, as Generate's `run_lists` does
+        from app.library_store import BUSY_AT_OPEN
+        files, more = token_store_lists(language, data_dir, _content_files(data_dir, language),
+                                        busy_wait=BUSY_AT_OPEN)
         if files is None:
             print(f"Indexer: the library can't be read now; '{language}' is indexed next time.")
             return

@@ -282,7 +282,7 @@ def test_an_episode_whose_new_words_arent_counted_draws_its_percent_alone(qapp, 
         style.apply(qapp, theme_name, old_size, language)
     counted = [" " + strings.ROWS_NEW_WORD, "44", strings.ROWS_DOT] if n_new is not None else []
     assert drawn == counted + [strings.ROWS_PCT.format(pct=91)]
-    assert strings.ROWS_DASH not in drawn
+    assert "—" not in drawn
     del drawn[:]                                    # review A-9: a count with no % beside it leaves no dot hanging
     img = QImage(round(300 * dpr), round(30 * dpr), QImage.Format.Format_RGB32)
     img.setDevicePixelRatio(dpr)

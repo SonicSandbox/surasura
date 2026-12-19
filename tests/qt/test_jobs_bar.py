@@ -88,6 +88,8 @@ class FakeUpdates(_Duty):
     def open_download(self): self._record("updates.open_download")
     def mark_seen(self): self._record("updates.mark_seen")
     def quit(self): self._record("updates.quit")
+    def install_on_close(self): self._record("updates.install_on_close"); return "none"
+    def go_back(self): self._record("updates.go_back"); return True
 
 
 class FakeController(_Duty):
@@ -342,7 +344,7 @@ def test_header_the_journey_waits_for_a_journey_and_opens_on_a_worker(world, mon
     world.start()
     journey = world.d.journey_button
     QTest.qWait(50)                                      # window: no journey file, so nothing may enable it
-    assert not journey.isEnabled() and journey.toolTip() == strings.JOURNEY_NONE_TIP
+    assert not journey.isEnabled() and journey.toolTip() in (strings.JOURNEY_NONE_TIP, strings.JOURNEY_NONE_TIP_AUTO)   # (D29: UX 6)
     assert journey.isHidden()                            # W3.1a: in the header only while there is one to open
     report.write_text("<html></html>", encoding="utf-8")
     world.controller.push(state=G.RUNNING, step="Writing the journey")
@@ -1797,14 +1799,15 @@ def test_quit_lets_the_claim_go_before_the_stores_close_and_never_waits_on_a_hun
     assert took < 3.0
 
 
-def test_main_hands_its_claim_to_the_quit_before_the_stores_close_trigger(qapp, monkeypatch):
+@pytest.mark.parametrize("restart", [False, True])
+def test_main_hands_its_claim_to_the_quit_before_the_stores_close_trigger(qapp, monkeypatch, restart):
     """Main's order: `main` gives its single-instance claim to `shutdown`, which lets it go once the settings are
     written and before the store's close trigger (seconds at 100k items) — so a start meanwhile opens its window
     instead of giving up after `WAIT_FOR_FIRST_S` with none."""
     import sys
     from app import path_utils
     from app.qt import single
-    made, free = [], []
+    made, free, installs = [], [], []
 
     class Claim(single.SingleInstance):
         def __init__(self, *a, **k):
@@ -1812,7 +1815,8 @@ def test_main_hands_its_claim_to_the_quit_before_the_stores_close_trigger(qapp, 
             made.append(self)
 
     class QuittingServices:
-        def shutdown(self, timeout=2.0, release=None):
+        def shutdown(self, timeout=2.0, release=None, install=True):
+            installs.append(install)                        # BETA-AUTO: a close (no *Restart now*) may put a 🔥 in
             if release is not None:
                 release()                                   # the settings written: the claim goes here
             lock = path_utils.try_lock(made[0].lock_file)   # the store's close trigger: what a new start takes
@@ -1823,7 +1827,8 @@ def test_main_hands_its_claim_to_the_quit_before_the_stores_close_trigger(qapp, 
             pass
 
     class Window:
-        restart_asked = False                           # as the real window: no *Restart now* asked (text size)
+        restart_asked = restart                         # as the real window: *Restart now* asked or not (text size)
+        restart_move = False
 
         class first_frame:
             @staticmethod
@@ -1839,6 +1844,7 @@ def test_main_hands_its_claim_to_the_quit_before_the_stores_close_trigger(qapp, 
     monkeypatch.setattr(shell, "open_window", lambda app, services: Window())
     monkeypatch.setattr(shell, "connect_instance", lambda window, instance: None)
     monkeypatch.setattr(QApplication, "exec", lambda self: 0)
+    monkeypatch.setattr(shell, "relaunch", lambda argv, move=False: None)
     monkeypatch.delenv("SURASURA_SHELL_PROBE", raising=False)
     monkeypatch.delenv("SURASURA_HUD", raising=False)
     hook, interval = sys.excepthook, sys.getswitchinterval()
@@ -1849,6 +1855,7 @@ def test_main_hands_its_claim_to_the_quit_before_the_stores_close_trigger(qapp, 
         for claim in made:
             claim.release()
     assert len(made) == 1 and free == [True]
+    assert installs == [not restart]                    # BETA-AUTO: a close may put a 🔥 preview in, a restart never
 
 
 def test_junbans_line_and_the_update_that_landed_are_said_once(world, monkeypatch):
@@ -1867,6 +1874,38 @@ def test_junbans_line_and_the_update_that_landed_are_said_once(world, monkeypatc
     assert wait_until(lambda: len(said) == 3)
     QTest.qWait(30)                                      # window: no fourth toast
     assert said[2] == "順 (automatic): choose one deck" and len(said) == 3
+
+
+def test_a_preview_that_went_in_at_the_close_says_its_number_once_with_whats_new_one_press_away(world, monkeypatch):
+    """BETA-AUTO: the start after a 🔥 preview went in by itself says `🔥 .N — what's new` once (never the plain
+    *Updated to* line), its one button opening the guide's own What's new (each line's *Show me*)."""
+    said = []
+    monkeypatch.setattr(world.win.toasts, "show", lambda message, **kw: said.append((message, kw)))
+    opened = []
+    monkeypatch.setattr(world.win.duties.guide_panel, "open", lambda: opened.append(1))
+    world.updates.push(updated="99.0.0.3")
+    assert wait_until(lambda: len(said) == 1)
+    message, kw = said[0]
+    assert message == strings.PREVIEW_UPDATED.format(n="3") and kw.get("long") is True
+    (label, _tip, press), = kw["buttons"]
+    assert label == strings.PREVIEW_UPDATED_OPEN
+    press()
+    assert opened == [1]
+
+
+def test_the_preview_toast_offers_back_when_there_is_a_way_back_and_its_press_goes_back_off_the_window_thread(
+        world, monkeypatch):
+    """BETA-AUTO (the ruling's *Go back*): with ↩ Back's version in the state, the 🔥 toast's second button names it;
+    its press runs BETA-CHANNEL's `go_back` on a worker, never on the window's thread."""
+    said = []
+    monkeypatch.setattr(world.win.toasts, "show", lambda message, **kw: said.append((message, kw)))
+    world.updates.push(updated="99.0.0.3", back_to="99.0.0.2")
+    assert wait_until(lambda: len(said) == 1)
+    (_open, _t1, _p1), (label, _tip, press) = said[0][1]["buttons"]
+    assert label == strings.PREVIEW_UPDATED_BACK.format(version="99.0.0.2")
+    press()
+    assert wait_until(lambda: world.updates.called("updates.go_back"))
+    assert world.updates.threads["updates.go_back"] is not threading.main_thread()
 
 
 def test_the_level_is_read_again_only_after_what_it_reads(world, monkeypatch):

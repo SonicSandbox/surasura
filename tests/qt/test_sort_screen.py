@@ -33,7 +33,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QLabel, QPushButton, QWidget
 
 from app import theme
-from app.qt import arrivals, first_run, freeze, motion, sort_screen, strings
+from app.qt import arrivals, confirm, first_run, freeze, motion, sort_screen, strings
 from app.qt import wizard_strings as S
 from app.services import view_rows
 from tests.fixtures import window_seed
@@ -626,18 +626,15 @@ def _sort_some(screen, writer, names=("now", "soon", "finished")):
     return placed
 
 
-def _answer(screen, yes):
-    card = screen.question
-    assert card is not None and wait_until(card.isVisible, 3)
-    (card.yes if yes else card.no).click()
-    settle()
-
-
 @pytest.mark.parametrize("language", ["ja", "zh"])
-def test_start_over_asks_first_then_puts_every_sorted_title_back_in_one_command_from_the_top(world, language):
-    """Sonic 2026-10-31: *Start sorting over* — asked first (No by default); Yes: every title this screen placed (a
-    *Put the rest in…* too) back to sort in ONE writer command, the screen from the top as New arrivals has them."""
+def test_start_over_puts_every_sorted_title_back_in_one_command_from_the_top_at_one_press(world, language,
+                                                                                         monkeypatch):
+    """Sonic 2026-10-31: *Start sorting over* — every title this screen placed (a *Put the rest in…* too) back to sort
+    in ONE writer command, the screen from the top as New arrivals has them. UXDEBT-WINDOW 12: one press, never
+    asked (its one Undo puts the sorting back: the next test)."""
     _seed, win, writer = world(language)
+    asked = []
+    monkeypatch.setattr(confirm, "ask", lambda *a, **k: asked.append(a))
     screen = open_sort(win)
     first = keys_shown(screen)
     assert not screen.btn_over.isEnabled(), "nothing sorted: nothing to start over"
@@ -647,10 +644,8 @@ def test_start_over_asks_first_then_puts_every_sorted_title_back_in_one_command_
     settle()
     assert screen.btn_over.isEnabled() and screen.btn_over.toolTip()
     QTest.mouseClick(screen.btn_over, Qt.MouseButton.LeftButton)
-    _answer(screen, False)
-    assert calls(writer, "start_over") == [], "No: nothing written"
-    QTest.mouseClick(screen.btn_over, Qt.MouseButton.LeftButton)
-    _answer(screen, True)
+    settle()
+    assert asked == [], "no question"
     over = calls(writer, "start_over")
     assert len(over) == 1 and over[0][2]["changes"] == writer.saved[:3], "one command: the screen's three placements"
     assert wait_until(lambda: keys_shown(screen) == first, 5), "every title back, from the top"
@@ -734,26 +729,6 @@ def test_an_ignore_still_looking_for_its_folder_when_start_over_is_pressed_is_ne
     QApplication.processEvents()
     assert calls(writer, "skip_folder") == [] and calls(writer, "remove") == []
     assert top.key in keys_shown(screen)
-
-
-def test_the_question_names_the_ignored_titles_only_when_this_visit_ignored_one(world):
-    """Intent SO-1 decision 4: "including the ones you ignored" only when there are some."""
-    _seed, win, writer = world()
-    screen = open_sort(win)
-    _sort_some(screen, writer, ("soon", "goal"))
-
-    def words():
-        card = screen.ask_over()
-        text = " ".join(lab.text() for lab in card.findChildren(sort_screen.QLabel))
-        card._answer(False)
-        settle()
-        return text
-    assert S.SORT_OVER_BODY_PLAIN.format(n=2) in words()
-    win.looks = OwnLooks([])
-    press(screen, Qt.Key.Key_Left)
-    assert wait_until(lambda: calls(writer, "remove"), 5) and _saved(writer, 3)
-    settle()
-    assert S.SORT_OVER_BODY.format(n=3) in words()
 
 
 def test_the_last_ignore_has_a_one_press_undo_by_its_button_too(world):

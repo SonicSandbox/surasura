@@ -435,22 +435,137 @@ def test_the_emerald_is_lit_only_while_anki_answers(key, lit):
     assert frame.emerald_lit(key) is lit
 
 
-def test_the_emerald_lit_and_dark_and_its_hover_says_which(window):
+def test_every_anki_light_state_is_named_lit_or_unlit():
+    """ANKI-GEM: the light's states are `strings.BAR_ANKI`'s keys (+ None: no sync word, the mark shown for the AnkiWeb
+    words or the cards waiting). A new state must be placed here — lit or unlit — before it can ship."""
+    assert set(strings.BAR_ANKI) == {"syncing", "synced", "anki-closed", "failed", "off"}
+
+
+def _gem_shot(mark, dpr=1.0):
+    """The mark painted on the footer's ground at `dpr` (Windows' 100–200 %) -> (the gem's slot as an RGB array, the
+    slot's left edge and the text's left edge in device px). Rendered by hand: the same at any desktop's scale."""
+    import math
+    from PyQt6.QtGui import QImage
+    from PyQt6.QtWidgets import QWidget as W
+    f = theme.text_factor(frame.style.current()[1])
+    img = QImage(math.ceil(mark.width() * dpr), math.ceil(mark.height() * dpr), QImage.Format.Format_RGB32)
+    img.setDevicePixelRatio(dpr)
+    img.fill(rows.c("frame"))
+    mark.render(img, QPoint(), flags=W.RenderFlag.DrawChildren)
+    left = round(9 * f) * dpr
+    text = (round(9 * f) + frame.F["emerald"] + round(6 * f)) * dpr
+    return rgb_array(img)[:, :int(text)], int(left), int(text)
+
+
+def _gem_box(arr, at_least=10):
+    """The box (top, bottom, left, right) of the pixels at least `at_least` (summed channels) off the footer's ground."""
+    import numpy as np
+    from tests.qt.pixels import rgb
+    off = np.abs(arr.astype(np.int16) - rgb(rows.c("frame").name())).sum(axis=2) >= at_least
+    ys, xs = np.nonzero(off)
+    return (int(ys.min()), int(ys.max()), int(xs.min()), int(xs.max())) if len(ys) else None
+
+
+def _gem_mask(arr, at_least=12):
+    import numpy as np
+    from tests.qt.pixels import rgb
+    return np.abs(arr.astype(np.int16) - rgb(rows.c("frame").name())).sum(axis=2) >= at_least
+
+
+def _above_ground(arr):
+    """How far the picture stands off the footer's ground, summed over its pixels and channels."""
+    import numpy as np
+    from tests.qt.pixels import rgb
+    return int(np.abs(arr.astype(np.int16) - rgb(rows.c("frame").name())).sum())
+
+
+def _lit_pixels(arr):
+    """Pixels of the emerald's own light or base (a lit gem has many; an unlit one none)."""
+    return count(arr, theme.GEM["emerald"][1], 8) + count(arr, theme.GEM["emerald"][0], 8)
+
+
+def test_the_emerald_is_the_milestones_cut_gem_never_a_second_drawing():
+    """Sonic 12-19: the footer's Anki light is the app's own gem — the cut stone the journey's and Stats' milestones
+    draw (`stone_shapes.stone_ops("cut", …)`), in the emerald; one recipe, made once."""
+    from app import stone_shapes
+    ops, cx, cy, height = frame.anki_gem()
+    assert ops == tuple(stone_shapes.stone_ops("cut", "emerald", frame.ANKI_GEM_SEED))
+    assert frame.anki_gem()[0] is ops and height > 0                    # made once, not per paint
+    unlit, ucx, ucy, uheight = frame.anki_gem(lit=False)
+    assert frame.anki_gem(lit=False)[0] is unlit
+    assert {op[0] for op in ops} <= {"fill", "line"}                    # the kit's cut stone: colour at [2]
+    assert [op[1] for op in unlit] == [op[1] for op in ops]              # the same faces where they were ...
+    assert [op[3:] for op in unlit] == [op[3:] for op in ops] and (ucx, ucy, uheight) == (cx, cy, height)
+    for a, b in zip(ops, unlit):                                         # ... each one dimmer, and green
+        assert sum(b[2]) < sum(a[2]) and b[2][1] >= max(b[2][0], b[2][2])
+
+
+@pytest.mark.parametrize("key, waiting, ankiweb", [("syncing", None, ""), ("synced", None, ""),
+                                                   ("synced", 3, ""), ("anki-closed", None, ""),
+                                                   ("failed", None, ""), ("off", None, ""), ("off", 3, ""),
+                                                   (None, None, "AnkiWeb: syncing in 45 s"), (None, 12, "")])
+def test_each_light_state_paints_the_gem_lit_or_the_same_gem_unlit(window, key, waiting, ankiweb):
+    """Every state the light has maps to one of two: the cut emerald lit (syncing, synced: Anki answers) or the same
+    gem unlit (closed, failed, off, and no sync word at all while the mark shows the AnkiWeb words or the cards
+    waiting). The hover says which, as before; the gem stands in its slot either way."""
+    mark = window.anki_mark
+    mark.set_waiting(waiting)
+    mark.set_ankiweb(ankiweb)
+    mark.show_state(key, strings.BAR_ANKI[key] if key else "", strings.BAR_ANKI_TIP[key] if key else "")
+    _settle()
+    assert not mark.isHidden() and mark.lit is frame.emerald_lit(key)
+    arr, _left, _text = _gem_shot(mark)
+    assert _gem_box(arr) is not None                                  # the gem is there, lit or not
+    if mark.lit:
+        assert _lit_pixels(arr) > 10
+    else:
+        assert _lit_pixels(arr) == 0
+        assert int(arr.max()) < 140                                   # dim: no bright facet left
+    if key:
+        assert strings.BAR_ANKI[key] in mark.toolTip() and strings.BAR_ANKI_TIP[key][:20] in mark.toolTip()
+
+
+def test_the_unlit_emerald_is_the_lit_one_dimmed_and_a_change_repaints_once(window):
+    """Unlit is the same gem (its outline where the lit one's is), only dim — never a dark circle or another stone.
+    The same state again repaints nothing."""
     mark = window.anki_mark
     mark.show_state("synced", strings.BAR_ANKI["synced"], strings.BAR_ANKI_TIP["synced"])
     _settle()
-    assert mark.lit and not mark.isHidden()
-    lit = rgb_array(mark.grab())
-    assert count(lit, theme.GEM["emerald"][0], 6) > 10
-    mark.show_state("anki-closed", strings.BAR_ANKI["anki-closed"], strings.BAR_ANKI_TIP["anki-closed"])
+    lit, _l, _t = _gem_shot(mark)
+    painted = mark.paints
+    assert mark.show_state("anki-closed", strings.BAR_ANKI["anki-closed"], strings.BAR_ANKI_TIP["anki-closed"])
+    assert mark.paints == painted + 1                                # a change: one repaint
     _settle()
-    dark = rgb_array(mark.grab())
-    assert not mark.lit and count(dark, theme.GEM["emerald"][0], 6) == 0
-    assert count(dark, theme.FRAME_COLOURS["emerald-dark-base"], 6) > 10
+    unlit, _l, _t = _gem_shot(mark)
+    a, b = _gem_box(lit, 12), _gem_box(unlit, 12)
+    assert a is not None and b is not None and all(abs(x - y) <= 1 for x, y in zip(a, b))       # one outline
+    assert _above_ground(lit) > 2.5 * _above_ground(unlit) > 0                               # dim, never gone
+    assert lit[:, :, 1].max() > 180 and unlit[:, :, 1].max() < 120                         # lit up vs not
+    gem = unlit[_gem_mask(unlit)].astype(int).mean(axis=0)                                  # unlit is still green:
+    assert gem[1] > gem[0] + 8 and gem[1] > gem[2] + 4                                     # never a grey stone
     assert strings.BAR_ANKI["anki-closed"] in mark.toolTip() and strings.BAR_ANKI_TIP["anki-closed"] in mark.toolTip()
     painted = mark.paints
     assert not mark.show_state("anki-closed", strings.BAR_ANKI["anki-closed"], strings.BAR_ANKI_TIP["anki-closed"])
     assert mark.paints == painted                                    # the same state: not repainted
+
+
+@pytest.mark.parametrize("dpr", [1.0, 1.25, 1.5, 2.0])
+def test_the_emerald_keeps_its_size_and_place_at_100_to_200_percent(window, dpr):
+    """At Windows' 100–200 % the gem is `emerald` px high (× the scale, within a device px or two), inside the
+    footer's height, centred in its slot and clear of *Anki* — drawn at the scale, never a stretched picture, so
+    full-strength emerald pixels are there at every scale."""
+    mark = window.anki_mark
+    mark.set_waiting(None)
+    mark.set_ankiweb("")
+    mark.show_state("synced", strings.BAR_ANKI["synced"], strings.BAR_ANKI_TIP["synced"])
+    _settle()
+    arr, left, text = _gem_shot(mark, dpr)
+    top, bottom, x0, x1 = _gem_box(arr, 40)
+    assert abs((bottom - top + 1) - frame.F["emerald"] * dpr) <= 2
+    assert top >= 1 and bottom <= arr.shape[0] - 2                   # inside the footer's height
+    assert x0 >= left and x1 < text                                   # in its slot, clear of the words
+    assert abs((x0 + x1 + 1) / 2 - (left + frame.F["emerald"] * dpr / 2)) <= 1.5      # centred in it
+    assert count(arr, theme.GEM["emerald"][1], 8) >= 6 * dpr * dpr
 
 
 def test_the_known_corner_and_its_milestone_hairline(window):
@@ -753,6 +868,8 @@ def test_each_anki_state_has_its_emerald_and_its_hover_says_which(world, sync, a
         world.automation.push(sync=sync, message="AnkiConnect didn't answer")
     assert wait_until(lambda: mark.key == key)
     assert mark.lit is (key in ("syncing", "synced")) and not mark.isHidden()
+    _settle()
+    assert (_lit_pixels(_gem_shot(mark)[0]) > 10) is mark.lit         # ANKI-GEM: the gem painted lit / unlit to match
     assert strings.BAR_ANKI[key] in mark.toolTip()
     tip = strings.BAR_ANKI_TIP[key]
     assert (tip.format(message="AnkiConnect didn't answer") if key == "failed" else tip) in mark.toolTip()

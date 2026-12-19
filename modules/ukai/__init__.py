@@ -65,7 +65,7 @@ import os
 import sqlite3
 import threading
 
-CONTRACT = 10                   # Ukai's CONTRACT.md: v1, the subtitle; v2, the clips (U-S4); v3, v2 plus YouTube
+CONTRACT = 11                   # Ukai's CONTRACT.md: v1, the subtitle; v2, the clips (U-S4); v3, v2 plus YouTube
                                 # links (U-S3); v4, v3 plus the episode line (UKAI-STATS); v5, v4 plus the automatic
                                 # YouTube add and its watch report (UKAI-YT-AUTO), Removed's way back and the
                                 # watch-time log (UKAI-YT-AUTO-3: still 5, none of it released yet); v6, v5 plus
@@ -75,7 +75,8 @@ CONTRACT = 10                   # Ukai's CONTRACT.md: v1, the subtitle; v2, the 
                                 # /v1/youtube/risk, the 409's kind `risk`); v9, v8 plus ↩ Put back from Ukai
                                 # (UKAI-FOLLOW: POST /v1/youtube/put-back, the stats' `can_put_back`); v10, v9 plus
                                 # the score before Send and ▶ Study this now (UKAI-SCORE: POST / GET /v1/score, POST
-                                # /v1/study, the stats' `study`)
+                                # /v1/study, the stats' `study`); v11, v10 plus the page's own captions beside
+                                # one video's link (UKAI-CAPTIONS: POST /v1/youtube's `captions`, `captions.py`)
 SAYS = {"auto_record": "ukai_auto_record", "youtube_add": "ukai_youtube_add"}   # hello's field: its setting
 SAY = {"on": True, "off": False}        # a setting's value -> hello's say; anything else ("ukai") -> None
 GONE = "that job or line doesn't wait for a clip"

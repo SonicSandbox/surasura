@@ -41,6 +41,7 @@ is added again as any new one.
   A video in Removed watched past the minutes (or to its end) → Put back: {"removed": false, "put_back": true}.
 """
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -50,7 +51,8 @@ SCHEMA = 1
 HOSTS = ("www.youtube.com", "youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be")
 MAX_LINKS = 50
 MAX_URL = 2048
-MAX_BODY = 128 * 1024                   # 50 links of 2,048 characters are about 103 KB of JSON; real ones under 4 KB
+MAX_BODY = 4 * 1024 * 1024              # the door's JSON cap (v11: one video's page captions beside its link — an
+                                        # hour of machine captions is ~100 KB, 20,000 lines ~1.5 MB); links alone under 4 KB
 
 # The 409's words, said in Ukai; the bar's lines (#474's; PROVISIONAL)
 ABSENT = "This Surasura has no YouTube downloader."
@@ -380,48 +382,122 @@ def route(writer, settings, start, runs=None):
     `runs`: the links running (`LinkRuns`, shared with `watched_route`). An automatic add of a video in Removed
     (`removed`) runs nothing: {"queued": 0, "removed": true}."""
     from app import door
+    from modules.ukai import captions as page
     runs = LinkRuns() if runs is None else runs
+
+    def refusal(values, auto, caps):
+        """Why the links aren't taken, or None. Page captions (v11) make no YouTube call: no risk tick, no hold."""
+        why = ABSENT if start is None else refused(values, hold=False)
+        if why == TICK and caps is not None:
+            why = None
+        if not why and auto and values.get("ukai_youtube_add") == "off":   # his Off here holds, whatever Ukai heard
+            why = AUTO_OFF
+        if not why and caps is None:                # the bot-check hold, read once: his Send is refused with it; Ukai's
+            why = hold_words()                      # automatic add is busy, so it asks again at the next open (a 409
+            if why and auto:                        # would skip the video a day), nothing run meanwhile
+                raise door.RouteError(why, "busy", 503)
+        if why:                                     # (`risk`: the tick alone is missing — a v8 Ukai offers it in place)
+            raise door.RouteError(why, "risk" if why == TICK else "refused", 409)
 
     def youtube(call):
         try:
             body = call.json(limit=MAX_BODY)
             urls = links(body)
             auto = body.get("auto") is True
-            if auto and (len(urls) != 1 or watch_id(urls[0]) is None):
+            video = watch_id(urls[0]) if len(urls) == 1 else None
+            if auto and video is None:
                 raise Bad("an automatic add is one video's watch link")
+            if body.get("captions") is not None and video is None:
+                raise Bad("captions go with one video's watch link")
+            caps = page.of(body, video)
         except Bad as e:
             raise door.RouteError(str(e), "body", 400) from None
-        call.note = ("auto · " if auto else "") + "videos " + ",".join(watch_id(url) or "list" for url in urls[:5]) \
+        call.note = ("auto · " if auto else "") + ("captions · " if caps else "") + "videos " \
+            + ",".join(watch_id(url) or "list" for url in urls[:5]) \
             + (f" +{len(urls) - 5}" if len(urls) > 5 else "")      # (the log line's: video ids only)
         values = {} if start is None else settings()
-        why = ABSENT if start is None else refused(values, hold=False)
-        if not why and auto and values.get("ukai_youtube_add") == "off":   # his Off here holds, whatever Ukai heard
-            why = AUTO_OFF
-        if not why:                                 # the bot-check hold, read once: his Send is refused with it; Ukai's
-            why = hold_words()                      # automatic add is busy, so it asks again at the next open (a 409
-            if why and auto:                        # would skip the video a day), nothing run meanwhile
-                raise door.RouteError(why, "busy", 503)
-        if why:                                     # (`risk`: the tick alone is missing — a v8 Ukai offers it in place)
-            raise door.RouteError(why, "risk" if why == TICK else "refused", 409)
+        refusal(values, auto, caps)
         held = writer()
         if held is None:
             raise door.RouteError(NO_LIBRARY, "busy", 503)
+        if caps is not None and page.usable(caps, held.language):     # (not the video's text: today's route, said)
+            _note(f"youtube {video}: its page captions not used ({page.usable(caps, held.language)})")
+            caps = None
+            refusal(values, auto, None)
         if auto and held.language != "ja":         # Y1: Japanese audio, into a Japanese library only
             raise door.RouteError(NOT_JAPANESE, "refused", 409)
-        if auto and removed(held, watch_id(urls[0])):     # taken out: back only by a real watch (`watched_route`)
+        if auto and removed(held, video):           # taken out: back only by a real watch (`watched_route`)
             return {"queued": 0, "removed": True}
+        if caps is not None and present(held, video, caps):     # in already (or waiting to be heard): nothing written
+            return {"queued": 0, "added": 0, "in": True}
         if not runs.claim(urls):                    # sent again while it runs: no second yt-dlp run
             raise door.RouteError(RUNNING, "refused", 409)
         try:
-            if auto:
+            if caps is not None:
+                caps["hear"] = caps["asr"] and hears(values)
+                start(urls, lambda: runs.release(urls), auto, caps)
+            elif auto:
                 start(urls, lambda: runs.release(urls), True)
             else:
                 start(urls, lambda: runs.release(urls))
         except BaseException:
             runs.release(urls)
             raise
+        if caps is not None:                        # (`queued` too: an add is an add, whichever way it comes)
+            return dict({"queued": 1, "added": 0 if caps["hear"] else 1, "from": "captions", "asr": caps["asr"]},
+                        **({"hear": True} if caps["hear"] else {}))
         return {"queued": len(urls)}
     return youtube
+
+
+def _note(line):
+    try:
+        from app.qt import applog
+        applog.log("ukai", line)
+    except Exception:
+        pass
+
+
+def hears(values):
+    """Whether a machine-captioned video from the page may go to hearing first (Michi-YT3's rule, its quick half:
+    `youtube_hear_auto`, the risk tick, no hold — the sound fetch is a YouTube call). Anki Miner's own check
+    (`hearing.Gate.wanted`, slow) is the window's run's, off the door's thread; any of these off: in at once with
+    YouTube's captions (hearing's "every failure lets it in")."""
+    try:
+        from modules.youtube_downloader import hearing
+    except Exception:
+        return False
+    return values.get(hearing.SETTING, True) is True and values.get(RISK_KEY) is True and hold_words() is None
+
+
+def present(held, video, caps):
+    """Whether `video` is in `held`'s library already — its item (`stats.item_of`: its file's `[<id>]`, wherever it
+    was moved), its file where the captions would be written, or waiting to be heard (`hearing.waiting_ids`): page
+    captions write nothing then. Raises door.RouteError 503 *busy* when the store can't be read now."""
+    from app import door
+    from modules.ukai import captions as page, stats
+    data_dir = getattr(held.opener, "data_dir", None)
+    if data_dir is None:
+        raise door.RouteError(NO_LIBRARY, "busy", 503)
+    if os.path.exists(page.place(data_dir, caps)):
+        return True
+    try:
+        from modules.youtube_downloader import hearing
+        if video in hearing.waiting_ids(held.language):
+            return True
+    except Exception:
+        pass
+    store = held.opener.handle()
+    try:
+        if store is None:
+            raise door.RouteError(NO_LIBRARY, "busy", 503)
+        if stats.item_of(store, "youtube", video) is not None:
+            return True
+    except sqlite3.Error:
+        raise door.RouteError("Surasura is busy: try again later", "busy", 503) from None
+    finally:
+        held.opener.close()
+    return False
 
 
 def risk_words():

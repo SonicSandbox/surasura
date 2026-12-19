@@ -87,7 +87,15 @@ def body_of(got, site):
             raise Bad(ONLY_YOUTUBE)
         out["source"] = "download"
         return out
-    cues = got["cues"]
+    out["cues"] = cues_of(got["cues"])
+    out["source"] = "player" if got.get("source") == "player" else "page"
+    return out
+
+
+def cues_of(cues):
+    """A body's `cues` ([[start, end, "text"], ...]: 1 to MAX_LINES, finite seconds 0 to MAX_SECONDS, text) -> [(start,
+    end, text)], the empty lines left out, CR / CRLF read as LF; raises Bad. The one check for every cue body: the
+    score's and the page captions' (UKAI-CAPTIONS, `captions.of`)."""
     if not isinstance(cues, list) or not 1 <= len(cues) <= MAX_LINES:
         raise Bad(f"cues must be 1 to {MAX_LINES} lines")
     lines = []
@@ -100,9 +108,7 @@ def body_of(got, site):
             lines.append((start, max(end, start), text))
     if not lines:
         raise Bad("the lines hold no text")
-    out["cues"] = lines
-    out["source"] = "player" if got.get("source") == "player" else "page"
-    return out
+    return lines
 
 
 # --- the scratch folder ----------------------------------------------------------------------------------------- #

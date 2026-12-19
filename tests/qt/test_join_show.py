@@ -178,7 +178,7 @@ def test_real_store_a_show_hato_drops_in_its_series_folder_joins_groups_and_is_o
     row = _row_holding(win, ids)
     show = next(c.payload for c in _same_show(win, row).children if c.payload.work_id == other.work_id)
     win.items.menu_pick(row, "same-show", show)
-    win.items.question.yes.click()
+    assert win.items.question is None, "one press, no question (FRICTION-WINDOW L7)"
     assert wait_until(lambda: {store.item(i)["work_id"] for i in ids} == {other.work_id}, 5), "one show"
     assert wait_until(lambda: win.toasts.card is not None and win.toasts.card.buttons, 5)
     win.toasts.card.buttons[0].click()

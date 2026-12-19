@@ -119,6 +119,33 @@ def word_text(word, reading):
     return word if not reading or reading == word else f"{word}（{reading}）"
 
 
+def library_picks(view, rels):
+    """FRICTION-WINDOW L9: what the picked library paths are in the window's view (`rels`: data-folder-relative, '/',
+    a file's or a folder's: a folder takes every file under it) -> ([(title, item ids, row keys)] to finish — a whole
+    row by its title, part of one by its first file's label; Current's rows and New arrivals', as the view holds them),
+    whether any of them is in Finished already). Compared case-blind (Windows' paths)."""
+    wanted = [r.casefold().rstrip("/") for r in rels if r]
+
+    def hit(rel):
+        rel = (rel or "").casefold()
+        return bool(rel) and any(rel == w or rel.startswith(w + "/") for w in wanted)
+    out, already = [], False
+    for month in getattr(view, "finished", None) or ():
+        if any(hit(e.rel_path) for r in month.rows for e in r.episodes):
+            already = True
+    for row in getattr(view, "rows", None) or ():
+        eps = [e for e in row.episodes if hit(e.rel_path)]
+        if eps:
+            whole = len(eps) == len(row.episodes)
+            out.append((row.title if whole or len(eps) > 1 else strings.FIN_MINE_PART.format(title=row.title, ep=eps[0].label),
+                        [e.id for e in eps], (row.key,)))
+    for a in getattr(view, "arrivals", None) or ():
+        ids = [i for i, rel in zip(a.item_ids, a.rel_paths) if hit(rel)]
+        if ids:
+            out.append((a.title, ids, (a.key,)))
+    return out, already
+
+
 def _videos_apart(paths):
     """FINISHED-VIDEOS: the picks apart -> (folders that hold a video at any depth: read where they are; videos picked
     alone: Q3, a line; the rest: today's copy). One walk per picked folder, stopping at its first video."""
@@ -699,8 +726,8 @@ class FinishedActions(QObject):
 
     def import_paths(self, paths):
         """Files or folders from anywhere into Finished, dated *Earlier* (`ImportJob`). -> the job, or None. A file or
-        folder already in the library (its data folder) is left out with a line: finishing it is its row's (the drag,
-        ⋯) with the choice for its cards, never an import dated *Earlier* (L1 N5)."""
+        folder already in the library (its data folder) is never an import dated *Earlier* (L1 N5): it is finished
+        from where it stands, as its row's drag would (`_finish_mine`, FRICTION-WINDOW L9)."""
         paths = [os.path.normpath(p) for p in paths if p]
         if not paths or self.import_job is not None or self.reading or self._refused():
             return None
@@ -708,8 +735,7 @@ class FinishedActions(QObject):
         data = path_utils.get_data_path(self.language)
         mine = [p for p in paths if library_rel(data, p) is not None]
         if mine:
-            self._say(strings.FIN_IMPORT_IN_LIBRARY.format(name=os.path.basename(mine[0]))
-                               if len(mine) == 1 else strings.FIN_IMPORT_IN_LIBRARY_N.format(n=f"{len(mine):,}"))
+            self._finish_mine(mine, data)                # FRICTION-WINDOW L9: he said it's finished: it is
             paths = [p for p in paths if p not in mine]
             if not paths:
                 return None
@@ -736,6 +762,26 @@ class FinishedActions(QObject):
         self.import_job = job
         self._show_importing(True)
         return job
+
+    def _finish_mine(self, mine, data):
+        """FRICTION-WINDOW L9: library files or folders picked or dropped for Finished — finished from where they stand
+        (`DragController._finish`: its toast, its Undo and *When you finish something*'s choice for its cards, as a
+        drag to Finished), one finish for all of them; what is in Finished already says so; a file the view doesn't
+        hold (Goal, a waiting look) keeps today's line, to finish it from its row."""
+        from app.library_store import library_rel
+        groups, already = library_picks(self.moves.base(), [library_rel(data, p) for p in mine])
+        if groups:
+            ids = [i for _t, g, _k in groups for i in g]
+            keys = tuple(k for _t, _g, ks in groups for k in ks)
+            if len(groups) == 1:
+                self.moves._finish(groups[0][0], ids, keys)
+            else:
+                self.moves._finish(strings.PICKS_TITLES.format(n=len(groups)), ids, keys, many=True)
+        elif already:
+            self._say(strings.FIN_IMPORT_NOTHING)
+        else:
+            self._say(strings.FIN_IMPORT_IN_LIBRARY.format(name=os.path.basename(mine[0]))
+                      if len(mine) == 1 else strings.FIN_IMPORT_IN_LIBRARY_N.format(n=f"{len(mine):,}"))
 
     def read_finished(self, folder):
         """FINISHED-VIDEOS: a picked folder that holds videos, read where it is as a source whose items land in Finished

@@ -1568,7 +1568,12 @@ def test_a_preview_with_test_versions_on_is_copied_quietly_never_offered_and_goe
     assert log == ["hold library", ("keep", __version__, PREVIEW, "preview", ()),
                    ("record", __version__, PREVIEW, "preview"), "install note", ("arm", PREVIEW, "folder")]
     assert not quiet.quits
+    quiet.locks.clear()                          # (the world's own list let go: only the service may keep it held)
+    import gc
+    gc.collect()
     assert not _lock_is_free()                   # held until this process ends: the swap comes after
+    lock, _held = svc._kept
+    quiet.locks.append(lock)                     # (the teardown lets it go)
     assert svc._ready is None and svc.install_on_close(wait=0.1, poll=FAST) == "none"
 
 
@@ -1624,6 +1629,38 @@ def test_check_again_on_a_quiet_preview_says_so_and_never_opens_a_sheet(quiet):
     assert _quiet_threads_done() and svc.state().state == U.NONE
     from app.qt import settings_strings
     assert settings_strings.UPDATE_CHECK_LINES["quiet"]
+
+
+def test_a_newer_preview_still_copying_at_the_close_puts_nothing_in(quiet, monkeypatch):
+    """A second check found a newer preview while the first one's copy was ready: the newer copy discards the older
+    folder first, so the close never arms either until the copy is whole (the next close)."""
+    svc = quiet.service(FakeSettings(TICK_ON))
+    svc.check(now=True)
+    assert _quiet_threads_done() and svc._ready is not None
+    gate, entered = threading.Event(), threading.Event()
+    real = quiet.quiet
+
+    def slow(info, progress_cb=None, window=True):
+        entered.set()
+        assert gate.wait(10)
+        return real(info, progress_cb, window)
+    monkeypatch.setattr(updater, "prepare_update", slow)
+    monkeypatch.setattr(update_checker, "preview_info", lambda timeout=10: _beta("99.2", "preview"))
+    svc.check(now=True)
+    assert entered.wait(10) and svc._ready is None
+    assert svc.install_on_close(wait=0.1, poll=FAST) == "staging" and _lock_is_free()
+    gate.set()
+    assert _quiet_threads_done() and svc._ready[0].version == "99.2"
+    assert svc.install_on_close(wait=0.1, poll=FAST) == "installed"
+
+
+def test_test_versions_turned_off_after_the_copy_puts_nothing_in(quiet):
+    settings = FakeSettings(TICK_ON)
+    svc = quiet.service(settings)
+    svc.check(now=True)
+    assert _quiet_threads_done() and svc._ready is not None
+    settings.values["update_test_versions"] = False
+    assert svc.install_on_close(wait=0.1, poll=FAST) == "off" and _lock_is_free() and svc._ready is None
 
 
 def test_a_version_already_copied_is_not_copied_again(quiet):

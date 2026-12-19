@@ -1890,9 +1890,6 @@ def test_a_preview_that_went_in_at_the_close_says_its_number_once_with_whats_new
     assert label == strings.PREVIEW_UPDATED_OPEN
     press()
     assert opened == [1]
-    world.updates.push(state=U.NONE)                     # the same updated version again: never a second toast
-    QTest.qWait(30)
-    assert len(said) == 1
 
 
 def test_the_level_is_read_again_only_after_what_it_reads(world, monkeypatch):

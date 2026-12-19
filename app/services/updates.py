@@ -200,6 +200,7 @@ class UpdateService:
         self._updated = None
         self._staging = None            # BETA-AUTO: the version being copied for the close, or None
         self._ready = None              # BETA-AUTO: (info, marker) staged, put in when the window closes
+        self._kept = None               # BETA-AUTO: the locks an armed close holds until this process ends
         self._subscribers = []
         self._state = State(NONE, "", "NONE", "", "", False, False, None, None, (), None, None, (), None, 0)
         registry.gate(self._holds)
@@ -506,19 +507,20 @@ class UpdateService:
             if self._staging or self._quitting or self._update is not None \
                     or (ready is not None and ready[0].version == version):
                 return False
-            self._staging = version
+            self._staging, self._ready = version, None   # (a newer copy discards the older one's folder first)
         marker = None
         try:
             marker = stage(info)
         except Exception as e:
             path_utils.write_app_log(f"updates: 🔥 v{version} couldn't be copied for the close "
                                      f"({type(e).__name__}: {e}); this version keeps running, tried again next start")
-        with self._lock:
-            self._staging = None
-            if marker is not None and not self._quitting and self._update is None:
-                self._ready = (info, marker)
-            else:
-                marker = None
+        finally:
+            with self._lock:
+                self._staging = None
+                if marker is not None and not self._quitting and self._update is None:
+                    self._ready = (info, marker)
+                else:
+                    marker = None
         if marker is not None:
             path_utils.write_app_log(f"updates: 🔥 v{version} is ready: it goes in when Surasura closes")
         return marker is not None
@@ -541,11 +543,16 @@ class UpdateService:
     def _install_on_close(self, wait, poll, clock, sleep):
         with self._lock:
             ready, staging, update = self._ready, self._staging, self._update
+        if staging:                                   # (a newer copy may be discarding the ready one's folder)
+            path_utils.write_app_log(f"updates: 🔥 v{staging} was still being copied at the close: next close")
+            return "staging"
         if ready is None:
-            if staging:
-                path_utils.write_app_log(f"updates: 🔥 v{staging} was still being copied at the close: next close")
-            return "staging" if staging else "none"
+            return "none"
         info, marker = ready
+        if not self._installs_on_close(info, "APP"):  # 🧪 turned off since: asked about at the next check
+            with self._lock:
+                self._ready = None
+            return "off"
         version = getattr(info, "version", "")
         if (update is not None and not update.ended) or os.path.exists(updater.marker_path()):
             return "another update"                   # *Update now* / ↩ Back handed over (or holds the lock)
@@ -593,9 +600,9 @@ class UpdateService:
             except Exception as e:
                 updater.write_report("start updater", e, to_version=version)
                 return give_up(f"the updater couldn't start: {e}", "no updater")
-            held = lock = None                        # held until this process ends: the swap comes after
-            with self._lock:
-                self._ready = None
+            with self._lock:                          # held until this process ends: the swap comes after (a
+                self._kept, self._ready = (lock, held), None   # dropped handle would be closed by the collector)
+            held = lock = None
             path_utils.write_app_log(f"updates: 🔥 v{version} goes in now (Surasura closed; its copy is in Backups)")
             return "installed"
         finally:

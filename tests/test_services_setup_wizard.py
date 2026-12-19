@@ -94,7 +94,7 @@ def test_each_page_writes_its_own_keys_on_a_real_settings_file(language, page, a
 def test_from_anki_writes_this_languages_decks_and_keeps_the_others(language):
     deck = "日本語::Mining" if language == "ja" else "中文::新词"
     returned, before, after = _saved_through_service("known", {"how": "anki", "decks": [deck]}, language)
-    assert _changed(before, after) == {"anki_sync_decks", "anki_sync_auto"}
+    assert _changed(before, after) == {"anki_sync_decks", "anki_sync_auto", "anki_auto_generate"}
     expected = dict(BEFORE["anki_sync_decks"], **{language: [deck]})
     assert after["anki_sync_decks"] == expected == returned["anki_sync_decks"], "another language's decks are kept"
     assert "anki_sync_fields" not in after, "the fields are the Anki window's: the wizard never writes them"
@@ -766,6 +766,7 @@ def test_an_untouched_from_anki_keeps_a_2x_keep_in_sync_off_and_a_changed_one_tu
     changed = dict(known, decks=known["decks"] + ["Core 2k"])
     assert SW.writes("known", changed, before, "ja")["anki_sync_auto"] is True
     assert SW.writes("known", known, dict(before, onboarding_completed=False), "ja")["anki_sync_auto"] is True
+    assert "anki_auto_generate" not in SW.writes("known", known, before, "ja"), "untouched: kept as it is too"
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
@@ -820,3 +821,14 @@ def test_fresh_u_new_cards_counts_the_decks_cards_with_junbans_own_query_and_nev
     assert SW.new_cards({}, "日本語::Mining") is None
     monkeypatch.setitem(sys.modules, "modules.junban.ankiconnect", None)      # 順 not in this Surasura
     assert SW.new_cards({}, "日本語::Mining") is None
+
+
+# --- FRICTION-SETTINGS (C3, 2026-12-18) -------------------------------------------------------------------------- #
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_from_anki_turns_on_the_generate_after_new_known_words_with_the_sync(language):
+    """Cards marked known in Anki come in by the sync, but only `anki_auto_generate` turns them into a fresh list: the
+    journey keeper never hears of a sync (its look reads the store's order, `journey_pending`). So the page that turns
+    the sync on turns that on too — else the list and levels keep the old numbers until a press."""
+    deck = "日本語::Mining" if language == "ja" else "中文::新词"
+    returned, _before, after = _saved_through_service("known", {"how": "anki", "decks": [deck]}, language)
+    assert after["anki_auto_generate"] is True and returned["anki_auto_generate"] is True

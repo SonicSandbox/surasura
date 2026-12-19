@@ -139,3 +139,23 @@ def test_a_damaged_record_is_no_record():
     os.makedirs(os.path.dirname(snap.back_path()), exist_ok=True)
     open(snap.back_path(), "w", encoding="utf-8").write("{half")
     assert snap.read_record() == {} and snap.back_version("3.0.30", "3.0.29") == ""
+
+
+def test_a_half_made_copy_left_by_a_killed_keep_is_cleared_and_forget_drops_the_record(tmp_path, monkeypatch):
+    """A `.part` copy from a keep that never finished (the PC lost power) is removed by the next keep, never left in
+    Backups for good; `forget` (a stable update, ↩ Back) removes the way back's record and never raises."""
+    from app import update_snapshot as snap
+    monkeypatch.setattr(snap, "backups_dir", lambda: str(tmp_path / "Backups"))
+    monkeypatch.setattr(snap, "_sources", lambda languages=snap.LANGUAGES: [])
+    left = tmp_path / "Backups" / "before-3.0.30-20261218-010101.part"
+    left.mkdir(parents=True)
+    (left / "settings.json").write_text("{}", encoding="utf-8")
+    keep_mine = tmp_path / "Backups" / "my own.part"
+    keep_mine.mkdir()
+    made = snap.keep("3.0.29", "3.0.31", "beta")
+    assert os.path.isdir(made) and not left.exists() and keep_mine.exists()
+    monkeypatch.setattr(snap, "back_path", lambda: str(tmp_path / "back.json"))
+    assert snap.record("3.0.29", "3.0.31", "beta", made)
+    snap.forget()
+    snap.forget()
+    assert snap.read_record() == {}

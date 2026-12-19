@@ -69,6 +69,7 @@ def test_a_beta_on_a_landed_trains_tested_tree_with_only_its_release_files_is_pr
     ({("gh", "api"): (1, "")}, "couldn't be read"),
     ({("gh", "api"): (0, "not json")}, "aren't an answer"),
     ({("gh", "api"): (0, json.dumps({"check_runs": []}))}, "has no checks"),
+    ({("gh", "api"): (0, json.dumps({**GREEN_RUNS, "total_count": 140}))}, "more than one page"),
     ({("gh", "api"): (0, json.dumps({"check_runs": [{"name": "core 3", "status": "completed",
                                                       "conclusion": "failure"}]}))}, "core 3"),
     ({("gh", "api"): (0, json.dumps({"check_runs": [{"name": "core 1", "status": "in_progress",
@@ -76,6 +77,7 @@ def test_a_beta_on_a_landed_trains_tested_tree_with_only_its_release_files_is_pr
     ({("git", "diff", "--name-only"): (0, "app/__init__.py\napp/analyzer.py\n")}, "app/analyzer.py"),
     ({("git", "diff", "--name-only"): (0, "app/assets/whats_new/3.0.29.json\n")}, "whats_new/3.0.29.json"),
     ({("git", "show"): (0, '__version__ = "3.0.29"\n')}, "not 3.0.30"),
+    ({("git", "show"): (0, '__version__ = "3.0.30"\n__version__ = "3.0.31"\n')}, "not 3.0.30"),   # the last binds
 ])
 def test_prove_refuses_an_untested_tree_red_checks_or_an_extra_file(answers, why):
     with pytest.raises(B.Stop, match=why.replace("(", r"\(").replace(".", r"\.")):
@@ -192,6 +194,8 @@ def test_the_promote_record_passes_only_whole_and_only_for_its_own_commit():
     assert not B.promote_ok(B.promote_record(BETA, [("R1", True, ""), ("R6", False, "")]), BETA)
     assert not B.promote_ok(B.promote_record(BETA, []), BETA)
     assert not B.promote_ok(text.replace("2/2", "1/2"), BETA) and not B.promote_ok("", BETA)
+    assert not B.promote_ok(f"commit {BETA}\nPROMOTE: 3/3 PASS\n", BETA)                # counts no check at all
+    assert not B.promote_ok(f"commit {BETA}\nFAIL R1: boom\ncommit {BASE}\nPROMOTE: 1/1 PASS\n", BETA)
 
 
 def _flip_fake(on_main=True, prerelease=True, latest=f"v{V}", assets_after=None):
@@ -270,6 +274,9 @@ def test_the_feed_gets_the_new_preview_whole_and_keeps_the_old_one(tmp_path):
     assert sorted(os.listdir(feed / "older" / "3.0.29.1")) == ["NOTES.md", "surasura_part_1_v3.0.29.1.zip",
                                                                "update.json", "update.json.sig"]
     assert B.preview_version("3.0.29", B.feed_versions(str(feed))) == "3.0.29.3"
+    for _again in range(2):                         # the same version built again twice: older/<v>-1, then -2
+        B.write_feed(str(feed), str(_preview_dist(tmp_path, "3.0.29.2", f"again{_again}")), "again")
+    assert sorted(os.listdir(feed / "older")) == ["3.0.29.1", "3.0.29.2", "3.0.29.2-1"]
 
 
 def test_a_build_missing_a_part_never_touches_the_feed(tmp_path):

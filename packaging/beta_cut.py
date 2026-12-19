@@ -73,8 +73,8 @@ def allowed(version):
 
 
 def version_in(text):
-    m = re.search(r'^__version__ = "([^"]+)"', text or "", re.M)
-    return m.group(1) if m else ""
+    found = re.findall(r'^__version__ = "([^"]+)"', text or "", re.M)
+    return found[-1] if found else ""                 # (Python binds the last assignment)
 
 
 # --- 1. prove ---------------------------------------------------------------------------------------------------- #
@@ -89,16 +89,20 @@ def prove(repo, base, train_head, beta, version, runner=run, gh_repo=GH_REPO):
     out = _ok(runner, ["gh", "api", f"repos/{gh_repo}/commits/{train_head}/check-runs?per_page=100"], repo,
               f"GitHub's checks on {train_head} couldn't be read")
     try:
-        runs = json.loads(out).get("check_runs") or []
-    except (ValueError, AttributeError):
+        answer = json.loads(out)
+        runs = answer.get("check_runs") or []
+        total = int(answer.get("total_count", len(runs)))
+    except (ValueError, AttributeError, TypeError):
         raise Stop(f"GitHub's checks on {train_head} aren't an answer")
+    if total > len(runs):                             # (one page of 100: a head with more is never judged on part)
+        raise Stop(f"{train_head} has {total} checks, more than one page read ({len(runs)})")
     if not runs:
         raise Stop(f"{train_head} has no checks on GitHub")
     red = [r.get("name") for r in runs if r.get("status") != "completed" or r.get("conclusion") not in GREEN]
     if red:
         raise Stop(f"{train_head}'s checks not all green: {', '.join(map(str, red[:5]))}")
     _ok(runner, ["git", "merge-base", "--is-ancestor", base, beta], repo, f"the beta commit {beta} isn't on {base}")
-    changed = [n for n in _ok(runner, ["git", "diff", "--name-only", base, beta, "--"], repo,
+    changed = [n for n in _ok(runner, ["git", "diff", "--name-only", "--no-renames", base, beta, "--"], repo,
                               "the beta commit's files couldn't be listed").splitlines() if n.strip()]
     extra = sorted(set(changed) - allowed(version))
     if extra:
@@ -125,6 +129,8 @@ def guard(repo, beta, stable_tag, data_change_ok="", runner=run):
     new, old = numbers_at(repo, beta, runner), numbers_at(repo, stable_tag, runner)
     if not new:
         raise Stop(f"no data format found in {beta}'s tree")
+    if not old:
+        raise Stop(f"no data format read from {stable_tag} (is the tag there?)")
     data = data_formats.moved(new, old, data_formats.DATA)
     cache = data_formats.moved(new, old, data_formats.CACHE)
     words = lambda moved: ", ".join(f"{n} {a} → {b}" for n, a, b in moved)  # noqa: E731
@@ -163,7 +169,9 @@ def release_assets(dist, version):
 
 def latest_tag(runner=run, gh_repo=GH_REPO):
     code, out = runner(["gh", "api", f"repos/{gh_repo}/releases/latest", "--jq", ".tag_name"], None)
-    return out.strip() if code == 0 else ""
+    if code != 0 or not out.strip():
+        raise Stop("releases/latest couldn't be read")
+    return out.strip()
 
 
 def publish(repo, dist, version, beta, notes, scratch, runner=run, gh_repo=GH_REPO, remote="github"):
@@ -206,10 +214,12 @@ def promote_record(sha, results):
 def promote_ok(text, sha):
     """Does promote.txt pass, for exactly the commit `sha`?"""
     lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
-    if not lines or f"commit {sha}" not in lines:
+    if len(lines) < 3 or lines[0] != f"commit {sha}" or any(line.startswith("commit ") for line in lines[1:]):
         return False
     m = re.fullmatch(r"PROMOTE: (\d+)/(\d+) PASS", lines[-1])
-    return bool(m) and m.group(1) == m.group(2) and int(m.group(2)) > 0
+    checks = lines[1:-1]                              # (every line between: a check, each PASS, as many as it counts)
+    return (bool(m) and m.group(1) == m.group(2) == str(len(checks))
+            and all(line.startswith("PASS ") for line in checks))
 
 
 def _assets(runner, version, gh_repo):
@@ -307,10 +317,10 @@ def write_feed(feed, dist, notes):
         f.write(notes)
     old = [v for v in feed_versions(feed)[:1] if v]
     if os.path.isfile(os.path.join(feed, "update.json")):
-        dest = os.path.join(feed, "older", old[0] if old else "unknown")
+        base = dest = os.path.join(feed, "older", old[0] if old else "unknown")
         n = 1
-        while os.path.exists(dest):
-            dest = f"{dest.rstrip('-0123456789')}-{n}" if n > 1 else f"{dest}-{n}"
+        while os.path.exists(dest):                   # (the same version built again: older/<v>-1, -2 …)
+            dest = f"{base}-{n}"
             n += 1
         os.makedirs(dest)
         os.replace(os.path.join(feed, "update.json"), os.path.join(dest, "update.json"))

@@ -881,7 +881,7 @@ class Live(QObject):
             self.parts[row_id] = {"offer": offer}
             self._paint_offer(self.facts.get("skipped", ""))
         elif row_id == "update_test_versions":        # BETA-CHANNEL: ↩ Back to <version>, after a test update only
-            back = qpress.room(sc.Door(S.BACK_TO.format(version=""), tooltip=S.BACK_TIP))
+            back = qpress.room(sc.Door(S.BACK_TO.format(version=""), tooltip=S.BACK_TIP.format(version="")))
             back.clicked.connect(lambda _c=False: self.go_back())
             back.setVisible(False)
             self._slot(row_id).layout().insertWidget(0, back)

@@ -766,7 +766,10 @@ class UpdateService:
             updater.arm_and_launch(update.staged)
         except Exception as e:
             if skipped is not None:
-                self.settings.set({"skipped_version": skipped})
+                try:
+                    self.settings.set({"skipped_version": skipped})
+                except Exception as put_back:         # (never keeps the library's locks: they are let go below)
+                    path_utils.write_app_log(f"updates: the skip couldn't be put back ({put_back})")
             updater.release_library_locks(held)
             with self._lock:
                 update.handing = False
@@ -787,6 +790,7 @@ class UpdateService:
         stopped and said so, everything let go, nothing changed."""
         channel = getattr(update.info, "channel", "stable")
         if update.back or channel not in update_snapshot.TEST_CHANNELS:
+            update_snapshot.forget()                  # (a stable update or ↩ Back: the old way back no longer holds)
             return True
         version = getattr(update.info, "version", "")
         try:

@@ -151,7 +151,8 @@ def update_mark_look(state):
             text = strings.UPDATE_WAITS_FOR_MANY.format(count=len(programs))
         else:
             text = strings.UPDATE_HANDING
-        return text, strings.UPDATE_MARK_WAIT_TIP.format(version=version)
+        tip = strings.UPDATE_BACK_MARK_WAIT_TIP if getattr(state, "back", False) else strings.UPDATE_MARK_WAIT_TIP
+        return text, tip.format(version=version)
     if state.state == upd.READY:
         return strings.UPDATE_HANDING, strings.UPDATE_MARK_HANDING_TIP
     return None
@@ -274,6 +275,8 @@ class UpdateSheet(motion.Overlay):
             pct = upd.percent(state)
             body = (strings.UPDATE_DOWNLOADING_LINE.format(pct=pct) if pct is not None
                     else strings.UPDATE_DOWNLOADING_LINE_NO_PCT)
+        elif s == upd.WAITING and back and state.programs:
+            body = strings.UPDATE_BACK_WAITING_LINE.format(version=state.version or "")
         elif s == upd.WAITING:
             body = strings.UPDATE_WAITING_LINE if state.programs else strings.UPDATE_INSTALLING_LINE
         elif s == upd.READY:

@@ -113,6 +113,7 @@ def keep(from_version, to_version, channel, newer=(), languages=LANGUAGES):
         final = os.path.join(backups_dir(), f"{name}-{n}")
         n += 1
     part = final + ".part"
+    _clear_parts()
     try:
         os.makedirs(part)
         files = []
@@ -139,6 +140,26 @@ def keep(from_version, to_version, channel, newer=(), languages=LANGUAGES):
         raise
     path_utils.write_app_log(f"update: kept a copy of your library before v{to_version} ({len(files)} files): {final}")
     return final
+
+
+def _clear_parts():
+    """A copy a killed or powered-off `keep` left half made (`before-*.part`): only ever this module's, removed."""
+    try:
+        names = os.listdir(backups_dir())
+    except OSError:
+        return
+    for name in names:
+        if name.startswith("before-") and name.endswith(".part"):
+            shutil.rmtree(os.path.join(backups_dir(), name), ignore_errors=True)
+
+
+def forget():
+    """The way back's record removed (a stable update or ↩ Back hands over: the record names another update). Never
+    raises."""
+    try:
+        os.remove(back_path())
+    except OSError:
+        pass
 
 
 def back_path():

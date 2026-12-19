@@ -32,10 +32,10 @@ word (`known_signal._words_of`, the word only), and:
 - A swap card **taken back** (still in Anki, its Swap flag off) before Swap made its card: its entry dropped, and the
   word's Still learning the swap set cleared (`_back_words`, 2026-12-19: a word's studied card never counted again
   after a green flag came off) — only while the word is as the swap left it (Still learning: a mark the learner set
-  while it waited reads as the swap's; any other mark stands), never with another swap of it waiting or made. Once per swap taken back (its card's record then carries `back`): a word an
-  older reader left Still learning is put back at the next sync, and a Still learning set by hand after that stands.
-  The clear is no move of the phone's: kept out of the sync's changes, Undo never re-marks it. A deleted card keeps
-  its entry (the learner still wants the word).
+  while it waited reads as the swap's; any other mark stands), never with another swap of it waiting or made. Once
+  per swap taken back (its card's record then carries `back`): a word an older reader left Still learning is put back
+  at the next sync, and a Still learning set by hand after that stands. The clear is no move of the phone's: kept out
+  of the sync's changes, Undo never re-marks it. A deleted card keeps its entry (the learner still wants the word).
 - **Only Swap flags put on after the update count** (SWAP-GREEN b): the first read with green alone, per Anki
   profile, and again whenever the Swap flag changes, reads the cards already carrying the flag **unsuspended** as an
   offer, never a swap (Suspend + Green ones were the move before too: read as always). The offer is *Needs you*'s

@@ -11,6 +11,16 @@ from app.qt.stats_parts import (BarRows, Beside, Gem, Readout, Slab, label, n, p
                                  size)
 
 
+
+def partly_tip(partly, shown=3):
+    """FRICTION-WINDOW L6: the *In Finished* cell's tip — the shows still going whose finished episodes its hours count
+    (their names, the first `shown`, then how many more), "" with none."""
+    if not partly:
+        return ""
+    names = " · ".join(t.get("title") or "" for t in partly[:shown])
+    more = len(partly) - shown
+    return strings.STATS_PARTLY_TIP.format(names=names) + (strings.STATS_PARTLY_MORE.format(n=more) if more > 0 else "")
+
 class MonthBars(QWidget):
     """A bar a month, each its share of the tallest, this month lit; the month under the pointer lit too and said
     (`hovered(index or -1)`, its tooltip)."""
@@ -218,7 +228,10 @@ class HoursSection(Slab):
         months = (figures.get("known") or {}).get("months") or hours.get("months") or []
         since = stats.month_name(months[0][0]) if months else ""
         current = [t for t in titles if t.get("status") == "current"]
-        finished = [t for t in titles if (t.get("finished_hours") or 0) > 0]
+        # FRICTION-WINDOW L6: one count of finished titles on the board — the strip's rule (`status` finished); a show
+        # still going with finished episodes is named in the cell's tip, its hours in the cell's as before
+        finished = [t for t in titles if t.get("status") == "finished"]
+        partly = [t for t in titles if t.get("status") != "finished" and (t.get("finished_hours") or 0) > 0]
         self.readout.set_cells([
             (strings.STATS_HOURS_VALUE.format(h=float(hours.get("total") or 0)),
              strings.STATS_ALL_TIME + (" · " + strings.STATS_SINCE_SHORT.format(since=since) if since else ""),
@@ -227,7 +240,8 @@ class HoursSection(Slab):
                                                     for t in current)),     # its Finished episodes are In Finished's
              strings.STATS_IN_CURRENT + " · " + plural(strings.STATS_N_TITLES_GOING, len(current)).format(n=len(current))),
             (strings.STATS_HOURS_VALUE.format(h=float(figures.get("hours_finished") or 0)),
-             strings.STATS_IN_FINISHED + " · " + plural(strings.STATS_N_TITLES, len(finished)).format(n=len(finished))),
+             strings.STATS_IN_FINISHED + " · " + plural(strings.STATS_N_TITLES, len(finished)).format(n=len(finished)),
+             partly_tip(partly)),
             (strings.STATS_HOURS_VALUE.format(h=stats.mean_lately(hours, month)) if month else "–",
              strings.STATS_A_MONTH, strings.STATS_A_MONTH_TIP)])
         ukai = figures.get("ukai")

@@ -49,8 +49,18 @@
     sync();
     if (!cur || d.video !== cur.video || cur.ja || d.audio !== 'ja') return; // only this video, once, a Japanese one
     cur.ja = true;
-    ask({ type: 'ytOpened', video: cur.video, audio: 'ja' });
+    const video = cur.video;
+    afterAd(() => { if (cur && cur.video === video) ask({ type: 'ytOpened', video, audio: 'ja' }); });
   });
+
+  // An ad playing: the add waits for it to end (UKAI-CAPTIONS: its captions are asked of the player, which is on the
+  // ad's video meanwhile) — heard on the main video's own events once the ad's class is gone (`media`: no timer, no
+  // observer); left with the video (`fn` then finds another video on the page and does nothing)
+  let afterAdFn = null;
+  function afterAd(fn) {
+    if (!adShowing()) { fn(); return; }
+    afterAdFn = fn;
+  }
 
   // the main video's own events: each closes the span so far and opens the next if it still counts
   function media(ev) {
@@ -62,6 +72,7 @@
     if (!cur) return;
     cur.heard = !v.muted && v.volume > 0;
     const ad = adShowing();
+    if (!ad && afterAdFn) { const fn = afterAdFn; afterAdFn = null; fn(); } // (the ad over: the add waiting for it)
     if (ev.type === 'playing' && !ad) cur.seen = true;
     // its end: only once this video has played here (the player may still say "ended" from the last one a moment)
     if (ev.type === 'ended' && !ad && cur.seen) cur.ended = true;

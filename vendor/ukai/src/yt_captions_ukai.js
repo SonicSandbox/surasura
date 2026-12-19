@@ -4,6 +4,7 @@
 // track before `asr`), the learner's caption state put back after (src/sites/youtube_page.js `captions`): once per video
 // a day (`ytScore` in chrome.storage.local), never for a live stream; (3) Surasura's own downloader, only for a video
 // whose page data says its audio is Japanese (src/yt_auto.js audioOf). A translated track (`tlang`) never counts.
+// The same rungs give a Send its captions (`forSend`, CONTRACT.md v11: written by Surasura with no download).
 // Pure logic, loaded in three places: the popup (the ladder), the YouTube page's Ukai world (what the hook heard) and
 // its MAIN world (src/sites/youtube_page.js takes it, then the name is gone from the page).
 // The Ukai world loads it as src/yt_captions_ukai.js, a byte-for-byte copy: Chromium injects a file once a frame,
@@ -92,7 +93,56 @@
     return { none: 'captions', log };
   }
 
-  const api = { DAY, KEPT, langIs, trackOf, best, pick, claim, ladder };
+  // UKAI-CAPTIONS (CONTRACT.md v11): the page's own captions for `video`, sent beside its link on his Send and on Add
+  // YouTube videos I open, so Surasura writes its transcript with no download. Rung 1 (what the hook heard: his Send
+  // reads the score's rung 2 here, no second ask); with `opts.ask` (the automatic add), rung 2 once a video a day, the
+  // same claim as the score's. Never a translation or another video's (the hook keys them), never a track whose text
+  // isn't in `lang` (`script`, the content script's guessLanguage), never a machine track while a manual one went
+  // unheard (the downloader would take the manual: so does the download then), and the page read again at the end (the
+  // video changed meanwhile: none). Its facts (title, channel, date, length) are the player's own.
+  // -> {captions: <the v11 body>, log} | {none: 'no-page'|'live'|'no-captions'|'not-heard'|'not-<lang>'|'page-changed', log}
+  const MAX_TEXT = 300;
+  const clip = (v) => (typeof v === 'string' ? Array.from(v).slice(0, MAX_TEXT).join('') : ''); // (whole characters: never half an emoji)
+  async function forSend(env, video, lang, opts) {
+    const o = opts || {};
+    const log = [];
+    const page = await env.page();
+    if (!page || page.video !== video) return { none: 'no-page', log };
+    if (page.live) return { none: 'live', log };
+    const mine = (page.tracks || []).filter((t) => t && langIs(t.lang, lang));
+    if (!mine.length) return { none: 'no-captions', log };
+    const manual = mine.some((t) => !t.asr);
+    const good = (h) => (h && Array.isArray(h.cues) && h.cues.length && !(h.asr && manual) ? h : null);
+    let h = good(await env.heard(lang));
+    let source = 'page';
+    if (h) log.push('page: heard');
+    else if (o.ask) {
+      if (await claim(env, video)) {
+        let r;
+        try { r = (await env.ask(lang)) || { asked: false, why: 'no answer' }; } catch (e) { r = { asked: false, why: String((e && e.message) || e) }; }
+        log.push('player: ' + (r.asked ? (r.heard ? 'heard' : 'nothing heard') + (r.restored ? ', put back' : ', NOT put back') : 'not asked (' + (r.why || '?') + ')'));
+        if (!r.asked) await unclaim(env, video);
+        h = good(r.heard) || good(await env.heard(lang));
+        source = 'player';
+      } else log.push('player: asked already today');
+    } else log.push('page: nothing heard');
+    if (!h) return { none: 'not-heard', log };
+    if (h.script !== lang) { log.push('script: ' + (h.script || 'unknown')); return { none: 'not-' + lang, log }; }
+    const after = await env.page();
+    if (!after || after.video !== video) return { none: 'page-changed', log };
+    const seconds = Number(page.seconds);
+    return {
+      captions: {
+        schema: 1, video, language: lang, asr: !!h.asr, source, title: clip(page.title), channel: clip(page.channel),
+        published: typeof page.published === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(page.published) ? page.published : null,
+        seconds: Number.isFinite(seconds) && seconds > 0 && seconds <= DAY / 1000 ? seconds : null,
+        cues: h.cues,
+      },
+      log,
+    };
+  }
+
+  const api = { DAY, KEPT, MAX_TEXT, langIs, trackOf, best, pick, claim, ladder, forSend };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.UkaiYtCaptions = Object.freeze(api);
 })(typeof self !== 'undefined' ? self : globalThis);

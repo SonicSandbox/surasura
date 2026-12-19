@@ -15,6 +15,7 @@ The crash is made on demand, as Qt-C's test_press does it: a fresh object let go
 each of the next allocations while an event goes into its Python half (the old code died there, every run).
 """
 import gc
+import time
 import weakref
 
 import pytest
@@ -279,3 +280,43 @@ def test_the_report_window_kept_in_another_look_is_kept_until_it_goes(world):  #
     del w, follows
     assert report._kept(win, [], False) is None                        # a new one would be made: this one let go
     _kept_then_let_go(refs)
+
+
+# --- nothing shown is the collector's (FLAKE-GEM, train 148) ---------------------------------------------------- #
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_the_window_with_settings_open_shows_no_widget_only_a_cycle_holds(window, language):  # noqa: F811
+    # why: a shown widget Python owns that only reference cycles hold is deleted by whichever collection finds it — one
+    # an allocation starts inside its own paint deletes it mid-paint, and the process dies (0xC0000005 in the Toggle's
+    # `paint_gem`, train 148: a test's stand-in page; the harness holds such a find, a learner's window has no harness).
+    # So the window, Settings built whole (the AI voice row too where its module is here; a Japanese library and a
+    # Chinese one), leaves the collector nothing shown
+    window.services.settings.set({"target_language": language})
+    gc.collect()
+    on = gc.isenabled()
+    gc.disable()                                        # (what the build lets go stays for the look below: no
+    try:                                                # ... collection meanwhile, on any thread, frees it first)
+        page = window.mount_settings()
+        window.show_tab("settings")
+        deadline = time.monotonic() + 20
+        while not page.built and time.monotonic() < deadline:
+            QApplication.processEvents()
+        assert page.built
+        was = gc.get_debug()
+        start = len(gc.garbage)
+        gc.set_debug(was | gc.DEBUG_SAVEALL)
+        try:
+            gc.collect()
+            found = gc.garbage[start:]
+            del gc.garbage[start:]
+        finally:
+            gc.set_debug(was)
+    finally:
+        if on:
+            gc.enable()
+    shown = [type(o).__name__ for o in found
+             if isinstance(o, QWidget) and not sip.isdeleted(o) and sip.ispyowned(o) and o.isVisible()]
+    for o in found:
+        if isinstance(o, QWidget) and not sip.isdeleted(o):
+            o.hide()                                    # (let go outside any paint)
+    found = o = None
+    assert shown == [], f"shown, Python's, held only by cycles: {shown}"

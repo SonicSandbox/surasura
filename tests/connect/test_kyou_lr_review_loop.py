@@ -408,6 +408,68 @@ def test_a_deleted_swap_card_keeps_its_entry_and_an_unflagged_one_is_taken_back(
     assert _waiting("zh") == [(a, 1)]
 
 
+# --- a swap taken back ends its Still learning (the user, 2026-12-19: 妥協 on a studied card, never known again) ----- #
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_swap_taken_back_before_its_card_is_made_makes_the_word_known_again(anki, language):
+    # why: a green flag (Swap) turns the word Still learning while it waits for a better sentence; the learner took the
+    # flag off (a mis-tap, or no swap wanted after all) before Swap made a card. The word's own studied card counted it
+    # known before the flag: it does again, and the swap is dropped "taken back"
+    word, *_ = WORDS[language]
+    anki.add(1, word)
+    _sync(language)
+    assert word in _known(language)
+    anki.set(1, suspended=True, flag=GREEN)
+    _sync(language)
+    assert word not in _known(language) and word in word_marks.learning(language) and _waiting(language) == [(word, 1)]
+    anki.set(1, suspended=False, flag=0)                               # taken back
+    _sync(language)
+    assert word in _known(language) and word not in word_marks.learning(language)
+    assert _waiting(language) == [] and [(s["word"], s["why"]) for s in swap_queue.load(language)] == [(word, "taken back")]
+    _sync(language, full=True)
+    assert word in _known(language), "and stays known: the card is no Still-learning card any more"
+
+
+def test_a_word_left_still_learning_by_an_earlier_taken_back_swap_is_known_again_at_the_next_sync(anki):
+    # why: before this, a taken-back swap dropped its entry and left the mark — ten such words in the user's library,
+    # each read from a studied card again. The next sync puts them back as they were
+    word, *_ = WORDS["ja"]
+    anki.add(1, word)
+    _sync("ja")
+    anki.set(1, suspended=True, flag=GREEN)
+    _sync("ja")
+    anki.set(1, suspended=False, flag=0)
+    swap_queue.drop_cards("ja", [1], "taken back")                     # as the reader did then: the entry dropped,
+    _sync("ja")                                                        # and that sync's reading of it left behind
+    assert word in _known("ja") and word not in word_marks.learning("ja")
+
+
+def test_a_taken_back_word_flagged_green_again_stays_still_learning_with_its_new_swap(anki):
+    word, *_ = WORDS["ja"]
+    anki.add(1, word)
+    _sync("ja")
+    anki.set(1, suspended=True, flag=GREEN)
+    _sync("ja")
+    anki.set(1, suspended=False, flag=0)
+    _sync("ja")
+    anki.set(1, suspended=True, flag=GREEN)                            # wanted after all
+    _sync("ja")
+    assert word not in _known("ja") and word in word_marks.learning("ja") and _waiting("ja") == [(word, 1)]
+
+
+def test_a_made_swap_keeps_its_word_still_learning_until_its_new_card(anki):
+    # a swap whose new card exists is not taken back by a flag coming off the old card: the word waits for the new one
+    word, *_ = WORDS["ja"]
+    anki.add(1, word)
+    _sync("ja")
+    anki.set(1, suspended=True, flag=GREEN)
+    _sync("ja")
+    entry, = swap_queue.waiting("ja")
+    swap_queue.made("ja", entry["id"], 2001)
+    anki.set(1, suspended=False, flag=0)
+    _sync("ja")
+    assert word not in _known("ja") and word in word_marks.learning("ja")
+
+
 # --- Anki closed, empty states, the record ----------------------------------------------------------------------- #
 def test_a_sync_with_anki_closed_reads_nothing_and_changes_nothing(anki):
     word, *_ = WORDS["ja"]

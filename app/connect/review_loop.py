@@ -29,8 +29,12 @@ word (`known_signal._words_of`, the word only), and:
   is cleared, so the word is known and off the Ignore list.
 - **A card's newest move wins** (red, later green: off the Ignore list, a swap queued). The list's own state machine
   does it (`word_marks`: the last mark wins).
-- A swap card **taken back** (still in Anki, its Swap flag off) before Swap made its card: its entry dropped. A
-  deleted card keeps its entry (the learner still wants the word).
+- A swap card **taken back** (still in Anki, its Swap flag off) before Swap made its card: its entry dropped, and the
+  word's Still learning the swap set cleared (`_back_words`; the user, 2026-12-19: 妥協's studied card never counted
+  again after a green flag came off) — only while the word is as the swap left it, never a mark made since, never with
+  another swap of it waiting or made. Each sync clears it for every word whose newest swap was taken back, so a word
+  an older reader left Still learning is put back too. A deleted card keeps its entry (the learner still wants the
+  word).
 - **Only Swap flags put on after the update count** (SWAP-GREEN b): the first read with green alone, per Anki
   profile, and again whenever the Swap flag changes, reads the cards already carrying the flag **unsuspended** as an
   offer, never a swap (Suspend + Green ones were the move before too: read as always). The offer is *Needs you*'s
@@ -231,8 +235,11 @@ def read(language, url, decks, fields, settings, known=None):
                 set_by.setdefault(r.get("word"), set()).add("ignore" if r["move"] == IGNORE else "learning")
         known_words = list(out.get("marked") or ())
         loop_known = [w for w in known_words if w in set_by]
-        now = word_marks.states(language, loop_known, known=known) if loop_known else {}
+        swapped_now = {w for w, c, _n in words if move_of.get(c) == SWAP}
+        back_words = [w for w in _back_words(language, back) if "learning" in set_by.get(w, ()) and w not in swapped_now]
+        now = word_marks.states(language, loop_known + back_words, known=known) if loop_known or back_words else {}
         marks = [(w, None) for w in loop_known if now.get(w) in set_by[w]]
+        marks += [(w, None) for w in back_words if w not in loop_known and now.get(w) == "learning"]
         marks += [(w, "learning") for w, c, _n in words if move_of.get(c) == SWAP]
         marks += [(w, "ignore") for w, c, _n in words if move_of.get(c) == IGNORE]    # last: Ignore wins
         changes, known_before = [], set()
@@ -284,6 +291,22 @@ def read(language, url, decks, fields, settings, known=None):
             state["read"] = _now()
             _save(language, state)          # nothing new, nothing written (charter S19)
         return out
+
+
+def _back_words(language, back):
+    """The words whose newest swap was taken back -> [word]: an entry dropped "taken back", or a waiting one whose old
+    card is in `back` (taken back in this sync, dropped below); never a word with a swap still waiting or made. [] when
+    the queue can't be read (nothing cleared: the next sync asks again)."""
+    try:
+        entries = swap_queue.load(language)
+    except swap_queue.Unreadable:
+        return []
+    newest = {}
+    for e in entries:                                   # oldest first: the last a word's newest
+        newest[e.get("word")] = e
+    return [w for w, e in newest.items() if w and (
+        (e.get("state") == swap_queue.DROPPED and e.get("why") == "taken back")
+        or (e.get("state") == swap_queue.WAITING and e.get("card") in back))]
 
 
 def _taken_back(language, url, gone, flag=FLAG_DEFAULTS[SWAP]):

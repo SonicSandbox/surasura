@@ -23,7 +23,7 @@ ROWS = {
                              "fill new cards by itself after each reorder unstudied"),
     # 66 a: the card Anki Miner makes (its profile's card type), two tiles drawn as the card's front
     "card_type": ("front", "",
-                  "A line with no sound makes the sentence card; it becomes the audio card once it gets sound.",
+                  "No sound yet: a sentence card, until the line gets its sound.",
                   "card type audio card sentence card isaudiocard issentencecard front listen read kiku lapis "
                   "anki miner"),
 }

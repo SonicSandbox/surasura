@@ -40,7 +40,7 @@ def chapter_page(qapp, monkeypatch):
 
     def init(self, *a, **k):
         real(self, *a, **k)
-        self.attach_later(ch.attach, (ch.PICTURE,))
+        self.attach_later(ch.attach, (ch.PICTURE, ch.CARD_TYPE))
     monkeypatch.setattr(sp.SettingsPage, "__init__", init)
 
     def make(data=CARDS_ON, language="ja", found=EVERYTHING):

@@ -843,10 +843,11 @@ class ItemActions(QObject):
         def ask_store():
             try:
                 from app.services import prestudied
-                sent = prestudied.mine_new(lang, item)
-                relay.call(strings.ITEM_EP_MINED[not sent].format(n=sent, ep=name))
-            except Exception as e:
-                relay.call(getattr(e, "message", None) or strings.ITEM_EP_MINED[True].format(n=0, ep=name))
+                sent, asked = prestudied.mine_new(lang, item)
+                said = "none" if not sent else "asked" if asked else "later"
+                relay.call(strings.ITEM_EP_MINED[said].format(n=sent, ep=name))
+            except Exception as e:                   # (a failure is said as one, never as *nothing waits*)
+                relay.call(getattr(e, "message", None) or strings.ITEM_EP_MINE_FAILED.format(ep=name))
         t = threading.Thread(target=ask_store, name="mine-new", daemon=True)
         t.start()
         return t

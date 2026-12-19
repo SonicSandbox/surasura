@@ -244,7 +244,8 @@ def mine_new(language, item_id):
     held). The lead's ruling (one entry, 12-19): on a mined part it is *Mine the new words* too (the window hides that
     entry while the stone is lit) — Connect's own press (`actions.top_up`) is asked after, so its job joins the one
     just queued (`Ledger.queue_level`: one job, the press's time and source). Called on a worker thread (the window's
-    ⋯), never the GUI's. -> the words sent (0: none waits any more, and nothing is asked); raises `_Refused` /
+    ⋯), never the GUI's. -> (the words sent, was a Connect job queued for them) — (0, False): none waits any more,
+    and nothing is asked; raises `_Refused` /
     `RouteError` (kind "busy") while the library is busy."""
     from app import library_store
     if language not in LANGUAGES:
@@ -254,7 +255,7 @@ def mine_new(language, item_id):
         try:
             keys = (store.prestudy_waiting([int(item_id)]) or {}).get(int(item_id)) or []
             if not keys:
-                return 0
+                return 0, False
             store.add_seen(int(item_id), keys)
         except library_store.StoreBusy:
             _refuse("Surasura's library is busy: try again in a moment.", "busy")
@@ -281,7 +282,7 @@ def mine_new(language, item_id):
         except Exception:
             import logging
             logging.getLogger(__name__).info("Connect wasn't woken after Mine these N", exc_info=True)
-    return len(keys)
+    return len(keys), bool(queued)
 
 
 def door_state(language, since_ns=None, app=None):

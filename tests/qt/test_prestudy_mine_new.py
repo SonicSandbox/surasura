@@ -114,4 +114,24 @@ def test_a_lit_part_not_mined_yet_mines_nothing_and_its_stone_goes_out(real, mon
     m.hide()
     row, ep = _lit(win, before.ids[0], 0)
     assert _top_ups(language) == [] and kicks == [], "not mined: no job, nothing to wake"
-    assert wait_until(lambda: win.bar_line.full().endswith(": cards on their way"), 5), win.bar_line.full()
+    assert wait_until(lambda: win.bar_line.full() == strings.ITEM_EP_MINED["later"].format(n=1, ep=ep.label), 5), \
+        "no job queued now: the bar never says cards are on their way"
+
+
+def test_a_press_that_fails_says_so_never_that_nothing_waits(real, monkeypatch):
+    # why (the review's finding): a failure (a broken store, a bug) fell back to *Nothing new waits* — a lie that
+    # sends him away while his words still wait; the stone stays lit, so he can press again
+    from app.services import prestudied
+    before = _mined_and_marked("ja", mined=False)
+    win, _kicks = _open(real, "ja", before, monkeypatch)
+    row, ep = _lit(win, before.ids[0], 1)
+
+    def broken(_lang, _item):
+        raise RuntimeError("disk I/O error")
+    monkeypatch.setattr(prestudied, "mine_new", broken)
+    m = win.items.episode_menu(row, ep, QPoint(0, 0))
+    next(a for a in m.actions() if a.text() == "⛏ Mine these 1").trigger()
+    m.hide()
+    assert wait_until(lambda: win.bar_line.full() == strings.ITEM_EP_MINE_FAILED.format(ep=ep.label), 5), \
+        win.bar_line.full()
+    assert _lit(win, before.ids[0], 1), "still lit: the press can be made again"

@@ -978,6 +978,7 @@ function prestudied(i, why) {
   if (why === "end" && before.by === "off") return false;   // un-marked from ⋯ here: the end card leaves it
   const on = why !== "unmark", sent = on ? why : "press";   // (the door's whys: "end" | "press")
   PRE.set(i, { on, by: on ? why : "off", at: before.at, wait: "send" });
+  if (!on) for (const id of PN.get(i) || []) SHOWN_NEW.delete(id);   // un-marked: no card keeps its ● (a re-mark starts clean)
   rail.update("pre", i); drawPreBits(i);
   if (PN.has(i)) rail.update("words", i);               // its dots show only while it is marked
   write("episode/prestudied", { id: epId(i), on, why: sent }, "p:" + epId(i), (r) => {

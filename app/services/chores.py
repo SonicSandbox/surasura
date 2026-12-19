@@ -67,11 +67,15 @@ def index_needed(language, script):
     try:
         from app import token_index
         from app.indexer import _content_files, token_store_lists
+        from app.library_store import BUSY_AT_OPEN
         from app.path_utils import get_data_path, get_user_files_path
         data_dir = get_data_path(language)
-        files, more = token_store_lists(language, data_dir, _content_files(data_dir, language))
+        # START-INDEX: a store busy for a moment is waited out (the worker's, never the window's thread): the start's
+        # check runs as the store's helper starts writing, and a "can't read" there was a start with no indexer
+        files, more = token_store_lists(language, data_dir, _content_files(data_dir, language),
+                                        busy_wait=BUSY_AT_OPEN)
         if files is None:
-            return False                # the library's lists can't be read now: the next check tells
+            return False                # the library's lists can't be read now (busy for longer): the next check tells
         store = token_index.open_store(language)
         try:
             known_file = os.path.join(get_user_files_path(language), "KnownWord.json")

@@ -701,6 +701,23 @@ def test_generates_lists_wait_out_a_library_store_busy_for_a_moment(language):
         assert indexer.token_store_lists(language, data_dir, [now1]) == (None, None), "no wait unless asked"
 
 
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_indexer_waits_out_a_library_store_busy_for_a_moment(language, monkeypatch):
+    """START-INDEX: the window starts the indexer and the store's helper together; the indexer read the library's lists
+    with no wait, so a store the helper held that moment made it stop ("indexed next time") and the first start's
+    whole re-read fell to the Generate. It waits a busy moment out, as Generate's read does: every file is
+    indexed (real files, both languages)."""
+    from tests.test_services_chores import _busy_after_the_file_list
+    store, data_dir, ids = _library(language)
+    store.close()
+    seen = _busy_after_the_file_list(monkeypatch, 2)
+    _run_indexer(language)
+    with ti.open_store(language) as tokens:
+        assert tokens.has_tokens(), "the indexer stopped at the busy moment"
+        assert {ti._norm(p) for p in ids} <= set(tokens.counted_files()) | set(tokens.aside_files())
+    assert len(seen) == 2, "the busy moment was waited out, not missed"
+
+
 # --- mutant kills (E2.2 flag pass; Haiku-written K01–K08, K06 rewritten) ------------------------------ #
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_a_store_of_kept_files_only_has_no_tokens(language, tmp_path):

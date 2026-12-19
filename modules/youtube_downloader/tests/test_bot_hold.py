@@ -89,7 +89,7 @@ def test_a_refusal_holds_every_youtube_call_and_says_when_it_tries_again(ytdlp, 
     log = []
     core.extract([VIDEO], str(out), log=log.append)
     until = youtube_hold.held()
-    assert until and abs(until - time.time() - youtube_hold.HOLD_S) < 60
+    assert until and abs(until - time.time() - youtube_hold.STEPS_S[0]) < 60
     said = youtube_hold.words(until)
     assert f"  ! video lecture0001: {said}" in log and " at " in said
     assert sum(said in line for line in log) == 1, "said once"
@@ -193,7 +193,7 @@ def test_a_bilibili_tv_rate_limit_is_never_said_as_youtubes_hold():
     youtube_hold.hold()
     message = "ERROR: [BiliIntl] 2041234567: HTTP Error 429: Too Many Requests"
     assert core.plain_reason(message, youtube=False) == core.RATE_LIMITED
-    assert youtube_hold.is_words(core.plain_reason(message))
+    assert youtube_hold.is_words(core.plain_reason(BOT))
 
 
 def test_the_stall_clock_starts_once_the_turn_came(tmp_path):
@@ -308,3 +308,119 @@ def test_a_held_backfill_never_waits_for_the_turn(ytdlp, tmp_path, monkeypatch):
     log = []
     summary = core.backfill_cues(str(tmp_path), log=log.append, sleep=lambda s: None)
     assert summary["stopped"] and summary["remaining"] == 2 and ytdlp["calls"] == []
+
+
+# --- HOLD-WHY (2026-12-18): the refusal that began a hold is kept with it ------------------------------------------- #
+def _hold_record():
+    from app import path_utils
+    with open(os.path.join(path_utils.get_persistent_user_data_path(), youtube_hold.NAME), encoding="utf-8") as f:
+        return json.load(f)
+
+
+@pytest.mark.parametrize("lang", ["Japanese", "Chinese"])
+def test_the_lookup_that_met_the_bot_check_leaves_its_own_line_in_the_hold(ytdlp, tmp_path, lang):
+    # why: a hold that began 1.3 s after Ukai's add (12-18) could not be checked: the run's log was written over.
+    # Both libraries' runs read YouTube through the same lookup (`-J`), so both keep the line.
+    ytdlp["answer"] = lambda args: Res(stderr=BOT + "\n")
+    core.extract([VIDEO], str(tmp_path / "Processed"), lang=lang, log=lambda line: None)
+    assert youtube_hold.held()
+    assert _hold_record()["said"] == [BOT]
+
+
+def test_the_download_that_met_the_bot_check_leaves_its_own_line_in_the_hold(ytdlp, tmp_path):
+    ytdlp["answer"] = lambda args: Res(stderr=BOT) if "-J" not in args else _probe_answer(args)
+    core.extract([VIDEO], str(tmp_path / "Processed"), log=lambda line: None)
+    assert _hold_record()["said"] == [BOT]
+
+
+def test_a_bilibili_com_hold_never_keeps_the_cookies_files_place(ytdlp, tmp_path):
+    # why: the learner's cookies.txt place is never written down (`_quiet`); a refusal line naming it is kept without it
+    place = str(tmp_path / "my cookies" / "bilibili.txt")
+    said = f"ERROR: [BiliBili] 1x: HTTP Error 412: Precondition Failed (cookies from {place})"
+    ytdlp["answer"] = lambda args: Res(stderr=said)
+    core._run_ytdlp(['-J', '--cookies', place, 'https://www.bilibili.com/video/BV1xx411c7mD'])
+    kept = _hold_record_of(youtube_hold.BILIBILI)["said"]
+    assert len(kept) == 1 and place not in kept[0] and "your cookies.txt file" in kept[0]
+
+
+def _hold_record_of(site):
+    from app import path_utils
+    path = os.path.join(path_utils.get_persistent_user_data_path(), youtube_hold.NAMES[site])
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+# --- HOLD-WHY (the lead 2026-12-18): one caption file's 429 holds its video alone, briefly ------------------------- #
+DOWNLOAD_429 = "ERROR: [download] Got error: HTTP Error 429: Too Many Requests"
+
+
+@pytest.mark.parametrize("lang", ["Japanese", "Chinese"])
+def test_one_caption_files_429_holds_its_video_alone_and_the_next_video_goes_on(ytdlp, tmp_path, lang):
+    # why: the laptop's 12-18 hold — one caption track turned away held every YouTube download for 24 h
+    ytdlp["answer"] = lambda args: Res(stderr=DOWNLOAD_429) if "-J" not in args else _probe_answer(args)
+    log = []
+    core.extract([VIDEO], str(tmp_path / "Processed"), lang=lang, log=log.append)
+    assert youtube_hold.held() is None, "nothing else held"
+    assert youtube_hold.backed_off("lecture0001"), "that video waits"
+    asked = len(ytdlp["calls"])
+    log2 = []
+    core.extract([VIDEO], str(tmp_path / "Processed"), lang=lang, log=log2.append)
+    assert len(ytdlp["calls"]) == asked, "not asked again while it waits"
+    assert any(youtube_hold.VIDEO_HEAD in line for line in log2)
+    ytdlp["answer"] = _probe_answer
+    core.extract([OTHER], str(tmp_path / "Processed"), lang=lang, log=lambda line: None)
+    assert len(ytdlp["calls"]) > asked, "another video is asked"
+
+
+def test_a_warning_never_holds_anything(ytdlp, tmp_path):
+    # why (the lead's ruling): a WARNING is yt-dlp going on
+    warn = "WARNING: [youtube] lecture0001: Sign in to confirm you’re not a bot. This helps protect our community."
+    ytdlp["answer"] = lambda args: Res(stderr=warn) if "-J" not in args else _probe_answer(args)
+    core.extract([VIDEO], str(tmp_path / "Processed"), log=lambda line: None)
+    assert youtube_hold.held() is None and youtube_hold.backed_off("lecture0001") is None
+
+
+# --- HOLD-WHY s2 (the lead 2026-12-18): YouTube's session limit holds every YouTube call for one hour ---------------- #
+SESSION_LIMIT = ("ERROR: [youtube] lecture0001: This content isn't available, try again later. The current session has "
+                 "been rate-limited by YouTube for up to an hour. It is recommended to use `-t sleep` to add a delay "
+                 "between video requests to avoid exceeding the rate limit. For more information, refer to  "
+                 "https://github.com/yt-dlp/yt-dlp/wiki/Extractors#this-content-isnt-available-try-again-later")
+
+
+@pytest.mark.parametrize("lang", ["Japanese", "Chinese"])
+def test_youtubes_session_limit_holds_every_youtube_call_for_an_hour(ytdlp, tmp_path, lang):
+    # why: YouTube says the whole session is limited, not one video: every other video would meet it too
+    ytdlp["answer"] = lambda args: Res(stderr=SESSION_LIMIT) if "-J" not in args else _probe_answer(args)
+    log = []
+    core.extract([VIDEO], str(tmp_path / "Processed"), lang=lang, log=log.append)
+    until = youtube_hold.held()
+    assert until and abs(until - time.time() - youtube_hold.LIMITED_S) < 60
+    said = youtube_hold.words(until)
+    assert said.startswith(youtube_hold.LIMITED_HEAD) and f"  ! video lecture0001: {said}" in log
+    assert youtube_hold.backed_off("lecture0001") is None, "every download's hold, not one video's wait"
+    assert _hold_record()["said"] and "rate-limited" in _hold_record()["said"][0]
+    asked = len(ytdlp["calls"])
+    core.extract([OTHER], str(tmp_path / "Processed"), lang=lang, log=lambda line: None)
+    assert len(ytdlp["calls"]) == asked, "no other video asked while it runs"
+
+
+@pytest.mark.parametrize("args", [
+    ['-J', 'https://www.youtube.com/watch?v=lecture0001&list=PLsamplepodcast0000000000000000001'],
+    ['-J', VIDEO, OTHER],
+], ids=["a-playlists-video", "two-videos"])
+def test_a_429_naming_no_video_in_a_call_of_several_holds_none(args):
+    # why (mutant N23): a caption file's 429 in a playlist's (or two videos') call can't be told apart: none waits,
+    # the playlist's rest comes back to them, never the wrong video held
+    core._back_off(args, DOWNLOAD_429)
+    assert youtube_hold.backed_off("lecture0001") is None and youtube_hold.backed_off("lecture0002") is None
+
+
+def test_a_429_is_said_as_its_videos_own_wait():
+    # why (mutant N29): said as "YouTube is turning requests away (… its bot check)", the learner would think all
+    # of YouTube stopped
+    assert core.plain_reason(DOWNLOAD_429) == core.VIDEO_BUSY
+    message = "ERROR: [youtube] lecture0001: Unable to download webpage: HTTP Error 429: Too Many Requests"
+    youtube_hold.back_off("lecture0001", said=message)
+    said = core.plain_reason(message)
+    assert said.startswith(youtube_hold.VIDEO_HEAD) and " again at " in said and not youtube_hold.is_words(said)
+

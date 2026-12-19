@@ -3499,7 +3499,7 @@ class ShellWindow(QMainWindow):
         d.journey_button = QToolButton(self.header)
         d.journey_button.setObjectName("headjourney")
         d.journey_button.setText(strings.HEADER_JOURNEY)
-        d.journey_button.setToolTip(strings.JOURNEY_NONE_TIP)
+        d.journey_button.setToolTip(strings.by_itself(self, strings.JOURNEY_NONE_TIP, strings.JOURNEY_NONE_TIP_AUTO))
         d.journey_button.setAccessibleName(strings.HEADER_JOURNEY_NAME)
         d.journey_button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         d.journey_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -4348,7 +4348,8 @@ class ShellWindow(QMainWindow):
             if b.isEnabled() != exists:
                 b.setEnabled(exists)
                 b.setVisible(exists)                       # W3.1a: shown only while there is one to open
-                b.setToolTip(strings.JOURNEY_TIP if exists else strings.JOURNEY_NONE_TIP)
+                b.setToolTip(strings.JOURNEY_TIP if exists else
+                             strings.by_itself(self, strings.JOURNEY_NONE_TIP, strings.JOURNEY_NONE_TIP_AUTO))
                 if self._status_snap is not None:
                     self._paint_journey_dot()          # Fresh-U row 16: the dot only beside a journey
         if self.duties.pop.isVisible():
@@ -4380,14 +4381,14 @@ class ShellWindow(QMainWindow):
                 self.say((strings.JOURNEY_JOINS if joins else strings.JOURNEY_NOT_YET).format(ep=episode.label))
                 return
             if opened == JOURNEY_OLD_LOOK:          # a6 #5 (A6W-2): its new look waits for the Generate that's due
-                self.say(strings.JOURNEY_LOOK_LATER)
+                self.say(strings.by_itself(self, strings.JOURNEY_LOOK_LATER, strings.JOURNEY_LOOK_LATER_AUTO))
                 return
             if opened:
                 return
             if self.duties is not None:
                 self._show_journey(False)
             if asked:
-                self.say(strings.JOURNEY_NONE_TIP)
+                self.say(strings.by_itself(self, strings.JOURNEY_NONE_TIP, strings.JOURNEY_NONE_TIP_AUTO))
 
         def failed(info):
             self.say(strings.JOURNEY_FAILED.format(why=info[0]))
@@ -4524,7 +4525,8 @@ class ShellWindow(QMainWindow):
             tip = strings.BAR_LEVEL_AUTO_WORDS_TIP.format(words=words, band=name)
         elif automatic:
             text = strings.BAR_LEVEL_AUTO.format(band=name) if name else strings.BAR_LEVEL_AUTO_NONE
-            tip = strings.BAR_LEVEL_AUTO_TIP.format(band=name) if name else strings.BAR_LEVEL_AUTO_NONE_TIP
+            tip = strings.BAR_LEVEL_AUTO_TIP.format(band=name) if name else \
+                strings.by_itself(self, strings.BAR_LEVEL_AUTO_NONE_TIP, strings.BAR_LEVEL_AUTO_NONE_TIP_AUTO)
         else:
             text, tip = name, strings.BAR_LEVEL_TIP.format(band=name)
         d = self.duties

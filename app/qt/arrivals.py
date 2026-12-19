@@ -108,7 +108,9 @@ def number_text(arrival):
     return f"{arrival.per_ep:,}", unit_of(arrival)
 
 
-MENU = ("top", "after-show", "soon", "goal", "finished", "folder", "remove")
+MENU = ("top", "soon", "goal", "finished", "folder", "remove")
+# UXDEBT-WINDOW 1: no *After its show*: *Top* already joins an episode to its show in Current in episode order
+#   (`Store._into_show`), and with none of its show there it placed nothing. It stays a placing rule's target.
 
 
 def replace_tip(got):
@@ -120,17 +122,13 @@ def replace_tip(got):
         kept=strings.TRAY_REPLACE_KEPT[1 if kept == 1 else 0].format(n=kept) if kept else "")
 
 
-def menu_entries(arrival, writable=True, reason=None, has_show=True):
+def menu_entries(arrival, writable=True, reason=None):
     """⋯'s entries: [(name, label, tip, enabled)], in order; the moves disabled with the store's reason while it can't
-    be written (E4) — *Open its folder* never; *After its show* greyed while no part of its title is in Current
-    (`has_show`, N1: it would place nothing)."""
+    be written (E4) — *Open its folder* never."""
     out = []
     for name in MENU:
         label, tip = strings.TRAY_MENU[name]
         ok = writable or name == "folder"
-        if ok and name == "after-show" and not has_show:
-            out.append((name, label, strings.TRAY_NO_SHOW, False))
-            continue
         out.append((name, label, tip if ok else (reason or tip), ok))
     return out
 
@@ -2447,7 +2445,7 @@ class ArrivalsTray(motion.Overlay):
         from app.qt import drag
         m = drag.list_menu(self.view, a.title)         # R5: the tray's one menu, kept and emptied as it hides (N4)
         m.setAccessibleName(strings.TRAY_MENU_NAME.format(title=a.title))
-        for name, label, tip, ok in menu_entries(a, writable, reason, self._has_show(a)):
+        for name, label, tip, ok in menu_entries(a, writable, reason):
             if name == "folder":                                    # --- W3.2 L3: Change cover… after the moves
                 qcovers.add_cover_menu(m, a, writable, reason)
             if name in ("folder", "remove"):

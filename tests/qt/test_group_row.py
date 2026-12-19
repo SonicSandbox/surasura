@@ -301,7 +301,7 @@ def test_a_closed_rows_line_says_nothing_of_new_words_while_its_count_is_unknown
         finally:
             p.end()
             monkeypatch.setattr(rows.TEXT, "draw", real)
-        assert strings.ROWS_DASH not in drawn, drawn
+        assert "—" not in drawn, drawn
         if count is None:
             assert " " + strings.ROWS_NEW_WORD not in drawn and strings.ROWS_PCT.format(pct=91) in drawn, drawn
         else:

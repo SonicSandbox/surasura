@@ -142,3 +142,71 @@ def test_L9_picks_are_found_by_path_a_whole_row_by_title_part_of_one_by_its_epis
     groups, already = finished.library_picks(view, ["Graduated/雲の上の郵便屋さん"])
     assert groups == [] and already
     assert finished.library_picks(view, ["HighPriority/海辺"]) == ([], False), "a name's prefix is not its folder"
+
+
+# --- UXDEBT-WINDOW (session 4) --------------------------------------------------------------------------------- #
+@pytest.mark.parametrize("language, says, never", [("ja", "romaji", "traditional"), ("zh", "traditional", "kana")])
+def test_UX14_the_search_tip_speaks_the_open_librarys_language(qapp, language, says, never):
+    """Row 14: a Chinese library's search has no kana or romaji (it folds traditional to simplified)."""
+    from PyQt6.QtWidgets import QWidget
+    from app.qt import search
+    host = QWidget()                                                  # the window: its language, no library yet
+    host.language, host.services = language, SimpleNamespace(library=None)
+    cut = search.SearchCut(host, host)
+    tip = cut.edit.toolTip()
+    assert says in tip and never not in tip and cut.kbd.toolTip() == tip
+    cut.shell.language = "zh" if language == "ja" else "ja"           # a language switch: the next searcher's words
+    cut._tip()
+    assert cut.edit.toolTip() != tip
+
+
+def test_UX3_forgetting_missing_files_has_its_own_line_never_the_deleted_cards_one():
+    """Row 3: two strings shared the name NEEDS_FORGOT; the later one (deleted cards) won, so *Forget N files* said
+    "deletes forgotten · their cards may be made again"."""
+    assert strings.NEEDS_FORGOT_FILES.format(n=1234) == "Forgot 1,234 missing files · in the trash 30 days"
+    assert "cards" in strings.NEEDS_FORGOT.format(n="12") and "missing" not in strings.NEEDS_FORGOT
+
+
+def test_UX2_the_automatic_generates_tip_names_no_cause_it_may_not_have():
+    """Row 2: most quiet runs come after a move, an arrival or a level change, not new known words."""
+    from app.qt import duties
+    from app.services import generate as gen
+    for s in (gen.QUEUED, gen.RUNNING):
+        state = SimpleNamespace(state=s, quiet=True, message="読み込み中", step="読み込み中", percent=None,
+                                done=None, total=None)
+        tip = duties.generate_look(state)[1]
+        assert "known words" not in tip and "by itself" in tip
+
+
+@pytest.mark.parametrize("d29", [True, False])
+def test_UX6_a_step_surasura_takes_by_itself_never_asks_for_a_press_while_d29_is_on(d29):
+    """Row 6: with the automatic Generate on (D29), the first Generate and the one owed after a setting change come by
+    themselves — the lines say *once your list is ready*; off, they keep the Generate wording."""
+    win = SimpleNamespace(_d29=d29)
+    for pressed, auto in ((strings.JOURNEY_NONE_TIP, strings.JOURNEY_NONE_TIP_AUTO),
+                          (strings.JOURNEY_LOOK_LATER, strings.JOURNEY_LOOK_LATER_AUTO),
+                          (strings.BAR_LEVEL_AUTO_NONE_TIP, strings.BAR_LEVEL_AUTO_NONE_TIP_AUTO),
+                          (strings.WHATIF_NO_PLAN, strings.WHATIF_NO_PLAN_AUTO)):
+        said = strings.by_itself(win, pressed, auto)
+        assert ("Generate" in said) is (not d29), said
+    assert strings.by_itself(object(), "a", "b") == "a", "no flag at all: the press's words"
+
+
+def test_UX3_no_window_strings_file_names_a_string_twice():
+    """Row 3's root cause: a second `NAME = …` silently wins over the first. Every window strings file names each
+    string once (the old Stats page's shadowed ACH_NEXT went with it)."""
+    import ast
+    import collections
+    import glob
+    import os
+    here = os.path.join(os.path.dirname(strings.__file__), "*strings*.py")
+    twice = {}
+    for path in sorted(glob.glob(here)):
+        with open(path, encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        names = collections.Counter(t.id for node in tree.body if isinstance(node, ast.Assign)
+                                    for t in node.targets if isinstance(t, ast.Name))
+        dup = sorted(n for n, k in names.items() if k > 1)
+        if dup:
+            twice[os.path.basename(path)] = dup
+    assert len(glob.glob(here)) >= 10 and twice == {}

@@ -32,7 +32,7 @@ class World:
     """The window over stand-in duties, with a real scheduler attached before it is built — as `open_services` does —
     and the update's check already said yes (`reread_check` → `Gentle.reread`)."""
 
-    def __init__(self, qapp, language, tmp_path, reread=True):
+    def __init__(self, qapp, language, tmp_path, reread=True, saved=None):
         self.log = []
         self.registry = JobRegistry()
         self.services = shell.Services(registry=self.registry,
@@ -46,7 +46,10 @@ class World:
         self.gentle.on_reread(self.services.reread_changed)
         if reread:
             self.gentle.reread(language)
-        self.win = shell.open_window(qapp, self.services)
+        state = str(tmp_path / shell.STATE_FILE)
+        if saved is not None:                             # the window's size, place and tab from the last session
+            shell.write_state(state, saved)
+        self.win = shell.open_window(qapp, self.services, state_file=state)
         self.win.show()
         QApplication.processEvents()
 
@@ -133,6 +136,20 @@ def test_open_my_list_anyway_shows_the_list_and_the_hold_goes_on(qapp, tmp_path,
         w.win.show_tab("current")
         assert not _slab_on(w.win), "for the rest of this start"
         assert generate.state == J.WAITING and G.rereading() == G.FILES, "the press never releases the hold"
+    finally:
+        w.close()
+
+
+@pytest.mark.parametrize("tab", ["current", "finished"])
+def test_the_slab_shows_over_the_tab_the_last_session_saved(qapp, tmp_path, fast, tab):
+    # why: every learner's window restores its last tab after it is built; that restore put the old list back over
+    # the slab (found by the shots: the flow test's window had no saved state)
+    w = World(qapp, "ja", tmp_path, saved={"version": shell.STATE_VERSION, "geometry": [80, 80, 1280, 820], "tab": tab})
+    try:
+        assert w.win.current_tab() == tab
+        assert _slab_on(w.win), "the slab, never the old list as fresh"
+        w.boot()
+        assert _slab_on(w.win)
     finally:
         w.close()
 

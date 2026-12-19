@@ -5018,6 +5018,8 @@ class ShellWindow(QMainWindow):
                 self.tab_buttons[tab].setChecked(True)
                 self.pages.setCurrentWidget(self.page_widgets[tab])
                 self.vein.go(self.tab_buttons[tab], animate=False)     # W3.1a: there at once, not travelling
+                if getattr(self, "ready_screen", None) is not None:   # FIRST-START: the slab over a list tab, as a
+                    self._reread_show()                                # press of that tab would show it
             finally:
                 for b in self.tab_buttons.values():
                     b.blockSignals(False)

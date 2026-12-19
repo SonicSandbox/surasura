@@ -19,6 +19,7 @@ import os
 import threading
 import time
 from collections import namedtuple
+from types import SimpleNamespace
 
 import pytest
 
@@ -26,7 +27,7 @@ pytest.importorskip("PyQt6")
 from PyQt6.QtCore import QEvent, QMimeData, QObject, QPoint, QPointF, Qt, QUrl
 from PyQt6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent, QKeyEvent, QMouseEvent, QRegion
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QToolButton
 
 from app import theme
 from app.qt import drag, frame, freeze, motion, rows, shell, stones, strings
@@ -2047,6 +2048,28 @@ def test_B2_1_soon_slot_is_the_one_rule_and_counts_only_now_files():
     assert drag.soon_slot(cut, 1) == (1, 2, None)                     # the show itself sent: Soon's top, whole
 
 
+def test_UX5_UX8_the_menu_never_offers_soon_on_a_soon_row_nor_a_journey_that_isnt_there(world):
+    """UXDEBT-WINDOW 5: *Soon* on a row already in Soon moved nothing and still toasted (the picks' menu already left
+    it out). 8: *See it in your journey* with no journey on disk — the header's *Journey ↗* hidden — opened nothing."""
+    seed, win, writer = world()
+    rs = rows_of(win)
+    soon = next(r for r in rs if r.tier == "soon" and getattr(r, "soon_from", None) is None)
+    names = [e[0] for e in win.moves.menu_entries(soon)]
+    assert "soon" not in names and "up-next" in names
+    now = next(r for r in rs[1:] if r.tier == "now" and getattr(r, "soon_from", None) is None)
+    assert "soon" in [e[0] for e in win.moves.menu_entries(now)], "a Current row still goes to Soon"
+    assert "journey" in [e[0] for e in win.moves.menu_entries(now)], "a window with no header: the door stays"
+    door = QToolButton()                                              # the header's *Journey ↗*, as `_show_journey` sets it
+    win.duties = SimpleNamespace(journey_button=door)
+    try:
+        door.setEnabled(False)                                        # no journey on disk
+        assert "journey" not in [e[0] for e in win.moves.menu_entries(now)]
+        door.setEnabled(True)                                         # one written: the door back, in both places
+        assert "journey" in [e[0] for e in win.moves.menu_entries(now)]
+    finally:
+        win.duties = None
+
+
 def test_the_menu_leaves_out_up_next_for_up_next_and_finished_for_splits_and_hatos_mix(world):
     seed, win, writer = world()
     rs = rows_of(win)
@@ -2801,8 +2824,8 @@ def test_W1_the_first_mark_says_its_words_left_the_list_once_per_library_with_ke
     card = win.toasts.card
     assert card.base == strings.DONE_LEFT.format(ep=ep.label)
     shown = [b for b in card.buttons if not b.isHidden()]
-    assert [b.text() for b in shown] == [strings.TOAST_UNDO, strings.DONE_KEEP, strings.DONE_OK]
-    assert [b.toolTip() for b in shown[1:]] == [strings.DONE_KEEP_TIP, strings.DONE_OK_TIP]
+    assert [b.text() for b in shown] == [strings.TOAST_UNDO, strings.DONE_KEEP]      # UXDEBT-WINDOW 11: no *OK*
+    assert [b.toolTip() for b in shown[1:]] == [strings.DONE_KEEP_TIP]
     assert list(win.services.settings.get()["hints_seen"]) == [hint_of(seed)]   # written once, with the library's id
     win.moves.done(row, row.episodes[1])                               # the next mark: today's toast, nothing written
     assert win.toasts.card.base == strings.DONE_NEXT.format(title=row.title, ep=row.episodes[1].label,
@@ -2869,31 +2892,31 @@ def test_W1_a_video_waiting_for_its_subtitle_says_nothing_left_or_came_back_and_
     assert win.toasts.card.base == strings.DONE_UNDONE.format(title=row.title, ep=ep.label)
 
 
-def test_W1_keep_studying_them_reaches_the_rows_place_in_settings(world):
-    """Review W-8: no stand-in — the toast's button shows Settings with *Keep studying watched episodes* found
-    (`SettingsPage.reveal` on the store's custom row) and in view."""
-    _seed, win, _writer = world(hint_seen=False)
-    row = rows_of(win)[4]
-    win.moves.done(row, row.episodes[0])
-    keep = next(b for b in win.toasts.card.buttons if b.text() == strings.DONE_KEEP)
-    keep.click()
-    assert win.current_tab() == "settings"
-    page = win.settings_page
-    assert wait_until(lambda: page.built and page.row("keep_watched") is not None, 20)
-    assert win.open_setting("keep_watched") is True
-    view = page.row("keep_watched")
-    assert wait_until(lambda: view.isVisible() and view.visibleRegion().boundingRect().height() > 0, 5)
-
-
-def test_W1_keep_studying_them_opens_the_setting_row(world, monkeypatch):
-    _seed, win, _writer = world(hint_seen=False)
+def test_UX11_keep_studying_them_turns_the_option_on_at_once_and_its_undo_turns_it_off(world, monkeypatch):
+    """UXDEBT-WINDOW 11: the hint's *Keep studying them* is the setting itself — Settings' one command
+    (`Writer.set_options(keep_watched=)`), never a trip to Settings — and its toast's Undo turns it off again."""
+    _seed, win, writer = world(hint_seen=False)
+    options = []
+    writer.set_options = lambda **kw: options.append(kw) or len(options)
     opened = []
     monkeypatch.setattr(win, "open_setting", lambda target: opened.append(target) or True)
     row = rows_of(win)[4]
     win.moves.done(row, row.episodes[0])
-    keep = next(b for b in win.toasts.card.buttons if b.text() == strings.DONE_KEEP)
-    keep.click()
-    assert opened == ["keep_watched"] and not win.toasts.alive
+    next(b for b in win.toasts.card.buttons if b.text() == strings.DONE_KEEP).click()
+    assert options == [{"keep_watched": True}] and opened == [] and win.current_tab() != "settings"
+    assert wait_until(lambda: win.toasts.card.base == strings.DONE_KEPT, 3)
+    win.toasts.card.buttons[0].click()                                 # its Undo
+    assert options == [{"keep_watched": True}, {"keep_watched": False}]
+
+
+def test_UX11_a_refused_keep_says_why_and_never_says_it_is_on(world):
+    """A store that can't be written refuses the option: the bar says so, no *on* toast."""
+    _seed, win, writer = world(hint_seen=False)
+    writer.set_options = lambda **kw: None
+    row = rows_of(win)[4]
+    win.moves.done(row, row.episodes[0])
+    next(b for b in win.toasts.card.buttons if b.text() == strings.DONE_KEEP).click()
+    assert win.bar_line.full() == strings.MOVE_NOT_SAVED and win.toasts.card.base != strings.DONE_KEPT
 
 
 def test_W1_with_the_option_on_no_hint_and_the_un_mark_keeps_todays_words(world):

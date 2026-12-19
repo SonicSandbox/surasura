@@ -549,7 +549,7 @@ def test_an_arrival_from_a_source_names_its_folder_and_is_repainted_once(window)
     win._open_looks(None)                                     # (A4B-8: the reader asks them and names the rows)
     assert wait_until(lambda: tray.arrival(first.key).chip == "Anime", 10)
     shown = tray.arrival(first.key)                           # (A4: what the tray holds, open or not)
-    assert strings.SOURCES_FROM.format(name="Anime") in shown.accessible
+    assert "from Anime" in shown.accessible
     groups = tray.groups
     win._show_arrivals(win._arrivals_view)                    # the same view again: nothing asked, nothing repainted
     assert tray.groups is groups and tray.arrival(first.key) is shown and len(looks.asked_folders) == 1

@@ -1879,7 +1879,7 @@ class NeedsYou(QObject):
         yes = strings.NEEDS_REMOVE_YES_ONE if one else strings.NEEDS_FORGET_YES.format(n=len(ids)) if forget else \
             strings.NEEDS_REMOVE_YES.format(n=len(ids))
         writer = self.win.services.writer
-        done = strings.NEEDS_REMOVED_ONE.format(name=name) if one else strings.NEEDS_FORGOT.format(n=len(ids)) \
+        done = strings.NEEDS_REMOVED_ONE.format(name=name) if one else strings.NEEDS_FORGOT_FILES.format(n=len(ids)) \
             if forget else strings.NEEDS_REMOVED.format(n=len(ids))
 
         def answered(go):

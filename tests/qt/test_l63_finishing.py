@@ -589,9 +589,9 @@ def test_fresh_u_the_first_marks_offer_says_its_words_left_the_list_once_per_lib
     labels = [b.text() for b in win.toasts.card.buttons]
     assert strings.DONE_MOVE_FINISHED in labels and strings.DONE_KEEP in labels
     asked = []
-    win.open_setting = asked.append
+    writer.set_options = lambda **kw: asked.append(kw) or 1         # UXDEBT-WINDOW 11: the option, at once
     next(b for b in win.toasts.card.buttons if b.text() == strings.DONE_KEEP).click()
-    assert asked == ["keep_watched"]
+    assert asked == [{"keep_watched": True}]
     assert wait_until(lambda: any(h.startswith("keep_watched:") for h in
                                   win.services.settings.get().get("hints_seen") or ()), 3)
     other = offering(3)

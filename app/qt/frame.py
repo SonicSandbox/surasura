@@ -504,7 +504,8 @@ class LevelPop(motion.Overlay):
         elif self.coverage is not None:
             text, tip = strings.LEVEL_POP_COVERAGE.format(n=self.coverage), strings.LEVEL_POP_COVERAGE_TIP
         elif self.waiting:
-            text, tip = strings.LEVEL_POP_AUTO_WAITING, strings.BAR_LEVEL_AUTO_NONE_TIP
+            text, tip = strings.LEVEL_POP_AUTO_WAITING, strings.by_itself(
+                self.window(), strings.BAR_LEVEL_AUTO_NONE_TIP, strings.BAR_LEVEL_AUTO_NONE_TIP_AUTO)
         else:
             text, tip = level_readout(preview), None
         if text and tip is None:

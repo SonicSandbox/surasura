@@ -3034,9 +3034,7 @@ class DragController(QObject):
             self._fresh_asking[row.key] = ticket
             if hint is not None:
                 self._seen(hint)
-            self._toast(ticket, buttons=[(strings.DONE_KEEP, strings.DONE_KEEP_TIP,
-                                          lambda: self.win.open_setting("keep_watched")),
-                                         (strings.DONE_OK, strings.DONE_OK_TIP, lambda: None)] if hint else ())
+            self._toast(ticket, buttons=[(strings.DONE_KEEP, strings.DONE_KEEP_TIP, self.keep_studying)] if hint else ())
             return
         verdict = None if left else when_done(view, row, pending=bool(self.tickets))   # L6.3: the one rule
         if verdict is not None and verdict[0] != "offer":
@@ -3053,8 +3051,7 @@ class DragController(QObject):
             buttons = [(strings.DONE_MOVE_FINISHED, strings.DONE_MOVE_FINISHED_TIP, lambda: self.to_finished(row))]
             if hint is not None:                     # (W-1's own way to keep them: the hint's button rides along)
                 self._seen(hint)
-                buttons.append((strings.DONE_KEEP, strings.DONE_KEEP_TIP,
-                                lambda: self.win.open_setting("keep_watched")))
+                buttons.append((strings.DONE_KEEP, strings.DONE_KEEP_TIP, self.keep_studying))
             self._ask_again(view, row, verdict)
             self._toast(ticket, buttons=buttons)
             return
@@ -3081,11 +3078,24 @@ class DragController(QObject):
             if self._give(ticket, mark, toast=False, marks=on) is None:
                 return
             self._seen(hint)
-            self._toast(ticket, buttons=[(strings.DONE_KEEP, strings.DONE_KEEP_TIP,
-                                          lambda: self.win.open_setting("keep_watched")),
-                                         (strings.DONE_OK, strings.DONE_OK_TIP, lambda: None)])
+            self._toast(ticket, buttons=[(strings.DONE_KEEP, strings.DONE_KEEP_TIP, self.keep_studying)])
             return
         self._give(Ticket(text, (row.key,), tuple(ids)), mark, marks=on)
+
+    def keep_studying(self):
+        """W-1's *Keep studying them* (UXDEBT-WINDOW 11): the library's *Keep studying watched episodes* on at once —
+        Settings' toggle's one command (`Writer.set_options`) — with a toast whose Undo turns it off again (the option
+        has no store Change to undo). Refused (read-only): the store's reason in the bar, nothing said done."""
+        def put(on):
+            try:
+                seq = self.writer.set_options(keep_watched=on)
+            except (ValueError, TypeError):
+                seq = None
+            if seq is None and self.refused() is None:
+                self.say(strings.MOVE_NOT_SAVED)
+            return seq is not None
+        if put(True):
+            self.win.toasts.show(strings.DONE_KEPT, undo=lambda: put(False))
 
     # --- W-1: a hint shown once per library (settings.json's `hints_seen`: hint ids, each with the library's id) -- #
     # (help cards WP6: read and written through the window's one helper, `app/qt/hints.py` — the store's id, the
@@ -3349,7 +3359,8 @@ class DragController(QObject):
                                                           exact=True))
 
     def menu_entries(self, row):
-        """⋯'s entries for a row, in order: [(name, label, tip, enabled)]. *Up next* not for Up Next itself; *Finished*
+        """⋯'s entries for a row, in order: [(name, label, tip, enabled)]. *Up next* not for Up Next itself, *Soon* not
+        for a Soon row, *See it in your journey* not while the header has none; *Finished*
         not for a split's first part or hato's mix; the moves disabled, with the store's reason, while it can't be
         written (E4)."""
         view = self.page.view_model
@@ -3360,9 +3371,14 @@ class DragController(QObject):
             raw = self.writer.reason() or ""
             reason = strings.MENU_REFUSED_TIP.format(reason=strings.READ_ONLY_REASONS.get(raw) or raw)
         out = []
+        door = getattr(getattr(self.win, "duties", None), "journey_button", None)   # the header's *Journey ↗*
         for name in ("up-next", "soon", "goal", "finished", "journey"):
             if name == "up-next" and rows_ and rows_[0].key == row.key:
                 continue
+            if name == "soon" and row.tier == "soon" and getattr(row, "soon_from", None) is None:
+                continue                                 # UXDEBT-WINDOW 5: never a move to where it is (the picks' rule)
+            if name == "journey" and door is not None and not door.isEnabled():
+                continue                                 # UXDEBT-WINDOW 8: no journey on disk, no door to it (its flag)
             if name == "finished" and (not finishes(row) or split_first(rows_, row)):
                 continue
             label, tip = strings.MENU_ITEMS[name]

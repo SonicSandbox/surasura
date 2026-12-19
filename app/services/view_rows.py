@@ -479,8 +479,6 @@ STRINGS = {
     "no_miner_tracks": "A subtitle track inside the {word} is read once Anki Miner is installed: Settings → Tools",
     # Hon (H-6, H-7 PROVISIONAL): an audiobook — paired, one row of its book's title; alone, its own waiting item
     "with_audiobook": "🎧 With its audiobook",
-    "tip_with_audiobook": "🎧 With its audiobook 「{title}」 — the book's cards get its audio once Anki Miner mines "
-                          "audio: nothing to do meanwhile.",
     "audiobook": "Audiobook",
     # Hon a5-2 (lead's lean, PROVISIONAL): the 🎧 before a title, its words in its hover; an audiobook alone's quiet line
     "audio_only": "Audio only · waits for Anki Miner",
@@ -531,7 +529,7 @@ STRINGS = {
     "need_line_n": "In your top {line}, so they're waiting on their {word} — each card's picture and audio come from it.",
     "need_ep": "no {word}", "unit_eps": "episodes", "unit_parts": "parts", "unit_files": "files",
     "subline": "{lang} · {rows} in Current · {files} files", "subline_empty": "{lang} · nothing added yet",
-    "pct": "{pct}% known", "new": "{n} new", "hero_stats": "{pct}% known · {n} new words",
+    "pct": "{pct}% known", "new": "{n} new",
     "pct_hero": "{pct}% of its words you won't need to learn",     # Kantan-B1: as Up next paints it (strings.py)
     # Kura-GS (PROVISIONAL): the % hover's one growth line — what it was when added (`growth_line`); an item already
     # in the library when the snapshots began says the day they began, never "when you added it"
@@ -540,7 +538,6 @@ STRINGS = {
     "tip_words": "{pct}% of its words known", "tip_sentences": "{pct}% of its sentences known",
     "tip_away": "{n} one word away", "tip_away_one": "{n} one word away",
     "acc_sentences": "{pct}% of sentences known",
-    "hero_stats_none": "not analysed yet",
     "acc_row": "{title} · {pct} · {new} · {status}", "acc_pct_none": "not analysed",
     "acc_hero": "Up next: {title} {ep} · {pct} · {new} · all of it: {status}",     # AD-9: the status is its row's
     # New arrivals (W3.2 S1): the tray's groups, its source chips and each row's one line and number

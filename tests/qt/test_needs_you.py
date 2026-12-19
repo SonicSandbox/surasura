@@ -437,7 +437,8 @@ def test_bulk_remove_all_asks_naming_the_count_esc_is_no_and_yes_removes_with_un
     assert wait_until(lambda: any(c[0] == "remove" for c in writer.calls), 5)
     assert [c for c in writer.calls if c[0] == "remove"] == [("remove", ids, {})]
     assert wait_until(lambda: win.toasts.card.isVisible() and writer.saved, 5)
-    assert win.toasts.card.base == strings.NEEDS_FORGOT.format(n=len(ids))
+    # UXDEBT-WINDOW 3: missing files' own line (the trash), never the deleted-cards one it was shadowed by
+    assert win.toasts.card.base == f"Forgot {len(ids):,} missing files · in the trash 30 days"
     win.toasts.card.buttons[0].click()                         # Undo puts them back
     assert wait_until(lambda: writer.undone and writer.undone[-1].op == "remove", 5)
 

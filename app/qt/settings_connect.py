@@ -149,10 +149,13 @@ def _decks_line(settings, language):
     return S.MINER_DECKS.format(ours=ours, own=own) if ours and own and ours != own else ""
 
 
-def _read_new_cards(settings):
-    """(A worker.) -> (the deck, Anki's `Reading` or None, why it can't be read or None, the number the row shows)."""
+def _read_new_cards(settings, language):
+    """(A worker.) -> (the deck, Anki's `Reading` or None, why it can't be read or None, the number the row shows).
+    The deck is this language's (`fields.surasura_deck`): one recorded for the other language is none here, so a
+    Chinese library never reads or writes the Japanese deck's options group (FRICTION-SETTINGS, UXDEBT-CONNECT 5)."""
     from app import anki_deck_options as ado
-    deck = ado.deck_for(settings)
+    from app.connect import fields
+    deck = fields.surasura_deck(settings, language) or ""
     reading = ado.read_new_per_day(settings, deck)
     if isinstance(reading, ado.Reading):
         return deck, reading, None, reading.value
@@ -757,7 +760,8 @@ class NewCardsRow(QWidget):
             return
         self.reads += 1
         n = self.reads
-        bridge.run_in_worker(_read_new_cards, self.rows.settings(), then=lambda answer: self._shown(n, answer),
+        bridge.run_in_worker(_read_new_cards, self.rows.settings(), self.page.language,
+                             then=lambda answer: self._shown(n, answer),
                              failed=lambda info: self._shown(n, ("", None, str(info[0]), None)))
 
     def _shown(self, n, answer):

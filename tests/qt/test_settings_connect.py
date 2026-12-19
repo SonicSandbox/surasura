@@ -1040,3 +1040,47 @@ def test_the_cards_job_kinds_are_the_setup_services_own():
     # kinds itself: they must stay the service's spelling.
     from app.services import anki_miner_setup as ams
     assert scn.MINER_JOBS == {ams.JOB_KIND, ams.SETUP_JOB_KIND}
+
+
+# --- FRICTION-SETTINGS (UXDEBT-CONNECT row 5): the deck is this language's --------------------------------------- #
+HSK_DECK = "中文::HSK 3"
+
+
+@pytest.mark.parametrize("language, deck, expect", [
+    # the Junban deck recorded for Japanese: a Japanese page reads it, a Chinese page reads none (it never writes the
+    # Japanese deck's options group from a Chinese library)
+    ("ja", DECK, DECK),
+    ("zh", DECK, ""),
+    # recorded for Chinese: the other way round
+    ("zh", HSK_DECK, HSK_DECK),
+    ("ja", HSK_DECK, ""),
+])
+def test_new_cards_reads_only_this_languages_junban_deck(world, language, deck, expect):
+    pair = "ja" if deck == DECK else "zh"
+    settings = {"junban_deck": deck, "junban_replan_deck": deck, "junban_replan_language": pair}
+    asked = []
+    world.reading = ado.Reading(20, deck, "Default", None)
+    real = ado.read_new_per_day
+    try:
+        ado.read_new_per_day = lambda s, d: asked.append(d) or (world.reading if d else "no deck")
+        got = scn._read_new_cards(settings, language)
+    finally:
+        ado.read_new_per_day = real
+    assert asked == [expect]
+    assert got[0] == expect
+
+
+def test_a_chinese_page_never_reads_the_japanese_deck(world):
+    # the whole page in a Chinese library whose Junban deck was set up for Japanese: Anki is asked for no deck at all
+    store = Store({"target_language": "zh", "junban_deck": DECK, "junban_replan_deck": DECK,
+                   "junban_replan_language": "ja", "words_per_day": 5}, events=world.events)
+    shell = SimpleNamespace(services=SimpleNamespace(settings=store), bar_line=world.bar, say=world.bar.say,
+                            unsay=world.bar.unsay)
+    page = sp.SettingsPage(shell, "zh", found=EVERYTHING)
+    page.resize(1100, 700)
+    page.show()
+    assert wait_until(lambda: page.built, 20)
+    rows = scn.attach(page)
+    assert wait_until(lambda: world.reads, 10)
+    assert [deck for _gui, deck in world.reads] == [""]
+    assert DECK not in page.row("new_cards_a_day").help.text()

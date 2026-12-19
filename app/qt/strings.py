@@ -2762,6 +2762,8 @@ READY_LIST = "Making your list"
 READY_WAITS_NAME = "Waits"
 READY_WAITS_CHIPS = (("鉱", "Cards"), ("順", "Order"), ("◆", "Anki sync"), ("届", "New arrivals"))
 READY_WAITS_TIP = "Waits until your library is ready, then goes on by itself"
+READY_CHIP = "<span style='color:{faint}'>{glyph}</span>&nbsp;{word}"   # a Waits chip: its glyph faint
+READY_CHIP_NAME = "{word}: {tip}"
 READY_MEANWHILE_NAME = "Meanwhile"
 READY_SETTINGS = "⚙ Settings"
 READY_SETTINGS_TIP = "Open Settings while your library gets ready"

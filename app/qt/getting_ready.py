@@ -27,7 +27,7 @@ from PyQt6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QFontMetricsF, QPainter, QPen
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
-from app import theme
+from app import scrub, theme
 from app.qt import settings_controls as sc
 from app.qt import settings_frame as frame
 from app.qt import strings, style, tooltip
@@ -135,11 +135,12 @@ class Steps(QWidget):
             p.restore()
             p.setFont(name_font)
             p.setPen(sc._c("ink" if mark != "rock" else "ink-dim"))            # a stone to come: its name dim
-            p.drawText(QRectF(i * cell, top, cell, name_h), int(Qt.AlignmentFlag.AlignHCenter), name)
+            p.drawText(QRectF(i * cell, top, cell, name_h), int(Qt.AlignmentFlag.AlignHCenter), scrub.shown(name))
             if line:
                 p.setFont(line_font)
                 p.setPen(sc._c("ok" if mark == "cut" else "ink-dim"))
-                p.drawText(QRectF(i * cell, top + name_h, cell, line_h + 2), int(Qt.AlignmentFlag.AlignHCenter), line)
+                p.drawText(QRectF(i * cell, top + name_h, cell, line_h + 2), int(Qt.AlignmentFlag.AlignHCenter),
+                           scrub.shown(line))
         p.end()
 
 
@@ -312,14 +313,14 @@ class GettingReady(QWidget):
 
     def _chip(self, glyph, word, parent):
         """A dim chip (`settings-chip`'s radius): its glyph faint, its word dim; the wait's line in its tooltip."""
-        chip = QLabel(f"<span style='color:{sc._c('ink-faint').name()}'>{glyph}</span>&nbsp;{word}", parent)
+        chip = QLabel(strings.READY_CHIP.format(faint=sc._c("ink-faint").name(), glyph=glyph, word=word), parent)
         chip.setTextFormat(Qt.TextFormat.RichText)
         chip.setFont(sc._font("settings-state"))
         chip.setStyleSheet(f"QLabel {{ color: {sc._c('ink-dim').name()}; border: 1px solid {sc._c('line-hi').name()}; "
                            f"border-radius: {round(theme.RADII['settings-chip'] * theme.text_factor(style.current()[1]))}px; "
                            f"padding: {frame._px(3)}px {frame._px(9)}px; }}")
         chip.setToolTip(strings.READY_WAITS_TIP)
-        chip.setAccessibleName(f"{word}: {strings.READY_WAITS_TIP}")
+        chip.setAccessibleName(strings.READY_CHIP_NAME.format(word=word, tip=strings.READY_WAITS_TIP))
         return chip
 
     def _rule(self, parent):

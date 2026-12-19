@@ -911,7 +911,10 @@ class PressWorker(HeldWorker):
 
     def estimate(self, path, placed=(), callback=None, piece=None, pressed=False):
         self.pressed.append((os.path.basename(path), pressed))
-        return super().estimate(path, placed, callback, piece)
+        rid = super().estimate(path, placed, callback, piece)
+        if self.error:                                              # (a failure answers as the real one's does)
+            self.held[-1] = lambda: callback({"id": rid, "op": "estimate", "error": self.error})
+        return rid
 
 
 def _press_numbers(worker, tmp_path, language, plan=lambda: 1):
@@ -941,6 +944,8 @@ def test_ukais_line_asks_its_arrival_again_once_as_a_press_and_the_rest_wait_the
     worker.release()
     assert nums.figures(target) is not None and target not in nums.hurried
     assert len(worker.asked) == 11                                              # answered: nothing asked again
+    nums._hurry(target)                                                         # (a re-ask queued before it came)
+    assert len(worker.asked) == 11
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])
@@ -978,6 +983,34 @@ def test_after_the_known_words_move_ukais_arrival_is_asked_again_as_a_press_with
     assert len(again) == 10 and [n for n, p in again if p] == [os.path.basename(view.arrivals[1].rel_paths[0])]
     worker.release()
     assert nums.figures(target) is not None and nums.hurried == set()
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_hurried_arrival_whose_answer_failed_or_another_languages_is_hurried_no_more(tmp_path, language):
+    # A press whose answer failed shows the tray's dash and is never kept as waiting (nothing pressed for ever); a
+    # language switch forgets the other library's hurried ids (item ids repeat across libraries).
+    view = _view(window_seed.build(language=language))
+    worker = PressWorker(error="the arrivals worker was stopped")
+    nums, _known = _press_numbers(worker, tmp_path, language)
+    nums.want(view.arrivals)
+    target = view.arrivals[0].item_ids[0]
+    assert nums.figures(target) is None and nums.hurried == {target}
+    worker.release()
+    assert nums.figures(target) == (0, 0, None, None) and nums.hurried == set()
+    other = view.arrivals[1].item_ids[0]
+    lang = [language]
+    switching = arrivals.ArrivalNumbers(PressWorker(), lambda: lang[0], data_path=str(tmp_path / "data"),
+                                        known_file=str(tmp_path / "KnownWord.json"), plan_token=lambda: 1, run=_sync,
+                                        every=0.0)
+    switching.want(view.arrivals)
+    assert switching.figures(other) is None and switching.hurried == {other}
+    asked = len(switching.client.asked)
+    lang[0] = "zh" if language == "ja" else "ja"
+    switching.hurried.add(other)                                                # (a re-ask queued before the switch)
+    switching._hurry(other)
+    assert len(switching.client.asked) == asked                                 # never the old library's file
+    switching.want(())
+    assert switching.hurried == set()
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])

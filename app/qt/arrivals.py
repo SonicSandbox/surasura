@@ -343,11 +343,12 @@ class ArrivalNumbers:
             hurried = set(self.hurried)
         self._send(todo, token, hurried)
 
-    def _send(self, todo, token, hurried=()):
-        """(A worker.) The estimates asked of the client — those of `hurried` as a press (UKAI-FAST)."""
+    def _send(self, todo, token, hurried=(), language=None):
+        """(A worker.) The estimates asked of the client — those of `hurried` as a press (UKAI-FAST); `language` the
+        one they were found in (default: the window's now)."""
         known = token[1] if token else None
         client = self.client if todo else None
-        language = self.language if todo else None
+        language = (language or self.language) if todo else None
         for item_id, path, k, paths in todo:
             self.requests += 1
             try:
@@ -360,13 +361,16 @@ class ArrivalNumbers:
     def _hurry(self, item_id):
         """(A worker.) UKAI-FAST: `item_id`'s estimate asked again, alone, as a press — when the shown arrivals hold it
         (else the view's own ask, `want`, makes it one)."""
+        language = self.language
         with self._lock:
+            if self._lang != language or item_id not in self.hurried:
+                return                      # (switched since: the shown arrivals are another library's; or answered)
             token = self._token
             asks = [ask for a in self._arrivals if item_id in a.item_ids
                     for ask in asks_for(a, self.data_path()) if ask[0] == item_id]
             for ask in asks:
                 self._asked.add(ask[0])
-        self._send(asks, token, {item_id})
+        self._send(asks, token, {item_id}, language)
 
     def _answer(self, item_id, chained, known, answer, language=None):
         n = answer_number(answer, chained)

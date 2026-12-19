@@ -491,10 +491,10 @@ async function initYoutube() {
   const vid = l.video ? new URL(l.video).searchParams.get('v') : null;
   let studyOn = false;
   const ytTitle = () => String(tab.title || '').replace(/\s*-\s*YouTube\s*$/, '');
-  const study = vid ? makeStudy({ tab, site: 'youtube', id: vid, title: ytTitle(), say, open: alive }) : null;
+  const study = vid ? makeStudy({ tab, site: 'youtube', id: vid, title: ytTitle(), language: () => lineLanguage, say, open: alive }) : null;
   if (study) box.appendChild(study);
   if (vid) {
-    studyMake = () => makeStudy({ tab, site: 'youtube', id: vid, title: ytTitle(), say, open: alive });
+    studyMake = () => makeStudy({ tab, site: 'youtube', id: vid, title: ytTitle(), language: () => lineLanguage, say, open: alive });
     scoreLine = (s) => {
       if (scoreNow && scoreNow.language === s.language) return scoreNow.redraw();
       if (scoreNow) scoreNow.stop();

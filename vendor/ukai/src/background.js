@@ -582,7 +582,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       // ▶ Study this now opened Surasura's page (the popup, on its `opened` answer): that video's record starts
       case 'ytStudied': {
         if (sender && sender.tab) return { ok: false }; // (the popup's alone, never a page's)
-        return { ok: await F.studied(finishEnv, String(m.site || ''), m.video, m.title) };
+        return { ok: await F.studied(finishEnv, String(m.site || ''), m.video, m.title, m.language) };
       }
       case 'ytFinishState': return { state: await F.stateOf(finishEnv, m.video) };
       case 'watched': {

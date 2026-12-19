@@ -10,8 +10,9 @@
 //
 // env = {
 //   now() -> ms,
-//   get(key), set(key, value)     // local storage: 'ytFinish' {video: {at, site, title, studied, length, sittings:
-//                                 //   {key: {from, to, reach, covered}}, finished, taken, triedAt, tries}}
+//   get(key), set(key, value)     // local storage: 'ytFinish' {video: {at, site, title, language, studied, length,
+//                                 //   sittings: {key: {from, to, reach, covered}}, finished, measure: {reach, covered,
+//                                 //   length} (as it finished: what is sent), taken, triedAt, tries}}
 //   followed(video) -> bool       // Ukai follows it (Add YouTube videos I open: added, or in his Removed)
 //   token() -> string|null
 //   contract() -> number|null     // Surasura's hello's contract (null: not answering)
@@ -31,6 +32,7 @@
   const RETRY_MAX = 60 * MIN; // ... up to an hour
   const MAX_LENGTH = 24 * 3600;
   const SITES = { youtube: /^[\w-]{11}$/ };
+  const LANGUAGES = ['ja', 'zh']; // a study's library (the score line's); none: Japanese (Add YouTube videos I open's)
 
   // The content script's measure of one sitting, from the video's own events (`mark(now, on, v)` at each, as the watch
   // log's meter): each span that counted adds how far the video's clock moved in it — bounded by the wall time × the
@@ -84,7 +86,9 @@
     return c.reach >= REACH * L && c.covered >= COVERED * L;
   }
 
-  // the records, newest last, at most KEPT; those a week old dropped (said in the run log)
+  // the records, at most KEPT (a finish still to send kept before any other; then the newest); those a week old
+  // dropped (said in the run log)
+  const pending = (r) => (r.finished && !r.taken ? 1 : 0);
   function trim(env, all, now) {
     const out = {};
     const keys = Object.keys(all || {}).filter((v) => {
@@ -92,20 +96,22 @@
       const old = r && now - (r.finished || r.at) > KEEP_MS;
       if (old && r.finished && !r.taken) env.log('yt-finish-forgotten', { video: v });
       return r && !old;
-    }).sort((a, b) => all[a].at - all[b].at).slice(-KEPT);
+    }).sort((a, b) => (pending(all[a]) - pending(all[b])) || (all[a].at - all[b].at)).slice(-KEPT);
     for (const k of keys) out[k] = all[k];
     return out;
   }
 
   // ▶ Study this now opened Surasura's page on `video` (the popup's press, its answer `opened`): its record starts
   // afresh (a new press after Surasura took the last finish makes it count again; sittings so far kept).
-  async function studied(env, site, video, title) {
+  async function studied(env, site, video, title, language) {
     if (!okVideo(site, video)) return false;
     return env.locked(async () => {
       const now = env.now();
       const all = (await env.get('ytFinish')) || {};
       const was = all[video];
-      all[video] = { at: now, site, title: typeof title === 'string' ? title.slice(0, 300) : '', studied: true,
+      const lang = LANGUAGES.includes(language) ? language : (was && was.language) || null;
+      if (was && pending(was)) all[video] = Object.assign({}, was, { studied: true, language: lang }); // (its finish still goes)
+      else all[video] = { at: now, site, title: typeof title === 'string' ? title.slice(0, 300) : '', language: lang, studied: true,
         length: was ? was.length : null, sittings: was && !was.taken ? was.sittings : {}, finished: null, taken: null };
       await env.set('ytFinish', trim(env, all, now));
       return true;
@@ -135,7 +141,7 @@
       const keys = Object.keys(rec.sittings);
       if (keys.length > SITTINGS) for (const k of keys.sort((a, b) => rec.sittings[a].from - rec.sittings[b].from).slice(0, keys.length - SITTINGS)) delete rec.sittings[k];
       const first = !rec.finished && isFinished(rec);
-      if (first) rec.finished = now;
+      if (first) { const c = combined(rec); rec.finished = now; rec.measure = { reach: c.reach, covered: c.covered, length: rec.length }; }
       all[video] = rec;
       await env.set('ytFinish', trim(env, all, now));
       return first ? 'finished' : 'kept';
@@ -169,16 +175,16 @@
         const r = await env.locked(async () => ((await env.get('ytFinish')) || {})[v]);
         if (!r || r.taken || !r.finished) continue;
         if (contract !== null && contract < CONTRACT) { out.kept.push(v); continue; } // (an older Surasura: never sent)
-        const c = combined(r);
-        const body = { schema: 1, reach: Math.round(c.reach / r.length * 1000) / 1000, covered: c.covered, length: r.length,
-          at: r.finished, studied: !!r.studied, language: 'ja' };
+        const c = r.measure || Object.assign(combined(r), { length: r.length }); // (as it finished: later sittings never move it)
+        const body = { schema: 1, reach: Math.round(c.reach / c.length * 1000) / 1000, covered: c.covered, length: c.length,
+          at: r.finished, studied: !!r.studied, language: r.language || 'ja' };
         const got = !token ? { status: 'badtoken' } : contract === null ? { status: 'offline' }
           : await env.post(token, r.site, v, body);
         const taken = got.status === 'ok' ? (got.done ? 'done' : got.off ? 'off' : 'none')
           : got.status === 'rejected' ? 'rejected' : null;
         await env.locked(async () => {
           const all = (await env.get('ytFinish')) || {};
-          if (!all[v]) return;
+          if (!all[v] || all[v].finished !== r.finished) return; // (another finish meanwhile: its own send answers it)
           all[v] = taken ? Object.assign({}, all[v], { taken, takenAt: env.now() })
             : Object.assign({}, all[v], { triedAt: env.now(), tries: (all[v].tries || 0) + 1 });
           await env.set('ytFinish', all);

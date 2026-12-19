@@ -13,11 +13,11 @@ of the window around the pages, in the redesign's flat look.
 - **The vein** (`Vein`): an uneven iris line under the current tab, from a fixed set of pre-drawn shapes (seeded,
   cached per width × ratio), its two ends travelling on springs (`vein-lead` ω 34, `vein-tail` ω 22); Reduced motion
   jumps it.
-- **The footer's corner**: the emerald and *Anki · N waiting* (`AnkiMark`: lit while Anki answers, dark when it is
-  closed, failed or off; N the new cards waiting in Anki, once the sync saved a backlog; the AnkiWeb mark's words in its
-  hover) and the known number (`KnownCorner`: large and dim, a hairline under it toward the next 2,500, its progress in
-  the hover; a click syncs now, Q30). (The re-order's and Connect's quiet marks went in alpha 3: their lines are the
-  phase strip's 順 and Anki Miner hovers.)
+- **The footer's corner**: the emerald and *Anki · N waiting* (`AnkiMark`: the milestones' cut gem in emerald, lit
+  while Anki answers, the same gem unlit when it is closed, failed or off; N the new cards waiting in Anki, once the
+  sync saved a backlog; the AnkiWeb mark's words in its hover) and the known number (`KnownCorner`: large and dim, a
+  hairline under it toward the next 2,500, its progress in the hover; a click syncs now, Q30). (The re-order's and
+  Connect's quiet marks went in alpha 3: their lines are the phase strip's 順 and Anki Miner hovers.)
 - **The Goal dock** (`GoalDock`): Goal's bar (its lift kept: the edge and a short cached shadow, L14) with the loose hand
   of covers, greyed once into its picture; while a drag runs, three wells — Soon · Goal · Finished — that package F
   drives through `begin_drag` / `well_at` / `hover` / `end_drag` / `set_unlit`.
@@ -35,7 +35,7 @@ from PyQt6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath,
 from PyQt6.QtWidgets import QApplication, QHBoxLayout, QLabel, QSizePolicy, QToolButton, QVBoxLayout, QWidget
 
 from app import theme
-from app.qt import motion, rows, shadow, strings, style
+from app.qt import motion, rows, shadow, stones, strings, style
 from app.qt import covers as qcovers                 # --- W3.2 Q6: the titles' own pictures
 
 F = theme.FRAME
@@ -55,8 +55,25 @@ def level_mark(failed, stale, journey_owed):
 
 
 def emerald_lit(key):
-    """The emerald is lit while Anki answers (syncing, synced); closed, failed and off are the dark emerald."""
+    """The emerald is lit while Anki answers (syncing, synced); closed, failed and off are the unlit emerald."""
     return key in ("syncing", "synced")
+
+
+ANKI_GEM_SEED = 1              # ANKI-GEM: which of the kit's cut stones the footer's emerald is (a compact, even one)
+_ANKI_GEM = []
+
+
+def anki_gem():
+    """The footer's emerald (ANKI-GEM, Sonic 12-19: a green gem, lit or not): the cut gem the journey's and Stats'
+    milestones draw (`stone_shapes.stone_ops("cut", …)`, one recipe), in the emerald — its display list and its
+    centre and height in the kit's units, made once. -> (ops, cx, cy, height)."""
+    if not _ANKI_GEM:
+        from app import stone_shapes
+        ops = tuple(stone_shapes.stone_ops("cut", "emerald", ANKI_GEM_SEED))
+        pts = [pt for op in ops if op[0] == "fill" for pt in op[1]]
+        xs, ys = [pt[0] for pt in pts], [pt[1] for pt in pts]
+        _ANKI_GEM.append((ops, (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, max(ys) - min(ys)))
+    return _ANKI_GEM[0]
 
 
 def milestone(n):
@@ -761,10 +778,10 @@ class Vein(QWidget):
 
 # --- the footer's corner -------------------------------------------------------------------------------------------- #
 class AnkiMark(QWidget):
-    """The footer's Anki: the emerald — flat, a filled circle with one facet highlight, lit while Anki answers, the dark
-    emerald while it is closed, failed or off (its hover says which) — and *Anki*, or *Anki · N waiting* once the sync
-    has saved a backlog (W31A-2: the new cards waiting in Anki; `set_waiting`). The AnkiWeb mark's words live in its
-    hover. A status, no click (W3.3). Shown while it has something to say."""
+    """The footer's Anki: the emerald — the milestones' cut gem (`anki_gem`), lit while Anki answers, the same gem
+    unlit (dim, `emerald-unlit`) while it is closed, failed or off (its hover says which) — and *Anki*, or
+    *Anki · N waiting* once the sync has saved a backlog (W31A-2: the new cards waiting in Anki; `set_waiting`). The
+    AnkiWeb mark's words live in its hover. A status, no click (W3.3). Shown while it has something to say."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -836,18 +853,15 @@ class AnkiMark(QWidget):
         f = theme.text_factor(style.current()[1])
         d = F["emerald"]
         x, mid = round(9 * f), self.height() / 2
-        if self.lit:
-            base, light = theme.GEM["emerald"][0], theme.GEM["emerald"][1]
-        else:
-            base, light = theme.FRAME_COLOURS["emerald-dark-base"], theme.FRAME_COLOURS["emerald-dark-light"]
-        r = d / 2
-        cx, cy = x + r, mid
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(style.qcolor(base))
-        p.drawEllipse(QPointF(cx, cy), r, r)
-        p.setBrush(_alpha(style.qcolor(light), F["emerald-facet-alpha"]))      # the one facet, lit from the top left
-        p.drawPolygon(QPolygonF([QPointF(cx - 0.62 * r, cy - 0.18 * r), QPointF(cx - 0.12 * r, cy - 0.74 * r),
-                                 QPointF(cx + 0.4 * r, cy - 0.46 * r), QPointF(cx - 0.04 * r, cy + 0.02 * r)]))
+        ops, gx, gy, gh = anki_gem()
+        k = d / gh                                          # the gem `d` high, centred in its `d`-wide slot
+        p.save()
+        p.translate(x + d / 2, mid)
+        p.scale(k, k)
+        p.translate(-gx, -gy)
+        p.setOpacity(1.0 if self.lit else F["emerald-unlit"])
+        stones.paint_ops(p, ops)
+        p.restore()
         rows.TEXT.draw(p, x + d + round(6 * f), mid, self.text(), "foot-chip", self.width(), rows.c("ink-dim"),
                        elide=False)
         p.end()

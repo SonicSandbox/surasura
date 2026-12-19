@@ -512,8 +512,8 @@ FRAME = MappingProxyType({
     "vein-segments": 14, "vein-seeds": 8,                  # its pre-drawn shapes: 14 segments, a fixed set of 8 seeds
     "vein-top-w": 0.45, "vein-top-alpha": 0.45, "vein-node-alpha": 0.85,       # its lit top line and nodes (:8164)
     "chevron": 10, "mark-dot": 6,   # the level ▾'s chevron, and its mark (Generate stale / failed, the journey owed)
-    "emerald": 15,                  # the footer's emerald (14.95 high in the reference)
-    "emerald-facet-alpha": 0.55,    # its one facet highlight
+    "emerald": 16,                  # the footer's emerald: the milestones' cut gem (`stone_shapes`), this high
+    "emerald-unlit": 0.3,           # ANKI-GEM: the same gem unlit (Anki doesn't answer), drawn at this opacity
     "known-step": 2500,             # the known corner's milestone: the next multiple of this
     "known-hairline-alpha": 0.75,
     "dock-pad": (10, 24),           # the dock band's padding (top and bottom, the sides)
@@ -529,8 +529,6 @@ FRAME_COLOURS = MappingProxyType({
     "known-ink": "#a9b3c3",                 # the known number, large and dim (:1599)
     "milestone-left": "#1c2533",            # the milestone hairline past the progress (:7656; up to it, the iris blue)
     "vein-node": "#f2fbff",                 # the vein's three diamonds (:8170)
-    # the emerald when Anki doesn't answer (closed, failed, off): the reference's dark stone (:9273), flat
-    "emerald-dark-base": "#152019", "emerald-dark-light": "#26352d", "emerald-dark-edge": "#4a5c53",
 })
 TYPE.update({"known-number": (21, 600), "foot-chip": (11.5, 400), "level": (12.5, 400)})
 SHADOWS.update({

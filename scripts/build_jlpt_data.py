@@ -301,9 +301,9 @@ def render(vocab, grammar, forms, loanwords):
     def block(rows):
         return "\n".join("\t".join(row) for row in rows)
 
-    per_level = {lv: sum(1 for r in vocab if r[0] == lv) for lv in LEVELS}
-    apart = {lv: sum(1 for r in vocab if r[0] == lv and not r[3]) for lv in LEVELS}
-    g_level = {lv: sum(1 for r in grammar if r[1] == lv) for lv in LEVELS}
+    per_level = {lv: sum(1 for r in vocab if r[0] == lv) for lv in LEVELS}   # vet: ok — the build, once: 5 levels
+    apart = {lv: sum(1 for r in vocab if r[0] == lv and not r[3]) for lv in LEVELS}   # vet: ok — the build, once: 5 levels
+    g_level = {lv: sum(1 for r in grammar if r[1] == lv) for lv in LEVELS}   # vet: ok — the build, once: 5 levels
     easy = sum(1 for _s, k in loanwords if k == "easy")
     plain = sum(1 for r in grammar if "≈" in r[5])
     unfound = sum(1 for r in grammar if "?" in r[5])

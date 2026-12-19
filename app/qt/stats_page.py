@@ -400,7 +400,7 @@ class StatsPage(QWidget):
         keys = [key for key in SECTIONS if key != "jlpt" or self.language == "ja"]
         self.board.set_row(keys)
         for key, entry in self.rail.entries.items():
-            parts.show(entry, key in keys)
+            parts.show(entry, key in keys)          # vet: ok — the rail's seven entries over the row's six keys
         if self.open_key is not None and self.open_key not in keys:
             self.close_section()
 

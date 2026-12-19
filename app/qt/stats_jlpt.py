@@ -10,6 +10,7 @@ Met (watched or finished content, and points you marked) and the rest folded. âœ
 The tile's figures come with the page's read (`stats.jlpt_levels`); the grid and the grammar are read when the section
 opens, on a worker (`_detail`). Japanese only: the page never shows this section for another language."""
 import os
+from collections import Counter
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QFontMetrics, QPainter, QPen
@@ -400,8 +401,8 @@ class JlptSection(parts.Slab):
             return
         parts.set_text(self.state, "")
         cells, apart = jlpt.cells(self.level, got.counts, got.known, got.aside, self.detail.get("first"))
-        counts = {key: sum(1 for c in cells if c.state == key) for key, _w in strings.JLPT_FILTERS}
-        counts["absent"] += sum(1 for c in cells if c.state == "aside")
+        counts = Counter(c.state for c in cells)         # one pass a draw (the chips' four counts)
+        counts["absent"] += counts["aside"]
         self.chips.set_chips([(key, f"{words}  {parts.n(counts[key])}",
                                strings.JLPT_FILTER_TIP.format(what=strings.JLPT_FILTER_WHAT[key]))
                               for key, words in strings.JLPT_FILTERS], self.filter)

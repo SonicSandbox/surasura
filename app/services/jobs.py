@@ -45,6 +45,9 @@ QUIT_LOOK = 0.05            # at quit, how often a job waited for is asked again
 RESOURCES = {
     "generate": {"token-store", "results"},
     "indexer": {"token-store"},
+    # YARDSTICK (option D): the grammar step after a Japanese Generate (`chores.grammar`): it writes the token store's
+    # grammar rows a batch at a time; a Generate asked stops it (`chores._yield_grammar`), so it never runs beside one
+    "grammar": {"token-store"},
     "sentence-corpus": {"token-store"},
     "anki-sync": {"known-words"},
     "junban": {"anki-writer"},

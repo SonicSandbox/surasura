@@ -1398,6 +1398,13 @@ class KnownPage(_Page):
             doors.addWidget(b)
         doors.addStretch(1)
         self.box.addWidget(self.import_part)
+        # YARDSTICK: Your words' *Loanwords…* sheet, offered here once (SPEC § 2.3; Japanese only: `_show`) — it
+        # writes through the list's Known mark, never on its own (ROLES: Setup writes each answer through its owner)
+        self.loans = _button(S.KNOWN_LOANS, S.KNOWN_LOANS_TIP, self._open_loans, self)
+        loans = QHBoxLayout()
+        loans.addWidget(self.loans)
+        loans.addStretch(1)
+        self.box.addLayout(loans)
         self.box.addStretch(1)
         self.chips = {}
         self._deck_key = None
@@ -1447,11 +1454,20 @@ class KnownPage(_Page):
         # draft; the intent keeper's IK-17) — gone once the learner picked another way themselves
         _show(self.closed_part, look is not None and not is_open and (how == "anki" or not self._touched))
         _show(self.import_part, how == "import")
+        _show(self.loans, self.wiz.language == "ja")
         if is_open:
             self._render_decks(look)
         for name, b in self.doors.items():
             _show(b, self.wiz.door(name) is not None)
         self.wiz.paint_footer()
+
+    def _open_loans(self):
+        """*Loanwords…*: Your words opened on its loanword sheet (`word_lists_window.open_loans`)."""
+        from app.qt import word_lists_window
+        try:
+            word_lists_window.open_loans(self.wiz.shell)
+        except Exception as e:                            # noqa: BLE001 — a window that can't open is said, not raised
+            self.wiz.say(strings.OPEN_FAILED.format(name=S.KNOWN_LOANS, why=e))
 
     def _render_decks(self, look):
         decks = [(name, count) for name, count in (look.get("decks") or [])]

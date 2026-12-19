@@ -659,6 +659,9 @@ _COLOURS = {theme_: _build(theme_) for theme_ in THEMES}
 # The light the painters lay over a floor (alpha 0–1): the vein is the iris at 0.75 of its light (brief §7); the level
 # slider's channel runs the iris's blue → purple a little quieter, so the gem and the chosen chamber stay the brightest.
 SETTINGS_LIGHT = MappingProxyType({"vein": 0.75, "channel": 0.6})
+# The Titles tile's covers (TITLES-COVERS, look-titles-2): the part above the known % is the same cover greyed
+# (`grey`, 0–1) at `strength`; `edge` is the quiet `ink` line where the two meet, `ring` the cover's own inner edge.
+STATS_COVER_FADE = MappingProxyType({"strength": 0.24, "grey": 0.85, "edge": 0.44, "ring": 0.08})
 # The two slabs every other section alternates (RUNBOOK W3.3: "every other section tinted") and the floors a control
 # cuts into them: what every text role is proven against.
 SETTINGS_GROUNDS = ("slab", "settings-slab-tint")
@@ -848,6 +851,8 @@ SIZES.update({
     "stats-road-goal": 28, "stats-road-goal-big": 31.5,                         # a goal title's cover on the road: 32 / 36
     "stats-cover-w": 62.5, "stats-cover-h": 94, "stats-cover-gap": 10.5,
     "stats-cover-tile-w": 24.5, "stats-cover-tile-h": 36.5,
+    # TITLES-COVERS (look-titles-2, Sonic 12-18): the Titles tile's covers, each the bar: 26 × 48, 4.6 apart
+    "stats-title-cover-w": 22.5, "stats-title-cover-h": 41.5, "stats-title-cover-gap": 4,
     "stats-cover-narrow-at": 487, "stats-cover-small-at": 348,                   # under this column width the small tiles go two by two: 1,000
 })
 SPACING.update({

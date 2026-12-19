@@ -43,6 +43,7 @@ from types import SimpleNamespace
 SITES = ("netflix", "disneyplus", "youtube")
 _YOUTUBE = re.compile(r"[A-Za-z0-9_-]{11}")       # a YouTube video id (`removed_of`)
 SHOWN = 10                      # words a list in the ? shows; the rest is "+N more" (Ukai's)
+LISTED = 200                    # words the popup's *N new ›* lists, each with its reading (UKAI-POPUP); the rest a count
 NOT_COUNTED = "not counted: Generate first"
 OUT_OF_ORDER = "not in the learning order"      # (New arrivals, Finished: no Generate gives it an *N new*)
 ARRIVALS = "arrivals"                           # New arrivals' tier: its *N new* is New arrivals' own estimate
@@ -141,13 +142,19 @@ def _capped(words):
     return list(words[:SHOWN]), max(0, len(words) - SHOWN)
 
 
+def _listed(pairs):
+    """UKAI-POPUP: the popup's list — [[word, reading], …] of `pairs` (the same words as `new_words`, in its order),
+    LISTED at most, and the rest's count. The reading is the plan's key (Japanese katakana; Chinese "")."""
+    return [[w, r or ""] for w, r in pairs[:LISTED]], max(0, len(pairs) - LISTED)
+
+
 def stats(writer, site, video, settings=None, arrivals=None, running=None):
     """The route's answer for `site`'s video `video` in the library open now. `writer`: the window's writer (its
     `opener`, `language`, `numbers`); `settings`: the window's settings (`known_score`). Not in the library:
     {"in_library": False, "language"}; in it: `pct` (rounded; None with no figure) and its `band` (`view_rows`'
     tone: ok · warn · plain), `score` (words or sentences), `new` (None while not fresh, or out of the order) with
-    `new_words` / `new_more`, `young_words` / `young_more`, `cards`, `fresh` and `why` (None when fresh and in the
-    order). In Removed (`removed_of`): the same figures of the item it was, `in_library` False and `removed` True.
+    `new_words` / `new_more`, `new_list` / `new_list_more` (the popup's list: every word with its reading, UKAI-POPUP),
+    `young_words` / `young_more`, `cards`, `fresh` and `why` (None when fresh and in the order). In Removed (`removed_of`): the same figures of the item it was, `in_library` False and `removed` True.
 
     **In New arrivals** (UKAI-YT-AUTO-5: a video Ukai just added waits there): `arrivals(item_id)` -> New arrivals'
     own estimate (`ArrivalNumbers.figures`: the warm worker's answer for the file, asked once as it landed, kept with
@@ -168,7 +175,8 @@ def stats(writer, site, video, settings=None, arrivals=None, running=None):
         if item is None and gone is None:
             if running is not None and running(video):
                 return {"in_library": True, "language": language, "pct": None, "band": "plain", "score": _score(
-                    settings), "new": None, "new_words": [], "new_more": 0, "young_words": [], "young_more": 0,
+                    settings), "new": None, "new_words": [], "new_more": 0, "new_list": [], "new_list_more": 0,
+                    "young_words": [], "young_more": 0,
                     "cards": 0, "fresh": True, "why": None, "pending": TRANSCRIPT}
             return {"in_library": False, "language": language}
         if gone is None:
@@ -207,18 +215,19 @@ def stats(writer, site, video, settings=None, arrivals=None, running=None):
     rel = (row or {}).get("entry", {}).get("physical_path") or (row or {}).get("rel_path") or ""
     data_dir = getattr(writer.opener, "data_dir", None)
     counts = _counts(language, os.path.join(data_dir, *rel.split("/"))) if data_dir and rel else {}
-    new, n_new = [], None
+    pairs, n_new = [], None
     if arrival is not None:
         n_new = arrival[2]                  # (the tray's figure: its words wait for its place in the order)
     elif answer is not None and placed:
         uses = {w: -counts.get(w.word, 0) for w in answer.new}          # (sorted is stable: the list's order next)
-        new = [w.label for w in sorted(answer.new, key=uses.__getitem__)]
-        n_new = len(new)                    # (the same read as the words: `len(new)` is the row's *N new*)
-    new_words, new_more = _capped(new)
+        pairs = [(w.label, w.reading) for w in sorted(answer.new, key=uses.__getitem__)]
+        n_new = len(pairs)                  # (the same read as the words: `len(new)` is the row's *N new*)
+    new_words, new_more = _capped([w for w, _r in pairs])
+    new_list, new_list_more = _listed(pairs)
     young_words, young_more = _capped(_young(language, counts, answer))
     out = {"in_library": gone is None, "language": language, "pct": None if pct is None else round(pct),
            "band": band, "score": score, "new": n_new, "new_words": new_words, "new_more": new_more,
-           "young_words": young_words, "young_more": young_more, "cards": cards, "fresh": not stale,
+           "new_list": new_list, "new_list_more": new_list_more, "young_words": young_words, "young_more": young_more, "cards": cards, "fresh": not stale,
            "why": why if stale else (None if placed else OUT_OF_ORDER)}
     if gone is not None:
         out["removed"] = True

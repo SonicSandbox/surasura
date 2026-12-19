@@ -732,15 +732,33 @@ _guard_qt_threads()
 # finalizers and weakref callbacks there, but frees no object's memory, a Qt object's included) until the main thread
 # frees it — its next full collection (a test's own gc.collect()), or each test's teardown: the kept finds let go,
 # then one collection on the main thread (what is garbage still is freed there; what a Qt registry handed back lives).
+# The same hold for a collection of the main thread's that starts inside a paint (FLAKE-GEM, train 148's --all): a
+# test's page left shown in a reference cycle (a stand-in page its row points back to) is garbage Qt still paints, and
+# one freed by a collection an allocation started in its own paint (the Toggle's stone) is deleted mid-paint: the
+# process died in the next draw (0xC0000005 in `paint_gem`). Kept, it goes at the next collection outside a paint.
 _WORKER_GARBAGE = []      # what workers' collections found, kept for the main thread
 _GC_ON_WORKER = {}        # thread id -> (the debug flags before, gc.garbage's length) while its collection runs
+_PAINTS = frozenset(("paintEvent", "paint"))     # a widget's paint, a delegate's or a scene item's
+
+
+def _in_a_paint():
+    """Whether a Python paint is on this thread's stack (the collection's caller, one frame up from the callback)."""
+    try:
+        f = sys._getframe(2)
+    except ValueError:                          # (a collection started from the stack's top: no paint under it)
+        return False
+    while f is not None:
+        if f.f_code.co_name in _PAINTS:
+            return True
+        f = f.f_back
+    return False
 
 
 def _worker_gc(phase, info):
     try:
         me = threading.get_ident()
-        if threading.current_thread() is threading.main_thread():
-            if phase == "start" and _WORKER_GARBAGE and info.get("generation") == 2:
+        if phase == "start" and threading.current_thread() is threading.main_thread() and not _in_a_paint():
+            if _WORKER_GARBAGE and info.get("generation") == 2:
                 del _WORKER_GARBAGE[:]          # a full collection of the main thread's frees them, here (a test's
             return                              # gc.collect() frees what a worker found before it); a young one
             #                                     can't reach them (kept: the teardown's collection does)

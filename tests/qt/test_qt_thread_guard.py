@@ -166,6 +166,81 @@ def test_the_main_threads_own_collection_frees_what_a_worker_found(qapp):
     assert gone() is None and harness_guards._WORKER_GARBAGE == []
 
 
+# --- a collection inside a paint never deletes what is being painted (FLAKE-GEM, train 148) ------------------------ #
+def _a_shown_page_only_a_cycle_holds():
+    """A test's stand-in page as `modules/irodori/tests/test_qt_settings.py` makes them: parentless, shown, never
+    closed, its row holding it (`row.page`) — garbage once the test that made it ends, but still a window Qt paints.
+    -> its Toggle (the real control: `paint_gem` draws its stone)."""
+    from PyQt6.QtWidgets import QHBoxLayout, QWidget
+    from app.qt import settings_controls as sc
+    page = QWidget()
+    slot = QWidget(page)
+    QHBoxLayout(slot)
+    row = QWidget(slot)
+    slot.layout().addWidget(row)
+    row.page = page                                     # the cycle: page → slot → row → page
+    toggle = sc.Toggle(True, parent=row)
+    page.resize(240, 60)
+    page.show()
+    return toggle
+
+
+def test_a_collection_that_starts_inside_a_paint_frees_nothing_until_the_teardown(qapp):
+    # why: a test's page left shown in a reference cycle was freed by a collection that started inside its own paint —
+    # an allocation in the Toggle's `paint_gem` — and its C++ window went mid-paint: 0xC0000005 in the next draw (train
+    # 148's --all, irodori's test_qt_settings). Here a plain function named as a paint stands in for the paint itself
+    import gc
+    from PyQt6 import sip
+    from PyQt6.QtCore import QObject
+    gc.collect()
+
+    def orphan():                                       # (its child tells whether its C++ object is gone)
+        o = QObject()
+        o.me = o
+        return QObject(o)
+    found_before = orphan()                             # a worker's find, kept: a full collection in a paint keeps it
+    t = threading.Thread(target=gc.collect, name="worker-gc")
+    t.start()
+    t.join()
+    child = orphan()                                    # garbage when the paint's collection starts
+
+    def paintEvent():                                   # (the frame the hold looks for)
+        gc.collect()
+        return sip.isdeleted(found_before), sip.isdeleted(child)
+    assert paintEvent() == (False, False), "a collection inside a paint deleted a Qt object"
+    assert harness_guards._WORKER_GARBAGE, "kept for the main thread, outside the paint"
+    assert harness_guards._free_worker_garbage() > 0    # (as each test's teardown does)
+    assert sip.isdeleted(found_before) and sip.isdeleted(child) and harness_guards._WORKER_GARBAGE == []
+
+
+def test_a_toggle_painted_while_a_collection_frees_its_garbage_page_is_painted_whole(qapp, monkeypatch):
+    # why: the crash itself, on demand — a full collection armed inside the Toggle's stone, its page garbage: the old
+    # harness freed the page there and the process died in the stone's next draw
+    import gc
+    from PyQt6 import sip
+    from app.qt import settings_controls as sc
+    real, seen = sc.paint_gem, []
+
+    def gem(*a, **k):
+        gc.collect()                                    # (any allocation in a paint can start one)
+        seen.append(sip.isdeleted(toggle))
+        return real(*a, **k)
+    monkeypatch.setattr(sc, "paint_gem", gem)
+    gc.collect()
+    on = gc.isenabled()
+    gc.disable()                                        # (the one collection is the paint's: none frees it before)
+    try:
+        toggle = _a_shown_page_only_a_cycle_holds()
+        shot = toggle.grab()                            # its paintEvent, now
+    finally:
+        if on:
+            gc.enable()
+    assert seen == [False] and not shot.isNull(), "the page went while its toggle was painted"
+    monkeypatch.setattr(sc, "paint_gem", real)
+    assert harness_guards._free_worker_garbage() > 0    # (the teardown's: the page freed here, outside any paint)
+    assert sip.isdeleted(toggle)
+
+
 # --- a stones build whose answer the teardown dropped is forgotten (tests/qt/conftest.py) ------------------------- #
 _KEY = ("flake-p", 1.0, "M")
 

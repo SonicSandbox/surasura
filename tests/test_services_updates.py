@@ -1771,8 +1771,7 @@ def test_piyos_mcp_server_steps_aside_by_itself_once_the_close_holds_the_update_
                               name="mcp-step-aside-test", daemon=True)
     server.start()
     try:
-        time.sleep(0.3)
-        assert not gone.is_set()                 # no update yet: Piyo serves on
+        assert not gone.wait(0.3)                # no update yet: Piyo serves on (several looks)
         assert svc.install_on_close(wait=10.0, poll=FAST) == "installed"
         assert gone.is_set() and calls.leaving and not stopped
     finally:

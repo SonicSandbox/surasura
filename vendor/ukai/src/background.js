@@ -1,10 +1,11 @@
-importScripts('debug.js', 'delivery.js', 'hosts.js', 'auto.js', 'stats.js', 'yt_auto.js', 'watch_log.js', 'yt_captions.js');
+importScripts('debug.js', 'delivery.js', 'hosts.js', 'auto.js', 'stats.js', 'yt_auto.js', 'watch_log.js', 'yt_captions.js', 'yt_finish.js');
 const D = self.SurasuraDelivery;
 const H = self.SurasuraHosts;
 const A = self.SurasuraAuto;
 const S = self.UkaiStats;
 const Y = self.UkaiYtAuto;
 const WL = self.UkaiWatchLog;
+const F = self.UkaiYtFinish;
 const deps = {
   fetch: (...a) => fetch(...a),
   storage: {
@@ -571,6 +572,19 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       // A Japanese video's seconds (a content script, top frame only; src/watch_log.js): when its tab hides and once
       // when he leaves it (`done`). Into the watch-time log, and a YouTube video Ukai follows its seconds; never a run's
       // own tab (the walk plays lines for clips: not his watching).
+      // The finish (src/yt_finish.js, CONTRACT.md v13): a YouTube page's measure of how far it played (top frame only)
+      case 'ytReach': {
+        if (!fromYoutube(sender)) return { ok: false };
+        const r = await F.progress(finishEnv, 'youtube', m.video, sender.tab.id, m.start, m);
+        if (r === 'finished') F.send(finishEnv).catch(() => {}); // (at once: autoplay may take the tab)
+        return { ok: true, did: r };
+      }
+      // ▶ Study this now opened Surasura's page (the popup, on its `opened` answer): that video's record starts
+      case 'ytStudied': {
+        if (sender && sender.tab) return { ok: false }; // (the popup's alone, never a page's)
+        return { ok: await F.studied(finishEnv, String(m.site || ''), m.video, m.title) };
+      }
+      case 'ytFinishState': return { state: await F.stateOf(finishEnv, m.video) };
       case 'watched': {
         const site = WATCH_SITES[m.site];
         if (!site || !sender || !sender.tab || typeof sender.tab.id !== 'number' || sender.frameId > 0 ||
@@ -677,6 +691,7 @@ const ytEnv = {
     return D.postYoutube(token, [url], deps.fetch, true, caps);
   },
   report: async (token, body) => {
+    if (await F.wasStudied(finishEnv, body.video)) body = Object.assign({}, body, { studied: true }); // (v13: kept)
     const r = await D.postWatched(token, body, deps.fetch);
     if (r.status === 'ok' && r.put_back) await S.drop(chrome.storage.session, { site: 'youtube', id: body.video }); // its line: in again
     return r;
@@ -707,6 +722,18 @@ const ytTabEnv = (tabId) => {
 // The watch-time log (src/watch_log.js): `watchLog` (local storage), the sessions open and ended; sent when he leaves a
 // video (with the leave's sweep below) and, after a failed report, on the minute's look Ukai already makes.
 const WATCH_SITES = { youtube: 'youtube.com', netflix: 'netflix.com', disneyplus: 'disneyplus.com' };
+// The finish's record (src/yt_finish.js): 'ytFinish' (local storage), sent at once and on the minute's look
+const finishEnv = {
+  now: () => Date.now(),
+  get: async (k) => (await chrome.storage.local.get(k))[k],
+  set: (k, v) => chrome.storage.local.set({ [k]: v }),
+  followed: async (video) => !!(((await chrome.storage.local.get('ytAuto')).ytAuto || {})[video]),
+  token: async () => (await chrome.storage.local.get('token')).token || null,
+  contract: async () => { const hi = await D.hello(deps.fetch); return hi && Number.isFinite(hi.contract) ? hi.contract : null; },
+  post: (token, site, video, body) => D.postFinished(token, site, video, body, deps.fetch),
+  locked: (fn) => ytEnv.locked(fn),
+  log: (ev, data) => runLog('bg', ev, data),
+};
 const logEnv = {
   now: () => Date.now(),
   get: async (k) => (await chrome.storage.local.get(k))[k],
@@ -739,6 +766,7 @@ chrome.alarms.onAlarm.addListener((a) => {
     badgeAll().catch(() => {});
     Y.sweep(ytEnv).catch(() => {}); // a report Surasura was too busy for, a leave not heard
     WL.flush(logEnv).catch(() => {}); // watch time a failed report left (it waits out its back-off)
+    F.send(finishEnv).catch(() => {}); // a finish Surasura didn't take yet (closed: kept a week, its wait growing)
   }
 });
 // a tab of his becoming a player: at once, not at the next minute (the waiting window closes, a run stops); his own

@@ -144,6 +144,9 @@ function makeStudy(o) {
     if (r.status === 'closed') return;
     if (r.status === 'unsupported') { b.gone = true; b.hidden = true; return; }
     if (r.status === 'badtoken' && self.ukaiPair) self.ukaiPair.need();
+    if (r.status === 'ok' && r.answer && r.answer.opened) { // (UKAI-WATCH-FIRST: its finish counts from this press)
+      try { await chrome.runtime.sendMessage({ type: 'ytStudied', site: o.site, video: o.id, title: o.title || '' }); } catch (e) { /* Ukai reloaded */ }
+    }
     o.say(...({
       ok: ['▶ Its words open in your browser; close that tab to come back.', 'ok'],
       refused: ['✗ ' + (r.why || 'Surasura said no'), 'bad'],

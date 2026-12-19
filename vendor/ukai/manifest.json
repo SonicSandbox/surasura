@@ -118,6 +118,7 @@
         "src/parsers.js",
         "src/yt_captions_ukai.js",
         "src/watch_log.js",
+        "src/yt_finish.js",
         "src/yt_watch.js",
         "src/yt_score.js"
       ],

@@ -310,6 +310,7 @@ DRAWN = {
     ("settings_tools.py", "Tile._state_line", "shown"): "scrub.shown(word) just above",
     ("stats_page.py", "KnownChart.paintEvent", "_n(round(top * k / 3))"): "a count on the chart's axis",
     ("stats_page.py", "KnownChart.paintEvent", "words"): "a milestone: a count of words (strings.STATS_CHART_MARK)",
+    ("stats_board.py", "LevelBars.paintEvent", "name"): "a JLPT level's name (N5 … N1, jlpt.LEVELS)",
     ("frame.py", "KnownCorner.paintEvent", "number"): "a count",
     ("frame.py", "KnownCorner.paintEvent", "word"): "the word 'known'",
     ("needs.py", "paint_stone", "text"): "a count on its stone",

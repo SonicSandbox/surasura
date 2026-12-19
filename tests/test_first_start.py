@@ -77,7 +77,8 @@ def test_a_whole_reread_puts_the_indexer_first_and_holds_the_keepers_generate_an
     w.g.ready()
     w.later(G.SETTLE_S + 1)
     generate, _ = w.submit("generate", label="Generating")
-    held = {kind: w.submit(kind)[0] for kind in ("replan", "anki-sync", "arrivals-ja", "sentence-corpus")}
+    # YARDSTICK: the grammar step (lib20k's one-time fill, ~4 min) never lengthens the getting-ready screen
+    held = {kind: w.submit(kind)[0] for kind in ("replan", "anki-sync", "arrivals-ja", "sentence-corpus", "grammar")}
     assert (generate.state, generate.reason) == (jobs.WAITING, G.REREAD_WAIT), "the keeper's Generate waits"
     for kind, job in held.items():
         assert (job.state, job.reason) == (jobs.WAITING, G.REREAD_WAIT), kind

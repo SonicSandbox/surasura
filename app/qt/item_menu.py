@@ -93,7 +93,7 @@ from PyQt6.QtCore import QObject, QPoint, QTimer
 
 from app import library_store
 from app.qt import bridge, confirm, drag, finished, rows, strings
-from app.services import view_rows
+from app.services import stone_plan, view_rows
 
 # Where a drop over a row lands (Sonic 2026-11-01: "It's always been too easy to combine"; PROVISIONAL, checked in his
 # try): its upper half places above it, its lower half below; a join or a group only after the hand holds on its middle
@@ -348,6 +348,14 @@ def ask_remove_picks(win, moves, n, ids, keys=(), then=None):
                        danger=True, on_answer=answered)
 
 
+def lit_new(ep):
+    """FIX-PRESTUDY: the words lighting an unwatched episode's stone (new since its pre-study, waiting for a look) ->
+    their count, 0 when its stone isn't lit. While it is lit its ⋯ offers *⛏ Mine these N* alone: it does *Mine the
+    new words*' job too (`prestudied.mine_new`), so Connect's hook leaves that entry out (`mine_actions`; the lead's
+    ruling, one entry)."""
+    return (getattr(ep, "pn_new", None) or 0) if not ep.watched and stone_plan.is_new(ep) else 0
+
+
 class ItemActions(QObject):
     """Current's ⋯ (the whole menu now: the moves, then these), the ✂ seam's split and drop-to-join, on the window's
     thread. Made by the shell after the moves (`win.moves`)."""
@@ -382,6 +390,7 @@ class ItemActions(QObject):
         self.read_audiobook = self._read_audiobook
         self._book_ask = 0
         self._book_relay = None                      # made at the first ask, kept (C4)
+        self._mine_relay = None                      # *⛏ Mine these N*'s answers (FIX-PRESTUDY), kept the same way
         # Kura-AB5 (Sonic's yes, 11-20 report): a book's *Remove…* takes the whole book — every part, read on a worker
         # as the press asks (tests replace the reader)
         self.read_book = self._read_book
@@ -750,6 +759,11 @@ class ItemActions(QObject):
             words, tip = strings.ITEM_EP_UPTO        # under it: it and every one before it, at once
             out.append(Entry("ep-upto", words, tip.format(ep=name, n=len(upto)) if reason is None else reason,
                              reason is None, payload=upto))
+        n_new = lit_new(ep)
+        if n_new:                                    # FIX-PRESTUDY (68 b): the lit core's words, mined
+            words, tip = strings.ITEM_EP_MINE_NEW
+            out.append(Entry("ep-mine-new", words.format(n=n_new), tip.format(n=n_new, ep=name) if reason is None
+                             else reason, reason is None, payload=n_new, writes=True))
         if ep.can_play:                              # IK-2: ▶'s own verb and tip (`view_rows`: the episode's media)
             out.append(Entry("ep-play", view_rows.VERB.get(ep.media_word or row.media_word, view_rows.VERB["video"]),
                              ep.play_tip, True))
@@ -807,11 +821,36 @@ class ItemActions(QObject):
             self.page.done_many(row, payload)        # a7: one command, one Undo (`drag.done_many`)
         elif name == "ep-play":
             self.lst.play_requested.emit(ep)         # ▶'s own path
+        elif name == "ep-mine-new":
+            self.mine_new(row, ep, payload)
         elif name == "split" and payload is not None:
             self.split(row, payload)
         elif callable(payload):                      # a hook's entry
             payload()
     # --- end row 28
+
+    def mine_new(self, row, ep, n):
+        """*⛏ Mine these N* (FIX-PRESTUDY): said at the press (pending), the store asked on a plain thread
+        (`prestudied.mine_new`), its answer said in the bar through the kept relay. -> the thread."""
+        name = ep_name(row, ep)
+        say = self.moves.say
+        say(strings.ITEM_EP_MINING.format(n=n, ep=name))
+        if self._mine_relay is None:
+            self._mine_relay = bridge.Relay(self)
+            self._mine_relay.said.connect(say)
+        relay, lang, item = self._mine_relay, self.language, ep.id
+
+        def ask_store():
+            try:
+                from app.services import prestudied
+                sent, asked = prestudied.mine_new(lang, item)
+                said = "none" if not sent else "asked" if asked else "later"
+                relay.call(strings.ITEM_EP_MINED[said].format(n=sent, ep=name))
+            except Exception as e:                   # (a failure is said as one, never as *nothing waits*)
+                relay.call(getattr(e, "message", None) or strings.ITEM_EP_MINE_FAILED.format(ep=name))
+        t = threading.Thread(target=ask_store, name="mine-new", daemon=True)
+        t.start()
+        return t
 
     def _place(self, row):
         view = self._view()

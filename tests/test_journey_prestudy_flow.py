@@ -65,7 +65,7 @@ def test_a_word_joining_a_pre_studied_episode_is_dotted_stepped_onto_closed_and_
         assert e.open(url)
         e.evaluate("localStorage.clear(), sessionStorage.clear()")
         assert e.open(url)                                # opened by hand: no door, every press waits (⧗)
-        e.evaluate("window.__J.go(0, -1), true")          # ep01's end card: its words in the rail, none stepped onto
+        e.evaluate("window.__J.go(0, 0), true")           # ep01's w0 (gone through at the mark): its words in the rail
         e.open_wait("document.querySelectorAll('#rail .rw').length === 2")
         assert json.loads(_dots(e)) == [w[1]], "a dot before the word that joined, none before the one gone through"
         assert e.evaluate("!!document.querySelector('.rs-head [data-stone=\"0\"] .pnc')"), "the stone's sign"

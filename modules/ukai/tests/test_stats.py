@@ -152,6 +152,34 @@ def test_an_episode_answers_the_figures_its_row_shows(run, at):
         assert got["cards"] == _cards(run, item) and got["young_words"] == [] and got["young_more"] == 0
 
 
+def test_the_popups_list_is_every_new_word_with_its_reading_in_the_lines_order(run, at):
+    """UKAI-POPUP: the popup's *N new ›* lists every new word (up to LISTED), each with the reading the plan keys it
+    by — the same words in the same order as `new_words` (the ten the ? showed), from the same read: never a second
+    source. Japanese words carry a reading; Chinese ones carry the plan's own, empty (no pinyin is made up here)."""
+    w = at()
+    for site, video, item in (("youtube", YT, run.yt), ("netflix", NF, run.nf)):
+        got = stats.stats(w, site, video)
+        answer = w.numbers.words([item])
+        listed = got["new_list"]
+        assert len(listed) == min(stats.LISTED, got["new"]) and got["new_list_more"] == got["new"] - len(listed)
+        assert [pair[0] for pair in listed[:len(got["new_words"])]] == got["new_words"], "the ten the ? showed lead it"
+        assert len({pair[0] for pair in listed}) == len(listed)
+        readings = {x.label: x.reading or "" for x in answer.new}
+        assert all(pair[1] == readings[pair[0]] for pair in listed), "each word's own reading, as the plan keys it"
+        if run.language == "ja":
+            assert any(pair[1] for pair in listed), listed[:5]
+        else:
+            assert all(pair[1] == "" for pair in listed), listed[:5]
+
+
+def test_a_list_past_listed_is_cut_with_its_rest_counted(monkeypatch):
+    """A 200-new episode lists LISTED words and counts the rest (`new_list` + `new_list_more` == `new`)."""
+    many = [(f"語{n}", f"ゴ{n}") for n in range(stats.LISTED + 37)]
+    listed, more = stats._listed(many)
+    assert len(listed) == stats.LISTED and more == 37 and listed[0] == ["語0", "ゴ0"]
+    assert stats._listed([]) == ([], 0)
+
+
 def _cards(run, item):
     store = ls.open_store(run.language, run.data_dir, run.uf)
     try:

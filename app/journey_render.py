@@ -25,7 +25,6 @@ this module, so a 3.0.18 learner's journey is what it was.
 import base64
 import math
 import gzip
-import heapq
 import json
 import os
 import re
@@ -50,7 +49,8 @@ MEMO_FORMAT = 1                 # in the memo's keys: bump when a meaning's JSON
 CHUNK_EPISODES = 100
 CHUNK_BYTES = 240_000           # a chunk's JSON closes past this (≈ 60–80 KB gzipped for Japanese sentences)
 AHEAD = 3                       # "its count in the next few episodes": its own and the next two
-READY_LIST_MAX = 5              # *Ready to watch*'s list: the episodes with the fewest new words (head "ready_list")
+READY_LIST_MAX = 5              # *Ready to watch*'s list: each show's next episode first (head "ready_list")
+READY_RUN_MOST = 3              # ... one show's at most: its next one and the ready ones straight after it
 GZIP_LEVEL = 4                  # level 6 took 2.5x as long for 9 % less (2k: 0.36 s -> 0.14 s)
 KIND_TIERS = ("now", "soon", "goal")        # `library_store.ANALYSED`: the head's tier 0 · 1 · 2
 
@@ -1280,6 +1280,32 @@ def _new_words(plan, names, eps, kw, by_name):
         return {}
 
 
+def to_learn(language, results_dir=None):
+    """One meaning of ready (OPEN 73, Sonic 2026-12-19) for a reader that draws no page — Stats' Titles: {each counted
+    file's path from the data folder: its words still to learn} — the count the ▶ and *Ready to watch* read
+    (`_new_words`; ready at 0: every listed word in it learned, wherever first met), from the last Generate's counts
+    table (`plan_engine.read_counts`, its listed keys of a file, each once). None when the last plan is another
+    language's, there is none, or no counts table of its run is beside it (an older Generate's): nothing counted.
+    One read of the table (≈ 0.7 MB at 2,000 files) and one pass over its files."""
+    from app import plan_engine
+    try:
+        if results_dir is None:
+            from app.path_utils import get_user_file
+            results_dir = get_user_file("results")
+        header = plan_engine.read_header(os.path.join(results_dir, PLAN_FILE), formats=plan_engine.FORMATS,
+                                         whole=False)
+        if header is None or header.get("language") != language:
+            return None
+        table = plan_engine.read_counts(os.path.join(results_dir, plan_engine.COUNTS_FILE),
+                                        header.get("run_signature"))
+        keys_of = getattr(getattr(table, "per_file", None), "keys_of", None)
+        if keys_of is None:
+            return None
+        return {table.files[f][0].replace("\\", "/"): len(keys_of(f)) for f in range(len(table.files))}
+    except Exception:
+        return None
+
+
 def _ready(new_words):
     """The episodes ready to watch -> [episode index] (READY-WATCH, 3.0.23; the flag's bit 8): every word in it learned,
     wherever it was first met (READY-LEARNED, 3.0.24, Sonic: ready means learned) — known (studied in Anki at least
@@ -1290,14 +1316,36 @@ def _ready(new_words):
     return [e for e, n in new_words.items() if n == 0]
 
 
-def _ready_list(new_words, eps):
-    """*Ready to watch*'s list -> [[episode index, new words], …] (Sonic's feature 2, 2026-12-13): the episodes with the
-    fewest new words, then the higher *% known* (the picker's own figure, `eps`' 6), then library order; at most
-    `READY_LIST_MAX`. `new_words` `_new_words`' (so the ▶'s skips: watched, missing, a set-aside namesake)."""
+def _ready_list(new_words, eps, names=None):
+    """*Ready to watch*'s list -> [[episode index, words to learn], …] (Sonic's feature 2, 2026-12-13; its order from
+    outside PR #1079, and OPEN 72 (c), Sonic 2026-12-19). Each show offers its next episode: its first in library order
+    (the picker's) not watched, its file there and not a set-aside namesake (`names`' None) — a book's parts and an
+    audiobook's alike, each under its work. A show whose next one is ready (`_ready`'s: every word in it learned)
+    brings it and the ready ones straight after it, `READY_RUN_MOST` of a show at most. Only when no show's next one is
+    ready: each show's next one with its words to learn, one a show, so the list never goes empty while one has a
+    count. A next one with no count (no plan line) keeps its show off the list: never one further on. Shows go by
+    their next one's fewest words to learn, then the higher *% known* (the picker's own figure, `eps`' 6), then library
+    order; each show's rows together, `READY_LIST_MAX` rows in all. `new_words` `_new_words`'."""
     try:
-        order = heapq.nsmallest(READY_LIST_MAX, new_words, key=lambda e: (
-            new_words[e], -(eps[e][6] if isinstance(eps[e][6], (int, float)) else -1), e))
-        return [[e, new_words[e]] for e in order]
+        nexts = {}                                      # show -> its first READY_RUN_MOST the ▶ may mark, in order
+        for e, ep in enumerate(eps):
+            if ep[10] & 3 or (names is not None and names[e] is None):     # watched · missing · a set-aside namesake
+                continue
+            run = nexts.setdefault(ep[3], [])
+            if len(run) < READY_RUN_MOST:
+                run.append(e)
+        ready, near = [], []
+        for run in nexts.values():
+            n = new_words.get(run[0])
+            if n == 0:
+                k = next((k for k, e in enumerate(run) if new_words.get(e) != 0), len(run))
+                ready.append(run[:k])
+            elif n is not None:
+                near.append(run[:1])
+        runs = ready or near
+        runs.sort(key=lambda run: (new_words[run[0]], -(eps[run[0]][6] if isinstance(eps[run[0]][6], (int, float))
+                                                          else -1), run[0]))
+        return [[e, new_words[e]] for run in runs for e in run][:READY_LIST_MAX]
     except Exception:                                   # never the page's draw: no list, as with no plan
         return []
 
@@ -1346,7 +1394,7 @@ def _ahead(plan, names, word_eps, word_id, by_name=None, kw=None):
 
 
 def build(language, rows, stats=(), priority=None, facts=None, settings=None, *, backlog=(), cards=None, known=(), ranks=None,
-          pitch=None, sources=None, plan=None, own=None, stamp=None, memo=None, nothing=(), silent=()):
+          pitch=None, sources=None, plan=None, own=None, stamp=None, memo=None, nothing=(), silent=(), swapped=()):
     """The page's data (`Render`) from a Generate's outputs, every input given (`render` gathers them):
     `rows` the progressive list's records in order, `stats` file_statistics.json's entries in order, `priority` the
     priority list's records (*By leverage*: Junban's order across the journey; None: no such order), `facts` `store_facts`' (None: no store),
@@ -1355,7 +1403,8 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
     `plan` the plan file (the count ahead), `own` a callable [(word, reading)] -> {key: (title, text)} (Yours),
     `memo` a `WordMemo` (the meanings and pitch looked up last time; None: everything looked up), `nothing` the
     items Connect mined with nothing new to make (`nothing_new`: their stones), `silent` the shown lines no audio is
-    heard from, {(Src, Context)} (`silent_lines`: each such line's 5th field is 1, the page's mark)."""
+    heard from, {(Src, Context)} (`silent_lines`: each such line's 5th field is 1, the page's mark); `swapped` the words
+    whose card a swap rewrote in place, {(Word, Reading)} (`swap.in_place_words`: on a card though in no backlog)."""
     settings = settings or {}
     logic = settings.get("logic") if isinstance(settings.get("logic"), dict) else {}
     shown_settings = page_settings(settings)
@@ -1465,10 +1514,15 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
     carded = bytearray(len(words))
     if keys:
         carded = bytearray(1 if in_anki(row, keys, owners, language) else 0 for _e, row in words)
+    if swapped:                                 # OPEN 67 a: a card a swap rewrote in place is a card (a studied one)
+        for n, (_e, row) in enumerate(words):
+            word = _text(row.get("Word"))
+            if (word, _text(row.get("Reading"))) in swapped or (word, "") in swapped:
+                carded[n] = 1
     new_words = _new_words(plan, names, eps, kw, plan_files) if plan_files is not None else {}
     for e in _ready(new_words):
         eps[e][10] |= 8
-    ready_list = _ready_list(new_words, eps)
+    ready_list = _ready_list(new_words, eps, names)
     del new_words
     pn, pre_write = prestudy(eps, words, facts if facts else None)      # PRESTUDY-NEW: the words waiting for a look
     del names
@@ -1751,6 +1805,11 @@ def render(language, rows=None, priority=None, stats=None, *, settings=None, fac
     from app.zh_script import effective
     script = effective(language, settings.get("zh_script"))
     cards = card_sentences(saved, language, script, placed) if backlog else {}
+    try:                                        # OPEN 67 a: the cards a swap rewrote in place (in no backlog)
+        from app.connect import swap
+        swapped = swap.in_place_words(language)
+    except Exception:
+        swapped = set()
     media, dirs, timer = {}, [], None
     if settings.get("line_player", True) and timed:
         from app.connect.runner import VIDEO_EXTENSIONS     # the one cutter's videos: the page cuts their lines (J-CLIP)
@@ -1786,7 +1845,7 @@ def render(language, rows=None, priority=None, stats=None, *, settings=None, fac
         return own_dicts.lookup(keys, memo=own_memo)
     memo = WordMemo(os.path.join(gen.RESULTS_DIR, WORD_MEMO), *memo_keys(language), names_key())
     sources = Sources(language, source_map, None, media, timer, books)
-    out = build(language, rows, stats, priority, facts, settings, backlog=backlog, cards=cards,
+    out = build(language, rows, stats, priority, facts, settings, backlog=backlog, cards=cards, swapped=swapped,
                 known=sorted(known) if known is not None else _known_terms(language, script, store, settings),
                 ranks=ranks, pitch=Pitch(language, tagger, own=own_memo), sources=sources,
                 plan=plan, own=own, stamp=stamp, memo=memo, nothing=nothing_new(language),

@@ -16,8 +16,9 @@ cuts, writes and takes back. The AI voice (`modules.irodori`) only makes a clip 
 - **The card type follows its sound** (decision 4), for the cards Connect made only (its ledger's record), never one
   whose marks aren't the pair Anki Miner writes (an "x" in one mark field, the other empty): a sentence card made for
   want of sound (BOOK-CARD) becomes the learner's audio card once it has sound; an audio card still silent after the
-  run becomes the sentence card until sound comes. Each through `sentence_audio.replace` (only while both marks are
-  as read).
+  run becomes the sentence card until sound comes — whoever added the sound (OPEN 66 b, 2026-12-19: a sentence card
+  voiced by another tool or by hand is looked at too, `sounded_sentence_cards`). Each through
+  `sentence_audio.replace` (only while both marks are as read).
 - **One Undo a run** (decision 9): the run's record (`RUN<id>` in the ledger's meta: its writer records, in order)
   undone newest first, each only where the note still holds what it wrote. **Remove all AI audio**: a count first, then
   every field still holding an AI clip emptied (Iro-C's hand-made ones too, by their tag: a copy of each kept first),
@@ -26,7 +27,8 @@ cuts, writes and takes back. The AI voice (`modules.irodori`) only makes a clip 
   field but the sound field and the two marks. Anki's sync is owed after any write (`undo.owe_sync`).
 
 Costs (the DSA floor): one `findNotes` and one `notesInfo` (chunks of 50) for the candidates; the AI-held look is ONE
-read of the writer's records (`ai_held`: {note: value}, records + notes, never a read a note); the plan's own costs
+read of the writer's records (`ai_held`: {note: value}, records + notes, never a read a note); one more `findNotes`
+for the sentence cards already holding sound (the type flip, while the marks are the pair); the plan's own costs
 (`sound_source`); the window's `due_days` (days + ~40 id searches); one `fill` a kind; `replace` once a note only for a
 real-over-AI swap or a type flip. Standard library; Anki through `sentence_audio.AnkiConnectNotes`.
 """
@@ -257,6 +259,20 @@ def candidates(anki, deck, field):
     return [int(n) for n in anki.find(query) or ()]
 
 
+def sounded_sentence_cards(anki, deck, field, marks):
+    """Decision 4 whoever added the sound (OPEN 66 b, Sonic 2026-12-19; RR-1219 § 4): the unsuspended notes in `deck`
+    holding the sentence card's mark and sound in `field` already -> {note id}, one search. A card voiced by another
+    tool (or by hand in Anki) is never a candidate (`candidates`: an empty field), so without this it stayed the
+    sentence card; `_flips` then keeps the cards Connect made (its ledger) and flips only the sentence pair."""
+    from app import anki_connect
+    if not marks or not marks[0]:
+        return set()
+    query = f'"{anki_connect.escape_query(marks[0])}:{MARK}" -"{anki_connect.escape_query(field)}:" -is:suspended'
+    if deck:
+        query = f'"deck:{anki_connect.escape_query(deck)}" {query}'
+    return {int(n) for n in anki.find(query) or ()}
+
+
 def _in_deck(anki, deck, ids):
     """Of `ids`, those in `deck` and not suspended (one search) — the AI-held notes the press may swap."""
     if not ids:
@@ -389,7 +405,8 @@ def run(anki, ledger, language, mapping, steps, settings=None, deck=None, ai=Non
     field, planned, notes, held = seen["field"], seen["plan"], seen["notes"], seen["held"]
     out = {"id": None, "real": 0, "swapped": 0, "ai": 0, "flipped": 0, "waiting": 0, "silent": seen["silent"],
            "not_cut": {}, "ai_report": None, "kinds": {n: _kind(s) for n, s in planned.items() if n not in held}}
-    if not field or not planned:
+    voiced = sounded_sentence_cards(anki, deck, field, marks) if field and marks else set()
+    if not field or not (planned or voiced):
         return out
     rid, records = _new_run(ledger), []
     rec = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "language": language, "records": records,
@@ -437,8 +454,8 @@ def run(anki, ledger, language, mapping, steps, settings=None, deck=None, ai=Non
         if marks:                               # the cards written now, and those whose type is off already (as read)
             off = {n for n, note in notes.items() if n not in wrote and _value(note, field) is not None
                    and flip_of(note, marks, bool(_value(note, field)))}
-            out["flipped"] = _flips(anki, ledger, language, sorted(wrote | off), field, marks, records, ledger_path,
-                                    lambda: _save_some(ledger, rid, rec))
+            out["flipped"] = _flips(anki, ledger, language, sorted(wrote | off | voiced), field, marks, records,
+                                    ledger_path, lambda: _save_some(ledger, rid, rec))
     except BaseException as e:
         inner = getattr(e, "sentence_audio_id", None)
         if inner and inner not in records:

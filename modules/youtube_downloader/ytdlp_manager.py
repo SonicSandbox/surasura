@@ -110,7 +110,7 @@ def run(cmd, timeout, should_stop=None, tick=None, stop_on=None, below=False):
     the weekly update) starts the child below normal priority (`power.popen_below_normal`). Never a child left
     running."""
     if stop_on is not None:
-        return _run_watching(cmd, timeout, should_stop, tick, stop_on)
+        return _run_watching(cmd, timeout, should_stop, tick, stop_on, below)
     proc = _popen(below)(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True,
                          encoding="utf-8", errors="replace", creationflags=no_window_flag())
     deadline = time.monotonic() + timeout
@@ -137,22 +137,26 @@ def run(cmd, timeout, should_stop=None, tick=None, stop_on=None, below=False):
 
 
 def _popen(below):
-    """`subprocess.Popen`, or (`below`) the same started below normal priority."""
+    """`subprocess.Popen`, or (`below`) the same started below normal priority — at normal when the priority helper
+    can't be had (never a run lost to it)."""
     if not below:
         return subprocess.Popen
-    from app.connect import power
+    try:
+        from app.connect import power
+    except Exception:
+        return subprocess.Popen
     return lambda cmd, **kw: power.popen_below_normal(cmd, popen=subprocess.Popen, **kw)
 
 
-def _run_watching(cmd, timeout, should_stop, tick, stop_on):
+def _run_watching(cmd, timeout, should_stop, tick, stop_on, below=False):
     """`run` with `stop_on`: the child's stderr into a file of its own, read (as bytes, decoded whole each look: a
     character split between two looks is never garbled) through a handle of ours every POLL s."""
     fd, err_path = tempfile.mkstemp(prefix="surasura_ytdlp_", suffix=".err")
     os.close(fd)
     try:
         with open(err_path, "wb") as err_out, open(err_path, "rb") as said:
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err_out, stdin=subprocess.DEVNULL, text=True,
-                                    encoding="utf-8", errors="replace", creationflags=no_window_flag())
+            proc = _popen(below)(cmd, stdout=subprocess.PIPE, stderr=err_out, stdin=subprocess.DEVNULL, text=True,
+                                 encoding="utf-8", errors="replace", creationflags=no_window_flag())
             deadline = time.monotonic() + timeout
             err = bytearray()
 

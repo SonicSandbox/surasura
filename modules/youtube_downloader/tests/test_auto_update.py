@@ -210,11 +210,12 @@ def test_a_redownload_that_failed_is_a_failure(home):
 
 
 def test_a_state_that_cant_be_written_asks_nothing(home, monkeypatch):
-    # An attempt that can't be kept would be asked at every look: it asks nothing.
+    # An attempt that can't be kept would be asked at every look: it asks nothing, no job in the bar, and the look
+    # comes again in an hour (NOT_DUE), never every five minutes.
     monkeypatch.setattr(A, "_write", lambda state: False)
     registry, yt = JobRegistry(), _YtDlp()
-    _attempt(registry, yt)
-    assert yt.calls == []
+    assert _attempt(registry, yt) == A.NOT_DUE
+    assert yt.calls == [] and registry.snapshot() == ()
 
 
 # --- never beside another run ----------------------------------------------------------------------------------- #
@@ -271,20 +272,47 @@ def test_a_quit_mid_update_keeps_the_week_unspent(home):
     assert home == [], "a stop is no failure"
 
 
-def test_the_quit_ends_the_running_update_through_its_cancel(home):
+def _running(registry, yt):
+    """The update's job once its fake yt-dlp is under way."""
+    job = [j for j in registry._jobs if j.label == A.LABEL][0]
+    for _ in range(250):
+        if yt.calls:
+            return job
+        threading.Event().wait(0.02)
+    raise AssertionError("the update never started")
+
+
+def test_the_learners_stop_in_the_bar_ends_the_child_and_keeps_the_week_spent(home):
+    # A stop pressed on the bar's job is "not now": yt-dlp's child is ended (`should_stop`), and the week stays
+    # claimed — asked again next week, never five minutes on (and again, and again).
     registry, gate = JobRegistry(), threading.Event()
     yt = _YtDlp(hold=gate)
     A.attempt({}, registry, now=NOW, update=yt.update, version=yt.version)
-    job = [j for j in registry._jobs if j.label == A.LABEL][0]
-    for _ in range(100):
-        if yt.calls:
-            break
-        threading.Event().wait(0.02)
-    assert job.cancel()                                             # the registry's quit (on_quit="cancel")
+    job = _running(registry, yt)
+    assert job.cancel()
     gate.set()
     assert job.wait(5) and job.view().cancelled
     assert yt.calls[0]["should_stop"]() is True
-    assert not os.path.exists(A.path()) or "outcome" not in _kept()
+    assert _kept() == _state(NOW) and home == []
+    assert A.attempt({}, JobRegistry(), now=NOW + 300, update=yt.update, version=yt.version) == A.NOT_DUE
+
+
+def test_a_learners_stop_before_it_started_keeps_the_week_spent_and_the_quits_gives_it_back(home):
+    registry, yt = JobRegistry(), _YtDlp()
+    rest = registry.submit("youtube", "rest", lambda job: None, automatic=True)
+    A.attempt({}, registry, now=NOW, update=yt.update, version=yt.version, busy=lambda r: False)
+    job = [j for j in registry._jobs if j.label == A.LABEL][0]
+    assert job.cancel() and job.wait(5) and yt.calls == []
+    assert _kept() == _state(NOW), "the learner's stop: spent"
+    os.remove(A.path())
+    quitting = []
+    A.attempt({}, registry, now=NOW, stopped=lambda: bool(quitting), update=yt.update, version=yt.version,
+              busy=lambda r: False)
+    job = [j for j in registry._jobs if j.label == A.LABEL and not j.ended.is_set()][0]
+    quitting.append(1)
+    assert job.cancel() and job.wait(5) and yt.calls == []
+    assert not os.path.exists(A.path()), "the quit: given back"
+    rest.finish()
 
 
 # --- the thread ------------------------------------------------------------------------------------------------- #

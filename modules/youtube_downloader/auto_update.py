@@ -8,20 +8,20 @@ pressed). Qt-free.
   our own: yt-dlp asks GitHub and does nothing when it is the latest. Its child runs below normal priority
   (`update(below=True)`); the press's stays at normal. network.md, *Module-driven*, has the call in full.
 - **When** (`attempt`): at most once a week — the try claimed in `update.json` beside the binary (the persistent
-  folder's `bin`: one yt-dlp for every install of this computer, and one week) before yt-dlp is asked, so a window
-  closed mid-way or a second window finds none due; after the window booted, on the scheduler's turn
+  folder's `bin`: one yt-dlp for every install of this computer, and one week) by the look that asks for it, so a
+  window closed mid-way or a second window finds none due; after the window booted, on the scheduler's turn
   (`gentle.hold(KIND)`: never while the PC is busy; on a gentle PC one heavy job at a time); never while a Generate, a
   YouTube run (a download, a playlist's rest, Ukai's links, the press's own update), the downloader's hearing (its
   sound is fetched by yt-dlp) or Connect's mining (Anki Miner's fetch runs this yt-dlp) is live (`BUSY`); only while
   *Check for updates* is on and never under `SURASURA_NO_UPDATE_CHECK`. Then it is one automatic `youtube` job
   (`jobs.RESOURCES`: one yt-dlp run at a time; a learner's own YouTube press goes first — one asked while it still
-  waits takes its place, nothing claimed, so it is asked again at the next look).
+  waits takes its place, the week given back, so it is asked again at the next look).
 - **Nothing happens** without the module (the window's lazy import fails: `Chores._ytdlp_update`) or before the
   learner's first download (no binary: yt-dlp is never fetched for the first time by itself) — no file is written.
 - **Quiet:** no dialog; the bar lists the job as it lists every automatic one. One line in the app's log: the versions
   (`2026.10.26 → 2026.12.12`), *up to date*, or the failure (offline, GitHub's limit, a re-download that failed) — the
-  week's try is spent, so it is asked again a week on. The quit (the job cancelled) ends yt-dlp's child and gives the
-  try back.
+  week's try is spent, so it is asked again a week on, and so it is when the learner stops the job in the bar. The quit
+  ends yt-dlp's child and gives the try back.
 
 `keep(settings, registry, stop)` is the window's daemon thread (`Chores`): `attempt` now and then until the window
 closes. Light: the standard library; the scheduler and the registry's kinds are imported when used.
@@ -146,30 +146,28 @@ def _outcome(result, before, after, lines):
     return FAILED, f"yt-dlp's weekly update failed ({why[:200]}): tried again next week"
 
 
-def _run(job, cancelled, stopped, update, version, at):
-    """(The job's thread.) The week claimed (at `at`, the look's time), the press's update below normal, the outcome
-    kept and said. A stop (the job cancelled, the quit begun) gives the week back. Never raises."""
+def _run(job, cancelled, stopped, update, version, kept):
+    """(The job's thread; the week claimed by the look.) The press's update below normal, the outcome kept and said.
+    Stopped by the quit (`stopped()`): the week given back (`kept`: the state before the claim). Stopped by the
+    learner's own cancel in the bar: the week stays spent (asked again next week, not in five minutes). Never raises."""
     halted = lambda: cancelled.is_set() or stopped()      # noqa: E731
     try:
-        kept = _load() or {}
-        if not _write({**kept, "tried_at": _iso(at)}):
-            return
-        before = version(lambda *_a: None)
-        lines = []
-        try:
-            result = update(lambda text: lines.extend(str(text).splitlines()), should_stop=halted, below=True)
-        except Exception as e:
-            result = None
-            lines.append(f"ERROR: {e}")
+        before = version(lambda *_a: None) if not halted() else None
+        lines, result = [], None
+        if not halted():
+            try:
+                result = update(lambda text: lines.extend(str(text).splitlines()), should_stop=halted, below=True)
+            except Exception as e:
+                lines.append(f"ERROR: {e}")
         if halted():
-            if kept:
-                _write(kept)
-            else:
-                _drop()
+            if stopped():
+                _give_back(kept)
             return
         after = version(lambda *_a: None) if result is not None else before
         outcome, line = _outcome(result, before, after, lines)
-        _write({"tried_at": _iso(at), "outcome": outcome, "version": after or before})
+        claimed = _load() or {}
+        _write({"tried_at": claimed.get("tried_at") or _iso(time.time()), "outcome": outcome,
+                "version": after or before})
         _log(line)
     except Exception as e:
         _log(f"yt-dlp's weekly update failed ({e!r}): tried again next week")
@@ -177,16 +175,25 @@ def _run(job, cancelled, stopped, update, version, at):
         job.finish(ok=True, cancelled=cancelled.is_set())
 
 
-def _drop():
+def _give_back(kept):
+    """The week's claim taken back: the state before it written again, or none (never tried)."""
+    if kept:
+        _write(kept)
+        return
     try:
         os.remove(path())
     except OSError:
         pass
 
 
+ABSORBED = "joined your request"     # the registry's reason for a queued automatic job a learner's press took over
+
+
 def attempt(settings, registry, now=None, stopped=lambda: False, update=None, version=None, busy=busy):
     """One look (the window's thread, `keep`) -> NOT_ALLOWED, NO_YTDLP, NOT_DUE, WAIT (its turn, another run live, or
-    the quit begun: look again in LOOK_S) or STARTED (the job asked of the registry). Never raises."""
+    the quit begun: look again in LOOK_S) or STARTED (the week claimed and the job asked of the registry). A claim that
+    can't be written asks nothing (it would ask at every look). A job that ends before it started — a learner's own
+    YouTube press took its place, or the quit — gives the week back. Never raises."""
     now = time.time() if now is None else now
     update = update or ytdlp_manager.update
     version = version or ytdlp_manager.current_version
@@ -200,12 +207,21 @@ def attempt(settings, registry, now=None, stopped=lambda: False, update=None, ve
             return NOT_DUE
         if _turn() or busy(registry) or stopped():
             return WAIT
+        if not _write({**state, "tried_at": _iso(now)}):
+            return NOT_DUE
         from app.services import causes
-        cancelled = threading.Event()
-        registry.submit(JOB_KIND, LABEL, lambda job: threading.Thread(
-                            target=_run, args=(job, cancelled, stopped, update, version, now), name="ytdlp-update-run",
-                            daemon=True).start(),
-                        cancel=lambda _job: cancelled.set(), automatic=True, on_quit="cancel",
+        cancelled, began = threading.Event(), threading.Event()
+
+        def begin(job):
+            began.set()
+            threading.Thread(target=_run, args=(job, cancelled, stopped, update, version, state),
+                             name="ytdlp-update-run", daemon=True).start()
+
+        def cancel(job):
+            cancelled.set()
+            if not began.is_set() and (job.reason == ABSORBED or stopped()):
+                _give_back(state)
+        registry.submit(JOB_KIND, LABEL, begin, cancel=cancel, automatic=True, on_quit="cancel",
                         cause=causes.Cause(WHY, now))
         return STARTED
     except Exception as e:
@@ -214,24 +230,15 @@ def attempt(settings, registry, now=None, stopped=lambda: False, update=None, ve
 
 
 def keep(settings, registry, stop):
-    """(A daemon thread, the window's: `Chores`.) `attempt` now, then again LOOK_S on while it waits its turn, IDLE_S
-    on otherwise, until `stop` (a threading.Event) is set. A job asked for is waited to its end first (a learner's
-    Download that took its place: asked again at the next look). `settings()`: the settings now."""
+    """(A daemon thread, the window's: `Chores`.) `attempt` now, then again LOOK_S on while it waits its turn or its
+    job is live (the next look then finds it busy, or done and not due), IDLE_S on otherwise, until `stop` (a
+    threading.Event) is set. `settings()`: the settings now."""
     while not stop.is_set():
         try:
             outcome = attempt(settings(), registry, stopped=stop.is_set)
         except Exception:
             outcome = NOT_DUE
-        if outcome == STARTED:
-            for job in [j for j in registry.live(JOB_KIND) if j.label == LABEL]:
-                while not stop.is_set() and not _ended(registry, job.id):
-                    stop.wait(1.0)
-            outcome = WAIT
-        stop.wait(LOOK_S if outcome == WAIT else IDLE_S)
-
-
-def _ended(registry, job_id):
-    return all(view.id != job_id for view in registry.live())
+        stop.wait(LOOK_S if outcome in (WAIT, STARTED) else IDLE_S)
 
 
 def start(settings, registry, stop):

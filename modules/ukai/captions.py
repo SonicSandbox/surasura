@@ -24,8 +24,9 @@ MIN_LINES = 3                           # fewer lines than this: not the video's
 LONG_S = 300                            # a video at least this long ...
 MIN_SHARE = 0.10                        # ... whose lines end before this share of it: a partial track
 KINDS = {False: "manual", True: "native auto"}  # the downloader's header kinds (`resolve_caption`)
-_DATE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+_DATE = re.compile(r"(\d{4})-(\d{2})-(\d{2})")     # (`fullmatch`: never a trailing line break)
 _BREAKS = "\t\n\v\f\r\x1c\x1d\x1e\x85\u2028\u2029"     # what `str.splitlines` breaks at: read as a space
+_HALF = re.compile("[\ud800-\udfff]")                 # half a character (a cut emoji): no file can be written with it
 # Why the captions weren't used (the log line's; never shown)
 OTHER_LANGUAGE = "they aren't in the open library's language"
 SHORT = "too few lines for the video"
@@ -40,7 +41,7 @@ def _line(value, what):
         return ""
     if not isinstance(value, str):
         raise Bad(f"captions' {what} must be text")
-    value = "".join(" " if ch in _BREAKS else ch for ch in value
+    value = "".join(" " if ch in _BREAKS else ch for ch in _HALF.sub("", value)
                     if ch in _BREAKS or not (ord(ch) < 32 or 127 <= ord(ch) < 160)).strip()
     if len(value) > MAX_TEXT:
         raise Bad(f"captions' {what} must be at most {MAX_TEXT} characters")
@@ -66,7 +67,7 @@ def of(body, video):
     if not isinstance(got.get("asr"), bool):
         raise Bad("captions' asr must be true or false")
     published = got.get("published")
-    if published is not None and (not isinstance(published, str) or not _DATE.match(published)):
+    if published is not None and (not isinstance(published, str) or not _DATE.fullmatch(published)):
         raise Bad("captions' published must be YYYY-MM-DD")
     seconds = got.get("seconds")
     if seconds is not None:
@@ -78,6 +79,7 @@ def of(body, video):
         cues = score.cues_of(got.get("cues"))
     except score.Bad as e:
         raise Bad(f"captions: {e}") from None
+    cues = [(start, end, _HALF.sub("", text)) for start, end, text in cues]
     return {"video": video, "language": language, "asr": got["asr"],
             "source": "player" if got.get("source") == "player" else "page",
             "title": _line(got.get("title"), "title"), "channel": _line(got.get("channel"), "channel"),
@@ -88,7 +90,7 @@ def usable(c, language):
     """Why these captions aren't written (the downloader's route instead), or None."""
     if c["language"] != language:
         return OTHER_LANGUAGE
-    if len(c["cues"]) < MIN_LINES:
+    if len(_cleaned(c)) < MIN_LINES:              # (the lines the file would hold: a bare number or a repeat isn't one)
         return SHORT
     if c["seconds"] and c["seconds"] >= LONG_S and max(end for _s, end, _t in c["cues"]) < MIN_SHARE * c["seconds"]:
         return PARTIAL
@@ -126,13 +128,19 @@ def _stamp(seconds):
     return "%02d:%02d:%02d.%03d" % (ms // 3600000, ms // 60000 % 60, ms // 1000 % 60, ms % 1000)
 
 
+def _cleaned(c):
+    """The lines as the downloader reads a caption file (`clean_vtt_cues`): [(text, start second)]."""
+    from modules.youtube_downloader import downloader as core
+    vtt = "WEBVTT\n\n" + "".join(f"{_stamp(start)} --> {_stamp(end)}\n{text}\n\n" for start, end, text in c["cues"])
+    return core.clean_vtt_cues(vtt, False)
+
+
 def transcript(c, language):
     """-> (info, text, sidecar payload): the downloader's own `build_text` / `build_sidecar` over the lines read as it
     reads a caption file (`clean_vtt_cues`: tags out, a line repeated at once kept once, its start in whole seconds),
     its body one flowing paragraph (`' '.join`, its run for Ukai's links: no timestamps)."""
     from modules.youtube_downloader import downloader as core
-    vtt = "WEBVTT\n\n" + "".join(f"{_stamp(start)} --> {_stamp(end)}\n{text}\n\n" for start, end, text in c["cues"])
-    cues = core.clean_vtt_cues(vtt, False)
+    cues = _cleaned(c)
     info = info_of(c)
     lang = core.LANG_BY_CODE.get(language, core.DEFAULT_LANG)
     body = " ".join(text for text, _sec in cues)
@@ -147,7 +155,14 @@ def write(path, text, payload):
     tag = f".{os.getpid()}-{threading.get_ident()}.tmp"
     side = os.path.splitext(path)[0] + SIDECAR_SUFFIX
     for target, data in ((side, json.dumps(payload, ensure_ascii=False)), (path, text)):
-        with open(target + tag, "w", encoding="utf-8") as f:
-            f.write(data)
-        os.replace(target + tag, target)
+        try:
+            with open(target + tag, "w", encoding="utf-8") as f:
+                f.write(data)
+            os.replace(target + tag, target)
+        except BaseException:
+            try:
+                os.remove(target + tag)
+            except OSError:
+                pass
+            raise
     return path

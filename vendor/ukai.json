@@ -38,15 +38,15 @@
   "src/watch_log.js": "2e836c8550c6a1b91482a9be83eb55d91ccd821d9fd96825ec2ee2d384174cc9",
   "src/youtube.js": "85b5d9352cc6b2349a0740dbe576f4d8441fb46e1378d563e5e449f685840c93",
   "src/yt_auto.js": "3509ecc4723c09a9c13eef461a363cd3dc3a3630953319cccf3e56b842b870a9",
-  "src/yt_captions.js": "de3873a87ee04866e00d36e64d4d35137c41f714f0f0ca5c15a0f49a29f3736d",
-  "src/yt_captions_ukai.js": "de3873a87ee04866e00d36e64d4d35137c41f714f0f0ca5c15a0f49a29f3736d",
+  "src/yt_captions.js": "250b20ab06e7f5bfac8b1be453fad612f026dad7816070f0f9fe652058ae8869",
+  "src/yt_captions_ukai.js": "250b20ab06e7f5bfac8b1be453fad612f026dad7816070f0f9fe652058ae8869",
   "src/yt_score.js": "067f27a7c54a7217d15b44ea54d00cca9defa9589204b2b66d7001a329b1382b",
   "src/yt_watch.js": "fb7a57fa3db7c37b1528bf65fa7eda1c1a6537e89f724922f1d2e47f234e3743",
   "ui/hint.js": "7d001acf412a16f1b6b655b4764eb85effa4fe97f57eb71e29e3389f83324634",
   "ui/ukai.css": "4561510b61a208df7dc1e91dd61fd900e42e05ad737a05722f7894c2697a27c1"
  },
  "ukai": {
-  "commit": "5cd9b595ff89db7c893abc98bc5f74e5dd457a01",
+  "commit": "052a119cbb9dd0270a3f2db562affceb235d2323",
   "id": "anmealdhabopknliojdjdmpnlndimgac",
   "repo": "https://github.com/SonicSandbox/ukai",
   "version": "0.2.0"

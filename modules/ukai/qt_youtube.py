@@ -104,7 +104,7 @@ def _from_page(shell, writer, caps, release, ended, fetch):
     def written():
         try:
             page.write(target, text, payload)
-        except OSError as e:
+        except Exception as e:                      # (a full disk, a file held open, text no file takes: the download)
             applog.log("ukai", f"youtube {video}: its page captions not written ({e!r}): downloaded instead")
             return False
         applog.log("ukai", f"youtube {video} from captions ({kind}), {len(payload['cues'])} lines")
@@ -114,9 +114,16 @@ def _from_page(shell, writer, caps, release, ended, fetch):
             return False
         ended([target], [])
         return True
-    language, settings = writer.language, dict(shell.services.settings.get())
-    after = _on_window(shell, lambda how: (ended([target], []) if how == "in" else fetch() if how == "fetch"
-                                           else (release(), _hear(shell, language))))
+    try:
+        language, settings = writer.language, dict(shell.services.settings.get())
+        after = _on_window(shell, lambda how: (ended([target], []) if how == "in" else fetch() if how == "fetch"
+                                               else (release(), _hear(shell, language))))
+    except Exception as e:
+        applog.log("ukai", f"youtube {video}: hearing not asked ({e!r})")
+        if not written():
+            return False
+        ended([target], [])
+        return True
 
     def work():
         try:

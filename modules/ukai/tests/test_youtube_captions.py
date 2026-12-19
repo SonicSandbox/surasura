@@ -12,8 +12,10 @@ a transcript that differs from the downloader's (a second copy of it later, its 
 moment); a video added twice; a machine transcript let in that he asked to have heard first; English filed as
 Japanese; a broken send that loses the video instead of downloading it.
 """
+import http.client
 import json
 import os
+import threading
 import time
 from types import SimpleNamespace
 
@@ -29,6 +31,7 @@ from tests import services_helpers as h
 from tests.test_library_store_support import LANGUAGES, migrated, roots
 
 from modules.ukai.tests.test_youtube_auto import ORIGIN, TOKEN, _ask, _free_port
+from tests.qt.conftest import qapp  # noqa: F401  (the real window hop's one test)
 
 VIDEO = "k3GuCkTa3V4"
 WATCH = f"https://www.youtube.com/watch?v={VIDEO}"
@@ -126,11 +129,27 @@ def window(lib, monkeypatch):
                         lambda _shell, urls, language, said, ended: seen.fetched.append((urls, ended)))
     monkeypatch.setattr(downloader, "hear_waiting", lambda _shell, language: seen.heard.append(language))
     monkeypatch.setattr(qt_youtube, "_on_window", lambda _shell, fn: fn)
+    seen.shell = shell
 
     def run(job):
         qt_youtube.run(shell, job.urls, job.release, *job.rest)
     seen.run = run
     return seen
+
+
+_REAL_ON_WINDOW = qt_youtube._on_window
+
+
+def _send_escaped(lib, caps):
+    """As Ukai's JSON.stringify sends one: every character escaped, half a character (a cut emoji, "\\ud83c") too."""
+    conn = http.client.HTTPConnection(door.HOST, lib.door.ext_port, timeout=30)
+    conn.request("POST", "/v1/youtube", body=json.dumps({"schema": 1, "urls": [WATCH], "captions": caps}).encode("ascii"),
+                 headers={"Host": f"{door.HOST}:{lib.door.ext_port}", "Content-Type": "application/json",
+                          "Origin": ORIGIN, door.EXT_TOKEN_HEADER: TOKEN})
+    r = conn.getresponse()
+    got = json.loads(r.read().decode("utf-8"))
+    conn.close()
+    return r.status, got
 
 
 def _hold(monkeypatch):
@@ -231,6 +250,7 @@ def test_cue_text_with_crlf_and_a_title_with_a_line_break_and_controls_reads_as_
     ("schema 2", lambda b: b.__setitem__("schema", 2)),
     ("asr not a boolean", lambda b: b.__setitem__("asr", "no")),
     ("a date not a day", lambda b: b.__setitem__("published", "Dec 1")),
+    ("a date and a line break", lambda b: b.__setitem__("published", "2026-12-01\n")),   # (never a header's broken line)
     ("a NaN length", lambda b: b.__setitem__("seconds", float("nan"))),
     ("a title past 300", lambda b: b.__setitem__("title", "文" * 301)),
     ("English language", lambda b: b.__setitem__("language", "en")),
@@ -339,24 +359,77 @@ def test_a_machine_track_comes_in_at_once_with_youtubes_captions_when_hearing_ca
     assert "Captions: Japanese (native auto)" in text and window.heard == [] and window.fetched == []
 
 
-def test_a_write_that_fails_downloads_it_as_before(lib, window, monkeypatch):
+@pytest.mark.parametrize("hear", [False, True])
+@pytest.mark.parametrize("error", [OSError(28, "No space left on device"),
+                                   UnicodeEncodeError("utf-8", "\ud83c", 0, 1, "surrogates not allowed")])
+def test_a_write_that_fails_downloads_it_as_before(lib, window, monkeypatch, error, hear):
+    """Any error the write raises (a full disk; text no file takes) — on the hearing question's own thread too — runs
+    the link as before: never a video lost, never its link left claimed (a 409 *already* till Surasura restarts)."""
+    if hear and lib.language != "ja":
+        pytest.skip("machine captions: the Japanese library's case")
+    from modules.youtube_downloader import hearing
+    lib.settings["youtube_hear_auto"] = hear
+    monkeypatch.setattr(hearing.Gate, "wanted", lambda self: False)
+
     def broken(*_a):
-        raise OSError(28, "No space left on device")
+        raise error
     monkeypatch.setattr(page, "write", broken)
-    assert _send(lib, captions_body(lib.language))[0] == 200
+    assert _send(lib, captions_body(lib.language, asr=hear))[0] == 200
     window.run(lib.started[0])
+    assert h.until(lambda: window.fetched)
     [(urls, _ended)] = window.fetched
-    assert urls == [WATCH]
+    assert urls == [WATCH] and window.landed == []
 
 
-@pytest.mark.parametrize("case", ["other language", "too short", "partial"])
+def test_half_a_character_in_the_title_or_a_line_is_left_out_and_the_video_comes_in(lib, window):
+    """A title cut through an emoji (or a line holding half of one) never stops the file: that half is left out."""
+    cues = json3_cues(lib.language)
+    cues[0][2] += "\ud83c"
+    status, got = _send_escaped(lib, captions_body(lib.language, title=TITLE[lib.language] + " \ud83c", cues=cues))
+    assert status == 200 and got["from"] == "captions", got
+    window.run(lib.started[0])
+    assert h.until(lambda: window.landed)
+    path = page.place(lib.data_dir, lib.started[0].rest[1])
+    assert "\ud83c" not in path and path.endswith(f"[{VIDEO}].txt") and CHANNEL[lib.language] in path
+    assert "\ud83c" not in open(path, encoding="utf-8").read() and window.fetched == []
+
+
+def test_a_machine_track_lands_through_the_windows_own_thread_hop(lib, window, monkeypatch, qapp):
+    """The real hop (`bridge.Relay`, its parent the window): Anki Miner is asked on a thread of its own, the landing
+    and the link's release happen on the window's thread — never on the worker's (a Qt object touched off its thread)."""
+    if lib.language != "ja":
+        pytest.skip("machine captions: the Japanese library's case")
+    from PyQt6.QtCore import QObject
+    from PyQt6.QtWidgets import QApplication
+    from modules.youtube_downloader import hearing
+    lib.settings["youtube_hear_auto"] = True
+    asked = []
+    monkeypatch.setattr(hearing.Gate, "wanted", lambda self: asked.append(threading.get_ident()) and False)
+    monkeypatch.setattr(qt_youtube, "_on_window", _REAL_ON_WINDOW)
+    shell = QObject()
+    shell.services = window.shell.services
+    assert _send(lib, captions_body("ja", asr=True))[1]["hear"] is True
+    job, released = lib.started[0], []
+    qt_youtube.run(shell, job.urls, lambda: (released.append(threading.get_ident()), job.release()), *job.rest)
+    deadline = time.monotonic() + 10
+    while not (window.landed and released) and time.monotonic() < deadline:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    main = threading.get_ident()
+    assert window.landed and released == [main] and asked and asked[0] != main
+    assert os.path.exists(page.place(lib.data_dir, job.rest[1])) and window.fetched == []
+    shell.deleteLater()
+
+
+@pytest.mark.parametrize("case", ["other language", "too short", "partial", "numbers only"])
 def test_captions_that_arent_the_videos_text_go_the_downloaders_way_with_its_refusals(lib, window, case):
     """Silently today's route: the downloader's switch, tick and hold apply again (the tick missing → 409 `risk`, which
     Ukai offers in place)."""
     other = "zh" if lib.language == "ja" else "ja"
     body = {"other language": lambda: captions_body(other),
             "too short": lambda: captions_body(lib.language, cues=json3_cues(lib.language)[:page.MIN_LINES - 1]),
-            "partial": lambda: captions_body(lib.language, seconds=json3_cues(lib.language)[-1][1] * 20)}[case]()
+            "partial": lambda: captions_body(lib.language, seconds=json3_cues(lib.language)[-1][1] * 20),
+            "numbers only": lambda: captions_body(lib.language, cues=[[i, i + 1, str(i)] for i in range(1, 9)])}[case]()
     assert _send(lib, body) == (200, {"ok": True, "queued": 1})
     assert lib.started[0].rest == ()
     lib.settings["youtube_risk_acknowledged"] = False

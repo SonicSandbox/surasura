@@ -102,7 +102,7 @@
   // video changed meanwhile: none). Its facts (title, channel, date, length) are the player's own.
   // -> {captions: <the v11 body>, log} | {none: 'no-page'|'live'|'no-captions'|'not-heard'|'not-<lang>'|'page-changed', log}
   const MAX_TEXT = 300;
-  const clip = (v) => (typeof v === 'string' ? v.slice(0, MAX_TEXT) : '');
+  const clip = (v) => (typeof v === 'string' ? Array.from(v).slice(0, MAX_TEXT).join('') : ''); // (whole characters: never half an emoji)
   async function forSend(env, video, lang, opts) {
     const o = opts || {};
     const log = [];

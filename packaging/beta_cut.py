@@ -285,7 +285,10 @@ def preview_notes(repo, version, items, date):
     if not isinstance(items, list) or not items:
         raise Stop("a preview's What's new has no items")
     data = {"version": version, "date": date, "items": items}
-    found = guide.problems(data, has_card=help_cards.available, locate=settings_catalog.locate)
+    try:
+        found = guide.problems(data, has_card=help_cards.available, locate=settings_catalog.locate)
+    except Exception as e:                            # (an id that isn't text, say: refused, never a traceback)
+        raise Stop(f"the preview's What's new can't be checked: {type(e).__name__}: {e}")
     found += [f"item {i.get('id') or n + 1}: no where — each line of a preview's What's new has its Show me"
               for n, i in enumerate(items) if isinstance(i, dict) and not i.get("where")]
     if found:
@@ -293,9 +296,18 @@ def preview_notes(repo, version, items, date):
     path = os.path.join(repo, guide.FOLDER, f"{version}.json")
     if os.path.exists(path):
         raise Stop(f"{os.path.relpath(path, repo)} is there already")
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-        f.write("\n")
+    tmp = path + ".part"
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        os.replace(tmp, path)                         # (whole or not there: never a stub the next try stops on)
+    except (OSError, ValueError) as e:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise Stop(f"the preview's What's new couldn't be written: {e}")
     return path
 
 

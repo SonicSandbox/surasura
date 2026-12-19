@@ -426,7 +426,7 @@ def test_back_says_going_back_to_its_version_in_the_chip_and_the_sheet_never_dow
     assert wait_until(lambda: sheet.body.text() == strings.UPDATE_BACK_WAITING_LINE.format(version="3.0.29"))
     assert mark.toolTip() == strings.UPDATE_BACK_MARK_WAIT_TIP.format(version="3.0.29")
     for said in (mark.text(), mark.toolTip(), sheet.title.text(), sheet.body.text()):
-        assert "Download" not in said and "install" not in said
+        assert "download" not in said.lower() and "install" not in said.lower()
 
 
 def test_a_download_the_connection_let_down_offers_try_again_and_the_releases_page(world):

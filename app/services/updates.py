@@ -764,6 +764,8 @@ class UpdateService:
                 skipped = str(self.settings.get().get("skipped_version", "") or "")
                 self.settings.set({"skipped_version": __version__})
             updater.arm_and_launch(update.staged)
+            if update.back or getattr(update.info, "channel", "stable") not in update_snapshot.TEST_CHANNELS:
+                update_snapshot.forget()          # (armed: the old way back no longer holds; kept if arming failed)
         except Exception as e:
             if skipped is not None:
                 try:
@@ -790,8 +792,7 @@ class UpdateService:
         stopped and said so, everything let go, nothing changed."""
         channel = getattr(update.info, "channel", "stable")
         if update.back or channel not in update_snapshot.TEST_CHANNELS:
-            update_snapshot.forget()                  # (a stable update or ↩ Back: the old way back no longer holds)
-            return True
+            return True                               # (its old way back is forgotten once armed: `_hand_over`)
         version = getattr(update.info, "version", "")
         try:
             newer = data_formats.moved(getattr(update.info, "data_formats", None), data_formats.current())

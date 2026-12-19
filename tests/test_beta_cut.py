@@ -320,6 +320,7 @@ def test_a_previews_whats_new_is_the_guides_own_file_and_every_line_has_its_show
     assert os.path.basename(path) == "3.0.29.1.json"
     data = json.loads(open(path, encoding="utf-8").read())
     assert data["version"] == "3.0.29.1" and [i["id"] for i in data["items"]] == ["test-versions", "journey-order"]
+    assert data["date"] == "2026-12-19"
     releases = guide.read_notes(os.path.dirname(path))
     shown = guide.unseen(releases, "3.0.29", "3.0.29.1")
     assert [r.version for r in shown] == ["3.0.29.1"] and all(i.where for i in shown[0].items)
@@ -332,6 +333,10 @@ def test_a_previews_whats_new_is_the_guides_own_file_and_every_line_has_its_show
     ("3.0.29.1", [{k: v for k, v in PREVIEW_ITEMS[1].items() if k != "where"}], "no where"),
     ("3.0.29.1", [dict(PREVIEW_ITEMS[0], where="settings:no_such_row")], "names no place"),
     ("3.0.29.1", [dict(PREVIEW_ITEMS[0], text="改行\nのある行")], "one plain line"),
+    ("3.0.29.1.2", PREVIEW_ITEMS, "not a preview's version"),
+    ("alpha7", PREVIEW_ITEMS, "not a preview's version"),
+    ("3.0.29.1", [dict(PREVIEW_ITEMS[0], id=["a list"])], "can't be checked"),
+    ("3.0.29.1", [dict(PREVIEW_ITEMS[0], text="壊れた\ud800文字")], "couldn't be written"),
 ])
 def test_a_previews_whats_new_is_refused_without_a_show_me_or_with_what_the_guide_refuses(tmp_path, version, items,
                                                                                           why):

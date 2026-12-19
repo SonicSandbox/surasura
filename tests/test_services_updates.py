@@ -1395,6 +1395,23 @@ def test_a_stable_update_keeps_no_copy(world, monkeypatch):
     assert not [e for e in world.log if isinstance(e, tuple) and e[0] in ("keep", "record")]
 
 
+def test_a_stable_update_forgets_the_old_way_back_only_once_armed(world, monkeypatch):
+    """A stable update (or ↩ Back) makes the beta's way back stale, so back.json goes — but only once the swap is
+    armed: one that fails to arm leaves the learner on the beta, and its ↩ Back must still be there (review s3)."""
+    Snap(world, monkeypatch)
+    monkeypatch.setattr(update_snapshot, "forget", lambda: world.log.append("forget"))
+    world.arm_error = OSError("the updater couldn't be started")
+    svc = world.offered(world.service())
+    assert svc.start()
+    assert h.until(lambda: svc.state().state == U.FAILED, seconds=10)
+    assert "forget" not in world.log and not world.quits and _lock_is_free()
+    world.arm_error = None
+    svc = world.offered(world.service())
+    assert svc.start()
+    assert h.until(lambda: world.quits, seconds=10)
+    assert world.log.count("forget") == 1
+
+
 def test_a_copy_that_cant_be_made_stops_the_update_and_lets_go_of_everything(world, monkeypatch):
     """Disk full (or a locked file) while the copy is made: no swap, the library's locks, the update lock and the held
     children all let go, the download discarded, and the sheet says nothing changed."""

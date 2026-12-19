@@ -161,13 +161,13 @@ def test_a_half_made_copy_left_by_a_killed_keep_is_cleared_and_forget_drops_the_
     assert snap.read_record() == {}
 
 
-def _old_copy(backups, to_version, at, newer=()):
+def _old_copy(backups, to_version, at, newer=(), from_version="3.0.29", name=None):
     """A whole copy as `keep` leaves one (its snapshot.json in the module's shape), dated `at`."""
-    folder = backups / f"before-{to_version}-{at}"
+    folder = backups / (name or f"before-{to_version}-{at}")
     (folder / "ja").mkdir(parents=True)
     (folder / "ja" / "IgnoreList.txt").write_bytes("ぼっち\r\nですわ\r\n".encode("utf-8"))
     (folder / snap.SNAPSHOT_NAME).write_text(json.dumps(
-        {"from": "3.0.29", "to": to_version, "channel": "beta", "at": at, "newer": [list(m) for m in newer],
+        {"from": from_version, "to": to_version, "channel": "beta", "at": at, "newer": [list(m) for m in newer],
          "files": [{"path": "ja/IgnoreList.txt", "kind": "file", "size": 20, "sha256": "x"}]}), encoding="utf-8")
     return folder
 
@@ -212,3 +212,40 @@ def test_fewer_than_ten_copies_are_all_kept_and_a_copy_that_cant_be_moved_stays(
     monkeypatch.setattr(snap.os, "rename", held_open)
     assert snap.prune() == [] and copies[0].exists() and newest.exists()
     assert snap.prune(keep=9) == [copies[1].name] and copies[0].exists() and not copies[1].exists()
+
+
+def test_only_the_newest_copy_before_each_format_move_is_held_and_the_one_just_made_never_goes(tmp_path, monkeypatch):
+    """Review s3: three failed tries of one format-moving update (3.0.29 → 3.0.31, the store 2 → 3) each left a copy:
+    only the newest of them is held past the ten; the others count as any copy. Another move (3.0.20's) keeps its own.
+    A copy stamped in the future (a clock set back since) never makes `keep` remove the copy it just made; a copy
+    whose stamp isn't keep's, or whose snapshot.json is a list, is never counted or touched."""
+    backups = tmp_path / "Backups"
+    monkeypatch.setattr(snap, "backups_dir", lambda: str(backups))
+    monkeypatch.setattr(snap, "_sources", lambda languages=snap.LANGUAGES: [])
+    move = [("library_store", 2, 3)]
+    tries = [_old_copy(backups, "3.0.31", f"202610{10 + i:02d}-120000", newer=move) for i in range(3)]
+    other_move = _old_copy(backups, "3.0.21", "20260901-120000", newer=move, from_version="3.0.20")
+    future = [_old_copy(backups, f"3.1.{i}", f"209901{10 + i:02d}-120000") for i in range(10)]
+    odd = _old_copy(backups, "3.0.5", "2026-12-18 09:00:00", name="before-3.0.5-odd")
+    listed = backups / "before-3.0.6-20200101-000000"
+    listed.mkdir()
+    (listed / snap.SNAPSHOT_NAME).write_text("[]", encoding="utf-8")
+    made = snap.keep("3.0.40", "3.0.41", "beta")
+    assert os.path.isdir(made) and all(c.exists() for c in future)
+    assert tries[2].exists() and not tries[1].exists() and not tries[0].exists()
+    assert other_move.exists() and odd.exists() and listed.exists()
+
+
+def test_a_record_that_cant_be_written_leaves_no_older_one_standing(tmp_path, monkeypatch):
+    """Review s3: back.json for an earlier beta, then a record that fails (the disk full): no record at all — never the
+    earlier one standing for this update — and no .tmp left beside it."""
+    monkeypatch.setattr(snap, "back_path", lambda: str(tmp_path / "back.json"))
+    assert snap.record("3.0.28", "3.0.29", "beta", "x")
+    real_dump = json.dump
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(snap.json, "dump", full)
+    assert snap.record("3.0.29", "3.0.30", "beta", "y") is False
+    monkeypatch.setattr(snap.json, "dump", real_dump)
+    assert snap.read_record() == {} and os.listdir(tmp_path) == []

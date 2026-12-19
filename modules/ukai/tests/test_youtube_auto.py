@@ -173,6 +173,104 @@ def test_an_automatic_add_is_one_watch_link_handed_to_the_window_as_automatic(li
     assert [(u, a) for u, _r, a in lib.started] == [([WATCH], (True,)), ([WATCH.replace(VIDEO, "dQw4w9WgXcQ")], ())]
 
 
+def test_an_automatic_add_during_the_hold_is_kept_and_goes_by_itself_as_automatic_once_the_hold_ends(lib, monkeypatch):
+    """RR-1219b: the alpha's automatic add during YouTube's hold was a 503 four times and landed nowhere. Now it is
+    kept (200 `held`: Ukai follows it as added, never skips it a day) and runs by itself after the hold's end, as an
+    automatic add still (its mark, the short-watch rule); his Off by then drops it, said in the log."""
+    from app import youtube_hold
+    from modules.ukai import held
+    youtube_hold.hold()
+    if lib.language != "ja":                            # (Y1 still first: no Japanese library, nothing kept)
+        assert _ask(lib, "POST", "/v1/youtube", {"schema": 1, "urls": [WATCH], "auto": True})[0] == 409
+        assert not held.default().kept()
+        return
+    assert _ask(lib, "POST", "/v1/youtube", {"schema": 1, "urls": [WATCH], "auto": True}) == (200, {
+        "ok": True, "queued": 1, "held": True})
+    other = WATCH.replace(VIDEO, "dQw4w9WgXcQ")
+    assert _ask(lib, "POST", "/v1/youtube", {"schema": 1, "urls": [other], "auto": True})[0] == 200
+    assert lib.started == []
+    monkeypatch.setattr(youtube_hold, "held", lambda now=None, site=youtube_hold.YOUTUBE: None)
+    held.default().fire()
+    assert [(u, a) for u, _r, a in lib.started] == [([WATCH], (True,)), ([other], (True,))]     # (in the order kept)
+    assert not held.default().kept()
+
+
+def test_a_kept_automatic_add_turned_off_meanwhile_is_dropped_at_the_holds_end(lib, monkeypatch):
+    from app import youtube_hold
+    from modules.ukai import held
+    if lib.language != "ja":
+        return
+    youtube_hold.hold()
+    assert _ask(lib, "POST", "/v1/youtube", {"schema": 1, "urls": [WATCH], "auto": True})[0] == 200
+    lib.settings["ukai_youtube_add"] = "off"
+    monkeypatch.setattr(youtube_hold, "held", lambda now=None, site=youtube_hold.YOUTUBE: None)
+    held.default().fire()
+    assert lib.started == [] and not held.default().kept()
+
+
+def test_his_send_of_a_video_ukai_kept_makes_it_his(lib):
+    """Kept twice (Ukai's automatic add, then his Send) is kept once, as his: the short-watch rule never acts on it."""
+    from app import youtube_hold
+    from modules.ukai import held
+    if lib.language != "ja":
+        return
+    youtube_hold.hold()
+    for auto in (True, False, True):
+        assert _ask(lib, "POST", "/v1/youtube", {"schema": 1, "urls": [WATCH], "auto": auto})[0] == 200
+    got = held.default()._read()
+    assert [(e["urls"], e["auto"]) for e in got] == [([WATCH], False)]
+
+
+def test_a_link_kept_for_the_other_language_waits_for_its_library_and_keeps_its_timer(lib, monkeypatch):
+    """FRICTION-UKAI s3 review: a Send kept while one library was open, and the other language's library open at the
+    hold's end — the open one's links go, the other's stay kept AND the timer looks again (IDLE_S later), never left
+    with no timer till a restart."""
+    from app import youtube_hold
+    from modules.ukai import held
+    other = "zh" if lib.language == "ja" else "ja"
+    kept = held.default()
+    assert kept.keep([WATCH], False, other)
+    monkeypatch.setattr(youtube_hold, "held", lambda now=None, site=youtube_hold.YOUTUBE: None)
+    try:
+        timer = kept.fire()
+        assert lib.started == [] and kept.kept(VIDEO)              # (not this library's: not run, still kept)
+        assert timer is not None and timer.interval == held.IDLE_S  # (looked at again, not stranded)
+    finally:
+        if kept._timer is not None:
+            kept._timer.cancel()
+
+
+def test_the_kept_record_is_read_under_its_lock(tmp_path):
+    """FRICTION-UKAI s3 review: the stats poll's `kept()` read and a Send's write share one lock — on Windows a
+    replace onto a file another thread holds open fails, and the Send would answer busy."""
+    from modules.ukai import held
+    kept = held.Held(path=str(tmp_path / "held.json"))
+    assert kept.keep([WATCH], False, "ja")
+    seen = []
+    real = kept._read
+    kept._read = lambda: (seen.append(kept._lock.locked()), real())[1]
+    assert kept.kept(VIDEO) and kept.kept() and seen == [True, True]
+
+
+def test_the_record_keeps_the_newest_fifty_and_the_timer_waits_for_the_holds_end(tmp_path):
+    """At most KEPT links, the oldest dropped first; the one timer goes at the hold's end + AGAIN_S, never sooner (a
+    run during the hold would only be kept again)."""
+    from modules.ukai import held
+    now = 1_000_000.0
+    kept = held.Held(path=str(tmp_path / "held.json"), clock=lambda: now, until=lambda: now + 600)
+    ids = [f"k3GuCkTa{n:03d}" for n in range(held.KEPT + 1)]
+    for video in ids:
+        assert kept.keep([f"https://www.youtube.com/watch?v={video}"], True, "ja")
+    got = kept._read()
+    assert len(got) == held.KEPT and not kept.kept(ids[0]) and kept.kept(ids[1]) and kept.kept(ids[-1])
+    kept.go = lambda: True
+    timer = kept.arm()
+    try:
+        assert timer.interval == 600 + held.AGAIN_S
+    finally:
+        timer.cancel()
+
+
 @pytest.mark.parametrize("urls", [
     [WATCH, "https://www.youtube.com/watch?v=dQw4w9WgXcQ"],                 # two videos
     ["https://www.youtube.com/playlist?list=PLjfPBTv1Zr1J8"],                 # a playlist
@@ -454,6 +552,15 @@ def test_the_short_watch_keeps_a_long_watch_an_ended_one_and_everything_while_of
     assert status == 200 and got["removed"] is (why is None) and got["why"] == why
     if why is not None:
         assert lib.store.item(item) is not None and _trash(lib) == []
+
+
+def test_a_video_he_studied_with_study_this_now_is_never_the_short_watchs(lib):
+    # UKAI-WATCH-FIRST (v13): ▶ Study this now is acting on it — 30 s, then off to watch it later, kept
+    item = _land(lib)
+    status, got = _ask(lib, "POST", "/v1/youtube/watched", {"schema": 1, "video": VIDEO, "seconds": 30,
+                                                           "ended": False, "studied": True})
+    assert (status, got) == (200, {"ok": True, "removed": False, "why": youtube.KEPT_STUDIED})
+    assert lib.store.item(item) is not None and _trash(lib) == []
 
 
 def test_a_video_he_added_himself_is_never_removed_however_short(lib):

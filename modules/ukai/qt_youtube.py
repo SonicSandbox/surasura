@@ -33,6 +33,8 @@ def run(shell, urls, release, auto=False, captions=None):
 
         def ended(created, problems):
             release()
+            if not created and _kept_through_hold(urls, auto, writer.language, problems, say):
+                return                              # (FRICTION-UKAI: kept, run by itself once the hold ends)
             if problems:
                 say(problems[0])
             if created:
@@ -62,6 +64,27 @@ def run(shell, urls, release, auto=False, captions=None):
     except Exception as e:                          # the downloader gone or broken: logged, the app goes on
         release()
         applog.log("ukai", f"YouTube links: {e!r}")
+
+
+def _kept_through_hold(urls, auto, language, problems, say):
+    """A run that met YouTube's bot-check hold (its line, `youtube_hold.is_words`; never a short wait, asked again by
+    the downloader itself) and brought nothing in: its links kept for the hold's end (`held.py`), the bar's one short
+    line instead of the hold's sentence. -> True when kept."""
+    try:
+        from app import youtube_hold
+        from modules.ukai import held
+        from modules.ukai.youtube import HELD_BAR
+        if not any(youtube_hold.is_words(p) and not youtube_hold.soon(p) for p in problems or ()):
+            return False
+        until = youtube_hold.held()
+        kept = held.default()
+        if until is None or not kept.keep(urls, auto, language):
+            return False
+        kept.arm()
+        say(HELD_BAR.format(when=youtube_hold._at(until)))
+        return True
+    except Exception:
+        return False
 
 
 def _landed_kept(shell, writer, url, ended):
@@ -161,3 +184,68 @@ def _on_window(shell, fn):
         fn(value)
     relay.said.connect(said)
     return relay.call
+
+
+def finished(shell, job):
+    """(The window's thread; UKAI-WATCH-FIRST B.) Ukai saw him finish a video (`study.finished_route`'s `job`), written
+    through the window's own presses (`win.moves`, the drag controller's tickets): a studied one — ✓ Done
+    (`Writer.set_watched`) and *Study its cards first* (`Writer.pin`), the pin's change following the watch's (as a
+    Finished choice rides its drop: the toast's one Undo and Ctrl+Z take both back), with 🃏 *Mine it too* on the toast
+    when it has no card made or asked; one not studied — 🏁 Finished (`Writer.set_finished`, its cards kept: it has
+    none), with Undo. The item stays where it is otherwise. Any failure is logged: the window goes on."""
+    from app.qt import applog, drag
+    from modules.ukai import study
+    try:
+        moves = getattr(shell, "moves", None)
+        writer = getattr(moves, "writer", None)
+        if moves is None or writer is None:
+            applog.log("ukai", f"finished {job.get('item')}: no library to write in")
+            return
+        mine = getattr(getattr(writer, "opener", None), "data_dir", None)
+        if job.get("data_dir") is not None and mine != job["data_dir"]:   # (another library opened meanwhile: its
+            applog.log("ukai", f"finished {job.get('item')}: another library is open now")   # ids aren't this one's)
+            return
+        item, title = job["item"], job["title"]
+        ids = [item]
+        if job["kind"] == "watched":
+            words = study.TO_FINISHED_CLOSED if job.get("closed") else study.TO_FINISHED
+            moves._give(drag.Ticket(words.format(title=title), (), ids),
+                        lambda t: writer.set_finished(ids, keep_cards=True, label=t))
+            return
+        words = study.FINISHED_CLOSED if job.get("closed") else study.FINISHED_DONE
+        if not job.get("watch"):                        # (watched already: the pin alone)
+            ticket = drag.Ticket(study.FINISHED_PIN.format(title=title), (), ids)
+            _mine_button(ticket, writer, ids, job)
+            moves._give(ticket, lambda t: writer.pin(ids, label=t))
+            return
+        if not job.get("pin"):                          # (pinned already: the watch alone)
+            words = study.WATCHED_DONE
+        first = drag.Ticket(words.format(title=title), (), ids)
+        _mine_button(first, writer, ids, job)
+        if moves._give(first, lambda t: writer.set_watched(ids, True, label=t)) is None or not job.get("pin"):
+            return                                      # (refused: never the pin alone — the window says why)
+        then = drag.Ticket(study.FINISHED_PIN.format(title=title), (), ids)
+        then.follows, then.rides = first, True         # (the watch's Undo takes the pin back too)
+
+        def pin(label):
+            if first.change is None and first in moves.tickets:    # (the watch not saved yet: the pin waits for it)
+                def given():
+                    if label.undo_asked:
+                        moves._settle_ticket(label)
+                        return
+                    if writer.pin(ids, label=label, follows=first.change) is None:
+                        moves._settle_ticket(label)
+                first.then = given
+                return True
+            return writer.pin(ids, label=label, follows=first.change)
+        moves._give(then, pin, toast=False)
+    except Exception as e:                              # (never out of the window's slot)
+        applog.log("ukai", f"finished {job.get('item')}: {e!r}")
+
+
+def _mine_button(ticket, writer, ids, job):
+    """🃏 *Mine it too* on the finish's toast, only when it has no card made or asked (`Writer.ask_mining`, the
+    finishing toast's own): else a pinned title with nothing to show."""
+    from modules.ukai import study
+    if job.get("mine"):
+        ticket.buttons = ((study.MINE_TOO, study.MINE_TOO_TIP, lambda: writer.ask_mining(ids)),)

@@ -103,7 +103,7 @@ def test_ukai_reads_the_tick_with_the_downloaders_own_words_and_why_send_would_b
     status, got = _ask(door_, "GET", "/v1/youtube/risk")
     assert status == 200
     assert got == {"ok": True, "ticked": False, "words": qt_strings.RISK, "tip": qt_strings.RISK_TIP,
-                   "note": youtube.RISK_NOTE, "why": youtube.TICK}
+                   "note": youtube.RISK_NOTE, "why": youtube.TICK, "hold": None}
     door_.settings["enable_youtube_transcripts"] = False                  # the switch off: the tick alone won't do
     assert _ask(door_, "GET", "/v1/youtube/risk")[1]["why"] == youtube.OFF
     door_.settings.update(enable_youtube_transcripts=True, youtube_risk_acknowledged=True)
@@ -219,38 +219,44 @@ def test_the_windows_settings_service_takes_ukais_tick_and_writes_the_downloader
 
 
 # --- FIX-PKMRZK: YouTube's bot-check hold ------------------------------------------------------------------------- #
-def test_while_the_bot_check_holds_ukai_shows_the_hold_in_sends_place_and_a_send_is_refused_with_it(door_):
-    """While YouTube's bot check holds every download (the downloader's own record, `app.youtube_hold`), Ukai heard
-    ✓ Sent and the run ended with *No videos found*. Now the risk read's `why` is the hold's own sentence, with when it
-    ends (Ukai shows it in place of *Send*), and his Send is a 409 with the same words: nothing is handed to the
-    downloader, and the words say nothing is kept for the hold's end (the downloader has no queue for it)."""
+def test_while_the_bot_check_holds_ukai_shows_no_sentence_and_his_send_is_kept_for_the_holds_end(door_):
+    """Sonic, 2026-12-19, on the hold's sentence in Ukai's popup: "I don't want to know about this, i just want it to
+    work. Remove. Worst case scenario you have an icon that shows it." So the risk read's `why` never carries the hold
+    (Send stays offered) and `hold` is the one ⏳ mark's few words with when it ends; his Send is taken (200, `held`)
+    and kept, nothing handed to the downloader while YouTube asks to wait."""
     from app import youtube_hold
+    from modules.ukai import held
     door_.settings["youtube_risk_acknowledged"] = True
     until = youtube_hold.hold()
-    words = f"{youtube_hold.words(until)} {youtube.HELD_NOT_KEPT}"
     got = _ask(door_, "GET", "/v1/youtube/risk")[1]
-    assert (got["ticked"], got["why"]) == (True, words)
-    assert youtube_hold.HEAD in got["why"]
+    assert (got["ticked"], got["why"]) == (True, None)
+    assert got["hold"] == {"until": until, "tip": youtube.HELD_TIP.format(when=youtube_hold._at(until))}
+    assert youtube_hold.HEAD not in got["hold"]["tip"] and len(got["hold"]["tip"]) < 60      # (a few words, no sentence)
     status, got = _ask(door_, "POST", "/v1/youtube", {"schema": 1, "urls": [LINK]})
-    assert (status, got["kind"], got["why"]) == (409, "refused", words)
+    assert (status, got) == (200, {"ok": True, "queued": 1, "held": True})
     assert door_.started == []
-    door_.settings["youtube_risk_acknowledged"] = False                 # the tick first: the hold says nothing yet
+    assert held.default().kept(LINK.rsplit("=", 1)[1])
+    door_.settings["youtube_risk_acknowledged"] = False                 # the tick first: no mark is the way on yet
     assert _ask(door_, "GET", "/v1/youtube/risk")[1]["why"] == youtube.TICK
 
 
-def test_an_automatic_add_during_the_hold_is_busy_so_ukai_asks_again_at_the_next_open(door_):
-    """Ukai skips a video for a day after a 409 (its `ytSkip`): an automatic add during the hold is a 503 *busy* with
-    the hold's words, so the next open after it adds the video. Nothing runs meanwhile."""
+def test_the_kept_send_goes_by_itself_once_when_the_hold_ends_and_never_again(door_, monkeypatch):
+    """The hold's end: the kept links through the same checks, one run (`held.Held.fire` → the route's `again`) —
+    never a retry loop: fired again, nothing more runs. A hold made longer meanwhile keeps them for its new end."""
     from app import youtube_hold
-    door_.settings.update(youtube_risk_acknowledged=True, ukai_youtube_add="on")
+    from modules.ukai import held
+    door_.settings["youtube_risk_acknowledged"] = True
     youtube_hold.hold()
-    status, got = _ask(door_, "POST", "/v1/youtube", {"schema": 1, "urls": [LINK], "auto": True})
-    assert (status, got["kind"]) == (503, "busy") and youtube_hold.HEAD in got["why"]
-    assert door_.started == []
-    door_.settings["ukai_youtube_add"] = "off"                          # his Off still wins: a 409, skipped a day
-    status, got = _ask(door_, "POST", "/v1/youtube", {"schema": 1, "urls": [LINK], "auto": True})
-    assert (status, got["kind"], got["why"]) == (409, "refused", youtube.AUTO_OFF)
-    assert door_.started == []
+    assert _ask(door_, "POST", "/v1/youtube", {"schema": 1, "urls": [LINK]})[0] == 200
+    kept = held.default()
+    armed = kept.fire()                                 # (still held: armed for its end, nothing run)
+    assert armed is not None and door_.started == []
+    armed.cancel()
+    monkeypatch.setattr(youtube_hold, "held", lambda now=None, site=youtube_hold.YOUTUBE: None)
+    kept.fire()                                         # the hold has ended
+    assert door_.started == [[LINK]]
+    kept.fire()
+    assert door_.started == [[LINK]] and not kept.kept()
 
 
 def test_a_hold_that_has_ended_or_a_broken_record_takes_links_again(door_):
@@ -285,7 +291,7 @@ def test_each_of_ukais_sends_and_answers_is_one_log_line_with_the_video_id_and_n
     _ask(door_, "POST", "/v1/youtube", {"schema": 1, "urls": [LINK, "https://www.youtube.com/playlist?list=PL1"]})
     assert lines == ["ukai GET /v1/youtube/risk → 401 refused",
                      "ukai POST /v1/youtube → 409 risk · videos dQw4w9WgXcQ",
-                     "ukai POST /v1/youtube → 409 refused · videos dQw4w9WgXcQ,list"]
+                     "ukai POST /v1/youtube → 200 · videos dQw4w9WgXcQ,list"]    # (kept for the hold's end)
     assert not any(TOKEN in line or "W" * 32 in line or "youtube.com" in line for line in lines)
 
 

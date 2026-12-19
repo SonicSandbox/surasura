@@ -28,7 +28,7 @@
     } catch (e) { s = null; }
     if (!s) return false;
     told = id;
-    window.postMessage({ ukai: 'yt-page', video: id, audio: audioOf(s) }, location.origin);
+    window.postMessage({ ukai: 'yt-page', video: id, audio: audioOf(s), length: s.length }, location.origin);
     return true;
   }
 

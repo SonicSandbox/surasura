@@ -81,6 +81,7 @@ CALL_SITES = {
     "modules/irodori/runtime.py": 1,  # ... the voice's runtime (local: irodori/, stays)
     "modules/ukai/score.py": 1,       # UKAI-SCORE: the score's scratch (install: ukai/score/, swept)
     "modules/ukai/study.py": 1,       # ... ▶'s pages (install: ukai/study/, 5 kept)
+    "modules/ukai/held.py": 1,        # FRICTION-UKAI: links kept through YouTube's wait (install: ukai/held.json, ≤ 50)
     "modules/irodori/voice.py": 1,    # Iro-P: the learner's own voice packs (local: irodori-voices/, stays)
     "modules/junban/__init__.py": 1,
     "modules/junban/backlog_shows.py": 1,

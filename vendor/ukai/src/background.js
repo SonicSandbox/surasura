@@ -1,10 +1,11 @@
-importScripts('debug.js', 'delivery.js', 'hosts.js', 'auto.js', 'stats.js', 'yt_auto.js', 'watch_log.js', 'yt_captions.js');
+importScripts('debug.js', 'delivery.js', 'hosts.js', 'auto.js', 'stats.js', 'yt_auto.js', 'watch_log.js', 'yt_captions.js', 'yt_finish.js');
 const D = self.SurasuraDelivery;
 const H = self.SurasuraHosts;
 const A = self.SurasuraAuto;
 const S = self.UkaiStats;
 const Y = self.UkaiYtAuto;
 const WL = self.UkaiWatchLog;
+const F = self.UkaiYtFinish;
 const deps = {
   fetch: (...a) => fetch(...a),
   storage: {
@@ -122,16 +123,19 @@ async function quietUntilReady(tabId) {
 // from session storage and redraws on chrome.storage.onChanged. The 'pair' alarm wakes the wait again if the service
 // worker was stopped meanwhile (Chrome stops an idle one after 30 s).
 const PAIR_MS = 10 * 60 * 1000; // Surasura keeps the question 10 min
+// W11: Connect pressed with Surasura not running keeps asking by itself (`pending` with no `pair` yet), as long, every
+// START_EVERY_MS: Surasura starting is the one step, no second press
+const START_EVERY_MS = 2000;
 let pairing = false;
 
 async function pairStart() {
   const r = await D.pairAsk(chrome.runtime.getManifest().version, deps.fetch);
-  if (r.status !== 'asked') return r;
+  if (r.status !== 'asked' && r.status !== 'offline') return r;
   await chrome.storage.session.remove('pairResult');
-  await chrome.storage.session.set({ pending: { pair: r.pair, until: Date.now() + PAIR_MS } });
+  await chrome.storage.session.set({ pending: { pair: r.status === 'asked' ? r.pair : null, until: Date.now() + PAIR_MS } });
   chrome.alarms.create('pair', { periodInMinutes: 0.5 });
   pairWait(); // not awaited
-  return r;
+  return r.status === 'asked' ? r : { status: 'starting' };
 }
 
 async function pairEnd(result) {
@@ -147,7 +151,16 @@ async function pairWait() {
     for (;;) {
       const { pending } = await chrome.storage.session.get('pending');
       if (!pending) return void (await chrome.alarms.clear('pair')); // cancelled in the popup
-      if (Date.now() > pending.until) return void (await pairEnd({ status: 'gone' }));
+      if (Date.now() > pending.until) return void (await pairEnd({ status: pending.pair ? 'gone' : 'offline' }));
+      if (!pending.pair) { // Surasura not running yet: asked again until it answers (Cancel in the popup stops it)
+        const a = await D.pairAsk(chrome.runtime.getManifest().version, deps.fetch);
+        if (a.status === 'asked') {
+          const now = (await chrome.storage.session.get('pending')).pending;
+          if (now) await chrome.storage.session.set({ pending: { pair: a.pair, until: Date.now() + PAIR_MS } });
+        } else if (a.status !== 'offline' && a.status !== 'busy') return void (await pairEnd(a)); // closed, unsupported, rejected
+        await new Promise((res) => setTimeout(res, START_EVERY_MS));
+        continue;
+      }
       const r = await D.pairClaim(pending.pair, deps.fetch);
       if (r.status === 'allowed') {
         await chrome.storage.local.set({ token: r.token }); // first: it is handed over once
@@ -559,6 +572,19 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       // A Japanese video's seconds (a content script, top frame only; src/watch_log.js): when its tab hides and once
       // when he leaves it (`done`). Into the watch-time log, and a YouTube video Ukai follows its seconds; never a run's
       // own tab (the walk plays lines for clips: not his watching).
+      // The finish (src/yt_finish.js, CONTRACT.md v13): a YouTube page's measure of how far it played (top frame only)
+      case 'ytReach': {
+        if (!fromYoutube(sender)) return { ok: false };
+        const r = await F.progress(finishEnv, 'youtube', m.video, sender.tab.id, m.start, m);
+        if (r === 'finished') F.send(finishEnv).catch(() => {}); // (at once: autoplay may take the tab)
+        return { ok: true, did: r };
+      }
+      // ▶ Study this now opened Surasura's page (the popup, on its `opened` answer): that video's record starts
+      case 'ytStudied': {
+        if (sender && sender.tab) return { ok: false }; // (the popup's alone, never a page's)
+        return { ok: await F.studied(finishEnv, String(m.site || ''), m.video, m.title, m.language) };
+      }
+      case 'ytFinishState': return { state: await F.stateOf(finishEnv, m.video) };
       case 'watched': {
         const site = WATCH_SITES[m.site];
         if (!site || !sender || !sender.tab || typeof sender.tab.id !== 'number' || sender.frameId > 0 ||
@@ -609,12 +635,16 @@ async function badgeTab(tabId, url) {
   if (tabId == null || (await isOwn(tabId))) return;
   const on = S.badgeOn(await chrome.storage.local.get('badge'));
   const r = on ? await statsFor(url) : { status: 'off' };
+  // not in Surasura: the score its popup asked, as Surasura keeps it (W3a; GET only reads what was kept: nothing counted)
+  const v = r.status === 'ok' && !r.stats.in_library && !r.stats.removed ? S.videoOf(url || '') : null;
+  const token = v ? (await chrome.storage.local.get('token')).token : null;
+  const sc = token ? await D.getScore(token, v.site, v.id, deps.fetch).catch(() => null) : null;
   // the tab moved on meanwhile (its own move sets its mark), or became Ukai's own / a run's: left as it is
   const t = await chrome.tabs.get(tabId).catch(() => null);
   if (!t || (await isOwn(tabId))) return;
   const was = S.videoOf(url || ''), now = S.videoOf(t.url || '');
   if ((was && S.keyOf(was)) !== (now && S.keyOf(now))) return;
-  const b = S.badge(r.stats);
+  const b = S.badge(r.stats, sc && sc.status === 'ok' ? sc.answer : null);
   if (b.text) {
     await chrome.action.setBadgeBackgroundColor({ tabId, color: b.color }).catch(() => {});
     if (chrome.action.setBadgeTextColor) await chrome.action.setBadgeTextColor({ tabId, color: b.ink }).catch(() => {});
@@ -661,6 +691,7 @@ const ytEnv = {
     return D.postYoutube(token, [url], deps.fetch, true, caps);
   },
   report: async (token, body) => {
+    if (await F.wasStudied(finishEnv, body.video)) body = Object.assign({}, body, { studied: true }); // (v13: kept)
     const r = await D.postWatched(token, body, deps.fetch);
     if (r.status === 'ok' && r.put_back) await S.drop(chrome.storage.session, { site: 'youtube', id: body.video }); // its line: in again
     return r;
@@ -691,6 +722,18 @@ const ytTabEnv = (tabId) => {
 // The watch-time log (src/watch_log.js): `watchLog` (local storage), the sessions open and ended; sent when he leaves a
 // video (with the leave's sweep below) and, after a failed report, on the minute's look Ukai already makes.
 const WATCH_SITES = { youtube: 'youtube.com', netflix: 'netflix.com', disneyplus: 'disneyplus.com' };
+// The finish's record (src/yt_finish.js): 'ytFinish' (local storage), sent at once and on the minute's look
+const finishEnv = {
+  now: () => Date.now(),
+  get: async (k) => (await chrome.storage.local.get(k))[k],
+  set: (k, v) => chrome.storage.local.set({ [k]: v }),
+  followed: async (video) => !!(((await chrome.storage.local.get('ytAuto')).ytAuto || {})[video]),
+  token: async () => (await chrome.storage.local.get('token')).token || null,
+  contract: async () => { const hi = await D.hello(deps.fetch); return hi && Number.isFinite(hi.contract) ? hi.contract : null; },
+  post: (token, site, video, body) => D.postFinished(token, site, video, body, deps.fetch),
+  locked: (fn) => ytEnv.locked(fn),
+  log: (ev, data) => runLog('bg', ev, data),
+};
 const logEnv = {
   now: () => Date.now(),
   get: async (k) => (await chrome.storage.local.get(k))[k],
@@ -723,6 +766,7 @@ chrome.alarms.onAlarm.addListener((a) => {
     badgeAll().catch(() => {});
     Y.sweep(ytEnv).catch(() => {}); // a report Surasura was too busy for, a leave not heard
     WL.flush(logEnv).catch(() => {}); // watch time a failed report left (it waits out its back-off)
+    F.send(finishEnv).catch(() => {}); // a finish Surasura didn't take yet (closed: kept a week, its wait growing)
   }
 });
 // a tab of his becoming a player: at once, not at the next minute (the waiting window closes, a run stops); his own

@@ -691,6 +691,11 @@ ROWS = {
                                  "Never one you added, moved or mined. 0: never.",
                                  "Minutes: a shorter watch takes the video out again",
                                  "ukai youtube short watch minutes remove trash two 2 minute rule"),
+    "ukai_watch_first": ("🏁 Finished a video you studied? Its cards first",
+                         "When you watch a video you opened with ▶ Study this now to its end, Surasura marks it ✓ Done "
+                         "and puts its cards first in Anki. Undo in Surasura.",
+                         "A studied video watched to its end: ✓ Done, its cards first in Anki",
+                         "ukai watch first finished studied study this now cards first pin anki done end"),
     "practice_ai": ("Practice with your AI",
                     "Your AI quizzes you. What it's told goes to that AI's company.",
                     "Copy the setup, paste it to your AI. Try a short story.",

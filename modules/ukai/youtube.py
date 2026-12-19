@@ -84,13 +84,16 @@ KEPT_ENDED = "watched to the end"
 KEPT_ABSENT = "not in the library"
 KEPT_YOURS = "not added by Ukai by itself"
 KEPT_ACTED = "you did something with it since"
+KEPT_STUDIED = "you studied it with ▶"          # UKAI-WATCH-FIRST: studying is acting on it (v13's `studied`)
 STILL_ADDING = "its transcript is still coming: send it again later"
 KEPT_BRIEF = "in Removed: watched too briefly to bring back"
 PUT_BACK_LABEL = "鵜 Watched {minutes} min or more: {title} put back"      # (PROVISIONAL)
 AUTO_OFF = "Add YouTube videos I open is off in Surasura's Settings."             # (PROVISIONAL)
-# YouTube's bot check holds every download (FIX-PKMRZK): the hold's own sentence (`youtube_hold.words`, the one every
-# YouTube path says), then this — the downloader keeps no queue for the hold's end (PROVISIONAL)
-HELD_NOT_KEPT = "Surasura keeps nothing for then: send it again after."
+# YouTube's bot check holds every download (FIX-PKMRZK). Ukai never shows the hold's sentence (FRICTION-UKAI, Sonic
+# 2026-12-19: "Remove. Worst case scenario you have an icon that shows it"): a link sent meanwhile is kept and goes by
+# itself once it ends (`held.py`); Ukai's one ⏳ mark carries this tip, the bar's line the other (PROVISIONAL)
+HELD_TIP = "YouTube says wait: in by itself after {when}"
+HELD_BAR = "鵜 ⏳ YouTube says wait: Ukai's video comes in by itself after {when}"
 # ↩ Put back from Ukai (UKAI-FOLLOW, contract 9; Sonic's yes 2026-12-17): the Put back's label in the bar and its Undo,
 # and the 409's words for a video in no Removed (PROVISIONAL)
 PUT_BACK_ASKED = "鵜 ↩ Put back from Ukai: {title}"
@@ -152,13 +155,17 @@ def video_of(body):
 
 
 def report(body):
-    """`POST /v1/youtube/watched`'s body -> (video, seconds, ended). Raises Bad."""
+    """`POST /v1/youtube/watched`'s body -> (video, seconds, ended, studied). `studied` (v13, UKAI-WATCH-FIRST): he
+    opened it with ▶ Study this now — studying is acting on it, the short watch keeps it. Raises Bad."""
     video, seconds, ended = video_of(body), body.get("seconds"), body.get("ended", False)
     if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 <= seconds <= MAX_SECONDS:
         raise Bad("seconds must be the seconds watched")
     if not isinstance(ended, bool):
         raise Bad("ended must be true or false")
-    return video, float(seconds), ended
+    studied = body.get("studied", False)
+    if not isinstance(studied, bool):
+        raise Bad("studied must be true or false")
+    return video, float(seconds), ended, studied
 
 
 def minutes_of(values):
@@ -298,19 +305,30 @@ def _downloader_here():
 
 def hold_words():
     """While YouTube's bot check holds every YouTube download (the downloader's own record, `app.youtube_hold`): its
-    sentence, with when it ends, and HELD_NOT_KEPT; else None (a record that can't be read is no hold, as there)."""
+    sentence, with when it ends; else None (a record that can't be read is no hold, as there). Never Ukai's to show
+    (`hold_mark`): the window's own lines and the hearing's check read it."""
     try:
         from app import youtube_hold
         until = youtube_hold.held()
-        return None if until is None else f"{youtube_hold.words(until)} {HELD_NOT_KEPT}"
+        return None if until is None else youtube_hold.words(until)
+    except Exception:
+        return None
+
+
+def hold_mark():
+    """While the hold runs: {"until": its end (epoch seconds), "tip": HELD_TIP} — Ukai's one small ⏳ mark — else None."""
+    try:
+        from app import youtube_hold
+        until = youtube_hold.held()
+        return None if until is None else {"until": until, "tip": HELD_TIP.format(when=youtube_hold._at(until))}
     except Exception:
         return None
 
 
 def refused(values, hold=True):
     """Why the links aren't taken (the 409's words), or None: the downloader is here, on, its risk tick given and no
-    bot-check hold running (`hold_words`: Ukai shows its words in Send's place, FIX-PKMRZK; `hold=False` leaves the
-    hold to the caller) — never past the tick. A downloader whose own words can't load (`risk_words`) reads as absent
+    bot-check hold running (`hold_words`; `hold=False` leaves the hold to the caller: Ukai's links are kept through
+    it, `held.py`) — never past the tick. A downloader whose own words can't load (`risk_words`) reads as absent
     too: Ukai can't show its tick, nor take it back, so it takes no links on it (UKAI-TIDY gates, R14)."""
     if not _downloader_here() or risk_words() is None:
         return ABSENT
@@ -373,31 +391,84 @@ class BarLines:
         return True
 
 
-def route(writer, settings, start, runs=None):
+def route(writer, settings, start, runs=None, kept=None):
     """`POST /v1/youtube`'s function for the door's Ukai class (paired: the door has checked the Origin and the
     token). `writer()` -> the open library's writer or None; `settings()` -> the settings as the window holds them
     (a dict; `routes`' `values`: {} when they can't be read);
     `start(urls, release)` (any thread) hands the links to the window's thread, or None: no window to run them —
     `start(urls, release, True)` for Ukai's automatic add (`"auto": true`: one video's watch link, else 400).
     `runs`: the links running (`LinkRuns`, shared with `watched_route`). An automatic add of a video in Removed
-    (`removed`) runs nothing: {"queued": 0, "removed": true}."""
+    (`removed`) runs nothing: {"queued": 0, "removed": true}. While YouTube's bot-check hold runs (and no page
+    captions came), the links are kept (`kept`: `held.Held`, the window's by default) and go by themselves once it
+    ends: {"queued": n, "held": true} (FRICTION-UKAI) — the same checks then (`again`), one run."""
     from app import door
-    from modules.ukai import captions as page
+    from modules.ukai import captions as page, held as holding
     runs = LinkRuns() if runs is None else runs
+    kept = holding.default() if kept is None else kept
 
     def refusal(values, auto, caps):
-        """Why the links aren't taken, or None. Page captions (v11) make no YouTube call: no risk tick, no hold."""
+        """Why the links aren't taken, or None. Page captions (v11) make no YouTube call: no risk tick, no hold. The
+        hold is no refusal: the links are kept for its end (`go`)."""
         why = ABSENT if start is None else refused(values, hold=False)
         if why == TICK and caps is not None:
             why = None
         if not why and auto and values.get("ukai_youtube_add") == "off":   # his Off here holds, whatever Ukai heard
             why = AUTO_OFF
-        if not why and caps is None:                # the bot-check hold, read once: his Send is refused with it; Ukai's
-            why = hold_words()                      # automatic add is busy, so it asks again at the next open (a 409
-            if why and auto:                        # would skip the video a day), nothing run meanwhile
-                raise door.RouteError(why, "busy", 503)
         if why:                                     # (`risk`: the tick alone is missing — a v8 Ukai offers it in place)
             raise door.RouteError(why, "risk" if why == TICK else "refused", 409)
+
+    def go(urls, auto, video, caps, values, held):
+        """The links taken by the open library `held` (its checks past the settings') -> the route's answer."""
+        if auto and held.language != "ja":         # Y1: Japanese audio, into a Japanese library only
+            raise door.RouteError(NOT_JAPANESE, "refused", 409)
+        if auto and removed(held, video):           # taken out: back only by a real watch (`watched_route`)
+            return {"queued": 0, "removed": True}
+        if caps is not None and present(held, video, caps):     # in already (or waiting to be heard): nothing written
+            return {"queued": 0, "added": 0, "in": True}
+        if caps is None and hold_words() is not None:   # the bot-check hold: kept, and run by itself once it ends
+            if not kept.keep(urls, auto, held.language):
+                raise door.RouteError("Surasura is busy: try again later", "busy", 503)
+            kept.arm()
+            _note(f"youtube {video or 'links'}: kept for the hold's end")
+            return {"queued": len(urls), "held": True}
+        if not runs.claim(urls):                    # sent again while it runs: no second yt-dlp run
+            raise door.RouteError(RUNNING, "refused", 409)
+        try:
+            if caps is not None:
+                caps["hear"] = caps["asr"] and hears(values)
+                start(urls, lambda: runs.release(urls), auto, caps)
+            elif auto:
+                start(urls, lambda: runs.release(urls), True)
+            else:
+                start(urls, lambda: runs.release(urls))
+        except BaseException:
+            runs.release(urls)
+            raise
+        if caps is not None:                        # (`queued` too: an add is an add, whichever way it comes)
+            return dict({"queued": 1, "added": 0 if caps["hear"] else 1, "from": "captions", "asr": caps["asr"]},
+                        **({"hear": True} if caps["hear"] else {}))
+        return {"queued": len(urls)}
+
+    def again():
+        """The hold has ended (`held.Held.fire`): each kept link of the open library's language through the same
+        checks, once — one refused now (the switch turned off, in Removed, running) is dropped, said in the log.
+        -> False while links are still kept (no library or window yet, another language's library open)."""
+        held = writer()
+        if start is None or held is None:
+            return False
+        values = settings()
+        for entry in kept.take(held.language):
+            urls, auto = entry["urls"], entry.get("auto") is True
+            try:
+                refusal(values, auto, None)
+                go(urls, auto, watch_id(urls[0]) if len(urls) == 1 else None, None, values, held)
+            except door.RouteError as e:
+                _note(f"youtube {','.join(urls)[:200]}: kept through the hold, not run ({e})")
+            except Exception as e:                  # (never the timer's end: the rest still go)
+                _note(f"youtube {','.join(urls)[:200]}: kept through the hold, not run ({e!r})")
+        return not kept.kept()                      # (another language's links, or a take not written: looked at again)
+    kept.go = again
+    kept.arm()                                      # (links kept before a quit: their hold's end, armed again)
 
     def youtube(call):
         try:
@@ -424,29 +495,7 @@ def route(writer, settings, start, runs=None):
             _note(f"youtube {video}: its page captions not used ({page.usable(caps, held.language)})")
             caps = None
             refusal(values, auto, None)
-        if auto and held.language != "ja":         # Y1: Japanese audio, into a Japanese library only
-            raise door.RouteError(NOT_JAPANESE, "refused", 409)
-        if auto and removed(held, video):           # taken out: back only by a real watch (`watched_route`)
-            return {"queued": 0, "removed": True}
-        if caps is not None and present(held, video, caps):     # in already (or waiting to be heard): nothing written
-            return {"queued": 0, "added": 0, "in": True}
-        if not runs.claim(urls):                    # sent again while it runs: no second yt-dlp run
-            raise door.RouteError(RUNNING, "refused", 409)
-        try:
-            if caps is not None:
-                caps["hear"] = caps["asr"] and hears(values)
-                start(urls, lambda: runs.release(urls), auto, caps)
-            elif auto:
-                start(urls, lambda: runs.release(urls), True)
-            else:
-                start(urls, lambda: runs.release(urls))
-        except BaseException:
-            runs.release(urls)
-            raise
-        if caps is not None:                        # (`queued` too: an add is an add, whichever way it comes)
-            return dict({"queued": 1, "added": 0 if caps["hear"] else 1, "from": "captions", "asr": caps["asr"]},
-                        **({"hear": True} if caps["hear"] else {}))
-        return {"queued": len(urls)}
+        return go(urls, auto, video, caps, values, held)
     return youtube
 
 
@@ -514,10 +563,11 @@ def risk_words():
 def risk_routes(settings, change):
     """`GET` and `POST /v1/youtube/risk` (paired; UKAI-TIDY, CONTRACT.md v8) -> (get, post): the downloader's risk
     tick, Surasura's one setting (`youtube_risk_acknowledged`), read and set from Ukai — Ukai keeps no copy. Each
-    answers {"ticked", "words", "tip", "note", "why"}: the tick, the downloader's own words for it (`risk_words`: one
-    source; `note`, Ukai ⚙'s line of what it lets through: `RISK_NOTE`),
+    answers {"ticked", "words", "tip", "note", "why", "hold"}: the tick, the downloader's own words for it (`risk_words`:
+    one source; `note`, Ukai ⚙'s line of what it lets through: `RISK_NOTE`),
     and why Surasura would still refuse YouTube links (`refused`'s words; None when it would take them: Ukai offers
-    *Send* only then). The POST's body {"schema": 1, "ticked": true|false} sets it as the downloader's window does,
+    *Send* only then) — never the bot-check hold, whose links are kept (`held.py`): `hold` is its ⏳ mark
+    (`hold_mark`, FRICTION-UKAI) or None. The POST's body {"schema": 1, "ticked": true|false} sets it as the downloader's window does,
     compared and queued in one step (`change`: `SettingsService.set_if`). 409 without the downloader; 400 a body it
     can't take; 503 no window to keep it."""
     from app import door
@@ -527,7 +577,7 @@ def risk_routes(settings, change):
         if words is None:
             raise door.RouteError(ABSENT, "refused", 409)
         return {"ticked": held.get(RISK_KEY) is True, "words": words[0], "tip": words[1], "note": RISK_NOTE,
-                "why": refused(held)}
+                "why": refused(held, hold=False), "hold": hold_mark()}     # (the hold: a ⏳ mark, never a refusal)
 
     def get(_call):
         return answer(settings())
@@ -566,7 +616,7 @@ def watched_route(writer, settings, runs, landed=None):
 
     def watched(call):
         try:
-            video, seconds, ended = report(call.json(limit=MAX_REPORT))
+            video, seconds, ended, studied = report(call.json(limit=MAX_REPORT))
         except Bad as e:
             raise door.RouteError(str(e), "body", 400) from None
         held = writer()
@@ -581,6 +631,8 @@ def watched_route(writer, settings, runs, landed=None):
             if store is None:
                 raise door.RouteError(NO_LIBRARY, "busy", 503)
             gone, why = short_watch(store, held.language, video, seconds, ended, minutes, landed)
+            if gone and studied:                    # (▶ Study this now is acting on it: never the short watch's)
+                gone, why = None, KEPT_STUDIED
             item = gone[0] if gone else None
             if item is None and store.paired_item(f"youtube:{video}") is None and \
                     stats.item_of(store, "youtube", video) is None:     # in Removed? a real watch brings it back

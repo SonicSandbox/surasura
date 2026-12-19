@@ -730,13 +730,20 @@ def grammar_now(settings, results_dir=None, path=None, data_dir=None):
         if store is None:
             return table
         try:
-            return fold(results_dir, store, settings, clear, data_dir=data_dir,
-                        keep=lambda: not current(read_grammar(results_dir), clear, settings))
+            return fold(results_dir, store, settings, clear, data_dir=data_dir, keep=lambda: _keep(results_dir, clear,
+                                                                                                    settings))
         finally:
             store.close()
     except Exception as e:
         print(f"Warning: could not fold the grammar table: {e}")
         return table
+
+
+def _keep(results_dir, clear, settings):
+    """The view's fold of `clear` may be written: those are still the newest clear lines (a newer Generate's step
+    writes its own) and the table there isn't already current for them (the step's, written meanwhile)."""
+    now = read_clear(results_dir)
+    return now is not None and now[2] == clear[2] and not current(read_grammar(results_dir), now, settings)
 
 
 FILL_BATCH = 64         # files whose grammar the background step finds a transaction (a kill loses one batch at most)

@@ -2964,7 +2964,8 @@ class Store:
                         failed += 1
                         if failed == 1:
                             print(f"Warning: could not find the grammar points of a file: {e}")
-                        continue
+                        hits = {}               # kept as none found (its stamp): the same bytes never read better, so
+                                                # it isn't asked again (each start's step and fold) until it changes
                     rows.append((path, mtime, size, state, _grammar_blob(hits)))
                 with self.conn:
                     self.conn.executemany("INSERT OR REPLACE INTO grammar VALUES (?, ?, ?, ?, ?)", rows)

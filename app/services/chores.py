@@ -441,6 +441,7 @@ class Chores:
                 self._grammar_again = True
                 return "busy"
             self._grammar_asking, self._grammar_again = True, False
+        job = None
         try:
             job = self.registry.submit(
                 "grammar", GRAMMAR_LABEL, automatic=True, on_quit="cancel",
@@ -448,11 +449,10 @@ class Chores:
                                                    name="chores-grammar", daemon=True).start(),
                 cancel=self._cancel_grammar, cause=causes.Cause(WHY_GRAMMAR, time.time(), "generate"))
         finally:
-            with self._lock:
+            with self._lock:            # kept as the ask ends, in one hold: a second ask never sees none live
                 self._grammar_asking = False
-        with self._lock:
-            if self._grammar_job is None or self._grammar_job.state not in jobs_module.LIVE:
-                self._grammar_job = job     # (one that started and ended at once is kept too: never a second)
+                if job is not None and (self._grammar_job is None or self._grammar_job.state not in jobs_module.LIVE):
+                    self._grammar_job = job     # (one that started and ended at once is kept too: never a second)
         self._yield_grammar(self.registry.snapshot())   # a Generate already asked: it waits for none of this
         return None
 

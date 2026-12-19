@@ -180,8 +180,12 @@ def test_a_file_whose_tokens_cant_be_read_is_left_and_never_its_neighbours(tmp_p
                 raise ValueError("damaged tokens")
             return real(sentences)
         monkeypatch.setattr(jlpt, "file_points", second_damaged)
-        assert store.update_grammar(batch=64) == 2 and len(store.grammar_arrays(episodes)) == 2
-        assert store.grammar_missing()                              # that one is asked again next time
+        assert store.update_grammar(batch=64) == 3
+        kept = store.grammar_arrays(episodes)
+        assert sorted(len(kept[e][0]) > 0 for e in episodes) == [False, True, True], "its neighbours found, it: none"
+        # review s6: the same bytes never read better — asked again, every start ran the step and its whole fold
+        # (≈ 3 s on lib20k) with nothing changed; it is found again once it changes
+        assert not store.grammar_missing() and store.update_grammar(batch=64) == 0
     finally:
         store.close()
 
@@ -253,6 +257,42 @@ def test_the_views_fold_never_writes_over_a_current_table_the_step_wrote_meanwhi
     shown = jlpt.grammar_now({}, str(results), path=db, data_dir=DATA(tmp_path))
     assert shown["points"] and "mine" not in shown                  # the view shows its own fold ...
     assert jlpt.read_grammar(str(results))["mine"] == "the step's"  # ... and the step's table stays
+
+
+def test_the_views_fold_never_writes_over_a_newer_generates_table(tmp_path, monkeypatch):
+    # Why (review s6): a Generate that ends while the view folds writes newer clear lines and its step a table for
+    # them; the view's fold of the older lines must leave both (it wrote the older table back over the newer one)
+    store, _user_files = _episode(tmp_path, [])
+    db = store.path
+    try:
+        store.update_grammar()
+        path = store.conn.execute("SELECT path FROM files").fetchone()[0]
+        n = len(store.file_tokens(path))
+    finally:
+        store.close()
+    results = tmp_path / "results"
+    results.mkdir()
+    lines = jlpt.ClearLines()
+    lines.file(path, _rel(tmp_path, path), 1, n, range(n), [])
+    lines.write(str(results / jlpt.CLEAR_FILE))
+    real = jlpt.GrammarTally.table
+    newer = {}
+
+    def table_then_a_generate_lands(self, settings, rel):
+        got = real(self, settings, rel)
+        if not newer:                   # the newer Generate (one line unclear now) and its step's table, mid-fold
+            from app import sentence_corpus
+            again = jlpt.ClearLines()
+            again.file(path, _rel(tmp_path, path), 1, n, range(n), [0])
+            again.write(str(results / jlpt.CLEAR_FILE))
+            newer["table"] = {**got, "unread": 0, "mine": "the newer step's",
+                              "clear": jlpt.read_clear(str(results))[2], "range": list(sentence_corpus.length_range({}))}
+            (results / jlpt.GRAMMAR_FILE).write_text(json.dumps(newer["table"]), encoding="utf-8")
+        return got
+    monkeypatch.setattr(jlpt.GrammarTally, "table", table_then_a_generate_lands)
+    shown = jlpt.grammar_now({}, str(results), path=db, data_dir=DATA(tmp_path))
+    assert shown["points"] and "mine" not in shown
+    assert jlpt.read_grammar(str(results))["mine"] == "the newer step's"
 
 
 def test_the_view_shows_the_table_there_when_the_store_cant_be_read(tmp_path):

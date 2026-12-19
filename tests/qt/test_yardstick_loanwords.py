@@ -45,8 +45,12 @@ def library(monkeypatch):
 
 
 def _known(path):
-    with open(path, encoding="utf-8") as f:
-        return {e["dictForm"] for e in json.load(f)["words"] if e.get("knownStatus") == "KNOWN"}
+    # (polled while the worker writes it: Windows refuses a read in the moment of its temp + replace — not yet)
+    try:
+        with open(path, encoding="utf-8") as f:
+            return {e["dictForm"] for e in json.load(f)["words"] if e.get("knownStatus") == "KNOWN"}
+    except PermissionError:
+        return set()
 
 
 def _chips(w):

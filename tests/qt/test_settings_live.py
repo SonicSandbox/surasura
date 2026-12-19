@@ -158,9 +158,11 @@ class Updates:
     def back_version(self):
         return self.back
 
+    goes = True                                         # go_back's answer (False: another update under way)
+
     def go_back(self):
         type(self).went = threading.current_thread() is threading.main_thread()
-        return True
+        return self.goes
 
 
 class Shell:
@@ -767,8 +769,22 @@ def test_back_shows_on_the_test_versions_row_only_after_a_test_update_and_goes_b
     settle()
     assert not other.live.parts["update_test_versions"]["back"].isVisibleTo(other)
     off, store, shell = make(fakes, {"update_check_enabled": False})
-    view = off.row("update_test_versions")
-    assert view is None or not view.isVisibleTo(off)
+    assert wait_until(lambda: off.row("updates") is not None and off.row("update_test_versions") is not None)
+    assert off.row("updates").isVisibleTo(off) and off.row("update_test_versions").isHidden()   # built, not shown
+
+
+def test_a_back_press_the_service_refuses_says_why_in_the_bar_and_nothing_else_happens(qapp, fakes, monkeypatch):
+    """↩ Back pressed while another update is under way (or the kept version went): the service says no, the bar says
+    so plainly (BACK_NOT_NOW), and the door stays for later."""
+    monkeypatch.setattr(Updates, "back", "3.0.29")
+    monkeypatch.setattr(Updates, "goes", False)
+    monkeypatch.setattr(Updates, "went", None)
+    page, store, shell = make(fakes)
+    back = page.live.parts["update_test_versions"]["back"]
+    assert wait_until(lambda: back.isVisibleTo(page))
+    back.click()
+    assert wait_until(lambda: S.BACK_NOT_NOW in shell.bar_line.lines)
+    assert Updates.went is False and back.isVisibleTo(page)
 
 
 def test_logs_and_the_data_folder_open_their_folders(qapp, fakes, monkeypatch):

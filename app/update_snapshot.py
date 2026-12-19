@@ -5,12 +5,14 @@ whole in `update\\previous\\`, W12-5). This module keeps the data side, which th
 
 - `keep(...)`, at the hand-over (`services.updates._hand_over`, the library's maintenance locks held, every child
   held, so nothing writes the stores): a snapshot in the library folder's `Backups\\before-<to>-<stamp>\\` (the
-  PARTS table's `library` Backups: STAYS, never purged) — settings.json, each language's word lists (KnownWord.json,
+  PARTS table's `library` Backups: STAYS, no purge of the app's reaches it) — settings.json, each language's word lists (KnownWord.json,
   GraduatedList.txt, IgnoreList.txt) and the library's copy (master_manifest.json), each copied, flushed and checked
   byte for byte (`backup_to_trash`'s way), each language's library store by SQLite's backup (`_backup_db`'s way: a
   plain copy of a .db can miss committed rows) then `PRAGMA integrity_check`; `snapshot.json` last, naming every file
   with its size and sha256. Made under a `.part` name and renamed once whole; any failure removes it and raises
-  OSError, and the update stops (nothing changed).
+  OSError, and the update stops (nothing changed). Then `prune`: the newest `KEEP` copies stay, and every copy kept
+  before an update that moved a data format (its `newer`: the only way back to the older format); older ones go
+  (Sonic, 2026-12-18, OPEN 63 (4)). Only this module's own whole copies are counted or removed.
 - `record(...)` / `back_version(...)`: `update\\back.json` (the update folder: per install) — {from, to, channel,
   snapshot, newer, at}. ↩ Back is offered by the version that record brought (`to` is this version), while the
   version kept is its `from` and the update moved no **data** format (`newer`: `data_formats.moved`; ↩ Back would
@@ -32,6 +34,7 @@ SNAPSHOT_NAME = "snapshot.json"
 WORD_FILES = ("KnownWord.json", "GraduatedList.txt", "IgnoreList.txt", "master_manifest.json")
 LANGUAGES = ("ja", "zh")
 TEST_CHANNELS = ("beta", "preview")
+KEEP = 10                  # the newest copies kept (+ every one before a data format moved): OPEN 63 (4)
 
 
 def _sha256(path):
@@ -139,7 +142,55 @@ def keep(from_version, to_version, channel, newer=(), languages=LANGUAGES):
             raise OSError(f"{type(e).__name__}: {e}") from e
         raise
     path_utils.write_app_log(f"update: kept a copy of your library before v{to_version} ({len(files)} files): {final}")
+    prune()
     return final
+
+
+def _whole_copies():
+    """[(at, name, newer)] for this module's own whole copies in Backups (a `before-*` folder whose snapshot.json
+    reads as one `keep` wrote); anything else there is never counted."""
+    out = []
+    try:
+        names = os.listdir(backups_dir())
+    except OSError:
+        return out
+    for name in names:
+        if not name.startswith("before-") or name.endswith(".part"):
+            continue
+        try:
+            with open(os.path.join(backups_dir(), name, SNAPSHOT_NAME), "r", encoding="utf-8") as f:
+                rec = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(rec, dict) or not isinstance(rec.get("files"), list) or not isinstance(rec.get("at"), str):
+            continue
+        out.append((rec["at"], name, bool(rec.get("newer"))))
+    return out
+
+
+def prune(keep=KEEP):
+    """The copies past the newest `keep` removed, except each one kept before a data format moved (never that one).
+    A copy is renamed to a `.part` first, so one half removed is never taken for whole (`_clear_parts` finishes it).
+    Never raises: -> the names removed."""
+    gone = []
+    try:
+        copies = sorted(_whole_copies(), reverse=True)            # the newest first (stamp, then name)
+        for _at, name, before_format in copies[keep:]:
+            if before_format:
+                continue
+            path = os.path.join(backups_dir(), name)
+            try:
+                os.rename(path, path + ".part")
+            except OSError:
+                continue
+            shutil.rmtree(path + ".part", ignore_errors=True)
+            gone.append(name)
+        if gone:
+            path_utils.write_app_log(f"update: older copies of your library removed (the newest {keep} kept): "
+                                     f"{', '.join(sorted(gone))}")
+    except Exception as e:
+        path_utils.write_app_log(f"update: older copies couldn't be tidied ({type(e).__name__}: {e})")
+    return gone
 
 
 def _clear_parts():

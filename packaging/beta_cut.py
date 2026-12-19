@@ -17,8 +17,10 @@ test slot. Its steps, in order (the private wrapper chains them, with the machin
              isn't on origin/main (his release PR); the same release made the latest, its assets unchanged (no rebuild).
 
 Previews: `preview_version` (`<newest published>.<n>`: above the stable it builds on, below the next beta) and
-`write_feed` (the folder both PCs sync: the new release written whole beside the old, then swapped in, update.json
-last; the old one kept in `older/<version>/`).
+`preview_notes` (its *What's new*: `app/assets/whats_new/<version>.json`, written for the build only, each line
+with a *Show me* — the feature guide's own file and checks; Sonic, 2026-12-18, OPEN 62 d) and `write_feed` (the folder
+both PCs sync: the new release written whole beside the old, then swapped in, update.json last; the old one kept in
+`older/<version>/`).
 
 Usage: python packaging/beta_cut.py <step> ... (`--help`). Exit 0 done, 3 refused (the reason on its last line)."""
 import argparse
@@ -270,6 +272,33 @@ def preview_version(published, taken=()):
     return f"{published}.{n + 1}"
 
 
+def preview_notes(repo, version, items, date):
+    """A 🔥 preview's *What's new* (`items`: the feature guide's items, a list) as the guide's own notes file in `repo`
+    for the build only (`app/assets/whats_new/<version>.json`; build_release.sh's preview mode removes it again).
+    Refused: a version that isn't a preview's (`<x.y.z>.<n>`), a file already there, an item without a `where` (each
+    line leads somewhere: *Show me*), or anything the guide's own check names (its anchors checked for real: the
+    help cards, the Settings catalog). -> the path."""
+    from app.services import guide, help_cards
+    from app.qt import settings_catalog
+    if not re.fullmatch(r"\d+\.\d+\.\d+\.\d+", version or ""):
+        raise Stop(f"{version!r} is not a preview's version (<published>.<n>)")
+    if not isinstance(items, list) or not items:
+        raise Stop("a preview's What's new has no items")
+    data = {"version": version, "date": date, "items": items}
+    found = guide.problems(data, has_card=help_cards.available, locate=settings_catalog.locate)
+    found += [f"item {i.get('id') or n + 1}: no where — each line of a preview's What's new has its Show me"
+              for n, i in enumerate(items) if isinstance(i, dict) and not i.get("where")]
+    if found:
+        raise Stop("the preview's What's new: " + "; ".join(found))
+    path = os.path.join(repo, guide.FOLDER, f"{version}.json")
+    if os.path.exists(path):
+        raise Stop(f"{os.path.relpath(path, repo)} is there already")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    return path
+
+
 def feed_versions(feed):
     """The versions the feed has held: its current one and `older/`'s."""
     out = []
@@ -359,6 +388,9 @@ def main(argv=None, runner=run):
     p = sub.add_parser("preview-version")
     p.add_argument("--published", required=True)
     p.add_argument("--feed", default="")
+    p = sub.add_parser("preview-notes")
+    for name in ("--repo", "--version", "--items", "--date"):
+        p.add_argument(name, required=True)
     p = sub.add_parser("feed")
     for name in ("--feed", "--dist", "--notes"):
         p.add_argument(name, required=True)
@@ -374,6 +406,13 @@ def main(argv=None, runner=run):
             lines = flip(a.repo, a.version, a.promote, runner)
         elif a.step == "preview-version":
             lines = [preview_version(a.published, feed_versions(a.feed) if a.feed else ())]
+        elif a.step == "preview-notes":
+            try:
+                with open(a.items, "r", encoding="utf-8") as f:
+                    items = json.load(f)
+            except (OSError, ValueError) as e:
+                raise Stop(f"the preview's What's new can't be read: {e}")
+            lines = [f"notes: {preview_notes(a.repo, a.version, items, a.date)}"]
         else:
             with open(a.notes, "r", encoding="utf-8") as f:
                 lines = [f"feed: v{write_feed(a.feed, a.dist, f.read())} in {a.feed}"]

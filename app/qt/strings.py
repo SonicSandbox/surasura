@@ -401,6 +401,9 @@ UPDATE_MARK_WAIT_TIP = "v{version} is downloaded; waiting for running jobs.\n•
 UPDATE_MARK_HANDING_TIP = "Surasura closes, the update installs, and Surasura opens again by itself"
 UPDATE_SHEET_TITLE = "Surasura v{version}"
 UPDATE_SHEET_CRITICAL = "Surasura v{version}: an important update"
+# BETA-CHANNEL's 🔥 preview chip in the header (OPEN 62 d; its look PROVISIONAL)
+PREVIEW_CHIP = "🔥 .{n}"
+PREVIEW_CHIP_TIP = "🔥 Preview v{version}: ahead of the next release.\n• What's new: the ✦."
 # BETA-CHANNEL's ↩ Back (the update's own path, no download: this version's files are checked first)
 UPDATE_BACK_TITLE = "↩ Back to Surasura v{version}"
 UPDATE_BACK_LINE = "Getting v{version} ready… {pct} %"

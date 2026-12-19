@@ -159,3 +159,56 @@ def test_a_half_made_copy_left_by_a_killed_keep_is_cleared_and_forget_drops_the_
     snap.forget()
     snap.forget()
     assert snap.read_record() == {}
+
+
+def _old_copy(backups, to_version, at, newer=()):
+    """A whole copy as `keep` leaves one (its snapshot.json in the module's shape), dated `at`."""
+    folder = backups / f"before-{to_version}-{at}"
+    (folder / "ja").mkdir(parents=True)
+    (folder / "ja" / "IgnoreList.txt").write_bytes("ぼっち\r\nですわ\r\n".encode("utf-8"))
+    (folder / snap.SNAPSHOT_NAME).write_text(json.dumps(
+        {"from": "3.0.29", "to": to_version, "channel": "beta", "at": at, "newer": [list(m) for m in newer],
+         "files": [{"path": "ja/IgnoreList.txt", "kind": "file", "size": 20, "sha256": "x"}]}), encoding="utf-8")
+    return folder
+
+
+def test_the_newest_ten_copies_stay_and_the_one_before_a_format_change_is_never_removed(tmp_path, monkeypatch):
+    """OPEN 63 (4), Sonic 2026-12-18: the newest 10 copies + the one kept before an update that moved a data format
+    (the only copy in the older format: never removed); older ones go. A folder that isn't one of keep's own whole
+    copies (the learner's, one without a readable snapshot.json) is never counted or touched."""
+    backups = tmp_path / "Backups"
+    monkeypatch.setattr(snap, "backups_dir", lambda: str(backups))
+    monkeypatch.setattr(snap, "_sources", lambda languages=snap.LANGUAGES: [])
+    old = [_old_copy(backups, f"3.0.{30 + i}", f"202611{10 + i:02d}-120000") for i in range(11)]   # (before today's)
+    before_format = _old_copy(backups, "3.0.20", "20261101-120000", newer=[("library_store", 2, 3)])
+    learners = backups / "before-the move (mine)"
+    learners.mkdir()
+    (learners / "notes.txt").write_text("宮沢賢治の本", encoding="utf-8")
+    unreadable = backups / "before-3.0.10-20261001-120000"
+    unreadable.mkdir()
+    (unreadable / snap.SNAPSHOT_NAME).write_text("{half", encoding="utf-8")
+    made = snap.keep("3.0.40", "3.0.41", "beta")            # the 12th of keep's copies counted: two old ones go
+    kept = sorted(os.listdir(backups))
+    assert os.path.basename(made) in kept and len([n for n in kept if n.startswith("before-3.0.")]) == 12
+    assert not old[0].exists() and not old[1].exists() and all(c.exists() for c in old[2:])
+    assert before_format.exists() and learners.exists() and unreadable.exists()
+    assert not [n for n in kept if n.endswith(".part")]
+
+
+def test_fewer_than_ten_copies_are_all_kept_and_a_copy_that_cant_be_moved_stays(tmp_path, monkeypatch):
+    """Ten or fewer: nothing removed. A copy Windows won't rename (a file in it held open) stays as it is, whole, and
+    the update goes on: prune never raises."""
+    backups = tmp_path / "Backups"
+    monkeypatch.setattr(snap, "backups_dir", lambda: str(backups))
+    copies = [_old_copy(backups, f"3.0.{30 + i}", f"202612{10 + i:02d}-120000") for i in range(10)]
+    assert snap.prune() == [] and all(c.exists() for c in copies)
+    newest = _old_copy(backups, "3.0.41", "20261221-120000")
+    rename = os.rename
+
+    def held_open(src, dest):
+        if os.path.basename(src) == copies[0].name:
+            raise PermissionError(32, "The process cannot access the file because it is being used by another process")
+        return rename(src, dest)
+    monkeypatch.setattr(snap.os, "rename", held_open)
+    assert snap.prune() == [] and copies[0].exists() and newest.exists()
+    assert snap.prune(keep=9) == [copies[1].name] and copies[0].exists() and not copies[1].exists()

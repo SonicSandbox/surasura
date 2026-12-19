@@ -295,3 +295,59 @@ def test_the_command_line_says_stop_and_exits_3_on_a_refusal(capsys):
     code = B.main(["prove", "--repo", "r", "--base", BASE, "--train-head", HEAD, "--beta", BETA, "--version", V],
                   runner=fake)
     assert code == 3 and capsys.readouterr().out.strip().startswith("STOP: ")
+
+
+# --- 🔥 a preview's What's new (Sonic 2026-12-18, OPEN 62 d) -------------------------------------------------------- #
+PREVIEW_ITEMS = [
+    {"id": "test-versions", "kind": "new", "for": ["everyone"], "where": "settings:update_test_versions",
+     "text": "🧪 Test versions: new versions a few days early, and ↩ Back is one press."},
+    {"id": "journey-order", "kind": "tweak", "for": ["ja"], "where": "control:journey",
+     "text": "Journey: 坊っちゃん's words in your study order, by leverage across chapters."},
+]
+
+
+def _repo(tmp_path):
+    (tmp_path / "app" / "assets" / "whats_new").mkdir(parents=True)
+    return tmp_path
+
+
+def test_a_previews_whats_new_is_the_guides_own_file_and_every_line_has_its_show_me(tmp_path):
+    """The preview's notes become the feature guide's own file for its version, so the ✦ shows them with *Show me*
+    the guide's way; the guide reads them back above the stable it builds on (3.0.29 seen → 3.0.29.1 shows)."""
+    from app.services import guide
+    repo = _repo(tmp_path)
+    path = B.preview_notes(str(repo), "3.0.29.1", PREVIEW_ITEMS, "2026-12-19")
+    assert os.path.basename(path) == "3.0.29.1.json"
+    data = json.loads(open(path, encoding="utf-8").read())
+    assert data["version"] == "3.0.29.1" and [i["id"] for i in data["items"]] == ["test-versions", "journey-order"]
+    releases = guide.read_notes(os.path.dirname(path))
+    shown = guide.unseen(releases, "3.0.29", "3.0.29.1")
+    assert [r.version for r in shown] == ["3.0.29.1"] and all(i.where for i in shown[0].items)
+
+
+@pytest.mark.parametrize("version, items, why", [
+    ("3.0.29", PREVIEW_ITEMS, "not a preview's version"),
+    ("3.0.29.1", [], "no items"),
+    ("3.0.29.1", [dict(PREVIEW_ITEMS[1], where=None)], "no where"),
+    ("3.0.29.1", [{k: v for k, v in PREVIEW_ITEMS[1].items() if k != "where"}], "no where"),
+    ("3.0.29.1", [dict(PREVIEW_ITEMS[0], where="settings:no_such_row")], "names no place"),
+    ("3.0.29.1", [dict(PREVIEW_ITEMS[0], text="改行\nのある行")], "one plain line"),
+])
+def test_a_previews_whats_new_is_refused_without_a_show_me_or_with_what_the_guide_refuses(tmp_path, version, items,
+                                                                                          why):
+    repo = _repo(tmp_path)
+    with pytest.raises(B.Stop, match=why):
+        B.preview_notes(str(repo), version, items, "2026-12-19")
+    assert os.listdir(repo / "app" / "assets" / "whats_new") == []      # nothing written on a refusal
+
+
+def test_a_previews_whats_new_never_overwrites_a_file_and_the_command_line_reads_its_items(tmp_path, capsys):
+    repo = _repo(tmp_path)
+    items = tmp_path / "items.json"
+    items.write_text(json.dumps(PREVIEW_ITEMS, ensure_ascii=False), encoding="utf-8")
+    argv = ["preview-notes", "--repo", str(repo), "--version", "3.0.29.2", "--items", str(items), "--date", "2026-12-19"]
+    assert B.main(argv) == 0 and capsys.readouterr().out.startswith("notes: ")
+    assert B.main(argv) == 3 and "there already" in capsys.readouterr().out
+    items.write_text("[{half", encoding="utf-8")
+    argv[4] = "3.0.29.3"
+    assert B.main(argv) == 3 and "can't be read" in capsys.readouterr().out

@@ -401,17 +401,17 @@ class ClearLines:
     no kept grammar and finds none. The same input writes the same bytes (the plan-file hash list)."""
 
     def __init__(self):
-        self.files = []         # [path, its row path (`Source Path`), study place, sentences]
+        self.files = []         # [its row path (`Source Path`: from the data folder), study place, sentences]
         self.pending = []       # (sentences, counted, unclear) not packed yet
         self.chunks = []        # packed bits, a batch at a time
-        self.met = []           # the set-aside files' paths
+        self.met = []           # the set-aside files' row paths
         self.failed = None      # what stopped the packing (then nothing is written: never the learner's Generate)
 
     def file(self, path, rel, place, sentences, counted, unclear):
         """One counted file as the walk passed it (as `GrammarTally.file`), named `rel` as the run's rows name it."""
         if self.failed is not None:
             return
-        self.files.append([path, rel, place, sentences])
+        self.files.append([rel, place, sentences])          # (never `path`: the bytes name no folder)
         self.pending.append((sentences, counted, unclear))
         if len(self.pending) >= _BATCH:
             try:
@@ -444,7 +444,7 @@ class ClearLines:
             self._pack()
         if self.failed is not None:
             raise RuntimeError(f"its lines weren't kept: {self.failed}")
-        head = json.dumps({"version": 1, "lines": sum(f[3] for f in self.files), "files": self.files,
+        head = json.dumps({"version": 1, "lines": sum(f[2] for f in self.files), "files": self.files,
                            "met": self.met}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         with open(path + ".tmp", "wb") as f:
             f.write(_CLEAR_MAGIC + b"%d\n" % len(head) + head)
@@ -468,7 +468,7 @@ def read_clear(results_dir):
         size = int(data[len(_CLEAR_MAGIC):at])
         head = json.loads(data[at + 1:at + 1 + size])
         bits = data[at + 1 + size:]
-        if head.get("version") != 1 or sum((f[3] + 7) // 8 for f in head["files"]) != len(bits):
+        if head.get("version") != 1 or sum((f[2] + 7) // 8 for f in head["files"]) != len(bits):
             return None
         return head, bits, hashlib.blake2b(data, digest_size=16).hexdigest()
     except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
@@ -670,7 +670,7 @@ class GrammarTally:
         return payload
 
 
-def fold(results_dir, store, settings, clear=None, keep=None):
+def fold(results_dir, store, settings, clear=None, keep=None, data_dir=None):
     """The grammar table folded from the last Generate's clear lines (`read_clear`, or `clear` as read) and the store's
     kept grammar, written to `GRAMMAR_FILE` (`GrammarTally.write`) with the clear lines' digest and the length window
     it picked its examples by (`range`: what makes it current, `current`) -> its dict, or None (no clear lines: no
@@ -682,15 +682,22 @@ def fold(results_dir, store, settings, clear=None, keep=None):
     if clear is None:
         return None
     head, bits, digest = clear
+    if data_dir is None:
+        from app.path_utils import get_data_path
+        data_dir = get_data_path("ja")
+
+    def where(row):             # a row path from the data folder (one off its drive: whole, with "/")
+        return os.path.normpath(os.path.join(data_dir, row))
     tally = GrammarTally(store)
     rel, at = {}, 0
-    for path, row, place, sentences in head["files"]:
+    for row, place, sentences in head["files"]:
+        path = where(row)
         size = (sentences + 7) // 8
         tally.file_bits(path, place, sentences, bits[at:at + size])
         at += size
         rel[path] = row
     try:
-        tally.met(head["met"])                  # the grammar met in what was watched
+        tally.met([where(row) for row in head["met"]])     # the grammar met in what was watched
     except Exception as e:
         print(f"Warning: could not read the grammar of what you watched: {e}")
     return tally.write(os.path.join(results_dir, GRAMMAR_FILE), settings,
@@ -705,7 +712,7 @@ def current(table, clear, settings):
             and table.get("range") == list(sentence_corpus.length_range(settings)))
 
 
-def grammar_now(settings, results_dir=None, path=None):
+def grammar_now(settings, results_dir=None, path=None, data_dir=None):
     """The Grammar view's read (a worker's): the table, folded at once when the last Generate's clear lines are newer
     than it (the view opened before the background step ran: the lead's ruling, option D) from the store read only,
     and kept unless the step wrote a current one meanwhile; with no clear lines, the table there as it is (None:
@@ -723,8 +730,8 @@ def grammar_now(settings, results_dir=None, path=None):
         if store is None:
             return table
         try:
-            return fold(results_dir, store, settings, clear, keep=lambda: not current(read_grammar(results_dir),
-                                                                                         clear, settings))
+            return fold(results_dir, store, settings, clear, data_dir=data_dir,
+                        keep=lambda: not current(read_grammar(results_dir), clear, settings))
         finally:
             store.close()
     except Exception as e:
@@ -735,7 +742,7 @@ def grammar_now(settings, results_dir=None, path=None):
 FILL_BATCH = 64         # files whose grammar the background step finds a transaction (a kill loses one batch at most)
 
 
-def refresh(language, settings, results_dir=None, path=None, store=None):
+def refresh(language, settings, results_dir=None, path=None, store=None, data_dir=None):
     """The background step after a Japanese Generate (the window's `grammar` job, below normal priority, never beside
     a Generate: `chores`): the one-time grammar fill — each file's JLPT grammar found once, `FILL_BATCH` files a
     transaction, so a stop keeps what it found and the next step goes on from there — then the table folded from the
@@ -755,7 +762,7 @@ def refresh(language, settings, results_dir=None, path=None, store=None):
             return filled, None
         if not filled and current(table, clear, settings) and not table.get("unread"):
             return 0, table
-        return filled, fold(results_dir, store, settings, clear)
+        return filled, fold(results_dir, store, settings, clear, data_dir=data_dir)
     finally:
         if own:
             store.close()

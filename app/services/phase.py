@@ -50,6 +50,7 @@ KINDS = {
     "finished-import": ARRIVALS, "child": ARRIVALS, "youtube": ARRIVALS,
     "library-look": ARRIVALS, "library-copy": ARRIVALS,       # the folder looks and the drop's copies (asked of Kura)
     "generate": SURASURA, "indexer": SURASURA, "sentence-corpus": SURASURA,
+    "grammar": SURASURA,        # YARDSTICK: the grammar step after a Japanese Generate (`chores.grammar`)
     "mine": MINER, "mine-wait": MINER, "anki-miner-install": MINER, "anki-miner-setup": MINER,
     "transcribe": MINER,                                      # Michi-NS: Anki Miner makes a show's subtitles
     "junban": JUNBAN, "backfill": JUNBAN, "replan": JUNBAN,

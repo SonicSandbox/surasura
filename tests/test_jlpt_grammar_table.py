@@ -43,10 +43,11 @@ def test_a_generate_writes_each_points_lines_files_and_first_file_as_the_store_k
     try:
         order = _study_order(root, paths)
         assert tokens.grammar_hits(order) == {}, "a Generate finds no grammar (never on the way to a fresh list)"
-        filled, got = jlpt.refresh("ja", {}, results, store=tokens)
+        data = os.path.join(root, "data", "ja")
+        filled, got = jlpt.refresh("ja", {}, results, store=tokens, data_dir=data)
         assert filled == len(order) and got == _table(root)
         assert got["version"] == jlpt.GRAMMAR_VERSION and got["unread"] == 0
-        assert jlpt.refresh("ja", {}, results, store=tokens) == (0, got), "a current table: nothing again"
+        assert jlpt.refresh("ja", {}, results, store=tokens, data_dir=data) == (0, got), "current: nothing again"
         hits = tokens.grammar_hits(order)
         assert set(hits) == set(order), "the step found every file's grammar"
         every = jlpt.points()

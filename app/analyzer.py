@@ -9233,7 +9233,7 @@ def main():
     _finished = sorted((a.rank, a.path, a.source_type) for a in aside_files(language, _library["schedule"])
                        if a.rank is not None)
     if _grammar is not None:
-        _grammar.met = [path for _rank, path, _type in _finished]       # the grammar met in what was watched
+        _grammar.met = [_row_path(path, data_dir) for _rank, path, _type in _finished]  # the grammar met in what was watched
     _listed_held = [None]
 
     def _listed_kids():

@@ -25,6 +25,15 @@ from tests.test_jlpt import _library as _episode
 from tests.test_services_chores import _Popen, _Settings, _Timers, _Clock
 
 
+def DATA(tmp_path):
+    return str(tmp_path / "data" / "ja")
+
+
+def _rel(tmp_path, path):
+    """`path` as the run's rows name it: from the data folder, with "/" (`analyzer._row_path`)."""
+    return os.path.relpath(path, DATA(tmp_path)).replace("\\", "/")
+
+
 def _walks(n, seed=7, files=7):
     """Seven walks of one episode of `n` sentences, each its own counted and unclear lines (sorted, real numbers)."""
     rng = random.Random(seed)
@@ -57,7 +66,7 @@ def test_clear_lines_keep_one_bit_a_sentence_whatever_the_batch(tmp_path, monkey
         os.replace(path, tmp_path / jlpt.CLEAR_FILE)
         head, bits, _digest = jlpt.read_clear(str(tmp_path))
         assert bits == want
-        assert head["files"][0] == ["/lib/HighPriority/第1話.srt", "HighPriority/第1話.srt", 1, 23]
+        assert head["files"][0] == ["HighPriority/第1話.srt", 1, 23], "a row path only: the bytes name no folder"
         assert head["lines"] == sum(n for *_x, n in walks) and head["met"] == ["/lib/Finished/最終話.srt"]
     assert files[0] == files[1] == files[2], "the same input writes the same bytes (the plan-file hash list)"
 
@@ -97,14 +106,14 @@ def test_the_fold_from_a_generates_clear_lines_is_the_table_counted_from_the_wal
         lines = jlpt.ClearLines()
         for place, counted, unclear in walks:
             direct.file(path, place, n, counted, unclear)
-            lines.file(path, "HighPriority/ep.srt", place, n, counted, unclear)
-        lines.met = [path]
+            lines.file(path, _rel(tmp_path, path), place, n, counted, unclear)
+        lines.met = [_rel(tmp_path, path)]
         direct.met([path])
         results = tmp_path / "results"
         results.mkdir()
         lines.write(str(results / jlpt.CLEAR_FILE))
-        want = direct.table({}, lambda p: "HighPriority/ep.srt")
-        got = jlpt.fold(str(results), store, {})
+        want = direct.table({}, lambda p: _rel(tmp_path, p))
+        got = jlpt.fold(str(results), store, {}, data_dir=str(tmp_path / "data" / "ja"))
         assert {k: v for k, v in got.items() if k not in ("clear", "range")} == want
         assert want["points"] and any(p["clear"] for p in want["points"]) and want["met"]
         assert got["clear"] == jlpt.read_clear(str(results))[2]
@@ -195,20 +204,20 @@ def test_the_grammar_view_folds_a_stale_table_once_and_reads_a_current_one(tmp_p
 
     def generate(unclear):
         lines = jlpt.ClearLines()
-        lines.file(path, "HighPriority/ep.srt", 1, n, range(n), unclear)
+        lines.file(path, _rel(tmp_path, path), 1, n, range(n), unclear)
         lines.write(str(results / jlpt.CLEAR_FILE))
     folds = []
     real = jlpt.fold
     monkeypatch.setattr(jlpt, "fold", lambda *a, **k: folds.append(1) or real(*a, **k))
     generate([])
-    first = jlpt.grammar_now({}, str(results), path=db)
+    first = jlpt.grammar_now({}, str(results), path=db, data_dir=DATA(tmp_path))
     assert folds == [1] and first["unread"] == 0 and first["points"]
-    assert jlpt.grammar_now({}, str(results), path=db) == first and folds == [1]       # current: read, not folded
+    assert jlpt.grammar_now({}, str(results), path=db, data_dir=DATA(tmp_path)) == first and folds == [1]   # current: read
     generate(list(range(n)))                                                           # a new Generate: every line
-    again = jlpt.grammar_now({}, str(results), path=db)                                # unclear now
+    again = jlpt.grammar_now({}, str(results), path=db, data_dir=DATA(tmp_path))    # unclear now
     assert folds == [1, 1] and all(p["clear"] == 0 for p in again["points"])
     longer = {"logic": {"context": {"min_chars": 2, "preferred_max_chars": 90}}}
-    jlpt.grammar_now(longer, str(results), path=db)
+    jlpt.grammar_now(longer, str(results), path=db, data_dir=DATA(tmp_path))
     assert folds == [1, 1, 1], "another length window: another example pick"
     assert ti.open_reader("ja", db) is not None
 
@@ -227,7 +236,7 @@ def test_the_views_fold_never_writes_over_a_current_table_the_step_wrote_meanwhi
     results = tmp_path / "results"
     results.mkdir()
     lines = jlpt.ClearLines()
-    lines.file(path, "HighPriority/ep.srt", 1, n, range(n), [])
+    lines.file(path, _rel(tmp_path, path), 1, n, range(n), [])
     lines.write(str(results / jlpt.CLEAR_FILE))
     real = jlpt.GrammarTally.table
     stepped = {}
@@ -241,7 +250,7 @@ def test_the_views_fold_never_writes_over_a_current_table_the_step_wrote_meanwhi
             (results / jlpt.GRAMMAR_FILE).write_text(json.dumps(stepped["table"]), encoding="utf-8")
         return got
     monkeypatch.setattr(jlpt.GrammarTally, "table", table_then_the_step_writes)
-    shown = jlpt.grammar_now({}, str(results), path=db)
+    shown = jlpt.grammar_now({}, str(results), path=db, data_dir=DATA(tmp_path))
     assert shown["points"] and "mine" not in shown                  # the view shows its own fold ...
     assert jlpt.read_grammar(str(results))["mine"] == "the step's"  # ... and the step's table stays
 

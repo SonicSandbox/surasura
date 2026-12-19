@@ -253,6 +253,24 @@ def test_a_kept_row_that_doesnt_read_as_arrays_counts_its_batch_unread():
     assert tally.unread == 1 and tally.pending == []
 
 
+def test_a_kept_line_past_the_walks_count_is_a_line_never_clear_nor_the_next_files():
+    # Why: a file's kept grammar may name a line its walk didn't count (the file read longer when its grammar was found,
+    # the step not run since): it counts as the point's line, never clear, and never reads the next file's bits
+    from app import jlpt
+
+    class Kept:
+        def grammar_arrays(self, paths):    # point 0: line 10 of the first file (its walk counted 3), line 0 of the next
+            return {paths[0]: (np.array([0], dtype=np.uint32), np.array([0, 1], dtype=np.uint32),
+                               np.array([10], dtype=np.uint32)),
+                    paths[1]: (np.array([0], dtype=np.uint32), np.array([0, 1], dtype=np.uint32),
+                               np.array([0], dtype=np.uint32))}
+    tally = jlpt.GrammarTally(Kept())
+    tally.file("HighPriority/第1話.srt", 1, 3, np.arange(3), [])             # every counted line clear
+    tally.file("HighPriority/第2話.srt", 2, 16, np.arange(16), [])
+    tally.flush()
+    assert (tally.sums[0][0], tally.sums[1][0], tally.unread) == (2, 1, 0), "two lines, the second file's clear"
+
+
 def test_a_damaged_kept_row_is_left_out_and_never_takes_its_batch(tmp_path):
     # Why: one damaged row (bytes that aren't zlib) must cost that one file, never the 255 others read with it
     store, _user_files = _episode(tmp_path, [])

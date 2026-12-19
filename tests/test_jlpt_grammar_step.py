@@ -49,7 +49,8 @@ def test_clear_lines_keep_one_bit_a_sentence_whatever_the_batch(tmp_path, monkey
     # Why: the Generate packs a batch of files at once (one bool array, one packbits); a file's bits must be what its
     # own clear_bits gives — counted minus unclear, a file's bits ending on a byte — at any batch size, a file with no
     # sentences and a counted number past the file's count included (never clear, never another file's bit).
-    walks = [(p, c, u, 23) for p, c, u in _walks(23)] + [(8, [], [], 0), (9, [0, 1, 40], [1], 3), (10, [7], [], 8)]
+    walks = [(p, c, u, 23) for p, c, u in _walks(23)] + [(8, [], [], 0), (9, [0, 1, 40], [1], 3), (10, [7], [], 8),
+                                               (11, [0, 8], [], 8), (12, [], [], 8)]   # a line AT the count: never the next file's
     want = b"".join(jlpt.clear_bits(n, c, u) for _p, c, u, n in walks)
     assert jlpt.clear_bits(3, [0, 1, 40], [1]) == np.packbits([1, 0, 0, 0, 0, 0, 0, 0]).tobytes()
     files = []
@@ -152,6 +153,9 @@ def test_a_fill_stopped_midway_keeps_its_batches_and_the_next_step_goes_on(tmp_p
         assert store.update_grammar(batch=1) == 2                  # the next step: only the rest
         assert len(store.grammar_arrays(episodes)) == 3
         assert store.update_grammar(batch=1) == 0 and not store.grammar_missing()
+        with store.conn:                    # a file that changed (its stamp) is found again, alone
+            store.conn.execute("UPDATE files SET mtime = mtime + 1 WHERE rowid = (SELECT min(rowid) FROM files)")
+        assert store.update_grammar(batch=1) == 1
     finally:
         store.close()
 
@@ -295,6 +299,26 @@ def test_the_views_fold_never_writes_over_a_newer_generates_table(tmp_path, monk
     assert jlpt.read_grammar(str(results))["mine"] == "the newer step's"
 
 
+def test_a_step_with_nothing_new_found_folds_nothing(tmp_path, monkeypatch):
+    # Why: the step runs after every Japanese Generate; with every file found and the table current for these clear
+    # lines, a second fold (≈ 3 s on lib20k) would change nothing
+    store, _user_files = _episode(tmp_path, [])
+    try:
+        path = store.conn.execute("SELECT path FROM files").fetchone()[0]
+        n = len(store.file_tokens(path))
+        results = tmp_path / "results"
+        results.mkdir()
+        lines = jlpt.ClearLines()
+        lines.file(path, _rel(tmp_path, path), 1, n, range(n), [])
+        lines.write(str(results / jlpt.CLEAR_FILE))
+        _filled, table = jlpt.refresh("ja", {}, str(results), store=store, data_dir=DATA(tmp_path))
+        assert table["points"] and not table["unread"]
+        monkeypatch.setattr(jlpt, "fold", lambda *a, **k: pytest.fail("folded again with nothing new"))
+        assert jlpt.refresh("ja", {}, str(results), store=store, data_dir=DATA(tmp_path)) == (0, table)
+    finally:
+        store.close()
+
+
 def test_the_view_shows_the_table_there_when_the_store_cant_be_read(tmp_path):
     # Why: a fold that can't read the store (none yet, locked) must leave the table as it was, never raise into the view
     lines = jlpt.ClearLines()
@@ -334,8 +358,9 @@ def test_a_japanese_list_starts_the_grammar_step_below_the_window(stepping):
     chores.after_generate(_Run("ja"), "current")
     assert h.until(lambda: len(popen) == 1, seconds=5)
     assert popen[0].args[-1] == "--grammar" and popen[0].args[:-1] == C.indexer_command("ja")
-    view = registry.live("grammar")[0]
-    assert view.automatic and view.pid == popen[0].pid
+    # (the job names its pid just after the child starts — `_bind` first: waited for, never read at once)
+    assert h.until(lambda: registry.live("grammar") and registry.live("grammar")[0].pid == popen[0].pid, seconds=5)
+    assert registry.live("grammar")[0].automatic
     popen[0].end(0)
     assert h.until(lambda: not registry.live("grammar"), seconds=5)
     chores.close()

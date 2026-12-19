@@ -503,7 +503,7 @@ def last_session(language):
         lately = []
         for _d, s in found:
             for strength in s.get("strengths") or [] if isinstance(s.get("strengths"), list) else []:
-                if isinstance(strength, str) and strength not in lately:
+                if isinstance(strength, str) and strength not in lately:  # vet: ok — a few sessions' few strengths, in order
                     lately.append(strength)
         out["strengths_lately"] = lately[:STRENGTHS_MOST]
         out["sessions"] = len(found)

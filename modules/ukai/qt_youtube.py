@@ -218,9 +218,8 @@ def finished(shell, job):
             words = study.WATCHED_DONE
         first = drag.Ticket(words.format(title=title), (), ids)
         _mine_button(first, writer, ids, job)
-        moves._give(first, lambda t: writer.set_watched(ids, True, label=t))
-        if not job.get("pin"):
-            return
+        if moves._give(first, lambda t: writer.set_watched(ids, True, label=t)) is None or not job.get("pin"):
+            return                                      # (refused: never the pin alone — the window says why)
         then = drag.Ticket(study.FINISHED_PIN.format(title=title), (), ids)
         then.follows, then.rides = first, True         # (the watch's Undo takes the pin back too)
 

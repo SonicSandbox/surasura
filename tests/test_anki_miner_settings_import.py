@@ -187,6 +187,22 @@ def test_a_card_type_mark_the_new_note_type_has_no_field_for_is_cleared():
     assert "card_type" not in MS.plan(JA, "ja", current, {"deck", "note_type", "fields"}, lapis)[1]
 
 
+@pytest.mark.parametrize("card_type", ["audio", "sentence"])
+def test_finish_its_setup_onto_kiku_keeps_the_profiles_card_type(card_type):
+    """RR-1219 § 4 [inferred] checked (FIX-1219): *Finish its setup* clears the profile's card type only when the note
+    type it writes has no field for that type's mark. Kiku shares Lapis' marks (IsAudioCard, IsSentenceCard), so a
+    Kiku learner's audio card is never cleared by the setup — moving from Senren onto Kiku included."""
+    current = dict(FRESH, card_type=card_type, card_type_marker_fields={"sentence": "IsSentenceCard",
+                                                                       "audio": "IsAudioCard"})
+    for note in ("Kiku", "Lapis"):
+        anki = Anki(["日本語::Mining"], {note: LAPIS}, {"日本語::Mining": note})
+        what, values = MS.plan(JA, "ja", current, {"deck", "note_type", "fields"}, anki)
+        assert what == "write" and values["anki_note_type"] == note and "card_type" not in values, (note, values)
+    senren = Anki(["日本語::Mining"], {"Senren": SENREN}, {"日本語::Mining": "Senren"})
+    assert MS.plan(JA, "ja", current, {"deck", "note_type", "fields"}, senren)[1]["card_type"] == "", \
+        "a note type with no field for the mark: cleared (Anki Miner would refuse the mark)"
+
+
 def test_no_field_is_mapped_twice_and_a_taken_field_falls_back_to_its_own_name():
     """Anki Miner refuses two roles in one field; the word's field is never given to another role."""
     fields = MS.fields_for(LAPIS, dict(DEFAULT_FIELDS, sentence="Expression", definition="Glossary"))

@@ -538,7 +538,7 @@
         ok("another show's episode (90 % down) = 3 presses (the title, its show, the episode), each ≤ 50 ms", J.S.ep === other && p2 <= 50 && p3 <= 50, `${p2.toFixed(1)} · ${p3.toFixed(1)} ms`);
         if (rail.isOpen()) rail.close();
       }
-      { /* Ready to watch (Sonic's feature 2): on the picker's top, the episodes with the fewest new words; a row opens it */
+      { /* Ready to watch (Sonic's feature 2): on the picker's top, each show's next first (OPEN 72); a row opens it */
         if (rail.isOpen()) rail.close();
         await press(() => rail.picker());
         const P = rail._p, list = page.readyList();
@@ -546,8 +546,8 @@
         P.scroll.scrollTop = 0; P.scroll.dispatchEvent(new Event("scroll")); await new Promise((res) => requestAnimationFrame(() => res())); await settle();
         const head = P.rows.get("gr"), rows = list.map((_r, k) => P.rows.get("r" + k));
         ok("…its header says Ready to watch", !!head && head.textContent === "Ready to watch", head ? head.textContent : "none");
-        const said = rows.map((el, k) => { const n = list[k][1], t = el ? el.querySelector(".r").textContent : ""; return n === 0 ? /^ready/.test(t) : new RegExp(`^${n} new word${n === 1 ? "" : "s"} · `).test(t); });
-        ok("…a row with none left says ready, another its new words and % known", rows.every(Boolean) && said.every(Boolean), said.join(" "));
+        const said = rows.map((el, k) => { const n = list[k][1], t = el ? el.querySelector(".r").textContent : ""; return n === 0 ? /^ready/.test(t) : new RegExp(`^${n} to learn · `).test(t); });
+        ok("…a row with none left says ready, another its words to learn and % known", rows.every(Boolean) && said.every(Boolean), said.join(" "));
         const [i0] = list[list.length - 1];
         r = await press(() => rows[rows.length - 1].click());
         ok("…and a click on a row opens that episode, the picker closed", J.S.ep === i0 && !rail.isOpen(), `${J.S.ep} vs ${i0}`);

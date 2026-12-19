@@ -117,7 +117,8 @@ def opened(tmp_path):
     try:
         yield d
     finally:
-        d.stop()
+        door.stop()     # (the module's: `d.stop()` left `door.current()` a stopped door with its port, and a later
+                        # test's wait for the window's door took it at once: refused, tests/FLAKES.md)
 
 
 @needs_edge

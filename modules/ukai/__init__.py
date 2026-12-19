@@ -41,7 +41,7 @@ has checked the address, the extension's Origin and the paired token before a ro
   (`youtube.put_back_route`); the stats' answer for such a video says `can_put_back`, so Ukai offers it instead of Send.
 - v10, the score before Send (UKAI-SCORE; `score.py`), paired: `POST /v1/score/<site>/<id>` (the lines Ukai holds or
   the player loaded, or none: YouTube's caption text fetched by the downloader, under its tick, once a video a day, 20
-  a day) -> {"pct", "band", "new", "new_words", "new_more", "new_list", "lines", "study", …} — New arrivals' own estimate of a
+  a day) -> {"pct", "band", "new", "new_words", "new_more", "new_list", "new_list_more", "lines", "study", …} — New arrivals' own estimate of a
   video **not** in the library, as if first in NOW (nothing added, placed or counted into a Generate) — or `pending`
   while the worker starts or the fetch runs; `GET` the same path, the kept answer. `POST /v1/study/<site>/<id>`
   (`study.py`): ▶ *Study this now*, the journey's own page on that one title, opened in the browser (also for a
@@ -51,7 +51,7 @@ has checked the address, the extension's Origin and the paired token before a ro
   locally beside the store for a later immersion time (`watch_log.py`): never shown yet, never sent anywhere.
 - v4, the episode line (UKAI-STATS; `stats.py`), paired: `GET /v1/stats/<site>/<id>` (`netflix`, `disneyplus`,
   `youtube`) -> {"in_library", "language", and when in: "pct", "band", "score", "new", "new_words", "new_more",
-  "new_list" (every word with its reading: the popup's *N new ›*, UKAI-POPUP), "young_words", "young_more", "cards", "fresh", "why"}: the figures Surasura's own rows show for that video, read from
+  "new_list" / "new_list_more" (every word with its reading: the popup's *N new ›*, UKAI-POPUP), "young_words", "young_more", "cards", "fresh", "why"}: the figures Surasura's own rows show for that video, read from
   the window's numbers (never counted again); no library open: 503 *busy* (Ukai shows nothing). A video in Removed
   (any site): the same figures with `in_library` false and `removed` true. In New arrivals (UKAI-YT-AUTO-5): the %
   and *N new* New arrivals' own estimate worked out, with `arrival` true; `pending` "counting" while that estimate

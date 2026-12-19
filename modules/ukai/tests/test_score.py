@@ -103,6 +103,17 @@ def test_the_line_is_the_estimates_figures_the_words_most_used_first(held, langu
     assert [pair[0] for pair in got["new_list"][:stats.SHOWN]] == got["new_words"]
 
 
+def test_the_popups_list_past_200_counts_the_rest(held):
+    """UKAI-POPUP: a video with 230 new words lists 200 with their readings and counts 30 more (`new_list` +
+    `new_list_more` == `new`), the ten of `new_words` first."""
+    words = [[f"語{n}", f"ゴ{n}"] for n in range(230)]
+    held["worker"] = Worker(estimate(words, [1] * 230))
+    got = held["post"]("netflix", "1", body("ja"))
+    assert got["new"] == 230 and len(got["new_list"]) == stats.LISTED == 200 and got["new_list_more"] == 30
+    assert got["new_list"][:3] == [["語0", "ゴ0"], ["語1", "ゴ1"], ["語2", "ゴ2"]]
+    assert [w for w, _r in got["new_list"][:stats.SHOWN]] == got["new_words"]
+
+
 def test_a_list_longer_than_the_count_is_trimmed_to_the_count_never_the_count_to_the_list(held):
     held["worker"] = Worker(estimate([["a", "a"], ["b", "b"], ["c", "c"]], [1, 2, 3], n_new=2))
     got = held["post"]("netflix", "1", body("ja"))

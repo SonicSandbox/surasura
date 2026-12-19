@@ -42,7 +42,7 @@
 
   doc.addEventListener('mouseover', (e) => {
     const el = target(e);
-    if (!el && owner && !owner.isConnected) hide(); // its ? was redrawn away under the mouse
+    if (!el && owner && (!owner.isConnected || owner.offsetParent === null)) hide(); // its ? redrawn away or hidden under the mouse
     if (!el || el === owner) return;
     clearTimeout(timer);
     timer = setTimeout(() => show(el), Date.now() - lastHide < 500 ? 60 : 380);

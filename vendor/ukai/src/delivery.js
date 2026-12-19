@@ -234,7 +234,7 @@
     return { status: 'waiting' };
   }
 
-  // -> {status: added|exists|offline|busy|badtoken|rejected, why?, item?}
+  // -> {status: added|exists|offline|busy|badtoken|rejected, why?, item?, tier?} (`tier`: where it went, since v12)
   async function post(payload, token, fetchFn) {
     const d = await door(fetchFn);
     if (!d) return { status: 'offline' };
@@ -253,7 +253,9 @@
     if (r.status === 503) return { status: 'busy' };
     let j = null;
     try { j = await r.json(); } catch (e) { /* ignore */ }
-    if (r.status === 200 && j && j.ok) return { status: j.added ? 'added' : 'exists', item: j.item };
+    if (r.status === 200 && j && j.ok) {
+      return Object.assign({ status: j.added ? 'added' : 'exists', item: j.item }, typeof j.tier === 'string' ? { tier: j.tier } : {});
+    }
     if (r.status >= 500) return { status: 'busy' };
     return { status: 'rejected', why: (j && j.why) || 'HTTP ' + r.status };
   }
@@ -472,7 +474,8 @@
   // in his Removed and nothing ran)
   // `captions` (CONTRACT.md v11, UKAI-CAPTIONS; src/yt_captions.js forSend): the page's own captions for the one video,
   // sent beside its link so Surasura writes the transcript with no download -> also {added, from: 'captions', asr, hear,
-  // in}. A body Surasura can't take (400) goes again once as the link alone: today's route.
+  // in}. A body Surasura can't take (400) goes again once as the link alone: today's route. `held` (v12): YouTube's
+  // wait is on, Surasura kept the link and sends it by itself once it ends. A 409's `kind` ('held': that wait, v12).
   async function postYoutube(token, urls, fetchFn, auto, captions) {
     const d = await door(fetchFn);
     if (!d) return { status: 'offline' };
@@ -498,10 +501,13 @@
     if (r.status === 200 && j && j.ok) {
       return Object.assign({ status: 'ok', queued: j.queued }, auto ? { removed: j.removed === true } : {},
         j.from === 'captions' ? { from: 'captions', added: j.added, asr: j.asr === true, hear: j.hear === true } : {},
-        j.in === true ? { in: true } : {});
+        j.in === true ? { in: true } : {}, j.held === true ? { held: true } : {});
     }
     // `risk`: only the downloader's risk tick is missing (v8): the popup offers that tick in place
-    if (r.status === 409) return { status: 'refused', why: (j && j.why) || 'Surasura said no', risk: !!(j && j.kind === 'risk') };
+    if (r.status === 409) {
+      return { status: 'refused', why: (j && j.why) || 'Surasura said no', risk: !!(j && j.kind === 'risk'),
+        kind: j && typeof j.kind === 'string' ? j.kind : null };
+    }
     return { status: 'rejected', why: (j && j.why) || 'HTTP ' + r.status, code: r.status };
   }
 
@@ -509,7 +515,7 @@
   // pairing; Ukai keeps no copy. `ticked` undefined: read it; true / false: set it.
   // -> {status: 'ok', ticked, words, tip, note, why} (the downloader's own words, `note` its line of what the OK lets
   //    through; `why`: why a send would still be refused, or
-  //    null) | {status: 'refused', why} (409: no downloader) | busy | offline | badtoken | unsupported (an older Surasura)
+  //    null; `hold` (v12): YouTube's wait, {until, tip} — the popup's one ⏳ mark — or null) | {status: 'refused', why} (409: no downloader) | busy | offline | badtoken | unsupported (an older Surasura)
   async function youtubeRisk(token, fetchFn, ticked) {
     const d = await door(fetchFn);
     if (!d) return { status: 'offline' };
@@ -530,7 +536,8 @@
     try { j = await bounded(r.json(), STATS_MS, 'late'); } catch (e) { /* ignore */ }
     if (r.status === 200 && j && j.ok && typeof j.ticked === 'boolean' && typeof j.words === 'string') {
       return { status: 'ok', ticked: j.ticked, words: j.words, tip: typeof j.tip === 'string' ? j.tip : '',
-        note: typeof j.note === 'string' ? j.note : '', why: typeof j.why === 'string' ? j.why : null };
+        note: typeof j.note === 'string' ? j.note : '', why: typeof j.why === 'string' ? j.why : null,
+        hold: j.hold && typeof j.hold.tip === 'string' && j.hold.tip ? { until: j.hold.until, tip: j.hold.tip } : null };
     }
     if (r.status === 409) return { status: 'refused', why: (j && j.why) || 'Surasura said no' };
     return { status: 'busy' };
@@ -561,6 +568,32 @@
     if (r.status >= 500) return { status: 'busy' };
     return { status: 'rejected', why: (j && j.why) || 'HTTP ' + r.status };
   }
+
+  // ✓ Known from the popup's words (CONTRACT.md v12, POST /v1/words/mark and /v1/words/undo): the journey page's own
+  // marks, written as Surasura's word card writes them. -> {status: 'ok', undo_id} (mark) / {status: 'ok'} (undo) |
+  // {status: 'refused', why} | busy | offline | badtoken | unsupported (an older Surasura)
+  async function wordsCall(token, route, body, fetchFn) {
+    const d = await door(fetchFn);
+    if (!d) return { status: 'offline' };
+    let r;
+    try {
+      r = await bounded(fetchFn(d.url + route, { method: 'POST', headers: hdr(token, { 'Content-Type': 'application/json' }), body: JSON.stringify(Object.assign({ schema: 1 }, body)) }), STATS_MS, 'late');
+    } catch (e) {
+      if (e && e.message === 'late') return { status: 'busy' };
+      await losePort(d.port);
+      return { status: 'offline' };
+    }
+    if (r.status === 401) { await forgetToken(token); return { status: 'badtoken' }; }
+    if (r.status === 404) return { status: 'unsupported' };
+    if (r.status === 503) return { status: 'busy' };
+    let j = null;
+    try { j = await bounded(r.json(), STATS_MS, 'late'); } catch (e) { /* ignore */ }
+    if (r.status === 200 && j && j.ok) return Object.assign({ status: 'ok' }, typeof j.undo_id === 'string' ? { undo_id: j.undo_id } : {});
+    if (r.status >= 500) return { status: 'busy' };
+    return { status: 'refused', why: (j && j.why) || 'Surasura said no' };
+  }
+  const markWord = (token, lang, word, fetchFn) => wordsCall(token, '/v1/words/mark', { lang, word, mark: 'known' }, fetchFn);
+  const undoMark = (token, lang, undoId, fetchFn) => wordsCall(token, '/v1/words/undo', { lang, undo_id: undoId }, fetchFn);
 
   // The one report when he leaves a video Ukai follows (CONTRACT.md v5, POST /v1/youtube/watched):
   // `report` {schema: 1, video, seconds, ended} -> {status: 'ok', removed, put_back, why} | busy (503: its transcript still coming,
@@ -673,7 +706,7 @@
     return r;
   }
 
-  const api = { WAITS, PORTS, HELLO_MS, JOBS_MS, bounded, keptPort, keepPort, hello, forgetToken, pairAsk, pairClaim, post, deliver, flush, keyOf, fitQueue, byteSize, MAX_QUEUE_BYTES, buildPayload, getJobs, STATS_MS, getStats, postClip, postDone, postYoutube, youtubeRisk, putBack, postWatched, postWatchLog, SYNC,
+  const api = { WAITS, PORTS, HELLO_MS, JOBS_MS, bounded, keptPort, keepPort, hello, forgetToken, pairAsk, pairClaim, post, deliver, flush, keyOf, fitQueue, byteSize, MAX_QUEUE_BYTES, buildPayload, getJobs, STATS_MS, getStats, postClip, postDone, postYoutube, youtubeRisk, putBack, markWord, undoMark, postWatched, postWatchLog, SYNC,
     SCORE_MS, postScore, getScore, postStudy, untilDone, PENDING_EVERY, PENDING_MAX };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SurasuraDelivery = api;

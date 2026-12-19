@@ -2007,12 +2007,16 @@ function restoreView() {
 /* ▶'s banner (SCOPE): the title, where it stands, and 🃏 (the door's `study/cards`: Send when not in, then first in
    NOW), shown once hello lists its route. Words PROVISIONAL */
 let SCOPE_CARDS = "";                                  // "" · "send" (in flight) · "done"
+/* (FRICTION-UKAI W9) where it stands: its tier, named as the library names it; Finished offers no *Put it first in NOW*
+   (that press would undo his finish) */
+const SCOPE_TIER = { now: "NOW", soon: "Soon", goal: "6+ Months", graduated: "🏁 Finished", arrivals: "🆕 New arrivals" };
 function scopeHtml() {
   const s = SCOPE, q = s.exact === false ? "~" : "", inl = !!s.in_library;
   const n = Number.isFinite(s.new) ? s.new : Number.isFinite(s.words) ? s.words : null;
-  const line = [esc(s.site_name || s.site || ""), inl ? "In your journey" : "not in your library",
+  const where = inl ? (SCOPE_TIER[s.tier] || "In your journey") : "not in your library";
+  const line = [esc(s.site_name || s.site || ""), where,
     n != null ? `${q}${n} new` : "", Number.isFinite(s.pct) ? `${q}${Math.round(s.pct)}% known` : ""].filter(Boolean).join(" · ");
-  const can = D.routes != null && built("study/cards") && typeof s.video === "string" && !!s.video && !!s.site;
+  const can = D.routes != null && built("study/cards") && typeof s.video === "string" && !!s.video && !!s.site && s.tier !== "graduated";
   const tip = inl ? "Puts it first in NOW. Undo in Surasura." : "Sends it to Surasura and puts it first in NOW. Connect makes its cards from there. Undo in Surasura.";
   const act = SCOPE_CARDS === "done" ? `<span class="done">✓ First in NOW · cards coming</span>`
     : can ? `<button class="btn go ${SCOPE_CARDS === "send" ? "wait" : ""}" data-scope="cards" data-tip="${esc(tip)}" ${SCOPE_CARDS === "send" ? "disabled" : ""}>${inl ? "Put it first in NOW" : "🃏 Make its cards"}</button><span class="q" data-tip="${esc(tip)}" aria-label="${esc(tip)}">?</span>` : "";

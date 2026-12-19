@@ -19,6 +19,7 @@ import os
 import shutil
 import socket
 import types
+from types import SimpleNamespace
 
 import pytest
 
@@ -567,7 +568,106 @@ def test_an_arrivals_line_with_no_estimate_here_or_a_stale_plan_shows_no_figure(
     assert got["in_library"] and got["pct"] is None and got["new"] is None and "pending" not in got
     stale = at(plan=os.path.join(run.root, "no-plan-here.json.gz"))
     got = stats.stats(stale, "youtube", AUTO, arrivals=lambda _i: (10, 20, 5, None))
-    assert not got["fresh"] and got["pct"] is None and got["new"] is None and "arrival" not in got
+    # FRICTION-UKAI W2: % known is order-free (the estimate's own count): shown with the plan stale, as the window
+    # keeps painting it; only *N new* waits for a plan it can follow
+    assert not got["fresh"] and got["pct"] == 50 and got["new"] is None and got["tier"] == stats.ARRIVALS
+
+
+class _NoRow:
+    """The numbers with no row for any item (a Finished title the last Generate never counted)."""
+    def __call__(self):
+        return 7, {}
+
+    def why(self):
+        return None
+
+    def words(self, _ids):
+        return SimpleNamespace(new=[], kept=False)
+
+
+class _Estimator:
+    """The warm worker's `estimate`, its answer handed back by the test (`tell`)."""
+    def __init__(self, fail=False):
+        self.asked, self.fail = [], fail
+
+    def estimate(self, path, placed, callback=None, pressed=False):
+        if self.fail:
+            raise RuntimeError("the worker is gone")
+        self.asked.append((path, pressed))
+        self.callback = callback
+
+    def tell(self, answer):
+        self.callback(answer)
+
+
+def test_a_finished_title_the_plan_never_counted_shows_new_arrivals_estimate_of_its_own_file(run, at, monkeypatch):
+    """W1 (Sonic: "even if i finished it i want to see how it stacks"): Generate never counts Finished, so a title
+    finished from New arrivals had no %. Its figure is now the warm worker's estimate of its own file — *counting*
+    until it comes, asked once (kept by file, change and the numbers' version), its *N new* none (out of the order).
+    A failed answer: no figure and no *counting*; no worker here: as before."""
+    monkeypatch.setattr(stats, "_FINISHED", stats.OrderedDict())
+    store = ls.open_store(run.language, run.data_dir, run.uf)
+    try:
+        tier = store.item(run.yt)["tier"]
+        store.move([run.yt], "graduated")
+    finally:
+        store.close()
+    try:
+        w = at()
+        plain = SimpleNamespace(language=w.language, opener=w.opener, numbers=_NoRow())
+        client = _Estimator()
+        got = stats.stats(plain, "youtube", YT, client=client)
+        assert (got["in_library"], got["pct"], got["pending"], got["tier"]) == (True, None, stats.COUNTING, "graduated")
+        assert client.asked == [(_path(run, run.yt), True)]
+        got = stats.stats(plain, "youtube", YT, client=client)      # (asked again before the answer: still counting)
+        assert (got["pct"], got["pending"]) == (None, stats.COUNTING) and len(client.asked) == 1
+        client.tell({"known": 30, "counted": 40, "ks": None})
+        got = stats.stats(plain, "youtube", YT, client=client)
+        assert (got["pct"], got["new"], got["band"]) == (75, None, view_rows.pct_tone(75.0)) and "pending" not in got
+        stats.stats(plain, "youtube", YT, client=client)
+        assert len(client.asked) == 1                       # (kept: never asked again for the same file)
+        path = _path(run, run.yt)                           # (the file changed: its figure is asked again)
+        st = os.stat(path)
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 2_000_000_000))
+        got = stats.stats(plain, "youtube", YT, client=client)
+        assert got["pending"] == stats.COUNTING and len(client.asked) == 2
+        monkeypatch.setattr(stats, "_FINISHED", stats.OrderedDict())
+        failed = _Estimator()
+        stats.stats(plain, "youtube", YT, client=failed)
+        failed.tell({"reason": "no-plan"})
+        got = stats.stats(plain, "youtube", YT, client=failed)
+        assert got["pct"] is None and "pending" not in got and len(failed.asked) == 1
+        monkeypatch.setattr(stats, "_FINISHED", stats.OrderedDict())
+        for absent in (None, _Estimator(fail=True)):           # (no worker, or one that can't be asked: today's line)
+            got = stats.stats(plain, "youtube", YT, client=absent)
+            assert got["pct"] is None and "pending" not in got
+        got = stats.stats(w, "youtube", YT, client=_Estimator())   # (the plan still holds it: its %, the worker unasked)
+        assert got["pct"] is not None and got["tier"] == "graduated"
+    finally:
+        store = ls.open_store(run.language, run.data_dir, run.uf)
+        try:
+            store.move([run.yt], tier)
+        finally:
+            store.close()
+
+
+def test_a_video_kept_through_youtubes_hold_says_it_is_on_its_way(run, at):
+    """FRICTION-UKAI: a video sent during YouTube's hold is kept for its end (`held.py`): its line is in Surasura
+    with *held*, never "Not in Surasura" (whose Send would keep it twice)."""
+    w = at()
+    other = "dQw4w9WgXcQ"
+    got = stats.stats(w, "youtube", other, kept=lambda v: v == other)
+    assert (got["in_library"], got["pending"], got["pct"]) == (True, stats.HELD, None)
+    assert stats.stats(w, "youtube", other, kept=lambda v: False) == {"in_library": False, "language": run.language}
+
+
+def test_since_says_the_percent_when_it_came_in_only_when_it_moved():
+    """ANTICIPATE (e): the ✓'s hover `↑ 71% → 88% since Nov 3` reads the 'added' snapshot (the % hover's own)."""
+    snap = {"known": 71, "counted": 100, "at": "2026-11-03T10:00:00"}
+    assert stats._since(snap, 88) == {"pct": 71, "day": "Nov 3"}
+    assert stats._since(snap, 71) is None                   # (not moved: nothing to say)
+    assert stats._since(dict(snap, counted=0), 88) is None and stats._since(None, 88) is None
+    assert stats._since(snap, None) is None and stats._since(dict(snap, at=None), 88) is None
 
 
 def test_while_an_automatic_adds_transcript_downloads_the_line_says_so(run, at):

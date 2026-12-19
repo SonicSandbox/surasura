@@ -1393,15 +1393,13 @@ def test_s3_ukais_video_youtube_turned_away_comes_in_by_itself_after_its_wait(ma
 
 
 def test_s3_a_run_with_no_wait_that_ends_by_itself_is_never_asked_again(main, short_wait, monkeypatch):
-    # why: a private video, no captions or the bot check's hold are never tried again by themselves (the bot check's
-    # steps lengthen when asked sooner)
+    # why: a private video (or no captions) stays so: never tried again by itself (the bot check's hold: below)
     calls = []
 
     def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, first_only=False,
                 new_only=False, hearing=None):
         calls.append(new_only)
         log("  ! could not read https://www.youtube.com/watch?v=lecture0001: the video is private or no longer there")
-        log(f"  ! {short_wait.words(short_wait.hold())}")
     monkeypatch.setattr(core, "extract", extract)
     ended = []
     yt.fetch_links(main, ["https://www.youtube.com/watch?v=lecture0001"], "ja", lambda _l: None,
@@ -1468,4 +1466,18 @@ def test_s3_a_video_wait_beside_the_bot_checks_hold_is_never_asked_again_by_itse
     yt.fetch_links(main, ["https://www.youtube.com/watch?v=lecture0001"], "ja", lambda _l: None,
                    lambda created, problems: ended.append(problems))
     assert wait_until(lambda: ended, 10)
+    assert not wait_until(lambda: len(calls) > 1, 1.5)
+
+
+def test_s3_the_windows_download_of_a_private_video_is_never_asked_again_by_itself(main, short_wait, monkeypatch):
+    # why (mutant P13b): only a wait that ends by itself is asked again; a private video stays so
+    calls = []
+
+    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, first_only=False,
+                new_only=False, hearing=None):
+        calls.append(new_only)
+        log(f"  ! could not read {VIDEO}: the video is private or no longer there")
+    monkeypatch.setattr(core, "extract", extract)
+    w = _start_download(main)
+    assert wait_until(lambda: w.running is None, 10)
     assert not wait_until(lambda: len(calls) > 1, 1.5)

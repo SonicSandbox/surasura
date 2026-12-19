@@ -258,15 +258,26 @@ def points():
         return list(_POINTS)
 
 
-def _form_at(tokens, form):
+def _form_at(tokens, form, where=None):
     """The token positions where `form` stands in one sentence's `tokens` (lemma, reading, surface, orth) — its pieces
-    in order, each one's tokens in a row, the earliest such places — or None."""
-    at, spots = 0, []
+    in order, each one's tokens in a row, the earliest such places — or None. `where`: {lemma: [positions, rising]}
+    of `tokens` (`_positions`), so a piece is tried only where its first lemma stands (the matcher's hot loop)."""
+    if where is None:
+        where = _positions(tokens)
+    at, spots, end = 0, [], len(tokens)
     for piece in form:
         n, found = len(piece), -1
-        for j in range(at, len(tokens) - n + 1):
-            if all(tokens[j + k][0] == lemma and (surface is None or tokens[j + k][2] == surface)
-                   for k, (lemma, surface) in enumerate(piece)):
+        for j in where.get(piece[0][0], ()):
+            if j < at:
+                continue
+            if j + n > end:
+                break
+            for k in range(n):
+                lemma, surface = piece[k]
+                tok = tokens[j + k]
+                if tok[0] != lemma or (surface is not None and tok[2] != surface):
+                    break
+            else:
                 found = j
                 break
         if found < 0:
@@ -276,6 +287,14 @@ def _form_at(tokens, form):
     return spots
 
 
+def _positions(tokens):
+    """{lemma: [its positions in `tokens`, rising]} — one pass a sentence, read by every form `_form_at` tries."""
+    where = {}
+    for j, tok in enumerate(tokens):
+        where.setdefault(tok[0], []).append(j)
+    return where
+
+
 def sentence_points(tokens, candidates):
     """{point index: sure} for one sentence: each of `candidates` ([`Point`], those whose lemmas the sentence holds)
     found in it in one of its forms — but never a point whose every token is a longer point's on this line (わけじゃない
@@ -283,19 +302,27 @@ def sentence_points(tokens, candidates):
     over 〜ものだ). `sure`: for a plain-word point, the point stands last but sentence-final grammar; True for the
     rest. Pure."""
     found = []
+    where = _positions(tokens)
     for point in candidates:
         best = None
         for form in point.forms:
-            spots = _form_at(tokens, form)
+            spots = _form_at(tokens, form, where)
             if spots is not None:
                 weight = (len(spots), sum(1 for piece in form for _l, s in piece if s is not None))
                 if best is None or weight > best[1]:
                     best = (frozenset(spots), weight)
         if best is not None:
             found.append((point, best[0], best[1]))
+    beaten = set()                  # heaviest first: only a heavier point can cover a lighter one's tokens
+    heavy = sorted(found, key=lambda f: f[2], reverse=True)
+    for i, (point, spots, weight) in enumerate(heavy):
+        for _o, s, w in heavy[:i]:
+            if w > weight and spots <= s:
+                beaten.add(point.index)
+                break
     out = {}
     for point, spots, weight in found:
-        if any(o is not point and spots <= s and w > weight for o, s, w in found):
+        if point.index in beaten:
             continue
         sure = True
         if point.plain:

@@ -1797,14 +1797,15 @@ def test_quit_lets_the_claim_go_before_the_stores_close_and_never_waits_on_a_hun
     assert took < 3.0
 
 
-def test_main_hands_its_claim_to_the_quit_before_the_stores_close_trigger(qapp, monkeypatch):
+@pytest.mark.parametrize("restart", [False, True])
+def test_main_hands_its_claim_to_the_quit_before_the_stores_close_trigger(qapp, monkeypatch, restart):
     """Main's order: `main` gives its single-instance claim to `shutdown`, which lets it go once the settings are
     written and before the store's close trigger (seconds at 100k items) — so a start meanwhile opens its window
     instead of giving up after `WAIT_FOR_FIRST_S` with none."""
     import sys
     from app import path_utils
     from app.qt import single
-    made, free = [], []
+    made, free, installs = [], [], []
 
     class Claim(single.SingleInstance):
         def __init__(self, *a, **k):
@@ -1812,7 +1813,8 @@ def test_main_hands_its_claim_to_the_quit_before_the_stores_close_trigger(qapp, 
             made.append(self)
 
     class QuittingServices:
-        def shutdown(self, timeout=2.0, release=None):
+        def shutdown(self, timeout=2.0, release=None, install=True):
+            installs.append(install)                        # BETA-AUTO: a close (no *Restart now*) may put a 🔥 in
             if release is not None:
                 release()                                   # the settings written: the claim goes here
             lock = path_utils.try_lock(made[0].lock_file)   # the store's close trigger: what a new start takes
@@ -1823,7 +1825,8 @@ def test_main_hands_its_claim_to_the_quit_before_the_stores_close_trigger(qapp, 
             pass
 
     class Window:
-        restart_asked = False                           # as the real window: no *Restart now* asked (text size)
+        restart_asked = restart                         # as the real window: *Restart now* asked or not (text size)
+        restart_move = False
 
         class first_frame:
             @staticmethod
@@ -1839,6 +1842,7 @@ def test_main_hands_its_claim_to_the_quit_before_the_stores_close_trigger(qapp, 
     monkeypatch.setattr(shell, "open_window", lambda app, services: Window())
     monkeypatch.setattr(shell, "connect_instance", lambda window, instance: None)
     monkeypatch.setattr(QApplication, "exec", lambda self: 0)
+    monkeypatch.setattr(shell, "relaunch", lambda argv, move=False: None)
     monkeypatch.delenv("SURASURA_SHELL_PROBE", raising=False)
     monkeypatch.delenv("SURASURA_HUD", raising=False)
     hook, interval = sys.excepthook, sys.getswitchinterval()
@@ -1849,6 +1853,7 @@ def test_main_hands_its_claim_to_the_quit_before_the_stores_close_trigger(qapp, 
         for claim in made:
             claim.release()
     assert len(made) == 1 and free == [True]
+    assert installs == [not restart]                    # BETA-AUTO: a close may put a 🔥 preview in, a restart never
 
 
 def test_junbans_line_and_the_update_that_landed_are_said_once(world, monkeypatch):

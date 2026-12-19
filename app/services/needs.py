@@ -183,9 +183,11 @@ GENERATE_ACTIONS = ("generate_again", "report")      # Kantan-B1 (A1): a failed 
 # (the window's `NeedsYou._do_play_timing`)
 CONNECT_ACTIONS = {"not-timed": ("check_again", "play_timing", "change_video", "mine_anyway"),
                    "no-pairing": ("ask_hato",),
-                   "repick": ("open_logs",),
+                   # FRICTION-SETTINGS (UXDEBT-CONNECT 11, PROVISIONAL): *Report a problem* first, its line written
+                   # in (as a failed Generate's, GENERATE_ACTIONS), then the logs
+                   "repick": ("report", "open_logs"),
                    # Mattias #5: a part Anki Miner stopped on twice — *Try again* (the rows' own ask, `mine_actions`)
-                   "mine-failed": ("try_again", "open_logs"), "error": ("open_logs",),
+                   "mine-failed": ("try_again", "open_logs"), "error": ("report", "open_logs"),
                    # Michi-RM3: words Anki refused alone — *Skip this word* (`connect.actions.skip_refused`). Kantan-B2
                    # (AUDIT B5, Sonic's yes): never *Try again* — Anki refused them for good (not transient), so a try
                    # fails the same way (#ZHFKV0: 24 of them); the row's own *Try again* stays for the part
@@ -486,7 +488,17 @@ REASON_AT = 3                       # cards of one reason that bring its line (t
 # the cards whose own two answers both end them: no ⋯ (its *Not now* would say the same as their own)
 NO_LATER = frozenset((FIRST_CARDS, KNOWN_OFFER, BACKLOG_SHOWS, MINER_UPDATE,   # (Michi-U: the rows' tip points here)
                       DECK_STRAYS, MORE_CARDS, VOICE_SETUP, CARD_SOUND, GREEN_OFFER, AUTO_MOVED,
-                      SWAP_MEND, SPOILER_OFFER))  # (SWAP-KEEP s4: asked once; its ✕ is the *no*)
+                      SWAP_MEND, SPOILER_OFFER,   # (SWAP-KEEP s4: asked once; its ✕ is the *no*)
+                      # FRICTION-SETTINGS (UXDEBT-CONNECT 2): cards that only report something done — *Stop asking*
+                      # asks nothing there, *Not now* hid a done thing until tomorrow: both said what *OK* says
+                      SWAPPED, SWAP_WAITS, TIDIED))
+
+
+def later_offered(entry):
+    """Does `entry`'s ⋯ offer *Not now* · *Stop asking*? Never on a `NO_LATER` card, nor on Connect's (UXDEBT-CONNECT
+    3: their ✕ *Dismiss* is the one way off — *Stop asking* repeated it, and a second *Not now* beside the speech
+    model's own meant the opposite)."""
+    return entry.kind not in NO_LATER and not (entry.data or {}).get("connect")
 
 
 # --- small pieces ---------------------------------------------------------------------------------------------------- #

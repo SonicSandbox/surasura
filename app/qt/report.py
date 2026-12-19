@@ -1365,10 +1365,12 @@ class ReportWindow(SecondaryWindow):
                                           strings.REPORT_ZIP_SAVES_TIP),
                                          (self.show_button, strings.REPORT_SHOW_TIP, strings.REPORT_SHOW_NONE_TIP,
                                           strings.REPORT_SHOW_SAVES_TIP)):
-            on = (bool(self.reports) or bool(self.flag_count) or self.save_button.isEnabled()) and not held
+            # FRICTION-SETTINGS (UXDEBT-CONNECT 9): swaps or cards not wanted alone are a zip too (`_waits`), as the
+            # ? and *Send report* say — never "write first" for them
+            on = (bool(self.reports) or self._waits() or self.save_button.isEnabled()) and not held
             if button.isEnabled() != on:
                 button.setEnabled(on)
-            words = saves if typed else tip if self.reports or self.flag_count else none
+            words = saves if typed else tip if self.reports or self._waits() else none
             if button.toolTip() != words:
                 button.setToolTip(words)
 

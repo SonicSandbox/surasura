@@ -211,6 +211,11 @@ def _road(road):
     return lambda settings, language, ctx: known_road(settings, language, ctx) == road
 
 
+def _capped(settings, language, ctx):
+    """*Keep up to* sets a limit in this language (0: none, where Tidy never acts: `tidy.over`)."""
+    return settings_values.cap_of(plain(value_of(settings, "connect_backlog_cap")), language) > 0
+
+
 def _anki_set_up(settings, language, ctx):
     """2.4's rule (`main.anki_sync_is_set_up`): decks chosen for any language."""
     decks = _get(settings, "anki_sync_decks")
@@ -317,7 +322,8 @@ _YOUTUBE = _module("modules.youtube_downloader")
 # "ukai_paired", `SettingsPage.set_ukai_paired`: before, nothing acts on them); the short watch only while Ukai's YouTube
 # add isn't Off here (it acts only on the videos Ukai added by itself)
 _UKAI_PAIRED = _all(_module("ukai_on"), _module("ukai_paired"))
-_UKAI_SHORT_WATCH = _all(_UKAI_PAIRED, lambda settings, language, ctx: value_of(settings, "ukai_youtube_add") != "off")
+_UKAI_SHORT_WATCH = _all(_UKAI_PAIRED, _ja,
+                         lambda settings, language, ctx: value_of(settings, "ukai_youtube_add") != "off")
 # Row 13 (laptop fixes): a tool's rows wait until the page's look finds it. *Make cards for me* by the one answer the
 # wizard, *Needs you* and Anki Miner's card share (`services.tools_found.make_cards_shown`, B2-7): Anki Miner found, or
 # the switch on already (its way off; the switch's own value, `connect_enabled`); without Anki Miner and off, one line
@@ -591,13 +597,10 @@ ROWS = (
          bounds=(0, 5000)),
     # SETTINGS-PASS (3.0.22, PROVISIONAL words): *While cards are made* — how hard Anki Miner works, one choice for what
     # *Clips cut at once* and App › Beta's *Run Anki Miner at low priority* asked (`settings_manager.card_pace`)
-    _row("connect_card_pace", "ahead", "choice", ("connect_card_pace",), options=settings_manager.CARD_PACES, adv=True,
-         when=_CONNECT),
     _row("new_cards_from", "ahead", "custom", adv=True),        # Kyou-A: the library's option, a switch the store draws
     # Q29: *Your own cards first* — and, under it, the tag that marks them (it keeps them from being suspended either
     # way, so it is never greyed). S12 (Sonic 2026-12-16): one switch, on — On writes False (first), Off True (`FLIPPED`)
     _row("junban_order_all", "ahead", "toggle", ("junban_order_all",), adv=True, when=_all(_CONNECT, _JUNBAN)),
-    _row("junban_own_tag", "ahead", "text", ("junban_own_tag",), adv=True, sub=True, when=_all(_CONNECT, _JUNBAN)),
     _row("connect_trust_timing", "ahead", "toggle", ("connect_trust_timing",), adv=True, when=_CONNECT),
     # Michi-T1 (Sonic 2026-11-17; PROVISIONAL words): every episode's audio heard before its cards, in the fold
     _row("connect_spot_every_episode", "ahead", "toggle", ("connect_spot_every_episode",), adv=True, when=_CONNECT),
@@ -609,10 +612,10 @@ ROWS = (
     # SETTINGS-PASS: *Videos kept elsewhere* (only card clips and pictures read it, `connect/videos.py`)
     _row("connect_video_folders", "ahead", "list", ("connect_video_folders",), adv=True, when=_CONNECT),
     _row("automation", "ahead", "toggle", ("logic.automation",), adv=True),
-    _row("anki_sync_delay_min", "ahead", "select", ("anki_sync_delay_min",), adv=True),
-    _row("connect_tidy", "ahead", "action", adv=True, when=_CONNECT),      # Kyou-SH2: *Tidy now* (PROVISIONAL)
+    # Kyou-SH2: *Tidy now* (PROVISIONAL) — FRICTION-SETTINGS (UXDEBT-CONNECT 13): only while *Keep up to* sets a limit
+    # (0 is none: `tidy.over` never acts then, so the button could only say "nothing to tidy")
+    _row("connect_tidy", "ahead", "action", adv=True, when=_all(_CONNECT, _capped)),
     _row("connect_remake", "ahead", "action", adv=True, when=_CONNECT),    # REMAKE: *Make my new cards again…*
-    _row("anki_connect_url", "ahead", "text", ("anki_connect_url",), adv=True),
 
     # ── flags: *In Anki, how do you tell Surasura?* ───────────────────────────────────────────────────────────────── #
     # Mado-LT (3.0.18; WL mock 04, PROVISIONAL words): the three moves, one formula each: the move = what you do to its
@@ -629,8 +632,10 @@ ROWS = (
     _row("loop_ignore_flag", "flags", "select", ("loop_ignore_flag",), options=MOVE_FLAGS, when=_CONNECT),
     # S10 (r7): Swap, Ignore, then *I know it* — each drawn by `settings_ch_flags` (a seven-flag picker; Suspended ·
     # Marked + ＋ flag), the rows keeping their kinds
+    # FRICTION-SETTINGS (UXDEBT-CONNECT 12): only on the Anki road — its picks are read only in the decks chosen there
+    # (the known-words sync's, and Connect's signal in the same decks: `anki_sync.read_known_signal`)
     _row("known_from_anki", "flags", "tablets", ("known_from_anki",),
-         options=tuple(term for term, _label in settings_values.KNOWN)),
+         options=tuple(term for term, _label in settings_values.KNOWN), when=_road("anki")),
     # FS-2 (the full Swap, SCOPE § 4; PROVISIONAL words): what Swap gives the card — Swap's own setting (ROLES.md):
     # *Same card, new sentence* rewrites it in place, *A new card* is the simple Swap
     _row("swap_in_place", "flags", "choice", ("swap_in_place",), options=(True, False), adv=True, when=_CONNECT),
@@ -692,8 +697,9 @@ ROWS = (
          adv=True),
     _row("open_app_mode", "journey", "toggle", ("open_app_mode",), adv=True),
     _row("word_search_enabled", "journey", "toggle", ("word_search_enabled",), adv=True, when=_ja),  # Nadeshiko
-    _row("word_search_category", "journey", "choice", ("word_search_category",),
-         options=("all", "anime", "liveaction", "youtube"), adv=True, when=_ja),
+    _row("word_search_category", "journey", "choice", ("word_search_category",),     # FRICTION-SETTINGS: its switch's
+         options=("all", "anime", "liveaction", "youtube"), adv=True, sub=True,       # sub-row, shown while it is on
+         when=_all(_ja, _on("word_search_enabled"))),
     _row("line_player", "journey", "toggle", ("line_player",), adv=True),          # the journey's line player
     _row("anki_backlog_on_generate", "journey", "toggle", ("anki_backlog_on_generate",), adv=True, when=_anki_set_up),
 
@@ -741,7 +747,6 @@ ROWS = (
     _row("junban_auto_actions", "tools", "toggle", ("junban_auto_actions",), when=_JUNBAN_ON),
     _row("put_back", "tools", "door", when=_JUNBAN, door=("put-back",)),
     _row("anki_miner", "tools", "custom", ("connect_anki_miner_path",), group="apps"),                  # P8: Anki Miner's card
-    _row("connect_anki_miner_profile", "tools", "text", ("connect_anki_miner_profile",), sub=True, when=_CONNECT),
     _row("practice_ai", "tools", "custom"),                    # A6 (H9): Copy, per AI app, for the practice server
     _row("practice_keep_rounds", "tools", "toggle", ("practice_keep_rounds",), sub=True),    # A6: saved rounds
     # VOICE-SETUP (3.0.21, Sonic § 108 10; PROVISIONAL): *Card sound* — the AI voice's row, still BETA: its switch, the
@@ -765,10 +770,12 @@ ROWS = (
     # Train 146: in Ukai's panel (`settings_tools.ROWS_OF`; the revamp's seam), the three under → UKAI
     _row("ukai_badge", "tools", "choice", ("ukai_badge",), options=("ukai", "on", "off"), sub=True,
          when=_UKAI_PAIRED),
+    # FRICTION-SETTINGS (UXDEBT-WEB 13): the clips are Connect's cards' — with Connect off none ever waits
     _row("ukai_auto_record", "tools", "choice", ("ukai_auto_record",), options=("ukai", "on", "off"), sub=True,
-         when=_UKAI_PAIRED),
+         when=_all(_UKAI_PAIRED, _CONNECT)),
+    # FRICTION-SETTINGS (UXDEBT-WEB 10): the add fires only in a Japanese library (the door's NOT_JAPANESE)
     _row("ukai_youtube_add", "tools", "choice", ("ukai_youtube_add",), options=("ukai", "on", "off"), sub=True,
-         when=_UKAI_PAIRED),
+         when=_all(_UKAI_PAIRED, _ja)),
     _row("ukai_short_watch_minutes", "tools", "number", ("ukai_short_watch_minutes",), sub=True, bounds=(0, 60),
          when=_UKAI_SHORT_WATCH),
     _row("jimaku", "tools", "status", when=_never),            # row 13: hidden until hato hands its key over
@@ -881,6 +888,18 @@ _V3_NOT_SHOWN = dict({
 }, **{key: "Speak sentences left the journey (D15): the shelved Koe module's own" for key in (
     "enable_koe", "koe_voice", "koe_model", "koe_style", "koe_temperature", "koe_daily_cap")})
 NOT_SHOWN.update(_V3_NOT_SHOWN)
+# FRICTION-SETTINGS (2026-12-18, Sonic: "what we don't want is clutter in the UI and too many options to pick"): rows a
+# learner could only get wrong, or that already run by themselves — each key still read where it was
+NOT_SHOWN.update({
+    "anki_connect_url": "settings.json only (FRICTION-SETTINGS C11): AnkiConnect on 127.0.0.1 is the only address "
+                        "Surasura asks (`anki_connect` refuses any other); a port change stays possible there",
+    "anki_sync_delay_min": "settings.json only (FRICTION-SETTINGS C14): Anki's sync a minute after tomorrow's cards "
+                           "change is right for everyone",
+    "connect_anki_miner_profile": "settings.json only (FRICTION-SETTINGS C10): the profile Surasura makes itself "
+                                  "(`connect/setup`); a typing slip only sent cards elsewhere",
+    "connect_card_pace": "settings.json only (FRICTION-SETTINGS): automatic already — lighter on battery by itself",
+    "junban_own_tag": "settings.json only (FRICTION-SETTINGS): found by itself after the first card Connect makes",
+})
 # S2 (the chapters): three tunables with no place in a chapter, still read where they were
 NOT_SHOWN.update({
     "journey_settle_s": "settings.json only (S2): how long the journey waits for a quiet moment before Anki syncs",

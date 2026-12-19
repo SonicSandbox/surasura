@@ -1547,9 +1547,10 @@ ANKI_SENTENCES = ("This field holds sentences: every word in it counts as known.
                   "{field}.")                                       # a9r2: a word field holding sentences (⭐ lead)
 ANKI_SENTENCES_PLAIN = ("This field holds sentences: every word in it counts as known. For the card's own word, choose "
                         "the field that holds it.")
-ANKI_AUTO = "Sync automatically when Anki is running"
+# FRICTION-SETTINGS C4 (PROVISIONAL): the same two switches by the Settings page's names (`settings_strings.ROWS`)
+ANKI_AUTO = "Keep in sync while Anki is open"
 ANKI_AUTO_TIP = "Adds new known words by itself when Anki is open."
-ANKI_GENERATE = "Generate when Anki adds known words"
+ANKI_GENERATE = "Re-generate when new words come in"
 ANKI_GENERATE_TIP = "Re-generates by itself after new known words arrive."
 ANKI_KNOWN = "known words"
 ANKI_KNOWN_TIP = "Every word Surasura counts as known, from all your sources"
@@ -1781,7 +1782,8 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     "get_speech_model": ("Download it",
     "Anki Miner downloads its speech model (0.5 GB) into its own folder, then lines "
                                         "your books up with their audiobooks by itself"),
-    "no_speech_model": ("Not now", "Their cards are made without sentence audio. Surasura doesn't ask again"),
+    # FRICTION-SETTINGS (UXDEBT-CONNECT 3, PROVISIONAL): its name says what it does, as *Mine without audio* does
+    "no_speech_model": ("Without audio", "Their cards are made without sentence audio. Surasura doesn't ask again"),
     "keep_together": ("Keep them together", "Listen alongside: the book's cards come without sentence audio, and "
                                             "Surasura doesn't try to line them up again"),
     "separate_them": ("Separate them", "The audiobook becomes its own title again. Undo takes it back"),

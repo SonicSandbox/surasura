@@ -1036,7 +1036,7 @@ class NeedsYou(QObject):
                               "sound_count": _connect_callable("card_sound", "counted")}
         self.cards = page.cards
         self.cards.shown = self.available
-        self.cards.has_more = lambda e: e.kind not in service.NO_LATER
+        self.cards.has_more = service.later_offered
         self.cards.addon = self._addon
         self.cards.more.connect(self.more_menu)
         self.cards.adopt = lambda b, name, entry: qpress.adopt(b, self._press_key(name, entry, b.property("line")),
@@ -2217,7 +2217,7 @@ class NeedsYou(QObject):
     def more_entries(self, entry):
         """The ⋯'s entries for `entry` -> [name]: a card's *Not now* · *Stop asking*; a line for many's *Not now for
         all* (when it isn't one of its buttons) · *Stop asking for all*."""
-        if entry.kind in service.NO_LATER:
+        if not service.later_offered(entry):
             return []
         if entry.kind == service.BULK:
             return [n for n in ("later_all", "stop_all") if n not in entry.actions]

@@ -939,7 +939,7 @@ def test_every_row_section_choice_and_door_has_its_words():
         assert name in S.DOORS and all(S.DOORS[name]), name
     for section in catalog.SECTIONS:
         assert section.name == S.SECTIONS[section.id]
-    words = [w for entry in S.ROWS.values() for w in entry] + [S.LEVEL_READOUT]
+    words = [w for entry in S.ROWS.values() for w in entry]
     assert not any("% known" in w for w in words)
     assert all(len(catalog.options(catalog.ROW["level"], {}, "ja")) == 7 for _ in (0,))
 

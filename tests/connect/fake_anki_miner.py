@@ -21,6 +21,10 @@ What it does is read from the plan file named by FAKE_ANKI_MINER_PLAN (JSON; eve
      "forms": {"<word>": "<mined_form>"},                  # a word Anki Miner placed by another form
      "from_line": ["<word>"],                              # (word-from-line) made from its named line
      "filter": {"<word>": "duplicate-expression"},         # (filter-names) why a not_found word was dropped
+     "spellings": {"<word>": ["<another spelling>"]},      # KOTOBA-33: one dictionary entry's other spellings — the
+                                                           # merge keeps the one the episode's file writes first, so a
+                                                           # word another spelling comes before is not_found there
+                                                           # (filter duplicate-expression, mined_form that spelling)
      "ties": true,                                         # an .ass file's word made only on the event Anki Miner
                                                            # names (`line_start`: a tie's earlier one), else not_found
      "replay": {"<command>": {...}},                       # answer a command with a recorded verdict, as it is
@@ -293,6 +297,28 @@ def _on_named_line(episode, request, events):
     return any(w and w in line for w in (request.get("surface"), request["word"]))
 
 
+def _merged_into(episode, request, plan):
+    """KOTOBA-33 (plan "spellings"): Anki Miner's merge of the words that share one dictionary entry (3.13
+    `orchestration/episode_processor.py` `_phase2_collapse_duplicates`: the first in the file it is handed wins, and a
+    named word it removed is never made from its line) -> the spelling `request`'s word was merged into, or None. Its
+    other spellings (the plan's) are looked for in the episode's subtitle, line by line in the file's order: one
+    written on a line before the first line writing the word (its `surface`, else the word) wins."""
+    others = (plan.get("spellings") or {}).get(request["word"])
+    path = str(episode.get("subtitle_file") or "")
+    if not others or not path.lower().endswith((".srt", ".ass", ".ssa")):
+        return None
+    lines = [text for _start, _end, text in _srt_lines(path)] if path.lower().endswith(".srt") \
+        else [text for _start, text in _ass_events(path)]
+    own = [w for w in (request.get("surface"), request["word"]) if w]
+    for text in lines:
+        if any(w in text for w in own):
+            return None
+        first = next((o for o in others if o in text), None)
+        if first is not None:
+            return first
+    return None
+
+
 def _mine(argv, plan):
     how = plan.get("mine", "ok")
     if how == "busy":
@@ -376,6 +402,9 @@ def _mine(argv, plan):
                                  "message": "Cancelled.", "file": None})
                     break
             status = plan.get("statuses", {}).get(request["word"], "created")
+            merged = _merged_into(episode, request, plan) if status == "created" else None
+            if merged is not None:
+                status = "not_found"
             if plan.get("ties") and status == "created" and episode["run_id"] not in readings:
                 if episode["run_id"] not in ties:
                     ties[episode["run_id"]] = _ass_events(episode["subtitle_file"]) \
@@ -399,11 +428,13 @@ def _mine(argv, plan):
             if start is not None:
                 start += plan.get("shift", {}).get(request["word"], 0.0)
             form = plan.get("forms", {}).get(request["word"], request["word"])   # placed by its dictionary form
-            row = {"word": request["word"], "mined_form": form if status != "not_found" else None,
+            row = {"word": request["word"], "mined_form": form if status != "not_found" else merged,
                    "status": status, "note_id": note if status == "created" else None,
                    "media_missing": list((plan.get("media_missing") or {}).get(request["word"], ())),
                    "line_start": start if status != "not_found" else None, "sentence": None, "start": start,
-                   "end": None, "filter": plan.get("filter", {}).get(request["word"]) if status == "not_found" else None}
+                   "end": None, "filter": ("duplicate-expression" if merged is not None else
+                                                   plan.get("filter", {}).get(request["word"]) if status == "not_found"
+                                                   else None)}
             if episode["run_id"] in readings:
                 row.update(line_start=None, start=None, end=None, sentence=unit and unit["text"],
                            unit_index=unit and unit["index"], location=unit and unit["location"])

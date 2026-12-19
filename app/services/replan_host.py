@@ -63,7 +63,8 @@ def journey_pending(language):
     """The start's and a focus's look: the store's `journey_pending()` (the order moved since the last Generate), or the
     report isn't current (`analyzer.report_is_current`, the keeper's own report half: a stone with *Keep studying* on
     moves no `order_version`, so one marked just before a quit, or before the window's services were made, still shows
-    at the next start, JSW-A2) — False with no store. A worker's (the report half reads the settings and the marks)."""
+    at the next start, JSW-A2), or the list was written by another engine or plan format (`engine_moved`: the first start
+    after an update, FIRST-START) — False with no store. A worker's (the report half reads the settings and the marks)."""
     from app import library_store
     from app.path_utils import get_data_path, get_user_files_path
     store = library_store.open_store(language, get_data_path(language), get_user_files_path(language), role="window",
@@ -73,9 +74,32 @@ def journey_pending(language):
     with store:
         if store.journey_pending():
             return True
+    if engine_moved(language):
+        return True
     from app import analyzer, run_args, settings_manager
     args = run_args.analyzer_args(settings_manager.load_settings(strict=True), language)
     return not analyzer.report_is_current(args, language)
+
+
+def engine_moved(language):
+    """FIRST-START (Sonic's yes, 2026-12-18): the list was written by another engine or plan format — the first start
+    after every update (UPDATE-START's `stale: engine` / `stale: format`, read the same way: the plan's first line,
+    `plan_engine.check` asked of the header alone). The keeper then runs its one warm Generate by itself, as it does for
+    a moved order; before, the list showed *out of date* until a press. False with no plan, another language's, or one
+    that can't be read. A worker's."""
+    try:
+        from app import analyzer, plan_engine
+        from app.path_utils import get_user_file
+        import os
+        header = plan_engine.read_header(os.path.join(get_user_file("results"), analyzer.PLAN_FILE),
+                                         formats=plan_engine.FORMATS, whole=False)
+        if header is None or header.get("language") != language:
+            return False
+        light = plan_engine.Plan(header, [], [], [], [], None)
+        verdict = plan_engine.check(light, language, analyzer.engine_id(), None, None)
+        return verdict is not None and verdict[0] == "generate-first" and verdict[1] in ("format", "engine")
+    except Exception:
+        return False
 
 
 def _automation_on(settings, language):

@@ -3,8 +3,7 @@ journey page retired (J-RETIRE, Sonic 2026-11-23: "The old journey is done, we o
 
 - the render signature still carries each watched part's show and typed media (`analyzer._stones_fingerprint`): the
   journey page reads them, so a part moved to another show, or a show typed anew, re-draws it;
-- the window's fold says its range as the window's rows do (`view_rows.fold_label` / `range_text`);
-- `templates/web_app.html` keeps its fold code: the YouTube preview's page (`modules/youtube_downloader/preview.py`).
+- the window's fold says its range as the window's rows do (`view_rows.fold_label` / `range_text`).
 
 The old page's own fold (`static_html_generator._journey_folds`, `globalData.folds`, its sidebar) went with it; the
 journey page's watched runs are its own (journey v3).
@@ -19,9 +18,6 @@ from app import library_store as ls
 from app.services import view_rows
 from tests.test_library_store_support import LANGUAGES, migrated, roots
 
-TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "templates", "web_app.html")
-
-
 def _settings(language, **logic):
     settings = {"target_language": language}
     if logic:
@@ -32,22 +28,6 @@ def _settings(language, **logic):
 
 def _now_names(store):
     return [os.path.basename(e["physical_path"]) for e in store.schedule()[ls.TIERS["now"][0]]]
-
-
-def _template():
-    with open(TEMPLATE, encoding="utf-8") as f:
-        return f.read()
-
-
-def _function(source, name):
-    """The body of the template's `function name(...) { ... }`, by its braces."""
-    start = source.index(f"function {name}(")
-    i, depth = source.index("{", start), 0
-    for j in range(i, len(source)):
-        depth += {"{": 1, "}": -1}.get(source[j], 0)
-        if depth == 0:
-            return source[start:j + 1]
-    raise AssertionError(name)
 
 
 def _library(language, watch, episodes=6, keep=False, media=None):
@@ -89,15 +69,3 @@ def test_the_fold_says_its_range_as_the_windows_rows_do():
         "Parts 5–6 watched"
     assert view_rows.STRINGS["fold_watched"].format(range=view_rows.range_text("youtube", [], 4)) == "4 videos watched"
     assert view_rows.STRINGS["fold_watched"].format(range=view_rows.range_text(None, [1], 3)) == "3 episodes watched"
-
-
-def test_a_fold_is_re_filed_whole_when_a_parts_check_changes():
-    # why (a review find; the YouTube preview's page, web_app.html, keeps this code): un-✓ one part of a fold sitting in Completed — the fold goes back to its place whole (its part
-    # still to study again), never a part left under Completed; the last part ✓'d files the whole fold under Completed
-    move = _function(_template(), "moveTabToCompletedSection")
-    assert "tab.closest('.journey-fold')" in move and ".every(part => completedFiles.has(part.dataset.file))" in move
-    assert move.index("tab = fold;") < move.index("if (isCompleted) {")
-    first = _template()[_template().index("// Initial Load"):]
-    first = first[:first.index("}, 50);")]
-    assert first.index("!t.closest('.fold-body')") < first.index("tabs.find(t => !t.closest('#completed-section')) ||"), \
-        "nothing open to study: a part in an active fold before anything under Completed"

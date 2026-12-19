@@ -159,7 +159,8 @@ def test_a_picture_row_holds_no_setting_and_shows_nothing_until_its_chapter_file
 MERGED = {"update_check_enabled": "updates", "auto_update_enabled": "updates"}
 # rows new since the freeze, found by their own words (S11: *A new episode*) — exempt only where those words match
 ADDED = {"new_episode", "youtube_hear_auto",     # YT3: *Hear auto-captions*, found by its own words (anki miner)
-         "swap_not_ours"}                         # SWAP-KEEP: *Cards Surasura didn't make* (its ✎: the sentence)
+         "swap_not_ours",                         # SWAP-KEEP: *Cards Surasura didn't make* (its ✎: the sentence)
+         "update_test_versions"}                  # BETA-CHANNEL: *🧪 Test versions*, found by its own words (updates)
 
 
 def _own_words(row_id, settings, language):

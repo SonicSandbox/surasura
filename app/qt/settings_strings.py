@@ -812,7 +812,7 @@ ROWS = {
     # BETA-CHANNEL (PROVISIONAL words, the spec's § 3.5)
     "update_test_versions": ("🧪 Test versions", "New versions a few days early. ↩ Back is one press.",
                              "Get test versions of Surasura before everyone else",
-                             "test versions beta pre-release early updates back go back channel"),
+                             "test versions beta pre-release early updates back go back"),
     "telemetry_enabled": ("Anonymous usage counts", "No words, files or content — ever",
                           "Send anonymous usage counts", "telemetry anonymous usage"),
     # a9.1: the one way to the logs (the bar's *Open the logs folder* went; Send report carries them), beside the

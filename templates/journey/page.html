@@ -176,6 +176,9 @@ body:not(.zh) .rd { margin-top:12px; }
 .end h2 span { min-width:0; overflow-wrap:anywhere; }   /* the end card's name wraps, even a file name with no spaces */
 .prechip { display:inline-flex; align-items:center; gap:8px; height:32px; padding:0 12px; border:1px solid var(--line-hi); border-radius:99px; background:none; cursor:pointer; color:var(--ink-dim); font:600 12px var(--f-ui); }
 .prechip.on { color:var(--pre); border-color:var(--pre); }
+.prebits { display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.minep { height:26px; padding:0 9px; border:1px solid var(--accent); border-radius:99px; background:none; color:var(--accent); cursor:pointer; font:700 11.5px var(--f-ui); white-space:nowrap; flex:none; }
+.wnew { display:inline-flex; align-items:center; height:22px; padding:0 8px; border-radius:99px; background:var(--accent-wash); color:var(--accent); font:700 11.5px var(--f-ui); white-space:nowrap; }
 .prechip svg { width:20px; height:20px; flex:none; overflow:visible; }   /* the stone as `.st svg`: unsized, it grew and squeezed the words onto three lines */
 .gline { display:flex; align-items:center; justify-content:center; gap:4px 10px; flex-wrap:wrap; margin:16px 0 6px; color:var(--ink-dim); }
 .gline > span { white-space:nowrap; }
@@ -471,6 +474,7 @@ for (const e in HEAD.pn || {}) {
 }
 const PNWAIT = new Map();                             // ep index -> Set of key strings still waiting (the door's answer)
 const STEPPED = new Set();                            // "<item id>\u0001<word>\u0001<reading>": stepped onto, or sent as seen
+const SHOWN_NEW = new Set();                          // word ids stepped onto with a dot on this page: their card keeps its ● (FIX-PRESTUDY)
 const SEEN_MOST = 1000;                                // keys a call (the door's own cap, `prestudied.SEEN_MOST`)
 const pnKeyOf = (w) => [w[0], w[6] & 16 ? "" : (w[2] || "")];
 const pnStr = (k) => k[0] + "\u0001" + k[1];
@@ -959,26 +963,49 @@ function undoMark(word, was, r, id) {
 function canPre(i) {
   return !OUTSIDE && i >= 0 && i < EPS.length && EPS[i][0] != null && !isWatched(i) && built("episode/prestudied");
 }
+/* FIX-PRESTUDY (Sonic's 68, 12-19): one rule for every way in — the stone, the end card's chip, R, the end card reached
+   (word view or List, a filter on or not). Not marked: it marks. Marked: it never un-marks; the words new since (its
+   dots) go through as stepped onto (⛏ `mineNew`: Connect tops them up). Un-marking is ⋯'s alone (`why` "unmark",
+   with Undo); the end card leaves an episode un-marked on this page as it is. */
 function prestudied(i, why) {
   if (i == null) i = S.ep;
   if (!canPre(i)) return false;
   why = why || "press";
   const before = Object.assign({}, preOf(i));
-  if (why === "end" && (before.on || before.by)) return false;   // an un-mark sticks; the end card marks once
-  const on = why === "end" ? true : !before.on;
+  if (why === "unmark" ? !before.on : before.on) return why === "unmark" ? false : mineNew(i, why);
+  if (why === "end" && before.by === "off") return false;   // un-marked from ⋯ here: the end card leaves it
+  const on = why !== "unmark", sent = on ? why : "press";   // (the door's whys: "end" | "press")
   PRE.set(i, { on, by: on ? why : "off", at: before.at, wait: "send" });
   rail.update("pre", i); drawPreBits(i);
   if (PN.has(i)) rail.update("words", i);               // its dots show only while it is marked
-  write("episode/prestudied", { id: epId(i), on, why }, "p:" + epId(i), (r) => {
+  write("episode/prestudied", { id: epId(i), on, why: sent }, "p:" + epId(i), (r) => {
     if (!r.latest) return;                                  // a newer press on it is drawn: its answer settles it
     const p = PRE.get(i) || {};
     if (r.queued) PRE.set(i, Object.assign(p, { wait: "queued" }));
     else if (r.answer) PRE.set(i, { on: !!r.answer.on, at: r.answer.at, by: r.answer.by || (r.answer.on ? why : "off") });
     else { PRE.set(i, preBack(i, before)); if (r.kind !== "stale") toast(r.refused); }
     rail.update("pre", i); drawPreBits(i);                    // each writes only what differs from the press's drawing
-    if (why === "press" && !r.refused) toast(`${on ? "Pre-studied" : "Un-marked"}: ${epTitle(i)}`, () => undoPre(i, before, r));
+    if (why !== "end" && !r.refused) toast(`${on ? "✧ Pre-studied" : "Un-marked"}: ${epTitle(i)}`, () => undoPre(i, before, r));
   }, () => { const p = PRE.get(i); if (p && p.wait === "send") { p.wait = "wait"; rail.update("pre", i); drawPreBits(i); } });
   if (on && built("episode/seen")) seenAll(i);          // after the mark, in the same queue: its words, gone through
+  return true;
+}
+function mineNew(i, why) {                            // ⛏ a marked episode's dots, all at once: each word as stepped onto
+  loadEp(i).then(() => {
+    const keys = [];
+    for (const id of PN.get(i) || []) {
+      if (!isNew(i, id)) continue;
+      const key = pnKeyOf(wordNow(id));
+      STEPPED.add(epId(i) + "\u0001" + pnStr(key)); SHOWN_NEW.add(id); keys.push(key);
+    }
+    if (!keys.length) { if (why === "press") toast(`✧ Pre-studied already · ⋯ to un-mark`); return; }
+    for (let a = 0; a < keys.length; a += SEEN_MOST) seenEntry(i, keys.slice(a, a + SEEN_MOST), "M:" + epId(i) + ":" + a + ":" + Date.now());
+    rail.update("words", i); rail.update("pre", i); drawPreBits(i);
+    saveSoon();
+    flushQueue();
+    const n = keys.length, what = `${n} new word${n === 1 ? "" : "s"}`;
+    toast(live() ? `⛏ Mining ${what}: ${epTitle(i)}` : `⛏ ${what}: ${waitWord()}`);
+  });
   return true;
 }
 function preBack(i, before) {                         // the mark before a press, ⧗ only while a press on it waits
@@ -1008,7 +1035,7 @@ function seenEntry(i, keys, tag) {
 function stepOn(i, id) {                              // the word shown: a step onto it, sent only when it has a dot
   if (id == null || !isNew(i, id)) return;
   const key = pnKeyOf(wordNow(id));
-  STEPPED.add(epId(i) + "\u0001" + pnStr(key));
+  STEPPED.add(epId(i) + "\u0001" + pnStr(key)); SHOWN_NEW.add(id);
   seenEntry(i, [key], "n:" + epId(i) + "\u0001" + pnStr(key));
   rail.update("word", id);
   if (!newCount(i)) { rail.update("pre", i); drawPreBits(i); }     // the last dot: the stone's sign goes
@@ -1317,9 +1344,15 @@ function linesPart(id, w, list) {
 function wordHtml(id, w, list) {
   const s = seq(S.ep) || [];
   const head = list ? "" : `<div class="meta">Word ${S.wi + 1} of ${s.length} <span class="ml" data-tip="${esc(epTitle(S.ep))}">${kindIcon(EPS[S.ep][5], gemOf(S.ep))} ${esc(epTitle(S.ep))}</span>${navHtml()}</div>`;
-  return `${head}<div class="wrow"><span class="w jp" lang="${LANG}">${esc(w[1] || w[0])}</span>${marksHtml(w[6])}<span class="ah" data-tip="Its count in this episode and the next two">×${w[7]}</span>${ankiHtml(w[6])}${helpsHtml(w)}</div>
+  return `${head}<div class="wrow"><span class="w jp" lang="${LANG}">${esc(w[1] || w[0])}</span>${newHtml(S.ep, id)}${marksHtml(w[6])}<span class="ah" data-tip="Its count in this episode and the next two">×${w[7]}</span>${ankiHtml(w[6])}${helpsHtml(w)}</div>
 ${readingPart(w)}${actsPart(w)}
 ${linesPart(id, w, list)}`;
+}
+/* FIX-PRESTUDY (the bug): the ● was drawn only on the rail's row, and the step onto the word cleared it in the same draw —
+   so the word on screen never showed one, and with Focus on (or a window under 760 px) no ● showed anywhere. The card
+   now carries it: a dot before the step, kept on that card after (SHOWN_NEW), until the page is opened again. */
+function newHtml(i, id) {
+  return (isNew(i, id) || SHOWN_NEW.has(id) && preOf(i).on) ? `<span class="wnew" data-tip="New since you pre-studied it">● New</span>` : "";
 }
 /* one part of the shown word redrawn in place (word view), or of each card showing the word (List) */
 function drawPart(part, word) {
@@ -1437,7 +1470,7 @@ function stoneTip(i) {
   const fresh = newCount(i);
   if (fresh) lines.push(`● ${fresh} new word${fresh === 1 ? "" : "s"} since you pre-studied it`);   // (words PROVISIONAL: Sonic's Q8)
   if (p.wait === "queued") lines.push(waitWord());
-  if (canPre(i)) lines.push(`• Click to ${p.on ? "un-mark it" : "mark it pre-studied"}${i === S.ep ? kt("pre") : ""}`);
+  if (canPre(i)) lines.push(!p.on ? `• Click to mark it pre-studied${i === S.ep ? kt("pre") : ""}` : fresh ? `• Click: ⛏ Mine these ${fresh}${i === S.ep ? kt("pre") : ""}` : "• Un-mark: ⋯ on its end card");
   else if (isWatched(i)) { const g = EPS[i][12]; lines.push(`${v[0].toUpperCase() + v.slice(1)}${g && g[6] ? " on " + g[6] : ""}`); if (g && g[0] != null && g[4] != null) lines.push(`${fmtPct(g[0])} → ${fmtPct(g[4])}${g[1] != null && g[5] != null ? ` · +${g[1] - g[5]} words learned` : ""}`); }
   return lines.join("\n");
 }
@@ -1461,7 +1494,14 @@ function drawPreBits(i) {                               // only what shows the m
 function preChip(i) {
   const p = preOf(i);
   if (!canPre(i) && !p.on) return "";
-  return `<button class="prechip ${p.on ? "on" : ""} ${shownWait(p.wait)}" data-prechip="${i}" data-tip="${p.on ? (p.by === "end" ? "Set when you reached this card" : "Set by your press") + "\n• Click to un-mark it" + kt("pre") : "• Click to mark it pre-studied" + kt("pre")}${p.wait === "queued" ? "\n" + waitWord() : ""}">${stoneSvg(EPS[i][9], gemOf(i), p.on)}${p.on ? "Pre-studied · un-mark" : "Not pre-studied · mark it"}</button>`;
+  const wait = p.wait === "queued" ? "\n" + waitWord() : "";
+  if (!p.on) return `<button class="prechip ${shownWait(p.wait)}" data-prechip="${i}" data-tip="• Click to mark it pre-studied${kt("pre")}${wait}">${stoneSvg(EPS[i][9], gemOf(i), false)}Not pre-studied · mark it</button>`;
+  return `<span class="prebits on" data-prechip="${i}"><button class="prechip on ${shownWait(p.wait)}" data-tip="${p.by === "end" ? "Set when you reached this card" : "Set by your press"}${wait}">${stoneSvg(EPS[i][9], gemOf(i), true)}✧ Pre-studied</button>` +
+    `<button class="ib premore" data-premenu="${i}" aria-label="More: pre-studied" data-tip="More">⋯</button></span>`;
+}
+function mineBtn(i) {                                  // ⛏ beside a lit stone (the rail's head): its dots, all at once (68 b)
+  const n = OUTSIDE || !preOf(i).on ? 0 : newCount(i);
+  return n ? `<button class="minep" data-premine="${i}" data-tip="${esc(`● ${n} new word${n === 1 ? "" : "s"} since you pre-studied it\n• Click: their cards are made, as if you stepped onto each`)}">⛏ Mine these ${n}</button>` : "";
 }
 function navHtml() {                                   // ↑ ↓ and the picker, on screen (a mouse, a pen, a finger)
   return `<span class="wnav"><button class="ib narrow-only" data-act="picker" aria-label="Episodes and chapters" data-tip="Episodes and chapters">☰</button><button class="ib" data-act="prev" aria-label="The word before" data-tip="The word before (↑)">↑</button><button class="ib" data-act="next" aria-label="The next word" data-tip="The next word (↓)">↓</button></span>`;
@@ -1484,8 +1524,7 @@ const stoneSvgWrap = (i) => OUTSIDE ? "" : `<span class="st">${stoneSvg(EPS[i][9
 function nothingHtml(i) {
   return `<div class="end"><div class="k">Nothing new</div><h2>${kindIcon(EPS[i][5], gemOf(i))}<span>${esc(epTitle(i))}</span></h2>${preChip(i)}<p class="counts">Nothing new in this one: every word in it is known, ignored or already on a card.</p>${growthHtml(i, true)}<div class="next"><button class="btn go" data-act="next" data-tip="On to the next words (↓)">Next ↓</button></div>${endNav(i, false)}</div>`;
 }
-function reachEnd(i) {                                 // the end card marks it pre-studied, once (§2.3)
-  if (S.filter) return;
+function reachEnd(i) {                                 // the end card marks it pre-studied, a filter on or not; marked, its dots go (FIX-PRESTUDY)
   prestudied(i, "end");
 }
 
@@ -1670,9 +1709,10 @@ function bindKey(action, key) {                        // a moved key trades pla
   map[action] = key;
   setSetting("keys", map);
 }
-function openMenu(name, anchor) {
+function openMenu(name, anchor, at) {
   const r = anchor.getBoundingClientRect();
   let h = "";
+  if (name === "pre") h = `<button class="mi" data-unpre="${at}"><span class="ck"></span>Un-mark pre-studied</button>`;   // the end card's ⋯ (FIX-PRESTUDY): the one way off
   if (name === "order") {
     h = `<div class="mg">Order</div><button class="mi" data-order="meet" data-tip="This view only: your order in Surasura stays"><span class="ck">${S.order === "meet" ? "✓" : ""}</span>As you'll meet them</button><button class="mi" data-order="freq" data-tip="This view only: your order in Surasura stays"><span class="ck">${S.order === "freq" ? "✓" : ""}</span>By leverage</button><hr><div class="mg">Show</div>` +
       FILTERS.map(([t], k) => `<button class="mi" data-filter="${k}"><span class="ck">${S.filter === k ? "✓" : ""}</span>${esc(t)}</button>`).join("");
@@ -1798,7 +1838,7 @@ const page = {
     if (!s) { loadEp(i).then(() => rail.update("words", i)); return null; }
     return s.map((id) => { const w = wordNow(id); return { id, word: w[1] || w[0], marks: w[6], ahead: w[7], mark: MARK.get(w[0]) || "", wait: shownWait(MWAIT.get(w[0])), fresh: isNew(i, id) }; });
   },
-  stone: (i, ring) => stoneBtn(i, ring), swap: swapEl,
+  stone: (i, ring) => stoneBtn(i, ring), mine: (i) => mineBtn(i), swap: swapEl,
   stoneTip, growth: (i) => growthHtml(i), kindIcon, marksHtml, pcClass, fmtPct, esc, sparkle,
   finishedStone: (f) => `<span class="st" data-tip="${esc(f[1])}\nFinished${f[5] ? "\n✧ Pre-studied parts" : ""}">${stoneSvg("fin", f[3], !!f[5])}</span>`,
   canPre, epStep, keyOf,
@@ -1832,6 +1872,9 @@ document.addEventListener("click", (e) => {
   }
   if ((el = c("[data-scope]"))) { scopeCards(); return; }
   if ((el = c("[data-pre]"))) { prestudied(Number(el.dataset.pre), "press"); return; }
+  if ((el = c("[data-premenu]"))) { openMenu("pre", el, Number(el.dataset.premenu)); return; }
+  if ((el = c("[data-premine]"))) { closeLayer(); prestudied(Number(el.dataset.premine), "press"); return; }
+  if ((el = c("[data-unpre]"))) { closeLayer(); prestudied(Number(el.dataset.unpre), "unmark"); return; }
   if ((el = c("[data-prechip]"))) { prestudied(Number(el.dataset.prechip), "press"); return; }
   if ((el = c("[data-play]"))) { playLine(Number(el.dataset.play)); return; }
   if ((el = c("[data-flag]"))) { openFlag(Number(el.dataset.flag), el); return; }
@@ -2052,7 +2095,7 @@ function afterFirstWord() {
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && D.state !== "unopened") hello(); });
   if (window.JSELFTEST && /[?&]selftest=/.test(location.search)) setTimeout(() => window.JSELFTEST(window.__J), 50);
 }
-window.__J = { S, page, rail: () => rail, TIMES, D, HS, MARK, MWAIT, PRE, PN, PNWAIT, STEPPED, isNew, newCount, FLAGGED, ASKS, setAsks, readSwaps, ASK_POLL_MS, BUSY_RETRY_MS, QUEUE: () => QUEUE, SET, SET_WAIT, SETTINGS, KEYS: () => KEYS, ACTIONS, PRESETS,
+window.__J = { S, page, rail: () => rail, TIMES, D, HS, MARK, MWAIT, PRE, PN, PNWAIT, STEPPED, SHOWN_NEW, isNew, newCount, FLAGGED, ASKS, setAsks, readSwaps, ASK_POLL_MS, BUSY_RETRY_MS, QUEUE: () => QUEUE, SET, SET_WAIT, SETTINGS, KEYS: () => KEYS, ACTIONS, PRESETS,
   RC, go, step, epStep, markWord, pickLine, selLine, srcOf, shownLines, drawPart, drawDesk, redrawMarks, prestudied, setSetting, setFilter, setOrder, toggleFocus, toggleList, search, jumpTo, hello, readState, flushQueue, drawWord,
   openSettings, openKeys, openFlag, flagLine, closeLayer, doAction, curWordId, wordNow, seq, loadEp, epReady, blob, blobNow, kanjiTip, lineId, lineItem, stoneSvg, setDoor, mediaUrl,
   CHUNKS, SIDX, buildSearch, tipText, nextEp, listScrolled, D14_MS, SWAP_SHOWN };

@@ -371,3 +371,29 @@ def test_the_watch_report_says_studied_and_the_short_watch_keeps_it(monkeypatch)
     assert youtube.report({"schema": 1, "video": VIDEO, "seconds": 30})[3] is False
     with pytest.raises(youtube.Bad):
         youtube.report({"schema": 1, "video": VIDEO, "seconds": 30, "studied": 1})
+
+
+def test_one_pair_per_item_until_the_claim_lapses(monkeypatch):
+    # `_claim`: a finish sent again before the writer took the first queues nothing (one pair of commands); the claim
+    # lapses after FINISHING_S, so a later finish (after an Undo) counts again
+    now = [1000.0]
+    monkeypatch.setattr(study.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(study, "_FINISHING", {})
+    key = ("C:/library", 7)
+    assert study._claim(key) is True
+    assert study._claim(key) is False                       # (sent again meanwhile)
+    assert study._claim(("C:/library", 8)) is True          # (another item: its own)
+    now[0] += study.FINISHING_S - 1
+    assert study._claim(key) is False
+    now[0] += 2
+    assert study._claim(key) is True                        # (lapsed: counts again)
+
+
+def test_a_finish_heard_long_after_it_happened_says_while_surasura_was_closed(lib):
+    # Ukai's `at` is in ms: a finish 20 minutes old reads "while Surasura was closed", one just now the plain words
+    item = _netflix_in(lib)
+    assert h.until(lambda: lib.writer.idle(1))
+    _finish(lib, "netflix", NF, at=(time.time() - 20 * 60) * 1000)
+    _settled(lib, item)
+    title = _row(lib, item)["title"]
+    assert [t.text for t in lib.moves.toasts] == [study.FINISHED_CLOSED.format(title=title)]

@@ -105,6 +105,8 @@ def test_a_finish_for_the_library_that_was_open_never_writes_into_the_one_open_n
                               "mine": True, "closed": False, "data_dir": writer.opener.data_dir + "-other"})
     for _ in range(50):
         QApplication.processEvents()
+    assert wait_until(lambda: writer.idle(0.5), 5)                       # (anything given has been written)
+    QApplication.processEvents()
     assert not store.item(item)["watched"] and store.item(item)["pinned"] is None
     # the library it came from (this one): written as before
     qt_youtube.finished(win, {"kind": "studied", "item": item, "title": row.title, "watch": True, "pin": True,

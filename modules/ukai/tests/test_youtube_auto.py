@@ -221,6 +221,37 @@ def test_his_send_of_a_video_ukai_kept_makes_it_his(lib):
     assert [(e["urls"], e["auto"]) for e in got] == [([WATCH], False)]
 
 
+def test_a_link_kept_for_the_other_language_waits_for_its_library_and_keeps_its_timer(lib, monkeypatch):
+    """FRICTION-UKAI s3 review: a Send kept while one library was open, and the other language's library open at the
+    hold's end — the open one's links go, the other's stay kept AND the timer looks again (IDLE_S later), never left
+    with no timer till a restart."""
+    from app import youtube_hold
+    from modules.ukai import held
+    other = "zh" if lib.language == "ja" else "ja"
+    kept = held.default()
+    assert kept.keep([WATCH], False, other)
+    monkeypatch.setattr(youtube_hold, "held", lambda now=None, site=youtube_hold.YOUTUBE: None)
+    try:
+        timer = kept.fire()
+        assert lib.started == [] and kept.kept(VIDEO)              # (not this library's: not run, still kept)
+        assert timer is not None and timer.interval == held.IDLE_S  # (looked at again, not stranded)
+    finally:
+        if kept._timer is not None:
+            kept._timer.cancel()
+
+
+def test_the_kept_record_is_read_under_its_lock(tmp_path):
+    """FRICTION-UKAI s3 review: the stats poll's `kept()` read and a Send's write share one lock — on Windows a
+    replace onto a file another thread holds open fails, and the Send would answer busy."""
+    from modules.ukai import held
+    kept = held.Held(path=str(tmp_path / "held.json"))
+    assert kept.keep([WATCH], False, "ja")
+    seen = []
+    real = kept._read
+    kept._read = lambda: (seen.append(kept._lock.locked()), real())[1]
+    assert kept.kept(VIDEO) and kept.kept() and seen == [True, True]
+
+
 @pytest.mark.parametrize("urls", [
     [WATCH, "https://www.youtube.com/watch?v=dQw4w9WgXcQ"],                 # two videos
     ["https://www.youtube.com/playlist?list=PLjfPBTv1Zr1J8"],                 # a playlist

@@ -170,6 +170,7 @@ body:not(.zh) .rd { margin-top:12px; }
 /* end card */
 .end { max-width:720px; margin:48px auto 0; border:1px solid var(--line-hi); border-radius:16px; background:var(--surface); padding:30px 36px; text-align:center; }
 .wnav { display:inline-flex; gap:2px; margin-left:auto; }
+.wnav .walk { margin-left:6px; max-width:26ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .endnav { display:flex; justify-content:center; gap:10px; margin-top:8px; }
 .end .k { font:700 11px var(--f-ui); letter-spacing:.1em; color:var(--accent); text-transform:uppercase; }
 .end h2 { font:700 26px var(--f-ja); margin:10px 0 16px; display:flex; align-items:center; justify-content:center; gap:10px; }
@@ -569,7 +570,8 @@ const smeta = (id) => { const c = chunkOfWord(id); return SMETA[c] ? SMETA[c][id
 const LIB = `${HEAD.library || "nolib"}_${LANG}`;
 const VIEW_KEY = `surasura_journey_view_${LIB}`;
 /* JOURNEY-STUDY-ORDER: the page opens on Settings' study order (the head at the render, the door's state answer after it):
-   As I'll meet it → "meet", By leverage → "freq", Junban's one list across the journey. The ⇅ choice stays this view's
+   As I'll meet it → "meet", By leverage → "freq" (each episode's words in Junban's order; its one list across the
+   journey is the walk's own press, `walkHtml`). The ⇅ choice stays this view's
    own while the study order it was saved under ("so") is the one in Settings; a change there opens on the new one */
 const studyView = (o) => o === "priority" ? "freq" : "meet";
 let STUDY = studyView(HEAD.settings && HEAD.settings.study_order);
@@ -1467,7 +1469,11 @@ function preChip(i) {
   return `<button class="prechip ${p.on ? "on" : ""} ${shownWait(p.wait)}" data-prechip="${i}" data-tip="${p.on ? (p.by === "end" ? "Set when you reached this card" : "Set by your press") + "\n• Click to un-mark it" + kt("pre") : "• Click to mark it pre-studied" + kt("pre")}${p.wait === "queued" ? "\n" + waitWord() : ""}">${stoneSvg(EPS[i][9], gemOf(i), p.on)}${p.on ? "Pre-studied · un-mark" : "Not pre-studied · mark it"}</button>`;
 }
 function navHtml() {                                   // ↑ ↓ and the picker, on screen (a mouse, a pen, a finger)
-  return `<span class="wnav"><button class="ib narrow-only" data-act="picker" aria-label="Episodes and chapters" data-tip="Episodes and chapters">☰</button><button class="ib" data-act="prev" aria-label="The word before" data-tip="The word before (↑)">↑</button><button class="ib" data-act="next" aria-label="The next word" data-tip="The next word (↓)">↓</button></span>`;
+  return `<span class="wnav"><button class="ib narrow-only" data-act="picker" aria-label="Episodes and chapters" data-tip="Episodes and chapters">☰</button><button class="ib" data-act="prev" aria-label="The word before" data-tip="The word before (↑)">↑</button><button class="ib" data-act="next" aria-label="The next word" data-tip="The next word (↓)">↓</button>${walkHtml()}</span>`;
+}
+function walkHtml() {                                  // By leverage: the walk across the journey, its own press
+  const j = walkNext();
+  return j < 0 ? "" : `<button class="btn quiet walk" data-act="walk" data-tip="By leverage across your journey: the next word is in ${esc(epTitle(j))}">→ next: <span class="nt">${esc(epTitle(j))}</span></button>`;
 }
 function endNav(i, last) {                              // the end card's way back, and the episodes, without a keyboard
   return `<div class="endnav">${last ? `<button class="btn" data-act="prev" data-tip="Back to its last word (↑)">↑ Back to its last word</button>` : `<button class="btn" data-act="prev" data-tip="The episode before's end (↑)">↑ Back</button>`}<button class="btn" data-act="picker" data-tip="Episodes and chapters">☰ Episodes</button></div>`;
@@ -1553,17 +1559,30 @@ function go(i, wi) {
   saveSoon();
   idle(() => { const n = nextEp(i, 1, false); if (n >= 0) loadEp(n); });
 }
-let FSTEP = 0;                                         // the newest By-leverage step: an older one, still loading, gives way
-function step(d) {
+let FSTEP = 0;                                         // the newest walk press: an older one, still loading, gives way
+function step(d) {                                     // ↑ / ↓: the words as on screen, inside the episode (OPEN 67 b)
   if (!EPS[S.ep]) return;                              // an empty journey: no word to step from
-  if (S.order === "freq" && !S.list && curWordId() != null) { const me = ++FSTEP; freqStep(d, me); return; }   // at either end of the list: nothing further
   stepIn(d);
 }
-async function freqStep(d, me) {                       // By leverage, word by word: the next word on the one list, in any episode
-  const L = freqList(), at = [S.ep, S.wi, S.order, S.list].join();
+function walkNext() {                                  // By leverage's walk across the journey: the episode its next word
+  if (S.order !== "freq" || S.list) return -1;         // in another episode is in (the press names it), or -1
+  const id = curWordId();
+  if (id == null) return -1;
+  const L = freqList();
+  for (let p = FPOS[id] + 1; p < L.length; p++) {
+    const i = WORD_EP[L[p]];
+    if (i < 0 || i === S.ep || isWatched(i)) continue;
+    const s = SEQ.get(i);                              // (the filter, where that episode's words are read already)
+    if (!s || s.indexOf(L[p]) >= 0) return i;
+  }
+  return -1;
+}
+function walk() { if (walkNext() >= 0) { const me = ++FSTEP; freqStep(1, me, true); } }
+async function freqStep(d, me, away) {                 // By leverage, word by word: the next word on the one list (`away`: in another episode)
+  const L = freqList(), at = [S.ep, S.wi, S.order, S.list].join(), from = S.ep;
   for (let p = FPOS[curWordId()] + d; p >= 0 && p < L.length; p += d) {
     const id = L[p], i = WORD_EP[id];
-    if (i < 0 || isWatched(i)) continue;
+    if (i < 0 || isWatched(i) || (away && i === from)) continue;
     let s = seq(i);
     for (let tries = 0; !s && tries < 2; tries++) {   // the filter reads the word: its episode loaded first
       await loadEp(i);
@@ -1645,7 +1664,7 @@ const HELP = {
   lines: [["Sentences", ["★ at a sentence's right: it is on your card — your Anki card holds it.", "☆ (dashed): Surasura's pick — the card to be made: the sentence it takes, while the word has no card.", "⧗ card asked · the spinner: making its card · ! in a ring: no card yet. Hover one for what it waits for.", "The rest follow in your list's ranking.", "▶ plays the line where your file can be played here.", "With Always include one with audio on, a line with no audio shows a muted speaker: its card takes one you can hear."]], ["Under each line", ["Its kind (anime, book, YouTube…), the show and the episode.", "⚑ flags a line for Send report: you see it before anything is sent."]]],
   more: [["More", ["Forms you'll meet: the forms of the word in your content.", "Kanji: hover one for its meaning and readings."]]],
   tones: [["Tones", ["1 high · 2 rising · 3 dipping · 4 falling.", "A dot a syllable, in its tone's colour."]]],
-  rail: [["The rail", ["‹ › the episode before and after (PgUp / PgDn).", "The title opens the picker: every show, one row each.", "Ready to watch, on its top: the episodes with the fewest new words.", "The stone is the episode's state in Surasura; click it to mark it pre-studied."]], ["Marks", ["✦ high leverage · ⚖ lots soon, rare later · 文 a reading word.", "✓ known · ⊘ ignored, greyed in the list."]], ["Stones", ["Rock: no cards yet · raw gem: cards in Anki · cut gem: watched or read.", "The sheen and sparkle: pre-studied."]]],
+  rail: [["The rail", ["‹ › the episode before and after (PgUp / PgDn).", "The title opens the picker: every show, one row each.", "Ready to watch, on its top: each show's next episode with every word learned; when none is, each show's next with its words to learn.", "The stone is the episode's state in Surasura; click it to mark it pre-studied."]], ["Marks", ["✦ high leverage · ⚖ lots soon, rare later · 文 a reading word.", "✓ known · ⊘ ignored, greyed in the list."]], ["Stones", ["Rock: no cards yet · raw gem: cards in Anki · cut gem: watched or read.", "The sheen and sparkle: pre-studied."]]],
 };
 function helpHtml(name) { return (HELP[name] || []).map(([h, items]) => `<h5>${esc(h)}</h5><ul>${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`).join(""); }
 function openHelp(name) { sheet("help-sheet", `<h3>${esc((HELP[name] || [["Help"]])[0][0])}</h3>${helpHtml(name)}`); }
@@ -1827,6 +1846,7 @@ document.addEventListener("click", (e) => {
     if (a === "known" || a === "ignore") markWord(a);
     else if (a === "next") step(1);
     else if (a === "prev") step(-1);
+    else if (a === "walk") walk();
     else if (a === "picker") { if (rail.picker) rail.picker(); }
     else if (a === "meaning") toggleMeaning();
     else if (a === "word") playWord();
@@ -2086,7 +2106,7 @@ function afterFirstWord() {
   if (window.JSELFTEST && /[?&]selftest=/.test(location.search)) setTimeout(() => window.JSELFTEST(window.__J), 50);
 }
 window.__J = { S, page, rail: () => rail, TIMES, D, HS, MARK, MWAIT, PRE, PN, PNWAIT, STEPPED, isNew, newCount, FLAGGED, ASKS, setAsks, readSwaps, ASK_POLL_MS, BUSY_RETRY_MS, QUEUE: () => QUEUE, SET, SET_WAIT, SETTINGS, KEYS: () => KEYS, ACTIONS, PRESETS,
-  RC, go, step, epStep, markWord, pickLine, selLine, srcOf, shownLines, drawPart, drawDesk, redrawMarks, prestudied, setSetting, setFilter, setOrder, toggleFocus, toggleList, search, jumpTo, hello, readState, flushQueue, drawWord,
+  RC, go, step, walk, walkNext, epStep, markWord, pickLine, selLine, srcOf, shownLines, drawPart, drawDesk, redrawMarks, prestudied, setSetting, setFilter, setOrder, toggleFocus, toggleList, search, jumpTo, hello, readState, flushQueue, drawWord,
   openSettings, openKeys, openFlag, flagLine, closeLayer, doAction, curWordId, wordNow, seq, loadEp, epReady, blob, blobNow, kanjiTip, lineId, lineItem, stoneSvg, setDoor, mediaUrl,
   CHUNKS, SIDX, buildSearch, tipText, nextEp, listScrolled, D14_MS, get SWAP_SHOWN() { return SWAP_SHOWN; }, get OUTSIDE() { return OUTSIDE; } };
 start();

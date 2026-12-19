@@ -189,7 +189,8 @@ def test_with_no_store_the_reader_still_reads_the_known_words_and_the_rest_is_em
                    "current": {"pct": None, "titles": 0, "known": 0, "counted": 0}, "hours_finished": 0.0,
                    "milestones": [], "piyo_keeping": True, "titles": [], "sweep": {"count": 0, "first": None, "title": None},
                    "library": {"known": 0, "counted": 0}, "passed": 0, "then_now": {}, "needed": [], "reach": [], "kept_since": None,
-                   "ukai": out["ukai"]}             # (round 2's figures: none without a store; Ukai's own log decides its)
+                   "ukai": out["ukai"], "jlpt": None}   # (round 2's figures: none without a store; Ukai's own log
+    #                                                      decides its; YARDSTICK's JLPT levels: none without a store)
     assert len(month) == 7 and (piyo is None or isinstance(piyo, dict)) and (history is None or "rounds" in history)
 
 
@@ -404,14 +405,15 @@ def _media_fixture():
 
 def test_media_has_a_row_a_title_with_what_the_tab_shows_of_it():
     items, snaps, numbers, hours, cards = _media_fixture()
-    rows = {r["title"]: r for r in stats.titles(items, WORKS, snaps, numbers, hours.get, cards)}
+    # the last Generate's words to learn (`journey_render.to_learn`): ep 2 every listed word learned, ep 3 four left
+    rows = {r["title"]: r for r in stats.titles(items, WORKS, snaps, numbers, hours.get, cards, learn={2: 0, 3: 4})}
     assert set(rows) == {"夜市の味", "星屑ステーション", "旅の手帖"}, "New arrivals aren't titles yet"
     show = rows["夜市の味"]
     assert show["status"] == "current" and show["kind"] == "shows" and show["episodes"] == 3
     assert show["pct"] == pytest.approx(265 / 300 * 100)
     # the live *N new* where the window has it (the Current list's), else the last Generate's unknown words
     assert show["eps"] == [5, 0, 6] and show["new"] == pytest.approx(11 / 3)
-    assert show["ready"] == 1, "an unwatched episode in Current with no new words"
+    assert show["ready"] == 1 and show["next_learn"] == 0, "an unwatched episode in Current, every word learned"
     assert show["lines"] == pytest.approx(12 / 20 * 100), "Known sentences summed where counted"
     assert show["hours"] == pytest.approx(0.4) and show["cards"] == 3 and show["done"] is None
     film = rows["星屑ステーション"]
@@ -442,6 +444,28 @@ def test_the_filters_keep_a_status_and_a_kind():
     assert [r["title"] for r in stats.filter_titles(rows, "ready", None)] == ["C"], "Current's with a ready episode"
 
 
+def test_ready_is_the_journeys_one_meaning_and_with_none_ready_each_titles_next_one_shows():
+    # OPEN 73 (Sonic 2026-12-19): ready = every word on the list in it learned — the journey's count, never *N new*
+    # (words first met there) nor the snapshot's every unknown word. ep 2's *N new* is 0 (nothing first met there)
+    # but 3 of its words are still to learn: not ready. OPEN 72 (c): with no title ready, ✓ Ready lists each Current
+    # title by its next episode's words to learn
+    items, snaps, numbers, hours, cards = _media_fixture()
+    rows = stats.titles(items, WORKS, snaps, numbers, hours.get, cards, learn={2: 3, 3: 0, 5: 7, 6: 2})
+    show, film, channel = (next(r for r in rows if r["title"] == t) for t in ("夜市の味", "星屑ステーション", "旅の手帖"))
+    assert show["ready"] == 1 and show["next_learn"] == 3, "ep 3 is ready; the show's next one (ep 2) has 3 left"
+    assert channel["ready"] == 0 and channel["next_learn"] == 7
+    assert film["next_learn"] is None, "a finished title has no next one in Current"
+    assert [r["title"] for r in stats.filter_titles(rows, "ready", None)] == ["夜市の味"]
+    rows = stats.titles(items, WORKS, snaps, numbers, hours.get, cards, learn={2: 3, 3: 1, 5: 7, 6: 2})
+    assert [r["title"] for r in stats.filter_titles(rows, "ready", None)] == ["夜市の味", "旅の手帖"], \
+        "none ready: each Current title by its next one, never an empty filter"
+    assert [r["title"] for r in stats.filter_titles(rows, "ready", "youtube")] == ["旅の手帖"]
+    # no Generate's counts (an older one, or none): nothing is counted, so nothing is ready and there's no fallback
+    rows = stats.titles(items, WORKS, snaps, numbers, hours.get, cards)
+    assert all(r["ready"] == 0 and r["next_learn"] is None for r in rows)
+    assert stats.filter_titles(rows, "ready", None) == []
+
+
 def test_a_kind_is_grouped_as_the_tab_filters_it():
     assert [stats.kind_of(t) for t in ("anime", "drama", "movie", "youtube", "podcast", "audiobook", "book",
                                        "lightnovel", "manga", "text", "game", None)] == \
@@ -462,12 +486,61 @@ def test_the_reader_reads_each_titles_row_with_the_windows_live_numbers(language
     assert store.made_by_item() == {a: 2}
     store.close()
 
+    _counts_table(language, {feed[a]["rel_path"]: 3, feed[b]["rel_path"]: 0})
+
     out = stats.read(language, data_dir, user_files_dir, settings={}, open_tokens=lambda: _Tokens({}),
                      numbers={b: (45, 50, 0, (8, 6, 1))})
 
     row = next(r for r in out["titles"] if r["key"] == f"w{feed[a]['work_id']}")
     assert row["cards"] == 2 and row["status"] == "current" and row["pct"] == pytest.approx(90.0)
     assert row["eps"][:2] == [5, 0] and row["ready"] >= 1 and row["lines"] == pytest.approx(75.0)
+
+
+def _counts_table(language, to_learn, signature="run-1"):
+    """The last Generate's plan header and its counts table in the sandbox's results/ (`journey_render.to_learn`
+    reads them): each file `to_learn[rel]` listed words still to learn (real words, the bundled samples')."""
+    import gzip
+    from app.path_utils import get_user_file
+    from app.plan_engine import COUNTS_FILE, CountsTable, FORMATS  # noqa: F401
+    words = ["冒険", "文化祭", "準備", "授業", "夜市", "频道", "排队", "牛肉面"]
+    results = get_user_file("results")
+    os.makedirs(results, exist_ok=True)
+    with gzip.open(os.path.join(results, "plan.json.gz"), "wt", encoding="utf-8") as f:
+        f.write(json.dumps({"format": FORMATS[-1], "language": language, "run_signature": signature}) + "\n")
+    table = CountsTable()
+    paths = [rel.replace("\\", "/") for rel in to_learn]
+    table.start([[w, ""] for w in words], [1] * len(words), paths)
+    for n in to_learn.values():
+        table.add([x for k in range(n) for x in (k, 2)], [], (100, 90))
+    assert table.write(results, signature)
+    return results
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_titles_ready_follows_the_journeys_count_where_the_snapshot_says_words_are_unknown(language):
+    # Sonic's report (12-19): Titles' ✓ Ready showed nothing though episodes were ready. Root cause: Titles counted
+    # ready from *N new* (words first met there) or, without the window's numbers, the last Generate's `unknown` —
+    # every unknown word in the file, the ones the list leaves out too, almost never 0 — never the journey's count.
+    # Here b is ready by the journey's count (every listed word learned) while its snapshot holds 2 unknown words, and
+    # the Stats page reads with no live numbers (a bank, a start before the window's numbers): ready all the same
+    store = migrated(language)
+    data_dir, user_files_dir = roots(language)
+    ids = [i for i, _tier in store.scheduled_ids()]
+    feed = {row["id"]: row for row in store.read_feed()["items"]}
+    a, b = ids[:2]
+    store.record_growth({feed[a]["rel_path"]: (90, 100, 5), feed[b]["rel_path"]: (45, 50, 2)})
+    store.close()
+    _counts_table(language, {feed[a]["rel_path"]: 3, feed[b]["rel_path"]: 0})
+    out = stats.read(language, data_dir, user_files_dir, settings={}, open_tokens=lambda: _Tokens({}), numbers=None)
+    row = next(r for r in out["titles"] if r["key"] == f"w{feed[a]['work_id']}")
+    assert row["ready"] == 1 and row["next_learn"] == 3, row
+    assert row["eps"][:2] == [5, 2], "the bars still show the new words per episode"
+    assert [r["key"] for r in stats.filter_titles(out["titles"], "ready", None)] == [row["key"]]
+    # another language's plan, or another run's counts table: nothing counted
+    other = "zh" if language == "ja" else "ja"
+    _counts_table(other, {feed[a]["rel_path"]: 0, feed[b]["rel_path"]: 0})
+    out = stats.read(language, data_dir, user_files_dir, settings={}, open_tokens=lambda: _Tokens({}), numbers=None)
+    assert all(r["ready"] == 0 for r in out["titles"])
 
 
 # --- the Stats tab's Hours and Words & cards ---------------------------------------------------------------------- #

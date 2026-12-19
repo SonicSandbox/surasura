@@ -267,6 +267,7 @@ class Services:
                                                            self.language, index=lambda: chores.index(force=True))
             chores.on_indexed(lambda _language: self.automation.recheck())     # IK-10: asked again after the indexer
             chores.on_indexed(self._known_moved)                                 # CARD-LEFT: the ✓'s known words
+            self.controller.on_end(chores.after_generate)       # YARDSTICK: the grammar step after a Japanese list
         if self.replan is None:
             from app.services import replan_host as replan_module
             self.replan = replan_module.Replan(self.registry, self.controller, self.settings, self.language,
@@ -1625,7 +1626,7 @@ def settings_attaches():
                 (settings_ch_shelf.attach, settings_ch_shelf.ROWS),             # S11: Your shelf's chapters
                 (settings_ch_words.attach, settings_ch_words.ROWS),             # S5: *Your words*' chapters
                 (settings_ch_sentences.attach, settings_ch_sentences.ROWS),     # S7: *Your sentences*' chapters
-                (settings_ch_cards.attach, (settings_ch_cards.PICTURE,)),   # S8: Card look
+                (settings_ch_cards.attach, (settings_ch_cards.PICTURE, settings_ch_cards.CARD_TYPE)),   # S8 + 66 a
                 (settings_ch_flags.attach, (settings_ch_flags.PICTURE, settings_ch_flags.SWAP_ROW))]   # S10: Ahead, Flags
     try:
         from modules.irodori import qt_settings

@@ -43,7 +43,7 @@ let statsHeard = () => {};
 // in place of "Not in Surasura" (null where no score can be: no video, no subtitles yet); `scoreNow` the score running;
 // `studyMake()` ▶ Study this now for the line of a video in Surasura whose figures say it can open.
 let scoreLine = null, scoreNow = null, studyMake = null, studyIn = null;
-const STATS_AGAIN_MS = 10000;
+let pendingSince = null; // when the line first said Surasura is still bringing it in or counting it (its re-asks' pace)
 let statsAsk = 0; // only the latest ask's answer is drawn (a slow one never undoes a newer)
 // W5: after a YouTube Send, the line comes back by itself (Surasura's own `pending` line, then its %): until the run
 // has claimed the link, the line stays away (never "Not in Surasura" nor a score meanwhile) and asks again, a few times
@@ -56,6 +56,8 @@ async function showStats() {
   let r = null;
   try { r = await toBackground({ type: 'stats', tabId: tab.id, url: tab.url, fresh: true }, 8000); } catch (e) { /* nothing shown */ }
   if (mine !== statsAsk) return;
+  const since = pendingSince;
+  pendingSince = null; // (kept below only while the line still says pending: any other answer starts the pace again)
   if (!r || r.status !== 'ok') {
     statsHeard(null);
     // Surasura not running, where a score would be: said, so the line's absence isn't a mystery (no ▶)
@@ -100,7 +102,10 @@ async function showStats() {
       else words.append(ok, P.removed ? ' · ' : ' ', pct, ` ${P.known} · ${P.rest}`);
     }
     p.append(words, Q.mark(P.hint));
-    if (P.pending) statsAgain = setTimeout(() => { if (alive()) showStats(); }, STATS_AGAIN_MS);
+    if (P.pending) {
+      pendingSince = since === null ? Date.now() : since;
+      statsAgain = setTimeout(() => { if (alive()) showStats(); }, self.UkaiStats.againIn(Date.now() - pendingSince, s.pending));
+    }
   }
   // ▶ Study this now under the line of a video in Surasura (its figures say it can open; an older Surasura never does)
   if (s.study === true && studyMake && !(studyIn && studyIn.gone)) studyIn = studyIn || studyMake();

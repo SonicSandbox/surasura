@@ -255,6 +255,8 @@ def test_a_review_in_anki_holds_no_background_work_and_anki_is_never_asked(gentl
         assert job.reason is None or "review" not in job.reason.lower(), kind     # a gentle PC: one heavy at a time
         if not gentle:
             assert job.state == jobs.RUNNING and started, kind
+            job.finish(ok=True)     # (two of them share the token store: the grammar step and the indexer — the
+            #                         table's rule, not a review's)
     for _ in range(20):
         w.later(G.TICK_S)
     assert asked == [], "no request to Anki from the scheduler, ever"

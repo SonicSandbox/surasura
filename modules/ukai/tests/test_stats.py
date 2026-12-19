@@ -523,6 +523,42 @@ def test_an_automatic_adds_line_is_new_arrivals_own_estimate_counted_once(run, a
     assert item not in w.numbers()[1]                                   # the learning order's numbers: not in it
 
 
+def test_ukais_line_is_counted_at_once_while_connect_mines_on_a_laptop(run, at, tray, monkeypatch):
+    """UKAI-FAST (Sonic 12-18: the % should be near instant, even while mining): on a gentle PC New arrivals' own
+    estimates wait their turn while Connect makes cards (`gentle`: one heavy job at a time) — before, the line said
+    *counting* for the whole mining run. The line Ukai asks for asks its arrival again as a press: the real worker,
+    the real scheduler, Connect's job live — the % comes while mining still runs, and the tray's own ask still waited."""
+    import time
+    from app.services import gentle, jobs
+    numbers, client = tray
+    item, rel = _auto_add(run)
+    w = at()
+    w.numbers.resync()
+    assert w.numbers.idle(60)
+    monkeypatch.setattr(gentle, "SETTLE_S", 0.0)
+    quiet = types.SimpleNamespace(sample=lambda: 0.0)
+    g = gentle.Gentle(client.registry, machine=lambda: (True, "8 logical CPUs"), load=quiet, log=lambda line: None)
+    g.attach(watch=False)
+    g.ready()
+    mine = client.registry.record(jobs.CONNECT_KIND, "Connect: making cards")
+    try:
+        numbers.want([types.SimpleNamespace(item_ids=(item,), rel_paths=(rel,))])     # the tray's own ask
+        time.sleep(1.5)
+        assert numbers.answers == 0 and not client.running             # waits its turn: Connect first
+        got = stats.stats(w, "youtube", AUTO, arrivals=numbers.figures)
+        assert got["pending"] == stats.COUNTING                         # Ukai's line: asked again, as a press
+        deadline = time.monotonic() + 120
+        while numbers.figures(item) is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert mine.state == jobs.RUNNING                               # still mining
+        got = stats.stats(w, "youtube", AUTO, arrivals=numbers.figures)
+        assert got["arrival"] is True and "pending" not in got and got["new"] is not None
+        assert got["new"] == numbers.estimates()[item]                  # (the tray's very number)
+    finally:
+        mine.finish(ok=True)
+        g.close()
+
+
 def test_an_arrivals_line_with_no_estimate_here_or_a_stale_plan_shows_no_figure(run, at):
     """No New arrivals' numbers in this window (`arrivals` None): as before, in Surasura with no figure and no
     *counting*. A plan the numbers can't follow: a dash (`fresh` false), never the estimate as current."""

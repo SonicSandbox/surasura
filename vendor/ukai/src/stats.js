@@ -5,6 +5,12 @@
   const TTL = 5 * 60 * 1000; // a video's figures are asked again after this long (or at once after a Send)
   const PENDING_TTL = 20 * 1000; // ... a video Surasura is still bringing in or counting: soon (the minute's look)
   const KEPT = 40; // videos whose figures are kept (chrome.storage.session `stats`), the latest asked
+  // The popup's line asks again while Surasura still brings the video in or counts it (UKAI-FAST): soon at first — a
+  // count takes a second or two once the captions are in (AGAIN_SOON_MS); a transcript still downloading, at the
+  // score's own pace (AGAIN_DOWNLOAD_MS, src/delivery.js PENDING_EVERY) — then, past SOON_FOR_MS of waiting, every AGAIN_LATE_MS
+  const AGAIN_SOON_MS = 1000, AGAIN_DOWNLOAD_MS = 2000, AGAIN_LATE_MS = 10000, SOON_FOR_MS = 60000;
+  const againIn = (waited, pending) => (waited >= SOON_FOR_MS ? AGAIN_LATE_MS
+    : pending === 'counting' ? AGAIN_SOON_MS : AGAIN_DOWNLOAD_MS);
   // Surasura's *% known* bands (its app/theme.py STATUS; the rows' plain one is the ink)
   const BAND = { ok: '#7fcf9f', warn: '#e7bf72', plain: '#7d8aa2' };
   const BAND_INK = { ok: '#04060a', warn: '#04060a', plain: '#04060a' };
@@ -231,7 +237,7 @@
   // The badge setting (`badge` in chrome.storage.local): on unless turned off.
   const badgeOn = (local) => local.badge !== false;
 
-  const api = { TTL, PENDING_TTL, KEPT, BAND, TIER, tierName, where, videoOf, keyOf, parts, scoreParts, AGAIN_MS, again, badge, kept, keep, drop, badgeOn };
+  const api = { TTL, PENDING_TTL, KEPT, AGAIN_SOON_MS, AGAIN_DOWNLOAD_MS, AGAIN_LATE_MS, againIn, BAND, TIER, tierName, where, videoOf, keyOf, parts, scoreParts, AGAIN_MS, again, badge, kept, keep, drop, badgeOn };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.UkaiStats = api;
 })(typeof self !== 'undefined' ? self : globalThis);

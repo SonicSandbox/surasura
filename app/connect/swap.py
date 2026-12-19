@@ -270,6 +270,36 @@ def journey_asks(language, since_ns=None, db_path=None):
     return [dict(zip(names, r)) for r in sorted(rows + made)]
 
 
+def in_place_words(language, db_path=None):
+    """OPEN 67 a (Sonic 2026-12-19; RR-1219 § 1): the words a swap made in place -> {(word, reading)} — the card kept
+    its note, rewritten with a new sentence (`write_in_place`), and is back in reviews, so its word has a card though
+    it is in no backlog (a studied card) and a flag's swap left it *Still learning* (`review_loop`): the journey reads
+    them as carded. Every MADE swap of kind IN_PLACE in `language`, whoever asked it; an undone one is none. Read-only
+    as `journey_asks`; set() with no ledger, one from a newer Surasura, or none made; raises sqlite3.Error when it
+    can't be read just now."""
+    import sqlite3
+    from pathlib import Path
+    from app.connect import ledger as ledger_mod
+    db_path = db_path or ledger_mod.path()
+    if not os.path.exists(db_path):
+        return set()
+    conn = sqlite3.connect(Path(os.path.abspath(db_path)).as_uri() + "?mode=rw", uri=True, timeout=2.0)
+    try:
+        conn.execute("PRAGMA query_only=ON")
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'swaps'").fetchone():
+            return set()
+        schema = conn.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone()
+        if schema and str(schema[0]).isdigit() and int(schema[0]) > ledger_mod.SCHEMA:
+            return set()
+        if "kind" not in {r[1] for r in conn.execute("PRAGMA table_info(swaps)")}:
+            return set()                    # (before FS-1 every swap made a new card)
+        rows = conn.execute("SELECT word, reading FROM swaps WHERE language = ? AND kind = ? AND state = ?",
+                            (language, IN_PLACE, MADE)).fetchall()
+    finally:
+        conn.close()
+    return {(str(w), str(r or "")) for w, r in rows}
+
+
 def _rows(ledger, where, params=()):
     cur = ledger.conn.execute(f"SELECT * FROM swaps WHERE {where} ORDER BY id", params)
     names = [d[0] for d in cur.description]

@@ -26,6 +26,14 @@ moved out of the window, its rules called where they live (`update_checker`, `up
   Esc, closing the sheet) releases what `_cancel_update` / `_end_update` release (the update lock — at once when
   downloaded, else when the download ends, which then discards it — the held children, the staged download); refused
   mid-swap. The update is a job in the registry (`update`: one at a time).
+- 🧪 / 🔥 (BETA-CHANNEL): the check reads the releases' list while *Test versions* is on
+  (`settings_manager.update_test_versions_on`), and the preview feed (`update_checker.preview_info`: its switch is an
+  environment variable) — the newer of the two answers, never one below this version. The sheet says which channel an
+  offer is (`body`), and ⚠ when it moves a data format (`data_formats.moved`). Its hand-over, the library's locks held,
+  keeps a copy of the library first (`update_snapshot.keep` + `record`; a copy that can't be made stops the update,
+  nothing changed). `back_version()` / `go_back()` (↩ Back): the version kept before it, put back by the updater's own
+  Go back (`prepare_go_back`), this version skipped so the older one never offers it again by itself — the update's
+  own path (the wait list, the locks, the hand-over), its state's `back` set.
 - `reconcile()` at start (`consume_result`): `ok` → the telemetry update event; `failed` → `record_failed_version`,
   `write_report`, a `failed` state and a *Needs you* entry (seen stops counting, stays listed: P1.2-1); `failure()` is
   the newest unseen one as a `StatusService` provider reads a line.
@@ -41,8 +49,10 @@ import webbrowser
 from collections import namedtuple
 
 from app import __version__
+from app import data_formats
 from app import path_utils
 from app import update_checker
+from app import update_snapshot
 from app import updater
 from app.services import jobs as jobs_module
 
@@ -61,20 +71,44 @@ _MB = 1 << 20
 Program = namedtuple("Program", "key name can_stop")
 Failure = namedtuple("Failure", "text at seen version report")
 State = namedtuple("State", "state version cls body notes_url critical open_now done total programs message report "
-                            "needs_you updated seq retry check_failed", defaults=(False, None))
+                            "needs_you updated seq retry check_failed back", defaults=(False, None, False))
 # A check that couldn't check (UPDATE-SAYS): `why` "busy" · "offline" · "error" (update_checker.CheckFailure's), `at`
 # when (epoch seconds), `reset` when GitHub answers again (or None), `detail` the error as the app log has it.
 CheckFailed = namedtuple("CheckFailed", "why at reset detail")
 CHECK_WAIT = 60                             # s: *Check again* while the start's check runs waits for its answer
 # A download the connection let down (`updater.DownloadError`): the offer stays, said plainly, its press *Try again*
 # (a Send report, 2026-11-18; PROVISIONAL, Sonic sees it).
+# BETA-CHANNEL's words (PROVISIONAL, the spec's § 3.5): the sheet's first line for a test version or a preview, and
+# its warning when the offer moves a data format (↩ Back is then not offered: `update_snapshot.back_version`).
+TEST_LINE = "🧪 Test version · ↩ Back stays one press away."
+PREVIEW_LINE = "🔥 Preview · ↩ Back stays one press away."
+FORMAT_LINE = "⚠ This version changes your library's format: ↩ Back can't undo it. A copy is kept in Backups."
+SNAPSHOT_FAILED = "Couldn't keep a copy of your library first: {error}. Nothing changed."
+BACK_FAILED = "Couldn't go back: {error}. Nothing changed."
 OFFLINE = ("Couldn't reach GitHub to download the update. Check your connection, then Try again — or download it from "
            "the releases page.")
 
 
 def body(cls, info, failed_version=""):
-    """What the update sheet says (the Tk `_update_body`). A version whose in-app update already failed is a manual
-    download for that reason — it isn't "a larger update"."""
+    """What the update sheet says (the Tk `_update_body`), a test version's or a preview's line first (and ⚠ when it
+    moves a data format of this version's)."""
+    text = _kind_body(cls, info, failed_version)
+    channel = getattr(info, "channel", "stable")
+    if channel not in update_snapshot.TEST_CHANNELS:
+        return text
+    try:
+        moved = data_formats.moved(getattr(info, "data_formats", None), data_formats.current())
+    except Exception:
+        moved = []
+    tag = TEST_LINE if channel == "beta" else PREVIEW_LINE
+    if moved:
+        return "\n".join((tag.split(" · ")[0], FORMAT_LINE, text))
+    return "\n".join((tag, text))
+
+
+def _kind_body(cls, info, failed_version):
+    """A version whose in-app update already failed is a manual download for that reason — it isn't "a larger
+    update"."""
     if cls == "INSTALLER":
         return ("This version installs with its own installer: Surasura closes, the installer starts, "
                 "and it brings your library, words and settings with it.")
@@ -111,6 +145,7 @@ class _Update:
     def __init__(self, info, cls):
         self.info = info
         self.cls = cls
+        self.back = cls == "BACK"       # ↩ Back: the updater's Go back, no download
         self.lock = None                # the update lock, once taken
         self.staged = None
         self.error = None
@@ -306,15 +341,18 @@ class UpdateService:
         """GitHub asked and the answer classified -> (info, class, failed version, CheckFailed or None, outcome); the
         outcome in the app log."""
         failure, info, cls, failed = [], None, "NONE", None
+        from app import settings_manager
+        from app.services.settings import thaw
+        current = thaw(self.settings.get())
         try:
-            info = update_checker.get_update_info(failure=failure)
+            info = update_checker.get_update_info(failure=failure,
+                                                  test_versions=settings_manager.update_test_versions_on(current))
         except Exception as e:                        # (it fails soft: never expected)
             failure.append(update_checker.describe_failure(e))
+        info = self._newer_preview(info)
         if info is not None:
             try:
                 cls = update_checker.classify_update(__version__, info)
-                from app.services.settings import thaw
-                current = thaw(self.settings.get())
                 failed = updater.failed_version(current)
                 cls = updater.effective_class(
                     cls, info,
@@ -344,6 +382,24 @@ class UpdateService:
             outcome, line = "none", f"up to date (v{__version__}; the latest is v{info.version})"
         path_utils.write_app_log(f"updates: {line}")
         return info, cls, failed, gone_wrong, outcome
+
+    @staticmethod
+    def _newer_preview(info):
+        """🔥 The preview feed's release in place of GitHub's answer `info` when it is newer than both that and this
+        version (the feed is a local folder: it answers offline too)."""
+        try:
+            preview = update_checker.preview_info()
+        except Exception:                             # (it never raises: never expected)
+            preview = None
+        if preview is None:
+            return info
+        version = update_checker.parse_version(preview.version)
+        if version <= update_checker.parse_version(__version__):
+            return info
+        if info is not None and version <= update_checker.parse_version(info.version):
+            return info
+        path_utils.write_app_log(f"updates: the preview feed's v{preview.version} is the newest")
+        return preview
 
     def _manual(self, info):
         """FULL for a release newer than this program that the learner hasn't skipped, else NONE."""
@@ -377,6 +433,33 @@ class UpdateService:
         """*Offer skipped version again* (the Tk `_offer_skipped_again`): the skip forgotten, then checked again."""
         self.settings.set({"skipped_version": ""})
         self.check()
+
+    # --- ↩ Back ------------------------------------------------------------------------------------------------- #
+    def back_version(self):
+        """↩ Back's version (Settings' 🧪 row's door), or "": the version kept before a test version's or a preview's
+        update brought this one (`update_snapshot.back_version`), and no data format moved since. Reads files: a
+        worker's call."""
+        try:
+            return update_snapshot.back_version(__version__, updater.previous_version())
+        except Exception as e:
+            path_utils.write_app_log(f"updates: the way back couldn't be read ({type(e).__name__}: {e})")
+            return ""
+
+    def go_back(self):
+        """↩ Back (a worker's call): the updater's Go back to `back_version()` on *Update now*'s own path — the lock, the
+        held children, the wait list, the library's locks, the hand-over — this version skipped at the hand-over, so the
+        older one never offers it again by itself (*Offer again* does). False when there is no way back, an update is
+        under way or the window is closing."""
+        version = self.back_version()
+        with self._lock:
+            if not version or self._update is not None or self._quitting:
+                return False
+            update = self._update = _Update(update_checker.UpdateInfo(version=version), "BACK")
+        job = self.registry.submit(
+            "update", f"Going back to Surasura v{version}", start=lambda job: self._begin(update, job),
+            cancel=lambda job: self.cancel(start_held=not self._quitting), on_quit="detach")
+        update.job = job
+        return True
 
     def open_download(self):
         """*Download* (a manual release) / *Open the download page*: the browser, on a worker."""
@@ -450,7 +533,10 @@ class UpdateService:
 
     def _steps(self, update):
         info = update.info
-        if update.cls == "APP":
+        if update.back:
+            manual = False
+            stage = lambda info, progress_cb=None: updater.prepare_go_back(progress_cb=progress_cb)  # noqa: E731
+        elif update.cls == "APP":
             manual = not updater.can_auto_apply(info)  # no updater.exe (a source checkout), or a list it may not write
             stage = updater.prepare_update
         else:
@@ -501,6 +587,10 @@ class UpdateService:
         if error is not None:
             if not self._end(update, start_held=True):
                 return                                # cancelled at the same moment: the cancel said so
+            if update.back:
+                report = updater.write_report("go back", error, to_version=getattr(update.info, "version", ""))
+                self._fail(update, BACK_FAILED.format(error=error) + report_note(report), report)
+                return
             if isinstance(error, updater.DownloadError):
                 report = updater.write_report("download", error.detail, to_version=getattr(update.info, "version", ""))
                 self._fail(update, OFFLINE + report_note(report), report, retry=True)
@@ -520,7 +610,8 @@ class UpdateService:
             update.shown = shown
             snap = self._assign(DOWNLOADING, done=done, total=total, programs=self._programs(update),
                                 message=update.message)
-        update.job.progress(f"Downloading the update {shown} %" if total else f"Downloading the update {shown} MB")
+        what = f"Getting v{update.info.version} ready" if update.back else "Downloading the update"
+        update.job.progress(f"{what} {shown} %" if total else f"{what} {shown} MB")
         self._send(snap)
 
     # --- the wait ----------------------------------------------------------------------------------------------- #
@@ -658,6 +749,8 @@ class UpdateService:
                 update.message = "Waiting for the library's upkeep to finish"
             self._say(update)
             return False
+        if not self._keep_copy(update, held):
+            return True
         try:
             path_utils.write_install_note()
         except Exception as e:
@@ -665,9 +758,20 @@ class UpdateService:
         with self._lock:
             snap = self._assign(READY)
         self._send(snap)
+        skipped = None
         try:
+            if update.back:                           # the version left is never offered again by itself
+                skipped = str(self.settings.get().get("skipped_version", "") or "")
+                self.settings.set({"skipped_version": __version__})
             updater.arm_and_launch(update.staged)
+            if update.back or getattr(update.info, "channel", "stable") not in update_snapshot.TEST_CHANNELS:
+                update_snapshot.forget()          # (armed: the old way back no longer holds; kept if arming failed)
         except Exception as e:
+            if skipped is not None:
+                try:
+                    self.settings.set({"skipped_version": skipped})
+                except Exception as put_back:         # (never keeps the library's locks: they are let go below)
+                    path_utils.write_app_log(f"updates: the skip couldn't be put back ({put_back})")
             updater.release_library_locks(held)
             with self._lock:
                 update.handing = False
@@ -680,6 +784,28 @@ class UpdateService:
             self.on_quit()                            # updater.exe waits on this process; the OS frees the locks
         except Exception as e:
             print(f"Update: closing for the updater failed: {e}")
+        return True
+
+    def _keep_copy(self, update, held):
+        """A test version's or a preview's update (never ↩ Back): the library's copy kept and the way back recorded,
+        with the library's locks `held` (nothing writes the stores). -> False when the copy couldn't be made: the update
+        stopped and said so, everything let go, nothing changed."""
+        channel = getattr(update.info, "channel", "stable")
+        if update.back or channel not in update_snapshot.TEST_CHANNELS:
+            return True                               # (its old way back is forgotten once armed: `_hand_over`)
+        version = getattr(update.info, "version", "")
+        try:
+            newer = data_formats.moved(getattr(update.info, "data_formats", None), data_formats.current())
+            snapshot = update_snapshot.keep(__version__, version, channel, newer)
+        except Exception as e:
+            updater.release_library_locks(held)
+            with self._lock:
+                update.handing = False
+            self._end(update, start_held=True, discard=True)
+            report = updater.write_report("keep a copy", e, to_version=version)
+            self._fail(update, SNAPSHOT_FAILED.format(error=e) + report_note(report), report)
+            return False
+        update_snapshot.record(__version__, version, channel, snapshot, newer)
         return True
 
     # --- cancelling and ending ---------------------------------------------------------------------------------- #
@@ -770,6 +896,12 @@ class UpdateService:
         if keep:
             self._state = now._replace(needs_you=tuple(self._needs), updated=self._updated, open_now=False,
                                        seq=now.seq + 1, check_failed=self._check_failed)
+            return self._state
+        update = self._update
+        if update is not None and update.back and not update.ended:   # ↩ Back under way: its version, no offer's words
+            self._state = State(state, version if version is not None else update.info.version, "BACK", "", "", False,
+                                False, done, total, tuple(programs), message, report, tuple(self._needs),
+                                self._updated, now.seq + 1, False, self._check_failed, True)
             return self._state
         info = self._info
         cls = self._cls if info is not None else "NONE"

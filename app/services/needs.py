@@ -183,9 +183,11 @@ GENERATE_ACTIONS = ("generate_again", "report")      # Kantan-B1 (A1): a failed 
 # (the window's `NeedsYou._do_play_timing`)
 CONNECT_ACTIONS = {"not-timed": ("check_again", "play_timing", "change_video", "mine_anyway"),
                    "no-pairing": ("ask_hato",),
-                   "repick": ("open_logs",),
+                   # FRICTION-SETTINGS (UXDEBT-CONNECT 11, PROVISIONAL): *Report a problem* first, its line written
+                   # in (as a failed Generate's, GENERATE_ACTIONS), then the logs
+                   "repick": ("report", "open_logs"),
                    # Mattias #5: a part Anki Miner stopped on twice — *Try again* (the rows' own ask, `mine_actions`)
-                   "mine-failed": ("try_again", "open_logs"), "error": ("open_logs",),
+                   "mine-failed": ("try_again", "open_logs"), "error": ("report", "open_logs"),
                    # Michi-RM3: words Anki refused alone — *Skip this word* (`connect.actions.skip_refused`). Kantan-B2
                    # (AUDIT B5, Sonic's yes): never *Try again* — Anki refused them for good (not transient), so a try
                    # fails the same way (#ZHFKV0: 24 of them); the row's own *Try again* stays for the part
@@ -429,8 +431,9 @@ STRINGS = {
     "swapped_many_say": "Each row's Undo puts that one back; Undo all puts every one back. Keep all keeps them.",
     "swap_waits_title": "No new card for 「{word}」 yet.",
     "swap_waits_title_many": "No new card yet for {n:,} words you swapped.",
-    "swap_waits_say": ("Each new card is made once a new episode or book says its word again, or after your next "
-                       "Generate finds it."),
+    # UXDEBT-CONNECT 8 (FRICTION-SETTINGS, PROVISIONAL): never "your next Generate" — it runs by itself
+    "swap_waits_say": ("Each new card is made once a new episode or book says its word again, or once your library "
+                       "is read again."),
     # NEEDS-FIX (PROVISIONAL): each word's own reason (Connect's `sentences.why_none`, Swap's TRIED)
     "swap_waits_line": "「{word}」: {why}",
     # SWAP-KEEP s4 (PROVISIONAL; Sonic 2026-12-17: once, on his press): earlier swaps left an old card in reviews
@@ -446,7 +449,7 @@ STRINGS = {
                  "books": "its other sentences are all in books, and no card can be made from them now",
                  "no video": "its other sentences are in episodes whose video wasn't found",
                  "not listed": "it isn't in your word list as written (a phrase, or another spelling)",
-                 "none now": "its other sentences can't be read now: your next Generate reads them again",
+                 "none now": "its other sentences can't be read now: they're read again by themselves",
                  "tried": "the episodes tried made no card from it",
                  # #817 (PROVISIONAL): Anki Miner's own answer in the episodes tried (`ledger.LEFT_WHY`'s words)
                  "no_definition": "Anki Miner's dictionary has no entry for it",
@@ -486,7 +489,17 @@ REASON_AT = 3                       # cards of one reason that bring its line (t
 # the cards whose own two answers both end them: no ⋯ (its *Not now* would say the same as their own)
 NO_LATER = frozenset((FIRST_CARDS, KNOWN_OFFER, BACKLOG_SHOWS, MINER_UPDATE,   # (Michi-U: the rows' tip points here)
                       DECK_STRAYS, MORE_CARDS, VOICE_SETUP, CARD_SOUND, GREEN_OFFER, AUTO_MOVED,
-                      SWAP_MEND, SPOILER_OFFER))  # (SWAP-KEEP s4: asked once; its ✕ is the *no*)
+                      SWAP_MEND, SPOILER_OFFER,   # (SWAP-KEEP s4: asked once; its ✕ is the *no*)
+                      # FRICTION-SETTINGS (UXDEBT-CONNECT 2): cards that only report something done — *Stop asking*
+                      # asks nothing there, *Not now* hid a done thing until tomorrow: both said what *OK* says
+                      SWAPPED, SWAP_WAITS, TIDIED))
+
+
+def later_offered(entry):
+    """Does `entry`'s ⋯ offer *Not now* · *Stop asking*? Never on a `NO_LATER` card, nor on Connect's (UXDEBT-CONNECT
+    3: their ✕ *Dismiss* is the one way off — *Stop asking* repeated it, and a second *Not now* beside the speech
+    model's own meant the opposite)."""
+    return entry.kind not in NO_LATER and not (entry.data or {}).get("connect")
 
 
 # --- small pieces ---------------------------------------------------------------------------------------------------- #
@@ -1759,6 +1772,19 @@ def _tidy_unsaved_entry(connect, seen, answered=frozenset()):
     title = STRINGS["tidy_unsaved_title_one"] if n == 1 else STRINGS["tidy_unsaved_title"].format(n=n)
     return Entry(key=key, kind=TIDIED, title=title, lines=(), actions=("leave_tidy",), unseen=key not in seen,
                  say=STRINGS["tidy_unsaved_say"], data={"id": int(unsaved["id"]), "cards": n, "unsaved": True})
+def toasted(entry):
+    """FRICTION-SETTINGS C5 / UXC 1 / UXC 7 (PROVISIONAL): news of what ran by itself is said in a toast, never asked —
+    an automatic Tidy (its Undo; Settings' *Put back…* keeps it after), a swap that needs no reason said (its Undo:
+    the learner asked for it), Automatic's level move (*Level…*). A tidy whose backup didn't read back and a swap that
+    fell back to a new card with its reason (`kind_why`) stay cards. -> "gone" (no card: answered once toasted) or None
+    (a card as before). A swap's news no window showed stays its card (`_news`)."""
+    data = entry.data or {}
+    if (entry.kind == AUTO_MOVED or entry.kind == TIDIED and not data.get("unsaved")
+            or entry.kind == SWAPPED and not data.get("why")):
+        return "gone"
+    return None
+
+
 def _swap():
     from app.connect import swap
     return swap
@@ -1785,7 +1811,7 @@ def _swap_entries(connect, seen, answered=frozenset()):
         out.append(_swaps_made_entry(made_left, seen))
         made_left = []
     for key, made in made_left:
-        word = made.get("word") or ""
+        word, why = made.get("word") or "", None      # (`why`: a new card's reason — the card stays: `toasted`)
         if made.get("kind") == _swap().IN_PLACE:       # FS-2: the same card, its own Undo (the old sentence back)
             title, actions = STRINGS["swapped_same_title"].format(word=word), ("undo_swap_same", "leave_swap_same")
             say = STRINGS["swapped_same_say_journey" if made.get("by") == _swap().BY_JOURNEY else "swapped_same_say"]
@@ -1802,7 +1828,7 @@ def _swap_entries(connect, seen, answered=frozenset()):
                 say = (STRINGS[why] + " " if why else "") + STRINGS[
                     "swapped_say_journey" if made.get("by") == _swap().BY_JOURNEY else "swapped_say"]
         out.append(Entry(key=key, kind=SWAPPED, title=title, lines=(), actions=actions, unseen=key not in seen,
-                         say=say, data={"id": int(made["id"]), "word": made.get("word")}))
+                         say=say, data={"id": int(made["id"]), "word": made.get("word"), "why": why}))
     waits = list(swaps.get("waits") or ())
     if waits:
         key = f"{SWAP_WAITS}:" + ",".join(str(w["id"]) for w in waits)

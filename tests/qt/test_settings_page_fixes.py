@@ -441,20 +441,21 @@ def _written(store, control, new):
 
 
 @pytest.mark.parametrize("on, written", [(True, {"junban_order_all": False}), (False, {"junban_order_all": True})])
-def test_your_own_cards_first_is_one_switch_and_their_tag_stays_open_under_it(qapp, on, written):
+def test_your_own_cards_first_is_one_switch_and_their_tag_is_not_shown_but_still_read(qapp, on, written):
     """Q29 / S12 (Sonic 2026-12-16): *Your own cards first* is one switch — On writes False (first, in the order you
-    made them: what Junban reads as not "in your list's order"), Off writes True — through the service only; *Their
-    tag* is indented under it and never greyed, either way, and writes its own key."""
+    made them: what Junban reads as not "in your list's order"), Off writes True — through the service only.
+    FRICTION-SETTINGS (2026-12-18): *Their tag* under it is not shown (found by itself after the first card Connect
+    makes); the key a learner already has is still what Junban reads."""
+    from modules.junban import connect as junban_connect
     page, store = make_page(dict(ALL_ON, junban_order_all=on, junban_own_tag="immersion"), "ja")
-    page.fold("ahead")                                    # (S2: the pair is Ahead's fold's)
-    view, tag = page.rows["junban_order_all"], page.rows["junban_own_tag"]
+    page.fold("ahead")                                    # (S2: the switch is Ahead's fold's)
+    view = page.rows["junban_order_all"]
     switch = view.controls[0]
     assert isinstance(switch, sc.Toggle) and switch.value() is (not on)    # (the file's True reads Off)
-    assert switch.toolTip() and tag.controls[0].toolTip()
+    assert switch.toolTip()
     assert _written(store, switch, on) == [written]
-    store.land()
-    assert tag.row.sub and tag.isVisibleTo(page) and tag.controls[0].isEnabled()
-    assert _written(store, tag.controls[0], "immersion 日本語") == [{"junban_own_tag": "immersion 日本語"}]
+    assert "junban_own_tag" not in page.rows and "junban_own_tag" in catalog.NOT_SHOWN
+    assert junban_connect.own_tag({"junban_own_tag": " immersion "}) == "immersion"
 
 
 def test_your_own_cards_first_reads_on_by_default_and_a_hand_edit_that_isnt_true_reads_on(qapp):
@@ -545,7 +546,7 @@ def test_a_change_settles_through_the_deepest_widget_in_the_same_turn(qapp):
             widget, levels = widget.parentWidget(), levels + 1
         return levels
     deepest = max(depth(w) for w in page.body.findChildren(QWidget))
-    assert depth(page.rows["anki_sync_delay_min"].help) <= deepest < sp.SETTLE_PASSES
+    assert depth(page.rows["connect_trust_timing"].help) <= deepest < sp.SETTLE_PASSES
 
 
 # --- a7 (DIAGNOSIS 3): *Count as known in Anki*'s line says the "and" as it is picked ------------------------------ #
@@ -616,24 +617,17 @@ def test_every_choice_set_side_by_side_fits_the_narrowest_page(language):
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])
-def test_the_sync_delay_is_a_list_that_keeps_a_held_value_and_never_widens_the_page(qapp, language):
-    """Mado-LT 4 (Anki & mining's *More options* repainted the page above its button): *Sync Anki after tomorrow's
-    cards change* set its three choices side by side — with 順's held *5 minutes after* a fourth — wider than a small
-    window's page at Large text, so opening the fold widened the page. A list now: the held value shown and kept until
-    another is picked, the fold opens with the page's width unchanged, a pick writes its one key."""
-    # (S2: Ahead's fold holds *Your own cards* too — in sight before, already as wide as the page in the suite's
-    # stand-in font — so 順 is left out here: the width measured is the sync delay's alone)
-    page, store = make_page(dict(ALL_ON, anki_sync_delay_min=5), language, found=EVERYTHING - {"modules.junban"})
-    select = page.rows["anki_sync_delay_min"].controls[0]
-    assert isinstance(select, sc.Select)
-    assert [v for v, _l, _t in select._options] == [1, 0, "off", 5]
-    assert select.value() == 5 and select._options[3][1] == "5 minutes after"
-    width = page.body.width()
+def test_the_sync_delay_is_not_shown_and_a_held_value_still_sets_the_sync(qapp, language):
+    """Mado-LT 4 drew *Sync Anki after tomorrow's cards change* as a list that kept 順's held *5 minutes after*.
+    FRICTION-SETTINGS (C14, 2026-12-18): not shown — a minute is right for everyone — and the held value (or "off")
+    still sets the sync rule's wait, so nobody's sync changes under them."""
+    from app import anki_sync_rule
+    page, _store = make_page(dict(ALL_ON, anki_sync_delay_min=5), language)
     page.fold("ahead")
-    page._settle()
-    assert page.rows["anki_sync_delay_min"].isVisibleTo(page)
-    assert page.body.width() == width                                   # the page never grew wider than it was
-    assert _written(store, select, 0) == [{"anki_sync_delay_min": 0}]
+    assert "anki_sync_delay_min" not in page.rows and "anki_sync_delay_min" in catalog.NOT_SHOWN
+    assert anki_sync_rule.delay_s({"anki_sync_delay_min": 5}) == 300.0
+    assert anki_sync_rule.delay_s({"anki_sync_delay_min": "off"}) is None
+    assert anki_sync_rule.delay_s({}) == 60.0
 
 
 # --- Mado-LT (3.0.18): *Your daily loop*'s three move cards pick live, one flag one move ---------------------------- #

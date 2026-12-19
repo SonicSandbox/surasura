@@ -932,6 +932,42 @@ def taken(ab):
     return {"replace": True} if ab.get("elsewhere") else {}
 
 
+def _tidy_undo(read_settings, language, tidy_id):
+    """A tidy's Undo (*Needs you*'s card, a toast's): `tidy.act_undo`, its refusal as `{"why": …}` (a worker's)."""
+    from app.cli.contract import CliError
+    from app.connect import tidy
+    try:
+        return tidy.act_undo(read_settings() or {}, language, tidy_id)
+    except CliError as e:
+        return {"why": e.message}
+
+
+def _swaps_undo(read_settings, language, ids):
+    """RR-G2HMMV (2): *Undo all* — each swap undone its own way, one after another (`swap.act_undo` each; one that can't
+    be undone is said, the rest still go; an error — a disk's, the ledger's — stops the rest). -> (undone, why, error)."""
+    from app.connect import swap
+    settings, undone, why, error = read_settings() or {}, 0, None, None
+    for i in ids:
+        try:
+            got = (swap.act_undo(settings, language, i) or {}).get("why")
+        except Exception as e:      # (the rest would say the same)
+            error = e
+            break
+        undone += not got
+        why = why or got
+    return undone, why, error
+
+
+def _swaps_said(got, total):
+    undone, why, error = got
+    if error is not None:
+        from app.qt import applog
+        applog.log("needs", f"{type(error).__name__}: {error}")
+        why = why or str(error)
+    return (strings.NEEDS_SWAPS_PART_UNDONE.format(n=undone, total=total, why=why) if undone < total else
+            strings.NEEDS_SWAPS_UNDONE.format(n=total))
+
+
 def tidy_back_said(got):
     """A tidy's Undo, said (*Needs you*'s *Undo* and Settings' *Put back…* alike): how many came back and how many were
     left out (Kyou-SH3 F5: their words have cards again), or why none did."""
@@ -959,6 +995,7 @@ class NeedsYou(QObject):
         if switched is not None:                 # fix2: the library shown — it kept the one it opened with, so after a
             switched.connect(self._switched)     # switch its cards came from the language left's folder and seen file
         self.entries = ()
+        self._toasted = set()                    # C5 / UXC 1 / UXC 7: the news keys toasted (`_news`), once each
         self.revealed = None                     # a7: the card a phase circle's press opened, washed (`reveal_first`)
         self.found = {}                          # entry key -> find_videos' results
         self.looking = set()
@@ -1036,7 +1073,7 @@ class NeedsYou(QObject):
                               "sound_count": _connect_callable("card_sound", "counted")}
         self.cards = page.cards
         self.cards.shown = self.available
-        self.cards.has_more = lambda e: e.kind not in service.NO_LATER
+        self.cards.has_more = service.later_offered
         self.cards.addon = self._addon
         self.cards.more.connect(self.more_menu)
         self.cards.adopt = lambda b, name, entry: qpress.adopt(b, self._press_key(name, entry, b.property("line")),
@@ -1355,6 +1392,7 @@ class NeedsYou(QObject):
         running = _voice_run()
         if running is not None:                     # a step heard since this gather read the run: the run as it is
             entries = _with_voice(entries, running)  # now (the trial says no more steps: an older one would stay)
+        entries = self._news(entries)                # C5 / UXC 1 / UXC 7: what ran by itself, toasted
         before = self.shown_entries() if self._landed else None
         moved = self._let_go(asked) and self.shown_entries() != before    # A4A-11: a card only the window still hid
         if entries == self.entries and not moved:
@@ -1365,6 +1403,63 @@ class NeedsYou(QObject):
         self._paint()
         if self.win.current_tab() == "needs" and self.win.isActiveWindow():
             self.opened()                            # looked at as it came
+
+    def _news(self, entries):
+        """FRICTION-SETTINGS C5 / UXC 1 / UXC 7 (PROVISIONAL): news of what ran by itself (`service.toasted`) is a toast,
+        once each (its key: this run of the window; the answer written after, on a worker) — an automatic Tidy, a swap
+        and Automatic's level move leave *Needs you* (answered). A toast waits for a window the learner can see (shown,
+        not minimised): until then it is its card, as before. A swap's card seen before and never toasted stays (its
+        Undo has no other home; a Tidy's has *Put back…*). -> the entries to paint."""
+        fresh = [e for e in entries if service.toasted(e) is not None and e.unseen and e.key not in self._toasted]
+        if fresh and self._seen_window():
+            fresh.sort(key=lambda e: e.kind == service.SWAPPED)    # a swap's toast last: its Undo has no other home
+            told = [e for e in fresh if self._toast_news(e)]       # (answered only once it was said)
+            self._toasted.update(e.key for e in told)
+            keys = [k for e in told for k in service.answer_keys(e)]
+            if keys:                                                 # (one write for them all)
+                bridge.run_in_worker(service.answer, self.language, keys, failed=self._failed)
+        return tuple(e for e in entries if service.toasted(e) is None
+                     or (e.key not in self._toasted and (e.unseen or e.kind == service.SWAPPED)))
+
+    def _seen_window(self):
+        """(C5) Whether a toast shown now is seen: the window shown and not minimised (a toast's Undo said to no one is
+        lost)."""
+        try:
+            return self.win.isVisible() and not self.win.isMinimized()
+        except (AttributeError, RuntimeError):
+            return False
+
+    def _toast_news(self, entry):
+        toasts = getattr(self.win, "toasts", None)
+        if toasts is None or not self._alive():
+            return False
+        about = entry.say or None                    # (the card's line behind its ?: the toast's own tip)
+        if entry.kind == service.AUTO_MOVED:
+            label, tip = strings.NEEDS_ACTIONS["auto_level"]
+            toasts.show(entry.title, buttons=[(label, tip, lambda: self._do_auto_level(entry, None))], tip=about)
+        else:                                        # (a swap's: the longer time, its Undo's one home)
+            toasts.show(entry.title, undo=lambda: self._undo_news(entry), tip=about,
+                        long=entry.kind == service.SWAPPED)
+        return True
+
+    def _undo_news(self, entry):
+        """A toasted Tidy's or swap's *Undo*: the card's own work (`tidy.act_undo`, `swap.act_undo`) on a worker, said
+        in the bar as its card says it."""
+        from app.connect import swap
+        lang, read_settings, data = self.language, self.read_settings, entry.data or {}
+        if entry.kind == service.TIDIED:
+            work, said = (lambda: _tidy_undo(read_settings, lang, data.get("id"))), tidy_back_said
+        elif data.get("ids"):
+            ids = list(data["ids"])
+            work, said = (lambda: _swaps_undo(read_settings, lang, ids)), (lambda got: _swaps_said(got, len(ids)))
+        else:
+            undone = {"undo_swap_same": strings.NEEDS_SWAP_SAME_UNDONE,
+                      "undo_swap_deleted": strings.NEEDS_SWAP_DELETED_UNDONE}.get(
+                          entry.actions[0] if entry.actions else None, strings.NEEDS_SWAP_UNDONE)
+            work = lambda: swap.act_undo(read_settings() or {}, lang, data.get("id"))     # noqa: E731
+            said = lambda got: (strings.NEEDS_SWAP_NOT_UNDONE.format(why=got["why"])     # noqa: E731
+                                if (got or {}).get("why") else undone)
+        bridge.run_in_worker(work, then=lambda got: (self._say(said(got)), self.refresh()), failed=self._failed)
 
     def _let_go(self, asked):
         """(A4A-11) The keys whose write this gather read: the seen file says from now on whether they are hidden (a
@@ -2217,7 +2312,7 @@ class NeedsYou(QObject):
     def more_entries(self, entry):
         """The ⋯'s entries for `entry` -> [name]: a card's *Not now* · *Stop asking*; a line for many's *Not now for
         all* (when it isn't one of its buttons) · *Stop asking for all*."""
-        if entry.kind in service.NO_LATER:
+        if not service.later_offered(entry):
             return []
         if entry.kind == service.BULK:
             return [n for n in ("later_all", "stop_all") if n not in entry.actions]
@@ -2908,16 +3003,11 @@ class NeedsYou(QObject):
     # Kyou-SH2 (PROVISIONAL): Tidy, said — *Undo* puts the tidy's backup back (`tidy.act_undo`: Anki's write lock,
     # waiting up to its 10 s; on a worker)
     def _do_undo_tidy(self, entry, _line):
-        from app.cli.contract import CliError
-        from app.connect import tidy
         lang, read_settings = self.language, self.read_settings
         tidy_id = (entry.data or {}).get("id")
 
         def undo_it():
-            try:
-                return tidy.act_undo(read_settings() or {}, lang, tidy_id)
-            except CliError as e:
-                return {"why": e.message}
+            return _tidy_undo(read_settings, lang, tidy_id)
 
         def done(got):
             got = got or {}
@@ -3091,34 +3181,15 @@ class NeedsYou(QObject):
         """RR-G2HMMV (2): *Undo all* — each swap of the card undone its own way, one after another on the worker
         (`swap.act_undo` each; one that can't be undone is said, the rest still go; an error — a disk's, the
         ledger's — stops the rest, and what went is still said)."""
-        from app.connect import swap
         lang, read_settings, ids = self.language, self.read_settings, list((entry.data or {}).get("ids") or ())
 
-        def undo_all():
-            settings, undone, why, error = read_settings() or {}, 0, None, None
-            for i in ids:
-                try:
-                    got = (swap.act_undo(settings, lang, i) or {}).get("why")
-                except Exception as e:      # (the rest would say the same)
-                    error = e
-                    break
-                undone += not got
-                why = why or got
-            return undone, why, error
-
         def done(got):
-            undone, why, error = got
-            if error is not None:
-                from app.qt import applog
-                applog.log("needs", f"{type(error).__name__}: {error}")
-                why = why or str(error)
-            if undone < len(ids):
+            if got[0] < len(ids):
                 self._stays("undo_swap_all", entry)
-                self._say(strings.NEEDS_SWAPS_PART_UNDONE.format(n=undone, total=len(ids), why=why))
-            else:
-                self._say(strings.NEEDS_SWAPS_UNDONE.format(n=len(ids)))
+            self._say(_swaps_said(got, len(ids)))
             self.refresh()
-        self._press("undo_swap_all", entry, undo_all, then=done, busy=strings.UNDOING)
+        self._press("undo_swap_all", entry, lambda: _swaps_undo(read_settings, lang, ids), then=done,
+                    busy=strings.UNDOING)
 
     def _do_leave_swap_all(self, entry, _line):
         """RR-G2HMMV (2): *Keep all* — each row's own key answered (`answer_keys`), so none comes back alone."""

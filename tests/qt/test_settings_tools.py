@@ -448,7 +448,10 @@ def test_ukais_rows_once_in_the_catalog_stand_under_its_sign(qapp):
     assert page._y_in_body(sign) < page._y_in_body(landed)
     if "ukai_auto_record" in sp.catalog.ROW:     # train 146: the rows landed (the Ukai stack) — the catalog finds it
         assert not slab.ukai_waiting                                 # while paired, as the page shows it
-        assert "ukai_auto_record" in sp.catalog.find("Record by itself", {}, "ja", {"ukai_on", "ukai_paired"})
+        found = {"ukai_on", "ukai_paired"}
+        assert "ukai_auto_record" in sp.catalog.find("Record by itself", {"connect_enabled": True}, "ja", found)
+        # FRICTION-SETTINGS (UXDEBT-WEB 13): the clips are Connect's cards' — with Connect off it never shows
+        assert "ukai_auto_record" not in sp.catalog.find("Record by itself", {}, "ja", found)
     else:
         assert slab.named("Record by itself")                      # a waiting row's name finds Ukai
     page.close()

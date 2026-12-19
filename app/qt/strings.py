@@ -397,6 +397,17 @@ UPDATE_MARK_WAIT_TIP = "v{version} is downloaded; waiting for running jobs.\n•
 UPDATE_MARK_HANDING_TIP = "Surasura closes, the update installs, and Surasura opens again by itself"
 UPDATE_SHEET_TITLE = "Surasura v{version}"
 UPDATE_SHEET_CRITICAL = "Surasura v{version}: an important update"
+# BETA-CHANNEL's 🔥 preview chip in the header (OPEN 62 d; its look PROVISIONAL)
+PREVIEW_CHIP = "🔥 .{n}"
+PREVIEW_CHIP_TIP = "🔥 Preview v{version}: ahead of the next release.\n• What's new: the ✦."
+# BETA-CHANNEL's ↩ Back (the update's own path, no download: this version's files are checked first)
+UPDATE_BACK_TITLE = "↩ Back to Surasura v{version}"
+UPDATE_BACK_LINE = "Getting v{version} ready… {pct} %"
+UPDATE_BACK_LINE_NO_PCT = "Getting v{version} ready…"
+UPDATE_BACK_MARK = "↩ Going back {pct} %"
+UPDATE_BACK_MARK_NO_PCT = "↩ Going back…"
+UPDATE_BACK_WAITING_LINE = "v{version} is ready. Surasura goes back by itself once these finish:"
+UPDATE_BACK_MARK_WAIT_TIP = "Going back to v{version}; waiting for running jobs.\n• Click to see."
 UPDATE_DOWNLOADING_LINE = "Downloading the update… {pct} %"
 UPDATE_DOWNLOADING_LINE_NO_PCT = "Downloading the update…"
 UPDATE_WAITING_LINE = "The update is downloaded. Surasura restarts by itself to install it once these finish:"
@@ -1514,7 +1525,10 @@ ANKI_STATE_CLOSED = "● not connected"
 ANKI_STATE_NAME = "Anki's state"
 ANKI_STATE_TIP = "Anki is running."
 ANKI_STATE_TIP_VERSION = "Anki is running (AnkiConnect {version})."
-ANKI_CLOSED_LINE = "Anki isn't running. Start it with your profile open, then press ⟳."
+ANKI_CLOSED_LINE = "Anki isn't running."      # FRICTION-SETTINGS UXC 4 (PROVISIONAL): its ▶ Open Anki beside, the look by itself
+ANKI_OPEN = "▶ Open Anki"
+ANKI_OPEN_TIP = "Start Anki on your cards' profile; this window looks again by itself"
+ANKI_OPEN_FAILED = "Anki couldn't be started from here: open it yourself, and this window looks again by itself."
 ANKI_RECHECK = "⟳"
 ANKI_RECHECK_NAME = "Check again"
 ANKI_RECHECK_TIP = "Recheck Anki: running with AnkiConnect? Reload the deck list."
@@ -1544,9 +1558,10 @@ ANKI_SENTENCES = ("This field holds sentences: every word in it counts as known.
                   "{field}.")                                       # a9r2: a word field holding sentences (⭐ lead)
 ANKI_SENTENCES_PLAIN = ("This field holds sentences: every word in it counts as known. For the card's own word, choose "
                         "the field that holds it.")
-ANKI_AUTO = "Sync automatically when Anki is running"
+# FRICTION-SETTINGS C4 (PROVISIONAL): the same two switches by the Settings page's names (`settings_strings.ROWS`)
+ANKI_AUTO = "Keep in sync while Anki is open"
 ANKI_AUTO_TIP = "Adds new known words by itself when Anki is open."
-ANKI_GENERATE = "Generate when Anki adds known words"
+ANKI_GENERATE = "Re-generate when new words come in"
 ANKI_GENERATE_TIP = "Re-generates by itself after new known words arrive."
 ANKI_KNOWN = "known words"
 ANKI_KNOWN_TIP = "Every word Surasura counts as known, from all your sources"
@@ -1778,7 +1793,8 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     "get_speech_model": ("Download it",
     "Anki Miner downloads its speech model (0.5 GB) into its own folder, then lines "
                                         "your books up with their audiobooks by itself"),
-    "no_speech_model": ("Not now", "Their cards are made without sentence audio. Surasura doesn't ask again"),
+    # FRICTION-SETTINGS (UXDEBT-CONNECT 3, PROVISIONAL): its name says what it does, as *Mine without audio* does
+    "no_speech_model": ("Without audio", "Their cards are made without sentence audio. Surasura doesn't ask again"),
     "keep_together": ("Keep them together", "Listen alongside: the book's cards come without sentence audio, and "
                                             "Surasura doesn't try to line them up again"),
     "separate_them": ("Separate them", "The audiobook becomes its own title again. Undo takes it back"),
@@ -2326,12 +2342,7 @@ REPORT_CHANGE_TIP = "Pick another folder for the zip"
 REPORT_PICK = "Where should the zip go?"
 REPORT_RESULTS = "Include my last lists"
 REPORT_RESULTS_TIP = "Your last Generate's lists and journey; they quote lines from your subtitles."
-REPORT_SHOW = "Show me what's in it"
-REPORT_SHOW_TIP = "List every file the zip will hold, and what's left out"
-REPORT_SHOW_SAVES_TIP = REPORT_SHOW_TIP + "\n• What you've typed is saved to your list first"
-REPORT_SHOW_NONE_TIP = "Show me what's in it: write what we can improve first"
-REPORT_CONTENTS_HEADING = "What the zip will hold"
-REPORT_CONTENTS_TIP = "Every file in the zip, its size, and what's left out."
+# (*Show me what's in it* went: Send's *What goes* lists the same — FRICTION-SETTINGS UXC 10)
 REPORT_ZIP = "Make a zip instead"
 REPORT_ZIP_TIP = ("Zip every saved report here, to post on Discord or GitHub yourself.\n• Your Windows name is taken "
                   "out; look it over first")
@@ -2570,7 +2581,7 @@ HELP_ALSO = {
 HELP_CARDS_OFF = {"current": "What you're watching or reading now, in order.",
                   "cards": "On: Anki Miner makes cards for your top episodes by itself."}
 HELP_CARDS_OFF_ALSO = "Cards made for you is off · Settings › Ahead"
-HELP_CARDS_AUTO_OFF_ALSO = "Nothing runs by itself: the setting Run things by themselves is off."
+HELP_CARDS_AUTO_OFF_ALSO = "Nothing runs by itself: all five circles are paused."     # C7 (PROVISIONAL)
 # The tour's first card: the seven, one line each
 HELP_AUTOMATION_LIST = ("Cards made for you: your top episodes", "Known words from Anki", "Your journey catching up",
                         "順 putting Anki's new cards in order", "Backfill filling empty fields",
@@ -2727,8 +2738,8 @@ PATH_PRESS = {
                                                    "• Click: start"),
     "cards-on": ("Turn on cards made for you", "Anki Miner makes cards for your top episodes, by itself\n"
                                                "• Click: turn it on"),
-    "automation": ("Let things run by themselves", "Cards are made only while Run things by themselves is on\n"
-                                                   "• Click: its switch in Settings"),
+    "automation": ("Resume all", "Everything is paused, so no cards are made\n"     # FRICTION-SETTINGS C7: an old
+                                 "• Click: resume all five"),                          # file's D29 off (PROVISIONAL)
     "miner": ("Set up Anki Miner", "Anki Miner makes your cards. It's free\n• Click: set it up, here"),
     "junban": ("Preview my deck", "順's window: today's order beside yours, before anything moves\n• Click: open it"),
     "junban-again": ("See what it did", "順's window: its last run, with Undo\n• Click: open it"),

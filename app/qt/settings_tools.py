@@ -44,7 +44,7 @@ from app.services.tools_shelf import APPS, AWAY, HERE, NEEDS, SMALL
 # Each tool's catalog rows (the `tools` chapter), in its panel in the catalog's order. A row of the chapter not named
 # here is never shown (AniList, More from Houseki: `when=_never` until they exist).
 ROWS_OF = {
-    "anki_miner": ("anki_miner", "connect_anki_miner_profile"),
+    "anki_miner": ("anki_miner",),
     "hato": ("hato", "jimaku"),
     # Ukai's three under → UKAI (`PLACE_OF`), then the short watch, Surasura's own (train 146: the Ukai stack's rows)
     # UKAI-SETUP: *Add Ukai to your browser* first, as its stones go (In Chrome → Pair → Lines arrive)

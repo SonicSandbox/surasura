@@ -239,13 +239,19 @@ SUBROWS = ("ukai_badge", "ukai_auto_record", "ukai_youtube_add", "ukai_short_wat
 def test_ukais_sub_rows_wait_for_the_pairing_and_the_short_watch_for_the_youtube_add(language):
     def shown(row_id, settings, ctx):
         return catalog.visible(catalog.ROW[row_id], settings, language, frozenset(ctx))
-    assert not any(shown(r, {}, ON) for r in SUBROWS), "not paired: none of the four"
+    # FRICTION-SETTINGS (UXDEBT-WEB 13): *Record* only with Connect on (it records Connect's clips); the YouTube add
+    # and its short watch only in a Japanese library (the add reads YouTube's Japanese audio)
+    connect = {"connect_enabled": True}
+    yt = language == "ja"
+    assert not any(shown(r, connect, ON) for r in SUBROWS), "not paired: none of the four"
     paired = ON | {"ukai_paired"}
-    assert all(shown(r, {}, paired) for r in SUBROWS), "paired: all four (the add's default is In Ukai)"
-    assert not any(shown(r, {}, EVERYTHING | {"ukai_paired"}) for r in SUBROWS), "Ukai's class off: never"
+    want = {"ukai_badge": True, "ukai_auto_record": True, "ukai_youtube_add": yt, "ukai_short_watch_minutes": yt}
+    assert {r: shown(r, connect, paired) for r in SUBROWS} == want, "paired (the add's default is In Ukai)"
+    assert not shown("ukai_auto_record", {}, paired), "Connect off: nothing to record"
+    assert not any(shown(r, connect, EVERYTHING | {"ukai_paired"}) for r in SUBROWS), "Ukai's class off: never"
     for add, short in (("ukai", True), ("on", True), ("off", False)):
-        assert shown("ukai_short_watch_minutes", {"ukai_youtube_add": add}, paired) is short, add
-        assert shown("ukai_youtube_add", {"ukai_youtube_add": add}, paired), "the add's own row stays"
+        assert shown("ukai_short_watch_minutes", {"ukai_youtube_add": add}, paired) is (short and yt), add
+        assert shown("ukai_youtube_add", {"ukai_youtube_add": add}, paired) is yt, "the add's own row stays"
 
 
 def _row_shown(page, row_id):
@@ -259,7 +265,7 @@ def test_on_the_page_the_sub_rows_come_with_the_pairing_and_go_with_forget(qapp,
     pairing = up.Pairing(None, where=str(_paired_file(tmp_path)))
     page, shell = _make(fakes, tmp_path, pairing)
     pairing._changed = shell.bridge.ukai_changed
-    assert wait_until(lambda: all(_row_shown(page, r) for r in SUBROWS))
+    assert wait_until(lambda: all(_row_shown(page, r) for r in SUBROWS if r != "ukai_auto_record"))   # (Record: with Connect)
     _forget(page).click()
     assert wait_until(lambda: _mark(page).words() == S.UKAI_NOT_PAIRED)
     assert wait_until(lambda: not any(_row_shown(page, r) for r in SUBROWS))

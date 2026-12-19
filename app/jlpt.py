@@ -22,6 +22,7 @@ Costs: the table is parsed once a process (7,811 lines); `levels` is one dict lo
 `cells` one level's words, sorted once; `read` one aggregate read of the store and the known lists' cached sets.
 """
 import os
+import re
 import threading
 from collections import namedtuple
 
@@ -185,11 +186,18 @@ def _loan_table():
         return _LOANS
 
 
+_KATAKANA_WORD = re.compile("^[\u30a1-\u30fa\u30fc-\u30ff]+$")     # (analyzer's own range: letters and ー)
+
+
+def _katakana(text):
+    return bool(_KATAKANA_WORD.match(text or ""))
+
+
 def loans(counts, known, aside=lambda key: False, names=frozenset()):
     """[`Loan`] — the library's words (`counts`, {key: uses}) whose spelling is one of the table's loanwords (JMdict:
     no kanji form, common across Japanese, 2 kana or more), not known, not set aside, and no name of the library
     (`names`: ジェダイ, ルーク stay off) — most used first, then by spelling. A key's spelling is its lemma's own
-    letters (UniDic writes a loanword's lemma with its source: カメラ-camera) or its reading. Pure."""
+    letters (UniDic writes a loanword's lemma with its source: カメラ-camera) or, a katakana lemma's, its reading. Pure."""
     table = _loan_table()
     out = []
     for key, uses in counts.items():
@@ -198,7 +206,7 @@ def loans(counts, known, aside=lambda key: False, names=frozenset()):
         lemma, reading = key
         spelling = lemma.split("-", 1)[0]
         kind = table.get(spelling)
-        if kind is None:
+        if kind is None and _katakana(spelling):        # (never a hiragana word by its reading: うん is no ウン)
             spelling, kind = reading, table.get(reading)
         if kind is None or spelling in names or lemma in names:
             continue

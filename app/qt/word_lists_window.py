@@ -336,6 +336,8 @@ class WordListsWindow(SecondaryWindow):
         self.add_button = qpress.room(self._button(s.WORD_LISTS_ADD, s.WORD_LISTS_ADD_TIP, self.add_typed, row))
         self.paste_button = self._button(s.WORD_LISTS_PASTE, s.WORD_LISTS_PASTE_TIP, self._toggle_paste, row)
         self.paste_button.setCheckable(True)
+        self.loans_button = self._button(s.WORD_LISTS_LOANS, s.WORD_LISTS_LOANS_TIP, self._toggle_loans, row)
+        self.loans_button.setCheckable(True)              # (YARDSTICK: Japanese only, `_loans_shown`)
         self.body.addLayout(row)
 
         self.text = QPlainTextEdit(self)
@@ -363,6 +365,31 @@ class WordListsWindow(SecondaryWindow):
         self.chips.setVisible(False)
         self.body.addWidget(self.chips)
         self.body.addLayout(row)
+
+        # *Loanwords…* (YARDSTICK, SPEC § 2.3): the library's katakana loanwords as chips — the easy ones kept, the
+        # tricky ones (made in Japan, another source language) dropped — marked known in one press; the window's
+        # *Undo* takes that press back (`undo_marks`). Read by `jlpt.read_loans` on a worker; nothing marked before it.
+        self.loans = None                                 # [jlpt.Loan] as last read (None: not read)
+        self.loans_undo = None                            # (language, undo id, n): the last loanword press, for Undo
+        self._loans_asked = 0
+        self.loan_chips = QListWidget(self)
+        self.loan_chips.setObjectName("windowlist")
+        self.loan_chips.setFlow(QListView.Flow.LeftToRight)
+        self.loan_chips.setWrapping(True)
+        self.loan_chips.setResizeMode(QListView.ResizeMode.Adjust)
+        self.loan_chips.setSpacing(4)
+        self.loan_chips.setToolTip(s.WORD_LISTS_LOANS_CHIPS_TIP)
+        self.loan_chips.setAccessibleName(s.WORD_LISTS_LOANS_NAME)
+        self.loan_chips.itemChanged.connect(lambda _item: self._loans_kept_changed())
+        self.loan_chips.setVisible(False)
+        self.body.addWidget(self.loan_chips)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.loans_mark = qpress.room(self._button(s.WORD_LISTS_LOANS_MARK.format(n=0), s.WORD_LISTS_LOANS_MARK_TIP,
+                                                   self.mark_loans, row, "primary"))
+        self.loans_mark.setVisible(False)
+        self.body.addLayout(row)
+        self._loans_shown()
         self.read()
 
     def _button(self, label, tip, slot, row, kind=None):
@@ -480,10 +507,12 @@ class WordListsWindow(SecondaryWindow):
         self._stop_paste()
         self.cleared, self.pending, self.batch, self._turned = {}, {}, None, {}   # (the switch waits for every
         #                                                                           write: none waits now)
+        self.loans, self.loans_undo = None, None
         self.entries = None
         self.model.fill([], [])
         self._picked_changed()
         self._clear_chips()
+        self._loans_shown()
         self.read()
 
     # --- writing ---------------------------------------------------------------------------------------------- #
@@ -554,7 +583,11 @@ class WordListsWindow(SecondaryWindow):
         self._turn(changes)
 
     def undo_batch(self):
-        """*Undo*: the last write of many words put back as one — each row turned back at once, in one write."""
+        """*Undo*: the last write of many words put back as one — each row turned back at once, in one write. After a
+        loanword press: that press (`undo_marks`), whatever was marked since by another window."""
+        if self.loans_undo is not None:
+            self._undo_loans()
+            return
         batch, self.batch = self.batch, None
         changes = {}
         for word, back in batch or ():
@@ -643,6 +676,7 @@ class WordListsWindow(SecondaryWindow):
         if mine and done:
             self.batch = ([(word, "learning" if got[1] == "learning" else "known") for word, got in done.items()]
                           if len(done) > 1 else None)     # (one word: its ○ is its Undo)
+            self.loans_undo = None                        # (the Undo is the last write's)
         self._send()                                      # (before this one ends: a language switch waits for them)
         self.end_write(line)
         self._writing()
@@ -677,9 +711,9 @@ class WordListsWindow(SecondaryWindow):
                 self.picked_button.setAccessibleName(label)
         if self.picked_button.isVisible() != bool(n):
             self.picked_button.setVisible(bool(n))
-        undo = known and bool(self.batch)
+        undo = (known and bool(self.batch)) or self.loans_undo is not None
         if undo:
-            tip = s.WORD_LISTS_UNDO_TIP.format(n=len(self.batch))
+            tip = s.WORD_LISTS_UNDO_TIP.format(n=self.loans_undo[2] if self.loans_undo is not None else len(self.batch))
             if self.undo_button.toolTip() != tip:
                 self.undo_button.setToolTip(tip)
         if self.undo_button.isVisible() != undo:
@@ -852,6 +886,122 @@ class WordListsWindow(SecondaryWindow):
         super().closeEvent(event)
         if self.gone:
             self._stop_paste()                            # closed mid-paste: its child killed
+
+    # --- loanwords (YARDSTICK) --------------------------------------------------------------------------------- #
+    def _loans_shown(self):
+        """*Loanwords…* only for Japanese (Chinese writes loanwords in characters: nothing to wave through)."""
+        ja = self.language == "ja"
+        self.loans_button.setVisible(ja)
+        if not ja and self.loans_button.isChecked():
+            self.loans_button.setChecked(False)
+        self._toggle_loans(read=False)
+
+    def _toggle_loans(self, read=True):
+        on = self.loans_button.isChecked()
+        self.loan_chips.setVisible(on and bool(self.loans))
+        self.loans_mark.setVisible(on and bool(self.loans))
+        if on and read:
+            self.read_loans()
+
+    def read_loans(self):
+        """The library's loanwords read on a worker (`jlpt.read_loans`); an older answer is dropped."""
+        from app import jlpt
+        self._loans_asked += 1
+        asked, language = self._loans_asked, self.language
+        self.say(s.WORD_LISTS_LOANS_READING)
+        bridge.run_in_worker(jlpt.read_loans, language,
+                             then=self.alive(lambda got: self._loans_read(asked, language, got)),
+                             failed=self.alive(lambda info: self._loans_read(asked, language, None)))
+
+    def _loans_read(self, asked, language, got):
+        if asked != self._loans_asked or language != self.language:
+            return                                        # asked again since, or the window left that language
+        self.loans = list(got or ())
+        self.say(s.WORD_LISTS_LOANS_UNREAD if got is None else "" if self.loans else s.WORD_LISTS_LOANS_NONE)
+        self.loan_chips.blockSignals(True)                # the marks, loaded: not a keep or drop
+        self.loan_chips.clear()
+        for loan in self.loans:
+            item = QListWidgetItem(loan.word)
+            item.setData(WORD, loan.word)
+            item.setToolTip(s.WORD_LISTS_LOAN[loan.kind].format(word=loan.word, uses=loan.uses))
+            item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked if loan.kind == "easy" else Qt.CheckState.Unchecked)
+            self.loan_chips.addItem(item)
+        self.loan_chips.blockSignals(False)
+        self._toggle_loans(read=False)
+        self._loans_kept_changed()
+
+    def loans_kept(self):
+        """The loanwords the press would mark known, most used first."""
+        return [self.loan_chips.item(i).data(WORD) for i in range(self.loan_chips.count())
+                if self.loan_chips.item(i).checkState() == Qt.CheckState.Checked]
+
+    def _loans_kept_changed(self):
+        n = len(self.loans_kept())
+        label = s.WORD_LISTS_LOANS_MARK_ONE if n == 1 else s.WORD_LISTS_LOANS_MARK.format(n=n)
+        if self.loans_mark.text() != label:
+            self.loans_mark.setText(label)
+            self.loans_mark.setAccessibleName(label)
+        self.loans_mark.setEnabled(n > 0)
+
+    def mark_loans(self):
+        """The kept loanwords marked known in one write (`Services.mark_words`: the list's own Known mark, its dated
+        copy of KnownWord.json first); the window's *Undo* takes this press back."""
+        services = getattr(self.shell, "services", None)
+        words = self.loans_kept()
+        if not words or services is None:
+            return
+        language = self.language
+        self.begin_write()
+        if qpress.run(self.loans_mark, "words:loans", services.mark_words, language, [(w, "known") for w in words],
+                      win=self, then=lambda result: self._loans_marked(language, result),
+                      failed=lambda info: self._loans_marked(language, info[0])) is None:
+            self.end_write()
+
+    def _loans_marked(self, language, result):
+        error, done = _answer(result)
+        line = (s.WORD_LISTS_WRITE_FAILED.format(why=error) if error
+                else s.WORD_LISTS_LOANS_DONE.format(n=len(done)))
+        self.end_write(line)
+        if self.gone:
+            say_in_bar(self.shell, line)
+            return
+        undo_id = getattr(result, "undo_id", None)
+        if done and undo_id is not None and language == self.language:
+            self.loans_undo, self.batch = (language, undo_id, len(done)), None
+        self.say(line)
+        if done and language == self.language:
+            self.read()                                   # the words now known (the Known tab), and the sheet again
+            if self.loans_button.isChecked():
+                self.read_loans()
+        self._picked_changed()
+
+    def _undo_loans(self):
+        services = getattr(self.shell, "services", None)
+        held, self.loans_undo = self.loans_undo, None
+        if services is None or held is None:
+            return
+        language, undo_id, _n = held
+        self.begin_write()
+        if qpress.run(None, "words:loans-undo", services.undo_marks, language, undo_id, win=self,
+                      then=lambda result: self._loans_undone(language, result),
+                      failed=lambda info: self._loans_undone(language, info[0])) is None:
+            self.loans_undo = held
+            self.end_write()
+        self._picked_changed()
+
+    def _loans_undone(self, language, result):
+        error, _done = _answer(result)
+        line = s.WORD_LISTS_WRITE_FAILED.format(why=error) if error else s.WORD_LISTS_LOANS_UNDONE
+        self.end_write(line)
+        if self.gone:
+            say_in_bar(self.shell, line)
+            return
+        self.say(line)
+        if language == self.language:
+            self.read()
+            if self.loans_button.isChecked():
+                self.read_loans()
 
     def _clear_chips(self):
         """The chips gone (the pasted text kept: Find words reads it again)."""

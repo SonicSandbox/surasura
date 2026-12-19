@@ -1,0 +1,98 @@
+"""YARDSTICK: *Loanwords…* in *Your words* (SPEC § 2.3) walked as a learner walks it — the real window, the presses,
+the waits: open *Your words* → *Loanwords…* → the easy ones kept, the tricky ones dropped → drop one more (Space) →
+*Mark N known* → KnownWord.json holds exactly the kept ones (a dated copy of it first) → *Undo* → as it was.
+
+What a wrong answer would cost a learner: a press that marks a false friend or a dropped word known, an Undo that
+takes back too much or nothing, a Chinese learner shown the button, the window's thread reading the library.
+"""
+import glob
+import json
+import os
+import shutil
+
+import pytest
+
+pytest.importorskip("PyQt6")
+from PyQt6.QtCore import Qt
+from PyQt6.QtTest import QTest
+
+from app import analyzer, path_utils
+from app import token_index as ti
+from app.qt import windows
+from app.qt.word_lists_window import WordListsWindow
+from tests.qt.conftest import wait_until
+from tests.qt.test_wiring import problems
+from tests.qt.test_word_lists_window import main  # noqa: F401  (the main window fixture)
+from tests.test_jlpt_loans import EPISODE
+
+
+@pytest.fixture
+def library(monkeypatch):
+    """The episode in the test root's library, read by the token store; テレビ known already."""
+    monkeypatch.setattr(analyzer, "SANITIZE_JA", True)
+    data = os.path.join(path_utils.get_data_path("ja"), "HighPriority")
+    os.makedirs(data, exist_ok=True)
+    episode = os.path.join(data, "episode.srt")
+    shutil.copy(EPISODE, episode)
+    ti.reconcile_language("ja", [episode]).close()
+    user_files = path_utils.get_user_files_path("ja")
+    os.makedirs(user_files, exist_ok=True)
+    known = os.path.join(user_files, "KnownWord.json")
+    with open(known, "w", encoding="utf-8") as f:
+        json.dump({"words": [{"dictForm": "テレビ", "secondary": "", "knownStatus": "KNOWN", "language": "ja"}]}, f,
+                  ensure_ascii=False)
+    return known
+
+
+def _known(path):
+    with open(path, encoding="utf-8") as f:
+        return {e["dictForm"] for e in json.load(f)["words"] if e.get("knownStatus") == "KNOWN"}
+
+
+def _chips(w):
+    return {w.loan_chips.item(i).text(): w.loan_chips.item(i).checkState() == Qt.CheckState.Checked
+            for i in range(w.loan_chips.count())}
+
+
+def test_a_learner_marks_the_easy_loanwords_known_drops_one_and_undoes_the_press(main, library):
+    w = windows.show(main, "word-lists", WordListsWindow)
+    assert wait_until(lambda: w.entries is not None)
+    assert w.loans_button.isVisible() and not w.loan_chips.isVisible()
+    assert not problems(w)[0]                                    # every control wired, tipped, named
+    QTest.mouseClick(w.loans_button, Qt.MouseButton.LeftButton)
+    assert wait_until(lambda: w.loan_chips.count() > 0)
+    chips = _chips(w)
+    assert "テレビ" not in chips                                 # known already: never offered
+    assert chips["カメラ"] and chips["ケーキ"] and not chips["サラリーマン"] and not chips["アルバイト"] \
+        and not chips["パン"]                                    # false friends start dropped
+    assert w.loan_chips.isVisible() and w.loans_mark.isVisible()
+    kept = [word for word, on in chips.items() if on]
+    assert w.loans_mark.text() == f"Mark {len(kept)} known"
+    at = [w.loan_chips.item(i).text() for i in range(w.loan_chips.count())].index("ノート")
+    w.loan_chips.setFocus()
+    w.loan_chips.setCurrentRow(at)
+    QTest.keyClick(w.loan_chips, Qt.Key.Key_Space)               # the learner drops ノート
+    assert not _chips(w)["ノート"]
+    kept.remove("ノート")
+    assert w.loans_mark.text() == f"Mark {len(kept)} known"
+
+    QTest.mouseClick(w.loans_mark, Qt.MouseButton.LeftButton)
+    assert wait_until(lambda: _known(library) == {"テレビ", *kept}, timeout=10)
+    trash = glob.glob(os.path.join(os.path.dirname(library), ".trash", "KnownWord.*.json"))
+    assert trash, "a dated copy of KnownWord.json before the write"
+    assert wait_until(lambda: w.undo_button.isVisible())
+    assert wait_until(lambda: "カメラ" not in _chips(w))         # the sheet read again: the marked ones gone
+    assert "ノート" in _chips(w) and "サラリーマン" in _chips(w)
+
+    QTest.mouseClick(w.undo_button, Qt.MouseButton.LeftButton)
+    assert wait_until(lambda: _known(library) == {"テレビ"}, timeout=10)
+    assert wait_until(lambda: not w.undo_button.isVisible())
+    assert wait_until(lambda: "カメラ" in _chips(w))
+
+
+def test_chinese_shows_no_loanwords_button(main):
+    w = windows.show(main, "word-lists", WordListsWindow)
+    assert wait_until(lambda: w.entries is not None)
+    w.language = "zh"
+    w._loans_shown()
+    assert not w.loans_button.isVisible() and not w.loan_chips.isVisible() and not w.loans_mark.isVisible()

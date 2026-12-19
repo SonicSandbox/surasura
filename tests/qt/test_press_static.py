@@ -63,6 +63,8 @@ ALLOWED = {
     "start_gate.py:Gate.try_again": "marked another way: `_looking` (LOOKING on its stage line) first",
     "start_gate.py:Gate._run": "marked another way: the working / preparing screen first",
     "word_lists_window.py:WordListsWindow.find": "marked another way: WORD_LISTS_FINDING in the window's line first",
+    "word_lists_window.py:WordListsWindow.read_loans": "marked another way: WORD_LISTS_LOANS_READING in the window's "
+                                                      "line first (a read, nothing written)",
     "modules/junban/qt_backfill.py:BackfillWindow._start": "marked another way: `_set_working` (its spinner and "
                                                            "line) first, every Backfill worker's one door",
     "modules/koe/qt_window.py:KoeWindow._test": "marked another way: TESTING in the window's line first",

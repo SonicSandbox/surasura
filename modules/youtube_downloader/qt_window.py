@@ -444,6 +444,9 @@ class DownloaderWindow(windows.SecondaryWindow):
             line = S.STOPPED_KEPT.format(what=S.new_transcripts(len(result))) if result else S.STOPPED
         elif kind == "download":
             line = self._handed(result or [], on_complete, said[0] if said else ())
+            again = getattr(self, "_again_of", None) or {}
+            _again(self.shell, again.get("until"), said[0] if said else (),
+                   lambda: _read_again(self.shell, again["urls"], again["language"], caption=again["caption"]))
         else:
             line = S.FINISHED
         if kind == "download" and getattr(self, "_left_out", False):   # (BILIBILI s3) the links YouTube's tick kept
@@ -502,10 +505,15 @@ class DownloaderWindow(windows.SecondaryWindow):
         language, caption = self.language, self.caption.currentData()
         bilibili = core.bilibili_access(self.shell.services.settings.get())     # (BILIBILI) its sign-in, its tick
         gate = self._gate = _gate(self.shell, language, caption)                 # (Michi-YT3) heard before it comes
-        self._start("download", lambda log, stop: view.run_extract(urls, language, caption, False, True, log,
-                                                                   should_stop=stop, bilibili=bilibili,
-                                                                   hearing=gate),
-                    S.DOWNLOADING)
+        again = self._again_of = {"urls": urls, "language": language, "caption": caption}  # (HOLD-WHY s3) `_again`
+        since = time.time()
+
+        def body(log, stop):
+            created = view.run_extract(urls, language, caption, False, True, log, should_stop=stop,
+                                       bilibili=bilibili, hearing=gate)
+            again["until"] = youtube_hold.again_at(since)
+            return created
+        self._start("download", body, S.DOWNLOADING)
         self._show_video(next((v for v in map(core.video_id, urls) if v), None))      # the link's video, at once
 
     def _ask_backfill(self):
@@ -633,6 +641,50 @@ def fetch_first(shell, urls, language, said, ended):
     return _fetch_links(shell, S.JOB_SETUP, urls, language, said, ended, first_only=True)
 
 
+# --- HOLD-WHY s3 (Sonic 2026-12-18: "they should have the ability to try again soon anyway. what we don't want is
+# clutter in the UI and too many options to pick"): what YouTube made wait is asked again by itself, once ----------- #
+AGAIN_S = 5.0       # a wait's end -> its one try, this long after (the turn's own gap, and a clock a little apart)
+
+
+def _again(shell, until, problems, then):
+    """A run some of whose videos YouTube made wait (`youtube_hold.soon`: a video's own wait, or the session limit's
+    hour; never the bot check's hold, whose steps asking sooner lengthens): `then()` once, on the window's thread,
+    AGAIN_S after the wait's end (`until`: `youtube_hold.again_at`, read on the run's thread; not noted: a video's
+    VIDEO_S from now). A timer on the main window: a quit takes it, and the learner sends it again. -> the timer, or
+    None. No button, no setting: the run's line already said when."""
+    if not any(youtube_hold.soon(p) for p in problems) or \
+            any(youtube_hold.is_words(p) and not youtube_hold.soon(p) for p in problems):   # (the bot check's hold
+        return None                                                                       # came too: review S4)
+    until = until or time.time() + youtube_hold.VIDEO_S
+    timer = QTimer(shell)
+    timer.setSingleShot(True)
+    timer.setTimerType(Qt.TimerType.PreciseTimer)          # (a coarse timer may end 5 % early: inside the wait)
+    timer.timeout.connect(lambda: (timer.deleteLater(), then()))
+    timer.start(max(0, int((until - time.time() + AGAIN_S) * 1000) + 1))
+    return timer
+
+
+def _read_again(shell, urls, language, first_only=False, caption=None):
+    """The links of a run YouTube made wait, read once more as an automatic `youtube` job: only their videos not in
+    yet (`new_only`), the transcripts into New arrivals as Ukai's links' go (`windows.youtube_arrivals`), the end's
+    first problem in the bar. A video YouTube turns away again waits anew, and is asked once more after that wait
+    (one call a wait, never more)."""
+    def ended(created, problems):
+        if problems:
+            windows.say_in_bar(shell, _plain(problems[0]))
+        if created:
+            try:
+                windows.youtube_arrivals(shell)(created)
+            except Exception as e:                          # no library, another one, read-only: they wait there
+                windows.say_in_bar(shell, str(e))
+    try:
+        return _fetch_links(shell, S.JOB_DOWNLOAD, urls, language, lambda _line: None, ended, first_only=first_only,
+                            new_only=True, automatic=True, caption=caption)
+    except Exception as e:                                  # the registry refused it (at quit)
+        print(f"YouTube: the links' second try couldn't start: {e!r}")
+        return None
+
+
 def fetch_links(shell, urls, language, said, ended):
     """鵜 Ukai's links (`POST /v1/youtube`; #474, by mattias): downloaded as the window's *Download* runs pasted links
     (every video), as a `youtube` job of its own (`_fetch`: one yt-dlp run at a time, the bot check's hold inside
@@ -640,19 +692,29 @@ def fetch_links(shell, urls, language, said, ended):
     return _fetch_links(shell, S.JOB_DOWNLOAD, urls, language, said, ended)
 
 
-def _fetch_links(shell, label, urls, language, said, ended, first_only=False):
-    """`urls` read in the language's default captions (`run_extract`), on a `youtube` job of its own (`_fetch`)."""
-    caption = view.default_caption_language(language)
+def _fetch_links(shell, label, urls, language, said, ended, first_only=False, new_only=False, automatic=False,
+                 caption=None):
+    """`urls` read in the language's default captions (`run_extract`), on a `youtube` job of its own (`_fetch`); the
+    videos YouTube made wait asked again once their wait is over (HOLD-WHY s3, `_again`). `new_only`, `automatic`:
+    that try's (a learner's own YouTube job goes first); `caption`: the window's Download's own choice."""
+    caption = caption or view.default_caption_language(language)
     bilibili = core.bilibili_access(shell.services.settings.get())       # (BILIBILI) setup's bilibili.com links
     gate = _gate(shell, language, caption)
+    since, again = time.time(), {}
+
+    def settle(_created, problems, stopped):
+        if not stopped and any(youtube_hold.soon(p) for p in problems):
+            again["until"] = youtube_hold.again_at(since)   # (a file read: on the run's thread)
 
     def done(created, problems):
         if gate is not None and gate.held:                  # (Michi-YT3) its held videos heard in the background
             hear_waiting(shell, language)
+        if "until" in again:
+            _again(shell, again["until"], problems, lambda: _read_again(shell, urls, language, first_only, caption))
         ended(created, problems)
     return _fetch(shell, label, lambda log, stop: view.run_extract(
-        urls, language, caption, False, True, log, should_stop=stop, first_only=first_only, bilibili=bilibili,
-        hearing=gate), said, done)
+        urls, language, caption, False, True, log, should_stop=stop, first_only=first_only, new_only=new_only,
+        bilibili=bilibili, hearing=gate), said, done, settle=settle, automatic=automatic)
 
 
 def _fetch(shell, label, work, said, ended, settle=None, automatic=False):
@@ -761,6 +823,7 @@ def _run_rest(shell, language, state):
     caption = view.default_caption_language(language)
     services = shell.services
     entry = {"again": False, "outcome": "done", "yielded": False}
+    since = time.time()
     gate = _gate(shell, language, caption, origin="rest")
 
     def yielding():
@@ -789,6 +852,8 @@ def _run_rest(shell, language, state):
             done = playlists if entry["outcome"] == "cancel" else ()
         elif entry["yielded"]:
             entry["outcome"], entry["again"] = "yield", True
+        elif any(youtube_hold.soon(p) for p in problems):        # (HOLD-WHY s3) a wait that ends by itself: no try
+            entry["outcome"], entry["until"] = "soon", youtube_hold.again_at(since)     # spent, asked again after it
         elif any(youtube_hold.is_words(p) for p in problems):     # (Yt-B) held for a day: no try spent, no rerun
             entry["outcome"], entry["again"] = "held", False
         elif view.rest_kept(problems, False):
@@ -811,16 +876,18 @@ def _run_rest(shell, language, state):
         if gate is not None and gate.held:                  # (Michi-YT3) its held videos heard in the background
             hear_waiting(shell, language)
         paths = list(dict.fromkeys(list(created) + unrouted))
-        why = _plain(next((p for p in problems if youtube_hold.is_words(p)), "")
+        why = _plain(next((p for p in problems if youtube_hold.is_words(p) or youtube_hold.soon(p)), "")
                      or next((p for p in problems if p != S.STOPPED), ""))
         tail = {"wait": S.REST_LATER.format(why=why), "quit": S.REST_LATER.format(why=S.REST_STOPPED),
-                "held": S.REST_HELD.format(why=why),
+                "held": S.REST_HELD.format(why=why), "soon": S.REST_SOON.format(why=why),
                 "spent": S.REST_SPENT.format(why=why, tries=view.REST_TRIES), "cancel": S.REST_CANCELLED,
                 "yield": S.REST_YIELDED, "progress": S.REST_MORE}.get(entry["outcome"], "")
 
         def again(_state=None):
             if entry["again"] and entry["outcome"] != "quit":
                 bring_in_rest(shell, language)
+            elif entry["outcome"] == "soon":
+                _again(shell, entry.get("until"), problems, lambda: bring_in_rest(shell, language))
 
         def landed(waiting, placed, missed):
             _say_rest(shell, rest_line(windows.arrived_line(waiting, placed, missed), why, tail))

@@ -513,7 +513,8 @@ FRAME = MappingProxyType({
     "vein-top-w": 0.45, "vein-top-alpha": 0.45, "vein-node-alpha": 0.85,       # its lit top line and nodes (:8164)
     "chevron": 10, "mark-dot": 6,   # the level ▾'s chevron, and its mark (Generate stale / failed, the journey owed)
     "emerald": 16,                  # the footer's emerald: the milestones' cut gem (`stone_shapes`), this high
-    "emerald-unlit": 0.3,           # ANKI-GEM: the same gem unlit (Anki doesn't answer), drawn at this opacity
+    "emerald-unlit": (0.45, 0.42),  # ANKI-GEM: the same gem unlit (Anki doesn't answer): each facet 45 % toward the
+                                    # emerald's base (green, never grey), then at 42 % of its brightness
     "known-step": 2500,             # the known corner's milestone: the next multiple of this
     "known-hairline-alpha": 0.75,
     "dock-pad": (10, 24),           # the dock band's padding (top and bottom, the sides)

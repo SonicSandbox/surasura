@@ -466,6 +466,12 @@ def _gem_box(arr, at_least=10):
     return (int(ys.min()), int(ys.max()), int(xs.min()), int(xs.max())) if len(ys) else None
 
 
+def _gem_mask(arr, at_least=12):
+    import numpy as np
+    from tests.qt.pixels import rgb
+    return np.abs(arr.astype(np.int16) - rgb(rows.c("frame").name())).sum(axis=2) >= at_least
+
+
 def _above_ground(arr):
     """How far the picture stands off the footer's ground, summed over its pixels and channels."""
     import numpy as np
@@ -482,9 +488,16 @@ def test_the_emerald_is_the_milestones_cut_gem_never_a_second_drawing():
     """Sonic 12-19: the footer's Anki light is the app's own gem — the cut stone the journey's and Stats' milestones
     draw (`stone_shapes.stone_ops("cut", …)`), in the emerald; one recipe, made once."""
     from app import stone_shapes
-    ops, _cx, _cy, height = frame.anki_gem()
+    ops, cx, cy, height = frame.anki_gem()
     assert ops == tuple(stone_shapes.stone_ops("cut", "emerald", frame.ANKI_GEM_SEED))
     assert frame.anki_gem()[0] is ops and height > 0                    # made once, not per paint
+    unlit, ucx, ucy, uheight = frame.anki_gem(lit=False)
+    assert frame.anki_gem(lit=False)[0] is unlit
+    assert {op[0] for op in ops} <= {"fill", "line"}                    # the kit's cut stone: colour at [2]
+    assert [op[1] for op in unlit] == [op[1] for op in ops]              # the same faces where they were ...
+    assert [op[3:] for op in unlit] == [op[3:] for op in ops] and (ucx, ucy, uheight) == (cx, cy, height)
+    for a, b in zip(ops, unlit):                                         # ... each one dimmer, and green
+        assert sum(b[2]) < sum(a[2]) and b[2][1] >= max(b[2][0], b[2][2])
 
 
 @pytest.mark.parametrize("key, waiting, ankiweb", [("syncing", None, ""), ("synced", None, ""),
@@ -526,6 +539,8 @@ def test_the_unlit_emerald_is_the_lit_one_dimmed_and_a_change_repaints_once(wind
     assert a is not None and b is not None and all(abs(x - y) <= 1 for x, y in zip(a, b))       # one outline
     assert _above_ground(lit) > 2.5 * _above_ground(unlit) > 0                               # dim, never gone
     assert lit[:, :, 1].max() > 180 and unlit[:, :, 1].max() < 120                         # lit up vs not
+    gem = unlit[_gem_mask(unlit)].astype(int).mean(axis=0)                                  # unlit is still green:
+    assert gem[1] > gem[0] + 8 and gem[1] > gem[2] + 4                                     # never a grey stone
     assert strings.BAR_ANKI["anki-closed"] in mark.toolTip() and strings.BAR_ANKI_TIP["anki-closed"] in mark.toolTip()
     painted = mark.paints
     assert not mark.show_state("anki-closed", strings.BAR_ANKI["anki-closed"], strings.BAR_ANKI_TIP["anki-closed"])

@@ -60,20 +60,31 @@ def emerald_lit(key):
 
 
 ANKI_GEM_SEED = 1              # ANKI-GEM: which of the kit's cut stones the footer's emerald is (a compact, even one)
-_ANKI_GEM = []
+_ANKI_GEM = {}
 
 
-def anki_gem():
+def unlit_rgb(rgb):
+    """A facet's colour on the unlit gem: drawn toward the emerald's base (so a pale facet stays green, never grey),
+    then dimmed (`emerald-unlit`: the share toward the base, the brightness kept)."""
+    toward, keep = F["emerald-unlit"]
+    base = [int(theme.GEM["emerald"][0][i:i + 2], 16) for i in (1, 3, 5)]
+    return tuple(int(round((c + (b - c) * toward) * keep)) for c, b in zip(rgb, base))
+
+
+def anki_gem(lit=True):
     """The footer's emerald (ANKI-GEM, Sonic 12-19: a green gem, lit or not): the cut gem the journey's and Stats'
-    milestones draw (`stone_shapes.stone_ops("cut", …)`, one recipe), in the emerald — its display list and its
-    centre and height in the kit's units, made once. -> (ops, cx, cy, height)."""
-    if not _ANKI_GEM:
+    milestones draw (`stone_shapes.stone_ops("cut", …)`, one recipe), in the emerald; unlit, the same faces with
+    each colour dimmed (`unlit_rgb`). Its display list, centre and height in the kit's units, made once a state.
+    -> (ops, cx, cy, height)."""
+    if lit not in _ANKI_GEM:
         from app import stone_shapes
         ops = tuple(stone_shapes.stone_ops("cut", "emerald", ANKI_GEM_SEED))
+        if not lit:                                     # the kit's cut stone holds fills and lines: colour at [2]
+            ops = tuple((op[0], op[1], unlit_rgb(op[2])) + tuple(op[3:]) for op in ops)
         pts = [pt for op in ops if op[0] == "fill" for pt in op[1]]
         xs, ys = [pt[0] for pt in pts], [pt[1] for pt in pts]
-        _ANKI_GEM.append((ops, (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, max(ys) - min(ys)))
-    return _ANKI_GEM[0]
+        _ANKI_GEM[lit] = (ops, (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, max(ys) - min(ys))
+    return _ANKI_GEM[lit]
 
 
 def milestone(n):
@@ -779,7 +790,7 @@ class Vein(QWidget):
 # --- the footer's corner -------------------------------------------------------------------------------------------- #
 class AnkiMark(QWidget):
     """The footer's Anki: the emerald — the milestones' cut gem (`anki_gem`), lit while Anki answers, the same gem
-    unlit (dim, `emerald-unlit`) while it is closed, failed or off (its hover says which) — and *Anki*, or
+    unlit (its colours dimmed, `unlit_rgb`) while it is closed, failed or off (its hover says which) — and *Anki*, or
     *Anki · N waiting* once the sync has saved a backlog (W31A-2: the new cards waiting in Anki; `set_waiting`). The
     AnkiWeb mark's words live in its hover. A status, no click (W3.3). Shown while it has something to say."""
 
@@ -853,13 +864,12 @@ class AnkiMark(QWidget):
         f = theme.text_factor(style.current()[1])
         d = F["emerald"]
         x, mid = round(9 * f), self.height() / 2
-        ops, gx, gy, gh = anki_gem()
+        ops, gx, gy, gh = anki_gem(self.lit)
         k = d / gh                                          # the gem `d` high, centred in its `d`-wide slot
         p.save()
         p.translate(x + d / 2, mid)
         p.scale(k, k)
         p.translate(-gx, -gy)
-        p.setOpacity(1.0 if self.lit else F["emerald-unlit"])
         stones.paint_ops(p, ops)
         p.restore()
         rows.TEXT.draw(p, x + d + round(6 * f), mid, self.text(), "foot-chip", self.width(), rows.c("ink-dim"),

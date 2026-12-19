@@ -276,9 +276,10 @@ def save_times(project_root):
 # optional module is here, and GitHub has no private one), and one that says why at its top, `LOCAL_ONLY = "<why>"`
 # (tests/test_update_format3's 2.x clients read from git tags; GitHub's checkout is shallow).
 
-PRIVATE_TOPS = ("modules", "tests")
+PRIVATE_TOPS = ("modules", "tests")      # the private repo's code folders: modules/<name>/ and tests/<name>/
 SKIPS_ON_GITHUB = "skips on GitHub: "    # a local-only reason given by the file itself (above)
-_LOCAL_ONLY_SAID = re.compile(r'^LOCAL_ONLY\s*=\s*"([^"\n]+)"', re.M)      # the private repo's code folders: modules/<name>/ and tests/<name>/
+_LOCAL_ONLY_SAID = re.compile(r'^LOCAL_ONLY\s*=\s*"([^"\n]+)"', re.M)   # at the top: a line of its own, not indented
+_WITH_MODULES_USED = re.compile(r"^[ \t]*@WITH_MODULES\b", re.M)       # the mark on a test or a class's method, never a comment
 _SEP = r"""(?:[./\\]+|["']\s*,\s*["'])"""  # modules/x, modules.x, modules\x (or \\x), "modules", "x"
 
 
@@ -370,7 +371,7 @@ def local_only(project_root):
         said = _LOCAL_ONLY_SAID.search(texts[path])
         if said:
             core.setdefault(path, SKIPS_ON_GITHUB + said.group(1))
-        elif "@WITH_MODULES" in texts[path]:
+        elif _WITH_MODULES_USED.search(texts[path]):
             core.setdefault(path, SKIPS_ON_GITHUB + "uses @WITH_MODULES (every optional module, a private one too)")
     suites = [f"{folder}/tests" for folder in here
               if folder.startswith("modules/") and os.path.isdir(os.path.join(project_root, folder, "tests"))]

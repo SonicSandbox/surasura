@@ -1588,16 +1588,16 @@ def test_a_file_that_skips_on_github_by_its_own_word_is_in_the_local_only_set(tm
     """TESTKIT-1219 (2026-12-19): a test GitHub skips that no local gate ran — tests/test_settings_catalog's @WITH_MODULES
     rows (every optional module, irodori too) and tests/test_update_format3's 2.x clients (read from git tags; GitHub's
     checkout is shallow). A file using @WITH_MODULES, or saying `LOCAL_ONLY = "<why>"` at its top (in a CRLF file with
-    Japanese in it), is in, with that why; one only mentioning either (a comment, a string, an indented line) and a
-    helper that says it (no test file of its own) are not."""
+    Japanese in it), is in, with that why (the mark on a method in a class too); one only mentioning either (a comment,
+    a string, an indented line) and a helper that says it (no test file of its own) are not."""
     extra = {
         "tests/test_catalog.py": "import pytest\nWITH_MODULES = pytest.mark.skipif(True, reason='modules')\n\n\n"
                                  "@WITH_MODULES\ndef test_rows():\n    assert '設定'\n",
-        "tests/test_cards_page.py": "from tests.test_catalog import WITH_MODULES\n\n\n@WITH_MODULES\n"
-                                    "def test_a_module_row():\n    assert '順番'\n",
+        "tests/test_cards_page.py": "from tests.test_catalog import WITH_MODULES\n\n\nclass TestRows:\n"
+                                    "    @WITH_MODULES\n    def test_a_module_row(self):\n        assert '順番'\n",
         "tests/test_old_client.py": "# 2.x の更新\r\nLOCAL_ONLY = \"reads v2.5.0 from a git tag\"\r\n\r\n\r\n"
                                     "def test_old():\r\n    assert '旧'\r\n",
-        "tests/test_mentions.py": "# WITH_MODULES is the catalog's mark\nSAID = 'LOCAL_ONLY = \"not at the top\"'\n"
+        "tests/test_mentions.py": "# @WITH_MODULES is the catalog's mark\nSAID = 'LOCAL_ONLY = \"not at the top\"'\n"
                                   "def test_x():\n    LOCAL_ONLY = \"indented\"\n    assert LOCAL_ONLY\n",
         "tests/old_helper.py": "LOCAL_ONLY = \"a helper's word\"\n",
     }

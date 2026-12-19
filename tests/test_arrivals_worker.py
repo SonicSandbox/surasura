@@ -495,6 +495,20 @@ def test_a_press_while_an_estimate_waits_its_turn_is_sent_at_once_not_at_the_nex
         assert "error" not in answer and answer["path"] == lib["paths"]["late2"]
         assert took < 1.0, f"the press waited {took:.2f} s for the scheduler's next look"
         assert mine.state == jobs.RUNNING
+        # (the held one went with it: the kind's way is open while a press waits — Haya-LD's rule, as before the wake)
+        assert "error" not in held.get(timeout=30)
+        # one asked after it waits its turn and naps between looks (a nap left awake by the press spins a core) …
+        looks, real_hold = [], gentle.hold
+        monkeypatch.setattr(gentle, "hold", lambda kind: looks.append(kind) or real_hold(kind))
+        held_after = queue.Queue()
+        client.estimate(lib["paths"]["late"], callback=held_after.put)
+        time.sleep(1.5)
+        assert held_after.empty() and 1 <= len(looks) <= 2, f"the held estimate looked {len(looks)} times in 1.5 s"
+        # … and its nap ends with its worker (stopped mid-nap: answered then, not at the next look 5 s on)
+        began = time.monotonic()
+        client.stop()
+        assert "error" in held_after.get(timeout=30)
+        assert time.monotonic() - began < 2.5, "the held estimate's nap outlived its worker"
         mine.finish(ok=True)
     finally:
         g.close()

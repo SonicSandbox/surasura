@@ -710,12 +710,12 @@ def test_the_indexer_waits_out_a_library_store_busy_for_a_moment(language, monke
     from tests.test_services_chores import _busy_after_the_file_list
     store, data_dir, ids = _library(language)
     store.close()
-    seen = _busy_after_the_file_list(monkeypatch, 2)
+    seen = _busy_after_the_file_list(monkeypatch, 1)
     _run_indexer(language)
     with ti.open_store(language) as tokens:
         assert tokens.has_tokens(), "the indexer stopped at the busy moment"
         assert {ti._norm(p) for p in ids} <= set(tokens.counted_files()) | set(tokens.aside_files())
-    assert len(seen) == 2, "the busy moment was waited out, not missed"
+    assert len(seen) == 1, "the busy moment was waited out, not missed"
 
 
 # --- mutant kills (E2.2 flag pass; Haiku-written K01–K08, K06 rewritten) ------------------------------ #

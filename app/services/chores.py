@@ -63,7 +63,8 @@ State = namedtuple("State", "notice koe_port seq")
 
 def index_needed(language, script):
     """Would the indexer have anything to do for `language` (the Tk `_index_needed`)? Stat-only, no tokenizer; False
-    when it can't tell. A worker's call."""
+    when it can't tell. A worker's call: a library store busy for a moment is waited out (up to `BUSY_AT_OPEN` at its
+    look and again at its open)."""
     try:
         from app import token_index
         from app.indexer import _content_files, token_store_lists

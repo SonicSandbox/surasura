@@ -1289,6 +1289,7 @@ class SettingsPage(QWidget):
         self._found = frozenset(found) if found is not None else None     # None: still being looked for
         self._road = None                     # the known-words road the user chose (page state, never a key)
         self._ukai_paired = False             # Ukai paired, as its row read it (UKAI-TIDY Q3: its sub-rows' `when`)
+        self._card_types = False              # 66 a: Anki Miner's profile marks both card types (Card's *front*)
         self._query = ""
         self._open = set()                    # the sections whose More options the user opened
         self.side = "settings"                # the switch's side shown: "settings" (the chapters) or "tools" (S3)
@@ -1610,6 +1611,8 @@ class SettingsPage(QWidget):
             ctx.add(self._road)
         if self._ukai_paired:
             ctx.add("ukai_paired")
+        if self._card_types:
+            ctx.add("card_types")
         return frozenset(ctx)
 
     def set_ukai_paired(self, on):
@@ -1617,6 +1620,13 @@ class SettingsPage(QWidget):
         (UKAI-TIDY Q3) — shown or hidden when it moved."""
         if self._ukai_paired != bool(on):
             self._ukai_paired = bool(on)
+            self._refresh_visibility()
+
+    def set_card_types(self, on):
+        """66 a: whether the profile Connect mines with marks both card types, as Card's read found (`settings_ch_cards`):
+        *front* shows only while it does — shown or hidden when it moved."""
+        if self._card_types != bool(on):
+            self._card_types = bool(on)
             self._refresh_visibility()
 
     def set_found(self, token, on):

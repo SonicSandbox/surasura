@@ -157,6 +157,8 @@ def test_a_cancel_while_reading_files_stops_the_run_itself_and_leaves_the_last_j
     level_2 = plan_rules.SENTENCE_TABLE >= 2
     dropped = ("run_signature.txt",) + ((analyzer.REDRAW_FILE,) if level_2 else ())
     extra = {sentence_table.TABLE_FILE, analyzer.SHOWN_FILE} if level_2 else set()
+    from app import jlpt
+    extra |= {jlpt.CLEAR_FILE}          # (YARDSTICK: a Japanese Generate keeps its clear lines for the grammar table)
     before = _outputs(skip=dropped)
     # 12, and since the journey v3 cut-over (J-CUT) the page's counts (plan_counts.bin) and its word memo
     assert len(before) == 14 + len(extra) and {"plan_counts.bin", "journey_words.json"} | extra <= set(before),         sorted(before)

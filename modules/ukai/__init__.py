@@ -65,7 +65,7 @@ import os
 import sqlite3
 import threading
 
-CONTRACT = 11                   # Ukai's CONTRACT.md: v1, the subtitle; v2, the clips (U-S4); v3, v2 plus YouTube
+CONTRACT = 12                   # Ukai's CONTRACT.md: v1, the subtitle; v2, the clips (U-S4); v3, v2 plus YouTube
                                 # links (U-S3); v4, v3 plus the episode line (UKAI-STATS); v5, v4 plus the automatic
                                 # YouTube add and its watch report (UKAI-YT-AUTO), Removed's way back and the
                                 # watch-time log (UKAI-YT-AUTO-3: still 5, none of it released yet); v6, v5 plus
@@ -76,7 +76,11 @@ CONTRACT = 11                   # Ukai's CONTRACT.md: v1, the subtitle; v2, the 
                                 # (UKAI-FOLLOW: POST /v1/youtube/put-back, the stats' `can_put_back`); v10, v9 plus
                                 # the score before Send and ▶ Study this now (UKAI-SCORE: POST / GET /v1/score, POST
                                 # /v1/study, the stats' `study`); v11, v10 plus the page's own captions beside
-                                # one video's link (UKAI-CAPTIONS: POST /v1/youtube's `captions`, `captions.py`)
+                                # one video's link (UKAI-CAPTIONS: POST /v1/youtube's `captions`, `captions.py`);
+                                # v12, v11 plus YouTube's wait kept (FRICTION-UKAI: the risk read's `hold`, the
+                                # Send's `held`, the score's kind `held`, the stats' `pending` "held", `tier`,
+                                # `since`; the subtitle's `tier`) and ✓ Known from the popup's words (POST
+                                # /v1/words/mark, /v1/words/undo: the journey page's own `word_marks` routes)
 SAYS = {"auto_record": "ukai_auto_record", "youtube_add": "ukai_youtube_add"}   # hello's field: its setting
 SAY = {"on": True, "off": False}        # a setting's value -> hello's say; anything else ("ukai") -> None
 GONE = "that job or line doesn't wait for a clip"
@@ -110,7 +114,11 @@ def _seconds(value):
     return got if 0 <= got < float("inf") else None
 
 
-def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=None):
+WORD_MAX = 64                   # a word's characters from Ukai's list (its plan's words are short: a cap, not a rule)
+MARK_STATUS = {"refused": 400, "busy": 503, "failed": 409}  # `word_marks`' refusals -> Ukai's class's HTTP status
+
+
+def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=None, services=None):
     """The paired routes (and `hello`) for the door's Ukai class. `writer()` -> the open library's writer
     (`moves.Writer`) or None, asked at each call (a language switch gives another); `settings()` -> the settings as
     the window holds them (`placing_rules`, `covers_download`, the YouTube downloader's switch and tick);
@@ -118,10 +126,13 @@ def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=Non
     run them (the route says the downloader isn't here); `clips` Connect's folder for Ukai's jobs (None:
     `connect.browser.folder()`); `arrivals()` -> New arrivals' numbers (`app/qt/arrivals.ArrivalNumbers`, its
     `figures`) or None: no estimates here, an arrival's line keeps no figure; `change(decide)` compares and writes
-    settings.json keys in one step (`SettingsService.set_if`), for Ukai's own changes of its options (None: busy)."""
+    settings.json keys in one step (`SettingsService.set_if`), for Ukai's own changes of its options (None: busy);
+    `services()` -> the window's `Services` (✓ Known from Ukai's words, written as the word card's) or None: busy."""
     from app import __version__, door
     from app.connect import browser
-    from modules.ukai import say, score, stats as figures, study, subtitles, watch_log, youtube as links
+    from app.services import word_marks
+    from modules.ukai import held as holding, say, score, stats as figures, study, subtitles, watch_log
+    from modules.ukai import youtube as links
 
     def values():
         try:
@@ -159,7 +170,8 @@ def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=Non
             except subtitles.Busy as e:
                 raise door.RouteError(str(e) or "Surasura is busy: try again later", "busy", 503) from None
         call.note += " · added" if added else " · in already"
-        return {"added": bool(added), "item": item}
+        tier = figures.tier_of(writer(), item)          # (W10: where it went, Ukai names it: `✓ Added · 🆕 New arrivals`)
+        return dict({"added": bool(added), "item": item}, **({"tier": tier} if tier else {}))
 
     def jobs(_call):
         return {"jobs": browser.waiting(clips), "settings": say.view(values())}    # (v6: Ukai's options ride along)
@@ -200,17 +212,46 @@ def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=Non
             try:
                 numbers = arrivals() if arrivals is not None else None
                 answer = figures.stats(held, site, video, values(), arrivals=getattr(numbers, "figures", None),
-                                       running=runs.running if site == "youtube" else None)
+                                       running=runs.running if site == "youtube" else None,
+                                       client=getattr(numbers, "client", None),
+                                       kept=holding.default().kept if site == "youtube" else None)
             except sqlite3.Error:       # (the store busy; any other fault is the door's 503 *crashed*, logged)
                 answer = None
         if answer is None:              # (no library open, or its store busy: Ukai shows nothing, asks again later)
             raise door.RouteError("No library is open in Surasura", "busy", 503)
         if site == "youtube" and answer.get("removed"):
             answer["can_put_back"] = True               # (v9: Ukai offers ↩ Put back, not Send: `youtube.put_back_route`)
-        if (answer.get("in_library") or answer.get("removed")) and answer.get("fresh") and \
-                answer.get("pending") is None:
-            answer["study"] = True                      # (v10: ▶ Study this now, from its own file: `study.py`)
+        if (answer.get("in_library") or answer.get("removed")) and answer.get("pending") is None:
+            answer["study"] = True                      # (v10: ▶ Study this now, from its own file: `study.py`; W2:
+                                                        # the plan stale too, the worker's estimate answers it)
         return dict(answer, settings=say.view(values()))     # (v6: Ukai's options ride along, no request of their own)
+
+    def _marks(call, fn, body):
+        """The journey page's own route `fn` (`word_marks.door_route` / `door_undo`) on `body`, the window's services."""
+        from app.services import journey_door
+        held = services() if services is not None else None
+        if held is None:
+            raise door.RouteError("Surasura's window isn't ready yet", "busy", 503)
+        try:
+            return fn(body, journey_door.App(services=held))
+        except door.RouteError as e:
+            raise door.RouteError(e.message, e.kind, MARK_STATUS.get(e.kind, 400)) from None
+
+    def word_mark(call):
+        """ANTICIPATE (a), v12: ✓ Known on one word of the popup's *N new ›* list. {schema: 1, lang, word, mark:
+        "known" | ""} -> {done, undo_id}: the journey page's `words/mark` (the window follows, as for the word card's)."""
+        body = call.json()
+        word, mark = body.get("word"), body.get("mark")
+        if not isinstance(word, str) or not word.strip() or len(word) > WORD_MAX or mark not in ("known", ""):
+            raise door.RouteError("Surasura couldn't read that word.", "body", 400)
+        call.note = f"{body.get('lang')} {mark or 'clear'}"             # (the log line's: no word)
+        got = _marks(call, word_marks.door_route, {"lang": body.get("lang"), "marks": [{"word": word, "mark": mark}]})
+        return {"done": got["done"], "undo_id": got["undo_id"]}
+
+    def word_undo(call):
+        """Its ↩: {schema: 1, lang, undo_id} -> {done}: that write put back (`words/undo`), never another one."""
+        body = call.json()
+        return _marks(call, word_marks.door_undo, {"lang": body.get("lang"), "undo_id": body.get("undo_id")})
 
     runs = links.LinkRuns()                     # one set: an automatic add's report waits while its link runs
     study.SEND.update(start=youtube, runs=runs)     # ▶'s 🃏 on a YouTube video: the Send's own run (UKAI-SCORE §8.4)
@@ -221,7 +262,7 @@ def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=Non
             "POST /v1/youtube/watched": links.watched_route(writer, values, runs),
             "POST /v1/youtube/put-back": links.put_back_route(writer),
             "POST /v1/watch-log": watch_log.route(libraries), "POST /v1/settings": say.route(change),
-            "GET /v1/jobs": jobs,
+            "GET /v1/jobs": jobs, "POST /v1/words/mark": word_mark, "POST /v1/words/undo": word_undo,
             r"POST /v1/jobs/(\d{1,9})/clips/(\d{1,5})": clip, r"POST /v1/jobs/(\d{1,9})/done": done,
             r"GET /v1/stats/(netflix|disneyplus|youtube)/([A-Za-z0-9_-]{1,64})": stats,
             **score.routes(writer, settings, arrivals, libraries, study.SCORES),

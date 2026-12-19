@@ -246,15 +246,25 @@ class Worker:
         if signature is not None and analyzer.read_run_stamp(analyzer.RESULTS_DIR) != signature \
                 and locks.in_use("results"):
             return None
-        out = {}
+        from app import journey_render
+        out, said, sources = _Listed(), {}, {}
         try:
             with open(os.path.join(analyzer.RESULTS_DIR, "priority_learning_list.csv"), encoding="utf-8-sig",
                       newline="") as f:
                 for row in list_reader(f):
-                    out.setdefault((row.get("Word", ""), row.get("Reading", "")), len(out))
+                    key = (row.get("Word", ""), row.get("Reading", ""))
+                    if key in out:
+                        continue
+                    out[key] = len(out)
+                    # (FRICTION-UKAI) ▶'s page shows each word's sentences from this Generate too: kept in the same one
+                    # read, its sources' names shared (`study_rows`)
+                    lines = journey_render.sentences_of(row, 0)
+                    if lines:
+                        said[key] = tuple((text, sources.setdefault(rel, rel)) for text, rel in lines)
         except (OSError, ValueError, csv.Error) as e:   # unreadable or damaged: the pick ranks by nothing listed
             print(f"arrivals worker: the list couldn't be read: {e}", file=sys.stderr)
-            out = {}
+            out, said = _Listed(), {}
+        out.said = said
         return out
 
     def _list_of(self, warm):
@@ -375,9 +385,10 @@ class Worker:
                     print(f"arrivals worker: no pick for {os.path.basename(path)}: {e}", file=sys.stderr)
         facts = study_facts(request.get("facts"))
         title = request.get("title") or os.path.basename(path)
-        rows = study_rows(est, rec, view, picked, lines, title,
-                          facts.items[facts.order[0]]["rel_path"].replace("\\", "/") if facts else None)
         listed = self._list_of(warm)
+        rows = study_rows(est, rec, view, picked, lines, title,
+                          facts.items[facts.order[0]]["rel_path"].replace("\\", "/") if facts else None,
+                          said=getattr(listed, "said", None))
         priority = sorted(({"Word": r["Word"], "Reading": r["Reading"]} for r in rows),
                           key=lambda r: listed.get((r["Word"], r["Reading"]), len(listed)))
         try:
@@ -416,6 +427,12 @@ class Worker:
         return out
 
 
+class _Listed(dict):
+    """{(Word, Reading): its place on the list} (`Worker._listed`), and `said`: {(Word, Reading): ((sentence, its
+    source), …)} — the list's own sentences of each word, as the journey shows them (`journey_render.sentences_of`)."""
+    said = None
+
+
 def arrivals_pick(view, lines, listed, send_grammar):
     from app import arrivals
     return arrivals.pick_cues(view, lines, listed, send_grammar)
@@ -445,14 +462,20 @@ def study_facts(given):
         return None
 
 
-def study_rows(est, rec, view, picked, lines, title, source=None):
+def study_rows(est, rec, view, picked, lines, title, source=None, said=None):
     """▶'s rows, one per new word of the estimate (`est["words"]`, the score's), as the journey's list rows read:
     `Word`, `Reading`, `Orth`, its uses here, `Src 1…` = the title, `Context 1` = the line its card would be cut from
     (the pick's; a word the pick didn't offer — its line taken, too long — its first line met), `Context 2–3` its next
     lines here; `_times`: each line's start, seconds (the page's ▶ watch-it-there: the head's `scope.times`,
     "<Word>\t<Reading>" -> [s, …] in the `Context n` order). Lines are the title's cues
     (`lines`), found by the word's spellings in this file (the record's `spc`) or its listed form. `source`: the
-    library item's path from the data folder (its episode's key on the page), else the title."""
+    library item's path from the data folder (its episode's key on the page), else the title.
+
+    FRICTION-UKAI (Sonic 12-19: "the other sentences that we've already gotton from the generate … extremely fast"):
+    `said` — the last Generate's sentences of each word, as its list keeps them (`_Listed.said`, read with the list,
+    already spoiler-filtered by the run) — come after the line its card would be cut from, each with its own source
+    and no time here (not from this video); then this title's next lines. The page shows the journey's count of them
+    (`sentences_of`). One dict look per word: nothing read here."""
     name = title
     where = source or title
     spc = rec.get("spc") or {}
@@ -467,20 +490,27 @@ def study_rows(est, rec, view, picked, lines, title, source=None):
             spellings.update(s for s in table if s)
         found = [(t, at) for t, at in texts if any(s in t for s in spellings)]
         first = offered.get((word, reading))
-        chosen = []
+        chosen = []                             # (text, its start here or None, its source)
         if first and first.get("line_text"):
-            chosen.append((first["line_text"], float(first.get("line_start") or 0)))
+            chosen.append((first["line_text"], float(first.get("line_start") or 0), where))
+        elif found:
+            chosen.append((found[0][0], found[0][1], where))
+        for t, rel in (said or {}).get((word, reading)) or ():
+            if all(t != c[0] for c in chosen):
+                chosen.append((t, None, rel))
+        own = 0
         for t, at in found:
-            if len(chosen) >= STUDY_LINES:
+            if own >= STUDY_LINES - 1:
                 break
             if all(t != c[0] for c in chosen):
-                chosen.append((t, at))
+                chosen.append((t, at, where))
+                own += 1
         row = {"Source File": name, "Source Path": where, "Word": word, "Reading": reading,
                "Orth": (first or {}).get("orth") or word, "Occurrences (File)": uses or 0,
-               "Occurrences": uses or 0, "_times": [round(at, 1) for _t, at in chosen]}
-        for n, (t, _at) in enumerate(chosen, 1):
+               "Occurrences": uses or 0, "_times": [None if at is None else round(at, 1) for _t, at, _r in chosen]}
+        for n, (t, _at, rel) in enumerate(chosen, 1):
             row[f"Context {n}"] = t
-            row[f"Src {n}"] = name
+            row[f"Src {n}"] = name if rel == where else rel
         rows.append(row)
     return rows
 

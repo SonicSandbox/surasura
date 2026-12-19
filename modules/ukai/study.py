@@ -29,6 +29,7 @@ PLACE_LABEL = "鵜 ▶ Study this now: {title} first in NOW"         # (PROVISIO
 NONE = "Nothing to study: score it first, or it has no new word."
 NO_PLAN = "Generate in Surasura once first."
 REMOVED = "It's in Removed: ↩ put it back first."                # (PROVISIONAL)
+FINISHED = "It's in Finished."                                     # (W9; the page offers no press there: PROVISIONAL)
 SITE_NAMES = {"youtube": "YouTube", "netflix": "Netflix", "disneyplus": "Disney+"}
 
 
@@ -84,9 +85,9 @@ def _ask(client, path, title, scope, wait, facts=None):
 
 
 def _library_file(held, site, video):
-    """(item id, its file's path, its title, its facts) of the video in the open library (also New arrivals or
-    Removed), or None. Its facts: what the journey's head reads of that one item (`_item_facts`; None for a removed
-    one: no stone, as on the journey)."""
+    """(item id, its file's path, its title, its facts, its tier) of the video in the open library (also New arrivals
+    or Removed), or None. Its facts: what the journey's head reads of that one item (`_item_facts`; None for a removed
+    one: no stone, as on the journey); its tier None in Removed."""
     from modules.ukai import stats
     store = held.opener.handle()
     facts = None
@@ -98,17 +99,17 @@ def _library_file(held, site, video):
             with store._reading():
                 row = store.item(item)
                 facts = _item_facts(store, item, row)
-            rel, title = (row or {}).get("rel_path"), (row or {}).get("title")
+            rel, title, tier = (row or {}).get("rel_path"), (row or {}).get("title"), (row or {}).get("tier")
         else:
             gone = stats.removed_of(store, site, video)
             if gone is None:
                 return None
-            item, rel, title = gone["item"], gone["rel"], gone["title"]
+            item, rel, title, tier = gone["item"], gone["rel"], gone["title"], None
     finally:
         held.opener.close()
     if not rel:
         return None
-    return item, os.path.join(held.opener.data_dir, *rel.split("/")), title, facts
+    return item, os.path.join(held.opener.data_dir, *rel.split("/")), title, facts, tier
 
 
 def _item_facts(store, item, row):
@@ -162,15 +163,16 @@ def routes(writer, arrivals, scores, wait=WAIT_S, opener=None):
             raise door.RouteError("Surasura can't count it now: try again in a moment.", "busy", 503)
         mine = _library_file(held, site, video)
         if mine is not None:
-            item, path, title, facts = mine
+            item, path, title, facts, tier = mine
             in_library = True
         else:
             kept = scores.get((held.language, site, video))
             if kept is None or not kept.get("path") or not (kept.get("answer") or {}).get("study"):
                 raise door.RouteError(NONE, "none", 409)
-            item, path, title, in_library, facts = None, kept["path"], kept.get("title") or video, False, None
+            item, path, title, in_library = None, kept["path"], kept.get("title") or video, False
+            facts = tier = None
         scope = {"site": site, "video": video, "title": title, "url": url_of(site, video), "in_library": in_library,
-                 "item": item, "site_name": SITE_NAMES.get(site, site)}
+                 "item": item, "site_name": SITE_NAMES.get(site, site), **({"tier": tier} if tier else {})}
         got = _ask(client, path, title, scope, wait, facts)
         if got is None:
             return {"pending": "counting"}
@@ -204,9 +206,12 @@ def _land_youtube(held, video, values):
     start, runs = SEND.get("start"), SEND.get("runs")
     if start is None or runs is None:
         raise door.RouteError(links.ABSENT, "refused")
-    why = links.refused(values)
+    why = links.refused(values, hold=False)
     if why:
         raise door.RouteError(why, "risk" if why == links.TICK else "refused")
+    mark = links.hold_mark()
+    if mark is not None:                    # (the hold: its few words, never its sentence — FRICTION-UKAI)
+        raise door.RouteError(mark["tip"], "held")
     urls = [url_of("youtube", video)]
     if not runs.claim(urls):
         raise door.RouteError(links.RUNNING, "busy")
@@ -255,6 +260,8 @@ def door_route(body, app):
     if mine is not None:
         if mine[3] is None:                     # in Removed (its trash row's id): never placed from there
             raise door.RouteError(REMOVED, "removed")
+        if mine[4] == "graduated":              # (W9: his finish is never undone by ▶'s press)
+            raise door.RouteError(FINISHED, "finished")
         item, title = mine[0], mine[2]
     else:
         kept = SCORES.get((held.language, site, video)) or {}

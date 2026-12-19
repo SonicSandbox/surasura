@@ -460,9 +460,32 @@ CREATE TABLE IF NOT EXISTS lengths (    -- one file's length, as of its stamp
                                -- 2 (_UNREAD): the back-fill couldn't read it (counted as missing; read again next run)
 ) WITHOUT ROWID;
 """
+_GRAMMAR_TABLE = """
+CREATE TABLE IF NOT EXISTS grammar (    -- YARDSTICK: one file's JLPT grammar points, as of its stamp (a cache)
+    path TEXT PRIMARY KEY, mtime REAL, size INTEGER,
+    state TEXT,                -- what found them: the matcher's table and the tokenizer (`_grammar_state`)
+    hits BLOB                  -- zlib'd uint32s: the points, their offsets, their lines (`_grammar_blob`)
+);                             -- (a rowid table: its rows are big — a WITHOUT ROWID one read them 7x slower by path)
+"""
 # `lengths.spoken` of a row the back-fill couldn't read (a source offline, a file held): the level counts it as missing
 # (today's number), `lengths_missing` doesn't (the index check never loops on it) and each indexer run reads it again.
 _UNREAD = 2
+# `grammar.hits`' shape (YARDSTICK): read at every Japanese Generate, a file's row is one zlib'd uint32 array, never JSON
+# (a JSON read a file was ~0.5 s of lib2k's warm Generate). A change of shape is in the rows' state: they are found again.
+_GRAMMAR_FORMAT = 2
+GRAMMAR_SURE = 1 << 31      # a line's top bit: the point is sure there (`jlpt.sentence_points`)
+
+
+def _grammar_blob(hits):
+    """`jlpt.file_points`' {point index: ([lines], [sure lines])} as `grammar.hits` keeps it: zlib'd uint32s — k, the k
+    points ascending, k + 1 offsets into the lines, then each point's lines (a sure line's top bit set)."""
+    points, offsets, lines = sorted(hits), [0], []
+    for index in points:
+        all_lines, sure = hits[index]
+        sure = set(sure)
+        lines.extend(no | GRAMMAR_SURE if no in sure else no for no in all_lines)
+        offsets.append(len(lines))
+    return zlib.compress(array("I", [len(points), *points, *offsets, *lines]).tobytes())
 # The rows the indexer's back-fill fills a pass (`backfill_lengths`): one write transaction each, the texts it decodes
 # let go between them.
 BACKFILL_BATCH = 500
@@ -503,7 +526,7 @@ CREATE TABLE IF NOT EXISTS bound (      -- maintained rollup of the files' `boun
     PRIMARY KEY (lemma, reading)
 );
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
-""" + _SONGS_TABLE + _LENGTHS_TABLE
+""" + _SONGS_TABLE + _LENGTHS_TABLE + _GRAMMAR_TABLE
 
 
 def _statements(script):
@@ -521,7 +544,7 @@ def _statements(script):
 
 _HEAD_INDEX = "CREATE INDEX IF NOT EXISTS files_head ON files(path, mtime, size, total, counted, aside)"
 _REBUILD = ([f"DROP TABLE IF EXISTS {t}" for t in ("files", "types", "aggregate", "bound", "meta", "songs",
-                                                     "lengths")]
+                                                     "lengths", "grammar")]
             + _statements(_SCHEMA))
 
 
@@ -597,7 +620,9 @@ def _add_counted(conn):
 
     def no_lengths():               # (the files' lengths, HOURS-REAL: a store made before them)
         return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lengths'").fetchone() is None
-    if not missing() and not no_head() and not no_songs() and not no_lengths():
+    def no_grammar():               # (the files' JLPT grammar, YARDSTICK: a store made before it)
+        return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='grammar'").fetchone() is None
+    if not missing() and not no_head() and not no_songs() and not no_lengths() and not no_grammar():
         return
     conn.execute("BEGIN IMMEDIATE")
     try:
@@ -609,6 +634,8 @@ def _add_counted(conn):
             conn.execute(_SONGS_TABLE.strip())
         if no_lengths():
             conn.execute(_LENGTHS_TABLE.strip())
+        if no_grammar():
+            conn.execute(_GRAMMAR_TABLE.strip())
         conn.commit()
     except sqlite3.OperationalError as e:
         conn.rollback()
@@ -1235,6 +1262,16 @@ class WalkFile:
             return 0
         heads = self.starts[:-1]
         return int(np.count_nonzero(np.logical_or.reduceat(self.cls >= W_KNOWN, heads[heads < self.starts[1:]])))
+
+    def counted_lines(self):
+        """`lines`' sentences themselves: their numbers, ascending (an int array; `len` is `lines()`) — the clear lines
+        Generate's grammar table needs (YARDSTICK: those not left unclear by the walk)."""
+        np = self.walk.np
+        if not self.n or not len(self.cls):
+            return np.zeros(0, dtype=np.int64)
+        heads = self.starts[:-1]
+        filled = np.flatnonzero(heads < self.starts[1:])
+        return filled[np.logical_or.reduceat(self.cls >= W_KNOWN, heads[filled])]
 
     def counter(self):
         """Counter of every token's key, in the order first met (the walk's `file_token_cache`); `self.first` the same
@@ -2887,6 +2924,105 @@ class Store:
                     yield len(sentences), sentences, None, None, None
                 else:
                     yield (*lines, listed[path])
+
+    def _grammar_state(self):
+        from app import jlpt_data
+        return json.dumps([jlpt_data.OPENJLPT, _digest(jlpt_data.GRAMMAR_FORMS), self.get_meta("build_sig"),
+                           _GRAMMAR_FORMAT])
+
+    def update_grammar(self, limit=None, batch=None):
+        """Find the JLPT grammar points in each counted and set-aside file's cached tokens (`jlpt.file_points`) and keep
+        them in `grammar` beside its row — once a file while it reads the same (its stamp, and the state: the forms'
+        table and the tokenizer's identity), so a change finds only the files it touched (YARDSTICK, SPEC § 6.3: ≈ 1.4 ms
+        a file, once; never inside a Generate's walk nor the indexer's: the background step after a Generate,
+        `jlpt.refresh`). Rows of files the store no longer holds go. `limit` files a call at most (None: all), kept
+        `batch` files a transaction (None: one) — a step stopped midway keeps what it found. -> the files it read.
+        Japanese only; a file that can't be read is left (the others found), a failure of the store leaves the rows as
+        they were from its batch on (never fatal)."""
+        if self.language != "ja":
+            return 0
+        done = 0
+        try:
+            from app import jlpt
+            state = self._grammar_state()
+            held = {row[0]: tuple(row[1:]) for row in self.conn.execute("SELECT path, mtime, size, state FROM grammar")}
+            files = self.conn.execute(f"SELECT path, mtime, size FROM files WHERE {_EVIDENCE}").fetchall()
+            todo = [(path, mtime, size) for path, mtime, size in files if held.get(path) != (mtime, size, state)]
+            gone = set(held) - {row[0] for row in files}
+            if limit is not None:
+                todo = todo[:limit]
+            if gone:
+                with self.conn:
+                    self.conn.executemany("DELETE FROM grammar WHERE path=?", [(path,) for path in gone])
+            step, failed = batch or max(len(todo), 1), 0
+            for at in range(0, len(todo), step):
+                rows = []
+                for path, mtime, size in todo[at:at + step]:
+                    try:
+                        hits = jlpt.file_points([tokens for _text, tokens in self.file_tokens(path)])
+                    except Exception as e:      # one file's tokens that can't be read: that file left, never the rest
+                        failed += 1
+                        if failed == 1:
+                            print(f"Warning: could not find the grammar points of a file: {e}")
+                        hits = {}               # kept as none found (its stamp): the same bytes never read better, so
+                                                # it isn't asked again (each start's step and fold) until it changes
+                    rows.append((path, mtime, size, state, _grammar_blob(hits)))
+                with self.conn:
+                    self.conn.executemany("INSERT OR REPLACE INTO grammar VALUES (?, ?, ?, ?, ?)", rows)
+                done += len(rows)
+            return done
+        except Exception as e:
+            print(f"Warning: could not find the grammar points: {e}")
+            return done
+
+    def grammar_arrays(self, paths):
+        """{path as asked: (points, offsets, lines)} — the grammar `update_grammar` kept for each of `paths` whose row is
+        current (its stamp and state), as `_grammar_blob` keeps it: three uint32 arrays (point k's lines are
+        `lines[offsets[k]:offsets[k + 1]]`, a sure line's top bit `GRAMMAR_SURE` set) — what Generate's tally reads, one
+        `frombuffer` a file. A file not found yet is left out (the table counts it unread until the background step
+        finds it: `jlpt.refresh`)."""
+        np = _np()
+        out = {}
+        asked = {}
+        for p in paths:
+            asked.setdefault(_norm(p), []).append(p)
+        for path, blob in self.conn.execute(
+                "SELECT g.path, g.hits FROM grammar g JOIN files f ON f.path = g.path AND f.mtime = g.mtime"
+                " AND f.size = g.size WHERE g.state = ? AND g.path IN (SELECT value FROM json_each(?))",
+                (self._grammar_state(), json.dumps(list(asked)))):
+            try:
+                a = np.frombuffer(zlib.decompress(blob), dtype=np.uint32)
+                k = int(a[0])
+            except (zlib.error, IndexError, TypeError, ValueError):
+                continue                # a damaged row: that file left out (unread), never the rest of its batch
+            found = (a[1:k + 1], a[k + 1:2 * k + 2], a[2 * k + 2:])
+            for p in asked[path]:
+                out[p] = found
+        return out
+
+    def grammar_hits(self, paths):
+        """`grammar_arrays` as `jlpt.file_points` gives it: {path as asked: {point index: ([lines], [sure lines])}}."""
+        out = {}
+        for p, (pts, offs, vals) in self.grammar_arrays(paths).items():
+            lines, sure = (vals & (GRAMMAR_SURE - 1)).tolist(), (vals >= GRAMMAR_SURE).tolist()
+            out[p] = {k: (lines[a:b], [no for no, s in zip(lines[a:b], sure[a:b]) if s])
+                      for k, a, b in zip(pts.tolist(), offs[:-1].tolist(), offs[1:].tolist())}
+        return out
+
+    def grammar_missing(self):
+        """Does a counted or set-aside file lack its current grammar row (a store from before YARDSTICK, a matcher or
+        tokenizer change)? The window's start asks (`chores`' grammar check), so the background step finds them
+        (Japanese only; False on any error)."""
+        if self.language != "ja":
+            return False
+        try:
+            state = self._grammar_state()
+            return self.conn.execute(
+                f"SELECT 1 FROM files f LEFT JOIN grammar g ON g.path = f.path AND g.mtime = f.mtime AND g.size = f.size"
+                f" AND g.state = ? WHERE {_EVIDENCE} AND g.path IS NULL"
+                f" LIMIT 1", (state,)).fetchone() is not None
+        except Exception:
+            return False
 
     def phrase_matches(self, paths):
         """{path: (its sentences, [sentence, start, end, index, ...])} — the set phrases the last index found in each

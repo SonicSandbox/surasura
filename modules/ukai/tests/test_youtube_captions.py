@@ -270,9 +270,9 @@ def test_a_captions_body_the_contract_doesnt_take_is_a_400_and_nothing_runs(lib,
     assert lib.started == []
 
 
-def test_hello_says_contract_11(lib):
+def test_hello_says_contract_11_or_later(lib):
     status, got = _ask(lib, "GET", "/v1/hello", token=None, origin=None)
-    assert status == 200 and got["contract"] == ukai.CONTRACT == 11
+    assert status == 200 and got["contract"] == ukai.CONTRACT >= 11       # (v12, FRICTION-UKAI, holds v11's captions)
 
 
 # --- the route and the window: in, with no download ------------------------------------------------------------------ #

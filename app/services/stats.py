@@ -307,7 +307,7 @@ def kind_of(media_type):
     return _KIND.get(media_type, "other")
 
 
-def titles(items, works, snaps, numbers, hours_of, cards, timed=None):
+def titles(items, works, snaps, numbers, hours_of, cards, timed=None, learn=None):
     """The library's titles for Media -> [{key, title, status, kind, episodes, pct, lines, new, eps, ready, hours,
     cards, finished_hours, done}], in library order. A title is a show as `coverage_by_show` groups them; New arrivals' aren't titles
     yet. `snaps`: {item id: newest-Generate {"known", "counted", "unknown"}}; `numbers`: the window's live numbers
@@ -318,13 +318,16 @@ def titles(items, works, snaps, numbers, hours_of, cards, timed=None):
     - kind: the work's media type, else the app's guess from its files (`library_store.media_type_guess`).
     - pct: known over counted summed (the last Generate's); lines: Known sentences' clear over sentences summed.
     - eps: each episode's new words, in order — the live *N new*, else the snapshot's unknown words; new: their mean.
-    - ready: Current's unwatched episodes with no new words; done: the month its last episode was finished, when
-      finished.
+    - ready: Current's unwatched episodes there whose every listed word is learned (`learn`'s 0: the journey's one
+      meaning of ready, OPEN 73); next_learn: its next one's words to learn (its first such episode in order; None
+      without a count) — the ✓ Ready filter's fallback when no title has a ready one (OPEN 72 (c)); done: the month
+      its last episode was finished, when finished.
     - finished_hours: the hours of its episodes in Finished (`finished_hours`' rule, by title: the titles' sum is it,
       a show half in Finished included — STATS-ADAPT, Sonic 12-17: *In Finished* and its titles count one thing).
     - seen: the newest month one of its episodes was marked watched (or Ukai timed it); cover: its work's cover record
       (`view_rows.cover_of`, a list), None without a work — the covers strip paints what is cached, never asks.
-    `timed`: Ukai's {item id: [hours, month]} (`hours_watched`' rule: a title's time counts once)."""
+    `timed`: Ukai's {item id: [hours, month]} (`hours_watched`' rule: a title's time counts once); `learn`: {item id:
+    its words still to learn} (`journey_render.to_learn`'s, by item), None without a Generate's counts."""
     from app.library_store import media_type_guess
     from app.services.view_rows import _show_key, _show_name, cover_of, pct_of
     shows = {}
@@ -344,8 +347,14 @@ def titles(items, works, snaps, numbers, hours_of, cards, timed=None):
                 counts[it.get("source_type")] = counts.get(it.get("source_type"), 0) + 1
             media = media_type_guess(counts, work.get("anilist_id"), work.get("tmdb_id"))
         known = counted = sentences = clear = 0
-        new, ready = [], 0
+        new, ready, next_learn = [], 0, None
         for it in eps:
+            if it.get("tier") in CURRENT and not it.get("watched") and it.get("availability") != "missing":
+                k = (learn or {}).get(it.get("id"))
+                if k == 0:
+                    ready += 1
+                if next_learn is None:
+                    next_learn = -1 if k is None else k      # (-1: the next one has no count)
             snap = (snaps or {}).get(it.get("id")) or {}
             live = (numbers or {}).get(it.get("id"))
             try:
@@ -356,8 +365,6 @@ def titles(items, works, snaps, numbers, hours_of, cards, timed=None):
             n = live[2] if live and len(live) > 2 and live[2] is not None else snap.get("unknown")
             if isinstance(n, (int, float)) and not isinstance(n, bool):
                 new.append(int(n))
-                if n == 0 and it.get("tier") in CURRENT and not it.get("watched"):
-                    ready += 1
             ks = live[3] if live and len(live) > 3 else None
             if ks and ks[0]:
                 sentences += ks[0]
@@ -371,7 +378,8 @@ def titles(items, works, snaps, numbers, hours_of, cards, timed=None):
         out.append({"key": f"{key[0]}{key[1]}", "title": _show_name(work, eps[0]), "status": status,
                     "kind": kind_of(media), "episodes": len(eps), "pct": pct_of(known, counted),
                     "lines": pct_of(clear, sentences), "eps": new, "new": sum(new) / len(new) if new else None,
-                    "ready": ready, "hours": hours_watched(eps, hours_of, timed)["total"],
+                    "ready": ready, "next_learn": next_learn if next_learn is not None and next_learn >= 0 else None,
+                    "hours": hours_watched(eps, hours_of, timed)["total"],
                     "finished_hours": hours_watched([it for it in eps if it.get("tier") == FINISHED], hours_of,
                                                     timed)["total"],
                     "seen": max(seen) if seen else None, "cover": list(ref) if ref is not None else None,
@@ -393,12 +401,17 @@ def sort_titles(rows, sort):
 
 
 def filter_titles(rows, status, kind):
-    """Media's rows of `status` ("all" for any; "ready": Current's with a ready episode) and `kind` (None: any)."""
+    """Media's rows of `status` ("all" for any; "ready": Current's with a ready episode — and when none has one, OPEN
+    72 (c)'s fallback: Current's whose next episode has a count, its words to learn shown) and `kind` (None: any)."""
     def keeps(r):
         if status == "ready":
             return r.get("status") == "current" and (r.get("ready") or 0) > 0
         return status == "all" or r.get("status") == status
-    return [r for r in rows if keeps(r) and (kind is None or r.get("kind") == kind)]
+    kept = [r for r in rows if keeps(r) and (kind is None or r.get("kind") == kind)]
+    if status == "ready" and not kept:
+        kept = [r for r in rows if r.get("status") == "current" and r.get("next_learn") is not None
+                and (kind is None or r.get("kind") == kind)]
+    return kept
 
 
 # --- Hours and Words & cards ------------------------------------------------------------------------------------- #
@@ -730,7 +743,7 @@ def read(language, data_dir=None, user_files_dir=None, settings=None, open_token
            "month": datetime.now().strftime("%Y-%m"), "today": datetime.now().date().isoformat(), "piyo": None, "piyo_keeping": True, "titles": [],
            "sweep": {"count": 0, "first": None, "title": None}, "piyo_history": None,
            "library": {"known": 0, "counted": 0}, "passed": 0, "then_now": {}, "needed": [], "ukai": None,
-           "reach": [], "kept_since": None}
+           "reach": [], "kept_since": None, "jlpt": None}
     TIMES.clear()
     entries = _alone("known words", lambda: _timed("known", _known_entries, user_files_dir, language), [])
     out["known"] = _alone("known words", lambda: known_over_time(entries), empty())
@@ -787,8 +800,9 @@ def read(language, data_dir=None, user_files_dir=None, settings=None, open_token
             out["hours"] = _alone("the hours watched", lambda: add_hours(hours_watched(items, hours_of, timed), rest),
                                   empty())
             out["hours_finished"] = _alone("the hours watched", lambda: finished_hours(items, hours_of, timed), 0.0)
+        learn = _alone("the ready episodes", lambda: _timed("learn", _to_learn, language, items), None)
         out["titles"] = _alone("the titles", lambda: titles(items, works, snaps, numbers or {},
-                                                            hours_of or (lambda _rel: None), cards, timed), [])
+                                                            hours_of or (lambda _rel: None), cards, timed, learn), [])
         out["reach"] = _alone("the titles within reach", lambda: within_reach(
             out["titles"], out["then_now"], out["month"]), [])
         out["sweep"] = _alone("the clean sweeps", lambda: sweep(items, snaps, numbers or {}, works), out["sweep"])
@@ -809,6 +823,15 @@ def read_needed(language, user_files_dir=None, settings=None, open_tokens=None, 
     if not entries:
         return []
     return _alone("the words you needed", lambda: _timed("needed", _needed, entries, language, settings, open_tokens), [])
+
+
+def jlpt_levels(language, settings=None, user_files_dir=None):
+    """The JLPT tile's figures (YARDSTICK, SPEC § 2.1): [[level, total, known, waiting, aside, absent, apart]] N5 → N1
+    (`jlpt.levels`), or None — not Japanese, or no token store yet. Read beside W4 (the page's second read: the same
+    token store counts), never in the first."""
+    from app import jlpt
+    got = _alone("the JLPT levels", lambda: _timed("jlpt", jlpt.read, language, settings, None, user_files_dir), None)
+    return [list(level) for level in got.levels] if got is not None else None
 
 
 TIMES = {}                      # the last read's seconds by part (measured for the design's costs; never drawn)
@@ -852,6 +875,17 @@ def _alone(what, fn, fallback):
         return fallback
 
 
+def _to_learn(language, items, results_dir=None):
+    """{item id: its words still to learn} from the last Generate's counts (`journey_render.to_learn`: the journey's
+    one meaning of ready, OPEN 73), by each item's path; None without them."""
+    from app import journey_render
+    by_path = journey_render.to_learn(language, results_dir)
+    if by_path is None:
+        return None
+    return {it["id"]: by_path[rel.replace("\\", "/")] for it in items
+            if (rel := it.get("rel_path")) and rel.replace("\\", "/") in by_path}
+
+
 def _items(store):
     """(The library's items as the rules read them — `ord`: the window's order, the scheduled first —, its works
     {id: row}), from one feed read."""
@@ -861,6 +895,7 @@ def _items(store):
     return [{"id": row["id"], "rel_path": row.get("rel_path"), "work_id": row.get("work_id"),
              "watched": row.get("watched"), "tier": row.get("tier"), "graduated_at": row.get("graduated_at"),
              "source_type": row.get("source_type"), "parent_folder": row.get("parent_folder"), "title": row.get("title"),
+             "availability": row.get("availability"),
              "ord": order.get(row["id"], len(order) + (row.get("ord") or 0))} for row in feed["items"]], works
 
 

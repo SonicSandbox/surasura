@@ -33,6 +33,8 @@ def run(shell, urls, release, auto=False, captions=None):
 
         def ended(created, problems):
             release()
+            if not created and _kept_through_hold(urls, auto, writer.language, problems, say):
+                return                              # (FRICTION-UKAI: kept, run by itself once the hold ends)
             if problems:
                 say(problems[0])
             if created:
@@ -62,6 +64,27 @@ def run(shell, urls, release, auto=False, captions=None):
     except Exception as e:                          # the downloader gone or broken: logged, the app goes on
         release()
         applog.log("ukai", f"YouTube links: {e!r}")
+
+
+def _kept_through_hold(urls, auto, language, problems, say):
+    """A run that met YouTube's bot-check hold (its line, `youtube_hold.is_words`; never a short wait, asked again by
+    the downloader itself) and brought nothing in: its links kept for the hold's end (`held.py`), the bar's one short
+    line instead of the hold's sentence. -> True when kept."""
+    try:
+        from app import youtube_hold
+        from modules.ukai import held
+        from modules.ukai.youtube import HELD_BAR
+        if not any(youtube_hold.is_words(p) and not youtube_hold.soon(p) for p in problems or ()):
+            return False
+        until = youtube_hold.held()
+        kept = held.default()
+        if until is None or not kept.keep(urls, auto, language):
+            return False
+        kept.arm()
+        say(HELD_BAR.format(when=youtube_hold._at(until)))
+        return True
+    except Exception:
+        return False
 
 
 def _landed_kept(shell, writer, url, ended):

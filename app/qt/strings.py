@@ -1117,7 +1117,7 @@ CONFIRM_NO_TIP = "Leave everything as it is (Esc does the same)"
 # The Stats tab (Sonic's feature 1, 2026-12-13; a main tab after the user's mock, 2026-12-17): read only
 STATS_SECTIONS = {"overview": "Overview", "media": "Media", "hours": "Hours",
                   "words": "Words & cards", "piyo": "Piyo",
-                  "achievements": "Achievements"}                # the side menu, in order
+                  "achievements": "Achievements", "jlpt": "JLPT"}                # the side menu, in order
 STATS_SECTIONS_NAME = "Stats sections"
 STATS_READING = "Reading your stats…"
 STATS_READ_FAILED = "Your stats couldn't be read: {why}"
@@ -1181,8 +1181,8 @@ STATS_DETAIL_HOURS_VALUE = "{h:.1f} h"
 STATS_DETAIL_EPS = "New words per {unit}"
 STATS_DETAIL_EP_TIP = ("{unit} {i}: {n} new word", "{unit} {i}: {n} new words")
 STATS_NOTE_FINISHED = "Finished. Its sentences still feed your cards."
-STATS_NOTE_READY = "{n} {units} left with no new words: an easy evening."
-STATS_NOTE_READY_ONE = "1 {unit} left with no new words: an easy evening."
+STATS_NOTE_READY = "{n} {units} ready, every word learned: an easy evening."
+STATS_NOTE_READY_ONE = "1 {unit} ready, every word learned: an easy evening."
 STATS_NOTE_GENTLEST = ("The gentlest {unit} has {n} new word.", "The gentlest {unit} has {n} new words.")
 STATS_NOTE_ZERO = "{n} {units} with no new words already."
 STATS_NOTE_ZERO_ONE = "1 {unit} with no new words already."
@@ -2931,7 +2931,8 @@ ACH_NAME = "{name}: {state}"
 STATS_HEAD_WHY = "Each language keeps its own stats: nothing is added together across languages."
 STATS_QUESTIONS = {"overview": "How far have you come?", "media": "How well do you know each title?",
                    "hours": "Where did your hours go?", "words": "How do your words and cards add up?",
-                   "piyo": "How is practice with Piyo going?", "achievements": "What's your next milestone?"}
+                   "piyo": "How is practice with Piyo going?", "achievements": "What's your next milestone?",
+                   "jlpt": "How much of {level} do you know?"}
 STATS_WHY = {
     "overview": "Known words come from your known-words list, by the month each became known.",
     "media": "From your last Generate. Lines you follow: lines where you know every word.",
@@ -2940,6 +2941,7 @@ STATS_WHY = {
     "words": "Cards are the ones Surasura made: a word counts once for each episode it came from.",
     "piyo": "Brighter days had more answers. A skill's level, 0 to 5, comes from its newest 20 answers.",
     "achievements": "Counted from what you have now: a deck change, a Demote or an unwatched episode can take one back.",
+    "jlpt": "From a community word list (OpenJLPT). The JLPT itself publishes none.",
 }
 STATS_KNOWN_COUNT = "known"
 STATS_IN_CURRENT_PCT = "of the words in Current"
@@ -2952,21 +2954,24 @@ STATS_A_MONTH_TIP = "The average of the last 3 months"
 STATS_CHART_STONE = "{n}"
 STATS_CHART_NAME = "Known words over time"
 STATS_ANSWER = {"overview": "{n} known", "media": ("{n} title", "{n} titles"), "hours": "≈ {h:.0f} h",
-                "words": ("{n} card", "{n} cards"), "piyo": ("{n} day", "{n} days"), "achievements": "{n} so far"}
+                "words": ("{n} card", "{n} cards"), "piyo": ("{n} day", "{n} days"), "achievements": "{n} so far",
+                "jlpt": "{level} · {pct} %"}
 STATS_STATUS_CHOICE = (("all", "All", "Every title"), ("current", "Current", "Titles with an episode in Current"),
                        ("finished", "Finished", "Titles in Finished"),
-                       ("ready", "✓ Ready", "Titles in Current with an episode that has no new words"))
+                       ("ready", "✓ Ready", "Titles in Current with an episode whose every word you've learned\n"
+                                                    "• None yet: each title's next episode, with its words to learn"))
 STATS_STATUS_CHOICE_NAME = "Which titles"
 STATS_KIND_CHIP_TIP = "Shows only {kind}\n• Press it again for every kind"
 STATS_SORT_TIP = "{help}\n• Press to sort by it; again for the other way"
 STATS_SORT_BY = {1: "known", 2: "lines", 3: "easiest", 4: "hours"}      # a column's head -> its order
 STATS_READY_ROW = "✓ {n} ready"
+STATS_LEARN_ROW = "next: {n} to learn"     # ✓ Ready's fallback (OPEN 72 c): no title has a ready one
 STATS_EPS_NONE = "✓ no new words"
 STATS_FOLD_TIP = "More: {what}"
 STATS_FOLD_FEWER = "Fewer: {what}"
 STATS_FOLD_WHAT = {"media": "every title that matches", "hours": "In Finished, by title",
                    "words": "where your cards came from", "piyo": "right answers a week and what trips you up",
-                   "achievements": "the ones further off"}
+                   "achievements": "the ones further off", "jlpt": "the words Surasura can't count yet"}
 STATS_FIN_BY_TITLE = "In Finished, by title"
 STATS_BY_KIND_HEAD = "By kind"
 STATS_ROUNDS_KEPT_ROW = "Rounds kept, last 90 days"
@@ -2977,7 +2982,7 @@ STATS_PIYO_NONE_STATE = "No practice yet"
 # --- STATS-ADAPT round 2 (2026-12-17; TheForge tracks/window/work/stats-adapt/DESIGN2.md): the board of six tiles, the
 # rail a detail opens under, the record, four figures from what is kept. Every word PROVISIONAL.
 STATS_TILES = {"overview": "How far", "achievements": "Milestone", "media": "Titles", "hours": "Hours",
-               "words": "Words & cards", "piyo": "Piyo"}
+               "words": "Words & cards", "piyo": "Piyo", "jlpt": "JLPT"}
 STATS_TILE_TIP = "{name}: {figure}\n• Press to open it"
 STATS_TILE_TIP_BARE = "{name}\n• Press to open it"
 STATS_BOARD_NAME = "Your stats at a glance"
@@ -2999,8 +3004,45 @@ STATS_THEN_NOW = {"done": "{then} % when you finished it → {now} % today",
                   "added": "{then} % when it came in → {now} % today",
                   "prior": "{then} % in {month} → {now} % today"}
 STATS_THEN_NOW_TILE = "{title} grew {then} → {now} %"
+STATS_TITLE_COVER_TIP = "{title} · {pct} % you know"       # a Titles tile cover's hover (TITLES-COVERS)
 STATS_TILE_UNITS = {"media": "you know in Current", "hours": "a month, lately", "words": "cards you made",
-                    "piyo": "days in a row"}
+                    "piyo": "days in a row", "jlpt": "{pct} % you know"}
+# YARDSTICK (PROVISIONAL: the learner-visible words wait on Sonic's look) — the JLPT tile and its section
+JLPT_WAITING_LINE = "◌ {n} {level} words in your library"
+JLPT_BAR_TIP = "{level} · you know {known} of {total}\n• {waiting} more are in your library"
+JLPT_ALL_KNOWN = "You know most of every level"
+JLPT_VIEWS = (("words", "Words"), ("grammar", "〜 Grammar"))
+JLPT_VIEW_TIP = {"words": "The level's words: known, coming up in your library, not in it yet",
+                 "grammar": "The grammar your content uses that you haven't met yet"}
+JLPT_GRAMMAR_QUESTION = "Which grammar is waiting in your content?"
+JLPT_FILTERS = (("known", "Known"), ("waiting", "Coming up"), ("absent", "Not in your library"))
+JLPT_FILTER_TIP = "Shows only the words {what}\n• Press it again for every word"
+JLPT_FILTER_WHAT = {"known": "you know", "waiting": "your library holds that you don't know yet",
+                    "absent": "your library doesn't hold yet"}
+JLPT_CELL_TIP = "{word}（{reading}）\n{state}"
+JLPT_CELL_STATE = {"known": "You know it", "waiting": ("In your library {n}×", "In your library {n}×"),
+                   "aside": "On your Ignore list", "absent": "Not in your library yet"}
+JLPT_MORE = "⋯ {n} more ›"
+JLPT_MORE_TIP = "Shows more of the level's words"
+JLPT_APART = ("{n} word Surasura can't count yet", "{n} words Surasura can't count yet")
+JLPT_APART_TIP = "Phrases, numbers and words read another way: Surasura doesn't count them as one word yet"
+JLPT_READING = "Reading your library…"
+JLPT_NO_GENERATE = "Run a Generate to find the grammar in your content."
+JLPT_WAITING_HEAD = "Waiting in your content"
+JLPT_UNLOCKS = ("unlocks {clear} line · {files} title", "unlocks {clear} lines · {files} titles")
+JLPT_UNLOCKS_TIP = "Lines where you know every word: this grammar is the one new thing"
+# a grammar point's example line (marked) and, quieter, the title it is from (rich text)
+JLPT_EXAMPLE_LINE = "{line}&nbsp;&nbsp;<span style='color:{faint}'>{title}</span>"
+JLPT_PLAIN_TIP = "≈ also an ordinary word: counted only where it ends the line"
+JLPT_KNOW = "✓"
+JLPT_KNOW_TIP = "I know this\n• Moves it to Met"
+JLPT_KNOWN_TOAST = "{pattern}: marked as known"
+JLPT_MET = "✓ Met"
+JLPT_MET_TIP = "Grammar in what you finished or watched, and grammar you marked known"
+JLPT_BASICS = "Everywhere"
+JLPT_BASICS_TIP = "Grammar on more than one line in twenty: you meet it all the time"
+JLPT_ABSENT_GRAMMAR = "Not in your library yet"
+JLPT_UNREAD = "Getting ready: {n} files still to read for grammar"     # PROVISIONAL (the one-time grammar fill)
 STATS_TILE_HOURS = "≈ {h:.0f} h"
 STATS_TILE_BEST = "best month {month}"
 STATS_TILE_CARDS = "cards you made"

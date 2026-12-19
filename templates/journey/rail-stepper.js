@@ -151,7 +151,7 @@ window.JourneyRail = function (page, box) {
   }
   function buildList() {                                // the rows, as keys: groups, shows, the open shows' episodes
     const out = [], byTier = [[], [], []], cur = page.where().ep;
-    P.ready = page.readyList ? page.readyList() : [];   // Ready to watch: the fewest new words first, on top
+    P.ready = page.readyList ? page.readyList() : [];   // Ready to watch: only ready ones, a show at a time in order, on top
     if (P.ready.length) { out.push("gr"); P.ready.forEach((_r, k) => out.push("r" + k)); }
     for (const s of SHOW_EPS.keys()) byTier[Math.min(2, showInfo(s).tier)].push(s);
     for (let t = 0; t < 3; t++) {

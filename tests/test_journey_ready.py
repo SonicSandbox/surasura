@@ -70,11 +70,12 @@ def setup(request, tmp_path):
     return lambda language, **kw: _setup(language, tmp_path if request.param == "counts table" else None, **kw)
 
 
-def _facts(watched=(), pre=None, missing=()):
-    items = {n + 1: {"id": n + 1, "rel_path": p, "tier": "now", "work_id": 1, "parent_folder": "Show",
+def _facts(watched=(), pre=None, missing=(), apart=False):
+    """The three episodes as one show's (its library order), or `apart`: each its own work, so a show of one."""
+    items = {n + 1: {"id": n + 1, "rel_path": p, "tier": "now", "work_id": n + 1 if apart else 1, "parent_folder": "Show",
                      "watched": 1 if n in watched else 0, "availability": "missing" if n in missing else "present",
                      "ord": n + 1, "source_type": "subtitle"} for n, p in enumerate(PATHS)}
-    works = {1: {"id": 1, "title": "星屑ステーション", "media_type": "anime"}}
+    works = {w: {"id": w, "title": "星屑ステーション", "media_type": "anime"} for w in (1, 2, 3)}
     return jr.StoreFacts(items, works, [1, 2, 3], {}, pre or {}, {}, "e1")
 
 
@@ -228,7 +229,7 @@ def test_the_ready_list_puts_the_episodes_with_the_fewest_new_words_first(langua
     rows, plan, w = setup(language)
     # nothing learned: ep01 holds w0 w1 (2), ep02 holds w2 and ep01's w0 (2: counted where met, not first met),
     # ep03 holds w3 and a known word (1): ep03 first, then the tie in library order
-    out = jr.build(language, rows, facts=_facts(), backlog=set(w), plan=plan, pitch=_NoPitch())
+    out = jr.build(language, rows, facts=_facts(apart=True), backlog=set(w), plan=plan, pitch=_NoPitch())
     assert _ready_list(out) == [[2, 1], [0, 2], [1, 2]]
 
 
@@ -236,7 +237,7 @@ def test_the_ready_list_puts_the_episodes_with_the_fewest_new_words_first(langua
 def test_an_episode_on_the_ready_list_with_none_left_is_exactly_one_with_the_mark(language, setup):
     # w0 and w2 studied: ep02 holds none (the ▶), ep01 and ep03 one each
     rows, plan, w = setup(language, learned={0, 2})
-    out = jr.build(language, rows, facts=_facts(), backlog={w[1], w[3]}, plan=plan, pitch=_NoPitch())
+    out = jr.build(language, rows, facts=_facts(apart=True), backlog={w[1], w[3]}, plan=plan, pitch=_NoPitch())
     assert _ready_list(out) == [[1, 0], [0, 1], [2, 1]]
     assert [e for e, n in _ready_list(out) if n == 0] == [e for e, r in enumerate(_ready(out)) if r]
 
@@ -255,7 +256,7 @@ def test_the_ready_list_ties_go_to_the_higher_share_known(language, tmp_path):
     rows, plan, w = _setup(language, learned={0, 2}, lines=lines)
     plan = Counts({}, plan.files, plan.keys, [dict(line, prog=(100, 95) if f == 2 else (100, 90))
                                               for f, line in enumerate(plan.per_file)])
-    out = jr.build(language, rows, facts=_facts(), plan=plan, pitch=_NoPitch())
+    out = jr.build(language, rows, facts=_facts(apart=True), plan=plan, pitch=_NoPitch())
     assert _ready_list(out) == [[1, 0], [2, 1], [0, 1]]
 
 
@@ -264,7 +265,7 @@ def test_the_ready_list_holds_at_most_its_max(language, setup, monkeypatch):
     assert jr.READY_LIST_MAX == 5
     monkeypatch.setattr(jr, "READY_LIST_MAX", 2)
     rows, plan, w = setup(language)
-    out = jr.build(language, rows, facts=_facts(), plan=plan, pitch=_NoPitch())
+    out = jr.build(language, rows, facts=_facts(apart=True), plan=plan, pitch=_NoPitch())
     assert _ready_list(out) == [[2, 1], [0, 2]]
 
 
@@ -280,7 +281,7 @@ def test_with_no_plan_the_ready_list_is_empty(language, setup):
 def test_an_episodes_own_new_word_counts_on_the_ready_list_where_its_plan_line_lacks_it(language, setup):
     # ep03's line holds no listed word (an older plan's), yet its own w3 is on the page, not learned: it counts 1
     rows, plan, w = setup(language, lines=[[0, 2, 1, 1], [2, 3, 0, 2], []])
-    out = jr.build(language, rows, facts=_facts(), backlog=set(w), plan=plan, pitch=_NoPitch())
+    out = jr.build(language, rows, facts=_facts(apart=True), backlog=set(w), plan=plan, pitch=_NoPitch())
     assert _ready_list(out) == [[2, 1], [0, 2], [1, 2]]
 
 
@@ -292,7 +293,8 @@ def test_an_older_plans_set_phrase_uses_count_once_on_the_ready_list(language):
     for main, n in (([2, 3, 4, 1], 1), ([2, 3, 0, 1], 1)):
         lines = [{"main": [0, 2, 1, 1], "ph": (), "prog": (100, 90)}, {"main": main, "ph": [0, 1], "prog": (100, 90)},
                  {"main": [3, 1, 4, 5], "ph": (), "prog": (100, 90)}]
-        out = jr.build(language, rows, facts=_facts(), plan=Counts({}, plan.files, plan.keys, lines), pitch=_NoPitch())
+        out = jr.build(language, rows, facts=_facts(apart=True), plan=Counts({}, plan.files, plan.keys, lines),
+                       pitch=_NoPitch())
         assert _ready_list(out) == [[2, 0], [1, n], [0, 2]], main
 
 
@@ -301,7 +303,67 @@ def test_the_ready_list_takes_five_and_puts_an_unknown_share_after_a_known_one()
     # number: both after every known share, then library order; five kept
     eps = [[None] * 14 for _ in range(7)]
     for e, pct in enumerate([None, 80.0, 99.0, "x", 85.0, 90.0, 70.0]):
-        eps[e][6] = pct
+        eps[e][3], eps[e][6], eps[e][10] = e, pct, 0                  # each a show of its own
     assert jr._ready_list({e: 1 for e in range(7)}, eps) == [[2, 1], [5, 1], [4, 1], [1, 1], [6, 1]]
     assert jr._ready_list({}, eps) == []
     assert jr._ready_list({9: 1}, eps) == []          # an index the page lacks: no list, never the page's draw
+
+
+# Within a show, in its own order (the user, 2026-12-19: "I don't want to see an anime's last episode just because it's
+# ready if I haven't seen episode 1"). A show offers its next episode (its first not watched, in library order) and the
+# ready ones straight after it; never one further on while an earlier one is unwatched.
+def _eps(shows, flags=None, pcts=None):
+    """`shows`: each episode's show, in library order."""
+    eps = [[None] * 14 for _ in shows]
+    for e, s in enumerate(shows):
+        eps[e][3], eps[e][6], eps[e][10] = s, (pcts or {}).get(e, 90.0), (flags or {}).get(e, 0)
+    return eps
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_later_ready_episode_never_comes_before_the_shows_next_one(language, setup):
+    # w1 w2 w3 studied, w0 not: ep01 and ep02 hold w0 (one new word each), ep03 none left (ready, the ▶'s mark). One
+    # show: its next episode is ep01, so ep03 is not on the list, ready as it is
+    rows, plan, w = setup(language, learned={1, 2, 3})
+    out = jr.build(language, rows, facts=_facts(), plan=plan, pitch=_NoPitch())
+    assert _ready(out) == [False, False, True]
+    assert _ready_list(out) == [[0, 1]]
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_shows_next_episode_ready_brings_the_ready_ones_straight_after_it_in_order(language, tmp_path):
+    # every word learned: the counts table tells it (an older plan's own tables can't: no page word left to key by)
+    rows, plan, w = _setup(language, tmp_path, learned={0, 1, 2, 3})
+    assert _ready_list(jr.build(language, rows, facts=_facts(), plan=plan, pitch=_NoPitch())) == [[0, 0], [1, 0], [2, 0]]
+    out = jr.build(language, rows, facts=_facts(watched={0}), plan=plan, pitch=_NoPitch())
+    assert _ready_list(out) == [[1, 0], [2, 0]]
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_missing_file_is_passed_over_for_the_next_one_there(language, setup):
+    # ep01's file gone: ep02 (none left) is the show's next, ep03 (one) ends the run
+    rows, plan, w = setup(language, learned={0, 2})
+    out = jr.build(language, rows, facts=_facts(missing={0}), plan=plan, pitch=_NoPitch())
+    assert _ready_list(out) == [[1, 0]]
+
+
+def test_a_shows_next_episode_with_no_count_keeps_the_whole_show_off_the_list():
+    # ep 0 has no count (no plan line): the show can't say how near its next is, so none of it; never ep 1 or 2 instead
+    assert jr._ready_list({1: 0, 2: 0}, _eps([0, 0, 0])) == []
+    assert jr._ready_list({1: 0, 2: 0, 3: 2}, _eps([0, 0, 0, 1])) == [[3, 2]]
+
+
+def test_shows_are_ranked_by_their_next_episode_and_each_shows_rows_stay_together():
+    # show 0: eps 0 1 ready, 2 holds 3 (the run stops there); show 1: ep 3 holds 1; show 2: ep 4 ready, 95 % known
+    eps = _eps([0, 0, 0, 1, 2], pcts={0: 90.0, 4: 95.0})
+    assert jr._ready_list({0: 0, 1: 0, 2: 3, 3: 1, 4: 0}, eps) == [[4, 0], [0, 0], [1, 0], [3, 1]]
+    # a show whose next holds words lists that one alone, even with ready ones after it
+    assert jr._ready_list({0: 2, 1: 0, 2: 0}, _eps([0, 0, 0])) == [[0, 2]]
+
+
+def test_a_watched_or_set_aside_episode_is_passed_over_and_a_show_gives_at_most_its_run():
+    eps = _eps([0] * 6 + [1], flags={0: 1})                            # ep 0 watched
+    names = ["a", "b", None, "d", "e", "f", "g"]                        # ep 2 a set-aside namesake
+    new = {1: 0, 3: 0, 4: 0, 5: 0, 6: 0}
+    assert jr.READY_RUN_MOST == 3
+    assert jr._ready_list(new, eps, names) == [[1, 0], [3, 0], [4, 0], [6, 0]]

@@ -51,6 +51,7 @@ CHUNK_EPISODES = 100
 CHUNK_BYTES = 240_000           # a chunk's JSON closes past this (≈ 60–80 KB gzipped for Japanese sentences)
 AHEAD = 3                       # "its count in the next few episodes": its own and the next two
 READY_LIST_MAX = 5              # *Ready to watch*'s list: the episodes with the fewest new words (head "ready_list")
+READY_RUN_MOST = 3              # … of them one show's at most: its next episode and the ready ones straight after it
 GZIP_LEVEL = 4                  # level 6 took 2.5x as long for 9 % less (2k: 0.36 s -> 0.14 s)
 KIND_TIERS = ("now", "soon", "goal")        # `library_store.ANALYSED`: the head's tier 0 · 1 · 2
 
@@ -1290,14 +1291,33 @@ def _ready(new_words):
     return [e for e, n in new_words.items() if n == 0]
 
 
-def _ready_list(new_words, eps):
-    """*Ready to watch*'s list -> [[episode index, new words], …] (Sonic's feature 2, 2026-12-13): the episodes with the
-    fewest new words, then the higher *% known* (the picker's own figure, `eps`' 6), then library order; at most
-    `READY_LIST_MAX`. `new_words` `_new_words`' (so the ▶'s skips: watched, missing, a set-aside namesake)."""
+def _ready_list(new_words, eps, names=None):
+    """*Ready to watch*'s list -> [[episode index, new words], …] (Sonic's feature 2, 2026-12-13), a show at a time in
+    its own order (the user, 2026-12-19: never a show's later episode while an earlier one is unwatched).
+
+    A show offers its next episode: its first in library order (the picker's) not watched, its file there and not a
+    set-aside namesake (`names`' None; `_new_words` left those out). With no count for that one (no plan line) the
+    show offers nothing, never one further on. After it come the episodes straight after it while each is ready (none
+    left), so a show whose next one holds words offers that one alone; `READY_RUN_MOST` of a show at most. Shows go
+    by their next episode: the fewest new words, then the higher *% known* (the picker's own figure, `eps`' 6), then
+    library order; each show's rows together, `READY_LIST_MAX` rows in all. `new_words` `_new_words`'."""
     try:
-        order = heapq.nsmallest(READY_LIST_MAX, new_words, key=lambda e: (
-            new_words[e], -(eps[e][6] if isinstance(eps[e][6], (int, float)) else -1), e))
-        return [[e, new_words[e]] for e in order]
+        shows = {}                                      # show -> its episodes the ▶ may mark, in library order
+        for e, ep in enumerate(eps):
+            if not ep[10] & 3 and (names is None or names[e] is not None):    # watched · missing · a set-aside namesake
+                shows.setdefault(ep[3], []).append(e)
+        runs = []
+        for order in shows.values():
+            run = []
+            for e in order:
+                if e not in new_words or len(run) >= READY_RUN_MOST or (run and (new_words[run[-1]] or new_words[e])):
+                    break                               # no count (for its next: the show offers nothing) · run over
+                run.append(e)
+            if run:
+                runs.append(run)
+        runs.sort(key=lambda run: (new_words[run[0]], -(eps[run[0]][6] if isinstance(eps[run[0]][6], (int, float))
+                                                          else -1), run[0]))
+        return [[e, new_words[e]] for run in runs for e in run][:READY_LIST_MAX]
     except Exception:                                   # never the page's draw: no list, as with no plan
         return []
 
@@ -1468,7 +1488,7 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
     new_words = _new_words(plan, names, eps, kw, plan_files) if plan_files is not None else {}
     for e in _ready(new_words):
         eps[e][10] |= 8
-    ready_list = _ready_list(new_words, eps)
+    ready_list = _ready_list(new_words, eps, names)
     del new_words
     pn, pre_write = prestudy(eps, words, facts if facts else None)      # PRESTUDY-NEW: the words waiting for a look
     del names

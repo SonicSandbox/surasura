@@ -202,6 +202,8 @@ def world(qapp, tmp_path):
 ])
 def test_header_generate_shows_each_state(world, changes, text, look, enabled, bar, log):
     # W3.1a: Generate lives in the level ▾'s pop; its share while it runs is the header's hairline (no bar of its own)
+    world.win._d29_asked += 1                            # D29 off: the press-asking looks (L2's calm *soon*: its own test)
+    world.win._d29 = False
     world.controller.push(**changes)
     g = world.d.generate
     assert wait_until(lambda: g.button.text() == text)
@@ -280,6 +282,8 @@ def test_header_generate_sets_up_the_language_folders_first(world, monkeypatch):
 
 
 def test_header_generate_click_runs_through_the_controller(world):
+    world.win._d29_asked += 1                            # D29 off (FRICTION-WINDOW L2: only then the stale glow)
+    world.win._d29 = False
     world.controller.push(state=G.STALE)
     assert wait_until(lambda: world.d.generate.button.property("look") == "stale")
     world.d.generate.button.click()

@@ -69,7 +69,15 @@
     const pr = id && responseOf(id);
     const s = pr ? summary(pr, id) : null;
     if (!s) return null;
-    return { video: id, live: s.live, audio: audioOf(s), tracks: tracksOf(pr).map((t) => ({ lang: t.languageCode, asr: t.kind === 'asr' })) };
+    // ... and the video's own facts the player holds, for its transcript's header (UKAI-CAPTIONS): its title, its channel,
+    // the day it went up and its length — yt-dlp's `title`, `channel`, `upload_date`, `duration`, from the same data
+    const d = pr.videoDetails, mf = (pr.microformat || {}).playerMicroformatRenderer || {};
+    const day = [mf.publishDate, mf.uploadDate].map((x) => (typeof x === 'string' ? x.slice(0, 10) : '')).find((x) => /^\d{4}-\d{2}-\d{2}$/.test(x));
+    return {
+      video: id, live: s.live, audio: audioOf(s), tracks: tracksOf(pr).map((t) => ({ lang: t.languageCode, asr: t.kind === 'asr' })),
+      title: typeof d.title === 'string' ? d.title : '', channel: typeof d.author === 'string' ? d.author : '',
+      published: day || null, seconds: Number(d.lengthSeconds) || null,
+    };
   }
   // YouTube's saved caption choice (localStorage): CC on or off for the next video, and the language it last showed
   const SAVED = ['yt-player-caption-persistence', 'yt-player-caption-sticky-language'];
@@ -78,6 +86,20 @@
       if (v === undefined) continue; // (unreadable before: left alone)
       try { if (v === null) localStorage.removeItem(k); else if (localStorage.getItem(k) !== v) localStorage.setItem(k, v); } catch (e) { /* storage refused */ }
     }
+  }
+  // His captions as he had them, looked at again once the player settled (UKAI-CAPTIONS: the automatic add asks while he
+  // watches): never left on when he had them off — a caption answer that came late, or a put-back that threw, turned
+  // off again — and his own track back when he had one. Only while the tab still shows the video asked for.
+  const SETTLE_MS = [600, 2000];
+  function settle(p, had, id) {
+    if (idOf() !== id) return;
+    let now = null;
+    try { now = p.getOption('captions', 'track'); } catch (e) { now = null; }
+    const on = !!(now && typeof now === 'object' && Object.keys(now).length);
+    try {
+      if (!had && on) p.unloadModule('captions');
+      else if (had && (!on || (had.languageCode && now.languageCode !== had.languageCode))) p.setOption('captions', 'track', had);
+    } catch (e) { /* the player refused: nothing more to try */ }
   }
   async function captions(lang) {
     const id = idOf();
@@ -127,6 +149,7 @@
     } catch (e) { restored = false; }
     putBack(saved);
     setTimeout(() => putBack(saved), 1000); // (the player may write its choice again after the unload settles)
+    for (const ms of SETTLE_MS) setTimeout(() => settle(p, had, id), ms);
     setTimeout(() => style.remove(), 300); // (the player's own redraw first: no flash of the track going)
     return { asked: true, heard: got, restored, why };
   }

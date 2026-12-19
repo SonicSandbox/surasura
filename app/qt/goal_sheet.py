@@ -681,7 +681,7 @@ class GoalSheet(motion.Overlay):
         elif name == "finished":
             self.finish(work)
         elif name == "remove":
-            self.ask_remove(work)
+            self.remove(work)
 
     def bring_up(self, work, where):
         """G2: the sheet closes, the title's first piece goes to the top of Current (before Up Next, in its tier, as
@@ -732,22 +732,11 @@ class GoalSheet(motion.Overlay):
             return
         moves._finish(work.title, list(work.item_ids))
 
-    def ask_remove(self, work):
-        """*Remove…*: asked first, naming the count (Esc, Back, a click outside: No); then the writer's `remove`."""
-        moves, _writer = self._writer()
-        if moves is None or moves.refused() is not None:
-            return None
-        n = work.n_files
-        one = n == 1
-        return confirm.ask(self.win, strings.GOAL_REMOVE_ASK.format(title=work.title),
-                           strings.GOAL_REMOVE_BODY_ONE if one else strings.GOAL_REMOVE_BODY.format(n=n),
-                           strings.GOAL_REMOVE_YES_ONE if one else strings.GOAL_REMOVE_YES.format(n=n),
-                           strings.GOAL_REMOVE_YES_TIP, default_no=True, danger=True,
-                           on_answer=lambda yes: yes and self.remove(work))
-
     def remove(self, work):
+        """*Remove…* on one tile: one press (FRICTION-WINDOW L8, as Current's one title) — every file of it to the trash,
+        the toast naming the count, its Undo and the Removed door. Many picks still ask (`send_picks`)."""
         moves, writer = self._writer()
-        if moves is None:
+        if moves is None or moves.refused() is not None:
             return None
         ids = list(work.item_ids)
         from app.qt import removed

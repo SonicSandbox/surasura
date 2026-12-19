@@ -111,8 +111,8 @@ def run(cmd, timeout, should_stop=None, tick=None, stop_on=None, below=False):
     running."""
     if stop_on is not None:
         return _run_watching(cmd, timeout, should_stop, tick, stop_on, below)
-    proc = _popen(below)(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True,
-                         encoding="utf-8", errors="replace", creationflags=no_window_flag())
+    proc = _popen(cmd, below, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True,
+                  encoding="utf-8", errors="replace", creationflags=no_window_flag())
     deadline = time.monotonic() + timeout
     while True:
         try:
@@ -136,16 +136,17 @@ def run(cmd, timeout, should_stop=None, tick=None, stop_on=None, below=False):
             raise
 
 
-def _popen(below):
-    """`subprocess.Popen`, or (`below`) the same started below normal priority — at normal when the priority helper
-    can't be had (never a run lost to it)."""
-    if not below:
-        return subprocess.Popen
-    try:
-        from app.connect import power
-    except Exception:
-        return subprocess.Popen
-    return lambda cmd, **kw: power.popen_below_normal(cmd, popen=subprocess.Popen, **kw)
+def _popen(cmd, below=False, **kwargs):
+    """`subprocess.Popen(cmd, **kwargs)`, or (`below`) the same started below normal priority
+    (`power.popen_below_normal`) — at normal when the priority helper can't be had (never a run lost to it)."""
+    if below:
+        try:
+            from app.connect import power
+        except Exception:
+            power = None
+        if power is not None:
+            return power.popen_below_normal(cmd, popen=subprocess.Popen, **kwargs)
+    return subprocess.Popen(cmd, **kwargs)
 
 
 def _run_watching(cmd, timeout, should_stop, tick, stop_on, below=False):
@@ -155,8 +156,8 @@ def _run_watching(cmd, timeout, should_stop, tick, stop_on, below=False):
     os.close(fd)
     try:
         with open(err_path, "wb") as err_out, open(err_path, "rb") as said:
-            proc = _popen(below)(cmd, stdout=subprocess.PIPE, stderr=err_out, stdin=subprocess.DEVNULL, text=True,
-                                 encoding="utf-8", errors="replace", creationflags=no_window_flag())
+            proc = _popen(cmd, below, stdout=subprocess.PIPE, stderr=err_out, stdin=subprocess.DEVNULL, text=True,
+                          encoding="utf-8", errors="replace", creationflags=no_window_flag())
             deadline = time.monotonic() + timeout
             err = bytearray()
 

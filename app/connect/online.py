@@ -93,6 +93,9 @@ NO_FETCH = "This Anki Miner can't download videos: update it from Settings → T
 OFFLINE = "YouTube couldn't be reached (is this computer online?): Connect tries again at its next start."
 BOT = ("YouTube asked to prove this computer isn't a bot, so its video wasn't downloaded: Connect tries again at its "
        "next start.")
+# (HOLD-WHY s2) YouTube limited the whole session for up to an hour (`youtube_hold.LIMITED`) — PROVISIONAL words
+LIMITED = ("⏳ YouTube is limiting this computer's requests for up to an hour, so its video wasn't downloaded: Connect "
+           "tries again at its next start.")
 # … and a video's own, once for its episode
 PRIVATE = "This video is private: its video can't be downloaded."
 REMOVED = "This video isn't on YouTube any more (removed, or unavailable here)."
@@ -152,13 +155,14 @@ CAPTIONS_KEPT = ("Cards from YouTube videos whose only captions are YouTube's au
                  "captions for now: Anki Miner has no speech model to make better subtitles from the audio. Once it "
                  "has one, the next videos get subtitles made from their audio.")
 # The language's troubles no other video gets past this run (`Steps.download`): asking each would only wait them out
-HELD = (OFFLINE, BOT, NO_ROOM)
+HELD = (OFFLINE, BOT, LIMITED, NO_ROOM)
 
 # What Anki Miner (and the yt-dlp lines it passes on) says -> the words above. First match wins; `standing` the
 # language's trouble (`Trouble.standing`)
 _SAYS = (
     (re.compile(r"age[- ]restrict|confirm your age|inappropriate for some users", re.I), AGE, False),
     (youtube_hold.REFUSED, BOT, True),             # (Yt-B: said as the hold, `fetch`)
+    (youtube_hold.LIMITED, LIMITED, True),         # (HOLD-WHY s2: the session's limit, every call's hold; before BUSY)
     (youtube_hold.BUSY, TURNED_AWAY, False),       # (HOLD-WHY: HTTP 429 is the video's own wait, `fetch`)
     (re.compile(r"update yt.?dlp|downloadable format|requested format", re.I), STALE, True),
     (re.compile(r"ffmpeg", re.I), NO_FFMPEG, True),
@@ -494,7 +498,7 @@ def fetch(exe, profile, language, job_id, url, on_progress=None, should_end=None
         return _verdict(verdict, rid, language)
     except Trouble as t:
         until = youtube_hold.held()
-        if t.say == BOT and until:          # the bot check said as the hold it began, with when it ends
+        if t.say in (BOT, LIMITED) and until:   # the bot check said as the hold it began, with when it ends
             raise Trouble(youtube_hold.words(until), standing=True) from None
         raise
 

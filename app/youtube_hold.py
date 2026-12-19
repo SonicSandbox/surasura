@@ -9,13 +9,14 @@ video for a YouTube title (Anki Miner's `fetch`). YouTube answers too many reque
 with "Sign in to confirm you're not a bot" or HTTP 429, and asking again straight away only makes that last longer. So:
 
 - `refused(text)`: does yt-dlp's (or Anki Miner's) output say YouTube's bot check turned the computer away ("Sign in
-  to confirm you're not a bot")? Only on a line that isn't a warning (HOLD-WHY, the lead 2026-12-18: one caption
-  track's HTTP 429 held all of YouTube for a day, with YouTube asking nothing of the computer). An age check ("Sign in
-  to confirm your age") is a video's own and never one.
+  to confirm you're not a bot"), or YouTube limited the whole session for up to an hour (`LIMITED`)? Only on a line
+  that isn't a warning (HOLD-WHY, the lead 2026-12-18: one caption track's HTTP 429 held all of YouTube for a day,
+  with YouTube asking nothing of the computer). An age check ("Sign in to confirm your age") is a video's own and
+  never one.
 - `hold()`: a refusal holds every YouTube call from then, STEPS_S long: 15 minutes, then 1 h, 4 h and a day (the cap,
-  HOLD_S) each time the bot check comes back within a day of the last hold's end — a refusal met during a hold never
-  lengthens it; `held()` -> the hold's end while it runs, else None; `words(until)`: it said, with when it tries
-  again.
+  HOLD_S) each time the bot check comes back within a day of the last bot check's hold's end; the session limit
+  alone, LIMITED_S (an hour, as YouTube says), outside those steps — a refusal met during a hold never lengthens it;
+  `held()` -> the hold's end while it runs, else None; `words(until)`: it said, with when it tries again.
 - `busy(text)`: YouTube turned one request away (HTTP 429, too many requests, its session rate limit) — never the bot
   check: `back_off(video)` holds that video alone for VIDEO_S, every other video goes on; `backed_off(video)` -> its
   end while it runs; `video_words(until)`.
@@ -25,7 +26,7 @@ with "Sign in to confirm you're not a bot" or HTTP 429, and asking again straigh
 
 The record: `<persistent>/youtube_hold.json` {"until", "since", "last"} (epoch seconds), "strikes" (holds in a row),
 "said": the refusal's own lines that began the hold (`refusal_lines`; HOLD-WHY), also written in the app's log as the
-hold begins, and "videos" {id: {"until", "said"}} (the videos waiting on their own). One
+hold begins, "kind" (BOT_CHECK or SESSION), "bot_until" (the last bot check's hold's end: the steps' clock) and "videos" {id: {"until", "said"}} (the videos waiting on their own). One
 missing or unreadable is no hold — a broken file never stops YouTube for good — and an end more than HOLD_S away (the
 clock was moved) is none either. bilibili.tv is another site and never held here.
 
@@ -48,6 +49,7 @@ HOLD_S = 24 * 60 * 60           # the longest hold of every YouTube call (STEPS_
 # (HOLD-WHY, the lead 2026-12-18) a hold's length: the first, then each time the bot check comes back within HOLD_S of
 # the last hold's end (PROVISIONAL)
 STEPS_S = (15 * 60, 60 * 60, 4 * 60 * 60, HOLD_S)
+LIMITED_S = 60 * 60             # YouTube's session limit ("for up to an hour") holds every YouTube call this long
 VIDEO_S = 15 * 60               # one video YouTube turned away (`busy`) waits this long (PROVISIONAL)
 VIDEOS_KEPT = 50                # the videos waiting kept in the record at most (the ended ones dropped first)
 SLACK_S = 60 * 60               # an end this much past a day away still holds (the clock set back a little)
@@ -58,6 +60,11 @@ NAME = "youtube_hold.json"
 # yt-dlp's words for YouTube's bot check turning the computer away (and Anki Miner's, which passes them on). "Sign in
 # to confirm your age" is a video's age check: it holds nothing.
 REFUSED = re.compile(r"not a bot|confirm you.?re not", re.I)
+# (HOLD-WHY s2, the lead 2026-12-18) yt-dlp's words for YouTube limiting the whole session — the address, or the
+# account — "for up to an hour" (YouTube's own reason, "This content isn't available, try again later", then yt-dlp's
+# "… has been rate-limited by YouTube for up to an hour"): every YouTube call held LIMITED_S, never one video's wait
+LIMITED = re.compile(r"rate-limited by YouTube|content isn.?t available, try again later", re.I)
+BOT_CHECK, SESSION = "bot check", "session limit"       # a YouTube hold's "kind"
 # yt-dlp's words for YouTube turning one request away (a video's page, its captions): that video waits (`back_off`)
 BUSY = re.compile(r"HTTP Error 429|too many requests|rate[- ]?limit", re.I)
 
@@ -77,7 +84,7 @@ NAMES = {YOUTUBE: NAME, BILIBILI: "bilibili_hold.json"}
 LOCKS = {YOUTUBE: LOCK, BILIBILI: "bilibili"}
 # yt-dlp's words for bilibili.com turning the computer away: HTTP 412 (its risk control) or 429. A video's own
 # trouble (gone, members only) and the "only available when logged in" warning hold nothing.
-_REFUSED = {YOUTUBE: REFUSED,
+_REFUSED = {YOUTUBE: re.compile(f"{REFUSED.pattern}|{LIMITED.pattern}", re.I),
             BILIBILI: re.compile(r"HTTP Error 41[2]|HTTP Error 429|Precondition Failed|too many requests|"
                                  r"rate[- ]?limit", re.I)}
 BILIBILI_HEAD = "bilibili.com turned this computer's requests away"
@@ -85,6 +92,9 @@ _WORDS = {YOUTUBE: WORDS,   # PROVISIONAL (learner-visible), as YouTube's
           BILIBILI: BILIBILI_HEAD + ", so every bilibili.com download waits until {when} (asking again sooner makes "
                                     "it last longer)."}
 _VERBS = {YOUTUBE: "YouTube download", BILIBILI: "bilibili.com download"}
+LIMITED_HEAD = "YouTube is limiting this computer's requests for up to an hour"
+# PROVISIONAL (learner-visible): the session limit's hold (`LIMITED`)
+LIMITED_WORDS = LIMITED_HEAD + ", so every YouTube download waits until {when}."
 VIDEO_HEAD = "YouTube turned this video away just now (too many requests)"
 # PROVISIONAL (learner-visible): a video waiting on its own (`back_off`)
 VIDEO_WORDS = VIDEO_HEAD + ", so it waits until {when}; every other video goes on."
@@ -186,8 +196,9 @@ def held(now=None, site=YOUTUBE):
 
 
 def hold(now=None, site=YOUTUBE, said=""):
-    """YouTube refused: every YouTube call waits from now -> the hold's end: STEPS_S's first, the next each time it
-    comes back within HOLD_S of the last hold's end (`strikes`). One already running stays as it is (a refusal met
+    """YouTube refused: every YouTube call waits from now -> the hold's end: STEPS_S's first, the next each time the
+    bot check comes back within HOLD_S of the last one's hold's end (`strikes`, `bot_until`); YouTube's session limit
+    with no bot check beside it (`_kind`): LIMITED_S, the steps left as they are. One already running stays as it is (a refusal met
     during it never lengthens it, nor changes its lines). `said`: the refusal's text, whose own lines
     are kept with a new hold (`refusal_lines`) and written in the app's log, so a hold can always be checked later. A
     record that can't be written is logged by the caller's own except: the run stops there all the same."""
@@ -196,15 +207,32 @@ def hold(now=None, site=YOUTUBE, said=""):
     if running is not None:
         return running
     data = _read(**_on(site)) or {}         # (unreadable after its tries: the hold matters more than `last`)
-    last, strikes = _number(data.get("until")), _number(data.get("strikes"))
-    strikes = int(strikes) if strikes and last is not None and now - last < HOLD_S else 0
-    until = now + STEPS_S[min(max(strikes, 0), len(STEPS_S) - 1)]
-    lines = refusal_lines(said, site)
-    data.update(until=until, since=now, said=lines, strikes=strikes + 1)
+    lines, kind = refusal_lines(said, site), _kind(said, site)
+    last = _number(data.get("bot_until", data.get("until")))    # (a record from before HOLD-WHY s2: its one end)
+    if kind == SESSION:
+        until = now + LIMITED_S
+        data.update(until=until, since=now, said=lines, kind=kind, bot_until=last)
+        number = kind
+    else:
+        strikes = _number(data.get("strikes"))
+        strikes = int(strikes) if strikes and last is not None and now - last < HOLD_S else 0
+        until = now + STEPS_S[min(max(strikes, 0), len(STEPS_S) - 1)]
+        data.update(until=until, since=now, said=lines, strikes=strikes + 1, kind=kind, bot_until=until)
+        number = strikes + 1
     _write(data, **_on(site))
-    path_utils.write_app_log(f"{site} hold {strikes + 1} until {_stamp(until)}, begun by: "
+    path_utils.write_app_log(f"{site} hold {number} until {_stamp(until)}, begun by: "
                              f"{' | '.join(lines) or '(no line given)'}")
     return until
+
+
+def _kind(said, site=YOUTUBE):
+    """A YouTube refusal's kind: SESSION when its lines say only the session limit (`LIMITED`), else BOT_CHECK (the bot
+    check, or no line given: the longer); bilibili.com's is always BOT_CHECK (its own steps)."""
+    lines = _lines(said)
+    if site == YOUTUBE and any(LIMITED.search(line) for line in lines) and \
+            not any(REFUSED.search(line) for line in lines):
+        return SESSION
+    return BOT_CHECK
 
 
 def _stamp(when):
@@ -255,7 +283,11 @@ def _when(until):
 
 def words(until, site=YOUTUBE):
     """The hold said, with when it ends: "Thursday at 21:42" (the computer's own clock) — the same words all through
-    the hold, so Connect's Needs you counts it once."""
+    the hold, so Connect's Needs you counts it once; YouTube's session limit (the record's "kind") as itself."""
+    if site == YOUTUBE:
+        data = _read(1) or {}
+        if data.get("kind") == SESSION and _number(data.get("until")) == until:
+            return LIMITED_WORDS.format(when=_when(until))
     return _WORDS[site].format(when=_when(until))
 
 
@@ -266,7 +298,7 @@ def video_words(until):
 
 def is_words(text):
     """Is this line (or the end of one) a hold's own sentence (either site's)?"""
-    return HEAD in str(text or "") or BILIBILI_HEAD in str(text or "")
+    return any(head in str(text or "") for head in (HEAD, LIMITED_HEAD, BILIBILI_HEAD))
 
 
 def _wait(seconds, should_stop):

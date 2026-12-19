@@ -246,10 +246,14 @@ def test_a_call_that_ended_while_the_lock_was_taken_gets_its_gap_first(monkeypat
 # A laptop's hold began at 03:11:45, 1.3 s after Ukai's automatic add went on, and the yt-dlp output that set it was
 # written over by the next run's log: no one could tell YouTube's refusal from a misread. yt-dlp's own words, as it
 # prints them (its stderr: `--no-warnings` leaves only its ERROR lines on a YouTube call).
-RATE_LIMITED = ("ERROR: [youtube] dQw4w9WgXcQ: The current session has been rate-limited by YouTube for up to an hour. "
-                "It is recommended to use `-t sleep` to add a delay between video requests to avoid exceeding the rate "
-                "limit. For more information, refer to  https://github.com/yt-dlp/yt-dlp/wiki/Extractors"
-                "#this-content-isnt-available")
+# yt-dlp's words when YouTube limits the whole session (its address, or the signed-in account) for up to an hour: YouTube's
+# own reason, then yt-dlp's explanation (`extractor/youtube`); an older yt-dlp printed YouTube's reason alone
+RATE_LIMITED = ("ERROR: [youtube] dQw4w9WgXcQ: This content isn't available, try again later. The current session has "
+                "been rate-limited by YouTube for up to an hour. It is recommended to use `-t sleep` to add a delay "
+                "between video requests to avoid exceeding the rate limit. For more information, refer to  "
+                "https://github.com/yt-dlp/yt-dlp/wiki/Extractors#this-content-isnt-available-try-again-later")
+LIMITED = {"session": RATE_LIMITED, "account": RATE_LIMITED.replace("The current session", "Your account"),
+           "older-yt-dlp": "ERROR: [youtube] dQw4w9WgXcQ: This content isn’t available, try again later."}
 SUBTITLES_429 = "ERROR: Unable to download video subtitles for 'ja': HTTP Error 429: Too Many Requests"
 # a video's own trouble, the network, or yt-dlp's own warnings: never YouTube turning the computer away
 NOT_A_REFUSAL = {
@@ -294,10 +298,10 @@ def test_only_the_bot_check_on_an_error_line_holds_every_download():
 
 
 # yt-dlp's words for one request turned away: a caption file's download (an ERROR line even under --ignore-errors,
-# naming no video), a video's page, the session's rate limit — the laptop's 12-18 hold was one of these
+# naming no video), a video's page — the laptop's 12-18 hold was one of these
 DOWNLOAD_429 = "ERROR: [download] Got error: HTTP Error 429: Too Many Requests"
-TURNED_AWAY = {"429": TOO_MANY, "rate-limited": RATE_LIMITED, "subtitles-429": SUBTITLES_429,
-               "download-429": DOWNLOAD_429}
+TURNED_AWAY = {"429": TOO_MANY, "subtitles-429": SUBTITLES_429, "download-429": DOWNLOAD_429,
+               "a-rate-limit": "ERROR: [youtube] dQw4w9WgXcQ: Unable to download webpage: rate-limit exceeded"}
 
 
 @pytest.mark.parametrize("text", TURNED_AWAY.values(), ids=TURNED_AWAY.keys())
@@ -430,3 +434,57 @@ def test_a_video_words_say_when_it_is_asked_again():
     said = youtube_hold.video_words(now + youtube_hold.VIDEO_S)
     assert said.startswith(youtube_hold.VIDEO_HEAD) and "until Friday at 03:26" in said
     assert not youtube_hold.is_words(said), "never said as every download's hold"
+
+
+# --- HOLD-WHY s2 (the lead 2026-12-18): YouTube's "rate-limited … for up to an hour" is the whole session's ---------- #
+@pytest.mark.parametrize("text", LIMITED.values(), ids=LIMITED.keys())
+def test_youtubes_session_limit_holds_every_download_for_one_hour(root, text):
+    # why (the lead's ruling): YouTube says the session (the address, or the account) is limited for up to an hour,
+    # never one video: asking another video meanwhile only meets it again
+    assert youtube_hold.refused(text) is True
+    now = 1_800_000_000.0
+    until = youtube_hold.hold(now, said=text)
+    assert until == now + youtube_hold.LIMITED_S == now + 60 * 60
+    assert youtube_hold.held(now + 1) == until and youtube_hold.backed_off("dQw4w9WgXcQ", now + 1) is None
+    assert _record(root)["said"] == youtube_hold.refusal_lines(text) != []
+
+
+def test_the_session_limit_is_said_as_itself_never_as_the_bot_check(root):
+    now = time.mktime((2026, 12, 18, 3, 11, 45, 0, 0, -1))           # a Friday
+    until = youtube_hold.hold(now, said=RATE_LIMITED)
+    said = youtube_hold.words(until)
+    assert said.startswith(youtube_hold.LIMITED_HEAD) and "until Friday at 04:11" in said
+    assert youtube_hold.HEAD not in said and youtube_hold.is_words(said), "every download's hold, said once"
+    assert youtube_hold.words(youtube_hold.hold(until + 1, said=BOT)).startswith(youtube_hold.HEAD), \
+        "the bot check after it is said as the bot check"
+
+
+def test_the_session_limit_stays_outside_the_bot_checks_steps(root):
+    # why (the lead's ruling): a fixed hour, outside 15 min -> 24 h: it neither grows nor is grown by the bot check
+    now = 1_800_000_000.0
+    first = youtube_hold.hold(now, said=RATE_LIMITED)
+    assert youtube_hold.hold(first + 1, said=BOT) == first + 1 + 15 * 60, "a limit before it: the bot check starts short"
+    bot = first + 1 + 15 * 60
+    limit = youtube_hold.hold(bot + 60, said=RATE_LIMITED)
+    assert limit == bot + 60 + 60 * 60, "after a bot check: still one hour"
+    assert youtube_hold.hold(limit + 60, said=BOT) == limit + 60 + 60 * 60, "the bot check's next step, not past it"
+    assert _record(root)["strikes"] == 2
+    again = youtube_hold.hold(limit + 60 + 60 * 60 + 1, said=RATE_LIMITED)
+    assert again - (limit + 60 + 60 * 60 + 1) == 60 * 60, "a limit after a longer hold: still one hour"
+
+
+def test_a_session_limit_met_during_a_hold_never_changes_it(root):
+    now = 1_800_000_000.0
+    until = youtube_hold.hold(now, said=BOT)
+    assert youtube_hold.hold(now + 1, said=RATE_LIMITED) == until and _record(root)["said"] == [BOT]
+    assert youtube_hold.words(until).startswith(youtube_hold.HEAD)
+
+
+def test_the_bot_check_beside_a_session_limit_is_the_bot_checks_hold(root):
+    now = 1_800_000_000.0
+    assert youtube_hold.hold(now, said=RATE_LIMITED + "\n" + BOT) == now + 15 * 60
+    assert _record(root)["strikes"] == 1
+
+
+def test_a_session_limit_on_a_warning_line_holds_nothing():
+    assert youtube_hold.refused("WARNING: " + RATE_LIMITED.split("ERROR: ", 1)[1]) is False

@@ -378,3 +378,28 @@ def test_a_warning_never_holds_anything(ytdlp, tmp_path):
     ytdlp["answer"] = lambda args: Res(stderr=warn) if "-J" not in args else _probe_answer(args)
     core.extract([VIDEO], str(tmp_path / "Processed"), log=lambda line: None)
     assert youtube_hold.held() is None and youtube_hold.backed_off("lecture0001") is None
+
+
+# --- HOLD-WHY s2 (the lead 2026-12-18): YouTube's session limit holds every YouTube call for one hour ---------------- #
+SESSION_LIMIT = ("ERROR: [youtube] lecture0001: This content isn't available, try again later. The current session has "
+                 "been rate-limited by YouTube for up to an hour. It is recommended to use `-t sleep` to add a delay "
+                 "between video requests to avoid exceeding the rate limit. For more information, refer to  "
+                 "https://github.com/yt-dlp/yt-dlp/wiki/Extractors#this-content-isnt-available-try-again-later")
+
+
+@pytest.mark.parametrize("lang", ["Japanese", "Chinese"])
+def test_youtubes_session_limit_holds_every_youtube_call_for_an_hour(ytdlp, tmp_path, lang):
+    # why: YouTube says the whole session is limited, not one video: every other video would meet it too
+    ytdlp["answer"] = lambda args: Res(stderr=SESSION_LIMIT) if "-J" not in args else _probe_answer(args)
+    log = []
+    core.extract([VIDEO], str(tmp_path / "Processed"), lang=lang, log=log.append)
+    until = youtube_hold.held()
+    assert until and abs(until - time.time() - youtube_hold.LIMITED_S) < 60
+    said = youtube_hold.words(until)
+    assert said.startswith(youtube_hold.LIMITED_HEAD) and f"  ! video lecture0001: {said}" in log
+    assert youtube_hold.backed_off("lecture0001") is None, "every download's hold, not one video's wait"
+    assert _hold_record()["said"] and "rate-limited" in _hold_record()["said"][0]
+    asked = len(ytdlp["calls"])
+    core.extract([OTHER], str(tmp_path / "Processed"), lang=lang, log=lambda line: None)
+    assert len(ytdlp["calls"]) == asked, "no other video asked while it runs"
+

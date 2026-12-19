@@ -839,3 +839,17 @@ def test_a_429_is_that_videos_own_wait_never_every_youtube_calls_hold(fake_miner
     with pytest.raises(online.Trouble) as again:
         online.fetch(fake_miner.path, "p-surasura", "ja", 8, LINK)
     assert again.value.say == online.TURNED_AWAY and fake_miner.commands().count("fetch") == 1, "not asked again yet"
+
+
+def test_youtubes_session_limit_holds_every_youtube_call_for_an_hour(fake_miner, monkeypatch):
+    # why (HOLD-WHY s2, the lead 2026-12-18): YouTube limits the whole session for up to an hour — every video's fetch
+    # would meet it, so it is the language's trouble, said as the hold, never one video's wait
+    message = ("ERROR: [youtube] dQw4w9WgXcQ: This content isn't available, try again later. The current session has "
+               "been rate-limited by YouTube for up to an hour.")
+    with pytest.raises(online.Trouble) as raised:
+        _fetch(fake_miner, monkeypatch, error="FETCH_FAILED", message=message, transient=True)
+    until = youtube_hold.held()
+    assert until and raised.value.standing and youtube_hold.backed_off("dQw4w9WgXcQ") is None
+    assert raised.value.say == youtube_hold.words(until) and raised.value.say.startswith(youtube_hold.LIMITED_HEAD)
+    assert online.plain(message)[0] == online.LIMITED, "said as itself when no hold could be noted"
+

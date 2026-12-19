@@ -49,6 +49,11 @@ calls a fixed address, so it has a listener of its own on the same door (`Extens
   build's switch (on); the listener itself opens only once the learner pressed *Add Ukai to your browser* (the
   window's `ukai_chosen`) or with a pairing on record — `start(..., listen=)`, and `want_ukai` for the presses while
   the window runs (*Forget Ukai* closes it). A learner who never chose Ukai has nothing listening on EXT_PORT.
+- **Its calls in the log** (FIX-PKMRZK: a Send report held no trace of Ukai at all): one line a call through
+  `on_call(line)` — its route's name (never the path: a pairing's id is in it), the status, the answer's kind and the
+  route's own `call.note` (a video id, a pairing's state; never a token or a page's text). A 200 to a read (GET) or a
+  clip's upload with no note says nothing, nor does a knock that isn't Ukai's (a web page, another program: 403 / 404
+  before any route); the same line again within EXT_LOG_SAME_S is left out (a pairing's waiting, polled).
 """
 import hmac
 import json
@@ -57,6 +62,7 @@ import re
 import secrets
 import socket
 import threading
+import time
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -83,6 +89,8 @@ EXT_CHUNK = 64 * 1024           # a streamed body is read and written this much 
 EXT_DRAIN = 1024 * 1024         # a refused body this small is read and dropped before the answer
 EXT_TIMEOUT = 15.0              # a socket silent this long ends (a 40 MB clip on loopback takes well under a second)
 NOT_UKAI = "only Surasura's browser extension, on this computer"
+EXT_LOG_SAME_S = 60.0           # a log line said again within this long is left out (`Door.said`)
+EXT_LOG_KEPT = 200              # the lines remembered for that (the oldest forgotten first)
 
 
 def ukai_on():
@@ -219,14 +227,19 @@ class Extension:
         self._routes = []
         for key, fn in table.items():
             method, pattern = key.split(" ", 1)
-            self._routes.append((method, re.compile(pattern), fn, key in unpaired))
+            self._routes.append((method, re.compile(pattern), fn, key in unpaired, key))
 
     def route(self, method, path):
         """-> (fn, groups, open) for the call, or None."""
-        for m, pattern, fn, unpaired in self._routes:
+        found = self.find(method, path)
+        return None if found is None else found[:3]
+
+    def find(self, method, path):
+        """-> (fn, groups, open, its name: the table's key, the log's) for the call, or None."""
+        for m, pattern, fn, unpaired, key in self._routes:
             found = pattern.fullmatch(path) if m == method else None
             if found:
-                return fn, found.groups(), unpaired
+                return fn, found.groups(), unpaired, key
         return None
 
     def paired(self):
@@ -258,6 +271,7 @@ class Call:
     def __init__(self, handler, groups):
         self.groups, self.headers = groups, handler.headers
         self._handler = handler
+        self.note = None                    # the route's words for the log line (`Door.said`): an id, never a secret
 
     def _length(self, limit):
         if self._handler.body_read:                 # (a route's bug: a second read would wait out EXT_TIMEOUT)
@@ -370,6 +384,8 @@ def _ext_handler(door):
                     except OSError:
                         pass
                 self.close_connection = True
+            self.answered = (code, None if isinstance(payload, bytes) else payload.get("kind"))
+            self._log()                             # (before the answer: in the log once Ukai has heard it)
             data = payload if isinstance(payload, bytes) else json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -393,14 +409,28 @@ def _ext_handler(door):
             return origin.startswith(EXT_ORIGIN) and len(origin) > len(EXT_ORIGIN)
 
         def _serve(self):
-            self.body_read = False
+            self.body_read, self.answered, self.call, self.name = False, None, None, None
+            self._answer()
+
+        def _log(self):
+            """The call's one log line (`Door.said`), as its answer is sent: only a call that reached a route of
+            Ukai's."""
+            if getattr(self, "name", None) is None or self.answered is None:
+                return
+            code, kind = self.answered
+            note = getattr(self.call, "note", None)
+            if code == 200 and note is None and (self.command == "GET" or "/clips/" in self.name):
+                return                              # (a read, a clip: often and plain; a pairing's claim has a note)
+            door.said(f"ukai {self.name} → {code}{f' {kind}' if kind else ''}{f' · {note}' if note else ''}")
+
+        def _answer(self):
             if not self._allowed():
                 return self._refuse(403)
             path = _path(self.path)
-            found = ext.route(self.command, path)
+            found = ext.find(self.command, path)
             if found is None:
                 return self._refuse(404, "no such route")
-            fn, groups, unpaired = found
+            fn, groups, unpaired, self.name = found
             if not unpaired:                        # the token first: without it nothing says a pairing exists
                 pair = ext.paired()
                 if pair is None or not _same(self.headers.get(EXT_TOKEN_HEADER), pair[1]):
@@ -412,7 +442,8 @@ def _ext_handler(door):
                 return self._send(503, {"ok": False, "why": "Surasura is closing.", "kind": "closed"})
             try:
                 try:
-                    answer = fn(Call(self, groups))
+                    self.call = Call(self, groups)
+                    answer = fn(self.call)
                     data = json.dumps(dict({"ok": True}, **(answer or {})), ensure_ascii=False,
                                       allow_nan=False).encode("utf-8")      # (NaN: no JSON the extension reads)
                 except BodyError as e:
@@ -420,7 +451,7 @@ def _ext_handler(door):
                 except RouteError as e:
                     return self._send(e.status, {"ok": False, "why": e.message, "kind": e.kind})
                 except Exception as e:              # a route's bug: said plainly, never its text; Ukai keeps the call
-                    door.on_error(path, e)
+                    door.on_error(self.name, e)     # (its name, never the path: a pairing's id is in a claim's)
                     return self._send(503, {"ok": False, "why": "Something went wrong in Surasura: try again.",
                                             "kind": "crashed"})
                 self._send(200, data)
@@ -434,7 +465,7 @@ def _ext_handler(door):
             self._serve()
 
         def do_OPTIONS(self):                       # (no preflight is ever answered yes)
-            self.body_read = False
+            self.body_read, self.name = False, None     # (never logged: a keep-alive call's name is not its)
             self._refuse(403)
 
     return Handler
@@ -445,12 +476,15 @@ class Door:
     `extension` Ukai's caller class (`Extension`), listening only while EXTENSION_ON and `listen` (the learner chose
     Ukai: `open_extension` / `close_extension` while it runs)."""
 
-    def __init__(self, routes, folder, on_error=None, extension=None, listen=False):
+    def __init__(self, routes, folder, on_error=None, extension=None, listen=False, on_call=None):
         self.routes = dict(routes)
         self.routes.setdefault("hello", lambda _body: {"version": VERSION})
         self.folder = folder
         self.token = secrets.token_urlsafe(24)
         self.on_error = on_error or (lambda _path, _e: None)
+        self.on_call = on_call or (lambda _line: None)
+        self._said = OrderedDict()                  # log line -> when it was last said (monotonic): `said`
+        self._said_lock = threading.Lock()
         self.port = None
         self._server = self._thread = None
         self.extension = extension
@@ -467,6 +501,23 @@ class Door:
 
     def token_ok(self, token):
         return _same(token, self.token)
+
+    def said(self, line, now=None):
+        """One of Ukai's calls into the log (`on_call`), unless the same line was said under EXT_LOG_SAME_S ago.
+        Logging never stops a call."""
+        now = time.monotonic() if now is None else now
+        with self._said_lock:
+            last = self._said.pop(line, None)
+            self._said[line] = now if last is None or now - last >= EXT_LOG_SAME_S else last
+            while len(self._said) > EXT_LOG_KEPT:
+                self._said.popitem(last=False)
+            if last is not None and now - last < EXT_LOG_SAME_S:
+                return False
+        try:
+            self.on_call(line)
+        except Exception:
+            pass
+        return True
 
     def enter(self):
         """A call going into its route -> False once the quit has begun (the call is answered *closed*)."""
@@ -654,13 +705,14 @@ def serve_file(path, kind):
     return d.serve_file(path, kind)
 
 
-def start(routes, folder, on_error=None, extension=None, listen=False):
+def start(routes, folder, on_error=None, extension=None, listen=False, on_call=None):
     """The window's door (one a process); a second start replaces the first. `extension`: Ukai's caller class
-    (`Extension`), listening only while EXTENSION_ON and `listen` (the learner chose Ukai)."""
+    (`Extension`), listening only while EXTENSION_ON and `listen` (the learner chose Ukai); `on_call(line)` its calls'
+    log lines."""
     global _door
     with _start_lock:
         _stop()
-        _door = Door(routes, folder, on_error, extension, listen).start()
+        _door = Door(routes, folder, on_error, extension, listen, on_call).start()
         return _door
 
 

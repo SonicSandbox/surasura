@@ -596,7 +596,73 @@
     return { status: 'rejected', why: (j && j.why) || 'HTTP ' + r.status };
   }
 
-  const api = { WAITS, PORTS, HELLO_MS, JOBS_MS, bounded, keptPort, keepPort, hello, forgetToken, pairAsk, pairClaim, post, deliver, flush, keyOf, fitQueue, byteSize, MAX_QUEUE_BYTES, buildPayload, getJobs, STATS_MS, getStats, postClip, postDone, postYoutube, youtubeRisk, putBack, postWatched, postWatchLog, SYNC };
+  // The score before Send and ▶ Study this now (CONTRACT.md v10): POST / GET /v1/score/<site>/<id>, POST
+  // /v1/study/<site>/<id>. Surasura's route waits up to 3 s for its counter (5 s for the study page), then answers
+  // `pending`; past SCORE_MS with no answer at all: busy.
+  const SCORE_MS = 15000;
+  // -> {status: 'ok', answer} | {status: 'pending', pending} | {status: 'none', none} (no caption text, no words) |
+  //    {status: 'refused', kind, why} (409: in, risk, cap, refused, none, no-plan) | {status: 'unasked'} (GET: none
+  //    asked) | unsupported (404: a Surasura before v10) | busy | offline | badtoken | {status: 'rejected', why} (400)
+  async function scoreCall(token, route, opts, fetchFn) {
+    const d = await door(fetchFn);
+    if (!d) return { status: 'offline' };
+    const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    if (ctl) opts.signal = ctl.signal;
+    let r;
+    try {
+      r = await bounded(fetchFn(d.url + route, opts), SCORE_MS, 'late');
+    } catch (e) {
+      if (e && e.message === 'late') { if (ctl) ctl.abort(); return { status: 'busy' }; }
+      await losePort(d.port);
+      return { status: 'offline' };
+    }
+    if (r.status === 401) { await forgetToken(token); return { status: 'badtoken' }; }
+    let j = null;
+    try { j = await bounded(r.json(), SCORE_MS, 'late'); } catch (e) { /* ignore */ }
+    if (r.status === 404) return j && j.kind === 'none' ? { status: 'unasked' } : { status: 'unsupported' };
+    if (r.status === 503) return { status: 'busy', why: (j && j.why) || null };
+    if (r.status === 409) return { status: 'refused', kind: j && typeof j.kind === 'string' ? j.kind : null, why: (j && j.why) || 'Surasura said no' };
+    if (r.status === 200 && j && j.ok) {
+      if (typeof j.pending === 'string') return { status: 'pending', pending: j.pending };
+      if (typeof j.none === 'string') return { status: 'none', none: j.none };
+      return { status: 'ok', answer: j };
+    }
+    if (r.status >= 500) return { status: 'busy' };
+    return { status: 'rejected', why: (j && j.why) || 'HTTP ' + r.status };
+  }
+  const route = (kind, site, id) => '/v1/' + kind + '/' + encodeURIComponent(site) + '/' + encodeURIComponent(id);
+  // `body` {schema: 1, language, title, source, cues, partial, asr} (the text Ukai holds or the player loaded), or
+  // {schema: 1, language, title, press?} (YouTube: Surasura's downloader fetches it)
+  function postScore(token, site, id, body, fetchFn) {
+    return scoreCall(token, route('score', site, id), { method: 'POST', headers: hdr(token, { 'Content-Type': 'application/json' }), body: JSON.stringify(body), cache: 'no-store' }, fetchFn);
+  }
+  function getScore(token, site, id, fetchFn) {
+    return scoreCall(token, route('score', site, id), { headers: hdr(token), cache: 'no-store' }, fetchFn);
+  }
+  function postStudy(token, site, id, fetchFn) {
+    return scoreCall(token, route('study', site, id), { method: 'POST', headers: hdr(token, { 'Content-Type': 'application/json' }), body: JSON.stringify({ schema: 1 }), cache: 'no-store' }, fetchFn);
+  }
+  // `first()`, then `again()` every `every` ms while it answers `pending` and `open()` holds, `max` ms at most.
+  // `step(pending answer)` hears each pending answer. -> the last answer; {status: 'late', pending} once `max` ran out;
+  // {status: 'closed'} once `open()` turned false (the popup went: nothing more is asked).
+  const PENDING_EVERY = 2000, PENDING_MAX = 60000;
+  async function untilDone(first, again, o = {}) {
+    const every = o.every || PENDING_EVERY, max = o.max || PENDING_MAX;
+    const sleep = o.sleep || realSleep, now = o.now || Date.now, open = o.open || (() => true);
+    const t0 = now();
+    let r = await first();
+    while (r && r.status === 'pending') {
+      if (o.step) o.step(r);
+      if (now() - t0 + every > max) return { status: 'late', pending: r.pending };
+      await sleep(every);
+      if (!open()) return { status: 'closed' };
+      r = await again();
+    }
+    return r;
+  }
+
+  const api = { WAITS, PORTS, HELLO_MS, JOBS_MS, bounded, keptPort, keepPort, hello, forgetToken, pairAsk, pairClaim, post, deliver, flush, keyOf, fitQueue, byteSize, MAX_QUEUE_BYTES, buildPayload, getJobs, STATS_MS, getStats, postClip, postDone, postYoutube, youtubeRisk, putBack, postWatched, postWatchLog, SYNC,
+    SCORE_MS, postScore, getScore, postStudy, untilDone, PENDING_EVERY, PENDING_MAX };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SurasuraDelivery = api;
 })(typeof self !== 'undefined' ? self : globalThis);

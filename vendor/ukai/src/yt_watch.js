@@ -72,4 +72,16 @@
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') hand(false); });
   window.addEventListener('pagehide', () => { hand(true); cur = null; });
   sync();
+
+  // ▶ Study this now (CONTRACT.md v10): Ukai's popup on this tab pauses the video while its words open (never another
+  // page's ask)
+  try {
+    chrome.runtime.onMessage.addListener((m, sender, reply) => {
+      if (!m || m.type !== 'ytPause' || (sender && sender.tab)) return false;
+      const v = player();
+      if (v) v.pause();
+      reply({ ok: !!v });
+      return false;
+    });
+  } catch (e) { /* Ukai reloaded: this page is cut off */ }
 })();

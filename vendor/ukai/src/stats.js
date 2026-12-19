@@ -70,6 +70,68 @@
     // (its figures still shown: a real watch brings it back)
   }
 
+  // The score before Send (CONTRACT.md v10): how hard a video NOT in Surasura is, New arrivals' own estimate. `r`: what
+  // the popup holds for it — the delivery's answer ({status: 'ok', answer} | 'pending' | 'none' | 'refused' {kind, why}
+  // | offline | busy | late | unsupported | badtoken | rejected | unasked) or the popup's own: 'scoring', 'notrack'
+  // (Netflix / Disney+: no track in the library's language), 'nocc' (YouTube lists no captions in it), 'live',
+  // 'captions' (YouTube: none from the page or the player, and no download for it). `o`: {language, site}.
+  // -> {lead, pct, tail, band, cls, hint, study, press, tick, plain}: the line is lead + pct (in its band's colour) +
+  // tail; `study` ▶ can open; `press` the line is a 📊 press (past the day's automatic fetches); `tick` the risk tick
+  // is the way on (state ③); `plain` today's "Not in Surasura" (an older Surasura, no pairing). Words PROVISIONAL.
+  const LANG_NAME = { ja: 'Japanese', zh: 'Chinese' };
+  function scoreParts(r, o) {
+    o = o || {};
+    const name = LANG_NAME[o.language] || 'its language';
+    const subs = o.site === 'youtube' ? 'captions' : 'subtitles';
+    const out = (lead, cls, hint, more) => Object.assign({ lead, pct: '', tail: '', band: 'plain', cls: cls || '', hint: hint || '',
+      study: false, press: false, tick: false, plain: false }, more || {});
+    const st = r && r.status;
+    if (st === 'scoring' || st === 'pending') {
+      return out('⏳ scoring…', 'muted', r.pending === 'transcript' ? `Surasura is fetching its ${name} captions' text, then counts its words against yours.`
+        : 'Surasura is counting this video\'s words against yours.');
+    }
+    if (st === 'ok') {
+      const a = r.answer || {};
+      const counted = a.pct != null && a.fresh !== false;
+      const pct = counted ? a.pct + '%' : '—';
+      const what = a.score === 'sentences' ? 'sentences' : 'words';
+      const known = a.score === 'sentences' ? ' sentences known' : ' known';
+      const sofar = a.partial === true ? ' so far' : '';
+      const plan = a.new != null;
+      const lines = typeof a.lines === 'number' ? a.lines : null;
+      const blocks = [(plan ? `If you watch it next: about ${a.new} word${a.new === 1 ? '' : 's'} you don't know yet.` : 'Generate in Surasura once to count its new words.') +
+        (counted ? ` ${a.pct}% of its ${what} you know already.` : '')];
+      const words = Array.isArray(a.new_words) ? a.new_words.filter((w) => typeof w === 'string') : [];
+      if (plan && words.length) blocks.push(list(words, a.new_more > 0 ? a.new_more : 0));
+      blocks.push((lines != null ? `From ${lines} line${lines === 1 ? '' : 's'}${sofar} of its ${a.asr === true ? 'automatic ' : ''}${name} ${subs}. ` : '') +
+        'Nothing is added until you Send it.');
+      return out(plan ? `📊 ~${a.new} new${sofar} · ` : '📊 ', '', blocks.join('\n\n'), {
+        pct, tail: plan ? known : known + ' · — new', band: counted && BAND[a.band] ? a.band : 'plain',
+        study: plan && a.study === true });
+    }
+    if (st === 'none') {
+      return r.none === 'no-words' ? out(`— No words to count in its ${subs}`, 'muted', 'Every line is music marks or no word at all.')
+        : out(`— No ${name} captions`, 'muted', 'Surasura found no caption text for it.');
+    }
+    if (st === 'nocc') return out(`— No ${name} captions`, 'muted', `YouTube lists no ${name} captions for this video.`);
+    if (st === 'live') return out('— Live now: no captions to count yet', 'muted', 'Open Ukai again once the stream has ended.');
+    if (st === 'notrack') {
+      return out(`— Turn on ${name} subtitles to see how hard it is`, 'muted', 'Pick them in the player and let it play a few seconds, then open Ukai again.');
+    }
+    if (st === 'captions') return out(`📊 Turn on ${name} captions to see how hard it is`, 'muted', 'Turn CC on in the player, then open Ukai again.');
+    if (st === 'refused' && r.kind === 'risk') {
+      return out(`📊 Turn on ${name} captions to see how hard it is`, 'muted', 'Or tick the box: Surasura then fetches the captions\' text by itself.', { tick: true });
+    }
+    if (st === 'refused' && r.kind === 'cap') {
+      return out('📊 How hard is it?', '', r.why || 'Surasura fetched its day\'s captions by itself already: press to fetch this one\'s.', { press: true });
+    }
+    if (st === 'refused') return out('— ' + (r.why || 'Surasura said no'), 'muted', '');
+    if (st === 'offline') return out('⏳ Start Surasura to see how hard it is', 'muted', 'Ukai asks again when you open it with Surasura running.');
+    if (st === 'busy') return out('⏳ Surasura is busy: open Ukai again in a moment', 'muted', '');
+    if (st === 'late') return out('— No figure in a minute: open Ukai again', 'muted', 'Surasura was still counting or fetching it.');
+    return out('Not in Surasura', 'muted', '', { plain: true }); // an older Surasura, no pairing, a body it refused
+  }
+
   // The icon's mark: "72%" in its band's colour; nothing with no figure.
   function badge(s) {
     if (!s || !s.in_library || s.pct == null || s.fresh === false) return { text: '' };
@@ -113,7 +175,7 @@
   // The badge setting (`badge` in chrome.storage.local): on unless turned off.
   const badgeOn = (local) => local.badge !== false;
 
-  const api = { TTL, PENDING_TTL, KEPT, BAND, videoOf, keyOf, parts, badge, kept, keep, drop, badgeOn };
+  const api = { TTL, PENDING_TTL, KEPT, BAND, videoOf, keyOf, parts, scoreParts, badge, kept, keep, drop, badgeOn };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.UkaiStats = api;
 })(typeof self !== 'undefined' ? self : globalThis);

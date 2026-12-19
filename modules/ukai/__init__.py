@@ -39,6 +39,14 @@ has checked the address, the extension's Origin and the paired token before a ro
 - `POST /v1/youtube/put-back` (paired; UKAI-FOLLOW, contract 9) -> {"put_back"}: his *↩ Put back* in Ukai's YouTube
   popup for a video in his Removed — the store's own Put back (undoable), never the downloader again
   (`youtube.put_back_route`); the stats' answer for such a video says `can_put_back`, so Ukai offers it instead of Send.
+- v10, the score before Send (UKAI-SCORE; `score.py`), paired: `POST /v1/score/<site>/<id>` (the lines Ukai holds or
+  the player loaded, or none: YouTube's caption text fetched by the downloader, under its tick, once a video a day, 20
+  a day) -> {"pct", "band", "new", "new_words", "new_more", "lines", "study", …} — New arrivals' own estimate of a
+  video **not** in the library, as if first in NOW (nothing added, placed or counted into a Generate) — or `pending`
+  while the worker starts or the fetch runs; `GET` the same path, the kept answer. `POST /v1/study/<site>/<id>`
+  (`study.py`): ▶ *Study this now*, the journey's own page on that one title, opened in the browser (also for a
+  video in the library: the stats' answer then says `study`); the page's 🃏 *Make its cards* is the journey door's
+  `study/cards` (Send + first in NOW).
 - `POST /v1/watch-log` (paired; UKAI-YT-AUTO-3) -> {"kept"}: his watch sessions of videos in a library's language, kept
   locally beside the store for a later immersion time (`watch_log.py`): never shown yet, never sent anywhere.
 - v4, the episode line (UKAI-STATS; `stats.py`), paired: `GET /v1/stats/<site>/<id>` (`netflix`, `disneyplus`,
@@ -57,7 +65,7 @@ import os
 import sqlite3
 import threading
 
-CONTRACT = 9                    # Ukai's CONTRACT.md: v1, the subtitle; v2, the clips (U-S4); v3, v2 plus YouTube
+CONTRACT = 10                   # Ukai's CONTRACT.md: v1, the subtitle; v2, the clips (U-S4); v3, v2 plus YouTube
                                 # links (U-S3); v4, v3 plus the episode line (UKAI-STATS); v5, v4 plus the automatic
                                 # YouTube add and its watch report (UKAI-YT-AUTO), Removed's way back and the
                                 # watch-time log (UKAI-YT-AUTO-3: still 5, none of it released yet); v6, v5 plus
@@ -65,7 +73,9 @@ CONTRACT = 9                    # Ukai's CONTRACT.md: v1, the subtitle; v2, the 
                                 # v7, v6 with pairing by Ukai's pinned ids and no code (UKAI-PAIR-1); v8, v7 plus
                                 # the YouTube risk tick read and set from Ukai (UKAI-TIDY: GET / POST
                                 # /v1/youtube/risk, the 409's kind `risk`); v9, v8 plus ↩ Put back from Ukai
-                                # (UKAI-FOLLOW: POST /v1/youtube/put-back, the stats' `can_put_back`)
+                                # (UKAI-FOLLOW: POST /v1/youtube/put-back, the stats' `can_put_back`); v10, v9 plus
+                                # the score before Send and ▶ Study this now (UKAI-SCORE: POST / GET /v1/score, POST
+                                # /v1/study, the stats' `study`)
 SAYS = {"auto_record": "ukai_auto_record", "youtube_add": "ukai_youtube_add"}   # hello's field: its setting
 SAY = {"on": True, "off": False}        # a setting's value -> hello's say; anything else ("ukai") -> None
 GONE = "that job or line doesn't wait for a clip"
@@ -110,7 +120,7 @@ def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=Non
     settings.json keys in one step (`SettingsService.set_if`), for Ukai's own changes of its options (None: busy)."""
     from app import __version__, door
     from app.connect import browser
-    from modules.ukai import say, stats as figures, subtitles, watch_log, youtube as links
+    from modules.ukai import say, score, stats as figures, study, subtitles, watch_log, youtube as links
 
     def values():
         try:
@@ -134,6 +144,7 @@ def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=Non
             sub = subtitles.subtitle(call.json())
         except subtitles.Bad as e:
             raise door.RouteError(str(e), "body", 400) from None
+        call.note = f"{sub['site']} {sub['video_id']} {sub['language']}"     # (the log line's: the id, no text)
         if sub["language"] not in libraries():                  # U3: only a language the learner has a library for
             raise door.RouteError(NO_LIBRARY.format(name=NAMES[sub["language"]]), "refused", 409)
         held = values()
@@ -146,6 +157,7 @@ def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=Non
                 added, item = subtitles.take_in(writer(), sub, rules)
             except subtitles.Busy as e:
                 raise door.RouteError(str(e) or "Surasura is busy: try again later", "busy", 503) from None
+        call.note += " · added" if added else " · in already"
         return {"added": bool(added), "item": item}
 
     def jobs(_call):
@@ -194,9 +206,13 @@ def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=Non
             raise door.RouteError("No library is open in Surasura", "busy", 503)
         if site == "youtube" and answer.get("removed"):
             answer["can_put_back"] = True               # (v9: Ukai offers ↩ Put back, not Send: `youtube.put_back_route`)
+        if (answer.get("in_library") or answer.get("removed")) and answer.get("fresh") and \
+                answer.get("pending") is None:
+            answer["study"] = True                      # (v10: ▶ Study this now, from its own file: `study.py`)
         return dict(answer, settings=say.view(values()))     # (v6: Ukai's options ride along, no request of their own)
 
     runs = links.LinkRuns()                     # one set: an automatic add's report waits while its link runs
+    study.SEND.update(start=youtube, runs=runs)     # ▶'s 🃏 on a YouTube video: the Send's own run (UKAI-SCORE §8.4)
     risk_get, risk_post = links.risk_routes(values, change)
     return {"GET /v1/youtube/risk": risk_get, "POST /v1/youtube/risk": risk_post,
             "GET /v1/hello": hello, "POST /v1/online-subtitle": online_subtitle,
@@ -206,4 +222,6 @@ def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=Non
             "POST /v1/watch-log": watch_log.route(libraries), "POST /v1/settings": say.route(change),
             "GET /v1/jobs": jobs,
             r"POST /v1/jobs/(\d{1,9})/clips/(\d{1,5})": clip, r"POST /v1/jobs/(\d{1,9})/done": done,
-            r"GET /v1/stats/(netflix|disneyplus|youtube)/([A-Za-z0-9_-]{1,64})": stats}
+            r"GET /v1/stats/(netflix|disneyplus|youtube)/([A-Za-z0-9_-]{1,64})": stats,
+            **score.routes(writer, settings, arrivals, libraries, study.SCORES),
+            **study.routes(writer, arrivals, study.SCORES)}

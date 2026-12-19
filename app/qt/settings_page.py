@@ -166,16 +166,24 @@ def icon_pixmap(name, colour, size_name, dpr=None):
     return _PIXMAPS[key]
 
 
-_ORDER = {}                     # (section id -> its place, row id -> (its place, under More options, its index)), made once
+# Made once: two dicts, never one — a row may share its section's id (`level`), and one dict then gave the section's
+# place the row's tuple (FIX-PKMRZK: `_above` compared an int with a tuple and the build stopped short of `ready`)
+_SECTION_ORDER = {}             # section id -> its place
+_ORDER = {}                     # row id -> (its section's place, under More options, its index)
 _ORDER_OF = [None]              # the ROWS it was made from (made again if a test swaps ROWS, as `catalog.rows`)
 
 
-def _place(row):
+def _made():
     if _ORDER_OF[0] is not catalog.ROWS:
+        _SECTION_ORDER.clear()
+        _SECTION_ORDER.update({section.id: i for i, section in enumerate(catalog.SECTIONS)})
         _ORDER.clear()
-        _ORDER.update({section.id: i for i, section in enumerate(catalog.SECTIONS)})
-        _ORDER.update({r.id: (_ORDER[r.section], bool(r.adv), i) for i, r in enumerate(catalog.ROWS)})
+        _ORDER.update({r.id: (_SECTION_ORDER[r.section], bool(r.adv), i) for i, r in enumerate(catalog.ROWS)})
         _ORDER_OF[0] = catalog.ROWS
+
+
+def _place(row):
+    _made()
     return _ORDER[row.id]
 
 
@@ -188,7 +196,7 @@ def _above(row, widget):
     if other is not None:
         return place < _place(other)
     section = getattr(widget, "section", None)
-    return section is not None and place[0] < _ORDER[section.id]
+    return section is not None and place[0] < _SECTION_ORDER[section.id]
 
 
 def warm_icons():

@@ -192,6 +192,31 @@ def test_a_part_the_note_type_holds_but_is_empty_is_a_dashed_slot_and_one_it_can
     assert not any(ch.CS.EXAMPLES_PILL["ja"] in t for t in texts)
 
 
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_real_tooltip_event_over_an_empty_slot_shows_its_tip_and_elsewhere_hides_it(qapp, monkeypatch, lang):
+    # FIX-PKMRZK: the handler read `QHelpEvent.position()`, which PyQt6's help event doesn't have (a pointer event's):
+    # every hover over Card look's picture raised AttributeError into the log (93 in 14 s) and the tip never showed.
+    # A real QHelpEvent, sent the way Qt sends it, over the dashed slot and away from it.
+    from PyQt6.QtCore import QEvent, QPoint
+    from PyQt6.QtGui import QHelpEvent
+    from PyQt6.QtWidgets import QToolTip
+    card = dict(card_look.sample(lang), sample=False, note_id=4, patterns=[], examples=[], has=["patterns"])
+    picture = card_picture.CardPicture()
+    picture.show_card(card, ["patterns", "sentence"], lang)
+    _drawn(qapp, picture, monkeypatch)
+    assert len(picture._slots) == 1
+    shown, hidden = [], []
+    monkeypatch.setattr(QToolTip, "showText", lambda *args: shown.append(args))
+    monkeypatch.setattr(QToolTip, "hideText", lambda *args: hidden.append(args))
+    inside = picture._slots[0].center().toPoint()
+    assert QApplication.sendEvent(picture, QHelpEvent(QEvent.Type.ToolTip, inside, picture.mapToGlobal(inside)))
+    assert len(shown) == 1 and shown[0][1] == ch.CS.EMPTY_SLOT_TIP and shown[0][0] == picture.mapToGlobal(inside)
+    away = QPoint(1, 1)
+    assert not picture._slots[0].contains(away.toPointF())
+    assert QApplication.sendEvent(picture, QHelpEvent(QEvent.Type.ToolTip, away, picture.mapToGlobal(away)))
+    assert len(shown) == 1 and len(hidden) == 1
+
+
 def test_an_atamadaka_word_is_red_only_drawn_large_and_its_sentence_word_keeps_the_accent(qapp, monkeypatch):
     card = dict(card_look.sample("ja"), pitch="atamadaka")
     picture = card_picture.CardPicture()

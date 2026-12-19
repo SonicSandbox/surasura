@@ -898,3 +898,16 @@ def test_s3_youtubes_session_limit_waits_an_hour_then_looks_again_never_for_the_
     with pytest.raises(runner.Wait):
         steps.download(lang, dict(JOB, id=22), other)
     assert fake_miner.commands().count("fetch") == 1, "the other video's look asks YouTube nothing during the hour"
+
+
+def test_s3_a_turned_away_video_whose_wait_could_not_be_noted_is_parked_never_asked_at_each_look(steps, fake_miner,
+                                                                                                  monkeypatch):
+    # why (review s3 S1): with no wait noted, `fetch` has nothing to stop the next look's call: a look every 2 minutes
+    # would ask YouTube again each time. Parked for the next start, as before
+    monkeypatch.setattr(anki_miner, "POLL_S", 0.1)
+    monkeypatch.setattr(youtube_hold, "back_off", lambda *a, **k: None)
+    fake_miner.plan(app="3.11.0", features=["fetch"], fetch={"error": "FETCH_FAILED", "message": TOO_MANY,
+                                                             "transient": True})
+    with pytest.raises(runner.Needs) as raised:
+        steps.download("ja", JOB, WEB)
+    assert raised.value.say.endswith(online.TURNED_AWAY) and raised.value.once

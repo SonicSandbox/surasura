@@ -1451,3 +1451,21 @@ def test_s3_the_windows_own_download_youtube_turned_away_comes_in_by_itself_in_i
     assert wait_until(lambda: w.running is None, 10)
     assert wait_until(lambda: handed, 10), "asked again by itself"
     assert calls[1] == ([VIDEO], "English", True), "the same link, its captions, only what isn't in"
+
+
+def test_s3_a_video_wait_beside_the_bot_checks_hold_is_never_asked_again_by_itself(main, short_wait, monkeypatch):
+    # why (review s3 S4): the bot check's hold begun in the same run outlasts the video's wait; a try then would only
+    # meet the hold (or, after it, ask sooner than its steps)
+    calls = []
+
+    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, first_only=False,
+                new_only=False, hearing=None):
+        calls.append(new_only)
+        log(f"  ! video lecture0001: {short_wait.video_words(short_wait.back_off('lecture0001'))}")
+        log(f"  ! {short_wait.words(short_wait.hold())}")
+    monkeypatch.setattr(core, "extract", extract)
+    ended = []
+    yt.fetch_links(main, ["https://www.youtube.com/watch?v=lecture0001"], "ja", lambda _l: None,
+                   lambda created, problems: ended.append(problems))
+    assert wait_until(lambda: ended, 10)
+    assert not wait_until(lambda: len(calls) > 1, 1.5)

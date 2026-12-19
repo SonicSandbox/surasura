@@ -652,8 +652,9 @@ def _again(shell, until, problems, then):
     AGAIN_S after the wait's end (`until`: `youtube_hold.again_at`, read on the run's thread; not noted: a video's
     VIDEO_S from now). A timer on the main window: a quit takes it, and the learner sends it again. -> the timer, or
     None. No button, no setting: the run's line already said when."""
-    if not any(youtube_hold.soon(p) for p in problems):
-        return None
+    if not any(youtube_hold.soon(p) for p in problems) or \
+            any(youtube_hold.is_words(p) and not youtube_hold.soon(p) for p in problems):   # (the bot check's hold
+        return None                                                                       # came too: review S4)
     until = until or time.time() + youtube_hold.VIDEO_S
     timer = QTimer(shell)
     timer.setSingleShot(True)

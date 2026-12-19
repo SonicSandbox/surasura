@@ -597,7 +597,6 @@ def test_s3_again_at_is_the_end_of_the_waits_begun_since_the_run_began(root):
     youtube_hold.back_off("dQw4w9WgXcQ", now=now + 5)
     youtube_hold.back_off("a429bcdefgh", now=now + 9)
     assert youtube_hold.again_at(now, now + 10) == now + 9 + youtube_hold.VIDEO_S, "the last one's end: one try"
-    assert youtube_hold.again_at(now, now + 9 + youtube_hold.VIDEO_S) is None, "over: nothing to wait for"
 
 
 def test_s3_again_at_takes_a_session_limit_begun_since_but_never_the_bot_checks_hold(root):
@@ -609,3 +608,10 @@ def test_s3_again_at_takes_a_session_limit_begun_since_but_never_the_bot_checks_
     assert youtube_hold.again_at(now + 10, now + 11) is None, "a session limit begun before the run: not its"
     youtube_hold.hold(until + 1, said=BOT)
     assert youtube_hold.again_at(until, until + 2) is None, "the bot check's hold: nothing asked again by itself"
+
+
+def test_s3_a_wait_that_ended_before_the_run_did_is_asked_at_once_never_a_quarter_hour_late(root):
+    # why (review s3 S3): a long playlist run outlives its own video's wait; its end is past, so the try comes at once
+    now = 1_800_000_000.0
+    youtube_hold.back_off("dQw4w9WgXcQ", now=now + 1)
+    assert youtube_hold.again_at(now, now + 2 * youtube_hold.VIDEO_S) == now + 1 + youtube_hold.VIDEO_S

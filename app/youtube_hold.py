@@ -319,13 +319,14 @@ def soon(text):
 
 def again_at(since, now=None):
     """(HOLD-WHY s3) The end of the last wait begun at or after `since` that ends by itself — a video YouTube turned
-    away (`back_off`), or the session limit (`hold`, SESSION) — while it still runs -> epoch seconds, or None (none
-    begun since, or the bot check's hold runs: its own steps, never asked sooner). One call at its end is the one
+    away (`back_off`), or the session limit (`hold`, SESSION) -> epoch seconds (one already over: its end, asked at
+    once), or None (none begun since, or the bot check's hold runs: its own steps, never asked sooner). One call at its end is the one
     retry per wait: a video turned away again waits anew."""
     now = time.time() if now is None else now
     data = _read() or {}
-    ends = [_number(v.get("until")) for v in _videos(data, now).values()
-            if (_number(v.get("since")) or 0) >= since]
+    videos = data.get("videos") if isinstance(data.get("videos"), dict) else {}
+    ends = [_number(v.get("until")) for v in videos.values()      # (one ended mid-run too: asked at once, review S3)
+            if isinstance(v, dict) and (_number(v.get("since")) or 0) >= since]
     running = held(now)
     if running is not None:
         if data.get("kind") != SESSION or (_number(data.get("since")) or 0) < since:

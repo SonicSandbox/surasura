@@ -23,6 +23,7 @@ from app import path_utils, settings_manager
 from app.connect import swap
 from app.qt import press as qpress
 from app.qt import strings
+from app.qt.needs import NeedsYou
 from app.services import needs as service
 from tests.fixtures import window_seed
 from tests.qt.conftest import wait_until
@@ -40,6 +41,13 @@ def _connect(language, n):
     made = [{"id": FIRST_ID + k, "word": WORDS[language][k], "at": f"2026-12-16T11:0{k}:00Z", "kind": KINDS[k][0],
              "kind_why": None, "by": KINDS[k][1]} for k in range(n)]
     return {"jobs": [], "gaps": [], "needs": [], "swaps": {"made": list(reversed(made)), "waits": [], "asks": []}}
+
+
+@pytest.fixture(autouse=True)
+def _swap_cards(monkeypatch):
+    # FRICTION-SETTINGS UXC 1: a swap seen is a toast, its card gone; these tests press the card's own buttons, which a
+    # swap keeps while no window shows its toast (hidden, minimised) — so the window here is one no toast is seen in
+    monkeypatch.setattr(NeedsYou, "_seen_window", lambda self: False)
 
 
 @pytest.fixture
@@ -267,24 +275,25 @@ def test_an_error_midway_through_undo_all_says_what_went_and_the_card_shows_the_
     assert qpress.arc(button(ny, two.key, "undo_swap_all")) is None, "pressed again, it asks again"
 
 
-# --- FRICTION-SETTINGS UXC 1 (PROVISIONAL): a swap is news — a toast with its Undo, its card listed but never counted -- #
+# --- FRICTION-SETTINGS UXC 1 (PROVISIONAL; LEAN TAKEN s4): a swap is news — a toast with its Undo, then no card ------ #
 @pytest.mark.parametrize("language", ["ja", "zh"])
-def test_a_swap_is_a_toast_with_its_undo_and_its_card_waits_uncounted(world, language, monkeypatch):
-    # The learner asked for the swap and it worked: nothing to decide. The toast says it with an Undo (once); the card
-    # stays listed — a swap's Undo has no other home — but never lights the tab's stone
+def test_a_swap_is_a_toast_with_its_undo_and_then_no_card(world, language, monkeypatch):
+    # The learner asked for the swap and it worked: nothing to decide. The toast says it with an Undo (once, on the
+    # longer time: its one home) and the card goes, answered, so it never comes back after a restart
     from app.qt import toast
+    monkeypatch.setattr(NeedsYou, "_seen_window", lambda self: True)          # (a window the learner sees)
     told = []
-    monkeypatch.setattr(toast.ToastHost, "show", lambda self, message, undo=None, **k: told.append((message, undo)))
+    monkeypatch.setattr(toast.ToastHost, "show", lambda self, message, undo=None, **k: told.append((message, undo, k)))
     undo = Undo(_connect(language, 1))
     monkeypatch.setattr(swap, "act_undo", undo)
     win, ny = world(language, undo.connect)
     word = WORDS[language][0]
     assert wait_until(lambda: told, 5)
-    assert [m for m, _u in told] == [f"「{word}」 has a better sentence, on the same card."]
-    card = next(e for e in ny.entries if e.kind == service.SWAPPED)
-    others = tuple(e for e in ny.shown_entries() if e.key != card.key)    # (the seed's own cards count as they did)
-    assert not card.unseen and ny.counts()[1] == service.badge(others), "listed, never counted"
-    assert wait_until(lambda: card.key in service.read_seen(language), 5)
+    assert [m for m, _u, _k in told] == [f"「{word}」 has a better sentence, on the same card."]
+    assert told[0][2].get("long") is True, "a swap's Undo gets the longer time"
+    assert not any(e.kind == service.SWAPPED for e in ny.entries), "no card"
+    key = f"{service.SWAPPED}:{FIRST_ID}:{undo.connect['swaps']['made'][0]['at']}"
+    assert wait_until(lambda: key in service.read_answered(language), 5)
     ny.refresh()
     settle(ny)
     assert len(told) == 1, "once"
@@ -293,6 +302,41 @@ def test_a_swap_is_a_toast_with_its_undo_and_its_card_waits_uncounted(world, lan
     told[0][1]()                                                   # the toast's Undo: that swap, off the thread
     assert wait_until(lambda: said, 5)
     assert undo.calls == [(language, FIRST_ID, True)] and said == [strings.NEEDS_SWAP_SAME_UNDONE]
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_swap_no_window_showed_stays_its_counted_card_and_is_toasted_once_the_window_is_seen(world, language,
+                                                                                               monkeypatch):
+    # A toast said to a hidden or minimised window is an Undo lost: the swap stays its card (counted, as before) until
+    # a gather sees the window; then the toast, and the card goes
+    from app.qt import toast
+    seen = [False]
+    monkeypatch.setattr(NeedsYou, "_seen_window", lambda self: seen[0])
+    told = []
+    monkeypatch.setattr(toast.ToastHost, "show", lambda self, message, **k: told.append(message))
+    _win, ny = world(language, _connect(language, 1))
+    card = next(e for e in ny.entries if e.kind == service.SWAPPED)
+    others = tuple(e for e in ny.shown_entries() if e.key != card.key)
+    assert card.unseen and ny.counts()[1] > service.badge(others) and told == []
+    seen[0] = True
+    ny.refresh()
+    assert wait_until(lambda: told, 5) and len(told) == 1
+    assert not any(e.kind == service.SWAPPED for e in ny.entries)
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_swap_card_seen_before_is_never_toasted_and_keeps_its_card(world, language, monkeypatch):
+    # Looked at as a card (an older version's, or a window no toast showed in): its Undo's one home is that card, so
+    # it stays (a Tidy seen before goes: Put back… keeps its Undo)
+    from app.qt import toast
+    monkeypatch.setattr(NeedsYou, "_seen_window", lambda self: True)
+    told = []
+    monkeypatch.setattr(toast.ToastHost, "show", lambda self, message, **k: told.append(message))
+    connect = _connect(language, 1)
+    service.mark_seen(language, [f"{service.SWAPPED}:{FIRST_ID}:{connect['swaps']['made'][0]['at']}"])
+    _win, ny = world(language, connect)
+    card = next(e for e in ny.entries if e.kind == service.SWAPPED)
+    assert not card.unseen and told == []
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])

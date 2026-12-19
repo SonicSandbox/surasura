@@ -108,8 +108,8 @@ def test_a_row_undone_leaves_the_rest_seen_and_a_new_swap_counts_again(language,
     (service.TIDIED, {"id": 4, "cards": 37}, "gone"),                       # C5: an automatic Tidy — Put back… keeps it
     (service.TIDIED, {"id": 5, "cards": 12, "unsaved": True}, None),        # its backup didn't read back: a card
     (service.AUTO_MOVED, {"band": "rare", "was": "common"}, "gone"),        # UXC 7: news, *Level…* on the toast
-    (service.SWAPPED, {"id": 67, "word": "冒険", "why": None}, "quiet"),     # UXC 1: its Undo has no other home
-    (service.SWAPPED, {"ids": [67, 68], "rows": ["a", "b"]}, "quiet"),      # many swaps, one card: the same
+    (service.SWAPPED, {"id": 67, "word": "冒険", "why": None}, "gone"),      # UXC 1: asked for, done — its toast's Undo
+    (service.SWAPPED, {"ids": [67, 68], "rows": ["a", "b"]}, "gone"),       # many swaps, one card: the same
     (service.SWAPPED, {"id": 68, "word": "约定", "why": "swapped_why_hand"}, None),   # fell back, its reason: a card
     (service.SWAP_WAITS, {"words": ["魔法"]}, None),
     (service.SHELVED, {"runs": ["r"], "cards": 3}, None),

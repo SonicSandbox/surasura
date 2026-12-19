@@ -1406,31 +1406,28 @@ class NeedsYou(QObject):
 
     def _news(self, entries):
         """FRICTION-SETTINGS C5 / UXC 1 / UXC 7 (PROVISIONAL): news of what ran by itself (`service.toasted`) is a toast,
-        once each (its key: this run of the window; the answer or the seen mark written after, on a worker) — an
-        automatic Tidy's and Automatic's level move leave *Needs you* (answered); a swap's card stays listed, never
-        counted (its Undo has no other home). -> the entries to paint."""
-        out, told = [], []
-        for e in entries:
-            how = service.toasted(e)
-            if how is not None and e.unseen and e.key not in self._toasted:
-                self._toasted.add(e.key)
-                told.append((how, e))
-            if how != "gone":
-                out.append(e._replace(unseen=False) if how == "quiet" and e.unseen else e)
-        if told:
-            told.sort(key=lambda t: t[0] == "quiet")      # a swap's toast last: its Undo is the one with no other home
-            told = [(how, e) for how, e in told if self._toast_news(e)]    # (answered only once it was said)
-            lang = self.language
-            gone = tuple(e for how, e in told if how == "gone")
-            quiet = tuple(e for how, e in told if how == "quiet")
+        once each (its key: this run of the window; the answer written after, on a worker) — an automatic Tidy, a swap
+        and Automatic's level move leave *Needs you* (answered). A toast waits for a window the learner can see (shown,
+        not minimised): until then it is its card, as before. A swap's card seen before and never toasted stays (its
+        Undo has no other home; a Tidy's has *Put back…*). -> the entries to paint."""
+        fresh = [e for e in entries if service.toasted(e) is not None and e.unseen and e.key not in self._toasted]
+        if fresh and self._seen_window():
+            fresh.sort(key=lambda e: e.kind == service.SWAPPED)    # a swap's toast last: its Undo has no other home
+            told = [e for e in fresh if self._toast_news(e)]       # (answered only once it was said)
+            self._toasted.update(e.key for e in told)
+            keys = [k for e in told for k in service.answer_keys(e)]
+            if keys:                                                 # (one write for them all)
+                bridge.run_in_worker(service.answer, self.language, keys, failed=self._failed)
+        return tuple(e for e in entries if service.toasted(e) is None
+                     or (e.key not in self._toasted and (e.unseen or e.kind == service.SWAPPED)))
 
-            def write():
-                for e in gone:
-                    service.answer(lang, service.answer_keys(e))
-                if quiet:
-                    service.mark_all_seen(lang, quiet)
-            bridge.run_in_worker(write, failed=self._failed)
-        return tuple(out)
+    def _seen_window(self):
+        """(C5) Whether a toast shown now is seen: the window shown and not minimised (a toast's Undo said to no one is
+        lost)."""
+        try:
+            return self.win.isVisible() and not self.win.isMinimized()
+        except (AttributeError, RuntimeError):
+            return False
 
     def _toast_news(self, entry):
         toasts = getattr(self.win, "toasts", None)
@@ -1440,8 +1437,9 @@ class NeedsYou(QObject):
         if entry.kind == service.AUTO_MOVED:
             label, tip = strings.NEEDS_ACTIONS["auto_level"]
             toasts.show(entry.title, buttons=[(label, tip, lambda: self._do_auto_level(entry, None))], tip=about)
-        else:
-            toasts.show(entry.title, undo=lambda: self._undo_news(entry), tip=about)
+        else:                                        # (a swap's: the longer time, its Undo's one home)
+            toasts.show(entry.title, undo=lambda: self._undo_news(entry), tip=about,
+                        long=entry.kind == service.SWAPPED)
         return True
 
     def _undo_news(self, entry):

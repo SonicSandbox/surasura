@@ -942,6 +942,11 @@ class RowView(QWidget):
         line = self.layout()
         line.setDirection(QBoxLayout.Direction.TopToBottom if stacked else QBoxLayout.Direction.LeftToRight)
         line.setAlignment(self.slot, self._slot_align(stacked))
+        # stacked, a cell taller than the row (its neighbour in the fold's line) gives its slack to the slot, whose
+        # control sits at its top — never to the words above it: that moved the control, and the page's anchor scrolled
+        # every row above in view (FRICTION-SETTINGS: *Videos kept elsewhere* beside *Tidy now*, a folder taken off)
+        line.setStretchFactor(self.words, 0 if stacked else 1)
+        line.setStretchFactor(self.slot, 1 if stacked else 0)
         least = 0 if stacked else self._words_least()
         self._least = least
         self.help.setMinimumWidth(least)

@@ -1774,15 +1774,14 @@ def _tidy_unsaved_entry(connect, seen, answered=frozenset()):
                  say=STRINGS["tidy_unsaved_say"], data={"id": int(unsaved["id"]), "cards": n, "unsaved": True})
 def toasted(entry):
     """FRICTION-SETTINGS C5 / UXC 1 / UXC 7 (PROVISIONAL): news of what ran by itself is said in a toast, never asked —
-    an automatic Tidy (its Undo; Settings' *Put back…* keeps it after), a swap that needs no reason said (its Undo),
-    Automatic's level move (*Level…*). A tidy whose backup didn't read back and a swap that fell back to a new card
-    with its reason (`kind_why`) stay cards. -> "gone" (no card: answered once toasted), "quiet" (a swap: its card
-    stays listed, never counted — its Undo has no other home), or None (a card as before)."""
+    an automatic Tidy (its Undo; Settings' *Put back…* keeps it after), a swap that needs no reason said (its Undo:
+    the learner asked for it), Automatic's level move (*Level…*). A tidy whose backup didn't read back and a swap that
+    fell back to a new card with its reason (`kind_why`) stay cards. -> "gone" (no card: answered once toasted) or None
+    (a card as before). A swap's news no window showed stays its card (`_news`)."""
     data = entry.data or {}
-    if entry.kind == AUTO_MOVED or entry.kind == TIDIED and not data.get("unsaved"):
+    if (entry.kind == AUTO_MOVED or entry.kind == TIDIED and not data.get("unsaved")
+            or entry.kind == SWAPPED and not data.get("why")):
         return "gone"
-    if entry.kind == SWAPPED and not data.get("why"):
-        return "quiet"
     return None
 
 

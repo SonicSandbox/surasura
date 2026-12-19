@@ -322,6 +322,8 @@ class Mark(motion.Spinner):
     three pictures cut once — and it paints every pixel of its own small square (the screen's ground first), so a beat
     repaints this widget alone: no layout, no other widget (S19)."""
 
+    ground = "bg"               # the token it paints its square with (None: clear — Stats' bird on a slab, round 5)
+
     def __init__(self, size=96, parent=None):
         side = _px(size)
         super().__init__("flap", parent, size=side + 2 * round(side * PAD), period="mark-flap")
@@ -329,7 +331,7 @@ class Mark(motion.Spinner):
         self.angle = 0.0                # the beat now: -1 … 1 (0 = the mark's own pose)
         self._parts = None
         self.paints = 0                 # paint events (the tests' frame budget)
-        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, bool(self.ground))
         self.setAccessibleName(S.LOAD_MARK_NAME)
         self.set_running(True)
 
@@ -381,7 +383,8 @@ class Mark(motion.Spinner):
     def paintEvent(self, _event):
         self.paints += 1
         p = QPainter(self)
-        p.fillRect(self.rect(), _c("bg"))          # the screen's own ground: opaque, so nothing under it repaints
+        if self.ground:
+            p.fillRect(self.rect(), _c(self.ground))   # the screen's own ground: opaque, so nothing under it repaints
         parts = self._cut()
         if not parts:
             return

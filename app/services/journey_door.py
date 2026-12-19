@@ -57,6 +57,7 @@ ROUTES = {
     "card/make": ("app.connect.door_routes", "card_route"),              # Connect, an asked card (J-SWAP)
     "clip/cut": ("app.connect.door_routes", "clip_route"),               # Connect's clip (`door.serve_file`)
     "word/audio": ("app.connect.door_routes", "audio_route"),            # a card's word audio, read-only
+    "study/cards": ("modules.ukai.study", "door_route"),                 # ▶ Study this now's 🃏 (UKAI-SCORE §8.4)
 }
 
 # What `state` reads back (SPEC §3.4): key in its answer -> (the owner's module, `fn(lang, since_ns, app)`)

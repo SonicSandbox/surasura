@@ -13,6 +13,7 @@ LANGUAGE_NAMES = {"ja": "日本語", "zh": "中文"}
 TABS = {
     "current": ("Current", "What you're working through now, in the order you'll meet it"),
     "finished": ("Finished", "What you've finished: a record, and still a source of sentences"),
+    "stats": ("Stats", "How far you've come: words, hours, cards and practice, for this language"),
     "needs": ("Needs you", "Something here waits for a look or a decision from you"),
     "settings": ("Settings", "Every setting, on one page"),
 }
@@ -598,9 +599,14 @@ TOP_UP_SHOW_TIP = ("Make cards for the words that joined your list since its epi
 TOP_UP_ASKED = {True: "{label}: its new words' cards come next",
                 False: "{n} episodes: their new words' cards come next"}
 TOP_UP_NOTHING = "Nothing new to mine: every word of it on your list has a card, or had one"
+# NOTHING-WHY (§ 58 d ⭐ 2026-11-22, a tester's report #PZW73B; PROVISIONAL words): the words with no card from it,
+# counted — Anki Miner turned them down, or their card is from another episode — listed in the ⋯'s window
+TOP_UP_NOTHING_WHY = "Nothing new to mine · {parts} — see ⋯"
+TOP_UP_TURNED = "{n} couldn't be made"
+TOP_UP_CARDED = "{n} carded elsewhere"
 TOP_UP_FAILED = "Its new words couldn't be asked for: {why}"
 UNMINED_ENTRY = "Words it won't mine again…"
-UNMINED_ENTRY_TIP = "This episode's words with no card: deleted, or ones it couldn't make"
+UNMINED_ENTRY_TIP = "This episode's words with no card from it: deleted, carded elsewhere, or ones it couldn't make"
 # Kantan-MA (a tester's report 2026-11-21: *Mine again* made no card and said nothing; PROVISIONAL words): the words of
 # an episode Connect couldn't make a card for, each with why (`ledger.left_of`)
 UNMINED_LEFT = "Not made from this episode"
@@ -1095,6 +1101,139 @@ LAUNCHERS_NAME = "Windows that open from here until their Settings rows arrive"
 OPEN_FAILED = "{name} couldn't open: {why}"
 CONFIRM_NO = "Cancel"
 CONFIRM_NO_TIP = "Leave everything as it is (Esc does the same)"
+
+# The Stats tab (Sonic's feature 1, 2026-12-13; a main tab after the user's mock, 2026-12-17): read only
+STATS_SECTIONS = {"overview": "Overview", "media": "Media", "hours": "Hours",
+                  "words": "Words & cards", "piyo": "Piyo",
+                  "achievements": "Achievements"}                # the side menu, in order
+STATS_SECTIONS_NAME = "Stats sections"
+STATS_READING = "Reading your stats…"
+STATS_READ_FAILED = "Your stats couldn't be read: {why}"
+STATS_YOUR = "Your {language}"
+STATS_SINCE = "Your {language}, since {since}"
+STATS_HERO = "You know {pct} % of the words in what you're watching now"
+STATS_HERO_NONE = "Generate what's in Current to see how much of it you know"
+STATS_KNOWN = "Known words"
+STATS_GAIN = "+{n} this month"
+STATS_HOURS = "Hours watched"
+STATS_HOURS_VALUE = "≈ {h:.1f} h"
+STATS_PIYO = "Practice with Piyo"
+STATS_DAYS = "{n} days"
+STATS_DAY = "1 day"
+STATS_ROUNDS = ("{n} round", "{n} rounds")                    # (one, many): stats_parts.plural
+STATS_PIYO_OFF = "Off"
+STATS_CHART = "Known words over time"
+STATS_CHART_TIP = "{month}: {n} words"
+STATS_CHART_TIP_GAIN = "{month}: {n} words · +{gain}"
+STATS_CHART_MARK = "{n} words"
+STATS_CHART_EMPTY = "Your known words show here by month, once Surasura has their dates"
+STATS_SPAN = "{first} – {last}"
+# Media
+STATS_MEDIA = "Media"
+STATS_MEDIA_SUMMARY = ("{n} title · about {h} hours · {pct} % of words known on average",
+                       "{n} titles · about {h} hours · {pct} % of words known on average")
+STATS_MEDIA_SUMMARY_SHORT = ("{n} title · about {h} hours", "{n} titles · about {h} hours")
+STATS_SORT = "Sort"
+STATS_SORT_HELP = {
+    "easiest": "Easiest to watch: fewest new words per episode, so short and gentle episodes come first even when the "
+               "show as a whole is harder.",
+    "known": "Most words known: the share of all its words you know. A long drama can rank high here and still bring "
+             "many new words per episode.",
+    "lines": "Most lines followed: the share of its lines where you know every word.",
+    "hours": "Most hours: where your time went.",
+    "cards": "Most cards: the titles your cards came from.",
+    "recent": "Recently finished: Finished titles, newest first; the rest after.",
+}
+STATS_STATUS_TIP = "Shows only these titles"
+STATS_STATUS_NAMES = {"current": "Current", "finished": "Finished", "goal": "Goal"}
+STATS_KINDS = {"shows": "Shows", "films": "Films", "youtube": "YouTube", "reading": "Reading", "audio": "Audio",
+               "other": "Other"}
+STATS_UNITS = {"shows": ("episode", "ep"), "films": ("film", "film"), "youtube": ("video", "video"),
+               "reading": ("chapter", "ch."), "audio": ("episode", "ep"), "other": ("episode", "ep")}
+STATS_COLUMNS = ("Title", "Words you know", "Lines you follow", "New / episode", "Hours")
+STATS_COLUMN_TIPS = ("The title, its kind and where it is", "Share of the words in it that you know, from your last "
+                     "Generate", "Share of its lines where you know every word", "New words per episode, on average",
+                     "Hours watched, about")
+STATS_ROW_SUB = "{kind} · {status}"
+STATS_PCT = "{pct} %"
+STATS_NEW_PER = "{n} / {unit}"
+STATS_HOURS_ABOUT = "≈ {h:.1f}"
+STATS_NOTHING_MATCHES = "Nothing matches. Try another filter."
+STATS_NO_TITLES = "No titles yet: add something to watch, then Generate."
+STATS_DETAIL_NAME = "Selected title"
+STATS_DETAIL_SUB = "{kind} · {n} {units}"
+STATS_DETAIL_KNOWN = "words known"
+STATS_DETAIL_CARDS = "cards made"
+STATS_DETAIL_HOURS = "watched, about"
+STATS_DETAIL_HOURS_VALUE = "{h:.1f} h"
+STATS_DETAIL_EPS = "New words per {unit}"
+STATS_DETAIL_EP_TIP = ("{unit} {i}: {n} new word", "{unit} {i}: {n} new words")
+STATS_NOTE_FINISHED = "Finished. Its sentences still feed your cards."
+STATS_NOTE_READY = "{n} {units} left with no new words: an easy evening."
+STATS_NOTE_READY_ONE = "1 {unit} left with no new words: an easy evening."
+STATS_NOTE_GENTLEST = ("The gentlest {unit} has {n} new word.", "The gentlest {unit} has {n} new words.")
+STATS_NOTE_ZERO = "{n} {units} with no new words already."
+STATS_NOTE_ZERO_ONE = "1 {unit} with no new words already."
+STATS_NOTE_NONE = "Generate to see its new words per {unit}."
+# Hours
+STATS_ALL_TIME = "All time"
+STATS_SINCE_SHORT = "since {since}"
+STATS_IN_FINISHED = "In Finished"
+STATS_IN_CURRENT = "In Current"
+STATS_N_TITLES = ("{n} title", "{n} titles")
+STATS_N_TITLES_GOING = ("{n} title going", "{n} titles going")
+STATS_A_MONTH = "A month, lately"
+STATS_HOURS_BY_MONTH = "Hours per month"
+STATS_HOURS_MONTH_TIP = "{month}: ≈ {h:.1f} h"
+STATS_HOURS_YEAR = "These 12 months ≈ {h:.0f} h · your best month · {month}"
+STATS_HOURS_UNDATED = "{line} · ≈ {h:.0f} h from before Surasura kept dates"
+STATS_UNDATED_HOURS = "≈ {h:.0f} h from before Surasura kept dates"
+STATS_FIN_REST = ("…and {n} more title, ≈ {h:.1f} h", "…and {n} more titles, ≈ {h:.1f} h together")
+STATS_BY_KIND = "By kind"
+STATS_HOURS_VALUE_ROW = "≈ {h:.1f} h"
+# Words & cards
+STATS_LINES = "Lines you follow"
+STATS_LINES_SUB = "of lines in Current, every word known"
+STATS_NEW_A_MONTH = "New words a month"
+STATS_NEW_A_MONTH_VALUE = "≈ {n}"
+STATS_CARDS_BY_MONTH = "Cards made per month"
+STATS_CARDS_MONTH_TIP = ("{month}: {n} card", "{month}: {n} cards")
+STATS_CARDS_YEAR = ("These 12 months {n} card", "These 12 months {n} cards")
+STATS_CARD_SOURCES = "Where your cards came from"
+STATS_CARDS_PER_HOUR = "cards per hour watched"
+STATS_WORDS_PER_HOUR = "known words gained per hour watched"
+STATS_CARDED = "of the words you gained had a card made by Surasura"
+STATS_ABOUT = "≈ {v}"
+# Piyo
+STATS_PIYO_PILLS = {"full": "Full practice", "light": "Light exercises", "none": "Not used yet", "off": "Not kept"}
+STATS_PIYO_PILL_TIP = "Worked out from the kinds of rounds Surasura keeps"
+STATS_PIYO_OFF_TEXT = "Turn on keeping practice rounds in Settings, and your next rounds show here."
+STATS_DAYS_SUB = "practise today to keep it"
+STATS_ROUNDS_KEPT = "Rounds kept"
+STATS_ANSWERS = "Answers"
+STATS_LATELY_VALUE = "{right} of {of}"
+STATS_CALENDAR = "Last five weeks"
+STATS_WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+STATS_DAY_TIP = ("{day}: {n} answer", "{day}: {n} answers")
+STATS_DAY_TIP_TODAY = ("Today: {n} answer", "Today: {n} answers")
+STATS_DAY_NAME = "{weekday} {day} {month}"
+STATS_SKILLS = "Piyo skills"
+STATS_SKILL_NAMES = {"recognition": "Recognition", "reading": "Reading", "conversation": "Conversation",
+                     "output": "Output", "writing": "Writing", "listening": "Listening"}
+STATS_SKILL_LINE = "{skill}: level {level} of 5"
+STATS_SKILL_WEEK = "{line} · {now} % right this week"
+STATS_SKILL_WEEKS = "{line} · {now} % right this week, {then} % four weeks ago"
+STATS_SKILL_NO_WEEK = "{line} · no answers this week yet"
+STATS_WEEKLY = "Right answers per week"
+STATS_WEEK_COLUMNS = ("Kind", "4 weeks ago", "3 weeks", "2 weeks", "This week")
+STATS_KIND_NAMES = {"chat": "Chat", "reading": "Reading", "quiz": "Quiz", "recognize": "Recognize", "cloze": "Fill the gap",
+                    "produce": "Say it", "write": "Writing", "passage": "Passage", "workout": "Workout",
+                    "review": "Reviews", "dictation": "Dictation"}
+STATS_WEEKLY_NONE = "Your right answers show here week by week."
+STATS_TRIPS = "What trips you up"
+STATS_TRIPS_N = "{n} mistakes"
+STATS_TRIPS_ONE = "1 mistake"
+STATS_TRIPS_NONE = "No mistakes kept in the last 90 days."
 
 # The frequency lists (from the Tk Frequency List Manager)
 FREQ_NAME = "Frequency lists"
@@ -2742,6 +2881,194 @@ BEST_SHOW_ALL_NAME = "Show every title"          # *Show all*'s name before the 
 BEST_COUNTING = "Counting your titles' new words…"
 BEST_NOTHING = "Nothing to rank yet: Generate first"
 # --- end WL-5
+STATS_CATEGORY_NAMES = {"word_choice": "Word choice", "word_order": "Word order", "grammar": "Grammar",
+                        "politeness": "Politeness", "spelling": "Spelling", "particles": "Particles",
+                        "reading": "Readings", "measure_words": "Measure words", "aspect": "Aspect"}
+# Achievements
+ACH_NEXT = "NEXT MILESTONE · {next} WORDS"
+ACH_TOGO = "{togo} words to go. At your pace, about {when}."
+ACH_TOGO_NO_PACE = "{togo} words to go."
+ACH_PAST_ALL = "{now} words: past the last milestone."
+ACH_PACE = "You added about {n} words a month over the last three months."
+ACH_NO_PACE = "No new known words in the last three months, so there's no forecast yet."
+ACH_RING_WORDS = "words you know"
+ACH_PIYO_DAYS = ("{n} day", "{n} days")
+ACH_ROAD = "Your road so far"
+ACH_ROAD_STEPS = {"started": "Started", "finished-1": "First title finished", "hours-100": "100 hours",
+                  "cards-1000": "1,000 cards", "words": "{n} words", "today": "Today", "next": "{n} words"}
+ACH_COUNT = "· {n} of {of} earned"
+ACH_NAMES = {"words": "{need} words", "hours": "{need} hours", "finished": "{need} titles finished",
+             "finished-hours": "{need} hours in Finished", "sweep": "Every word known", "cards": "{need} cards",
+             "wide-net": "Wide net", "piyo-first": "First round", "piyo-answers": "{need} answers",
+             "piyo-right": "{need} right", "piyo-week": "A week in a row"}
+ACH_DESCS = {"words": "Know {need} words", "hours": "Watch for {need} hours", "finished": "Move {need} titles to Finished",
+             "finished-hours": "{need} hours in finished titles", "sweep": "An episode you watched with no new words left",
+             "cards": "Make {need} cards", "wide-net": "Cards from {need} different titles",
+             "piyo-first": "Finish a practice round with Piyo", "piyo-answers": "Answer {need} practice questions",
+             "piyo-right": "{need} right answers with Piyo", "piyo-week": "Practise {need} days running"}
+ACH_FIRST_FINISH = ("First finish", "Move a title to Finished")
+ACH_EARNED = "Earned {month}"
+ACH_EARNED_UNDATED = "Earned"
+ACH_PROGRESS = "{have} of {need}"
+ACH_MARK_EARNED = "✓"
+ACH_MARK_RARE = "★"
+ACH_MARK_PCT = "{pct}%"
+ACH_NAME = "{name}: {state}"
+# Overview: close to unlocking
+# --- STATS-ADAPT (2026-12-17): the tab in the design language — one scrolling page, a question per section, its one
+# picture, a readout, the fold (TheForge tracks/window/work/stats-adapt/DESIGN.md). Every word PROVISIONAL.
+STATS_HEAD_WHY = "Each language keeps its own stats: nothing is added together across languages."
+STATS_QUESTIONS = {"overview": "How far have you come?", "media": "How well do you know each title?",
+                   "hours": "Where did your hours go?", "words": "How do your words and cards add up?",
+                   "piyo": "How is practice with Piyo going?", "achievements": "What's your next milestone?"}
+STATS_WHY = {
+    "overview": "Known words come from your known-words list, by the month each became known.",
+    "media": "From your last Generate. Lines you follow: lines where you know every word.",
+    "hours": ("Each watched episode counts its own length; a book, your reading time from its length. A title moved "
+              "into Finished counts in the month you moved it; a Finished import counts 0 h."),
+    "words": "Cards are the ones Surasura made: a word counts once for each episode it came from.",
+    "piyo": "Brighter days had more answers. A skill's level, 0 to 5, comes from its newest 20 answers.",
+    "achievements": "Counted from what you have now: a deck change, a Demote or an unwatched episode can take one back.",
+}
+STATS_KNOWN_COUNT = "known"
+STATS_IN_CURRENT_PCT = "of the words in Current"
+STATS_WATCHED = "watched"
+STATS_CARDS_MADE = "cards made"
+STATS_ANSWERS_90 = "answers, last 90 days"
+STATS_IN_A_ROW = "in a row"
+STATS_LATELY = "lately right"
+STATS_A_MONTH_TIP = "The average of the last 3 months"
+STATS_CHART_STONE = "{n}"
+STATS_CHART_NAME = "Known words over time"
+STATS_ANSWER = {"overview": "{n} known", "media": ("{n} title", "{n} titles"), "hours": "≈ {h:.0f} h",
+                "words": ("{n} card", "{n} cards"), "piyo": ("{n} day", "{n} days"), "achievements": "{n} so far"}
+STATS_STATUS_CHOICE = (("all", "All", "Every title"), ("current", "Current", "Titles with an episode in Current"),
+                       ("finished", "Finished", "Titles in Finished"),
+                       ("ready", "✓ Ready", "Titles in Current with an episode that has no new words"))
+STATS_STATUS_CHOICE_NAME = "Which titles"
+STATS_KIND_CHIP_TIP = "Shows only {kind}\n• Press it again for every kind"
+STATS_SORT_TIP = "{help}\n• Press to sort by it; again for the other way"
+STATS_SORT_BY = {1: "known", 2: "lines", 3: "easiest", 4: "hours"}      # a column's head -> its order
+STATS_READY_ROW = "✓ {n} ready"
+STATS_EPS_NONE = "✓ no new words"
+STATS_FOLD_TIP = "More: {what}"
+STATS_FOLD_FEWER = "Fewer: {what}"
+STATS_FOLD_WHAT = {"media": "every title that matches", "hours": "In Finished, by title",
+                   "words": "where your cards came from", "piyo": "right answers a week and what trips you up",
+                   "achievements": "the ones further off"}
+STATS_FIN_BY_TITLE = "In Finished, by title"
+STATS_BY_KIND_HEAD = "By kind"
+STATS_ROUNDS_KEPT_ROW = "Rounds kept, last 90 days"
+STATS_SKILL_LEVEL = "{level} of 5"
+STATS_SKILL_STONES = "{skill}: level {level} of 5"
+STATS_PIYO_TAG_WHY = {"light": "Quick exercises only so far. Piyo's workouts and chats fill in the other skills."}
+STATS_PIYO_NONE_STATE = "No practice yet"
+# --- STATS-ADAPT round 2 (2026-12-17; TheForge tracks/window/work/stats-adapt/DESIGN2.md): the board of six tiles, the
+# rail a detail opens under, the record, four figures from what is kept. Every word PROVISIONAL.
+STATS_TILES = {"overview": "How far", "achievements": "Milestone", "media": "Titles", "hours": "Hours",
+               "words": "Words & cards", "piyo": "Piyo"}
+STATS_TILE_TIP = "{name}: {figure}\n• Press to open it"
+STATS_TILE_TIP_BARE = "{name}\n• Press to open it"
+STATS_BOARD_NAME = "Your stats at a glance"
+STATS_RAIL_NAME = "Stats sections"
+STATS_RAIL_TIP = "{name}: {figure}\n• Press to open it"
+STATS_RAIL_BACK = "‹"
+STATS_RAIL_BACK_TIP = "Back: every section at a glance"
+STATS_RAIL_CLOSE = "✕"
+STATS_RAIL_CLOSE_TIP = "Close: every section at a glance"
+STATS_LIBRARY_PCT = "of every word in your library"
+STATS_LIBRARY_TIP = ("Running words, not different words: every word your library uses, counted each time, as your last "
+                     "Generate counted it.")
+STATS_PASSED_VALUE = "≈ {v}"
+STATS_PASSED = "words heard and read"
+STATS_PASSED_TIP = "The words of every episode you have watched, as your last Generate counted them. A rewatch counts once."
+STATS_MILLIONS = "{v:.1f} M"
+STATS_THOUSANDS = "{v:.0f} K"
+STATS_THEN_NOW = {"done": "{then} % when you finished it → {now} % today",
+                  "added": "{then} % when it came in → {now} % today",
+                  "prior": "{then} % in {month} → {now} % today"}
+STATS_THEN_NOW_TILE = "{title} grew {then} → {now} %"
+STATS_TILE_UNITS = {"media": "you know in Current", "hours": "a month, lately", "words": "cards you made",
+                    "piyo": "days in a row"}
+STATS_TILE_HOURS = "≈ {h:.0f} h"
+STATS_TILE_BEST = "best month {month}"
+STATS_TILE_CARDS = "cards you made"
+STATS_TILE_NO_CARDS = "No cards made yet"
+STATS_TILE_RIGHT = "you got {right} of {of}"
+STATS_TILE_NO_PIYO = "No practice yet"
+STATS_TILE_EMPTY = "Nothing yet"
+STATS_NEEDED_HEAD = "The words you needed most"
+STATS_NEEDED_TIMES = ("{n} time in your library", "{n} times in your library")
+STATS_NEEDED_KNOWN = "known since {month}"
+STATS_NEEDED_TIP = "{word}: {times}, {known}"
+STATS_NEEDED_WHY = ("Words you came to know in the last 12 months, by how often your library uses them now. "
+                    "Uses are counted today, not before you learned them.")
+STATS_UKAI_VALUE = "{h:.0f} h"
+STATS_UKAI = "in your browser, timed by Ukai"
+STATS_UKAI_TIP = "Real time on the clock, since Ukai began timing: only while Ukai is paired."
+ACH_DONE_HEAD = "What you have done · {n}"     # {n}: *17 so far* or *17 of 35* (stats_ach.ACH_COUNT)
+ACH_EARLIER = "Earlier"
+ACH_NEXT = "Next"
+ACH_HAVE_OF = "{have} of {need}"
+ACH_ENTRY = "{name}"
+ACH_JOIN = "·"
+ACH_ENTRY_WHAT = "{name} · {what}"
+ACH_ENTRY_TIP = "{desc}: {month}"
+ACH_ENTRY_NAME = "{month}: {names}"
+ACH_RECORD_NAME = "What you have done"
+ACH_NEXT_NAME = "{name}: {have} of {need}"
+STATS_ROAD_NAME = "Your road so far"
+STATS_ROAD_MORE = "＋{n}"
+# --- round 3 (STATS-ADAPT, Sonic 12-17; DESIGN3.md) -------------------------------------------------------------- #
+STATS_KNOWN_WORDS = "words you know"
+STATS_IMMERSED_VALUE = "≈ {h:,.0f} h"
+STATS_IMMERSED = "immersed"
+STATS_IMMERSED_HEAD = "Time immersed"
+STATS_IMMERSED_TIP = ("Shows, audio and reading, counted once a title. A title's time is the longer of its own length "
+                      "(reading from your reading speed) and the minutes Ukai timed on it; videos only Ukai saw are added.")
+STATS_QUIET_LINE = "You know {pct} % of every word in your library · you have heard and read ≈ {v}"
+STATS_CHART_HOURS_TIP = "{month}: ≈ {h:.0f} h"
+ACH_SO_FAR = "{n} so far"
+ACH_OF_TOTAL = "{n} of {of}"
+ACH_LATEST = "latest · {name}"
+ACH_FIRST_NEXT = "Your first is next ›"
+ACH_ROAD_HEAD = "YOUR ROAD"
+ACH_ROAD_EARNED_TIP = "{name} · {month}"
+ACH_ROAD_MORE_TIP = "{n} earlier: see What you have done"
+ACH_NEXT_TOGO = "{togo} to go · ≈ {when}"
+ACH_NEXT_TOGO_NO_PACE = "{togo} to go"
+ACH_REACH = "within reach ≈ {month}"
+ACH_REACH_NOW = "within reach now"
+ACH_REACH_LINE = "{title} · within reach about {month}"
+ACH_REACH_LINE_NOW = "{title} · within reach now"
+ACH_REACH_TIP = ("A Goal title: you would know {pct} % of its words by then, at the pace it has been rising. "
+                 "From your Generates' own numbers.")
+ACH_NEXT_STONE_TIP = "{name}: {line}"
+STATS_FINISHED_HEAD = "What you finished · {n}"
+STATS_COVER_MONTH_BEFORE = "‹ {month}"
+STATS_COVER_TIP = "{title} · finished {month} · ≈ {h:.0f} h"
+STATS_COVER_TIP_BEFORE = "{title} · finished before {month}: it came in already finished · ≈ {h:.0f} h"
+STATS_COVER_TIP_UNDATED = "{title} · finished · ≈ {h:.0f} h"
+STATS_COVERS_MORE = "＋{n} ›"
+STATS_COVERS_MORE_TIP = "{n} more finished titles: open Titles"
+STATS_COVERS_NAME = "Titles you finished"
+STATS_TILE_NEWEST = "you finished {title} · {month}"
+STATS_UKAI_ONLY = "{h:.0f} h only Ukai saw"
+STATS_READING_TIP = "From your reading speed. Press to change it, or measure it again, in Settings."
+# --- round 5 (STATS-ADAPT, Sonic 12-17: "a surasura progress tracker", DESIGN5.md) ------------------------------- #
+STATS_BIRD_NAME = "Surasura's bird: you, on your way"
+STATS_GREET_NEW = "Month 1. It all counts from here."
+STATS_GREET_MILESTONE = "{when}, and new this month: {name}."
+STATS_GREET_STEADY = "{when}, and you are still here."
+STATS_GREET_MONTH = "Month {n}"
+STATS_GREET_YEAR = "Year {n}"
+STATS_CELL_NAME = "{figure} {caption}"           # a readout cell's accessible name
+STATS_FIGURE_NAME = "{title}: {words}"         # a figure row's accessible name
+STATS_HEAD_SINCE = "Since {month}."
+ACH_BEHIND = "{n} behind you"
+ACH_NEW = "✦ new · {name}"
+ACH_DID_THIS = "✦ you did this · this month"
+ACH_TOGO_ONLY = "{togo} to go"
 
 # --- FIRST-START (3.0.29): the window while an update reads every file again (`getting_ready.py`; every word PROVISIONAL)
 READY_TITLE = "Getting your library ready"

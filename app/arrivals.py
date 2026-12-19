@@ -1057,7 +1057,8 @@ class Order:
 
 def estimate(view, gates, order, rec, rel=None, placed=()):
     """What the window shows of an arrival (D10), from its record (`record`, read by `read`) and the warm view:
-    {"words": [[Word, Reading], …] (its list words, none known, in the order met — words, then phrase rows),
+    {"words": [[Word, Reading], …] (its list words, none known, in the order met — words, then phrase rows), "uses"
+    (each one's uses in this file, in the same order: 鵜 Ukai's score lists the most used first),
     "n_new_top": N new placed at the top of NOW, "n_new_after_show": N new placed after the last item of its folder
     in Current (None when it has none there; "after": that item's id), "known_pct": % known (QT-E8, Sonic's E2.2-3:
     known tokens ÷ counted tokens, pieces by sums — the record's progressive total and baseline, as Baseline % rounds
@@ -1067,7 +1068,9 @@ def estimate(view, gates, order, rec, rel=None, placed=()):
     placed (tier None: after its folder's last item, else the top of NOW). Pure."""
     plan = view.plan
     keys = list(rec["main"][0::2]) + list(rec["ph"][0::2])
+    counts = list(rec["main"][1::2]) + list(rec["ph"][1::2])
     words = [[view.keys[k][0], view.keys[k][1]] for k in keys if plan.rows[k] is not None]
+    uses = [n for k, n in zip(keys, counts) if plan.rows[k] is not None]     # (each word's uses here: Ukai's score)
     from app import plan_engine
     if gates is None:
         exact, moved = False, ["stale"]
@@ -1079,7 +1082,7 @@ def estimate(view, gates, order, rec, rel=None, placed=()):
         keys, rel, [(p["id"], list(p["record"]["main"][0::2]) + list(p["record"]["ph"][0::2]), p.get("tier"),
                      p.get("before"), p.get("after")) for p in placed])
     total, baseline = rec["prog"][0], rec["prog"][1]
-    return {"words": words, "n_new_top": top, "n_new_after_show": after, "after": anchor,
+    return {"words": words, "uses": uses, "n_new_top": top, "n_new_after_show": after, "after": anchor,
             "known_pct": round(baseline / total * 100, 2) if total else None, "known": baseline, "counted": total,
             "ks": rec.get("ks"), "exact": exact, "moved": moved, "record": {name: rec[name] for name in RECORD_FIELDS}}
 

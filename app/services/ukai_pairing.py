@@ -132,6 +132,7 @@ class Pairing:
         version = body.get("version", "")
         if not isinstance(version, str) or (version and not VERSION.match(version)):
             raise _error("version must be Ukai's version, as its manifest says it", "body", 400)
+        call.note = f"Ukai {version or '?'}"                # (the door's log line: never the pairing's id)
         with self._lock:
             now = self._clock()
             self._expire(now)
@@ -155,6 +156,11 @@ class Pairing:
     def claim(self, call):
         """`GET /v1/pair/<id>`: the card's answer; the token, once, after an Allow."""
         given, origin = call.groups[0], call.headers.get("Origin")
+        answer = self._claim(given, origin)
+        call.note = answer["state"]                         # (the door's log line: the state, never the token)
+        return answer
+
+    def _claim(self, given, origin):
         with self._lock:
             self._expire(self._clock())
             p = self._pending

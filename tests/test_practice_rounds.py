@@ -698,3 +698,41 @@ def test_mistake_patterns_with_as_many_mistakes_go_newest_first():
     _kept("ja", "cloze", [("冒険", False, {"category": "spelling"})], days_ago=1)
     _kept("ja", "cloze", [("危険", False, {"category": "particles"})], days_ago=2)
     assert [p["category"] for p in pr.progress("ja", now=NOW)["patterns"]] == ["spelling", "particles", "word_order"]
+
+
+def test_progress_in_detail_adds_each_days_answers_and_the_kinds_of_rounds():
+    """The Stats tab's Piyo (2026-12-17): the last weeks' calendar and which kinds of rounds were kept — asked for
+    with detail=True, so Piyo's own progress tool reads the same answer as before."""
+    _kept("ja", "cloze", [("冒険", True, {}), ("準備", False, {})], days_ago=0)
+    _kept("ja", "chat", [("授業", True, {})], days_ago=3)
+    plain = pr.progress("ja", now=NOW)
+    assert "days" not in plain and "kinds" not in plain
+    got = pr.progress("ja", now=NOW, detail=True)
+    assert got["days"] == {"2026-12-12": 2, "2026-12-09": 1}
+    assert got["kinds"] == ["chat", "cloze"]
+    assert {k: v for k, v in got.items() if k not in ("days", "kinds")} == plain
+
+
+def test_history_reads_every_kept_round_however_old_by_day():
+    """The Stats tab's Piyo achievements (2026-12-17) count every kept round, not progress's 90 days: each round's
+    day and each answer's day and rightness, oldest first; a file that can't be read passed over."""
+    _kept("ja", "cloze", [("冒険", True, {}), ("準備", False, {})], days_ago=200)
+    _kept("ja", "chat", [("授業", True, {})], days_ago=1)
+    bad = os.path.join(pr.folder("ja"), "20260101-000000-deadbeef.json")
+    with open(bad, "w", encoding="utf-8") as f:
+        f.write("{")
+    got = pr.history("ja")
+    assert got["rounds"] == ["2026-05-26", "2026-12-11"]
+    assert got["answers"] == [["2026-05-26", True], ["2026-05-26", False], ["2026-12-11", True]]
+    assert pr.history("zh") == {"rounds": [], "answers": []}
+
+
+def test_history_keeps_an_answer_whose_round_has_no_time_and_skips_a_time_it_cant_place():
+    path = _kept("ja", "cloze", [("冒険", True, {})], days_ago=3)
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    data["started"] = data["saved"] = "0001-01-01T00:00:00+01:00"
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+    got = pr.history("ja")
+    assert got["rounds"] == [] and got["answers"] == [["2026-12-09", True]], "the answer's own time still counts"

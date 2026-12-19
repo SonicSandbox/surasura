@@ -191,8 +191,8 @@ def test_each_tile_shows_its_sections_one_figure(main, monkeypatch):
         "words": strings.STATS_ANSWER["words"][1].format(n="57"),
         "piyo": strings.STATS_ANSWER["piyo"][1].format(n=5)}
     parts = page.board.small_parts
-    fig, bars, state = parts["media"]
-    assert fig.text() == "87 %" and bars.values == [88.3, 55.0], "Current's titles, the best known first"
+    fig, covers, state = parts["media"]
+    assert fig.text() == "87 %" and [r[3] for r in covers.rows] == [88.3, 55.0], "Current's titles, the best known first"
     assert state.text() == strings.STATS_THEN_NOW_TILE.format(title="夜市の味", then=71, now=88)
     fig, _bars, state = parts["hours"]
     assert fig.text() == strings.STATS_TILE_HOURS.format(h=12.5 / 3)
@@ -636,7 +636,7 @@ def test_a_tile_opens_its_section_under_the_rail_and_esc_back_and_close_give_the
     page = _show(main)
     assert page.board.isVisible() and not page.rail.isVisible()
     assert list(page.board.tiles) == list(stats_page.SECTIONS) == ["overview", "achievements", "jlpt", "media",
-                                                                   "hours", "words", "piyo"], "how far, then the milestone"
+                                                                   "words", "hours", "piyo"], "how far, then the milestone"
     page.board.tiles["hours"].click()
     assert page.open_key == "hours" and page.rail.isVisible() and not page.board.isVisible()
     assert page.sections["hours"].isVisible() and not page.sections["media"].isVisible()

@@ -2991,6 +2991,7 @@ STATS_THEN_NOW = {"done": "{then} % when you finished it → {now} % today",
                   "added": "{then} % when it came in → {now} % today",
                   "prior": "{then} % in {month} → {now} % today"}
 STATS_THEN_NOW_TILE = "{title} grew {then} → {now} %"
+STATS_TITLE_COVER_TIP = "{title} · {pct} % you know"       # a Titles tile cover's hover (TITLES-COVERS)
 STATS_TILE_UNITS = {"media": "you know in Current", "hours": "a month, lately", "words": "cards you made",
                     "piyo": "days in a row", "jlpt": "{pct} % you know"}
 # YARDSTICK (PROVISIONAL: the learner-visible words wait on Sonic's look) — the JLPT tile and its section

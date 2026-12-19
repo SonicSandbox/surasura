@@ -45,12 +45,12 @@ def test_the_jlpt_tile_is_first_in_the_row_and_the_order_lives_in_one_place(qapp
 def test_a_chinese_board_has_no_jlpt_tile_nor_rail_entry(qapp):
     # Why: OpenJLPT is Japanese; HSK is a later card — a zh learner must never see the tile or reach the section
     page = stats_page.StatsPage(None, "zh")
-    assert "jlpt" not in page.board.row and page.board.tiles["jlpt"].isHidden()
+    assert "jlpt" not in page.board.row() and page.board.tiles["jlpt"].isHidden()
     assert page.rail.entries["jlpt"].isHidden()
     page.open_section("jlpt")
     assert page.open_key is None
     page.set_language("ja")
-    assert page.board.row[0] == "jlpt" and not page.rail.entries["jlpt"].isHidden()
+    assert page.board.row()[0] == "jlpt" and not page.rail.entries["jlpt"].isHidden()
 
 
 def test_the_headline_is_the_lowest_level_known_under_ninety_percent(qapp):
@@ -120,7 +120,7 @@ def test_a_learner_opens_jlpt_picks_n3_reads_grammar_and_takes_a_known_mark_back
     page = main.stats_page
     assert wait_until(lambda: page.figures is not None and (page.figures.get("jlpt") or None) is not None, 15)
     tile = page.board.tiles["jlpt"]
-    assert tile.isVisible() and page.board.row[0] == "jlpt"
+    assert tile.isVisible() and page.board.row()[0] == "jlpt"
     assert len(page.figures["jlpt"]) == 5 and page.board.small_parts["jlpt"][0].text() in jlpt.LEVELS
     QTest.mouseClick(tile, Qt.MouseButton.LeftButton)
     section = page.sections["jlpt"]

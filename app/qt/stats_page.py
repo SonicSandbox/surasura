@@ -25,10 +25,9 @@ from PyQt6.QtWidgets import QHBoxLayout, QScrollArea, QSizePolicy, QVBoxLayout, 
 from app import theme
 from app.qt import bridge, rows, strings, style, tooltip
 from app.qt import stats_parts as parts
+from app.qt.stats_board import ROW
 
 REREAD_S = 2.0                  # shown again: read again, once this long after the last read
-from app.qt.stats_board import ROW
-SECTIONS = ("overview", "achievements") + ROW     # the sections, in order: the board's row (`stats_board.ROW`)
 # The figures each section (its slab and its tile) reads: a read redraws a section only when one of them changed
 KEYS = {"overview": ("known", "made", "hours", "current", "month", "milestones", "library", "passed"),
         "achievements": ("known", "month", "hours", "titles", "sweep", "made", "piyo_history", "reach", "today",
@@ -38,6 +37,8 @@ KEYS = {"overview": ("known", "made", "hours", "current", "month", "milestones",
         "words": ("known", "made", "month", "needed", "titles", "hours"),
         "piyo": ("piyo", "piyo_keeping", "piyo_history", "today", "month"),
         "jlpt": ("jlpt",)}
+# The sections, in order: How far, the milestone, then the board's row (`stats_board.ROW`, its one place)
+SECTIONS = ("overview", "achievements") + tuple(key for key in ROW if key in KEYS)
 
 
 def _settings(shell):
@@ -383,6 +384,7 @@ class StatsPage(QWidget):
         self.overview = self.sections["overview"]
         self.sections["jlpt"].page = self
         self.sections["hours"].covers.opened.connect(self._open_title)
+        self.board.c_covers.opened.connect(self._open_title)
         self.sections["hours"].speed.connect(self.open_speed)
         self.column_box.addStretch(1)
         self.scroll.setWidget(self.body)
@@ -456,7 +458,7 @@ class StatsPage(QWidget):
     go_to = open_section
 
     def _open_title(self, key):
-        """A finished cover pressed (Hours): Titles opened with that title picked."""
+        """A cover pressed (Hours' finished, the board's Titles): Titles opened with that title picked."""
         self.open_section("media")
         if key:
             try:

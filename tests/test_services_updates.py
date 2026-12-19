@@ -1460,7 +1460,7 @@ def test_back_goes_the_updates_own_way_and_skips_the_version_it_leaves(world, mo
     world.children = []
     assert h.until(lambda: world.quits, seconds=10)
     tail = world.log[world.log.index("hold library"):]
-    assert tail == ["hold library", "install note", ("arm", BACK_TO, None), "quit"]
+    assert tail == ["hold library", "install note", ("arm", BACK_TO, None), "forget", "quit"]   # (armed: forgotten)
     assert settings.calls == [{"skipped_version": __version__}] and "check" not in world.log
     assert all(x.back for x in seen if x.state in (U.DOWNLOADING, U.WAITING, U.READY))
 

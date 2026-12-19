@@ -356,3 +356,82 @@ def test_without_the_module_there_is_no_fill_button(chapter_page, monkeypatch):
     monkeypatch.delattr(modules.junban, "qt_fill_place", raising=False)
     page, _store = chapter_page()
     assert page.card_chapter.place is None and page.row(ch.AUTO).isVisibleTo(page)
+
+
+# --- *front*: the card type (66 a) -------------------------------------------------------------------------------- #
+def _settle(until, rounds=300):
+    """The page's worker answers landed (`bridge.run_in_worker` / `press.run`), or `until()` holds."""
+    import time
+    for _ in range(rounds):
+        QApplication.processEvents()
+        if until():
+            return True
+        time.sleep(0.01)
+    return until()
+
+
+@pytest.fixture
+def card_types(monkeypatch):
+    """Anki Miner's profile as the chapter's read and press reach it: what it holds, every write asked, the answer."""
+    from app.services import anki_miner_setup as setup
+    state = {"read": {"type": "audio", "both": True}, "writes": [], "answer": (setup.CARD_SET, None)}
+
+    def write(settings, language, kind, save=None):
+        state["writes"].append((language, kind))
+        return state["answer"]
+    monkeypatch.setattr(setup, "card_type", lambda settings, language: state["read"])
+    monkeypatch.setattr(setup, "set_card_type", write)
+    return state
+
+
+def test_front_shows_the_profiles_card_type_and_a_press_writes_it_into_anki_miner_never_settings(chapter_page,
+                                                                                                card_types):
+    """A Kiku profile on the audio card: *front* shows with the audio card lit; pressing the sentence card asks Anki
+    Miner's profile to change (no settings.json key) and says so."""
+    page, store = chapter_page()
+    chapter = page.card_chapter
+    assert _settle(lambda: page.row(ch.CARD_TYPE).isVisibleTo(page))
+    tiles = chapter.type_tiles
+    assert isinstance(tiles, sp.sc.ChoiceTiles) and tiles.value() == "audio"
+    calls = len(store.calls)
+    tiles._choose(1)                                                    # *Sentence card*
+    assert _settle(lambda: card_types["writes"] and chapter.card_type == "sentence")
+    assert card_types["writes"] == [("ja", "sentence")] and store.calls[calls:] == []
+    assert "Sentence card" in page.last_toast[0] and tiles.value() == "sentence"
+
+
+def test_a_refused_or_busy_press_puts_the_tile_back_and_says_why(chapter_page, card_types):
+    from app.services import anki_miner_setup as setup
+    page, _store = chapter_page()
+    chapter = page.card_chapter
+    assert _settle(lambda: chapter.type_tiles is not None and chapter.type_tiles.value() == "audio")
+    card_types["answer"] = (setup.BUSY, None)
+    chapter.type_tiles._choose(1)
+    assert _settle(lambda: card_types["writes"] and chapter.type_tiles.value() == "audio")
+    assert chapter.card_type == "audio" and "busy" in page.last_toast[0]
+    card_types["answer"] = (setup.SETUP_FAILED, "Anki Miner didn't take the card type from Surasura.")
+    chapter.type_tiles._choose(1)
+    assert _settle(lambda: len(card_types["writes"]) == 2 and chapter.type_tiles.value() == "audio")
+    assert "didn't take the card type" in page.last_toast[0]
+
+
+@pytest.mark.parametrize("read, data", [
+    ({"type": "sentence", "both": False}, CARDS_ON),         # a note type with one mark: nothing to choose
+    (None, CARDS_ON),                                        # no Anki Miner, or it couldn't be read
+    ({"type": "audio", "both": True}, dict(CARDS_ON, connect_enabled=False)),    # Connect off: never read
+])
+def test_front_stays_hidden_without_both_marks_anki_miner_or_connect(chapter_page, card_types, read, data):
+    card_types["read"] = read
+    page, _store = chapter_page(data)
+    from app.qt import bridge
+    bridge.wait_for_workers(5000)
+    _settle(lambda: False, rounds=20)
+    assert not page.row(ch.CARD_TYPE).isVisibleTo(page)
+
+
+def test_a_profile_on_another_card_type_lights_no_tile(chapter_page, card_types):
+    """Kiku with its card type cleared (a setup onto it): both tiles dim until a press — never guessed."""
+    card_types["read"] = {"type": "", "both": True}
+    page, _store = chapter_page()
+    assert _settle(lambda: page.row(ch.CARD_TYPE).isVisibleTo(page))
+    assert page.card_chapter.type_tiles.value() is None

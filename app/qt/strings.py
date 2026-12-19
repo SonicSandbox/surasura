@@ -95,6 +95,7 @@ FIN_IMPORT_NOTHING = "Nothing new to add: it's in Finished already"
 FIN_IMPORT_STOPPED = "Stopped: nothing was added"
 FIN_IMPORT_LATER = "Still saving what you finished before: it's added once the library can be saved"
 FIN_IMPORT_FAILED = "Couldn't add it to Finished: {why}"
+FIN_MINE_PART = "{title} · {ep}"                      # FRICTION-WINDOW L9: part of a row finished from a pick
 FIN_IMPORT_IN_LIBRARY = "{name} is in your library already: finish it from its row, with the choice for its cards"
 FIN_IMPORT_IN_LIBRARY_N = "{n} of these are in your library already: finish them from their rows"
 # HELP-1213 (PROVISIONAL words): Files…' filter, and what the import couldn't take — by its name, never "nothing new"
@@ -174,12 +175,8 @@ ITEM_RENAME_BOOK_BODY = "Search still finds it by its old name."
 ITEM_RENAME_BOOK_YES_TIP = "Give the book this name"
 ITEM_RENAME_CLEARED = "{title} is named after its shows again"
 ITEM_SAME_SHOW_PICK = "{title} · {where}"
-ITEM_SAME_SHOW_PICK_TIP = "Make this part of {title} (asks first)"
-# the confirm's words as Sonic approved them (GW-1, 2026-10-21): {b} this row's show, {a} the one picked
-ITEM_SAME_SHOW_ASK = "Make {b} part of {a}?"
-ITEM_SAME_SHOW_BODY = "New episodes of {b} will go into {a}. Undo works until you close Surasura."
-ITEM_SAME_SHOW_YES = "Make one show"
-ITEM_SAME_SHOW_YES_TIP = "Make {b} part of {a}: one show from now on"
+ITEM_SAME_SHOW_PICK_TIP = "Make this part of {title}: one show from now on"   # FRICTION-WINDOW L7 (PROVISIONAL):
+# one press, its toast's Undo — as *Join {title}* (Kura-HJ); the confirm (GW-1) retired
 ITEM_SAME_SHOW_DONE = "{b} is now part of {a}"
 ITEM_GROUPED = "Grouped {n} into one row"
 ITEM_TYPES = {"anime": "Anime", "drama": "Drama", "movie": "Movie", "youtube": "YouTube", "podcast": "Podcast",
@@ -205,12 +202,6 @@ ITEM_PINNED = "{title}: its cards come first"
 ITEM_UNPINNED = "{title}: done with its cards"
 ITEM_SEEN_ON = "{title}: seen before, its sentences count as watched"          # SPOILER-SAFE (Q4; PROVISIONAL)
 ITEM_SEEN_OFF = "{title}: not seen before"
-ITEM_REMOVE_ASK = "Remove {title}?"
-ITEM_REMOVE_BODY = "Its {n} files go to the trash for 30 days. Undo puts them back where they were."
-ITEM_REMOVE_BODY_ONE = "Its file goes to the trash for 30 days. Undo puts it back where it was."
-ITEM_REMOVE_YES = "Remove {n} files"
-ITEM_REMOVE_YES_ONE = "Remove 1 file"
-ITEM_REMOVE_YES_TIP = "Remove it; files go to the trash for 30 days."
 ITEM_REMOVED = "{title} is in Removed for 30 days"     # Kantan-B4: + the toast's *Removed…*
 # Kura-AB5 (Sonic's yes, 11-20 report: a book in three rows took three Removes; PROVISIONAL words): the whole book
 ITEM_REMOVE_BOOK_ASK = "Remove 「{title}」?"
@@ -266,6 +257,7 @@ PLAY_NOT_A_PROGRAM = "{program} isn't a program ▶ can start (Settings › Libr
 PLAY_NO_PROGRAM = "{program} isn't there any more (Settings › Library › Videos open in / Books open in)"
 GOAL_ACCESSIBLE = "{name}: {line}"
 ROWS_PCT = "{pct}%"
+ROWS_FIN_PCT_TIP = "{pct}% known · counted before you finished it"     # FRICTION-WINDOW L1 (PROVISIONAL)
 ROWS_MORE_CHIP = "+{n}"
 ROWS_DOT = "·"
 ROWS_NEW_WORD = "new"
@@ -331,6 +323,9 @@ GENERATE_WAITING = "Waiting to start"
 GENERATE_TIP = "Build your list and journey from your library and known words.\n• Click to generate"
 GENERATE_CURRENT_TIP = "Your list is up to date.\n• Click to generate again anyway."
 GENERATE_STALE_TIP = "Something changed; your list is out of date.\n• Click to generate."
+# FRICTION-WINDOW L2 (PROVISIONAL): out of date while the automatic Generate is on (D29): it updates by itself
+GENERATE_SOON = "Generate · soon"
+GENERATE_SOON_TIP = "⏳ Your list updates by itself in a moment.\n• Click to update it now"
 GENERATE_QUEUED_TIP = "{line}\n• Click to cancel"
 GENERATE_RUNNING_TIP = "Generating your list: {step}\n• Click to stop before your list is written"
 GENERATE_WRITING_TIP = "Generating: {step}. It can't stop part-way and ends in a moment."
@@ -343,6 +338,7 @@ JOURNEY_TIP = "Your list with its sentences, in its own window.\n• Click to op
 JOURNEY_NONE_TIP = "Your journey appears after your first Generate"
 JOURNEY_FAILED = "Couldn't open your journey: {why}"
 JOURNEY_NOT_YET = "{ep} isn't in your journey yet: it comes in at the next Generate"    # JO-1 (Sonic 2026-10-24)
+JOURNEY_JOINS = "{ep} joins your journey in a moment"     # FRICTION-WINDOW L4 (PROVISIONAL): D29 on, the keeper asked
 JOURNEY_LOOK_LATER = "Your journey's new look shows after your next Generate"    # a6 #5, A6W-2 (PROVISIONAL)
 # The header's button beside the level ▾ (laptop fixes: the journey never opens by itself, only from here or a link)
 HEADER_JOURNEY = "Journey ↗"
@@ -867,8 +863,7 @@ def yt_transcripts(n):
 DRAG_UP_NEXT = "{title} is up next"
 DRAG_PLACED = "{title} placed at #{n}"
 DRAG_PLACED_MINES = "{title} placed at #{n} · it mines itself"
-DRAG_SOON = "{title} → Soon · #{n}, after the first {files} files"
-DRAG_SOON_NO_COUNT = "{title} → Soon · #{n}"
+DRAG_SOON = "{title} → Soon"                     # FRICTION-WINDOW L11 (PROVISIONAL): no store count, no "#n"
 DRAG_SOON_SHOW = "{title} → Soon · with its show"     # Kura-SO: once saved in its show's episode order (never "#n")
 DRAG_GOAL = "{title} moved to Goal · its cards keep their place"
 DRAG_FINISHED = "{title} finished · its cards stay put"
@@ -882,8 +877,11 @@ ANKI_WAIT_GENERATE_FAILED = "Generate didn't finish, so Anki wasn't changed: {me
 ANKI_WAIT_GENERATE_STOPPED = "Generate was stopped, so Anki wasn't changed"     # ... a Generate stopped from the bar
 ANKI_WAIT_TIP = "Anki moves once its new order is ready"   # FP-1 (PROVISIONAL): the bar's arc, hovered — a finish
 # moves Anki in seconds (Haya-FN), a Put back after its Generate waits for one: words true for both
-DRAG_ADDED = "Added {name} at #{n} · analysed on the next Generate"
-DRAG_ADDED_N = "Added {count} files at #{n} · analysed on the next Generate"
+# FRICTION-WINDOW L3 (PROVISIONAL): while the automatic Generate is on (D29) it counts them by itself, in seconds
+DRAG_ADDED = "Added {name} at #{n} · counted in a moment"
+DRAG_ADDED_N = "Added {count} files at #{n} · counted in a moment"
+DRAG_ADDED_LATER = "Added {name} at #{n} · analysed on the next Generate"          # ... automation off
+DRAG_ADDED_N_LATER = "Added {count} files at #{n} · analysed on the next Generate"
 DRAG_GONE = "That item was removed"
 DRAG_REFUSED = "Your library can't be saved right now: {reason}"
 # W3.2 P0: a language switch, and a library that couldn't be opened
@@ -1179,6 +1177,8 @@ STATS_NOTE_NONE = "Generate to see its new words per {unit}."
 STATS_ALL_TIME = "All time"
 STATS_SINCE_SHORT = "since {since}"
 STATS_IN_FINISHED = "In Finished"
+STATS_PARTLY_TIP = "Its hours also count the finished episodes of {names}"     # FRICTION-WINDOW L6 (PROVISIONAL)
+STATS_PARTLY_MORE = " + {n} more"
 STATS_IN_CURRENT = "In Current"
 STATS_N_TITLES = ("{n} title", "{n} titles")
 STATS_N_TITLES_GOING = ("{n} title going", "{n} titles going")

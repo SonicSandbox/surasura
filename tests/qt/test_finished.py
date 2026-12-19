@@ -646,13 +646,28 @@ def test_L1_S5_finisheds_writes_go_to_the_writer_and_language_open_now_never_the
     assert all(not e[3] for e in fa.menu_entries(row) if e[0] in ("put-back", "pin", "unpin"))
 
 
-def test_L1_N5_a_file_already_in_the_library_dropped_on_finished_is_refused_with_a_line_never_imported(fin):
+def test_L1_N5_a_file_already_in_the_library_dropped_on_finished_is_never_imported(fin):
+    """L1 N5, with FRICTION-WINDOW L9: never an import dated *Earlier*; one the view doesn't hold keeps its line."""
     _seed, win, writer, _e = fin()
     from app.path_utils import get_data_path
-    mine = os.path.join(get_data_path("ja"), "HighPriority", "海辺の図書室", "海辺の図書室 第01話.srt")
+    mine = os.path.join(get_data_path("ja"), "HighPriority", "海辺の図書室", "海辺の図書室 第99話.srt")
     _drop_on(win.tab_buttons["finished"], [mine])
     assert win.finished.import_job is None and calls(writer, "import_finished") == []
     assert win.bar_line.full() == strings.FIN_IMPORT_IN_LIBRARY.format(name=os.path.basename(mine))
+
+
+def test_L9_a_library_file_dropped_on_finished_is_finished_from_where_it_stands(fin):
+    """FRICTION-WINDOW L9 (Sonic 12-18: no dead ends): he said "this is finished" — it is: the drag's own finish
+    (`set_tier` to Finished, its toast and Undo), never a line sending him to find its row."""
+    _seed, win, writer, _e = fin()
+    from app.path_utils import get_data_path
+    row = win.page_widgets["current"].view_model.rows[-1]
+    ep = row.episodes[0]
+    mine = os.path.join(get_data_path("ja"), *ep.rel_path.split("/"))
+    _drop_on(win.tab_buttons["finished"], [mine])
+    assert win.finished.import_job is None and calls(writer, "import_finished") == []
+    assert wait_until(lambda: any(c[0] == "set_tier" and "graduated" in repr(c) and str(ep.id) in repr(c)
+                                  for c in calls(writer)), 5)
 
 
 def test_L1_N7_no_menu_is_left_behind_once_it_closes(fin):

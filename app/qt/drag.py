@@ -1129,6 +1129,15 @@ class Ticket:
         self.reword = None                           # Kura-EO: change -> its toast's words where it landed, or None
 
 
+def added_text(win, n, name=None, count=1):
+    """FRICTION-WINDOW L3: an add's toast — *counted in a moment* while the automatic Generate is on (D29, as the
+    journey dot last read it: the keeper counts it by itself, in seconds), else *analysed on the next Generate*."""
+    by_itself = bool(getattr(win, "_d29", False))
+    if name is None or count > 1:
+        return (strings.DRAG_ADDED_N if by_itself else strings.DRAG_ADDED_N_LATER).format(count=count, n=n)
+    return (strings.DRAG_ADDED if by_itself else strings.DRAG_ADDED_LATER).format(name=name, n=n)
+
+
 def _soon_ticket(ticket, title):
     """(Kura-SO; train 44's keeper, note 3) A *Soon* toast's "#n" is wrong once the store put the row in its show's
     episode order instead (`Change.show_order`): saved there, the toast says so. -> the ticket."""
@@ -2231,13 +2240,11 @@ class DragController(QObject):
             return
         base = self.base()
         if name == "soon":
-            slot, files, after_id = soon_slot(base.rows, next((i for i, r in enumerate(base.rows) if r.key == d.key),
+            slot, _files, after_id = soon_slot(base.rows, next((i for i, r in enumerate(base.rows) if r.key == d.key),
                                                               None))
             new_keys = order_after([r.key for r in base.rows], d.key, slot)
             new = reordered(base, new_keys, {d.key: "soon"})
-            place = new_keys.index(d.key)
-            text = strings.DRAG_SOON.format(title=d.title, n=place + 1, files=files) if files else \
-                strings.DRAG_SOON_NO_COUNT.format(title=d.title, n=place + 1)
+            text = strings.DRAG_SOON.format(title=d.title)          # FRICTION-WINDOW L11: the learner's words
             ticket = _soon_ticket(Ticket(text, keys=(d.key,), ids=d.ids), d.title)
             self._end(d)
             self.held = None
@@ -2258,7 +2265,7 @@ class DragController(QObject):
         if name == "soon":
             base = self.base()
             after_id = soon_slot(base.rows, None)[2] if base is not None else None    # after a show the line cuts
-            ticket = _soon_ticket(Ticket(strings.DRAG_SOON_NO_COUNT.format(title=d.title, n=1), keys, d.ids), d.title)
+            ticket = _soon_ticket(Ticket(strings.DRAG_SOON.format(title=d.title), keys, d.ids), d.title)
             self._give(ticket, lambda t: self.writer.move(d.ids, "soon", after_id=after_id, label=t))
         elif name == "goal":
             ticket = Ticket(strings.DRAG_GOAL.format(title=d.title), keys, d.ids)
@@ -3393,12 +3400,10 @@ class DragController(QObject):
             return
         src = next(i for i, r in enumerate(base.rows) if r.key == row.key)
         if name == "soon":
-            slot, files, after_id = soon_slot(base.rows, src)
+            slot, _files, after_id = soon_slot(base.rows, src)
             keys = order_after([r.key for r in base.rows], row.key, slot)
             self._ahead(reordered(base, keys, {row.key: "soon"}))
-            place = keys.index(row.key)
-            text = strings.DRAG_SOON.format(title=row.title, n=place + 1, files=files) if files else \
-                strings.DRAG_SOON_NO_COUNT.format(title=row.title, n=place + 1)
+            text = strings.DRAG_SOON.format(title=row.title)        # FRICTION-WINDOW L11
             self._give(_soon_ticket(Ticket(text, (row.key,), ids), row.title),
                        lambda t: self.writer.move(ids, "soon", after_id=after_id, label=t))
             return
@@ -3442,8 +3447,7 @@ class DragController(QObject):
             if self._closed or self.refused() is not None:
                 return                                   # (a language switch or E4 while it was listed)
             name = os.path.basename(paths[0])
-            text = strings.DRAG_ADDED.format(name=name, n=slot + 1) if len(paths) == 1 else \
-                strings.DRAG_ADDED_N.format(count=len(paths), n=slot + 1)
+            text = added_text(self.win, slot + 1, name, len(paths))
             self._give(Ticket(text), lambda t: self.writer.insert_at(paths, tier, before_id=before_id,
                                                                      after_id=after_id, near=near, label=t))
         from app.qt import add_menu

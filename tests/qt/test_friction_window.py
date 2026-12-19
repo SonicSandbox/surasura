@@ -1,0 +1,95 @@
+"""FRICTION-WINDOW (Sonic 2026-12-18: "hunt and find small things like this that bog down the experience … make things
+as simple and automatic for the use case that we desire"): the library pages' small frictions, each built on the
+as simple and automatic for the use case that we desire"): the library pages' small frictions (PROVISIONAL words).
+
+- L1 a Finished row paints its % known (its figure from before the finish), with a hover saying what it counts;
+- L3 an add says *counted in a moment* while the automatic Generate is on, *on the next Generate* only while it's off;
+- L4 *See it in your journey* on an episode not in it yet hurries the keeper and says *joins your journey in a moment*
+  only when a run is on its way;
+- L6 the Hours readout's *In Finished · N titles* counts finished titles, the shows partly finished named in its tip;
+- L9 a library file picked for Finished is found in the view by its path (case-blind), a whole row or its part.
+
+Japanese and Chinese titles alike (tests/Test Resources/).
+"""
+from types import SimpleNamespace
+
+import pytest
+
+from app.qt import drag, finished, rows, stats_figures, strings
+from app.services import view_rows
+
+
+# --- L1 ---------------------------------------------------------------------------------------------------------- #
+@pytest.mark.parametrize("title", ["海辺の図書室", "夜市的味道"])
+def test_L1_a_finished_row_with_a_figure_has_a_pct_slot_before_its_date_and_one_without_has_none(qapp, title):
+    from PyQt6.QtCore import QRect
+    d = rows.RowDelegate.__new__(rows.RowDelegate)
+    d.score = "words"
+    cols = {"date": QRect(600, 0, 64, 40), "stat": QRect(680, 0, 90, 40), "acts": QRect(780, 0, 60, 40),
+            "text_right": 590}
+    with_pct = SimpleNamespace(pct=87.5, ks=None, title=title)
+    r = d.fin_pct_rect(with_pct, cols)
+    assert r is not None and r.right() < cols["date"].left() and r.width() > 0
+    assert d._fin_pct_tip(with_pct) == strings.ROWS_FIN_PCT_TIP.format(pct=88)
+    assert d.fin_pct_rect(SimpleNamespace(pct=None, ks=None, title=title), cols) is None, "no figure: no slot"
+    d.score = "sentences"           # the snapshot keeps no sentences: the dash's rule (never the words' % renamed)
+    assert d.fin_pct_rect(with_pct, cols) is None
+
+
+# --- L3 ---------------------------------------------------------------------------------------------------------- #
+@pytest.mark.parametrize("name", ["海辺の図書室 第01話.srt", "夜市的味道 第01集.srt"])
+def test_L3_an_adds_toast_says_counted_in_a_moment_only_while_it_generates_by_itself(name):
+    on, off = SimpleNamespace(_d29=True), SimpleNamespace(_d29=False)
+    assert drag.added_text(on, 3, name) == strings.DRAG_ADDED.format(name=name, n=3)
+    assert drag.added_text(off, 3, name) == strings.DRAG_ADDED_LATER.format(name=name, n=3)
+    assert drag.added_text(on, 1, None, 4) == strings.DRAG_ADDED_N.format(count=4, n=1)
+    assert drag.added_text(off, 1, name, 4) == strings.DRAG_ADDED_N_LATER.format(count=4, n=1)
+    assert "Generate" not in strings.DRAG_ADDED and "Generate" in strings.DRAG_ADDED_LATER
+
+
+# --- L4 ---------------------------------------------------------------------------------------------------------- #
+@pytest.mark.parametrize("brought, catching_up, joins", [(True, False, True), (False, True, True),
+                                                         (False, False, False)])
+def test_L4_the_journey_promises_in_a_moment_only_when_a_run_is_on_its_way(brought, catching_up, joins):
+    from app.qt import shell
+    asked = []
+    replan = SimpleNamespace(journey_catching_up=lambda: catching_up)
+    services = SimpleNamespace(journey_brought=lambda reason: asked.append(reason) or brought, replan=replan)
+    win = SimpleNamespace(services=services)
+    assert shell.ShellWindow._journey_coming(win) is joins
+    assert asked == ["journey"], "the keeper is asked at once (no quiet time)"
+    assert shell.ShellWindow._journey_coming(SimpleNamespace(services=SimpleNamespace())) is False
+
+
+# --- L6 ---------------------------------------------------------------------------------------------------------- #
+def test_L6_the_in_finished_tip_names_the_shows_partly_finished_and_counts_the_rest():
+    partly = [{"title": t} for t in ("夜市的味道", "海辺の図書室", "雲の上の郵便屋さん", "星降る街の小さな工房")]
+    assert stats_figures.partly_tip([]) == ""
+    tip = stats_figures.partly_tip(partly)
+    assert all(t["title"] in tip for t in partly[:3]) and partly[3]["title"] not in tip
+    assert tip.endswith(strings.STATS_PARTLY_MORE.format(n=1))
+
+
+# --- L9 ---------------------------------------------------------------------------------------------------------- #
+def _ep(i, rel, label):
+    return SimpleNamespace(id=i, rel_path=rel, label=label)
+
+
+def test_L9_picks_are_found_by_path_a_whole_row_by_title_part_of_one_by_its_episode():
+    ja = SimpleNamespace(key="p1", title="海辺の図書室", episodes=[_ep(1, "HighPriority/海辺の図書室/第01話.srt", "Ep 1"),
+                                                             _ep(2, "HighPriority/海辺の図書室/第02話.srt", "Ep 2")])
+    zh = SimpleNamespace(key="p2", title="夜市的味道", episodes=[_ep(3, "LowPriority/夜市的味道/第01集.srt", "Ep 1")])
+    done = SimpleNamespace(key="f1", title="雲の上の郵便屋さん",
+                           episodes=[_ep(4, "Graduated/雲の上の郵便屋さん/01.srt", "Ep 1")])
+    arrival = SimpleNamespace(key="a1", title="星降る街", item_ids=(5, 6), rel_paths=("New/星降る街/a.srt", "New/星降る街/b.srt"))
+    view = SimpleNamespace(rows=[ja, zh], finished=[view_rows.Month("December 2026", (done,))], arrivals=[arrival])
+    groups, already = finished.library_picks(view, ["highpriority/海辺の図書室"])        # a folder, another case
+    assert groups == [("海辺の図書室", [1, 2], ("p1",))] and not already
+    groups, _ = finished.library_picks(view, ["HighPriority/海辺の図書室/第02話.srt", "LowPriority/夜市的味道/第01集.srt"])
+    assert groups == [(strings.FIN_MINE_PART.format(title="海辺の図書室", ep="Ep 2"), [2], ("p1",)),
+                      ("夜市的味道", [3], ("p2",))]
+    groups, _ = finished.library_picks(view, ["New/星降る街/b.srt"])
+    assert groups == [("星降る街", [6], ("a1",))]
+    groups, already = finished.library_picks(view, ["Graduated/雲の上の郵便屋さん"])
+    assert groups == [] and already
+    assert finished.library_picks(view, ["HighPriority/海辺"]) == ([], False), "a name's prefix is not its folder"

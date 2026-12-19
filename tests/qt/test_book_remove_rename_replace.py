@@ -108,19 +108,16 @@ def test_a_book_wholly_in_this_row_or_none_found_is_asked_as_any_row(world, book
     _seed, win, writer, row, _asked = world((lambda r: {"epub": "x.epub", "title": r.title,
                                                          "ids": list(drag.ids_of(r))}) if book else None)
     win.items.menu_pick(row, "remove")
-    assert wait_until(lambda: _card(win.items) is not None, 5)
-    q = _card(win.items)
-    assert q.title.text() == strings.ITEM_REMOVE_ASK.format(title=row.title) and q.check is None
-    q.yes.click()
-    assert calls(writer, "remove") == [("remove", drag.ids_of(row), {})]
+    assert wait_until(lambda: calls(writer, "remove") == [("remove", drag.ids_of(row), {})], 5)
+    assert _card(win.items) is None, "one title: no question (FRICTION-WINDOW L8)"
 
 
 def test_a_video_rows_remove_asks_the_store_nothing(world):
     _seed, win, _writer, row, asked = world(_whole)
     other = next(r for r in rows_of(win) if r is not row)
     win.items.menu_pick(other, "remove")
-    assert wait_until(lambda: _card(win.items) is not None, 5)
-    assert asked == [] and _card(win.items).title.text() == strings.ITEM_REMOVE_ASK.format(title=other.title)
+    assert wait_until(lambda: calls(writer, "remove"), 5)
+    assert asked == [] and _card(win.items) is None
 
 
 # --- B3 4: a book's *Rename…* --------------------------------------------------------------------------------------- #

@@ -512,7 +512,9 @@ def test_N1_after_its_show_is_greyed_while_none_of_its_show_is_in_current_and_N4
     menu.close()
 
 
-def test_remove_asks_first_naming_the_count_esc_is_no_and_yes_removes_with_undo(world):
+def test_remove_of_one_title_is_one_press_with_undo(world):
+    """FRICTION-WINDOW L8: one title asks nothing — its files go to the trash for 30 days and the toast holds its
+    Undo and the way to Put back (many picks still ask first)."""
     seed, win, writer = world()
     open_tray(win)
     row = tray_rows(win)[1]
@@ -520,16 +522,8 @@ def test_remove_asks_first_naming_the_count_esc_is_no_and_yes_removes_with_undo(
     arrival = row.arrival
     tray = tray_of(win)
     tray.act(arrival, "remove")
-    q = tray.question
-    assert q is not None and q.yes.text() == strings.TRAY_REMOVE_YES.format(n=6)
-    assert q.default is q.no                                          # Enter at first is Cancel
-    esc(q)
-    assert wait_until(lambda: sip.isdeleted(q) or not q.isVisible(), 3)
-    assert calls(writer, "remove") == []
-    tray.open() if not tray.isVisible() else None
-    tray.act(arrival, "remove")
-    tray.question.yes.click()
-    assert calls(writer, "remove") == [("remove", ids, {})]
+    assert tray.question is None
+    assert wait_until(lambda: calls(writer, "remove") == [("remove", ids, {})], 5)
     card = win.toasts.card
     assert card.base == strings.TRAY_REMOVED.format(title=arrival.title)
     undo = next(b for b in card.buttons if b.text() == strings.TOAST_UNDO)

@@ -727,27 +727,14 @@ def _card_open(items):
     return q is not None and q.isVisible()
 
 
-def test_remove_asks_first_naming_its_files_and_esc_cancels_with_nothing_written(world):
+def test_remove_of_one_title_sends_its_files_to_the_trash_at_once_with_a_toast_and_undo(world):
+    """FRICTION-WINDOW L8: one title asks nothing (the trash keeps it 30 days, the toast its Undo and Put back);
+    a whole book and many picks still ask first."""
     _seed, win, writer = world()
     row = rows_of(win)[4]
     win.items.menu_pick(row, "remove")
-    assert wait_until(lambda: _card_open(win.items), 5)
-    q = win.items.question
-    assert q.title.text() == strings.ITEM_REMOVE_ASK.format(title=row.title)
-    assert q.yes.text() == strings.ITEM_REMOVE_YES.format(n=len(row.episodes))
-    assert q.default is q.no                                         # Cancel is the default: Enter never removes
-    QTest.keyClick(QApplication.focusWidget() or q, Qt.Key.Key_Escape)
-    assert wait_until(lambda: win.items.question is None, 5)
-    settle()
-    assert writer.calls == []
-
-
-def test_remove_yes_sends_its_files_to_the_trash_with_a_toast_and_undo(world):
-    _seed, win, writer = world()
-    row = rows_of(win)[4]
-    win.items.menu_pick(row, "remove")
-    assert wait_until(lambda: _card_open(win.items), 5)
-    win.items.question.yes.click()
+    assert wait_until(lambda: calls(writer, "remove"), 5)
+    assert not _card_open(win.items)
     assert calls(writer, "remove") == [("remove", drag.ids_of(row), {})]
     assert wait_until(lambda: win.toasts.card.message == strings.ITEM_REMOVED.format(title=row.title), 5)
     assert wait_until(lambda: not win.moves.tickets, 5)
@@ -1141,21 +1128,14 @@ def test_G3_IK6_same_show_as_lists_each_other_show_once_from_current_goal_finish
     assert _same_show(win, group) is None
 
 
-def test_G3_same_show_as_asks_first_cancel_is_the_default_and_writes_nothing_yes_is_one_titles_merge(world):
+def test_G3_same_show_as_is_one_press_one_titles_merge_with_its_toasts_undo(world):
+    """FRICTION-WINDOW L7: the same merge as *Join {title}* (Kura-HJ), the same habit — no question, its toast's Undo."""
     _seed, win, writer = world()
     b, _a = two_shows(win)
     row = rows_of(win)[b]
     show = _same_show(win, row).children[0].payload
     win.items.menu_pick(row, "same-show", show)
-    card = win.items.question
-    assert card.title.text() == strings.ITEM_SAME_SHOW_ASK.format(b=row.title, a=show.title)
-    assert card.body.text() == strings.ITEM_SAME_SHOW_BODY.format(b=row.title, a=show.title)
-    assert card.yes.text() == strings.ITEM_SAME_SHOW_YES and card.no.text() == strings.CONFIRM_NO
-    assert card.default is card.no
-    card.no.click()
-    assert writer.calls == []
-    win.items.menu_pick(row, "same-show", show)
-    win.items.question.yes.click()
+    assert getattr(win.items, "question", None) is None
     # the titles alone — the picked show (A) keeps its name, nothing moves, no piece named
     assert calls(writer) == [("merge_works", [], {"keep_id": show.work_id, "other_ids": [row.work_id]})]
     text = strings.ITEM_SAME_SHOW_DONE.format(b=row.title, a=show.title)
@@ -1211,8 +1191,7 @@ def test_same_show_as_with_many_shows_pages_with_more_so_each_page_fits_the_wind
         assert reached == [strings.ITEM_SAME_SHOW_PICK.format(title=s.title, where=s.where) for s in many]
         last = [a for a in pages[-1].actions() if a.menu() is None][-1]
         last.trigger()
-        assert win.items.question is not None and writer.calls == [], "the last show still asks first"
-        win.items.question.no.click()
+        assert wait_until(lambda: calls(writer, "merge_works"), 5), "the last show: one press (L7)"
         m.close()
     finally:
         style.apply(qapp, theme_name, old_size, language)

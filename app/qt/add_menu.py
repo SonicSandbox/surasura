@@ -342,10 +342,8 @@ class Adder(QObject):
             return None
         from app.qt import drag
         tier, after_id, into, n = placement(self._view(), paths, folder, rel_dirs)
-        if name is None and len(paths) > 1:
-            text = strings.DRAG_ADDED_N.format(count=len(paths), n=n)
-        else:
-            text = strings.DRAG_ADDED.format(name=name or os.path.basename(paths[0]), n=n)
+        text = drag.added_text(self.shell, n, None if name is None and len(paths) > 1 else
+                               name or os.path.basename(paths[0]), len(paths) if name is None else 1)   # L3
         writer = moves.writer
         ticket = drag.Ticket(text)
         ticket.then = then

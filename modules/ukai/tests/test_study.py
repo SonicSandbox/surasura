@@ -330,10 +330,14 @@ def test_make_its_cards_never_places_a_removed_video_and_a_youtube_video_lands_a
     values = {"youtube_hear_auto": True, "placing_rules": {}}
     app = types.SimpleNamespace(services=types.SimpleNamespace(writer=held, settings=types.SimpleNamespace(
         get=lambda: values)))
-    monkeypatch.setattr(study, "_library_file", lambda _h, _s, _v: (9, "x/a.txt", "a", None))
+    monkeypatch.setattr(study, "_library_file", lambda _h, _s, _v: (9, "x/a.txt", "a", None, None))
     with pytest.raises(door.RouteError) as e:
         study.door_route({"site": "youtube", "video": YT}, app)
     assert e.value.kind == "removed"
+    monkeypatch.setattr(study, "_library_file", lambda _h, _s, _v: (9, "x/a.txt", "a", {}, "graduated"))
+    with pytest.raises(door.RouteError) as e:                           # W9: Finished is never taken back to NOW
+        study.door_route({"site": "youtube", "video": YT}, app)
+    assert e.value.kind == "finished"
     started, placed = [], []
     monkeypatch.setattr(study, "_library_file", lambda _h, _s, _v: None)
     monkeypatch.setattr(study, "SEND", {})
@@ -404,3 +408,56 @@ def test_the_score_is_the_arrivals_estimate_and_after_send_the_arrivals_line_sho
         time.sleep(0.05)
     line = stats.stats(w, "netflix", NF_OUT, arrivals=numbers.figures)
     assert line["arrival"] is True and line["new"] == scored.answer["new"] and line["pct"] == scored.answer["pct"]
+
+
+def test_study_rows_add_the_last_generates_sentences_after_the_videos_own_line():
+    """FRICTION-UKAI (Sonic 12-19: "the other sentences that we've already gotton from the generate … extremely
+    fast"): each word's line from this video comes first (its card's), then the last Generate's sentences of that word
+    (`_Listed.said`, read with the list: one dict look a word), each with its own source and no time here, then the
+    video's next lines. A sentence already shown from the video is never shown twice; a word the list never kept
+    shows the video's lines alone. Real lines (tests/Test Resources/ja/context_test.txt)."""
+    from types import SimpleNamespace as NS
+    from app import arrivals_worker as aw
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
+                        "tests", "Test Resources", "ja", "context_test.txt")
+    with open(path, encoding="utf-8") as f:
+        lines = [ln.strip() for ln in f if ln.strip()]
+    video = [NS(text=t, start=i * 2000) for i, t in enumerate(lines[:4])]
+    est = {"words": [("冒険", "ボウケン"), ("今夜", "コンヤ")], "uses": [4, 1]}
+    picked = {"words": [{"word": "冒険", "reading": "ボウケン", "line_text": lines[2], "line_start": 4.0}]}
+    said = {("冒険", "ボウケン"): ((lines[5], "Books/冒険の本.epub"), (lines[2], "YouTube/a [abcdefghijk].txt"),
+                                  (lines[7], "Books/冒険の本.epub"))}
+    rows = aw.study_rows(est, {"spc": {}}, NS(index={}), picked, video, "冒険の動画", "YouTube/x [Qm7xT2bLp9C].txt",
+                         said=said)
+    one, two = rows
+    assert [one[f"Context {n}"] for n in range(1, 6)] == [lines[2], lines[5], lines[7], lines[0], lines[1]]
+    assert [one[f"Src {n}"] for n in range(1, 6)] == ["冒険の動画", "Books/冒険の本.epub", "Books/冒険の本.epub",
+                                                     "冒険の動画", "冒険の動画"]
+    assert one["_times"] == [4.0, None, None, 0.0, 2.0]          # (no time for a line that isn't this video's)
+    assert "Context 6" not in one
+    assert [two[f"Context {n}"] for n in (1,) if f"Context {n}" in two] == [lines[2]]
+    assert two["_times"] == [4.0] and "Context 2" not in two     # (the list kept none: the video's own alone)
+    assert aw.study_rows(est, {"spc": {}}, NS(index={}), picked, video, "冒険の動画")[0]["Context 2"] == lines[0]
+
+
+def test_the_lists_one_read_keeps_each_words_sentences(tmp_path, monkeypatch):
+    """`_listed` reads the list once (its place for the pick) and keeps each word's sentences beside it, its sources'
+    names shared; an unreadable list keeps none (the page shows the video's lines alone)."""
+    import csv
+    from app import analyzer, arrivals_worker as aw
+    monkeypatch.setattr(analyzer, "RESULTS_DIR", str(tmp_path))
+    with open(tmp_path / "priority_learning_list.csv", "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["Word", "Reading", "Context 1", "Src 1", "Context 2", "Src 2"])
+        w.writerow(["冒険", "ボウケン", "冒険だ。", "a.srt", "冒険する？", "a.srt"])
+        w.writerow(["今夜", "コンヤ", "今夜は冒険。", "b.srt", "", ""])
+        w.writerow(["冒険", "ボウケン", "冒険！", "c.srt", "", ""])         # (a second row: its first place kept)
+    got = aw.Worker.__new__(aw.Worker)._listed()
+    assert dict(got) == {("冒険", "ボウケン"): 0, ("今夜", "コンヤ"): 1}
+    assert got.said == {("冒険", "ボウケン"): (("冒険だ。", "a.srt"), ("冒険する？", "a.srt")),
+                        ("今夜", "コンヤ"): (("今夜は冒険。", "b.srt"),)}
+    s = got.said[("冒険", "ボウケン")]
+    assert s[0][1] is s[1][1]                                     # (one string for one source)
+    os.remove(tmp_path / "priority_learning_list.csv")           # (none to read: no place, no sentence)
+    got = aw.Worker.__new__(aw.Worker)._listed()
+    assert dict(got) == {} and got.said == {}

@@ -588,12 +588,13 @@ ROWS = (
     # IK-4: ✦ ⚖ 📖 as glyph tablets, each picked one ticked (Q31's rule: never a choice's vein)
     _row("junban_only_markers", "card", "tablets", ("junban_only_markers",), options=("star", "lopsided", "reading"),
          adv=True, when=_JUNBAN_ON),
-    # FRICTION-SETTINGS C13 (PROVISIONAL): one switch writes the card layout's own two fields — the rank into
-    # *Frequency* and the number Anki sorts by (*FreqSort*, `touchup.FREQSORT_FIELD`); *Field* only for a note type of
-    # the learner's own, whose field they named already (another than the layout's: `_own_rank_field`)
+    # FRICTION-SETTINGS C13 (PROVISIONAL; the lead's ruling): one switch writes the rank into the layout's *Frequency*;
+    # *Field* only for a note type of the learner's own, whose field they named already (`_own_rank_field`). FreqSort,
+    # the number Anki sorts new cards by, keeps its own row, off by default: it never changes along with the rank
     _row("junban_write_frequency", "card", "toggle", ("junban_write_frequency",), adv=True, when=_JUNBAN_ON),
     _row("junban_frequency_field", "card", "text", ("junban_frequency_field",), adv=True, sub=True,
          when=_all(_JUNBAN_ON, lambda settings, language, ctx: _own_rank_field(settings))),
+    _row("junban_write_freqsort", "card", "toggle", ("junban_write_freqsort",), adv=True, when=_JUNBAN_ON),
     _row("junban_tag", "card", "text", ("junban_tag",), adv=True, when=_JUNBAN_ON),
 
     # ── ahead: *How far ahead should cards be ready?* ─────────────────────────────────────────────────────────────── #
@@ -913,8 +914,6 @@ NOT_SHOWN.update({
                                   "(`connect/setup`); a typing slip only sent cards elsewhere",
     "connect_card_pace": "settings.json only (FRICTION-SETTINGS): automatic already — lighter on battery by itself",
     "junban_own_tag": "settings.json only (FRICTION-SETTINGS): found by itself after the first card Connect makes",
-    "junban_write_freqsort": "written with *Write Surasura’s rank onto the card* (FRICTION-SETTINGS C13): the layout's "
-                             "own FreqSort, on and off with the rank",
     "logic.automation": "settings.json only (FRICTION-SETTINGS C7): *Pause all* at the strip is the one switch — an "
                         "old file's off reads as all five paused (`settings_manager.paused`), its resume clears it",
 })
@@ -1322,12 +1321,9 @@ def change(row, settings, language, new):
         out[CHOSEN] = True
     if row.id in UKAI_SYNCED and out:              # UKAI-SYNC-2WAY: its change time beside it, the newer side wins
         out = settings_manager.ukai_stamped(settings, out)
-    if row.id == "junban_write_frequency" and out:  # C13: one switch, the layout's two fields — FreqSort with it,
-        on = bool(new)                              # and the rank's field named when none is (blank writes nowhere)
-        if value_of(settings, "junban_write_freqsort") is not on:
-            out["junban_write_freqsort"] = on
-        held = value_of(settings, "junban_frequency_field")
-        if on and not (isinstance(held, str) and held.strip()):
+    if row.id == "junban_write_frequency" and new and out:  # C13: the rank's field named when none is (blank
+        held = value_of(settings, "junban_frequency_field")   # wrote nowhere: `touchup.options`); FreqSort never with it
+        if not (isinstance(held, str) and held.strip()):
             out["junban_frequency_field"] = RANK_FIELD
     if row.id == "swap_in_place" and out:          # FS-2: a pick, never a first save's old default (`load_settings`)
         out[SWAP_CHOSEN] = True

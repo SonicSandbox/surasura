@@ -428,13 +428,6 @@ class SwitchRow(QWidget):
     def _waiting_line():
         return _switch().PUT_BACK_WAITING
 
-    def _undo_to(self, was):
-        """C2: the toast's Undo — `was` written back through the same write (expecting the number now)."""
-        if not self.rows.alive() or self.busy or self.reading is None:
-            return
-        self.field.set_value(was)
-        self._answered(True, self.reading, was)
-
     def _broke(self, info):
         """The worker itself failed (not a `why`): the switch shows what is saved."""
         applog.log("settings", f"Connect's switch: {info[1]}")
@@ -865,6 +858,13 @@ class NewCardsRow(QWidget):
                 self._end_press()
         bridge.run_in_worker(_write_new_cards, self.rows.settings(), reading.deck, value, reading.value,
                              self.rows.cancel, self.waits.call, then=written, failed=self._broke)
+
+    def _undo_to(self, was):
+        """C2: the toast's Undo — `was` written back through the same write (expecting the number now)."""
+        if not self.rows.alive() or self.busy or self.reading is None:
+            return
+        self.field.set_value(was)
+        self._answered(True, self.reading, was)
 
     def _waiting(self, line):
         """Anki's lock held by another writer: the press waits, the line saying for what held in the bar (its words

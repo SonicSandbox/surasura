@@ -294,8 +294,8 @@ def test_each_rows_change_writes_its_own_keys_and_nothing_else(language):
         # S10: Swap on Ignore's flag (or Ignore on Swap's) swaps the two — never one flag for both
         riders |= {"loop_swap_flag", "loop_ignore_flag"} if row.id in catalog.FLAG_KEYS_OF else set()
         riders |= {row.id + "_at"} if row.id in catalog.UKAI_SYNCED else set()      # UKAI-SYNC-2WAY: the change's time
-        riders |= {"junban_write_freqsort", "junban_frequency_field"} if row.id == "junban_write_frequency" else set()
-        #                                                       (C13: the rank's one switch writes the layout's two fields)
+        riders |= {"junban_frequency_field"} if row.id == "junban_write_frequency" else set()
+        #                                                       (C13: on names the layout's Frequency when none is named)
         if row.id == "sentence_length" and plan_rules.SENTENCE_TABLE >= 1:      # E-LENGTH: with the table on, the
             riders |= {settings_manager.SENTENCE_LENGTH_CHOSEN}               # pair and the learner's mark
         assert set(changes) <= set(row.keys) | riders, f"{row.id} wrote {sorted(changes)}"
@@ -1417,22 +1417,26 @@ def test_knowns_line_names_a_pick_the_loop_holds_now():
 
 # --- FRICTION-SETTINGS (2026-12-18): C13 and C7 ---------------------------------------------------------------------- #
 @pytest.mark.parametrize("language", ["ja", "zh"])
-def test_the_rank_is_one_switch_writing_the_layouts_two_fields_and_field_shows_only_for_a_learners_own(language):
-    """C13 (PROVISIONAL): *Write Surasura's rank onto the card* — on writes the rank, FreqSort with it, and the layout's
-    *Frequency* field when none is named (a blank field wrote nowhere: `touchup.options`); off turns both off. *Field*
-    shows only for a field the learner named that isn't the layout's; FreqSort's own row is gone (NOT_SHOWN)."""
+def test_the_rank_switch_writes_frequency_only_and_field_shows_only_for_a_learners_own(language):
+    """C13 (PROVISIONAL; the lead's ruling): *Write Surasura's rank onto the card* — on writes the rank and the layout's
+    *Frequency* field when none is named (a blank field wrote nowhere: `touchup.options`); FreqSort, the number Anki
+    sorts new cards by, never changes along with it (Junban's rule, touchup.py) and keeps its own row, off by default.
+    *Field* shows only for a field the learner named that isn't the layout's."""
     row = catalog.ROW["junban_write_frequency"]
-    assert "junban_write_freqsort" not in catalog.ROW and "junban_write_freqsort" in catalog.NOT_SHOWN
-    assert catalog.change(row, {}, language, True)[0] == {"junban_write_frequency": True, "junban_write_freqsort": True}
+    assert "junban_write_freqsort" in catalog.ROW and "junban_write_freqsort" not in catalog.NOT_SHOWN
+    assert catalog.value_of({}, "junban_write_freqsort") is False                # off by default, as before
+    assert catalog.change(row, {}, language, True)[0] == {"junban_write_frequency": True}   # the default is the layout's
     assert catalog.change(row, {"junban_frequency_field": " "}, language, True)[0] == \
-        {"junban_write_frequency": True, "junban_write_freqsort": True, "junban_frequency_field": "Frequency"}
+        {"junban_write_frequency": True, "junban_frequency_field": "Frequency"}
     assert catalog.change(row, {"junban_frequency_field": "Back"}, language, True)[0] == \
-        {"junban_write_frequency": True, "junban_write_freqsort": True}          # a named field is kept
-    on = {"junban_write_frequency": True, "junban_write_freqsort": True}
-    assert catalog.change(row, on, language, False)[0] == {"junban_write_frequency": False,
-                                                           "junban_write_freqsort": False}
+        {"junban_write_frequency": True}                                         # a named field is kept
+    on = {"junban_write_frequency": True, "junban_write_freqsort": True, "junban_frequency_field": "Frequency"}
+    assert catalog.change(row, on, language, False)[0] == {"junban_write_frequency": False}   # FreqSort stays on
+    assert catalog.change(row, {"junban_write_freqsort": False}, language, True)[0] == \
+        {"junban_write_frequency": True}                                         # and stays off
     assert catalog.change(row, on, language, True) == ({}, None)                 # nothing moved: nothing written
     base = dict(JUNBAN_SWITCH_ON)
+    assert "junban_write_freqsort" in _shown(base, language)                     # its own row, shown with 順
     for held, shown in ((None, False), ("Frequency", False), (" Frequency ", False), ("", False), ("Back", True)):
         settings = dict(base) if held is None else dict(base, junban_frequency_field=held)
         assert ("junban_frequency_field" in _shown(settings, language)) is shown, held

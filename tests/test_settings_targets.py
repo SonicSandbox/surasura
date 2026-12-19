@@ -159,7 +159,10 @@ def test_a_picture_row_holds_no_setting_and_shows_nothing_until_its_chapter_file
 MERGED = {"update_check_enabled": "updates", "auto_update_enabled": "updates"}
 # rows new since the freeze, found by their own words (S11: *A new episode*) — exempt only where those words match
 ADDED = {"new_episode", "youtube_hear_auto",     # YT3: *Hear auto-captions*, found by its own words (anki miner)
-         "swap_not_ours"}                         # SWAP-KEEP: *Cards Surasura didn't make* (its ✎: the sentence)
+         "swap_not_ours",                         # SWAP-KEEP: *Cards Surasura didn't make* (its ✎: the sentence)
+         # FRICTION-SETTINGS (C9, C13): reworded rows, found by their new words ("card": "…onto the card", "cards are
+         # cut at the subtitles' own times")
+         "junban_write_frequency", "connect_trust_timing"}
 
 
 def _own_words(row_id, settings, language):
@@ -188,6 +191,10 @@ def test_search_finds_every_row_it_found_before_the_chapters(variant, language):
     gone = {"journey_settle_s", "journey_settle_battery_s", "junban_chunk_size", *catalog.ROW_MOVED,
             "enable_youtube_preview"}                     # retired with the YouTube preview (PREVIEW-RETIRE, 3.0.28)
     moved = {old: new for old, new in catalog.ROW_MOVED.items() if new == catalog.CARD_ADDS}   # S8: the fills -> chips
+    # FRICTION-SETTINGS: *Count as known in Anki* shows on the Anki road only (UXC 12), the rank's *Field* only for a
+    # field the learner named (C13) — where hidden, no query finds them
+    gone |= {r for r in ("known_from_anki", "junban_frequency_field")
+             if not catalog.visible(catalog.ROW[r], settings, language, ctx)}
     before = frozen[f"{variant}/{language}"]
     for query in frozen["queries"]:
         want = {{**MERGED, **moved}.get(row_id, row_id) for row_id in before[query]} - gone

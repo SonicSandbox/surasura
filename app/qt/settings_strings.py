@@ -485,11 +485,14 @@ ROWS = {
     "put_back": ("Put Anki back", "The way it was before Surasura first changed it",
                  "New cards back in their old order; Surasura's tags, flags, suspensions off",
                  "put back undo restore first touch"),
-    "junban_write_frequency": ("Write Surasura’s rank onto the card", "Into its Frequency and FreqSort",     # C13
-                               "Your rank beside the note's own; Anki sorts by it",
-                               "frequency rank field write freqsort sort number overwrite"),
+    "junban_write_frequency": ("Write Surasura’s rank onto the card", "Into its Frequency, beside the note's own",
+                               "Adds your list's rank to the note's frequencies; nothing there is removed",  # C13
+                               "frequency rank field write"),
     "junban_frequency_field": ("Field", "", "Which field holds it. Notes without that field are skipped.",
                                "frequency field"),
+    "junban_write_freqsort": ("…and the number Anki sorts by", "Replaces the number Anki’s browser sorts by",
+                              "Overwrites Anki's sort number. Restore puts it back.",      # FRICTION-SETTINGS C9
+                              "freqsort sort number overwrite"),
     # IK-4: glyph tablets again — a tick on each one picked (Q31's rule), never a choice's vein
     "junban_only_markers": ("Only words marked", "None picked: every word",
                             "Reorder only words with these marks; the rest go to the back.",

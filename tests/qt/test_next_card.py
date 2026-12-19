@@ -691,8 +691,16 @@ def test_every_stage_steps_settings_place_shows_for_a_new_learner(lib_world):
     page = lib_world.mount_settings()
     for step in P.STEPS:
         kind, _sep, name = step.where.partition(":")
-        if kind == "settings" and step.stage is not None and step.id != "backfill":
+        if kind == "settings" and step.stage is not None and step.id not in ("backfill", "loop"):
             assert page.shows(name), step.id                                     # Show me never dead-ends here
+    # UXC 12 (FRICTION-SETTINGS): the review loop's place, *Count as known in Anki*, is on the Anki road only — and
+    # the step applies only once Anki synced (`path.STEPS`), which reads the decks chosen: with them it shows
+    from app.qt import settings_catalog as catalog
+    language = page.language
+    settings, ctx = page._settings(), page._ctx()
+    assert not page.shows("known_from_anki")                                     # (no decks: the Import road)
+    assert catalog.visible(catalog.ROW["known_from_anki"], dict(settings, anki_sync_decks={language: ["Mining"]}),
+                           language, ctx)
 
 
 def test_the_card_never_comes_mid_drag_and_ok_goes_at_once(lib_world):

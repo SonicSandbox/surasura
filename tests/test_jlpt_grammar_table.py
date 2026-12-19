@@ -226,3 +226,32 @@ def test_the_batched_fold_counts_as_a_file_by_file_count_whatever_the_batch(tmp_
             == {every[i].id: sum(no < 2 for no in lines) for i, (lines, _s) in hits.items()}
     finally:
         store.close()
+
+
+def test_a_kept_row_that_doesnt_read_as_arrays_counts_its_batch_unread():
+    # Why: a damaged row (its offsets past its lines) must leave its batch unread, never stop the learner's Generate
+    from app import jlpt
+
+    class Damaged:
+        def grammar_arrays(self, paths):
+            return {p: (np.array([3], dtype=np.uint32), np.array([0, 9], dtype=np.uint32), np.array([], dtype=np.uint32))
+                    for p in paths}
+    tally = jlpt.GrammarTally(Damaged())
+    tally.file("HighPriority/第1話.srt", 1, 12, np.arange(12), [1])
+    tally.flush()
+    assert tally.unread == 1 and tally.pending == []
+
+
+def test_a_damaged_kept_row_is_left_out_and_never_takes_its_batch(tmp_path):
+    # Why: one damaged row (bytes that aren't zlib) must cost that one file, never the 255 others read with it
+    store, _user_files = _episode(tmp_path, [])
+    try:
+        store.update_grammar()
+        path = store.conn.execute("SELECT path FROM files").fetchone()[0]
+        assert store.grammar_arrays([path])
+        with store.conn:
+            store.conn.execute("UPDATE grammar SET hits = ? WHERE path = ?", (b"not zlib", path))
+        assert store.grammar_arrays([path, path + ".other"]) == {}
+        assert store.grammar_hits([path]) == {}
+    finally:
+        store.close()

@@ -422,7 +422,11 @@ class GrammarTally:
                 batch.append((path, place, sentences, counted, unclear, found))
         self.pending = []
         if batch:
-            self._fold(batch)
+            try:
+                self._fold(batch)
+            except Exception as e:  # a kept row that doesn't read as arrays: the batch unread, the Generate goes on
+                print(f"Warning: could not count the kept grammar: {e}")
+                self.unread += len(batch)
 
     def _fold(self, batch):
         from app.token_index import GRAMMAR_SURE, _np

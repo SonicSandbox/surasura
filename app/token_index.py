@@ -2950,8 +2950,11 @@ class Store:
                 "SELECT g.path, g.hits FROM grammar g JOIN files f ON f.path = g.path AND f.mtime = g.mtime"
                 " AND f.size = g.size WHERE g.state = ? AND g.path IN (SELECT value FROM json_each(?))",
                 (self._grammar_state(), json.dumps(list(asked)))):
-            a = np.frombuffer(zlib.decompress(blob), dtype=np.uint32)
-            k = int(a[0])
+            try:
+                a = np.frombuffer(zlib.decompress(blob), dtype=np.uint32)
+                k = int(a[0])
+            except (zlib.error, IndexError, TypeError, ValueError):
+                continue                # a damaged row: that file left out (unread), never the rest of its batch
             found = (a[1:k + 1], a[k + 1:2 * k + 2], a[2 * k + 2:])
             for p in asked[path]:
                 out[p] = found

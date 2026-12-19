@@ -902,6 +902,84 @@ def test_a_failed_estimate_shows_nothing_and_isnt_asked_again(tmp_path):
     assert arrivals.answer_number({"n_new_top": True}, False) is None
 
 
+class PressWorker(HeldWorker):
+    """`HeldWorker` that records which asks came as a press (`pressed`: `ArrivalsWorker`'s — never held for a turn)."""
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.pressed = []
+
+    def estimate(self, path, placed=(), callback=None, piece=None, pressed=False):
+        self.pressed.append((os.path.basename(path), pressed))
+        return super().estimate(path, placed, callback, piece)
+
+
+def _press_numbers(worker, tmp_path, language, plan=lambda: 1):
+    known = tmp_path / "KnownWord.json"
+    known.write_text('{"words": ["猫"]}' if language == "ja" else '{"words": ["猫", "朋友"]}', encoding="utf-8")
+    return arrivals.ArrivalNumbers(worker, language, data_path=str(tmp_path / "data"), known_file=str(known),
+                                   plan_token=plan, run=_sync, every=0.0), known
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_ukais_line_asks_its_arrival_again_once_as_a_press_and_the_rest_wait_their_turn(tmp_path, language):
+    # UKAI-FAST (Sonic 12-18: the % should be near instant): the tray's own asks are automatic — on a laptop they wait
+    # for Connect's whole mining run. An arrival Ukai's popup waits on (`figures` before its answer) is asked again as a
+    # press, once, alone: never every file again, never a second press while the first is out.
+    view = _view(window_seed.build(language=language))
+    worker = PressWorker()
+    nums, _known = _press_numbers(worker, tmp_path, language)
+    nums.want(view.arrivals)
+    assert len(worker.asked) == 10 and not any(p for _n, p in worker.pressed)     # the tray's: automatic
+    target = view.arrivals[-1].item_ids[-1]
+    assert nums.figures(target) is None                                         # not answered yet
+    assert len(worker.asked) == 11 and worker.pressed[-1][1] is True            # asked again, as a press
+    assert worker.asked[-1] == worker.asked[[i for a in view.arrivals for i in a.item_ids].index(target)]  # (the same)
+    for _ in range(3):
+        assert nums.figures(target) is None
+    assert len(worker.asked) == 11                                              # once: the press is out
+    worker.release()
+    assert nums.figures(target) is not None and target not in nums.hurried
+    assert len(worker.asked) == 11                                              # answered: nothing asked again
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_an_arrival_ukai_asks_for_before_the_view_holds_it_is_asked_as_a_press_by_the_views_ask(tmp_path, language):
+    # The downloader's file landed and Ukai asked before the reader's view came with it: nothing to ask yet (no path),
+    # but the view's own ask makes that one file a press and leaves its neighbours automatic.
+    view = _view(window_seed.build(language=language))
+    worker = PressWorker()
+    nums, _known = _press_numbers(worker, tmp_path, language)
+    nums.want(view.arrivals[1:])                                                # the view before the file landed
+    before = len(worker.asked)
+    target = view.arrivals[0].item_ids[0]
+    assert nums.figures(target) is None and len(worker.asked) == before        # not in the view: nothing to ask yet
+    nums.want(view.arrivals)                                                    # the view with it
+    again = worker.pressed[before:]
+    assert [n for n, p in again if p] == [os.path.basename(view.arrivals[0].rel_paths[0])]
+    assert not any(p for _n, p in worker.pressed[:before])
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_after_the_known_words_move_ukais_arrival_is_asked_again_as_a_press_with_the_rest(tmp_path, language):
+    # Connect mining moves the known words (its sync every few minutes): every shown file is asked again — the one Ukai
+    # waits on as a press, the rest automatic as before.
+    view = _view(window_seed.build(language=language))
+    worker = PressWorker()
+    nums, known = _press_numbers(worker, tmp_path, language)
+    nums.want(view.arrivals)
+    worker.release()
+    target = view.arrivals[1].item_ids[0]
+    assert nums.figures(target) is not None and len(worker.asked) == 10
+    time.sleep(0.02)
+    known.write_text('{"words": ["猫", "犬", "鳥"]}', encoding="utf-8")
+    assert nums.figures(target) is None
+    again = worker.pressed[10:]
+    assert len(again) == 10 and [n for n, p in again if p] == [os.path.basename(view.arrivals[1].rel_paths[0])]
+    worker.release()
+    assert nums.figures(target) is not None and nums.hurried == set()
+
+
 @pytest.mark.parametrize("language", ["ja", "zh"])
 def test_the_window_asks_each_new_files_estimate_once_and_shows_it_within_300_ms(world, language):
     # fix round (IK-2): with the window's own reader (`coalesce`, as `shell.library_for` makes it) — the number used to

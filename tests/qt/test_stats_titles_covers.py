@@ -107,6 +107,25 @@ def test_a_title_with_no_picture_wears_its_generated_cover_faded_above_its_known
     assert top_light < low_light and top_sat < low_sat, (top_sat, top_light, low_sat, low_light)
 
 
+def test_the_faded_part_is_the_same_cover_greyed_its_corners_kept(qapp):
+    # Why: the fade is the same picture greyed (the look's grayscale .85), never only dimmed: a dimmed colour cover
+    # still reads as "known"; and the greyed copy keeps the rounded corners clear (no dark square behind them)
+    from PyQt6.QtGui import QColor, QPixmap
+    from app.qt import stats_board
+    covers = stats_board.TitleCovers()
+    pix = QPixmap(20, 30)
+    pix.fill(QColor(0, 0, 0, 0))
+    from PyQt6.QtGui import QPainter
+    p = QPainter(pix)
+    p.fillRect(2, 2, 16, 26, QColor(220, 40, 60))
+    p.end()
+    grey = covers._greyed(pix).toImage()
+    inside, corner = grey.pixelColor(10, 15), grey.pixelColor(0, 0)
+    assert inside.hsvSaturationF() < 0.4 * QColor(220, 40, 60).hsvSaturationF()          # 0.85 grey: ~0.26
+    assert corner.alpha() == 0
+    assert covers._greyed(pix) is covers._greyed(pix), "made once a picture"
+
+
 def test_the_tiles_covers_are_never_asked_online(qapp, monkeypatch):
     # Why: the Stats tab only reads: a cover is the picture already on this computer, or the generated one
     from app.qt import covers as qcovers
@@ -120,7 +139,8 @@ def test_the_tiles_covers_are_never_asked_online(qapp, monkeypatch):
     assert asked and all(online is False for _ref, online in asked)
 
 
-@pytest.mark.parametrize("title,pct,words", [("夜市の味", 88.3, "88"), ("隐秘的角落", 81.0, "81"), ("繁花", 100.0, "100")])
+@pytest.mark.parametrize("title,pct,words", [("夜市の味", 88.3, "88"), ("隐秘的角落", 81.0, "81"), ("繁花", 100.0, "100"),
+                                             ("ぼっち・ざ・ろっく！", 84.6, "84")])
 def test_the_hover_names_the_title_and_its_known_pct(qapp, title, pct, words):
     # Why: no numbers under the covers: the hover is where the title and its % are read (rounded down, as the tile's)
     board = _board(qapp, [_current("h", title, pct)])
@@ -215,7 +235,7 @@ def test_open_stats_hover_a_cover_then_press_it_opens_that_title(main, monkeypat
     covers.show_titles(list(reversed(covers.rows)))
     QTest.mouseMove(covers, at + QPoint(1, 0))
     QTest.mouseClick(covers, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, at)
-    assert wait_until(lambda: page.section == "media")
+    assert wait_until(lambda: page.open_key == "media")
     media = page.sections["media"]
     assert wait_until(lambda: getattr(media, "picked", None) == covers.rows[1][0])
     page.close_section()
@@ -223,14 +243,14 @@ def test_open_stats_hover_a_cover_then_press_it_opens_that_title(main, monkeypat
     tile = page.board.tiles["media"]
     beside = QPoint(tile.width() - 4, tile.height() - 4)                     # the tile's corner, off every cover
     QTest.mouseClick(tile, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, beside)
-    assert wait_until(lambda: page.section == "media")
+    assert wait_until(lambda: page.open_key == "media")
     page.close_section()
     assert wait_until(lambda: page.board.isVisible())
     media.table.clearSelection()
     media.picked = None
     assert covers.at(gap) is None and gap.x() < covers.width()
     QTest.mouseClick(covers, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, gap)
-    assert wait_until(lambda: page.section == "media"), "a press beside the covers is the tile's"
+    assert wait_until(lambda: page.open_key == "media"), "a press beside the covers is the tile's"
     assert media.picked is None, "no title picked by a press on none"
 
 

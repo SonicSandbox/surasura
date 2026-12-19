@@ -280,11 +280,12 @@ def door_route(body, app):
     return {"item": item, "placed": seq is not None, "at": time.time()}
 
 
-def _land(held, site, video, values, rules, kept, captions=None):
+def _land(held, site, video, values, rules, kept, captions=None, send=True):
     """A video not in the library, landed as Ukai's *Send* lands it -> its item id, or None (not landed in time).
     YouTube: from page captions (`captions`, else the kept score's own cues when they came from the page: UKAI-CAPTIONS,
-    no download, no hold, no tick), else the Send's run; Netflix / Disney+: the kept score's lines
-    (`subtitles.take_in`). Raises door.RouteError with the route's words when it can't."""
+    no download, no hold, no tick), else the Send's run — only for a press (`send`: the finish is none, so it never
+    starts a download); Netflix / Disney+: the kept score's lines (`subtitles.take_in`). Raises door.RouteError with the
+    route's words when it can't."""
     from app import door
     from modules.ukai import subtitles
     title = kept.get("title") or video
@@ -292,6 +293,8 @@ def _land(held, site, video, values, rules, kept, captions=None):
         caps = captions if captions is not None else _kept_captions(kept, video)
         if caps is not None and _usable(caps, held.language):
             return _land_captions(held, video, values, caps)
+        if not send:
+            raise door.RouteError(NOT_IN, "none")
         return _land_youtube(held, video, values)
     sent = dict(kept.get("body") or {})
     if not sent.get("cues"):
@@ -516,12 +519,12 @@ def finished_route(writer, settings, window):
                     except links.Bad as e:
                         raise door.RouteError(str(e), "body", 400) from None
                 kept = SCORES.get((held.language, site, video)) or {}
-                if caps is None and not (kept.get("body") or {}).get("cues") and not (got["studied"] and site == "youtube"):
+                if caps is None and not (kept.get("body") or {}).get("cues"):
                     return {"none": True, "why": NOT_IN}
                 rules = values.get("placing_rules")
                 rules = {str(k): v for k, v in rules.items()} if hasattr(rules, "items") else {}
                 try:
-                    item = _land(held, site, video, values, rules, kept, captions=caps)
+                    item = _land(held, site, video, values, rules, kept, captions=caps, send=False)
                 except door.RouteError as e:
                     if e.kind in ("busy", "held"):
                         raise door.RouteError(e.message, "busy", 503) from None

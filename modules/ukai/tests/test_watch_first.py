@@ -279,12 +279,23 @@ def test_a_studied_netflix_title_not_in_lands_from_its_kept_score_then_is_done_a
     assert row["watched"] and row["pinned"] is not None and row["tier"] == "arrivals", row
 
 
-def test_not_in_with_no_text_is_none_and_a_refused_landing_is_none_with_why(lib, monkeypatch):
+def test_not_in_with_no_text_is_none_and_never_starts_a_download(lib, monkeypatch):
+    # a finish is no press: it lands a title only from text Surasura already has (the body's captions, the kept
+    # score's cues) — never the downloader's run (yt-dlp is a press's or Add-YouTube-videos-I-open's, behind its tick)
     monkeypatch.setattr(study, "SCORES", study.Scores())
     assert _finish(lib, "netflix", NF)[1] == {"none": True, "why": study.NOT_IN}
-    lib.settings["youtube_risk_acknowledged"] = False         # a studied YouTube video, no captions kept, no tick
+    lib.settings["youtube_risk_acknowledged"] = True          # a studied YouTube video, no captions kept, the tick given
     status, got = _finish(lib, "youtube", VIDEO)
-    assert status == 200 and got["none"] and got["why"] == youtube.TICK, got
+    assert (status, got) == (200, {"none": True, "why": study.NOT_IN}), got
+    # its score came from a download (rung 3: no cues kept in the body): still no run started
+    study.SCORES.put((lib.language, "youtube", VIDEO), {"study": True}, title=names(lib.language)[7],
+                     body={"language": lib.language, "title": names(lib.language)[7]}, source="download")
+    assert _finish(lib, "youtube", VIDEO)[1] == {"none": True, "why": study.NOT_IN}
+    # kept page cues in another language than the library's: not usable, and no run for them either
+    other = "zh" if lib.language == "ja" else "ja"
+    study.SCORES.put((lib.language, "youtube", VIDEO), {"study": True}, title=names(lib.language)[7],
+                     body={"language": other, "cues": [tuple(c) for c in lines_of(other)], "source": "page", "asr": False})
+    assert _finish(lib, "youtube", VIDEO)[1] == {"none": True, "why": study.NOT_IN}
     assert lib.started == [] and lib.jobs == []
 
 

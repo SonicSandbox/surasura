@@ -190,7 +190,7 @@ def test_ukais_youtube_links_run_on_the_windows_thread_once_paired(main, paired_
     from modules.ukai import qt_youtube, youtube
     ran = []
     monkeypatch.setattr(youtube, "refused", lambda values, hold=True: None)     # (the downloader on, its tick given)
-    monkeypatch.setattr(qt_youtube, "run", lambda win, urls, release, auto=False: ran.append(   # (auto: his own Send's)
+    monkeypatch.setattr(qt_youtube, "run", lambda win, urls, release, auto=False, captions=None: ran.append(   # (auto: his own Send's)
         (win, urls, threading.current_thread() is threading.main_thread(), auto)))
     monkeypatch.setattr(main.services, "writer", SimpleNamespace(language="ja"))
     links = {"schema": 1, "urls": ["https://www.youtube.com/watch?v=dQw4w9WgXcQ"]}

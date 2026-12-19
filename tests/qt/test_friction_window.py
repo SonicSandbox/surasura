@@ -1,11 +1,12 @@
 """FRICTION-WINDOW (Sonic 2026-12-18: "hunt and find small things like this that bog down the experience … make things
-as simple and automatic for the use case that we desire"): the library pages' small frictions, each built on the
 as simple and automatic for the use case that we desire"): the library pages' small frictions (PROVISIONAL words).
 
 - L1 a Finished row paints its % known (its figure from before the finish), with a hover saying what it counts;
 - L3 an add says *counted in a moment* while the automatic Generate is on, *on the next Generate* only while it's off;
 - L4 *See it in your journey* on an episode not in it yet hurries the keeper and says *joins your journey in a moment*
   only when a run is on its way;
+- L5 (54 b) the finish toast: *✓ {title} finished*, its cards kept, one *⏸ Leave its cards out* — no cards line at
+  all for a title with no cards (a New arrival's), and its *Why?* saying what the toast says (UXDEBT-WINDOW row 4);
 - L6 the Hours readout's *In Finished · N titles* counts finished titles, the shows partly finished named in its tip;
 - L9 a library file picked for Finished is found in the view by its path (case-blind), a whole row or its part.
 
@@ -34,6 +35,49 @@ def test_L1_a_finished_row_with_a_figure_has_a_pct_slot_before_its_date_and_one_
     assert d.fin_pct_rect(SimpleNamespace(pct=None, ks=None, title=title), cols) is None, "no figure: no slot"
     d.score = "sentences"           # the snapshot keeps no sentences: the dash's rule (never the words' % renamed)
     assert d.fin_pct_rect(with_pct, cols) is None
+
+
+# --- L5 ---------------------------------------------------------------------------------------------------------- #
+@pytest.mark.parametrize("title", ["海辺の図書室", "夜市的味道"])
+def test_L5_the_finish_toast_says_finished_and_names_its_cards_only_when_they_leave_the_order(title):
+    """54 b: *✓ {title} finished* whether its cards are kept or there are none; only *Leave them out* adds its line."""
+    assert drag.finish_words("keep").format(title=title) == f"✓ {title} finished"
+    assert drag.finish_words(None).format(title=title) == f"✓ {title} finished"          # no cards: never a cards line
+    assert drag.finish_words(None, many=True) == drag.finish_words("keep", many=True) == strings.PICKS_FINISHED
+    assert "out of your order" in drag.finish_words("out").format(title=title)
+    assert "their new cards" in drag.finish_words("out", many=True)
+    assert strings.DONE_FINISHED == strings.DRAG_FINISHED, "a finish by itself is the same toast"
+    assert "Keep" not in strings.DRAG_TAKE_OUT and strings.DRAG_TAKE_OUT.startswith("⏸")
+
+
+def _reader(cards=(), asked=(), tiers=None, mining=()):
+    from app.services import library_reader
+    r = library_reader.LibraryReader.__new__(library_reader.LibraryReader)
+    r._cards = {i: 6 for i in cards}
+    r._cards_asked = {i: (6 if i in cards else 0) for i in asked}
+    r._items = {i: {"id": i, "tier": t} for i, t in (tiers or {}).items()}
+    r.mining = lambda: set(mining)
+    return r
+
+
+def test_L5_has_cards_is_false_only_when_every_title_was_counted_with_none_or_is_a_new_arrival():
+    """The reader's rule: a counted card, a card being mined, or a title never counted (Goal's: as before L5) may
+    have cards; a title counted with none, or a New arrival (Sonic: "they have no cards anyway"), has none."""
+    assert _reader(cards={1}, asked={1, 2}).has_cards([2, 1]) is True
+    assert _reader(asked={1, 2}, tiers={1: "graduated", 2: "now"}).has_cards([1, 2]) is False
+    assert _reader(asked={1}, tiers={1: "now", 7: "goal"}).has_cards([1, 7]) is True, "never counted: may have"
+    assert _reader(tiers={7: "arrivals", 8: "arrivals"}).has_cards([7, 8]) is False, "an arrival has none"
+    assert _reader(asked={1}, mining={1}).has_cards([1]) is True, "being mined: its cards are coming"
+    assert _reader().has_cards([]) is False
+
+
+def test_L5_an_older_ask_each_time_reads_as_keep_and_the_settings_page_shows_keep():
+    from app import settings_manager
+    from app.qt import settings_catalog
+    assert settings_manager.finish_cards({"finish_cards": "ask"}) == "keep"
+    assert settings_manager.FINISH_CARDS == ("keep", "out")
+    assert settings_catalog._one({"finish_cards": "ask"}, "finish_cards", "ja") == "keep"
+    assert settings_catalog._one({"finish_cards": "out"}, "finish_cards", "zh") == "out"
 
 
 # --- L3 ---------------------------------------------------------------------------------------------------------- #

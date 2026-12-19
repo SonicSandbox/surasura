@@ -1141,6 +1141,17 @@ class LibraryReader:
         self._pn_failed = False
         return self._pn if got == self._pn else got
 
+    def has_cards(self, ids):
+        """(Any thread; at once.) FRICTION-WINDOW L5 (54 b): may any of `ids` have a card in Anki — one in the last read's
+        counts (the rows' own), one never counted yet (a Goal title's: True, as before L5; never a New arrival's: an
+        arrival has no cards), or one being mined now. False only when none can: the finish toast then says nothing of
+        cards."""
+        cards, asked, items = self._cards, self._cards_asked, self._items
+        if any(i in cards or (i not in asked and (items.get(i) or {}).get("tier") != "arrivals") for i in ids):
+            return True
+        mining = set(self.mining())
+        return any(i in mining for i in ids)
+
     def finished_figures(self):
         """(Any thread; at once.) FRICTION-WINDOW L1: {item id: (known, counted)} — what the newest Generate that counted
         each Finished item worked out (Generate never counts Finished: the figure from before its finish), the % a

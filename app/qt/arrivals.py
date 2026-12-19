@@ -2341,16 +2341,14 @@ class ArrivalsTray(motion.Overlay):
             give_place(moves, self._placed_words([arrival], name, arrival.title), ids, name)
 
     def finish(self, title, ids):
-        """To Finished (`place(…, "finished")`) and the finish toast's choice, D14 (IK-11), as Settings' *When you
-        finish something* says — W3.1a's `DragController.finish_choice`, through the arrivals' own command."""
+        """To Finished (`place(…, "finished")`) and the finish toast, *✓ {title} finished* with its Undo —
+        FRICTION-WINDOW L5 (54 b): an arrival has no cards, so no cards line and no button (`finish_choice`'s None)."""
         from app.qt import drag
         moves = self._moves()
-        how = moves.finish_how()
-        template = strings.FINISHED_OUT[strings.DRAG_FINISHED] if how == "out" else strings.DRAG_FINISHED
-        ticket = drag.Ticket(template.format(title=title), (), ids)
+        ticket = drag.Ticket(drag.finish_words(None).format(title=title), (), ids)
         if moves._give(ticket, lambda t: moves.writer.place(list(ids), "finished", label=t), toast=False) is None:
             return
-        moves.finish_choice(ticket, ids, title, how=how, anki=False)
+        moves.finish_choice(ticket, ids, title, how=None, anki=False)
 
     def all_to_finished(self):
         """*Already watched › ✓ All to Finished* (A2 behaviour 100): every watched arrival recorded, in one command, with D14's

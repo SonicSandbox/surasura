@@ -688,7 +688,8 @@ def test_L1_N7_no_menu_is_left_behind_once_it_closes(fin):
 
 
 def test_L1_IK1_the_finish_toasts_choice_says_what_finisheds_menu_says_and_never_that_anki_changed():
-    assert strings.DRAG_TAKE_OUT == strings.FIN_MENU["cards-out"][0]
+    # FRICTION-WINDOW L5 (54 b): the toast's button is the ⋯'s words behind a glyph — one name for one action
+    assert strings.DRAG_TAKE_OUT == "⏸ " + strings.FIN_MENU["cards-out"][0]
     # P4.1 L2 (TF fix 10, IK #6): the take-out now suspends in Anki, so the tips say so (W1.2: "suspended and tagged,
     # never deleted") — the action's name still never claims Anki changed
     assert "Anki" not in strings.DRAG_TAKE_OUT

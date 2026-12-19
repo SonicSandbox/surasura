@@ -60,15 +60,16 @@ def test_a_kept_program_is_read_stripped_and_a_settings_object_without_get_is_no
 
 
 # --- the finish choice --------------------------------------------------------------------------------------------- #
-@pytest.mark.parametrize("held, read", [("ask", "ask"), ("keep", "keep"), ("out", "out"), ("Keep", "ask"),
-                                        (None, "ask"), (True, "ask"), ("", "ask")])
-def test_the_finish_choice_reads_a_hand_edited_value_as_the_question(held, read):
+# FRICTION-WINDOW L5 (54 b): *Ask each time* retired — an older "ask", like any hand-edited value, reads as *Keep*
+@pytest.mark.parametrize("held, read", [("ask", "keep"), ("keep", "keep"), ("out", "out"), ("Keep", "keep"),
+                                        (None, "keep"), (True, "keep"), ("", "keep")])
+def test_the_finish_choice_reads_a_hand_edited_value_as_keep_its_cards(held, read):
     assert settings_manager.finish_cards({"finish_cards": held}) == read
 
 
-def test_the_finish_choice_defaults_to_asking_as_before_the_setting():
-    assert settings_manager.DEFAULT_SETTINGS["finish_cards"] == "ask"
-    assert settings_manager.finish_cards({}) == settings_manager.finish_cards(None) == "ask"
+def test_the_finish_choice_defaults_to_keep_its_cards():
+    assert settings_manager.DEFAULT_SETTINGS["finish_cards"] == "keep"
+    assert settings_manager.finish_cards({}) == settings_manager.finish_cards(None) == "keep"
 
 
 THREE = ("open_video", "open_book", "finish_cards")
@@ -112,7 +113,7 @@ def test_every_choice_has_its_own_tip():
     ("open_video", "program", {"open_video": "program"}),           # the program kept: only the choice
     ("open_book", "program", {"open_book": "program"}),
     ("finish_cards", "out", {"finish_cards": "out"}),
-    ("finish_cards", "keep", {"finish_cards": "keep"}),
+    ("finish_cards", "keep", {}),                                   # L5 (54 b): *Keep* is the default — nothing held
 ])
 def test_a_change_writes_only_its_choice_never_the_kept_program(row_id, new, written):
     settings = {"open_video_program": MPV, "open_book_program": CALIBRE}
@@ -123,7 +124,10 @@ def test_picking_default_keeps_the_program_and_picking_what_is_held_writes_nothi
     row = catalog.ROW["open_video"]
     assert catalog.change(row, CHOSEN, "ja", "default") == ({"open_video": "default"}, None)
     assert catalog.change(row, CHOSEN, "ja", "program") == ({}, None)
-    assert catalog.change(catalog.ROW["finish_cards"], {}, "ja", "ask") == ({}, None)
+    assert catalog.change(catalog.ROW["finish_cards"], {}, "ja", "keep") == ({}, None)
+    assert catalog.change(catalog.ROW["finish_cards"], {"finish_cards": "ask"}, "ja", "keep") == ({}, None)
+    with pytest.raises(ValueError):
+        catalog.change(catalog.ROW["finish_cards"], {}, "ja", "ask")         # retired (L5, 54 b)
     with pytest.raises(ValueError):
         catalog.change(catalog.ROW["finish_cards"], {}, "ja", "delete")      # never a choice that isn't there
 

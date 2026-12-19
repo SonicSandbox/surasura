@@ -392,7 +392,7 @@ def test_a_one_part_title_moves_whole_and_its_toast_says_so(world):
     assert win.toasts.card.base == strings.GOAL_UP_ALL.format(title=novel.title, n=1)
 
 
-def test_IK11_move_to_finished_takes_the_whole_title_and_offers_the_cards_choice(world):
+def test_IK11_move_to_finished_takes_the_whole_title_and_offers_leave_its_cards_out(world):
     seed, win, writer = world()
     sheet = open_sheet(win)
     show = two_part(win)
@@ -402,7 +402,7 @@ def test_IK11_move_to_finished_takes_the_whole_title_and_offers_the_cards_choice
 
     def labels():
         return [b.text() for b in win.toasts.card.buttons if b.isVisible()]
-    assert wait_until(lambda: {strings.DRAG_KEEP, strings.DRAG_TAKE_OUT} <= set(labels()), 5), labels()
+    assert wait_until(lambda: labels() == [strings.TOAST_UNDO, strings.DRAG_TAKE_OUT], 5), labels()   # L5: no Keep
     next(b for b in win.toasts.card.buttons if b.text() == strings.DRAG_TAKE_OUT).click()
     assert wait_until(lambda: calls(writer, "finish"), 5)
     assert calls(writer, "finish")[0][2]["keep_cards"] is False

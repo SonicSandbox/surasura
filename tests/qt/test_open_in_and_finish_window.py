@@ -109,10 +109,10 @@ def test_with_a_program_kept_the_choice_flips_alone_and_change_picks_again(qapp,
 def test_the_finish_choice_writes_its_one_key(qapp):
     page, store = make_page()
     control = _choice(page, "finish_cards")
-    assert [label for _v, label, _t in control._options] == ["Ask each time", "Keep its cards", "Leave them out"]
+    assert [label for _v, label, _t in control._options] == ["Keep its cards", "Leave them out"]    # L5 (54 b)
     assert all(tip for _v, _l, tip in control._options) and control.toolTip()
     store.calls.clear()
-    control._choose(2)
+    control._choose(1)
     assert store.calls == [({"finish_cards": "out"}, None)]
 
 

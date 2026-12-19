@@ -113,7 +113,7 @@ def test_a_book_wholly_in_this_row_or_none_found_is_asked_as_any_row(world, book
 
 
 def test_a_video_rows_remove_asks_the_store_nothing(world):
-    _seed, win, _writer, row, asked = world(_whole)
+    _seed, win, writer, row, asked = world(_whole)
     other = next(r for r in rows_of(win) if r is not row)
     win.items.menu_pick(other, "remove")
     assert wait_until(lambda: calls(writer, "remove"), 5)

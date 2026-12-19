@@ -1675,8 +1675,7 @@ def test_real_store_remove_sends_the_files_to_the_trash_and_undo_brings_them_bac
     ids = drag.ids_of(row)
     rels = [store.item(x)["rel_path"] for x in ids]
     win.items.menu_pick(row, "remove")
-    assert wait_until(lambda: _card_open(win.items), 5)
-    win.items.question.yes.click()
+    assert not _card_open(win.items), "FRICTION-WINDOW L8: one title, no question — the toast's Undo"
     assert wait_until(lambda: all(store.item(x) is None for x in ids), 5)
     data = path_utils.get_data_path("ja")
     assert not any(os.path.exists(os.path.join(data, *r.split("/"))) for r in rels)      # in the trash
@@ -2191,7 +2190,7 @@ def test_real_store_G3_same_show_as_makes_one_title_and_one_undo_makes_two(real)
     show = next(c.payload for c in _same_show(win, row).children if c.payload.key in [r.key for r in rows_of(win)])
     before = _state(store)
     win.items.menu_pick(row, "same-show", show)
-    win.items.question.yes.click()
+    assert win.items.question is None, "FRICTION-WINDOW L7: one press, the toast's Undo — no question"
     assert wait_until(lambda: {store.item(i)["work_id"] for i in drag.ids_of(row)} == {show.work_id}, 5)
     assert wait_until(lambda: win.toasts.card.message == strings.ITEM_SAME_SHOW_DONE.format(b=row.title,
                                                                                            a=show.title), 5)
@@ -2212,7 +2211,7 @@ def test_real_store_G3_same_show_as_refused_by_anilist_says_why_in_the_bar_and_c
     say = win.say
     monkeypatch.setattr(win, "say", lambda text: (said.append(text), say(text)))
     win.items.menu_pick(row, "same-show", show)
-    win.items.question.yes.click()
+    assert win.items.question is None, "FRICTION-WINDOW L7: one press, the toast's Undo — no question"
     assert wait_until(lambda: any(ls.TITLES_APART["anilist_id"] in t for t in said), 5)
     assert wait_until(lambda: not win.moves.tickets, 5)
     assert _state(store) == before
@@ -2456,7 +2455,7 @@ def test_real_store_same_show_as_a_show_elsewhere_makes_one_title_and_moves_no_f
     assert show is not None, f"{where}'s show offered"
     said = _said(win, monkeypatch)
     win.items.menu_pick(row, "same-show", show)
-    win.items.question.yes.click()
+    assert win.items.question is None, "FRICTION-WINDOW L7: one press, the toast's Undo — no question"
     assert wait_until(lambda: {store.item(i)["work_id"] for i in mine} == {other.work_id}, 5), "made one show"
     assert {i: (store.item(i)["tier"], store.item(i)["ord"], store.item(i)["piece_id"]) for i in mine} == before
     assert store._work_row(other.work_id)["title"] == name, "A keeps its name"
@@ -2478,7 +2477,7 @@ def test_real_store_same_show_in_current_is_one_call_nothing_moves_and_undo_make
     real_merge = w.merge_works
     w.merge_works = lambda *a, **k: (given.append((a, k)), real_merge(*a, **k))[1]
     win.items.menu_pick(row, "same-show", show)
-    win.items.question.yes.click()
+    assert win.items.question is None, "FRICTION-WINDOW L7: one press, the toast's Undo — no question"
     assert wait_until(lambda: {store.item(i)["work_id"] for i in mine} == {other.work_id}, 5)
     assert [g[0] for g in given] == [(other.work_id, [row.work_id])], "one call, A kept"
     assert {t: store.ids(t) for t in ("now", "soon", "goal")} == order
@@ -2502,7 +2501,7 @@ def test_real_store_same_show_the_ids_refuse_says_why_in_the_bar_and_toasts_noth
     show = next(c.payload for c in _same_show(win, row).children if c.payload.work_id == other.work_id)
     said = _said(win, monkeypatch)
     win.items.menu_pick(row, "same-show", show)
-    win.items.question.yes.click()
+    assert win.items.question is None, "FRICTION-WINDOW L7: one press, the toast's Undo — no question"
     assert wait_until(lambda: any(ls.TITLES_APART["anilist_id"] in t for t in said), 5), said
     assert wait_until(lambda: not win.moves.tickets, 5)
     settle(200)
@@ -2668,8 +2667,7 @@ def test_B4_the_removes_toast_names_removed_and_its_door_opens_the_list(world):
     _seed, win, writer = world()
     row = rows_of(win)[4]
     win.items.menu_pick(row, "remove")
-    assert wait_until(lambda: _card_open(win.items), 5)
-    win.items.question.yes.click()
+    assert not _card_open(win.items), "FRICTION-WINDOW L8: one title, no question — the toast's Undo"
     assert wait_until(lambda: win.toasts.card.message == strings.ITEM_REMOVED.format(title=row.title), 5)
     assert "in Removed for 30 days" in win.toasts.card.message
     door = next(b for b in win.toasts.card.buttons if b.isVisibleTo(win.toasts.card)

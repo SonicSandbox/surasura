@@ -16,8 +16,8 @@ for Current's list — W3.2's tray and Goal sheet feed the same one through `beg
   (`app/services/moves.py`, its own thread: nothing here writes the store): in the list → `move` beside its painted
   neighbour (`placement`); the Soon well → `move(…, "soon")` (after the Soon line); the Goal well → Goal's end
   (`end=True`, read by the writer when it saves); the Finished well or the Finished tab → `set_tier(…, "graduated")`,
-  the toast *X finished · its cards stay put* with *Keep* / *Leave its new cards out of your order* (live: the store's
-  `finish`). A split's first part and hato's mix leave the Finished well unlit (its tip says why) and ⋯ leaves Finished
+  the toast *✓ X finished* with *⏸ Leave its cards out* (FRICTION-WINDOW L5: no button, and no cards line, for a
+  title with no cards; live: the store's `finish`). A split's first part and hato's mix leave the Finished well unlit (its tip says why) and ⋯ leaves Finished
   out. **The numbers at the drop** come from the writer's `Numbers.after_move`, before its first write, through the
   reader.
 - **Undo**: every move toast's *Undo*, and Ctrl+Z (the newest change, as the writer reaches it); *Can't undo — that
@@ -1154,6 +1154,14 @@ def mines_why(lines, place):
     return causes.Cause(strings.WHY_MINES, None, "cards")
 
 
+def finish_words(how, many=False):
+    """The finish toast's words (a template with `{title}`), FRICTION-WINDOW L5: *✓ {title} finished*; with *Leave them
+    out* (`how` "out") it says its new cards are out. `how` None (no cards): never a cards line."""
+    if how == "out":
+        return strings.PICKS_FINISHED_OUT if many else strings.FINISHED_OUT
+    return strings.PICKS_FINISHED if many else strings.DRAG_FINISHED
+
+
 def done_why(kind):
     """L6.3's cause (help cards §5.2): what the last Done did more than the press said — a fixed rule, no time."""
     from app.services import causes
@@ -2273,18 +2281,15 @@ class DragController(QObject):
         else:
             self._finish(d.title, d.ids, keys)
 
-    def _finish(self, title, ids, keys=(), many=False, text=None, why=None):
+    def _finish(self, title, ids, keys=(), many=False, done=False):
         """To Finished: `set_tier(…, "graduated")`, and its toast's choice (D14) as Settings' *When you finish
-        something* says (`finish_choice`). `text`: the toast's words (a template with `{title}`; L6.3's for a finish by
-        itself). finish-pending: the drop and *Leave its new cards out* each a press until the host's re-order for it
-        lands (Anki moves in the host's next job, as for a watched mark — Haya-FN; the Generate runs after: the bar's
-        arc — the row has left this list)."""
-        how = self.finish_how()
-        template = text or (strings.PICKS_FINISHED if many else strings.DRAG_FINISHED)
-        if how == "out":
-            template = strings.FINISHED_OUT.get(template, template)
-        ticket = Ticket(template.format(title=title), keys, ids)
-        ticket.why = why
+        something* says (`finish_choice`). `done`: L6.3's finish by itself (its toast's *Why?*, saying what the toast
+        says: UXDEBT-WINDOW row 4). finish-pending: the drop and *Leave its cards out* each a press until the host's
+        re-order for it lands (Anki moves in the host's next job, as for a watched mark — Haya-FN; the Generate runs
+        after: the bar's arc — the row has left this list)."""
+        how = self.finish_how() if self.has_cards(ids) else None
+        ticket = Ticket(finish_words(how, many).format(title=title), keys, ids)
+        ticket.why = done_why({"out": "finish_out", None: "finish_bare"}.get(how, "finish")) if done else None
         if self._give(ticket, lambda t: self.writer.set_tier(list(ids), FINISHED, label=t), toast=False,
                       anki=on_bar) is None:
             return None
@@ -2293,32 +2298,38 @@ class DragController(QObject):
         self.finish_choice(ticket, ids, title, keys, many=many, how=how)
         return ticket
 
+    def has_cards(self, ids):
+        """FRICTION-WINDOW L5: any of `ids` with a card in Anki or being mined (the reader's `has_cards`); no reader
+        that says: True (the cards' choice, as before)."""
+        ask = getattr(self.reader, "has_cards", None)
+        return True if ask is None else ask(ids)
+
     def finish_how(self):
-        """Settings' *When you finish something* now (`settings_manager.finish_cards`): "ask", "keep" or "out"."""
+        """Settings' *When you finish something* now (`settings_manager.finish_cards`): "keep" or "out"."""
         services = getattr(self.win, "services", None)
         return settings_manager.finish_cards(services.settings.get() if services is not None else None)
 
     def finish_choice(self, ticket, ids, title, keys=(), many=False, how=None, anki=True):
         """The finish toast for `ticket`, the drop to Finished (D14), as *When you finish something* says (`how`, read
-        when the drop was made): "ask" — *Keep* or *Leave its new cards out of your order*, each written as
-        `set_finished` (live, never greyed); "keep" — no question; "out" — its new cards left out with the drop, linked
-        to it (`follows`: the toast's one Undo takes both back). `anki`: the choice's Anki half a press on the bar
-        (the arrivals' own finish has none)."""
-        def choose(keep, toast=None, rides=False):
+        when the drop was made; FRICTION-WINDOW L5, 54 b): "keep" — its cards kept, and one button, *⏸ Leave its cards
+        out*, written as `set_finished` (live, never greyed); "out" — its new cards left out with the drop, linked to
+        it (`follows`: the toast's one Undo takes both back); None — a title with no cards: the toast alone, nothing
+        asked or written of cards. `anki`: the choice's Anki half a press on the bar (the arrivals' own finish has
+        none)."""
+        def leave_out(toast=True, rides=False):
             choice = Ticket((strings.PICKS_TAKEN_OUT if many else strings.DRAG_TAKEN_OUT).format(title=title), keys,
                             ids)
             choice.follows = ticket
             choice.rides = rides
-            self._give(choice, lambda t: self._set_finished(list(ids), keep, t, ticket),
-                       toast=not keep if toast is None else toast, anki=None if keep or not anki else on_bar)
-        how = how or self.finish_how()
-        if how == "ask":
-            self._toast(ticket, buttons=[(strings.DRAG_KEEP, strings.DRAG_KEEP_TIP, lambda: choose(True)),
-                                         (strings.DRAG_TAKE_OUT, strings.DRAG_TAKE_OUT_TIP, lambda: choose(False))])
+            self._give(choice, lambda t: self._set_finished(list(ids), False, t, ticket), toast=toast,
+                       anki=on_bar if anki else None)
+        if how == "keep":
+            self._toast(ticket, buttons=[(strings.PICKS_TAKE_OUT if many else strings.DRAG_TAKE_OUT,
+                                          strings.DRAG_TAKE_OUT_TIP, leave_out)])
             return
         self._toast(ticket)                          # the drop's toast: its Undo takes the choice back too (AD-6)
         if how == "out":                             # one finish to the learner: Ctrl+Z takes both back too (`undo`)
-            choose(False, toast=False, rides=True)
+            leave_out(toast=False, rides=True)
 
     def _set_finished(self, ids, keep, label, follows):
         """The Finished toast's choice, linked to the drop's change (`follows=`: the drop's Undo then undoes both). Chosen
@@ -3116,23 +3127,22 @@ class DragController(QObject):
         self._hints().last = self._hints().clock()   # (a hint shown: the next one waits its minute)
     # --- end W-1
 
-    def to_finished(self, row, text=None):
-        """*Move to Finished* (the finish toast, ⋯): the row leaves Current at once; the Finished toast (`text`: L6.3's
-        own words for a finish by itself, a template with `{title}`)."""
+    def to_finished(self, row, done=False):
+        """*Move to Finished* (the finish toast, ⋯): the row leaves Current at once; the Finished toast (`done`: L6.3's
+        finish by itself, its *Why?*)."""
         if self.refused() is not None:
             return
         base = self.base()
         if base is not None and any(r.key == row.key for r in base.rows):
             self._ahead(without(base, row.key, FINISHED), gone=(row.key, FINISHED))
-        self._finish(row.title, ids_of(row), (row.key,), text=text,
-                     why=done_why("finish") if text == strings.DONE_FINISHED else None)
+        self._finish(row.title, ids_of(row), (row.key,), done=done)
 
     def _by_itself(self, row, verdict):
         """L6.3: what Surasura does by itself once every file of `row` is watched (`when_done`'s "finish" or "join"),
         through the paths a hand would take — the Finish path (D14's *Keep* / *Leave out*, its Anki half after its
         Generate) or the store's join (one command). Its toast's Undo takes back that move; the ✓ stays."""
         if verdict[0] == "finish":
-            self.to_finished(row, text=strings.DONE_FINISHED)        # (a template: `_finish` formats it)
+            self.to_finished(row, done=True)
             return
         _kind, pieces, ahead, ids, line = verdict
         text = (strings.DONE_JOINED if ahead else strings.DONE_CAME_UP).format(line=line)   # ahead: a Current part

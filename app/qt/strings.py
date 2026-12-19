@@ -48,7 +48,7 @@ FIN_MENU = {
     "cards": ("Its {n} cards in Anki", "What happens to its new cards"),
     "cards-none": ("Its cards in Anki", "What happens to its new cards"),
     # P4.1 L2 (TF fix 10, IK #6; W1.2: "unstudied cards suspended and tagged, never deleted"): what Anki sees
-    "cards-out": ("Leave its new cards out of your order",
+    "cards-out": ("Leave its cards out",                 # FRICTION-WINDOW L5 (54 b): the finish toast's words
                   "Its new cards leave your order: suspended in Anki and tagged, never deleted. Put back brings them "
                   "back"),
     "cards-in": ("Put them back in the order", "Its new cards come back into your order, unsuspended in Anki"),
@@ -866,10 +866,11 @@ DRAG_PLACED_MINES = "{title} placed at #{n} · it mines itself"
 DRAG_SOON = "{title} → Soon"                     # FRICTION-WINDOW L11 (PROVISIONAL): no store count, no "#n"
 DRAG_SOON_SHOW = "{title} → Soon · with its show"     # Kura-SO: once saved in its show's episode order (never "#n")
 DRAG_GOAL = "{title} moved to Goal · its cards keep their place"
-DRAG_FINISHED = "{title} finished · its cards stay put"
-DRAG_KEEP = "Keep"
-DRAG_KEEP_TIP = "Keep its new cards in your order, as they are"
-DRAG_TAKE_OUT = "Leave its new cards out of your order"      # IK-1: Finished's ⋯ words, one name for one action
+# FRICTION-WINDOW L5 (54 b, Sonic 2026-12-18 "I would streamline this"): *✓ {title} finished*, its cards kept; one
+# button, *⏸ Leave its cards out* — none, and no cards line, when the title has no cards (a New arrivals title)
+DRAG_FINISHED = "✓ {title} finished"
+DRAG_TAKE_OUT = "⏸ " + FIN_MENU["cards-out"][0]              # IK-1: Finished's ⋯ words, one name for one action
+PICKS_TAKE_OUT = "⏸ Leave their cards out"                   # (many picks: PROVISIONAL)
 # P4.1 L2 (TF fix 10, IK #6)
 DRAG_TAKE_OUT_TIP = "Its new cards: suspended in Anki and tagged, never deleted. Undo brings them back."
 DRAG_TAKEN_OUT = "{title}: its new cards are out of your order"
@@ -925,12 +926,15 @@ DONE_WHY_ASKING = "Still asking AniList whether it's airing"     # alpha 9 #JNFJ
 DONE_MOVE_FINISHED = "Move to Finished"
 DONE_MOVE_FINISHED_TIP = "Move it to Finished: a record of what you've worked through"
 # L6.3: what the last file's Done does by itself (its toast's Undo takes it back; the ✓ stays)
-DONE_FINISHED = "✓ {title} finished · its cards stay put"
+DONE_FINISHED = DRAG_FINISHED                      # (the same toast: FRICTION-WINDOW L5)
 DONE_JOINED = "✓ Joined to {line}"                 # a split's part, onto its next part in Current
 DONE_CAME_UP = "✓ {line} came up from Goal"        # its next part, up from Goal after it
 # Help cards (spec §5.2): the *Why?* of a toast for what Surasura did more than the press said — fixed rules, no time
 WHY_DONE = {
     "finish": "Last episode watched: the show moves to Finished. Its cards stay.",
+    # UXDEBT-WINDOW row 4: the Why? says what the toast says — *Leave them out*'s, and a title with no cards' (L5)
+    "finish_out": "Last episode watched: the show moves to Finished. Its new cards leave your order.",
+    "finish_bare": "Last episode watched: the show moves to Finished.",
     "joined": "A watched part of a split show joins its next part.",
     "came_up": "Its next part comes up from Goal after it",
 }
@@ -972,15 +976,14 @@ TRAY_CLOSE = "✕"
 TRAY_CLOSE_NAME = "Close"
 TRAY_CLOSE_TIP = "Close the tray (Esc, Back or a click outside close it too)"
 TRAY_ALL_FINISHED = "✓ All to Finished"
-TRAY_ALL_FINISHED_TIP = "Record every watched arrival as finished\n• Then choose about their cards."
+TRAY_ALL_FINISHED_TIP = "Record every watched arrival as finished"     # (an arrival has no cards: L5, no choice)
 TRAY_ALL_TITLES = "{n} watched titles"
 TRAY_MINE_TOO = "Mine them too"
 TRAY_MINE_TOO_TIP = "Make cards from the already-watched arrivals as well"
 TRAY_ICON = {
     "top": ("Top", "Top · Add to the top of Current, the next thing you watch or read\n• An episode of a show "
                    "already there joins it in episode order"),           # Kura-EO (PROVISIONAL)
-    "finished": ("Finished", "Finished · Record it as finished: you've watched it already\n• Then choose whether its "
-                             "new cards stay"),
+    "finished": ("Finished", "Finished · Record it as finished: you've watched it already"),
 }
 TRAY_MORE_NAME = "More"
 TRAY_MORE_TIP = "More · Place it elsewhere, open its folder, or remove it"
@@ -2499,15 +2502,12 @@ PICKS_DONE = {                                                       # the show'
     "soon": "{title} → Soon",
     "goal": "{title} moved to Goal",
 }
-PICKS_FINISHED = "{title} finished · their cards stay put"
+PICKS_FINISHED = "✓ {title} finished"
 PICKS_TAKEN_OUT = "{title}: their new cards are out of your order"
-# Settings' *When you finish something* = *Leave them out*: the finish toast says so, no question (its Undo takes both
-# back) — each finish toast's words and their *out* twin (`DragController._finish`)
-FINISHED_OUT = {
-    DRAG_FINISHED: "{title} finished · its new cards are out of your order",
-    PICKS_FINISHED: "{title} finished · their new cards are out of your order",
-    DONE_FINISHED: "✓ {title} finished · its new cards are out of your order",
-}
+# Settings' *When you finish something* = *Leave them out*: the finish toast says so, no button (its Undo takes both
+# back) — one title's, many picks' (`DragController._finish`)
+FINISHED_OUT = "✓ {title} finished · its new cards are out of your order"
+PICKS_FINISHED_OUT = "✓ {title} finished · their new cards are out of your order"
 PICKS_REMOVE_ASK = "Remove {title}?"
 PICKS_REMOVE_BODY = "Their {n} files go to the trash for 30 days. Undo puts them back where they were."
 PICKS_REMOVE_YES = "Remove {n} files"

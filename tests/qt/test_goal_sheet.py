@@ -22,7 +22,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
 from app import theme
-from app.qt import freeze, goal_sheet, motion, strings, windows
+from app.qt import confirm, freeze, goal_sheet, motion, strings, windows
 from app.services import view_rows as vr
 from tests.fixtures import window_seed
 from tests.qt.conftest import wait_until
@@ -216,7 +216,8 @@ def test_G1_a_click_outside_closes_it_but_the_sheet_its_menu_and_the_remove_ques
     act = next(a for a in menu.actions() if a.text() == strings.GOAL_MENU_ITEMS["folder"][0])
     QTest.mouseClick(menu, LEFT, pos=menu.actionGeometry(act).center())                      # its ⋯ menu
     assert wait_until(lambda: opened, 5) and sheet.isVisible()                    # (opened on a worker, round 8)
-    card = sheet.ask_remove(tile.work)
+    sheet.picks = set(list(sheet.tiles)[:2])          # (FRICTION-WINDOW L8: one tile asks nothing; many picks still ask)
+    card = sheet.send_picks("remove")
     QTest.mouseClick(card.scrim, LEFT, pos=QPoint(5, 5))                                       # the question's room: No
     assert card.answer is False and sheet.isVisible() and calls(writer, "remove") == []
     QTest.mouseClick(win.header, LEFT, pos=QPoint(win.header.width() // 2, 10))               # elsewhere: closed
@@ -432,14 +433,14 @@ def test_open_its_folder_opens_the_titles_folder_in_the_data_folder(world, monke
     assert calls(writer) == []
 
 
-def test_remove_asks_naming_the_count_then_trashes_every_file_and_its_toast_undoes_it(world):
+def test_L8_one_tiles_remove_asks_nothing_then_trashes_every_file_and_its_toast_undoes_it(world):
+    """FRICTION-WINDOW L8 (as Current's one title): *Remove…* on one tile is one press — every file of it to the trash,
+    the toast naming the count, its Undo."""
     seed, win, writer = world()
     sheet = open_sheet(win)
     book = goal_view(win).works[2]
-    card = sheet.ask_remove(book)
-    assert card.yes.text() == strings.GOAL_REMOVE_YES.format(n=6) and "6 files" in card.body.text()
-    assert card.default is card.no                                     # removing: Cancel is the default
-    card.yes.click()
+    sheet.pick(book, "remove")
+    assert sheet.question is None and not win.findChildren(confirm.Confirm)
     op = calls(writer, "remove")[0]
     assert op[1] == list(book.item_ids)
     assert win.toasts.card.base == strings.GOAL_REMOVED.format(title=book.title, n=6)
@@ -591,7 +592,7 @@ def test_real_store_remove_sends_the_files_to_the_trash_and_undo_brings_them_bac
     ids = list(tile.item_ids)
     paths = [os.path.join(store.data_dir, *store.item(i)["rel_path"].split("/")) for i in ids]
     assert all(os.path.exists(p) for p in paths)
-    sheet.ask_remove(tile).yes.click()
+    sheet.pick(tile, "remove")                                          # one press (L8)
     assert wait_until(lambda: writer.pending() == 0 and not any(os.path.exists(p) for p in paths), 10)
     assert not [i for i in store.ids("goal") if i in ids]
     assert wait_until(lambda: writer.can_undo() and not win.moves.tickets, 5)
@@ -644,7 +645,7 @@ def test_B4_a_goal_removes_toast_carries_the_removed_door(world):
     seed, win, writer = world()
     sheet = open_sheet(win)
     book = goal_view(win).works[2]
-    sheet.ask_remove(book).yes.click()
+    sheet.pick(book, "remove")                                          # one press (L8)
     card = win.toasts.card
     assert card.base == strings.GOAL_REMOVED.format(title=book.title, n=6) and "in Removed" in card.base
     door = next(b for b in card.buttons if b.isVisibleTo(card) and b.text() == strings.REMOVED_TOAST_OPEN)

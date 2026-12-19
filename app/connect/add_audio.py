@@ -79,9 +79,10 @@ def place(sentence, form, found):
     """The cue a card's clip is cut from -> a Cue, or None (unheard). Across the WHOLE book (review A1 S1: an earlier
     short line inside the sentence never wins over the sentence's own cue): the one cue that IS the sentence; else,
     unless its own cues in a row say it whole, the one cue holding it whole (MIN_CHARS or longer); else, of the cues
-    inside it (MIN_CHARS or longer each: the sentence said over several cues) — only those of its cues in a row when
-    they say it whole (LINEUP-NEAREST, `lineup._near`: never another line's cue that only sits inside the sentence, a
-    name said alone chapters before) —, the one holding `form` (any of them when `form` is None) — two answers at any
+    inside it (MIN_CHARS or longer each: the sentence said over several cues) — only its cues in a row when they say
+    it whole (LINEUP-NEAREST, `lineup._near`: never another line's cue that only sits inside the sentence, a name said
+    alone chapters before), and then every one of them, short ones too (LINEUP-CUT: the cues its ▶ plays) —, the one
+    holding `form` (any of them when `form` is None), its long cues first (`lineup._holding`) — two answers at any
     step is no answer (B-14), never a guess. `found`: the book's cues, or their `Book` (built once a book: a caller placing many
     cards passes it)."""
     from app.connect import lineup
@@ -98,9 +99,10 @@ def place(sentence, form, found):
     if held is not None:
         return None if held[1] else book.found[held[0]]
     hold = lineup.clean(form) if form else ""
-    inside = [k for p in near for k in p[2]] if whole else book.inside(want)
-    hits = [k for k in inside if not hold or hold in book.found[k].text]
-    return book.found[hits[0]] if len(hits) == 1 else None
+    # (LINEUP-CUT: the cues its ▶ plays, any length — each cue once, should two places share one)
+    inside = {id(c): c for p in near for c in lineup._stretch(book, p)}.values() if whole else \
+        [book.found[k] for k in sorted(book.inside(want))]
+    return lineup._holding(list(inside), hold)
 
 
 def book_items(store, epub, earlier=True):

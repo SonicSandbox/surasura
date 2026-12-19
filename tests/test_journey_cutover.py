@@ -405,7 +405,7 @@ def test_the_journey_reads_the_counts_table_of_this_run_else_the_plans_stream(tm
                                    "zen-focus", "default", "modern-light"])
 def test_every_look_a_saved_zen_one_too_writes_the_v3_page(theme, tmp_path):
     # J-RETIRE (Sonic 2026-11-23): no look picks another page — a saved Zen look is Night, the page's default, read
-    # from settings.json as it is; Zen's template is gone, the preview's stays
+    # from settings.json as it is; Zen's template is gone, and the old page's too (WEBAPP-RETIRE, 3.0.29)
     from app import settings_manager
     results, patches = _empty_results(tmp_path)
     saved = dict(settings_manager.DEFAULT_SETTINGS, theme=theme)
@@ -416,7 +416,7 @@ def test_every_look_a_saved_zen_one_too_writes_the_v3_page(theme, tmp_path):
     assert head["lang"] == "ja" and "let globalData" not in html
     assert head["settings"]["theme"] == ("light" if theme in ("Modern Light", "modern-light") else "night")
     assert not os.path.exists(os.path.join(REPO, "templates", "zen_app.html"))
-    assert os.path.exists(os.path.join(REPO, "templates", "web_app.html")), "the YouTube preview's page stays"
+    assert not os.path.exists(os.path.join(REPO, "templates", "web_app.html"))
 
 
 def test_an_empty_results_folder_still_writes_the_page_its_empty_state_never_an_error(tmp_path):

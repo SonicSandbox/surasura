@@ -387,6 +387,56 @@ def test_a_phrase_the_dictionary_spells_in_a_potential_keeps_that_name(tokenizer
     assert named == [("手間が省ける", "手間が省け"), ("顔を出す", "顔を出せ")]
 
 
+# The shipped rows (app/phrase_data.py) of set phrases JMdict spells in a godan verb's imperative, and two that end
+# so without one: 万全を期す (期する written shorter) and 手間が省ける (spelled in the potential itself); and 顔を出す,
+# spelled in its dictionary form (no form of its own: any form of it is a use).
+IMPERATIVES = [
+    ["安らか|だ|眠る", "ヤスラカ|ダ|ネムル", "cgc", "安らかに眠れ", "ヤスラカニネムレ", 0, 0],
+    ["彼方|行く", "アチラ|イク", "cc", "あっち行け", "アッチイケ", 0, 0],
+    ["急ぐ|ば|回る", "イソグ|バ|マワル", "cgc", "急がば回れ", "イソガバマワレ", 0, 0],
+    ["元気|出す", "ゲンキ|ダス", "cc", "元気出せよ", "ゲンキダセヨ", 0, 0],
+    ["善|は|急ぐ", "ゼン|ハ|イソグ", "cgc", "善は急げ", "ゼンハイソゲ", 0, 0],
+    ["万全|を|期する", "バンゼン|ヲ|キスル", "cgc", "万全を期す", "バンゼンヲキス", 0, 0],
+    ["手間|が|省く", "テマ|ガ|ハブク", "cgc", "手間が省ける", "テマガハブケル", 0, 0],
+    ["顔|を|出す", "カオ|ヲ|ダス", "cgc", "顔を出す", "カオヲダス", 0, 0],
+]
+
+
+@pytest.mark.parametrize("text", [
+    "今夜は安らかに眠れるかな。",          # 'can I sleep peacefully tonight?' — never 'rest in peace'
+    "安らかに眠れるよう、毎晩祈っている。",  # the potential before よう
+    "あっち行けるかな。",                  # 'can I go over there?' — never 'go away'
+    "善は急げるものじゃない。",            # any phrase in the imperative, not only those two
+])
+def test_a_potential_in_its_own_dictionary_form_is_no_use_of_a_phrase_in_the_imperative(tokenizer, text):
+    """A set phrase JMdict spells in a godan verb's imperative (安らかに眠れ 'rest in peace', あっち行け 'go away',
+    善は急げ) is no use where the text says that verb's potential in the potential's own dictionary form (眠れる 'can
+    sleep', 行ける 'can go'): the potential's dictionary form is the imperative + る, never a shorter spelling of it
+    (MATCHER_VERSION 11). Before, these lines counted as the phrase, named 安らかに眠る."""
+    assert _found(phrases.PhraseSet(IMPERATIVES), tokenizer, text) == []
+
+
+@pytest.mark.parametrize("text, found", [
+    ("どうか安らかに眠れ。", [("安らかだ眠る", "安らかに眠れ")]),           # the imperative itself
+    ("あっち行け！", [("彼方行く", "あっち行け")]),
+    ("急がば回れだ。", [("急ぐば回る", "急がば回れ")]),          # the tagger reads 回れ as 回れる's stem: still a use
+    ("元気出せよ、すぐ着くから。", [("元気出す", "元気出せよ")]),  # 出せよ read as 出せる's: still a use
+    ("夜も安らかに眠れない。", [("安らかだ眠る", "安らかに眠れ")]),      # the potential's other forms: as before
+    ("あの子もやっと安らかに眠れます。", [("安らかだ眠る", "安らかに眠れ")]),
+    ("万全を期する。", [("万全を期する", "万全を期する")]),       # a word only written shorter: as before
+    ("これで手間が省ける。", [("手間が省く", "手間が省ける")]),    # spelled in the potential itself: as before
+    ("明日なら顔を出せる。", [("顔を出す", "顔を出せる")]),        # no form of its own: its potential is a use
+])
+def test_imperatives_the_tagger_reads_as_potentials_and_the_potentials_other_forms_still_count(tokenizer, text,
+                                                                                                 found):
+    """Only the potential's own dictionary form leaves: the imperative, an imperative the tagger reads as a
+    potential's stem (急がば回れ, 元気出せよ: UniDic's dictionary form 回れる, 出せる), the potential's other forms
+    (眠れない, 眠れます — named as written, as before: Sonic's V1, 2026-12-18), 万全を期す's longer spelling and a
+    phrase spelled in the potential (手間が省ける) all count as they did — and a phrase spelled in its dictionary form
+    (顔を出す) has no form of its own: its potential, 顔を出せる 'can show up', is a use as before."""
+    assert _found(phrases.PhraseSet(IMPERATIVES), tokenizer, text) == found
+
+
 def test_tally_and_table_count_what_the_list_counts():
     """One file's tally: each phrase's uses and spellings, and the uses its bound words give it; the table sums them
     under the rows' own keys, with the dictionary's spelling among the spellings."""

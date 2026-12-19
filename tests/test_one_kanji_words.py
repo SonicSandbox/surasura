@@ -14,7 +14,6 @@ Real Japanese, made-up sentences; the app's own tokenizer, table and token store
 
 import json
 import os
-import re
 from collections import Counter
 from pathlib import Path
 from unittest.mock import patch
@@ -24,7 +23,7 @@ import pytest
 
 from app import analyzer, phrases, sentence_corpus, token_index
 
-TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "templates", "web_app.html")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 
@@ -345,28 +344,15 @@ def test_a_phrase_waits_for_a_one_kanji_word_the_list_offers_and_never_for_one_i
 
 # --- the report and Settings ------------------------------------------------------------------------------------- #
 # The old journey page's per-file line (each file's words not on the list, the analyzer's tally carried with the file)
-# retired with it (J-RETIRE, 2026-11-23): the journey page shows no *not on your list* (J-CUT listed it for Sonic).
-# The YouTube preview's page (web_app.html) keeps the line's code, below.
-
-
-def test_the_per_file_line_is_the_reports_own_style_and_dictionary_extensions_read_only_the_words():
-    """The YouTube preview's page (web_app.html): one small line under the file's comprehension bar, as "already in
-    Anki" is: the words as text (Yomitan can look one up to make a card), the label, the counts and the dots drawn by
-    CSS (hidden from dictionary extensions), a plain-language hover; a completed file shows it too."""
-    with open(TEMPLATE, encoding="utf-8") as f:
-        html = f.read()
-    assert "function createUnlistedLine(unlisted)" in html and ".unlisted-line {" in html
-    assert 'data-content="Also in this file, not on your list:" ' in html
-    assert 'class="hidden-content unlisted-count"' in html and "migaku_ignore data-yomichan-ignore" in html
-    assert "createUnlistedLine(unlisted)" in html and 'createUnlistedLine(stats["Not On List"])' in html
-    assert "fileData.unlisted" in html
+# retired with it (J-RETIRE, 2026-11-23): the journey page shows no *not on your list* (J-CUT listed it for Sonic); the
+# old page's last copy, the YouTube preview's, retired with WEBAPP-RETIRE (3.0.29).
 
 
 def test_the_setting_keeps_its_key_and_says_what_it_does():
     """Settings keeps exclude_single (on by default) under its new name and tooltip; the Rarity slider follows it."""
     from app import settings_manager
     assert settings_manager.DEFAULT_SETTINGS["exclude_single"] is True
-    source = Path(TEMPLATE).parent.parent.joinpath("app", "main.py").read_text(encoding="utf-8")
+    source = Path(ROOT).joinpath("app", "main.py").read_text(encoding="utf-8")
     assert 'text="List one-kanji words only when they\'re dictionary words"' in source
     assert ('"Particles and endings (は, た) and pieces of names or made-up terms stay off your list. "\n'
             '                            "Words like 手, 目 and 顔 are listed."') in source

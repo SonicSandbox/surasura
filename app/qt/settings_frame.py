@@ -112,12 +112,13 @@ class SwitchTab(QPushButton):
 
 class ActLead(QWidget):
     """An act's lead: a small aquamarine gem (`SUITE["surasura"]`), the act's name in caps, then a groove to the
-    column's edge. No band, no colour, no summary."""
+    column's edge. No band, no colour, no summary. `words`: a lead of its own instead of an act's (the getting-ready
+    slab's version, FIRST-START)."""
 
-    def __init__(self, act, parent=None):
+    def __init__(self, act, parent=None, words=None):
         super().__init__(parent)
         self.act = act
-        self.words = S.HEADS[act]
+        self.words = words or S.HEADS[act]
         self.setAccessibleName(self.words)
         self.setAttribute(Qt.WidgetAttribute.WA_StaticContents, True)
 

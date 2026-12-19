@@ -248,7 +248,7 @@ def test_under_v3_journey_page_is_the_shelfs_chapter_before_app_and_the_old_rows
     assert catalog.ROW["sentences_per_word"].section == "line"
     assert catalog.ROW["sentences_per_word"].keys == ("logic.context.max_contexts",)
     for key in ("logic.inline_completed_files", "logic.hide_audio_button", "show_words_per_day"):
-        assert "YouTube preview" in catalog.NOT_SHOWN[key] or "old page" in catalog.NOT_SHOWN[key], key
+        assert "old page" in catalog.NOT_SHOWN[key], key
 
 
 def test_zen_is_gone_from_settings_whole_and_a_saved_zen_look_shows_as_night():

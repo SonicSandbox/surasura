@@ -345,17 +345,24 @@ def test_make_its_cards_never_places_a_removed_video_and_a_youtube_video_lands_a
     runs = links.LinkRuns()
     monkeypatch.setattr(study, "SEND", {"start": lambda urls, release: (started.append(urls), release()),
                                         "runs": runs})
-    monkeypatch.setattr(links, "refused", lambda v: None)
+    monkeypatch.setattr(links, "refused", lambda v, hold=True: None)
+    monkeypatch.setattr(links, "hold_mark", lambda: None)
     monkeypatch.setattr(stats, "item_of", lambda _s, site, video: 12 if (site, video) == ("youtube", YT) else None)
     held.opener.handle, held.opener.close = (lambda: object()), (lambda: None)
     held.place = lambda ids, where, label=None: placed.append((ids, where)) or 1
     got = study.door_route({"site": "youtube", "video": YT}, app)
     assert started == [[f"https://www.youtube.com/watch?v={YT}"]] and got["item"] == 12 and got["placed"]
     assert placed == [([12], "top")]
-    monkeypatch.setattr(links, "refused", lambda v: links.TICK)          # no risk tick: refused as the Send is
+    monkeypatch.setattr(links, "refused", lambda v, hold=True: links.TICK)   # no risk tick: refused as the Send is
     with pytest.raises(door.RouteError) as e:
         study.door_route({"site": "youtube", "video": YT}, app)
     assert e.value.kind == "risk" and len(started) == 1
+    monkeypatch.setattr(links, "refused", lambda v, hold=True: None)
+    monkeypatch.setattr(links, "hold_mark", lambda: {"until": 1.0, "tip": "YouTube says wait: in by itself after 19:32"})
+    with pytest.raises(door.RouteError) as e:                           # the hold: its few words (FRICTION-UKAI)
+        study.door_route({"site": "youtube", "video": YT}, app)
+    assert (e.value.kind, e.value.message) == ("held", "YouTube says wait: in by itself after 19:32")
+    assert len(started) == 1
 
 
 def test_the_score_is_the_arrivals_estimate_and_after_send_the_arrivals_line_shows_the_same(run, at, tray, scored):

@@ -173,6 +173,54 @@ def test_an_automatic_add_is_one_watch_link_handed_to_the_window_as_automatic(li
     assert [(u, a) for u, _r, a in lib.started] == [([WATCH], (True,)), ([WATCH.replace(VIDEO, "dQw4w9WgXcQ")], ())]
 
 
+def test_an_automatic_add_during_the_hold_is_kept_and_goes_by_itself_as_automatic_once_the_hold_ends(lib, monkeypatch):
+    """RR-1219b: the alpha's automatic add during YouTube's hold was a 503 four times and landed nowhere. Now it is
+    kept (200 `held`: Ukai follows it as added, never skips it a day) and runs by itself after the hold's end, as an
+    automatic add still (its mark, the short-watch rule); his Off by then drops it, said in the log."""
+    from app import youtube_hold
+    from modules.ukai import held
+    youtube_hold.hold()
+    if lib.language != "ja":                            # (Y1 still first: no Japanese library, nothing kept)
+        assert _ask(lib, "POST", "/v1/youtube", {"schema": 1, "urls": [WATCH], "auto": True})[0] == 409
+        assert not held.default().kept()
+        return
+    assert _ask(lib, "POST", "/v1/youtube", {"schema": 1, "urls": [WATCH], "auto": True}) == (200, {
+        "ok": True, "queued": 1, "held": True})
+    other = WATCH.replace(VIDEO, "dQw4w9WgXcQ")
+    assert _ask(lib, "POST", "/v1/youtube", {"schema": 1, "urls": [other], "auto": True})[0] == 200
+    assert lib.started == []
+    monkeypatch.setattr(youtube_hold, "held", lambda now=None, site=youtube_hold.YOUTUBE: None)
+    held.default().fire()
+    assert [(u, a) for u, _r, a in lib.started] == [([WATCH], (True,)), ([other], (True,))]     # (in the order kept)
+    assert not held.default().kept()
+
+
+def test_a_kept_automatic_add_turned_off_meanwhile_is_dropped_at_the_holds_end(lib, monkeypatch):
+    from app import youtube_hold
+    from modules.ukai import held
+    if lib.language != "ja":
+        return
+    youtube_hold.hold()
+    assert _ask(lib, "POST", "/v1/youtube", {"schema": 1, "urls": [WATCH], "auto": True})[0] == 200
+    lib.settings["ukai_youtube_add"] = "off"
+    monkeypatch.setattr(youtube_hold, "held", lambda now=None, site=youtube_hold.YOUTUBE: None)
+    held.default().fire()
+    assert lib.started == [] and not held.default().kept()
+
+
+def test_his_send_of_a_video_ukai_kept_makes_it_his(lib):
+    """Kept twice (Ukai's automatic add, then his Send) is kept once, as his: the short-watch rule never acts on it."""
+    from app import youtube_hold
+    from modules.ukai import held
+    if lib.language != "ja":
+        return
+    youtube_hold.hold()
+    for auto in (True, False, True):
+        assert _ask(lib, "POST", "/v1/youtube", {"schema": 1, "urls": [WATCH], "auto": auto})[0] == 200
+    got = held.default()._read()
+    assert [(e["urls"], e["auto"]) for e in got] == [([WATCH], False)]
+
+
 @pytest.mark.parametrize("urls", [
     [WATCH, "https://www.youtube.com/watch?v=dQw4w9WgXcQ"],                 # two videos
     ["https://www.youtube.com/playlist?list=PLjfPBTv1Zr1J8"],                 # a playlist

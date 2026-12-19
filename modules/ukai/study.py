@@ -204,9 +204,12 @@ def _land_youtube(held, video, values):
     start, runs = SEND.get("start"), SEND.get("runs")
     if start is None or runs is None:
         raise door.RouteError(links.ABSENT, "refused")
-    why = links.refused(values)
+    why = links.refused(values, hold=False)
     if why:
         raise door.RouteError(why, "risk" if why == links.TICK else "refused")
+    mark = links.hold_mark()
+    if mark is not None:                    # (the hold: its few words, never its sentence — FRICTION-UKAI)
+        raise door.RouteError(mark["tip"], "held")
     urls = [url_of("youtube", video)]
     if not runs.claim(urls):
         raise door.RouteError(links.RUNNING, "busy")

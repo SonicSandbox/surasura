@@ -184,6 +184,8 @@ def test_the_day_the_report_and_the_backups_stay_in_piyos_folder(monkeypatch, tm
     pr.set_profile("ja", name="Sora", daily_minutes=30)
     pr.save("ja", pr.new_id(), start={"round": {"kind": "chat"}, "words": []})
     backups, sessions = (os.path.join(pr.folder("ja"), sub) for sub in ("backups", "sessions"))
+    import shutil
+    shutil.rmtree(os.path.join(backups, datetime.now().strftime("%Y%m%d")))    # the save's own: session-end's again
     before = sorted(os.listdir(backups))
     elsewhere = tmp_path / "another-project"
     elsewhere.mkdir()
@@ -197,6 +199,8 @@ def test_the_day_the_report_and_the_backups_stay_in_piyos_folder(monkeypatch, tm
     assert text.startswith("[Piyo] Welcome back, Sora")
     assert os.path.exists(os.path.join(sessions, practice_insights.CHECKED))
     assert "backed up" in hooks.handle("pre-compact", {"cwd": pr.folder("ja")})[0]
+    hooks.handle("session-end", {"cwd": pr.folder("ja")})
+    assert os.path.isdir(os.path.join(backups, datetime.now().strftime("%Y%m%d")))
 
 
 def test_the_deny_reason_names_piyos_folder_never_its_full_path():

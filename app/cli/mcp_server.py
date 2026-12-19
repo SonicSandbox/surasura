@@ -6,7 +6,8 @@ round's brief (`surasura_practice_start`), the checker on every draft (`surasura
 learner's words (`surasura_words`), and the saved rounds (`surasura_rounds`, `surasura_save_round`:
 app/practice_rounds.py). Every tool but one only reads — the list as the last Generate left it (results/, under its
 lock), KnownWord.json and the word lists; `surasura_save_round` writes Surasura's own round files in User Files/<lang>/
-practice/ and nothing else, and only while Settings → Connections keeps practice rounds. None opens a port or makes a
+practice/ and nothing else (`surasura_today` last week's report there, once a week), and only while Settings →
+Connections keeps practice rounds. None opens a port or makes a
 call. The tools answer data and instructions in plain words, never chat formatting: the 3.1 in-app chat panel reuses
 them.
 
@@ -1760,7 +1761,7 @@ def _claude_code_hooks(lang):
         folder = piyo_hooks.plugin_folder()
         if not os.path.isfile(os.path.join(folder, piyo_hooks.MARKER)):
             return None
-        practice_rounds.ensure_folders(lang)
+        practice_rounds.ensure_folders(lang)            # the second command's cd goes there
         return {"commands": _plugin_commands(folder, practice_rounds.folder(lang)),
                 "update": ["claude plugin marketplace update surasura", "claude plugin update piyo@surasura"],
                 "why": "In Claude Code: Piyo's commands (/piyo:learn, /piyo:writing…) and hooks (the day at a "
@@ -1769,6 +1770,7 @@ def _claude_code_hooks(lang):
                        "offer to run `commands`; installed before but no /piyo:learn, `update`. They take effect in a "
                        "new Claude Code session opened in that folder."}
     except Exception:
+        contract.log.exception("mcp: Piyo's Claude Code commands weren't offered")
         return None
 
 

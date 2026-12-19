@@ -94,6 +94,23 @@ def test_a_learner_marks_the_easy_loanwords_known_drops_one_and_undoes_the_press
     assert wait_until(lambda: "カメラ" in _chips(w))
 
 
+def test_the_loanword_sheet_grows_the_window_and_keeps_the_word_list_its_room(main, library):
+    # Why: at 150 % the sheet opened inside the window's first height and squeezed the list to three rows above the
+    # chips (s6's shot). The window grows to hold what it shows (as Library folders and Sources grow), up to the
+    # screen's room, and never shrinks back.
+    w = windows.show(main, "word-lists", WordListsWindow)
+    assert wait_until(lambda: w.entries is not None)
+    list_h, window_h = w.list.height(), w.height()
+    QTest.mouseClick(w.loans_button, Qt.MouseButton.LeftButton)
+    assert wait_until(lambda: w.loan_chips.isVisible() and w.loan_chips.count() > 0)
+    w.layout().activate()
+    assert w.height() > window_h
+    assert w.list.height() >= list_h, "the word list keeps the room it had before the sheet"
+    grown = w.height()
+    QTest.mouseClick(w.loans_button, Qt.MouseButton.LeftButton)  # the sheet closed: the window keeps its size
+    assert not w.loan_chips.isVisible() and w.height() == grown
+
+
 def test_chinese_shows_no_loanwords_button(main):
     w = windows.show(main, "word-lists", WordListsWindow)
     assert wait_until(lambda: w.entries is not None)

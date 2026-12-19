@@ -808,6 +808,7 @@ class WordListsWindow(SecondaryWindow):
             w.setVisible(on)
         self.chips.setVisible(on and bool(self.candidates))
         self.add_kept_button.setVisible(on and bool(self.candidates))
+        self._grow()
         if on:
             self.text.setFocus(Qt.FocusReason.OtherFocusReason)
 
@@ -865,6 +866,7 @@ class WordListsWindow(SecondaryWindow):
         on = self.paste_button.isChecked()
         self.chips.setVisible(on and bool(self.candidates))
         self.add_kept_button.setVisible(on and bool(self.candidates))
+        self._grow()
         self._kept_changed()
 
     def kept(self):
@@ -900,8 +902,23 @@ class WordListsWindow(SecondaryWindow):
         on = self.loans_button.isChecked()
         self.loan_chips.setVisible(on and bool(self.loans))
         self.loans_mark.setVisible(on and bool(self.loans))
+        self._grow()
         if on and read:
             self.read_loans()
+
+    def _grow(self):
+        """A sheet shown (the loanwords' or the pasted text's chips): the window grows to hold it, up to the screen's room
+        below it, so the word list keeps its rows (s6's shot at 150 %: squeezed to three) — it never shrinks back (as
+        *Library folders* and Sources grow)."""
+        if not self.isVisible():
+            return
+        self.layout().activate()
+        need = self.layout().sizeHint().height() - self.height()
+        screen = self.screen()
+        room = screen.availableGeometry().bottom() - self.frameGeometry().bottom() if screen is not None else need
+        grow = min(need, room)
+        if grow > 0:
+            self.resize(self.width(), self.height() + grow)
 
     def read_loans(self):
         """The library's loanwords read on a worker (`jlpt.read_loans`); an older answer is dropped."""

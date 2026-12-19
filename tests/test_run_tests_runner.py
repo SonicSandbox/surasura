@@ -1376,6 +1376,22 @@ def test_what_github_caught_after_train_131_is_in_the_guard_set():
     assert tip in groups["tests"]                    # (a string check: the window guards' own process, no Generate)
 
 
+def test_what_github_or_a_join_caught_on_12_19_is_in_the_guard_set():
+    """A Settings tooltip of 13 words went red on GitHub only (tests/test_settings_words.py), and a credits line only in
+    a train's join run (tests/test_settings_catalog.py): whole-catalog scans no lane's own run held (TESTKIT-1219,
+    2026-12-19). The catalog's three files are guards whole (its two single rows before are gone: never run twice), with
+    the stand-ins check that reads every test file; a change to the window's strings picks the words guard."""
+    for path in ("tests/test_settings_catalog.py", "tests/test_settings_targets.py", "tests/test_settings_words.py"):
+        assert path in run_tests.GUARDS, path
+        assert not [n for n in run_tests.GUARDS if n.startswith(path + "::")], path
+    assert "app/qt/" in run_tests.GUARDS["tests/test_settings_words.py"]
+    stand_ins = ("tests/test_services_automation.py::"
+                 "test_every_stand_in_of_the_automation_service_has_only_its_real_methods")
+    assert {"app/services/", "tests/"} <= set(run_tests.GUARDS[stand_ins])
+    groups = run_tests._guard_groups(list(run_tests.GUARDS))
+    assert "tests/test_settings_words.py" in groups["tests"]
+
+
 def test_guards_start_the_apart_files_in_their_own_process_beside_the_core_one(tmp_path, monkeypatch, capsys):
     (tmp_path / "tests").mkdir()
     for name in ("test_scan.py", "test_build.py"):
@@ -1476,11 +1492,11 @@ def test_a_removed_function_picks_the_test_file_that_still_calls_it(tmp_path):
 # local --local-only. Nothing may fall between the two: the set is derived on every run (never a hand-kept list), and
 # two guards below hold it on the real tree. The fake repositories use invented module names (kaminari, hoshi, oboro).
 
-def _local_repo(tmp_path, private_repo=True):
+def _local_repo(tmp_path, private_repo=True, extra=None):
     """A public repository and a private one beside it (<top folder>.priv.git, as `git priv` finds it). The public one
     tracks the core files and Junban; it ignores the private modules and the local-only suite tests/sakura/, which the
     private one tracks. modules/hoshi is tracked privately but not checked out here; modules/oboro is here, tracked by
-    neither, with no tests/ folder."""
+    neither, with no tests/ folder. `extra`: more files the public one tracks."""
     root = tmp_path / "repo"
     public = {
         ".gitignore": "modules/*\n!modules/junban/\ntests/sakura/\n",
@@ -1501,6 +1517,7 @@ def _local_repo(tmp_path, private_repo=True):
         "tests/deep/test_deep.py": "def test_deep():\n    assert '深い'\n",
         "modules/junban/__init__.py": "",
         "modules/junban/tests/test_j.py": "def test_j():\n    assert '順番'\n",
+        **(extra or {}),
     }
     private = {
         "tests/sakura/test_cases.py": "def test_case():\n    assert '桜'\n",
@@ -1565,6 +1582,45 @@ def test_local_only_without_a_private_repo_still_finds_the_modules_here_and_says
     assert part["core"]["tests/sakura/test_cases.py"] == "not tracked by the public repo"
     assert "tests/test_names_the_suite.py" not in part["core"], "unknown as a private folder without the private repo"
     assert not part["private_repo"] and "can't be named" in run_tests._local_only_summary(part)
+
+
+def test_a_file_that_skips_on_github_by_its_own_word_is_in_the_local_only_set(tmp_path):
+    """TESTKIT-1219 (2026-12-19): a test GitHub skips that no local gate ran — tests/test_settings_catalog's @WITH_MODULES
+    rows (every optional module, irodori too) and tests/test_update_format3's 2.x clients (read from git tags; GitHub's
+    checkout is shallow). A file using @WITH_MODULES, or saying `LOCAL_ONLY = "<why>"` at its top (in a CRLF file with
+    Japanese in it), is in, with that why; one only mentioning either (a comment, a string, an indented line) and a
+    helper that says it (no test file of its own) are not."""
+    extra = {
+        "tests/test_catalog.py": "import pytest\nWITH_MODULES = pytest.mark.skipif(True, reason='modules')\n\n\n"
+                                 "@WITH_MODULES\ndef test_rows():\n    assert '設定'\n",
+        "tests/test_cards_page.py": "from tests.test_catalog import WITH_MODULES\n\n\n@WITH_MODULES\n"
+                                    "def test_a_module_row():\n    assert '順番'\n",
+        "tests/test_old_client.py": "# 2.x の更新\r\nLOCAL_ONLY = \"reads v2.5.0 from a git tag\"\r\n\r\n\r\n"
+                                    "def test_old():\r\n    assert '旧'\r\n",
+        "tests/test_mentions.py": "# WITH_MODULES is the catalog's mark\nSAID = 'LOCAL_ONLY = \"not at the top\"'\n"
+                                  "def test_x():\n    LOCAL_ONLY = \"indented\"\n    assert LOCAL_ONLY\n",
+        "tests/old_helper.py": "LOCAL_ONLY = \"a helper's word\"\n",
+    }
+    part = run_tests.local_only(_local_repo(tmp_path, extra=extra))
+    skips = {path: why for path, why in part["core"].items() if why.startswith(run_tests.SKIPS_ON_GITHUB)}
+    assert skips == {
+        "tests/test_cards_page.py": "skips on GitHub: uses @WITH_MODULES (every optional module, a private one too)",
+        "tests/test_catalog.py": "skips on GitHub: uses @WITH_MODULES (every optional module, a private one too)",
+        "tests/test_old_client.py": "skips on GitHub: reads v2.5.0 from a git tag",
+    }
+    assert "tests/test_mentions.py" not in part["core"] and "tests/old_helper.py" not in part["core"]
+    assert run_tests._local_only_summary(part).startswith(
+        "Local-only set: 13 core test file(s) (1 the public repo doesn't track, 9 naming a private folder, 3 skipping on "
+        "GitHub) + 1 private module suite(s)")
+
+
+def test_this_trees_files_that_skip_on_github_are_in_the_local_only_set():
+    """The real tree: the three files TESTKIT-1219 found skipping on GitHub with no local gate are in the set."""
+    root = os.path.dirname(os.path.abspath(run_tests.__file__))
+    part = run_tests.local_only(root)
+    assert part is not None, "git can't list this checkout's files"
+    for path in ("tests/test_settings_catalog.py", "tests/qt/test_settings_page.py", "tests/test_update_format3.py"):
+        assert part["core"].get(path, "").startswith(run_tests.SKIPS_ON_GITHUB), (path, part["core"].get(path))
 
 
 def test_a_private_repo_git_cannot_read_fails_local_only_never_an_empty_set(tmp_path, monkeypatch, capsys):

@@ -935,6 +935,7 @@ UPDATE_CHECK_AGAIN = "Check again"
 UPDATE_CHECK_AGAIN_TIP = "Asks GitHub now whether a newer Surasura is out"
 UPDATE_CHECK_LINES = {
     "none": "Surasura is up to date",
+    "quiet": "🔥 A preview goes in when you close Surasura",     # BETA-AUTO (PROVISIONAL)
     "failed": "Still couldn't check for updates: the ? says why",
     "off": "Check for updates is off",
     "waiting": "Still checking for updates: GitHub hasn't answered yet",

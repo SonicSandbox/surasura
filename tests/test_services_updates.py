@@ -1617,6 +1617,15 @@ def test_a_failed_copy_is_logged_leaves_this_version_and_the_next_check_tries_ag
     assert quiet.quiet.windows == [False, False]
 
 
+def test_check_again_on_a_quiet_preview_says_so_and_never_opens_a_sheet(quiet):
+    """Settings' *Check again* opens the update's sheet on "found": a preview that goes in at the close is "quiet"."""
+    svc = quiet.service(FakeSettings(TICK_ON))
+    assert svc.check_again() == "quiet"
+    assert _quiet_threads_done() and svc.state().state == U.NONE
+    from app.qt import settings_strings
+    assert settings_strings.UPDATE_CHECK_LINES["quiet"]
+
+
 def test_a_version_already_copied_is_not_copied_again(quiet):
     svc = quiet.service(FakeSettings(TICK_ON))
     svc.check(now=True)

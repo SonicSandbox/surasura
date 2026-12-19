@@ -302,7 +302,8 @@ class UpdateService:
 
     def check_again(self):
         """Settings' *Check again* (a worker's call: its press is live until this returns): the check now, on this
-        thread -> "found" (on offer: the usual offer), "none" (up to date), "failed" (couldn't check), "off" (the test
+        thread -> "found" (on offer: the usual offer), "quiet" (a 🔥 preview that goes in at the close: BETA-AUTO),
+        "none" (up to date), "failed" (couldn't check), "off" (the test
         switch, or *Check for updates* off: no request) — or, a check already running (the start's), its answer once it
         ends ("waiting" while it hasn't after CHECK_WAIT): never a second request."""
         if not self._may_check():
@@ -336,6 +337,7 @@ class UpdateService:
                 was, self._check_failed, self._outcome = self._check_failed, gone_wrong, outcome
                 if quiet:                             # never on offer: copied now, put in at the close
                     quiet = self._update is None and not self._quitting
+                    outcome = self._outcome = "quiet" if quiet else outcome   # (*Check again*: no sheet to open)
                     if was != gone_wrong:
                         snap = self._assign(self._state.state, keep=True)
                 elif cls != "NONE" and info is not None and self._update is None:

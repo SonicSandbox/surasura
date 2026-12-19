@@ -11,14 +11,15 @@ What this file holds still:
     Anki sync is set up (§11.1 item 3);
   * **a presentation setting** — the switch and the backlog file are in the RENDER signature (a sync
     costs one re-render) and never the run signature (a sync never costs a re-analysis, §3 I3);
-  * **the mark is invisible to dictionary extensions** and needs no network — a masked inline shape;
   * **the match is Junban's** — Word, Orth or any Forms entry, kana folded, one-character spellings
-    only as the row's own word;
+    only as the row's own word (the journey's `journey_render.in_anki` over `anki_owners`: the page
+    reads the bit);
   * **a Japanese card is also read through the dictionary** (Patterns_Quality_Spec §7) — a card word
     holding a kanji, tokenized alone, adds the word it is (逃げだす -> 逃げ出す, 同行する -> 同行); kana
     cards and Chinese keep their own keys.
 
-There is no JS engine in this suite, so the template is a string contract (test_word_search_button.py).
+The old page's mark, Show entries and counts (`templates/web_app.html`) retired with that page
+(WEBAPP-RETIRE, 3.0.29); the journey's own rule (owners, the bit) is test_journey_render_shape's.
 """
 
 import json
@@ -29,7 +30,6 @@ import pytest
 
 from app import analyzer, settings_manager
 from app.anki_match import fold_kana
-from app.unicode_ranges import KANA
 from app.main import anki_sync_is_set_up
 from app.static_html_generator import anki_backlog_keys
 
@@ -45,12 +45,6 @@ def _write_backlog(language="ja", data=None):
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data if data is not None else _BACKLOG, f, ensure_ascii=False)
     return path
-
-
-@pytest.fixture
-def web_html(project_root):
-    with open(os.path.join(project_root, "templates", "web_app.html"), encoding="utf-8") as f:
-        return f.read()
 
 
 # --- what the generator injects ------------------------------------------------------------------- #
@@ -442,86 +436,6 @@ def test_the_setting_shows_only_once_anki_decks_are_chosen():
     assert anki_sync_is_set_up({"anki_sync_decks": {}}) is False
     assert anki_sync_is_set_up({"anki_sync_decks": {"ja": []}}) is False
     assert anki_sync_is_set_up({"anki_sync_decks": {"zh": ["中文"]}}) is True
-
-
-# --- the template: a string contract ---------------------------------------------------------------- #
-def test_the_mark_is_a_masked_shape_extensions_cannot_read_and_needs_no_network(web_html):
-    css = web_html[web_html.index(".marker-anki::before {"):]
-    css = css[:css.index("}")]
-    assert 'content: "";' in css, "no text in the mark: Yomitan / Migaku must find nothing to read"
-    assert "mask:" in css and "url(\"data:image/svg+xml" in css
-    assert "http://" not in css.replace("http://www.w3.org/2000/svg", "") and "https://" not in css
-    assert ".theme-modern-light .marker-anki::before" in web_html, "legible on the light theme too"
-
-
-def test_every_card_in_the_backlog_is_marked_and_classed_for_the_filter(web_html):
-    card = web_html[web_html.index("function createWordCard(data)"):]
-    assert "const inAnki = inAnkiBacklog(data);" in card
-    assert "el.classList.add('in-anki')" in card
-    assert 'class="priority-marker marker-anki" title="Already in your Anki backlog' in card
-
-
-def test_the_match_is_junbans_word_orth_forms_kana_folded_one_char_only_as_itself(web_html):
-    match = web_html[web_html.index("function inAnkiBacklog(data)"):]
-    match = match[:match.index("function ankiBacklogCount")]
-    for piece in ("data.Word", "data.Orth", "data.Forms.split('|')", "foldKana(key)",
-                  "owners.get(spelling) === row"):
-        assert piece in match, piece
-
-
-def test_the_templates_kana_fold_tests_the_matchers_kana_blocks(web_html):
-    """foldKana folds a word written in kana alone, as anki_match's _KANA_ONLY_RE decides it: the kana blocks of
-    app/unicode_ranges.py, spelled out again in JavaScript. Change one and not the other, and a card's key is
-    folded for Junban and not for the label (or back)."""
-    fold = web_html[web_html.index("function foldKana(text)"):]
-    fold = fold[:fold.index("function inAnkiBacklog")]
-    assert "/^[\\u3040-\\u30ff\\u31f0-\\u31ff\\u{1aff0}-\\u{1b16f}]+$/u.test(text)" in fold
-    assert KANA == "\u3040-\u30FF\u31F0-\u31FF\U0001AFF0-\U0001B16F", (
-        "the kana blocks changed: update foldKana in templates/web_app.html with them")
-
-
-def test_each_spelling_marks_the_one_row_junbans_index_gives_it(web_html):
-    """build_index's precedence, in the browser: every row's own word (Orth, then Word) before any row's
-    Forms, the first row first, a kana spelling's fold last — so a くどい card marks くどい and never
-    口説く, whose Forms hold くどい (81 spellings of a real list marked two rows). A
-    one-character spelling counts in code points, as Python's len does (𠮷 is one)."""
-    owners = web_html[web_html.index("function ankiOwners()"):]
-    owners = owners[:owners.index("function inAnkiBacklog(data)")]
-    own, forms, folds = (owners.index("claim(row.Orth, row, lemma);"), owners.index("forms.forEach(form"),
-                         owners.index("const folded = foldKana(key);"))
-    assert own < owners.index("claim(row.Word, row, lemma);") < forms < folds
-    assert "if (!key || owners.has(key)) return;" in owners, "the first claim wins"
-    assert "if (folded !== key && !owners.has(folded))" in owners, "a fold never displaces a spelling"
-    assert "Array.from(key).length === 1 && key !== lemma" in owners
-
-
-def test_the_label_indexes_the_whole_list_whatever_the_browser_hides(web_html):
-    """Junban reads the list file; the report's Ignore hides rows in this browser only. The index is taken
-    before that filter, so a hidden row still owns its spellings."""
-    init = web_html[web_html.index("window.addEventListener('load'"):]
-    assert init.index("ankiListRows = globalData ? globalData.priority : null;") < init.index(
-        "globalData.priority = globalData.priority.filter(w => !ignoredWords.has(w.Word));")
-
-
-def test_the_show_menu_offers_in_anki_only_when_there_is_a_backlog(web_html):
-    assert "'anki': 'filter-anki'" in web_html and "'non-anki': 'filter-non-anki'" in web_html
-    assert "body.filter-anki .card:not(.in-anki)" in web_html
-    assert "body.filter-non-anki .card.in-anki" in web_html
-    menu = web_html[web_html.index("function buildSortMenu()"):]
-    menu = menu[:menu.index("menu.querySelectorAll")]
-    assert "${ANKI_BACKLOG.size ? `<button class=\"sort-menu-item\" data-filter=\"anki\">" in menu
-
-
-def test_each_episode_counts_the_words_already_in_anki(web_html):
-    assert "${fileData.words.length} · ${inAnkiCount}<span class=\"priority-marker marker-anki\"" in web_html, \
-        "the sidebar: the count and the mark — words would wrap in its narrow column"
-    assert "${words.length} new · ${inAnkiCount} already in Anki" in web_html, "the file header"
-
-
-def test_without_a_backlog_nothing_changes_in_the_report(web_html):
-    """An empty set short-circuits every check — no mark, no count, no menu entry."""
-    assert "if (!ANKI_BACKLOG.size || !data) return false;" in web_html
-    assert "return ANKI_BACKLOG.size ? (words || []).filter(inAnkiBacklog).length : 0;" in web_html
 
 
 # --- a hiragana card that is a common word never marks a name's row ---------------------------------- #

@@ -529,6 +529,8 @@ def place(line_text, spelling, found, unit=None):
     the word. Else its sentence (`line_text`) is a cue, or holds one / sits inside one (MIN_CHARS or longer: a short
     line is only ever its own cue), and that cue holds the word as written (`spelling`) — the one cue of the sentence
     that does (review B-14: two of its cues holding it, 人 in 人間 and in 人, is no answer): never a neighbour's clip.
+    The sentence's cues are the ones its ▶ plays (`_stretch`, LINEUP-CUT): short ones too, and those after a short one —
+    its long cues looked at first, its short ones only when none of those holds the word (`_holding`).
     The book's first cue that answers decides, as a walk in the book's order would. `found`: the book's cues, or their
     `Book` (BOOK-ONCE: a caller placing many words builds it once, as `split` does)."""
     hold = clean(spelling)
@@ -544,8 +546,7 @@ def place(line_text, spelling, found, unit=None):
     cue = book.found[k]
     if cue.text == want or (len(want) >= MIN_CHARS and want in cue.text):
         return cue if not hold or hold in cue.text else None
-    holding = [c for c in _run(book, k, want) if not hold or hold in c.text]
-    return holding[0] if len(holding) == 1 else None
+    return _holding(_stretch(book, _near(book, want)[0]), hold)            # (k's place: `_first`'s answer)
 
 
 def _first(book, want):
@@ -576,8 +577,9 @@ def _first(book, want):
 def _near(book, want):
     """LINEUP-NEAREST: where the clean line `want` is said over cues -> the best places, in the book's order:
     [(a, b, ks, lo, hi)] — the part of `want` its stretch says ([a, b)), the stretch's cues inside it (MIN_CHARS or
-    longer, in order: the first is `_run`'s start) and its first and last cue (any length: `span` plays lo to hi). A stretch: a cue inside `want` (MIN_CHARS or longer) with the cues next to
-    it in its own audio file (any length) that go on saying `want`'s letters before and after it, in order. The best
+    longer, in order: the first is `_first`'s answer) and its first and last cue (any length: `span` plays lo to hi; a
+    card is cut from one cue of lo..hi: `_stretch`). A stretch: a cue inside `want` (MIN_CHARS or longer) with the cues next
+    to it in its own audio file (any length) that go on saying `want`'s letters before and after it, in order. The best
     say the most of it. A look per cue inside it (`Book.inside`) and each step a cue's letters: never a pass over the
     book."""
     found, places = book.found, {}
@@ -601,16 +603,24 @@ def _near(book, want):
     return sorted((p for p in places.values() if p[1] - p[0] == most), key=lambda p: p[2][0])
 
 
-def _run(book, k, want):
-    """The line's cues in a row from cue `k` (one inside it): each next one inside `want` too, MIN_CHARS or longer."""
-    run, j = [book.found[k]], k + 1
-    while j < len(book.found):
-        nxt = book.found[j]
-        if not nxt.text or nxt.text not in want or len(nxt.text) < MIN_CHARS:
-            break
-        run.append(nxt)
-        j += 1
-    return run
+def _stretch(book, p):
+    """A place of `_near`'s -> its cues, first to last, any length, in one audio file: what `span` plays and the cues a
+    card is cut from (LINEUP-CUT: a short cue between two long ones never ends the line's cues — a word said after one
+    is cut from its own cue, as the ▶ plays it)."""
+    return book.found[p[3]:p[4] + 1]
+
+
+def _holding(found, hold):
+    """The one cue of a sentence's cues (`found`, in order) a card for the clean word `hold` is cut from -> a Cue or
+    None — its cues MIN_CHARS or longer first, its short ones only when none of those holds it (a short first clause
+    never takes a word its sentence's long cue says too: 疲れた背中, then その背中が); two at either step is no answer (B-14,
+    never a guess). No word (`hold` empty): its one long cue (none: its one short one). Connect's pick (`place`) and *Add audio* / *Card sound*
+    (`add_audio.place`) both cut by it."""
+    for long in (True, False):                  # (two steps over one sentence's cues: a handful)
+        hits = [c for c in found if (len(c.text) >= MIN_CHARS) == long and (not hold or hold in c.text)]  # vet: ok
+        if hits:
+            return hits[0] if len(hits) == 1 else None
+    return None
 
 
 def span(line_text, found, hear=None):

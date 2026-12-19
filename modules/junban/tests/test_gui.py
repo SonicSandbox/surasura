@@ -1593,9 +1593,12 @@ class TestMarkerGlyphsAreText(JunbanGuiTestCase):
 
     def test_the_reading_mark_matches_the_report(self):
         """It was 📖, which is wrong twice: an emoji, AND in the report 📖 is the *epub source*
-        icon. The reading marker there is 文 (`templates/web_app.html:321`) — the glyph the user
-        has already learned to read."""
+        icon. The reading marker on the journey page is 文 (`templates/journey/page.html`'s
+        `marksHtml`) — the glyph the user has already learned to read."""
         self.assertEqual(junban_gui.MARKER_GLYPHS["reading"], "文")
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+        with open(os.path.join(root, "templates", "journey", "page.html"), encoding="utf-8") as f:
+            self.assertIn('<span class="mk r" data-tip="文 A reading word', f.read())
 
     def test_every_marker_has_a_glyph(self):
         from modules.junban import match

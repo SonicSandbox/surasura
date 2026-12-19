@@ -317,11 +317,15 @@ ENSURE_AUDIO_EXAMPLE = False
 #     SCHEMA_VERSION 45. Also 71 (the same release): a set phrase said in a potential or ra-nuki form is named by
 #     its dictionary form (phrases.spellings: 顔を出せなかった is 顔を出す, never 顔を出せる — the list's spelling and
 #     Connect's card front; phrases.MATCHER_VERSION 10).
-# 72: the grammar table's part (YARDSTICK): a Japanese Generate writes results/grammar_clear_ja.bin — each counted
+# 72: a set phrase JMdict spells in a godan verb's imperative (安らかに眠れ 'rest in peace', あっち行け 'go away') is no
+#     use where the text says that verb's potential in its own dictionary form (眠れる 'can sleep', 行ける 'can go';
+#     phrases.as_potential; phrases.MATCHER_VERSION 11). Its other forms (眠れない) count as
+#     before. No SCHEMA_VERSION: the token store counts phrases again.
+# 73: the grammar table's part (YARDSTICK): a Japanese Generate writes results/grammar_clear_ja.bin — each counted
 #     file's clear lines (the walk's Known sentences none of whose words is left to learn), one bit a sentence, in the
 #     study order, and the set-aside files; the window folds the JLPT grammar table (results/grammar_ja.json) from it
 #     off the Generate (`jlpt.refresh`). Every other output as before.
-ENGINE_REVISION = 72
+ENGINE_REVISION = 73
 COVERAGE_SENTENCES_REV = 66    # the revision from which Coverage % counts sentences (a plan before it counted words)
 
 # Load Logic Settings from settings.json
@@ -5472,6 +5476,11 @@ def _backfill_sidecars(results_dir):
 # (E1.3, E3.1). Written last, just before the run's stamp, atomically: a run that dies between the two leaves a plan
 # whose run_signature no stamp matches. Never fails a Generate.
 PLAN_FILE = "plan.json.gz"
+# FIRST-START (3.0.29): when a run read the known words and the lists, kept in the token store's meta as
+# "<run signature>|<time.time_ns()>" — never in the plan (its bytes stay the same for the same inputs). The window's
+# numbers leave out a word marked after it (`moves.Numbers._marks_since`): a ✓ made while a Generate ran no longer
+# shows as new again once that Generate's list lands, until the follow-up Generate.
+MARKS_READ_META = "marks_read"
 PLAN_FORMAT = 5 if plan_rules.SENTENCE_TABLE >= 2 else 4
                                 # 2 (E2.2, D8): every list word's spelling counts (`spell`), its phrase rows' entries;
                                 # 3 (F7): the rows' example-sentence pools, so the order's re-pick is the Generate's;
@@ -7978,6 +7987,7 @@ def main():
     # known-words (a ~3 MB JSON), the ignore lists, or the frequency-list CSVs. A "nothing changed"
     # skip needs none of those, and on a big library that content-loading is the bulk of a skip's
     # wasted time. (They're loaded further down, only once we know a real run is happening.)
+    _marks_read_ns = time.time_ns()     # FIRST-START: a mark after this is newer than this run's list (MARKS_READ_META)
     _known_sig = _token_index.known_signature(known_file, script)   # stat only (no tokenizer, no 3MB read)
     print(f"Scanning for {language} frequency lists in {user_files_dir}...")
     available_freq_lists = discover_yomitan_frequency_lists(user_files_dir, language)   # paths only
@@ -10450,6 +10460,7 @@ def main():
         try:
             if _run_sig:
                 _store.set_meta("last_run_signature", _run_sig)
+                _store.set_meta(MARKS_READ_META, f"{_run_sig}|{_marks_read_ns}")
             if args.static:
                 _store.set_meta("last_render_sig", signed_render(args, _drawn, not _report_failed, _made, _settings))
         except Exception:

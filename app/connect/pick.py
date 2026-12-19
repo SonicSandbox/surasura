@@ -50,6 +50,11 @@ as written; Surasura's `Word` goes as a second entry when it differs and no word
 last in its dictionary form (`phrases.spellings`). An Anki Miner that makes a word from its line (3.7, Z-2) gets the
 card front alone, with `surface` and `front_reading` (`runfile.entries`, `runfile.word_requests`).
 
+A word whose episode writes it another way first — with a kanji, as one dictionary entry's other spelling (かつお節
+before the 鰹節 its card is cut from) — carries that spelling (`first_spelling`, KOTOBA-33): Anki Miner keeps one word
+of the spellings that share a dictionary entry, the first its file writes, and never makes the others from their line,
+so Connect hands it that line apart (`anki_miner._mine_held`).
+
 Each word carries a predicted class (IS:247–255): why Anki Miner may not find it. A predicted miss is still sent: it
 costs nothing (no media is cut for a word his parse doesn't hold), and a later Anki Miner may find it.
 
@@ -583,6 +588,21 @@ def _is_name(node):
         return False
 
 
+def first_spelling(uses, best):
+    """KOTOBA-33: how the episode first writes the word `best` (its chosen use; `uses` all its uses, in the episode's
+    order) is cut from, where that is another spelling of it with a kanji (かつお節 before 鰹節) — else None. Anki Miner
+    merges the words that share a dictionary entry and keeps the first its file writes (3.13
+    `orchestration/episode_processor.py` `_phase2_collapse_duplicates`); a word it merged away is never made from its
+    named line (API.md, *Choosing the line*): `not_found`. A spelling in kana alone (わかる before 分かる) is no
+    dictionary entry's headword there, and stays apart. A set phrase or a part of a compound: None."""
+    if best.phrase or best.inside:
+        return None
+    first = next((o for o in uses if not o.phrase and not o.inside), None)
+    if first is None or first.front == best.front or not (_HAN.search(first.front) and _HAN.search(best.front)):
+        return None
+    return first.front
+
+
 def _written_out(surface, lemma):
     """A written-out occurrence (kanji) of a word that has one: 1; a kana-only one of such a word: 0 (IS-P1)."""
     return 0 if _HAN.search(lemma) and not _HAN.search(surface) else 1
@@ -1005,6 +1025,7 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
             # Michi-CK2 (Sonic's lean A, 2026-11-18): on the list (at your level) or an i+1 word below it — the ✓
             # chip's hover counts each kind honestly (`card_chip`, from the job's `picked`)
             "listed": (key in listed) if on_list else None,
+            "first_spelling": first_spelling(uses, best),
         })
     return {"words": words, "not_offered": not_offered}
 

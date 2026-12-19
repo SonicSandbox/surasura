@@ -241,8 +241,11 @@ def mine_new(language, item_id):
     """FIX-PRESTUDY (Sonic's 68 b): *⛏ Mine these N* on a pre-studied part's ⋯ — the words new since its mark, all at
     once, as if he had stepped onto each in the journey (`door_seen`'s own path: `add_seen`, then the top-up), and
     Connect kicked. An ask, so the *Mine only episodes I've pre-studied* switch doesn't gate it (as ⧗ *Mine now* isn't
-    held). Called on a worker thread (the window's ⋯), never the GUI's. -> the words sent (0: none waits any more);
-    raises `_Refused` / `RouteError` (kind "busy") while the library is busy."""
+    held). The lead's ruling (one entry, 12-19): on a mined part it is *Mine the new words* too (the window hides that
+    entry while the stone is lit) — Connect's own press (`actions.top_up`) is asked after, so its job joins the one
+    just queued (`Ledger.queue_level`: one job, the press's time and source). Called on a worker thread (the window's
+    ⋯), never the GUI's. -> the words sent (0: none waits any more, and nothing is asked); raises `_Refused` /
+    `RouteError` (kind "busy") while the library is busy."""
     from app import library_store
     if language not in LANGUAGES:
         _refuse("Surasura couldn't tell which library that episode is in.")
@@ -264,6 +267,12 @@ def mine_new(language, item_id):
             queued = []
     finally:
         store.close()
+    try:
+        from app.connect import actions
+        queued = actions.top_up(language, [int(item_id)]) or queued     # *Mine the new words*: an unmined part: []
+    except Exception:
+        import logging
+        logging.getLogger(__name__).info("Mine the new words wasn't asked with Mine these N", exc_info=True)
     if queued:
         try:
             from app import settings_manager

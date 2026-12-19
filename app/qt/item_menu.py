@@ -348,6 +348,14 @@ def ask_remove_picks(win, moves, n, ids, keys=(), then=None):
                        danger=True, on_answer=answered)
 
 
+def lit_new(ep):
+    """FIX-PRESTUDY: the words lighting an unwatched episode's stone (new since its pre-study, waiting for a look) ->
+    their count, 0 when its stone isn't lit. While it is lit its ⋯ offers *⛏ Mine these N* alone: it does *Mine the
+    new words*' job too (`prestudied.mine_new`), so Connect's hook leaves that entry out (`mine_actions`; the lead's
+    ruling, one entry)."""
+    return (getattr(ep, "pn_new", None) or 0) if not ep.watched and stone_plan.is_new(ep) else 0
+
+
 class ItemActions(QObject):
     """Current's ⋯ (the whole menu now: the moves, then these), the ✂ seam's split and drop-to-join, on the window's
     thread. Made by the shell after the moves (`win.moves`)."""
@@ -751,8 +759,8 @@ class ItemActions(QObject):
             words, tip = strings.ITEM_EP_UPTO        # under it: it and every one before it, at once
             out.append(Entry("ep-upto", words, tip.format(ep=name, n=len(upto)) if reason is None else reason,
                              reason is None, payload=upto))
-        n_new = getattr(ep, "pn_new", None) or 0
-        if n_new and not ep.watched and stone_plan.is_new(ep):     # FIX-PRESTUDY (68 b): the lit core's words, mined
+        n_new = lit_new(ep)
+        if n_new:                                    # FIX-PRESTUDY (68 b): the lit core's words, mined
             words, tip = strings.ITEM_EP_MINE_NEW
             out.append(Entry("ep-mine-new", words.format(n=n_new), tip.format(n=n_new, ep=name) if reason is None
                              else reason, reason is None, payload=n_new, writes=True))

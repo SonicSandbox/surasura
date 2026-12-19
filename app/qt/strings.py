@@ -2818,7 +2818,8 @@ ROWS_STONE_PRE = "\n✧ Pre-studied on {date}"              # a stone's tip: its
 ROWS_STONE_PRE_NEW = {False: "\n● {n} new words since you pre-studied it",     # PRESTUDY-NEW: the lit core's line
                       True: "\n● 1 new word since you pre-studied it"}         # (PROVISIONAL: Sonic's Q8)
 ROWS_STONE_PRE_MINE = "\n• ⋯ ⛏ Mine these {n}"                # FIX-PRESTUDY: where the lit core's words are mined
-ITEM_EP_MINE_NEW = ("⛏ Mine these {n}", "● {n} new since you pre-studied {ep}\n• Their cards are made now")
+ITEM_EP_MINE_NEW = ("⛏ Mine these {n}", "● {n} new since you pre-studied {ep}\n• Their cards are made now, with its other "
+                    "new words'")                    # (PROVISIONAL; on a mined part it is *Mine the new words* too)
 ITEM_EP_MINING = "⛏ Mining {n} new from {ep}…"                       # at the press: pending
 ITEM_EP_MINED = {False: "⛏ {n} new from {ep}: cards on their way", True: "⛏ Nothing new waits in {ep}"}
 ROWS_STONE_PRE_NAMES = "✧ Pre-studied: {names}"            # a cut group's, the ore's or a Finished row's hover

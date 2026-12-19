@@ -1221,6 +1221,16 @@ class WalkFile:
         heads = self.starts[:-1]
         return int(np.count_nonzero(np.logical_or.reduceat(self.cls >= W_KNOWN, heads[heads < self.starts[1:]])))
 
+    def counted_lines(self):
+        """`lines`' sentences themselves: their numbers, ascending (an int array; `len` is `lines()`) — the clear lines
+        Generate's grammar table needs (YARDSTICK: those not left unclear by the walk)."""
+        np = self.walk.np
+        if not self.n or not len(self.cls):
+            return np.zeros(0, dtype=np.int64)
+        heads = self.starts[:-1]
+        filled = np.flatnonzero(heads < self.starts[1:])
+        return filled[np.logical_or.reduceat(self.cls >= W_KNOWN, heads[filled])]
+
     def counter(self):
         """Counter of every token's key, in the order first met (the walk's `file_token_cache`); `self.first` the same
         as two arrays, (key numbers, uses) — what the progressive pass reads (G5)."""
@@ -2910,20 +2920,39 @@ class Store:
             return 0
 
     def grammar_hits(self, paths):
-        """{path: {point index: ([lines], [sure lines])}} — the grammar `update_grammar` kept for each of `paths` whose
-        row is current (its stamp and state); a file not found yet is left out (Generate counts it once the indexer
-        has read it)."""
+        """{path as asked: {point index: ([lines], [sure lines])}} — the grammar `update_grammar` kept for each of `paths`
+        whose row is current (its stamp and state); a file not found yet is left out (a Generate finds them first:
+        `update_grammar` after its reconcile, as the indexer does)."""
         state = self._grammar_state()
         out = {}
+        asked = {}
+        for p in paths:
+            asked.setdefault(_norm(p), []).append(p)
         stamps = {row[0]: row[1:] for row in self.conn.execute(
             f"SELECT path, mtime, size FROM files WHERE path IN (SELECT value FROM json_each(?))",
-            (json.dumps([_norm(p) for p in paths]),))}
+            (json.dumps(list(asked)),))}
         for path, mtime, size, got, blob in self.conn.execute(
                 "SELECT path, mtime, size, state, hits FROM grammar WHERE path IN (SELECT value FROM json_each(?))",
                 (json.dumps(list(stamps)),)):
             if got == state and stamps.get(path) == (mtime, size):
-                out[path] = {int(k): (v[0], v[1]) for k, v in json.loads(zlib.decompress(blob)).items()}
+                hits = {int(k): (v[0], v[1]) for k, v in json.loads(zlib.decompress(blob)).items()}
+                for p in asked[path]:
+                    out[p] = hits
         return out
+
+    def grammar_missing(self):
+        """Does a counted or set-aside file lack its current grammar row (a store from before YARDSTICK, a matcher or
+        tokenizer change)? `chores.index_needed` asks, so the indexer finds them (Japanese only; False on any error)."""
+        if self.language != "ja":
+            return False
+        try:
+            state = self._grammar_state()
+            return self.conn.execute(
+                f"SELECT 1 FROM files f LEFT JOIN grammar g ON g.path = f.path AND g.mtime = f.mtime AND g.size = f.size"
+                f" AND g.state = ? WHERE {_EVIDENCE} AND g.path IS NULL"
+                f" LIMIT 1", (state,)).fetchone() is not None
+        except Exception:
+            return False
 
     def phrase_matches(self, paths):
         """{path: (its sentences, [sentence, start, end, index, ...])} — the set phrases the last index found in each

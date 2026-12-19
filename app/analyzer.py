@@ -317,7 +317,11 @@ ENSURE_AUDIO_EXAMPLE = False
 #     SCHEMA_VERSION 45. Also 71 (the same release): a set phrase said in a potential or ra-nuki form is named by
 #     its dictionary form (phrases.spellings: 顔を出せなかった is 顔を出す, never 顔を出せる — the list's spelling and
 #     Connect's card front; phrases.MATCHER_VERSION 10).
-ENGINE_REVISION = 71
+# 72: the grammar table (YARDSTICK): a Japanese Generate writes results/grammar_ja.json — each JLPT grammar point the
+#     counted files hold (the token store's kept grammar, found once a file), its clear lines (the walk's Known
+#     sentences), files, first file in the study order and an example line; the set-aside files' points as met.
+#     Every other output as before.
+ENGINE_REVISION = 72
 COVERAGE_SENTENCES_REV = 66    # the revision from which Coverage % counts sentences (a plan before it counted words)
 
 # Load Logic Settings from settings.json
@@ -8159,6 +8163,9 @@ def main():
                              build_signature=_token_index.build_signature(language, args.reinforce, script,
                                                                           settings=_settings),
                              data_dir=data_dir, settings=_settings, **_more)
+            # YARDSTICK: the JLPT grammar of a file the indexer hasn't read yet, found here once (as it would be
+            # there: `update_grammar` keeps it a file) — the grammar table below then counts every file. Japanese only.
+            _store.update_grammar()
         except Exception as e:
             print(f"Warning: token store reconcile failed; using direct tokenization: {e}")
             try:
@@ -8687,6 +8694,13 @@ def main():
             _file_words[0] = walked.words
         return walked
 
+    # The grammar table (YARDSTICK): each counted file's kept JLPT grammar met against the lines the walk leaves clear
+    # (`jlpt.GrammarTally`, written beside the list). Japanese runs on the token store only.
+    _grammar = None
+    if language == 'ja' and _store is not None:
+        from app import jlpt as _jlpt
+        _grammar = _jlpt.GrammarTally(_store)
+
     # --- AGGREGATION PASS ---
     for seq_idx, (file_path, label, weight, source_type) in enumerate(found_files, 1):
         _progress("Reading your files", seq_idx - 1, len(found_files))
@@ -8704,8 +8718,11 @@ def main():
             _cores.file(file_path, _table)
 
         file_total_words, file_known_words = walked.counted()
-        file_lines = walked.lines()   # *Known sentences*: its sentences holding a counted word (COMPREHENSION-1)
+        # *Known sentences*: its sentences holding a counted word (COMPREHENSION-1) — their numbers too for the grammar
+        file_counted_at = walked.counted_lines() if _grammar is not None else None
+        file_lines = walked.lines() if file_counted_at is None else len(file_counted_at)
         file_unclear = file_one = 0   # ... and of those, the ones with a word left to learn, and with exactly one
+        file_unclear_at = [] if _grammar is not None else None  # (those numbers, for the grammar table)
         file_counter = walked.counter()
         file_credits = Counter()                      # the words this file meets inside a rare compound
         file_phrases, file_bound = Counter(), Counter()   # its set phrases, and the uses its bound words give them
@@ -8779,6 +8796,8 @@ def main():
             # with an empty set (a name the switch left out, a piece, a phrase alone) is clear too.
             if unique_lrs:
                 file_unclear += 1
+                if file_unclear_at is not None:
+                    file_unclear_at.append(s_no)
                 if len(unique_lrs) == 1:
                     file_one += 1
                 if _cover_sets is not None:
@@ -9089,6 +9108,8 @@ def main():
             file_piece_cache[file_path] = file_pieces
         coverage = (file_known_words / file_total_words * 100) if file_total_words > 0 else 0
         file_ks.append((file_lines, file_lines - file_unclear, file_one))
+        if _grammar is not None:
+            _grammar.file(file_path, seq_idx, len(walked), file_counted_at, file_unclear_at)
         if _cover_sets is not None:
             _cover_sets.end_file()
         file_stats.append({
@@ -9212,6 +9233,11 @@ def main():
     _phrase_row_of = {index: key for key, index in phrase_keys.items() if key in _listed_rows}
     _finished = sorted((a.rank, a.path, a.source_type) for a in aside_files(language, _library["schedule"])
                        if a.rank is not None)
+    if _grammar is not None:
+        try:
+            _grammar.met(path for _rank, path, _type in _finished)     # the grammar met in what was watched
+        except Exception as e:
+            print(f"Warning: could not read the grammar of what you watched: {e}")
     _listed_held = [None]
 
     def _listed_kids():
@@ -10219,6 +10245,18 @@ def main():
     except Exception as e:
         # Never let this map interfere with a normal run.
         print(f"Warning: Could not write library frequency map: {e}")
+
+    # --- The grammar table (YARDSTICK; SPEC § 2.2): the JLPT grammar points the counted files hold, each one's clear
+    # lines (where it is the one new thing), its first file in the study order and an example line; the set-aside
+    # files' points as met. Read by the Stats page's Grammar view. A separate file, never fatal. ---
+    if _grammar is not None:
+        try:
+            _gt = _grammar.write(os.path.join(RESULTS_DIR, _jlpt.GRAMMAR_FILE), _settings,
+                                 lambda path: _row_path(path, data_dir))
+            print(f"Saved the grammar table ({len(_gt['points'])} points in your library"
+                  + (f", {_gt['unread']} files not read for grammar yet" if _gt["unread"] else "") + ").")
+        except Exception as e:
+            print(f"Warning: could not write the grammar table: {e}")
 
     # --- Persist the token index (seed-for-free) so the word-selection preview is instant and
     # always fresh without re-tokenizing. Built from the per-file counts already computed this

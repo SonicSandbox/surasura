@@ -77,7 +77,8 @@ def index_needed(language, script):
             return bool(store.needs_reconcile(files, **more)
                         or store.get_meta("build_sig") != token_index.build_signature(language, script=script)
                         or store.get_cached_known(token_index.known_signature(known_file, script)) is None
-                        or store.lengths_missing())     # HOURS-REAL: a store from before: the indexer's back-fill
+                        or store.lengths_missing()      # HOURS-REAL: a store from before: the indexer's back-fill
+                        or store.grammar_missing())     # YARDSTICK: each file's JLPT grammar, found once a file
         finally:
             store.close()
     except Exception:

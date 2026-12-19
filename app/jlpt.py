@@ -326,3 +326,129 @@ def file_points(sentences):
             if sure:
                 sure_lines.append(no)
     return out
+
+
+# --- Generate's grammar table (SPEC § 2.2, § 3: `results/grammar_ja.json`) --------------------------------------- #
+GRAMMAR_FILE = "grammar_ja.json"
+GRAMMAR_VERSION = 1
+BASICS = 0.05           # a point on more than this share of the library's lines is a basic (its folded row)
+EXAMPLES = 6            # candidate example lines a point keeps: one a file, the study order's first files
+_BATCH = 256            # counted files whose kept grammar is read in one store query
+
+
+class GrammarTally:
+    """Generate's grammar table, summed as the aggregation walk passes each counted file (`file`, in the study order):
+    the file's kept grammar (`Store.grammar_hits`, found once a file by `Store.update_grammar`) read a batch of files at
+    a time and folded into one row a point — its lines, its **clear** lines (the walk's *Known sentences*: holding a
+    counted word, none left to learn — the lines where the point is the one new thing), its files, the study order's
+    first file holding it and a few sure lines to choose its example from. The set-aside files (watched, Finished)
+    only say a point was met (`met`). Holds one batch's lines, never every file's: O(the hits) a Generate, one query a
+    batch. `write` picks each example by the length window 例文 reads (`sentence_corpus.length_range`) from one
+    `some_texts` read and writes the table (temp + replace)."""
+
+    def __init__(self, store):
+        self.store = store
+        self.pending = []       # [(path, study place, counted lines, unclear lines)]
+        self.rows = {}          # point index -> [lines, clear, files, first place, [clear sure (path, line)], [sure]]
+        self.lines = 0          # the counted files' sentences (the basics' share)
+        self.files = self.unread = 0
+        self.seen = set()       # points met in a set-aside file
+
+    def file(self, path, place, sentences, counted, unclear):
+        """One counted file as the walk passed it: its `sentences` (all), `counted` (`WalkFile.counted_lines`) and
+        `unclear` (the sentence numbers the walk left with a word to learn, ascending)."""
+        self.lines += sentences
+        self.files += 1
+        self.pending.append((path, place, counted, unclear))
+        if len(self.pending) >= _BATCH:
+            self.flush()
+
+    def flush(self):
+        if not self.pending:
+            return
+        hits = self.store.grammar_hits([path for path, _p, _c, _u in self.pending])
+        rows = self.rows
+        for path, place, counted, unclear in self.pending:
+            found = hits.get(path)
+            if found is None:
+                self.unread += 1            # not found yet (a store that couldn't be read for it): counted next time
+                continue
+            if not found:
+                continue
+            clear = set(counted.tolist()).difference(unclear)
+            for index, (lines, sure) in found.items():
+                row = rows.get(index)
+                if row is None:
+                    row = rows[index] = [0, 0, 0, place, [], []]
+                row[0] += len(lines)
+                row[1] += sum(1 for no in lines if no in clear)
+                row[2] += 1
+                if len(row[4]) < EXAMPLES:
+                    no = next((no for no in sure if no in clear), None)
+                    if no is not None:
+                        row[4].append((path, no))
+                if not row[4] and sure and len(row[5]) < EXAMPLES:
+                    row[5].append((path, sure[0]))
+        self.pending = []
+
+    def met(self, paths):
+        """The set-aside files' points: met (watched or Finished), whatever their lines."""
+        paths = list(paths)
+        for at in range(0, len(paths), _BATCH):
+            for found in self.store.grammar_hits(paths[at:at + _BATCH]).values():
+                self.seen.update(found)
+
+    def table(self, settings, rel):
+        """The table as `write` writes it (a dict): every point with a line in the counted files (table order), the
+        points met in set-aside files, the library's lines and the files whose grammar wasn't found yet."""
+        from app import sentence_corpus
+        self.flush()
+        every = points()
+        lo, hi, own_lo, own_hi = sentence_corpus.length_range(settings)
+        asked = {}
+        for row in self.rows.values():
+            for path, no in row[4] or row[5]:
+                asked.setdefault(path, set()).add(no)
+        texts = self.store.some_texts({path: sorted(nos) for path, nos in asked.items()}) if asked else {}
+
+        def example(row):
+            cands = [(path, no, ((texts.get(path) or {}).get(no) or "")) for path, no in row[4] or row[5]]
+            cands = [c for c in cands if c[2] and len(c[2]) <= hi]
+            pick = (next((c for c in cands if own_lo <= len(c[2]) <= own_hi), None)
+                    or next((c for c in cands if lo <= len(c[2])), None) or (cands[0] if cands else None))
+            if pick is None:
+                return None
+            return [rel(pick[0]), pick[1], pick[2]]
+
+        out = []
+        for index in sorted(self.rows):
+            lines, clear, files, first, _c, _s = row = self.rows[index]
+            point = every[index]
+            out.append({"id": point.id, "level": point.level, "lines": lines, "clear": clear, "files": files,
+                        "first": first, "basic": bool(self.lines) and lines > BASICS * self.lines,
+                        "example": example(row)})
+        from app import jlpt_data
+        return {"version": GRAMMAR_VERSION, "openjlpt": jlpt_data.OPENJLPT, "lines": self.lines, "files": self.files,
+                "unread": self.unread, "points": out,
+                "met": [every[i].id for i in sorted(self.seen)]}
+
+    def write(self, path, settings, rel):
+        """`table` written to `path` (temp + replace); `rel(path)` names a file as the run's rows do (`Source Path`)."""
+        import json
+        payload = self.table(settings, rel)
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
+        os.replace(path + ".tmp", path)
+        return payload
+
+
+def read_grammar(results_dir):
+    """The last Japanese Generate's grammar table (`GrammarTally.table`'s dict), None when there is none or it can't be
+    read (another version: none)."""
+    import json
+    try:
+        with open(os.path.join(results_dir, GRAMMAR_FILE), encoding="utf-8") as f:
+            got = json.load(f)
+        return got if got.get("version") == GRAMMAR_VERSION else None
+    except (OSError, ValueError, AttributeError):
+        return None

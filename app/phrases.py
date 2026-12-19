@@ -128,8 +128,9 @@ def fixed_form(phrase):
     another kana than the lemma's reading does — an imperative or a stem of its own (ごめんなさい: なさる as なさい,
     ざまあみろ, 何にせよ: する as せよ, 何でもあり), a continuative (だけでなく: ない as なく) — and each match then says
     whether that is a form of the word it ends in (`own_form`: 手間が省ける is the potential 省ける's dictionary form,
-    not 省く's). One ending in the dictionary form (目を輝かせる, 気に食わない, あっという間に, いい感じ — a noun) is the
-    phrase in any form, as a real word's are."""
+    not 省く's) and is no potential said in its own dictionary form (`as_potential`: 眠れる, not 安らかに眠れ). One
+    ending in the dictionary form (目を輝かせる, 気に食わない, あっという間に, いい感じ — a noun) is the phrase in any
+    form, as a real word's are."""
     last = phrase.readings[-1].translate(_HIRAGANA)
     if phrase.roles[-1] == GRAMMAR:
         return not phrase.display.endswith(last)
@@ -271,7 +272,8 @@ class PhraseSet:
     def find(self, tokens, text, places=None):
         """[(start, end, index)] — the phrases in one sentence: `tokens` are the analyzer's (lemma, reading, surface,
         orth), `text` the sentence they were read from. Longest first at each place, then on after it; a match that
-        ends in another form than the phrase's own (`fixed_form`) or writes its classical 無い in another
+        ends in another form than the phrase's own (`fixed_form`) or in its verb's potential said in that form's own
+        dictionary form (`as_potential`: 眠れる is no 安らかに眠れ) or writes its classical 無い in another
         (`classical_naki`: 僕じゃない父 is no 亡き父), a pre-noun adjectival standing before no noun or
         written with a kanji where it is usually written in kana (`before_a_noun`), or a match whose surfaces are
         not one run of `text` (it stood across a mark the tokenizer dropped), is none, and the next shorter phrase at

@@ -388,7 +388,8 @@ def test_a_phrase_the_dictionary_spells_in_a_potential_keeps_that_name(tokenizer
 
 
 # The shipped rows (app/phrase_data.py) of set phrases JMdict spells in a godan verb's imperative, and two that end
-# so without one: 万全を期す (期する written shorter) and 手間が省ける (spelled in the potential itself).
+# so without one: 万全を期す (期する written shorter) and 手間が省ける (spelled in the potential itself); and 顔を出す,
+# spelled in its dictionary form (no form of its own: any form of it is a use).
 IMPERATIVES = [
     ["安らか|だ|眠る", "ヤスラカ|ダ|ネムル", "cgc", "安らかに眠れ", "ヤスラカニネムレ", 0, 0],
     ["彼方|行く", "アチラ|イク", "cc", "あっち行け", "アッチイケ", 0, 0],
@@ -397,6 +398,7 @@ IMPERATIVES = [
     ["善|は|急ぐ", "ゼン|ハ|イソグ", "cgc", "善は急げ", "ゼンハイソゲ", 0, 0],
     ["万全|を|期する", "バンゼン|ヲ|キスル", "cgc", "万全を期す", "バンゼンヲキス", 0, 0],
     ["手間|が|省く", "テマ|ガ|ハブク", "cgc", "手間が省ける", "テマガハブケル", 0, 0],
+    ["顔|を|出す", "カオ|ヲ|ダス", "cgc", "顔を出す", "カオヲダス", 0, 0],
 ]
 
 
@@ -423,13 +425,15 @@ def test_a_potential_in_its_own_dictionary_form_is_no_use_of_a_phrase_in_the_imp
     ("あの子もやっと安らかに眠れます。", [("安らかだ眠る", "安らかに眠れ")]),
     ("万全を期する。", [("万全を期する", "万全を期する")]),       # a word only written shorter: as before
     ("これで手間が省ける。", [("手間が省く", "手間が省ける")]),    # spelled in the potential itself: as before
+    ("明日なら顔を出せる。", [("顔を出す", "顔を出せる")]),        # no form of its own: its potential is a use
 ])
 def test_imperatives_the_tagger_reads_as_potentials_and_the_potentials_other_forms_still_count(tokenizer, text,
                                                                                                  found):
     """Only the potential's own dictionary form leaves: the imperative, an imperative the tagger reads as a
     potential's stem (急がば回れ, 元気出せよ: UniDic's dictionary form 回れる, 出せる), the potential's other forms
     (眠れない, 眠れます — named as written, as before: Sonic's V1, 2026-12-18), 万全を期す's longer spelling and a
-    phrase spelled in the potential (手間が省ける) all count as they did."""
+    phrase spelled in the potential (手間が省ける) all count as they did — and a phrase spelled in its dictionary form
+    (顔を出す) has no form of its own: its potential, 顔を出せる 'can show up', is a use as before."""
     assert _found(phrases.PhraseSet(IMPERATIVES), tokenizer, text) == found
 
 

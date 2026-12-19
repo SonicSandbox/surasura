@@ -224,7 +224,7 @@ MARKER_DEFAULTS = {"priority_threshold": 0.5, "priority_min": 3, "lopsided_thres
 
 # `Occurrences` on the priority list, `Occurrences (Global)` on the progressive one. The same word,
 # the same number, two names — and WP-M means junban now reads both files, so both are honoured
-# exactly as `templates/web_app.html` honours them.
+# exactly as the journey honours them (`journey_render.marks_of`).
 TOTAL_COLUMNS = ("Occurrences (Global)", "Occurrences")
 
 _LEADING_INT_RE = re.compile(r'-?\d+')
@@ -295,7 +295,8 @@ def row_total(row):
 
 
 def row_markers(row, thresholds=None):
-    """`frozenset` of the markers one CSV row carries — the same rule as `web_app.html:2405-2412`.
+    """`frozenset` of the markers one CSV row carries — the same rule as the journey's `journey_render.marks_of` (the
+    old page's, `web_app.html`, before it retired):
 
     ```js
     isLopsided = pTotal > 0 && (pHigh / pTotal) >= lopsided_threshold

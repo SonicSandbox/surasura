@@ -435,7 +435,7 @@ def test_a_wrong_build_config_stops_the_build(tmp_path, change):
 def test_each_program_file_falls_in_its_part():
     parts = package_app.load_build_config()["parts"]
     cases = {"Surasura.exe": "app", "updater.exe": "app", "_internal/base_library.zip": "app",
-             "_internal/templates/web_app.html": "app", "_internal/build_stamp.json": "app",
+             "_internal/templates/journey/page.html": "app", "_internal/build_stamp.json": "app",
              "_internal/PyQt6/Qt6/bin/Qt6Core.dll": "qt",
              "_internal/licenses/PyQt6-6.11.0/licenses/LICENSE": "app", "_internal/licenses/INDEX.txt": "app",
              "_internal/unidic_lite/dicdir/sys.dic": "dict", "_internal/jieba/dict.txt": "dict",

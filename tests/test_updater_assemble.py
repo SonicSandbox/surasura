@@ -202,7 +202,7 @@ def test_a_part_whose_file_isnt_the_listed_one_stages_nothing(tmp_path, monkeypa
     with zipfile.ZipFile(part, "w") as z:
         for rel in kit.APP_PART_FILES:
             data = kit.program(kit.NEW)[rel]
-            z.writestr(rel, data if rel != "_internal/templates/web_app.html" else data.replace(b"3.0.1", b"9.9.9"))
+            z.writestr(rel, data if rel != "_internal/templates/journey/page.html" else data.replace(b"3.0.1", b"9.9.9"))
     files = [{"path": rel, "sha256": sha, "size": len(kit.program(kit.NEW)[rel]),
               "part": "app" if rel in kit.APP_PART_FILES else "rest"}
              for rel, sha in kit.digests(kit.program(kit.NEW)).items()]
@@ -214,7 +214,7 @@ def test_a_part_whose_file_isnt_the_listed_one_stages_nothing(tmp_path, monkeypa
     before = kit.tree(root)
     # "in the app part": refused as the file leaves its part (`_extract`), not only by the stage check after it, which
     # raises too — with the sha256 taken out of `_extract` (mutant U14) this passed on the stage check's message.
-    with pytest.raises(updater.UpdateError, match=r"web_app\.html in the app part"):
+    with pytest.raises(updater.UpdateError, match=r"page\.html in the app part"):
         updater.prepare_update(info)
     assert _update_folder_names() == [] and kit.tree(root) == before
 

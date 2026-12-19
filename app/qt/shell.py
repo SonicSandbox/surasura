@@ -177,6 +177,7 @@ class Services:
         self.restarted = False            # alpha 4 M6: this start is *Restart now*'s (`RESTARTED`): Anki isn't opened
         self._look_after_setup = False    # B-10: the start's look held while the setup wizard is up (AD-8)
         self._look_after_pause = False    # Kantan-G: the start's look held while Anki's circle is paused (its resume)
+        self._look_after_reread = False   # FIRST-START: the start's look held while every file is read again
         self._sync_owed = False           # the start's forced known-words sync, owed to the start's look (IK-2)
         self._session_lock = threading.Lock()
         self._session_running = False     # a session look under way (one at a time)
@@ -527,12 +528,43 @@ class Services:
         """(Under the quit's lock.) The start's look — or, Anki's circle paused (Kantan-G, Sonic 2026-11-19: a pause
         stops all a circle runs by itself), none: no Anki opened, no AnkiWeb sync; it waits for the first focus look
         after the circle's resume (`_focus_look`). Connect is still kicked as the look's end would (Haya-CL): its own
-        Anki steps read the pause."""
+        Anki steps read the pause. While an update reads every file again (FIRST-START), the look, its sync and Connect's
+        kick are held whole and run at the re-read's end (`reread_changed`)."""
+        from app.services import gentle as gentle_module
+        if gentle_module.rereading() is not None:     # FIRST-START: the look, its sync and Connect's kick after the
+            self._look_after_reread = True            # whole re-read (`reread_changed`)
+            return
         if phase_service.ANKI in self.paused:
             self._look_after_pause = True
             threading.Thread(target=self._kick_connect, name="connect-kick", daemon=True).start()
             return
         self._opening_look(session)
+
+    def reread_changed(self, stage):
+        """(The scheduler's watcher; FIRST-START.) The whole re-read ended (`stage` None): the start's look it held —
+        Anki's look and sync, Connect's kick (B-10's and Kantan-G's way, on the settings as they are now) — then
+        everything a return to the window asks. Returns at once."""
+        if stage is not None:
+            return
+
+        def go():
+            with self._quit_lock:
+                held, self._look_after_reread = self._look_after_reread, False
+                if not held or not self.started or self.closing.is_set():
+                    held = False
+                if held and self.setup_open.is_set():
+                    self._look_after_setup = True     # the wizard up: its close runs the look (B-10, `setup_ended`)
+                    held = False
+                session = self._session_settings() if held else None
+                if session is not None:
+                    self._opening_look_unless_paused(session)
+                    held = False
+            if held and self._sync_owed:              # Connect switched off meanwhile: no look, the owed sync goes
+                self._sync_owed = False
+                self.automation.session_began(True)
+            if self.started and not self.closing.is_set():
+                self.activated()
+        threading.Thread(target=go, name="reread-ended", daemon=True).start()
 
     def _kick_connect(self):
         try:
@@ -1837,6 +1869,7 @@ class ShellWindow(QMainWindow):
         self.toasts = toast.ToastHost(central)
         self.toasts.why_asked = self._why_asked           # help cards: a toast's *Why?* opens its card, the cause on top
         self.star_ask = star_ask.StarAsk(self)            # Surasura's star ask (once, when your own cards first land)
+        self._reread_wire()                               # FIRST-START: the getting-ready slab while every file is read
 
         # app-wide behaviour
         app = QApplication.instance()
@@ -2714,6 +2747,8 @@ class ShellWindow(QMainWindow):
             self.mount_stats()
         self.vein.go(button)                                   # W3.1a: the vein travels; the page is there at once
         self.pages.setCurrentWidget(self.page_widgets[name])
+        if getattr(self, "ready_screen", None) is not None:   # FIRST-START: the slab on the list tabs meanwhile
+            self._reread_show()
         if self.services.library is not None:                 # W2.2: the other tabs' first screens, ahead
             self._warm_hidden_pages()
         if name == "needs":                                    # looked at: its failures stop counting, stay listed
@@ -2722,6 +2757,80 @@ class ShellWindow(QMainWindow):
                 self.needs_you.opened()
             if self.duties is not None:                       # W3.5: the update's own
                 bridge.run_in_worker(self.services.updates.mark_seen)
+
+    # --- FIRST-START (3.0.29): the getting-ready slab while an update reads every file again ------------------------ #
+    def _reread_wire(self):
+        """The scheduler's re-read heard on this thread (`gentle.on_reread`); one already on (the check ran before the
+        window was built) shown at once. Nothing without a scheduler (a test's services, timers off)."""
+        self._reread = None
+        self._reread_anyway = False                       # *Open my list anyway ›* pressed: the list for this start
+        self._reread_began = None
+        self.ready_screen = None
+        gentle = getattr(self.services, "gentle", None)
+        if gentle is None:
+            return
+        from app.qt import getting_ready
+        self._reread_heard = getting_ready.Heard(self)
+        self._reread_heard.stage.connect(self._reread_stage)
+        gentle.on_reread(self._reread_heard.stage.emit)
+        stage = gentle.reread_stage()
+        if stage is not None:
+            self._reread_stage(stage)
+
+    def _reread_stage(self, stage):
+        """(The window's thread.) The re-read's stage: the slab made the first time, shown on the list tabs; its end
+        gives way to the list by itself, with a toast of how long it took."""
+        was, self._reread = self._reread, stage
+        if stage is not None and self.ready_screen is None:
+            self._reread_began = time.monotonic()
+            self._make_ready_screen()
+        if self.ready_screen is not None:
+            if stage is None:
+                self.ready_screen.stop()
+            else:
+                self.ready_screen.show_stage(stage)
+                self.ready_screen.start()
+        self._reread_show()
+        if stage is None and was is not None and self._reread_began is not None:
+            from app.qt import getting_ready
+            self.toasts.show(strings.READY_DONE.format(took=getting_ready.say_took(time.monotonic()
+                                                                                    - self._reread_began)))
+
+    def _make_ready_screen(self):
+        from app.qt import getting_ready
+        from app.services import setup_load
+        from app import __version__
+        chores = getattr(self.services, "chores", None)
+        log = chores.index_log() if chores is not None and hasattr(chores, "index_log") else None
+        since = time.time_ns()                            # an earlier run's log is never this one's count
+        self.ready_screen = getting_ready.GettingReady(__version__, count=lambda: setup_load.read_count(log, since),
+                                                       run=bridge.run_in_worker, parent=self.pages)
+        self.ready_screen.settings.connect(lambda: self._reread_to_side("settings"))
+        self.ready_screen.tools.connect(lambda: self._reread_to_side("tools"))
+        self.ready_screen.anyway.connect(self._reread_open_anyway)
+        self.pages.addWidget(self.ready_screen)
+
+    def _reread_to_side(self, side):
+        """*⚙ Settings* / *Tools* on the slab: the Settings page on that side (both work while the re-read runs)."""
+        self.show_tab("settings")
+        page = getattr(self, "settings_page", None)
+        if page is not None and hasattr(page, "set_side"):
+            page.set_side(side)
+
+    def _reread_open_anyway(self):
+        self._reread_anyway = True
+        self._reread_show()
+
+    def _reread_show(self):
+        """The slab in the list tabs' place while the re-read runs (not after *Open my list anyway ›*); Settings is
+        always Settings."""
+        if self.ready_screen is None:
+            return
+        tab = self.current_tab()
+        on = self._reread is not None and not self._reread_anyway and tab != "settings"
+        target = self.ready_screen if on else self.page_widgets.get(tab)
+        if target is not None and self.pages.currentWidget() is not target:
+            self.pages.setCurrentWidget(target)
 
     def current_tab(self):
         for name, b in self.tab_buttons.items():
@@ -4976,6 +5085,8 @@ class ShellWindow(QMainWindow):
                 self.tab_buttons[tab].setChecked(True)
                 self.pages.setCurrentWidget(self.page_widgets[tab])
                 self.vein.go(self.tab_buttons[tab], animate=False)     # W3.1a: there at once, not travelling
+                if getattr(self, "ready_screen", None) is not None:   # FIRST-START: the slab over a list tab, as a
+                    self._reread_show()                                # press of that tab would show it
             finally:
                 for b in self.tab_buttons.values():
                     b.blockSignals(False)
@@ -5371,9 +5482,28 @@ def open_services(settings=None, freeze_gc=False, **kw):
             from app.services import gentle as gentle_module
             services.gentle = gentle_module.Gentle(services.registry,
                                                    lambda: settings_service.thaw(settings.get())).attach()
+            services.gentle.on_reread(services.reread_changed)
+            threading.Thread(target=reread_check, args=(services.gentle, language, settings), name="reread-check",
+                             daemon=True).start()
         except Exception as e:
             applog.log("shell", f"the gentle scheduler: {e!r}")
     return services
+
+
+def reread_check(gentle, language, settings):
+    """(A thread, before the boot.) FIRST-START: the token store must be read whole (`token_index.whole_read_needed`:
+    an update's schema, or another tokenizer identity) → the scheduler's re-read (`Gentle.reread`). A read-only PRAGMA
+    and one meta row; the first writable open (the indexer's check, 1.5 s after the boot) drops an old schema's store,
+    and a store so emptied still answers yes. Never raises."""
+    try:
+        from app import token_index
+        from app.zh_script import effective
+        now = settings_service.thaw(settings.get())
+        script = effective(language, now.get("zh_script", "asis"))
+        if token_index.whole_read_needed(language, token_index.build_signature(language, script=script, settings=now)):
+            gentle.reread(language)
+    except Exception as e:
+        applog.log("shell", f"the re-read check: {e!r}")
 # --- end W3.2 P0 ---------------------------------------------------------------------------------------------------- #
 
 

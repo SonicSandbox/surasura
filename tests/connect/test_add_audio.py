@@ -750,15 +750,16 @@ def _place_before(sentence, form, found):
 
 def _place_near_before(sentence, form, found):
     """`place` since LINEUP-NEAREST, as passes over every cue — the reference: the three passes, but where the
-    sentence's own cues in a row say it whole (`near_walk`), only they answer, before a cue holding it."""
+    sentence's own cues in a row say it whole (`near_walk`), only they answer, before a cue holding it — since LINEUP-CUT
+    every cue of those rows, any length, long ones first (`pick_walk`)."""
+    from tests.connect.test_book_once import pick_walk
     from tests.connect.test_lineup_nearest import near_walk
     want = lineup.clean(sentence)
     near = near_walk(found, want) if want else []
     if not near or near[0][1] - near[0][0] < len(want) or any(c.text == want for c in found):
         return _place_before(sentence, form, found)
     hold = lineup.clean(form) if form else ""
-    hits = [found[k] for _a, _b, ks in near for k in ks if not hold or hold in found[k].text]
-    return hits[0] if len(hits) == 1 else None
+    return pick_walk(list({id(c): c for *_r, lo, hi in near for c in found[lo:hi + 1]}.values()), hold)
 
 
 @pytest.mark.parametrize("language,names", [

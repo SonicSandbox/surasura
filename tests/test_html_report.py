@@ -1,6 +1,6 @@
 """The report's data, after the old journey page retired (J-RETIRE, 2026-11-23): the journey page carries each
-word's lemma and spelling and never the automation switch; the YouTube preview's page (templates/web_app.html,
-`modules/youtube_downloader/preview.py`) names a card by its spelling and keys Ignore on its lemma.
+word's lemma and spelling and never the automation switch. The old page's own copy (`templates/web_app.html`, the
+YouTube preview's last) retired with it (WEBAPP-RETIRE, 3.0.29).
 
 Retired with the old page, held on the journey page elsewhere: the page written and opened after a Generate and a
 quiet one never opening it (test_journey_cutover's `test_the_automatic_generate_writes_the_journey_without_opening_it`),
@@ -20,34 +20,6 @@ def test_the_report_never_embeds_d29s_automation_switch():
         assert "automation" not in json.dumps(jr.page_settings(settings))
         assert jr.page_settings(settings) == jr.page_settings({"target_language": "ja", "logic": {}})
     assert settings["logic"]["automation"] is False, "the loaded settings are never changed in place"
-
-
-# There is no JS engine in this suite, so the templates are asserted as string contracts (the
-# convention here — see test_modality_badge.py / test_context_display_trim.py), alongside a Python
-# mirror of the two-line helper and an end-to-end render that checks what the payload carries.
-
-WEB_APP = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                       "templates", "web_app.html")
-
-# The helper, byte-for-byte, in the YouTube preview's page (web_app.html; Zen's page, which duplicated it, retired
-# with the old journey page, J-RETIRE 2026-11-23).
-DISPLAY_WORD_JS = (
-    "function displayWord(data) {\n"
-    "            const orth = data.Orth;\n"
-    "            return (typeof orth === 'string' && orth.trim()) ? orth : data.Word;\n"
-    "        }"
-)
-
-
-def _read_template(path):
-    with open(path, encoding="utf-8") as f:
-        return f.read()
-
-
-def display_word(data):
-    """Python mirror of displayWord() in web_app.html, pinned to DISPLAY_WORD_JS above."""
-    orth = data.get("Orth")
-    return orth if isinstance(orth, str) and orth.strip() else data.get("Word")
 
 
 def _records(language, rows):
@@ -88,37 +60,10 @@ def test_a_result_folder_without_an_orth_column_still_names_its_words():
     assert "esc(w[1] || w[0])" in page
 
 
-def test_a_blank_orth_falls_back_to_the_lemma(tmp_path):
-    """The other half of the fallback: the column exists but the cell is empty (pandas gives NaN,
-    which reaches the browser as the JS `NaN` value, not a string) or whitespace-only."""
-    assert display_word({"Word": "スドウ", "Orth": ""}) == "スドウ"
-    assert display_word({"Word": "スドウ", "Orth": "   "}) == "スドウ"
-    assert display_word({"Word": "スドウ", "Orth": float("nan")}) == "スドウ"
-    assert display_word({"Word": "スドウ", "Orth": None}) == "スドウ"
-
-
-def test_the_preview_page_resolves_the_display_name():
-    assert DISPLAY_WORD_JS in _read_template(WEB_APP), "web_app.html lost displayWord()"
-
-
-def test_web_card_is_named_by_the_orth_at_every_render_site():
-    html = _read_template(WEB_APP)
-    # The full card and the compact sentence row both go through the helper.
-    assert html.count("const word = displayWord(data);") == 2
-    # The old direct read must not come back.
-    assert "const word = data.Word;" not in html
-    assert "const word = escapeHtml(data.Word);" not in html
-
-
-def test_the_ignore_list_is_still_keyed_on_the_lemma():
-    """The critical half. `ignoredWords` is persisted to localStorage and re-applied on every
-    later render by `w.Word`, so the Ignore button must submit the LEMMA — ignoring 須藤 under its
-    orth would write a key that filter can never match, and every previously saved ignore would
-    stay hidden behind a key the report no longer produces."""
-    html = _read_template(WEB_APP)
-    assert "const safeLemma = escapeHtml(data.Word);" in html
-    assert "onclick=\"ignoreWord('${safeLemma}', this)\"" in html
-    assert "onclick=\"ignoreWord('${safeWord}', this)\"" not in html
-    # The saved set and the filter that consumes it are untouched.
-    assert "surasura_ignored_words_${langSuffix}" in html
-    assert "ignoredWords.has(w.Word)" in html
+def test_a_blank_orth_falls_back_to_the_lemma():
+    """The other half of the fallback: the column exists but the cell is empty (pandas gives NaN) or None — the record's
+    spelling is empty, so the page names the word by its lemma (`w[1] || w[0]`)."""
+    for orth in ("", float("nan"), None):
+        row = _row("スドウ")
+        row["Orth"] = orth
+        assert _records("ja", [row])[0][:2] == ["スドウ", ""], orth

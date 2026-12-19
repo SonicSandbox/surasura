@@ -93,6 +93,9 @@ NO_FETCH = "This Anki Miner can't download videos: update it from Settings → T
 OFFLINE = "YouTube couldn't be reached (is this computer online?): Connect tries again at its next start."
 BOT = ("YouTube asked to prove this computer isn't a bot, so its video wasn't downloaded: Connect tries again at its "
        "next start.")
+# (HOLD-WHY s2) YouTube limited the whole session for up to an hour (`youtube_hold.LIMITED`), its end not noted; with
+# it, `youtube_hold.words`. Either waits while Connect runs and is asked again once over (s3: `runner.download`)
+LIMITED = youtube_hold.LIMITED_HEAD + " about an hour"
 # … and a video's own, once for its episode
 PRIVATE = "This video is private: its video can't be downloaded."
 REMOVED = "This video isn't on YouTube any more (removed, or unavailable here)."
@@ -109,6 +112,9 @@ FAILED = "Its video couldn't be downloaded ({why})."
 # next video came down in the live run), so the video's own, tried again at the next start; yt-dlp's words go to the
 # log (`_refused`), never to the learner (PROVISIONAL words)
 FORBIDDEN = "⏳ YouTube refused its download for now: tried again at the next start."
+# (HOLD-WHY) YouTube turned this one video away (HTTP 429, too many requests): it alone waits, every other video goes
+# on; its end noted, `youtube_hold.video_words` (s3: asked again once it is over, while Connect runs)
+TURNED_AWAY = youtube_hold.VIDEO_HEAD + " — again soon"
 # (BILIBILI s2) a bilibili.com title (`of`'s site), fetched by the downloader's yt-dlp signed in — PROVISIONAL words
 BILIBILI_COM = "bilibili.com"
 SITE_CAPTIONS = "site"                  # `Steps.fetched_with` for it: the subtitle came with the video from its site
@@ -149,13 +155,15 @@ CAPTIONS_KEPT = ("Cards from YouTube videos whose only captions are YouTube's au
                  "captions for now: Anki Miner has no speech model to make better subtitles from the audio. Once it "
                  "has one, the next videos get subtitles made from their audio.")
 # The language's troubles no other video gets past this run (`Steps.download`): asking each would only wait them out
-HELD = (OFFLINE, BOT, NO_ROOM)
+HELD = (OFFLINE, BOT, LIMITED, NO_ROOM)
 
 # What Anki Miner (and the yt-dlp lines it passes on) says -> the words above. First match wins; `standing` the
 # language's trouble (`Trouble.standing`)
 _SAYS = (
     (re.compile(r"age[- ]restrict|confirm your age|inappropriate for some users", re.I), AGE, False),
-    (youtube_hold.REFUSED, BOT, True),             # (Yt-B: HTTP 429 too; said as the hold, `fetch`)
+    (youtube_hold.REFUSED, BOT, True),             # (Yt-B: said as the hold, `fetch`)
+    (youtube_hold.LIMITED, LIMITED, True),         # (HOLD-WHY s2: the session's limit, every call's hold; before BUSY)
+    (youtube_hold.BUSY, TURNED_AWAY, False),       # (HOLD-WHY: HTTP 429 is the video's own wait, `fetch`)
     (re.compile(r"update yt.?dlp|downloadable format|requested format", re.I), STALE, True),
     (re.compile(r"ffmpeg", re.I), NO_FFMPEG, True),
     (re.compile(r"speech model|speech engine", re.I), NO_SPEECH, True),    # (Michi-YT2: "transcribe" refused)
@@ -429,6 +437,10 @@ def fetch(exe, profile, language, job_id, url, on_progress=None, should_end=None
     until = youtube_hold.held()
     if until:                               # (Yt-B) YouTube's bot check holds every YouTube call: nothing asked
         raise Trouble(youtube_hold.words(until), standing=True)
+    video = _video_of(url)
+    waits = youtube_hold.backed_off(video) if video else None
+    if waits:                               # (HOLD-WHY) turned away a moment ago: it alone waits
+        raise Trouble(youtube_hold.video_words(waits))
     if not room():
         raise Trouble(NO_ROOM, standing=True)
     rid = run_id(job_id)
@@ -468,11 +480,14 @@ def fetch(exe, profile, language, job_id, url, on_progress=None, should_end=None
             verdict = anki_miner.api(exe, ["fetch", path], on_poll=poll, look_up=True,
                                      timeout=TRANSCRIBE_TIMEOUT if source == TRANSCRIBE else FETCH_TIMEOUT,
                                      env=env if env is not None else child_env())
-            if youtube_hold.refused(_failure(verdict, rid)):
-                try:
-                    youtube_hold.hold()
-                except OSError as e:        # the record unwritable: this run still stops fetching (`HELD`)
-                    log.warning("YouTube: the hold couldn't be noted: %r", e)
+            said = _failure(verdict, rid)
+            try:
+                if youtube_hold.refused(said):
+                    youtube_hold.hold(said=said)    # (HOLD-WHY) Anki Miner's own line kept with the hold
+                elif video and youtube_hold.busy(said):
+                    youtube_hold.back_off(video, said=said)     # (HOLD-WHY) this video alone waits
+            except OSError as e:            # the record unwritable: this run still stops fetching (`HELD`)
+                log.warning("YouTube: the hold couldn't be noted: %r", e)
     except youtube_hold.Stopped:
         raise stopping.Stopped() from None
     finally:
@@ -484,9 +499,18 @@ def fetch(exe, profile, language, job_id, url, on_progress=None, should_end=None
         return _verdict(verdict, rid, language)
     except Trouble as t:
         until = youtube_hold.held()
-        if t.say == BOT and until:          # the bot check said as the hold it began, with when it ends
+        if t.say in (BOT, LIMITED) and until:   # the bot check said as the hold it began, with when it ends
             raise Trouble(youtube_hold.words(until), standing=True) from None
+        waits = youtube_hold.backed_off(video) if t.say == TURNED_AWAY and video else None
+        if waits:                           # (HOLD-WHY s3) the video's own wait, with when it is asked again
+            raise Trouble(youtube_hold.video_words(waits)) from None
         raise
+
+
+def _video_of(url):
+    """The YouTube video a link names (`watch?v=…`, `youtu.be/…`, `/shorts/…`), or None."""
+    found = re.search(r"(?:[?&]v=|youtu\.be/|/shorts/|/embed/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])", str(url or ""))
+    return found.group(1) if found else None
 
 
 def _failure(verdict, rid):

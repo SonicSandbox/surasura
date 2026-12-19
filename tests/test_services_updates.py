@@ -1314,6 +1314,7 @@ class Snap:
         self.error = error
         monkeypatch.setattr(update_snapshot, "keep", self._keep)
         monkeypatch.setattr(update_snapshot, "record", lambda *a, **k: world.log.append(("record",) + a[:3]))
+        monkeypatch.setattr(update_snapshot, "forget", lambda: world.log.append("forget"))
         self.world = world
 
     def _keep(self, from_version, to_version, channel, newer=()):
@@ -1398,8 +1399,7 @@ def test_a_stable_update_keeps_no_copy(world, monkeypatch):
 def test_a_stable_update_forgets_the_old_way_back_only_once_armed(world, monkeypatch):
     """A stable update (or ↩ Back) makes the beta's way back stale, so back.json goes — but only once the swap is
     armed: one that fails to arm leaves the learner on the beta, and its ↩ Back must still be there (review s3)."""
-    Snap(world, monkeypatch)
-    monkeypatch.setattr(update_snapshot, "forget", lambda: world.log.append("forget"))
+    Snap(world, monkeypatch)                              # (its forget is logged)
     world.arm_error = OSError("the updater couldn't be started")
     svc = world.offered(world.service())
     assert svc.start()

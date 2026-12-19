@@ -1762,13 +1762,19 @@ def test_piyos_mcp_server_steps_aside_by_itself_once_the_close_holds_the_update_
     svc = quiet.service(FakeSettings(TICK_ON))
     svc.check(now=True)
     assert _quiet_threads_done() and svc._ready is not None
-    calls = mcp_server.Calls()
+    calls, over = mcp_server.Calls(), threading.Event()
+    # The server's real look, until the test is over (a red never leaves it looking after the test root is gone).
+    why = lambda: "the test is over" if over.is_set() else mcp_server.why_step_aside()   # noqa: E731
     server = threading.Thread(target=mcp_server.step_aside,
-                              kwargs={"calls": calls, "every": 0.05, "sleep": lambda s: time.sleep(min(s, 0.05)),
-                                      "end": gone.set}, name="mcp-step-aside-test", daemon=True)
+                              kwargs={"why": why, "calls": calls, "every": 0.05,
+                                      "sleep": lambda s: time.sleep(min(s, 0.05)), "end": gone.set},
+                              name="mcp-step-aside-test", daemon=True)
     server.start()
-    time.sleep(0.3)
-    assert not gone.is_set()                     # no update yet: Piyo serves on
-    assert svc.install_on_close(wait=10.0, poll=FAST) == "installed"
-    assert gone.is_set() and calls.leaving and not stopped
-    server.join(5)
+    try:
+        time.sleep(0.3)
+        assert not gone.is_set()                 # no update yet: Piyo serves on
+        assert svc.install_on_close(wait=10.0, poll=FAST) == "installed"
+        assert gone.is_set() and calls.leaving and not stopped
+    finally:
+        over.set()
+        server.join(5)

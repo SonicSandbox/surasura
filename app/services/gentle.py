@@ -68,7 +68,8 @@ from app.services import jobs as jobs_module
 
 BACKGROUND = frozenset({"indexer", "replan", "arrivals-ja", "arrivals-zh", "covers", "library-maintain",
                         "hato-update",        # Hato-UP: hato's own daily update (`services.hato_update`)
-                        "grammar"})           # YARDSTICK: the grammar step after a Japanese Generate (`chores`)
+                        "grammar",            # YARDSTICK: the grammar step after a Japanese Generate (`chores`)
+                        "ytdlp-update"})      # YTDLP-AUTO: yt-dlp's weekly update (`youtube_downloader.auto_update`)
 HEAVY = frozenset({"generate", "mine", "indexer", "replan", "sentence-corpus", "library-maintain",
                    "arrivals-ja", "arrivals-zh", "grammar"})
 STEPWISE = frozenset({"arrivals-ja", "arrivals-zh"})   # heavy only while a step is in them (`working`): the arrivals

@@ -48,6 +48,9 @@ WARM_AT = 3.0
 # Hato-UP (3.0.18): hato's own daily update (`services.hato_update`), once the start's own work is done; its thread
 # then waits its turn itself (the scheduler's, hato closed) and looks again until the window closes
 HATO_AT = 20.0
+# YTDLP-AUTO (3.0.29): the YouTube downloader's yt-dlp updated once a week (`modules.youtube_downloader.auto_update`,
+# imported only then: no module, nothing), after hato's look; its thread waits its turn itself, as hato's does
+YTDLP_AT = 25.0
 INDEX_LABEL = "Indexing"
 MAINTAIN_LABEL = "Tidying your library"
 # Why each started by itself (the help cards' *Why?*, §5.1): the job's `cause`
@@ -138,11 +141,12 @@ class Chores:
         self._last_index = float("-inf")
         self._indexing = False          # from the check until the indexer's end: never two
         self._again = False             # a forced ask came while it ran: one more run at its end, never lost
-        self._hato_stop = threading.Event()     # Hato-UP: set at the quit: hato's daily look ends
+        self._hato_stop = threading.Event()     # Hato-UP: set at the quit: hato's daily look ends (and yt-dlp's weekly)
         # set once the Rarity tables' warm-up (the start's last timer, WARM_AT) has run: the start probe's wait
         # (`hud.Probe`, SURASURA_SHELL_PROBE_WARM: tests/qt/test_entry.py's start guard, FLAKES row 140)
         self.warmed = threading.Event()
         self._hato_thread = None
+        self._ytdlp_thread = None
         self._proc = None
         self._handed = {}               # the store copy's stat last handed to a helper, per language
         self._from_folders = {}         # when a fresh language's build from its folders was last asked, per language
@@ -187,7 +191,7 @@ class Chores:
     def started(self):
         """The window opened: the install note, surasura.json, Koe as the settings say, and — unless timers are off —
         the indexer and the store's helper 1.5 s on, Connect's notice 2.5 s on, the Rarity tables' warm-up 3 s on,
-        hato's daily update 20 s on (Hato-UP)."""
+        hato's daily update 20 s on (Hato-UP), yt-dlp's weekly update 25 s on (YTDLP-AUTO)."""
         self.worker.put(self._install_note)
         self.worker.put(self._tools_entry)
         self.worker.put(self._koe)
@@ -199,6 +203,7 @@ class Chores:
         self._later(WARM_AT, lambda: self.worker.put(self._prepare_preview))
         self._later(HATO_AT, self._hato_update)
         self._later(GRAMMAR_AT, lambda: self.worker.put(self._grammar_check))
+        self._later(YTDLP_AT, self._ytdlp_update)
 
     def activated(self):
         """The window came back into focus: the indexer (2 s throttle), the store's helper (2 s after the last)."""
@@ -299,6 +304,21 @@ class Chores:
                 self._hato_thread = hato_update.start(self._settings.get, self._hato_stop)
             except Exception as e:
                 print(f"hato's update: {e}")
+
+    def _ytdlp_update(self):
+        """YTDLP-AUTO: the YouTube downloader's weekly yt-dlp update looked after on its own thread
+        (`auto_update.start`), once a window; never for a closing one; nothing without the module."""
+        with self._lock:
+            if self._closed or self._ytdlp_thread is not None:
+                return
+            try:
+                from modules.youtube_downloader import auto_update
+            except Exception:
+                return                              # the module absent (or broken): the app goes on
+            try:
+                self._ytdlp_thread = auto_update.start(self._settings.get, self.registry, self._hato_stop)
+            except Exception as e:
+                print(f"yt-dlp's weekly update: {e}")
 
     def _later(self, delay, call):
         with self._lock:

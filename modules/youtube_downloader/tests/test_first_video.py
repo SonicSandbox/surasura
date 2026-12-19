@@ -165,9 +165,10 @@ def test_first_video_of_an_empty_playlist_is_none():
 @pytest.mark.parametrize("message, plain", [
     ("ERROR: [youtube] x: Unable to download webpage: <urlopen error [Errno 11001] getaddrinfo failed>",
      "YouTube couldn't be reached: check your internet connection"),
-    ("ERROR: [youtube] x: HTTP Error 429: Too Many Requests", core.RATE_LIMITED),
+    # (HOLD-WHY) a 429 is one request turned away: that video's own wait, never every download's hold
+    ("ERROR: [youtube] x: HTTP Error 429: Too Many Requests", core.VIDEO_BUSY),
     # (A8B-6) yt-dlp's 429 comes inside "Unable to download webpage": a refusal, never "offline"
-    ("ERROR: [youtube] x: Unable to download webpage: HTTP Error 429: Too Many Requests", core.RATE_LIMITED),
+    ("ERROR: [youtube] x: Unable to download webpage: HTTP Error 429: Too Many Requests", core.VIDEO_BUSY),
     (BOT, core.RATE_LIMITED),
     ("ERROR: [youtube] x: Private video. Sign in if you've been granted access", "the video is private or no longer there"),
     ("ERROR: Unsupported URL: https://example.com/", "that isn't a YouTube or bilibili.tv link"),

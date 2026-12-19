@@ -8,6 +8,7 @@ a press that says nothing until the store answers.
 On the window's synthetic seed (invented titles; Japanese and Chinese libraries), through the stand-in store.
 """
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -15,7 +16,7 @@ pytest.importorskip("PyQt6")
 
 from PyQt6.QtCore import QPoint  # noqa: E402
 
-from app.qt import strings  # noqa: E402
+from app.qt import item_menu  # noqa: E402
 from app.services import prestudied  # noqa: E402
 from tests.qt.conftest import wait_until  # noqa: E402
 from tests.qt.test_current import _settings, _stones_sheet, current, seeded  # noqa: E402,F401 (fixtures)
@@ -28,7 +29,11 @@ def test_a_lit_stones_menu_mines_its_new_words_at_once_and_says_so(window, monke
     seed, win = window(language)
     lst = current(win)
     i, row, item, ep = _marked(seed, lst)
-    m = win.items.episode_menu(row, ep, QPoint(0, 0))
+    said = []                                       # the seed's stand-in store has no writer: the bar, by hand
+    monkeypatch.setattr(win, "moves", SimpleNamespace(say=said.append, refused=lambda: None))
+    monkeypatch.setattr(item_menu.ItemActions, "_refused_tip", lambda self: None)
+    items = item_menu.ItemActions(win)
+    m = items.episode_menu(row, ep, QPoint(0, 0))
     assert not any(a.text().startswith("⛏") for a in m.actions()), "nothing waits: no ⛏ entry"
     m.hide()
     seed.library.set_waiting({ep.id: 3})
@@ -43,12 +48,12 @@ def test_a_lit_stones_menu_mines_its_new_words_at_once_and_says_so(window, monke
         gate.wait(5)
         return 3
     monkeypatch.setattr(prestudied, "mine_new", mine_new)
-    m = win.items.episode_menu(row, ep, QPoint(0, 0))
+    m = items.episode_menu(row, ep, QPoint(0, 0))
     act = next(a for a in m.actions() if a.text() == "⛏ Mine these 3")
     assert act.isEnabled() and "3 new since you pre-studied" in act.toolTip()
     act.trigger()
     m.hide()
-    assert win.bar_line.full().startswith("⛏ Mining 3 new from"), "pending at the press, before the store answers"
+    assert said and said[-1].startswith("⛏ Mining 3 new from"), "pending at the press, before the store answers"
     gate.set()
-    assert wait_until(lambda: win.bar_line.full().endswith(": cards on their way"), 5)
+    assert wait_until(lambda: said[-1].endswith(": cards on their way"), 5), said
     assert asked == [(win.language, ep.id)]

@@ -784,6 +784,43 @@ def pct_of(known, counted):
     return None if not counted else 100.0 * known / counted
 
 
+def finished_figure(item_id, table, kept):
+    """FRICTION-WINDOW L1 — one source for a Finished file's % known (the window's Finished rows; 鵜 Ukai's episode line
+    reads the same, FRICTION-UKAI W1): the plan's own figures while the plan still holds it (`table`: the numbers'
+    {item id: (known, counted, N new, ks)}), else what the newest Generate that counted it worked out (`kept`: {item
+    id: (known, counted)}, the store's growth snapshots 'last' then 'done', `library_reader.finished_figures`) as
+    (known, counted, None, None) — Generate never counts Finished (analyzer change 33), so it is the figure from before
+    the finish, its *N new* none; None with neither (a file no Generate counted: an arrival finished straight away)."""
+    got = (table or {}).get(item_id)
+    if got is not None:
+        return got
+    snap = (kept or {}).get(item_id)
+    return None if snap is None else (snap[0], snap[1], None, None)
+
+
+class FinishedNumbers:
+    """`finished_figure` read as the rows read their numbers' table (`get`, `in`, `[]`): the Finished section's.
+    `version`: the figures' own (the reader's), in each Finished row's cache key — a row is never kept across new
+    figures (the row cache compares no numbers: a new numbers version empties it, these don't)."""
+    __slots__ = ("table", "kept", "version")
+
+    def __init__(self, table, kept, version=None):
+        self.table, self.kept, self.version = table, kept, version
+
+    def get(self, item_id, default=None):
+        got = finished_figure(item_id, self.table, self.kept)
+        return default if got is None else got
+
+    def __contains__(self, item_id):
+        return self.get(item_id) is not None
+
+    def __getitem__(self, item_id):
+        got = self.get(item_id)
+        if got is None:
+            raise KeyError(item_id)
+        return got
+
+
 def pct_tone(pct, bands=None):
     """The *% known* colour (status colours, never themed): learned · heads-up · plain. `bands`: (learned at, heads-up
     below) — *Known sentences*' `SENTENCE_BANDS`; None: the words' (`LEARNED_AT`, `HEADS_UP_BELOW`)."""
@@ -2051,7 +2088,7 @@ def _cached_row(cache, index, tier, piece, works, numbers, cards, mining, in_top
         group_works = tuple(works.get(w) for w in dict.fromkeys(it.get("work_id") for it in piece))
         made = (meta,) + group_works
         guess = tuple(_guess(guessed, w) for w in group_works)
-    key = (tier, finished, first.get("piece_id"), first["id"])
+    key = (tier, finished, first.get("piece_id"), first["id"], getattr(numbers, "version", None))  # L1: Finished's
     hit = cache.rows.get(key)
     same_items = hit is not None and _same(hit[1], made) and len(hit[2]) == len(piece) and \
         all(map(operator.is_, hit[2], piece))       # (a4: C's walk, not a generator's)
@@ -2714,7 +2751,8 @@ def goal_tiles(goal_items, works, guessed=None, before=None, metas=None):
 
 def build(items, works, options, numbers=None, cards=None, mining=(), language="ja", mode="store", reason=None,
           loading=False, busy=False, cache=None, tiers=None, changed=None, changed_works=None, numbers_changed=None,
-          estimates=None, connect=None, pieces=None, playable=None, folders=None, elsewhere=None, pn=None):
+          estimates=None, connect=None, pieces=None, playable=None, folders=None, elsewhere=None, pn=None,
+          fin_figures=None):
     """The window's view of the library (see the module's doc). `items` / `works`: {id: feed row}; `options`: the
     feed's {soon_line, mine_line, arrivals_on}; `numbers`: (version, {item_id: (known, counted, n_new)}) or the dict;
     `cards`: {item_id: count}; `mining`: item ids being mined now; `changed`: with `cache`, the item ids changed or gone
@@ -2731,7 +2769,8 @@ def build(items, works, options, numbers=None, cards=None, mining=(), language="
     each row names its folder, built here); `elsewhere`: the ✓ chip's answers (`card_chip.Chips`, Michi-CK2:
     {item_id or a row's item ids: how many of its words have a card not made from it}), None: each ✓ its own cards, as
     before; `pn` (PRESTUDY-NEW): {item_id: words waiting for a look} of the pre-studied files (Current and Soon; never
-    Finished: watched), None: no lit core."""
+    Finished: watched), None: no lit core; `fin_figures` (FRICTION-WINDOW L1): (version, {item id: (known, counted)}) — the
+    figures a Finished row's % reads where the plan holds none (`finished_figure`), None: the plan's alone."""
     numbers_version = None
     if isinstance(numbers, tuple):
         numbers_version, numbers = numbers
@@ -2883,8 +2922,11 @@ def build(items, works, options, numbers=None, cards=None, mining=(), language="
     guesses = tuple((w, guessed.of(works[w])) for w in hit[4][2]) if hit is not None and guessed is not None and \
         all(w in works for w in hit[4][2]) else None
     fin_away = _finished_elsewhere(elsewhere, fin_items)            # Michi-CK2: its ✓ answers, as they read
+    fin_version, fin_kept = fin_figures if fin_figures is not None else (None, None)     # FRICTION-WINDOW L1
+    fin_numbers = FinishedNumbers(numbers, fin_kept, fin_version) if fin_kept else numbers
     kept = _kept(cache, "finished", fin_items, changed, changed_works,
-                 (cache.version, guesses, fin_away) if cache is not None and cache.same_global else (object(),))
+                 (cache.version, guesses, fin_away, fin_version) if cache is not None and cache.same_global
+                 else (object(),))
     if kept is not None:
         finished, n_fin, _untyped, rows_kept = kept
         cache._next.update(rows_kept)                # its rows stay in the row cache for the next time it's built
@@ -2894,8 +2936,8 @@ def build(items, works, options, numbers=None, cards=None, mining=(), language="
         fin_rows = []
         for p in fin_pieces:
             pause()                                 # (Up next 3: as Current's rows)
-            fin_rows.append(_fin_waiting(_cached_row(cache, 0, "graduated", p, works, numbers, cards, mining, (), line_n,
-                                                     True, guessed, False, feed_items, elsewhere=elsewhere)))
+            fin_rows.append(_fin_waiting(_cached_row(cache, 0, "graduated", p, works, fin_numbers, cards, mining, (),
+                                                     line_n, True, guessed, False, feed_items, elsewhere=elsewhere)))
         stamp_of = {}
         for p in fin_pieces:
             key = f"p{p[0]['piece_id']}" if p[0].get("piece_id") is not None else f"i{p[0]['id']}"
@@ -2917,7 +2959,7 @@ def build(items, works, options, numbers=None, cards=None, mining=(), language="
             fin_works = {r.get("work_id") for r in fin_items}
             untyped = tuple(w for w in fin_works if w in works and works[w].get("media_type") is None)
             rows_kept = {k: v for k, v in cache._next.items() if k not in before}
-            more = (cache.version, tuple((w, guessed.of(works[w])) for w in untyped), fin_away) \
+            more = (cache.version, tuple((w, guessed.of(works[w])) for w in untyped), fin_away, fin_version) \
                 if cache.same_global else (object(),)
             _keep(cache, "finished", fin_items, fin_works, more, (finished, n_fin, untyped, rows_kept))
     # Needs you: each show whose unmined files in the top wait on a missing file

@@ -392,7 +392,9 @@ def test_the_menu_lists_its_entries_in_order_and_disables_the_moves_on_a_read_on
     assert calls(writer, "place") == []
 
 
-def test_IK_11_finished_on_a_watched_arrival_offers_D14s_choice_and_take_out_follows_it(world):
+def test_IK_11_L5_finished_on_a_watched_arrival_says_finished_and_asks_nothing_of_cards(world):
+    """FRICTION-WINDOW L5 (54 b, Sonic: "if the cards are in new arrivals, they have no cards anyway"): *✓ {title}
+    finished* with its Undo — no cards line, no button, nothing written of cards."""
     seed, win, writer = world()
     open_tray(win)
     row = tray_rows(win)[2]
@@ -403,20 +405,15 @@ def test_IK_11_finished_on_a_watched_arrival_offers_D14s_choice_and_take_out_fol
     assert calls(writer, "place") == [("place", ids, {"where": "finished"})]
     card = win.toasts.card
     assert card.base == strings.DRAG_FINISHED.format(title=title)
-    labels = [b.text() for b in card.buttons if b.isVisible()]
-    assert strings.DRAG_KEEP in labels and strings.DRAG_TAKE_OUT in labels
+    assert [b.text() for b in card.buttons if b.isVisible()] == [strings.TOAST_UNDO]
     settle()
-    take = next(b for b in card.buttons if b.text() == strings.DRAG_TAKE_OUT)
-    take.click()
-    assert wait_until(lambda: calls(writer, "finish"), 5)
-    op, got, kw = calls(writer, "finish")[0]
-    assert got == ids and kw["keep_cards"] is False and kw["follows"] is not None
+    assert calls(writer, "finish") == []
 
 
 @pytest.mark.parametrize("how", ["keep", "out"])
-def test_finished_on_an_arrival_follows_when_you_finish_something(world, how):
-    """Settings' *When you finish something* (Sonic 2026-11-05) holds for New arrivals' finish too: no question;
-    *Leave them out* gives the choice linked to the place (its Undo takes both back), *Keep its cards* nothing more."""
+def test_finished_on_an_arrival_says_nothing_of_cards_whatever_when_you_finish_something_says(world, how):
+    """FRICTION-WINDOW L5 (54 b): an arrival has no cards, so neither *Keep its cards* nor *Leave them out* adds a
+    cards line, a button or a cards write to its finish."""
     seed, win, writer = world()
     win.services.settings.set({"finish_cards": how})
     assert win.services.settings.flush(5)
@@ -425,36 +422,31 @@ def test_finished_on_an_arrival_follows_when_you_finish_something(world, how):
     ids, title = list(row.arrival.item_ids), row.arrival.title
     row.click("icon")
     card = win.toasts.card
-    words = strings.FINISHED_OUT[strings.DRAG_FINISHED] if how == "out" else strings.DRAG_FINISHED
-    assert card.base == words.format(title=title)
-    assert strings.DRAG_KEEP not in [b.text() for b in card.buttons if b.isVisible()]
-    if how == "out":
-        assert wait_until(lambda: calls(writer, "finish"), 5)
-        _op, got, kw = calls(writer, "finish")[0]
-        assert got == ids and kw["keep_cards"] is False and kw["follows"] is not None
-    else:
-        settle()
-        assert calls(writer, "finish") == []
+    assert card.base == strings.DRAG_FINISHED.format(title=title)
+    assert [b.text() for b in card.buttons if b.isVisible()] == [strings.TOAST_UNDO]
+    assert calls(writer, "place") == [("place", ids, {"where": "finished"})]
+    settle()
+    assert calls(writer, "finish") == []
 
 
-def test_IK_11_the_menus_finished_offers_the_same_choice(world):
+def test_IK_11_the_menus_finished_says_the_same_with_no_cards_button(world):
     seed, win, writer = world()
     open_tray(win)
     row = tray_rows(win)[0]
     menu = tray_of(win).menu(row.key)
     next(a for a in menu.actions() if a.text() == strings.TRAY_MENU["finished"][0]).trigger()
     assert calls(writer, "place")[0][2] == {"where": "finished"}
-    assert strings.DRAG_TAKE_OUT in [b.text() for b in win.toasts.card.buttons if b.isVisible()]
+    assert [b.text() for b in win.toasts.card.buttons if b.isVisible()] == [strings.TOAST_UNDO]     # L5
 
 
-def test_A2_100_all_to_finished_records_every_watched_arrival_in_one_command_with_the_choice(world):
+def test_A2_100_all_to_finished_records_every_watched_arrival_in_one_command_and_no_cards_choice(world):
     seed, win, writer = world()
     open_tray(win)
     by = arrival_titles(seed)
     tray_of(win).heads["watched"][2].click()
     assert calls(writer, "place") == [("place", by["watched"][1], {"where": "finished"})]
     assert calls(writer, "set_watched") == []                        # nothing else written (nothing mined)
-    assert strings.DRAG_KEEP in [b.text() for b in win.toasts.card.buttons if b.isVisible()]
+    assert [b.text() for b in win.toasts.card.buttons if b.isVisible()] == [strings.TOAST_UNDO]     # L5: no cards
 
 
 def test_A2_101_mine_them_too_stays_hidden_until_P41_sets_its_callable(world):
@@ -512,7 +504,9 @@ def test_N1_after_its_show_is_greyed_while_none_of_its_show_is_in_current_and_N4
     menu.close()
 
 
-def test_remove_asks_first_naming_the_count_esc_is_no_and_yes_removes_with_undo(world):
+def test_remove_of_one_title_is_one_press_with_undo(world):
+    """FRICTION-WINDOW L8: one title asks nothing — its files go to the trash for 30 days and the toast holds its
+    Undo and the way to Put back (many picks still ask first)."""
     seed, win, writer = world()
     open_tray(win)
     row = tray_rows(win)[1]
@@ -520,16 +514,8 @@ def test_remove_asks_first_naming_the_count_esc_is_no_and_yes_removes_with_undo(
     arrival = row.arrival
     tray = tray_of(win)
     tray.act(arrival, "remove")
-    q = tray.question
-    assert q is not None and q.yes.text() == strings.TRAY_REMOVE_YES.format(n=6)
-    assert q.default is q.no                                          # Enter at first is Cancel
-    esc(q)
-    assert wait_until(lambda: sip.isdeleted(q) or not q.isVisible(), 3)
-    assert calls(writer, "remove") == []
-    tray.open() if not tray.isVisible() else None
-    tray.act(arrival, "remove")
-    tray.question.yes.click()
-    assert calls(writer, "remove") == [("remove", ids, {})]
+    assert tray.question is None
+    assert wait_until(lambda: calls(writer, "remove") == [("remove", ids, {})], 5)
     card = win.toasts.card
     assert card.base == strings.TRAY_REMOVED.format(title=arrival.title)
     undo = next(b for b in card.buttons if b.text() == strings.TOAST_UNDO)
@@ -618,7 +604,8 @@ def test_A2_28_an_arrival_dragged_onto_the_finished_well_is_recorded_finished(wo
     move_global(win, at)
     release_global(win, at)
     assert calls(writer, "set_tier") == [("set_tier", ids, {"tier": "graduated"})]
-    assert strings.DRAG_TAKE_OUT in [b.text() for b in win.toasts.card.buttons if b.isVisible()]
+    # L5: the drag's finish asks the reader as every finish does — an arrival has no cards, so no button
+    assert [b.text() for b in win.toasts.card.buttons if b.isVisible()] == [strings.TOAST_UNDO]
 
 
 # --- LM11b G2 (IK-3): a tray file rested on a group joins it ------------------------------------------------------ #
@@ -1411,7 +1398,7 @@ def test_A4_a_right_click_on_a_picked_row_offers_the_picks_and_finished_keeps_D1
     assert menu.accessibleName() == strings.TRAY_PICKS_MENU_NAME.format(n=2)
     next(a for a in menu.actions() if a.text() == strings.TRAY_PICKS_MENU["finished"][0]).trigger()
     assert calls(writer, "place") == [("place", ids, {"where": "finished"})]
-    assert strings.DRAG_TAKE_OUT in [b.text() for b in win.toasts.card.buttons if b.isVisible()]
+    assert [b.text() for b in win.toasts.card.buttons if b.isVisible()] == [strings.TOAST_UNDO]     # L5: no cards
     rs = tray_rows(win)
     tray.menu(rs[0].key).close()                                       # an unpicked row's ⋯: its own menu, as before
     assert tray.last_menu.accessibleName() == strings.TRAY_MENU_NAME.format(title=rs[0].arrival.title)
@@ -1491,7 +1478,7 @@ def test_real_store_the_icon_places_it_at_the_top_and_undo_puts_it_back(real):
     assert wait_until(lambda: store.place_of(ids[0])[0] == "arrivals", 5)
 
 
-def test_real_store_finished_with_its_new_cards_taken_out(real):
+def test_real_store_an_arrival_finished_lands_watched_in_finished_with_no_cards_choice(real):
     store, win, writer = real()
     ids = _real_arrivals(store, 2)
     assert wait_until(lambda: win.arrivals_tray.groups, 10)
@@ -1502,9 +1489,10 @@ def test_real_store_finished_with_its_new_cards_taken_out(real):
     assert wait_until(lambda: all(store.item(i)["tier"] == "graduated" for i in row.arrival.item_ids), 5)
     assert all(store.item(i)["watched"] == 1 for i in row.arrival.item_ids)     # A2 #28 (IK-L2-3): watched
     settle()
-    next(b for b in win.toasts.card.buttons if b.text() == strings.DRAG_TAKE_OUT).click()
-    assert wait_until(lambda: all(store.item(i)["in_learning_order"] == 0 for i in row.arrival.item_ids), 5)
-    assert all(store.item(i)["watched"] == 1 for i in row.arrival.item_ids)
+    assert [b.text() for b in win.toasts.card.buttons if b.isVisible()] == [strings.TOAST_UNDO]     # L5: no cards
+    assert all(store.item(i)["in_learning_order"] == 1 for i in row.arrival.item_ids)       # nothing written of cards
+    next(b for b in win.toasts.card.buttons if b.text() == strings.TOAST_UNDO).click()
+    assert wait_until(lambda: all(store.item(i)["tier"] == "arrivals" for i in row.arrival.item_ids), 5)
 
 
 def test_real_store_IK_L2_3_the_check_and_all_to_finished_land_watched_and_after_its_show_is_offered(real):
@@ -1531,7 +1519,7 @@ def test_real_store_remove_sends_it_to_the_trash_and_undo_brings_it_back(real):
     row = next(r for r in tray_rows(win) if ids[0] in r.arrival.item_ids)
     item_ids = list(row.arrival.item_ids)
     tray.act(row.arrival, "remove")
-    tray.question.yes.click()
+    assert tray.question is None, "FRICTION-WINDOW L8: one arrival, no question — the toast's Undo"
     assert wait_until(lambda: all(store.item(i) is None for i in item_ids), 5)
     assert wait_until(lambda: writer.can_undo() and not win.moves.tickets, 5)
     settle()
@@ -1618,7 +1606,7 @@ def test_B4_a_tray_removes_toast_carries_the_removed_door(world):
     arrival = tray_rows(win)[1].arrival
     tray = tray_of(win)
     tray.act(arrival, "remove")
-    tray.question.yes.click()
+    assert tray.question is None, "FRICTION-WINDOW L8: one arrival, no question"
     card = win.toasts.card
     assert card.base == strings.TRAY_REMOVED.format(title=arrival.title) and "in Removed" in card.base
     door = next(b for b in card.buttons if b.isVisibleTo(card) and b.text() == strings.REMOVED_TOAST_OPEN)

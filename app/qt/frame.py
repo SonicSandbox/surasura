@@ -34,7 +34,7 @@ from PyQt6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PyQt6.QtWidgets import QApplication, QHBoxLayout, QLabel, QSizePolicy, QToolButton, QVBoxLayout, QWidget
 
-from app import theme
+from app import stone_shapes, theme
 from app.qt import motion, rows, shadow, stones, strings, style
 from app.qt import covers as qcovers                 # --- W3.2 Q6: the titles' own pictures
 
@@ -67,7 +67,7 @@ def unlit_rgb(rgb):
     """A facet's colour on the unlit gem: drawn toward the emerald's base (so a pale facet stays green, never grey),
     then dimmed (`emerald-unlit`: the share toward the base, the brightness kept)."""
     toward, keep = F["emerald-unlit"]
-    base = [int(theme.GEM["emerald"][0][i:i + 2], 16) for i in (1, 3, 5)]
+    base = theme.parse(theme.GEM["emerald"][0])[:3]
     return tuple(int(round((c + (b - c) * toward) * keep)) for c, b in zip(rgb, base))
 
 
@@ -77,7 +77,6 @@ def anki_gem(lit=True):
     each colour dimmed (`unlit_rgb`). Its display list, centre and height in the kit's units, made once a state.
     -> (ops, cx, cy, height)."""
     if lit not in _ANKI_GEM:
-        from app import stone_shapes
         ops = tuple(stone_shapes.stone_ops("cut", "emerald", ANKI_GEM_SEED))
         if not lit:                                     # the kit's cut stone holds fills and lines: colour at [2]
             ops = tuple((op[0], op[1], unlit_rgb(op[2])) + tuple(op[3:]) for op in ops)

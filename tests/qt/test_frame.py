@@ -532,10 +532,12 @@ def test_the_unlit_emerald_is_the_lit_one_dimmed_and_a_change_repaints_once(wind
     mark.show_state("synced", strings.BAR_ANKI["synced"], strings.BAR_ANKI_TIP["synced"])
     _settle()
     lit, _l, _t = _gem_shot(mark)
-    mark.show_state("anki-closed", strings.BAR_ANKI["anki-closed"], strings.BAR_ANKI_TIP["anki-closed"])
+    painted = mark.paints
+    assert mark.show_state("anki-closed", strings.BAR_ANKI["anki-closed"], strings.BAR_ANKI_TIP["anki-closed"])
+    assert mark.paints == painted + 1                                # a change: one repaint
     _settle()
     unlit, _l, _t = _gem_shot(mark)
-    a, b = _gem_box(lit, 40), _gem_box(unlit, 12)
+    a, b = _gem_box(lit, 12), _gem_box(unlit, 12)
     assert a is not None and b is not None and all(abs(x - y) <= 1 for x, y in zip(a, b))       # one outline
     assert _above_ground(lit) > 2.5 * _above_ground(unlit) > 0                               # dim, never gone
     assert lit[:, :, 1].max() > 180 and unlit[:, :, 1].max() < 120                         # lit up vs not
@@ -550,8 +552,8 @@ def test_the_unlit_emerald_is_the_lit_one_dimmed_and_a_change_repaints_once(wind
 @pytest.mark.parametrize("dpr", [1.0, 1.25, 1.5, 2.0])
 def test_the_emerald_keeps_its_size_and_place_at_100_to_200_percent(window, dpr):
     """At Windows' 100–200 % the gem is `emerald` px high (× the scale, within a device px or two), inside the
-    footer's height, inside its slot and clear of *Anki* — drawn, never a stretched picture, so it stays sharp:
-    full-strength emerald pixels at every scale, more of them as the scale grows."""
+    footer's height, centred in its slot and clear of *Anki* — drawn at the scale, never a stretched picture, so
+    full-strength emerald pixels are there at every scale."""
     mark = window.anki_mark
     mark.set_waiting(None)
     mark.set_ankiweb("")
@@ -562,6 +564,7 @@ def test_the_emerald_keeps_its_size_and_place_at_100_to_200_percent(window, dpr)
     assert abs((bottom - top + 1) - frame.F["emerald"] * dpr) <= 2
     assert top >= 1 and bottom <= arr.shape[0] - 2                   # inside the footer's height
     assert x0 >= left and x1 < text                                   # in its slot, clear of the words
+    assert abs((x0 + x1 + 1) / 2 - (left + frame.F["emerald"] * dpr / 2)) <= 1.5      # centred in it
     assert count(arr, theme.GEM["emerald"][1], 8) >= 6 * dpr * dpr
 
 

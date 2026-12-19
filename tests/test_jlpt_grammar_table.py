@@ -95,15 +95,15 @@ def test_the_walk_numbers_a_files_sentences_as_the_store_kept_its_grammar(tmp_pa
 
 
 class _Kept:
-    """A store's two reads the tally makes, from a real store's grammar (`grammar_hits`, `some_texts`), counting the
+    """A store's two reads the tally makes, from a real store's grammar (`grammar_arrays`, `some_texts`), counting the
     queries."""
 
     def __init__(self, store):
         self.store, self.asked = store, 0
 
-    def grammar_hits(self, paths):
+    def grammar_arrays(self, paths):
         self.asked += 1
-        return self.store.grammar_hits(paths)
+        return self.store.grammar_arrays(paths)
 
     def some_texts(self, asked):
         return self.store.some_texts(asked)
@@ -177,9 +177,52 @@ def test_a_store_that_cant_read_its_kept_grammar_counts_the_files_unread_and_nev
     from app import jlpt
 
     class Broken:
-        def grammar_hits(self, paths):
+        def grammar_arrays(self, paths):
             raise OSError("database is locked")
     tally = jlpt.GrammarTally(Broken())
     tally.file("HighPriority/第1話.srt", 0, 12, [0, 1, 2], [1])
     tally.flush()
-    assert tally.unread == 1 and tally.rows == {} and tally.pending == []
+    assert tally.unread == 1 and tally.pending == [] and tally.table({}, str)["points"] == []
+
+
+def test_the_batched_fold_counts_as_a_file_by_file_count_whatever_the_batch(tmp_path, monkeypatch):
+    # Why: Generate folds a batch of files at once (one mask, one row of segments: `GrammarTally._fold`) — a point's
+    # lines, clear lines, files and first file must be what a plain file-by-file count gives, at any batch size (a
+    # batch edge must never move a line to another file), and a line past the walk's own count is never clear.
+    import random
+    store, _user_files = _episode(tmp_path, [])
+    try:
+        store.update_grammar()
+        path = store.conn.execute("SELECT path FROM files").fetchone()[0]
+        hits = store.grammar_hits([path])[path]
+        n = len(store.file_tokens(path))
+        rng = random.Random(7)
+        walks = [(place, np.arange(n), sorted(rng.sample(range(n), n * share // 4)))     # the same episode as seven
+                 for place, share in enumerate([0, 1, 2, 3, 4, 1, 2], 1)]                # files, each its own unclear
+        want = {}
+        for place, counted, unclear in walks:
+            clear = set(counted.tolist()) - set(unclear)
+            for index, (lines, _sure) in hits.items():
+                row = want.setdefault(index, [0, 0, 0, place])
+                row[0] += len(lines)
+                row[1] += sum(no in clear for no in lines)
+                row[2] += 1
+
+        def table(batch, files=walks, sentences=n):
+            monkeypatch.setattr(jlpt, "_BATCH", batch)
+            tally = jlpt.GrammarTally(store)
+            for place, counted, unclear in files:
+                tally.file(path, place, sentences, counted, unclear)
+            return tally.table({}, lambda p: "ep.srt")
+
+        every = jlpt.points()
+        one, three, all_at_once = table(1), table(3), table(256)
+        assert one == three == all_at_once
+        assert {p["id"]: [p["lines"], p["clear"], p["files"], p["first"]] for p in all_at_once["points"]} \
+            == {every[i].id: row for i, row in want.items()}
+        assert any(p["example"] for p in all_at_once["points"])
+        short = table(256, [(1, np.arange(2), [])], sentences=2)    # the walk counted two sentences only
+        assert {p["id"]: p["clear"] for p in short["points"]} \
+            == {every[i].id: sum(no < 2 for no in lines) for i, (lines, _s) in hits.items()}
+    finally:
+        store.close()

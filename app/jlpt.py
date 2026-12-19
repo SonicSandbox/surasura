@@ -25,6 +25,7 @@ import os
 import re
 import threading
 from collections import namedtuple
+from itertools import chain
 
 LEVELS = ("N5", "N4", "N3", "N2", "N1")
 STATES = ("known", "waiting", "aside", "absent")
@@ -383,8 +384,10 @@ class GrammarTally:
 
     def __init__(self, store):
         self.store = store
-        self.pending = []       # [(path, study place, counted lines, unclear lines)]
-        self.rows = {}          # point index -> [lines, clear, files, first place, [clear sure (path, line)], [sure]]
+        self.pending = []       # [(path, study place, sentences, counted lines, unclear lines)]
+        self.sums = None        # per point: lines, clear, files, first place, examples kept — numpy, at the first fold
+        self.examples = {}      # point index -> [clear sure (path, line)], the study order's first files, EXAMPLES at most
+        self.sure = {}          # point index -> [sure (path, line)], the same way (the example when it has no clear one)
         self.lines = 0          # the counted files' sentences (the basics' share)
         self.files = self.unread = 0
         self.seen = set()       # points met in a set-aside file
@@ -394,48 +397,105 @@ class GrammarTally:
         `unclear` (the sentence numbers the walk left with a word to learn, ascending)."""
         self.lines += sentences
         self.files += 1
-        self.pending.append((path, place, counted, unclear))
+        self.pending.append((path, place, sentences, counted, unclear))
         if len(self.pending) >= _BATCH:
             self.flush()
 
     def flush(self):
+        """The pending files folded in at once: a file's kept grammar is three arrays (`Store.grammar_arrays`), so the
+        batch is one row of segments (a point in a file) over one mask of its clear lines — every point's lines, clear
+        lines, files and first place a few numpy steps a batch, never a Python step a line or a point. Python runs only
+        for the example lines a point still lacks (EXAMPLES each at most: O(points) a Generate)."""
         if not self.pending:
             return
         try:
-            hits = self.store.grammar_hits([path for path, _p, _c, _u in self.pending])
+            kept = self.store.grammar_arrays([path for path, *_rest in self.pending])
         except Exception as e:      # a store that can't be read: the batch counts as unread, the Generate goes on
             print(f"Warning: could not read the kept grammar: {e}")
-            hits = {}
-        rows = self.rows
-        for path, place, counted, unclear in self.pending:
-            found = hits.get(path)
+            kept = {}
+        batch = []
+        for path, place, sentences, counted, unclear in self.pending:
+            found = kept.get(path)
             if found is None:
                 self.unread += 1            # not found yet (a store that couldn't be read for it): counted next time
-                continue
-            if not found:
-                continue
-            clear = set(counted.tolist()).difference(unclear)
-            for index, (lines, sure) in found.items():
-                row = rows.get(index)
-                if row is None:
-                    row = rows[index] = [0, 0, 0, place, [], []]
-                row[0] += len(lines)
-                row[1] += sum(1 for no in lines if no in clear)
-                row[2] += 1
-                if len(row[4]) < EXAMPLES:
-                    no = next((no for no in sure if no in clear), None)
-                    if no is not None:
-                        row[4].append((path, no))
-                if not row[4] and sure and len(row[5]) < EXAMPLES:
-                    row[5].append((path, sure[0]))
+            elif len(found[0]):
+                batch.append((path, place, sentences, counted, unclear, found))
         self.pending = []
+        if batch:
+            self._fold(batch)
+
+    def _fold(self, batch):
+        from app.token_index import GRAMMAR_SURE, _np
+        np = _np()
+        if self.sums is None:   # lines, clear, files, first place (-1: none yet), examples, sure lines kept
+            self.sums = np.zeros((6, len(points())), dtype=np.int64)
+            self.sums[3] = -1
+        n_pts = len(self.sums[0])
+        paths = [b[0] for b in batch]
+        k = np.array([len(b[5][0]) for b in batch])                     # each file's points
+        m = np.array([len(b[5][2]) for b in batch])                     # ... and their lines
+        n = np.array([b[2] for b in batch], dtype=np.int32)             # ... and its sentences
+        pts = np.concatenate([b[5][0] for b in batch]).astype(np.intp)
+        vals = np.concatenate([b[5][2] for b in batch])
+        lines = (vals & (GRAMMAR_SURE - 1)).astype(np.int32)
+        sure = vals >= GRAMMAR_SURE
+        starts = (np.concatenate([b[5][1][:-1] for b in batch]).astype(np.int64)
+                  + np.repeat(np.cumsum(m) - m, k))                    # each segment's first line in `lines`
+        ends = np.append(starts[1:], len(vals))
+        last = np.maximum.reduceat(lines[ends - 1], np.cumsum(k) - k)  # each file's last point line (a segment's last
+        n = np.maximum(n, last + 1)                                     # is its highest): a line past the walk's own
+        base = np.cumsum(n) - n                                         # count lands in the file's never-clear room
+        total = int(n.sum())
+        clear = np.zeros(total, dtype=bool)                             # clear = counted − unclear
+        clear[np.concatenate([np.asarray(b[3], dtype=np.int32) for b in batch])
+              + np.repeat(base, [len(b[3]) for b in batch])] = True
+        n_unclear = [len(b[4]) for b in batch]
+        unclear = np.fromiter(chain.from_iterable(b[4] for b in batch), dtype=np.int32, count=sum(n_unclear))
+        clear[unclear + np.repeat(base, n_unclear)] = False
+        hit = clear[lines + np.repeat(base, m)]
+        seg_lines = ends - starts
+        lines_at, clear_at, files_at, first_at, ex_at, sure_at = self.sums
+        lines_at += np.bincount(pts, weights=seg_lines, minlength=n_pts).astype(np.int64)
+        clear_at += np.bincount(pts, weights=np.add.reduceat(hit, starts, dtype=np.int64),
+                                minlength=n_pts).astype(np.int64)
+        files_at += np.bincount(pts, minlength=n_pts)
+        place = np.repeat(np.array([b[1] for b in batch], dtype=np.int64), k)
+        first, first_seg = np.unique(pts, return_index=True)            # the batch's earliest file a point (in order)
+        new = first_at[first] < 0
+        first_at[first[new]] = place[first_seg[new]]
+        file_of = np.repeat(np.arange(len(batch)), k)
+        # The example lines: a point's first clear sure line a file (`examples`), and its first sure line a file (`sure`,
+        # read only while it has no clear one), the study order's first files, EXAMPLES each.
+        for want, count, held in ((hit & sure, ex_at, self.examples), (sure, sure_at, self.sure)):
+            segs = np.flatnonzero(count[pts] < EXAMPLES)               # the points still short of them, alone
+            if not len(segs):
+                continue
+            size = seg_lines[segs]
+            head = np.cumsum(size) - size
+            at = np.arange(int(size.sum())) - np.repeat(head - starts[segs], size)     # their lines in `lines`
+            first_line = np.minimum.reduceat(np.where(want[at], at, len(vals)), head)  # each one's first wanted
+            found = first_line < len(vals)
+            segs, first_line = segs[found], first_line[found]
+            if not len(segs):
+                continue
+            cand = pts[segs]
+            order = np.argsort(cand, kind="stable")                     # a point's candidates in file order ...
+            ranked = cand[order]
+            group = np.flatnonzero(np.r_[True, ranked[1:] != ranked[:-1]])
+            rank = np.empty(len(cand), dtype=np.int64)
+            rank[order] = np.arange(len(cand)) - np.repeat(group, np.diff(np.r_[group, len(cand)]))
+            keep = np.flatnonzero(rank < EXAMPLES - count[cand])        # ... as many as it lacks
+            for index, f, no in zip(cand[keep].tolist(), file_of[segs[keep]].tolist(),
+                                    lines[first_line[keep]].tolist()):
+                held.setdefault(index, []).append((paths[f], no))
+            count += np.bincount(cand[keep], minlength=n_pts)
 
     def met(self, paths):
         """The set-aside files' points: met (watched or Finished), whatever their lines."""
         paths = list(paths)
         for at in range(0, len(paths), _BATCH):
-            for found in self.store.grammar_hits(paths[at:at + _BATCH]).values():
-                self.seen.update(found)
+            for pts, _offs, _lines in self.store.grammar_arrays(paths[at:at + _BATCH]).values():
+                self.seen.update(pts.tolist())
 
     def table(self, settings, rel):
         """The table as `write` writes it (a dict): every point with a line in the counted files (table order), the
@@ -444,14 +504,27 @@ class GrammarTally:
         self.flush()
         every = points()
         lo, hi, own_lo, own_hi = sentence_corpus.length_range(settings)
-        asked = {}
-        for row in self.rows.values():
-            for path, no in row[4] or row[5]:
-                asked.setdefault(path, set()).add(no)
-        texts = self.store.some_texts({path: sorted(nos) for path, nos in asked.items()}) if asked else {}
+        held = [] if self.sums is None else self.sums[2].nonzero()[0].tolist()     # the points with a line
+        candidates = {index: self.examples.get(index) or self.sure.get(index) or [] for index in held}
+        texts = {}
 
-        def example(row):
-            cands = [(path, no, ((texts.get(path) or {}).get(no) or "")) for path, no in row[4] or row[5]]
+        def read(pairs):            # the texts of (path, line) pairs not read yet, one `some_texts`
+            asked = {}
+            for path, no in pairs:
+                if no not in texts.get(path, ()):
+                    asked.setdefault(path, set()).add(no)
+            for path, got in (self.store.some_texts({p: sorted(n) for p, n in asked.items()}) if asked else {}).items():
+                texts.setdefault(path, {}).update(got or {})
+        # Each point's first candidate first: one inside the own window is the pick, its others never read (most of
+        # them: the read a Generate makes stays small); the rest read for the points whose first one isn't.
+        def picked(found):          # its first candidate is the pick (`example`'s first rule)
+            text = texts.get(found[0][0], {}).get(found[0][1])
+            return bool(text) and own_lo <= len(text) <= min(own_hi, hi)
+        read(found[0] for found in candidates.values() if found)
+        read(pair for found in candidates.values() if found and not picked(found) for pair in found[1:])
+
+        def example(index):
+            cands = [(path, no, ((texts.get(path) or {}).get(no) or "")) for path, no in candidates[index]]
             cands = [c for c in cands if c[2] and len(c[2]) <= hi]
             pick = (next((c for c in cands if own_lo <= len(c[2]) <= own_hi), None)
                     or next((c for c in cands if lo <= len(c[2])), None) or (cands[0] if cands else None))
@@ -460,12 +533,12 @@ class GrammarTally:
             return [rel(pick[0]), pick[1], pick[2]]
 
         out = []
-        for index in sorted(self.rows):
-            lines, clear, files, first, _c, _s = row = self.rows[index]
+        for index in held:
+            lines, clear, files, first = self.sums[:4, index].tolist()
             point = every[index]
             out.append({"id": point.id, "level": point.level, "lines": lines, "clear": clear, "files": files,
                         "first": first, "basic": bool(self.lines) and lines > BASICS * self.lines,
-                        "example": example(row)})
+                        "example": example(index)})
         from app import jlpt_data
         return {"version": GRAMMAR_VERSION, "openjlpt": jlpt_data.OPENJLPT, "lines": self.lines, "files": self.files,
                 "unread": self.unread, "points": out,

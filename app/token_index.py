@@ -464,12 +464,28 @@ _GRAMMAR_TABLE = """
 CREATE TABLE IF NOT EXISTS grammar (    -- YARDSTICK: one file's JLPT grammar points, as of its stamp (a cache)
     path TEXT PRIMARY KEY, mtime REAL, size INTEGER,
     state TEXT,                -- what found them: the matcher's table and the tokenizer (`_grammar_state`)
-    hits BLOB                  -- zlib'd JSON {point index: [lines, sure lines]} (`jlpt.file_points`)
-) WITHOUT ROWID;
+    hits BLOB                  -- zlib'd uint32s: the points, their offsets, their lines (`_grammar_blob`)
+);                             -- (a rowid table: its rows are big — a WITHOUT ROWID one read them 7x slower by path)
 """
 # `lengths.spoken` of a row the back-fill couldn't read (a source offline, a file held): the level counts it as missing
 # (today's number), `lengths_missing` doesn't (the index check never loops on it) and each indexer run reads it again.
 _UNREAD = 2
+# `grammar.hits`' shape (YARDSTICK): read at every Japanese Generate, a file's row is one zlib'd uint32 array, never JSON
+# (a JSON read a file was ~0.5 s of lib2k's warm Generate). A change of shape is in the rows' state: they are found again.
+_GRAMMAR_FORMAT = 2
+GRAMMAR_SURE = 1 << 31      # a line's top bit: the point is sure there (`jlpt.sentence_points`)
+
+
+def _grammar_blob(hits):
+    """`jlpt.file_points`' {point index: ([lines], [sure lines])} as `grammar.hits` keeps it: zlib'd uint32s — k, the k
+    points ascending, k + 1 offsets into the lines, then each point's lines (a sure line's top bit set)."""
+    points, offsets, lines = sorted(hits), [0], []
+    for index in points:
+        all_lines, sure = hits[index]
+        sure = set(sure)
+        lines.extend(no | GRAMMAR_SURE if no in sure else no for no in all_lines)
+        offsets.append(len(lines))
+    return zlib.compress(array("I", [len(points), *points, *offsets, *lines]).tobytes())
 # The rows the indexer's back-fill fills a pass (`backfill_lengths`): one write transaction each, the texts it decodes
 # let go between them.
 BACKFILL_BATCH = 500
@@ -2885,7 +2901,8 @@ class Store:
 
     def _grammar_state(self):
         from app import jlpt_data
-        return json.dumps([jlpt_data.OPENJLPT, _digest(jlpt_data.GRAMMAR_FORMS), self.get_meta("build_sig")])
+        return json.dumps([jlpt_data.OPENJLPT, _digest(jlpt_data.GRAMMAR_FORMS), self.get_meta("build_sig"),
+                           _GRAMMAR_FORMAT])
 
     def update_grammar(self, limit=None):
         """Find the JLPT grammar points in each counted and set-aside file's cached tokens (`jlpt.file_points`) and keep
@@ -2908,8 +2925,7 @@ class Store:
             rows = []
             for path, mtime, size in todo:
                 hits = jlpt.file_points([tokens for _text, tokens in self.file_tokens(path)])
-                blob = zlib.compress(json.dumps({str(k): v for k, v in hits.items()}, separators=(",", ":")).encode())
-                rows.append((path, mtime, size, state, blob))
+                rows.append((path, mtime, size, state, _grammar_blob(hits)))
             if rows or gone:
                 with self.conn:
                     self.conn.executemany("INSERT OR REPLACE INTO grammar VALUES (?, ?, ?, ?, ?)", rows)
@@ -2919,25 +2935,35 @@ class Store:
             print(f"Warning: could not find the grammar points: {e}")
             return 0
 
-    def grammar_hits(self, paths):
-        """{path as asked: {point index: ([lines], [sure lines])}} — the grammar `update_grammar` kept for each of `paths`
-        whose row is current (its stamp and state); a file not found yet is left out (a Generate finds them first:
-        `update_grammar` after its reconcile, as the indexer does)."""
-        state = self._grammar_state()
+    def grammar_arrays(self, paths):
+        """{path as asked: (points, offsets, lines)} — the grammar `update_grammar` kept for each of `paths` whose row is
+        current (its stamp and state), as `_grammar_blob` keeps it: three uint32 arrays (point k's lines are
+        `lines[offsets[k]:offsets[k + 1]]`, a sure line's top bit `GRAMMAR_SURE` set) — what Generate's tally reads, one
+        `frombuffer` a file. A file not found yet is left out (a Generate finds them first: `update_grammar` after its
+        reconcile, as the indexer does)."""
+        np = _np()
         out = {}
         asked = {}
         for p in paths:
             asked.setdefault(_norm(p), []).append(p)
-        stamps = {row[0]: row[1:] for row in self.conn.execute(
-            f"SELECT path, mtime, size FROM files WHERE path IN (SELECT value FROM json_each(?))",
-            (json.dumps(list(asked)),))}
-        for path, mtime, size, got, blob in self.conn.execute(
-                "SELECT path, mtime, size, state, hits FROM grammar WHERE path IN (SELECT value FROM json_each(?))",
-                (json.dumps(list(stamps)),)):
-            if got == state and stamps.get(path) == (mtime, size):
-                hits = {int(k): (v[0], v[1]) for k, v in json.loads(zlib.decompress(blob)).items()}
-                for p in asked[path]:
-                    out[p] = hits
+        for path, blob in self.conn.execute(
+                "SELECT g.path, g.hits FROM grammar g JOIN files f ON f.path = g.path AND f.mtime = g.mtime"
+                " AND f.size = g.size WHERE g.state = ? AND g.path IN (SELECT value FROM json_each(?))",
+                (self._grammar_state(), json.dumps(list(asked)))):
+            a = np.frombuffer(zlib.decompress(blob), dtype=np.uint32)
+            k = int(a[0])
+            found = (a[1:k + 1], a[k + 1:2 * k + 2], a[2 * k + 2:])
+            for p in asked[path]:
+                out[p] = found
+        return out
+
+    def grammar_hits(self, paths):
+        """`grammar_arrays` as `jlpt.file_points` gives it: {path as asked: {point index: ([lines], [sure lines])}}."""
+        out = {}
+        for p, (pts, offs, vals) in self.grammar_arrays(paths).items():
+            lines, sure = (vals & (GRAMMAR_SURE - 1)).tolist(), (vals >= GRAMMAR_SURE).tolist()
+            out[p] = {k: (lines[a:b], [no for no, s in zip(lines[a:b], sure[a:b]) if s])
+                      for k, a, b in zip(pts.tolist(), offs[:-1].tolist(), offs[1:].tolist())}
         return out
 
     def grammar_missing(self):

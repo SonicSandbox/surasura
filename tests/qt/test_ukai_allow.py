@@ -132,7 +132,7 @@ def _started(main, monkeypatch, tmp_path):
     monkeypatch.setattr(journey_door, "enabled", lambda: True)
     monkeypatch.setattr(shell, "refresh_ukai", lambda: None)
     monkeypatch.setattr(ukai_pairing, "path", lambda: str(tmp_path / "roaming" / ukai_pairing.FILE))
-    monkeypatch.setattr(door, "start", lambda routes, folder, on_error=None, extension=None, listen=True:
+    monkeypatch.setattr(door, "start", lambda routes, folder, on_error=None, extension=None, listen=True, on_call=None:
                         started.append((extension, listen)))
     shell.start_door(main).join(10)
     QApplication.processEvents()
@@ -189,7 +189,7 @@ def test_ukais_youtube_links_run_on_the_windows_thread_once_paired(main, paired_
     from types import SimpleNamespace
     from modules.ukai import qt_youtube, youtube
     ran = []
-    monkeypatch.setattr(youtube, "refused", lambda values: None)          # (the downloader on, its tick given)
+    monkeypatch.setattr(youtube, "refused", lambda values, hold=True: None)     # (the downloader on, its tick given)
     monkeypatch.setattr(qt_youtube, "run", lambda win, urls, release, auto=False: ran.append(   # (auto: his own Send's)
         (win, urls, threading.current_thread() is threading.main_thread(), auto)))
     monkeypatch.setattr(main.services, "writer", SimpleNamespace(language="ja"))

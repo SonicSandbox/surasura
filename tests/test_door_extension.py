@@ -423,7 +423,7 @@ def test_a_refusal_is_said_with_its_status_and_a_crash_plainly_never_its_text(uk
     assert status == 503 and got == {"ok": False, "why": "Surasura is busy: try again later", "kind": "busy"}
     status, got, _h = _ukai(ukai, "POST", "/v1/crashes", {})
     assert status == 503 and got["kind"] == "crashed" and "private" not in json.dumps(got)
-    assert [p for p, _e in ukai.errors] == ["/v1/crashes"]
+    assert [p for p, _e in ukai.errors] == ["POST /v1/crashes"]      # its route's name (FIX-PKMRZK: never the path)
 
 
 def test_a_json_body_gone_silent_is_the_callers_400_never_a_crash(tmp_path, monkeypatch):
@@ -451,7 +451,7 @@ def test_a_route_that_takes_no_body_still_answers_and_a_second_read_fails_at_onc
     began = time.monotonic()
     status, got, _h = _ukai(ukai, "POST", "/v1/twice", {"cues": []})
     assert status == 503 and got["kind"] == "crashed" and time.monotonic() - began < 5
-    assert [p for p, _e in ukai.errors] == ["/v1/twice"]
+    assert [p for p, _e in ukai.errors] == ["POST /v1/twice"]       # (its route's name: FIX-PKMRZK)
 
 
 # --- the port --------------------------------------------------------------------------------------------------------- #

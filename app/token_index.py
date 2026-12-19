@@ -2911,9 +2911,11 @@ class Store:
         a file, once; never inside a Generate's walk nor the indexer's: the background step after a Generate,
         `jlpt.refresh`). Rows of files the store no longer holds go. `limit` files a call at most (None: all), kept
         `batch` files a transaction (None: one) — a step stopped midway keeps what it found. -> the files it read.
-        Japanese only; a failure leaves the rows as they were from its batch on (never fatal)."""
+        Japanese only; a file that can't be read is left (the others found), a failure of the store leaves the rows as
+        they were from its batch on (never fatal)."""
         if self.language != "ja":
             return 0
+        done = 0
         try:
             from app import jlpt
             state = self._grammar_state()
@@ -2926,11 +2928,17 @@ class Store:
             if gone:
                 with self.conn:
                     self.conn.executemany("DELETE FROM grammar WHERE path=?", [(path,) for path in gone])
-            done, step = 0, batch or max(len(todo), 1)
+            step, failed = batch or max(len(todo), 1), 0
             for at in range(0, len(todo), step):
                 rows = []
                 for path, mtime, size in todo[at:at + step]:
-                    hits = jlpt.file_points([tokens for _text, tokens in self.file_tokens(path)])
+                    try:
+                        hits = jlpt.file_points([tokens for _text, tokens in self.file_tokens(path)])
+                    except Exception as e:      # one file's tokens that can't be read: that file left, never the rest
+                        failed += 1
+                        if failed == 1:
+                            print(f"Warning: could not find the grammar points of a file: {e}")
+                        continue
                     rows.append((path, mtime, size, state, _grammar_blob(hits)))
                 with self.conn:
                     self.conn.executemany("INSERT OR REPLACE INTO grammar VALUES (?, ?, ?, ?, ?)", rows)
@@ -2938,7 +2946,7 @@ class Store:
             return done
         except Exception as e:
             print(f"Warning: could not find the grammar points: {e}")
-            return 0
+            return done
 
     def grammar_arrays(self, paths):
         """{path as asked: (points, offsets, lines)} — the grammar `update_grammar` kept for each of `paths` whose row is

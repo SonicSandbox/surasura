@@ -405,13 +405,20 @@ class ClearLines:
         self.pending = []       # (sentences, counted, unclear) not packed yet
         self.chunks = []        # packed bits, a batch at a time
         self.met = []           # the set-aside files' paths
+        self.failed = None      # what stopped the packing (then nothing is written: never the learner's Generate)
 
     def file(self, path, rel, place, sentences, counted, unclear):
         """One counted file as the walk passed it (as `GrammarTally.file`), named `rel` as the run's rows name it."""
+        if self.failed is not None:
+            return
         self.files.append([path, rel, place, sentences])
         self.pending.append((sentences, counted, unclear))
         if len(self.pending) >= _BATCH:
-            self._pack()
+            try:
+                self._pack()
+            except Exception as e:
+                self.failed = e
+                print(f"Warning: could not keep the grammar table's lines: {e}")
 
     def _pack(self):
         if not self.pending:
@@ -433,7 +440,10 @@ class ClearLines:
         """The file at `path` (temp + replace): a magic line, the head's length, its JSON (lines, files, met), the
         bits."""
         import json
-        self._pack()
+        if self.failed is None:
+            self._pack()
+        if self.failed is not None:
+            raise RuntimeError(f"its lines weren't kept: {self.failed}")
         head = json.dumps({"version": 1, "lines": sum(f[3] for f in self.files), "files": self.files,
                            "met": self.met}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         with open(path + ".tmp", "wb") as f:
@@ -642,11 +652,13 @@ class GrammarTally:
                 "unread": self.unread, "points": out,
                 "met": [every[i].id for i in sorted(self.seen)]}
 
-    def write(self, path, settings, rel, stamp=None):
-        """`table` written to `path` (temp + replace) with `stamp`'s keys; `rel(path)` names a file as the run's rows do
-        (`Source Path`)."""
+    def write(self, path, settings, rel, stamp=None, keep=None):
+        """`table` written to `path` (temp + replace) with `stamp`'s keys — unless `keep()` says False just before —
+        `rel(path)` names a file as the run's rows do (`Source Path`)."""
         import json
         payload = {**self.table(settings, rel), **(stamp or {})}
+        if keep is not None and not keep():
+            return payload
         temp = f"{path}.{os.getpid()}-{threading.get_ident()}.tmp"     # the window's fold and the step's never share one
         try:
             with open(temp, "w", encoding="utf-8") as f:
@@ -658,11 +670,13 @@ class GrammarTally:
         return payload
 
 
-def fold(results_dir, store, settings, clear=None):
+def fold(results_dir, store, settings, clear=None, keep=None):
     """The grammar table folded from the last Generate's clear lines (`read_clear`, or `clear` as read) and the store's
     kept grammar, written to `GRAMMAR_FILE` (`GrammarTally.write`) with the clear lines' digest and the length window
     it picked its examples by (`range`: what makes it current, `current`) -> its dict, or None (no clear lines: no
-    Japanese Generate yet). Reads the store only (`grammar_arrays`, `some_texts`): ≈ 0.3 s lib2k, ≈ 3 s lib20k."""
+    Japanese Generate yet). `keep()`: asked just before the write, False leaves the file there (the view's fold: the
+    step wrote a current table meanwhile). Reads the store only (`grammar_arrays`, `some_texts`): ≈ 0.3 s lib2k,
+    ≈ 3 s lib20k."""
     from app import sentence_corpus
     clear = clear if clear is not None else read_clear(results_dir)
     if clear is None:
@@ -681,7 +695,7 @@ def fold(results_dir, store, settings, clear=None):
         print(f"Warning: could not read the grammar of what you watched: {e}")
     return tally.write(os.path.join(results_dir, GRAMMAR_FILE), settings,
                        lambda path: rel.get(path) or path.replace("\\", "/"),
-                       stamp={"clear": digest, "range": list(sentence_corpus.length_range(settings))})
+                       stamp={"clear": digest, "range": list(sentence_corpus.length_range(settings))}, keep=keep)
 
 
 def current(table, clear, settings):
@@ -693,21 +707,24 @@ def current(table, clear, settings):
 
 def grammar_now(settings, results_dir=None, path=None):
     """The Grammar view's read (a worker's): the table, folded at once when the last Generate's clear lines are newer
-    than it (the view opened before the background step ran: the lead's ruling, option D) from the store read only;
-    with no clear lines, the table there as it is (None: none). Its `unread` > 0: the one-time grammar fill is still under
-    way (the view says it is getting ready). Never raises: a fold that fails returns the table there (or None)."""
+    than it (the view opened before the background step ran: the lead's ruling, option D) from the store read only,
+    and kept unless the step wrote a current one meanwhile; with no clear lines, the table there as it is (None:
+    none). Its `unread` > 0: the one-time grammar fill is still under way (the view says it is getting ready). Never
+    raises: a fold that fails returns the table there (or None)."""
     from app.path_utils import get_user_file
     results_dir = results_dir or get_user_file("results")
-    table, clear = read_grammar(results_dir), read_clear(results_dir)
-    if clear is None or current(table, clear, settings):
-        return table
+    table = read_grammar(results_dir)
     try:
+        clear = read_clear(results_dir)
+        if clear is None or current(table, clear, settings):
+            return table
         from app import token_index
         store = token_index.open_reader("ja", path)
         if store is None:
             return table
         try:
-            return fold(results_dir, store, settings, clear)
+            return fold(results_dir, store, settings, clear, keep=lambda: not current(read_grammar(results_dir),
+                                                                                         clear, settings))
         finally:
             store.close()
     except Exception as e:

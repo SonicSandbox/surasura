@@ -128,21 +128,51 @@ def test_a_fill_stopped_midway_keeps_its_batches_and_the_next_step_goes_on(tmp_p
     ti.reconcile_language("ja", episodes, path=str(tmp_path / "store.db")).close()
     store = ti.open_store("ja", str(tmp_path / "store.db"))
     try:
-        real = jlpt.file_points
+        real = ti._grammar_blob
         calls = []
 
-        def second_fails(sentences):
+        def second_stops(hits):             # the step stopped as it kept its second batch (a store error, a kill)
             calls.append(1)
             if len(calls) == 2:
                 raise MemoryError("stopped")
-            return real(sentences)
-        monkeypatch.setattr(jlpt, "file_points", second_fails)
-        assert store.update_grammar(batch=1) == 0                  # the failure is never fatal ...
-        assert len(store.grammar_arrays(episodes)) == 1            # ... and the first batch is kept
-        monkeypatch.setattr(jlpt, "file_points", real)
+            return real(hits)
+        monkeypatch.setattr(ti, "_grammar_blob", second_stops)
+        assert store.update_grammar(batch=1) == 1                  # never fatal, and the first batch is kept
+        assert len(store.grammar_arrays(episodes)) == 1
+        monkeypatch.setattr(ti, "_grammar_blob", real)
         assert store.update_grammar(batch=1) == 2                  # the next step: only the rest
         assert len(store.grammar_arrays(episodes)) == 3
         assert store.update_grammar(batch=1) == 0 and not store.grammar_missing()
+    finally:
+        store.close()
+
+
+def test_a_file_whose_tokens_cant_be_read_is_left_and_never_its_neighbours(tmp_path, monkeypatch):
+    # Why: one damaged file's tokens must never keep every later file of the library unread (each start would run
+    # the step again and the view would stay "getting ready")
+    import shutil
+    from app import token_index as ti
+    from tests.test_jlpt import EPISODE, ROOT
+    data = tmp_path / "data" / "ja" / "HighPriority"
+    data.mkdir(parents=True)
+    episodes = []
+    for n in (1, 2, 3):
+        episodes.append(str(data / f"第{n}話.srt"))
+        shutil.copy(os.path.join(ROOT, "tests", "Test Resources", "ja", EPISODE), episodes[-1])
+    ti.reconcile_language("ja", episodes, path=str(tmp_path / "store.db")).close()
+    store = ti.open_store("ja", str(tmp_path / "store.db"))
+    try:
+        real = jlpt.file_points
+        calls = []
+
+        def second_damaged(sentences):
+            calls.append(1)
+            if len(calls) == 2:
+                raise ValueError("damaged tokens")
+            return real(sentences)
+        monkeypatch.setattr(jlpt, "file_points", second_damaged)
+        assert store.update_grammar(batch=64) == 2 and len(store.grammar_arrays(episodes)) == 2
+        assert store.grammar_missing()                              # that one is asked again next time
     finally:
         store.close()
 
@@ -181,6 +211,39 @@ def test_the_grammar_view_folds_a_stale_table_once_and_reads_a_current_one(tmp_p
     jlpt.grammar_now(longer, str(results), path=db)
     assert folds == [1, 1, 1], "another length window: another example pick"
     assert ti.open_reader("ja", db) is not None
+
+
+def test_the_views_fold_never_writes_over_a_current_table_the_step_wrote_meanwhile(tmp_path, monkeypatch):
+    # Why: the view's fold and the step's may cross; the step's (every file found) must stay on disk, never a view's
+    # fold that read the store before the fill's last batches (it said "getting ready" until the next start)
+    store, _user_files = _episode(tmp_path, [])
+    db = store.path
+    try:
+        store.update_grammar()
+        path = store.conn.execute("SELECT path FROM files").fetchone()[0]
+        n = len(store.file_tokens(path))
+    finally:
+        store.close()
+    results = tmp_path / "results"
+    results.mkdir()
+    lines = jlpt.ClearLines()
+    lines.file(path, "HighPriority/ep.srt", 1, n, range(n), [])
+    lines.write(str(results / jlpt.CLEAR_FILE))
+    real = jlpt.GrammarTally.table
+    stepped = {}
+
+    def table_then_the_step_writes(self, settings, rel):
+        got = real(self, settings, rel)
+        if not stepped:                 # the step's own fold lands while the view's is between its read and write
+            from app import sentence_corpus
+            stepped["table"] = {**got, "unread": 0, "mine": "the step's", "clear": jlpt.read_clear(str(results))[2],
+                                "range": list(sentence_corpus.length_range({}))}
+            (results / jlpt.GRAMMAR_FILE).write_text(json.dumps(stepped["table"]), encoding="utf-8")
+        return got
+    monkeypatch.setattr(jlpt.GrammarTally, "table", table_then_the_step_writes)
+    shown = jlpt.grammar_now({}, str(results), path=db)
+    assert shown["points"] and "mine" not in shown                  # the view shows its own fold ...
+    assert jlpt.read_grammar(str(results))["mine"] == "the step's"  # ... and the step's table stays
 
 
 def test_the_view_shows_the_table_there_when_the_store_cant_be_read(tmp_path):
@@ -241,11 +304,35 @@ def test_a_generate_asked_stops_the_grammar_step_and_its_end_starts_it_again(ste
     assert not registry.live("grammar")
     ended = [v for v in registry.snapshot() if v.kind == "grammar"][-1]
     assert ended.cancelled and ended.state == J.DONE                # a stop, not a failure the bar shows
-    chores.grammar()                                                # asked beside the Generate: waits for it
-    assert h.until(lambda: registry.live("grammar") and registry.live("grammar")[0].state == J.WAITING, seconds=5)
+    chores.grammar()                                                # asked beside the Generate: none queued
+    assert not registry.live("grammar") and len(popen) == 1         # behind it (the Generate's end asks)
     generate.finish(ok=True)
+    chores.after_generate(_Run("ja"), "current")                    # (the controller's `on_end`)
     assert h.until(lambda: len(popen) == 2, seconds=5)
     popen[1].end(0)
+    chores.close()
+
+
+@pytest.mark.parametrize("outcome", ["current", "stale"])
+def test_a_generate_that_ends_before_the_stopped_step_does_still_gets_its_step(stepping, outcome):
+    # Why: the stopped child may still be ending when the Generate's end asks (a short Generate, a slow terminate);
+    # that ask must run the step once more, never be dropped — and a Generate that wrote no list (stopped, failed)
+    # after cutting a step short asks it again too (the fill goes on from its last batch).
+    chores, registry, popen = _chores()
+    chores.grammar()
+    assert h.until(lambda: chores._grammar_proc is not None, seconds=5)
+    popen[0].terminate = lambda: setattr(popen[0], "terminated", True)     # a child slow to end
+    generate = registry.submit("generate", "Generating", start=lambda job: None)
+    assert h.until(lambda: popen[0].terminated, seconds=5)
+    assert registry.live("grammar")[0].state == J.CANCELLING
+    generate.finish(ok=True)
+    chores.after_generate(_Run("ja"), outcome)
+    popen[0].end(-15)
+    assert h.until(lambda: len(popen) == 2, seconds=5), "the Generate's ask, after the stopped one ended"
+    popen[1].end(0)
+    assert h.until(lambda: not registry.live("grammar"), seconds=5)
+    chores.after_generate(_Run("ja"), "stale")
+    assert chores.worker.idle(2) and len(popen) == 2, "a Generate that cut nothing short and wrote no list: none"
     chores.close()
 
 

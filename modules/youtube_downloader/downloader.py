@@ -570,8 +570,8 @@ def _held_site(args):
 def _run_ytdlp(args, timeout=1800, tick=None):
     """One yt-dlp call. A YouTube one (Yt-B, `_reaches_youtube`): one at a time on the computer and a little apart
     (`youtube_hold.turn`; the tick's stall clock starts once its turn came), never made while a hold runs (Held), and
-    ended at its bot check ("not a bot" on an ERROR line: `--ignore-errors` would ask for every video left), which
-    holds every YouTube call (`youtube_hold.hold`); a request YouTube turned away (HTTP 429, too many: HOLD-WHY) holds
+    ended at its bot check ("not a bot" on an ERROR line: `--ignore-errors` would ask for every video left) or its
+    session limit ("rate-limited by YouTube for up to an hour"), which holds every YouTube call (`youtube_hold.hold`); a request YouTube turned away (HTTP 429, too many: HOLD-WHY) holds
     only its video (`youtube_hold.back_off`), the call going on. A bilibili.com one (BILIBILI) the same, on bilibili.com's own turn and hold (HTTP
     412 or 429)."""
     cmd = [ytdlp_manager.get_ytdlp_path()] + args

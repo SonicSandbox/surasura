@@ -140,8 +140,9 @@ def refusal_lines(text, site=YOUTUBE, words=None):
             line = line.strip()
             if mine is not None:
                 line = mine.sub("~", line)
-            start = words.search(line).start()      # (its words always in: a long line cut around them)
-            start = 0 if start < SAID_CHARS // 2 else min(start - SAID_CHARS // 4, len(line) - SAID_CHARS)
+            found = words.search(line)              # (its words always in — a long line cut around them —, unless
+            start = found.start() if found else 0   # they were in the home folder's name, now `~`)
+            start = 0 if start < SAID_CHARS // 2 else max(0, min(start - SAID_CHARS // 4, len(line) - SAID_CHARS))
             lines.append(line[start:start + SAID_CHARS])
             if len(lines) == SAID_LINES:
                 break
@@ -285,7 +286,7 @@ def words(until, site=YOUTUBE):
     """The hold said, with when it ends: "Thursday at 21:42" (the computer's own clock) — the same words all through
     the hold, so Connect's Needs you counts it once; YouTube's session limit (the record's "kind") as itself."""
     if site == YOUTUBE:
-        data = _read(1) or {}
+        data = _read() or {}
         if data.get("kind") == SESSION and _number(data.get("until")) == until:
             return LIMITED_WORDS.format(when=_when(until))
     return _WORDS[site].format(when=_when(until))

@@ -488,3 +488,31 @@ def test_the_bot_check_beside_a_session_limit_is_the_bot_checks_hold(root):
 
 def test_a_session_limit_on_a_warning_line_holds_nothing():
     assert youtube_hold.refused("WARNING: " + RATE_LIMITED.split("ERROR: ", 1)[1]) is False
+
+
+def test_a_line_shorter_than_the_cut_is_kept_whole_wherever_its_words_sit():
+    # why (HOLD-WHY s2 review, bounds): a line under SAID_CHARS with its words past the middle was cut from a negative
+    # start — Python's from-the-end — and kept only its tail, the refusal's words lost
+    line = ("ERROR: [youtube] dQw4w9WgXcQ: Unable to extract initial player response; " + "動画の字幕を読み込めません。" * 6 +
+            " Sign in to confirm you’re not a bot. Use --cookies-from-browser")
+    assert len(line) < youtube_hold.SAID_CHARS and line.find("not a bot") > youtube_hold.SAID_CHARS // 2
+    assert youtube_hold.refusal_lines(line) == [line]
+    zh = "ERROR: [youtube] dQw4w9WgXcQ: " + "无法下载此视频的字幕，请稍后再试。" * 8 + " HTTP Error 429: Too Many Requests"
+    assert youtube_hold.refusal_lines(zh, words=youtube_hold.BUSY) == [zh]
+
+
+def test_a_home_folder_holding_the_words_never_breaks_the_kept_lines(monkeypatch):
+    # why (review, bounds): the words found before `~` took the home folder's place, then looked for again
+    monkeypatch.setattr(os.path, "expanduser", lambda path: "C:\\Users\\ratelimit")
+    line = "ERROR: [download] C:\\Users\\ratelimit\\Videos\\a.ja.vtt: HTTP Error 400: Bad Request"
+    assert youtube_hold.refusal_lines(line, words=youtube_hold.BUSY) == ["ERROR: [download] ~\\Videos\\a.ja.vtt: "
+                                                                         "HTTP Error 400: Bad Request"]
+
+
+def test_a_session_limit_held_open_for_a_moment_is_still_said_as_itself(root, monkeypatch):
+    # why (HOLD-WHY s2 review, state): read once, a scanner's moment said the bot check instead, and Connect's Needs
+    # you counted the one hold twice
+    until = youtube_hold.hold(said=RATE_LIMITED)
+    _held_open(monkeypatch, 2)
+    assert youtube_hold.words(until).startswith(youtube_hold.LIMITED_HEAD)
+

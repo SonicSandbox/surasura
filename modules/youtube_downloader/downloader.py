@@ -190,6 +190,8 @@ _PLAIN = (
 
 
 RATE_LIMITED = "YouTube is turning requests away for now (too many, or its bot check): try again later"
+# (HOLD-WHY) one request YouTube turned away (HTTP 429), when its video's wait isn't known: that video's alone
+VIDEO_BUSY = youtube_hold.VIDEO_HEAD + ": try it again later"
 BILIBILI_RATE_LIMITED = ("bilibili.com is turning requests away for now (too many, or its risk control): try again "
                          "later")                       # (s3, PROVISIONAL) its refusal with no hold kept (unwritable)
 
@@ -200,10 +202,16 @@ def plain_reason(message, youtube=True, site=None):
     whose hold a refusal began, when it was another held site's (`youtube_hold.BILIBILI`)."""
     text = str(message or '').strip()
     held_site = site or (youtube_hold.YOUTUBE if youtube else None)
-    if _looks_rate_limited(text) or (held_site and youtube_hold.refused(text, held_site)):
-        until = youtube_hold.held(site=held_site) if held_site else None    # (Yt-B) the hold, with its end
+    if held_site and youtube_hold.refused(text, held_site):
+        until = youtube_hold.held(site=held_site)                           # (Yt-B) the hold, with its end
         if until:
             return youtube_hold.words(until, site=held_site)
+        return BILIBILI_RATE_LIMITED if held_site == youtube_hold.BILIBILI else RATE_LIMITED
+    if held_site == youtube_hold.YOUTUBE and youtube_hold.busy(text):     # (HOLD-WHY) one video's own wait
+        found = _errors(text)
+        until = youtube_hold.backed_off(found[0][0]) if found and found[0][0] else None
+        return youtube_hold.video_words(until) if until else VIDEO_BUSY
+    if _looks_rate_limited(text):                   # (bilibili.tv's, said as it was)
         return BILIBILI_RATE_LIMITED if held_site == youtube_hold.BILIBILI else RATE_LIMITED
     for needles, plain in _PLAIN:
         if any(n in text for n in needles):
@@ -222,6 +230,7 @@ def transient(problem):
     no captions, stays so.)"""
     text = str(problem or '')
     return (text.endswith(_PLAIN[0][1]) or text.endswith(RATE_LIMITED) or youtube_hold.is_words(text) or
+            youtube_hold.VIDEO_HEAD in text or
             any(words.split('{', 1)[0] in text for words in (STALLED, SLOW, TIMED_OUT)))
 
 
@@ -561,8 +570,9 @@ def _held_site(args):
 def _run_ytdlp(args, timeout=1800, tick=None):
     """One yt-dlp call. A YouTube one (Yt-B, `_reaches_youtube`): one at a time on the computer and a little apart
     (`youtube_hold.turn`; the tick's stall clock starts once its turn came), never made while a hold runs (Held), and
-    ended at its first refusal ("not a bot", HTTP 429: `--ignore-errors` would ask for every video left), which holds
-    every YouTube call for a day. A bilibili.com one (BILIBILI) the same, on bilibili.com's own turn and hold (HTTP
+    ended at its bot check ("not a bot" on an ERROR line: `--ignore-errors` would ask for every video left), which
+    holds every YouTube call (`youtube_hold.hold`); a request YouTube turned away (HTTP 429, too many: HOLD-WHY) holds
+    only its video (`youtube_hold.back_off`), the call going on. A bilibili.com one (BILIBILI) the same, on bilibili.com's own turn and hold (HTTP
     412 or 429)."""
     cmd = [ytdlp_manager.get_ytdlp_path()] + args
     extra = {} if tick is None else {"tick": tick}
@@ -578,14 +588,34 @@ def _run_ytdlp(args, timeout=1800, tick=None):
                 raise Held(youtube_hold.words(until, site=site))
             getattr(tick, 'restart', lambda: None)()
             res = ytdlp_manager.run(cmd, timeout, should_stop=_stopping_now(), stop_on=refused, **extra)
-            if refused(getattr(res, 'stderr', '')):
-                try:
-                    youtube_hold.hold(site=site)
+            said = getattr(res, 'stderr', '')
+            if refused(said):
+                cookies = args[args.index('--cookies') + 1] if '--cookies' in args[:-1] else None
+                try:                                # (HOLD-WHY) its lines kept with the hold, never the cookies' place
+                    youtube_hold.hold(site=site, said=_quiet(said, cookies))
                 except OSError as e:                # the record unwritable: this run still stops; said in the log
                     print(f"{site}: the hold couldn't be noted: {e!r}")
+            elif site == youtube_hold.YOUTUBE and youtube_hold.busy(said):
+                _back_off(args, said)
             return res
     except youtube_hold.Stopped:
         raise ytdlp_manager.Stopped() from None
+
+
+def _back_off(args, said):
+    """(HOLD-WHY) A YouTube call some of whose requests YouTube turned away (`youtube_hold.busy`): each video an ERROR
+    line names with those words waits on its own; a line naming none (a caption file's download) is the call's one
+    video's, when it names one (a playlist's: none — its videos come back as the playlist's rest)."""
+    named = {vid for vid, message in _errors(said) if vid and video_id(f'https://youtu.be/{vid}')
+             and youtube_hold.BUSY.search(message)}
+    if not named:
+        links = {video_id(a) for a in args if not a.startswith('-') and _YOUTUBE_ARG.search(a)}
+        named = links if len(links) == 1 and None not in links and not any('list=' in a for a in args) else set()
+    for vid in sorted(named):
+        try:
+            youtube_hold.back_off(vid, said=said)
+        except OSError as e:                        # unwritable: only this video's wait is lost
+            print(f"youtube: video {vid}'s wait couldn't be noted: {e!r}")
 
 
 # (Yt-B) yt-dlp's own pacing (its `-t sleep` preset's request and caption waits): between a YouTube call's page
@@ -1182,10 +1212,11 @@ BATCH_PAUSE = 20.0         # seconds of rest between batches
 REQUEST_PAUSE = 1.5        # seconds between individual videos
 MAX_CONSECUTIVE_ERRORS = 5  # give up rather than keep hammering a wall
 
-# yt-dlp surfaces throttling in its stderr: these mean "stop", not "try the next one" — `youtube_hold.refused`'s words
-# (Yt-B: "Sign in to confirm your age" is a video's age check, never YouTube turning the computer away).
+# yt-dlp surfaces throttling in its stderr: these mean "stop", not "try the next one" — YouTube's bot check or a
+# request it turned away (`youtube_hold.refused` / `busy`; Yt-B: "Sign in to confirm your age" is a video's age check,
+# never YouTube turning the computer away). Only the bot check holds every call (HOLD-WHY).
 def _looks_rate_limited(text):
-    return youtube_hold.refused(text)
+    return youtube_hold.refused(text) or youtube_hold.busy(text)
 
 
 def backfill_cues(root, lang=DEFAULT_LANG, log=print, should_stop=None, sleep=time.sleep):
@@ -1502,6 +1533,11 @@ def extract(urls, processed_dir, lang=DEFAULT_LANG, keep_timestamps=False,
         site = site_of(u)
         held_site = {'youtube': youtube_hold.YOUTUBE, 'bilibili.com': youtube_hold.BILIBILI}.get(site)
         if held_site and _held(log, summary, held_site):        # (Yt-B) said once; bilibili.tv links go on
+            continue
+        waits = youtube_hold.backed_off(video_id(u)) if site == 'youtube' and 'list=' not in u else None
+        if waits:                                   # (HOLD-WHY) turned away a moment ago: it alone waits
+            log(f"  ! video {video_id(u)}: {youtube_hold.video_words(waits)}")
+            summary['errors'] += 1
             continue
         signed = {'login': login} if site == 'bilibili.com' else {}    # (asked of bilibili.com's calls only)
         probe_results.append((u, _probe_first(u, log, **signed) if first_only else _probe(u, log, **signed)))

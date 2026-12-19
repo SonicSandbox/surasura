@@ -1,4 +1,5 @@
-"""YouTube's bot check, met once, holds every YouTube download for a day — and one YouTube call at a time, a little
+"""YouTube's bot check, met once, holds every YouTube download for a while (15 minutes, growing to a day when it comes
+back) — one request YouTube turned away holds only its video, briefly — and one YouTube call at a time, a little
 apart (Yt-B, 3.0.1; Sonic 2026-11-12: "will this hit from my own network and then will I have issues in the future
 with too many requests?").
 
@@ -7,18 +8,26 @@ downloader's yt-dlp (transcripts, setup's first videos, a playlist's rest, Previ
 video for a YouTube title (Anki Miner's `fetch`). YouTube answers too many requests from one address without a sign-in
 with "Sign in to confirm you're not a bot" or HTTP 429, and asking again straight away only makes that last longer. So:
 
-- `refused(text)`: does yt-dlp's (or Anki Miner's) output say YouTube turned the computer away? An age check ("Sign in
+- `refused(text)`: does yt-dlp's (or Anki Miner's) output say YouTube's bot check turned the computer away ("Sign in
+  to confirm you're not a bot")? Only on a line that isn't a warning (HOLD-WHY, the lead 2026-12-18: one caption
+  track's HTTP 429 held all of YouTube for a day, with YouTube asking nothing of the computer). An age check ("Sign in
   to confirm your age") is a video's own and never one.
-- `hold()`: the first refusal holds every YouTube call for HOLD_S (a day) from then — a refusal met during a hold
-  never lengthens it; `held()` -> the hold's end while it runs, else None; `words(until)`: it said, with when it tries
+- `hold()`: a refusal holds every YouTube call from then, STEPS_S long: 15 minutes, then 1 h, 4 h and a day (the cap,
+  HOLD_S) each time the bot check comes back within a day of the last hold's end — a refusal met during a hold never
+  lengthens it; `held()` -> the hold's end while it runs, else None; `words(until)`: it said, with when it tries
   again.
+- `busy(text)`: YouTube turned one request away (HTTP 429, too many requests, its session rate limit) — never the bot
+  check: `back_off(video)` holds that video alone for VIDEO_S, every other video goes on; `backed_off(video)` -> its
+  end while it runs; `video_words(until)`.
 - `turn(should_stop)`: one YouTube call at a time on this computer (the `youtube` lock, `app/locks.py`: the window,
   Preview's child and Connect alike), at least GAP_S after the last one ended. Inside a turn the caller checks
   `held()` first and calls `hold()` on a refusal, so both writes happen under the lock.
 
-The record: `<persistent>/youtube_hold.json` {"until", "since", "last"} (epoch seconds). One missing or unreadable is
-no hold — a broken file never stops YouTube for good — and an end more than HOLD_S away (the clock was moved) is
-none either. bilibili.tv is another site and never held here.
+The record: `<persistent>/youtube_hold.json` {"until", "since", "last"} (epoch seconds), "strikes" (holds in a row),
+"said": the refusal's own lines that began the hold (`refusal_lines`; HOLD-WHY), also written in the app's log as the
+hold begins, and "videos" {id: {"until", "said"}} (the videos waiting on their own). One
+missing or unreadable is no hold — a broken file never stops YouTube for good — and an end more than HOLD_S away (the
+clock was moved) is none either. bilibili.tv is another site and never held here.
 
 bilibili.com (BILIBILI, 3.0.27; Sonic 2026-12-08) is held the same way, on its own: every function takes `site`
 (`BILIBILI`), whose record is `bilibili_hold.json`, whose turn is the `bilibili` lock and whose refusal is HTTP 412
@@ -35,15 +44,28 @@ import time
 
 from app import locks, path_utils
 
-HOLD_S = 24 * 60 * 60           # a refusal holds every YouTube call this long (PROVISIONAL: "the rest of the day")
+HOLD_S = 24 * 60 * 60           # the longest hold of every YouTube call (STEPS_S's cap)
+# (HOLD-WHY, the lead 2026-12-18) a hold's length: the first, then each time the bot check comes back within HOLD_S of
+# the last hold's end (PROVISIONAL)
+STEPS_S = (15 * 60, 60 * 60, 4 * 60 * 60, HOLD_S)
+VIDEO_S = 15 * 60               # one video YouTube turned away (`busy`) waits this long (PROVISIONAL)
+VIDEOS_KEPT = 50                # the videos waiting kept in the record at most (the ended ones dropped first)
 SLACK_S = 60 * 60               # an end this much past a day away still holds (the clock set back a little)
 GAP_S = 2.0                     # the least time between two YouTube calls on this computer
 LOCK = "youtube"
 NAME = "youtube_hold.json"
 
-# yt-dlp's words for YouTube turning the computer away (and Anki Miner's, which passes them on). "Sign in to
-# confirm your age" is a video's age check: it holds nothing.
-REFUSED = re.compile(r"not a bot|confirm you.?re not|HTTP Error 429|too many requests|rate[- ]?limit", re.I)
+# yt-dlp's words for YouTube's bot check turning the computer away (and Anki Miner's, which passes them on). "Sign in
+# to confirm your age" is a video's age check: it holds nothing.
+REFUSED = re.compile(r"not a bot|confirm you.?re not", re.I)
+# yt-dlp's words for YouTube turning one request away (a video's page, its captions): that video waits (`back_off`)
+BUSY = re.compile(r"HTTP Error 429|too many requests|rate[- ]?limit", re.I)
+
+# (HOLD-WHY, 2026-12-18: a hold began 1.3 s after Ukai's add, and the output that began it was written over by the next
+# run's log: YouTube's refusal couldn't be told from a misread) a hold keeps the refusal's own lines, at most this
+# many, each cut to this many characters
+SAID_LINES = 3
+SAID_CHARS = 300
 
 HEAD = "YouTube asked to prove this computer isn't a bot"
 # PROVISIONAL (learner-visible): the one sentence every YouTube path says while a hold runs
@@ -63,6 +85,9 @@ _WORDS = {YOUTUBE: WORDS,   # PROVISIONAL (learner-visible), as YouTube's
           BILIBILI: BILIBILI_HEAD + ", so every bilibili.com download waits until {when} (asking again sooner makes "
                                     "it last longer)."}
 _VERBS = {YOUTUBE: "YouTube download", BILIBILI: "bilibili.com download"}
+VIDEO_HEAD = "YouTube turned this video away just now (too many requests)"
+# PROVISIONAL (learner-visible): a video waiting on its own (`back_off`)
+VIDEO_WORDS = VIDEO_HEAD + ", so it waits until {when}; every other video goes on."
 
 
 def _on(site):
@@ -74,8 +99,43 @@ class Stopped(Exception):
     """A turn waited for was given up: `should_stop()` turned true."""
 
 
+def _lines(text):
+    """`text`'s lines a refusal is read from: every one but a warning's (yt-dlp's `WARNING:` — one client's bot check
+    while another answered, one caption track's trouble: never the computer turned away)."""
+    return [line for line in str(text or "").splitlines() if not line.lstrip().upper().startswith("WARNING:")]
+
+
 def refused(text, site=YOUTUBE):
-    return bool(_REFUSED[site].search(str(text or "")))
+    return any(_REFUSED[site].search(line) for line in _lines(text))
+
+
+def busy(text):
+    """Did YouTube turn one request away (`BUSY`), on a line that isn't a warning? (Its bot check is `refused`.)"""
+    return any(BUSY.search(line) for line in _lines(text))
+
+
+def refusal_lines(text, site=YOUTUBE, words=None):
+    """The lines of `text` (yt-dlp's stderr, Anki Miner's failure) that say `site` turned the computer away (`words`:
+    another pattern's, `BUSY` for a video) -> a list
+    kept with the hold: never a warning, a traceback or a path line beside them; at most SAID_LINES, each cut to
+    SAID_CHARS around the refusal's words, the home folder written `~` (a cookies file's place is taken out by the
+    caller, `downloader._quiet`)."""
+    home = os.path.expanduser("~").rstrip("\\/")
+    # (either slash, any case: Windows says one folder many ways)
+    mine = re.compile("[\\\\/]+".join(map(re.escape, re.split(r"[\\/]+", home))), re.I) if len(home) > 1 else None
+    words = words or _REFUSED[site]
+    lines = []
+    for line in _lines(text):
+        if words.search(line):
+            line = line.strip()
+            if mine is not None:
+                line = mine.sub("~", line)
+            start = words.search(line).start()      # (its words always in: a long line cut around them)
+            start = 0 if start < SAID_CHARS // 2 else min(start - SAID_CHARS // 4, len(line) - SAID_CHARS)
+            lines.append(line[start:start + SAID_CHARS])
+            if len(lines) == SAID_LINES:
+                break
+    return lines
 
 
 def _path(site=YOUTUBE):
@@ -125,28 +185,83 @@ def held(now=None, site=YOUTUBE):
     return until if until is not None and now < until <= now + HOLD_S + SLACK_S else None
 
 
-def hold(now=None, site=YOUTUBE):
-    """YouTube refused: every YouTube call waits HOLD_S from now -> the hold's end. One already running stays as it
-    is (a refusal met during it never lengthens it). A record that can't be written is logged by the caller's own
-    except: the run stops there all the same."""
+def hold(now=None, site=YOUTUBE, said=""):
+    """YouTube refused: every YouTube call waits from now -> the hold's end: STEPS_S's first, the next each time it
+    comes back within HOLD_S of the last hold's end (`strikes`). One already running stays as it is (a refusal met
+    during it never lengthens it, nor changes its lines). `said`: the refusal's text, whose own lines
+    are kept with a new hold (`refusal_lines`) and written in the app's log, so a hold can always be checked later. A
+    record that can't be written is logged by the caller's own except: the run stops there all the same."""
     now = time.time() if now is None else now
     running = held(now, site)
     if running is not None:
         return running
     data = _read(**_on(site)) or {}         # (unreadable after its tries: the hold matters more than `last`)
-    data.update(until=now + HOLD_S, since=now)
+    last, strikes = _number(data.get("until")), _number(data.get("strikes"))
+    strikes = int(strikes) if strikes and last is not None and now - last < HOLD_S else 0
+    until = now + STEPS_S[min(max(strikes, 0), len(STEPS_S) - 1)]
+    lines = refusal_lines(said, site)
+    data.update(until=until, since=now, said=lines, strikes=strikes + 1)
     _write(data, **_on(site))
-    return now + HOLD_S
+    path_utils.write_app_log(f"{site} hold {strikes + 1} until {_stamp(until)}, begun by: "
+                             f"{' | '.join(lines) or '(no line given)'}")
+    return until
+
+
+def _stamp(when):
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(when))
+
+
+def _videos(data, now):
+    """The record's videos still waiting at `now` -> {id: {"until", "said"}} (a broken entry, or an ended one, none)."""
+    videos = data.get("videos") if isinstance(data, dict) else None
+    return {str(k): v for k, v in (videos.items() if isinstance(videos, dict) else ())
+            if isinstance(v, dict) and (_number(v.get("until")) or 0) > now}
+
+
+def backed_off(video, now=None):
+    """The end of YouTube video `video`'s own wait (`back_off`) running now, or None."""
+    now = time.time() if now is None else now
+    until = _number(_videos(_read() or {}, now).get(str(video), {}).get("until")) if video else None
+    return until if until is not None and now < until <= now + VIDEO_S + SLACK_S else None
+
+
+def back_off(video, now=None, said=""):
+    """YouTube turned one request for `video` away (`busy`): that video alone waits VIDEO_S from now -> its end (one
+    waiting already keeps its end); its lines kept and logged as a hold's are. None when the record can't be read
+    (never written over: a hold in it kept)."""
+    now = time.time() if now is None else now
+    data = _read()
+    if data is None or not video:
+        return None
+    videos = _videos(data, now)
+    if str(video) in videos:
+        return _number(videos[str(video)]["until"])
+    lines = refusal_lines(said, YOUTUBE, BUSY)
+    videos[str(video)] = {"until": now + VIDEO_S, "said": lines}
+    data["videos"] = dict(sorted(videos.items(), key=lambda kv: _number(kv[1].get("until")) or 0)[-VIDEOS_KEPT:])
+    _write(data)
+    path_utils.write_app_log(f"youtube video {video} waits until {_stamp(now + VIDEO_S)}, turned away by: "
+                             f"{' | '.join(lines) or '(no line given)'}")
+    return now + VIDEO_S
 
 
 _DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 
+def _when(until):
+    end = time.localtime(until)
+    return f"{_DAYS[end.tm_wday]} at {time.strftime('%H:%M', end)}"
+
+
 def words(until, site=YOUTUBE):
     """The hold said, with when it ends: "Thursday at 21:42" (the computer's own clock) — the same words all through
     the hold, so Connect's Needs you counts it once."""
-    end = time.localtime(until)
-    return _WORDS[site].format(when=f"{_DAYS[end.tm_wday]} at {time.strftime('%H:%M', end)}")
+    return _WORDS[site].format(when=_when(until))
+
+
+def video_words(until):
+    """A video waiting on its own (`back_off`) said, with when it is asked again."""
+    return VIDEO_WORDS.format(when=_when(until))
 
 
 def is_words(text):

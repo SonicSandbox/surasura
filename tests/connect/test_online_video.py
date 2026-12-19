@@ -376,6 +376,18 @@ def test_a_refusal_holds_every_youtube_call_and_says_when(fake_miner, monkeypatc
         "nothing asked of YouTube while the hold runs"
 
 
+def test_connects_refusal_leaves_anki_miners_line_in_the_hold(fake_miner, monkeypatch):
+    # why (HOLD-WHY, 2026-12-18): a hold whose refusal was lost can't be told from a misread; Connect's is kept too
+    import json as _json
+    from app import path_utils
+    message = "ERROR: [youtube] dQw4w9WgXcQ: Sign in to confirm you\u2019re not a bot. Use --cookies-from-browser"
+    with pytest.raises(online.Trouble):
+        _fetch(fake_miner, monkeypatch, error="FETCH_FAILED", message=message, transient=True)
+    with open(os.path.join(path_utils.get_persistent_user_data_path(), youtube_hold.NAME), encoding="utf-8") as f:
+        said = _json.load(f)["said"]
+    assert len(said) == 1 and message in said[0]
+
+
 def test_an_age_check_holds_nothing(fake_miner, monkeypatch):
     with pytest.raises(online.Trouble) as raised:
         _fetch(fake_miner, monkeypatch, error="YOUTUBE_REFUSED",

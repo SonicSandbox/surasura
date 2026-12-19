@@ -109,6 +109,9 @@ FAILED = "Its video couldn't be downloaded ({why})."
 # next video came down in the live run), so the video's own, tried again at the next start; yt-dlp's words go to the
 # log (`_refused`), never to the learner (PROVISIONAL words)
 FORBIDDEN = "⏳ YouTube refused its download for now: tried again at the next start."
+# (HOLD-WHY) YouTube turned this one video away (HTTP 429, too many requests): it alone waits, every other video goes
+# on (PROVISIONAL words)
+TURNED_AWAY = "⏳ YouTube turned this video away just now (too many requests): tried again at the next start."
 # (BILIBILI s2) a bilibili.com title (`of`'s site), fetched by the downloader's yt-dlp signed in — PROVISIONAL words
 BILIBILI_COM = "bilibili.com"
 SITE_CAPTIONS = "site"                  # `Steps.fetched_with` for it: the subtitle came with the video from its site
@@ -155,7 +158,8 @@ HELD = (OFFLINE, BOT, NO_ROOM)
 # language's trouble (`Trouble.standing`)
 _SAYS = (
     (re.compile(r"age[- ]restrict|confirm your age|inappropriate for some users", re.I), AGE, False),
-    (youtube_hold.REFUSED, BOT, True),             # (Yt-B: HTTP 429 too; said as the hold, `fetch`)
+    (youtube_hold.REFUSED, BOT, True),             # (Yt-B: said as the hold, `fetch`)
+    (youtube_hold.BUSY, TURNED_AWAY, False),       # (HOLD-WHY: HTTP 429 is the video's own wait, `fetch`)
     (re.compile(r"update yt.?dlp|downloadable format|requested format", re.I), STALE, True),
     (re.compile(r"ffmpeg", re.I), NO_FFMPEG, True),
     (re.compile(r"speech model|speech engine", re.I), NO_SPEECH, True),    # (Michi-YT2: "transcribe" refused)
@@ -429,6 +433,9 @@ def fetch(exe, profile, language, job_id, url, on_progress=None, should_end=None
     until = youtube_hold.held()
     if until:                               # (Yt-B) YouTube's bot check holds every YouTube call: nothing asked
         raise Trouble(youtube_hold.words(until), standing=True)
+    video = _video_of(url)
+    if video and youtube_hold.backed_off(video):    # (HOLD-WHY) turned away a moment ago: it alone waits
+        raise Trouble(TURNED_AWAY)
     if not room():
         raise Trouble(NO_ROOM, standing=True)
     rid = run_id(job_id)
@@ -468,11 +475,14 @@ def fetch(exe, profile, language, job_id, url, on_progress=None, should_end=None
             verdict = anki_miner.api(exe, ["fetch", path], on_poll=poll, look_up=True,
                                      timeout=TRANSCRIBE_TIMEOUT if source == TRANSCRIBE else FETCH_TIMEOUT,
                                      env=env if env is not None else child_env())
-            if youtube_hold.refused(_failure(verdict, rid)):
-                try:
-                    youtube_hold.hold()
-                except OSError as e:        # the record unwritable: this run still stops fetching (`HELD`)
-                    log.warning("YouTube: the hold couldn't be noted: %r", e)
+            said = _failure(verdict, rid)
+            try:
+                if youtube_hold.refused(said):
+                    youtube_hold.hold(said=said)    # (HOLD-WHY) Anki Miner's own line kept with the hold
+                elif video and youtube_hold.busy(said):
+                    youtube_hold.back_off(video, said=said)     # (HOLD-WHY) this video alone waits
+            except OSError as e:            # the record unwritable: this run still stops fetching (`HELD`)
+                log.warning("YouTube: the hold couldn't be noted: %r", e)
     except youtube_hold.Stopped:
         raise stopping.Stopped() from None
     finally:
@@ -487,6 +497,12 @@ def fetch(exe, profile, language, job_id, url, on_progress=None, should_end=None
         if t.say == BOT and until:          # the bot check said as the hold it began, with when it ends
             raise Trouble(youtube_hold.words(until), standing=True) from None
         raise
+
+
+def _video_of(url):
+    """The YouTube video a link names (`watch?v=…`, `youtu.be/…`, `/shorts/…`), or None."""
+    found = re.search(r"(?:[?&]v=|youtu\.be/|/shorts/|/embed/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])", str(url or ""))
+    return found.group(1) if found else None
 
 
 def _failure(verdict, rid):

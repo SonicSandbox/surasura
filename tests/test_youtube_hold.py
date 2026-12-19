@@ -35,25 +35,50 @@ def _record(root):
 
 
 @pytest.mark.parametrize("text, refused", [
-    (BOT, True), (BOT.replace("’", "'"), True), (TOO_MANY, True),
+    (BOT, True), (BOT.replace("’", "'"), True), (TOO_MANY, False),
     ("Anki Miner: YouTube asked to confirm that you are not a bot (the fetch was refused)", True),
     (AGE, False), (PRIVATE, False), ("", False), (None, False),
 ], ids=["bot-curly", "bot-straight", "429", "bot-reworded", "age-check", "id-with-429", "empty", "none"])
 def test_only_youtube_turning_the_computer_away_is_a_refusal(text, refused):
-    # why: an age-restricted video is the video's own; holding every download for it would stop a day for nothing
+    # why: an age-restricted video is the video's own; holding every download for it would stop a day for nothing.
+    # HOLD-WHY: a 429 is one request turned away (a video's own wait, `busy`), never the bot check
     assert youtube_hold.refused(text) is refused
 
 
-def test_the_first_refusal_holds_a_day_and_a_later_one_never_lengthens_it(root):
+def test_the_first_refusal_holds_a_quarter_hour_and_a_later_one_never_lengthens_it(root):
+    # why (HOLD-WHY, the lead 2026-12-18): a flat day of no YouTube for one bot check was far too long; it starts short
     now = 1_800_000_000.0
     assert youtube_hold.held(now) is None
     until = youtube_hold.hold(now)
-    assert until == now + youtube_hold.HOLD_S
-    assert youtube_hold.hold(now + 3600) == until, "a refusal met during the hold keeps its end"
-    assert youtube_hold.held(now + 3600) == until
+    assert until == now + 15 * 60
+    assert youtube_hold.hold(now + 600) == until, "a refusal met during the hold keeps its end"
+    assert youtube_hold.held(now + 600) == until
     assert youtube_hold.held(until) is None, "it ends at its end"
-    assert youtube_hold.hold(until + 1) == until + 1 + youtube_hold.HOLD_S, "after it, a new refusal holds again"
+    assert youtube_hold.hold(until + 1) == until + 1 + 60 * 60, "after it, the bot check again: a longer hold"
     assert _record(root)["since"] == until + 1
+
+
+def test_a_hold_grows_each_time_the_bot_check_comes_back_up_to_a_day_and_starts_short_after_a_quiet_day(root):
+    # why (HOLD-WHY): 15 min -> 1 h -> 4 h -> 24 h (the cap) while YouTube keeps refusing; a day without a refusal since
+    # the last hold ended starts again at 15 min
+    now, lengths = 1_800_000_000.0, []
+    for _ in range(5):
+        until = youtube_hold.hold(now)
+        lengths.append(until - now)
+        now = until + 60                            # (the bot check again a minute after the hold ended)
+    assert lengths == [15 * 60, 60 * 60, 4 * 60 * 60, 24 * 60 * 60, 24 * 60 * 60]
+    assert youtube_hold.hold(until + youtube_hold.HOLD_S + 1) == until + youtube_hold.HOLD_S + 1 + 15 * 60
+    assert _record(root)["strikes"] == 1
+
+
+@pytest.mark.parametrize("strikes", ['"three"', "true", "-4", "1e9"], ids=["a-string", "a-bool", "negative", "huge"])
+def test_a_broken_count_never_breaks_a_hold(root, strikes):
+    # why: a hand-edited or broken record still holds, between the shortest and the longest
+    folder = root / "persistent_root"
+    folder.mkdir(exist_ok=True)
+    (folder / youtube_hold.NAME).write_text(f'{{"until": 1799999000, "strikes": {strikes}}}', encoding="utf-8")
+    length = youtube_hold.hold(1_800_000_000.0) - 1_800_000_000.0
+    assert 15 * 60 <= length <= youtube_hold.HOLD_S
 
 
 @pytest.mark.parametrize("content", ["not json{", "[1, 2]", '{"until": "tomorrow"}', '{"until": true}'],
@@ -70,7 +95,10 @@ def test_an_end_further_than_a_day_away_is_no_hold_but_a_clock_set_back_a_little
     # why: the clock moved back far (or a record from a copied profile) would otherwise hold for weeks; a small
     # correction (review 3: a time sync stepping back a second) must not lift a hold just begun
     now = time.time()
-    until = youtube_hold.hold(now)
+    folder = root / "persistent_root"
+    folder.mkdir(exist_ok=True)
+    (folder / youtube_hold.NAME).write_text(json.dumps({"until": now + youtube_hold.HOLD_S}), encoding="utf-8")
+    until = now + youtube_hold.HOLD_S               # (the longest hold: its cap)
     assert youtube_hold.held(now - 5) == until
     assert youtube_hold.held(now - youtube_hold.SLACK_S - 5) is None
     os.remove(os.path.join(root, "persistent_root", youtube_hold.NAME))
@@ -212,3 +240,193 @@ def test_a_call_that_ended_while_the_lock_was_taken_gets_its_gap_first(monkeypat
     with youtube_hold.turn():
         pass
     assert len(takes) == 2, "let go, waited the gap, taken again"
+
+
+# --- HOLD-WHY (2026-12-18): a hold keeps the refusal's own lines, so it can always be checked later ----------------- #
+# A laptop's hold began at 03:11:45, 1.3 s after Ukai's automatic add went on, and the yt-dlp output that set it was
+# written over by the next run's log: no one could tell YouTube's refusal from a misread. yt-dlp's own words, as it
+# prints them (its stderr: `--no-warnings` leaves only its ERROR lines on a YouTube call).
+RATE_LIMITED = ("ERROR: [youtube] dQw4w9WgXcQ: The current session has been rate-limited by YouTube for up to an hour. "
+                "It is recommended to use `-t sleep` to add a delay between video requests to avoid exceeding the rate "
+                "limit. For more information, refer to  https://github.com/yt-dlp/yt-dlp/wiki/Extractors"
+                "#this-content-isnt-available")
+SUBTITLES_429 = "ERROR: Unable to download video subtitles for 'ja': HTTP Error 429: Too Many Requests"
+# a video's own trouble, the network, or yt-dlp's own warnings: never YouTube turning the computer away
+NOT_A_REFUSAL = {
+    "members-only": ("ERROR: [youtube] dQw4w9WgXcQ: Join this channel to get access to members-only content like this "
+                     "video, and other exclusive perks."),
+    "private": PRIVATE,
+    "age": AGE,
+    "region": ("ERROR: [youtube] dQw4w9WgXcQ: Video unavailable. The uploader has not made this video available in "
+               "your country"),
+    "live": "ERROR: [youtube] dQw4w9WgXcQ: This live event will begin in a few moments.",
+    "premiere": "ERROR: [youtube] dQw4w9WgXcQ: Premieres in 2 hours",
+    "removed": "ERROR: [youtube] dQw4w9WgXcQ: Video unavailable. This video has been removed by the uploader",
+    "unavailable": "ERROR: [youtube] dQw4w9WgXcQ: Video unavailable. This content isn’t available.",
+    "no-captions-ja": "[info] dQw4w9WgXcQ: There are no subtitles for the requested languages",
+    "no-captions-zh": ("WARNING: [youtube] dQw4w9WgXcQ: Requested subtitles zh-Hans, zh-Hant are not available for "
+                       "this video"),
+    "offline": ("ERROR: [youtube] dQw4w9WgXcQ: Unable to download webpage: <urlopen error [Errno 11001] getaddrinfo "
+                "failed> (caused by TransportError(\"<urlopen error [Errno 11001] getaddrinfo failed>\"))"),
+    "timed-out": ("ERROR: [youtube] dQw4w9WgXcQ: Unable to download API page: The read operation timed out (caused by "
+                  "TransportError('The read operation timed out'))"),
+    "403": "ERROR: unable to download video data: HTTP Error 403: Forbidden",
+    "po-token": ("WARNING: [youtube] dQw4w9WgXcQ: Some tv client https formats require a GVS PO Token which was not "
+                 "provided. They will be skipped as they may yield HTTP Error 403."),
+    "js-runtime": ("WARNING: [youtube] No supported JavaScript runtime could be found. YouTube extraction without a "
+                   "JS runtime has been deprecated, and some formats may be missing."),
+    "n-challenge": ("WARNING: [youtube] dQw4w9WgXcQ: n challenge solving failed: Some formats may be missing. Ensure "
+                    "you have a supported JavaScript runtime and challenge solver script distribution installed."),
+    "empty-result": "null",
+}
+
+
+@pytest.mark.parametrize("text", NOT_A_REFUSAL.values(), ids=NOT_A_REFUSAL.keys())
+def test_a_videos_own_trouble_the_network_or_a_yt_dlp_warning_never_holds_every_download(text):
+    # why: a day of no YouTube for one video's trouble (or yt-dlp's own notice) is the misread HOLD-WHY looked for
+    assert youtube_hold.refused(text) is False and youtube_hold.busy(text) is False
+    assert youtube_hold.refusal_lines(text) == []
+
+
+def test_only_the_bot_check_on_an_error_line_holds_every_download():
+    assert youtube_hold.refused(BOT) is True and youtube_hold.busy(BOT) is False
+    assert youtube_hold.refusal_lines(BOT) == [BOT]
+
+
+# yt-dlp's words for one request turned away: a caption file's download (an ERROR line even under --ignore-errors,
+# naming no video), a video's page, the session's rate limit — the laptop's 12-18 hold was one of these
+DOWNLOAD_429 = "ERROR: [download] Got error: HTTP Error 429: Too Many Requests"
+TURNED_AWAY = {"429": TOO_MANY, "rate-limited": RATE_LIMITED, "subtitles-429": SUBTITLES_429,
+               "download-429": DOWNLOAD_429}
+
+
+@pytest.mark.parametrize("text", TURNED_AWAY.values(), ids=TURNED_AWAY.keys())
+def test_one_request_turned_away_is_that_videos_own_wait_never_every_downloads_hold(text):
+    # why (HOLD-WHY, the lead 2026-12-18): one caption track's 429 held all of YouTube for 24 h
+    assert youtube_hold.refused(text) is False and youtube_hold.busy(text) is True
+    assert youtube_hold.refusal_lines(text, words=youtube_hold.BUSY) == [text[:youtube_hold.SAID_CHARS]]
+
+
+@pytest.mark.parametrize("text", [
+    "WARNING: [youtube] dQw4w9WgXcQ: Sign in to confirm you’re not a bot. This helps protect our community.",
+    "WARNING: Unable to download video subtitles for 'ja': HTTP Error 429: Too Many Requests",
+    "  WARNING: [youtube] dQw4w9WgXcQ: HTTP Error 429: Too Many Requests. Retrying (1/3)...",
+], ids=["one-clients-bot-check", "one-caption-track", "a-retry"])
+def test_a_warning_is_never_a_refusal(text):
+    # why (the lead's ruling): a warning is yt-dlp going on (another client answered, a retry, one track skipped)
+    assert youtube_hold.refused(text) is False and youtube_hold.busy(text) is False
+    assert youtube_hold.refused(text + "\n" + BOT) is True, "an error line beside it still counts"
+
+
+def test_a_hold_keeps_the_refusals_own_lines_and_no_others(root):
+    # why: the record is what tells a real bot check from a misread later; a warning or a path line beside it is noise
+    stderr = "\n".join([NOT_A_REFUSAL["js-runtime"], NOT_A_REFUSAL["po-token"], BOT, DOWNLOAD_429, ""])
+    youtube_hold.hold(1_800_000_000.0, said=stderr)
+    assert _record(root)["said"] == [BOT]
+
+
+def test_the_kept_lines_are_bounded(root):
+    # why: a playlist's call can print a refusal per video; the record stays a few hundred bytes
+    lines = [f"ERROR: [youtube] lect{i:07d}: Sign in to confirm you’re not a bot. " + "x" * 400 for i in range(9)]
+    youtube_hold.hold(1_800_000_000.0, said="\r\n".join(lines))
+    said = _record(root)["said"]
+    assert len(said) == youtube_hold.SAID_LINES and all(len(line) == youtube_hold.SAID_CHARS for line in said)
+    assert said[0].startswith("ERROR: [youtube] lect0000000:"), "the first refusal first"
+
+
+def test_a_long_line_is_cut_around_the_refusals_words(root):
+    # why: Connect's line is Anki Miner's code + its message in one; words past the cut would keep a line saying nothing
+    line = "FETCH_FAILED " + "yt-dlp said: " + "の" * 500 + " Sign in to confirm you’re not a bot."
+    youtube_hold.hold(1_800_000_000.0, said=line)
+    kept = _record(root)["said"][0]
+    assert len(kept) == youtube_hold.SAID_CHARS and "Sign in to confirm you’re not a bot." in kept
+
+
+def test_the_home_folder_is_never_kept(root, monkeypatch):
+    # why: the record stays on the computer, but a path holds the learner's name; the log line goes into Send report
+    home = os.path.expanduser("~")
+    line = f"ERROR: [youtube] {home}{os.sep}Surasura{os.sep}a.part: Sign in to confirm you’re not a bot."
+    youtube_hold.hold(1_800_000_000.0, said=line)
+    kept = _record(root)["said"][0]
+    assert home not in kept and kept.startswith("ERROR: [youtube] ~") and "not a bot" in kept
+    other_form = line.replace(home, home.upper().replace("\\", "/"))
+    youtube_hold.hold(1_800_000_000.0 + 2 * youtube_hold.HOLD_S, said=other_form)
+    kept = _record(root)["said"][0]
+    assert kept.startswith("ERROR: [youtube] ~"), "another case or slash is the same folder"
+
+
+def test_a_refusal_during_the_hold_keeps_the_first_ones_lines_and_a_new_hold_its_own(root):
+    # why: the first refusal is the one that began the hold; a later hold must never show an old day's line
+    now = 1_800_000_000.0
+    other = BOT.replace("dQw4w9WgXcQ", "lecture0002")
+    until = youtube_hold.hold(now, said=BOT)
+    youtube_hold.hold(now + 60, said=other)
+    assert _record(root)["said"] == [BOT]
+    until = youtube_hold.hold(until + 1, said=other)
+    assert _record(root)["said"] == [other]
+    youtube_hold.hold(until + 1)
+    assert _record(root)["said"] == [], "a hold with no line given keeps none, never the last one's"
+
+
+def test_a_turn_keeps_the_holds_lines(root):
+    # why: every call's end rewrites the record (`last`): the lines must survive it
+    youtube_hold.hold(said=BOT)
+    with youtube_hold.turn():
+        pass
+    assert _record(root)["said"] == [BOT]
+
+
+def test_a_new_hold_is_written_in_the_apps_log_with_its_lines_and_one_met_during_it_is_not(root, monkeypatch):
+    # why: the app's log travels in Send report (scrubbed): #PKMRZK had the hold's words but not what began it
+    lines = []
+    monkeypatch.setattr(youtube_hold.path_utils, "write_app_log", lines.append)
+    youtube_hold.hold(said=BOT)
+    youtube_hold.hold(said=BOT.replace("dQw4w9WgXcQ", "lecture0002"))
+    assert len(lines) == 1 and BOT in lines[0] and "youtube" in lines[0].lower()
+    youtube_hold.hold(site=youtube_hold.BILIBILI, said="ERROR: [BiliBili] 1x: HTTP Error 412: Precondition Failed")
+    assert len(lines) == 2 and "HTTP Error 412" in lines[1] and "bilibili.com" in lines[1]
+
+
+# --- HOLD-WHY: one video turned away waits on its own -------------------------------------------------------------- #
+def test_a_video_turned_away_waits_alone_and_briefly_with_its_line_kept(root, monkeypatch):
+    # why (the lead's ruling): one 429 backs off that video only — every other video, and every other call, goes on
+    logged = []
+    monkeypatch.setattr(youtube_hold.path_utils, "write_app_log", logged.append)
+    now = 1_800_000_000.0
+    until = youtube_hold.back_off("dQw4w9WgXcQ", now, said=DOWNLOAD_429)
+    assert until == now + youtube_hold.VIDEO_S == now + 15 * 60
+    assert youtube_hold.backed_off("dQw4w9WgXcQ", now + 60) == until
+    assert youtube_hold.backed_off("lecture0002", now + 60) is None, "another video goes on"
+    assert youtube_hold.held(now + 60) is None, "nothing else is held"
+    assert youtube_hold.backed_off("dQw4w9WgXcQ", until) is None, "briefly: it ends"
+    assert youtube_hold.back_off("dQw4w9WgXcQ", now + 60, said=TOO_MANY) == until, "asked again: its end kept"
+    assert _record(root)["videos"]["dQw4w9WgXcQ"]["said"] == [DOWNLOAD_429]
+    assert len(logged) == 1 and DOWNLOAD_429 in logged[0] and "dQw4w9WgXcQ" in logged[0]
+
+
+def test_the_waiting_videos_are_bounded_and_the_ended_ones_dropped(root):
+    # why: a long playlist turned away video after video must not grow the record without end
+    now = 1_800_000_000.0
+    youtube_hold.back_off("ended000001", now - youtube_hold.VIDEO_S - 1, said=TOO_MANY)
+    for i in range(youtube_hold.VIDEOS_KEPT + 5):
+        youtube_hold.back_off(f"lect{i:07d}", now + i, said=TOO_MANY)
+    videos = _record(root)["videos"]
+    assert len(videos) == youtube_hold.VIDEOS_KEPT and "ended000001" not in videos
+    assert f"lect{youtube_hold.VIDEOS_KEPT + 4:07d}" in videos, "the newest kept"
+
+
+def test_a_videos_wait_keeps_a_running_hold_and_a_hold_keeps_the_waiting_videos(root):
+    # why: one record holds both; neither write may lose the other
+    now = 1_800_000_000.0
+    youtube_hold.back_off("dQw4w9WgXcQ", now, said=TOO_MANY)
+    until = youtube_hold.hold(now + 1, said=BOT)
+    assert youtube_hold.backed_off("dQw4w9WgXcQ", now + 2) == now + youtube_hold.VIDEO_S, "a hold keeps the videos"
+    youtube_hold.back_off("lecture0002", now + 3, said=TOO_MANY)
+    assert youtube_hold.held(now + 4) == until and _record(root)["said"] == [BOT], "a video's wait keeps the hold"
+
+
+def test_a_video_words_say_when_it_is_asked_again():
+    now = time.mktime((2026, 12, 18, 3, 11, 45, 0, 0, -1))           # a Friday
+    said = youtube_hold.video_words(now + youtube_hold.VIDEO_S)
+    assert said.startswith(youtube_hold.VIDEO_HEAD) and "until Friday at 03:26" in said
+    assert not youtube_hold.is_words(said), "never said as every download's hold"

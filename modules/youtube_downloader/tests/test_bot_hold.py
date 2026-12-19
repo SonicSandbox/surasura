@@ -308,3 +308,43 @@ def test_a_held_backfill_never_waits_for_the_turn(ytdlp, tmp_path, monkeypatch):
     log = []
     summary = core.backfill_cues(str(tmp_path), log=log.append, sleep=lambda s: None)
     assert summary["stopped"] and summary["remaining"] == 2 and ytdlp["calls"] == []
+
+
+# --- HOLD-WHY (2026-12-18): the refusal that began a hold is kept with it ------------------------------------------- #
+def _hold_record():
+    from app import path_utils
+    with open(os.path.join(path_utils.get_persistent_user_data_path(), youtube_hold.NAME), encoding="utf-8") as f:
+        return json.load(f)
+
+
+@pytest.mark.parametrize("lang", ["Japanese", "Chinese"])
+def test_the_lookup_that_met_the_bot_check_leaves_its_own_line_in_the_hold(ytdlp, tmp_path, lang):
+    # why: a hold that began 1.3 s after Ukai's add (12-18) could not be checked: the run's log was written over.
+    # Both libraries' runs read YouTube through the same lookup (`-J`), so both keep the line.
+    ytdlp["answer"] = lambda args: Res(stderr=BOT + "\n")
+    core.extract([VIDEO], str(tmp_path / "Processed"), lang=lang, log=lambda line: None)
+    assert youtube_hold.held()
+    assert _hold_record()["said"] == [BOT]
+
+
+def test_the_download_that_met_the_bot_check_leaves_its_own_line_in_the_hold(ytdlp, tmp_path):
+    ytdlp["answer"] = lambda args: Res(stderr=BOT) if "-J" not in args else _probe_answer(args)
+    core.extract([VIDEO], str(tmp_path / "Processed"), log=lambda line: None)
+    assert _hold_record()["said"] == [BOT]
+
+
+def test_a_bilibili_com_hold_never_keeps_the_cookies_files_place(ytdlp, tmp_path):
+    # why: the learner's cookies.txt place is never written down (`_quiet`); a refusal line naming it is kept without it
+    place = str(tmp_path / "my cookies" / "bilibili.txt")
+    said = f"ERROR: [BiliBili] 1x: HTTP Error 412: Precondition Failed (cookies from {place})"
+    ytdlp["answer"] = lambda args: Res(stderr=said)
+    core._run_ytdlp(['-J', '--cookies', place, 'https://www.bilibili.com/video/BV1xx411c7mD'])
+    kept = _hold_record_of(youtube_hold.BILIBILI)["said"]
+    assert len(kept) == 1 and place not in kept[0] and "your cookies.txt file" in kept[0]
+
+
+def _hold_record_of(site):
+    from app import path_utils
+    path = os.path.join(path_utils.get_persistent_user_data_path(), youtube_hold.NAMES[site])
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)

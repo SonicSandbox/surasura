@@ -21,6 +21,11 @@ ROWS = {
                              "By itself fills only empty fields of new cards.",
                              "by itself when i press auto backfill automatic fill new cards when "
                              "fill new cards by itself after each reorder unstudied"),
+    # 66 a: the card Anki Miner makes (its profile's card type), two tiles drawn as the card's front
+    "card_type": ("front", "",
+                  "No sound yet: a sentence card, until the line gets its sound.",
+                  "card type audio card sentence card isaudiocard issentencecard front listen read kiku lapis "
+                  "anki miner"),
 }
 # The chips: key -> (glyph, name, tip). `marks` is 順's (`junban_tag_markers`), the rest Backfill's fills
 CHIPS = {
@@ -35,10 +40,12 @@ OPTIONS = {
     "card_adds": {key: f"{glyph}  {name}" for key, (glyph, name, _tip) in CHIPS.items()},
     "junban_backfill_replace": {False: "Empty fields", True: "Every field"},
     "junban_auto_backfill": {True: "By itself", False: "When I press"},
+    "card_type": {"audio": "Audio card", "sentence": "Sentence card"},
 }
 OPTION_LINES = {
     "junban_backfill_replace": {False: "yours stay", True: "replaces yours"},
     "junban_auto_backfill": {True: "each new card", False: ""},
+    "card_type": {"audio": "hear the line", "sentence": "read the line"},
 }
 OPTION_TIPS = {
     "card_adds": {key: tip for key, (_glyph, _name, tip) in CHIPS.items()},
@@ -46,7 +53,14 @@ OPTION_TIPS = {
                                 True: "Shown to you first. Restore puts every card back."},
     "junban_auto_backfill": {True: "By itself, Surasura only ever fills empty fields.",
                              False: "Nothing is filled until you press Fill."},
+    "card_type": {"audio": "The front plays the line's sound; you read it on the back.",
+                  "sentence": "The front shows the line."},
 }
+CARD_TYPE_SET = "New cards: {kind}."                       # the toast once Anki Miner's profile took it
+CARD_TYPE_FAILED = "The card type didn't change: {why}"
+CARD_TYPE_BUSY = "Anki Miner is busy: try again once it's done."
+CARD_TYPE_NO_MINER = "The card type didn't change: Surasura can't find Anki Miner."
+NO_WHY = "Anki Miner didn't say why"
 AUTO_EMPTY_ONLY = "empty fields only"       # *By itself*'s line while *Every field* is chosen
 PRESS_FIRST = "you see it first"            # *When I press*'s line then
 

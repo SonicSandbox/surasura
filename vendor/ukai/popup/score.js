@@ -33,6 +33,9 @@ function drawScoreLine(box, P, press) {
   box.hidden = false;
 }
 
+// how long a `pending` answer is followed while the popup is open (W14: never "no figure in a minute")
+const LONG_MS = 10 * 60 * 1000;
+
 // o = {box, tab, site, id, language (the episode line's: the open library's), title() -> the tab's title,
 //      text(language, press) -> {cues, asr, partial, source, rung, log} (cues to score) | {download: true, rung, log}
 //        (YouTube: Surasura's downloader fetches it) | {status: 'notrack' | 'nocc' | 'live' | 'captions' | ..., log},
@@ -40,7 +43,7 @@ function drawScoreLine(box, P, press) {
 // -> {run(press), redraw(), stop(), again() (after the risk tick: asked again when it was what stood in the way), key}
 function makeScore(o) {
   const D = self.SurasuraDelivery, S = self.UkaiStats;
-  let last = null, ask = 0;
+  let last = null, ask = 0, later = null;
   const log = (data) => {
     try { chrome.runtime.sendMessage({ type: 'runLog', src: 'popup', ev: 'score', data: Object.assign({ site: o.site }, data) }).catch(() => {}); } catch (e) { /* reloaded */ }
   };
@@ -50,7 +53,13 @@ function makeScore(o) {
     drawScoreLine(o.box, P, () => run(true));
     o.study(P.study);
   }
+  // a final answer that can change by itself is asked again while the popup is open (W14); a newer ask or stop() ends it
+  function settle(r, mine) {
+    draw(r);
+    if (S.again(r)) later = setTimeout(function scoreAgain() { if (mine === ask && o.open()) run(false); }, S.AGAIN_MS);
+  }
   async function run(press) {
+    clearTimeout(later);
     const mine = ++ask;
     const live = () => mine === ask && o.open();
     try {
@@ -59,25 +68,25 @@ function makeScore(o) {
       draw({ status: 'scoring' });
       const hi = await D.hello(fetch);
       if (mine !== ask) return;
-      if (!hi) return draw({ status: 'offline' });
+      if (!hi) return settle({ status: 'offline' }, mine);
       // a Surasura before v10, or none of its libraries in this language: today's line (and the player is never asked)
       if (!(hi.contract >= 10) || !Array.isArray(hi.languages) || !hi.languages.includes(o.language)) return draw({ status: 'unsupported' });
       const got = (await o.text(o.language, !!press)) || { status: 'unsupported' };
       if (mine !== ask) return;
       const ladder = got.log && got.log.length ? got.log.join('; ') : undefined;
-      if (got.status) { log({ rung: null, status: got.status, ladder }); return draw(got); }
+      if (got.status) { log({ rung: null, status: got.status, ladder }); return settle(got, mine); }
       const title = String(o.title() || '').slice(0, 300);
       const body = got.cues
         ? Object.assign({ schema: 1, language: o.language }, title ? { title } : {},
           { source: got.source, cues: got.cues, partial: !!got.partial, asr: !!got.asr })
         : Object.assign({ schema: 1, language: o.language }, title ? { title } : {}, press ? { press: true } : {});
       const r = await D.untilDone(() => D.postScore(token, o.site, o.id, body, fetch), () => D.getScore(token, o.site, o.id, fetch),
-        { open: live, step: (p) => { if (mine === ask) draw(p); } });
+        { open: live, step: (p) => { if (mine === ask) draw(p); }, max: LONG_MS });
       if (mine !== ask || r.status === 'closed') return;
       log({ rung: got.rung || null, source: got.cues ? got.source : 'download', lines: got.cues ? got.cues.length : undefined,
         status: r.status, kind: r.kind || r.none || undefined, ladder });
       if (r.status === 'badtoken' && self.ukaiPair) self.ukaiPair.need();
-      draw(r);
+      settle(r, mine);
     } catch (e) {
       if (mine === ask) { log({ status: 'error', why: String((e && e.message) || e) }); draw({ status: 'unsupported' }); }
     }
@@ -85,7 +94,7 @@ function makeScore(o) {
   return {
     run,
     redraw: () => { if (last) draw(last); else run(false); },
-    stop: () => { ask++; },
+    stop: () => { ask++; clearTimeout(later); },
     again: () => { if (last && last.status === 'refused' && last.kind === 'risk') run(false); },
   };
 }
@@ -128,7 +137,7 @@ function makeStudy(o) {
     try {
       const token = (await chrome.storage.local.get('token').catch(() => ({}))).token || null;
       const go = () => D.postStudy(token, o.site, o.id, fetch);
-      r = token ? await D.untilDone(go, go, { open: o.open }) : { status: 'badtoken' };
+      r = token ? await D.untilDone(go, go, { open: o.open, max: LONG_MS }) : { status: 'badtoken' };
     } catch (e) { r = { status: 'error', why: String((e && e.message) || e) }; }
     b.disabled = false;
     b.textContent = '▶ Study this now';
@@ -140,7 +149,7 @@ function makeStudy(o) {
       refused: ['✗ ' + (r.why || 'Surasura said no'), 'bad'],
       offline: ['⏳ Surasura isn\'t running', 'bad'],
       busy: ['⏳ Surasura is busy: try again in a moment', 'bad'],
-      late: ['⏳ No answer in a minute', 'bad', 'Surasura was still counting it: press again.'],
+      late: ['⏳ Surasura is still counting it', 'bad'],
       badtoken: ['🔗 Not connected: press Connect', 'bad'],
     }[r.status] || ['✗ Surasura didn\'t open it', 'bad', r.why]));
   };

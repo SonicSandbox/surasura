@@ -116,39 +116,49 @@ def _where(e):
 @needs_edge
 @pytest.mark.parametrize("lang", ["ja", "zh"])
 @pytest.mark.parametrize("order", ["content", "priority"])
-def test_the_page_opens_on_the_study_order_and_by_leverage_walks_one_list_across_the_journey(tmp_path, lang, order):
+def test_the_page_opens_on_the_study_order_and_the_arrows_stay_in_the_episode_the_walk_its_own_press(tmp_path, lang,
+                                                                                                      order):
+    # OPEN 67 b (2026-12-19): ↑ / ↓ follow the words as on screen and stay inside the episode — By leverage sorts the
+    # episode's words in Junban's order; the walk along Junban's one list across the journey is its own press, which
+    # names the episode it goes to (it used to be ↓ itself, so each ↓ could land in another show)
     parts = fx.build(lang, 40, study_order=order)
     path = os.path.join(str(tmp_path), f"j-{lang}-{order}.html")
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(fx.assemble(parts))
     walk, ep_of = _leverage_walk(parts["head"])
+    label = "(document.querySelector('[data-act=walk]') || {}).textContent || ''"
     with Edge() as e:
         assert e.open(_url(path), seconds=30), e.errors()
         first = json.loads(_where(e))
-        seen = [first[3]]
-        for _ in range(8):                                   # ↓ eight times (the arrow's own press)
+        words = json.loads(e.evaluate("JSON.stringify(window.__J.seq(window.__J.S.ep))"))
+        seen = [first]
+        for _ in range(min(8, len(words) - 1)):              # ↓ (the arrow's own press) up to the episode's last word
             e.evaluate("window.__J.step(1)")
-            seen.append(json.loads(_where(e))[3])
-        ends = None
-        if order == "priority":                              # either end of the list: ↑ / ↓ go nowhere
-            e.evaluate("window.__J.go(%d, window.__J.seq(%d).indexOf(%d))" % (ep_of[walk[0]], ep_of[walk[0]], walk[0]))
-            e.evaluate("window.__J.step(-1)")
-            top = json.loads(_where(e))[3]
-            e.evaluate("window.__J.go(%d, window.__J.seq(%d).indexOf(%d))" % (ep_of[walk[-1]], ep_of[walk[-1]], walk[-1]))
-            e.evaluate("window.__J.step(1)")
-            ends = (top, json.loads(_where(e))[3])
+            seen.append(json.loads(_where(e)))
+        e.evaluate("window.__J.go(%d, 0)" % first[1])
+        to, said = e.evaluate("window.__J.walkNext()"), e.evaluate(label)
+        e.evaluate("window.__J.walk()")
+        e.evaluate("new Promise((r) => setTimeout(r, 300))")
+        walked = json.loads(_where(e))
+        last = walk[-1]                                      # the list's last word: nowhere further to walk
+        e.evaluate("window.__J.go(%d, window.__J.seq(%d).indexOf(%d))" % (ep_of[last], ep_of[last], last))
+        end = (e.evaluate("window.__J.walkNext()"), e.evaluate(label))
         errs = e.errors()
     assert not errs, errs
+    assert all(w[1] == first[1] for w in seen), [w[1] for w in seen]
+    assert [w[3] for w in seen] == words[:len(seen)], (seen, words)
     if order == "priority":
-        assert first[0] == "freq"
-        assert seen == walk[:9], (seen, walk[:9])            # Junban's order, word after word
-        assert len({ep_of[i] for i in seen}) > 1, "the walk crosses episodes"
-        assert ends == (walk[0], walk[-1]), (ends, walk[0], walk[-1])
+        assert first[0] == "freq" and first[3] == walk[0], (first, walk[:2])
+        assert words == sorted(words, key=walk.index), "the episode's words in Junban's order"
+        nxt = next(i for i in walk[1:] if ep_of[i] != first[1])     # the walk's next word in another episode
+        assert to == ep_of[nxt] and said.startswith("→ next: ") and parts["head"]["eps"][to][2] in said, (to, said)
+        assert walked[1] == ep_of[nxt] and walked[3] == nxt, (walked, nxt)
+        assert end == (-1, ""), end
     else:
         assert first[0] == "meet"
         e0 = parts["head"]["eps"][first[1]]                  # the first unwatched episode's words, as met
-        met = list(range(e0[8], e0[8] + e0[7]))[:9]
-        assert seen[:len(met)] == met, (seen, met)
+        assert words[:9] == list(range(e0[8], e0[8] + e0[7]))[:9], words
+        assert (to, said) == (-1, "") and walked[1] == first[1], "no walk while the words go as met"
 
 
 @needs_edge

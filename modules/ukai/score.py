@@ -347,14 +347,14 @@ def _fetch(scores, key, video, body, client, values, sc, where, wait):
     """§1.2 rung 3: one YouTube video's caption text, by the downloader: its switch, tick, hold, the day's cap."""
     from app import door, youtube_hold
     from modules.ukai import youtube as links
-    why = links.refused(values)
+    why = links.refused(values, hold=False)
     if why == links.TICK:
         raise door.RouteError(why, "risk", 409)
     if why is not None:
         raise door.RouteError(why, "refused", 409)
     until = youtube_hold.held(site=youtube_hold.YOUTUBE)
-    if until:
-        raise door.RouteError(youtube_hold.words(until), "refused", 409)
+    if until:                                   # (the hold: kind `held`, a few words — never its sentence in Ukai)
+        raise door.RouteError(links.HELD_TIP.format(when=youtube_hold._at(until)), "held", 409)
     if scores.fetching == video:                # its fetch runs now: the same pending, never "no captions"
         return {"pending": TRANSCRIPT}
     record = fetches(where)

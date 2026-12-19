@@ -10,6 +10,7 @@ twice downloaded twice; a link that isn't YouTube's handed to yt-dlp; the bar si
 import http.client
 import json
 import socket
+import time
 import sys
 from types import SimpleNamespace
 
@@ -272,6 +273,25 @@ def test_a_run_with_nothing_new_says_so_and_one_with_a_problem_says_that_instead
     w.fetched[1][3]([], ["YouTube couldn't be reached: check your internet connection"])
     assert w.bar[2:] == [youtube.NONE_NEW, "YouTube couldn't be reached: check your internet connection"]
     assert w.arrived == [] and w.released == [True, True]
+
+
+def test_a_run_the_bot_checks_hold_met_keeps_its_links_and_says_one_short_line(window_run):
+    """FRICTION-UKAI: the hold begun mid-run (its own sentence in the run's problems) and nothing in → the links are
+    kept for the hold's end, as a Send during the hold is, and the bar says one short line, never the sentence. A
+    short wait (a video's own, the session limit's hour) stays the downloader's own one try; a run that brought
+    something in keeps nothing."""
+    from app import youtube_hold
+    from modules.ukai import held
+    w = window_run
+    until = youtube_hold.hold()
+    qt_youtube.run(w.shell, LINKS, w.release)
+    w.fetched[0][3]([], [youtube_hold.words(until)])
+    assert w.bar[-1] == youtube.HELD_BAR.format(when=youtube_hold._at(until)) and w.released == [True]
+    assert [e["urls"] for e in held.default()._read()] == [LINKS]
+    qt_youtube.run(w.shell, [LINKS[0]], w.release)
+    w.fetched[1][3]([], [youtube_hold.video_words(time.time() + 60)])      # (a video's own wait: not kept here)
+    w.fetched[1][3](["x [dQw4w9WgXcQ].txt"], [youtube_hold.words(until)])  # (something came: nothing kept)
+    assert [e["urls"] for e in held.default()._read()] == [LINKS]
 
 
 def test_transcripts_whose_library_switched_meanwhile_say_where_they_wait(window_run, monkeypatch):

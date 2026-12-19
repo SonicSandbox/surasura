@@ -414,6 +414,8 @@ class MediaSection(Slab):
         item.setData(0, SUB_ROLE, strings.STATS_ROW_SUB.format(kind=kind, status=status))
         if r.get("ready"):
             item.setData(3, SUB_ROLE, strings.STATS_READY_ROW.format(n=r["ready"]))
+        elif self.status == "ready" and r.get("next_learn") is not None:     # ✓ Ready's fallback (OPEN 72 c)
+            item.setData(3, SUB_ROLE, strings.STATS_LEARN_ROW.format(n=r["next_learn"]))
         item.setToolTip(0, r["title"])
         return item
 

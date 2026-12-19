@@ -196,6 +196,18 @@ def _speech_not_read(monkeypatch):
     monkeypatch.setattr(settings_live, "read_speech", lambda settings, language: None)
 
 
+@pytest.fixture(autouse=True)
+def _card_type_not_read(monkeypatch):
+    """66 a: a Settings page a test builds with Connect on never asks this computer's Anki Miner for its card type
+    (`settings_ch_cards`' read after the first build: `anki_miner_setup.card_type`) — its answer would land whenever
+    that export ends and show Card's *front* under another file's assertions, as the speech read's did. No answer:
+    the row stays hidden; `test_settings_ch_cards.py` hands the page its own."""
+    if not HAVE_QT:
+        return
+    from app.services import anki_miner_setup
+    monkeypatch.setattr(anki_miner_setup, "card_type", lambda settings, language: None)
+
+
 def _kept(w):
     """A top-level a file keeps for its next test (`wc_keep`), or a popup / bubble parented to one."""
     while w is not None:

@@ -51,15 +51,18 @@
     };
   }
 
-  // Y1: 'ja' when YouTube's speech recognition heard Japanese (its auto-caption track) or the default audio track is
-  // Japanese; Japanese subtitles alone never count. 'other' when YouTube names another language; null with no signal
-  // at all, or a stream live now (no transcript yet).
+  // Y1: 'ja' when the default audio track is Japanese — the track list decides first (UKAI-PHONE-PROBE: an English
+  // video with a Japanese auto-dub carries `a.ja` auto-captions of the dub); only a video with no audio-track list is
+  // judged by YouTube's speech recognition (its auto-caption track). Japanese subtitles alone never count. 'other'
+  // when YouTube names another language; null with no signal at all, or a stream live now (no transcript yet).
   function audioOf(s) {
     if (!s || s.live) return null;
+    if (s.audio.length) {
+      const def = s.audio.find((a) => a.def);
+      return def && AUDIO_JA.test(def.id) ? 'ja' : 'other';
+    }
     if (s.asr.some((l) => AUDIO_JA.test(l))) return 'ja';
-    const def = s.audio.find((a) => a.def);
-    if (def && AUDIO_JA.test(def.id)) return 'ja';
-    return s.asr.length || s.audio.length ? 'other' : null;
+    return s.asr.length ? 'other' : null;
   }
 
   const okVideo = (v) => typeof v === 'string' && ID.test(v);
@@ -119,8 +122,10 @@
       await env.set('ytAuto', trim(all, env.now()));
       // Surasura said no to this video (in already; the downloader off, its tick not given, the link already running):
       // not asked again for a day. In his Removed: followed, never skipped (each open is followed: a real watch brings
-      // it back). Not answering / busy: nothing kept, the next open asks again.
-      if ((r.status === 'ok' && !added && !removed) || r.status === 'refused' || r.status === 'rejected') {
+      // it back). Not answering / busy, or YouTube's wait (an older Surasura's 409 kind 'held'; since v12 it keeps the
+      // link itself): nothing kept, the next open asks again (W7).
+      const held = r.status === 'refused' && r.kind === 'held';
+      if ((r.status === 'ok' && !added && !removed) || (r.status === 'refused' && !held) || r.status === 'rejected') {
         const skip = (await env.get('ytSkip')) || {};
         const now = env.now();
         for (const k of Object.keys(skip)) if (skip[k] <= now) delete skip[k];
@@ -130,8 +135,8 @@
       if (added) return 'added';
       if (removed) return 'removed';
       if (r.status === 'ok') return 'in';
-      if (r.status === 'refused') return 'refused';
-      if (r.status === 'busy' || r.status === 'offline' || r.status === 'badtoken') return 'later';
+      if (r.status === 'refused' && !held) return 'refused';
+      if (held || r.status === 'busy' || r.status === 'offline' || r.status === 'badtoken') return 'later';
       return 'failed';
     });
   }

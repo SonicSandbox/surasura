@@ -988,6 +988,7 @@ def _credits_before_the_move():
 # Lines added to the credits since 2.4, each with the data it credits (a new shipped table must be credited).
 ADDED_SINCE_2_4 = (
     "• KANJIDIC2 (EDRDG), with JMdict and CC-CEDICT — CC BY-SA 4.0: the journey's English meanings and each kanji's meanings and readings (app/gloss_ja_data.py, app/gloss_zh_data.py, app/kanji_data.py). Those tables are shared under the same licence.\n",
+    "• OpenJLPT 0.3.0 — its contributors (from Jonathan Waller's JLPT lists, CC BY, and JMdict / KANJIDIC2), CC BY-SA 4.0: the JLPT levels of words and grammar points on the Stats page, and with JMdict the loanwords Your words offers (app/jlpt_data.py). That table is shared under the same licence. There is no official JLPT list: the levels are the community's.\n",
 )
 
 
@@ -1244,7 +1245,7 @@ IN_SIGHT = {
     "line": ("connect_sentence_dial",),
     "length": ("sentence_length", "max_chars"),
     "spoil": ("spoilers", "keep_watched"),
-    "card": ("card_adds", "junban_backfill_replace", "junban_auto_backfill"),
+    "card": ("card_type", "card_adds", "junban_backfill_replace", "junban_auto_backfill"),     # 66 a: *front* first
     # S10: Ahead's three starts are its picture; the line, Pre-studied's switch and the cap they write sit in the fold
     "ahead": ("connect_enabled", "connect_needs_miner", "new_cards_a_day", "connect_open_anki"),
     "flags": ("loop_swap_flag", "loop_ignore_flag", "known_from_anki"),

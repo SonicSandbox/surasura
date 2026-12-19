@@ -1008,8 +1008,14 @@ class Services:
         once `resumed` runs. -> the circles resumed by this call."""
         circles = frozenset(circles)
         before, self.paused = self.paused, circles
-        if circles != before:
-            self.settings.set({"paused": sorted(circles)})
+        if circles != before:          # (C7: an old file's D29 off read as all five paused — a resume clears it too,
+            from app import settings_manager    # and Connect's watermarks move as the retired row's on did: nothing
+            now = self.settings.get()           # that came while it was off is mined, `resume.turned_on`)
+            changes = settings_manager.pause_writes(now, circles)
+            if "logic.automation" in changes:
+                from app.qt import settings_store
+                settings_store.resume_connect(now, changes)
+            self.settings.set(changes)
         return before - circles
 
     def resumed(self, circles):
@@ -3798,7 +3804,7 @@ class ShellWindow(QMainWindow):
             if not settings.get("connect_enabled"):
                 return (one("cards-on"),)                # EZ2-5: the consent itself (Mine now needs it, D29)
             if not settings_manager.connect_on(settings):
-                return (one("automation"),)              # D29: never turned on for you — its switch, in Settings
+                return (one("automation"),)              # D29 off (an old file): all five paused — C7's resume
             got = self._top_to_mine(first=PATH_LABEL_ROWS)
             return (one("mine", title=got[0].title) if got else one("mine-any"),)
         if step_id == "junban":
@@ -3872,7 +3878,9 @@ class ShellWindow(QMainWindow):
             return windows.launch(self, opener) if opener is not None else self.say(strings.GUIDE_NOT_HERE)
         if key == "yours":
             return self.pick_your_cards(control)
-        places = {"automation": "settings:automation", "loop": "settings:known_from_anki",
+        if key == "automation":                        # C7: an old file's D29 off reads as all five paused
+            return self.set_paused(frozenset())
+        places = {"loop": "settings:known_from_anki",
                   "audiobook": "tab:current@audiobook", "hato": "settings:hato", "piyo": "settings:practice_ai"}
         if key in places:
             return self.guide_show_me(places[key])

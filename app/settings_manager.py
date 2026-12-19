@@ -963,10 +963,24 @@ def paused(settings, circle=None):
     `circle` whether that one is. One model for what runs by itself: D29's switch (`automation`) is the master — off,
     nothing does; a pause is the quick, temporary hold on one circle's work, over each automation's own switch, which
     it never changes. A missing or malformed value reads as nothing paused. Takes a settings dict or a window's frozen
-    copy of one."""
+    copy of one. FRICTION-SETTINGS (C7, 2026-12-18): *Run things by themselves* is not shown — *Pause all* is the one
+    switch — so a file whose D29 is off reads as every circle paused (the strip says so; its resume clears both:
+    `pause_writes`)."""
+    if not automation(settings):
+        names = frozenset(PAUSABLE)
+        return names if circle is None else circle in names
     held = settings.get("paused") if hasattr(settings, "get") else None
     names = frozenset(c for c in held if c in PAUSABLE) if isinstance(held, (list, tuple)) else frozenset()
     return names if circle is None else circle in names
+
+
+def pause_writes(settings, circles):
+    """C7: what a press at the strip writes for the circles paused now — `paused`, and D29 turned back on when an old
+    file held it off (it read as all five paused: any resume is the learner's own, so the master switch goes)."""
+    changes = {"paused": sorted(c for c in circles if c in PAUSABLE)}
+    if not automation(settings):
+        changes["logic.automation"] = True
+    return changes
 
 
 def placing_rules(held=None) -> Dict[str, Any]:

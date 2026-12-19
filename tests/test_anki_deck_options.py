@@ -67,6 +67,14 @@ class FakeAnki:
             raise urllib.error.URLError(ConnectionRefusedError(10061, "refused"))
         if action == "getDeckConfig":
             result = copy.deepcopy(self.groups.get(params.get("deck"), False))
+        elif action == "deckNames":                 # C2: the sharers' count (every deck's group, one multi)
+            result = list(self.groups)
+        elif action == "multi":
+            if self.offline_on == "multi:part":
+                result = [{"result": None, "error": "collection is not available"} for _a in params["actions"]]
+            else:
+                result = [{"result": copy.deepcopy(self.groups.get(a["params"]["deck"], False)), "error": None}
+                          for a in params["actions"]]
         elif action == "saveDeckConfig":
             result = True if self.save_reply is None else self.save_reply
             if result is True and not self.ignore_save:
@@ -124,8 +132,25 @@ def test_the_row_means_junbans_deck_only_while_its_scope_is_one_deck():
 # --- the read ----------------------------------------------------------------------------------------- #
 def test_a_read_is_one_getdeckconfig_and_names_the_value_the_deck_and_its_group(anki):
     reading = options.read_new_per_day({}, DECK)
-    assert reading == Reading(20, DECK, "Default", None)
-    assert anki.requests == [("getDeckConfig", {"deck": DECK}, False)], "one read, no lock: it changes nothing"
+    assert reading == Reading(20, DECK, "Default", 1)          # C2: the group is this deck's own
+    assert [(a, held) for a, _p, held in anki.requests] == [("getDeckConfig", False), ("deckNames", False),
+                                                           ("multi", False)], "reads only, no lock: it changes nothing"
+
+
+def test_the_read_counts_the_decks_sharing_its_options_group_and_says_none_when_anki_cant_tell(anki):
+    """C2 (FRICTION-SETTINGS): every deck's group in one `multi`, counted by the group's id — the question is asked
+    only when another deck would change too, or when Anki doesn't say (a failed part, a group with no id)."""
+    anki.groups[JA_DECK] = copy.deepcopy(GROUP)                         # the same group (id 1): two decks
+    anki.groups["中文::HSK"] = dict(copy.deepcopy(GROUP), id=2, name="Chinese")
+    assert options.read_new_per_day({}, DECK).shared_with == 2
+    assert options.read_new_per_day({}, "中文::HSK").shared_with == 1
+    anki.offline_on = "multi:part"
+    assert options.read_new_per_day({}, DECK).shared_with is None
+    anki.offline_on = "multi"                                            # the count's request refused: still a read
+    assert options.read_new_per_day({}, DECK) == Reading(20, DECK, "Default", None)
+    anki.offline_on = None
+    anki.groups[DECK].pop("id")
+    assert options.read_new_per_day({}, DECK).shared_with is None
 
 
 def test_a_japanese_deck_name_reaches_anki_as_written():

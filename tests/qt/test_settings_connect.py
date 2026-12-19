@@ -1084,3 +1084,47 @@ def test_a_chinese_page_never_reads_the_japanese_deck(world):
     assert wait_until(lambda: world.reads, 10)
     assert [deck for _gui, deck in world.reads] == [""]
     assert DECK not in page.row("new_cards_a_day").help.text()
+
+
+# --- FRICTION-SETTINGS C2: a deck whose options group is its own changes without the question ----------------------- #
+def test_a_group_only_this_deck_uses_is_written_without_asking_and_its_toasts_undo_puts_the_number_back(world):
+    """C2 (PROVISIONAL): *Change in Anki…* with the group the deck's own (`shared_with` 1) writes at once — no question
+    — and the toast's Undo writes the old number back the same way; a group shared, or one Anki can't count, asks."""
+    world.reading = ado.Reading(20, DECK, "Default", 1)
+    page, store, rows, _fake = make(world)
+    row = rows.new_cards
+    row.field.set_value(30)
+    QTest.mouseClick(row.change, Qt.MouseButton.LeftButton)
+    assert world.asked == []
+    assert wait_until(lambda: not row.busy and store.calls, 5)
+    assert [(w["value"], w["expect"]) for w in world.writes] == [(30, 20)]
+    message, undo = page.last_toast
+    assert message == f"New cards a day for “{DECK}” is 30 in Anki now." and undo is not None
+    undo()
+    assert wait_until(lambda: len(world.writes) == 2 and not row.busy, 5)
+    assert (world.writes[1]["value"], world.writes[1]["expect"]) == (20, 30)
+    assert row.field.value() == 20 and world.asked == []
+    assert store.calls[-1] == ({"words_per_day": 20}, None)
+
+
+@pytest.mark.parametrize("shared", [2, None])
+def test_a_shared_or_uncounted_group_still_asks_first(world, shared):
+    world.reading = ado.Reading(20, DECK, "Default", shared)
+    page, store, rows, _fake = make(world)
+    row = rows.new_cards
+    row.field.set_value(30)
+    QTest.mouseClick(row.change, Qt.MouseButton.LeftButton)
+    assert len(world.asked) == 1 and world.writes == []
+
+
+# --- FRICTION-SETTINGS (UXDEBT-CONNECT 6): with no deck, the row says it is the journey's pace ---------------------- #
+@pytest.mark.parametrize("data", [{"junban_scope": "all"}, {"junban_deck": ""}])
+def test_with_no_deck_the_row_is_your_journeys_pace_and_never_asks_for_junbans_deck(world, data):
+    world.reading = "Choose Junban's deck first: New cards a day is that deck's option in Anki."
+    page, store, rows, _fake = make(world, data=data)
+    row = rows.new_cards
+    assert wait_until(lambda: row.unread, 5)
+    view = page.row("new_cards_a_day")
+    assert view.help.text() == S.NEW_CARDS_PACE_LINE and "Junban" not in view.help.text()
+    assert row.field.toolTip() == S.NEW_CARDS_PACE_TIP and not row.change.isVisibleTo(page)
+    assert row.field.value() == 5                                    # the journey's pace, as saved

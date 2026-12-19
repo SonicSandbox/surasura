@@ -104,7 +104,11 @@ ROW_MOVED = {"setup_known": "know", "setup_anki": "ahead", "setup_mining": "ahea
              # S8: Backfill's four fills and 順's marks are one row of chips now (*Surasura adds*)
              "backfill_patterns": "card_adds", "backfill_sentence": "card_adds", "backfill_furigana": "card_adds",
              "backfill_pitch": "card_adds", "junban_tag_markers": "card_adds",
-             "set_up_again": "know"}       # S4: *Set up again* retired — *Walk it again* on the route, over Known words
+             "set_up_again": "know",       # S4: *Set up again* retired — *Walk it again* on the route, over Known words
+             # FRICTION-SETTINGS: rows not shown — a link to one lands where it sat (a shipped What's new names the pace)
+             "connect_card_pace": "ahead", "anki_connect_url": "ahead", "anki_sync_delay_min": "ahead",
+             "automation": "ahead", "logic.automation": "ahead", "junban_own_tag": "junban_order_all",
+             "connect_anki_miner_profile": "anki_miner"}
 # The old sections whose name and tag still find their rows (S1: 順 Junban / Backfill; `find`): row id -> that section
 WAS_IN = {**{id_: "junban" for id_ in (
               "enable_junban", "junban_scope", "junban_phrases", "junban_off_list", "junban_later_flag",
@@ -214,6 +218,15 @@ def _road(road):
 def _capped(settings, language, ctx):
     """*Keep up to* sets a limit in this language (0: none, where Tidy never acts: `tidy.over`)."""
     return settings_values.cap_of(plain(value_of(settings, "connect_backlog_cap")), language) > 0
+
+
+RANK_FIELD = "Frequency"      # C13: the card layout's own rank field (Junban's default, `LAYOUT_FIELDS`)
+
+
+def _own_rank_field(settings):
+    """C13: the rank goes into a field the learner named — another than the layout's own (blank reads the layout's)."""
+    held = value_of(settings, "junban_frequency_field")
+    return isinstance(held, str) and held.strip() not in ("", RANK_FIELD)
 
 
 def _anki_set_up(settings, language, ctx):
@@ -575,10 +588,12 @@ ROWS = (
     # IK-4: ✦ ⚖ 📖 as glyph tablets, each picked one ticked (Q31's rule: never a choice's vein)
     _row("junban_only_markers", "card", "tablets", ("junban_only_markers",), options=("star", "lopsided", "reading"),
          adv=True, when=_JUNBAN_ON),
+    # FRICTION-SETTINGS C13 (PROVISIONAL): one switch writes the card layout's own two fields — the rank into
+    # *Frequency* and the number Anki sorts by (*FreqSort*, `touchup.FREQSORT_FIELD`); *Field* only for a note type of
+    # the learner's own, whose field they named already (another than the layout's: `_own_rank_field`)
     _row("junban_write_frequency", "card", "toggle", ("junban_write_frequency",), adv=True, when=_JUNBAN_ON),
     _row("junban_frequency_field", "card", "text", ("junban_frequency_field",), adv=True, sub=True,
-         when=_JUNBAN_ON),
-    _row("junban_write_freqsort", "card", "toggle", ("junban_write_freqsort",), adv=True, when=_JUNBAN_ON),
+         when=_all(_JUNBAN_ON, lambda settings, language, ctx: _own_rank_field(settings))),
     _row("junban_tag", "card", "text", ("junban_tag",), adv=True, when=_JUNBAN_ON),
 
     # ── ahead: *How far ahead should cards be ready?* ─────────────────────────────────────────────────────────────── #
@@ -611,7 +626,6 @@ ROWS = (
     # a7 (DIAGNOSIS 5): the library's own folders are always searched, so a folder here is only an extra —
     # SETTINGS-PASS: *Videos kept elsewhere* (only card clips and pictures read it, `connect/videos.py`)
     _row("connect_video_folders", "ahead", "list", ("connect_video_folders",), adv=True, when=_CONNECT),
-    _row("automation", "ahead", "toggle", ("logic.automation",), adv=True),
     # Kyou-SH2: *Tidy now* (PROVISIONAL) — FRICTION-SETTINGS (UXDEBT-CONNECT 13): only while *Keep up to* sets a limit
     # (0 is none: `tidy.over` never acts then, so the button could only say "nothing to tidy")
     _row("connect_tidy", "ahead", "action", adv=True, when=_all(_CONNECT, _capped)),
@@ -899,6 +913,10 @@ NOT_SHOWN.update({
                                   "(`connect/setup`); a typing slip only sent cards elsewhere",
     "connect_card_pace": "settings.json only (FRICTION-SETTINGS): automatic already — lighter on battery by itself",
     "junban_own_tag": "settings.json only (FRICTION-SETTINGS): found by itself after the first card Connect makes",
+    "junban_write_freqsort": "written with *Write Surasura’s rank onto the card* (FRICTION-SETTINGS C13): the layout's "
+                             "own FreqSort, on and off with the rank",
+    "logic.automation": "settings.json only (FRICTION-SETTINGS C7): *Pause all* at the strip is the one switch — an "
+                        "old file's off reads as all five paused (`settings_manager.paused`), its resume clears it",
 })
 # S2 (the chapters): three tunables with no place in a chapter, still read where they were
 NOT_SHOWN.update({
@@ -1304,6 +1322,13 @@ def change(row, settings, language, new):
         out[CHOSEN] = True
     if row.id in UKAI_SYNCED and out:              # UKAI-SYNC-2WAY: its change time beside it, the newer side wins
         out = settings_manager.ukai_stamped(settings, out)
+    if row.id == "junban_write_frequency" and out:  # C13: one switch, the layout's two fields — FreqSort with it,
+        on = bool(new)                              # and the rank's field named when none is (blank writes nowhere)
+        if value_of(settings, "junban_write_freqsort") is not on:
+            out["junban_write_freqsort"] = on
+        held = value_of(settings, "junban_frequency_field")
+        if on and not (isinstance(held, str) and held.strip()):
+            out["junban_frequency_field"] = RANK_FIELD
     if row.id == "swap_in_place" and out:          # FS-2: a pick, never a first save's old default (`load_settings`)
         out[SWAP_CHOSEN] = True
     if row.id == "sentence_length" and out and plan_rules.SENTENCE_TABLE >= 1:

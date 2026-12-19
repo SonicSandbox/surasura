@@ -2578,7 +2578,7 @@ HELP_ALSO = {
 HELP_CARDS_OFF = {"current": "What you're watching or reading now, in order.",
                   "cards": "On: Anki Miner makes cards for your top episodes by itself."}
 HELP_CARDS_OFF_ALSO = "Cards made for you is off · Settings › Ahead"
-HELP_CARDS_AUTO_OFF_ALSO = "Nothing runs by itself: the setting Run things by themselves is off."
+HELP_CARDS_AUTO_OFF_ALSO = "Nothing runs by itself: all five circles are paused."     # C7 (PROVISIONAL)
 # The tour's first card: the seven, one line each
 HELP_AUTOMATION_LIST = ("Cards made for you: your top episodes", "Known words from Anki", "Your journey catching up",
                         "順 putting Anki's new cards in order", "Backfill filling empty fields",
@@ -2735,8 +2735,8 @@ PATH_PRESS = {
                                                    "• Click: start"),
     "cards-on": ("Turn on cards made for you", "Anki Miner makes cards for your top episodes, by itself\n"
                                                "• Click: turn it on"),
-    "automation": ("Let things run by themselves", "Cards are made only while Run things by themselves is on\n"
-                                                   "• Click: its switch in Settings"),
+    "automation": ("Resume all", "Everything is paused, so no cards are made\n"     # FRICTION-SETTINGS C7: an old
+                                 "• Click: resume all five"),                          # file's D29 off (PROVISIONAL)
     "miner": ("Set up Anki Miner", "Anki Miner makes your cards. It's free\n• Click: set it up, here"),
     "junban": ("Preview my deck", "順's window: today's order beside yours, before anything moves\n• Click: open it"),
     "junban-again": ("See what it did", "順's window: its last run, with Undo\n• Click: open it"),

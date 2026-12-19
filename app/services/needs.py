@@ -431,8 +431,9 @@ STRINGS = {
     "swapped_many_say": "Each row's Undo puts that one back; Undo all puts every one back. Keep all keeps them.",
     "swap_waits_title": "No new card for 「{word}」 yet.",
     "swap_waits_title_many": "No new card yet for {n:,} words you swapped.",
-    "swap_waits_say": ("Each new card is made once a new episode or book says its word again, or after your next "
-                       "Generate finds it."),
+    # UXDEBT-CONNECT 8 (FRICTION-SETTINGS, PROVISIONAL): never "your next Generate" — it runs by itself
+    "swap_waits_say": ("Each new card is made once a new episode or book says its word again, or once your library "
+                       "is read again."),
     # NEEDS-FIX (PROVISIONAL): each word's own reason (Connect's `sentences.why_none`, Swap's TRIED)
     "swap_waits_line": "「{word}」: {why}",
     # SWAP-KEEP s4 (PROVISIONAL; Sonic 2026-12-17: once, on his press): earlier swaps left an old card in reviews
@@ -448,7 +449,7 @@ STRINGS = {
                  "books": "its other sentences are all in books, and no card can be made from them now",
                  "no video": "its other sentences are in episodes whose video wasn't found",
                  "not listed": "it isn't in your word list as written (a phrase, or another spelling)",
-                 "none now": "its other sentences can't be read now: your next Generate reads them again",
+                 "none now": "its other sentences can't be read now: they're read again by themselves",
                  "tried": "the episodes tried made no card from it",
                  # #817 (PROVISIONAL): Anki Miner's own answer in the episodes tried (`ledger.LEFT_WHY`'s words)
                  "no_definition": "Anki Miner's dictionary has no entry for it",

@@ -454,9 +454,6 @@ ROWS = {
                          "by your list. Either way, never marked or suspended as not on your list",
                          "Either way, never marked or suspended as not on your list",
                          "own cards first order all list manual yomitan"),
-    "automation": ("Run things by themselves",
-                   "Off stops all background re-ordering and Generate.",
-                   "Turn off only on a slow computer.", "automation automatic background off slow"),
 
     # Junban
     "enable_junban": ("Order your backlog with Surasura",
@@ -488,14 +485,11 @@ ROWS = {
     "put_back": ("Put Anki back", "The way it was before Surasura first changed it",
                  "New cards back in their old order; Surasura's tags, flags, suspensions off",
                  "put back undo restore first touch"),
-    "junban_write_frequency": ("Write Surasura’s rank into a field", "Beside the note's own ranks, never instead",
-                               "Adds your list's rank to the note's frequencies; nothing there is removed",
-                               "frequency rank field write"),
+    "junban_write_frequency": ("Write Surasura’s rank onto the card", "Into its Frequency and FreqSort",     # C13
+                               "Your rank beside the note's own; Anki sorts by it. Restore puts it back",
+                               "frequency rank field write freqsort sort number overwrite"),
     "junban_frequency_field": ("Field", "", "Which field holds it. Notes without that field are skipped.",
                                "frequency field"),
-    "junban_write_freqsort": ("…and the number Anki sorts by", "Replaces the number Anki’s browser sorts by",
-                              "Overwrites Anki's sort number. Restore puts it back.",      # FRICTION-SETTINGS C9
-                              "freqsort sort number overwrite"),
     # IK-4: glyph tablets again — a tick on each one picked (Q31's rule), never a choice's vein
     "junban_only_markers": ("Only words marked", "None picked: every word",
                             "Reorder only words with these marks; the rest go to the back.",
@@ -1144,7 +1138,9 @@ MINER_UPDATE = "Anki Miner {version} is out"
 MINER_UPDATE_TIP = "Opens Anki Miner's releases page in your browser"
 # *New cards a day* (G1.2-5; NEW_CARDS_FROM_ANKI, CHANGE_IN_ANKI and its tip are above)
 NEW_CARDS_READING = "Reading Anki…"
-NEW_CARDS_NO_DECK = "Junban’s deck"
+# UXDEBT-CONNECT 6 (FRICTION-SETTINGS, PROVISIONAL): with no deck to read, the number is the journey's pace — said so
+NEW_CARDS_PACE_LINE = "Your journey's pace"
+NEW_CARDS_PACE_TIP = "Your journey's new words a day."
 NEW_CARDS_DECK = "“{deck}”"
 NEW_CARDS_FIELD_TIP = "The number to set in Anki; nothing changes until you press Change."
 NEW_CARDS_UNREAD_TIP = "{why} Until Anki is readable: your journey's new words a day."

@@ -548,7 +548,8 @@ STUDY_ROUTES = ["words/mark", "words/undo", "episode/prestudied", "episode/undo"
 FAKE_DOOR = """window.__calls = []; window.__J_FAKE_DOOR = async (route, body) => { window.__calls.push([route, body]);
   if (route === 'hello') return { ok: true, v: 1, routes: %s, library: null };
   if (route === 'state') return { ok: true, at: Date.now() };
-  if (route === 'study/cards') return { ok: true, item: 41, placed: true, at: Date.now() / 1000 };
+  if (route === 'study/cards') return window.__J_REFUSE ? { ok: false, kind: 'busy', error: window.__J_REFUSE }
+    : { ok: true, item: 41, placed: body.place !== false, tier: body.place === false ? 'arrivals' : 'now', at: Date.now() / 1000 };
   if (route === 'words/mark') return { ok: true, at: Date.now(), marks: {} };
   return { ok: true, at: Date.now() }; }"""
 
@@ -617,16 +618,12 @@ def test_a_study_page_for_a_title_outside_the_library_shows_its_banner_and_hides
         before, seen = _study_open(e, path)
         e.evaluate("window.__J.markWord('known')")
         marked = e.open_wait("window.__calls.some((c) => c[0] === 'words/mark')", 10)
-        e.evaluate("document.querySelector('[data-scope]').click()")
-        done = e.open_wait("document.querySelector('#scope .done')", 10)
-        banner = e.evaluate("document.getElementById('scope').innerText")
-        sent = e.evaluate("JSON.stringify(window.__calls.filter((c) => c[0] === 'study/cards'))")
         errs = e.errors()
     assert not errs, errs
-    assert before["cards"] is None                         # hello not heard: no 🃏 yet
+    assert before["cards"] is None                         # hello not heard: no + Add yet
     assert "Study now · 【日常vlog】文化祭の準備、手伝ってくれない？" in seen["banner"], seen
     assert "YouTube · not in your library · 4 new · 91% known" in seen["banner"], seen
-    assert seen["cards"] == "🃏 Make its cards", seen
+    assert seen["cards"] == "+ Add to my library", seen     # (UKAI-WATCH-FIRST A: 🃏 Make its cards retired, call 2)
     assert (seen["stones"], seen["prechip"], seen["swap"], seen["flags"], seen["canPre"]) == (0, 0, 0, 0, False), seen
     assert seen["known"] == 1 and seen["ignore"] == 1, seen
     assert marked, "✓ Known never reached the door"
@@ -637,9 +634,67 @@ def test_a_study_page_for_a_title_outside_the_library_shows_its_banner_and_hides
     for shown, link, at in zip(seen["lat"], seen["links"], times[key]):
         assert shown.startswith(f"From this video, {int(at) // 60:02d}:{int(at) % 60:02d}"), (shown, at)
         assert link == [f"https://youtu.be/{STUDY_VIDEO}?t={int(at)}", "_blank", "noopener noreferrer"], link
-    # 🃏: the door's study/cards with the page's site and video, then the banner says what happened
-    assert done and "✓ First in NOW · cards coming" in banner, banner
-    assert json.loads(sent) == [["study/cards", {"site": "youtube", "video": STUDY_VIDEO}]], sent
+
+
+# the page's state and a line's id as ⇄ / Add now would send it (`lineItem` / `lineId` over the page's one episode)
+LINE_IDS = """(() => { const J = window.__J;
+  return JSON.stringify([J.OUTSIDE, J.SWAP_SHOWN, J.lineItem([0, 0, 0]), J.lineId(['x', 0, 12.5], [0, 0, 0])]); })()"""
+
+
+@needs_edge
+def test_add_to_my_library_turns_the_study_page_in_library_in_place(tmp_path):
+    # UKAI-WATCH-FIRST A: + Add reacts at once (⏳ Adding…, disabled), sends study/cards with place false (land only),
+    # and on the answer — no reload — the page is in-library: its banner says where it went, ⇄ / Add now and ⚑ appear,
+    # its lines are keyed by the item (`<item>:<ms>`, so an Add now reaches that item's file), the stone and
+    # pre-studied stay hidden (never read for this title); *Put it first in NOW* is the second press (place unset)
+    from journey_page_edge import Edge
+    path, _times = study_page(str(tmp_path))
+    with Edge(1920, 1080) as e:
+        _before, _seen = _study_open(e, path)
+        e.evaluate("window.__J_SLOW = new Promise((r) => { window.__J_GO = r; }); const f = window.__J_FAKE_DOOR;"
+                   "window.__J_FAKE_DOOR = async (route, body) => { if (route === 'study/cards') await window.__J_SLOW;"
+                   " return f(route, body); }")
+        e.evaluate("document.querySelector('[data-scope]').click()")
+        pending = e.evaluate("(() => { const b = document.querySelector('[data-scope]');"
+                             " return [b.textContent, b.disabled]; })()")
+        e.evaluate("window.__J_GO()")
+        added = e.open_wait("document.querySelector('#scope .done')", 10)
+        after = e.evaluate(STUDY_READ)
+        ids = json.loads(e.evaluate(LINE_IDS))
+        e.evaluate("document.querySelector('[data-scope=\"cards\"]').click()")
+        first = e.open_wait("[...document.querySelectorAll('#scope .done')].some((d) => d.textContent.includes('First'))", 10)
+        banner = e.evaluate("document.getElementById('scope').innerText")
+        sent = e.evaluate("JSON.stringify(window.__calls.filter((c) => c[0] === 'study/cards'))")
+        errs = e.errors()
+    assert not errs, errs
+    assert pending == ["⏳ Adding…", True], pending
+    assert added and "✓ In your library · 🆕 New arrivals" in after["banner"], after
+    assert after["cards"] == "Put it first in NOW", after
+    assert after["swap"] == 1 and after["flags"] >= 1, after
+    assert (after["stones"], after["prechip"], after["canPre"]) == (0, 0, False), after
+    assert ids == [False, True, 41, "41:12500"], ids        # the page's one episode is the item now: `<item>:<ms>`
+    assert first and "✓ First in NOW · cards coming" in banner, banner
+    assert json.loads(sent) == [["study/cards", {"site": "youtube", "video": STUDY_VIDEO, "place": False}],
+                                ["study/cards", {"site": "youtube", "video": STUDY_VIDEO}]], sent
+
+
+@needs_edge
+def test_a_refused_add_gives_the_button_back_with_the_routes_words(tmp_path):
+    # UKAI-WATCH-FIRST A: refused (no tick, the hold, no library…) — the page stays outside, the button comes back
+    from journey_page_edge import Edge
+    path, _times = study_page(str(tmp_path))
+    with Edge(1920, 1080) as e:
+        _before, _seen = _study_open(e, path)
+        e.evaluate("window.__J_REFUSE = 'YouTube says wait'")
+        e.evaluate("document.querySelector('[data-scope]').click()")
+        back = e.open_wait("(document.querySelector('[data-scope]') || {}).textContent === '+ Add to my library'"
+                           " && !document.querySelector('[data-scope]').disabled", 10)
+        after = e.evaluate(STUDY_READ)
+        toast = e.evaluate("document.body.innerText.includes('YouTube says wait')")
+        errs = e.errors()
+    assert not errs, errs
+    assert back and toast, after
+    assert (after["swap"], after["flags"]) == (0, 0), after
 
 
 @needs_edge

@@ -771,6 +771,9 @@ ROWS = (
          when=_UKAI_PAIRED),
     _row("ukai_short_watch_minutes", "tools", "number", ("ukai_short_watch_minutes",), sub=True, bounds=(0, 60),
          when=_UKAI_SHORT_WATCH),
+    # UKAI-WATCH-FIRST (on by default, PROVISIONAL words): a video studied with ▶ and watched to its end → ✓ Done and
+    # its cards first in Anki (`modules/ukai/study.py` `finished_route`); Surasura's own, never synced with Ukai
+    _row("ukai_watch_first", "tools", "toggle", ("ukai_watch_first",), sub=True, when=_UKAI_PAIRED),
     _row("jimaku", "tools", "status", when=_never),            # row 13: hidden until hato hands its key over
     _row("anilist", "tools", "status", when=_never),           # row 13: hidden until AniList's import is built
     _row("more_from_houseki", "tools", "status", when=_never),     # row 13: hidden until a tool is listed there

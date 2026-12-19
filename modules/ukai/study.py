@@ -15,6 +15,16 @@ this video its card would be cut from — opened in the browser as *Your journey
   in: Netflix / Disney+ as Ukai's subtitle lands, YouTube by Ukai's *Send*'s own run, which lands the transcript the
   score fetched today or else fetches it) and puts it first in NOW (`Writer.place(top)`, one
   command, undone as a move). Connect then mines it as any title at the top.
+- **+ Add to my library** (UKAI-WATCH-FIRST A, contract 13): the same route with `"place": false` lands it only
+  (never placed: his placing rules choose, New arrivals by default) -> {"item", "placed": false, "tier"}; the page
+  turns in-library in place, *Put it first in NOW* its second press. A YouTube video whose score came from the page's
+  own captions lands from them (UKAI-CAPTIONS: no download, no hold, no tick); else the Send's run as before.
+- **The finish** (UKAI-WATCH-FIRST B; `finished_route`, `POST /v1/study/<site>/<id>/finished`): Ukai saw him reach the
+  end of a video (`FINISH_REACH` of its length, `FINISH_COVERED` of it really played). Studied with ▶ (and
+  `ukai_watch_first` on, the default): ✓ Done (`Writer.set_watched`) and *Study its cards first* (`Writer.pin`, its
+  change following the watch's: one Undo), the item kept where it is. Not studied (Sonic's one rule, OPEN 70): 🏁
+  Finished (`Writer.set_finished`), with Undo. A video not in the library lands first (the kept score's text, or the
+  captions Ukai read). The window's half is `qt_youtube.finished` (toasts, the linked Undo, *Mine it too*).
 """
 import os
 import threading
@@ -202,7 +212,7 @@ def _land_youtube(held, video, values):
     `youtube_hear_auto` rule) -> its item id once it has landed, or None. Raises the run's refusals as the Send's route
     words them."""
     from app import door
-    from modules.ukai import stats, youtube as links
+    from modules.ukai import youtube as links
     start, runs = SEND.get("start"), SEND.get("runs")
     if start is None or runs is None:
         raise door.RouteError(links.ABSENT, "refused")
@@ -227,7 +237,127 @@ def _land_youtube(held, video, values):
         raise
     if not ended.wait(SEND_WAIT):
         return None
-    deadline = time.monotonic() + LAND_WAIT
+    return _item_after(held, video, LAND_WAIT)
+
+
+def door_route(body, app):
+    """The page's 🃏 *Make its cards* ({"site", "video"}): Send (when not in) + first in NOW -> {"item", "placed"}.
+    With `"place": false` (+ Add to my library, UKAI-WATCH-FIRST A): Send only -> {"item", "placed": false, "tier"}."""
+    from app import door
+    from modules.ukai import score
+    services = app.services
+    held = getattr(services, "writer", None)
+    if held is None or getattr(held.opener, "data_dir", None) is None:
+        raise door.RouteError("No library is open in Surasura", "busy")
+    site, video = body.get("site"), body.get("video")
+    if site not in score.SITES or not isinstance(video, str) or not video:
+        raise door.RouteError("site and video, please", "body")
+    place = body.get("place", True) is not False
+    try:
+        values = services.settings.get()
+        rules = values.get("placing_rules")
+    except Exception:
+        values, rules = {}, None
+    rules = {str(k): v for k, v in rules.items()} if hasattr(rules, "items") else {}
+    mine = _library_file(held, site, video)
+    if mine is not None:
+        if mine[3] is None and mine[4] is None:     # in Removed (its trash row's id): never placed from there
+            raise door.RouteError(REMOVED, "removed")
+        if place and mine[4] == "graduated":    # (W9: his finish is never undone by ▶'s press)
+            raise door.RouteError(FINISHED, "finished")
+        item, title = mine[0], mine[2]
+        if not place:                           # (in already: nothing to add, the page turns in-library)
+            return {"item": item, "placed": False, "tier": _tier(held, item), "at": time.time()}
+    else:
+        kept = SCORES.get((held.language, site, video)) or {}
+        title = kept.get("title") or video
+        item = _land(held, site, video, values, rules, kept)
+        if item is None:
+            raise door.RouteError("Surasura couldn't add it now: try again.", "busy")
+    if not place:
+        return {"item": item, "placed": False, "tier": _tier(held, item), "at": time.time()}
+    seq = held.place([item], "top", label=PLACE_LABEL.format(title=title))
+    return {"item": item, "placed": seq is not None, "at": time.time()}
+
+
+def _land(held, site, video, values, rules, kept, captions=None):
+    """A video not in the library, landed as Ukai's *Send* lands it -> its item id, or None (not landed in time).
+    YouTube: from page captions (`captions`, else the kept score's own cues when they came from the page: UKAI-CAPTIONS,
+    no download, no hold, no tick), else the Send's run; Netflix / Disney+: the kept score's lines
+    (`subtitles.take_in`). Raises door.RouteError with the route's words when it can't."""
+    from app import door
+    from modules.ukai import subtitles
+    title = kept.get("title") or video
+    if site == "youtube":
+        caps = captions if captions is not None else _kept_captions(kept, video)
+        if caps is not None and _usable(caps, held.language):
+            return _land_captions(held, video, values, caps)
+        return _land_youtube(held, video, values)
+    sent = dict(kept.get("body") or {})
+    if not sent.get("cues"):
+        raise door.RouteError(NONE, "none")
+    try:
+        sub = subtitles.subtitle({"schema": 1, "site": site, "video_id": video, "language": held.language,
+                                  "url": sent.get("url") or url_of(site, video) or f"https://www.{site}.com/",
+                                  "title": title, "cues": [[s, e, t] for s, e, t in sent["cues"]],
+                                  **({"show": sent["show"]} if isinstance(sent.get("show"), dict) else {})})
+        _added, item = subtitles.take_in(held, sub, rules)
+    except (subtitles.Bad, subtitles.Busy) as e:
+        raise door.RouteError(str(e), "busy") from None
+    return item
+
+
+def _kept_captions(kept, video):
+    """The kept score's cues as page captions (`captions.of`'s shape), when they came from the page or its player
+    (never a download's: that one lands through D3's `_landed_kept`), else None."""
+    body = kept.get("body") or {}
+    if not body.get("cues") or body.get("source") not in ("page", "player"):
+        return None
+    return {"video": video, "language": body.get("language"), "asr": body.get("asr") is True,
+            "source": body["source"], "title": (kept.get("title") or body.get("title") or "")[:300], "channel": "",
+            "published": None, "seconds": None, "cues": [tuple(c) for c in body["cues"]]}
+
+
+def _usable(caps, language):
+    from modules.ukai import captions as page
+    return page.usable(caps, language) is None
+
+
+def _land_captions(held, video, values, caps):
+    """The video into the library from its page captions (UKAI-CAPTIONS' route: written as the downloader's own
+    transcript by the window's run, `qt_youtube._from_page`) -> its item once it has landed, or None (not yet: a machine
+    track heard first, or the writer slow)."""
+    from app import door
+    from modules.ukai import youtube as links
+    start, runs = SEND.get("start"), SEND.get("runs")
+    if start is None or runs is None:
+        raise door.RouteError(links.ABSENT, "refused")
+    if links.present(held, video, caps):
+        return _item_after(held, video, 0)
+    urls = [url_of("youtube", video)]
+    if not runs.claim(urls):
+        raise door.RouteError(links.RUNNING, "busy")
+    ended = threading.Event()
+
+    def release():
+        runs.release(urls)
+        ended.set()
+    caps = dict(caps, hear=caps["asr"] and links.hears(values))
+    try:
+        start(urls, release, False, caps)
+    except BaseException:
+        runs.release(urls)
+        raise
+    if caps["hear"] or not ended.wait(SEND_WAIT):
+        return None
+    return _item_after(held, video, LAND_WAIT)
+
+
+def _item_after(held, video, wait):
+    """The YouTube video's item in the open library, looked for up to `wait` seconds (its transcript registers after
+    its run ends), or None."""
+    from modules.ukai import stats
+    deadline = time.monotonic() + wait
     while True:
         store = held.opener.handle()
         try:
@@ -239,51 +369,199 @@ def _land_youtube(held, video, values):
         time.sleep(0.2)
 
 
-def door_route(body, app):
-    """The page's 🃏 *Make its cards* ({"site", "video"}): Send (when not in) + first in NOW -> {"item", "placed"}."""
-    from app import door
-    from modules.ukai import score, subtitles
-    services = app.services
-    held = getattr(services, "writer", None)
-    if held is None or getattr(held.opener, "data_dir", None) is None:
-        raise door.RouteError("No library is open in Surasura", "busy")
-    site, video = body.get("site"), body.get("video")
-    if site not in score.SITES or not isinstance(video, str) or not video:
-        raise door.RouteError("site and video, please", "body")
+def _tier(held, item):
+    """The item's tier now (`stats.tier_of`: the name Ukai's line says), or None."""
+    from modules.ukai import stats
     try:
-        values = services.settings.get()
-        rules = values.get("placing_rules")
+        return stats.tier_of(held, item)
     except Exception:
-        values, rules = {}, None
-    rules = {str(k): v for k, v in rules.items()} if hasattr(rules, "items") else {}
-    mine = _library_file(held, site, video)
-    if mine is not None:
-        if mine[3] is None:                     # in Removed (its trash row's id): never placed from there
-            raise door.RouteError(REMOVED, "removed")
-        if mine[4] == "graduated":              # (W9: his finish is never undone by ▶'s press)
-            raise door.RouteError(FINISHED, "finished")
-        item, title = mine[0], mine[2]
-    else:
-        kept = SCORES.get((held.language, site, video)) or {}
-        title = kept.get("title") or video
-        if site == "youtube":
-            item = _land_youtube(held, video, values)
-        else:
-            sent = dict(kept.get("body") or {})
-            if not sent.get("cues"):
-                raise door.RouteError(NONE, "none")
+        return None
+
+
+# --- 🏁 The finish (UKAI-WATCH-FIRST B, contract 13; Sonic 12-18 + OPEN 70) ------------------------------------- #
+FINISH_REACH = 0.9                      # finished: the furthest point really played ≥ 90 % of the video ...
+FINISH_COVERED = 0.6                    # ... and at least 60 % of it played (a seek to the end covers nothing)
+MAX_REACH = 1.5                         # a body's bounds (finite): reach as a share, covered seconds, the length
+MAX_COVERED = 7 * 24 * 3600
+LENGTHS = (1, 24 * 3600)
+FINISH_BODY = 4 * 1024 * 1024           # (a not-studied YouTube video's page captions may ride: the door's cap)
+SETTING = "ukai_watch_first"            # on by default (settings_manager; PROVISIONAL)
+CLOSED_S = 15 * 60                      # finished this long before Surasura took it: "while Surasura was closed"
+FINISHING_S = 10 * 60                   # a finish sent again meanwhile queues nothing more (`_claim`)
+# What he reads (PROVISIONAL)
+FINISHED_DONE = "鵜 Finished: {title} · ✓ Done · its cards first"
+FINISHED_CLOSED = "鵜 Finished while Surasura was closed: {title} · ✓ Done · its cards first"
+FINISHED_PIN = "鵜 {title}: its cards first"
+WATCHED_DONE = "鵜 Finished: {title} · ✓ Done"
+TO_FINISHED = "鵜 Watched to its end: {title} → 🏁 Finished"
+TO_FINISHED_CLOSED = "鵜 Watched to its end while Surasura was closed: {title} → 🏁 Finished"
+MINE_TOO = "🃏 Mine it too"
+MINE_TOO_TIP = "It has no cards yet: Connect makes them, first in Anki."
+NOT_IN = "It isn't in your library, and Ukai sent no text to add it from."
+_FINISHING = {}                         # (data folder, item) -> when its finish was queued (monotonic)
+_FINISHING_LOCK = threading.Lock()
+
+
+def finish_of(body):
+    """`POST /v1/study/<site>/<id>/finished`'s body -> {"reach", "covered", "length", "at", "studied", "language"};
+    raises ValueError (the 400's words). The finish rule checked again here: one rule, `FINISH_REACH` /
+    `FINISH_COVERED` (Ukai's test mirrors them)."""
+    import math
+    if not isinstance(body, dict) or body.get("schema") != 1:
+        raise ValueError("schema 1 only")
+    got = {}
+    for key, low, high in (("reach", 0, MAX_REACH), ("covered", 0, MAX_COVERED), ("length", *LENGTHS)):
+        value = body.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or \
+                not low <= value <= high:
+            raise ValueError(f"{key} must be a number from {low} to {high}")
+        got[key] = float(value)
+    if got["reach"] < FINISH_REACH or got["covered"] < FINISH_COVERED * got["length"]:
+        raise ValueError("not finished: reached under 90 %, or under 60 % of it played")
+    at = body.get("at")
+    got["at"] = float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) and math.isfinite(at) else None
+    studied = body.get("studied", True)
+    if not isinstance(studied, bool):
+        raise ValueError("studied must be true or false")
+    got["studied"] = studied
+    language = body.get("language")
+    if language is not None and language not in ("ja", "zh"):
+        raise ValueError("language must be ja or zh")
+    got["language"] = language
+    return got
+
+
+def _claim(key):
+    """Whether this finish may queue its commands: False while the same item's finish was queued under FINISHING_S
+    ago (a report sent again before the writer took the first: one pair of commands)."""
+    now = time.monotonic()
+    with _FINISHING_LOCK:
+        for k in [k for k, at in _FINISHING.items() if now - at > FINISHING_S]:
+            del _FINISHING[k]
+        if key in _FINISHING:
+            return False
+        _FINISHING[key] = now
+        return True
+
+
+def _unclaim(key):
+    with _FINISHING_LOCK:
+        _FINISHING.pop(key, None)
+
+
+def _state_of(held, item):
+    """The item as the finish reads it: {"tier", "title", "watched", "pinned", "cards"} (cards: any made or linked, or
+    *Mine it too* asked), or None (gone). One read on this thread's handle, closed after."""
+    store = held.opener.handle()
+    try:
+        if store is None:
+            return None
+        with store._reading():
+            row = store.item(item)
+            if row is None:
+                return None
             try:
-                sub = subtitles.subtitle({"schema": 1, "site": site, "video_id": video, "language": held.language,
-                                          "url": sent.get("url") or url_of(site, video) or f"https://www.{site}.com/",
-                                          "title": title, "cues": [[s, e, t] for s, e, t in sent["cues"]],
-                                          **({"show": sent["show"]} if isinstance(sent.get("show"), dict) else {})})
-                _added, item = subtitles.take_in(held, sub, rules)
-            except (subtitles.Bad, subtitles.Busy) as e:
-                raise door.RouteError(str(e), "busy") from None
-        if item is None:
-            raise door.RouteError("Surasura couldn't add it now: try again.", "busy")
-    seq = held.place([item], "top", label=PLACE_LABEL.format(title=title))
-    return {"item": item, "placed": seq is not None, "at": time.time()}
+                cards = bool(store.cards_of([item]).get(item))
+            except Exception:
+                cards = True                    # (unknown: never offer *Mine it too* on a guess)
+        return {"tier": row.get("tier"), "title": row.get("title") or "", "watched": bool(row.get("watched")),
+                "pinned": row.get("pinned") is not None, "cards": cards or bool(row.get("mine_asked"))}
+    finally:
+        held.opener.close()
+
+
+def finished_route(writer, settings, window):
+    """`POST /v1/study/(netflix|disneyplus|youtube)/<id>/finished` (paired; contract 13): Ukai saw him finish the video
+    (`finish_of`). `window(job)` hands the commands to the window's thread (`qt_youtube.finished`: the toasts, the
+    linked Undo), or None: no window (503, Ukai keeps it). Answers:
+    {"done": true, "item", "watched", "pinned"} (a studied one; each false when it was so already) ·
+    {"done": true, "item", "finished"} (not studied: to 🏁 Finished; false when there already) · {"off": true} (the
+    setting off: nothing written, Ukai forgets it) · {"none": true, "why"} (nothing to do: in Removed, not in and no
+    text to add it from) · 503 *busy* (no library, another language's, the store busy, its landing still coming: Ukai
+    keeps it and sends it again) · 400 a body that isn't a finish."""
+    import sqlite3
+    from app import door
+
+    def post(call):
+        site, video = call.groups
+        try:
+            body = call.json(limit=FINISH_BODY)
+            got = finish_of(body)
+        except ValueError as e:
+            raise door.RouteError(str(e), "body", 400) from None
+        call.note = f"{site} {video} {'studied' if got['studied'] else 'watched'}"   # (the log line's: no text)
+        try:
+            values = settings() or {}
+        except Exception:
+            values = {}
+        if got["studied"] and values.get(SETTING, True) is False:
+            return {"off": True}
+        held = writer()
+        if held is None or getattr(held.opener, "data_dir", None) is None:
+            raise door.RouteError("No library is open in Surasura", "busy", 503)
+        if got["language"] is not None and got["language"] != held.language:   # (another library's: kept for it)
+            raise door.RouteError("Another library is open in Surasura", "busy", 503)
+        try:
+            mine = _library_file(held, site, video)
+            if mine is not None and mine[3] is None and mine[4] is None:
+                return {"none": True, "why": REMOVED}       # (his Remove stands: the watch report's Put back rule)
+            if mine is not None:
+                item = mine[0]
+            else:
+                caps = None
+                if site == "youtube" and body.get("captions") is not None:
+                    from modules.ukai import captions as page, youtube as links
+                    try:
+                        caps = page.of(body, video)
+                    except links.Bad as e:
+                        raise door.RouteError(str(e), "body", 400) from None
+                kept = SCORES.get((held.language, site, video)) or {}
+                if caps is None and not (kept.get("body") or {}).get("cues") and not (got["studied"] and site == "youtube"):
+                    return {"none": True, "why": NOT_IN}
+                rules = values.get("placing_rules")
+                rules = {str(k): v for k, v in rules.items()} if hasattr(rules, "items") else {}
+                try:
+                    item = _land(held, site, video, values, rules, kept, captions=caps)
+                except door.RouteError as e:
+                    if e.kind in ("busy", "held"):
+                        raise door.RouteError(e.message, "busy", 503) from None
+                    return {"none": True, "why": e.message}
+                if item is None:
+                    raise door.RouteError("Its text is still coming in: send it again later", "busy", 503)
+            state = _state_of(held, item)
+        except sqlite3.Error:
+            raise door.RouteError("Surasura is busy: try again later", "busy", 503) from None
+        if state is None:
+            raise door.RouteError("Surasura is busy: try again later", "busy", 503)
+        closed = got["at"] is not None and time.time() - got["at"] / 1000 > CLOSED_S
+        if got["studied"]:
+            job = {"kind": "studied", "item": item, "title": state["title"] or video, "watch": not state["watched"],
+                   "pin": not state["pinned"], "mine": not state["cards"], "closed": closed}
+            answer = {"done": True, "item": item, "watched": job["watch"], "pinned": job["pin"]}
+            if not (job["watch"] or job["pin"]):
+                return answer                   # (watched and pinned already: nothing, no toast)
+        else:
+            job = {"kind": "watched", "item": item, "title": state["title"] or video,
+                   "finish": state["tier"] != "graduated", "closed": closed}
+            answer = {"done": True, "item": item, "finished": job["finish"]}
+            if not job["finish"]:
+                return answer
+        key = (held.opener.data_dir, item)
+        if not _claim(key):
+            return answer                       # (sent again before the writer took it: one pair of commands)
+        if window is None:
+            _unclaim(key)
+            raise door.RouteError("Surasura's window isn't ready yet", "busy", 503)
+        try:
+            window(job)
+        except Exception:
+            _unclaim(key)
+            raise
+        from modules.ukai.youtube import _note
+        _note(f"finished {site}:{video} → " + ("watched + pinned" if got["studied"] else "Finished"))
+        return answer
+
+    return {r"POST /v1/study/(netflix|disneyplus|youtube)/([A-Za-z0-9_-]{1,64})/finished": post}
 
 
 from modules.ukai.score import Scores  # noqa: E402

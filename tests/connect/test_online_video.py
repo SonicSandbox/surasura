@@ -362,8 +362,7 @@ def test_one_videos_format_trouble_never_holds_the_others(steps, fake_miner):
 # holds both for a day, said with when it tries again; never asked again in that time.
 @pytest.mark.parametrize("message", [
     "ERROR: [youtube] dQw4w9WgXcQ: Sign in to confirm you\u2019re not a bot. Use --cookies-from-browser or --cookies",
-    "ERROR: [youtube] dQw4w9WgXcQ: Unable to download webpage: HTTP Error 429: Too Many Requests",
-], ids=["bot", "429"])
+], ids=["bot"])
 def test_a_refusal_holds_every_youtube_call_and_says_when(fake_miner, monkeypatch, message):
     with pytest.raises(online.Trouble) as raised:
         _fetch(fake_miner, monkeypatch, error="FETCH_FAILED", message=message, transient=True)
@@ -828,3 +827,15 @@ def test_the_403_row_takes_its_place_among_the_others(message, words):
     # why: a video's own lasting reason still wins (age-restricted, private: trying again won't help); a 403 is never
     # read as offline ("unable to download webpage"); another HTTP error keeps the raw tail
     assert online.plain(message)[0] == words
+
+
+def test_a_429_is_that_videos_own_wait_never_every_youtube_calls_hold(fake_miner, monkeypatch):
+    # why (HOLD-WHY, the lead 2026-12-18): one request YouTube turned away held every YouTube call for a day
+    message = "ERROR: [youtube] dQw4w9WgXcQ: Unable to download webpage: HTTP Error 429: Too Many Requests"
+    with pytest.raises(online.Trouble) as raised:
+        _fetch(fake_miner, monkeypatch, error="FETCH_FAILED", message=message, transient=True)
+    assert raised.value.say == online.TURNED_AWAY and not raised.value.standing, "the video's own, not the language's"
+    assert youtube_hold.held() is None and youtube_hold.backed_off("dQw4w9WgXcQ")
+    with pytest.raises(online.Trouble) as again:
+        online.fetch(fake_miner.path, "p-surasura", "ja", 8, LINK)
+    assert again.value.say == online.TURNED_AWAY and fake_miner.commands().count("fetch") == 1, "not asked again yet"

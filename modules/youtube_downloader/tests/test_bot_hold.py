@@ -89,7 +89,7 @@ def test_a_refusal_holds_every_youtube_call_and_says_when_it_tries_again(ytdlp, 
     log = []
     core.extract([VIDEO], str(out), log=log.append)
     until = youtube_hold.held()
-    assert until and abs(until - time.time() - youtube_hold.HOLD_S) < 60
+    assert until and abs(until - time.time() - youtube_hold.STEPS_S[0]) < 60
     said = youtube_hold.words(until)
     assert f"  ! video lecture0001: {said}" in log and " at " in said
     assert sum(said in line for line in log) == 1, "said once"
@@ -193,7 +193,7 @@ def test_a_bilibili_tv_rate_limit_is_never_said_as_youtubes_hold():
     youtube_hold.hold()
     message = "ERROR: [BiliIntl] 2041234567: HTTP Error 429: Too Many Requests"
     assert core.plain_reason(message, youtube=False) == core.RATE_LIMITED
-    assert youtube_hold.is_words(core.plain_reason(message))
+    assert youtube_hold.is_words(core.plain_reason(BOT))
 
 
 def test_the_stall_clock_starts_once_the_turn_came(tmp_path):
@@ -348,3 +348,33 @@ def _hold_record_of(site):
     path = os.path.join(path_utils.get_persistent_user_data_path(), youtube_hold.NAMES[site])
     with open(path, encoding="utf-8") as f:
         return json.load(f)
+
+
+# --- HOLD-WHY (the lead 2026-12-18): one caption file's 429 holds its video alone, briefly ------------------------- #
+DOWNLOAD_429 = "ERROR: [download] Got error: HTTP Error 429: Too Many Requests"
+
+
+@pytest.mark.parametrize("lang", ["Japanese", "Chinese"])
+def test_one_caption_files_429_holds_its_video_alone_and_the_next_video_goes_on(ytdlp, tmp_path, lang):
+    # why: the laptop's 12-18 hold — one caption track turned away held every YouTube download for 24 h
+    ytdlp["answer"] = lambda args: Res(stderr=DOWNLOAD_429) if "-J" not in args else _probe_answer(args)
+    log = []
+    core.extract([VIDEO], str(tmp_path / "Processed"), lang=lang, log=log.append)
+    assert youtube_hold.held() is None, "nothing else held"
+    assert youtube_hold.backed_off("lecture0001"), "that video waits"
+    asked = len(ytdlp["calls"])
+    log2 = []
+    core.extract([VIDEO], str(tmp_path / "Processed"), lang=lang, log=log2.append)
+    assert len(ytdlp["calls"]) == asked, "not asked again while it waits"
+    assert any(youtube_hold.VIDEO_HEAD in line for line in log2)
+    ytdlp["answer"] = _probe_answer
+    core.extract([OTHER], str(tmp_path / "Processed"), lang=lang, log=lambda line: None)
+    assert len(ytdlp["calls"]) > asked, "another video is asked"
+
+
+def test_a_warning_never_holds_anything(ytdlp, tmp_path):
+    # why (the lead's ruling): a WARNING is yt-dlp going on
+    warn = "WARNING: [youtube] lecture0001: Sign in to confirm you’re not a bot. This helps protect our community."
+    ytdlp["answer"] = lambda args: Res(stderr=warn) if "-J" not in args else _probe_answer(args)
+    core.extract([VIDEO], str(tmp_path / "Processed"), log=lambda line: None)
+    assert youtube_hold.held() is None and youtube_hold.backed_off("lecture0001") is None

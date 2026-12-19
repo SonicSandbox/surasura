@@ -155,6 +155,26 @@ def new_words(item, file_words, by_lemma, made, declined=()):
             if key not in declined}
 
 
+def not_here(item_id, item, file_words, by_lemma, made_from, declined=()):
+    """NOTHING-WHY (§ 58 d ⭐, a tester's report #PZW73B): the episode's listed words `new_words` leaves out that have
+    no card from it -> (carded, turned): `carded` {word: the episode its card was made from} (Connect made it only from
+    other episodes: `made_from`, {lemma: {item id}}, `library.made_items_all`), `turned` {(word, reading)} Anki Miner
+    turned down for it (`declined`) and Connect never made. A word made from this episode is its own card: in
+    neither. What the press says when it names nothing, and the episode's *Not made from this episode* list."""
+    lemmas = set(file_words.get(os.path.basename((item or {}).get("rel_path") or "")) or ())
+    carded, turned = {}, set()
+    for lemma in lemmas:
+        if lemma not in by_lemma:
+            continue
+        made = made_from.get(lemma)
+        if made:
+            if item_id not in made:
+                carded[lemma] = min(made)
+            continue
+        turned.update(key for key in by_lemma[lemma] if key in declined)
+    return carded, turned
+
+
 def mined_items(store, language, ledger):
     """Every item a first mining finished: the store's receipts (`mined_at`) and the ledger's `done` jobs, one read
     each (never a read per item)."""

@@ -31,9 +31,9 @@ def _removed(lib, auto=True):
     return item
 
 
-def test_hello_says_contract_nine():
+def test_hello_says_contract_nine_or_later():
     from modules import ukai
-    assert ukai.CONTRACT == 9
+    assert ukai.CONTRACT >= 9          # (v10, UKAI-SCORE, holds v9's Put back)
 
 
 def test_a_removed_youtube_videos_line_says_ukai_may_offer_put_back_and_one_in_the_library_does_not(lib):

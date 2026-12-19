@@ -2,6 +2,7 @@
 """鵜 Ukai's YouTube links, the window's half (UKAI-S3; #474's `windows._youtube_links`, by mattias): the links
 `youtube.route` handed to the window's thread, run by the YouTube downloader. A `qt_` file: the only part of the
 module that reaches the window."""
+import os
 
 
 def run(shell, urls, release, auto=False):
@@ -43,7 +44,28 @@ def run(shell, urls, release, auto=False):
                     applog.log("ukai", f"YouTube links' transcripts: {e!r}")
             elif not problems and not auto:         # (a video he opened again: in already, nothing to say)
                 say(NONE_NEW)
+        if not auto and len(urls) == 1 and _landed_kept(shell, writer, urls[0], ended):
+            return                                  # (D3: the transcript the score fetched today, no second call)
         fetch_links(shell, list(urls), writer.language, BarLines(say), ended)
     except Exception as e:                          # the downloader gone or broken: logged, the app goes on
         release()
         applog.log("ukai", f"YouTube links: {e!r}")
+
+
+def _landed_kept(shell, writer, url, ended):
+    """UKAI-SCORE D3 (Sonic: yes): his Send of a video the score fetched today lands that transcript (`score.land_kept`)
+    instead of fetching it again: score + Send = one YouTube call. -> True when it did (`ended` told as a run's)."""
+    try:
+        from modules.ukai import score
+        from modules.ukai.youtube import watch_id
+        video = watch_id(url)
+        if video is None or getattr(writer.opener, "data_dir", None) is None:
+            return False
+        path = score.land_kept(video, os.path.join(writer.opener.data_dir, "Processed"),
+                               shell.services.settings.get())
+    except Exception:
+        return False
+    if path is None:
+        return False
+    ended([path], [])
+    return True

@@ -490,6 +490,17 @@ def made_words_all(store):
     return {row[0] for row in store.conn.execute("SELECT DISTINCT word FROM made_words")}
 
 
+def made_items_all(store):
+    """`made_words_all` with where each was made -> {lemma: {item id, …}} (NOTHING-WHY: a word of an episode carded
+    from another one says which), one read."""
+    if not store.conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'made_words'").fetchone():
+        return {}
+    out = {}
+    for word, item_id in store.conn.execute("SELECT word, item_id FROM made_words"):
+        out.setdefault(word, set()).add(item_id)
+    return out
+
+
 def pairings(store):
     """{item_id: [record, …]} for every paired item (the record as hato wrote it)."""
     out = {}

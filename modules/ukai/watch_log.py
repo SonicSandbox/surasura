@@ -20,6 +20,8 @@ report sent again — its answer lost — rewrites the same rows: never a second
   counted in `kept`); a session the contract doesn't take is skipped (never the report's others); a body that isn't a
   report: 400 (Ukai lets it go); the file busy: 503 (Ukai sends it again later).
 - `total(language, since_ms=None)` -> (seconds, sessions): the one read, for a later immersion-time page.
+- `kept(language)` -> [(content_key, started_ms, seconds)]: every session, for the Stats tab's hours (a title's time
+  counts once: `app.services.stats.ukai_split`). One scan of a small table.
 """
 import os
 import pathlib
@@ -122,6 +124,18 @@ def total(language, since_ms=None):
     finally:
         conn.close()
     return float(got[0]), int(got[1])
+
+
+def kept(language):
+    """Every session logged for `language` -> [(content_key, started_ms, seconds)]; [] with no log yet."""
+    file = path(language)
+    if not os.path.isfile(file):
+        return []
+    conn = sqlite3.connect(pathlib.Path(file).as_uri() + "?mode=ro", uri=True, timeout=5)
+    try:
+        return [tuple(r) for r in conn.execute("SELECT content_key, started_ms, seconds FROM sessions")]
+    finally:
+        conn.close()
 
 
 def route(languages):

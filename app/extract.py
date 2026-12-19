@@ -43,7 +43,11 @@ from collections import namedtuple
 if __name__ == "__main__" and __package__ is None:
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app.path_utils import BOOK_EXTENSIONS, CONTENT_EXTENSIONS, file_kind, get_data_path, get_user_files_path, read_text
+import unicodedata
+
+from app.path_utils import (BOOK_EXTENSIONS, CONTENT_EXTENSIONS, MANGA_EXTENSIONS, file_kind, get_data_path,
+                            get_user_files_path, read_text)
+from app.unicode_ranges import HAN
 
 SECTIONS = ("now", "soon", "goal")             # the store's tiers a user may extract into (Current · Soon · Goal)
 DEFAULT_LENGTH = 1500                           # settings' `split_length` when it has none
@@ -319,6 +323,9 @@ def check_options(method, value, group=False, parts=None):
 def extract_text_from_file(file_path, language):
     """(text, None) or (None, why)."""
     ext = os.path.splitext(file_path)[1].lower()
+    if ext in MANGA_EXTENSIONS:                          # a volume's text: its pages' (Extract's delimiter method too)
+        pages, error = mokuro_pages(file_path, language)
+        return (None, error) if error else ("\n\n".join("\n".join(p.lines) for p in pages if p.lines), None)
     if file_kind(file_path) == "book":
         return convert_epub_to_text(file_path)
     elif ext in [".srt", ".ass", ".ssa"]:
@@ -866,6 +873,87 @@ def book_split(docs, limit=DEFAULT_LENGTH, overflow=DEFAULT_OVERFLOW, by="chapte
     return out
 
 
+# A manga volume as Anki Miner 3.13.0 reads it (M1, 05-manga-mokuro.md): this mirrors its
+# `services/reading/mokuro_source.py` (`load`, `_page_unit_entries`, `_sanitize_block`, `_is_mineable`) and
+# `detector.py`'s `_MOKURO_REQUIRED_KEYS`, so a card's `p.N` is the same page here: `pages[i]` is page i + 1, every
+# entry counted. A `.mokuro` inside a `.cbz`, mokuro 0.1's `_ocr/` folders and the page images are not read.
+MOKURO_MAX_BYTES = 64 * 1024 * 1024            # Anki Miner's MAX_MOKURO_JSON_BYTES: a larger file is no text, unread
+MOKURO_KEYS = ("version", "title", "title_uuid", "volume", "volume_uuid", "pages")
+PAGES_PER_PART = 20                            # a part: about 20 pages, one sitting (half rounded up)
+_REPEAT_RUN = re.compile(r"(.)\1{8,}")         # 9 or more of one character: an OCR repetition, one left
+# Anki Miner's `_is_japanese`: kana, half-width katakana, 々〆〇ー and its CJK_IDEOGRAPH_RANGES; Chinese: a Han character
+_SCRIPT = {"ja": re.compile("[぀-ゟ゠-ヿｦ-ﾟ々〆〇ー一-鿿㐀-䶿"
+                            "\U00020000-\U0002a6df\U0002a700-\U0002ebef\U00030000-\U000323af\U0002ebf0-\U0002ee5f"
+                            "豈-﫿\U0002f800-\U0002fa1f]"),
+           "zh": re.compile(f"[{HAN}]")}
+Page = namedtuple("Page", "number img_path lines")     # number: from 1; img_path as written (None: none); its lines
+
+
+def _balloon(lines):
+    """One block's text (`_sanitize_block`): its lines' strings joined with nothing (a column wraps mid-word), control
+    and zero-width characters dropped, NFC (never NFKC), a run of 9 or more of one character made one."""
+    joined = "".join(line for line in lines if line)
+    shown = "".join(ch for ch in joined if unicodedata.category(ch) not in ("Cc", "Cf"))
+    return _REPEAT_RUN.sub(r"\1", unicodedata.normalize("NFC", shown))
+
+
+def mokuro_pages(path, language):
+    """A `.mokuro` volume's pages -> ([Page], None), or (None, why): too large, unreadable, not JSON, or not mokuro's
+    (an object with MOKURO_KEYS, `pages` a list). A page that isn't an object, or whose `blocks` isn't a list, is a
+    page with no lines; a block that isn't an object or whose `lines` isn't a list is skipped, a line that isn't a
+    string dropped; a block is kept with at least 2 characters and one of the library's script."""
+    try:
+        if os.stat(path).st_size > MOKURO_MAX_BYTES:
+            return None, "Failed to read the volume: too large"
+        data = json.loads(read_text(path, language))
+    except (OSError, ValueError, RecursionError) as e:          # (RecursionError: JSON nested too deep)
+        return None, f"Failed to read the volume: {e}"
+    if not isinstance(data, dict) or any(k not in data for k in MOKURO_KEYS) or not isinstance(data["pages"], list):
+        return None, "Failed to read the volume: not a mokuro file"
+    script = _SCRIPT.get(language, _SCRIPT["ja"])
+    pages = []
+    for number, page in enumerate(data["pages"], 1):
+        page = page if isinstance(page, dict) else {}
+        blocks = page.get("blocks", [])
+        lines = []
+        for block in blocks if isinstance(blocks, list) else ():
+            got = block.get("lines", []) if isinstance(block, dict) else None
+            if not isinstance(got, list):
+                continue
+            text = _balloon(line for line in got if isinstance(line, str))
+            if len(text) >= 2 and script.search(text):
+                lines.append(text)
+        img = page.get("img_path")
+        pages.append(Page(number, img if isinstance(img, str) else None, lines))
+    return pages, None
+
+
+def page_split(pages):
+    """A volume's pages (`mokuro_pages`) -> [Part]: k = max(1, (n + 10) // PAGES_PER_PART) parts of near-equal page
+    counts, the longer first, never splitting a page; a part with no text dropped (the rest numbered on). A part's
+    text is its pages' blocks, one a line, a blank line between pages; its record:
+      {"by": "pages", "chapter": None, "title": None, "part": None, "parts": None, "pages": [first, last] (its whole
+       range, blank pages too), "hrefs": each page's img_path, "page_starts": [[page, where it starts in the text]]
+       for each page with text (characters of the text as written)}."""
+    n = len(pages)
+    k = max(1, (n + PAGES_PER_PART // 2) // PAGES_PER_PART)
+    out, at = [], 0
+    for i in range(k if n else 0):
+        size = n // k + (i < n % k)
+        run, at = pages[at:at + size], at + size
+        text, starts = "", []
+        for page in run:
+            if page.lines:
+                text += "\n\n" if text else ""
+                starts.append([page.number, len(text)])
+                text += "\n".join(page.lines)
+        if text:
+            out.append(Part(text, {"by": "pages", "chapter": None, "title": None, "part": None, "parts": None,
+                                   "pages": [run[0].number, run[-1].number], "hrefs": [p.img_path for p in run],
+                                   "page_starts": starts}))
+    return out
+
+
 def part_label(chapter):
     """A part's name after its number, from its record: `(3-2) 第一章 出会い` — chapter 3, its part 2 — `(3)` for a
     chapter of one part, its title cleaned and cut short; None for an even part (named by its number alone). The
@@ -886,7 +974,8 @@ def _mark(directory, source):
     if file_kind(source) != "book":
         return
     from app.path_utils import write_source_marker
-    write_source_marker(directory, "epub", origin=os.path.basename(source))
+    write_source_marker(directory, "manga" if source.lower().endswith(MANGA_EXTENSIONS) else "epub",
+                        origin=os.path.basename(source))
 
 
 def _write(path, text):
@@ -968,14 +1057,18 @@ def chunks_of(file_path, language, method="length", value=DEFAULT_LENGTH, field=
 
 def parts_of(file_path, language, method="length", value=DEFAULT_LENGTH, field=None, overflow=None, by=None):
     """The parts of the file at `file_path` -> ([Part], None) or (None, why). A deck gives its field's text as one
-    part; an EPUB split by length goes by its chapters (`book_split`; `by` None: the `split_books_by` setting); anything
-    else is read and split by length or by the delimiter pattern. Only an EPUB's parts carry a `chapter` record."""
+    part; an EPUB split by length goes by its chapters (`book_split`; `by` None: the `split_books_by` setting), a
+    manga volume by its pages (`page_split`: neither the length nor `by` applies); anything else is read and split by
+    length or by the delimiter pattern. Only a book's parts carry a `chapter` record."""
     if file_path.lower().endswith(".apkg"):
         if not field:
             return None, "Choose the deck's field to extract."
         text = deck_text(file_path, field)
         return ([Part(text, None)] if text.strip() else []), None
     overflow = DEFAULT_OVERFLOW if overflow is None else overflow
+    if file_path.lower().endswith(MANGA_EXTENSIONS) and method != "delimiter":   # a volume goes by its pages
+        pages, error = mokuro_pages(file_path, language)
+        return (None, error) if error else (page_split(pages), None)
     if file_kind(file_path) == "book" and method != "delimiter":
         docs, error = epub_documents(file_path)
         if error:

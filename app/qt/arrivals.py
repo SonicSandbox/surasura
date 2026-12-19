@@ -213,7 +213,9 @@ class ArrivalNumbers:
     ask (N3: the window's own, as they stand). `figures(item_id)` (any thread; 鵜 Ukai's episode line,
     UKAI-YT-AUTO-5): the same answer's % known beside its N new — kept with it, never asked again; asked by Ukai after
     a Generate or a known-words change, it runs `recheck()` itself (the shown files asked again in the background, the
-    tray's numbers refreshed with them, as its opening would)."""
+    tray's numbers refreshed with them, as its opening would). UKAI-FAST: an arrival Ukai's line asks for before its
+    answer came is asked again once **as a press** (`hurried`): the learner is looking at it, so it never waits its turn
+    behind Connect's mining or a busy computer (`gentle`), and it goes before the tray's own estimates."""
 
     def __init__(self, client, language, on_change=None, data_path=None, known_file=None, plan_token=None,
                  run=None, every=HAND_EVERY, later=None, clock=None):
@@ -232,6 +234,7 @@ class ArrivalNumbers:
         self.shares = {}                    # ... -> (known, counted, known sentences): the same answer's % (`figures`)
         self._since = set()                 # item ids answered (or failed) under the asks' current token (`figures`)
         self._failed = set()                # ... whose answer failed: the tray's dash
+        self.hurried = set()                # UKAI-FAST: item ids Ukai's line waits on, asked as a press, not answered
         self._arrivals = ()
         self.requests = 0                   # estimates asked (tests)
         self.answers = 0                    # ... and answered with a number
@@ -280,6 +283,7 @@ class ArrivalNumbers:
         self.shares = {}
         self._since = set()
         self._failed = set()
+        self.hurried = set()
         self._current = {}
         self._handed = None
         self._handed_at = None
@@ -336,17 +340,37 @@ class ArrivalNumbers:
                 for item_id, path, k, paths in asks_for(a, self.data_path()):
                     self._asked.add(item_id)
                     todo.append((item_id, path, k, paths))
+            hurried = set(self.hurried)
+        self._send(todo, token, hurried)
+
+    def _send(self, todo, token, hurried=(), language=None):
+        """(A worker.) The estimates asked of the client — those of `hurried` as a press (UKAI-FAST); `language` the
+        one they were found in (default: the window's now)."""
         known = token[1] if token else None
         client = self.client if todo else None
-        language = self.language if todo else None
+        language = (language or self.language) if todo else None
         for item_id, path, k, paths in todo:
             self.requests += 1
             try:
                 client.estimate(path, placed=k, piece=paths,          # A4: its place in the piece, the piece shared
                                 callback=lambda ans, i=item_id, c=k > 0, kn=known, l=language:
-                                self._answer(i, c, kn, ans, l))
+                                self._answer(i, c, kn, ans, l), **({"pressed": True} if item_id in hurried else {}))
             except Exception as e:                  # a client that can't take it: the dash stays
                 print(f"New arrivals: an estimate couldn't be asked: {e!r}")
+
+    def _hurry(self, item_id):
+        """(A worker.) UKAI-FAST: `item_id`'s estimate asked again, alone, as a press — when the shown arrivals hold it
+        (else the view's own ask, `want`, makes it one)."""
+        language = self.language
+        with self._lock:
+            if self._lang != language or item_id not in self.hurried:
+                return                      # (switched since: the shown arrivals are another library's; or answered)
+            token = self._token
+            asks = [ask for a in self._arrivals if item_id in a.item_ids
+                    for ask in asks_for(a, self.data_path()) if ask[0] == item_id]
+            for ask in asks:
+                self._asked.add(ask[0])
+        self._send(asks, token, {item_id}, language)
 
     def _answer(self, item_id, chained, known, answer, language=None):
         n = answer_number(answer, chained)
@@ -358,6 +382,7 @@ class ArrivalNumbers:
                     if self._token is None or known == self._token[1]:
                         self._failed.add(item_id)   # (`figures`: answered, no figure — never "counting" for ever)
                         self._since.add(item_id)
+                        self.hurried.discard(item_id)
             return
         if language is not None and language != now:
             return                                  # W3.2 H: asked before a switch — another library's item ids
@@ -369,6 +394,7 @@ class ArrivalNumbers:
             self._failed.discard(item_id)
             if self._token is None or known == self._token[1]:
                 self._since.add(item_id)            # (an answer to an ask made before the known words moved: not)
+                self.hurried.discard(item_id)
             if sig != self._sig:                   # a new plan or known words (rare): its answers gathered once
                 self._sig = sig
                 self._current = {i: v for (i, p, k), v in self.kept.items() if (p, k) == sig}
@@ -422,7 +448,8 @@ class ArrivalNumbers:
         None, None) when its answer failed (the tray's dash); None while its answer hasn't come under the plan and the
         known words as they stand (another language's, or one asked before a Generate or a known-words change: then the
         shown files are asked again, `recheck` — as the tray does when it opens, the worker's cache answering what
-        didn't move). Nothing counted here: the plan's key and the known words' file looked at (one stat)."""
+        didn't move). Nothing counted here: the plan's key and the known words' file looked at (one stat). While None,
+        `item_id` is asked again once as a press (UKAI-FAST: `hurried`, until its answer comes)."""
         with self._lock:
             if self._lang != self.language:
                 return None                 # (switched: the new library's view asks its own first, `want`)
@@ -430,17 +457,24 @@ class ArrivalNumbers:
             token = self._read_token()
         except Exception:
             token = None
+        hurry = False
         with self._lock:
             moved = token != self._token
-            if not moved:
-                if self._lang != self.language or item_id not in self._since:
-                    return None
+            if moved or (self._lang == self.language and item_id not in self._since):
+                hurry = item_id not in self.hurried     # UKAI-FAST: Ukai waits on it — asked again once, as a press
+                self.hurried.add(item_id)
+            waiting = not moved and (self._lang != self.language or item_id not in self._since)
+            if not moved and not waiting:
                 if item_id in self._failed:
                     return 0, 0, None, None
                 n = self._current.get(item_id)
                 share = self.shares.get((item_id,) + self._sig) if self._sig is not None else None
+        if waiting:
+            if hurry:
+                self._run(lambda: self._hurry(item_id))
+            return None
         if moved:
-            self.recheck()
+            self.recheck()                  # (the hurried ones asked as a press with the rest)
             return None
         if n is None or share is None:
             return None

@@ -38,6 +38,8 @@ record, UKAI-YT-AUTO-5). Its figures are the numbers' (or New arrivals' estimate
 """
 import os
 import re
+import threading
+from collections import OrderedDict
 from types import SimpleNamespace
 
 SITES = ("netflix", "disneyplus", "youtube")
@@ -49,8 +51,14 @@ OUT_OF_ORDER = "not in the learning order"      # (New arrivals, Finished: no Ge
 ARRIVALS = "arrivals"                           # New arrivals' tier: its *N new* is New arrivals' own estimate
 COUNTING = "counting"                           # `pending`: in New arrivals, its estimate not come yet
 TRANSCRIPT = "transcript"                       # `pending`: an automatic add's transcript still downloading
+HELD = "held"                                   # `pending`: kept through YouTube's hold, in by itself after it
 CARD_TIERS = ("now", "soon", "graduated")       # the rows that show cards (`library_reader`'s card count: Current,
                                                 # Finished)
+FINISHED = "graduated"                          # Finished's tier: its % New arrivals' worker's estimate (FRICTION-UKAI)
+FINISHED_KEPT = 200                             # Finished items' estimates kept (this process), the oldest dropped
+_ASKED = "asked"
+_FINISHED = OrderedDict()                       # (language, file, mtime, numbers' version) -> figures, or _ASKED
+_FINISHED_LOCK = threading.Lock()
 
 
 def item_of(store, site, video):
@@ -138,6 +146,80 @@ def _young(language, counts, answer=None):
     return [a.word for a in title_words.anki_part(standing, counts, answer) or ()]
 
 
+def tier_of(writer, item):
+    """The tier `item` is in now (the store's own, as the row's: now · soon · goal · graduated · arrivals), or None
+    (no library, no such item, the store busy). One read on this thread's handle, closed after."""
+    try:
+        store = writer.opener.handle() if writer is not None and item is not None else None
+    except Exception:
+        return None
+    if store is None:
+        return None
+    try:
+        with store._reading():
+            row = store.item(item)
+        return (row or {}).get("tier") or None
+    except Exception:
+        return None
+    finally:
+        writer.opener.close()
+
+
+def _finished(client, language, path, version):
+    """FRICTION-UKAI W1 (Sonic: "even if i finished it i want to see how it stacks"): a Finished item's own % — Generate
+    never counts Finished (`analyzer`, change 33), so its figure is New arrivals' worker's estimate of its file, as
+    the score's and ▶'s (one source). Asked once a file, a change and a numbers' version (the plan, the known words),
+    kept beside (`_FINISHED`); the answer comes on the worker's thread. -> (figures (known, counted, None, ks) or None,
+    whether it is still being counted)."""
+    try:
+        stamp = os.stat(path).st_mtime_ns
+    except OSError:
+        return None, False
+    key = (language, os.path.normcase(path), stamp, version)
+    with _FINISHED_LOCK:
+        got = _FINISHED.get(key)
+        if got is not None:
+            return (None, True) if got is _ASKED else (got, False)
+        _FINISHED[key] = _ASKED
+        while len(_FINISHED) > FINISHED_KEPT:
+            _FINISHED.popitem(last=False)
+
+    def told(answer):
+        answer = answer if isinstance(answer, dict) else {}
+        known, counted = answer.get("known"), answer.get("counted")
+        value = (known, counted, None, answer.get("ks")) if isinstance(known, int) and isinstance(counted, int) \
+            else (0, 0, None, None)             # (its answer failed: no figure, never asked again for this file)
+        with _FINISHED_LOCK:
+            if key in _FINISHED:
+                _FINISHED[key] = value
+    try:
+        client.estimate(path, (), callback=told, pressed=True)
+    except Exception:
+        with _FINISHED_LOCK:
+            _FINISHED.pop(key, None)
+        return None, False
+    return None, True
+
+
+def _added(store, item):
+    """The item's 'added' snapshot (`Store.growth_of`: the % hover's growth line), or None. Inside the caller's read."""
+    try:
+        return (store.growth_of([item], kinds=("added",)).get(item) or {}).get("added")
+    except Exception:
+        return None
+
+
+def _since(snap, pct):
+    """ANTICIPATE (e): the % when it came in (its 'added' snapshot, `_added`), beside today's `pct` -> {"pct", "day"}
+    when it moved, else None."""
+    from app.services import view_rows
+    if pct is None or not snap or not snap.get("counted"):
+        return None
+    then = round(view_rows.pct_of(snap["known"], snap["counted"]))
+    day = view_rows.day_label(snap.get("at"))
+    return {"pct": then, "day": day} if day and then != pct else None
+
+
 def _capped(words):
     return list(words[:SHOWN]), max(0, len(words) - SHOWN)
 
@@ -148,7 +230,7 @@ def _listed(pairs):
     return [[w, r or ""] for w, r in pairs[:LISTED]], max(0, len(pairs) - LISTED)
 
 
-def stats(writer, site, video, settings=None, arrivals=None, running=None):
+def stats(writer, site, video, settings=None, arrivals=None, running=None, client=None, kept=None):
     """The route's answer for `site`'s video `video` in the library open now. `writer`: the window's writer (its
     `opener`, `language`, `numbers`); `settings`: the window's settings (`known_score`). Not in the library:
     {"in_library": False, "language"}; in it: `pct` (rounded; None with no figure) and its `band` (`view_rows`'
@@ -163,7 +245,12 @@ def stats(writer, site, video, settings=None, arrivals=None, running=None):
     "counting" and no figure but one the plan counted before it moved out; an estimate that failed: no figure and no
     `pending` (the tray's dash). Nothing is counted here, and nothing moves it out of New arrivals. `running(video)`
     (YouTube, the links running: `LinkRuns.running` — an automatic add's, or his own Send's): a video not in yet whose
-    transcript still downloads is `in_library` with `pending` "transcript" and no figure."""
+    transcript still downloads is `in_library` with `pending` "transcript" and no figure; `kept(video)` (the links
+    kept through YouTube's hold, `held.Held.kept`): one waiting for the hold's end, `pending` "held".
+
+    FRICTION-UKAI: `tier` (the row's: now · soon · goal · graduated · arrivals; Ukai names it); a Finished item the
+    numbers hold no figure for: New arrivals' worker's estimate of its own file (`client`, `_finished`; `pending`
+    "counting" until it comes); `since` {"pct", "day"}: its % when it came in (`_since`), when it moved."""
     from app.services import view_rows
     language = writer.language
     store = writer.opener.handle()
@@ -173,11 +260,13 @@ def stats(writer, site, video, settings=None, arrivals=None, running=None):
         item = item_of(store, site, video)
         gone = removed_of(store, site, video) if item is None else None
         if item is None and gone is None:
-            if running is not None and running(video):
+            waiting = TRANSCRIPT if running is not None and running(video) else \
+                HELD if kept is not None and kept(video) else None
+            if waiting is not None:
                 return {"in_library": True, "language": language, "pct": None, "band": "plain", "score": _score(
                     settings), "new": None, "new_words": [], "new_more": 0, "new_list": [], "new_list_more": 0,
                     "young_words": [], "young_more": 0,
-                    "cards": 0, "fresh": True, "why": None, "pending": TRANSCRIPT}
+                    "cards": 0, "fresh": True, "why": None, "pending": waiting}
             return {"in_library": False, "language": language}
         if gone is None:
             with store._reading():
@@ -185,6 +274,7 @@ def stats(writer, site, video, settings=None, arrivals=None, running=None):
         else:
             item, row = gone["item"], {"tier": gone["tier"], "rel_path": gone["rel"]}
         cards = len(store.cards_of([item]).get(item) or ()) if (row or {}).get("tier") in CARD_TIERS else 0
+        snap = _added(store, item) if gone is None else None
     finally:
         writer.opener.close()               # (this thread's handle: never kept between requests)
     numbers = getattr(writer, "numbers", None)
@@ -202,7 +292,17 @@ def stats(writer, site, video, settings=None, arrivals=None, running=None):
         if answer is None or answer.kept:   # (a plan read in between that can't be followed)
             stale, why, answer = True, numbers.why() or "not read yet", None
     arrival = pending = None
-    if (row or {}).get("tier") == ARRIVALS and arrivals is not None and not stale:
+    tier = (row or {}).get("tier")
+    rel = (row or {}).get("entry", {}).get("physical_path") or (row or {}).get("rel_path") or ""
+    data_dir = getattr(writer.opener, "data_dir", None)
+    path = os.path.join(data_dir, *rel.split("/")) if data_dir and rel else None
+    if tier == FINISHED and (got is None or not got[1]) and client is not None and path and gone is None:
+        fig, counting = _finished(client, language, path, _version if numbers is not None else None)
+        if fig is not None:
+            got = fig
+        elif counting:
+            pending = COUNTING
+    if tier == ARRIVALS and arrivals is not None:       # (W2: New arrivals' estimate needs no fresh plan)
         arrival = arrivals(item)            # (New arrivals' own estimate: its % and its *N new*, or None yet)
         if arrival is not None:
             got = arrival
@@ -212,12 +312,11 @@ def stats(writer, site, video, settings=None, arrivals=None, running=None):
     ks = got[3] if got is not None and len(got) > 3 else None
     score = _score(settings)
     pct, band = view_rows.shown(SimpleNamespace(pct=view_rows.pct_of(known, counted), ks=ks), score)
-    rel = (row or {}).get("entry", {}).get("physical_path") or (row or {}).get("rel_path") or ""
-    data_dir = getattr(writer.opener, "data_dir", None)
-    counts = _counts(language, os.path.join(data_dir, *rel.split("/"))) if data_dir and rel else {}
+    counts = _counts(language, path) if path else {}
     pairs, n_new = [], None
     if arrival is not None:
-        n_new = arrival[2]                  # (the tray's figure: its words wait for its place in the order)
+        n_new = None if stale else arrival[2]   # (the tray's figure: its words wait for its place in the order; a
+        #                                         plan the numbers can't follow: its % alone, W2)
     elif answer is not None and placed:
         uses = {w: -counts.get(w.word, 0) for w in answer.new}          # (sorted is stable: the list's order next)
         pairs = [(w.label, w.reading) for w in sorted(answer.new, key=uses.__getitem__)]
@@ -229,6 +328,11 @@ def stats(writer, site, video, settings=None, arrivals=None, running=None):
            "band": band, "score": score, "new": n_new, "new_words": new_words, "new_more": new_more,
            "new_list": new_list, "new_list_more": new_list_more, "young_words": young_words, "young_more": young_more, "cards": cards, "fresh": not stale,
            "why": why if stale else (None if placed else OUT_OF_ORDER)}
+    if tier:
+        out["tier"] = tier
+    since = _since(snap, out["pct"])
+    if since is not None:
+        out["since"] = since
     if gone is not None:
         out["removed"] = True
     if arrival is not None and arrival[2] is not None:

@@ -86,6 +86,7 @@ class ArrivalsWorker:
         self._job = None                # the live job (True while it is being made)
         self._answered = 0              # answers the live worker gave (its end line)
         self._pressed = set()           # Haya-LD: the ids a press asked (never held for a turn) not answered yet
+        self._wake = threading.Event()  # UKAI-FAST: a press asked (or the worker ended) — the turn's nap ends at once
         self._proc = None
         self._closed = False
 
@@ -143,6 +144,8 @@ class ArrivalsWorker:
                 if pressed:
                     self._pressed.add(rid)
                 self._outbox.put(rid)
+                if pressed:
+                    self._wake.set()        # (an estimate napping for its turn sees it now, not at the next look)
         if pressed and not closed:
             from app.services import gentle       # Haya-LD: the worker's job goes through the gate for it
             gentle.press(kind_of(self.language), True)
@@ -210,6 +213,12 @@ class ArrivalsWorker:
                     marked[0] = False
                     gentle.working(kind, False)
         threading.Thread(target=self._read, args=(proc, done), name="arrivals-reader", daemon=True).start()
+
+        def nap(seconds):
+            """The turn's wait between two looks: ended by the worker's end or a press asked meanwhile (UKAI-FAST:
+            measured ~1 s beside Connect's mining, the scheduler's STEP_LOOK_S) — the look after it decides."""
+            self._wake.wait(seconds)
+            self._wake.clear()
         try:
             while not done.is_set():
                 try:
@@ -232,7 +241,7 @@ class ArrivalsWorker:
                     # back behind it); a press already sent and waiting for its answer leaves it waiting its turn —
                     # never taken and put back again at once, which spun a core while you waited (found in train 53)
                     unsent = lambda: any(r not in sent for r in tuple(self._pressed))   # noqa: E731
-                    gentle.wait_turn(kind, lambda: answered() or done.is_set() or job.cancelled or unsent(), done.wait)
+                    gentle.wait_turn(kind, lambda: answered() or done.is_set() or job.cancelled or unsent(), nap)
                     if done.is_set() or unsent():
                         self._outbox.put(rid)           # never sent: after the press that came (or for the next worker,
                         if done.is_set():               # `_ended`)
@@ -276,6 +285,7 @@ class ArrivalsWorker:
         finally:
             proc.wait()
             done.set()
+            self._wake.set()                # (a turn's nap ends with the worker)
 
     def _ended(self, job, returncode, sent, message=None):
         """The child ended: its job finishes; a request it took and never answered is sent once more to a new worker

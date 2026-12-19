@@ -5,6 +5,12 @@
   const TTL = 5 * 60 * 1000; // a video's figures are asked again after this long (or at once after a Send)
   const PENDING_TTL = 20 * 1000; // ... a video Surasura is still bringing in or counting: soon (the minute's look)
   const KEPT = 40; // videos whose figures are kept (chrome.storage.session `stats`), the latest asked
+  // The popup's line asks again while Surasura still brings the video in or counts it (UKAI-FAST): soon at first — a
+  // count takes a second or two once the captions are in (AGAIN_SOON_MS); a transcript still downloading, at the
+  // score's own pace (AGAIN_DOWNLOAD_MS, src/delivery.js PENDING_EVERY) — then, past SOON_FOR_MS of waiting, every AGAIN_LATE_MS
+  const AGAIN_SOON_MS = 1000, AGAIN_DOWNLOAD_MS = 2000, AGAIN_LATE_MS = 10000, SOON_FOR_MS = 60000;
+  const againIn = (waited, pending) => (waited >= SOON_FOR_MS ? AGAIN_LATE_MS
+    : pending === 'counting' ? AGAIN_SOON_MS : AGAIN_DOWNLOAD_MS);
   // Surasura's *% known* bands (its app/theme.py STATUS; the rows' plain one is the ink)
   const BAND = { ok: '#7fcf9f', warn: '#e7bf72', plain: '#7d8aa2' };
   const BAND_INK = { ok: '#04060a', warn: '#04060a', plain: '#04060a' };
@@ -48,7 +54,21 @@
   const PENDING = {
     transcript: ['⏳ getting its transcript', 'Surasura is downloading its transcript. This line fills in once it\'s counted.'],
     counting: ['⏳ counting', 'In New arrivals: Surasura is counting its words. This line fills in once it\'s done.'],
+    held: ['⏳ on its way', 'Kept: it comes in by itself once YouTube\'s wait ends.'], // (v12, FRICTION-UKAI)
   };
+  // Surasura's `tier` (v12) -> its friendly name, as Surasura's window says it ('' for one Ukai doesn't know)
+  const TIER = { now: 'NOW', soon: 'Soon', goal: '6+ Months', graduated: '🏁 Finished', arrivals: '🆕 New arrivals' };
+  const tierName = (t) => (typeof t === 'string' && Object.prototype.hasOwnProperty.call(TIER, t) ? TIER[t] : '');
+  // the ✓'s ? (W8, ANTICIPATE e): where it is in Surasura, and its % when it came in when that moved
+  function where(s) {
+    const t = tierName(s.tier);
+    let w = (s.removed === true ? 'In Surasura\'s Removed' : 'In Surasura') + (t && s.removed !== true ? ' · ' + t : '');
+    const since = s.since;
+    if (since && typeof since.pct === 'number' && typeof since.day === 'string' && since.day && s.pct != null && since.pct !== s.pct) {
+      w += `\n${s.pct > since.pct ? '↑' : '↓'} ${since.pct}% → ${s.pct}% since ${since.day}`;
+    }
+    return w;
+  }
   // Surasura's `pending` when it is one Ukai knows, else null (kept briefly, and said, only then)
   const pendingOf = (s) => (s && typeof s.pending === 'string' && Object.prototype.hasOwnProperty.call(PENDING, s.pending)
     ? PENDING[s.pending] : null);
@@ -61,20 +81,24 @@
   // doing (its words instead of "— new"). An episode in New arrivals (`arrival`): its N new is New arrivals' estimate,
   // its words listed once it has a place in the order.
   function parts(s) {
-    const counted = s.pct != null && s.fresh !== false; // (not current: a dash, never the last figure as today's)
+    // (W2: the % is the plan's own per-file count, true with the plan stale too, as Surasura's row paints it; only
+    // *N new* waits for a Generate)
+    const counted = s.pct != null;
     const pct = counted ? s.pct + '%' : '—';
     const known = s.score === 'sentences' ? 'sentences known' : 'known';
     const wait = s.new == null && s.fresh !== false ? pendingOf(s) : null;
-    const bits = [wait ? wait[0] : `${s.new == null ? '—' : s.new} new`];
+    const finished = s.tier === 'graduated' && s.new == null; // (W1: Finished is never in the order: no *— new*)
+    const bits = [wait ? wait[0] : finished ? TIER.graduated : `${s.new == null ? '—' : s.new} new`];
     if (s.cards > 0) bits.push(`🃏 ${s.cards} card${s.cards === 1 ? '' : 's'}`);
     const young = s.young_words && s.young_words.length ? s.young_words.filter((w) => typeof w === 'string') : [];
     const fresh = newList(s);
     const lists = [];
     let hint;
     if (wait) hint = wait[1];
+    else if (finished) hint = LINE;
     else if (s.new == null) {
       hint = s.fresh === false ? 'Generate in Surasura to count its new words.'
-        : 'New words are counted for episodes in your learning order.'; // (Finished)
+        : 'New words are counted for episodes in your learning order.';
     }
     else if (s.arrival === true && !fresh.words.length) {
       hint = s.new ? `${s.new} if you start it next. Its words show once it's in your learning order.` : LINE;
@@ -89,7 +113,8 @@
     const cards = s.cards > 0 ? bits.slice(1).join(' · ') : '';
     return { pct, band: counted && BAND[s.band] ? s.band : 'plain', known, rest: bits.join(' · '), newBit: bits[0], lists, hint,
       lang: typeof s.language === 'string' ? s.language : '',
-      bare: !counted && s.new == null, cards, removed: s.removed === true, pending: wait ? wait[0] : '' }; // bare: nothing
+      bare: !counted && s.new == null, cards, removed: s.removed === true, pending: wait ? wait[0] : '',
+      finished, where: where(s) }; // bare: nothing
     // counted yet, the line says only that it's in Surasura (and `pending`, what it is doing); removed: in his Removed
     // (its figures still shown: a real watch brings it back)
   }
@@ -138,11 +163,16 @@
         : out(`— No ${name} captions`, 'muted', 'Surasura found no caption text for it.');
     }
     if (st === 'nocc') return out(`— No ${name} captions`, 'muted', `YouTube lists no ${name} captions for this video.`);
-    if (st === 'live') return out('— Live now: no captions to count yet', 'muted', 'Open Ukai again once the stream has ended.');
+    // (W14: the states below are asked again by themselves while the popup is open, `AGAIN`: no words that tell him to
+    // open Ukai again or press again)
+    if (st === 'live') return out('— Live now: no captions to count yet', 'muted', 'Its captions come once the stream has ended.');
     if (st === 'notrack') {
-      return out(`— Turn on ${name} subtitles to see how hard it is`, 'muted', 'Pick them in the player and let it play a few seconds, then open Ukai again.');
+      return out(`— Turn on ${name} subtitles to see how hard it is`, 'muted', 'Pick them in the player and let it play a few seconds.');
     }
-    if (st === 'captions') return out(`📊 Turn on ${name} captions to see how hard it is`, 'muted', 'Turn CC on in the player, then open Ukai again.');
+    // YouTube's wait (v12, kind 'held'): the same line as no captions, never its sentence (the risk box's ⏳ says it)
+    if (st === 'captions' || (st === 'refused' && r.kind === 'held')) {
+      return out(`📊 Turn on ${name} captions to see how hard it is`, 'muted', 'Turn CC on in the player.');
+    }
     if (st === 'refused' && r.kind === 'risk') {
       return out(`📊 Turn on ${name} captions to see how hard it is`, 'muted', 'Or tick the box: Surasura then fetches the captions\' text by itself.', { tick: true });
     }
@@ -150,15 +180,23 @@
       return out('📊 How hard is it?', '', r.why || 'Surasura fetched its day\'s captions by itself already: press to fetch this one\'s.', { press: true });
     }
     if (st === 'refused') return out('— ' + (r.why || 'Surasura said no'), 'muted', '');
-    if (st === 'offline') return out('⏳ Start Surasura to see how hard it is', 'muted', 'Ukai asks again when you open it with Surasura running.');
-    if (st === 'busy') return out('⏳ Surasura is busy: open Ukai again in a moment', 'muted', '');
-    if (st === 'late') return out('— No figure in a minute: open Ukai again', 'muted', 'Surasura was still counting or fetching it.');
+    if (st === 'offline') return out('⏳ Start Surasura to see how hard it is', 'muted', 'Ukai asks again by itself.');
+    if (st === 'busy') return out('⏳ Surasura is busy', 'muted', 'Ukai asks again by itself.');
+    if (st === 'late') return out('⏳ scoring…', 'muted', 'Surasura is still counting or fetching it.');
     return out('Not in Surasura', 'muted', '', { plain: true }); // an older Surasura, no pairing, a body it refused
   }
 
-  // The icon's mark: "72%" in its band's colour; nothing with no figure.
-  function badge(s) {
-    if (!s || !s.in_library || s.pct == null || s.fresh === false) return { text: '' };
+  // The score's states asked again by themselves while the popup stays open (W14), `AGAIN_MS` apart: what can change
+  // with nothing pressed (captions turned on, Surasura started, a count that ran long, YouTube's wait ending)
+  const AGAIN_MS = 5000;
+  const again = (r) => !!r && (['offline', 'busy', 'late', 'captions', 'notrack', 'live'].includes(r.status) ||
+    (r.status === 'refused' && r.kind === 'held'));
+
+  // The icon's mark: "72%" in its band's colour; nothing with no figure. A video in his Removed shows the % its popup
+  // line shows (W13); one not in Surasura, the score's kept % (`score`: GET /v1/score's answer, W3a) — never guessed.
+  function badge(s, score) {
+    if (s && !s.in_library && !s.removed && score && score.pct != null && score.fresh !== false) s = Object.assign({}, score, { in_library: true });
+    if (!s || !(s.in_library || s.removed) || s.pct == null) return { text: '' };
     const band = BAND[s.band] ? s.band : 'plain';
     return { text: s.pct + '%', color: BAND[band], ink: BAND_INK[band] };
   }
@@ -199,7 +237,7 @@
   // The badge setting (`badge` in chrome.storage.local): on unless turned off.
   const badgeOn = (local) => local.badge !== false;
 
-  const api = { TTL, PENDING_TTL, KEPT, BAND, videoOf, keyOf, parts, scoreParts, badge, kept, keep, drop, badgeOn };
+  const api = { TTL, PENDING_TTL, KEPT, AGAIN_SOON_MS, AGAIN_DOWNLOAD_MS, AGAIN_LATE_MS, againIn, BAND, TIER, tierName, where, videoOf, keyOf, parts, scoreParts, AGAIN_MS, again, badge, kept, keep, drop, badgeOn };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.UkaiStats = api;
 })(typeof self !== 'undefined' ? self : globalThis);

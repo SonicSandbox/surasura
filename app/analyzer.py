@@ -321,7 +321,11 @@ ENSURE_AUDIO_EXAMPLE = False
 #     use where the text says that verb's potential in its own dictionary form (眠れる 'can sleep', 行ける 'can go';
 #     phrases.as_potential; phrases.MATCHER_VERSION 11). Its other forms (眠れない) count as
 #     before. No SCHEMA_VERSION: the token store counts phrases again.
-ENGINE_REVISION = 72
+# 73: the grammar table's part (YARDSTICK): a Japanese Generate writes results/grammar_clear_ja.bin — each counted
+#     file's clear lines (the walk's Known sentences none of whose words is left to learn), one bit a sentence, in the
+#     study order, and the set-aside files; the window folds the JLPT grammar table (results/grammar_ja.json) from it
+#     off the Generate (`jlpt.refresh`). Every other output as before.
+ENGINE_REVISION = 73
 COVERAGE_SENTENCES_REV = 66    # the revision from which Coverage % counts sentences (a plan before it counted words)
 
 # Load Logic Settings from settings.json
@@ -8698,6 +8702,14 @@ def main():
             _file_words[0] = walked.words
         return walked
 
+    # The grammar table's part (YARDSTICK; option D): each counted file's clear lines, one bit a sentence
+    # (`jlpt.ClearLines`, written beside the list); the table is folded from them off the Generate (`jlpt.refresh`:
+    # the window's background step) — a Generate reads no kept grammar and finds none. Japanese, on the token store.
+    _grammar = None
+    if language == 'ja' and _store is not None:
+        from app import jlpt as _jlpt
+        _grammar = _jlpt.ClearLines()
+
     # --- AGGREGATION PASS ---
     for seq_idx, (file_path, label, weight, source_type) in enumerate(found_files, 1):
         _progress("Reading your files", seq_idx - 1, len(found_files))
@@ -8715,8 +8727,11 @@ def main():
             _cores.file(file_path, _table)
 
         file_total_words, file_known_words = walked.counted()
-        file_lines = walked.lines()   # *Known sentences*: its sentences holding a counted word (COMPREHENSION-1)
+        # *Known sentences*: its sentences holding a counted word (COMPREHENSION-1) — their numbers too for the grammar
+        file_counted_at = walked.counted_lines() if _grammar is not None else None
+        file_lines = walked.lines() if file_counted_at is None else len(file_counted_at)
         file_unclear = file_one = 0   # ... and of those, the ones with a word left to learn, and with exactly one
+        file_unclear_at = [] if _grammar is not None else None  # (those numbers, for the grammar table)
         file_counter = walked.counter()
         file_credits = Counter()                      # the words this file meets inside a rare compound
         file_phrases, file_bound = Counter(), Counter()   # its set phrases, and the uses its bound words give them
@@ -8790,6 +8805,8 @@ def main():
             # with an empty set (a name the switch left out, a piece, a phrase alone) is clear too.
             if unique_lrs:
                 file_unclear += 1
+                if file_unclear_at is not None:
+                    file_unclear_at.append(s_no)
                 if len(unique_lrs) == 1:
                     file_one += 1
                 if _cover_sets is not None:
@@ -9100,11 +9117,14 @@ def main():
             file_piece_cache[file_path] = file_pieces
         coverage = (file_known_words / file_total_words * 100) if file_total_words > 0 else 0
         file_ks.append((file_lines, file_lines - file_unclear, file_one))
+        file_row = _row_path(file_path, data_dir)
+        if _grammar is not None:
+            _grammar.file(file_path, file_row, seq_idx, len(walked), file_counted_at, file_unclear_at)
         if _cover_sets is not None:
             _cover_sets.end_file()
         file_stats.append({
             "File": os.path.basename(file_path),
-            "Path": _row_path(file_path, data_dir),
+            "Path": file_row,
             "Total Words": file_total_words,
             "Known Count": file_known_words,
             "Coverage (%)": round(coverage, 2),
@@ -9223,6 +9243,8 @@ def main():
     _phrase_row_of = {index: key for key, index in phrase_keys.items() if key in _listed_rows}
     _finished = sorted((a.rank, a.path, a.source_type) for a in aside_files(language, _library["schedule"])
                        if a.rank is not None)
+    if _grammar is not None:
+        _grammar.met = [_row_path(path, data_dir) for _rank, path, _type in _finished]  # the grammar met in what was watched
     _listed_held = [None]
 
     def _listed_kids():
@@ -10230,6 +10252,15 @@ def main():
     except Exception as e:
         # Never let this map interfere with a normal run.
         print(f"Warning: Could not write library frequency map: {e}")
+
+    # --- The grammar table's part (YARDSTICK; SPEC § 2.2, option D): each counted file's clear lines (where a grammar
+    # point would be the one new thing) and the set-aside files, for the table the window folds after this run (the
+    # Stats page's Grammar view: `jlpt.refresh` / `jlpt.grammar_now`). A separate file, never fatal. ---
+    if _grammar is not None:
+        try:
+            _grammar.write(os.path.join(RESULTS_DIR, _jlpt.CLEAR_FILE))
+        except Exception as e:
+            print(f"Warning: could not write the grammar table's lines: {e}")
 
     # --- Persist the token index (seed-for-free) so the word-selection preview is instant and
     # always fresh without re-tokenizing. Built from the per-file counts already computed this

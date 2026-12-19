@@ -68,9 +68,10 @@ from app.services import jobs as jobs_module
 
 BACKGROUND = frozenset({"indexer", "replan", "arrivals-ja", "arrivals-zh", "covers", "library-maintain",
                         "hato-update",        # Hato-UP: hato's own daily update (`services.hato_update`)
+                        "grammar",            # YARDSTICK: the grammar step after a Japanese Generate (`chores`)
                         "ytdlp-update"})      # YTDLP-AUTO: yt-dlp's weekly update (`youtube_downloader.auto_update`)
 HEAVY = frozenset({"generate", "mine", "indexer", "replan", "sentence-corpus", "library-maintain",
-                   "arrivals-ja", "arrivals-zh"})
+                   "arrivals-ja", "arrivals-zh", "grammar"})
 STEPWISE = frozenset({"arrivals-ja", "arrivals-zh"})   # heavy only while a step is in them (`working`): the arrivals
 #                                                       worker's job runs on through its idle minutes between estimates
 GENERATE = "generate"
@@ -95,7 +96,7 @@ TURN = "Waits its turn: {label} first"
 # FIRST-START: the whole re-read's stages and what waits for them (automatic work only; `indexer` goes first)
 FILES, LIST = "files", "list"
 REREAD_HOLDS = frozenset({"replan", "junban", "backfill", "anki-sync", "anki-backlog", "arrivals-ja", "arrivals-zh",
-                          "covers", "sentence-corpus", MINE})
+                          "covers", "sentence-corpus", "grammar", MINE})
 REREAD_WAIT = "Waits until your library is ready"   # PROVISIONAL (the learner's words)
 REREAD_ASK_MAX_S = 60.0         # after the boot, no indexer asked this long: none will come (its switch, an update)
 REREAD_GENERATE_ASK_S = 10.0    # after the indexer's end, no Generate asked this long: none will come (D29 off)

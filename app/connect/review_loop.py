@@ -241,7 +241,7 @@ def read(language, url, decks, fields, settings, known=None):
         swapped_now = {w for w, c, _n in words if move_of.get(c) == SWAP}
         back_cards = {w: c for w, c in _back_words(language, back)
                       if w not in swapped_now and _swap_record(cards, w, c)}
-        back_words = [w for w in back_cards if w not in loop_known]
+        back_words = [w for w in back_cards if w not in loop_known]    # vet: ok — one sync's few Known moves
         now = word_marks.states(language, loop_known + back_words, known=known) if loop_known or back_words else {}
         marks = [(w, None) for w in loop_known if now.get(w) in set_by[w]]
         cleared = {w for w in back_words if now.get(w) == "learning"}      # no move of the phone's: kept out of

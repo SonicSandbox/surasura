@@ -30,6 +30,19 @@
   const keyOf = (v) => v.site + ':' + v.id;
 
   const list = (words, more) => words.join(' · ') + (more ? ` · +${more} more` : '');
+  // The popup's list behind *N new ›* (UKAI-POPUP): {words: [[word, reading], …], more} — Surasura's `new_list` (every
+  // word with the reading its plan keys it by, the line's order; since 3.0.29), else an older one's `new_words`
+  // without readings. `a`: the stats answer, or the score's.
+  function newList(a) {
+    if (Array.isArray(a.new_list)) {
+      const words = a.new_list.filter((x) => Array.isArray(x) && typeof x[0] === 'string').map((x) => [x[0], typeof x[1] === 'string' ? x[1] : '']);
+      return { words, more: a.new_list_more > 0 ? a.new_list_more : 0 };
+    }
+    const words = Array.isArray(a.new_words) ? a.new_words.filter((w) => typeof w === 'string').map((w) => [w, '']) : [];
+    return { words, more: a.new_more > 0 ? a.new_more : 0 };
+  }
+  const NEW = '🆕 New', YOUNG = '🌱 Young';
+  const LINE = 'Surasura\'s figures for it, as its row shows them.'; // the episode line's ? (PROVISIONAL)
 
   // Surasura's `pending` (a video on its way in, its figures not counted yet) -> the line's words (PROVISIONAL)
   const PENDING = {
@@ -40,11 +53,13 @@
   const pendingOf = (s) => (s && typeof s.pending === 'string' && Object.prototype.hasOwnProperty.call(PENDING, s.pending)
     ? PENDING[s.pending] : null);
 
-  // The figures -> the line's parts: {pct, band, rest, hint}. `pct` "72%" (or "—" with no figure), `rest` the words after
-  // it, `hint` the ?'s words: the new words (the episode's most used first) and the young ones (cards still learned) —
-  // each its heading on a line, its words on the next, a blank line between the two (the bubble keeps line breaks).
-  // `pending`: what Surasura is still doing (its words instead of "— new"). An episode in New arrivals (`arrival`): its
-  // N new is New arrivals' estimate, its words listed once it has a place in the order.
+  // The figures -> the line's parts: {pct, band, rest, newBit, lists, hint}. `pct` "72%" (or "—" with no figure), `rest`
+  // the words after it (`newBit` its first, "48 new": the press when `lists` has words). `lists` the words behind the
+  // press (UKAI-POPUP): [{head, words: [[word, reading]], more}] — the new words (the episode's most used first) and
+  // the young ones (cards still learned), only once its *N new* is counted. `hint` the ?'s one line; while nothing is
+  // counted it says why (and names the young words, the bubble keeping line breaks). `pending`: what Surasura is still
+  // doing (its words instead of "— new"). An episode in New arrivals (`arrival`): its N new is New arrivals' estimate,
+  // its words listed once it has a place in the order.
   function parts(s) {
     const counted = s.pct != null && s.fresh !== false; // (not current: a dash, never the last figure as today's)
     const pct = counted ? s.pct + '%' : '—';
@@ -52,19 +67,28 @@
     const wait = s.new == null && s.fresh !== false ? pendingOf(s) : null;
     const bits = [wait ? wait[0] : `${s.new == null ? '—' : s.new} new`];
     if (s.cards > 0) bits.push(`🃏 ${s.cards} card${s.cards === 1 ? '' : 's'}`);
-    const blocks = [];
-    if (wait) blocks.push('🆕 New\n' + wait[1]);
+    const young = s.young_words && s.young_words.length ? s.young_words.filter((w) => typeof w === 'string') : [];
+    const fresh = newList(s);
+    const lists = [];
+    let hint;
+    if (wait) hint = wait[1];
     else if (s.new == null) {
-      blocks.push('🆕 New\n' + (s.fresh === false ? 'Generate in Surasura to count them.'
-        : 'Counted for episodes in your learning order.')); // (Finished)
+      hint = s.fresh === false ? 'Generate in Surasura to count its new words.'
+        : 'New words are counted for episodes in your learning order.'; // (Finished)
     }
-    else if (s.arrival === true && !s.new_words.length) {
-      blocks.push('🆕 New\n' + (s.new ? `${s.new} if you start it next. Its words show once it's in your learning order.` : 'none'));
+    else if (s.arrival === true && !fresh.words.length) {
+      hint = s.new ? `${s.new} if you start it next. Its words show once it's in your learning order.` : LINE;
     }
-    else blocks.push('🆕 New\n' + (s.new_words.length ? list(s.new_words, s.new_more) : 'none'));
-    if (s.young_words && s.young_words.length) blocks.push('🌱 Young\n' + list(s.young_words, s.young_more));
+    else hint = LINE;
+    // (the young words go behind the press beside the new ones: never alone behind "48 new ›"; else in the ?)
+    if (s.new != null && !wait && fresh.words.length) {
+      lists.push({ head: NEW, words: fresh.words, more: fresh.more });
+      if (young.length) lists.push({ head: YOUNG, words: young.map((w) => [w, '']), more: s.young_more > 0 ? s.young_more : 0 });
+    }
+    else if (young.length) hint += '\n\n' + YOUNG + '\n' + list(young, s.young_more);
     const cards = s.cards > 0 ? bits.slice(1).join(' · ') : '';
-    return { pct, band: counted && BAND[s.band] ? s.band : 'plain', known, rest: bits.join(' · '), hint: blocks.join('\n\n'),
+    return { pct, band: counted && BAND[s.band] ? s.band : 'plain', known, rest: bits.join(' · '), newBit: bits[0], lists, hint,
+      lang: typeof s.language === 'string' ? s.language : '',
       bare: !counted && s.new == null, cards, removed: s.removed === true, pending: wait ? wait[0] : '' }; // bare: nothing
     // counted yet, the line says only that it's in Surasura (and `pending`, what it is doing); removed: in his Removed
     // (its figures still shown: a real watch brings it back)
@@ -75,8 +99,8 @@
   // | offline | busy | late | unsupported | badtoken | rejected | unasked) or the popup's own: 'scoring', 'notrack'
   // (Netflix / Disney+: no track in the library's language), 'nocc' (YouTube lists no captions in it), 'live',
   // 'captions' (YouTube: none from the page or the player, and no download for it). `o`: {language, site}.
-  // -> {lead, pct, tail, band, cls, hint, study, press, tick, plain}: the line is lead + pct (in its band's colour) +
-  // tail; `study` ▶ can open; `press` the line is a 📊 press (past the day's automatic fetches); `tick` the risk tick
+  // -> {lead, pct, tail, band, cls, hint, study, press, tick, plain, newBit, lists}: the line is lead + pct (in its band's
+  // colour) + tail (with `lists`, lead's `newBit` is the press that shows them: `parts`'); `study` ▶ can open; `press` the line is a 📊 press (past the day's automatic fetches); `tick` the risk tick
   // is the way on (state ③); `plain` today's "Not in Surasura" (an older Surasura, no pairing). Words PROVISIONAL.
   const LANG_NAME = { ja: 'Japanese', zh: 'Chinese' };
   function scoreParts(r, o) {
@@ -84,7 +108,7 @@
     const name = LANG_NAME[o.language] || 'its language';
     const subs = o.site === 'youtube' ? 'captions' : 'subtitles';
     const out = (lead, cls, hint, more) => Object.assign({ lead, pct: '', tail: '', band: 'plain', cls: cls || '', hint: hint || '',
-      study: false, press: false, tick: false, plain: false }, more || {});
+      study: false, press: false, tick: false, plain: false, newBit: '', lists: [] }, more || {});
     const st = r && r.status;
     if (st === 'scoring' || st === 'pending') {
       return out('⏳ scoring…', 'muted', r.pending === 'transcript' ? `Surasura is fetching its ${name} captions' text, then counts its words against yours.`
@@ -101,13 +125,13 @@
       const lines = typeof a.lines === 'number' ? a.lines : null;
       const blocks = [(plan ? `If you watch it next: about ${a.new} word${a.new === 1 ? '' : 's'} you don't know yet.` : 'Generate in Surasura once to count its new words.') +
         (counted ? ` ${a.pct}% of its ${what} you know already.` : '')];
-      const words = Array.isArray(a.new_words) ? a.new_words.filter((w) => typeof w === 'string') : [];
-      if (plan && words.length) blocks.push(list(words, a.new_more > 0 ? a.new_more : 0));
+      const fresh = newList(a); // (its words: behind the *~N new ›* press, UKAI-POPUP)
       blocks.push((lines != null ? `From ${lines} line${lines === 1 ? '' : 's'}${sofar} of its ${a.asr === true ? 'automatic ' : ''}${name} ${subs}. ` : '') +
         'Nothing is added until you Send it.');
       return out(plan ? `📊 ~${a.new} new${sofar} · ` : '📊 ', '', blocks.join('\n\n'), {
         pct, tail: plan ? known : known + ' · — new', band: counted && BAND[a.band] ? a.band : 'plain',
-        study: plan && a.study === true });
+        study: plan && a.study === true, newBit: plan ? `~${a.new} new${sofar}` : '',
+        lists: plan && fresh.words.length ? [{ head: NEW, words: fresh.words, more: fresh.more }] : [], lang: o.language || '' });
     }
     if (st === 'none') {
       return r.none === 'no-words' ? out(`— No words to count in its ${subs}`, 'muted', 'Every line is music marks or no word at all.')

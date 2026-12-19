@@ -2,6 +2,8 @@
 // small ? beside it. The bubble shows on hover (after 380 ms; 60 ms when another showed just before), on keyboard focus,
 // and on a click / Enter / Space on the ?; leaving, a blur, a scroll or Esc hides it. Above its control, flipped below
 // at the top. Any element with `data-hint` gets the bubble (the gear too). UkaiHint.mark(text) makes the ?.
+// The popup is only as tall as its page and draws nothing past it: a bubble that would end below the page makes the
+// page that much taller while it shows (the browser grows the popup to it), and lets it go when it hides (UKAI-POPUP).
 (function (root) {
   const doc = root.document;
   if (!doc) return;
@@ -27,10 +29,13 @@
     const top = r.top - b.height - 6 >= 0 ? r.top - b.height - 6 : r.bottom + 6;
     bubble.style.left = left + 'px';
     bubble.style.top = top + 'px';
+    doc.body.style.minHeight = ''; // (measured without the last bubble's room: one ? to the next)
+    const need = Math.ceil(top + b.height + 6 + (root.scrollY || 0));
+    if (need > doc.documentElement.scrollHeight) doc.body.style.minHeight = need + 'px';
   }
   function hide() {
     clearTimeout(timer);
-    if (bubble && !bubble.hidden) { bubble.hidden = true; lastHide = Date.now(); }
+    if (bubble && !bubble.hidden) { bubble.hidden = true; lastHide = Date.now(); doc.body.style.minHeight = ''; }
     owner = null;
   }
   const target = (e) => (e.target && e.target.closest ? e.target.closest('[data-hint]') : null);

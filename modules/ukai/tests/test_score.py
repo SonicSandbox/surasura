@@ -97,12 +97,17 @@ def test_the_line_is_the_estimates_figures_the_words_most_used_first(held, langu
     assert got["study"] is True and got["fresh"] and got["why"] is None and got["lines"] == len(lines_of(language))
     assert held["worker"].asked[0][1] is True                           # pressed: before the tray's waiting asks
     assert held["get"]("netflix", "81234567") == got                    # kept for the GET
+    # UKAI-POPUP: the popup's list — every word with its reading, in the same order, the ten first
+    assert got["new_list"][:4] == [["w6", "r6"], ["w1", "r1"], ["w3", "r3"], ["w2", "r2"]]
+    assert len(got["new_list"]) == 14 and got["new_list_more"] == 0
+    assert [pair[0] for pair in got["new_list"][:stats.SHOWN]] == got["new_words"]
 
 
 def test_a_list_longer_than_the_count_is_trimmed_to_the_count_never_the_count_to_the_list(held):
     held["worker"] = Worker(estimate([["a", "a"], ["b", "b"], ["c", "c"]], [1, 2, 3], n_new=2))
     got = held["post"]("netflix", "1", body("ja"))
     assert got["new"] == 2 and got["new_words"] == ["c", "b"] and got["new_more"] == 0
+    assert got["new_list"] == [["c", "c"], ["b", "b"]] and got["new_list_more"] == 0
 
 
 def test_no_generate_yet_shows_the_percent_and_says_generate(held):
@@ -110,6 +115,7 @@ def test_no_generate_yet_shows_the_percent_and_says_generate(held):
     got = held["post"]("netflix", "1", body("ja"))
     assert got["new"] is None and got["pct"] == 90 and got["why"] == stats.NOT_COUNTED
     assert got["study"] is False and got["fresh"] is False and got["new_words"] == []
+    assert got["new_list"] == [] and got["new_list_more"] == 0
 
 
 def test_only_music_marks_counts_nothing_and_says_no_words(held):

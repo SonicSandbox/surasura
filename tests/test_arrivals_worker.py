@@ -463,6 +463,45 @@ sys.stdout.buffer.flush()
 """
 
 
+@pytest.mark.parametrize("case", list(SHOWS))
+def test_a_press_while_an_estimate_waits_its_turn_is_sent_at_once_not_at_the_next_look(library, case, monkeypatch):
+    """UKAI-FAST (measured: a press beside Connect's mining waited ~1 s): an automatic estimate waiting its turn naps
+    between the scheduler's looks (`gentle.STEP_LOOK_S`); a press asked meanwhile wakes it — sent and answered at
+    once, while the automatic one still waits. The real worker on a gentle PC with Connect's job live."""
+    from app.services import gentle, jobs
+    from app.services.arrivals import ArrivalsWorker
+    lib = library[case]
+    _client_env(monkeypatch, lib["root"])
+    monkeypatch.setattr(gentle, "STEP_LOOK_S", 5.0)     # (a look far apart: a press waiting for it shows)
+    monkeypatch.setattr(gentle, "SETTLE_S", 0.0)
+    registry = jobs.JobRegistry()
+    g = gentle.Gentle(registry, machine=lambda: (True, "8 logical CPUs"), load=type("Q", (), {"sample": lambda s: 0.0})(),
+                      log=lambda line: None).attach(watch=False)
+    g.ready()
+    client = ArrivalsWorker(registry, _language(case), args=_args(case))
+    got = queue.Queue()
+    try:
+        client.estimate(lib["paths"]["recap"], callback=got.put, pressed=True)      # the worker warm
+        assert "error" not in got.get(timeout=300)
+        mine = registry.record(jobs.CONNECT_KIND, "Connect: making cards")
+        held = queue.Queue()
+        client.estimate(lib["paths"]["late"], callback=held.put)                    # automatic: waits its turn
+        time.sleep(0.5)
+        assert held.empty()
+        began = time.monotonic()
+        client.estimate(lib["paths"]["late2"], callback=got.put, pressed=True)
+        answer = got.get(timeout=60)
+        took = time.monotonic() - began
+        assert "error" not in answer and answer["path"] == lib["paths"]["late2"]
+        assert took < 1.0, f"the press waited {took:.2f} s for the scheduler's next look"
+        assert mine.state == jobs.RUNNING
+        mine.finish(ok=True)
+    finally:
+        g.close()
+        client.stop()
+        registry.quit(timeout=30)
+
+
 @pytest.mark.parametrize("mode", ["idle", "crash"])
 def test_a_request_the_ending_worker_never_answered(tmp_path, mode):
     """Taken by a worker that ended as it idled: sent once more to a new one, which answers. Held by one that crashed:

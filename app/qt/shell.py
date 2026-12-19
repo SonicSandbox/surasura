@@ -266,6 +266,7 @@ class Services:
                                                            self.language, index=lambda: chores.index(force=True))
             chores.on_indexed(lambda _language: self.automation.recheck())     # IK-10: asked again after the indexer
             chores.on_indexed(self._known_moved)                                 # CARD-LEFT: the ✓'s known words
+            self.controller.on_end(chores.after_generate)       # YARDSTICK: the grammar step after a Japanese list
         if self.replan is None:
             from app.services import replan_host as replan_module
             self.replan = replan_module.Replan(self.registry, self.controller, self.settings, self.language,

@@ -491,7 +491,7 @@ def test_after_moves_the_journey_is_redrawn_from_the_plan_as_its_generate_writes
 # row shows is the Generate's.
 REDRAW_OWN = ["plan.json.gz", "plan_counts.bin", "run_signature.txt", "library_frequency.json", "sources.json",
               "word_stats.json", "file_words.json",
-              "grammar_ja.json"]    # (YARDSTICK: its counts no order moves; its ties and examples the Generate's order)
+              "grammar_clear_ja.bin"]   # (YARDSTICK: its clear lines no order moves; their order the Generate's)
 # word_stats.json's fields the order moves (the rest are the whole library's, or kept in the walk's order)
 WORD_STATS_ORDERS = ("score", "high_count", "low_count", "goal_count", "min_seq", "final_context_1", "final_src_1",
                      "final_context_2", "final_src_2", "final_context_3", "final_src_3")

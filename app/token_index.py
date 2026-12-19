@@ -2904,13 +2904,14 @@ class Store:
         return json.dumps([jlpt_data.OPENJLPT, _digest(jlpt_data.GRAMMAR_FORMS), self.get_meta("build_sig"),
                            _GRAMMAR_FORMAT])
 
-    def update_grammar(self, limit=None):
+    def update_grammar(self, limit=None, batch=None):
         """Find the JLPT grammar points in each counted and set-aside file's cached tokens (`jlpt.file_points`) and keep
         them in `grammar` beside its row — once a file while it reads the same (its stamp, and the state: the forms'
         table and the tokenizer's identity), so a change finds only the files it touched (YARDSTICK, SPEC § 6.3: ≈ 1.4 ms
-        a file, once; never inside a Generate's walk). Rows of files the store no longer holds go. The indexer's call,
-        after its reconcile; `limit` files a call at most (None: all). -> the files it read. Japanese only; a failure
-        leaves the rows as they were (never fatal)."""
+        a file, once; never inside a Generate's walk nor the indexer's: the background step after a Generate,
+        `jlpt.refresh`). Rows of files the store no longer holds go. `limit` files a call at most (None: all), kept
+        `batch` files a transaction (None: one) — a step stopped midway keeps what it found. -> the files it read.
+        Japanese only; a failure leaves the rows as they were from its batch on (never fatal)."""
         if self.language != "ja":
             return 0
         try:
@@ -2922,15 +2923,19 @@ class Store:
             gone = set(held) - {row[0] for row in files}
             if limit is not None:
                 todo = todo[:limit]
-            rows = []
-            for path, mtime, size in todo:
-                hits = jlpt.file_points([tokens for _text, tokens in self.file_tokens(path)])
-                rows.append((path, mtime, size, state, _grammar_blob(hits)))
-            if rows or gone:
+            if gone:
+                with self.conn:
+                    self.conn.executemany("DELETE FROM grammar WHERE path=?", [(path,) for path in gone])
+            done, step = 0, batch or max(len(todo), 1)
+            for at in range(0, len(todo), step):
+                rows = []
+                for path, mtime, size in todo[at:at + step]:
+                    hits = jlpt.file_points([tokens for _text, tokens in self.file_tokens(path)])
+                    rows.append((path, mtime, size, state, _grammar_blob(hits)))
                 with self.conn:
                     self.conn.executemany("INSERT OR REPLACE INTO grammar VALUES (?, ?, ?, ?, ?)", rows)
-                    self.conn.executemany("DELETE FROM grammar WHERE path=?", [(path,) for path in gone])
-            return len(rows)
+                done += len(rows)
+            return done
         except Exception as e:
             print(f"Warning: could not find the grammar points: {e}")
             return 0
@@ -2939,8 +2944,8 @@ class Store:
         """{path as asked: (points, offsets, lines)} — the grammar `update_grammar` kept for each of `paths` whose row is
         current (its stamp and state), as `_grammar_blob` keeps it: three uint32 arrays (point k's lines are
         `lines[offsets[k]:offsets[k + 1]]`, a sure line's top bit `GRAMMAR_SURE` set) — what Generate's tally reads, one
-        `frombuffer` a file. A file not found yet is left out (a Generate finds them first: `update_grammar` after its
-        reconcile, as the indexer does)."""
+        `frombuffer` a file. A file not found yet is left out (the table counts it unread until the background step
+        finds it: `jlpt.refresh`)."""
         np = _np()
         out = {}
         asked = {}
@@ -2971,7 +2976,8 @@ class Store:
 
     def grammar_missing(self):
         """Does a counted or set-aside file lack its current grammar row (a store from before YARDSTICK, a matcher or
-        tokenizer change)? `chores.index_needed` asks, so the indexer finds them (Japanese only; False on any error)."""
+        tokenizer change)? The window's start asks (`chores`' grammar check), so the background step finds them
+        (Japanese only; False on any error)."""
         if self.language != "ja":
             return False
         try:

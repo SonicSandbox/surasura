@@ -153,15 +153,37 @@ def _holding_indexer(run):
     return wrapper
 
 
-@without_cycle_collection
-@_holding_indexer
 def main():
     import argparse
     parser = argparse.ArgumentParser(description="Surasura background token indexer")
     parser.add_argument("--language", type=str, default="ja")
+    parser.add_argument("--grammar", action="store_true",
+                        help="the grammar step after a Japanese Generate (the window's `grammar` job)")
     args, _ = parser.parse_known_args()
-    language = args.language
+    return (_grammar if args.grammar else _index)(args.language)
 
+
+@without_cycle_collection
+def _grammar(language):
+    """YARDSTICK (option D): the window's background step after a Japanese Generate — each file's JLPT grammar found
+    once (the one-time fill: a batch a transaction, so a stop keeps its batches and the next step goes on), then the
+    Stats page's grammar table folded from the Generate's clear lines (`jlpt.refresh`). Never the indexer's lock (a
+    Generate's reconcile and the indexer are never held by it: the window stops it when a Generate is asked)."""
+    try:
+        from app import jlpt, settings_manager
+        filled, table = jlpt.refresh(language, settings_manager.load_settings())
+        if table is None:
+            print("Grammar: no Japanese list yet.")
+        else:
+            print(f"Grammar: {filled} files read for grammar; {len(table['points'])} points in your library"
+                  + (f", {table['unread']} files not read yet" if table.get("unread") else "") + ".")
+    except Exception as e:
+        print(f"Grammar: skipped ({e})")     # never fatal: the Grammar view says it is getting ready
+
+
+@without_cycle_collection
+@_holding_indexer
+def _index(language):
     try:
         from app import token_index
         from app import settings_manager
@@ -188,9 +210,6 @@ def main():
             store.reconcile(files, token_index.make_tokenizer(language, reinforce=reinforce, script=script),
                             build_signature=token_index.build_signature(language, reinforce, script),
                             data_dir=data_dir, progress=_progress_printer(), **more)
-            # YARDSTICK: each file's JLPT grammar points, found once a file here — never in a Generate's walk — and
-            # summed by the next Generate (the Stats page's Grammar view). Japanese only; never fatal.
-            store.update_grammar()
             # HOURS-REAL: the lengths a store from before lacks, a batch a transaction (each short: a Generate waiting
             # on the store's write lock waits for one batch at most); the level's hours count those at Minutes per
             # file meanwhile, so the readout moves to the real number as they fill.

@@ -317,10 +317,10 @@ ENSURE_AUDIO_EXAMPLE = False
 #     SCHEMA_VERSION 45. Also 71 (the same release): a set phrase said in a potential or ra-nuki form is named by
 #     its dictionary form (phrases.spellings: 顔を出せなかった is 顔を出す, never 顔を出せる — the list's spelling and
 #     Connect's card front; phrases.MATCHER_VERSION 10).
-# 72: the grammar table (YARDSTICK): a Japanese Generate writes results/grammar_ja.json — each JLPT grammar point the
-#     counted files hold (the token store's kept grammar, found once a file), its clear lines (the walk's Known
-#     sentences), files, first file in the study order and an example line; the set-aside files' points as met.
-#     Every other output as before.
+# 72: the grammar table's part (YARDSTICK): a Japanese Generate writes results/grammar_clear_ja.bin — each counted
+#     file's clear lines (the walk's Known sentences none of whose words is left to learn), one bit a sentence, in the
+#     study order, and the set-aside files; the window folds the JLPT grammar table (results/grammar_ja.json) from it
+#     off the Generate (`jlpt.refresh`). Every other output as before.
 ENGINE_REVISION = 72
 COVERAGE_SENTENCES_REV = 66    # the revision from which Coverage % counts sentences (a plan before it counted words)
 
@@ -8163,9 +8163,6 @@ def main():
                              build_signature=_token_index.build_signature(language, args.reinforce, script,
                                                                           settings=_settings),
                              data_dir=data_dir, settings=_settings, **_more)
-            # YARDSTICK: the JLPT grammar of a file the indexer hasn't read yet, found here once (as it would be
-            # there: `update_grammar` keeps it a file) — the grammar table below then counts every file. Japanese only.
-            _store.update_grammar()
         except Exception as e:
             print(f"Warning: token store reconcile failed; using direct tokenization: {e}")
             try:
@@ -8694,12 +8691,13 @@ def main():
             _file_words[0] = walked.words
         return walked
 
-    # The grammar table (YARDSTICK): each counted file's kept JLPT grammar met against the lines the walk leaves clear
-    # (`jlpt.GrammarTally`, written beside the list). Japanese runs on the token store only.
+    # The grammar table's part (YARDSTICK; option D): each counted file's clear lines, one bit a sentence
+    # (`jlpt.ClearLines`, written beside the list); the table is folded from them off the Generate (`jlpt.refresh`:
+    # the window's background step) — a Generate reads no kept grammar and finds none. Japanese, on the token store.
     _grammar = None
     if language == 'ja' and _store is not None:
         from app import jlpt as _jlpt
-        _grammar = _jlpt.GrammarTally(_store)
+        _grammar = _jlpt.ClearLines()
 
     # --- AGGREGATION PASS ---
     for seq_idx, (file_path, label, weight, source_type) in enumerate(found_files, 1):
@@ -9108,13 +9106,14 @@ def main():
             file_piece_cache[file_path] = file_pieces
         coverage = (file_known_words / file_total_words * 100) if file_total_words > 0 else 0
         file_ks.append((file_lines, file_lines - file_unclear, file_one))
+        file_row = _row_path(file_path, data_dir)
         if _grammar is not None:
-            _grammar.file(file_path, seq_idx, len(walked), file_counted_at, file_unclear_at)
+            _grammar.file(file_path, file_row, seq_idx, len(walked), file_counted_at, file_unclear_at)
         if _cover_sets is not None:
             _cover_sets.end_file()
         file_stats.append({
             "File": os.path.basename(file_path),
-            "Path": _row_path(file_path, data_dir),
+            "Path": file_row,
             "Total Words": file_total_words,
             "Known Count": file_known_words,
             "Coverage (%)": round(coverage, 2),
@@ -9234,10 +9233,7 @@ def main():
     _finished = sorted((a.rank, a.path, a.source_type) for a in aside_files(language, _library["schedule"])
                        if a.rank is not None)
     if _grammar is not None:
-        try:
-            _grammar.met(path for _rank, path, _type in _finished)     # the grammar met in what was watched
-        except Exception as e:
-            print(f"Warning: could not read the grammar of what you watched: {e}")
+        _grammar.met = [path for _rank, path, _type in _finished]       # the grammar met in what was watched
     _listed_held = [None]
 
     def _listed_kids():
@@ -10246,17 +10242,14 @@ def main():
         # Never let this map interfere with a normal run.
         print(f"Warning: Could not write library frequency map: {e}")
 
-    # --- The grammar table (YARDSTICK; SPEC § 2.2): the JLPT grammar points the counted files hold, each one's clear
-    # lines (where it is the one new thing), its first file in the study order and an example line; the set-aside
-    # files' points as met. Read by the Stats page's Grammar view. A separate file, never fatal. ---
+    # --- The grammar table's part (YARDSTICK; SPEC § 2.2, option D): each counted file's clear lines (where a grammar
+    # point would be the one new thing) and the set-aside files, for the table the window folds after this run (the
+    # Stats page's Grammar view: `jlpt.refresh` / `jlpt.grammar_now`). A separate file, never fatal. ---
     if _grammar is not None:
         try:
-            _gt = _grammar.write(os.path.join(RESULTS_DIR, _jlpt.GRAMMAR_FILE), _settings,
-                                 lambda path: _row_path(path, data_dir))
-            print(f"Saved the grammar table ({len(_gt['points'])} points in your library"
-                  + (f", {_gt['unread']} files not read for grammar yet" if _gt["unread"] else "") + ").")
+            _grammar.write(os.path.join(RESULTS_DIR, _jlpt.CLEAR_FILE))
         except Exception as e:
-            print(f"Warning: could not write the grammar table: {e}")
+            print(f"Warning: could not write the grammar table's lines: {e}")
 
     # --- Persist the token index (seed-for-free) so the word-selection preview is instant and
     # always fresh without re-tokenizing. Built from the per-file counts already computed this

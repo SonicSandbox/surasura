@@ -2,7 +2,7 @@
 § B–C): the tile's five bars again as the level switch, then two views — **Words**, the level's word grid (lit =
 known · ringed = in your library, not known yet, the study order's first meeting first · dim = not in your library),
 filter chips with their counts, the words Surasura can't count yet in the fold; **〜 Grammar**, the grammar points the
-last Generate found in your content (`results/grammar_ja.json`, `jlpt.read_grammar`): waiting ones ranked by the
+last Generate found in your content (`results/grammar_ja.json`, `jlpt.grammar_now`): waiting ones ranked by the
 lines each unlocks (your Known sentences that hold it), each with a line of your own and the grammar marked in it;
 Met (watched or finished content, and points you marked) and the rest folded. ✓ *I know this* writes through
 `grammar_marks` (the toast's Undo takes it back); nothing else here writes.
@@ -32,7 +32,10 @@ def _detail(language, settings):
     from app.services import grammar_marks
     got = jlpt.read(language, settings)
     first = jlpt.first_files(language) if got is not None else {}
-    return {"read": got, "first": first, "grammar": jlpt.read_grammar(get_user_file("results")),
+    # the table, folded here at once when the last Generate's lines are newer than it (option D: its background
+    # step hasn't run yet) — read only, on this worker
+    grammar = jlpt.grammar_now(settings or {}, get_user_file("results")) if language == "ja" else None
+    return {"read": got, "first": first, "grammar": grammar,
             "known_points": set(grammar_marks.known(language))}
 
 

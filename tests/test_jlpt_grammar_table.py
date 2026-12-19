@@ -1,4 +1,5 @@
-"""YARDSTICK: Generate's grammar table (`results/grammar_ja.json`, `app/jlpt.py` `GrammarTally`) — each JLPT grammar
+"""YARDSTICK: the grammar table (`results/grammar_ja.json`, `app/jlpt.py` `GrammarTally`), folded off the Generate
+from the clear lines it writes (`results/grammar_clear_ja.bin`, `ClearLines`; option D) — each JLPT grammar
 point the counted files hold, its lines, its **clear** lines (the walk's *Known sentences*: the lines where the point
 is the one new thing), its files, its first file in the study order, an example line; the set-aside files' points
 as met. On real Japanese: the bundled samples split into two shows (test_generate_watched's library) and an episode
@@ -29,18 +30,25 @@ def test_a_generate_writes_each_points_lines_files_and_first_file_as_the_store_k
     # The oracle is the token store's own kept grammar, file by file in the study order (the progressive list's
     # order of first meeting): every line of a point summed once, its files counted once, its first file the
     # earliest; the clear lines never more than its lines; an example a sure line of the point, its text the store's.
+    # Option D: the Generate itself finds no grammar and writes no table — only its clear lines; the background step
+    # (`jlpt.refresh`) fills the store's grammar once and folds the table from them.
     root = os.environ["SURASURA_TEST_ROOT"]
     _store, paths, _ids = _shows("ja")
     _list, said = _generate(root, "ja", said=True)
-    assert os.path.exists(os.path.join(root, "results", jlpt.GRAMMAR_FILE)), said[-3000:]
-    got = _table(root)
-    assert got["version"] == jlpt.GRAMMAR_VERSION and got["unread"] == 0
-    tokens = ti.open_store("ja", os.path.join(root, "index", "token_store_ja.db"))    # the child's (conftest
-    #                                                                                     points this process elsewhere)
+    results = os.path.join(root, "results")
+    assert os.path.exists(os.path.join(results, jlpt.CLEAR_FILE)), said[-3000:]
+    assert not os.path.exists(os.path.join(results, jlpt.GRAMMAR_FILE)), "the table is folded off the Generate"
+    db = os.path.join(root, "index", "token_store_ja.db")     # the child's (conftest points this process elsewhere)
+    tokens = ti.open_store("ja", db)
     try:
         order = _study_order(root, paths)
+        assert tokens.grammar_hits(order) == {}, "a Generate finds no grammar (never on the way to a fresh list)"
+        filled, got = jlpt.refresh("ja", {}, results, store=tokens)
+        assert filled == len(order) and got == _table(root)
+        assert got["version"] == jlpt.GRAMMAR_VERSION and got["unread"] == 0
+        assert jlpt.refresh("ja", {}, results, store=tokens) == (0, got), "a current table: nothing again"
         hits = tokens.grammar_hits(order)
-        assert set(hits) == set(order), "the Generate found every file's grammar (none left to the indexer)"
+        assert set(hits) == set(order), "the step found every file's grammar"
         every = jlpt.points()
         want = {}
         for place, path in enumerate(order, 1):
@@ -168,7 +176,9 @@ def test_a_chinese_generate_writes_no_grammar_table():
     _shows("zh")
     _generate(root, "zh")
     assert not os.path.exists(os.path.join(root, "results", jlpt.GRAMMAR_FILE))
+    assert not os.path.exists(os.path.join(root, "results", jlpt.CLEAR_FILE))
     assert jlpt.read_grammar(os.path.join(root, "results")) is None
+    assert jlpt.refresh("zh", {}, os.path.join(root, "results")) == (0, None)
 
 
 def test_a_store_that_cant_read_its_kept_grammar_counts_the_files_unread_and_never_stops_a_generate():

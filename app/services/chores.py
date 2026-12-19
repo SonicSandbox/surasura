@@ -54,6 +54,14 @@ MAINTAIN_LABEL = "Tidying your library"
 WHY_INDEX = "Files in your library changed since Surasura last read them"
 WHY_MAINTAIN = "Your library changed: Surasura keeps its own record of it tidy"
 LOG_NAME = "indexer-window.log"
+# YARDSTICK (option D, the lead's ruling 2026-12-18): the grammar step after a Japanese Generate — the one-time grammar
+# fill, then the Stats page's grammar table folded from the Generate's clear lines (`jlpt.refresh`) — a `grammar` job
+# (below normal priority; never beside a Generate: a Generate asked stops it, and it goes on from its last batch next
+# time). The start looks once more GRAMMAR_AT on (a step a quit cut short, a fill an update left).
+GRAMMAR_AT = 30.0
+GRAMMAR_LABEL = "Finding the grammar in your library"      # PROVISIONAL (the bar's words)
+WHY_GRAMMAR = "A new list: Surasura finds its JLPT grammar for the Stats page"
+GRAMMAR_LOG = "grammar-window.log"
 
 State = namedtuple("State", "notice koe_port seq")
 
@@ -77,8 +85,7 @@ def index_needed(language, script):
             return bool(store.needs_reconcile(files, **more)
                         or store.get_meta("build_sig") != token_index.build_signature(language, script=script)
                         or store.get_cached_known(token_index.known_signature(known_file, script)) is None
-                        or store.lengths_missing()      # HOURS-REAL: a store from before: the indexer's back-fill
-                        or store.grammar_missing())     # YARDSTICK: each file's JLPT grammar, found once a file
+                        or store.lengths_missing())     # HOURS-REAL: a store from before: the indexer's back-fill
         finally:
             store.close()
     except Exception:
@@ -142,6 +149,12 @@ class Chores:
         self._state = State(None, None, 0)
         self._subscribers = []
         self._indexed = []
+        self._grammar_job = None        # the grammar step's job while it is live (`grammar`)
+        self._grammar_proc = None
+        self._grammar_again = False     # asked while one was live: once more at its end
+        subscribe = getattr(registry, "subscribe", None)
+        if subscribe is not None:
+            subscribe(self._yield_grammar)
 
     # --- reading ------------------------------------------------------------------------------------------------ #
     def index_log(self):
@@ -183,6 +196,7 @@ class Chores:
         self._later(ARRIVALS_AT, lambda: self.worker.put(self._arrivals))
         self._later(WARM_AT, lambda: self.worker.put(self._prepare_preview))
         self._later(HATO_AT, self._hato_update)
+        self._later(GRAMMAR_AT, lambda: self.worker.put(self._grammar_check))
 
     def activated(self):
         """The window came back into focus: the indexer (2 s throttle), the store's helper (2 s after the last)."""
@@ -392,6 +406,120 @@ class Chores:
                 proc.terminate()
             except Exception as e:
                 print(f"Chores: the indexer couldn't be stopped: {e}")
+
+    # --- the grammar step (YARDSTICK, option D) --------------------------------------------------------------------- #
+    def after_generate(self, run, outcome):
+        """The Generate controller's `on_end`: a Japanese Generate that wrote its list → the grammar step."""
+        if outcome == "current" and getattr(run, "language", None) == "ja":
+            self.grammar("ja")
+
+    def grammar(self, language=None):
+        """The grammar step as an automatic `grammar` job (`jlpt.refresh` in a child: `indexer_command` + `--grammar`).
+        None when asked, else why not ("off": not Japanese or no automatic children; "busy": one is live — it runs
+        once more at its end)."""
+        language = language or self.language
+        if language != "ja" or os.environ.get("SURASURA_NO_AUTOINDEX"):
+            return "off"
+        from app.services import causes
+        with self._lock:
+            if self._closed:
+                return "closed"
+            if self._grammar_job is not None and self._grammar_job.state in jobs_module.LIVE:
+                self._grammar_again = True
+                return "busy"
+            self._grammar_again = False
+            self._grammar_job = self.registry.submit(
+                "grammar", GRAMMAR_LABEL, automatic=True, on_quit="cancel",
+                start=lambda job: threading.Thread(target=self._run_grammar, args=(job, language),
+                                                   name="chores-grammar", daemon=True).start(),
+                cancel=self._cancel_grammar, cause=causes.Cause(WHY_GRAMMAR, time.time(), "generate"))
+        return None
+
+    def _yield_grammar(self, snapshot):
+        """(The registry's listener.) A Generate asked: the grammar step stops (it goes on from its last batch after)."""
+        with self._lock:
+            job = self._grammar_job
+        if job is None or job.state not in jobs_module.LIVE or job.cancelled:
+            return
+        if any(view.kind == "generate" and view.state in jobs_module.LIVE for view in snapshot):
+            job.cancel()
+
+    def _grammar_check(self):
+        """(The worker, GRAMMAR_AT after the start.) A Japanese store with a file's grammar not found yet, or a table
+        older than the last Generate's clear lines (a step a quit or a Generate cut short) → the step."""
+        if self.language != "ja" or self._closed:
+            return
+        try:
+            from app import jlpt, settings_manager, token_index
+            from app.path_utils import get_user_file
+            results = get_user_file("results")
+            clear = jlpt.read_clear(results)
+            if clear is None:
+                return                          # no Japanese list yet: its Generate asks
+            table = jlpt.read_grammar(results)
+            need = not jlpt.current(table, clear, settings_manager.load_settings()) or bool(table.get("unread"))
+            if not need:
+                store = token_index.open_reader("ja")
+                if store is not None:
+                    try:
+                        need = store.grammar_missing()
+                    finally:
+                        store.close()
+        except Exception as e:
+            print(f"Chores: the grammar check failed: {e}")
+            return
+        if need:
+            self.grammar("ja")
+
+    def _run_grammar(self, job, language):
+        """(The job's thread.) The grammar step as a child process, below normal priority, to its end."""
+        returncode, message, log = None, None, None
+        try:
+            from app.path_utils import build_subprocess_env, is_frozen
+            env = build_subprocess_env(is_frozen())
+            if self._log_folder:
+                os.makedirs(self._log_folder, exist_ok=True)
+                log = open(os.path.join(self._log_folder, GRAMMAR_LOG), "w", encoding="utf-8")
+            flags = 0x08000000 if sys.platform == "win32" else 0          # CREATE_NO_WINDOW
+            from app.connect.power import popen_below_normal
+            proc = popen_below_normal(indexer_command(language) + ["--grammar"], popen=self._popen,
+                                      stdin=subprocess.DEVNULL, stdout=log if log is not None else subprocess.DEVNULL,
+                                      stderr=subprocess.STDOUT, env=env, creationflags=flags)
+            from app.connect.anki_miner import _bind
+            _bind(proc)                     # ends with the window however it ends
+            with self._lock:
+                self._grammar_proc = proc
+                stop = job.cancelled
+            job.started_process(getattr(proc, "pid", None))
+            if stop:
+                proc.terminate()
+            returncode = proc.wait()
+        except Exception as e:
+            message = f"The grammar step couldn't be started: {e}"
+            print(message)
+        finally:
+            if log is not None:
+                log.close()
+            with self._lock:
+                self._grammar_proc = None
+                again = self._grammar_again and not job.cancelled and not self._closed
+                self._grammar_again = False
+            if returncode not in (0, None) and message is None and not job.cancelled:
+                message = f"The grammar step ended (exit code {returncode})"
+            job.finish(ok=returncode == 0 or job.cancelled, message=message, cancelled=job.cancelled)
+        if again:
+            self.grammar(language)
+
+    def _cancel_grammar(self, job):
+        """The registry's cancel (a Generate asked, a quit): the child stopped; its batches found so far are kept."""
+        with self._lock:
+            proc = self._grammar_proc
+            self._grammar_again = False
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except Exception as e:
+                print(f"Chores: the grammar step couldn't be stopped: {e}")
 
     # --- inside: the other chores (the worker) ------------------------------------------------------------------- #
     def _install_note(self):

@@ -366,15 +366,108 @@ def file_points(sentences):
 
 # --- Generate's grammar table (SPEC § 2.2, § 3: `results/grammar_ja.json`) --------------------------------------- #
 GRAMMAR_FILE = "grammar_ja.json"
-GRAMMAR_VERSION = 1
+GRAMMAR_VERSION = 2     # 2: folded off the Generate from its clear lines (`clear`: their file's digest; `range`)
+CLEAR_FILE = "grammar_clear_ja.bin"     # the Generate's part: each counted file's clear lines, one bit a sentence
+_CLEAR_MAGIC = b"SURASURA-CLEAR 1\n"
 BASICS = 0.05           # a point on more than this share of the library's lines is a basic (its folded row)
 EXAMPLES = 6            # candidate example lines a point keeps: one a file, the study order's first files
 _BATCH = 256            # counted files whose kept grammar is read in one store query
 
 
+def _np():
+    """numpy, at first use only (the token store's door to it: `token_index._np`)."""
+    from app import token_index
+    return token_index._np()
+
+
+def clear_bits(sentences, counted, unclear):
+    """A file's clear lines as `ClearLines` keeps them: one bit a sentence, set where the walk counted a word and left
+    none to learn (`counted` − `unclear`), `np.packbits`' order (bytes)."""
+    np = _np()
+    bits = np.zeros((sentences + 7) // 8 * 8, dtype=bool)
+    counted = np.asarray(counted, dtype=np.int64)
+    bits[counted[counted < sentences]] = True
+    unclear = np.asarray(unclear, dtype=np.int64)
+    bits[unclear[unclear < sentences]] = False
+    return np.packbits(bits).tobytes()
+
+
+class ClearLines:
+    """The Generate's part of the grammar table (option D, the lead's ruling 2026-12-18 19:2x): each counted file's
+    **clear** lines (the walk's *Known sentences* none of whose words is left to learn) as one bit a sentence, in the
+    study order, and the set-aside files' paths — written beside the list (`write`: `CLEAR_FILE`, temp + replace), a
+    few numpy steps a batch of files (≈ 1 bit a sentence: lib20k ≈ 1 MB). The table itself is folded from it OFF the
+    Generate (`refresh`: the window's background step after it, or the Grammar view's first open), so a Generate reads
+    no kept grammar and finds none. The same input writes the same bytes (the plan-file hash list)."""
+
+    def __init__(self):
+        self.files = []         # [path, its row path (`Source Path`), study place, sentences]
+        self.pending = []       # (sentences, counted, unclear) not packed yet
+        self.chunks = []        # packed bits, a batch at a time
+        self.met = []           # the set-aside files' paths
+
+    def file(self, path, rel, place, sentences, counted, unclear):
+        """One counted file as the walk passed it (as `GrammarTally.file`), named `rel` as the run's rows name it."""
+        self.files.append([path, rel, place, sentences])
+        self.pending.append((sentences, counted, unclear))
+        if len(self.pending) >= _BATCH:
+            self._pack()
+
+    def _pack(self):
+        if not self.pending:
+            return
+        np = _np()
+        sizes = np.array([b[0] for b in self.pending], dtype=np.int64)
+        room = (sizes + 7) // 8 * 8                                     # a file's bits end on a byte
+        base = np.cumsum(room) - room
+        bits = np.zeros(int(room.sum()), dtype=bool)
+        for at, want in ((1, True), (2, False)):                       # counted, then the unclear taken out
+            lens = [len(b[at]) for b in self.pending]
+            got = np.fromiter(chain.from_iterable(b[at] for b in self.pending), dtype=np.int64, count=sum(lens))
+            keep = got < np.repeat(sizes, lens)                         # (a line past the file's count: never clear)
+            bits[(got + np.repeat(base, lens))[keep]] = want
+        self.chunks.append(np.packbits(bits).tobytes())
+        self.pending = []
+
+    def write(self, path):
+        """The file at `path` (temp + replace): a magic line, the head's length, its JSON (lines, files, met), the
+        bits."""
+        import json
+        self._pack()
+        head = json.dumps({"version": 1, "lines": sum(f[3] for f in self.files), "files": self.files,
+                           "met": self.met}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        with open(path + ".tmp", "wb") as f:
+            f.write(_CLEAR_MAGIC + b"%d\n" % len(head) + head)
+            for chunk in self.chunks:
+                f.write(chunk)
+        os.replace(path + ".tmp", path)
+        return len(self.files)
+
+
+def read_clear(results_dir):
+    """The last Japanese Generate's clear lines (`ClearLines.write`): (head, bits, digest) — the digest names these
+    bytes (the table folded from them carries it) — or None (none, another format, damaged)."""
+    import hashlib
+    import json
+    try:
+        with open(os.path.join(results_dir, CLEAR_FILE), "rb") as f:
+            data = f.read()
+        if not data.startswith(_CLEAR_MAGIC):
+            return None
+        at = data.index(b"\n", len(_CLEAR_MAGIC))
+        size = int(data[len(_CLEAR_MAGIC):at])
+        head = json.loads(data[at + 1:at + 1 + size])
+        bits = data[at + 1 + size:]
+        if head.get("version") != 1 or sum((f[3] + 7) // 8 for f in head["files"]) != len(bits):
+            return None
+        return head, bits, hashlib.blake2b(data, digest_size=16).hexdigest()
+    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
+        return None
+
+
 class GrammarTally:
-    """Generate's grammar table, summed as the aggregation walk passes each counted file (`file`, in the study order):
-    the file's kept grammar (`Store.grammar_hits`, found once a file by `Store.update_grammar`) read a batch of files at
+    """The grammar table, summed over the counted files in the study order (`refresh` feeds it a Generate's clear
+    lines, `file_bits`; `file` takes a walk's numbers): the file's kept grammar (`Store.grammar_hits`, found once a file by `Store.update_grammar`) read a batch of files at
     a time and folded into one row a point — its lines, its **clear** lines (the walk's *Known sentences*: holding a
     counted word, none left to learn — the lines where the point is the one new thing), its files, the study order's
     first file holding it and a few sure lines to choose its example from. The set-aside files (watched, Finished)
@@ -384,7 +477,7 @@ class GrammarTally:
 
     def __init__(self, store):
         self.store = store
-        self.pending = []       # [(path, study place, sentences, counted lines, unclear lines)]
+        self.pending = []       # [(path, study place, sentences, its clear lines' bits — `clear_bits`)]
         self.sums = None        # per point: lines, clear, files, first place, examples kept — numpy, at the first fold
         self.examples = {}      # point index -> [clear sure (path, line)], the study order's first files, EXAMPLES at most
         self.sure = {}          # point index -> [sure (path, line)], the same way (the example when it has no clear one)
@@ -395,9 +488,13 @@ class GrammarTally:
     def file(self, path, place, sentences, counted, unclear):
         """One counted file as the walk passed it: its `sentences` (all), `counted` (`WalkFile.counted_lines`) and
         `unclear` (the sentence numbers the walk left with a word to learn, ascending)."""
+        self.file_bits(path, place, sentences, clear_bits(sentences, counted, unclear))
+
+    def file_bits(self, path, place, sentences, bits):
+        """One counted file, its clear lines as `ClearLines` kept them (`clear_bits`' bytes)."""
         self.lines += sentences
         self.files += 1
-        self.pending.append((path, place, sentences, counted, unclear))
+        self.pending.append((path, place, sentences, bits))
         if len(self.pending) >= _BATCH:
             self.flush()
 
@@ -414,12 +511,12 @@ class GrammarTally:
             print(f"Warning: could not read the kept grammar: {e}")
             kept = {}
         batch = []
-        for path, place, sentences, counted, unclear in self.pending:
+        for path, place, sentences, bits in self.pending:
             found = kept.get(path)
             if found is None:
                 self.unread += 1            # not found yet (a store that couldn't be read for it): counted next time
             elif len(found[0]):
-                batch.append((path, place, sentences, counted, unclear, found))
+                batch.append((path, place, sentences, bits, None, found))
         self.pending = []
         if batch:
             try:
@@ -438,7 +535,7 @@ class GrammarTally:
         paths = [b[0] for b in batch]
         k = np.array([len(b[5][0]) for b in batch])                     # each file's points
         m = np.array([len(b[5][2]) for b in batch])                     # ... and their lines
-        n = np.array([b[2] for b in batch], dtype=np.int32)             # ... and its sentences
+        n = np.array([b[2] for b in batch], dtype=np.int64)             # ... and its sentences
         pts = np.concatenate([b[5][0] for b in batch]).astype(np.intp)
         vals = np.concatenate([b[5][2] for b in batch])
         lines = (vals & (GRAMMAR_SURE - 1)).astype(np.int32)
@@ -447,15 +544,12 @@ class GrammarTally:
                   + np.repeat(np.cumsum(m) - m, k))                    # each segment's first line in `lines`
         ends = np.append(starts[1:], len(vals))
         last = np.maximum.reduceat(lines[ends - 1], np.cumsum(k) - k)  # each file's last point line (a segment's last
-        n = np.maximum(n, last + 1)                                     # is its highest): a line past the walk's own
-        base = np.cumsum(n) - n                                         # count lands in the file's never-clear room
-        total = int(n.sum())
-        clear = np.zeros(total, dtype=bool)                             # clear = counted − unclear
-        clear[np.concatenate([np.asarray(b[3], dtype=np.int32) for b in batch])
-              + np.repeat(base, [len(b[3]) for b in batch])] = True
-        n_unclear = [len(b[4]) for b in batch]
-        unclear = np.fromiter(chain.from_iterable(b[4] for b in batch), dtype=np.int32, count=sum(n_unclear))
-        clear[unclear + np.repeat(base, n_unclear)] = False
+        nbits = np.array([len(b[3]) * 8 for b in batch], dtype=np.int64)    # is its highest): a line past the walk's
+        n = np.maximum(np.maximum(n, nbits), last + 1)                  # own count lands in the file's never-clear room
+        base = np.cumsum(n) - n
+        clear = np.zeros(int(n.sum()), dtype=bool)                      # clear = counted − unclear: the file's bits
+        bits = np.unpackbits(np.frombuffer(b"".join(b[3] for b in batch), dtype=np.uint8)).astype(bool)
+        clear[np.arange(len(bits)) + np.repeat(base - (np.cumsum(nbits) - nbits), nbits)] = bits
         hit = clear[lines + np.repeat(base, m)]
         seg_lines = ends - starts
         lines_at, clear_at, files_at, first_at, ex_at, sure_at = self.sums
@@ -548,14 +642,106 @@ class GrammarTally:
                 "unread": self.unread, "points": out,
                 "met": [every[i].id for i in sorted(self.seen)]}
 
-    def write(self, path, settings, rel):
-        """`table` written to `path` (temp + replace); `rel(path)` names a file as the run's rows do (`Source Path`)."""
+    def write(self, path, settings, rel, stamp=None):
+        """`table` written to `path` (temp + replace) with `stamp`'s keys; `rel(path)` names a file as the run's rows do
+        (`Source Path`)."""
         import json
-        payload = self.table(settings, rel)
-        with open(path + ".tmp", "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
-        os.replace(path + ".tmp", path)
+        payload = {**self.table(settings, rel), **(stamp or {})}
+        temp = f"{path}.{os.getpid()}-{threading.get_ident()}.tmp"     # the window's fold and the step's never share one
+        try:
+            with open(temp, "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
+            os.replace(temp, path)
+        finally:
+            if os.path.exists(temp):
+                os.remove(temp)
         return payload
+
+
+def fold(results_dir, store, settings, clear=None):
+    """The grammar table folded from the last Generate's clear lines (`read_clear`, or `clear` as read) and the store's
+    kept grammar, written to `GRAMMAR_FILE` (`GrammarTally.write`) with the clear lines' digest and the length window
+    it picked its examples by (`range`: what makes it current, `current`) -> its dict, or None (no clear lines: no
+    Japanese Generate yet). Reads the store only (`grammar_arrays`, `some_texts`): ≈ 0.3 s lib2k, ≈ 3 s lib20k."""
+    from app import sentence_corpus
+    clear = clear if clear is not None else read_clear(results_dir)
+    if clear is None:
+        return None
+    head, bits, digest = clear
+    tally = GrammarTally(store)
+    rel, at = {}, 0
+    for path, row, place, sentences in head["files"]:
+        size = (sentences + 7) // 8
+        tally.file_bits(path, place, sentences, bits[at:at + size])
+        at += size
+        rel[path] = row
+    try:
+        tally.met(head["met"])                  # the grammar met in what was watched
+    except Exception as e:
+        print(f"Warning: could not read the grammar of what you watched: {e}")
+    return tally.write(os.path.join(results_dir, GRAMMAR_FILE), settings,
+                       lambda path: rel.get(path) or path.replace("\\", "/"),
+                       stamp={"clear": digest, "range": list(sentence_corpus.length_range(settings))})
+
+
+def current(table, clear, settings):
+    """Was `table` folded from these clear lines (`read_clear`'s) at the length window `settings` name now?"""
+    from app import sentence_corpus
+    return (table is not None and clear is not None and table.get("clear") == clear[2]
+            and table.get("range") == list(sentence_corpus.length_range(settings)))
+
+
+def grammar_now(settings, results_dir=None, path=None):
+    """The Grammar view's read (a worker's): the table, folded at once when the last Generate's clear lines are newer
+    than it (the view opened before the background step ran: the lead's ruling, option D) from the store read only;
+    with no clear lines, the table there as it is (None: none). Its `unread` > 0: the one-time grammar fill is still under
+    way (the view says it is getting ready). Never raises: a fold that fails returns the table there (or None)."""
+    from app.path_utils import get_user_file
+    results_dir = results_dir or get_user_file("results")
+    table, clear = read_grammar(results_dir), read_clear(results_dir)
+    if clear is None or current(table, clear, settings):
+        return table
+    try:
+        from app import token_index
+        store = token_index.open_reader("ja", path)
+        if store is None:
+            return table
+        try:
+            return fold(results_dir, store, settings, clear)
+        finally:
+            store.close()
+    except Exception as e:
+        print(f"Warning: could not fold the grammar table: {e}")
+        return table
+
+
+FILL_BATCH = 64         # files whose grammar the background step finds a transaction (a kill loses one batch at most)
+
+
+def refresh(language, settings, results_dir=None, path=None, store=None):
+    """The background step after a Japanese Generate (the window's `grammar` job, below normal priority, never beside
+    a Generate: `chores`): the one-time grammar fill — each file's JLPT grammar found once, `FILL_BATCH` files a
+    transaction, so a stop keeps what it found and the next step goes on from there — then the table folded from the
+    Generate's clear lines (`fold`) unless it is current with nothing left unread. -> (files filled, the table or
+    None). Japanese only."""
+    if language != "ja":
+        return 0, None
+    from app.path_utils import get_user_file
+    from app import token_index
+    results_dir = results_dir or get_user_file("results")
+    own = store is None
+    store = token_index.open_store("ja", path) if own else store
+    try:
+        filled = store.update_grammar(batch=FILL_BATCH)
+        clear, table = read_clear(results_dir), read_grammar(results_dir)
+        if clear is None:
+            return filled, None
+        if not filled and current(table, clear, settings) and not table.get("unread"):
+            return 0, table
+        return filled, fold(results_dir, store, settings, clear)
+    finally:
+        if own:
+            store.close()
 
 
 def read_grammar(results_dir):

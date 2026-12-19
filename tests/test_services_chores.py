@@ -344,8 +344,8 @@ def test_koe_absent_the_chores_still_run(monkeypatch, timers_on):
     chores.activated()
     chores.koe_changed()
     assert chores.worker.idle(5)
-    assert len(timers) == 6, ("the indexer, the store's helper, Connect's notice, the warm-up, hato's daily update, the "
-                              "helper's debounce")
+    assert len(timers) == 7, ("the indexer, the store's helper, Connect's notice, the warm-up, hato's daily update, the "
+                              "grammar step's look, the helper's debounce")
     assert settings.writes == [], "nothing automatic writes settings.json"
     chores.close()
 
@@ -365,7 +365,8 @@ def test_each_start_chore_runs_once_per_start(monkeypatch, timers_on):
     assert chores.worker.idle(5)
     assert notes == [1] and warm == []                      # not at once: its timer
     assert not chores.warmed.is_set()                       # (the start probe's wait: FLAKES row 140)
-    assert sorted(t.delay for t in timers) == [C.START_INDEX, C.START_MAINTAIN, C.ARRIVALS_AT, C.WARM_AT, C.HATO_AT]
+    assert sorted(t.delay for t in timers) == [C.START_INDEX, C.START_MAINTAIN, C.ARRIVALS_AT, C.WARM_AT, C.HATO_AT,
+                                               C.GRAMMAR_AT]
     assert C.WARM_AT > max(C.START_INDEX, C.START_MAINTAIN, C.ARRIVALS_AT)
     [t for t in timers if t.delay == C.WARM_AT][0].call()
     assert chores.worker.idle(5)

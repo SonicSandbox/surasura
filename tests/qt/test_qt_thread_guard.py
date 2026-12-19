@@ -185,10 +185,13 @@ def _a_shown_page_only_a_cycle_holds():
     return toggle
 
 
-def test_a_collection_that_starts_inside_a_paint_frees_nothing_until_the_teardown(qapp):
+@pytest.mark.parametrize("virtual", ["paintEvent", "paint", "eventFilter", "event", "changeEvent", "mouseMoveEvent"])
+def test_a_collection_that_starts_inside_a_paint_frees_nothing_until_the_teardown(qapp, virtual):
     # why: a test's page left shown in a reference cycle was freed by a collection that started inside its own paint —
     # an allocation in the Toggle's `paint_gem` — and its C++ window went mid-paint: 0xC0000005 in the next draw (train
-    # 148's --all, irodori's test_qt_settings). Here a plain function named as a paint stands in for the paint itself
+    # 148's --all, irodori's test_qt_settings). Not only a paint: one inside an event filter (the tooltips' sees every
+    # event) freed the window of the event's receiver, which Qt then delivered to freed memory (FLAKE-GEM s2, irodori's
+    # test_qt_setup). Here a plain function named as the virtual stands in for it
     import gc
     from PyQt6 import sip
     from PyQt6.QtCore import QObject
@@ -204,10 +207,11 @@ def test_a_collection_that_starts_inside_a_paint_frees_nothing_until_the_teardow
     t.join()
     child = orphan()                                    # garbage when the paint's collection starts
 
-    def paintEvent():                                   # (the frame the hold looks for)
+    def stand_in():
         gc.collect()
         return sip.isdeleted(found_before), sip.isdeleted(child)
-    assert paintEvent() == (False, False), "a collection inside a paint deleted a Qt object"
+    stand_in.__code__ = stand_in.__code__.replace(co_name=virtual)     # (the frame's name the hold looks for)
+    assert stand_in() == (False, False), f"a collection inside {virtual} deleted a Qt object"
     assert harness_guards._WORKER_GARBAGE, "kept for the main thread, outside the paint"
     assert harness_guards._free_worker_garbage() > 0    # (as each test's teardown does)
     assert sip.isdeleted(found_before) and sip.isdeleted(child) and harness_guards._WORKER_GARBAGE == []
@@ -238,6 +242,46 @@ def test_a_toggle_painted_while_a_collection_frees_its_garbage_page_is_painted_w
     assert seen == [False] and not shot.isNull(), "the page went while its toggle was painted"
     monkeypatch.setattr(sc, "paint_gem", real)
     assert harness_guards._free_worker_garbage() > 0    # (the teardown's: the page freed here, outside any paint)
+    assert sip.isdeleted(toggle)
+
+
+def test_an_app_wide_filter_collecting_while_an_event_goes_to_a_garbage_page_leaves_its_receiver_whole(qapp):
+    # why: the crash of irodori's test_qt_setup on demand (FLAKE-GEM s2) — an app-wide event filter (as the tooltips')
+    # with a full collection armed for an event of a widget whose page only a cycle holds: the old harness freed the
+    # page inside the filter, and Qt delivered the event to the freed widget (an access violation)
+    import gc
+    from PyQt6 import sip
+    from PyQt6.QtCore import QObject
+    seen = []
+
+    class Filter(QObject):
+        def eventFilter(self, obj, event):
+            if armed and obj is armed[0]:
+                del armed[:]
+                gc.collect()                            # (any allocation in a filter can start one)
+                seen.append(sip.isdeleted(obj))
+            return False
+    sieve = Filter(qapp)
+    qapp.installEventFilter(sieve)
+    armed = []
+    gc.collect()
+    on = gc.isenabled()
+    gc.disable()                                        # (the one collection is the filter's: none frees it before)
+    try:
+        toggle = _a_shown_page_only_a_cycle_holds()
+        armed.append(toggle)
+        toggle.update()                                 # its Paint event, through the filter first
+        for _ in range(50):
+            qapp.processEvents()
+            if seen:
+                break
+    finally:
+        qapp.removeEventFilter(sieve)
+        sieve.deleteLater()
+        if on:
+            gc.enable()
+    assert seen == [False], "the page went while an event for its toggle was in a filter"
+    assert harness_guards._free_worker_garbage() > 0    # (the teardown's: freed here, outside any Qt call)
     assert sip.isdeleted(toggle)
 
 

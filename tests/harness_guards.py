@@ -736,19 +736,25 @@ _guard_qt_threads()
 # test's page left shown in a reference cycle (a stand-in page its row points back to) is garbage Qt still paints, and
 # one freed by a collection an allocation started in its own paint (the Toggle's stone) is deleted mid-paint: the
 # process died in the next draw (0xC0000005 in `paint_gem`). Kept, it goes at the next collection outside a paint.
+# Not only a paint (FLAKE-GEM s2, train 149): any Python Qt virtual Qt is inside — an event filter (the tooltips' sees
+# every event of the app), an `event()`, any `…Event` handler. One freeing the window of the event's own receiver
+# (a test's guide left shown in its shell's cycle) leaves Qt to deliver that event to freed memory once the filter
+# returns: an access violation, or 0xC0000409 when the freed memory gives a guarded call a bad target.
 _WORKER_GARBAGE = []      # what workers' collections found, kept for the main thread
 _GC_ON_WORKER = {}        # thread id -> (the debug flags before, gc.garbage's length) while its collection runs
-_PAINTS = frozenset(("paintEvent", "paint"))     # a widget's paint, a delegate's or a scene item's
+_VIRTUALS = frozenset(("paint", "event", "eventFilter"))     # + every `…Event` handler (paintEvent, changeEvent, …)
 
 
-def _in_a_paint():
-    """Whether a Python paint is on this thread's stack (the collection's caller, one frame up from the callback)."""
+def _in_a_qt_call():
+    """Whether a Python Qt virtual is on this thread's stack (the collection's caller, one frame up from the callback):
+    a paint or any `…Event` handler, an `event()`, an event filter, a delegate's or a scene item's `paint`."""
     try:
         f = sys._getframe(2)
-    except ValueError:                          # (a collection started from the stack's top: no paint under it)
+    except ValueError:                          # (a collection started from the stack's top: no virtual under it)
         return False
     while f is not None:
-        if f.f_code.co_name in _PAINTS:
+        name = f.f_code.co_name
+        if name in _VIRTUALS or name.endswith("Event"):
             return True
         f = f.f_back
     return False
@@ -757,7 +763,7 @@ def _in_a_paint():
 def _worker_gc(phase, info):
     try:
         me = threading.get_ident()
-        if phase == "start" and threading.current_thread() is threading.main_thread() and not _in_a_paint():
+        if phase == "start" and threading.current_thread() is threading.main_thread() and not _in_a_qt_call():
             if _WORKER_GARBAGE and info.get("generation") == 2:
                 del _WORKER_GARBAGE[:]          # a full collection of the main thread's frees them, here (a test's
             return                              # gc.collect() frees what a worker found before it); a young one

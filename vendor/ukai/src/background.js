@@ -122,16 +122,19 @@ async function quietUntilReady(tabId) {
 // from session storage and redraws on chrome.storage.onChanged. The 'pair' alarm wakes the wait again if the service
 // worker was stopped meanwhile (Chrome stops an idle one after 30 s).
 const PAIR_MS = 10 * 60 * 1000; // Surasura keeps the question 10 min
+// W11: Connect pressed with Surasura not running keeps asking by itself (`pending` with no `pair` yet), as long, every
+// START_EVERY_MS: Surasura starting is the one step, no second press
+const START_EVERY_MS = 2000;
 let pairing = false;
 
 async function pairStart() {
   const r = await D.pairAsk(chrome.runtime.getManifest().version, deps.fetch);
-  if (r.status !== 'asked') return r;
+  if (r.status !== 'asked' && r.status !== 'offline') return r;
   await chrome.storage.session.remove('pairResult');
-  await chrome.storage.session.set({ pending: { pair: r.pair, until: Date.now() + PAIR_MS } });
+  await chrome.storage.session.set({ pending: { pair: r.status === 'asked' ? r.pair : null, until: Date.now() + PAIR_MS } });
   chrome.alarms.create('pair', { periodInMinutes: 0.5 });
   pairWait(); // not awaited
-  return r;
+  return r.status === 'asked' ? r : { status: 'starting' };
 }
 
 async function pairEnd(result) {
@@ -147,7 +150,16 @@ async function pairWait() {
     for (;;) {
       const { pending } = await chrome.storage.session.get('pending');
       if (!pending) return void (await chrome.alarms.clear('pair')); // cancelled in the popup
-      if (Date.now() > pending.until) return void (await pairEnd({ status: 'gone' }));
+      if (Date.now() > pending.until) return void (await pairEnd({ status: pending.pair ? 'gone' : 'offline' }));
+      if (!pending.pair) { // Surasura not running yet: asked again until it answers (Cancel in the popup stops it)
+        const a = await D.pairAsk(chrome.runtime.getManifest().version, deps.fetch);
+        if (a.status === 'asked') {
+          const now = (await chrome.storage.session.get('pending')).pending;
+          if (now) await chrome.storage.session.set({ pending: { pair: a.pair, until: Date.now() + PAIR_MS } });
+        } else if (a.status !== 'offline' && a.status !== 'busy') return void (await pairEnd(a)); // closed, unsupported, rejected
+        await new Promise((res) => setTimeout(res, START_EVERY_MS));
+        continue;
+      }
       const r = await D.pairClaim(pending.pair, deps.fetch);
       if (r.status === 'allowed') {
         await chrome.storage.local.set({ token: r.token }); // first: it is handed over once
@@ -609,12 +621,16 @@ async function badgeTab(tabId, url) {
   if (tabId == null || (await isOwn(tabId))) return;
   const on = S.badgeOn(await chrome.storage.local.get('badge'));
   const r = on ? await statsFor(url) : { status: 'off' };
+  // not in Surasura: the score its popup asked, as Surasura keeps it (W3a; GET only reads what was kept: nothing counted)
+  const v = r.status === 'ok' && !r.stats.in_library && !r.stats.removed ? S.videoOf(url || '') : null;
+  const token = v ? (await chrome.storage.local.get('token')).token : null;
+  const sc = token ? await D.getScore(token, v.site, v.id, deps.fetch).catch(() => null) : null;
   // the tab moved on meanwhile (its own move sets its mark), or became Ukai's own / a run's: left as it is
   const t = await chrome.tabs.get(tabId).catch(() => null);
   if (!t || (await isOwn(tabId))) return;
   const was = S.videoOf(url || ''), now = S.videoOf(t.url || '');
   if ((was && S.keyOf(was)) !== (now && S.keyOf(now))) return;
-  const b = S.badge(r.stats);
+  const b = S.badge(r.stats, sc && sc.status === 'ok' ? sc.answer : null);
   if (b.text) {
     await chrome.action.setBadgeBackgroundColor({ tabId, color: b.color }).catch(() => {});
     if (chrome.action.setBadgeTextColor) await chrome.action.setBadgeTextColor({ tabId, color: b.ink }).catch(() => {});

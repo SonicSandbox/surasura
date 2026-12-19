@@ -149,8 +149,10 @@ def test_an_episode_comes_in_once_titled_by_its_show_and_never_twice(run):
     assert pairing["show"]["episode"] == 3 and pairing["content_key"] == "netflix:80000003"
     from app.services import play
     assert play.online_link(language, item["rel_path"], pairing) == ("https://www.netflix.com/watch/80000003", None)
+    assert got["tier"] == item["tier"]                  # (W10: where it went, so Ukai says it: `✓ Added · 🆕 New arrivals`)
     again = _post(d, _body(language))
-    assert again == (200, {"ok": True, "added": False, "item": got["item"]}) and len(writer.registered) == 1
+    assert again == (200, {"ok": True, "added": False, "item": got["item"], "tier": item["tier"]})
+    assert len(writer.registered) == 1
 
 
 def test_the_same_episode_sent_twice_at_once_is_still_one_item(run):

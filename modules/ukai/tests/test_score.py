@@ -224,7 +224,8 @@ def fetched(held, monkeypatch):
             json.dump({"video_id": url[-11:], "cues": [["怪我したの？", 1]]}, f, ensure_ascii=False)
         return [path], None
     monkeypatch.setattr(yd, "fetch_transcript", fake)
-    monkeypatch.setattr(links, "refused", lambda values: None if values.get("ok", True) is True else values["ok"])
+    monkeypatch.setattr(links, "refused",
+                        lambda values, hold=True: None if values.get("ok", True) is True else values["ok"])
     from app import youtube_hold
     monkeypatch.setattr(youtube_hold, "held", lambda site=None, now=None: held.get("hold"))
     return calls
@@ -255,7 +256,7 @@ def test_lines_sent_never_fetch(held, fetched):
     assert fetched == []
 
 
-def test_no_tick_is_risk_the_downloader_off_is_refused_the_hold_says_its_words(held, fetched, monkeypatch):
+def test_no_tick_is_risk_the_downloader_off_is_refused_the_hold_is_held_in_a_few_words(held, fetched, monkeypatch):
     from modules.ukai import youtube as links
     held["values"] = {"ok": links.TICK}
     with pytest.raises(door.RouteError) as e:
@@ -268,7 +269,9 @@ def test_no_tick_is_risk_the_downloader_off_is_refused_the_hold_says_its_words(h
     held["values"], held["hold"] = {}, time.time() + 3600
     with pytest.raises(door.RouteError) as e:
         held["post"]("youtube", "Qm7xT2bLp9C", {"schema": 1, "language": "ja"})
-    assert e.value.kind == "refused" and "YouTube" in e.value.message
+    assert e.value.kind == "held" and e.value.message.startswith("YouTube says wait")     # (FRICTION-UKAI: a few
+    from app import youtube_hold                                                            # words, never the sentence)
+    assert youtube_hold.HEAD not in e.value.message
     assert fetched == []
 
 

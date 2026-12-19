@@ -30,9 +30,9 @@ word (`known_signal._words_of`, the word only), and:
 - **A card's newest move wins** (red, later green: off the Ignore list, a swap queued). The list's own state machine
   does it (`word_marks`: the last mark wins).
 - A swap card **taken back** (still in Anki, its Swap flag off) before Swap made its card: its entry dropped, and the
-  word's Still learning the swap set cleared (`_back_words`; the user, 2026-12-19: 妥協's studied card never counted
-  again after a green flag came off) — only while the word is as the swap left it, never a mark made since, never with
-  another swap of it waiting or made. Once per swap taken back (its card's record then carries `back`): a word an
+  word's Still learning the swap set cleared (`_back_words`, 2026-12-19: a word's studied card never counted again
+  after a green flag came off) — only while the word is as the swap left it (Still learning: a mark the learner set
+  while it waited reads as the swap's; any other mark stands), never with another swap of it waiting or made. Once per swap taken back (its card's record then carries `back`): a word an
   older reader left Still learning is put back at the next sync, and a Still learning set by hand after that stands.
   The clear is no move of the phone's: kept out of the sync's changes, Undo never re-marks it. A deleted card keeps
   its entry (the learner still wants the word).
@@ -239,7 +239,8 @@ def read(language, url, decks, fields, settings, known=None):
         # A swap taken back: its Still learning cleared once, while the word is as it left it — the swap's card record
         # then carries `back` (this sync), so a Still learning the learner sets by hand later stands (ADAPT-1097)
         swapped_now = {w for w, c, _n in words if move_of.get(c) == SWAP}
-        back_cards = {w: c for w, c in _back_words(language, back) if w not in swapped_now and _swap_record(cards, w, c)}
+        back_cards = {w: c for w, c in _back_words(language, back)
+                      if w not in swapped_now and _swap_record(cards, w, c)}
         back_words = [w for w in back_cards if w not in loop_known]
         now = word_marks.states(language, loop_known + back_words, known=known) if loop_known or back_words else {}
         marks = [(w, None) for w in loop_known if now.get(w) in set_by[w]]

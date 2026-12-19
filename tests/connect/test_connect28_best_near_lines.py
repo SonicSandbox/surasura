@@ -264,7 +264,7 @@ def test_best_sends_another_episode_its_near_copy_named_as_the_whole_file_names_
     theirs = [w for w in _words(source, lang, 60) if w.get("line_start") is not None][:3]
     assert theirs, "the premise: real words picked from the episode's lines"
     done, words = best_call(lang, source, theirs, "job-near")
-    monkeypatch.setattr(runfile, "near_lines", lambda subtitle, *_rest: subtitle)
+    monkeypatch.setattr(runfile, "near_lines", lambda subtitle, *_rest, **_kw: subtitle)
     whole, _ = best_call(lang, source, theirs, "job-whole")
     near, sent_whole = fake_miner.run_files()
     assert near["episodes"][0]["subtitle_file"] == sent_whole["episodes"][0]["subtitle_file"], "its own: whole"

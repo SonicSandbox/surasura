@@ -330,6 +330,10 @@ class Chores:
         try:
             from app.path_utils import build_subprocess_env, is_frozen
             env = build_subprocess_env(is_frozen())
+            from app.services import gentle
+            if gentle.rereading() is not None:      # FIRST-START: the whole re-read alone, on every core
+                from app.token_index import EVERY_CORE_ENV
+                env[EVERY_CORE_ENV] = "1"
             if self._log_folder:
                 os.makedirs(self._log_folder, exist_ok=True)
                 log = open(os.path.join(self._log_folder, LOG_NAME), "w", encoding="utf-8")

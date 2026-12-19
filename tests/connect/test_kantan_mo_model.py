@@ -21,7 +21,6 @@ waiting behind Goal's cards; hundreds of Anki Miner jobs for one move of the Lev
 another order than Connect. Real Japanese and Chinese words; no Anki, no network.
 """
 import contextlib
-import io
 import json
 import os
 
@@ -110,15 +109,13 @@ def test_the_settings_page_has_one_study_order_row_and_no_words_to_make_cards_fr
 def test_the_journey_opens_on_the_study_orders_list_and_a_change_re_renders_only():
     # why: the old journey read the one study order too (F23): By leverage opened on the Priority List. Since the v3
     # cut-over (J-CUT) the journey's order is its page's view (the Order menu) and no part of its render reads the
-    # study order, so a change draws nothing (the Redraw rule); web_app.html keeps its tab code (the YouTube preview's
-    # page; the old page and Zen that injected the order retired: J-RETIRE). Since COVERAGE-SENT the order picks the
+    # study order, so a change draws nothing (the Redraw rule; the old page and Zen that injected the order retired:
+    # J-RETIRE, its last copy with the YouTube preview's: WEBAPP-RETIRE). Since COVERAGE-SENT the order picks the
     # words under Coverage % (the args' --coverage-order), so it is placed "analysis"; under any other *Choose words by*
     # the args carry no order and the run signature stays (tests/test_settings_signatures.py proves both)
     from app import settings_placement
     assert settings_placement.PLACED["study_order"] == "analysis"
     assert settings_placement.PLACED["connect_every_word"] == "neither"
-    template = io.open(os.path.join("templates", "web_app.html"), encoding="utf-8").read()
-    assert "globalStudyOrder === 'priority'" in template and "switchMainTab('priority')" in template
 
 
 # --- 4. raising the level never mines an episode again --------------------------------------------------------------- #

@@ -131,7 +131,7 @@ _ALLOWED = {
     # 3.0's Settings page names the key, never reads the address: the row and its words, and the write that makes
     # *New cards a day* read Anki again (through `address()`)
     os.path.join("app", "qt", "settings_catalog.py"): 2,
-    os.path.join("app", "qt", "settings_strings.py"): 1,
+    # (FRICTION-SETTINGS C11: the address row is not shown — settings_strings names it no more)
     os.path.join("app", "qt", "settings_connect.py"): 1,
     # Card look's fill preview (S9) names both keys among the writes that make a preview stale, never reads them
     os.path.join("app", "qt", "settings_ch_cards.py"): 2,

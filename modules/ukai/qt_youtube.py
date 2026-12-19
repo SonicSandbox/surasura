@@ -201,6 +201,10 @@ def finished(shell, job):
         if moves is None or writer is None:
             applog.log("ukai", f"finished {job.get('item')}: no library to write in")
             return
+        mine = getattr(getattr(writer, "opener", None), "data_dir", None)
+        if job.get("data_dir") is not None and mine != job["data_dir"]:   # (another library opened meanwhile: its
+            applog.log("ukai", f"finished {job.get('item')}: another library is open now")   # ids aren't this one's)
+            return
         item, title = job["item"], job["title"]
         ids = [item]
         if job["kind"] == "watched":

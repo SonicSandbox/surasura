@@ -537,15 +537,16 @@ def finished_route(writer, settings, window):
         if state is None:
             raise door.RouteError("Surasura is busy: try again later", "busy", 503)
         closed = got["at"] is not None and time.time() - got["at"] / 1000 > CLOSED_S
+        where = held.opener.data_dir             # (the window writes it only into this library: a switch meanwhile)
         if got["studied"]:
             job = {"kind": "studied", "item": item, "title": state["title"] or video, "watch": not state["watched"],
-                   "pin": not state["pinned"], "mine": not state["cards"], "closed": closed}
+                   "pin": not state["pinned"], "mine": not state["cards"], "closed": closed, "data_dir": where}
             answer = {"done": True, "item": item, "watched": job["watch"], "pinned": job["pin"]}
             if not (job["watch"] or job["pin"]):
                 return answer                   # (watched and pinned already: nothing, no toast)
         else:
             job = {"kind": "watched", "item": item, "title": state["title"] or video,
-                   "finish": state["tier"] != "graduated", "closed": closed}
+                   "finish": state["tier"] != "graduated", "closed": closed, "data_dir": where}
             answer = {"done": True, "item": item, "finished": job["finish"]}
             if not job["finish"]:
                 return answer

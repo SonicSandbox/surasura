@@ -93,3 +93,20 @@ def test_a_refused_watch_mark_writes_no_pin_alone(real, monkeypatch):
     for _ in range(50):
         QApplication.processEvents()
     assert pins == [] and store.item(item)["pinned"] is None and not store.item(item)["watched"]
+
+
+def test_a_finish_for_the_library_that_was_open_never_writes_into_the_one_open_now(real):
+    # the door read the library open then; the window switched libraries before the job reached its thread: the item
+    # id is that library's, never this one's — nothing written here
+    store, win, writer = real("ja")
+    row = _now_row(win)
+    item = drag.ids_of(row)[0]
+    qt_youtube.finished(win, {"kind": "studied", "item": item, "title": row.title, "watch": True, "pin": True,
+                              "mine": True, "closed": False, "data_dir": writer.opener.data_dir + "-other"})
+    for _ in range(50):
+        QApplication.processEvents()
+    assert not store.item(item)["watched"] and store.item(item)["pinned"] is None
+    # the library it came from (this one): written as before
+    qt_youtube.finished(win, {"kind": "studied", "item": item, "title": row.title, "watch": True, "pin": True,
+                              "mine": True, "closed": False, "data_dir": writer.opener.data_dir})
+    assert wait_until(lambda: store.item(item)["watched"] and store.item(item)["pinned"] is not None, 10)

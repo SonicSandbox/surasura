@@ -96,7 +96,7 @@ def near_walk(found, want):
     """`lineup._near` as a plain walk over every cue — the reference the index's answers are checked against
     (tests/connect/test_book_once.py, test_add_audio.py): for each cue inside `want` (MIN_CHARS or longer), the
     neighbours in its audio file that go on saying `want` around each place its letters sit; the places saying the
-    most -> [(a, b, [its cues inside `want`])], by their first cue."""
+    most -> [(a, b, [its cues inside `want`], its first cue, its last)], by their first cue."""
     places = {}
     for k, cue in enumerate(found):
         if not cue.text or len(cue.text) < lineup.MIN_CHARS or cue.text not in want:
@@ -114,8 +114,8 @@ def near_walk(found, want):
                 b += len(found[hi].text)
             if top is None or b - a > top[1] - top[0]:
                 top = (a, b, lo, hi)
-        places.setdefault(top[2:], (top[0], top[1], []))[2].append(k)
-    most = max((b - a for a, b, _ks in places.values()), default=0)
+        places.setdefault(top[2:], (top[0], top[1], [], top[2], top[3]))[2].append(k)
+    most = max((b - a for a, b, *_rest in places.values()), default=0)
     return sorted((p for p in places.values() if p[1] - p[0] == most), key=lambda p: p[2][0])
 
 
@@ -152,7 +152,7 @@ def test_a_line_that_is_its_own_cue_never_plays_an_earlier_line_holding_its_word
     found = _book_of(earlier, other, head, tail)
     assert lineup.span(line, found) == ("a.m4b", 2.0, 3.9)             # (its short tail joins: LINEUP-CUE)
     assert add_audio.place(line, form, found) == found[2]                    # red before: the earlier line's cue
-    assert add_audio.place(line, tail, found) is None                       # (its own cue is too short to hold alone)
+    assert add_audio.place(line, tail, found) == found[3]       # (LINEUP-CUT: its short cue, the ▶'s, says it alone)
 
 
 def test_the_same_line_said_twice_whole_plays_the_first_and_a_part_said_twice_none():

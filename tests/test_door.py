@@ -188,12 +188,12 @@ def test_the_window_opens_the_report_through_the_doors_page_and_without_one_as_b
 
 
 def test_the_page_takes_the_door_out_of_its_address_before_reading_its_own_fragment():
-    # the template's reader runs before `file=` / `search=` are read, and nothing reads a door file any more
+    # the journey page's reader runs before `file=` is read, and nothing reads a door file any more
     from app.path_utils import get_resource
-    with open(get_resource(os.path.join("templates", "web_app.html")), encoding="utf-8") as f:
+    with open(get_resource(os.path.join("templates", "journey", "page.html")), encoding="utf-8") as f:
         page = f.read()
-    reader = page.index("const SURASURA_DOOR = (function")
-    assert reader < page.index("function fileFromHash()") and reader < page.index("async function rsFromHash()")
+    reader = page.index("const DOOR = (function")
+    assert reader < page.index('location.hash.startsWith("#file=")')
     assert "door-secret" not in page and "history.replaceState" in page[reader:reader + 1200]
 
 

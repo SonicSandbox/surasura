@@ -727,10 +727,12 @@ def _volume_set(audiobook, siblings):
     forms = _title_forms(tuple(audiobook.titles))
     if not forms:
         return None
-    mine = tuple(audiobook.sizes or (audiobook.size,))
-    members, seen, farther = [audiobook], {mine}, set()
+    def ident(a):                                        # its files' sizes (a moved copy is the same); unread: its files
+        sizes = tuple(a.sizes or (a.size,))
+        return sizes if all(sizes) else tuple(a.files)
+    members, seen, farther = [audiobook], {ident(audiobook)}, set()
     for s in siblings:                                   # (each sibling's titles cleaned once a process: `_title_forms`)
-        sizes = tuple(s.sizes or (s.size,))
+        sizes = ident(s)
         if sizes in seen or not s.volume or not forms & _title_forms(tuple(s.titles)):
             continue
         if _near(s.folder, audiobook.folder) > 1:
@@ -842,7 +844,7 @@ def reading_title(records):
     first = str(records[0].get("title") or "")
     vol = records[0].get("volume")
     end = re.sub(r"[\s\W_]+$", "", _nfkc(first)).rstrip("巻卷冊册編部")
-    if vol and all(r.get("volume") for r in records) and end.endswith(vol):
+    if vol and all(r.get("volume") for r in records) and re.search(r"(?<!\d)0*" + re.escape(vol) + "$", end):
         return " + ".join([first] + [str(r["volume"]) for r in records[1:]])
     return " + ".join([first] + [str(r.get("title") or "") for r in records[1:]])
 

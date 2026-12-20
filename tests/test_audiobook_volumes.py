@@ -398,3 +398,32 @@ def test_separate_on_the_readings_card_separates_its_first_volume():
         left = connect_library.audiobook_of_book(store, book)
         assert left["item_id"] != got["item_id"] and left["files"] == [os.path.abspath(files[1])]
         assert left["key"] == _record(store, left["item_id"])["book"]["key"]
+
+
+def test_a_title_ending_in_its_own_number_is_named_whole(tmp_path):
+    """`reading_title`: a first title whose own number isn't its volume (`ソードアート・オンライン 51`, volume 1 by its tag)
+    names every title; `… 03` (volume 3, zero-padded) names the next by its volume."""
+    recs = [{"title": "ソードアート・オンライン 51", "volume": "1"}, {"title": "ソードアート・オンライン 52", "volume": "2"}]
+    assert ab.reading_title(recs) == "ソードアート・オンライン 51 + ソードアート・オンライン 52"
+    recs = [{"title": f"{SEKAI} 03", "volume": "3"}, {"title": f"{SEKAI} 04", "volume": "4"}]
+    assert ab.reading_title(recs) == f"{SEKAI} 03 + 4"
+
+
+def test_a_volumes_own_older_mark_is_never_a_second_card_and_a_record_with_no_file_never_reads():
+    """A mark under a volume's own key (from before it was read with its other volume) is no card of its own: only the
+    reading's, on its first volume, is asked. A paired record holding no file never stands for the book."""
+    language = "ja"
+    store, _data_dir, src, _title, book, _files = _drop(language)
+    with store:
+        root = store.add_source(src)
+        _look(store, language, root, first=True)
+        got = connect_library.audiobook_of_book(store, book)
+        lower = next(i for i in _heard(store) if i != got["item_id"])
+        own = _record(store, lower)["book"]["key"]
+        assert store.mark_audiobook_lineup(lower, own, "none") is True        # (its own pair's mark, as before)
+        assert store.audiobook_mismatches() == []
+        assert store.mark_audiobook_lineup(got["item_id"], got["key"], "none") is True
+        assert [c["item_id"] for c in store.audiobook_mismatches()] == [got["item_id"]]
+    rows = [("k1", 1, {"audiobook": {"files": [], "volume": None, "book": {"epub": book, "key": "a"}}}),
+            ("k2", 2, {"audiobook": {"files": ["x.m4b"], "volume": None, "book": {"epub": book, "key": "b"}}})]
+    assert [i for i, _r in store.audiobook_readings(rows).values()] == [2]

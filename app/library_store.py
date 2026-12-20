@@ -16060,8 +16060,8 @@ def _store_audiobook_readings(self, rows=None):
         ab = rec.get("audiobook") or {}
         book = ab.get("book")
         epub = book.get("epub") if isinstance(book, dict) else None
-        if isinstance(epub, str) and epub:
-            by_book.setdefault(path_key(os.path.abspath(epub)), []).append((item_id, ab))
+        if isinstance(epub, str) and epub and any(isinstance(f, str) and f for f in ab.get("files") or ()):
+            by_book.setdefault(path_key(os.path.abspath(epub)), []).append((item_id, ab))   # (one with no file: none)
     return {k: audiobooks.reading(v) for k, v in by_book.items()}
 
 
@@ -16803,16 +16803,19 @@ def _store_audiobook_mismatches(self):
     out, seen = [], set()
     with self._reading():
         rows = self._audiobook_rows()
-        readings = {got[0]: got[1] for got in self.audiobook_readings(rows).values() if got[1].get("items")}
+        readings = {i: got for got in self.audiobook_readings(rows).values() if got[1].get("items")
+                    for i in got[1]["items"]}
         for _k, item_id, rec in rows:
             ab = rec.get("audiobook") or {}
             book, mark = ab.get("book"), ab.get("lineup")
             if item_id in seen or not isinstance(book, dict) or not isinstance(mark, dict):
                 continue
             seen.add(item_id)
-            one = readings.get(item_id)
-            if one is not None and mark.get("key") == one["book"].get("key"):
-                ab, book = one, one["book"]
+            got = readings.get(item_id)
+            if got is not None:                  # a volume read with others: its reading's card only, on its first
+                if got[0] != item_id or mark.get("key") != got[1]["book"].get("key"):
+                    continue
+                ab, book = got[1], got[1]["book"]
             if mark.get("status") == "none" and mark.get("key") == book.get("key") and \
                     self.conn.execute("SELECT 1 FROM items WHERE id = ?", (item_id,)).fetchone():
                 out.append({"item_id": item_id, "key": mark["key"], "title": ab.get("title") or "",

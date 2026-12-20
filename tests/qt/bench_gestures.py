@@ -21,7 +21,7 @@ count budgets). A timed run goes through `locks/with-lock.sh timed --book <N>m �
 (the window's process on two physical cores at below-normal priority: a laptop-class share of this desktop); `--job
 mining` (a stand-in Connect / Anki Miner job: two CPU-bound children at below-normal priority — the app's children's
 class — on the same cores, a recorded `mine` job whose progress ticks 10 times a second through the registry, as the
-bottom bar hears a real one, and an in-process reader thread parsing a progress line every 50 ms).
+bottom bar hears a real one, and an in-process reader thread parsing twenty progress lines every 50 ms).
 
 **The profile:** `--profile ROOT` — a test root shaped like a learner's (a library store, a Generate's results/, known
 words: a synthetic library of a few thousand files), used in place as `SURASURA_TEST_ROOT` with APPDATA / LOCALAPPDATA inside it.
@@ -45,7 +45,7 @@ script itself is read from where it is, so the same gestures run on every build.
 import argparse
 import json
 import os
-import statistics
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -59,6 +59,13 @@ FRAME_MS = 1000.0 / 60                          # a frame at 60 Hz
 WORD = "videos"                                 # six letters a learner types (Settings' names are English)
 GESTURES = ("tabs", "settings-scroll", "settings-search", "stats", "current-scroll", "finished-scroll")
 APP_DIRS = (os.sep + "app" + os.sep, os.sep + "modules" + os.sep)
+MOMENTS_OF = {"tabs": ("tab-current", "tab-finished", "tab-stats", "tab-needs", "tab-settings"),
+              "settings-scroll": ("settings-scroll",), "settings-search": ("settings-search-key", "settings-search-back"),
+              "stats": ("stats-open", "stats-scroll", "stats-switch", "jlpt-hover", "jlpt-level", "jlpt-more",
+                        "jlpt-hover-big", "jlpt-scroll-big", "jlpt-grammar", "jlpt-words"),
+              "current-scroll": ("current-scroll",), "finished-scroll": ("finished-scroll",)}
+MOMENTS = ("idle", "idle-late") + tuple(m for g in GESTURES for m in MOMENTS_OF[g])   # every name a budget may hold
+BUDGET_SCALE = 150                              # the budgets' condition: 150 %, --laptop, no job (gesture_budgets.json)
 
 
 def _p(values, q):
@@ -75,7 +82,6 @@ def caller(depth=2, n=2):
     while f is not None and len(out) < n:
         name = f.f_code.co_filename
         if any(d in name for d in APP_DIRS):
-            rel = name.split(os.sep + "app" + os.sep, 1)[-1] if os.sep + "app" + os.sep in name else name
             out.append(f"{os.path.basename(name)}:{f.f_lineno}:{f.f_code.co_name}")
         f = f.f_back
     return " < ".join(out) or "?"
@@ -94,6 +100,8 @@ class Meter:
         self.main = threading.main_thread()
 
     def begin(self, name):
+        if name not in MOMENTS:                  # a renamed moment would leave its budget unread: said, as a failure
+            raise ValueError(f"not a moment: {name}")
         self.end()
         self.moment = name
         if name not in self.data:
@@ -129,15 +137,16 @@ class Meter:
                 d["frames"][-1] = max(d["frames"][-1], gap)
         self._last = now
 
+    def before_input(self):
+        """The loop is back to send an input: the gap so far is the frame before it, never this input's."""
+        if self.mode == "timed" and self.moment is not None:
+            self.tick()
+
     def input_took(self, ms):
         if self.moment is not None:
             d = self.data[self.moment]
             d["inputs"].append(ms)
-            self._close_frame()
             d.setdefault("frames", []).append(0.0)           # this input's frame: its longest gap until the next
-
-    def _close_frame(self):
-        pass
 
     # counted
     def count(self, key, n=1, who=None):
@@ -190,7 +199,7 @@ def profile_lines(prof, n=22):
     for (fn, line, func), (_cc, nc, tt, ct, _callers) in st.stats.items():
         rows.append((tt, ct, nc, f"{os.path.basename(fn)}:{line}:{func}" if fn != "~" else func))
     own = sorted(rows, key=lambda r: -r[0])[:n]
-    cum = sorted((r for r in rows if any(d in r[3] or True for d in APP_DIRS)), key=lambda r: -r[1])[:n]
+    cum = sorted(rows, key=lambda r: -r[1])[:n]
     fmt = lambda r: f"{r[0] * 1000:9.1f} own {r[1] * 1000:9.1f} cum {r[2]:7d}×  {r[3]}"     # noqa: E731
     return {"own": [fmt(r) for r in own], "cumulative": [fmt(r) for r in cum]}
 
@@ -271,9 +280,15 @@ def laptop_share():
 
 def start_job(services):
     """`--job mining`: the stand-in job (see the module's text). -> its stop()."""
-    burn = "import time\nwhile True:\n    sum(i * i for i in range(20000))\n"
+    # each burner stops when the window's process goes (crashed or not): never left burning, never holding its pipes
+    burn = ("import ctypes, sys\nk = ctypes.windll.kernel32\nk.OpenProcess.restype = ctypes.c_void_p\n"
+            "k.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]\n"
+            "h = k.OpenProcess(0x00100000, False, int(sys.argv[1]))\n"
+            "while h and k.WaitForSingleObject(h, 0) == 0x102:\n    sum(i * i for i in range(20000))\n")
     flags = 0x4000 | 0x08000000                           # BELOW_NORMAL_PRIORITY_CLASS | CREATE_NO_WINDOW
-    kids = [subprocess.Popen([sys.executable, "-c", burn], creationflags=flags) for _ in range(2)]
+    kids = [subprocess.Popen([sys.executable, "-c", burn, str(os.getpid())], creationflags=flags,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            for _ in range(2)]
     stop = threading.Event()
     job = None
     registry = getattr(services, "registry", None)
@@ -324,6 +339,14 @@ def refuse_network():
             raise OSError(f"bench_gestures: no network ({host})")
         return real(self, address)
     socket.socket.connect = connect
+    real_ex = socket.socket.connect_ex
+
+    def connect_ex(self, address):
+        host = address[0] if isinstance(address, tuple) else str(address)
+        if host not in ("127.0.0.1", "::1", "localhost"):
+            raise OSError(f"bench_gestures: no network ({host})")
+        return real_ex(self, address)
+    socket.socket.connect_ex = connect_ex
     real_lookup = socket.getaddrinfo
 
     def lookup(host, *args, **kw):
@@ -355,9 +378,12 @@ def main_child(a):
         return state["window"]
 
     # --- the inputs, each timed as its own handling -------------------------------------------------------------- #
-    def send(obj, event):
+    def send(obj, *events):
+        """One input (a key is its press and its release): its handling timed whole, its frame opened after it."""
+        meter.before_input()
         t = time.perf_counter()
-        QApplication.sendEvent(obj, event)
+        for event in events:
+            QApplication.sendEvent(obj, event)
         meter.input_took((time.perf_counter() - t) * 1000)
 
     def wheel(area, dy=-120):
@@ -368,8 +394,8 @@ def main_child(a):
                              False))
 
     def key(widget, ch, k):
-        for kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
-            send(widget, QKeyEvent(kind, k, Qt.KeyboardModifier.NoModifier, ch or ""))
+        send(widget, *(QKeyEvent(kind, k, Qt.KeyboardModifier.NoModifier, ch or "")
+                       for kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease)))
 
     def move(widget, x, y):
         pos = QPointF(x, y)
@@ -389,14 +415,19 @@ def main_child(a):
         bar.setValue(0)
         yield 200
         meter.begin(name)
+        total = 0
         for direction in (-120, 120):
             n = 0
             while n < cap and (bar.value() < bar.maximum() if direction < 0 else bar.value() > bar.minimum()):
                 wheel(area, direction)
                 n += 1
                 yield notch_ms
+            total += n
+            if n >= cap:
+                result["skipped"].append(f"{name}: stopped at {cap} notches, short of the end")
         meter.end()
-        result.setdefault("notches", {})[name] = n
+        notches = result.setdefault("notches", {})
+        notches[name] = notches.get(name, 0) + total
         yield 150
 
     # --- the gestures ---------------------------------------------------------------------------------------------- #
@@ -428,7 +459,8 @@ def main_child(a):
 
     def g_settings_search():
         page = settings_page()
-        while not getattr(page, "built", True):
+        deadline = time.perf_counter() + 30
+        while not getattr(page, "built", True) and time.perf_counter() < deadline:
             yield 100
         page.scroll.verticalScrollBar().setValue(0)
         edit = page.search.edit
@@ -545,6 +577,7 @@ def main_child(a):
     plan = {"tabs": g_tabs, "settings-scroll": g_settings_scroll, "settings-search": g_settings_search,
             "stats": g_stats, "current-scroll": g_list("current"), "finished-scroll": g_list("finished")}
     wanted = [g for g in GESTURES if not a.only or g in a.only.split(",")]
+    result["wanted"] = wanted
 
     def script():
         yield 2500                                       # the first frame, the reader's first view, the duties
@@ -577,7 +610,11 @@ def main_child(a):
             return
         QTimer.singleShot(int(ms), step)
 
-    def finish():
+    def finish(timed_out=False):
+        if state.get("done"):
+            return
+        state["done"] = True
+        result["timed_out"] = timed_out
         if state["stop_job"] is not None:
             state["stop_job"]()
         result["gestures"] = meter.summary()
@@ -594,7 +631,7 @@ def main_child(a):
         ticker.timeout.connect(meter.tick)
         QTimer.singleShot(0, ticker.start)
     QTimer.singleShot(0, step)
-    QTimer.singleShot(a.timeout * 1000, finish)
+    QTimer.singleShot(a.timeout * 1000, lambda: finish(timed_out=True))
     real_show = shell.ShellWindow.show_first
 
     def show_first(self, *args, **kw):                   # on this desktop, never taking the keyboard
@@ -621,10 +658,13 @@ def system_scale():
 
 
 def refuse_real(root):
+    # the user's own folders too: a hand run under a throwaway APPDATA still never writes into the real one
+    home = os.path.expanduser("~")
     real = [os.path.join(os.environ.get(v, ""), "Houseki") for v in ("APPDATA", "LOCALAPPDATA") if os.environ.get(v)]
-    r = os.path.normcase(os.path.abspath(root))
+    real += [os.path.join(home, "AppData", "Roaming", "Houseki"), os.path.join(home, "AppData", "Local", "Houseki")]
+    r = os.path.normcase(os.path.realpath(root))
     for p in real:
-        if r.startswith(os.path.normcase(os.path.abspath(p))):
+        if r.startswith(os.path.normcase(os.path.realpath(p))):
             raise SystemExit(f"refused: {root} is a real data folder")
 
 
@@ -653,7 +693,16 @@ def one_child(a, scale, mode):
     else:
         root = tempfile.mkdtemp(prefix="gestures-")
         prepare_profile(root)                            # past setup: the window itself, never the first-run wizard
-    out = os.path.join(tempfile.mkdtemp(prefix="gestures-out-"), "result.json")
+    scratch = tempfile.mkdtemp(prefix="gestures-out-")
+    try:
+        return _run_child(a, scale, mode, tree, root, os.path.join(scratch, "result.json"))
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+        if not a.profile:
+            shutil.rmtree(root, ignore_errors=True)
+
+
+def _run_child(a, scale, mode, tree, root, out):
     env = dict(os.environ)
     for k in ("QT_QPA_PLATFORM", "SURASURA_FREEZE_MOTION", "QT_SCALE_FACTOR", "SURASURA_HUD"):
         env.pop(k, None)
@@ -670,12 +719,18 @@ def one_child(a, scale, mode):
            "--job", a.job, "--timeout", str(a.timeout)] + (["--laptop"] if a.laptop else []) + \
           (["--only", a.only] if a.only else [])
     t = time.perf_counter()
-    proc = subprocess.run(cmd, env=env, cwd=tree, timeout=a.timeout + 120, capture_output=True, text=True,
-                          encoding="utf-8", errors="replace")
+    try:
+        proc = subprocess.run(cmd, env=env, cwd=tree, timeout=a.timeout + 120, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace")
+    except subprocess.TimeoutExpired:
+        return {"error": "the child hung past --timeout + 120 s", "scale": scale, "mode": mode}
     if not os.path.exists(out):
         return {"error": f"no result (exit {proc.returncode}): {proc.stderr[-2000:]}", "scale": scale, "mode": mode}
-    with open(out, encoding="utf-8") as f:
-        r = json.load(f)
+    try:
+        with open(out, encoding="utf-8") as f:
+            r = json.load(f)
+    except ValueError as e:
+        return {"error": f"a broken result (exit {proc.returncode}): {e}", "scale": scale, "mode": mode}
     r.update(scale=scale, wall_s=round(time.perf_counter() - t, 1), exit=proc.returncode)
     return r
 
@@ -703,21 +758,42 @@ def table(out):
     return "\n".join(lines)
 
 
-def check_budgets(out, path):
-    """Each timed gesture against its budget: -> the lines over it (empty: within every one)."""
+def read_budgets(path):
     with open(path, encoding="utf-8") as f:
-        budgets = json.load(f)["timed"]
-    over = []
+        return json.load(f)["timed"]
+
+
+def check_budgets(out, path):
+    """Each budgeted moment of the gestures a timed child was asked for, at the budgets' condition (150 %, --laptop, no
+    job): -> the lines over (empty: within every one). Other scales and a job's run are figures to read, never judged.
+    A run that measured nothing never passes: a child with no result, one stopped by its timeout, a gesture that
+    raised, a budgeted figure not measured (its moment never began, or no input reached it), no child judged at all."""
+    budgets = read_budgets(path)
+    over, judged = [], 0
     for r in out["results"]:
-        if r.get("mode") != "timed":
+        if r.get("error"):
+            over.append(f"{r.get('scale')} % {r.get('mode')}: {r['error'][:200]}")
             continue
-        for name, m in (r.get("gestures") or {}).items():
-            b = budgets.get(name) or budgets.get(name.split("-")[0] + "-*")
-            if not b:
+        if r.get("mode") != "timed" or r.get("scale") != BUDGET_SCALE or not r.get("laptop") or r.get("job") != "none":
+            continue
+        judged += 1
+        scale = r["scale"]
+        if r.get("timed_out"):
+            over.append(f"{scale} %: stopped by --timeout before its last gesture")
+        over += [f"{scale} % {s}" for s in r.get("skipped") or () if "Error" in s or "Exception" in s]
+        gestures = r.get("gestures") or {}
+        due = {"idle-late"} | {m for g in r.get("wanted") or GESTURES for m in MOMENTS_OF.get(g, ())}
+        for name, limits in budgets.items():
+            if name not in due:
                 continue
-            for k, limit in b.items():
-                if m.get(k) is not None and m[k] > limit:
-                    over.append(f"{r['scale']} % {name}: {k} {m[k]} > {limit}")
+            m = gestures.get(name) or {}
+            for k, limit in limits.items():
+                if m.get(k) is None:
+                    over.append(f"{scale} % {name}: {k} not measured")
+                elif m[k] > limit:
+                    over.append(f"{scale} % {name}: {k} {m[k]} > {limit}")
+    if not judged:
+        over.append(f"no timed child at {BUDGET_SCALE} % --laptop with no job: nothing judged")
     return over
 
 
@@ -765,6 +841,9 @@ def main(argv=None):
     ap.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--out", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
+    unknown = [g for g in (a.only or "").split(",") if g and g not in GESTURES]
+    if unknown:
+        ap.error(f"--only: not a gesture: {', '.join(unknown)} (the gestures: {', '.join(GESTURES)})")
     if a.child:
         return main_child(a)
     return main_parent(a)

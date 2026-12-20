@@ -106,6 +106,7 @@ class MainActivity : ComponentActivity() {
                         ChatScreen(ChatState(
                             name = round?.speaker?.name ?: round?.speaker?.role ?: "",
                             language = model.pack?.language ?: "ja",
+                            opening = (round?.items?.lastOrNull() as? dev.surasura.piyo.pack.Item.Scene)?.line,
                             lines = model.chatLines,
                             coming = model.chatComing,
                             canSend = session.canSend(),

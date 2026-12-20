@@ -159,13 +159,13 @@ private fun RoundBody(now: AppViewModel.Playing, language: String, view: RoundPl
             }
         }
         if (view.step == RoundPlay.Step.SHOWN) {
+            if (tutor != null && round.items[view.index] is Item.Scene && view.index == round.items.lastIndex) {
+                PiyoButton(stringResource(R.string.chat_start, round.speaker?.name ?: round.speaker?.role ?: ""),
+                    tutor.onChat, Modifier.fillMaxWidth().background(PiyoTokens.frame).padding(start = 16.dp, end = 16.dp, top = 16.dp))
+            }
             Row(Modifier.fillMaxWidth().background(PiyoTokens.frame).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (round.items[view.index] is Item.Scene) {
                     PiyoButton(stringResource(R.string.try_again), actions.onTryAgain, Modifier.weight(1f))
-                }
-                if (tutor != null && round.items[view.index] is Item.Scene && view.index == round.items.lastIndex) {
-                    PiyoButton(stringResource(R.string.chat_start, round.speaker?.name ?: round.speaker?.role ?: ""),
-                        tutor.onChat, Modifier.weight(1f))
                 }
                 PiyoButton(stringResource(if (view.index == round.items.lastIndex) R.string.finish else R.string.next), actions.onNext,
                     Modifier.weight(1f), main = true)

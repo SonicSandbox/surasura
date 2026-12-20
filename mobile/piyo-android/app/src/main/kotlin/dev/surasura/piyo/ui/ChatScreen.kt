@@ -47,6 +47,8 @@ import dev.surasura.piyo.tutor.TutorProblem
 class ChatState(
     val name: String,
     val language: String,
+    /** The scene's last line, shown first so the learner knows what they answer (not saved). */
+    val opening: String?,
     val lines: List<ChatLineJson>,
     /** The character's reply so far, while it comes in. */
     val coming: String?,
@@ -80,6 +82,7 @@ fun ChatScreen(state: ChatState) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
             contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            state.opening?.let { item { ChatLine(ChatLineJson(ChatSession.CHARACTER, it), state) } }
             items(state.lines) { line -> ChatLine(line, state) }
             state.coming?.let { coming ->
                 item { ChatLine(ChatLineJson(ChatSession.CHARACTER, coming.ifEmpty { "…" }), state, playable = false) }

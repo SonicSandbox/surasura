@@ -267,6 +267,10 @@ LEFT_ELSEWHERE = "its card comes from a better sentence elsewhere"
 # SPOILER-SAFE (*Spoilers*, PROVISIONAL words; D1 counts them on the episode): a word of an episode past what you've
 # watched with no line in anything you have — its card waits until you watch it
 LEFT_WAITS = "no sentence yet from what you've watched: its card comes after you watch this"
+# CONNECT-IPLUS1 (every card i+1, Sonic's rule 2026-12-20; PROVISIONAL words and the wait itself): a word whose every
+# line here holds another new word — no card from it; it stays new, and a later episode's i+1 line, or this one's once
+# its other words are known, makes its card
+LEFT_NOT_I1 = "no easy sentence yet: each of its lines holds another new word"
 # SPOILER-SAFE (Sonic, 12-09; PROVISIONAL words): a waiting word that left the list (learned, ignored, its watched
 # episode no longer counting) — never a card, so it no longer waits (`Ledger.unwait_gone`)
 LEFT_OFF_LIST = "no longer on your list"

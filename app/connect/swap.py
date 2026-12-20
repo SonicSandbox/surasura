@@ -536,20 +536,23 @@ def _chosen(language, keys, avoid, files, bad, reachable, used=None):
     if used is None:
         from app.connect import ledger as ledger_mod
         used = ledger_mod.used_lines(language)
-    for top in (1, sentences.TOP):
+    fallback = None                     # CONNECT-IPLUS1: the picker's first usable line, taken only when no line has
+    for top in (1, sentences.TOP):      # no other new word (the picker's count) — the TOP ask looks for one too
         try:
             ranked = picker.choose(language, sorted(keys), never={k: set(avoid) for k in keys}, files=files,
                                    reach=reach, top=top, used=used, **({"runs": runs} if runs else {}))
         except Exception:
             log.info("Swap: the sentence picker didn't answer for a word; the swap waits", exc_info=True)
-            return None
+            return fallback
         for key in sorted(keys):
             for c in ranked.get(key) or ():
                 if c.item_id is not None and c.item_id not in bad and not sentences.same_line(c.text, avoid):
-                    return c.item_id, c.text
+                    if not c.others:
+                        return c.item_id, c.text
+                    fallback = fallback or (c.item_id, c.text)
         if not any(getattr(c, "cost", None) is not None for key in keys for c in ranked.get(key) or ()):
-            return None                 # (not the score's: nothing more to ask for)
-    return None
+            return fallback             # (not the score's: nothing more to ask for)
+    return fallback
 
 
 def _resolve_line_id(steps, language, text, word=None, line=None):

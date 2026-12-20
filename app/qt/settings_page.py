@@ -1350,7 +1350,7 @@ class SettingsPage(QWidget):
                           "tools": frame.SwitchTab(S.SWITCH_TOOLS, S.SWITCH_TOOLS_TIP, self.switch)}
         for side, tab in self.side_tabs.items():
             tab.setChecked(side == self.side)
-            tab.clicked.connect(lambda _c=False, s=side: self.set_side(s))
+            tab.clicked.connect(lambda _c=False, s=side: self._side_pressed(s))
             switch.addWidget(tab)
         switch.addStretch(1)
         nav.addWidget(self.switch)
@@ -1479,15 +1479,21 @@ class SettingsPage(QWidget):
         """Whether `section_id`'s slab belongs to the side shown now (Tools' rows on Tools, the chapters on Settings)."""
         return (section_id == "tools") == (self.side == "tools")
 
+    def _side_pressed(self, side):
+        """A press on the switch: a walk on is left first (a click-away, as ✕; *Settings* too: all settings), then
+        that side."""
+        self.walk.leave()
+        self.set_side(side)
+
     def set_side(self, side):
         """*Settings* or *Tools*: that side's slabs shown (a search shows its matches on both), the list and the route
         with Settings only; the page from its top. Only when the side moved."""
         for name, tab in self.side_tabs.items():
             if tab.isChecked() != (name == side):
                 tab.setChecked(name == side)
-        self.walk.leave()                     # (a press on the switch while walking, or a Tools row revealed from
-        if side == self.side:                 # elsewhere: the walk is left where it is — *Settings* too: all of them)
+        if side == self.side:
             return
+        self.walk.leave()                     # (a Tools row revealed from elsewhere: the walk is left where it is)
         self.side = side
         self._let_go()
         self.list_scroll.setVisible(side == "settings")

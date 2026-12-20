@@ -132,7 +132,7 @@ def test_carry_on_goes_where_the_walk_was_left_else_to_the_first_not_answered():
 
 # --- walking on the page -------------------------------------------------------------------------------------------- #
 @pytest.mark.parametrize("language", ["ja", "zh"])
-def test_walking_shows_one_chapter_the_route_pinned_and_the_list_dimmed(qapp, language):
+def test_walking_shows_one_chapter_the_route_pinned_and_its_line_lit_in_the_live_list(qapp, language):
     page, _store = _page(DONE, language)
     assert page.route.walk_button.text() == S.WALK_AGAIN
     page.route.walk_button.click()
@@ -151,7 +151,8 @@ def test_walking_shows_one_chapter_the_route_pinned_and_the_list_dimmed(qapp, la
     assert not page.walk.foot.back.isVisibleTo(page)                                      # nothing before the first
     assert page.walk.foot.next.text() == S.WALK_NEXT.format(name=S.ROUTE_NAMES[page.walk.steps()[1]])
     assert page.walk.foot.next.property("kind") == "primary"                              # filled with the iris
-    assert not page.nav_panel.isEnabled() and page.nav[first].isChecked()
+    assert page.nav_panel.isEnabled() and page.nav[first].isChecked()               # live: a press there leaves
+    assert [c for c, b in page.nav.items() if b.isChecked()] == [first]
 
 
 def test_walking_every_chapter_through_writes_no_setting(qapp):
@@ -202,6 +203,33 @@ def test_cross_esc_and_back_leave_the_walk_never_the_window(qapp, how):
     assert wait_until(lambda: (walk.read() or {}).get("at") == at, 10)     # kept (the newest write landed)
     page.route.walk_button.click()
     assert page.walk.chapter == at                       # ... where it was left
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+@pytest.mark.parametrize("press", ["tools", "settings", "a chapter"])
+def test_a_press_on_the_list_or_its_switch_while_walking_leaves_the_walk_and_goes_there(qapp, language, press):
+    # why: 3.0.28.1's walk turned the whole left side off (the Settings · Tools switch and the list) with only ✕ as the
+    # way out, so a learner's press on Tools or a chapter did nothing and the page read as frozen. A press outside the
+    # walk's head is a click-away (the Qt guide): it leaves the walk, as ✕ does, and goes where it was pressed
+    from PyQt6.QtTest import QTest
+    page, _store = _page(DONE, language)
+    page.route.walk_button.click()
+    page.walk.foot.next.click()
+    QApplication.processEvents()
+    at = page.walk.chapter
+    target = {"tools": page.side_tabs["tools"], "settings": page.side_tabs["settings"],
+              "a chapter": page.nav["spoil"]}[press]
+    QTest.mouseClick(target, Qt.MouseButton.LeftButton)                  # the learner's press, as a mouse gives it
+    QApplication.processEvents()
+    assert page.walk.chapter is None and not page.walk.head.isVisibleTo(page)       # the walk left ...
+    assert page.top.isVisibleTo(page)
+    assert page.side == ("tools" if press == "tools" else "settings")             # ... and the press went there
+    if press == "a chapter":
+        assert page.slabs["spoil"].isVisibleTo(page) and len(_shown_slabs(page)) > 3
+    if press == "settings":
+        assert len(_shown_slabs(page)) > 3                                          # all settings again
+    assert wait_until(lambda: (walk.read() or {}).get("at") == at, 10)             # *Carry on* resumes there
+    assert page.route.walk_button.text() == S.WALK_ON
 
 
 def test_the_stones_fill_as_the_learner_goes(qapp):
@@ -363,10 +391,11 @@ def test_tab_reaches_back_then_next_from_the_chapters_controls(qapp):
     QApplication.processEvents()
     page.activateWindow()
     slab = page.slabs[page.walk.chapter]
-    first = next(w for w in page.rows.values() if w.row.section == page.walk.chapter and w.isVisibleTo(page))
-    target = next(w for w in first.findChildren(QWidget)
-                  if w.focusPolicy() & Qt.FocusPolicy.TabFocus and w.isVisibleTo(page))
-    target.setFocus(Qt.FocusReason.TabFocusReason)
+    target = next(w for v in page.rows.values() if v.row.section == page.walk.chapter and v.isVisibleTo(page)
+                  for w in v.findChildren(QWidget)           # (the chapter's first control that takes focus: Level's
+                  if w.focusPolicy() & Qt.FocusPolicy.TabFocus and w.isVisibleTo(page) and w.isEnabled())
+    target.setFocus(Qt.FocusReason.TabFocusReason)           #  slider is off by Automatic; with the list live, a
+    assert QApplication.focusWidget() is target              #  focus that never landed began Tab on the switch)
     seen = []
     for _ in range(60):
         page.focusNextChild()

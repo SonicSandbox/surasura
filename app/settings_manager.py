@@ -137,6 +137,10 @@ DEFAULT_SETTINGS = {
     "journey_keys": "qwerty",
     "journey_first_meeting": True,
     "journey_focus_desk": "keep",
+    # *Meaning size* (DEF-SIZE, PROVISIONAL): a word's meanings in % of today's size — the journey's Meaning pane and
+    # kanji hover, Settings' picture, the Stats page's word card; 90 · 100 · 115 · 130 · 150 · 175 · 200
+    # (`journey_settings.MEANING_SIZES`), a look applied where it is drawn (never a run's or a render's)
+    "meaning_size": 100,
     # Surasura Connect's preview switch (P2.1; docs/agent instructions/3.0/P1.5-connect/): off until the user turns it
     # on (2.x: an opt-in preview); with it off, `register` writes nothing. `placing_rules` = {source: target}: where a
     # program's drop goes instead of waiting in New arrivals (3.0 only, the store's `arrivals_on`; ✅ Q2-3, RD-S16:
@@ -237,6 +241,10 @@ DEFAULT_SETTINGS = {
     # Y4, the short-watch rule: a YouTube video Ukai added by itself and watched less than this many minutes goes to
     # Removed (`modules/ukai/youtube.py` `short_watch`); 0 = never. On by default (2 minutes). Never in a signature.
     "ukai_short_watch_minutes": 2,
+    # UKAI-WATCH-FIRST (Sonic 12-18, on by default — PROVISIONAL): a video he studied with ▶ Study this now and then
+    # watched to its end (Ukai's finish rule, `modules/ukai/study.py` FINISH_REACH / FINISH_COVERED) is marked ✓ Done
+    # and its cards go first in Anki (the pin), one Undo. Off: it stays as it went in. Never in a signature.
+    "ukai_watch_first": True,
     # UKAI-SETUP (3.0.28, the lead's ruling): the learner pressed *Add Ukai to your browser* (Tools › Ukai): only then
     # (or with a pairing on record) does the door listen for Ukai on 127.0.0.1 (`app/door.py`); *Forget Ukai* sets it
     # back. Off by default: nothing listens for a learner who never chose Ukai. Never in a signature.

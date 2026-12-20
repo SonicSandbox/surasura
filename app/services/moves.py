@@ -581,9 +581,11 @@ class Writer:
         them back to the trash."""
         return self._put({"op": "restore", "ids": [], "trash_ids": list(trash_ids), "label": label})
 
-    def pin(self, ids, on=True, label=None):
-        """`Store.pin` / `Store.unpin`: *Study its cards first* ↔ *Done with its cards*."""
-        return self._put({"op": "pin", "ids": list(ids), "on": bool(on), "label": label})
+    def pin(self, ids, on=True, label=None, follows=None):
+        """`Store.pin` / `Store.unpin`: *Study its cards first* ↔ *Done with its cards*. `follows`: the change this one
+        follows (鵜 Ukai's finish: the watch mark's, UKAI-WATCH-FIRST) — an `undo` of that change undoes this one first,
+        as a Finished choice rides its drop."""
+        return self._put({"op": "pin", "ids": list(ids), "on": bool(on), "label": label, "follows": follows})
 
     def keep_cards(self, ids, on, label=None):
         """`Store.set_learning_order`: a Finished item's *Put them back in the order* (on) ↔ *Take its new cards out*
@@ -1141,7 +1143,7 @@ class Writer:
                 change.copied = [_ls().library_rel(cmd["data_dir"], p) for p in cmd["copied"]]
                 if not change.copied:               # nothing it copied (its files were in the tiers' folders, or rows
                     change = None                   # already): nothing its Undo could take back — never on the stack
-        elif op == "finish" and change is not None and cmd.get("follows") is not None:
+        elif op in ("finish", "pin") and change is not None and cmd.get("follows") is not None:
             change.follows = cmd["follows"]         # the drop's Undo takes this one back first (AD-6)
             cmd["follows"].follow_up = change
         elif op == "import_finished":

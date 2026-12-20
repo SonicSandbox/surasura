@@ -204,6 +204,39 @@ def test_the_grammar_list_is_one_view_of_painted_rows_each_one_height(main, libr
     assert got == [points[1].id, points[2].id], "Space on the current row"
 
 
+def test_after_a_check_the_keyboard_stays_on_its_row_and_a_reset_or_hidden_list_forgets_its_pointer(qapp):
+    # Why: ✓ moves its point to Met, so the list is set again — and a model's reset drops the current row: Space on
+    # the fourth row left the ring gone and the next arrow at the top. The row the pointer was on is gone too: a card
+    # resting there stayed up (a text-size change) or never came back on the same row (Grammar → Words → Grammar).
+    from app.qt.stats_jlpt import GrammarList
+    line = ["HighPriority/夜市の味/01.srt", 3, "明日から毎朝走ることにした。"]
+    points = [p for p in jlpt.points() if p.level == "N4"][:5]
+    items = [(p, {"id": p.id, "clear": 5 - i, "files": 1, "example": line, "examples": [line]})
+             for i, p in enumerate(points)]
+    lst = GrammarList()
+    lst.resize(640, 10)
+    lst.set_items(items)
+    lst.setCurrentIndex(lst.rows_model.index(3))
+    lst.set_items(items[:3] + items[4:])                             # the fourth point known: the list set again
+    assert lst.currentIndex().row() == 3 and lst.item(3)[0].id == points[4].id, "the keyboard on the next point"
+    lst.set_items(items[:2])
+    assert lst.currentIndex().row() == 1, "the last row when the list got shorter"
+    lst.set_items([])
+    assert not lst.currentIndex().isValid()
+    lst.set_items(items)
+    assert not lst.currentIndex().isValid(), "no current row is made up"
+    left = []
+    lst.hovered.connect(left.append)
+    lst.hover_row = 2                                                # the pointer on the third row
+    lst.set_items(items)
+    assert left == [-1] and lst.hover_row == -1, "a reset is the pointer off every row: its card put away"
+    lst.show()
+    lst.hover_row = 1
+    lst.hide()
+    assert lst.hover_row == -1, "a hidden list's row is forgotten: the same row rests again on return"
+    assert "Space" in lst.accessibleDescription(), "the row's ✓ has a name: its key"
+
+
 def test_a_redraw_paints_the_grid_once_never_between_two_layout_passes(main, library, monkeypatch):
     # Why: a level switch painted the section three times (61 ms on two cores against the base's 12): the layouts
     # climbed one level a turn (the grid, the Words view, the section, the page's body) and a paint came between

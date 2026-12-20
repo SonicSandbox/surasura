@@ -621,6 +621,7 @@ class GrammarList(QListView):
         super().__init__(parent)
         self.setObjectName("statsgrammar")
         self.setAccessibleName(strings.JLPT_WAITING_HEAD)
+        self.setAccessibleDescription(strings.JLPT_KNOW_KEY)
         self.rows_model = GrammarModel(self)
         self.setModel(self.rows_model)
         self.delegate = GrammarDelegate(self)
@@ -641,10 +642,21 @@ class GrammarList(QListView):
         self.setFixedHeight(0)
 
     def set_items(self, items):
+        """The list set again (a reset drops the current row: the keyboard's row is kept, on the point that took its
+        place after a ✓, and the pointer's row is left: `hovered(-1)`)."""
+        current = self.currentIndex().row()
         self.rows_model.set_items(items)
         self.delegate.hits = {}
-        self.pointer, self.hover_row = None, -1
+        self._left()
+        if current >= 0 and self.rows_model.items:
+            self.setCurrentIndex(self.rows_model.index(min(current, len(self.rows_model.items) - 1)))
         self.fit()
+
+    def _left(self):
+        self.pointer = None
+        if self.hover_row != -1:
+            self.hover_row = -1
+            self.hovered.emit(-1)
 
     def fit(self):
         """As tall as its rows (one height a row: no row measured)."""
@@ -685,10 +697,12 @@ class GrammarList(QListView):
 
     def leaveEvent(self, event):
         self._point(None)
-        if self.hover_row != -1:
-            self.hover_row = -1
-            self.hovered.emit(-1)
+        self._left()
         super().leaveEvent(event)
+
+    def hideEvent(self, event):       # hidden (Grammar → Words; the section puts its card away): no leave comes, so
+        self.pointer, self.hover_row = None, -1     # its row is forgotten and the same row rests again on return
+        super().hideEvent(event)
 
     def mousePressEvent(self, event):
         if self.focus_visible:                            # a click: the ring goes (its row repainted alone)
@@ -1224,8 +1238,7 @@ class JlptSection(parts.Slab):
         parts.show(self.g_state, unread)
         parts.set_text(self.g_head, f"{strings.JLPT_WAITING_HEAD}  {parts.n(len(waiting))}")
         parts.show(self.g_head, True)
-        made = [(point.id, row.get("clear"), row.get("files"), tuple(row.get("example") or ()))
-                for point, row in waiting]
+        made = [(point.id, row) for point, row in waiting]     # (its card's lines too: the rows the list keeps)
         if made != self.g_made:                           # the list set once per change of it, never per draw
             self.g_card.put_away()
             self.g_hover = None

@@ -3049,6 +3049,7 @@ JLPT_EXAMPLE_LINE = "{line}&nbsp;&nbsp;<span style='color:{faint}'>{title}</span
 JLPT_PLAIN_TIP = "≈ also an ordinary word: counted only where it ends the line"
 JLPT_KNOW = "✓"
 JLPT_KNOW_TIP = "I know this\n• Moves it to Met"
+JLPT_KNOW_KEY = "Space: I know this"
 JLPT_KNOWN_TOAST = "{pattern}: marked as known"
 JLPT_MET = "✓ Met"
 JLPT_MET_TIP = "Grammar in what you finished or watched, and grammar you marked known"

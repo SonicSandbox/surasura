@@ -96,6 +96,15 @@ class ResultsStoreTest {
     }
 
     @Test
+    fun aPracticeEntryDoesNotMarkItsRoundPlayed() {
+        val store = ResultsStore(File(tmp.root, "results/results.piyoresults")) { "device-1" }
+        store.add(round("phone-p1").copy(results = emptyList(), practice = true), "2026-12-20T10:00:00")
+        store.add(round("phone-a", from = "r-cloze-1"), "2026-12-20T10:01:00")
+        assertEquals(setOf("r-cloze-1"), store.playedRounds("2026-12-20-morning"))
+        assertEquals(emptySet<String>(), store.playedRounds("another-pack"))
+    }
+
+    @Test
     fun aRoundsAiNotesAndChatAreKept() {
         val file = File(tmp.root, "r.piyoresults")
         val store = ResultsStore(file) { "device-1" }

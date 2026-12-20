@@ -21,7 +21,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,7 +57,7 @@ class TutorState(
 /** The online tutor's settings: off by default, on the learner's own Anthropic key. */
 @Composable
 fun TutorScreen(state: TutorState) {
-    var pasted by rememberSaveable { mutableStateOf("") }
+    var pasted by remember { mutableStateOf("") }
     val keyField = remember { FocusRequester() }
     Overlay {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {

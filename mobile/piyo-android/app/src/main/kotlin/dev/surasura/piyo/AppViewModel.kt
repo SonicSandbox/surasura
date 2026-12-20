@@ -43,7 +43,7 @@ import dev.surasura.piyo.tutor.Ask
 import dev.surasura.piyo.tutor.Helpers
 import dev.surasura.piyo.tutor.KeyVault
 import dev.surasura.piyo.tutor.Prompts
-import dev.surasura.piyo.tutor.TutorException
+import dev.surasura.piyo.tutor.problemFor
 import dev.surasura.piyo.ui.Help
 import dev.surasura.piyo.tutor.KeystoreVault
 import dev.surasura.piyo.tutor.Tutor
@@ -419,7 +419,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Why the answer was wrong, streamed. */
     fun askWhy() = ask(Helpers.WHY) { client, current, now, item ->
-        val typed = (item as? Item.Cloze ?: item as? Item.Dictation)?.let { now.play.lastTyped }
+        val typed = Helpers.learnerAnswer(item, now.play.lastTyped, now.play.chosen)
         val asked = Prompts.why(current, now.play.round, item, typed)
         var text = ""
         try {
@@ -484,8 +484,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     reply = it
                     chatComing = it
                 }
-            } catch (e: TutorException) {
-                chatProblem = e.problem
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                chatProblem = problemFor(e)
             } finally {
                 if (reply.isNotBlank()) {
                     val (line, correction) = ChatSession.split(reply, Prompts.correctionMark(current))
@@ -526,8 +528,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 call(client, current, now, now.play.item)
                 help = help?.copy(busy = false)
-            } catch (e: TutorException) {
-                help = help?.copy(busy = false, problem = e.problem)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                help = help?.copy(busy = false, problem = problemFor(e))
             }
         }
     }
@@ -620,7 +624,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val (ids, total) = withContext(Dispatchers.IO) {
             val kept = runCatching { results.load() }.getOrNull()
             val rounds = kept?.rounds ?: emptyList()
-            rounds.filter { it.packId == current?.id }.map { it.fromRound }.toSet() to rounds.size
+            val ids = runCatching { results.playedRounds(current?.id) }.getOrDefault(emptySet())
+            ids to rounds.size
         }
         played = ids
         keptRounds = total

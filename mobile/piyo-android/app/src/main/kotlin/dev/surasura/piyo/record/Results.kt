@@ -102,6 +102,10 @@ class ResultsStore(private val file: File, private val deviceId: () -> String) {
     fun played(packId: String, fromRound: String): Boolean =
         load()?.rounds?.any { !it.practice && it.packId == packId && it.fromRound == fromRound } == true
 
+    /** The rounds of [packId] already finished here; a practice entry never counts. */
+    fun playedRounds(packId: String?): Set<String> =
+        load()?.rounds.orEmpty().filter { !it.practice && it.packId == packId }.map { it.fromRound }.toSet()
+
     /** Keeps [round] unless its pack round is already kept. -> true when it was added. */
     @Synchronized
     fun add(round: PhoneRound, now: String): Boolean {

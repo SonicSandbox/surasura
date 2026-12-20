@@ -71,8 +71,8 @@ class TutorClient(key: String, private val model: TutorModel, private val usage:
     /** Records the tokens, refuses a refusal, and gives the answer's text. */
     private fun finish(message: BetaMessage): String {
         val u = message.usage()
-        usage.add(model, Spend(u.inputTokens(), u.outputTokens(), u.cacheReadInputTokens().getOrNull() ?: 0,
-            u.cacheCreationInputTokens().getOrNull() ?: 0))
+        runCatching { usage.add(model, Spend(u.inputTokens(), u.outputTokens(), u.cacheReadInputTokens().getOrNull() ?: 0,
+            u.cacheCreationInputTokens().getOrNull() ?: 0)) }
         if (message.stopReason().getOrNull() == BetaStopReason.REFUSAL) throw TutorException(TutorProblem.REFUSED)
         return message.content().mapNotNull { it.text().getOrNull()?.text() }.joinToString("")
     }

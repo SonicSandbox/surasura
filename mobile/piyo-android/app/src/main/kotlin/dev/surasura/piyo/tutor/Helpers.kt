@@ -13,6 +13,12 @@ object Helpers {
      * New hint beside the hint on the retry; Why? after a miss; Was mine right too? after a typed miss. Scenes get
      * none (Keep talking is theirs), and nothing shows unless the tutor is [ready].
      */
+    /** What the learner answered, for Why?: the typed text, or the text of the choice picked last. */
+    fun learnerAnswer(item: Item, typed: String?, chosen: List<Int>): String? = when (item) {
+        is Item.Choice -> chosen.lastOrNull()?.let { item.choices.getOrNull(it) }
+        else -> typed
+    }
+
     fun shown(item: Item, step: Step, rightInTheEnd: Boolean, typed: String?, ready: Boolean): Set<String> {
         if (!ready || item is Item.Scene) return emptySet()
         return when (step) {

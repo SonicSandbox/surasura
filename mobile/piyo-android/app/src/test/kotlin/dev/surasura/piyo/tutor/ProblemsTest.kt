@@ -7,6 +7,11 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
 class ProblemsTest {
+    @Test fun anyFailureGivesAProblemNotACrash() {
+        assertEquals(TutorProblem.BAD_KEY, problemFor(TutorException(TutorProblem.BAD_KEY)))
+        assertEquals(TutorProblem.OTHER, problemFor(IllegalStateException("the stream ended early")))
+    }
+
     @Test fun aRefusedKeyIsABadKey() {
         assertEquals(TutorProblem.BAD_KEY, problemOf(401, null, null))
         assertEquals(TutorProblem.BAD_KEY, problemOf(403, null, null))

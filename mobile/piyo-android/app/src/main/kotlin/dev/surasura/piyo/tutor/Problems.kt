@@ -18,6 +18,9 @@ enum class TutorProblem(val text: Int) {
 
 class TutorException(val problem: TutorProblem, cause: Throwable? = null) : Exception(problem.name, cause)
 
+/** The problem to show for any failure of a tutor call: never a crash. */
+fun problemFor(e: Exception): TutorProblem = (e as? TutorException)?.problem ?: TutorProblem.OTHER
+
 /** The problem for an HTTP [status] with its [body], or for a failure [e] before any answer came. */
 fun problemOf(status: Int?, body: String?, e: Throwable?): TutorProblem {
     if (status != null) return when {

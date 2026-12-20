@@ -19,6 +19,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -68,7 +70,7 @@ fun ChatScreen(state: ChatState) {
     val list = rememberLazyListState()
     val count = state.lines.size + (if (state.coming != null) 1 else 0)
     LaunchedEffect(count, state.coming) { if (count > 0) list.animateScrollToItem(count - 1) }
-    Column(Modifier.fillMaxSize().background(PiyoTokens.bg).imePadding()) {
+    Column(Modifier.fillMaxSize().background(PiyoTokens.bg).pointerInput(Unit) { detectTapGestures { } }.imePadding()) {
         Bar {
             Text(stringResource(R.string.chat_title, state.name), color = PiyoTokens.ink, fontSize = 18.sp,
                 modifier = Modifier.weight(1f))

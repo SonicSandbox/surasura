@@ -25,6 +25,12 @@ class HelpersTest {
     @Test fun aTypedMissGetsWhyAndJudge() =
         assertEquals(setOf(Helpers.WHY, Helpers.JUDGE), Helpers.shown(director, Step.SHOWN, false, "院長さん", true))
 
+    @Test fun whyOnAChoiceSendsThePickedOption() =
+        assertEquals("b", Helpers.learnerAnswer(choice, typed = null, chosen = listOf(1)))
+
+    @Test fun whyOnATypedItemSendsWhatWasTyped() =
+        assertEquals("院長さん", Helpers.learnerAnswer(director, typed = "院長さん", chosen = emptyList()))
+
     @Test fun aChoiceMissGetsOnlyWhy() =
         assertEquals(setOf(Helpers.WHY), Helpers.shown(choice, Step.SHOWN, false, null, true))
 

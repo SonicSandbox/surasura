@@ -22,6 +22,7 @@ Sonarr-style library names them, with Japanese or Chinese and spaces.
 import os
 import re
 import shutil
+import socket
 import time
 
 import pytest
@@ -52,9 +53,11 @@ def _settled(path, data):
 
 
 def _unc(path):
-    """The same folder through the PC's administrative share — the form a network share's path takes."""
+    """The same folder through the PC's administrative share by its own name (`\\\\<pc>\\H$\\…`) — the form a network
+    share's path takes, kept as it is by the store (only `localhost` / 127.0.0.1 is read back as the drive,
+    `library_store.folder_path`)."""
     m = re.match(r"^([A-Za-z]):\\(.*)$", os.path.abspath(path))
-    return None if m is None else "\\\\localhost\\" + m.group(1).upper() + "$\\" + m.group(2)
+    return None if m is None else "\\\\" + socket.gethostname() + "\\" + m.group(1).upper() + "$\\" + m.group(2)
 
 
 def _season(lang, form):
@@ -101,7 +104,7 @@ def _steps():
 
 def _local(path):
     """A path by its drive: the administrative share's form read back as the folder it is (the store keeps either)."""
-    return re.sub(r"^\\\\localhost\\([A-Za-z])\$", r"\1:", os.path.abspath(path))
+    return re.sub(r"^\\\\[^\\]+\\([A-Za-z])\$", r"\1:", os.path.abspath(path))
 
 
 def _same(a, b):
@@ -129,6 +132,8 @@ def test_a_video_replaced_by_another_release_on_a_share_is_found_at_the_folders_
     for n, item in ids.items():
         record = _record(lang, item)
         assert _same(record["video_path"], new[n]) and record["video_size"] == len(RELEASE_B) + 1
+        if form == "unc":
+            assert record["video_path"].startswith("\\\\"), "the share's own spelling, as the tester's is kept"
         steps = _steps()
         assert _same(steps.video(lang, {"id": n, "item_id": item}), new[n])
         assert steps.video_moved(lang, {"id": n, "item_id": item}) is None, "no move claimed: it never moved"
@@ -146,10 +151,11 @@ def test_find_its_folder_on_the_same_folder_pairs_the_replaced_video(form):
     assert _same(_steps().video("ja", {"id": 1, "item_id": ids[1]}), new[1])
 
 
-def test_a_replacement_still_being_copied_is_paired_only_once_it_settles():
+def test_a_replacement_still_being_copied_is_paired_only_once_it_settles(monkeypatch):
     # why: a download still being written is not yet the episode's video (its key would be of half a file)
     _root, root_id, season, ids = _season("ja", "letter")
     new = _upgrade("ja", season)
+    monkeypatch.setattr(sources, "SETTLE_S", 60)                       # a loaded runner's slow look stays inside it
     now = time.time()
     os.utime(new[1], (now, now))                                       # E01's file: still changing
     with c.store("ja") as s:
@@ -157,9 +163,8 @@ def test_a_replacement_still_being_copied_is_paired_only_once_it_settles():
     assert _steps().video("ja", {"id": 1, "item_id": ids[1]}) is None
     t = now - 120
     os.utime(new[1], (t, t))                                           # finished
-    os.utime(season, (t, t))                                           # (the folder's time moved again too)
-    with c.store("ja") as s:
-        assert sources.scan(s, "ja", root_id, full=True)["paired"] == 1
+    with c.store("ja") as s:                                           # the ordinary next look (a folder that
+        assert sources.scan(s, "ja", root_id)["paired"] == 1           # waited is listed again), never Refresh
     assert _same(_steps().video("ja", {"id": 1, "item_id": ids[1]}), new[1])
 
 
@@ -204,9 +209,9 @@ def test_a_share_offline_claims_no_move_and_keeps_its_record():
 
 
 @pytest.mark.parametrize("form", ["unc", "letter"])
-def test_link_to_the_replacement_on_a_share_takes_effect_at_the_next_look_of_the_same_run(form):
+def test_link_to_the_replacement_on_a_share_takes_effect_at_connects_next_look_in_the_same_run(form):
     # why: *Link…* is the learner's own answer before any folder look: the running Connect's next look of the job
-    # (the same Steps, its video index already made) mines from the linked video
+    # (the same Steps, its video index already made; no folder look in between) mines from the linked video
     _root, _root_id, season, ids = _season("ja", form)
     new = _upgrade("ja", season)
     steps = _steps()

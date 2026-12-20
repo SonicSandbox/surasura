@@ -21,10 +21,8 @@ import dev.surasura.piyo.play.Badges
 import dev.surasura.piyo.play.Cheer
 import dev.surasura.piyo.play.Cheers
 import dev.surasura.piyo.play.RoundPlay
-import dev.surasura.piyo.record.PhoneRound
-import dev.surasura.piyo.record.ResultJson
+import dev.surasura.piyo.record.Keep
 import dev.surasura.piyo.record.ResultsStore
-import dev.surasura.piyo.record.SpokenJson
 import dev.surasura.piyo.sync.LinkInfo
 import dev.surasura.piyo.sync.LinkStore
 import dev.surasura.piyo.sync.Linked
@@ -338,24 +336,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun keep(now: Playing) {
         val current = pack ?: return
-        if (now.practiceOnly) {
+        val round = Keep.round(now.play, current, now.started, now(), now.practiceOnly, now.play.finished,
+            emptyList(), emptyList(), "phone-" + UUID.randomUUID())
+        if (round == null || round.practice) {
             kept = false
-            return
+            if (round == null) return
         }
-        val round = PhoneRound(
-            id = "phone-" + UUID.randomUUID(),
-            packId = current.id,
-            fromRound = now.play.round.roundId,
-            language = current.language,
-            kind = now.play.round.kind,
-            started = now.started,
-            ended = now(),
-            results = now.play.results.map(ResultJson::of),
-            spoken = now.play.spoken.map { SpokenJson(it.word, it.tries) },
-        )
         viewModelScope.launch {
             try {
-                kept = withContext(Dispatchers.IO) { results.add(round, now()) }
+                val added = withContext(Dispatchers.IO) { results.add(round, now()) }
+                if (!round.practice) kept = added
                 refreshResults()
             } catch (e: Exception) {
                 problem = R.string.results_problem to (e.message ?: "")

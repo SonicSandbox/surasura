@@ -76,7 +76,9 @@ object PackReader {
             if (!seen.add(it.roundId)) throw PackProblem("Round ${it.roundId} is in the pack twice.")
         }
         if (rounds.isEmpty()) throw PackProblem("The pack has no round this app can play.")
-        return Pack(id, language, raw.title?.takeIf { it.isNotBlank() }, made, rounds)
+        val learner = raw.learner?.let { Learner(it.explainIn?.takeIf(String::isNotBlank), it.level?.takeIf(String::isNotBlank)) }
+            ?.takeIf { it.explainIn != null || it.level != null }
+        return Pack(id, language, raw.title?.takeIf { it.isNotBlank() }, made, rounds, learner)
     }
 
     private fun round(raw: RoundJson, audio: Set<String>): Round? {

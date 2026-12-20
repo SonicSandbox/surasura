@@ -82,4 +82,32 @@ class ResultsStoreTest {
         assertEquals("""[{"word":"手伝う","tries":2}]""", kept["spoken"].toString())
         assertEquals(listOf(SpokenJson("手伝う", 2)), ResultsStore(file) { "device-1" }.load()!!.rounds.single().spoken)
     }
+
+    @Test
+    fun practiceEntriesAreAlwaysAdded() {
+        val store = ResultsStore(File(tmp.root, "r.piyoresults")) { "device-1" }
+        val note = AiNoteJson("Q1", "why", "claude-sonnet-5-5", "why?", "because")
+        val practice = round("phone-p1").copy(results = emptyList(), practice = true, ai = listOf(note))
+        assertTrue(store.add(practice, "2026-12-20T10:00:00"))
+        assertTrue(store.add(practice.copy(id = "phone-p2"), "2026-12-20T10:01:00"))
+        assertEquals(listOf("phone-p1", "phone-p2"), store.load()!!.rounds.map { it.id })
+        assertFalse(store.played("2026-12-20-morning", "r-quiz-1"))
+        assertTrue(store.add(round("phone-a"), "2026-12-20T10:02:00"))
+    }
+
+    @Test
+    fun aRoundsAiNotesAndChatAreKept() {
+        val file = File(tmp.root, "r.piyoresults")
+        val store = ResultsStore(file) { "device-1" }
+        val note = AiNoteJson("Q1", "judge", "claude-opus-5-5", "mine?", "close", verdict = "close")
+        val chat = listOf(ChatLineJson("character", "いいね"), ChatLineJson("learner", "好ましいだよ", correction = "好ましいよ"))
+        store.add(round("phone-a").copy(ai = listOf(note), chat = chat), "2026-12-20T10:00:00")
+        val kept = store.load()!!.rounds.single()
+        assertEquals(listOf(note), kept.ai)
+        assertEquals(chat, kept.chat)
+        val plain = File(tmp.root, "plain.piyoresults")
+        ResultsStore(plain) { "device-1" }.add(round("phone-b"), "2026-12-20T10:00:00")
+        val keys = Json.parseToJsonElement(plain.readText()).jsonObject["rounds"]!!.jsonArray[0].jsonObject.keys
+        assertFalse(keys.any { it in setOf("ai", "chat", "practice") })
+    }
 }

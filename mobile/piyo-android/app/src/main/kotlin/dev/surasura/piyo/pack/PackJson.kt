@@ -11,8 +11,12 @@ internal data class PackJson(
     val language: String? = null,
     val title: String? = null,
     val made: String? = null,
+    val learner: LearnerJson? = null,
     val rounds: List<RoundJson> = emptyList(),
 )
+
+@Serializable
+internal data class LearnerJson(@SerialName("explain_in") val explainIn: String? = null, val level: String? = null)
 
 @Serializable
 internal data class SpeakerJson(val role: String? = null, val name: String? = null)

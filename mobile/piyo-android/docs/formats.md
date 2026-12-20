@@ -31,6 +31,7 @@ are capped: `pack.json` 2 MB, one audio file 20 MB, the whole pack 300 MB.
 | `language` | `ja` or `zh`. |
 | `title` | Shown on the phone. Optional. |
 | `made` | When the PC made it. |
+| `learner` | Optional: `{"explain_in": "sv", "level": "N3"}`, the language the online tutor explains in (a language code) and the learner's level in their own Surasura terms. Without it the tutor explains in English and assumes no level. |
 | `rounds` | One or more rounds, in the order they are played. |
 
 ### A round
@@ -152,8 +153,11 @@ harmless.
 }
 ```
 
-- **One play counts.** A pack round's first finished play is kept. Playing it again is practice only and adds nothing.
-  A round left before its end adds nothing.
+- **One play counts.** A pack round's first finished play is kept. Playing it again is practice only and adds no
+  results. A round left before its end adds no results.
+- **Practice entries.** A replay, or a round left before its end, that used the online tutor is kept as a round with
+  `"practice": true`, no `results` and no `spoken`, holding only `ai` and `chat`. There can be many for one pack
+  round. They never count as the round's play; the PC checks what they hold.
 - **One result per attempt**, in `surasura_save_round`'s own fields and nothing else: `word`, `ok`, `attempt`, and
   `pattern`, `rule` or `review` when the item has one, and on a miss `note`: what the learner typed, or the choice
   they picked (at most 200 characters).
@@ -161,5 +165,14 @@ harmless.
   said, with how often: `"spoken": [{"word": "手伝う", "tries": 2}]`. Other rounds leave `spoken` out. On the PC
   (for now, by hand) a scene comes in as a `chat` round with the character's role, its lines as notes, and no
   results, so it counts for the day's minutes and never for accuracy.
+- **`ai`**, when the online tutor was asked: one entry per answer,
+  `{"word": "Q1", "helper": "judge", "model": "claude-sonnet-5-5", "asked": "…", "reply": "…", "verdict": "close"}`.
+  `helper` is `why`, `judge` (was my answer right too?) or `hint`; `verdict`, for `judge` only, is `also_right`,
+  `close` or `wrong`. Nothing here changed the score on the phone: every entry is provisional, and the PC checks
+  each one again.
+- **`chat`**, a scene's typed chat after its last line: `[{"who": "learner", "text": "…", "correction": "…"},
+  {"who": "character", "text": "…"}]`. `correction` is the tutor's, under a learner line. The PC checks every line:
+  the learner's for mistakes, the character's with its text check.
+- `practice`, `ai` and `chat` are left out when they are empty.
 - The file is written whole to a temporary file and then renamed over the old one, so a crash never leaves half a
   file.

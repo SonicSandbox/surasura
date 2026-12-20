@@ -151,4 +151,16 @@ class PackReaderTest {
         assertTrue(broken("\"audio\": \"audio/s1b.mp3\"", "\"audio\": \"audio/nope.mp3\"").contains("isn't in the pack"))
         assertTrue(broken("{\"text\": \"うん、運ぶね。\", ", "{").contains("each reply needs its text and audio"))
     }
+
+    @Test
+    fun aPacksLearnerIsRead() {
+        val json = Fixtures.PACK_JSON.replace("\"made\":", "\"learner\": {\"explain_in\": \"sv\", \"level\": \"N3\"},\n          \"made\":")
+        val pack = PackReader.read(Fixtures.packZip(json), tmp.newFolder("audio")).pack
+        assertEquals(Learner("sv", "N3"), pack.learner)
+    }
+
+    @Test
+    fun aPackWithoutLearnerStillReads() {
+        assertEquals(null, PackReader.read(Fixtures.packZip(), tmp.newFolder("audio")).pack.learner)
+    }
 }

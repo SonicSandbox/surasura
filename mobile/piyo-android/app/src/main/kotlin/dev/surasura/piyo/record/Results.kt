@@ -38,10 +38,31 @@ data class PhoneRound(
     val results: List<ResultJson>,
     /** A scene round's lines said out loud, with their tries: no results, nothing graded. Left out when empty. */
     val spoken: List<SpokenJson> = emptyList(),
+    /** A replay or an unfinished play kept only for what the tutor and the learner wrote: no results, no scores. */
+    val practice: Boolean = false,
+    /** What the online tutor said, per item; provisional until the PC checks it again. Left out when empty. */
+    val ai: List<AiNoteJson> = emptyList(),
+    /** A scene's typed chat after its last line; the PC checks every line. Left out when empty. */
+    val chat: List<ChatLineJson> = emptyList(),
 )
 
 @Serializable
 data class SpokenJson(val word: String, val tries: Int)
+
+/** One answer from the tutor: [helper] is why, judge or hint; [verdict] (judge only) is also_right, close or wrong. */
+@Serializable
+data class AiNoteJson(
+    val word: String,
+    val helper: String,
+    val model: String,
+    val asked: String,
+    val reply: String,
+    val verdict: String? = null,
+)
+
+/** One line of a scene's chat: [who] is learner or character; [correction] is the tutor's, under a learner line. */
+@Serializable
+data class ChatLineJson(val who: String, val text: String, val correction: String? = null)
 
 /** Exactly `surasura_save_round`'s fields; the labels only when the item has them. */
 @OptIn(ExperimentalSerializationApi::class)
@@ -79,13 +100,13 @@ class ResultsStore(private val file: File, private val deviceId: () -> String) {
 
     /** Whether a round of [packId] was already finished here (so another play is practice only). */
     fun played(packId: String, fromRound: String): Boolean =
-        load()?.rounds?.any { it.packId == packId && it.fromRound == fromRound } == true
+        load()?.rounds?.any { !it.practice && it.packId == packId && it.fromRound == fromRound } == true
 
     /** Keeps [round] unless its pack round is already kept. -> true when it was added. */
     @Synchronized
     fun add(round: PhoneRound, now: String): Boolean {
         val old = load()
-        if (old?.rounds?.any { it.packId == round.packId && it.fromRound == round.fromRound } == true) return false
+        if (!round.practice && old?.rounds?.any { !it.practice && it.packId == round.packId && it.fromRound == round.fromRound } == true) return false
         val next = ResultsFile(deviceId = old?.deviceId ?: deviceId(), written = now, rounds = (old?.rounds ?: emptyList()) + round)
         write(json.encodeToString(ResultsFile.serializer(), next))
         return true

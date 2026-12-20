@@ -7,7 +7,12 @@ data class Pack(
     val title: String?,
     val made: String,
     val rounds: List<Round>,
+    /** Who the pack was made for, as far as the online tutor needs it; null in packs made without it. */
+    val learner: Learner? = null,
 )
+
+/** The explain-in language (a language code) and the level in the learner's own Surasura terms. */
+data class Learner(val explainIn: String?, val level: String?)
 
 data class Speaker(val role: String, val name: String?)
 

@@ -611,8 +611,8 @@ LEVEL_AFTER_MS = 500    # BRIDGE-2: the level read this long after the first new
 # --- the live rows ------------------------------------------------------------------------------------------------- #
 def ukai_steps(found):
     """*Add Ukai to your browser*'s ? (UKAI-SETUP): the steps for the first browser found (`found`: its ids, Chrome
-    first), a picture of its extensions page (Developer mode → Load unpacked, `app/assets/ukai_setup/`) and what to do
-    after an update; no browser: the steps for Chrome, said to need Chrome or Edge."""
+    first) and a picture of its extensions page (Developer mode → Load unpacked, `app/assets/ukai_setup/`); no browser:
+    the steps for Chrome, said to need Chrome or Edge. Nothing to do after an update (UKAI-STALE: Ukai reloads itself)."""
     from PyQt6.QtCore import QUrl
     from app import path_utils
     from app.services import ukai_setup
@@ -626,7 +626,6 @@ def ukai_steps(found):
         url = QUrl.fromLocalFile(picture).toString()
         out.append(f"<p style='margin:4px 0'><img src='{url}' width='{UKAI_PICTURE_W}'></p>")
     out += [f"<p style='margin:2px 0 0 0'>{n}. {line}</p>" for n, line in enumerate(steps[2:], 3)]
-    out.append(f"<p style='margin:6px 0 0 0'>{html.escape(S.UKAI_STEPS_AFTER)}</p>")
     return "".join(out)
 
 

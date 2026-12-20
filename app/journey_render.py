@@ -79,6 +79,7 @@ HEAD_SETTINGS = {
     "keys": "journey_keys",                         # or the learner's own map {action: key}
     "first_meeting": "journey_first_meeting",       # the page marks the shown line from the word's own episode (J-PAGE 5)
     "focus_desk": "journey_focus_desk",             # Focus keeps the meaning column, or hides it (JOURNEY-FIX)
+    "meaning_size": "meaning_size",                 # the meanings' size, % (DEF-SIZE): a look, the page's own
 }
 
 _Ep = namedtuple("_Ep", "watched cards status missing removed in_top")

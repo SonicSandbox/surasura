@@ -61,13 +61,28 @@ def folder():
     return os.path.join(path_utils.get_local_data_path(), NAME)
 
 
-def version():
-    """The bundled Ukai's version (its record's), or None when this program has none."""
+def installed_record():
+    """The kept record of the Ukai in the learner's folder (`<local data>\\ukai.json`, written by the swap)."""
+    return folder() + ".json"
+
+
+def _version_of(path):
     try:
-        with open(bundled_record(), encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             return json.load(f)["ukai"]["version"]
     except (OSError, ValueError, KeyError, TypeError):
         return None
+
+
+def version():
+    """The bundled Ukai's version (its record's), or None when this program has none."""
+    return _version_of(bundled_record())
+
+
+def installed_version():
+    """The version of the Ukai the browser loads from the learner's folder (its kept record's; `scripts/vendor_ukai.py`
+    stamps one per vendoring, UKAI-STALE), or None: not set up, or a record that can't be read. hello's `ukai_build`."""
+    return _version_of(installed_record())
 
 
 def _bytes(path):

@@ -722,6 +722,7 @@ class _Bridge:
         self.connected = []
         self.ukai_asked = type("S", (), {"connect": lambda _s, slot, *a: self.connected.append(slot)})()
         self.ukai_youtube = type("S", (), {"connect": lambda _s, slot, *a: self.connected.append(slot)})()
+        self.ukai_finished = type("S", (), {"connect": lambda _s, slot, *a: self.connected.append(slot)})()
 
     def ask_ukai(self, request):
         pass
@@ -732,12 +733,15 @@ class _Bridge:
     def run_ukai_youtube(self, urls, release):
         pass
 
+    def run_ukai_finished(self, job):      # a video finished, to the window's thread (UKAI-WATCH-FIRST)
+        pass
+
 
 def _window():
     from types import SimpleNamespace
     services = SimpleNamespace(writer=None, settings=SimpleNamespace(get=lambda: {"covers_download": False}))
     return SimpleNamespace(services=services, bridge=_Bridge(), _ukai_allow=lambda request: None,
-                           _ukai_youtube=lambda job: None)
+                           _ukai_youtube=lambda job: None, _ukai_finished=lambda job: None)
 
 
 def test_without_ukais_module_the_window_builds_no_class_and_nothing_listens(monkeypatch):
@@ -761,6 +765,7 @@ def test_with_ukais_module_the_class_carries_its_subtitle_route_behind_the_pairi
     _fn, _g, unpaired = ext.route("POST", "/v1/youtube")
     assert unpaired is False, "U-S3: YouTube links only from the paired extension"
     assert window._ukai_youtube in window.bridge.connected, "the links run on the window's thread"
+    assert window._ukai_finished in window.bridge.connected, "a finished video's marks run on the window's thread"
     hello, _g, open_ = ext.route("GET", "/v1/hello")
     assert open_ is True and "languages" in hello(None)
 

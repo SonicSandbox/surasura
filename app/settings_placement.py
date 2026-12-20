@@ -42,6 +42,7 @@ PLACED = {
     "journey_pitch": "neither", "journey_word_size": "neither", "journey_sentence_size": "neither",
     "journey_keys": "neither", "journey_first_meeting": "neither", "journey_meanings": "report",
     "journey_focus_desk": "neither",
+    "meaning_size": "neither",               # *Meaning size* (DEF-SIZE): a look, drawn where meanings show
     "anki_connect_url": "neither",
     "connect_enabled": "neither", "placing_rules": "neither", "connect_mine_words": "neither",
     "connect_every_word": "neither",         # Cards for every new word (Kantan-MO): what Connect mines, never a run
@@ -69,6 +70,7 @@ PLACED = {
     "ukai_badge": "neither", "ukai_auto_record_at": "neither", "ukai_youtube_add_at": "neither",
     "ukai_badge_at": "neither",              # UKAI-SYNC-2WAY: the icon's %, each option's change time: never a run
     "ukai_short_watch_minutes": "neither",   # Y4: an auto-added YouTube video's short watch, never a run
+    "ukai_watch_first": "neither",           # UKAI-WATCH-FIRST: a studied video finished → ✓ Done + pin, never a run
     "ukai_chosen": "neither",                # UKAI-SETUP: *Add Ukai to your browser* pressed (the door listens), no run
     "setup_seen": "neither",                 # the setup pages seen (the setup wizard, WZ-8): never a run
     "hints_seen": "neither",                 # W-1: the one-time hints shown, each per library: never a run

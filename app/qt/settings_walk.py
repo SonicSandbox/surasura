@@ -13,8 +13,10 @@ its own wizard (`first_run`), and the wizard's Anki Miner page and the sort's *C
   (`WalkHead`: the stones small, names only, and ✕) where the search stood, and *n of 8 · ‹ Back · Next ›* under the
   chapter (`WalkFoot`, the chapter slab's last line; Next is the iris-filled button naming the next stop, *✓ Done* on
   the last). The page asks `chapter` for what shows: that chapter's slab alone, its fold shut, no act leads, the list
-  dimmed with that chapter lit. Next marks the chapter answered; ✕, Esc and Back leave the walk where it is (*Carry on*
+  with that chapter lit. Next marks the chapter answered; ✕, Esc and Back leave the walk where it is (*Carry on*
   resumes there): the head is an overlay registered with the shell's router (`register_overlay`), so it binds no key.
+  The list and its Settings · Tools switch stay live: a press there is a click-away — the walk left, the press gone
+  where it was pressed (`go_to`, `set_side`; 3.0.28.1 turned them off and the page read as frozen).
 - **Walking writes no setting itself**: a choice in the chapter is the page's row, written through the settings service
   as anywhere — only what is pressed.
 """
@@ -374,7 +376,6 @@ class Walk(QObject):
         if self.foot is not None:
             self.foot.hide()
         page.top.setVisible(True)
-        page.nav_panel.setEnabled(True)
         page._refresh_visibility(anchor=None, fallback=False)
         page.scroll.verticalScrollBar().setValue(0)
         if held:                              # the keyboard back on the route's button (*Carry on* / *Walk it again*)
@@ -390,8 +391,7 @@ class Walk(QObject):
                 register(self.head)           # Esc and Back close it (the router), never bound here
             self.foot = WalkFoot(self)
         page.top.setVisible(False)
-        self.head.show()
-        page.nav_panel.setEnabled(False)      # the list dims: the walk's chapter lit, ✕ the way out
+        self.head.show()                      # (the list stays live, the walk's chapter lit: a press there leaves)
 
     def show_route(self):
         """The pinned route's stones as the progress says (the page's `_show_route`, while walking)."""

@@ -142,22 +142,17 @@ def audiobook_of_book(store, epub):
     `rel` in the library's data folder, while Hon found it this book's — `audiobooks.TIMING` — else None), book_timing
     (Kura-AB5: with no `timing`, the book's own `.srt` beside its EPUB, `book_timing` — its path, else None), seconds
     (its length, as its tags or frames said, or None)}; None when
-    no audiobook reads it (or its record holds no file). The first such item when two do. One read of the records."""
+    no audiobook reads it (or its record holds no file). The book's ONE reading (`Store.audiobook_readings`,
+    AB-VOLUMES): its volumes paired with it (上 + 下) as one audiobook of their files in volume order, its key the
+    reading's; else the first such item when two do. One read of the records."""
     from app import library_store
     want = library_store.path_key(os.path.abspath(epub)) if epub else None
     if not want:
         return None
-    with store._reading():
-        rows = store._audiobook_rows()
-    for _k, item_id, rec in sorted(rows, key=lambda r: r[1]):
-        ab = rec.get("audiobook") or {}
-        book = ab.get("book")
-        files = [f for f in ab.get("files") or () if isinstance(f, str) and f]
-        if not isinstance(book, dict) or not files or not isinstance(book.get("epub"), str) or \
-                library_store.path_key(os.path.abspath(book["epub"])) != want:
-            continue
-        return paired_audiobook(item_id, ab, epub)
-    return None
+    got = store.audiobook_readings().get(want)
+    if got is None or not [f for f in got[1].get("files") or () if isinstance(f, str) and f]:
+        return None
+    return paired_audiobook(got[0], got[1], epub)
 
 
 def paired_audiobook(item_id, ab, epub):
@@ -179,21 +174,12 @@ def paired_audiobook(item_id, ab, epub):
 
 def paired_books(store):
     """Kura-AB3 A2: every book an audiobook is paired with (its record's `book`, sure or answered) -> [(the EPUB's
-    path, the audiobook's item id, the EPUB's sha256 or None)], each EPUB once (its first audiobook, as
-    `audiobook_of_book`). One read of the records, one of each book's parts."""
-    from app import library_store
-    with store._reading():
-        rows = store._audiobook_rows()
-    out, seen = [], set()
-    for _k, item_id, rec in sorted(rows, key=lambda r: r[1]):
-        book = (rec.get("audiobook") or {}).get("book")
-        epub = book.get("epub") if isinstance(book, dict) else None
-        if not isinstance(epub, str) or not epub:
-            continue
-        key = library_store.path_key(os.path.abspath(epub))
-        if key not in seen:
-            seen.add(key)
-            out.append((os.path.abspath(epub), item_id, (book_of(store, epub) or {}).get("sha256")))
+    path, the audiobook's item id, the EPUB's sha256 or None)], each EPUB once (its one reading's item, as
+    `audiobook_of_book`: AB-VOLUMES' first volume). One read of the records, one of each book's parts."""
+    out = []
+    for item_id, ab in sorted(store.audiobook_readings().values(), key=lambda x: x[0]):
+        epub = os.path.abspath(ab["book"]["epub"])
+        out.append((epub, item_id, (book_of(store, epub) or {}).get("sha256")))
     return out
 
 
@@ -202,24 +188,16 @@ def paired_parts(store):
     answered) -> {item id: (the book's path — its EPUB, or a split book's joined `.txt` —, the audiobook's item id,
     its record)}. The parts by the store's one rule for the items an audiobook reads (`Store._audiobook_parts`: the
     EPUB's live parts `<epub>#<n>`, a split book's picked parts, else the part the pairing named) — a book held as
-    chapters has no item at its EPUB's own path. Each book once (its first audiobook, as `audiobook_of_book`). One
-    read of the records, one of each paired book's parts: never a read an item; no audiobook, no second read."""
-    from app import library_store
-    out, seen = {}, set()
+    chapters has no item at its EPUB's own path. Each book once: its one reading (`Store.audiobook_readings`, as
+    `audiobook_of_book` — AB-VOLUMES: its volumes as one record). One read of the records, one of each paired book's
+    parts: never a read an item; no audiobook, no second read."""
+    out = {}
     with store._reading():
-        rows = store._audiobook_rows()
-        for _k, item_id, rec in sorted(rows, key=lambda r: r[1]):
-            ab = rec.get("audiobook") or {}
-            book = ab.get("book")
-            epub = book.get("epub") if isinstance(book, dict) else None
-            if not isinstance(epub, str) or not epub:
-                continue
-            key = library_store.path_key(os.path.abspath(epub))
-            if key in seen:
-                continue
-            seen.add(key)
-            for part in store._audiobook_parts(book) - {item_id}:
-                out.setdefault(part, (os.path.abspath(epub), item_id, ab))
+        readings = store.audiobook_readings(store._audiobook_rows())
+        for item_id, ab in sorted(readings.values(), key=lambda x: x[0]):
+            epub = os.path.abspath(ab["book"]["epub"])
+            for part in store._audiobook_parts(ab["book"]) - {item_id, *(ab.get("items") or ())}:
+                out.setdefault(part, (epub, item_id, ab))
     return out
 
 

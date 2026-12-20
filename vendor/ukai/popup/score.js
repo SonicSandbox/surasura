@@ -120,7 +120,7 @@ async function youtubeText(tab, video, lang, press, open) {
 }
 
 // ▶ Study this now (CONTRACT.md v10, POST /v1/study/<site>/<id>): the video pauses in its tab, the button reads
-// `⏳ Opening…`, Surasura opens its journey page on this one title in the browser. o = {tab, site, id, say, open}
+// `⏳ Opening…`, Surasura opens its journey page on this one title in the browser. o = {tab, site, id, title, language(), say, open}
 // -> the button (its `gone` true once an older Surasura said it has no such route: hidden for good)
 function makeStudy(o) {
   const D = self.SurasuraDelivery;
@@ -144,6 +144,10 @@ function makeStudy(o) {
     if (r.status === 'closed') return;
     if (r.status === 'unsupported') { b.gone = true; b.hidden = true; return; }
     if (r.status === 'badtoken' && self.ukaiPair) self.ukaiPair.need();
+    if (r.status === 'ok' && r.answer && r.answer.opened) { // (UKAI-WATCH-FIRST: its finish counts from this press)
+      try { await chrome.runtime.sendMessage({ type: 'ytStudied', site: o.site, video: o.id, title: o.title || '',
+        language: typeof o.language === 'function' ? o.language() : null }); } catch (e) { /* Ukai reloaded */ }
+    }
     o.say(...({
       ok: ['▶ Its words open in your browser; close that tab to come back.', 'ok'],
       refused: ['✗ ' + (r.why || 'Surasura said no'), 'bad'],

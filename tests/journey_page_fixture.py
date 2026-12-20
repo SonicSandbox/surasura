@@ -160,9 +160,10 @@ _SHOWS = {
 
 def build(lang="ja", n_eps=40, seed=7, words_per_ep=None, sentences=3, meanings="en", stamp="1763700000000",
           library="lib-fixture", first_meeting=None, long_names=None, known_score=None, study_order=None,
-          helps=None):
+          helps=None, meaning_size=None):
     """SHAPE v1's parts for a library of `n_eps` episodes: {"head", "chunks", "meanings", "kanji", "yours", "stones"}.
-    `long_names` ("ja" / "zh" / "en"): the first two shows get LONG_NAMES' titles (JOURNEY-NAMES)."""
+    `long_names` ("ja" / "zh" / "en"): the first two shows get LONG_NAMES' titles (JOURNEY-NAMES). `meaning_size`: the
+    head's *Meaning size* as a render writes it (DEF-SIZE; None: left out, as a render before it)."""
     rng = random.Random(seed)
     meanings_set = meanings                           # the Meanings setting (the name is the glosses' below)
     vocab = _ja_vocab() if lang == "ja" else _zh_vocab()
@@ -296,7 +297,8 @@ def build(lang="ja", n_eps=40, seed=7, words_per_ep=None, sentences=3, meanings=
         "settings": dict({"sentences": sentences, "meanings": meanings_set},
                          **({} if first_meeting is None else {"first_meeting": first_meeting}),
                          **({} if known_score is None else {"known_score": known_score}),
-                         **({} if study_order is None else {"study_order": study_order})),
+                         **({} if study_order is None else {"study_order": study_order}),
+                         **({} if meaning_size is None else {"meaning_size": meaning_size})),
         **({} if helps is None else {"helps": helps}),
         "shows": shows, "eps": eps, "finished": finished, "orders": {"freq": freq},
         "chunks": [[c["w0"], len(c["w"])] for c in chunks],

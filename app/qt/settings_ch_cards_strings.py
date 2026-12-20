@@ -13,9 +13,9 @@ ROWS = {
                   # (the five rows it took over: their words still find it)
                   "card order re-order ✦ ⚖ 📖 marks on your cards sentences from your own content reading ruby sentencefurigana "
                   "pitchposition how the word is used "
-                  # (CARD-BUILD: *front*, the switch under the card, has no row of its own: its words find the chapter)
-                  "card type front audio card sentence card isaudiocard issentencecard listen read kiku lapis "
-                  "anki miner"),
+                  # (CARD-BUILD: *front*, the switch under the card, has no row of its own: its words find the chapter —
+                  # never "anki miner": every Anki query would bring the Card chapter up)
+                  "card type front audio card sentence card isaudiocard issentencecard listen read kiku lapis"),
     "junban_backfill_replace": ("into", "",
                                 "Every field: you see the cards first; Restore puts them back.",
                                 "replace overwrite every field empty fields yours stay into backfill "

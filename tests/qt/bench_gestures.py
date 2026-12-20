@@ -652,6 +652,7 @@ def one_child(a, scale, mode):
         prepare_profile(root)
     else:
         root = tempfile.mkdtemp(prefix="gestures-")
+        prepare_profile(root)                            # past setup: the window itself, never the first-run wizard
     out = os.path.join(tempfile.mkdtemp(prefix="gestures-out-"), "result.json")
     env = dict(os.environ)
     for k in ("QT_QPA_PLATFORM", "SURASURA_FREEZE_MOTION", "QT_SCALE_FACTOR", "SURASURA_HUD"):

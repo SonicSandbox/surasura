@@ -50,11 +50,15 @@ def test_the_picture_draws_the_meaning_at_the_meaning_size_and_its_height_holds(
     assert sizes == sorted(sizes) and sizes[1] == pytest.approx(base)   # bigger each step; 100 % is today's
     assert sizes[-1] == pytest.approx(2 * base) and sizes[0] == pytest.approx(0.9 * base)
     # the largest look (every size at its top, the source named) fits inside that height, with room under its last line
-    word.set_look(dict(word.look, journey_word_size="l", journey_sentence_size="l", source_display="icon_name",
-                       **{KEY: max(J.MEANING_SIZES)}))
-    word.resize(word.sizeHint())
-    word.grab()
-    assert 0 < word.bottom <= word.sizeHint().height() - 10
+    def room(step):                                                     # the room left under the last line drawn
+        word.set_look(dict(word.look, journey_word_size="l", journey_sentence_size="l", source_display="icon_name",
+                           **{KEY: step}))
+        word.resize(word.sizeHint())
+        word.grab()
+        assert 0 < word.bottom <= word.sizeHint().height() - 10
+        return word.sizeHint().height() - word.bottom
+    # the height is the 200 % one: at the largest meaning the room under the last line is still the paint's 22f
+    assert room(max(J.MEANING_SIZES)) >= 22 * shelf._f() - 1 and room(100) > room(max(J.MEANING_SIZES))
     # and the meaning line is that size's line: taller at 200 % than at 100 %
     tall = QFontMetricsF(word._meaning_font(200)).height()
     assert tall > QFontMetricsF(word._meaning_font(100)).height()

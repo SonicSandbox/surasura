@@ -1104,6 +1104,9 @@
       const headV = Number(H.settings.meaning_size), want = J.MSIZES.includes(headV) ? headV : 100;
       ok("Meaning size: the head's value, or 100 % for one the page doesn't offer", J.msize() === want && Math.abs(mf() - want / 100) < 1e-9, `${JSON.stringify(H.settings.meaning_size)} → ${J.msize()} · --mf ${mf()}`);
       ok("its steps run 90 % to 200 %, 100 % among them", J.MSIZES[0] === 90 && J.MSIZES[J.MSIZES.length - 1] === 200 && J.MSIZES.includes(100), J.MSIZES.join(","));
+      { const keep = J.SET.meaning_size;              // the page's own guard (Surasura snaps before it sends)
+        for (const odd of ["huge", 120, null]) { J.SET.meaning_size = odd; ok(`a value the page doesn't offer reads 100 % (${odd})`, J.msize() === 100, J.msize()); }
+        J.SET.meaning_size = keep; }
       if (J.msize() !== 100) { J.meaningSize(0); await settle(); }
       const wasOpen = !!J.S.open.meaning;               // put back at the end: the groups after read it
       if (!wasOpen) { J.toggleMeaning(); await settle(); }

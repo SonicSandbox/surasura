@@ -92,6 +92,22 @@ def test_captions_not_the_videos_text_leave_the_held_link_kept(lib, monkeypatch)
     assert held.default().kept(VIDEO) and lib.started == []
 
 
+def test_captions_not_taken_leave_the_posts_own_add_and_his_off_still_refuses_it(lib, monkeypatch):
+    """His Send kept in the hold; Ukai's automatic add then posts captions too short to be the video's, with his Off:
+    no captions are taken, so the post is the automatic add it says it is — refused by his Off (409), as before
+    UKAI-STALE — and his kept Send stays his (review: the kept record's say held only for captions taken)."""
+    if lib.language != "ja":
+        pytest.skip("the automatic add is the Japanese library's (Y1)")
+    _hold(monkeypatch)
+    assert _send(lib)[0] == 200
+    lib.settings["ukai_youtube_add"] = "off"
+    short = captions_body("ja")
+    short["cues"] = short["cues"][:1]
+    status, got = _send(lib, short, auto=True)
+    assert status == 409 and got.get("kind") == "refused", got
+    assert held.default().auto_of(VIDEO, "ja") is False and lib.started == []
+
+
 def test_a_run_that_cant_start_keeps_the_held_link(lib, monkeypatch):
     """The window can't take the captions' run: the kept link stays for the hold's end (never lost)."""
     _hold(monkeypatch)
@@ -183,6 +199,7 @@ def test_auto_of_his_send_beats_ukais_and_an_unreadable_record_is_none(tmp_path)
     ({"ukai": {"version": 412}}, None),
     ({"ukai": {"version": "0.2.0.412; rm"}}, None),
     ({"files": {}}, None),
+    ({"ukai": {"version": "\u0660.\u0662"}}, None),       # (a digit, not an ASCII one: never a manifest version)
 ])
 def test_hello_says_the_ukai_build_in_the_learners_folder(lib, monkeypatch, tmp_path, record, build):
     from app.services import ukai_setup

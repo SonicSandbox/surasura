@@ -84,7 +84,7 @@ CONTRACT = 12                   # Ukai's CONTRACT.md: v1, the subtitle; v2, the 
                                 # Send's `held`, the score's kind `held`, the stats' `pending` "held", `tier`,
                                 # `since`; the subtitle's `tier`) and ✓ Known from the popup's words (POST
                                 # /v1/words/mark, /v1/words/undo: the journey page's own `word_marks` routes)
-BUILD = re.compile(r"\d{1,5}(\.\d{1,5}){0,3}\Z")    # hello's `ukai_build`: a manifest version, nothing else (UKAI-STALE)
+BUILD = re.compile(r"[0-9]{1,5}(\.[0-9]{1,5}){0,3}\Z")    # hello's `ukai_build`: a manifest version, nothing else (UKAI-STALE)
 SAYS = {"auto_record": "ukai_auto_record", "youtube_add": "ukai_youtube_add"}   # hello's field: its setting
 SAY = {"on": True, "off": False}        # a setting's value -> hello's say; anything else ("ukai") -> None
 GONE = "that job or line doesn't wait for a clip"

@@ -55,7 +55,6 @@ UKAI_STEPS = ("Paste <b>{page}</b> in the address bar",
               "Paste Ukai's folder (⎘ Folder), then <b>Select Folder</b>",
               "🧩 → 📌 pin 鵜 Ukai")
 UKAI_STEPS_NO_BROWSER = "Needs Chrome or Edge."
-UKAI_STEPS_AFTER = "After a Surasura update: restart the browser."
 HATO_CONNECTED = "hato {version} is connected"
 HATO_CONNECTED_PLAIN = "hato is connected"
 HATO_NOT_CONNECTED = {                       # `tools_found.open_hato` / `hato_seen`'s why -> the bar's words

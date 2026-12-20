@@ -106,6 +106,8 @@ def main(argv=None):
         raise SystemExit(f"refused: the checkout is at {head[:12]}, not {args.commit}")
     if _git(args.checkout, "status", "--porcelain"):
         raise SystemExit("refused: the checkout has changes")
+    if _git(args.checkout, "rev-parse", "--is-shallow-repository") != "false":     # (its count: a lower build)
+        raise SystemExit("refused: a shallow clone (its commit count, the version's build, would be too low)")
     files = stage(args.checkout, args.node)
     files["manifest.json"] = stamp(files["manifest.json"], int(_git(args.checkout, "rev-list", "--count", "HEAD")))
     rec = record(files, head)

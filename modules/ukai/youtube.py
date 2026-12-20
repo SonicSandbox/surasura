@@ -490,6 +490,7 @@ def route(writer, settings, start, runs=None, kept=None):
             caps = page.of(body, video)
         except Bad as e:
             raise door.RouteError(str(e), "body", 400) from None
+        posted = auto
         if caps is not None:                        # a held video's captions: as it was kept (his Send stays his)
             was = kept.auto_of(video, caps["language"])
             auto = auto if was is None else was
@@ -504,6 +505,7 @@ def route(writer, settings, start, runs=None, kept=None):
         if caps is not None and page.usable(caps, held.language):     # (not the video's text: today's route, said)
             _note(f"youtube {video}: its page captions not used ({page.usable(caps, held.language)})")
             caps = None
+            auto = posted                           # (no captions taken: the post's own add, as before UKAI-STALE)
             refusal(values, auto, None)
         return go(urls, auto, video, caps, values, held)
     return youtube

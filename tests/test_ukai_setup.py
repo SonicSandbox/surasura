@@ -109,6 +109,7 @@ def test_the_stamp_changes_the_version_alone_byte_for_byte(raw, build, want):
 @pytest.mark.parametrize("raw, build", [
     (b'{"version": "0.2.0.9"}', 431),                   # (stamped already: four parts is Chrome's most)
     (b'{"version": "0.2.0"}', 65536),                   # (a part over Chrome's 65535)
+    (b'{"version": "65536.0.0"}', 3),                   # (the manifest's own part over it: never a version Chrome takes)
     (b'{"version": "0.2.0"}', -1),
     (b'{"version": "v0.2"}', 3),
     (b'{"name": "no version"}', 3),
@@ -117,6 +118,19 @@ def test_the_stamp_changes_the_version_alone_byte_for_byte(raw, build, want):
 def test_the_stamp_refuses_a_version_it_cant_make_a_higher_one_of(raw, build):
     with pytest.raises(SystemExit):
         vendor_ukai.stamp(raw, build)
+
+
+@pytest.mark.parametrize("shallow", ["true", ""])
+def test_a_shallow_clone_is_refused_before_anything_is_staged(monkeypatch, shallow):
+    """A shallow clone's commit count is its depth (0.2.0.1 after 0.2.0.163): a lower version, so a browser running the
+    older build would never reload it (UKAI-STALE review). Refused before anything is staged; an answer git didn't
+    give (an old git: no `--is-shallow-repository`) is refused too."""
+    head = "6a6e56dd" + "0" * 32
+    answers = {("rev-parse", "HEAD"): head, ("status", "--porcelain"): "", ("rev-parse", "--is-shallow-repository"): shallow}
+    monkeypatch.setattr(vendor_ukai, "_git", lambda checkout, *a: answers[a])
+    monkeypatch.setattr(vendor_ukai, "stage", lambda *a: pytest.fail("nothing is staged"))
+    with pytest.raises(SystemExit, match="shallow"):
+        vendor_ukai.main(["ukai-checkout", "--commit", head[:7]])
 
 
 def test_the_vendoring_script_refuses_a_name_the_browser_refuses(tmp_path):

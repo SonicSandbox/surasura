@@ -322,7 +322,19 @@ async function send() {
   $('send').disabled = false;
 }
 
-init();
+// An older Ukai still running than its folder holds (UKAI-STALE; src/build.js): this page is read from the folder, the
+// worker isn't — reloaded once for that build (the popup closes with it; never under a run), else the popup as always
+(self.UkaiBuild ? self.UkaiBuild.check({
+  loaded: () => chrome.runtime.getManifest().version,
+  disk: async () => (await (await fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' })).json()).version,
+  said: async () => (await chrome.storage.local.get('surasuraBuild')).surasuraBuild || null,
+  unpacked: async () => (await chrome.management.getSelf()).installType === 'development',
+  busy: () => self.UkaiBuild.running(chrome),
+  get: async (k) => (await chrome.storage.local.get(k))[k],
+  set: (k, v) => chrome.storage.local.set({ [k]: v }),
+  reload: () => chrome.runtime.reload(),
+  now: () => Date.now(),
+}) : Promise.resolve('same')).catch(() => 'same').then((did) => { if (did !== 'reloaded') init(); });
 
 async function startSeason(m) {
   // one press: the walk runs in this tab at once (opening the popup here is Chrome's leave to hold its capture), and

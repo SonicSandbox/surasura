@@ -1,4 +1,4 @@
-importScripts('debug.js', 'delivery.js', 'hosts.js', 'auto.js', 'stats.js', 'yt_auto.js', 'watch_log.js', 'yt_captions.js', 'yt_finish.js');
+importScripts('debug.js', 'delivery.js', 'hosts.js', 'auto.js', 'stats.js', 'yt_auto.js', 'watch_log.js', 'yt_captions.js', 'yt_finish.js', 'build.js');
 const D = self.SurasuraDelivery;
 const H = self.SurasuraHosts;
 const A = self.SurasuraAuto;
@@ -6,6 +6,7 @@ const S = self.UkaiStats;
 const Y = self.UkaiYtAuto;
 const WL = self.UkaiWatchLog;
 const F = self.UkaiYtFinish;
+const B = self.UkaiBuild;
 const deps = {
   fetch: (...a) => fetch(...a),
   storage: {
@@ -515,7 +516,11 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
         return { ok: true };
       }
       case 'stats': { // the popup's episode line: the same figures (and the same ask) as the icon's
-        const r = await statsFor(m.url, m.fresh);
+        let r = await statsFor(m.url, m.fresh);
+        // a held video's captions on their way (UKAI-STALE): a moment's wait, then its line as it is now
+        const v = r.status === 'ok' ? S.videoOf(m.url || '') : null;
+        const held = v ? heldRuns.get(v.id) : null;
+        if (held && (await D.bounded(held, HELD_WAIT_MS, 'late').catch(() => null)) === 'sent') r = await statsFor(m.url, true);
         await badgeTab(m.tabId, m.url);
         return r;
       }
@@ -563,6 +568,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
         const r = await Y.opened(ytEnv, m.video, m.audio, sender.tab.id);
         // its line asks again (added; or 'in': its link already running, the "not in" figures asked before kept no longer)
         if (r === 'added' || r === 'in') await S.drop(chrome.storage.session, { site: 'youtube', id: m.video });
+        if (r === 'followed') statsFor(Y.watchUrl(m.video)).catch(() => {}); // (one Surasura keeps through the wait: its captions)
         globalThis.UKAI_DEBUG && console.log('[surasura] youtube add:', m.video, r);
         return { ok: true, did: r };
       }
@@ -623,10 +629,50 @@ async function statsFor(url, fresh) {
   if (!fresh && quiet.statsQuiet && now < quiet.statsQuiet.until) return { status: quiet.statsQuiet.status };
   const r = await D.getStats(token, v.site, v.id, deps.fetch);
   if (r.status === 'ok') await S.keep(chrome.storage.session, v, r.stats, now);
+  if (r.status === 'ok') heldLook(v, r.stats); // (UKAI-STALE: a video Surasura keeps through YouTube's wait)
   const until = QUIET[r.status];
   await (until ? chrome.storage.session.set({ statsQuiet: { until: now + until, status: r.status } })
     : chrome.storage.session.remove('statsQuiet')).catch(() => {});
   return r;
+}
+
+// A video Surasura keeps through YouTube's wait (its line's `pending` 'held', UKAI-STALE): the page's own captions
+// sent for it (src/yt_auto.js heldCaptions), so it comes in now; the ask kept per video, so the popup's line can wait
+// for it a moment (HELD_WAIT_MS) and show what came of it
+const HELD_WAIT_MS = 5000;
+const heldRuns = new Map();
+const heldEnv = {
+  now: () => Date.now(),
+  get: async (k) => (await chrome.storage.session.get(k))[k],
+  set: (k, v) => chrome.storage.session.set({ [k]: v }),
+  token: async () => (await chrome.storage.local.get('token')).token || null,
+  tabOf: async (video) => {
+    for (const t of await chrome.tabs.query({ url: ['*://*.youtube.com/*'] }).catch(() => [])) {
+      const v = S.videoOf(t.url || '');
+      if (v && v.site === 'youtube' && v.id === video && !(await isOwn(t.id))) return t.id;
+    }
+    return null;
+  },
+  captions: async (tab, video, lang) => {
+    const got = await globalThis.UkaiYtCaptions.forSend(ytTabEnv(tab), video, lang, { ask: true }).catch((e) => ({ none: 'error', log: [String(e)] }));
+    runLog('bg', 'yt-captions', { video, held: true, got: got.captions ? (got.captions.asr ? 'asr' : 'manual') : got.none,
+      lines: got.captions ? got.captions.cues.length : undefined, ladder: (got.log || []).join('; ') || undefined });
+    return got.captions || null;
+  },
+  followed: async (video) => { const e = ((await chrome.storage.local.get('ytAuto')).ytAuto || {})[video]; return !!e && e.state === 'added'; },
+  post: (token, url, auto, caps) => D.postYoutube(token, [url], deps.fetch, auto, caps),
+};
+function heldLook(v, stats) {
+  if (!v || v.site !== 'youtube' || !stats || stats.pending !== 'held') return null;
+  if (!heldRuns.has(v.id)) {
+    const p = Y.heldCaptions(heldEnv, v.id, stats.language).then(async (did) => {
+      if (did !== 'soon' && did !== 'asking') runLog('bg', 'yt-held', { video: v.id, did });
+      if (did === 'sent' || did === 'in') await S.drop(chrome.storage.session, v); // (its line: asked afresh)
+      return did;
+    }).catch(() => 'failed').finally(() => heldRuns.delete(v.id));
+    heldRuns.set(v.id, p);
+  }
+  return heldRuns.get(v.id);
 }
 
 // The tab's mark: its video's % in its band's colour, while the setting is on (`badge`, on unless turned off). None on
@@ -767,6 +813,7 @@ chrome.alarms.onAlarm.addListener((a) => {
     Y.sweep(ytEnv).catch(() => {}); // a report Surasura was too busy for, a leave not heard
     WL.flush(logEnv).catch(() => {}); // watch time a failed report left (it waits out its back-off)
     F.send(finishEnv).catch(() => {}); // a finish Surasura didn't take yet (closed: kept a week, its wait growing)
+    buildCheck(); // (UKAI-STALE: an older build than the folder's reloads itself)
   }
 });
 // a tab of his becoming a player: at once, not at the next minute (the waiting window closes, a run stops); his own
@@ -802,6 +849,26 @@ chrome.windows.onRemoved.addListener((windowId) => autoSerial(async () => {
   const next = await A.windowGone(autoEnv, windowId, await autoEnv.result());
   if (next) globalThis.UKAI_DEBUG && console.log('[surasura] record by itself: window gone, next look after', new Date(next.nextAt).toLocaleTimeString());
 }).catch(() => {}));
+// The build running against the folder's (src/build.js, UKAI-STALE): at each start of this worker, each minute's look
+// and each hello that brings Surasura's word of a new one ('surasuraBuild'); a reload asked once a build, never under a run
+const buildEnv = {
+  loaded: () => chrome.runtime.getManifest().version,
+  disk: async () => (await (await fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' })).json()).version,
+  said: async () => (await chrome.storage.local.get('surasuraBuild')).surasuraBuild || null,
+  unpacked: async () => (await chrome.management.getSelf()).installType === 'development',
+  busy: async () => takingOver || capturing.size > 0 || opening.size > 0 || B.running(chrome),
+  get: async (k) => (await chrome.storage.local.get(k))[k],
+  set: (k, v) => chrome.storage.local.set({ [k]: v }),
+  reload: () => chrome.runtime.reload(),
+  now: () => Date.now(),
+};
+function buildCheck() {
+  B.check(buildEnv).then((did) => {
+    if (did !== 'same') runLog('bg', 'build', { did, running: chrome.runtime.getManifest().version });
+  }).catch(() => {});
+}
+chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.surasuraBuild) buildCheck(); });
+buildCheck();
 chrome.runtime.onStartup.addListener(() => {
   flushOnce().catch(() => {});
   Y.restarted(ytEnv).catch(() => {}).then(() => WL.restarted(logEnv)).catch(() => {}).then(ytSweepSoon); // (tabs from before are gone)

@@ -252,8 +252,46 @@
     });
   }
 
-  const api = { summary, audioOf, opened, played, left, tabGone, sweep, restarted, watchUrl, MAX_DELTA, SKIP_MS, KEEP_MS, RETRY_MS,
-    ADDING_MS, KEPT };
+  // A video Surasura keeps through YouTube's wait (UKAI-STALE: its episode line's `pending` 'held') that a tab of his
+  // shows now: the page's own captions go beside its link (v11), so Surasura takes them at once — no download, out of
+  // its kept record — instead of waiting out the hold. Asked from each look at its line (the icon's, the popup's, an
+  // open of it, src/background.js); one ask a video at a time, and after one that didn't bring it in, none again for
+  // HELD_AGAIN_MS. Nothing is sent without captions (the kept link is Surasura's already). `language`: the open
+  // library's (its line's).
+  // heldEnv = {now(), get(key), set(key, value) (session storage: 'ytHeldTried' {video: at}), token(),
+  //   tabOf(video) -> a tab of his showing it | null, captions(tab, video, language) -> forSend's captions | null,
+  //   followed(video) -> bool (Ukai's automatic add of it), post(token, url, auto, captions) -> D.postYoutube's answer}
+  // -> 'sent' | 'in' | 'none' (no captions on the page) | 'no-tab' | 'unpaired' | 'soon' | 'asking' | 'later' | 'failed'
+  const HELD_AGAIN_MS = 60 * 1000;
+  const heldAsking = new Set();
+  async function heldCaptions(env, video, language) {
+    if (!okVideo(video) || (language !== 'ja' && language !== 'zh')) return 'failed';
+    if (heldAsking.has(video)) return 'asking';
+    heldAsking.add(video);
+    try {
+      const tried = (await env.get('ytHeldTried')) || {};
+      if (tried[video] && env.now() - tried[video] < HELD_AGAIN_MS) return 'soon';
+      const token = await env.token();
+      if (!token) return 'unpaired';
+      const tab = await env.tabOf(video);
+      if (typeof tab !== 'number') return 'no-tab';
+      const caps = await env.captions(tab, video, language);
+      const r = caps ? await env.post(token, watchUrl(video), await env.followed(video), caps) : null;
+      const did = !r ? 'none' : r.status === 'ok' && r.from === 'captions' ? 'sent' : r.status === 'ok' && r.in === true ? 'in'
+        : ['ok', 'refused', 'rejected'].includes(r.status) ? 'failed' : 'later';
+      const now = env.now();
+      const next = {};
+      for (const [k, at] of Object.entries(tried)) if (now - at < HELD_AGAIN_MS) next[k] = at; // (the old ones forgotten)
+      if (did === 'sent' || did === 'in') delete next[video]; else next[video] = now;
+      await env.set('ytHeldTried', next);
+      return did;
+    } finally {
+      heldAsking.delete(video);
+    }
+  }
+
+  const api = { summary, audioOf, opened, played, left, tabGone, sweep, restarted, heldCaptions, watchUrl, MAX_DELTA, SKIP_MS, KEEP_MS,
+    RETRY_MS, ADDING_MS, KEPT, HELD_AGAIN_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.UkaiYtAuto = Object.freeze(api); // (on YouTube's own page too: never changed from there)
 })(typeof self !== 'undefined' ? self : globalThis);

@@ -157,11 +157,24 @@
         const r = await within(fetchFn, at(port) + '/v1/hello', ms);
         if (!r.ok) continue;
         const j = await within(() => r.json(), '', ms);
-        if (j && j.app === 'surasura') { await keepPort(port); await keepAuto(j, fetchFn, port); return j; }
+        if (j && j.app === 'surasura') { await keepPort(port); await keepAuto(j, fetchFn, port); await keepBuild(j); return j; }
       } catch (e) { /* refused, no answer in time, or not JSON: the next port */ }
     }
     await keepPort(null);
     return null;
+  }
+
+  // hello's `ukai_build` (UKAI-STALE): the Ukai build Surasura put in its folder, kept as 'surasuraBuild' for
+  // src/build.js (a stale worker reloads itself once); written only when it changes; a Surasura that doesn't say: none
+  async function keepBuild(j) {
+    const c = root.chrome;
+    const l = c && c.storage && c.storage.local;
+    if (!l) return;
+    const v = typeof j.ukai_build === 'string' && j.ukai_build.length <= 23 ? j.ukai_build : null;
+    try {
+      const was = (await l.get('surasuraBuild')).surasuraBuild;
+      if ((was === undefined ? null : was) !== v) await (v === null ? l.remove('surasuraBuild') : l.set({ surasuraBuild: v }));
+    } catch (e) { /* best effort: the next hello tries again */ }
   }
 
   // -> {url, port}: the kept port, or the one hello finds; null when none answers. Nothing but hello is ever sent to a

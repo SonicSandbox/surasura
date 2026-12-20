@@ -24,6 +24,11 @@ ZH_START = {"round": {"words": 1, "role": "shopkeeper", "kind": "quiz", "source"
                           {"line": "我们明天去夜市吧。", "from": "night_market.srt"}]}]}
 
 
+def _files(folder):
+    """The files in `folder` (its sessions/ and backups/ folders aside: Piyo's session files, PIYO-FLUENT s3)."""
+    return sorted(f for f in os.listdir(folder) if os.path.isfile(os.path.join(folder, f)))
+
+
 def _round_file(language, round_id):
     return os.path.join(pr.folder(language), round_id + ".json")
 
@@ -77,7 +82,7 @@ def test_a_crash_mid_save_leaves_the_round_and_every_other_round_as_they_were(mo
         with pytest.raises(OSError):
             pr.save("ja", kept, lines=["【senpai】次は議事録の話だ。"])
     assert {rid: open(_round_file("ja", rid), "rb").read() for rid in (kept, other)} == before
-    assert sorted(os.listdir(pr.folder("ja"))) == sorted([kept + ".json", other + ".json"])
+    assert _files(pr.folder("ja")) == sorted([kept + ".json", other + ".json"])
     pr.save("ja", kept, lines=["【senpai】次は議事録の話だ。"])                # and the next save goes on from it
     assert len(pr.load("ja", kept)["lines"]) == 2
 
@@ -170,7 +175,7 @@ def test_two_saves_at_once_keep_both_lines():
 def test_rounds_are_never_trimmed_however_many_there_are():
     ids = [_saved("zh", ZH_START, when=n) for n in range(pr.LIST_LIMIT + 3)]
     assert len(pr.rounds("zh", limit=1000)) == pr.LIST_LIMIT                     # a listing is capped …
-    assert sorted(os.listdir(pr.folder("zh"))) == sorted(i + ".json" for i in ids)   # … the files never are
+    assert _files(pr.folder("zh")) == sorted(i + ".json" for i in ids)   # … the files never are
 
 
 def test_the_switch_is_on_unless_it_is_set_to_false():

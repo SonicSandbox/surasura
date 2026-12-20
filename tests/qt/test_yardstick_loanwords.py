@@ -94,15 +94,21 @@ def test_a_learner_marks_the_easy_loanwords_known_drops_one_and_undoes_the_press
     assert wait_until(lambda: "カメラ" in _chips(w))
 
 
-def test_the_loanword_sheet_grows_the_window_and_keeps_the_word_list_its_room(main, library):
+@pytest.mark.parametrize("taller", [0, 26])
+def test_the_loanword_sheet_grows_the_window_and_keeps_the_word_list_its_room(main, library, taller):
     # Why: at 150 % the sheet opened inside the window's first height and squeezed the list to three rows above the
     # chips (s6's shot). The window grows to hold what it shows (as Library folders and Sources grow), up to the
-    # screen's room, and never shrinks back.
+    # screen's room, and never shrinks back. `taller`: the list holding more than its own hint when the sheet is asked
+    # for — a learner made the window taller, or (GitHub, FLAKE-YARDSTICK) the window opened while *Reading…* showed
+    # and that line's 26 px went to the list once it hid: the window grew only to its hint, the list 218 px back to 192
     w = windows.show(main, "word-lists", WordListsWindow)
     assert wait_until(lambda: w.entries is not None)
     area = w.screen().availableGeometry()
     w.move(area.topLeft())                                      # room below it to grow into
+    w.resize(w.width(), w.height() + taller)
+    w.layout().activate()                                       # (laid out now: the *Reading…* line's room is the list's)
     list_h, window_h = w.list.height(), w.height()
+    assert list_h >= w.list.sizeHint().height() + taller       # (the case is the one named: the list has the room)
     QTest.mouseClick(w.loans_button, Qt.MouseButton.LeftButton)
     assert wait_until(lambda: w.loan_chips.isVisible() and w.loan_chips.count() > 0)
     w.layout().activate()
@@ -110,9 +116,35 @@ def test_the_loanword_sheet_grows_the_window_and_keeps_the_word_list_its_room(ma
     # the list keeps the room it had — or the window filled the screen's room below it (a small screen: then it scrolls)
     assert w.list.height() >= list_h or w.frameGeometry().bottom() >= area.bottom() - 1, \
         (w.list.height(), list_h, w.frameGeometry().bottom(), area.bottom())
-    grown = w.height()
+    grown, kept = w.height(), w.list.height()
     QTest.mouseClick(w.loans_button, Qt.MouseButton.LeftButton)  # the sheet closed: the window keeps its size
     assert not w.loan_chips.isVisible() and w.height() == grown
+    QTest.mouseClick(w.loans_button, Qt.MouseButton.LeftButton)  # opened again: the window has its room already
+    assert wait_until(lambda: w.loan_chips.isVisible() and not w.status.isVisible())   # (read again: its line gone)
+    w.layout().activate()
+    assert w.height() == grown and w.list.height() == kept     # (never grown again by each open: taken once)
+
+
+def test_a_sheet_opened_while_maximised_never_grows_the_window_set_back_to_the_screens_bottom(main, library):
+    # Why: the list's room is taken once, at the first sheet's press; taken while maximised (the whole screen's
+    # height), the next press after the learner set the window back would grow it to the screen's bottom
+    w = windows.show(main, "word-lists", WordListsWindow)
+    assert wait_until(lambda: w.entries is not None)
+    area = w.screen().availableGeometry()
+    w.move(area.topLeft())
+    normal = w.height()
+    w.showMaximized()
+    assert wait_until(lambda: w.isMaximized() and w.height() > normal)
+    QTest.mouseClick(w.loans_button, Qt.MouseButton.LeftButton)
+    assert wait_until(lambda: w.loan_chips.isVisible() and not w.status.isVisible())
+    QTest.mouseClick(w.loans_button, Qt.MouseButton.LeftButton)
+    w.showNormal()
+    w.resize(w.width(), normal)
+    w.move(area.topLeft())
+    assert wait_until(lambda: not w.isMaximized() and w.height() == normal)
+    QTest.mouseClick(w.paste_button, Qt.MouseButton.LeftButton)  # the next sheet, the window as the learner set it
+    w.layout().activate()
+    assert w.frameGeometry().bottom() < area.bottom() - 1, (w.frameGeometry(), area)
 
 
 def test_chinese_shows_no_loanwords_button(main):

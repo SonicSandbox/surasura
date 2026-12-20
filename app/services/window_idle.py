@@ -16,7 +16,7 @@ write lock (F13's leftover, Kura-F13 2026-11-12: a save gives the lock up at eac
 commit's ring, and waited for it back a whole interval each time a busy thread ran Python — a look's pass over 20,000
 origins made a ~3 ms move save in 0.1–0.5 s); a re-order host in the window's own process holds 1 ms while it lives
 (`replan_preview`). Under 1 ms two busy threads take turns at every step (Mado-SP: 3.5× as long; on Windows every
-waiting thread spins, so never under 1 ms there: PERF-LOCATE), so a save holds it
+waiting thread spins: PERF-LOCATE, the window's own never under 1 ms there), so a save holds it
 only while it holds the write lock — never while it waits for it, nor for a whole look: a window's save lasts
 milliseconds; the long writes under the lock (the store's reset, a migration's or Repair's rebuild, a checkpoint) run
 in the helper or once, with no other busy thread to take turns with.
@@ -32,14 +32,13 @@ _idle = threading.Event()
 _idle.set()
 _woke = [0.0]                   # when the window last woke from rest (perf_counter)
 _switch = [None, None]          # Python's lock hand-over while the window is awake, and at rest (`set_switch`)
-# While a save holds the store's write lock: the lock comes back to it at once. Never under 1 ms on Windows
-# (PERF-LOCATE, 2026-12-19): there Python waits 0 ms below 1 ms, so every thread waiting for the lock spins — the idle
-# ones too, each time a timed wait of theirs ends — and on a CPU with no core to spare the spinners take the cores
-# from the save itself (the window's awake hand-over did the same: `shell.AWAKE_SWITCH_INTERVAL_S`). In the window's
-# process it is then the at-rest one; outside it (Python's own 5 ms) it still brings the lock back 5× as fast. The
-# cost, with cores to spare: a move saved during a look's take-in at 20,000 origins, median 0.9 ms either way, its
-# worst 45–58 ms instead of 5–6 (`test_a_window_move_during_a_look_lands_within_the_budget`, timed, 3 runs each)
-SAVE_SWITCH_S = 0.001 if sys.platform == "win32" else 0.00025
+# While a save holds the store's write lock: the lock comes back to it at once — on Windows too, where under 1 ms
+# Python waits 0 ms and every waiting thread spins (PERF-LOCATE, 2026-12-19: the window's awake hand-over is never
+# finer than 1 ms there, `shell.AWAKE_SWITCH_INTERVAL_S`). A save's spin lasts only the milliseconds it holds the write
+# lock, and it is what brings the lock back: at 1 ms each of its SQLite steps beside a busy Python pass waited a whole
+# timed wait again, and the move took 0.98 s against F13's 0.2 s
+# (`test_a_window_move_made_while_a_look_runs_python_saves_at_once_however_long_the_pass`, GitHub's Windows runner)
+SAVE_SWITCH_S = 0.00025
 _holds = []                     # finer hand-overs held while something runs (`hold`): a save's, a re-order host's
 _handed = {"before": None, "set": None}   # (no window wired) the hand-over under the holds, and the last one set here
 _SWITCH_LOCK = threading.Lock() # the hand-over is set by one at a time: the window's busy / rest, a hold, a let-go

@@ -2998,38 +2998,6 @@ def test_a_store_save_holds_the_fine_hand_over_from_its_start_to_its_ring_and_le
         sys.setswitchinterval(was)
 
 
-@pytest.mark.parametrize("language", LANGUAGES)
-def test_on_windows_a_store_save_never_hands_pythons_lock_over_finer_than_a_millisecond(language):
-    """PERF-LOCATE (2026-12-19): Windows' Python rounds a wait under 1 ms down to 0 ms, so under a finer hand-over
-    every thread waiting for Python's lock — the idle ones too, each time a timed wait of theirs ends — asks for it at
-    every turn; on a CPU with no core to spare (a laptop on battery, a mining job beside it) they take the cores from
-    the thread that holds the save. The window's awake hand-over held a tab 6–21 s that way; a save's held 0.25 ms the
-    same. So on Windows a save brings the lock back every 1 ms at most finely: from Python's own 5 ms (no window) and
-    in the window's process at rest (1 ms) alike; elsewhere a sub-millisecond wait is a real one and stays."""
-    from app.services import window_idle
-    store, _data_dir = _empty(language)
-    was = sys.getswitchinterval()
-    seen = []
-    try:
-        with store:
-            for before, window in ((0.005, None), (0.001, (0.001, 0.001))):
-                if window:
-                    window_idle.set_switch(*window)
-                sys.setswitchinterval(before)
-                with store._writing():
-                    seen.append(sys.getswitchinterval())
-                assert sys.getswitchinterval() == pytest.approx(before)
-    finally:
-        window_idle.set_switch(None, None)
-        for interval in list(window_idle._holds):
-            window_idle.let_go(interval)
-        sys.setswitchinterval(was)
-    if sys.platform == "win32":
-        assert seen == [pytest.approx(0.001)] * 2
-    else:
-        assert seen == [pytest.approx(0.00025)] * 2
-
-
 def test_the_releases_already_in_are_a_folders_own_never_its_subfolders():
     """S7 is per folder: worked out from the origins whose keys start with the folder's (F13), a subfolder's release
     (`Show/Season 1/… - 01`) is never the folder's own — a `… - 01` found beside it is an episode of its own."""

@@ -166,7 +166,6 @@ def test_a_stretch_that_goes_on_hands_the_lock_over_as_at_rest_till_the_window_r
     clock = _Clock()
     monkeypatch.setattr(window_idle, "time", clock)
     monkeypatch.setattr(window_idle, "_sliced", [None])
-    monkeypatch.setattr(window_idle, "SAVE_SWITCH_S", 0.00025)   # (the holds' logic at the finer save it is off Windows)
     was = sys.getswitchinterval()
     try:
         window_idle.set_switch(0.00025, 0.001)
@@ -268,13 +267,11 @@ def test_a_save_gets_pythons_lock_at_once_till_the_last_one_ends_then_the_hand_o
         sys.setswitchinterval(was)
 
 
-def test_a_save_under_way_keeps_the_fine_hand_over_through_the_windows_rest_and_its_end_puts_back_the_windows(
-        monkeypatch):
+def test_a_save_under_way_keeps_the_fine_hand_over_through_the_windows_rest_and_its_end_puts_back_the_windows():
     """In the window's process the window sets its own hand-over at each wake and rest (`set_switch`): a rest in the
     middle of a save would put back 1 ms under it, so the finer of the two holds till the save's end; that end puts
     back the window's own — 1 ms at rest, its finer one while it is awake — never the value from before the save."""
     import sys
-    monkeypatch.setattr(window_idle, "SAVE_SWITCH_S", 0.00025)   # (the holds' logic at the finer save it is off Windows)
     was = sys.getswitchinterval()
     try:
         window_idle.set_switch(0.0002, 0.001)
@@ -307,14 +304,13 @@ def test_a_save_under_way_keeps_the_fine_hand_over_through_the_windows_rest_and_
         sys.setswitchinterval(was)
 
 
-def test_a_save_and_a_re_order_host_hold_the_hand_over_together_and_neither_end_undoes_the_other(monkeypatch):
+def test_a_save_and_a_re_order_host_hold_the_hand_over_together_and_neither_end_undoes_the_other():
     """One owner (the adversary's three cases): a host in the window's own process holds 1 ms while it lives
     (`replan_preview._share_the_window`), a save 0.25 ms. Before, each put back what it saw at its own start: a host
     started inside a save lived at 5 ms after the save's end; a save inside a host left the process at 1 ms for good;
     in the window's process a save + host left 0.25 ms. Now the finest in force wins and the last end puts back."""
     import sys
     from app import replan_preview
-    monkeypatch.setattr(window_idle, "SAVE_SWITCH_S", 0.00025)   # (the holds' logic at the finer save it is off Windows)
     was = sys.getswitchinterval()
     host_s, save_s = replan_preview.WINDOW_SWITCH_S, window_idle.SAVE_SWITCH_S
     try:
@@ -367,8 +363,7 @@ def test_a_re_order_host_a_test_never_stopped_is_let_go_after_it_and_the_run_goe
         sys.setswitchinterval(was)
 
 
-def test_a_hold_still_in_force_when_the_window_is_unwired_lets_go_to_the_windows_last_own_and_later_holds_still_work(
-        monkeypatch):
+def test_a_hold_still_in_force_when_the_window_is_unwired_lets_go_to_the_windows_last_own_and_later_holds_still_work():
     """(Round 2's blocking find.) At quit the window is unwired (`shell.unwire_idle`: rest, then `set_switch(None,
     None)`) while a save may still hold the hand-over, or the in-process re-order host lives on: the base under the
     holds was never recorded in the window's process, and the next hand-over took min(None, …) — a TypeError out of
@@ -376,7 +371,6 @@ def test_a_hold_still_in_force_when_the_window_is_unwired_lets_go_to_the_windows
     last let-go puts back the window's at-rest one, and holds go on working."""
     import sys
     from app import replan_preview
-    monkeypatch.setattr(window_idle, "SAVE_SWITCH_S", 0.00025)   # (the holds' logic at the finer save it is off Windows)
     was = sys.getswitchinterval()
     save_s, host_s = window_idle.SAVE_SWITCH_S, replan_preview.WINDOW_SWITCH_S
     try:

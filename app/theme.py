@@ -875,3 +875,39 @@ RADII.update({
 SETTINGS_VEIN = MappingProxyType({"height": 2.5, "radius": 2, "inset-tile": 20, "inset-seg": 9, "lift-tile": 7,
                                   "lift-seg": 4})
 # --- end the Settings revamp, S1 ------------------------------------------------------------------------------------- #
+# --- Stats, cut from stone (STATS-CUT; Sonic's round 3 look, 2026-12-19: TheForge tracks/window/work/stats-facet/
+# BUILD-SPEC.md § 3) ------------------------------------------------------------------------------------------------- #
+# The tones `app/stats_cut.py` names (it spells no colour). Each value is the mock's own sRGB mix (`tools/shapes3.py`),
+# written out: the source says the recipe. Night only. Coming up's face is STATS-BUILD's `jlpt-coming` (#2d5f8c);
+# until that lands, `stats-coming` holds the same value.
+MIXES.update({
+    "stats-coming": ("STATS-FACET r3: jlpt-coming (STATS-BUILD 4A), coming up's face", "#2d5f8c"),
+    "stats-known-lit": ("STATS-FACET r3: accent 54 · #ffffff 46 (sRGB)", "#aad8f8"),
+    "stats-known-shade": ("STATS-FACET r3: accent 50 · #0b2a4a 50", "#36709e"),
+    "stats-coming-lit": ("STATS-FACET r3: jlpt-coming 66 · accent 34", "#3f7daf"),
+    "stats-coming-shade": ("STATS-FACET r3: jlpt-coming 58 · cut 42", "#1c3a56"),
+    # a level that is not the lit one: toward the tinted slab, then lit / shaded as above
+    "stats-known-dim": ("STATS-FACET r3: accent 76 · settings-slab-tint 24", "#4e90c0"),
+    "stats-known-dim-lit": ("STATS-FACET r3: stats-known-dim 70 · #ffffff 30", "#83b1d3"),
+    "stats-known-dim-shade": ("STATS-FACET r3: stats-known-dim 50 · #0b2a4a 50", "#2c5d85"),
+    "stats-coming-dim": ("STATS-FACET r3: jlpt-coming 64 · settings-slab-tint 36", "#234565"),
+    "stats-coming-dim-lit": ("STATS-FACET r3: stats-coming-dim 74 · accent 26", "#33628a"),
+    "stats-coming-dim-shade": ("STATS-FACET r3: stats-coming-dim 58 · cut 42", "#162b40"),
+    # the empty well: Settings' cut, as deep under the tinted slab; its top wall a breath softer than cut-wall-top
+    "stats-well": ("STATS-FACET r3: cut 5 · settings-slab-tint 95", "#0f1620"),
+    "stats-well-wall": ("STATS-FACET r3: cut-wall-top 78 · settings-slab-tint 22", "#040508"),
+    # a milestone's end: the gem's empty seat and its struck facet lines
+    "stats-seat": ("STATS-FACET r3: cut 55 · settings-slab-tint 45", "#0a0e15"),
+    "stats-seat-mark": ("STATS-FACET r3: the mock's MARK", "#2b384c"),
+    "stats-glint": ("STATS-FACET r3: the crown's one short lit edge (drawn at alpha 0.5 / 0.45)", "#ffffff"),
+    "stats-column-lit": ("STATS-FACET r3: jlpt-coming 38 · accent 62", "#4e95cb"),
+    "stats-column-shade": ("STATS-FACET r3: jlpt-coming 70 · cut 30", "#214566"),
+    "stats-slab-edge": ("STATS-FACET r3: the mock's slab edge", "#2b3a52"),
+})
+_COLOURS = {theme_: _build(theme_) for theme_ in THEMES}
+# × the text size (the mock's px at M, as the Stats block above): a level's bar 10, Titles' and a tile's small bar 6,
+# a milestone's channel 12, a chip's swatch 16 × 10, the channel's gem 21 (19 on a dim row; its seat 0.93 of it)
+SIZES.update({
+    "stats-bar": 8.7, "stats-bar-small": 5.2, "stats-track": 10.45,
+    "stats-swatch-w": 13.9, "stats-swatch-h": 8.7, "stats-track-gem": 18.25, "stats-track-gem-dim": 16.5,
+})

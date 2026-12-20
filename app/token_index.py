@@ -2403,14 +2403,9 @@ class Store:
         again (tier 2), never 0 for a moment. None: a store from before the row, or one that can't be read."""
         try:
             raw = self.get_meta("known_figure")
-            if not raw:
-                return None
-            signature, record = json.loads(raw)
         except Exception:
             return None
-        if not isinstance(record, dict):
-            return None
-        return record, signature == file_signature
+        return _figure_row(raw, lambda: file_signature)
 
     @staticmethod
     def _ignored_row(ignored):
@@ -4037,20 +4032,25 @@ def kept_ignored_entries(path, language):
 
 
 def known_figure_record(language, known_path):
-    """(the record, fresh) of `Store.cached_figure` for the KnownWord.json at `known_path`, read through `open_reader`
-    (writes nothing, makes nothing; no tokenizer) — or None: no store, a store from before the row, a busy one."""
+    """(the record, fresh) of `Store.cached_figure` for the KnownWord.json at `known_path`: its one meta row, read
+    through `read_meta_text`'s `mode=ro` connection (writes nothing, makes nothing; no tokenizer — surasura-cli's
+    reading verbs count through it and open every store read only) — or None: no store, a store from before the row,
+    a busy one."""
+    return _figure_row(read_meta_text(language, "known_figure"), lambda: known_signature(known_path))
+
+
+def _figure_row(raw, file_signature):
+    """(the record, fresh) from the figure's meta row as stored (`set_cached_known(figure=)`), `fresh` while it was
+    made from `file_signature()` — or None: no row, or one of another shape. Never raises."""
     try:
-        store = open_reader(language)
+        if not raw:
+            return None
+        signature, record = json.loads(raw)
+        if not isinstance(record, dict):
+            return None
+        return record, signature == file_signature()
     except Exception:
         return None
-    if store is None:
-        return None
-    try:
-        return store.cached_figure(known_signature(known_path))
-    except Exception:
-        return None
-    finally:
-        store.close()
 
 
 _IGNORED_ENTRIES = {}   # KnownWord.json's path -> (its signature, its IGNORED dictForms), for ignored_entries

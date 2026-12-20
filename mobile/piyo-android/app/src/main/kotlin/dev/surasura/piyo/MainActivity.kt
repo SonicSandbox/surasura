@@ -28,6 +28,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.IntentCompat
 import dev.surasura.piyo.ui.HomeScreen
+import dev.surasura.piyo.ui.LinkAsk
+import dev.surasura.piyo.ui.LinkState
+import dev.surasura.piyo.ui.LinkTyping
 import dev.surasura.piyo.ui.PiyoButton
 import dev.surasura.piyo.ui.PiyoTheme
 import dev.surasura.piyo.ui.PiyoTokens
@@ -67,10 +70,27 @@ class MainActivity : ComponentActivity() {
                             busy = model.busy,
                             soundOn = model.soundOn,
                             onSound = model::toggleSound,
+                            link = LinkState(
+                                pc = model.linked?.pc,
+                                syncing = model.syncing,
+                                sent = model.synced?.sent,
+                                newPack = model.synced?.newPack,
+                                onLink = { model.linking = true },
+                                onSync = model::sync,
+                                onUnlink = model::unlink,
+                            ),
                             onOpen = { pick.launch(arrayOf("*/*")) },
                             onShare = ::share,
                             onRound = model::start,
                         )
+                    }
+                    if (model.linking) {
+                        BackHandler { model.linking = false }
+                        LinkTyping(model::offerLink) { model.linking = false }
+                    }
+                    model.offered?.let {
+                        BackHandler { model.refuseLink() }
+                        LinkAsk(it, model::acceptLink, model::refuseLink)
                     }
                     model.problem?.let { (title, detail) ->
                         Problem(stringResource(title), detail) { model.problem = null }
@@ -87,6 +107,11 @@ class MainActivity : ComponentActivity() {
 
     /** A pack handed over by "Open with" or a share. */
     private fun openFrom(intent: Intent?) {
+        // A piyo-link: string from the camera's QR reader: the app asks before linking.
+        if (intent?.action == Intent.ACTION_VIEW && intent.data?.scheme == "piyo-link") {
+            intent.dataString?.let(model::offerLink)
+            return
+        }
         val uri: Uri? = when (intent?.action) {
             Intent.ACTION_VIEW -> intent.data
             Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
@@ -108,8 +133,8 @@ class MainActivity : ComponentActivity() {
 
 @androidx.compose.runtime.Composable
 private fun Problem(title: String, detail: String, onDismiss: () -> Unit) {
-    Box(Modifier.fillMaxSize().background(PiyoTokens.bg.copy(alpha = 0.85f)).padding(20.dp), contentAlignment = Alignment.Center) {
-        Slab {
+    dev.surasura.piyo.ui.Overlay {
+        run {
             Text(title, color = PiyoTokens.warn, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
             Text(detail, color = PiyoTokens.ink, fontSize = 16.sp, lineHeight = 24.sp)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

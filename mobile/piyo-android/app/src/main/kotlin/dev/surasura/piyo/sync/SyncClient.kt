@@ -1,0 +1,172 @@
+package dev.surasura.piyo.sync
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.io.IOException
+import java.net.URL
+import java.security.MessageDigest
+import javax.net.ssl.HostnameVerifier
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLContext
+
+/** Something the PC link couldn't do; [unlinked] when the PC no longer knows this phone (link again). */
+class SyncProblem(message: String, val unlinked: Boolean = false) : Exception(message)
+
+@Serializable
+data class Paired(val token: String, val pc: String)
+
+@Serializable
+data class PackInfo(val id: String, val size: Long, val sha256: String)
+
+@Serializable
+private data class PairRequest(val code: String, val phone: String)
+
+@Serializable
+private data class Received(val received: List<String>)
+
+/**
+ * Talks to Surasura on the local network (docs/sync.md): HTTPS to [host]:[port] only, trusting only the certificate
+ * whose pin is [pin]. Blocking: call it off the main thread.
+ */
+class SyncClient(private val host: String, private val port: Int, private val pin: String) {
+    private val json = Json { ignoreUnknownKeys = true }
+    private val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(PinnedTrust(pin)), null) }
+    // A certificate on an IP address has no name to check: the pin is the check.
+    private val sameCertificate = HostnameVerifier { _, session -> Pin.matches(session.peerCertificates, pin) }
+
+    init {
+        require(Address.local(host)) { "not a local address" }
+    }
+
+    fun pair(code: String, phone: String): Paired {
+        val body = json.encodeToString(PairRequest.serializer(), PairRequest(code, phone)).toByteArray()
+        return request("POST", "/v0/pair", null, body) { status, bytes ->
+            when (status) {
+                200 -> decode(Paired.serializer(), bytes)
+                403 -> throw SyncProblem("The PC didn't take the code. Show a new QR code on the PC and scan it again.")
+                else -> throw unexpected(status)
+            }
+        }
+    }
+
+    /** Sends the whole results file. -> the ids of every round the PC has. */
+    fun sendResults(token: String, file: ByteArray): Set<String> =
+        request("POST", "/v0/results", token, file) { status, bytes ->
+            if (status != 200) throw unexpected(status)
+            decode(Received.serializer(), bytes).received.toSet()
+        }
+
+    /** The PC's newest pack, or null when it has none. */
+    fun latestPack(token: String): PackInfo? =
+        request("GET", "/v0/pack", token, null) { status, bytes ->
+            when (status) {
+                200 -> decode(PackInfo.serializer(), bytes)
+                204 -> null
+                else -> throw unexpected(status)
+            }
+        }
+
+    /** Downloads [info]'s pack into [into], checking its size and SHA-256. */
+    fun fetchPack(token: String, info: PackInfo, into: File) {
+        if (info.size !in 1..MOST_PACK) throw SyncProblem("The PC's pack is too big for the phone.")
+        if (!info.id.matches(Regex("[A-Za-z0-9._-]{1,80}"))) throw SyncProblem("The PC's pack has an odd name.")
+        val c = open("GET", "/v0/pack/${info.id}", token)
+        try {
+            val status = c.responseCode
+            if (status != 200) throw unexpected(status)
+            val digest = MessageDigest.getInstance("SHA-256")
+            var total = 0L
+            c.inputStream.use { input ->
+                into.outputStream().use { out ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        total += n
+                        if (total > info.size) throw SyncProblem("The pack from the PC is bigger than it said.")
+                        digest.update(buffer, 0, n)
+                        out.write(buffer, 0, n)
+                    }
+                }
+            }
+            val hex = digest.digest().joinToString("") { "%02x".format(it) }
+            if (total != info.size || !hex.equals(info.sha256, ignoreCase = true)) {
+                into.delete()
+                throw SyncProblem("The pack didn't arrive whole. Try Sync again.")
+            }
+        } catch (e: IOException) {
+            into.delete()
+            throw offline(e)
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    private fun <T> request(method: String, path: String, token: String?, body: ByteArray?, answer: (Int, ByteArray) -> T): T {
+        val c = open(method, path, token)
+        try {
+            if (body != null) {
+                c.doOutput = true
+                c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                c.setFixedLengthStreamingMode(body.size)
+                c.outputStream.use { it.write(body) }
+            }
+            val status = c.responseCode
+            if (status == 401) throw SyncProblem("The PC no longer knows this phone. Link it again.", unlinked = true)
+            val stream = if (status in 200..299) c.inputStream else c.errorStream
+            val bytes = stream?.use { it.readCapped(MOST_ANSWER) } ?: ByteArray(0)
+            return answer(status, bytes)
+        } catch (e: IOException) {
+            throw offline(e)
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    private fun open(method: String, path: String, token: String?): HttpsURLConnection {
+        val c = URL("https", host, port, path).openConnection() as HttpsURLConnection
+        c.sslSocketFactory = tls.socketFactory
+        c.hostnameVerifier = sameCertificate
+        c.requestMethod = method
+        c.instanceFollowRedirects = false
+        c.useCaches = false
+        c.connectTimeout = 5_000
+        c.readTimeout = 30_000
+        token?.let { c.setRequestProperty("Authorization", "Bearer $it") }
+        return c
+    }
+
+    private fun <T> decode(serializer: kotlinx.serialization.KSerializer<T>, bytes: ByteArray): T = try {
+        json.decodeFromString(serializer, bytes.decodeToString())
+    } catch (e: SerializationException) {
+        throw SyncProblem("The PC's answer couldn't be read.")
+    } catch (e: IllegalArgumentException) {
+        throw SyncProblem("The PC's answer couldn't be read.")
+    }
+
+    private fun unexpected(status: Int) = SyncProblem("The PC answered $status.")
+
+    private fun offline(e: IOException) = (e.cause as? SyncProblem) ?: SyncProblem(
+        if (e is javax.net.ssl.SSLException) "This isn't the PC the QR code named. Scan the QR code again."
+        else "The PC can't be reached. Are the phone and the PC on the same Wi-Fi, with Surasura open?",
+    )
+
+    private fun java.io.InputStream.readCapped(most: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        while (true) {
+            val n = read(buffer)
+            if (n < 0) break
+            if (out.size() + n > most) throw SyncProblem("The PC's answer is too long.")
+            out.write(buffer, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    companion object {
+        const val MOST_PACK = 300L * 1024 * 1024
+        const val MOST_ANSWER = 1024 * 1024
+    }
+}

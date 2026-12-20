@@ -1,12 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- No permissions at all: Piyo works offline by construction. -->
+<!-- One permission: the network, for linking to Surasura on the local network only (docs/sync.md). Playing never
+     needs it. Plain HTTP is refused (network_security.xml); the app refuses addresses off the local network. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
+        android:networkSecurityConfig="@xml/network_security"
         android:theme="@style/Theme.Piyo">
         <activity
             android:name=".MainActivity"
@@ -26,6 +30,13 @@
                 <data android:mimeType="application/zip" />
                 <data android:mimeType="application/x-zip-compressed" />
                 <data android:mimeType="application/octet-stream" />
+            </intent-filter>
+            <!-- Surasura's QR code, read by the phone's camera: piyo-link:<address>/<code>/<pin>. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="piyo-link" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

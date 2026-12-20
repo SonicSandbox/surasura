@@ -25,6 +25,11 @@ import dev.surasura.piyo.record.PhoneRound
 import dev.surasura.piyo.record.ResultJson
 import dev.surasura.piyo.record.ResultsStore
 import dev.surasura.piyo.record.SpokenJson
+import dev.surasura.piyo.sync.LinkInfo
+import dev.surasura.piyo.sync.LinkStore
+import dev.surasura.piyo.sync.Linked
+import dev.surasura.piyo.sync.SyncClient
+import dev.surasura.piyo.sync.SyncProblem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -56,6 +61,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     private var delayed: Job? = null
 
+    private val links = LinkStore(File(files, "link.json"))
+    /** The PC this phone is linked to, if any (docs/sync.md). */
+    var linked by mutableStateOf<Linked?>(null)
+        private set
+    /** A link string waiting for the learner's yes: nothing links without it. */
+    var offered by mutableStateOf<LinkInfo?>(null)
+        private set
+    /** Whether the Link screen (type the link string) is open. */
+    var linking by mutableStateOf(false)
+    var syncing by mutableStateOf(false)
+        private set
+    /** What the last Sync did. */
+    var synced by mutableStateOf<Synced?>(null)
+        private set
+
+    data class Synced(val sent: Int, val newPack: String?)
+
     var pack by mutableStateOf<Pack?>(null)
         private set
     /** Pack rounds already finished here (their first play counted). */
@@ -86,6 +108,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val current = withContext(Dispatchers.IO) { packs.current() }
             pack = current
+            linked = withContext(Dispatchers.IO) { links.load() }
             refreshResults()
         }
     }
@@ -157,6 +180,108 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             keep(now)
         } else {
             pack?.let { onItemShown(it) }
+        }
+    }
+
+    /** A link string, scanned (the camera opens piyo-link:) or typed: asks before linking. */
+    fun offerLink(text: String) {
+        val info = LinkInfo.parse(text)
+        if (info == null) {
+            problem = R.string.link_problem to getApplication<Application>().getString(R.string.link_bad)
+            return
+        }
+        linking = false
+        offered = info
+    }
+
+    fun refuseLink() {
+        offered = null
+    }
+
+    /** The learner said yes: pair with the PC, keep the link, then sync once. */
+    fun acceptLink() {
+        val info = offered ?: return
+        offered = null
+        if (busy || syncing) return
+        syncing = true
+        viewModelScope.launch {
+            try {
+                val link = withContext(Dispatchers.IO) {
+                    val paired = SyncClient(info.host, info.port, info.pin).pair(info.code, android.os.Build.MODEL ?: "Android")
+                    Linked(info.host, info.port, info.pin, paired.token, paired.pc).also(links::save)
+                }
+                linked = link
+                syncing = false
+                sync()
+            } catch (e: SyncProblem) {
+                problem = R.string.link_problem to (e.message ?: "")
+            } catch (e: java.io.IOException) {
+                problem = R.string.link_problem to (e.message ?: "")
+            } finally {
+                syncing = false
+            }
+        }
+    }
+
+    fun unlink() {
+        links.forget()
+        linked = null
+        synced = null
+    }
+
+    /**
+     * Results to the PC, then the PC's newest pack when it differs from the one here (docs/sync.md). Never during a
+     * round. A pack that doesn't read leaves the current one in place.
+     */
+    fun sync() {
+        val link = linked ?: return
+        if (playing != null || busy || syncing) return
+        syncing = true
+        viewModelScope.launch {
+            try {
+                val done = withContext(Dispatchers.IO) {
+                    val client = SyncClient(link.host, link.port, link.pin)
+                    val kept = runCatching { results.load() }.getOrNull()
+                    var sent = 0
+                    val file = File(files, "results/results.piyoresults")
+                    if (kept != null && kept.rounds.isNotEmpty() && file.isFile) {
+                        val received = client.sendResults(link.token, file.readBytes())
+                        val mine = kept.rounds.map { it.id }
+                        if (received.containsAll(mine)) {
+                            val before = runCatching { sharedCount.readText().trim().toInt() }.getOrDefault(0)
+                            sharedCount.writeText(mine.size.toString())
+                            sent = (mine.size - before).coerceAtLeast(0)
+                        }
+                    }
+                    val latest = client.latestPack(link.token)
+                    var opened: Pack? = null
+                    if (latest != null && latest.id != pack?.id) {
+                        val incoming = File(getApplication<Application>().cacheDir, "sync.piyo")
+                        try {
+                            client.fetchPack(link.token, latest, incoming)
+                            opened = incoming.inputStream().use { packs.install(it) }
+                        } finally {
+                            incoming.delete()
+                        }
+                    }
+                    sent to opened
+                }
+                done.second?.let {
+                    playing = null
+                    pack = it
+                }
+                synced = Synced(done.first, done.second?.let { it.title ?: it.id })
+                refreshResults()
+            } catch (e: SyncProblem) {
+                if (e.unlinked) unlink()
+                problem = R.string.sync_problem to (e.message ?: "")
+            } catch (e: PackProblem) {
+                problem = R.string.sync_problem to (e.message ?: "")
+            } catch (e: java.io.IOException) {
+                problem = R.string.sync_problem to (e.message ?: "")
+            } finally {
+                syncing = false
+            }
         }
     }
 

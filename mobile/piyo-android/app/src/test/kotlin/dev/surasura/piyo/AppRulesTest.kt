@@ -11,10 +11,17 @@ class AppRulesTest {
     private val main = File(app, "src/main")
     private val kotlinSources = File(main, "kotlin").walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
 
+    /** The network, for the link to the PC on the local network (docs/sync.md), and nothing else. */
     @Test
-    fun theManifestAsksForNoPermissionAtAll() {
-        val manifest = File(main, "AndroidManifest.xml").readText()
-        assertTrue("uses-permission found", "uses-permission" !in manifest)
+    fun theOnlyPermissionIsTheNetwork() {
+        val permission = Regex("""<uses-permission[^>]*android:name="([^"]+)"""")
+        fun asked(file: File) = permission.findAll(file.readText()).map { it.groupValues[1] }
+            // androidx's own guard for the app's receivers: a permission of this app, granted to nobody else.
+            .filterNot { it.startsWith("dev.surasura.piyo.") }.toSet()
+        assertEquals(setOf("android.permission.INTERNET"), asked(File(main, "AndroidManifest.xml")))
+        val merged = File(app, "build/intermediates/merged_manifests/debug/processDebugManifest/AndroidManifest.xml")
+        assertTrue("no merged manifest: build first", merged.isFile)
+        assertEquals(setOf("android.permission.INTERNET"), asked(merged))
     }
 
     @Test

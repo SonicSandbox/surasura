@@ -20,6 +20,24 @@
     <string name="round_done">Done</string>
     <string name="pack_problem">Can\'t open this pack</string>
     <string name="ok">OK</string>
+    <string name="cancel">Cancel</string>
+    <string name="link_pc">Link to PC</string>
+    <string name="sync">⇅ Sync</string>
+    <string name="syncing">Syncing…</string>
+    <string name="linked_to">Linked to %1$s</string>
+    <string name="unlink">Unlink</string>
+    <string name="link_title">Link to Surasura</string>
+    <string name="link_help">In Surasura on your PC, open Settings → Connections → Phone. Scan its QR code with this phone\'s camera, or type the text under it here.</string>
+    <string name="link_field">piyo-link:…</string>
+    <string name="link_go">Link</string>
+    <string name="link_ask">Link to the PC at %1$s?</string>
+    <string name="link_ask_detail">When you press Sync, your results go to that PC and new packs come from it. Only on your own Wi-Fi; nothing else leaves the phone.</string>
+    <string name="link_bad">This isn\'t a Piyo link. Check the text under the QR code on the PC.</string>
+    <string name="link_problem">Couldn\'t link</string>
+    <string name="sync_problem">Couldn\'t sync</string>
+    <string name="sync_sent">Sent to PC: %1$d</string>
+    <string name="sync_new_pack">New pack: %1$s</string>
+    <string name="sync_nothing">Up to date</string>
     <string name="results_problem">The results can\'t be saved</string>
 
     <!-- Kinds -->

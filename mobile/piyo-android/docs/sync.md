@@ -1,0 +1,74 @@
+# Linking the phone to Surasura: `piyo-sync/0` (provisional)
+
+The phone and Surasura on the PC, on the same Wi-Fi: results go to the PC and the newest pack comes to the phone,
+without moving files by hand. Playing never needs the network; Open pack and Share results stay as the way that
+always works.
+
+## The link string
+
+Surasura shows it as a QR code, and as text under it for typing:
+
+```
+piyo-link:192.168.50.138:47652/K7Q2X6MFAB/QA3CFZD2JE6BT7QW
+```
+
+| Part | Meaning |
+| --- | --- |
+| `192.168.50.138:47652` | The PC's address on the local network, and its port. An IPv4 literal: never a name. |
+| `K7Q2X6MFAB` | The pairing code: 10 base32 characters (50 bits), used once, valid for 10 minutes. |
+| `QA3CFZD2JE6BT7QW` | The pin: the first 16 base32 characters (80 bits) of the SHA-256 of Surasura's certificate (DER). |
+
+Base32 is RFC 4648's alphabet (`A–Z`, `2–7`), without padding. When the string is read, case, spaces and dashes are
+ignored, so `k7q2-x6mf-ab` is the same code.
+
+- **The phone's camera** opens the `piyo-link:` link in Piyo. Piyo never links on its own: it asks first ("Link to
+  the PC at 192.168.50.138?"), because any page or app can open a link.
+- **Typing it** works the same: the whole string, in Piyo's Link screen.
+- **Only local addresses.** Piyo refuses an address outside `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`
+  (and loopback, `127.0.0.1`, for testing over USB).
+
+## TLS and the pin
+
+Surasura serves HTTPS with its own self-signed certificate. Piyo trusts that certificate and no other: the leaf's
+SHA-256 must start with the pin, or the connection is refused. A certificate on an IP address has no host name to
+check, so the pin stands in for the host-name check too. There is no plain HTTP.
+
+The pin travels in the link string, so the typed way is as safe as the QR: nothing is trusted on first use.
+
+## Requests
+
+All JSON in UTF-8 unless said. After pairing, every request carries `Authorization: Bearer <token>`.
+
+**`POST /v0/pair`**: `{"code": "K7Q2X6MFAB", "phone": "Pixel 9"}`
+→ `200 {"token": "<random, 32 bytes, base64url>", "pc": "<the PC's name>"}`.
+The code works once. A wrong code is `403`; after 5 wrong codes the code is spent and Surasura shows a new one.
+
+**`POST /v0/results`**: the whole results file (`piyo-results/0`, see formats.md) as the body.
+→ `200 {"received": ["phone-…", …]}`: the ids of every round the PC now has. Sending the same file again is
+harmless: the PC keeps each round once, by its `id`.
+
+**`GET /v0/pack`** → `200 {"id": "2026-12-20-2", "size": 380928, "sha256": "<hex>"}`, or `204` when there is no pack.
+
+**`GET /v0/pack/<id>`** → `200` with the `.piyo` file's bytes (`application/zip`).
+
+Any other answer, or a token Surasura no longer knows (`401`, the phone was unlinked): Piyo says so and offers to
+link again.
+
+## What Piyo does on Sync
+
+1. Sends the results file, if it has any rounds. The rounds the PC answers with count as shared.
+2. Asks for the newest pack. When its id differs from the pack on the phone, downloads it, checks its size and
+   SHA-256, and opens it as if picked by hand (the same checks; a bad pack leaves the current one in place).
+3. Says what happened: results sent, a new pack, or nothing new.
+
+Sync runs only when the learner presses it, never during a round, and never in the background.
+
+## What Piyo keeps
+
+`link.json` in the app's own storage: the address, the port, the pin, the token and the PC's name. Unlinking
+deletes it. The pairing code is never kept.
+
+## Optional, later
+
+- Finding the PC again after its address changes, by mDNS (`_piyo._tcp`). Until then: the last address, and
+  scanning the QR again.

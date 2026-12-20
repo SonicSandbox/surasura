@@ -44,6 +44,7 @@ fun HomeScreen(
     busy: Boolean,
     soundOn: Boolean,
     onSound: () -> Unit,
+    link: LinkState,
     onOpen: () -> Unit,
     onShare: () -> Unit,
     onRound: (Round) -> Unit,
@@ -114,6 +115,7 @@ fun HomeScreen(
                         }
                     }
                 }
+                LinkRow(link)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PiyoButton(stringResource(R.string.open_pack), onOpen, Modifier.weight(1f), enabled = !busy, main = pack == null)
                     if (pack != null) {
@@ -123,6 +125,47 @@ fun HomeScreen(
             }
         }
     }
+}
+
+/** The link to the PC as the home screen shows it, and what its buttons do. */
+class LinkState(
+    val pc: String?,
+    val syncing: Boolean,
+    val sent: Int?,
+    val newPack: String?,
+    val onLink: () -> Unit,
+    val onSync: () -> Unit,
+    val onUnlink: () -> Unit,
+)
+
+/** Linked: who to, what the last Sync did, and Sync. Not linked: Link to PC. */
+@Composable
+private fun LinkRow(link: LinkState) {
+    val pc = link.pc
+    if (pc == null) {
+        PiyoButton(stringResource(R.string.link_pc), link.onLink, Modifier.fillMaxWidth())
+        return
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            StateWord(stringResource(R.string.linked_to, pc), PiyoTokens.ok)
+            val note = when {
+                link.syncing -> stringResource(R.string.syncing)
+                link.newPack != null -> stringResource(R.string.sync_new_pack, link.newPack)
+                link.sent != null && link.sent > 0 -> stringResource(R.string.sync_sent, link.sent)
+                link.sent != null -> stringResource(R.string.sync_nothing)
+                else -> null
+            }
+            note?.let { Text(it, color = PiyoTokens.inkDim, fontSize = 13.sp) }
+        }
+        Text(
+            stringResource(R.string.unlink),
+            color = PiyoTokens.inkDim,
+            fontSize = 14.sp,
+            modifier = Modifier.clip(BUTTON_SHAPE).clickable(role = Role.Button, onClick = link.onUnlink).padding(10.dp),
+        )
+    }
+    PiyoButton(stringResource(R.string.sync), link.onSync, Modifier.fillMaxWidth(), enabled = !link.syncing, main = true)
 }
 
 /** A row fading and rising in, one after the other. */

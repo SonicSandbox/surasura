@@ -56,4 +56,6 @@ dependencies {
 // The unit tests read the app's own sources and manifest (no Android needed).
 tasks.withType<Test>().configureEach {
     systemProperty("piyo.app.dir", projectDir.absolutePath)
+    // The permission rule reads the merged manifest too, so a library can't add a permission unseen.
+    if (name == "testDebugUnitTest") dependsOn("processDebugManifest")
 }

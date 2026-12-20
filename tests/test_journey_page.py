@@ -140,7 +140,8 @@ def test_the_page_writes_only_the_settings_keys_of_spec_1_4():
     # the app's own keys (J-SET-TABLE § 2, the same names as the data; *In Focus*, JOURNEY-FIX): the page never invents one
     keys = set(re.findall(r'\{ k: "\w+", key: "([\w.]+)"', _read(PAGE)))
     assert keys == {"logic.context.max_contexts", "journey_pitch", "journey_meanings", "source_display", "journey_word_size",
-                    "journey_sentence_size", "theme", "journey_keys", "journey_first_meeting", "journey_focus_desk"}, keys
+                    "journey_sentence_size", "theme", "journey_keys", "journey_first_meeting", "journey_focus_desk",
+                    "meaning_size"}, keys
 
 
 def test_the_keys_sheet_says_shift_is_left_free_for_yomitan_in_plain_words():
@@ -463,6 +464,27 @@ def test_the_first_meeting_line_shows_unmarked_and_its_switch_redraws_only_those
     assert not fails, fails
     reached = next(name for name, _g, _d in res["out"] if name.startswith("the kinds of word checked"))
     assert kinds <= set(reached.split(": ", 1)[1].split()), reached
+
+
+# DEF-SIZE (Sonic 2026-12-19: the meanings were too small to read): (lang, the head's meaning_size as a render or a
+# hand-edited file left it). A value the page doesn't offer reads 100 %; the group then walks the steps from there.
+MSIZE_CASES = [("ja", None), ("zh", None), ("ja", 130), ("zh", 175), ("ja", "huge"), ("zh", 120)]
+
+
+@needs_edge
+@pytest.mark.parametrize("lang,head", MSIZE_CASES, ids=[f"{c[0]}-{c[1]}" for c in MSIZE_CASES])
+def test_the_meanings_alone_grow_and_shrink_at_once_from_a_minus_a_plus_ctrl_keys_and_the_gear(tmp_path, lang, head):
+    # The self-checks' `msize` group: A− / A+ on the Meaning card a step each (90 % … 200 %, greyed at the ends, one
+    # settings/set write a press, nothing past an end), Ctrl + / − / 0 only on the card (elsewhere the browser's zoom),
+    # English, Yours, the pane's lines and the kanji hover scaled, the word and its sentences never, the ⚙'s row too
+    import journey_page_run as runner
+    parts = fx.build(lang, 200, meaning_size=head)
+    path = runner.page_file(str(tmp_path), lang, 200, parts=parts)
+    res, errs = runner.run(path, "only=msize")
+    assert res and not errs, errs
+    fails = [(name, detail) for name, good, detail in res["out"] if not good]
+    assert not fails, fails
+    assert res["total"] >= 24                           # the group ran to its end
 
 
 @needs_edge

@@ -241,6 +241,10 @@ DEFAULT_SETTINGS = {
     # Y4, the short-watch rule: a YouTube video Ukai added by itself and watched less than this many minutes goes to
     # Removed (`modules/ukai/youtube.py` `short_watch`); 0 = never. On by default (2 minutes). Never in a signature.
     "ukai_short_watch_minutes": 2,
+    # UKAI-WATCH-FIRST (Sonic 12-18, on by default — PROVISIONAL): a video he studied with ▶ Study this now and then
+    # watched to its end (Ukai's finish rule, `modules/ukai/study.py` FINISH_REACH / FINISH_COVERED) is marked ✓ Done
+    # and its cards go first in Anki (the pin), one Undo. Off: it stays as it went in. Never in a signature.
+    "ukai_watch_first": True,
     # UKAI-SETUP (3.0.28, the lead's ruling): the learner pressed *Add Ukai to your browser* (Tools › Ukai): only then
     # (or with a pairing on record) does the door listen for Ukai on 127.0.0.1 (`app/door.py`); *Forget Ukai* sets it
     # back. Off by default: nothing listens for a learner who never chose Ukai. Never in a signature.

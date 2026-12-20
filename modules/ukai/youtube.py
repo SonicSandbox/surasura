@@ -84,6 +84,7 @@ KEPT_ENDED = "watched to the end"
 KEPT_ABSENT = "not in the library"
 KEPT_YOURS = "not added by Ukai by itself"
 KEPT_ACTED = "you did something with it since"
+KEPT_STUDIED = "you studied it with ▶"          # UKAI-WATCH-FIRST: studying is acting on it (v13's `studied`)
 STILL_ADDING = "its transcript is still coming: send it again later"
 KEPT_BRIEF = "in Removed: watched too briefly to bring back"
 PUT_BACK_LABEL = "鵜 Watched {minutes} min or more: {title} put back"      # (PROVISIONAL)
@@ -154,13 +155,17 @@ def video_of(body):
 
 
 def report(body):
-    """`POST /v1/youtube/watched`'s body -> (video, seconds, ended). Raises Bad."""
+    """`POST /v1/youtube/watched`'s body -> (video, seconds, ended, studied). `studied` (v13, UKAI-WATCH-FIRST): he
+    opened it with ▶ Study this now — studying is acting on it, the short watch keeps it. Raises Bad."""
     video, seconds, ended = video_of(body), body.get("seconds"), body.get("ended", False)
     if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 <= seconds <= MAX_SECONDS:
         raise Bad("seconds must be the seconds watched")
     if not isinstance(ended, bool):
         raise Bad("ended must be true or false")
-    return video, float(seconds), ended
+    studied = body.get("studied", False)
+    if not isinstance(studied, bool):
+        raise Bad("studied must be true or false")
+    return video, float(seconds), ended, studied
 
 
 def minutes_of(values):
@@ -611,7 +616,7 @@ def watched_route(writer, settings, runs, landed=None):
 
     def watched(call):
         try:
-            video, seconds, ended = report(call.json(limit=MAX_REPORT))
+            video, seconds, ended, studied = report(call.json(limit=MAX_REPORT))
         except Bad as e:
             raise door.RouteError(str(e), "body", 400) from None
         held = writer()
@@ -626,6 +631,8 @@ def watched_route(writer, settings, runs, landed=None):
             if store is None:
                 raise door.RouteError(NO_LIBRARY, "busy", 503)
             gone, why = short_watch(store, held.language, video, seconds, ended, minutes, landed)
+            if gone and studied:                    # (▶ Study this now is acting on it: never the short watch's)
+                gone, why = None, KEPT_STUDIED
             item = gone[0] if gone else None
             if item is None and store.paired_item(f"youtube:{video}") is None and \
                     stats.item_of(store, "youtube", video) is None:     # in Removed? a real watch brings it back

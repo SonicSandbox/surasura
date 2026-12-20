@@ -65,7 +65,7 @@ import os
 import sqlite3
 import threading
 
-CONTRACT = 12                   # Ukai's CONTRACT.md: v1, the subtitle; v2, the clips (U-S4); v3, v2 plus YouTube
+CONTRACT = 13                   # Ukai's CONTRACT.md: v1, the subtitle; v2, the clips (U-S4); v3, v2 plus YouTube
                                 # links (U-S3); v4, v3 plus the episode line (UKAI-STATS); v5, v4 plus the automatic
                                 # YouTube add and its watch report (UKAI-YT-AUTO), Removed's way back and the
                                 # watch-time log (UKAI-YT-AUTO-3: still 5, none of it released yet); v6, v5 plus
@@ -80,7 +80,10 @@ CONTRACT = 12                   # Ukai's CONTRACT.md: v1, the subtitle; v2, the 
                                 # v12, v11 plus YouTube's wait kept (FRICTION-UKAI: the risk read's `hold`, the
                                 # Send's `held`, the score's kind `held`, the stats' `pending` "held", `tier`,
                                 # `since`; the subtitle's `tier`) and ✓ Known from the popup's words (POST
-                                # /v1/words/mark, /v1/words/undo: the journey page's own `word_marks` routes)
+                                # /v1/words/mark, /v1/words/undo: the journey page's own `word_marks` routes);
+                                # v13, v12 plus the finish (UKAI-WATCH-FIRST: POST /v1/study/<site>/<id>/finished,
+                                # hello's `watch_first`, the watch report's `studied`, ▶'s + Add: study/cards'
+                                # `place: false`)
 SAYS = {"auto_record": "ukai_auto_record", "youtube_add": "ukai_youtube_add"}   # hello's field: its setting
 SAY = {"on": True, "off": False}        # a setting's value -> hello's say; anything else ("ukai") -> None
 GONE = "that job or line doesn't wait for a clip"
@@ -118,7 +121,7 @@ WORD_MAX = 64                   # a word's characters from Ukai's list (its plan
 MARK_STATUS = {"refused": 400, "busy": 503, "failed": 409}  # `word_marks`' refusals -> Ukai's class's HTTP status
 
 
-def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=None, services=None):
+def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=None, services=None, finished=None):
     """The paired routes (and `hello`) for the door's Ukai class. `writer()` -> the open library's writer
     (`moves.Writer`) or None, asked at each call (a language switch gives another); `settings()` -> the settings as
     the window holds them (`placing_rules`, `covers_download`, the YouTube downloader's switch and tick);
@@ -127,7 +130,8 @@ def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=Non
     `connect.browser.folder()`); `arrivals()` -> New arrivals' numbers (`app/qt/arrivals.ArrivalNumbers`, its
     `figures`) or None: no estimates here, an arrival's line keeps no figure; `change(decide)` compares and writes
     settings.json keys in one step (`SettingsService.set_if`), for Ukai's own changes of its options (None: busy);
-    `services()` -> the window's `Services` (✓ Known from Ukai's words, written as the word card's) or None: busy."""
+    `services()` -> the window's `Services` (✓ Known from Ukai's words, written as the word card's) or None: busy;
+    `finished(job)` hands a finished video's commands to the window's thread (`qt_youtube.finished`), or None: busy."""
     from app import __version__, door
     from app.connect import browser
     from app.services import word_marks
@@ -149,6 +153,7 @@ def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=Non
             got = held.get(key)
             answer[field] = SAY.get(got) if isinstance(got, str) else None
         answer["settings"] = say.view(held)     # v6: both ways, the last change winning (`say.py`)
+        answer["watch_first"] = held.get(study.SETTING, True) is not False     # v13: the popup's ✓ line
         return answer
 
     def online_subtitle(call):
@@ -266,4 +271,5 @@ def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=Non
             r"POST /v1/jobs/(\d{1,9})/clips/(\d{1,5})": clip, r"POST /v1/jobs/(\d{1,9})/done": done,
             r"GET /v1/stats/(netflix|disneyplus|youtube)/([A-Za-z0-9_-]{1,64})": stats,
             **score.routes(writer, settings, arrivals, libraries, study.SCORES),
-            **study.routes(writer, arrivals, study.SCORES)}
+            **study.routes(writer, arrivals, study.SCORES),
+            **study.finished_route(writer, values, finished)}

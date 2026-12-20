@@ -111,6 +111,30 @@ async function showStats() {
   if (s.study === true && studyMake && !(studyIn && studyIn.gone)) studyIn = studyIn || studyMake();
   box.replaceChildren(p, ...(fold ? [fold.list] : []), ...(s.study === true && studyIn && !studyIn.gone ? [studyIn] : []));
   box.hidden = false;
+  // its ✓ line under ▶, once known (a later ask's redraw has replaced this one: nothing added to it)
+  finishLine().then((f) => { if (f && mine === statsAsk && alive()) box.appendChild(f); }, () => {});
+}
+
+// UKAI-WATCH-FIRST (CONTRACT.md v13): the ✓ line of a YouTube video he opened with ▶ Study this now — its finish to
+// come, taken, or waiting for Surasura (kept a week, src/yt_finish.js `stateOf`). None for a video not studied, when
+// his setting is off (hello's `watch_first`) or Surasura took it as off, or for a Surasura before 13. Ruled words
+// (Sonic, 12-19): a studied video ends ✓ Done, so every line says ✓, never 🏁; 🏁 Finished stays the Finished tier's
+// name, for a video that lands there.
+const FINISH = {
+  studied: ['▶ Studied · finish it → ✓ Done, cards first', 'When you watch it to the end, Surasura marks it ✓ Done and puts its cards first in Anki.'],
+  done: ['✓ Done · cards first', 'Its cards go first in Anki. Undo in Surasura.'],
+  waiting: ['⏳ ✓ Done · waiting for Surasura', 'Surasura does it when it opens (kept a week).'],
+};
+async function finishLine() {
+  const url = self.SurasuraYoutube.parse(tab.url).video;
+  if (!url) return null;
+  const got = await toBackground({ type: 'ytFinishState', video: new URL(url).searchParams.get('v') }, 3000).catch(() => null);
+  const w = got && FINISH[got.state];
+  if (!w) return null;
+  // the setting as Surasura says it now; Surasura closed: the line as recorded (a waiting finish is said all the same)
+  const hi = await D.hello(fetch).catch(() => null);
+  if (hi && (!(hi.contract >= 13) || hi.watch_first === false)) return null;
+  return Q.line(w[0], w[1], 'finish');
 }
 
 // ✓ Known on a word of the *N new ›* list (ANTICIPATE a, CONTRACT.md v12): only with a Surasura that takes it
@@ -473,15 +497,16 @@ async function initYoutube() {
   // ▶ Study this now beside Send, once the score says it can open (popup/score.js)
   const vid = l.video ? new URL(l.video).searchParams.get('v') : null;
   let studyOn = false;
-  const study = vid ? makeStudy({ tab, site: 'youtube', id: vid, say, open: alive }) : null;
+  const ytTitle = () => String(tab.title || '').replace(/\s*-\s*YouTube\s*$/, '');
+  const study = vid ? makeStudy({ tab, site: 'youtube', id: vid, title: ytTitle(), language: () => lineLanguage, say, open: alive }) : null;
   if (study) box.appendChild(study);
   if (vid) {
-    studyMake = () => makeStudy({ tab, site: 'youtube', id: vid, say, open: alive });
+    studyMake = () => makeStudy({ tab, site: 'youtube', id: vid, title: ytTitle(), language: () => lineLanguage, say, open: alive });
     scoreLine = (s) => {
       if (scoreNow && scoreNow.language === s.language) return scoreNow.redraw();
       if (scoreNow) scoreNow.stop();
       scoreNow = makeScore({ box: $('stats'), tab, site: 'youtube', id: vid, language: s.language, open: alive,
-        title: () => String(tab.title || '').replace(/\s*-\s*YouTube\s*$/, ''),
+        title: ytTitle,
         text: (lang, press) => youtubeText(tab, vid, lang, press, alive),
         study: (on) => { studyOn = on; draw(); } });
       scoreNow.language = s.language;

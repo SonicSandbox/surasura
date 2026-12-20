@@ -309,9 +309,12 @@ const TIER = ["Now", "Soon", "6+ Months"];
    in the library (OUTSIDE) has no stone, pre-studied, ⇄ or ⚑ (they belong to a library episode); ✓ Known / Ignore work
    as on the journey. A head without `scope` draws exactly as before. */
 const SCOPE = HEAD.scope && typeof HEAD.scope === "object" && HEAD.scope.kind === "study" ? HEAD.scope : null;
-const OUTSIDE = !!SCOPE && !SCOPE.in_library;
+let OUTSIDE = !!SCOPE && !SCOPE.in_library;
+/* (UKAI-WATCH-FIRST A) + Add to my library turns OUTSIDE off in place (⇄, Add now and ⚑ appear); the stone and
+   pre-studied stay hidden on this page: their facts were never read for it (BARE) */
+const BARE = OUTSIDE;
 /* ⇄ ships with the simple Swap (D2); this one flag hides it, and it hides by itself while its route answers not_yet. */
-const SWAP_SHOWN = !OUTSIDE;
+let SWAP_SHOWN = !OUTSIDE;
 document.documentElement.lang = LANG === "zh" ? "zh" : "ja";
 document.body.classList.toggle("zh", LANG === "zh");
 $("lname").textContent = (LANG === "zh" ? "中文" : "日本語") + " · Journey";
@@ -971,7 +974,7 @@ function undoMark(word, was, r, id) {
 }
 
 function canPre(i) {
-  return !OUTSIDE && i >= 0 && i < EPS.length && EPS[i][0] != null && !isWatched(i) && built("episode/prestudied");
+  return !BARE && i >= 0 && i < EPS.length && EPS[i][0] != null && !isWatched(i) && built("episode/prestudied");
 }
 /* FIX-PRESTUDY (Sonic's 68, 12-19): one rule for every way in — the stone, the end card's chip, R, the end card reached
    (word view or List, a filter on or not). Not marked: it marks. Marked: it never un-marks; the words new since (its
@@ -1495,7 +1498,7 @@ function growthHtml(i, big) {
   return `<div class="gline" data-tip="When you added it: ${fmtPct(g[0])} known${g[1] != null ? ", " + g[1] + " words not known" : ""}">${bar} <span>${fmtPct(g[0])}</span> → <span class="pc ${pcClass(to, true)}">${fmtPct(to)}</span>${gain != null && gain > 0 ? ` · <span class="up">+${gain} words</span> <span>${since}</span>` : ""}</div>`;
 }
 function stoneBtn(i, ring) {
-  if (OUTSIDE) return "";
+  if (BARE) return "";
   const e = EPS[i], p = preOf(i), press = canPre(i);
   const st = stoneSvg(e[9], gemOf(i), p.on, (e[10] & 2) === 2, isReady(i), newCount(i) > 0);   // PRESTUDY-NEW: the lit core
   const cls = `st ${ring ? "ring" : ""} ${shownWait(p.wait)}`;
@@ -1564,7 +1567,7 @@ ${filt ? `<p class="counts">None of its words in ${esc(FILTERS[S.filter][0])}: t
 <div class="counts">✓ ${known} known · ⊘ ${ign} ignored · ${s.length - known - ign} still to learn</div>
 ${n >= 0 ? `<div class="next"><button class="btn go" data-act="next" data-tip="${esc(epTitle(n))}\nNext episode (↓)">Next: <span class="nt">${esc(epTitle(n))}</span> ↓</button></div>` : `<p class="counts">That was the last episode with new words.</p>`}${endNav(i, s.length > 0)}${up}</div>`;
 }
-const stoneSvgWrap = (i) => OUTSIDE ? "" : `<span class="st">${stoneSvg(EPS[i][9], gemOf(i), preOf(i).on, false, isReady(i))}</span>`;
+const stoneSvgWrap = (i) => BARE ? "" : `<span class="st">${stoneSvg(EPS[i][9], gemOf(i), preOf(i).on, false, isReady(i))}</span>`;
 function nothingHtml(i) {
   return `<div class="end"><div class="k">Nothing new</div><h2>${kindIcon(EPS[i][5], gemOf(i))}<span>${esc(epTitle(i))}</span></h2>${preChip(i)}<p class="counts">Nothing new in this one: every word in it is known, ignored or already on a card.</p>${growthHtml(i, true)}<div class="next"><button class="btn go" data-act="next" data-tip="On to the next words (↓)">Next ↓</button></div>${endNav(i, false)}</div>`;
 }
@@ -1931,7 +1934,7 @@ document.addEventListener("click", (e) => {
     else if (a === "pick") pickLine(lineK());
     return;
   }
-  if ((el = c("[data-scope]"))) { scopeCards(); return; }
+  if ((el = c("[data-scope]"))) { if (el.dataset.scope === "add") scopeAdd(); else scopeCards(); return; }
   if ((el = c("[data-pre]"))) { prestudied(Number(el.dataset.pre), "press"); return; }
   if ((el = c("[data-premenu]"))) { openMenu("pre", el, Number(el.dataset.premenu)); return; }
   if ((el = c("[data-premine]"))) { closeLayer(); prestudied(Number(el.dataset.premine), "press"); return; }
@@ -2092,6 +2095,7 @@ function restoreView() {
 /* ▶'s banner (SCOPE): the title, where it stands, and 🃏 (the door's `study/cards`: Send when not in, then first in
    NOW), shown once hello lists its route. Words PROVISIONAL */
 let SCOPE_CARDS = "";                                  // "" · "send" (in flight) · "done"
+let SCOPE_ADD = "";                                    // UKAI-WATCH-FIRST A: "" · "add" (in flight) · "done"
 /* (FRICTION-UKAI W9) where it stands: its tier, named as the library names it; Finished offers no *Put it first in NOW*
    (that press would undo his finish) */
 const SCOPE_TIER = { now: "NOW", soon: "Soon", goal: "6+ Months", graduated: "🏁 Finished", arrivals: "🆕 New arrivals" };
@@ -2102,9 +2106,12 @@ function scopeHtml() {
   const line = [esc(s.site_name || s.site || ""), where,
     n != null ? `${q}${n} new` : "", Number.isFinite(s.pct) ? `${q}${Math.round(s.pct)}% known` : ""].filter(Boolean).join(" · ");
   const can = D.routes != null && built("study/cards") && typeof s.video === "string" && !!s.video && !!s.site && s.tier !== "graduated";
-  const tip = inl ? "Puts it first in NOW. Undo in Surasura." : "Sends it to Surasura and puts it first in NOW. Connect makes its cards from there. Undo in Surasura.";
+  const tip = inl ? "Puts it first in NOW. Undo in Surasura." : "Adds it to Surasura as Send does. Then ⇄ and Add now work here.";
+  const added = SCOPE_ADD === "done" ? `<span class="done">✓ In your library · ${esc(SCOPE_TIER[s.tier] || "New arrivals")}</span>` : "";
   const act = SCOPE_CARDS === "done" ? `<span class="done">✓ First in NOW · cards coming</span>`
-    : can ? `<button class="btn go ${SCOPE_CARDS === "send" ? "wait" : ""}" data-scope="cards" data-tip="${esc(tip)}" ${SCOPE_CARDS === "send" ? "disabled" : ""}>${inl ? "Put it first in NOW" : "🃏 Make its cards"}</button><span class="q" data-tip="${esc(tip)}" aria-label="${esc(tip)}">?</span>` : "";
+    : !can ? added
+    : inl ? `${added}<button class="btn go ${SCOPE_CARDS === "send" ? "wait" : ""}" data-scope="cards" data-tip="${esc(tip)}" ${SCOPE_CARDS === "send" ? "disabled" : ""}>${SCOPE_CARDS === "send" ? "⏳ " : ""}Put it first in NOW</button><span class="q" data-tip="${esc(tip)}" aria-label="${esc(tip)}">?</span>`
+    : `<button class="btn go ${SCOPE_ADD === "add" ? "wait" : ""}" data-scope="add" data-tip="${esc(tip)}" ${SCOPE_ADD === "add" ? "disabled" : ""}>${SCOPE_ADD === "add" ? "⏳ Adding…" : "+ Add to my library"}</button><span class="q" data-tip="${esc(tip)}" aria-label="${esc(tip)}">?</span>`;
   return `<span aria-hidden="true">▶</span><div class="sc"><div class="t">Study now · <span class="jp" lang="${LANG}" data-tip="${esc(s.title || "")}">${esc(s.title || "")}</span></div><div class="m">${line}</div></div><span class="sp"></span>${act}`;
 }
 function drawScope() {
@@ -2124,6 +2131,28 @@ async function scopeCards() {
   SCOPE_CARDS = a && a.ok ? "done" : "";
   if (a && !a.ok && a.kind === "not_yet") D.routes = (D.routes || []).filter((r) => r !== "study/cards");
   else if (!(a && a.ok)) toast(a && a.error || "Surasura is closed: this needs Surasura open (nothing kept).");
+  drawScope();
+}
+
+/* (UKAI-WATCH-FIRST A) + Add to my library: the door's `study/cards` with `place: false` (land only: Send's own landing,
+   never placed). On its answer the page turns in-library where it stands, no reload: its one episode row's id is the
+   item (`lineItem` / `lineId` give `<item>:<ms>` from then on), ⇄ / Add now and ⚑ drawn; *Put it first in NOW* is a
+   second press. Refused: the button again, the route's own words */
+async function scopeAdd() {
+  if (!SCOPE || SCOPE_ADD || SCOPE.in_library) return;
+  if (!live()) { toast("Surasura is closed: this needs Surasura open (nothing kept)."); return; }
+  SCOPE_ADD = "add"; drawScope();
+  const a = await doorCall("study/cards", { site: SCOPE.site, video: SCOPE.video, place: false }, 40000);
+  if (a && a.ok && a.item != null) {
+    SCOPE.in_library = true; SCOPE.item = a.item; SCOPE.tier = a.tier || "arrivals";
+    if (EPS.length) EPS[0][0] = a.item;
+    OUTSIDE = false; SWAP_SHOWN = true; SCOPE_ADD = "done";
+    drawScope(); drawWord();
+    return;
+  }
+  SCOPE_ADD = "";
+  if (a && !a.ok && a.kind === "not_yet") D.routes = (D.routes || []).filter((r) => r !== "study/cards");
+  else toast(a && a.error || "Surasura is closed: this needs Surasura open (nothing kept).");
   drawScope();
 }
 
@@ -2164,7 +2193,7 @@ function afterFirstWord() {
 window.__J = { S, page, rail: () => rail, TIMES, D, HS, MARK, MWAIT, PRE, PN, PNWAIT, STEPPED, SHOWN_NEW, isNew, newCount, FLAGGED, ASKS, setAsks, readSwaps, ASK_POLL_MS, BUSY_RETRY_MS, QUEUE: () => QUEUE, SET, SET_WAIT, SETTINGS, KEYS: () => KEYS, ACTIONS, PRESETS,
   RC, go, step, walk, walkNext, epStep, markWord, pickLine, selLine, srcOf, shownLines, drawPart, drawDesk, redrawMarks, prestudied, setSetting, setFilter, setOrder, toggleFocus, toggleList, search, jumpTo, hello, readState, flushQueue, drawWord,
   openSettings, openKeys, openFlag, flagLine, closeLayer, doAction, curWordId, wordNow, seq, loadEp, epReady, blob, blobNow, kanjiTip, lineId, lineItem, stoneSvg, setDoor, mediaUrl,
-  CHUNKS, SIDX, buildSearch, tipText, nextEp, listScrolled, D14_MS, SWAP_SHOWN, MSIZES, msize, meaningSize, toggleMeaning };
+  CHUNKS, SIDX, buildSearch, tipText, nextEp, listScrolled, D14_MS, get SWAP_SHOWN() { return SWAP_SHOWN; }, get OUTSIDE() { return OUTSIDE; }, MSIZES, msize, meaningSize, toggleMeaning };
 start();
 </script>
 </body>

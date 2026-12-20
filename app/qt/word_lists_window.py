@@ -372,6 +372,7 @@ class WordListsWindow(SecondaryWindow):
         self.loans = None                                 # [jlpt.Loan] as last read (None: not read)
         self.loans_undo = None                            # (language, undo id, n): the last loanword press, for Undo
         self._loans_asked = 0
+        self._list_room = 0                               # the list's height when a sheet was first asked for (`_grow`)
         self.loan_chips = QListWidget(self)
         self.loan_chips.setObjectName("windowlist")
         self.loan_chips.setFlow(QListView.Flow.LeftToRight)
@@ -802,7 +803,9 @@ class WordListsWindow(SecondaryWindow):
     # --- pasted text -> chips --------------------------------------------------------------------------------- #
     def _toggle_paste(self):
         on = self.paste_button.isChecked()
-        if not on:
+        if on:
+            self._sheet_asked()
+        else:
             self._stop_paste()                            # hidden: the text isn't being read any more
         for w in (self.text, self.find_button):
             w.setVisible(on)
@@ -900,20 +903,32 @@ class WordListsWindow(SecondaryWindow):
 
     def _toggle_loans(self, read=True):
         on = self.loans_button.isChecked()
+        if on and read:
+            self._sheet_asked()
         self.loan_chips.setVisible(on and bool(self.loans))
         self.loans_mark.setVisible(on and bool(self.loans))
         self._grow()
         if on and read:
             self.read_loans()
 
+    def _sheet_asked(self):
+        """A sheet's press: the list's height now is the room it keeps while a sheet shows (`_grow`). Taken once: a sheet
+        closed and opened again finds the window grown already, and never grows it again. Not while maximised: a room
+        that size would grow the window to the screen's bottom once the learner sets it back."""
+        if not self._list_room and self.isVisible() and not (self.isMaximized() or self.isFullScreen()):
+            self.layout().activate()                      # (laid out first: a hidden line's room is the list's)
+            self._list_room = self.list.height()
+
     def _grow(self):
         """A sheet shown (the loanwords' or the pasted text's chips): the window grows to hold it, up to the screen's room
-        below it, so the word list keeps its rows (s6's shot at 150 %: squeezed to three) — it never shrinks back (as
-        *Library folders* and Sources grow)."""
+        below it, so the word list keeps its rows (s6's shot at 150 %: squeezed to three) — the rows it had, not only
+        its own hint's: a window opened while *Reading…* showed, or made taller, gave the list more (FLAKE-YARDSTICK:
+        GitHub's 218 px back to 192). It never shrinks back (as *Library folders* and Sources grow)."""
         if not self.isVisible():
             return
         self.layout().activate()
-        need = self.layout().sizeHint().height() - self.height()
+        above_hint = max(0, self._list_room - self.list.sizeHint().height())
+        need = self.layout().sizeHint().height() + above_hint - self.height()
         screen = self.screen()
         room = screen.availableGeometry().bottom() - self.frameGeometry().bottom() if screen is not None else need
         grow = min(need, room)

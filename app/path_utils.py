@@ -961,6 +961,8 @@ PARTS = (
     ("install", "ukai.lock", "ukai_folder", STAYS, STAYS),      # a swap's two names (`app/services/ukai_setup.py`)
     ("install", "ukai.new", "ukai_folder", STAYS, STAYS),
     ("install", "ukai.old*", "ukai_folder", STAYS, STAYS),
+    ("install", "piyo-plugin", "piyo_plugin", STAYS, STAYS),    # ADAPT-991: Piyo's plugin for Claude Code / Codex: the
+                                                                 # program's own (names its CLI; their marketplace reads it)
     ("install", "connect", "connect", MOVES, PART),              # Connect's ledger, whitelist, known signal, folder times
     ("install", "window_state.json", "window_state", MOVES, STAYS),
     ("install", "guide.json", "window_state", MOVES, STAYS),     # the feature guide's state: one of the window's files

@@ -8,6 +8,7 @@ too (or nothing), a file a damaged byte made unreadable written over with only t
 import glob
 import json
 import os
+import threading
 
 import pytest
 
@@ -74,3 +75,33 @@ def test_each_language_keeps_its_own_file():
     G.apply("zh", [a])
     assert G.known("zh") == {a} and G.known("ja") == set()
     assert os.path.basename(os.path.dirname(G.path("zh"))) == "zh"
+
+
+def test_the_undo_waits_for_a_read_in_flight_and_still_takes_the_press_back(monkeypatch):
+    # Why: the Stats page re-reads the marks on a worker right after a press; the toast's Undo, pressed meanwhile,
+    # replaced the file while that read held it open — Windows refuses the replace (WinError 5): the Undo wrote
+    # nothing, said nothing, and the mark stayed (FLAKE-YARDSTICK: GitHub's core 4/8 on #1099, the stats flow)
+    a, b = _ids(2)
+    G.apply("ja", [a])
+    pressed = G.apply("ja", [b])
+    reading, undone = threading.Event(), threading.Event()
+    real = G.path_utils.read_text
+
+    def held_read(p, *args, **kwargs):
+        with open(p, "rb"):                     # the file held open, as a read in flight holds it
+            reading.set()
+            undone.wait(1)                      # the undo, if nothing stops it, replaces the file meanwhile
+        return real(p, *args, **kwargs)
+
+    monkeypatch.setattr(G.path_utils, "read_text", held_read)
+    seen = []
+    reader = threading.Thread(target=lambda: seen.append(G.known("ja")))
+    reader.start()
+    assert reading.wait(5)
+    monkeypatch.setattr(G.path_utils, "read_text", real)   # (the undo's own read: as ever)
+    undo = G.undo("ja", pressed.undo_id)
+    undone.set()
+    reader.join(5)
+    assert undo.error is None and [d[0] for d in undo.done] == [b]
+    assert G.known("ja") == {a} and G.can_undo("ja")          # only that press taken back: a's still on the stack
+    assert seen == [{a, b}]                     # the read saw the file whole, as it was before the undo

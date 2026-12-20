@@ -367,7 +367,8 @@ def test_a_re_order_host_a_test_never_stopped_is_let_go_after_it_and_the_run_goe
         sys.setswitchinterval(was)
 
 
-def test_a_hold_still_in_force_when_the_window_is_unwired_lets_go_to_the_windows_last_own_and_later_holds_still_work():
+def test_a_hold_still_in_force_when_the_window_is_unwired_lets_go_to_the_windows_last_own_and_later_holds_still_work(
+        monkeypatch):
     """(Round 2's blocking find.) At quit the window is unwired (`shell.unwire_idle`: rest, then `set_switch(None,
     None)`) while a save may still hold the hand-over, or the in-process re-order host lives on: the base under the
     holds was never recorded in the window's process, and the next hand-over took min(None, …) — a TypeError out of
@@ -375,6 +376,7 @@ def test_a_hold_still_in_force_when_the_window_is_unwired_lets_go_to_the_windows
     last let-go puts back the window's at-rest one, and holds go on working."""
     import sys
     from app import replan_preview
+    monkeypatch.setattr(window_idle, "SAVE_SWITCH_S", 0.00025)   # (the holds' logic at the finer save it is off Windows)
     was = sys.getswitchinterval()
     save_s, host_s = window_idle.SAVE_SWITCH_S, replan_preview.WINDOW_SWITCH_S
     try:

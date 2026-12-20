@@ -36,7 +36,9 @@ _switch = [None, None]          # Python's lock hand-over while the window is aw
 # (PERF-LOCATE, 2026-12-19): there Python waits 0 ms below 1 ms, so every thread waiting for the lock spins — the idle
 # ones too, each time a timed wait of theirs ends — and on a CPU with no core to spare the spinners take the cores
 # from the save itself (the window's awake hand-over did the same: `shell.AWAKE_SWITCH_INTERVAL_S`). In the window's
-# process it is then the at-rest one; elsewhere (Python's own 5 ms) it still brings the lock back 5× as fast
+# process it is then the at-rest one; outside it (Python's own 5 ms) it still brings the lock back 5× as fast. The
+# cost, with cores to spare: a move saved during a look's take-in at 20,000 origins, median 0.9 ms either way, its
+# worst 45–58 ms instead of 5–6 (`test_a_window_move_during_a_look_lands_within_the_budget`, timed, 3 runs each)
 SAVE_SWITCH_S = 0.001 if sys.platform == "win32" else 0.00025
 _holds = []                     # finer hand-overs held while something runs (`hold`): a save's, a re-order host's
 _handed = {"before": None, "set": None}   # (no window wired) the hand-over under the holds, and the last one set here
@@ -47,7 +49,9 @@ _SWITCH_LOCK = threading.Lock() # the hand-over is set by one at a time: the win
 # start's ten busy workers Settings took 21 s to build instead of 1.3 s (a 2,500-file library; the window's own share of
 # Python's lock fell to about 1 %). Only then (OPEN-GAP, 2026-11-25): the start's own first stretch (20,000 files: ~0.9 s
 # of the rows' first paint, Goal's dock, the level's pop-up) handed over as at rest from 0.1 s on kept the window's
-# input 0.6–0.7 s late instead of 0.2 s (each of its events waited for a busy worker's whole millisecond)
+# input 0.6–0.7 s late instead of 0.2 s (each of its events waited for a busy worker's whole millisecond). On Windows
+# the window's awake and at-rest hand-overs are one 1 ms (`shell.AWAKE_SWITCH_INTERVAL_S`), so this changes nothing
+# there; kept for the other platforms
 LONG_S = 0.1
 _long = [False]                 # this stretch outlasted LONG_S and ran a slice: at rest till the window rests
 _sliced = [None]                # when a page built in slices last ran one (`slice_ran`; perf_counter)

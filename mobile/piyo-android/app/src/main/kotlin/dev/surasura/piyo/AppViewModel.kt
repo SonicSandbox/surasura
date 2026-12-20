@@ -49,6 +49,7 @@ import dev.surasura.piyo.tutor.KeystoreVault
 import dev.surasura.piyo.tutor.Tutor
 import dev.surasura.piyo.tutor.TutorClient
 import dev.surasura.piyo.pack.ankiDay
+import dev.surasura.piyo.pack.HomeDay
 import dev.surasura.piyo.sync.PackSync
 import dev.surasura.piyo.sync.JobView
 import dev.surasura.piyo.sync.Preview
@@ -241,6 +242,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun start(round: Round) {
+        if (!HomeDay.mayStart(syncing, busy)) return
         val current = pack ?: return
         stopHelp()
         playing = Playing(RoundPlay(round), now(), round.roundId in played)
@@ -365,7 +367,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         for (info in PackSync.toFetch(listed, packs::sha256, playing = null)) {
                             try {
                                 client.fetchPack(link.token, info, incoming)
-                                fetched += incoming.inputStream().use { packs.install(it, makeCurrent = false, sha256 = info.sha256) }
+                                // a pack built by hand is opened as before; a day's pack waits for its day
+                                fetched += incoming.inputStream().use {
+                                    packs.install(it, makeCurrent = info.date == null, sha256 = info.sha256)
+                                }
                             } finally {
                                 incoming.delete()
                             }
@@ -765,6 +770,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         pack = today
         coming = later
+        pickedFor = day
+    }
+
+    /** The Anki day Home's pack was picked for; on resume, a later day picks again (unless a round is playing). */
+    private var pickedFor: java.time.LocalDate? = null
+
+    fun resumed() {
+        if (playing != null || syncing || busy || !HomeDay.turned(pickedFor, LocalDateTime.now())) return
+        viewModelScope.launch {
+            choosePack()
+            refreshResults()
+        }
     }
 
     fun openPrepare() {

@@ -11,4 +11,14 @@ class PackSyncTest {
         val kept = mapOf("a" to "s1", "b" to "old", "d" to "x")
         assertEquals(listOf("b", "c"), PackSync.toFetch(infos, kept::get, playing = "d").map { it.id })
     }
+
+    @Test
+    fun ofThePacksWithoutADateOnlyTheNewestIsFetched() {
+        // hand-built packs: the newest becomes current on the phone; older ones would only be fetched to be pruned
+        val infos = listOf(PackInfo("2026-12-20-2", 10, "s2"), PackInfo("2026-12-20-10", 10, "s10"),
+            PackInfo("2026-12-20-1", 10, "s1"), PackInfo("2026-12-22-day", 10, "d", "2026-12-22"))
+        assertEquals(listOf("2026-12-20-10", "2026-12-22-day"), PackSync.toFetch(infos, { null }, playing = null).map { it.id })
+        assertEquals(listOf("2026-12-22-day"),
+            PackSync.toFetch(infos, mapOf("2026-12-20-10" to "s10")::get, playing = null).map { it.id })
+    }
 }

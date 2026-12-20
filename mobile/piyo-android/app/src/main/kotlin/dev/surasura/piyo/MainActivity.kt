@@ -48,6 +48,11 @@ import dev.surasura.piyo.ui.Slab
 class MainActivity : ComponentActivity() {
     private val model: AppViewModel by viewModels()
 
+    override fun onResume() {
+        super.onResume()
+        model.resumed()                                    // past 04:00 since Home was picked: the new day's pack
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),

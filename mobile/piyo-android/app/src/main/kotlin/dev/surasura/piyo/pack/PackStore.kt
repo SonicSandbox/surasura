@@ -10,6 +10,15 @@ import java.time.LocalDateTime
 /** The day Anki counts [now] in: it turns at 04:00, so 01:00 on the 22nd is still the 21st. */
 fun ankiDay(now: LocalDateTime): LocalDate = now.minusHours(4).toLocalDate()
 
+/** When Home picks its pack again, and when a round may start. */
+object HomeDay {
+    /** Anki's day is no longer the one Home's pack was picked for ([shown]): pick again. */
+    fun turned(shown: LocalDate?, now: LocalDateTime): Boolean = shown != ankiDay(now)
+
+    /** A Sync can replace the pack being played and ends by picking Home's pack again: no round starts meanwhile. */
+    fun mayStart(syncing: Boolean, busy: Boolean): Boolean = !syncing && !busy
+}
+
 /**
  * The packs kept on the phone, in the app's own storage: `packs/<id>/pack.json`, `packs/<id>/audio/` and, for a pack
  * from the PC, `packs/<id>/sha256`. One pack is the current one; packs prepared for a day carry its date. Opening a

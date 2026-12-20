@@ -24,9 +24,17 @@ data class Paired(val token: String, val pc: String)
 data class PackInfo(val id: String, val size: Long, val sha256: String, val date: String? = null)
 
 object PackSync {
-    /** The PC's packs to fetch: those not kept here or kept with another SHA-256, never the pack being [playing]. */
-    fun toFetch(infos: List<PackInfo>, kept: (String) -> String?, playing: String?): List<PackInfo> =
-        infos.filter { it.id != playing && !it.sha256.equals(kept(it.id) ?: "", ignoreCase = true) }
+    /**
+     * The PC's packs to fetch: those not kept here or kept with another SHA-256, never the pack being [playing]. Of the
+     * packs without a date (built by hand) only the newest: it becomes the current pack, as `/v0/pack`'s did; older
+     * ones would only be fetched to be pruned.
+     */
+    fun toFetch(infos: List<PackInfo>, kept: (String) -> String?, playing: String?): List<PackInfo> {
+        val newestUndated = infos.filter { it.date == null }.maxWithOrNull(compareBy({ it.id.substringBeforeLast('-') },
+            { it.id.substringAfterLast('-').toIntOrNull() ?: 0 }, { it.id }))
+        return infos.filter { (it.date != null || it == newestUndated) && it.id != playing &&
+            !it.sha256.equals(kept(it.id) ?: "", ignoreCase = true) }
+    }
 }
 
 @Serializable
@@ -82,15 +90,15 @@ class SyncClient(private val host: String, private val port: Int, private val pi
             open("POST", "/v0/tutor", token).apply {
                 connectTimeout = 3_000
                 readTimeout = TUTOR_WAIT
+                doOutput = true                                  // all set before connecting: none can be after
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setFixedLengthStreamingMode(body.size)
                 connect()
             }
         } catch (e: IOException) {
             return PcAnswer.Unreachable
         }
         return try {
-            c.doOutput = true
-            c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            c.setFixedLengthStreamingMode(body.size)
             c.outputStream.use { it.write(body) }
             val status = c.responseCode
             val stream = if (status in 200..299) c.inputStream else c.errorStream

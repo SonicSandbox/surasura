@@ -314,6 +314,65 @@ def test_anki_unable_to_say_which_cards_are_marked_withdraws_nothing_and_still_a
     assert result.withdrawn == 0 and result.added == 2 and not result.error
 
 
+def test_a_sync_missing_a_cards_answer_still_puts_rows_back_never_a_second_row(ja_lines):
+    # Why: a sync that couldn't read every counted card (one deleted between Anki's two answers) withdraws nothing —
+    # but a card counted again still puts its row back, never appends a second one beside it.
+    fake = MarkedCollection()
+    note = fake.card(JA_WORD, JA_SENTENCE)
+    _sync(fake)
+    fake.note(note)["suspended"] = True
+    _sync(fake)
+    fake.note(note)["suspended"] = False
+    gone = fake.card(JA_WORD_2, JA_SENTENCE_2)             # newly studied, deleted before its text was read
+    answer = fake._answer
+
+    def lose_one(payload):
+        if payload["action"] == "notesInfo":
+            payload = dict(payload, params={"notes": [n for n in payload["params"]["notes"] if n != gone]})
+        return answer(payload)
+    fake._answer = lose_one
+    result = _sync(fake)
+    assert result.restored == 2 and result.added == 0
+    assert _row(JA_WORD)["knownStatus"] == "KNOWN" and _row(JA_SENTENCE)["knownStatus"] == "KNOWN"
+
+
+def test_a_deleted_cards_rows_are_asked_about_once_never_at_every_sync(ja_lines):
+    # Why: rows of a deleted card stay (append-only); Anki is asked which cards he marked only for cards it hasn't
+    # answered for yet — never the same question every five minutes.
+    fake = MarkedCollection()
+    note = fake.card(JA_WORD, JA_SENTENCE)
+    _sync(fake)
+    fake.notes = [n for n in fake.notes if n["noteId"] != note]
+
+    def asks():
+        return [r for r in fake.requests if r["action"] == "multi"
+                and any("flag:0" in a["params"].get("query", "") for a in r["params"]["actions"])]
+    fake.requests.clear()
+    _sync(fake)
+    assert len(asks()) == 1
+    fake.requests.clear()
+    _sync(fake)
+    assert asks() == [] and "駅" in _known()
+
+
+@pytest.mark.parametrize("start_over", ["replace", "restore"])
+def test_replace_and_restore_read_every_card_again_and_make_the_pass_again(ja_lines, start_over):
+    # Why: a new file (Replace) or an older one back (Restore): what each card holds is read again, and an older
+    # file's stale rows get the pass's backup and Undo.
+    fake = MarkedCollection()
+    note = fake.card(JA_WORD, JA_SENTENCE)
+    _sync(fake)
+    with mock.patch("urllib.request.urlopen", fake):
+        anki_sync.replace("ja", URL, ["TheBank"], FIELDS)
+    if start_over == "restore":
+        anki_sync.restore_previous("ja")
+    state = anki_sync.load_state("ja")
+    assert not set(anki_sync._FOLLOW_STATE) & set(state)
+    fake.note(note)["suspended"] = True
+    result = _sync(fake)
+    assert result.withdrawn == 2 and result.withdraw_undo
+
+
 def test_a_state_from_before_reads_every_studied_note_once_then_deltas_again(ja_lines):
     # Why: what each card holds isn't in an older state: the first sync since reads every studied note once (the
     # pass over today's stale rows), the next is a delta again (no notesInfo).

@@ -489,7 +489,7 @@ def follow_known_write(language, before_sig):
 def _save_state(language, state):
     state = dict(state)
     state["version"] = STATE_VERSION
-    _atomic_write_json(_state_path(language), state)
+    _atomic_write_json(_state_path(language), state, indent=None)     # compact: it holds what each card holds
 
 
 # --------------------------------------------------------------------------- #
@@ -877,6 +877,9 @@ def _fresh_file(words):
 # one Undo (`undo_withdrawn`).
 WITHDRAWN = "withdrawn"
 WITHDRAWN_STATUS = "WITHDRAWN"
+# The state's part of it: what each counted card holds; the pass made; the cards no longer counted that Anki said
+# carry no mark of his (deleted, out of the decks, Surasura's or Anki's suspension): never asked again
+_FOLLOW_STATE = ("note_terms", "withdraw_pass", "unmarked")
 WITHDRAW_KEPT = "withdrawKept"
 SUSPENDED, SWAPPED, EDITED = "suspended", "swap", "edited"
 
@@ -944,12 +947,14 @@ def _marked_in_anki(url, decks, settings, ids):
     return out
 
 
-def _follow(words, note_terms, reread, may_edit, newest, held, now, ask):
+def _follow(words, note_terms, reread, may_edit, newest, held, now, ask, withdraw=True, unmarked=()):
     """Rows follow their card: `words` (KnownWord.json's) -> (the words to write, rows withdrawn, rows put back, the
-    keys put back). `note_terms` {every counted note: the keys it holds}; `reread`: the notes read this time (an
-    EDITED row's card was read again, `may_edit`: under the fields and reading its rows were read with); `newest`
-    {key: the newest note naming it}; `held`: Still learning's (`turned_since`): a word held back is put back only
-    from a note made after the mark. `ask(note ids)` -> {note id: why} for notes no longer counted (`_marked_in_anki`)."""
+    keys put back, the notes no longer counted Anki said carry no mark). `note_terms` {counted note: the keys it
+    holds}; `reread`: the notes read this time (an EDITED row's card was read again, `may_edit`: under the fields and
+    reading its rows were read with); `newest` {key: the newest note naming it}; `held`: Still learning's
+    (`turned_since`): a word held back is put back only from a note made after the mark. `ask(note ids)` -> {note id:
+    why} for notes no longer counted (`_marked_in_anki`), None when Anki couldn't say; a note in `unmarked` is never
+    asked again. `withdraw` False (a read that missed a counted card): rows are only put back."""
     live = set()
     for keys in note_terms.values():
         live.update(keys)
@@ -971,11 +976,17 @@ def _follow(words, note_terms, reread, may_edit, newest, held, now, ask):
             maybe[i] = int(e.get("ankiNoteId"))
         except (TypeError, ValueError):
             continue
-    why = {}
-    gone = {n for n in maybe.values() if n not in note_terms}
-    if gone:
-        why = ask(gone)
-    if may_edit:
+    why, unmarked = {}, set(unmarked)
+    gone = {n for n in maybe.values() if n not in note_terms} if withdraw else set()
+    unmarked &= gone
+    if gone - unmarked:
+        answer = ask(gone - unmarked)
+        if answer is not None:
+            unmarked |= gone - unmarked - set(answer)
+            why = dict(answer)
+    if not withdraw:
+        maybe = {}
+    elif may_edit:
         why.update({n: EDITED for n in maybe.values() if n in note_terms and n in reread})
     out, withdrew = list(words), 0
     for i, note_id in maybe.items():
@@ -984,7 +995,7 @@ def _follow(words, note_terms, reread, may_edit, newest, held, now, ask):
             withdrew += 1
     for i, key in back.items():
         out[i] = _restored(words[i], newest.get(key))
-    return out, withdrew, len(back), set(back.values())
+    return out, withdrew, len(back), set(back.values()), unmarked
 
 
 def undo_withdrawn(language, at):
@@ -1097,7 +1108,8 @@ def _sync(language, url, decks, fields, include_suspended, full, settings=None, 
     words = list(words or [])
     withdrew = back = 0
     put_back, first, unsafe = set(), None, False
-    if complete and words:
+    unmarked = set(_int_list(state.get("unmarked")))
+    if words:
         may_edit = (bool(state) and isinstance(state.get("fields"), list) and list(state["fields"]) == fields
                     and (language != "ja" or state.get("reading", 1) == READING_VERSION))
 
@@ -1106,9 +1118,9 @@ def _sync(language, url, decks, fields, include_suspended, full, settings=None, 
                 return _marked_in_anki(url, decks, settings, ids)
             except Exception as e:              # nothing withdrawn this time; asked again at the next sync
                 print(f"Anki sync: rows weren't checked against their cards ({e}).")
-                return {}
-        followed, withdrew, back, put_back = _follow(words, note_terms, set(named), may_edit, newest, held_back,
-                                                     now, ask)
+                return None
+        followed, withdrew, back, put_back, unmarked = _follow(words, note_terms, set(named), may_edit, newest,
+                                                               held_back, now, ask, complete, unmarked)
         if withdrew and not state.get("withdraw_pass"):
             try:                                # the one-time pass over today's stale rows: a dated copy first
                 from app.path_utils import backup_to_trash
@@ -1152,6 +1164,7 @@ def _sync(language, url, decks, fields, include_suspended, full, settings=None, 
         "last_backup": state.get("last_backup"),
         "note_terms": {str(n): keys for n, keys in sorted(note_terms.items())},
         "withdraw_pass": passed,
+        "unmarked": sorted(unmarked),
     })
     return result
 
@@ -1806,6 +1819,8 @@ def _replace_held(language, result, known_path, words, url, decks, fields, inclu
             "note_ids": sorted(note_ids), "known_sig": known_signature(known_path),
             "last_sync": now, "last_added": result.added, "last_backup": result.backup,
         })
+        for key in _FOLLOW_STATE:                   # a new file: what each card holds read again, the pass made again
+            state.pop(key, None)
         _save_state(language, state)
     except OSError as e:
         result.error = f"Replace failed: {e}"
@@ -2018,6 +2033,8 @@ def _restore_held(language, expect=None, now=None):
         _atomic_write_bytes(known_path, payload)
         state.update({"note_ids": [], "known_sig": None,   # full resync next time
                       "last_backup": result.backup})
+        for key in _FOLLOW_STATE:                   # an older file back: its stale rows get the pass (backup, Undo)
+            state.pop(key, None)
         _save_state(language, state)
     except OSError as e:
         result.error = f"Restore failed, nothing was changed: {e}"

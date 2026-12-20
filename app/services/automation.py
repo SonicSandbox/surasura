@@ -364,13 +364,14 @@ class AutoSync:
             if loop:                                # your phone's moves: the toast's line, once (its sync id)
                 o.publish(payoff=(language, loop.get("sync"), loop.get("known", 0), loop.get("swap", 0),
                                   loop.get("ignored", 0)))
-            if getattr(result, "withdraw_undo", None):     # the one-time pass: its toast, once, with its Undo
-                o.publish(withdrawn=(language, result.withdraw_undo, result.withdrawn))
             o.publish(sync=SYNCED, added=result.added, known=result.total_known, message=None)
             if language != o.language:          # switched as it was said: the open language's count, read after it
                 o.worker.put(o._read_known)
         else:
             o.publish(sync=SYNCED, added=result.added, message=None)     # its count is another language's (D31)
+        if not closed and result is not None and not result.error and getattr(result, "withdraw_undo", None):
+            # the one-time pass, whichever language it read (it is made once): its toast, with its Undo
+            o.publish(withdrawn=(language, result.withdraw_undo, result.withdrawn))
         if result is not None:
             o.worker.put(self.result, result, language)
             if not result.error:
@@ -792,21 +793,23 @@ class Automation:
     def undo_withdrawn(self, language, at, then=None):
         """The one-time pass's toast's Undo (KNOWN-COUNT): the rows it withdrew put back and kept
         (`anki_sync.undo_withdrawn`), then the known words read again (a Generate, or the indexer) and the journey asked
-        again. `then(n)` on the worker: the rows put back, or None when it failed. Any thread; returns at once."""
+        again. `then(n)` on the worker: the rows put back (0: none left to put back), or None when it failed. Any
+        thread; returns at once."""
         def work():
             back = None
             try:
                 from app import anki_sync
                 back = anki_sync.undo_withdrawn(language, at)
+                if back:
+                    self._read_known()
+                    if not self.generate.known_words_changed(language) and self.index is not None:
+                        self.index()
+                    self.recheck()
             except Exception as e:
                 print(f"{self.worker.name}: the withdrawn rows' Undo failed: {e}")
-            if back:
-                self._read_known()
-                if not self.generate.known_words_changed(language) and self.index is not None:
-                    self.index()
-                self.recheck()
-            if then is not None:
-                then(back)
+            finally:
+                if then is not None:
+                    then(back)
         if self.closed or not self.worker.put(work):
             if then is not None:
                 then(None)

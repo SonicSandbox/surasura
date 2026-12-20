@@ -4664,16 +4664,15 @@ class ShellWindow(QMainWindow):
 
     def _show_withdrawn(self, withdrawn):
         """The one-time pass of rows following their card (KNOWN-COUNT): *↩ N known rows taken back* with *Undo* —
-        those rows put back and kept, on the automation's worker, its answer said in a toast. Another language's: not
-        shown here."""
+        those rows put back and kept, on the automation's worker, its answer said in a toast. Whichever language's
+        sync made it: the pass is made once, so its Undo is never kept from the learner."""
         language, at, n = withdrawn
         automation = self.services.automation
-        if language != self.language:
-            return
         if getattr(self, "_withdrawn_relay", None) is None:
             self._withdrawn_relay = bridge.Relay(self)
             self._withdrawn_relay.said.connect(
-                lambda back: self.toasts.show(strings.WITHDRAWN_UNDONE if back else strings.WITHDRAWN_UNDO_FAILED))
+                lambda back: self.toasts.show(strings.WITHDRAWN_UNDONE if back is not None
+                                              else strings.WITHDRAWN_UNDO_FAILED))
 
         def undo():
             automation.undo_withdrawn(language, at, then=self._withdrawn_relay.call)

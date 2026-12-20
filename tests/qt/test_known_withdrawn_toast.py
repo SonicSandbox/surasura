@@ -46,14 +46,18 @@ def test_the_pass_toasts_once_with_undo_for_that_pass_and_its_tooltip(world):
     assert win.toasts.text == "something else"
 
 
-def test_the_undos_answer_is_said_and_another_languages_pass_is_not_shown_here(world):
-    world.automation.undo_withdrawn = lambda language, at, then=None: then(3)
+@pytest.mark.parametrize("answer, said", [(3, strings.WITHDRAWN_UNDONE), (0, strings.WITHDRAWN_UNDONE),
+                                          (None, strings.WITHDRAWN_UNDO_FAILED)])
+def test_the_undos_answer_is_said_and_another_languages_pass_is_shown_too(world, answer, said):
+    # Why: the pass is made once per language — a Chinese sync in the background while Japanese is open must still
+    # offer its Undo; 0 put back (a sync put them back first) is no failure.
+    asked = []
+    world.automation.undo_withdrawn = lambda language, at, then=None: asked.append(language) or then(answer)
     win = world.win
     win._show_automation(_state(("zh", "1", 3)))
-    assert win.toasts.text != strings.WITHDRAWN_PASS.format(n=3)
-    win._show_automation(_state(("ja", "2", 3), seq=2))
+    assert win.toasts.text == strings.WITHDRAWN_PASS.format(n=3)
     win.toasts.card._press(0)
-    assert wait_until(lambda: win.toasts.text == strings.WITHDRAWN_UNDONE)
+    assert asked == ["zh"] and wait_until(lambda: win.toasts.text == said)
 
 
 def test_a_sync_with_the_pass_publishes_it_and_later_withdrawals_publish_none():
@@ -64,6 +68,8 @@ def test_a_sync_with_the_pass_publishes_it_and_later_withdrawals_publish_none():
     owner.published.clear()
     sync.ended(anki_sync.SyncResult(withdrawn=2, total_known=40), "ja")          # a later one: a mark, no toast
     assert not [p for p in owner.published if "withdrawn" in p]
+    sync.ended(anki_sync.SyncResult(withdrawn=5, withdraw_undo="t", total_known=40), "zh")   # another language's
+    assert {"withdrawn": ("zh", "t", 5)} in owner.published
 
 
 @pytest.mark.parametrize("moved", [{"withdrawn": 1}, {"restored": 1}, {}])

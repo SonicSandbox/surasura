@@ -42,7 +42,8 @@ from app.services import journey_settings as J
 ROWS = ("library_picture", "new_episode", "journey_picture")       # the slots this fills (`shell.settings_attaches`)
 NO_PICTURE = ("app_picture",)            # App's chapter is its rows (r7): its picture slot stays hidden
 MAX_LINES = 5                            # folders shown in the picture; the rest behind *+ N more*
-JOURNEY_KEYS = ("journey_word_size", "journey_sentence_size", "journey_pitch", "journey_meanings", "source_display")
+JOURNEY_KEYS = ("journey_word_size", "journey_sentence_size", "journey_pitch", "journey_meanings", "source_display",
+                J.MEANING_SIZE)
 WORD_PX = {"s": 34, "m": 44, "l": 56}    # the sample word, px at M (the journey's S · M · L)
 SENTENCE_PX = {"s": 15.5, "m": 18, "l": 22}
 JOIN, WAIT, OWN = "after-show", "wait", "own"
@@ -89,7 +90,7 @@ def episode_changes(settings, language, choice):
 
 
 def journey_look(settings, language, meanings=None):
-    """{key: the page's value} of the five keys the picture draws, as the journey reads them (`journey_settings`).
+    """{key: the page's value} of the six keys the picture draws, as the journey reads them (`journey_settings`).
     Meanings unchosen reads Anki Miner's dictionaries (a file): pass the value read before (`meanings`) to keep it."""
     look = {key: J.page_value(settings, key) for key in JOURNEY_KEYS if key != "journey_meanings"}
     look["journey_meanings"] = meanings if meanings is not None else J.stored_now(settings, "journey_meanings")
@@ -264,10 +265,10 @@ class NewEpisode(QObject):
 
 # --- Journey page: one word ------------------------------------------------------------------------------------- #
 class JourneyWord(QWidget):
-    """The journey page's picture: the sample word (`W.SAMPLE`) as the journey draws it with the five keys now — its
+    """The journey page's picture: the sample word (`W.SAMPLE`) as the journey draws it with the six keys now — its
     size, the pitch line over it (Japanese) or its reading in the pitch ink (tones, Chinese), its meaning (English, or
-    your dictionaries' words), its line at the sentence size with the word underlined, and where the line is from
-    (the source's mark, its name too, or only on hover). Always its largest height: a choice never moves the page."""
+    your dictionaries' words) at the meaning size (DEF-SIZE), its line at the sentence size with the word underlined,
+    and where the line is from (the source's mark, its name too, or only on hover). Always its largest height: a choice never moves the page."""
 
     def __init__(self, look, parent=None):
         super().__init__(parent)
@@ -305,11 +306,19 @@ class JourneyWord(QWidget):
         small = sc._font("settings-state")
         return word, sentence, small
 
+    def _meaning_font(self, size=None):
+        """The meaning's font: the picture's small text at the meaning size (DEF-SIZE: % of today's)."""
+        font = sc._font("settings-state")
+        pct = size or J.page_value({J.MEANING_SIZE: self.look.get(J.MEANING_SIZE)}, J.MEANING_SIZE)
+        font.setPointSizeF(font.pointSizeF() * pct / 100)
+        return font
+
     def sizeHint(self):
         word, sentence, small = self._fonts("l", "l")          # the largest: the height never changes
+        meaning = self._meaning_font(max(J.MEANING_SIZES))
         f = _f()
-        h = (QFontMetricsF(word).height() + 3 * QFontMetricsF(small).height() + QFontMetricsF(sentence).height()
-             + 82 * f)                                          # the paint's 60f of gaps + 22f under the last line
+        h = (QFontMetricsF(word).height() + 2 * QFontMetricsF(small).height() + QFontMetricsF(meaning).height()
+             + QFontMetricsF(sentence).height() + 82 * f)     # the paint's 60f of gaps + 22f under the last line
         return QSize(round(380 * f), round(h))
 
     def minimumSizeHint(self):
@@ -354,9 +363,12 @@ class JourneyWord(QWidget):
         p.drawText(QRectF(0, y, box.width(), sm.height()), centre, scrub.shown(sample["reading"]))
         y += sm.height() + 6 * f
         meaning = sample["en"] if self.look["journey_meanings"] == "en" else sample["yours"]
+        meaning_font = self._meaning_font()
+        mm = QFontMetricsF(meaning_font)
+        p.setFont(meaning_font)
         p.setPen(style.qcolor(c["ink-dim"]))
-        p.drawText(QRectF(0, y, box.width(), sm.height()), centre, scrub.shown(meaning))
-        y += sm.height() + 14 * f
+        p.drawText(QRectF(0, y, box.width(), mm.height()), centre, scrub.shown(meaning))
+        y += mm.height() + 14 * f
         # the line, the word in it underlined in the accent
         p.setFont(sentence_font)
         tm = QFontMetricsF(sentence_font)

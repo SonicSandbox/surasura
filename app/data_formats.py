@@ -65,13 +65,21 @@ def _read_here(path):
         return None
 
 
+_HERE = []      # this program's own numbers from its source files, read once: they never change while it runs
+
+
 def current():
-    """This program's own numbers: the freeze's (`build_info.DATA_FORMATS`), else its source files'."""
+    """This program's own numbers: the freeze's (`build_info.DATA_FORMATS`), else its source files' — read once a
+    process. Why once: the update sheet asks on every state of a test version's offer (`services.updates.body`, under
+    the service's lock), and each read parses ~35,000 lines (0.6 s here, over 1 s on GitHub's runner), so the window's
+    `state()` waited seconds a tick (AB-VOLUMES s2, core 2/8 red twice, 2026-12-19)."""
     from app import build_info
     frozen = getattr(build_info, "DATA_FORMATS", None)
     if isinstance(frozen, dict) and frozen:
         return dict(frozen)
-    return from_source(_read_here)
+    if not _HERE:
+        _HERE.append(from_source(_read_here))
+    return dict(_HERE[0])
 
 
 def moved(newer, older, kind=DATA):

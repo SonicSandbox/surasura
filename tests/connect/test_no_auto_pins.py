@@ -42,6 +42,9 @@ USERS_OWN_PIN = {
     "app/qt/finished.py": ("writer.pin(", "self.pin(row,"),
     "app/qt/item_menu.py": ("writer.pin(", "self.pin(row,"),
     "app/services/moves.py": ("return store.pin(ids) if cmd[\"on\"] else store.unpin(ids)",),
+    # 鵜 UKAI-WATCH-FIRST (Sonic 12-18, B + C): a video he studied with ▶ Study this now and watched to its end gets its
+    # cards first — his own setting (`ukai_watch_first`), through the window's writer with a toast and one Undo
+    "modules/ukai/qt_youtube.py": ("writer.pin(",),
 }
 
 

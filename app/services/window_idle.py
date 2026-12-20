@@ -15,7 +15,8 @@ before the first (someone's own setting since stays theirs). A save holds `SAVE_
 write lock (F13's leftover, Kura-F13 2026-11-12: a save gives the lock up at each of its ~70 SQLite steps and the
 commit's ring, and waited for it back a whole interval each time a busy thread ran Python — a look's pass over 20,000
 origins made a ~3 ms move save in 0.1–0.5 s); a re-order host in the window's own process holds 1 ms while it lives
-(`replan_preview`). Under 1 ms two busy threads take turns at every step (Mado-SP: 3.5× as long), so a save holds it
+(`replan_preview`). Under 1 ms two busy threads take turns at every step (Mado-SP: 3.5× as long; on Windows every
+waiting thread spins, so never under 1 ms there: PERF-LOCATE), so a save holds it
 only while it holds the write lock — never while it waits for it, nor for a whole look: a window's save lasts
 milliseconds; the long writes under the lock (the store's reset, a migration's or Repair's rebuild, a checkpoint) run
 in the helper or once, with no other busy thread to take turns with.
@@ -31,7 +32,12 @@ _idle = threading.Event()
 _idle.set()
 _woke = [0.0]                   # when the window last woke from rest (perf_counter)
 _switch = [None, None]          # Python's lock hand-over while the window is awake, and at rest (`set_switch`)
-SAVE_SWITCH_S = 0.00025         # while a save holds the store's write lock: the lock comes back to it at once
+# While a save holds the store's write lock: the lock comes back to it at once. Never under 1 ms on Windows
+# (PERF-LOCATE, 2026-12-19): there Python waits 0 ms below 1 ms, so every thread waiting for the lock spins — the idle
+# ones too, each time a timed wait of theirs ends — and on a CPU with no core to spare the spinners take the cores
+# from the save itself (the window's awake hand-over did the same: `shell.AWAKE_SWITCH_INTERVAL_S`). In the window's
+# process it is then the at-rest one; elsewhere (Python's own 5 ms) it still brings the lock back 5× as fast
+SAVE_SWITCH_S = 0.001 if sys.platform == "win32" else 0.00025
 _holds = []                     # finer hand-overs held while something runs (`hold`): a save's, a re-order host's
 _handed = {"before": None, "set": None}   # (no window wired) the hand-over under the holds, and the last one set here
 _SWITCH_LOCK = threading.Lock() # the hand-over is set by one at a time: the window's busy / rest, a hold, a let-go

@@ -124,8 +124,69 @@ GAP = 2                                         # device px of nothing between t
 
 
 def paint_ops(p, ops):
-    """A display list painted with `p` as it is set (ONB-1: setup's *Your start* draws a few stones at its own size)."""
-    _paint(p, ops)
+    """A display list painted with `p` as it is set (ONB-1: setup's *Your start* draws a few stones at its own size).
+    Painted again at the scale it was painted at before (a stone on Stats, the route, setup, the footer's gem: each list
+    made once and painted on every paint of its widget), it is drawn from a picture of it made once at that scale in
+    device pixels, its origin on the nearest device pixel (PERF-FIX: Stats' stones rebuilt 1,728 polygons a paint,
+    170 ms of the tab's first view; the laptop held 1.0–2.2 s there). Painted as it is when the painter turns,
+    shears, fades or blends another way, and the first time at a scale (a list painted once, a scale on the move:
+    never a picture made for nothing)."""
+    t = p.deviceTransform()
+    if (t.m12() or t.m21() or t.m13() or t.m23() or t.m11() <= 0 or t.m22() <= 0 or p.opacity() < 1
+            or p.compositionMode() != QPainter.CompositionMode.CompositionMode_SourceOver):
+        _paint(p, ops)
+        return
+    sx, sy = t.m11(), t.m22()
+    key = (id(ops), round(sx, 4), round(sy, 4), p.testRenderHint(QPainter.RenderHint.Antialiasing))
+    kept = _PICTURES.get(key)
+    if kept is None or kept[0] is not ops:
+        if _SEEN.get(key) is not ops:
+            _SEEN[key] = ops                    # (held: the list's id stays its own while it is named here)
+            while len(_SEEN) > PICTURES_KEPT:
+                _SEEN.popitem(last=False)
+            _paint(p, ops)
+            return
+        kept = _keep(key, ops, sx, sy, key[3])
+    else:
+        _PICTURES.move_to_end(key)
+    _ops, image, x0, y0 = kept
+    o = t.map(QPointF(0, 0))                    # the list's origin in device px: the picture lands on whole pixels,
+    ux, uy = (round(o.x()) - o.x() + x0) / sx, (round(o.y()) - o.y() + y0) / sy     # 1:1 (≤ ½ a device px off)
+    p.drawImage(QRectF(ux, uy, image.width() / sx, image.height() / sy), image,
+                QRectF(0, 0, image.width(), image.height()))
+
+
+PICTURES_KEPT = 256                             # `paint_ops`' pictures kept (a Stats tab shows ~216 stones)
+PICTURES_BYTES = 8 * 1024 * 1024                # ... and by bytes (a stone at 250 % is ~5–40 KB)
+_PICTURES = OrderedDict()                       # (id(ops), sx, sy, antialiased) -> (ops, QImage, x0, y0), oldest first
+_SEEN = OrderedDict()                           # the same key -> ops, painted once as it is
+_picture_bytes = [0]
+
+
+def _keep(key, ops, sx, sy, antialiased):
+    """`ops` drawn into a picture at (sx, sy) device px a unit, its unit origin at (-x0, -y0): kept, the oldest let go
+    past `PICTURES_KEPT` or `PICTURES_BYTES`. -> (ops, image, x0, y0)."""
+    bx0, by0, bx1, by1, pad = _bounds(ops)
+    x0, y0 = math.floor((bx0 - pad) * sx) - 1, math.floor((by0 - pad) * sy) - 1
+    w, h = max(1, math.ceil((bx1 + pad) * sx) + 1 - x0), max(1, math.ceil((by1 + pad) * sy) + 1 - y0)
+    image = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(Qt.GlobalColor.transparent)
+    q = QPainter(image)
+    q.setRenderHint(QPainter.RenderHint.Antialiasing, antialiased)
+    q.translate(-x0, -y0)
+    q.scale(sx, sy)
+    _paint(q, ops)
+    q.end()
+    old = _PICTURES.pop(key, None)
+    if old is not None:
+        _picture_bytes[0] -= old[1].sizeInBytes()
+    _PICTURES[key] = kept = (ops, image, x0, y0)
+    _picture_bytes[0] += image.sizeInBytes()
+    while len(_PICTURES) > 1 and (len(_PICTURES) > PICTURES_KEPT or _picture_bytes[0] > PICTURES_BYTES):
+        _key, gone = _PICTURES.popitem(last=False)
+        _picture_bytes[0] -= gone[1].sizeInBytes()
+    _SEEN.pop(key, None)
+    return kept
 
 
 class Sheet:
@@ -303,6 +364,9 @@ def clear():
     (AD-13: a window that never painted nor went must not hold every later build back)."""
     _SHEETS.clear()
     _FAILED.clear()
+    _PICTURES.clear()
+    _SEEN.clear()
+    _picture_bytes[0] = 0
     _HELD.clear()
     for key in _DEFERRED:
         _BUILDING.pop(key, None)                # never started: asked for again, it starts

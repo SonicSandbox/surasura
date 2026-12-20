@@ -38,9 +38,11 @@ if __name__ == "__main__":
     sys.exit(_one.main())
 
 from PyQt6 import sip
-from PyQt6.QtCore import QEvent, QObject, QPointF, QRect, QSize, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import (QFontMetrics, QFontMetricsF, QGuiApplication, QIcon, QKeySequence,
-                         QLinearGradient, QPainter, QShortcut)
+from PyQt6.QtCore import (QChildEvent, QDynamicPropertyChangeEvent, QEvent, QObject, QPointF, QRect, QSize, Qt, QTimer,
+                          QTimerEvent, pyqtSignal)
+from PyQt6.QtGui import (QFontMetrics, QFontMetricsF, QGuiApplication, QHideEvent, QHoverEvent, QIcon,
+                         QInputMethodQueryEvent, QKeySequence, QLinearGradient, QMoveEvent, QPainter, QPaintEvent,
+                         QResizeEvent, QShortcut, QShowEvent)
 from PyQt6.QtWidgets import (QApplication, QButtonGroup, QDialog, QHBoxLayout, QLabel, QMainWindow, QPushButton,
                              QSizePolicy, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
@@ -1646,13 +1648,20 @@ class AppFilter(QObject):
     """The app's one event filter (a9.1): the tooltip bubble's (`tooltip.Tooltips`), then Esc and Back's
     (`EscapeRouter`) — the order they ran in as two filters (the one installed last runs first). Every event in the
     app passes an app-wide filter, each pass a call into Python: two were ~25 % of a Settings switch and of opening
-    the Settings tab (250 %). An event neither reads goes on at once."""
+    the Settings tab (250 %). An event neither reads goes on at once — most without being asked their type
+    (PERF-FIX): `event.type()` makes a Python enum (~0.5 µs), and 13–16k events pass a tab switch. An event whose
+    class carries no type either reads goes on (`_QUIET`), and so does a plain event or a hide (Leave, Hide,
+    WindowDeactivate, a deferred delete) while no bubble waits or shows: only the bubble reads those, and only then
+    (`_IDLE`)."""
 
     def __init__(self, tooltips, router, parent=None):
         super().__init__(parent)
         self.tooltips, self.router = tooltips, router
 
     def eventFilter(self, obj, event):
+        kind = type(event)
+        if kind in _QUIET or (kind in _IDLE and self.tooltips._target is None):
+            return False
         if event.type() not in _FILTERED:
             return False
         try:
@@ -1664,6 +1673,13 @@ class AppFilter(QObject):
 
 
 _FILTERED = tooltip.Tooltips.TYPES | EscapeRouter.TYPES
+# PERF-FIX: the event classes whose every type is one neither filter reads (a move, a paint, a resize, a show, a
+# child's add or polish, a timer, a property, an input-method ask, a hover) — 9,720 of 19,766 events over five tab
+# switches and a Settings search — and the two whose filtered types (Leave, Hide, WindowDeactivate, DeferredDelete)
+# only the bubble reads, and only while it waits or shows (another 9,962). A class not named here is asked its type.
+_QUIET = frozenset({QMoveEvent, QPaintEvent, QResizeEvent, QShowEvent, QChildEvent, QTimerEvent,
+                    QDynamicPropertyChangeEvent, QInputMethodQueryEvent, QHoverEvent})
+_IDLE = frozenset({QEvent, QHideEvent})
 
 
 class Central(QWidget):

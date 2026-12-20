@@ -277,3 +277,112 @@ def test_picture_mode_asks_each_widgets_class_for_shown_fit_never_the_widget(qap
         window.close()
     assert Fits.fitted == 2                                    # fitted scrubbed, then whole again
     assert all(isinstance(w, Fits) for w in looked)            # only the one that has it was asked on itself
+
+
+# --- PERF-FIX: a typed search answers once the typing pauses; a pass lays out only the slabs it moved ----------- #
+# The probe (tests/qt/bench_gestures.py, 2026-12-19): each key of a search laid the whole page out — 17.9 ms p95 a key
+# at 150 % against 3.0.20's 8.0, and 4.4 s twice on a laptop at 250 % on battery (Send report #6GX059).
+def _typed(page, monkeypatch):
+    """The answers the search gave (`_search_now`'s words), in order."""
+    answers = []
+    real = page._search_now
+
+    def answered(text):
+        answers.append(text)
+        real(text)
+    monkeypatch.setattr(page, "_search_now", answered)
+    return answers
+
+
+@pytest.mark.parametrize("language, word, found", [("ja", "kanji", "names_kanji"), ("ja", "例文", "card_adds"),
+                                                   ("zh", "telemetry", "telemetry_enabled")])
+def test_a_typed_word_shows_each_letter_at_once_and_is_answered_once_when_the_typing_pauses(qapp, monkeypatch,
+                                                                                            language, word, found):
+    """Every key is heard at once — its letter in the field, nothing else waits on it — and the rows answer once the
+    typing pauses: one pass for the word, never one a key (the first key alone hid ~60 rows and laid the rest out)."""
+    from PyQt6.QtTest import QTest
+    from tests.qt.conftest import wait_until
+    page, store = make_page(ALL_ON, language)
+    _settled()
+    answers = _typed(page, monkeypatch)
+    shown_before = shown_views(page)
+    for i, ch in enumerate(word):
+        QTest.keyClick(page.search.edit, ch)
+        assert page.search.edit.text() == word[:i + 1]          # the key heard: its letter in the field at once
+        assert page._search_wait.isActive() and answers == []   # the rows wait for the typing to pause
+    assert shown_views(page) == shown_before                     # nothing hidden or laid out yet
+    assert wait_until(lambda: answers, 2) and answers == [word]  # one pass, for the whole word
+    _settled()
+    assert page._query == word and len(shown_views(page)) < len(shown_before)
+    assert page.rows[found].isVisibleTo(page)
+    expected = shown_views(page)
+    page.search.edit.setText("")
+    page.search.edit.setText(word)                               # the same words set at once: the same rows
+    assert shown_views(page) == expected
+    assert store.calls == []
+
+
+def test_a_search_emptied_by_a_key_or_set_by_the_page_answers_at_once_and_drops_the_typed_wait(qapp, monkeypatch):
+    """Emptying it (Backspace over a selection, Esc) answers at once — a typed word still waiting is dropped, never
+    answered after — and so does a search the page sets itself (a test's `setText`, a reveal's clear)."""
+    from PyQt6.QtTest import QTest
+    from tests.qt.conftest import wait_until
+    page, _store = make_page(ALL_ON, "ja")
+    _settled()
+    answers = _typed(page, monkeypatch)
+    every = len(shown_views(page))
+    QTest.keyClicks(page.search.edit, "audio")
+    page.search.edit.selectAll()
+    QTest.keyClick(page.search.edit, Qt.Key.Key_Backspace)
+    assert answers == [""] and not page._search_wait.isActive()
+    assert not wait_until(lambda: len(answers) > 1, 0.4)        # the typed "audio" never answered late
+    assert len(shown_views(page)) == every
+    QTest.keyClicks(page.search.edit, "names")
+    QTest.keyClick(page.search.edit, Qt.Key.Key_Escape)          # Esc in it clears it first: at once
+    assert answers == ["", ""] and page.search.edit.text() == ""
+    QTest.keyClicks(page.search.edit, "kanj")
+    page.search.edit.setText("kanji")                            # set by the page: at once, the typed wait dropped
+    assert answers == ["", "", "kanji"] and not page._search_wait.isActive()
+    assert page.rows["names_kanji"].isVisibleTo(page)
+
+
+def test_a_reveal_or_the_route_clears_a_typed_search_still_waiting_for_its_answer(qapp, monkeypatch):
+    """A search typed and not answered yet still stands in the field: a reveal (and the route's stone, the walk)
+    clears it first, as an answered one — else its late answer would hide the row just shown."""
+    from PyQt6.QtTest import QTest
+    from tests.qt.conftest import wait_until
+    page, _store = make_page(ALL_ON, "ja")
+    _settled()
+    QTest.keyClicks(page.search.edit, "zzzz")                    # (it would hide every row)
+    assert page._search_wait.isActive() and page._query == ""
+    assert page.open_setting("names_kanji")
+    assert page.search.edit.text() == "" and not page._search_wait.isActive()
+    assert not wait_until(lambda: page._query, 0.4)
+    _settled()
+    assert page.rows["names_kanji"].isVisibleTo(page)
+
+
+def test_a_pass_that_moves_one_slabs_rows_asks_no_other_slabs_lines_their_height(qapp, monkeypatch):
+    """Only the slabs whose rows moved are laid out again: *More options* opened in one chapter asks that chapter's
+    lines their heights and no other's (each pass asked all ~270 lines of every slab: ~960 asks a search key)."""
+    page, _store = make_page(ALL_ON, "ja")
+    _settled()
+    section_id = next(sid for sid, slab in page.slabs.items()
+                      if not slab.isHidden() and slab.adv_items and sid not in page._open)
+    asked = []
+    real = sp.Words.heightForWidth
+
+    def counted(self, width):
+        w = self
+        while w is not None and not isinstance(w, sp.Slab):
+            w = w.parentWidget()
+        asked.append(w)
+        return real(self, width)
+    monkeypatch.setattr(sp.Words, "heightForWidth", counted)
+    page.fold(section_id)
+    _settled()
+    opened = page.slabs[section_id]
+    assert any(w is opened for w in asked)                       # (its own rows asked: the fold's opened)
+    others = [w.objectName() for w in asked if w is not opened]
+    assert others == [], len(others)
+    _laid_out_in_order(page)

@@ -47,6 +47,9 @@ The code works once. A wrong code is `403`; after 5 wrong codes the code is spen
 → `200 {"received": ["phone-…", …]}`: the ids of every round the PC now has. Sending the same file again is
 harmless: the PC keeps each round once, by its `id`.
 
+**`GET /v0/packs`** (added in version 0; an older PC answers `404`) → `200 [{"id": "2026-12-22-day", "date":
+"2026-12-22", "size": 380928, "sha256": "<hex>"}, …]`: every pack the PC has, `date` when it was prepared for a day.
+
 **`GET /v0/pack`** → `200 {"id": "2026-12-20-2", "size": 380928, "sha256": "<hex>"}`, or `204` when there is no pack.
 
 **`GET /v0/pack/<id>`** → `200` with the `.piyo` file's bytes (`application/zip`).
@@ -68,8 +71,10 @@ link again.
 ## What Piyo does on Sync
 
 1. Sends the results file, if it has any rounds. The rounds the PC answers with count as shared.
-2. Asks for the newest pack. When its id differs from the pack on the phone, downloads it, checks its size and
-   SHA-256, and opens it as if picked by hand (the same checks; a bad pack leaves the current one in place).
+2. Asks for every pack (`/v0/packs`) and downloads each one the phone doesn't have with that SHA-256, checking its
+   size and SHA-256 and reading it as if picked by hand (a bad pack leaves the others in place). Home then shows the
+   pack for Anki's day and the later ones under Coming. Packs over a week old whose rounds are all played are
+   removed then (never a result). An older PC without `/v0/packs`: the newest pack (`/v0/pack`), opened as before.
 3. Says what happened: results sent, a new pack, or nothing new.
 
 Sync runs only when the learner presses it, never during a round, and never in the background.

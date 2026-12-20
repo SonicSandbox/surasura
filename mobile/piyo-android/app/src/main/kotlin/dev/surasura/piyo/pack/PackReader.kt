@@ -23,6 +23,7 @@ object PackReader {
     const val MOST_PARTS = 80
     const val MOST_FORMS = 6
     private val ID = Regex("""[A-Za-z0-9][A-Za-z0-9_\-]{0,79}""")
+    private val DATE = Regex("""\d{4}-\d{2}-\d{2}""")
     private val AUDIO = Regex("""audio/[A-Za-z0-9][A-Za-z0-9_\-.]{0,99}\.mp3""")
     private val LANGUAGES = setOf("ja", "zh")
     private val json = Json { ignoreUnknownKeys = true; isLenient = false }
@@ -78,7 +79,11 @@ object PackReader {
         if (rounds.isEmpty()) throw PackProblem("The pack has no round this app can play.")
         val learner = raw.learner?.let { Learner(it.explainIn?.takeIf(String::isNotBlank), it.level?.takeIf(String::isNotBlank)) }
             ?.takeIf { it.explainIn != null || it.level != null }
-        return Pack(id, language, raw.title?.takeIf { it.isNotBlank() }, made, rounds, learner)
+        val date = raw.date?.also {
+            if (!DATE.matches(it) || runCatching { java.time.LocalDate.parse(it) }.isFailure)
+                throw PackProblem("The pack's date is $it; it must be a day as YYYY-MM-DD.")
+        }
+        return Pack(id, language, raw.title?.takeIf { it.isNotBlank() }, made, rounds, learner, date)
     }
 
     private fun round(raw: RoundJson, audio: Set<String>): Round? {

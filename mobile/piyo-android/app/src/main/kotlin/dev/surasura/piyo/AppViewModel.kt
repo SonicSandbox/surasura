@@ -48,6 +48,8 @@ import dev.surasura.piyo.ui.Help
 import dev.surasura.piyo.tutor.KeystoreVault
 import dev.surasura.piyo.tutor.Tutor
 import dev.surasura.piyo.tutor.TutorClient
+import dev.surasura.piyo.pack.ankiDay
+import dev.surasura.piyo.sync.PackSync
 import dev.surasura.piyo.tutor.HintGuard
 import dev.surasura.piyo.tutor.PcAnswer
 import dev.surasura.piyo.tutor.Route
@@ -121,6 +123,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun ways(): List<Way> = Route.ways(tutor.on, tutor.viaPc, linked != null, hasKey)
     val tutorPcFirst: Boolean get() = ways().firstOrNull() == Way.PC
 
+    /** Packs prepared for the days after today's, the soonest first (not the pack on Home). */
+    var coming by mutableStateOf<List<Pack>>(emptyList())
+        private set
     var pack by mutableStateOf<Pack?>(null)
         private set
     /** Pack rounds already finished here (their first play counted). */
@@ -182,8 +187,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch {
-            val current = withContext(Dispatchers.IO) { packs.current() }
-            pack = current
+            choosePack()
             linked = withContext(Dispatchers.IO) { links.load() }
             tutor = withContext(Dispatchers.IO) { tutorSettings.load() }
             hasKey = withContext(Dispatchers.IO) { vault.get() != null }
@@ -333,24 +337,38 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             sent = (mine.size - before).coerceAtLeast(0)
                         }
                     }
-                    val latest = client.latestPack(link.token)
-                    var opened: Pack? = null
-                    if (latest != null && latest.id != pack?.id) {
-                        val incoming = File(getApplication<Application>().cacheDir, "sync.piyo")
-                        try {
-                            client.fetchPack(link.token, latest, incoming)
-                            opened = incoming.inputStream().use { packs.install(it) }
-                        } finally {
-                            incoming.delete()
+                    val incoming = File(getApplication<Application>().cacheDir, "sync.piyo")
+                    val fetched = mutableListOf<Pack>()
+                    val listed = client.packs(link.token)
+                    if (listed != null) {
+                        // Every pack the PC has that isn't here as it is there (docs/sync.md, /v0/packs).
+                        for (info in PackSync.toFetch(listed, packs::sha256, playing = null)) {
+                            try {
+                                client.fetchPack(link.token, info, incoming)
+                                fetched += incoming.inputStream().use { packs.install(it, makeCurrent = false, sha256 = info.sha256) }
+                            } finally {
+                                incoming.delete()
+                            }
+                        }
+                    } else {
+                        // An older PC: its newest pack only, as before.
+                        val latest = client.latestPack(link.token)
+                        if (latest != null && latest.id != pack?.id) {
+                            try {
+                                client.fetchPack(link.token, latest, incoming)
+                                fetched += incoming.inputStream().use { packs.install(it) }
+                            } finally {
+                                incoming.delete()
+                            }
                         }
                     }
-                    sent to opened
+                    sent to fetched.toList()
                 }
-                done.second?.let {
+                if (done.second.isNotEmpty()) {
                     playing = null
-                    pack = it
+                    choosePack()
                 }
-                synced = Synced(done.first, done.second?.let { it.title ?: it.id })
+                synced = Synced(done.first, done.second.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.title ?: it.id })
                 refreshResults()
             } catch (e: SyncProblem) {
                 if (e.unlinked) unlink()
@@ -708,6 +726,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         sharedCount.writeText(count.toString())
         toShare = 0
         return FileProvider.getUriForFile(app, "${app.packageName}.files", copy)
+    }
+
+    /**
+     * Home's pack: the one for Anki's day (packs.today), the packs after it under Coming, and packs no longer needed
+     * removed first (over a week old and every round played; never a result).
+     */
+    private suspend fun choosePack() {
+        val day = ankiDay(LocalDateTime.now())
+        val (today, later) = withContext(Dispatchers.IO) {
+            runCatching {
+                packs.prune(day) { p ->
+                    results.playedRounds(p.id).containsAll(p.rounds.map { it.roundId })
+                }
+            }
+            val today = packs.today(day)
+            today to packs.coming(day).filter { it.id != today?.id }
+        }
+        pack = today
+        coming = later
+    }
+
+    /** Opens a pack from Coming before its day. */
+    fun openComing(id: String) {
+        if (busy || playing != null) return
+        viewModelScope.launch {
+            val opened = withContext(Dispatchers.IO) { packs.open(id) } ?: return@launch
+            pack = opened
+            coming = withContext(Dispatchers.IO) { packs.coming(ankiDay(LocalDateTime.now())) }.filter { it.id != opened.id }
+            refreshResults()
+        }
     }
 
     private suspend fun refreshResults() {

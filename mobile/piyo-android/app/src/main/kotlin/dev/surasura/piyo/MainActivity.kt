@@ -90,6 +90,8 @@ class MainActivity : ComponentActivity() {
                             onOpen = { pick.launch(arrayOf("*/*")) },
                             onShare = ::share,
                             onRound = model::start,
+                            coming = model.coming,
+                            onComing = model::openComing,
                         )
                     }
                     if (model.linking) {

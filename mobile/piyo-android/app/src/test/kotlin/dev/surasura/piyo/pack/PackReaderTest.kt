@@ -39,6 +39,14 @@ class PackReaderTest {
     }
 
     @Test
+    fun aDateIsReadAndOptional() {
+        assertEquals(null, PackReader.parse(Fixtures.PACK_JSON, Fixtures.AUDIO).date)
+        val dated = Fixtures.PACK_JSON.replace("\"made\"", "\"date\": \"2026-12-22\", \"made\"")
+        assertEquals("2026-12-22", PackReader.parse(dated, Fixtures.AUDIO).date)
+        assertTrue(problem(Fixtures.PACK_JSON.replace("\"made\"", "\"date\": \"22 Dec\", \"made\"")).contains("date"))
+    }
+
+    @Test
     fun unknownKindsTypesAndFieldsAreSkipped() {
         val pack = PackReader.parse(Fixtures.PACK_JSON, Fixtures.AUDIO)
         assertFalse(pack.rounds.any { it.kind == "chat" })
@@ -106,13 +114,14 @@ class PackReaderTest {
     }
 
     @Test
-    fun theStoreKeepsOnlyTheCurrentPackAndReadsItBack() {
+    fun anUndatedPackReplacedByHandGoesWhenTheStoreIsPruned() {
         val store = PackStore(tmp.newFolder("files"))
         val pack = store.install(Fixtures.packZip())
         assertEquals(pack, store.current())
         assertTrue(store.audioFile(pack, "audio/q1.mp3").isFile)
         val second = store.install(Fixtures.packZip(Fixtures.PACK_JSON.replace("2026-12-20-morning", "2026-12-21")))
         assertEquals("2026-12-21", store.current()!!.id)
+        store.prune(java.time.LocalDate.of(2026, 12, 21)) { true }
         assertFalse(store.audioFile(pack, "audio/q1.mp3").exists())
         assertTrue(store.audioFile(second, "audio/q1.mp3").isFile)
     }

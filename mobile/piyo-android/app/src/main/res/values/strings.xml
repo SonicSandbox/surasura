@@ -11,6 +11,10 @@
     <string name="open_pack">Open pack</string>
     <string name="share_results">Share results</string>
     <string name="share_results_help">Send the results file to your PC. Sending it twice is fine: each round counts once.</string>
+    <plurals name="rounds">
+        <item quantity="one">%d round</item>
+        <item quantity="other">%d rounds</item>
+    </plurals>
     <plurals name="to_share">
         <item quantity="one">%1$d round to share</item>
         <item quantity="other">%1$d rounds to share</item>
@@ -120,6 +124,7 @@
     <string name="tutor_judge">Was mine right too?</string>
     <string name="tutor_new_hint">New hint</string>
     <string name="tutor_thinking">Thinking…</string>
+    <string name="home_coming">Coming</string>
     <string name="tutor_pc_thinking">Thinking… (on your PC)</string>
     <string name="tutor_pc_failed">Your PC couldn\'t answer.</string>
     <string name="ai_mark_pc">Checked by Piyo · on your PC</string>

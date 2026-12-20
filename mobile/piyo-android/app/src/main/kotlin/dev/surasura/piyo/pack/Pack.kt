@@ -9,6 +9,8 @@ data class Pack(
     val rounds: List<Round>,
     /** Who the pack was made for, as far as the online tutor needs it; null in packs made without it. */
     val learner: Learner? = null,
+    /** The day the pack is for (YYYY-MM-DD), when it was prepared for one; null for a pack made by hand. */
+    val date: String? = null,
 )
 
 /** The explain-in language (a language code) and the level in the learner's own Surasura terms. */

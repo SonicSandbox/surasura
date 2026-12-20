@@ -31,6 +31,7 @@ are capped: `pack.json` 2 MB, one audio file 20 MB, the whole pack 300 MB.
 | `language` | `ja` or `zh`. |
 | `title` | Shown on the phone. Optional. |
 | `made` | When the PC made it. |
+| `date` | Optional: the day the pack is for (`YYYY-MM-DD`), when it was prepared for one (sync.md, Prepare packs). Home shows the pack of Anki's day (it turns at 04:00) and the later ones under Coming. A date that isn't a day is refused. |
 | `learner` | Optional: `{"explain_in": "sv", "level": "N3"}`, the language the online tutor explains in (a language code) and the learner's level in their own Surasura terms. Without it the tutor explains in English and assumes no level. |
 | `rounds` | One or more rounds, in the order they are played. |
 

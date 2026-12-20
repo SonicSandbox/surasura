@@ -11,6 +11,7 @@ internal data class PackJson(
     val language: String? = null,
     val title: String? = null,
     val made: String? = null,
+    val date: String? = null,
     val learner: LearnerJson? = null,
     val rounds: List<RoundJson> = emptyList(),
 )

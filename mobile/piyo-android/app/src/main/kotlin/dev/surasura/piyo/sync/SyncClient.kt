@@ -21,7 +21,13 @@ class SyncProblem(message: String, val unlinked: Boolean = false) : Exception(me
 data class Paired(val token: String, val pc: String)
 
 @Serializable
-data class PackInfo(val id: String, val size: Long, val sha256: String)
+data class PackInfo(val id: String, val size: Long, val sha256: String, val date: String? = null)
+
+object PackSync {
+    /** The PC's packs to fetch: those not kept here or kept with another SHA-256, never the pack being [playing]. */
+    fun toFetch(infos: List<PackInfo>, kept: (String) -> String?, playing: String?): List<PackInfo> =
+        infos.filter { it.id != playing && !it.sha256.equals(kept(it.id) ?: "", ignoreCase = true) }
+}
 
 @Serializable
 private data class PairRequest(val code: String, val phone: String)
@@ -98,6 +104,16 @@ class SyncClient(private val host: String, private val port: Int, private val pi
             c.disconnect()
         }
     }
+
+    /** Every pack the PC has (`/v0/packs`), or null from a PC too old to list them (404). */
+    fun packs(token: String): List<PackInfo>? =
+        request("GET", "/v0/packs", token, null) { status, bytes ->
+            when (status) {
+                200 -> decode(kotlinx.serialization.builtins.ListSerializer(PackInfo.serializer()), bytes)
+                404 -> null
+                else -> throw unexpected(status)
+            }
+        }
 
     /** The PC's newest pack, or null when it has none. */
     fun latestPack(token: String): PackInfo? =

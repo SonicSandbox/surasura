@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
@@ -50,6 +51,9 @@ fun HomeScreen(
     onOpen: () -> Unit,
     onShare: () -> Unit,
     onRound: (Round) -> Unit,
+    /** Packs prepared for the days ahead; one can be opened early. */
+    coming: List<Pack> = emptyList(),
+    onComing: (String) -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize().background(PiyoTokens.bg)) {
         Bar {
@@ -77,7 +81,7 @@ fun HomeScreen(
             ) { Text(if (soundOn) "🔊" else "🔇", fontSize = 18.sp) }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (pack == null) {
+            if (pack == null && coming.isEmpty()) {
                 Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
                     Slab {
                         HelpLine(stringResource(R.string.home_empty_help)) {
@@ -91,7 +95,7 @@ fun HomeScreen(
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    item {
+                    if (pack != null) item {
                         val done = pack.rounds.count { it.roundId in played }
                         Row(Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(
@@ -106,8 +110,15 @@ fun HomeScreen(
                             ProgressRing(done, pack.rounds.size)
                         }
                     }
-                    itemsIndexed(pack.rounds, key = { _, round -> round.roundId }) { i, round ->
+                    if (pack != null) itemsIndexed(pack.rounds, key = { _, round -> round.roundId }) { i, round ->
                         ComeIn(i) { RoundRow(round, done = round.roundId in played, onClick = { onRound(round) }) }
+                    }
+                    if (coming.isNotEmpty()) item {
+                        Text(stringResource(R.string.home_coming), color = PiyoTokens.inkDim, fontSize = 14.sp,
+                            modifier = Modifier.padding(top = 14.dp))
+                    }
+                    items(coming, key = { "coming-" + it.id }) { later ->
+                        ComingRow(later) { onComing(later.id) }
                     }
                 }
             }
@@ -175,6 +186,28 @@ private fun LinkRow(link: LinkState) {
         )
     }
     PiyoButton(stringResource(R.string.sync), link.onSync, Modifier.fillMaxWidth(), enabled = !link.syncing, main = true)
+}
+
+/** "Tue 22 Dec" for a pack's date; the date as written when it can't be read. */
+fun shownDay(date: String?): String = runCatching {
+    java.time.LocalDate.parse(date).format(java.time.format.DateTimeFormatter.ofPattern("EEE d MMM", java.util.Locale.ENGLISH))
+}.getOrDefault(date ?: "")
+
+/** A pack for a later day: its day and size; opens it early. */
+@Composable
+private fun ComingRow(pack: Pack, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(SLAB_SHAPE)
+            .border(1.dp, PiyoTokens.line, SLAB_SHAPE)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(shownDay(pack.date), color = PiyoTokens.ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+        Text(pluralStringResource(R.plurals.rounds, pack.rounds.size, pack.rounds.size), color = PiyoTokens.inkDim, fontSize = 14.sp)
+    }
 }
 
 /** A row fading and rising in, one after the other. */

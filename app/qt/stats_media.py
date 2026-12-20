@@ -186,6 +186,11 @@ class TitleCover(QWidget):
         self.title, self.ref = "", None
         self.setFixedSize(round(size("stats-detail-cover-w")), round(size("stats-detail-cover-h")))
 
+    def _landed(self):                                    # (a decode that lands after the panel went: none)
+        from PyQt6 import sip
+        if not sip.isdeleted(self):
+            self.update()
+
     def set_cover(self, title, ref):
         title, ref = title or "", tuple(ref) if ref else None
         if (title, ref) != (self.title, self.ref):
@@ -203,7 +208,7 @@ class TitleCover(QWidget):
         if self.ref:
             try:
                 pix = qcovers.decoded(CoverRef(*self.ref), self.width(), self.height(), dpr, "tile",
-                                      on_ready=self.update, online=False)
+                                      on_ready=self._landed, online=False)
             except Exception:                             # noqa: BLE001 — a bad record: the generated cover
                 pix = None
         if pix is None:

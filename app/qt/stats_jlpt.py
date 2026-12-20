@@ -577,7 +577,7 @@ class GrammarCard(QWidget):
             source = os.path.splitext(os.path.basename(path or ""))[0]
             sw, _c = TEXT.draw(p, pad + width - source_w, y + l_fm.height() / 2, source, "stats-peek-source",
                                source_w, rows.c("overlay-ink-faint"), align="right")
-            paint_line(p, pad, y + l_fm.height() / 2, width - sw - parts.px(10), text,
+            paint_line(p, pad, y + l_fm.height() / 2, max(0, width - sw - parts.px(10)), text,
                        mark_span(text, row.point.pattern), "stats-peek-line", rows.c("ink"), "new")
             y += self.line_h
         p.end()
@@ -903,13 +903,18 @@ class JlptSection(parts.Slab):
             return
         language = self.page.language if self.page is not None else "ja"
         bridge.run_in_worker(jlpt_words.look, language, cell.key, cell.word, cell.uses > 0, settings,
-                             then=lambda got, key=cell.key: self._looked(key, got, mine),
-                             failed=lambda _info, key=cell.key: self._looked(key, jlpt_words.Look("", []), mine))
+                             then=lambda got, key=cell.key: self._looked(key, got, mine, meanings),
+                             failed=lambda _info, key=cell.key: self._looked(key, jlpt_words.Look("", []), mine,
+                                                                             meanings, keep=False))
 
-    def _looked(self, key, got, mine):
+    def _looked(self, key, got, mine, meanings=None, keep=True):
+        """A read landed: kept only when it read under the *Meanings* the kept reads follow now (a change meanwhile:
+        the next rest reads again) and only when it read (a failed read is shown empty, never kept: the next rest
+        tries again)."""
         if sip.isdeleted(self):
             return
-        self.looks[key] = got
+        if keep and meanings == self.looks_meanings:
+            self.looks[key] = got
         if self.panel.cell is not None and self.panel.cell.key == key:
             self.panel.show_look(got, mine)
 

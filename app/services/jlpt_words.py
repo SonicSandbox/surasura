@@ -53,21 +53,13 @@ def source_name(path):
     return shown_name(os.path.basename(path or "")) if path else ""
 
 
-def _yours(lemma, reading, language):
+def _yours(lemma, reading):
     """The learner's own dictionaries' text for the word (`own_dicts.lookup`, the chain's first hit, as the journey's
-    *Yours* tab and MainDefinition read it; its answers kept in the journey's own memo), "" when none holds it. Its
-    lines joined by " · " (the panel draws one line; the whole in its hover)."""
+    *Yours* tab and MainDefinition read it), "" when none holds it. Its lines joined by " · " (the panel draws one
+    line; the whole in its hover). Never the journey's memo: its `save` keeps only the words its caller asked, so one
+    word asked here would drop the page's every other answer (the lookup's own in-process cache still holds it)."""
     from app import own_dicts
-    try:
-        memo = own_dicts.Memo(own_dicts.memo_path(language))
-    except Exception:
-        memo = None
-    found = own_dicts.lookup([(lemma, reading)], memo=memo).get((lemma, reading))
-    if memo is not None:
-        try:
-            memo.save()
-        except Exception:
-            pass
+    found = own_dicts.lookup([(lemma, reading)]).get((lemma, reading))
     text = found[1] if found else ""
     return " · ".join(part.strip() for part in (text or "").splitlines() if part.strip())
 
@@ -92,7 +84,7 @@ def meaning(lemma, reading, spelling="", language="ja", settings=None):
     mode = journey_settings.page_value(settings or {}, "journey_meanings")
     if mode != "en":
         try:
-            own = _yours(lemma, reading, language)
+            own = _yours(lemma, reading)
         except Exception as e:              # a private format: a failed read is English, quietly (as the page)
             print(f"Warning: your dictionaries weren't read for the word: {e}")
             own = ""

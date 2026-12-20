@@ -397,6 +397,10 @@ class Channel(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setFixedHeight(round(size("stats-channel-h")))
 
+    def _landed(self):                                    # (a cover decoded after the row was remade: none)
+        if not sip.isdeleted(self):
+            self.update()
+
     def set_channel(self, share, lit, seed, title=None, ref=None):
         self.share, self.lit, self.seed, self.title, self.ref = share, lit, seed, title, ref
         self.update()
@@ -412,7 +416,7 @@ class Channel(QWidget):
         centre = QPointF(self.width() - end / 2, mid)
         if self.title is not None:
             goal_cover(p, centre, min(end * 1.25, self.height()), self.title, self.ref, self.devicePixelRatioF(),
-                       on_ready=self.update)
+                       on_ready=self._landed)
         else:
             stone(p, centre, end, "rock", self.seed + 7)
         p.end()

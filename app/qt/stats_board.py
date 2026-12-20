@@ -257,6 +257,8 @@ def paint_bar(p, bar, known, coming, total, dim=False):
     """One JLPT bar in `bar` (4A): the empty channel (`cut`), then from its left the known part (the accent) and the
     coming-up part (`jlpt-coming`), a small gap between parts; `dim` a level other than the lit one (its parts a little
     quieter). Filled rects only — no gradient, no effect — so a later look (STATS-FACET) changes this one place."""
+    if bar.width() <= 0 or bar.height() <= 0:            # squeezed to nothing (a narrow channel): nothing to paint
+        return
     total = total or 1
     radius = min(bar.height() / 2, px(4))
     gap = px(2)

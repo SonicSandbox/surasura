@@ -110,7 +110,7 @@ def _own(monkeypatch, held):
     from app import own_dicts
     asked = []
     monkeypatch.setattr(own_dicts, "lookup", lambda words, root=None, memo=None:
-                        asked.append(list(words)) or {w: held[w] for w in words if w in held})
+                        asked.append((list(words), memo)) or {w: held[w] for w in words if w in held})
     return asked
 
 
@@ -129,6 +129,8 @@ def test_the_panels_meaning_follows_the_journeys_meanings_setting(monkeypatch):
     assert jlpt_words.meaning("飲む", "ノム", "飲む", "ja", {"journey_meanings": "yours_en"}) == \
         jlpt_words.meaning("飲む", "ノム", "飲む", "ja", {"journey_meanings": "en"}) != ""
     assert jlpt_words.meaning("飲む", "ノム", "飲む", "ja", {"journey_meanings": "yours"}) == ""
+    # never the journey's own memo: its save keeps only the words its caller asked (one word here would drop the rest)
+    assert asked and all(memo is None for _words, memo in asked)
 
 
 def test_an_unchosen_meanings_reads_as_the_journey_does_and_a_broken_dictionary_is_english(monkeypatch):
@@ -191,6 +193,12 @@ def test_a_meanings_change_drops_the_kept_reads(main, library, monkeypatch):
     assert section.panel.look is None, "read again: the kept meaning was the old setting's"
     assert wait_until(lambda: section.panel.look is not None, 10)
     assert section.panel.look.meaning == "ひとこと"
+    # a read asked under the old setting that lands after the change, or a failed read: shown, never kept
+    other = next(c for c in section.grid.cells if c.key != cell.key)
+    section._looked(other.key, jlpt_words.Look("old", []), False, meanings=None)
+    assert other.key not in section.looks, "read under the old Meanings: the next rest reads again"
+    section._looked(other.key, jlpt_words.Look("", []), False, meanings="yours", keep=False)
+    assert other.key not in section.looks, "a failed read is tried again at the next rest"
 
 
 # --- ✓ then Undo from the panel, ⛏ only while Connect may make cards ------------------------------------------- #
@@ -283,7 +291,7 @@ def test_the_picked_titles_cover_sits_beside_its_name_and_is_never_asked_online(
     real = qcovers.decoded
     monkeypatch.setattr(qcovers, "decoded", lambda *a, **k: asked.append(k.get("online")) or real(*a, **k))
     cover = TitleCover()
-    cover.set_cover("こたつ日和", ["anilist", "123", "x.jpg"])
+    cover.set_cover("こたつ日和", ["w1", "anilist", "123", None, False])     # a work's cover record (CoverRef)
     cover.grab()
     assert asked == [False]
     cover.set_cover("夜市の味", None)
@@ -317,3 +325,20 @@ def test_the_milestone_channels_light_the_nearest_and_end_a_goal_in_its_cover(qa
     assert w.cells is cells, "the same rows: nothing remade"
     w.grab()
     assert stats_board.channel_rows({}, []) == []
+
+
+def test_a_squeezed_bar_or_channel_paints_nothing_and_never_divides_by_zero(qapp):
+    # Why: a narrow window squeezes a milestone's channel to no width; a paint that raises takes the window down
+    from PyQt6.QtCore import QRectF
+    from PyQt6.QtGui import QImage, QPainter
+    from app.qt.stats_road import Channel
+    img = QImage(60, 20, QImage.Format.Format_ARGB32)
+    p = QPainter(img)
+    stats_board.paint_bar(p, QRectF(0, 0, 0, 8), 0.5, 0, 1)
+    stats_board.paint_bar(p, QRectF(0, 0, 50, 0), 0.5, 0, 1)
+    stats_board.paint_bar(p, QRectF(0, 0, 50, 8), 3, 2, 0)          # (no total: never a share past the bar)
+    p.end()
+    chan = Channel()
+    chan.set_channel(0.7, True, 71, "雨音の町", None)
+    chan.resize(8, chan.height())
+    chan.grab()

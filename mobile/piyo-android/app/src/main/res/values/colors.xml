@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Surasura's tokens, by name (the same values as PiyoTokens.kt). Only the window, the system bars and the
+     launcher icon use them here; the app's own screens take them from PiyoTokens. -->
+<resources>
+    <color name="bg">#FF04060A</color>
+    <color name="frame">#FF0C1017</color>
+    <color name="piyo">#FF54C072</color>
+    <color name="piyo_deep">#FF127230</color>
+    <color name="warn">#FFE7BF72</color>
+</resources>

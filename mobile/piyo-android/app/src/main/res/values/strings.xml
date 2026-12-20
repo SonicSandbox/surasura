@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Every label the app shows. None depends on the study language. -->
+<resources>
+    <string name="app_name">Piyo ぴよ</string>
+    <string name="home_empty">No pack yet</string>
+    <string name="home_empty_help">Make a pack on your PC, then open it here.</string>
+    <string name="action_help">What\'s this?</string>
+    <string name="state_offline">Offline</string>
+</resources>

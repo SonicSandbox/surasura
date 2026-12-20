@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A small chick: Piyo green body, a dark eye, a warm beak. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="@color/piyo"
+        android:pathData="M54,32a22,22 0,1 1,-0.01 0z" />
+    <path
+        android:fillColor="@color/piyo_deep"
+        android:pathData="M37,58c6,8 14,10 21,8c-6,-3 -10,-8 -11,-14z" />
+    <path
+        android:fillColor="@color/bg"
+        android:pathData="M61,46a3,3 0,1 1,-0.01 0z" />
+    <path
+        android:fillColor="@color/warn"
+        android:pathData="M74,52l9,3l-9,4z" />
+</vector>

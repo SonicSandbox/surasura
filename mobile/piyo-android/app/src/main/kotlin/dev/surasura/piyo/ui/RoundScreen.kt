@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -179,6 +180,7 @@ private fun TypedItem(item: Item, play: RoundPlay.View, language: String, onType
     var text by rememberSaveable { mutableStateOf("") }
     val shown = play.step == RoundPlay.Step.SHOWN
     val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
     when (item) {
         is Item.Cloze -> Slab {
             Text(
@@ -229,7 +231,9 @@ private fun TypedItem(item: Item, play: RoundPlay.View, language: String, onType
                 cursorBrush = SolidColor(PiyoTokens.accent),
                 // The keyboard is asked for the pack's language (the labels never are).
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done, hintLocales = LocaleList(language)),
-                keyboardActions = KeyboardActions(onDone = { check() }),
+                // Only ✓ Check sends an answer: a Japanese keyboard's ⏎ also confirms a conversion, and must never
+                // spend a try. ⏎ here just closes the keyboard.
+                keyboardActions = KeyboardActions(onDone = { keyboard?.hide() }),
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
             )
         }

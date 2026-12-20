@@ -72,6 +72,17 @@ class PackReaderTest {
     }
 
     @Test
+    fun partsAreReadAndCanStandInForAcceptedForms() {
+        val withParts = Fixtures.PACK_JSON.replace("\"accepted\": [\"飲む\", \"のむ\"]",
+            "\"parts\": [[\"飲む\", \"のむ\"]]")
+        val cloze = PackReader.parse(withParts, Fixtures.AUDIO).rounds[1].items[0] as Item.Cloze
+        assertEquals(listOf(listOf("飲む", "のむ")), cloze.parts)
+        assertEquals(emptyList<String>(), cloze.accepted)
+        assertTrue(problem(Fixtures.PACK_JSON.replace("\"accepted\": [\"飲む\", \"のむ\"]",
+            "\"parts\": [[]]")).contains("parts"))
+    }
+
+    @Test
     fun brokenItemsSayWhichRoundAndItem() {
         assertTrue(problem(Fixtures.PACK_JSON.replace("\"answer\": 0", "\"answer\": 5")).contains("Round r-quiz-1, item Q1"))
         assertTrue(problem(Fixtures.PACK_JSON.replace("毎朝コーヒーを{}。", "毎朝コーヒーを。")).contains("blank"))

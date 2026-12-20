@@ -44,6 +44,7 @@ internal data class ItemJson(
     @SerialName("example_audio") val exampleAudio: String? = null,
     val line: String? = null,
     val accepted: List<String>? = null,
+    val parts: List<List<String>>? = null,
     val audio: String? = null,
     val text: String? = null,
 )

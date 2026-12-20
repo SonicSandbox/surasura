@@ -80,7 +80,8 @@ Every item has a `type`, a `word` (the round word, or `Q1`…, which names it in
 | Field | Meaning |
 | --- | --- |
 | `line` | The line with the blank written `{}`, exactly once. |
-| `accepted` | Every form the PC accepts (kanji, kana, variants). One or more. |
+| `accepted` | Whole forms the PC accepts (kanji, kana, variants). |
+| `parts` | Optional: the blank's words in order, each a list of its forms, e.g. `[["歩いて", "あるいて"]]`. |
 | `audio` | Optional: the full line, played right after the try. |
 
 **`dictation`**: type what you hear.
@@ -89,14 +90,22 @@ Every item has a `type`, a `word` (the round word, or `Q1`…, which names it in
 | --- | --- |
 | `audio` | The line. Replayed as often as the learner likes. |
 | `text` | The line as written, shown after the try. |
-| `accepted` | Every form the PC accepts. One or more. |
+| `accepted` | Whole forms the PC accepts. |
+| `parts` | Optional: the line's words in order, each a list of its forms (written form and reading), e.g. `[["明日", "あした"], ["は"], ["雨", "あめ"]]`. |
+
+A `cloze` or `dictation` item needs `accepted`, `parts` or both. `parts` holds at most 80 words, each with 1 to 6 forms.
 
 Every audio path is `audio/<name>.mp3` and must be in the zip.
 
 ### Grading
 
-The phone has no dictionary: a typed answer is right when it equals one of `accepted` after both are normalised:
-NFKC, Latin letters lowercased, and spaces and punctuation dropped. A choice is right when it is `answer`.
+The phone has no dictionary. Both sides are normalised first: NFKC, Latin letters lowercased, katakana as hiragana,
+and spaces and punctuation dropped. A typed answer is then right when it equals one of `accepted`, or when it is the
+`parts` in a row with any one form of each part, so any mix of kanji and kana passes (明日は雨がふるかもしれない
+for 明日は雨が降るかもしれない). A choice is right when it is `answer`.
+
+Only the ✓ Check button sends an answer. The keyboard's ⏎ never does, because on a Japanese keyboard it also confirms
+a conversion.
 
 Each item gets two tries. A miss shows the hint (when there is one) and asks again. After the second try, or a
 right first one, the answer shows and its audio plays.

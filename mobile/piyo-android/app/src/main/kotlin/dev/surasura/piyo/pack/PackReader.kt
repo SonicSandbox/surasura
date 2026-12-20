@@ -20,6 +20,8 @@ object PackReader {
     const val JSON_MOST = 2L * 1024 * 1024
     const val AUDIO_MOST = 20L * 1024 * 1024
     const val TOTAL_MOST = 300L * 1024 * 1024
+    const val MOST_PARTS = 80
+    const val MOST_FORMS = 6
     private val ID = Regex("""[A-Za-z0-9][A-Za-z0-9_\-]{0,79}""")
     private val AUDIO = Regex("""audio/[A-Za-z0-9][A-Za-z0-9_\-.]{0,99}\.mp3""")
     private val LANGUAGES = setOf("ja", "zh")
@@ -93,8 +95,13 @@ object PackReader {
             if (path !in audio) bad("its audio $path isn't in the pack")
             return path
         }
-        fun accepted(): List<String> = raw.accepted?.filter { Answer.normalise(it).isNotEmpty() }?.takeIf { it.isNotEmpty() }
-            ?: bad("it has no accepted answer")
+        val parts = raw.parts.orEmpty().map { forms ->
+            forms.filter { Answer.normalise(it).isNotEmpty() }.takeIf { it.size in 1..MOST_FORMS }
+                ?: bad("each of its parts needs 1 to $MOST_FORMS forms")
+        }
+        if (parts.size > MOST_PARTS) bad("it has more than $MOST_PARTS parts")
+        val accepted = raw.accepted.orEmpty().filter { Answer.normalise(it).isNotEmpty() }
+        fun accepted(): List<String> = accepted.also { if (it.isEmpty() && parts.isEmpty()) bad("it has no accepted answer") }
         val word = raw.word?.trim()?.takeIf { it.isNotEmpty() && it.length <= 80 } ?: bad("its word is missing")
         val labels = Labels(raw.pattern?.takeIf(String::isNotBlank), raw.rule?.takeIf(String::isNotBlank), raw.review?.takeIf(String::isNotBlank))
         val hint = raw.hint?.takeIf(String::isNotBlank)
@@ -109,11 +116,11 @@ object PackReader {
             }
             "cloze" -> {
                 val line = raw.line?.takeIf { it.split(Item.BLANK).size == 2 } ?: bad("its line needs one blank, written {}")
-                Item.Cloze(word, line, accepted(), sound(raw.audio), hint, translation, labels)
+                Item.Cloze(word, line, accepted(), parts, sound(raw.audio), hint, translation, labels)
             }
             "dictation" -> {
                 val text = raw.text?.takeIf(String::isNotBlank) ?: bad("its text is missing")
-                Item.Dictation(word, sound(raw.audio, required = true)!!, text, accepted(), hint, translation, labels)
+                Item.Dictation(word, sound(raw.audio, required = true)!!, text, accepted(), parts, hint, translation, labels)
             }
             else -> null                        // a type this app doesn't know yet: skipped
         }

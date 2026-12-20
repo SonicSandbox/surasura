@@ -47,6 +47,8 @@ sealed interface Item {
         /** The line with the blank written `{}`, once. */
         val line: String,
         val accepted: List<String>,
+        /** The blank's words, each as its forms (written, reading): any mix passes (docs/formats.md, Grading). */
+        val parts: List<List<String>>,
         val audio: String?,
         override val hint: String?,
         override val translation: String?,
@@ -61,6 +63,7 @@ sealed interface Item {
         val audio: String,
         val text: String,
         val accepted: List<String>,
+        val parts: List<List<String>>,
         override val hint: String?,
         override val translation: String?,
         override val labels: Labels,

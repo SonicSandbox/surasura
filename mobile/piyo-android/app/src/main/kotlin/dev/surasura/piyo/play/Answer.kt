@@ -4,7 +4,7 @@ import java.text.Normalizer
 
 /** Typed answers, checked with no dictionary: against the forms the PC accepts (docs/formats.md, Grading). */
 object Answer {
-    /** NFKC, Latin letters lowercased, spaces and punctuation dropped. */
+    /** NFKC, Latin letters lowercased, katakana as hiragana, spaces and punctuation dropped. */
     fun normalise(text: String): String {
         val nfkc = Normalizer.normalize(text, Normalizer.Form.NFKC)
         val out = StringBuilder(nfkc.length)
@@ -13,14 +13,31 @@ object Answer {
             val cp = nfkc.codePointAt(i)
             i += Character.charCount(cp)
             if (Character.isWhitespace(cp) || Character.isSpaceChar(cp) || isPunctuation(cp)) continue
-            out.appendCodePoint(if (cp < 0x250) Character.toLowerCase(cp) else cp)
+            out.appendCodePoint(when {
+                cp < 0x250 -> Character.toLowerCase(cp)
+                cp in 0x30A1..0x30F6 -> cp - 0x60     // katakana ァ..ヶ -> hiragana ぁ..ゖ
+                else -> cp
+            })
         }
         return out.toString()
     }
 
-    fun matches(typed: String, accepted: List<String>): Boolean {
+    /**
+     * Whether [typed] is one of the [accepted] forms, or the line's [parts] in a row with any one form of each part
+     * (a word's written form or its reading), so any mix of kanji and kana passes.
+     */
+    fun matches(typed: String, accepted: List<String>, parts: List<List<String>> = emptyList()): Boolean {
         val mine = normalise(typed)
-        return mine.isNotEmpty() && accepted.any { normalise(it) == mine }
+        if (mine.isEmpty()) return false
+        if (accepted.any { normalise(it) == mine }) return true
+        if (parts.isEmpty()) return false
+        var reached = setOf(0)                  // the places in what was typed the parts so far can end at
+        for (part in parts) {
+            val forms = part.map(::normalise).filter { it.isNotEmpty() }
+            reached = reached.flatMap { at -> forms.filter { mine.startsWith(it, at) }.map { at + it.length } }.toSet()
+            if (reached.isEmpty()) return false
+        }
+        return mine.length in reached
     }
 
     private fun isPunctuation(cp: Int): Boolean = when (Character.getType(cp).toByte()) {

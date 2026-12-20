@@ -47,13 +47,13 @@ class RoundPlay(val round: Round) {
     }
 
     fun type(text: String) {
-        val accepted = when (val current = item) {
-            is Item.Cloze -> current.accepted
-            is Item.Dictation -> current.accepted
+        val ok = when (val current = item) {
+            is Item.Cloze -> Answer.matches(text, current.accepted, current.parts)
+            is Item.Dictation -> Answer.matches(text, current.accepted, current.parts)
             is Item.Choice -> error("a choice item takes choose()")
         }
         lastTyped = text
-        judge(Answer.matches(text, accepted), text)
+        judge(ok, text)
     }
 
     private fun judge(ok: Boolean, answered: String) {

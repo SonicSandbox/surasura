@@ -205,6 +205,13 @@ def test_best_keeps_a_word_whose_own_line_is_i1_home_unless_the_score_calls_anot
     kept, moved = runner._best(_BestSteps(), _UsedLedger(), lang, {"id": "j1", "item_id": 1, "kind": "mine"}, words,
                                here)
     assert moved == [] and kept == words
+    # ...and the score's strictly better line elsewhere still takes it, as Best did before (CONNECT-IPLUS1 adds a
+    # look, never takes one away)
+    better = sentences.Choice(f"/library/2.{lang}.srt", 2, "迷宮の奥へ", 0, 0.1, False, True, cost=0.1)
+    monkeypatch.setattr(sentences, "choose", lambda *a, **k: {(word, reading): [better, mine]})
+    kept, moved = runner._best(_BestSteps(), _UsedLedger(), lang, {"id": "j1", "item_id": 1, "kind": "mine"}, words,
+                               here)
+    assert moved == [] and kept == [dict(words[0], **{"from": 2})]
 
 
 # --- Swap: its own pick takes an i+1 line first ------------------------------------------------------------------ #
@@ -249,3 +256,48 @@ def test_swap_keeps_the_scores_first_line_when_it_is_i1_or_when_no_line_is(monke
     none = _Picker({1: [crowded], sentences.TOP: [crowded, other]})
     monkeypatch.setattr(swap, "_picker", lambda: none)
     assert swap._chosen(lang, {("表明", "ヒョウメイ")}, (), None, set(), None, used=set())[0] == 3
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_swap_on_a_picker_error_at_the_wider_ask_takes_the_first_asks_line(monkeypatch, lang):
+    # why: the first ask's line was crowded and the wider ask failed — the swap goes on with the line it had (the
+    # learner pressed Swap), never waits for nothing as it did when an error returned no line
+    from app.connect import swap
+    crowded = _line(3, "知名度もある候補者が意思を表明した", 1)
+
+    class _Failing(_Picker):
+        def choose(self, language, keys, top=1, **kw):
+            if top != 1:
+                raise RuntimeError("the token store is busy")
+            return super().choose(language, keys, top=top, **kw)
+    picker = _Failing({1: [crowded]})
+    monkeypatch.setattr(swap, "_picker", lambda: picker)
+    assert swap._chosen(lang, {("表明", "ヒョウメイ")}, (), None, set(), None, used=set()) == (3, crowded.text)
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_swap_job_is_never_held_by_the_gate_its_one_word_is_made_on_a_crowded_line(tmp_path, monkeypatch, lang):
+    # why: a Swap is the learner's press on one card — its line is theirs or Swap's own choice; the gate that holds a
+    # mined episode's crowded words must never refuse it
+    from app.connect.ledger import SWAP
+    word, reading = WORDS[lang][1]
+
+    class SwapSteps(FakeSteps):
+        def pick(self, lang_, job, video):  # a swap job names its one word, as `verbs.pick` reads it for the job
+            if job.get("kind") == SWAP:
+                job = dict(job, kind="level")
+            got = super().pick(lang_, job, video)
+            for w in got["words"]:
+                w["other_new"] = 2
+            return got
+    monkeypatch.setattr(runner, "_swap_look", lambda *a, **k: None)     # the swap queue isn't this test's
+    steps = SwapSteps(str(tmp_path), {"line": {lang: [1]}, "queue": {lang: []}})
+    path = str(tmp_path / "ledger.sqlite")
+    with Ledger(path) as ledger:
+        with ledger.transaction():
+            job = ledger.queue_swap(lang, 1, word, reading, "2026-12-20T05:00:00", store_id="store-1")
+        runner.run({}, [lang], steps=steps, ledger=ledger, sleep=lambda s: None, looks=1)
+        state = ledger.job_by_id(job)["state"]
+    assert state == "done"
+    assert [e[3] for e in steps.log if e[0] == "mine"] == [[word]], "the swap's one word goes to Anki Miner"
+    assert not [x for x in (L.left_of(lang, [1], path).get(1) or ()) if x["why"] == L.LEFT_NOT_I1]

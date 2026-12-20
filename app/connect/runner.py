@@ -2028,7 +2028,7 @@ def _pick(steps, ledger, lang, job, record=True):
     words = [w for w in words if not w.get(UNWATCHED)]
     # CONNECT-IPLUS1: every card i+1 — a word whose line (wherever Best cut it) still holds another new word is never
     # sent: it waits for an easier sentence, said in *left out* (PROVISIONAL). A Swap is the learner's press on one
-    # card, its line the learner's or Swap's own choice (`swap.choose_line`, an i+1 line first): never refused here
+    # card, its line the learner's or Swap's own choice (`swap.choose_line`: an i+1 line when it finds one): never refused here
     if job.get("kind") != SWAP:
         from app.connect.ledger import LEFT_NOT_I1
         best += [{"word": w["word"], "reading": w["reading"], "waits": True, "why": LEFT_NOT_I1}

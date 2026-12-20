@@ -18,7 +18,7 @@ import pytest
 pytest.importorskip("modules.junban")
 
 from app.connect import library, runner  # noqa: E402
-from app.connect.ledger import Ledger  # noqa: E402
+from app.connect.ledger import LEFT_NOT_I1, Ledger  # noqa: E402
 from modules.junban.tests.test_reposition import _patched  # noqa: E402
 from tests.connect.test_p33_replan import AnkiMinerStandIn, _episodes, _loaded, _settings_file, connect  # noqa: E402,F401
 from tests.test_replan_preview import _deck, lib  # noqa: E402,F401
@@ -72,10 +72,14 @@ def test_a_word_cut_from_an_episode_with_its_own_job_waiting_is_never_made_again
     assert str(second) in (picked.get("sources") or {}), "cut from B's line inside A's job"
     counts = Counter((w, r) for _i, w, r in mined)
     assert not [k for k, n in counts.items() if n > 1], "no word sent twice"
-    assert {(i, w, r) for i, w, r in mined if (w, r) in shared} == {(first, w, r) for w, r in shared}, \
+    # (CONNECT-IPLUS1: a shared word whose line there holds another new word waits, said in A's *left out* — never
+    # sent, never lost)
+    waited = {(w["word"], w["reading"]) for w in picked.get("left") or () if w.get("why") == LEFT_NOT_I1}
+    assert shared - waited, "some shared words are made (else this proves nothing)"
+    assert {(i, w, r) for i, w, r in mined if (w, r) in shared} == {(first, w, r) for w, r in shared - waited}, \
         "each shared word made once, by A's job — B's own pick counted it made"
     # the made-words record names A's job's episode only; the card deleted → listed under A, never under B
-    word, _reading = sorted(shared)[0]
+    word, _reading = sorted(shared - waited)[0]
     rows = store.conn.execute("SELECT item_id FROM made_words WHERE word = ?", (word,)).fetchall()
     assert [r[0] for r in rows] == [first]
     library.notes_gone(store, [made_here[word]])
@@ -118,6 +122,8 @@ def test_the_band_lowered_between_two_jobs_under_best_makes_every_extra_word_onc
             runner.run(steps.loaded, ["ja"], steps=steps, ledger=ledger, sleep=lambda s: None, looks=4)
             jobs = ledger.jobs("ja")
             borrowed = [w for j in jobs for w in (ledger.picked(j["id"]) or {}).get("words") or () if w.get("from")]
+            waited = {(w["word"], w["reading"]) for j in jobs for w in (ledger.picked(j["id"]) or {}).get("left") or ()
+                      if w.get("why") == LEFT_NOT_I1}
     first = {}
     for item, words in picks:
         first.setdefault(item, words)
@@ -128,4 +134,6 @@ def test_the_band_lowered_between_two_jobs_under_best_makes_every_extra_word_onc
     assert not [j for j in jobs if j.get("kind") == "level"], "a video's line stays in its episode's job"
     assert borrowed, "some words cut from another episode's line (else this proves nothing new)"
     assert not [k for k, n in made.items() if n > 1], "no word made twice"
-    assert set(wanted) <= set(made), "no picked word lost"
+    # (CONNECT-IPLUS1: a word whose line holds another new word waits, said in its job's *left out*: not lost)
+    assert set(wanted) - waited <= set(made), "no picked word lost"
+    assert set(wanted) - waited, "some picked words are made (else this proves nothing)"

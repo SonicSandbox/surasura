@@ -3117,7 +3117,8 @@ class _Look:
     def _late(self):
         """LM1b (A19, A20): a known text of a folder listed, recorded with no video, whose video is there now (by
         `_video_for`'s rule) — or whose recorded video was renamed (gone, and one beside it of the same size and content
-        key) — has it recorded on its origin (`update_origins`, LATE_BATCH a write; no new item). Never a version's,
+        key), or replaced by another release (gone, none of its bytes beside it: the one `_video_for` picks, NET-VIDEO)
+        — has it recorded on its origin (`update_origins`, LATE_BATCH a write; no new item). Never a version's,
         a waiting item's, a video another item holds or one kept out."""
         from app.connect import videos
         found = []
@@ -3138,7 +3139,10 @@ class _Look:
                             videos.content_key(vpath) == o.video_key:
                         video = (vpath, vst, o.video_key)
                         break
-            else:                                            # A19: its video came after it
+            if video is None:                                # A19: its video came after it; NET-VIDEO: its recorded
+                # video gone and none of its bytes beside it — another release of the episode put in its place (a
+                # library manager's upgrade: a new name, other bytes) is this text's video by the same ONE rule and
+                # guards as one that came after it; never kept on the gone path (No video, "isn't where it was")
                 vname, _by = self._video_for(path, name, vids)
                 if vname is None or ls.is_placeholder(vids[vname][1]):
                     continue

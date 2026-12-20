@@ -186,6 +186,11 @@ def _check_folder_access(verb):
 def main(argv=None, out=None):
     """Run one call; returns its exit code. `out` replaces stdout (tests)."""
     argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["piyo-hook"]:
+        # Piyo's Claude Code hooks (app/piyo_hooks.py, PIYO-FLUENT s3): stdin and stdout are the hook's, never the
+        # JSON channel; no running mark (a hook is a moment, and never waits on Surasura).
+        from app import piyo_hooks
+        return piyo_hooks.main(argv[1:])
     if argv[:1] == ["mcp"]:
         # The MCP server (app/cli/mcp_server.py) owns stdout as its wire: no JSON channel, no swapped stdout. Its
         # running mark is held while it serves.

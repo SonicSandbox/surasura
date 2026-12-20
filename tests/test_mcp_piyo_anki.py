@@ -341,7 +341,7 @@ def test_chinese_words_learned_today_come_with_their_lines():
     got = _data(_call(fake, _zh_state(keep=False), "surasura_words", {"which": "today"}))
     assert got["anki"] == "open"
     assert got["words"] == [{"word": "挑战", "reading": got["words"][0]["reading"],
-                             "lines": [{"line": "冒险总是伴随着巨大的挑战。", "from": "第01話.txt"}]}]
+                             "lines": [{"line": "冒险总是伴随着巨大的挑战。", "from": "第01話.txt"}], "studied_today": True}]
 
 
 def test_the_ai_is_told_plainly_which_source_is_the_words_learned_today():

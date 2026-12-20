@@ -1131,6 +1131,12 @@ GUARDS = {
     ("tests/test_replan_off.py::"
      "test_off_every_output_is_the_bases_and_the_plan_is_written_all_the_same"): PLAN_HASH_FOLDERS,
     "tests/qt/test_polish.py::test_a_tooltip_action_is_on_its_own_line_and_never_in_brackets": ("app/services/", "app/qt/"),
+    # (HIER-DECLARE, 2026-12-20: the interaction hierarchy — every thread, pool, timer, queue and child start declared
+    # or listed in tests/tiers_pending.py, and the registry's rows the scan's sites.)
+    ("tests/test_tiers_declared.py::"
+     "test_every_start_in_the_app_is_declared_or_listed_and_no_listing_is_left_over"): ("app/", "modules/", "app_entry.py"),
+    "tests/test_tiers_declared.py::test_the_registry_rows_and_the_guards_sites_are_one_list": ("app/", "modules/",
+                                                                                                "app_entry.py"),
 }
 
 GUARDS_BUDGET_S = 120

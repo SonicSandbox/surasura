@@ -19,7 +19,23 @@ origins made a ~3 ms move save in 0.1–0.5 s); a re-order host in the window's 
 only while it holds the write lock — never while it waits for it, nor for a whole look: a window's save lasts
 milliseconds; the long writes under the lock (the store's reset, a migration's or Repair's rebuild, a checkpoint) run
 in the helper or once, with no other busy thread to take turns with.
+
+The interaction hierarchy's declarations (HIER-DECLARE, K3; TheForge 3.0 tracks/window/work/timing-inspector/SPEC.md
+§ 1.1, § 1.8): every start says its tier — `T0` the press, `T1` what the learner looks at, `T2` behind the scenes. A
+thread declares through `thread(target, name=, tier=)`, a job kind in `jobs.TIERS`, a child through `power`'s start;
+the sites not moved onto one yet are listed by identity in `tests/tiers_pending.py`, and `tests/test_tiers_declared.py`
+fails on a start that is in neither. Each declared piece of work runs as one **dispatch** (`dispatch`): an id from one
+process-wide counter, its site, its tier, its thread, the registry job it serves. In strict runs only
+(`SURASURA_TIERS_STRICT`, set by the tests) a small ledger keeps each dispatch's start, its checkpoints (`checkpoint`)
+and end, and the most CPU (`time.thread_time`: blocked I/O and sleeps don't count) between two of them; a T2 dispatch
+over `PIECE_MS × 10` there, an unknown tier or kind, a thread started outside every declaration, is a **violation**,
+kept here (`violation`) and failed by the test that owns it at its end — never raised into a batch half started
+(ARCH-ADVERSARY-3 M9). Production keeps no ledger and never fails: an unknown kind is T2.
 """
+import contextlib
+import contextvars
+import itertools
+import os
 import sys
 import threading
 import time
@@ -146,3 +162,199 @@ def pause():
 
 def idle():
     return _idle.is_set()
+
+
+# --- the interaction hierarchy's declarations (HIER-DECLARE, K3) ------------------------------------------------- #
+T0, T1, T2 = 0, 1, 2
+TIERS = (T0, T1, T2)
+STRICT_ENV = "SURASURA_TIERS_STRICT"    # set by tests/conftest.py: the ledger kept, violations failed; never in production
+PIECE_MS = 4                            # a T2 step's CPU (ms); strict fails one past × 10 (SPEC § 1.11)
+# The sites (a dispatch's `site`) whose T2 steps may still run past PIECE_MS × 10 of CPU, each split by K6
+# (HIER-DECLARE-ALL, a split adds no wait): filled from the strict runs, emptied by K6.
+RUNTIME_PENDING = frozenset()
+# One dispatch's record in the strict ledger — the schema K2 (HIER-MEASURE) reads too (SPEC v4 § 1.1, K3-DELTA D6):
+# its id; where it was declared; its effective tier; the launch class of the process it runs in (`power`'s, else
+# None); whether the learner pressed for it; the queue it waited in; when it could first run (monotonic s); what it
+# waited on before that (a dispatch id or a job's); how long it was held on purpose (s, K4); its start and end
+# (monotonic s); its outcome (done · failed · cancelled · superseded · closed · rejected); how late past its 20 s
+# (s, K4); its CPU in ms per stretch (start → end of each step: one step a dispatch today).
+EVENT_FIELDS = ("id", "site", "tier", "launch", "pressed", "queue", "eligible_at", "prerequisite", "hold", "start",
+                "end", "outcome", "late", "cpu", "job", "parent", "thread")
+OUTCOMES = ("done", "failed", "cancelled", "superseded", "closed", "rejected")
+
+
+class TierError(RuntimeError):
+    """A start with a tier that isn't T0 / T1 / T2, or a job kind with none (strict runs only: production goes on
+    as T2)."""
+
+
+def strict():
+    return bool(os.environ.get(STRICT_ENV))
+
+
+class Dispatch:
+    """One declared piece of work: `id` (process-wide, never reused), `site` (where it was declared:
+    `module:function`, or `job:<kind>`), `tier` (None: a start still listed in tests/tiers_pending.py, not declared
+    yet), `job` (the registry job's id it serves, else None), `parent` (the dispatch that made it, else None)."""
+    __slots__ = ("id", "site", "tier", "job", "parent", "record", "cpu")
+
+    def __init__(self, site, tier, job=None, parent=None):
+        self.id, self.site, self.tier, self.job, self.parent = next(_ids), site, tier, job, parent
+        self.record, self.cpu = None, None
+
+
+_ids = itertools.count(1)
+_current = contextvars.ContextVar("surasura_dispatch", default=None)
+_LEDGER_LOCK = threading.Lock()
+_ledger = {}            # strict only: dispatch id -> its record ({EVENT_FIELDS})
+_violations = []        # strict only: (what, the site, the thread)
+
+
+def current():
+    """The dispatch running on this thread (a `Dispatch`), or None outside every declared one."""
+    return _current.get()
+
+
+def violation(what, site=None):
+    """(Strict runs.) A declaration broken, kept where it happens for the test that owns it (its end fails it:
+    `take_violations`), on whatever thread it happened — never raised into a batch half started (M9). Production:
+    nothing."""
+    if strict():
+        with _LEDGER_LOCK:
+            _violations.append((what, site, threading.current_thread().name))
+
+
+def take_violations():
+    """(The tests.) Every violation kept since the last call, and none kept after. -> a list of (what, site, thread)."""
+    with _LEDGER_LOCK:
+        out = list(_violations)
+        del _violations[:]
+    return out
+
+
+def ledger():
+    """(The tests.) {dispatch id: a copy of its record}."""
+    with _LEDGER_LOCK:
+        return {k: dict(v) for k, v in _ledger.items()}
+
+
+def open_dispatches(forget=True):
+    """(The tests, at a test's end.) The records enqueued or started with no outcome — work left open — and, with
+    `forget`, the ledger emptied for the next test. -> a list of records."""
+    with _LEDGER_LOCK:
+        out = [dict(r) for r in _ledger.values() if r["outcome"] is None]
+        if forget:
+            _ledger.clear()
+    return out
+
+
+def check_tier(tier, site):
+    """`tier` if it is T0 / T1 / T2 (or None: a start not declared yet, still listed); else a violation, and
+    TierError in strict runs (T2 in production)."""
+    if tier is None or tier in TIERS:
+        return tier
+    violation(f"tier {tier!r} is not T0 / T1 / T2", site)
+    if strict():
+        raise TierError(f"{site}: tier {tier!r} is not T0 / T1 / T2")
+    return T2
+
+
+def enqueue(site, tier, queue, job=None, pressed=None):
+    """A piece of work asked for at `site` and put in `queue` (a `Worker`'s name, the registry): its Dispatch, and in
+    strict runs its record (`eligible_at` now). It is then run (`dispatch(…, queued=d)`) or settled (`settle`)."""
+    d = Dispatch(site, check_tier(tier, site), job, _current.get())
+    if strict():
+        d.record = {f: None for f in EVENT_FIELDS}
+        d.record.update(id=d.id, site=site, tier=d.tier, pressed=pressed, queue=queue, eligible_at=time.monotonic(),
+                        job=job, parent=d.parent.id if d.parent is not None else None, cpu=[])
+        with _LEDGER_LOCK:
+            _ledger[d.id] = d.record
+    return d
+
+
+def settle(d, outcome):
+    """`d` ended without running, or its run's outcome is known: cancelled · superseded · closed · rejected (a closed
+    queue's `put`) · done · failed. Once: a second is a violation (strict)."""
+    if outcome not in OUTCOMES:
+        raise ValueError(f"outcome must be one of {OUTCOMES}")
+    r = d.record
+    if r is None:
+        return
+    with _LEDGER_LOCK:
+        if r["outcome"] is not None:
+            again = True
+        else:
+            again = False
+            r["outcome"] = outcome
+            if r["end"] is None:
+                r["end"] = time.monotonic()
+    if again:
+        violation(f"dispatch {d.id} settled twice ({r['outcome']}, then {outcome})", d.site)
+
+
+@contextlib.contextmanager
+def dispatch(site=None, tier=None, job=None, queued=None, queue=None):
+    """Run the block as one dispatch — `queued` (from `enqueue`), else a new one of `tier`, declared at `site`,
+    serving registry job `job` — this thread's `current()` until it ends, however it ends (restored in `finally`).
+    Strict runs: its start, end, CPU (`time.thread_time`: blocked I/O and sleeps don't count) and outcome (failed on
+    an exception, else done) recorded; a T2 step past PIECE_MS × 10 of CPU is a violation unless its site is in
+    RUNTIME_PENDING. -> the Dispatch."""
+    d = queued if queued is not None else enqueue(site, tier, queue, job)
+    if d.record is None and strict():
+        violation(f"dispatch {d.id} ran with no enqueue in the ledger (put around its queue)", d.site)
+    token = _current.set(d)
+    r = d.record
+    if r is not None:
+        r["start"], r["thread"] = time.monotonic(), threading.current_thread().name
+        d.cpu = time.thread_time()
+    outcome = "failed"
+    try:
+        yield d
+        outcome = "done"
+    finally:
+        _current.reset(token)
+        if r is not None:
+            spent = (time.thread_time() - d.cpu) * 1000.0
+            r["cpu"].append(spent)
+            settle(d, outcome)
+            if d.tier == T2 and spent > PIECE_MS * 10 and d.site not in RUNTIME_PENDING:
+                violation(f"a T2 step ran {spent:.0f} ms of CPU (budget {PIECE_MS * 10} ms): split it, or list its "
+                          f"site in window_idle.RUNTIME_PENDING", d.site)
+
+
+@contextlib.contextmanager
+def serving(d):
+    """The block runs as part of `d` (a registry job's start callback): `current()` is `d`, so a thread it makes
+    (`thread`) serves the same job; restored in `finally`. Records no step of its own."""
+    token = _current.set(d)
+    try:
+        yield d
+    finally:
+        _current.reset(token)
+
+
+def site_of(target):
+    """A callable's site: `module:qualname`."""
+    return f"{getattr(target, '__module__', None) or '?'}:{getattr(target, '__qualname__', None) or repr(target)}"
+
+
+def thread(target, *, name, tier, args=(), kwargs=None, daemon=True):
+    """A thread whose work declares `tier` (an unstarted `threading.Thread`; its caller starts it): `target(*args,
+    **kwargs)` runs as one dispatch, its site the target's `module:qualname`, its parent (and the registry job it
+    serves) the dispatch that made it — a job's start (`jobs`). The guard (`tests/test_tiers_declared.py`) takes it
+    as declared when its call names `tier=`."""
+    site = site_of(target)
+    d = enqueue(site, tier, "thread:" + name)
+    if d.parent is not None:
+        d.job = d.parent.job
+        if d.record is not None:
+            d.record["job"] = d.job
+    kwargs = kwargs or {}
+
+    def run():
+        with dispatch(queued=d):
+            target(*args, **kwargs)
+
+    made = threading.Thread(target=run, name=name, daemon=daemon)
+    made.surasura_dispatch = d.id                   # (the tests' reconciler: a declared start)
+    return made

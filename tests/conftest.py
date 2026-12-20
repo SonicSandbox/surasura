@@ -156,6 +156,41 @@ def let_go_of_holds_left():
             idle.let_go(interval)
 
 
+# The interaction hierarchy's strict run (HIER-DECLARE, K3; TheForge 3.0 timing-inspector SPEC v4 § 1.1): every test
+# of the core suite keeps the ledger (`app/services/window_idle.py`) and counts its own thread starts
+# (`tests/tiers_reconcile.py`). A test ends failed for a violation kept while it ran, on any thread — a job kind with no
+# tier, a tier that isn't one, a thread started at an app site neither declared nor listed, a T2 step past its CPU. Work
+# a Worker or a declared thread was given and never ended is written down by the survey run (SURASURA_TIERS_SURVEY)
+# and fails only with SURASURA_TIERS_OPEN=fail until that survey shows which are real (a call still running as its
+# test ends would be a flake; HIER-DECLARE s2). The registry's own jobs end with their test's registry: never listed.
+# A test that breaks one on purpose takes it (`take_violations`).
+os.environ.setdefault("SURASURA_TIERS_STRICT", "1")
+
+
+@pytest.fixture(autouse=True)
+def _tiers_strict(request):
+    from app.services import window_idle
+    from tests import tiers_reconcile
+    window_idle.take_violations()
+    window_idle.open_dispatches()
+    with tiers_reconcile.counting():
+        yield
+    broke = window_idle.take_violations()
+    left = [r for r in window_idle.open_dispatches() if r["queue"] != "registry"]
+    if not os.environ.get("SURASURA_TIERS_SURVEY") and os.environ.get("SURASURA_TIERS_OPEN") != "fail":
+        left = []
+    survey = os.environ.get("SURASURA_TIERS_SURVEY")     # (a whole run's list, written down instead of failed: K6's)
+    if survey:
+        with open(survey, "a", encoding="utf-8") as f:
+            f.writelines(f"violation\t{request.node.nodeid}\t{site}\t{what}\n" for what, site, _thread in broke)
+            f.writelines(f"open\t{request.node.nodeid}\t{r['site']}\t{r['queue']}\n" for r in left)
+        broke, left = [], []
+    if broke or left:
+        pytest.fail("the interaction hierarchy's declarations broken (tests/test_tiers_declared.py):\n"
+                    + "\n".join(f"  {what} - at {site} (thread {thread})" for what, site, thread in broke)
+                    + "".join(f"\n  work left open: {r}" for r in left), pytrace=False)
+
+
 @pytest.fixture(autouse=True)
 def _replan_in_process(monkeypatch):
     """The fast re-plan preview's host in the test's own process (`replan_preview.open_host`), never a helper process:

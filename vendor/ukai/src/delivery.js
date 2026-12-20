@@ -700,6 +700,15 @@
   function postStudy(token, site, id, fetchFn) {
     return scoreCall(token, route('study', site, id), { method: 'POST', headers: hdr(token, { 'Content-Type': 'application/json' }), body: JSON.stringify({ schema: 1 }), cache: 'no-store' }, fetchFn);
   }
+  // The finish (CONTRACT.md v13, POST /v1/study/<site>/<id>/finished): `body` {schema: 1, reach, covered, length, at,
+  // studied, language} -> {status: 'ok', done, off, none} | busy (503: no library, another one, its landing coming) |
+  // offline | badtoken | {status: 'rejected', why} (400, or a Surasura without the route)
+  async function postFinished(token, site, id, body, fetchFn) {
+    const r = await scoreCall(token, route('study', site, id) + '/finished', { method: 'POST', headers: hdr(token, { 'Content-Type': 'application/json' }), body: JSON.stringify(body), cache: 'no-store' }, fetchFn);
+    if (r.status === 'ok') return { status: 'ok', done: r.answer.done === true, off: r.answer.off === true, none: r.answer.none === true };
+    if (r.status === 'unsupported' || r.status === 'refused') return { status: 'rejected', why: r.why || 'no such route' };
+    return r;
+  }
   // `first()`, then `again()` every `every` ms while it answers `pending` and `open()` holds, `max` ms at most.
   // `step(pending answer)` hears each pending answer. -> the last answer; {status: 'late', pending} once `max` ran out;
   // {status: 'closed'} once `open()` turned false (the popup went: nothing more is asked).
@@ -720,7 +729,7 @@
   }
 
   const api = { WAITS, PORTS, HELLO_MS, JOBS_MS, bounded, keptPort, keepPort, hello, forgetToken, pairAsk, pairClaim, post, deliver, flush, keyOf, fitQueue, byteSize, MAX_QUEUE_BYTES, buildPayload, getJobs, STATS_MS, getStats, postClip, postDone, postYoutube, youtubeRisk, putBack, markWord, undoMark, postWatched, postWatchLog, SYNC,
-    SCORE_MS, postScore, getScore, postStudy, untilDone, PENDING_EVERY, PENDING_MAX };
+    SCORE_MS, postScore, getScore, postStudy, postFinished, untilDone, PENDING_EVERY, PENDING_MAX };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SurasuraDelivery = api;
 })(typeof self !== 'undefined' ? self : globalThis);

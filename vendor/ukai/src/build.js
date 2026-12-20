@@ -12,7 +12,7 @@
 //   disk() -> string|null        // the version the folder holds now (its manifest.json, fetched); null: unreadable
 //   said() -> string|null        // the version Surasura put in the folder (hello's `ukai_build`)
 //   unpacked() -> bool           // loaded unpacked (chrome.management.getSelf().installType === 'development')
-//   busy() -> bool               // a run, a capture or a pairing going on: never reloaded under it
+//   busy() -> bool               // a run, a capture or a pairing going on: never reloaded under it (`running`)
 //   get(key), set(key, value)    // local storage: 'ukaiReload' {to, from, at} — the one reload asked, by its build
 //   reload()
 //   now() -> ms
@@ -63,7 +63,20 @@
     return 'reloaded';
   }
 
-  const api = { parse, newer, target, check, KEY };
+  // A run going on, from what every page of Ukai can see (the worker adds its in-memory captures and openings): a lent
+  // tab not left, a pairing waiting, Ukai's own window still open (a closed one's entry stays in 'own': never pruned),
+  // the recorder running. `c` = chrome (or a fake of its storage.session, tabs.get, runtime.sendMessage).
+  async function running(c) {
+    const s = await c.storage.session.get(['own', 'lent', 'pending']);
+    if ((s.lent && !s.lent.left) || s.pending) return true;
+    for (const id of Object.keys(s.own || {}).map(Number)) {
+      try { await c.tabs.get(id); return true; } catch (e) { /* closed */ }
+    }
+    const st = await c.runtime.sendMessage({ to: 'offscreen', type: 'status' }).catch(() => null);
+    return !!st && st.state === 'running';
+  }
+
+  const api = { parse, newer, target, check, running, KEY };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.UkaiBuild = Object.freeze(api);
 })(typeof self !== 'undefined' ? self : globalThis);

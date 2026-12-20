@@ -43,9 +43,11 @@
       const a = f && f.audioTrack;
       if (a && typeof a.id === 'string' && !audio.some((x) => x.id === a.id)) audio.push({ id: a.id, def: !!a.audioIsDefault });
     }
+    const length = Number(d.lengthSeconds);
     return {
       video,
       live: d.isLive === true,
+      length: Number.isFinite(length) && length > 0 ? length : null, // (UKAI-WATCH-FIRST: the finish's length, never an ad's)
       asr: (Array.isArray(tracks) ? tracks : []).filter((t) => t && t.kind === 'asr' && typeof t.languageCode === 'string').map((t) => t.languageCode),
       audio,
     };

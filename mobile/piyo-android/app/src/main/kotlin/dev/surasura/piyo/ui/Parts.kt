@@ -164,6 +164,7 @@ fun kindName(kind: String): String = stringResource(
         "review" -> R.string.kind_review
         "dictation" -> R.string.kind_dictation
         "reading" -> R.string.kind_reading
+        "scene" -> R.string.kind_scene
         else -> R.string.kind_passage
     },
 )

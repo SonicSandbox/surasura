@@ -37,7 +37,7 @@ object Badges {
 
     fun of(play: RoundPlay): List<Badge> {
         val items = play.round.items.size
-        if (items == 0) return emptyList()
+        if (items == 0 || play.round.kind == "scene") return emptyList()   // a scene is never graded
         if (play.firstTry == items) return listOf(if (play.round.kind == "dictation") Badge.SharpEars else Badge.Perfect)
         return buildList {
             if (play.bestStreak >= STREAK_LEAST) add(Badge.Streak(play.bestStreak))

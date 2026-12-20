@@ -122,6 +122,16 @@ object PackReader {
                 val text = raw.text?.takeIf(String::isNotBlank) ?: bad("its text is missing")
                 Item.Dictation(word, sound(raw.audio, required = true)!!, text, accepted(), parts, hint, translation, labels)
             }
+            "scene" -> {
+                val line = raw.line?.takeIf(String::isNotBlank) ?: bad("its line is missing")
+                val replies = raw.replies.orEmpty().map { reply ->
+                    val text = reply.text?.takeIf(String::isNotBlank)
+                    if (text == null || reply.audio == null) bad("each reply needs its text and audio")
+                    Item.Reply(text, sound(reply.audio)!!)
+                }.takeIf { it.size in 1..3 } ?: bad("it needs 1 to 3 replies")
+                Item.Scene(word, line, sound(raw.audio, required = true)!!, raw.prompt?.takeIf(String::isNotBlank), replies,
+                    hint, translation, labels)
+            }
             else -> null                        // a type this app doesn't know yet: skipped
         }
     }

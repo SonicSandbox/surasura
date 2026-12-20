@@ -56,7 +56,8 @@ class MainActivity : ComponentActivity() {
                     if (playing != null && view != null) {
                         BackHandler { model.leaveRound() }
                         RoundScreen(playing, model.pack?.language ?: "ja", view, model.kept,
-                            Cheering(model.cheer, model.cheers, model.badges), model::choose, model::type, model::next, model::playAudio, model::leaveRound)
+                            Cheering(model.cheer, model.cheers, model.badges), model::choose, model::type, model::said, model::tryAgain, model::next,
+                            model::playAudio, model::leaveRound)
                     } else {
                         HomeScreen(
                             pack = model.pack,

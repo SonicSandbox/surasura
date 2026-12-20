@@ -8,6 +8,9 @@ import dev.surasura.piyo.pack.Round
 data class AttemptResult(val word: String, val ok: Boolean, val attempt: Int, val labels: Labels,
                          val missed: String? = null)
 
+/** A scene item said out loud [tries] times. */
+data class Spoken(val word: String, val tries: Int)
+
 /**
  * A round being played, one item at a time: two tries an item (a miss shows the hint and asks again), then the
  * answer. Every attempt is kept as a result. Pure: no Android, no clock; the screen drives it.
@@ -46,6 +49,25 @@ class RoundPlay(val round: Round) {
     var rightAtLast = 0
         private set
 
+    /** Scene items: how often each was said, in item order. */
+    private val tries = IntArray(round.items.size)
+    val spoken: List<Spoken>
+        get() = round.items.indices.filter { tries[it] > 0 }.map { Spoken(round.items[it].word, tries[it]) }
+
+    /** A scene's line answered out loud: its example replies are shown. Graded never, counted only. */
+    fun said() {
+        check(item is Item.Scene) { "only a scene is said" }
+        check(step == Step.ASKING && !finished) { "this scene is already answered" }
+        tries[index]++
+        step = Step.SHOWN
+    }
+
+    /** The same scene once more, after hearing the replies. */
+    fun tryAgain() {
+        check(item is Item.Scene && step == Step.SHOWN && !finished) { "say the scene first" }
+        step = Step.ASKING
+    }
+
     fun choose(choice: Int) {
         val current = item as? Item.Choice ?: error("not a choice item")
         lastChoice = choice
@@ -58,6 +80,7 @@ class RoundPlay(val round: Round) {
             is Item.Cloze -> Answer.matches(text, current.accepted, current.parts)
             is Item.Dictation -> Answer.matches(text, current.accepted, current.parts)
             is Item.Choice -> error("a choice item takes choose()")
+            is Item.Scene -> error("a scene is said, not typed")
         }
         lastTyped = text
         judge(ok, text)
@@ -94,7 +117,7 @@ class RoundPlay(val round: Round) {
     }
 
     /** What the screen shows, as one value: a new one after every step. */
-    fun view() = View(index, step, rightInTheEnd, chosen.toList(), lastTyped, finished, firstTry, streak)
+    fun view() = View(index, step, rightInTheEnd, chosen.toList(), lastTyped, finished, firstTry, streak, tries[index], spoken.size)
 
     data class View(
         val index: Int,
@@ -105,6 +128,9 @@ class RoundPlay(val round: Round) {
         val finished: Boolean,
         val firstTry: Int,
         val streak: Int = 0,
+        /** Scenes: how often this one was said; how many of the round's were said at all. */
+        val tries: Int = 0,
+        val said: Int = 0,
     )
 
     /** Items right on the first try. */

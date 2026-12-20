@@ -71,4 +71,15 @@ class ResultsStoreTest {
             assertEquals("{ half a file", file.readText())
         }
     }
+
+    @Test
+    fun aSceneRoundKeepsItsSpokenTriesAndNoResults() {
+        val file = File(tmp.root, "r.piyoresults")
+        val scene = round("phone-s").copy(kind = "scene", results = emptyList(), spoken = listOf(SpokenJson("手伝う", 2)))
+        ResultsStore(file) { "device-1" }.add(scene, "2026-12-20T13:10:00")
+        val kept = Json.parseToJsonElement(file.readText()).jsonObject["rounds"]!!.jsonArray[0].jsonObject
+        assertEquals("[]", kept["results"].toString())
+        assertEquals("""[{"word":"手伝う","tries":2}]""", kept["spoken"].toString())
+        assertEquals(listOf(SpokenJson("手伝う", 2)), ResultsStore(file) { "device-1" }.load()!!.rounds.single().spoken)
+    }
 }

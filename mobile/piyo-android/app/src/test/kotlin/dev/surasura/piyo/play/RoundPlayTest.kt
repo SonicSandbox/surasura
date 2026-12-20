@@ -56,4 +56,32 @@ class RoundPlayTest {
         play.type("パンを食べる")
         play.type("パンを食べる")
     }
+
+    @Test
+    fun aSceneCountsSpokenTriesAndGradesNothing() {
+        val play = RoundPlay(PackReader.parse(Fixtures.SCENE_JSON, Fixtures.SCENE_AUDIO).rounds.single())
+        assertEquals(RoundPlay.Step.ASKING, play.step)
+        play.said()
+        assertEquals(RoundPlay.Step.SHOWN, play.step)
+        play.tryAgain()
+        assertEquals(RoundPlay.Step.ASKING, play.step)
+        assertEquals(1, play.view().tries)
+        play.said()
+        play.next()
+        play.said()
+        play.next()
+        assertTrue(play.finished)
+        assertEquals(emptyList<AttemptResult>(), play.results)
+        assertEquals(listOf(Spoken("手伝う", 2), Spoken("運ぶ", 1)), play.spoken)
+        assertEquals(emptyList<Badge>(), Badges.of(play))
+    }
+
+    @Test
+    fun aSceneTakesNoTypedOrChosenAnswer() {
+        val play = RoundPlay(PackReader.parse(Fixtures.SCENE_JSON, Fixtures.SCENE_AUDIO).rounds.single())
+        assertTrue(runCatching { play.type("手伝う") }.isFailure)
+        assertTrue(runCatching { play.choose(0) }.isFailure)
+        assertTrue(runCatching { play.tryAgain() }.isFailure)
+        assertEquals(RoundPlay.Step.ASKING, play.step)
+    }
 }

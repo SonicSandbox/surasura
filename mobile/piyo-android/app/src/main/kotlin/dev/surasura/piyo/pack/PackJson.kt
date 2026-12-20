@@ -47,4 +47,8 @@ internal data class ItemJson(
     val parts: List<List<String>>? = null,
     val audio: String? = null,
     val text: String? = null,
+    val replies: List<ReplyJson>? = null,
 )
+
+@Serializable
+internal data class ReplyJson(val text: String? = null, val audio: String? = null)

@@ -36,7 +36,12 @@ data class PhoneRound(
     val started: String,
     val ended: String,
     val results: List<ResultJson>,
+    /** A scene round's lines said out loud, with their tries: no results, nothing graded. Left out when empty. */
+    val spoken: List<SpokenJson> = emptyList(),
 )
+
+@Serializable
+data class SpokenJson(val word: String, val tries: Int)
 
 /** Exactly `surasura_save_round`'s fields; the labels only when the item has them. */
 @OptIn(ExperimentalSerializationApi::class)

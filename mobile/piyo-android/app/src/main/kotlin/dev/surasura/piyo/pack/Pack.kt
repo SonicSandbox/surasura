@@ -71,10 +71,27 @@ sealed interface Item {
         override val labels: Labels,
     ) : Item
 
+    /**
+     * A character's line, answered out loud: the learner says their reply, then hears how the character's people
+     * would say it. Nothing is recorded or graded; [prompt] says what to answer, [hint] helps when tried again.
+     */
+    data class Scene(
+        override val word: String,
+        val line: String,
+        val audio: String,
+        val prompt: String?,
+        val replies: List<Reply>,
+        override val hint: String?,
+        override val translation: String?,
+        override val labels: Labels,
+    ) : Item
+
+    data class Reply(val text: String, val audio: String)
+
     companion object {
         const val BLANK = "{}"
     }
 }
 
 /** The kinds the phone plays (Piyo's own names on the PC). */
-val PLAYABLE_KINDS = setOf("quiz", "recognize", "cloze", "review", "dictation", "reading", "passage")
+val PLAYABLE_KINDS = setOf("quiz", "recognize", "cloze", "review", "dictation", "reading", "passage", "scene")

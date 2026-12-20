@@ -54,6 +54,29 @@ object Fixtures {
 
     val AUDIO = setOf("audio/q1.mp3", "audio/q1x.mp3", "audio/c1.mp3", "audio/d1.mp3")
 
+    /** A scene round: a character's line to answer out loud, with example replies. */
+    val SCENE_JSON = """
+        {
+          "format": "piyo-pack/0", "id": "scene-test", "language": "ja", "made": "2026-12-20T13:00:00",
+          "rounds": [
+            {
+              "round_id": "r-scene-1", "kind": "scene", "title": "Moving day",
+              "speaker": {"role": "friend", "name": "Mika"}, "purpose": "Offer to help a friend move",
+              "items": [
+                {"type": "scene", "word": "手伝う", "line": "ねえ、引っ越しが大変なんだ。", "audio": "audio/s1.mp3",
+                 "prompt": "Offer to help.", "hint": "手伝おうか？",
+                 "replies": [{"text": "手伝おうか？", "audio": "audio/s1a.mp3"}, {"text": "何か手伝えることある？", "audio": "audio/s1b.mp3"}],
+                 "translation": "Hey, moving is such a pain."},
+                {"type": "scene", "word": "運ぶ", "line": "じゃあ、この箱お願い。", "audio": "audio/s2.mp3",
+                 "replies": [{"text": "うん、運ぶね。", "audio": "audio/s2a.mp3"}]}
+              ]
+            }
+          ]
+        }
+    """.trimIndent()
+
+    val SCENE_AUDIO = setOf("audio/s1.mp3", "audio/s1a.mp3", "audio/s1b.mp3", "audio/s2.mp3", "audio/s2a.mp3")
+
     fun zip(entries: Map<String, ByteArray>): ByteArrayInputStream {
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zip ->

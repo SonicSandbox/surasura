@@ -49,7 +49,7 @@ are capped: `pack.json` 2 MB, one audio file 20 MB, the whole pack 300 MB.
 | Field | Meaning |
 | --- | --- |
 | `round_id` | The PC's own round id (`surasura_practice_start`). The results name it as `from_round`. Unique in the pack. |
-| `kind` | One of Piyo's kinds the phone plays: `quiz`, `recognize`, `cloze`, `review`, `dictation`, `reading`, `passage`. A round of another kind is skipped. |
+| `kind` | One of Piyo's kinds the phone plays: `quiz`, `recognize`, `cloze`, `review`, `dictation`, `reading`, `passage`, and `scene` (new: the PC has no such kind yet, see below). A round of another kind is skipped. |
 | `title` | Shown on the phone. |
 | `speaker` | Who says the lines: `role` (Piyo's roles) and an optional `name`. Optional. |
 | `purpose` | Why they say it, one short line. Optional. |
@@ -92,6 +92,19 @@ Every item has a `type`, a `word` (the round word, or `Q1`…, which names it in
 | `text` | The line as written, shown after the try. |
 | `accepted` | Whole forms the PC accepts. |
 | `parts` | Optional: the line's words in order, each a list of its forms (written form and reading), e.g. `[["明日", "あした"], ["は"], ["雨", "あめ"]]`. |
+
+**`scene`**: a character's line, answered out loud. Nothing is recorded or graded, and the app asks for no
+microphone. The line is heard first; its text waits behind a **?**. The learner answers out loud and taps
+🗣 I said it, then hears the example replies and may ↻ Try again as often as they like.
+
+| Field | Meaning |
+| --- | --- |
+| `line` | What the character says. |
+| `audio` | The line, played when the scene opens and on ↻ Replay. |
+| `prompt` | Optional: what to answer, in the learner's language ("Offer to help"). |
+| `replies` | 1 to 3 example replies, each `{"text": …, "audio": …}`, shown and played after the try. |
+
+A scene's `hint` shows when it is tried again; its `word` is the word the reply should use.
 
 A `cloze` or `dictation` item needs `accepted`, `parts` or both. `parts` holds at most 80 words, each with 1 to 6 forms.
 
@@ -144,5 +157,9 @@ harmless.
 - **One result per attempt**, in `surasura_save_round`'s own fields and nothing else: `word`, `ok`, `attempt`, and
   `pattern`, `rule` or `review` when the item has one, and on a miss `note`: what the learner typed, or the choice
   they picked (at most 200 characters).
+- **A scene round has no results**: nothing in it is right or wrong. It has `spoken` instead, one entry per line
+  said, with how often: `"spoken": [{"word": "手伝う", "tries": 2}]`. Other rounds leave `spoken` out. On the PC
+  (for now, by hand) a scene comes in as a `chat` round with the character's role, its lines as notes, and no
+  results, so it counts for the day's minutes and never for accuracy.
 - The file is written whole to a temporary file and then renamed over the old one, so a crash never leaves half a
   file.

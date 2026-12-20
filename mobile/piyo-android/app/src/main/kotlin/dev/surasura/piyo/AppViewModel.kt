@@ -24,6 +24,7 @@ import dev.surasura.piyo.play.RoundPlay
 import dev.surasura.piyo.record.PhoneRound
 import dev.surasura.piyo.record.ResultJson
 import dev.surasura.piyo.record.ResultsStore
+import dev.surasura.piyo.record.SpokenJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -124,6 +125,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         onItemShown(current)
     }
 
+    /** A scene said out loud: no cheer (nothing is graded); its first example reply plays. */
+    fun said() {
+        val now = playing ?: return
+        now.play.said()
+        view = now.play.view()
+        val scene = now.play.item as? Item.Scene ?: return
+        playAudio(scene.replies.first().audio)
+    }
+
+    /** The scene once more: its line plays again. */
+    fun tryAgain() {
+        val now = playing ?: return
+        now.play.tryAgain()
+        view = now.play.view()
+        (now.play.item as? Item.Scene)?.let { playAudio(it.audio) }
+    }
+
     fun choose(index: Int) = act { it.choose(index) }
     fun type(text: String) = act { it.type(text) }
 
@@ -171,7 +189,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val example = when (val item = now.play.item) {
                 is Item.Choice -> item.exampleAudio
                 is Item.Cloze -> item.audio
-                is Item.Dictation -> null
+                is Item.Dictation, is Item.Scene -> null
             } ?: return
             // The line plays once the cheer has rung out.
             delayed?.cancel()
@@ -188,6 +206,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         when (val item = playing?.play?.item) {
             is Item.Choice -> playAudio(item.promptAudio)
             is Item.Dictation -> playAudio(item.audio)
+            is Item.Scene -> playAudio(item.audio)
             else -> Unit
         }
     }
@@ -207,6 +226,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             started = now.started,
             ended = now(),
             results = now.play.results.map(ResultJson::of),
+            spoken = now.play.spoken.map { SpokenJson(it.word, it.tries) },
         )
         viewModelScope.launch {
             try {

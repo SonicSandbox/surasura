@@ -30,6 +30,12 @@
     <string name="kind_dictation">Dictation</string>
     <string name="kind_reading">Reading</string>
     <string name="kind_passage">Passage</string>
+    <string name="kind_scene">Scene</string>
+    <string name="said_it">🗣 I said it</string>
+    <string name="say_it">Answer out loud, then tap below. Nothing is recorded.</string>
+    <string name="show_line">Show the line</string>
+    <string name="scene_replies">How they might say it</string>
+    <string name="scenes_said">Lines said: %1$d / %2$d</string>
 
     <!-- A round -->
     <string name="close_round">Close round</string>

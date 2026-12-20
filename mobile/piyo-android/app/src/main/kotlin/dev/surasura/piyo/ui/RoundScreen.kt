@@ -70,10 +70,12 @@ import dev.surasura.piyo.play.RoundPlay
 /** A round: one item at a time in one slab, one clear action under it. */
 @Composable
 fun RoundScreen(now: AppViewModel.Playing, language: String, view: RoundPlay.View, kept: Boolean?, cheering: Cheering,
-                onChoose: (Int) -> Unit, onType: (String) -> Unit, onNext: () -> Unit, onPlay: (String?) -> Unit, onClose: () -> Unit) {
-    val round = now.play.round
+                onChoose: (Int) -> Unit, onType: (String) -> Unit, onSaid: () -> Unit, onTryAgain: () -> Unit, onNext: () -> Unit,
+                onPlay: (String?) -> Unit, onClose: () -> Unit) {
     Buzz(cheering.cheer, cheering.count)
-    CompositionLocalProvider(LocalCheering provides cheering) { RoundBody(now, language, view, kept, onChoose, onType, onNext, onPlay, onClose) }
+    CompositionLocalProvider(LocalCheering provides cheering) {
+        RoundBody(now, language, view, kept, Actions(onChoose, onType, onSaid, onTryAgain, onNext, onPlay, onClose))
+    }
 }
 
 /** The answer's cheer and the round's badges, as the view model keeps them. */
@@ -81,10 +83,14 @@ data class Cheering(val cheer: Cheer?, val count: Int, val badges: List<Badge>)
 
 private val LocalCheering = compositionLocalOf { Cheering(null, 0, emptyList()) }
 
+private class Actions(val onChoose: (Int) -> Unit, val onType: (String) -> Unit, val onSaid: () -> Unit, val onTryAgain: () -> Unit,
+                      val onNext: () -> Unit, val onPlay: (String?) -> Unit, val onClose: () -> Unit)
+
 @Composable
-private fun RoundBody(now: AppViewModel.Playing, language: String, view: RoundPlay.View, kept: Boolean?, onChoose: (Int) -> Unit,
-                      onType: (String) -> Unit, onNext: () -> Unit, onPlay: (String?) -> Unit, onClose: () -> Unit) {
+private fun RoundBody(now: AppViewModel.Playing, language: String, view: RoundPlay.View, kept: Boolean?, actions: Actions) {
     val round = now.play.round
+    val onClose = actions.onClose
+    val onPlay = actions.onPlay
     val motion = motionOn()
     Column(Modifier.fillMaxSize().background(PiyoTokens.bg).imePadding()) {
         Bar {
@@ -105,7 +111,7 @@ private fun RoundBody(now: AppViewModel.Playing, language: String, view: RoundPl
             )
         }
         if (view.finished) {
-            RoundEnd(view, round.items.size, kept, LocalCheering.current.badges, onClose)
+            RoundEnd(view, round.items.size, round.kind == "scene", kept, LocalCheering.current.badges, onClose)
             return@Column
         }
         Column(
@@ -130,16 +136,21 @@ private fun RoundBody(now: AppViewModel.Playing, language: String, view: RoundPl
             ) { shown ->
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     when (val item = round.items[shown.index]) {
-                        is Item.Choice -> ChoiceItem(item, shown, onChoose, onPlay)
-                        is Item.Cloze -> TypedItem(item, shown, language, onType, onPlay)
-                        is Item.Dictation -> TypedItem(item, shown, language, onType, onPlay)
+                        is Item.Choice -> ChoiceItem(item, shown, actions.onChoose, onPlay)
+                        is Item.Cloze -> TypedItem(item, shown, language, actions.onType, onPlay)
+                        is Item.Dictation -> TypedItem(item, shown, language, actions.onType, onPlay)
+                        is Item.Scene -> SceneItem(item, shown, who, actions.onSaid, onPlay)
                     }
                 }
             }
         }
         if (view.step == RoundPlay.Step.SHOWN) {
-            Column(Modifier.fillMaxWidth().background(PiyoTokens.frame).padding(16.dp)) {
-                PiyoButton(stringResource(if (view.index == round.items.lastIndex) R.string.finish else R.string.next), onNext, Modifier.fillMaxWidth(), main = true)
+            Row(Modifier.fillMaxWidth().background(PiyoTokens.frame).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (round.items[view.index] is Item.Scene) {
+                    PiyoButton(stringResource(R.string.try_again), actions.onTryAgain, Modifier.weight(1f))
+                }
+                PiyoButton(stringResource(if (view.index == round.items.lastIndex) R.string.finish else R.string.next), actions.onNext,
+                    Modifier.weight(1f), main = true)
             }
         }
     }
@@ -251,7 +262,7 @@ private fun TypedItem(item: Item, play: RoundPlay.View, language: String, onType
                 }
             }
         }
-        is Item.Choice -> Unit
+        is Item.Choice, is Item.Scene -> Unit
     }
     Verdict(play)
     HintWell(item, play)
@@ -290,6 +301,44 @@ private fun TypedItem(item: Item, play: RoundPlay.View, language: String, onType
     Translation(item, play)
 }
 
+/**
+ * A character's line, heard first: its text waits behind a ? (listen before reading). The learner answers out loud
+ * and says so; then the example replies, each to play, and the translation. Nothing is recorded.
+ */
+@Composable
+private fun SceneItem(item: Item.Scene, play: RoundPlay.View, who: String?, onSaid: () -> Unit, onPlay: (String?) -> Unit) {
+    val shown = play.step == RoundPlay.Step.SHOWN
+    var lineOpen by rememberSaveable { mutableStateOf(false) }
+    Slab {
+        who?.let { Text(it, color = PiyoTokens.accent, fontSize = 14.sp) }
+        if (shown || lineOpen) {
+            Text(item.line, color = PiyoTokens.ink, fontSize = 22.sp, lineHeight = 34.sp)
+        } else {
+            val show = stringResource(R.string.show_line)
+            PiyoButton("?", { lineOpen = true }, Modifier.semantics { contentDescription = show })
+        }
+        PiyoButton(stringResource(R.string.replay), { onPlay(item.audio) }, Modifier.fillMaxWidth())
+    }
+    item.prompt?.let { Text(it, color = PiyoTokens.ink, fontSize = 18.sp, lineHeight = 26.sp) }
+    if (!shown) {
+        val hint = item.hint
+        if (play.tries > 0 && hint != null) {
+            Well {
+                Text(stringResource(R.string.hint), color = PiyoTokens.accent, fontSize = 13.sp)
+                Text(hint, color = PiyoTokens.ink, fontSize = 16.sp, lineHeight = 24.sp)
+            }
+        }
+        Text(stringResource(R.string.say_it), color = PiyoTokens.inkDim, fontSize = 15.sp, lineHeight = 22.sp)
+        PiyoButton(stringResource(R.string.said_it), onSaid, Modifier.fillMaxWidth(), main = true)
+    } else {
+        Text(stringResource(R.string.scene_replies), color = PiyoTokens.inkDim, fontSize = 14.sp)
+        item.replies.forEach { reply ->
+            PiyoButton("▶ " + reply.text, { onPlay(reply.audio) }, Modifier.fillMaxWidth(), textAlign = TextAlign.Start)
+        }
+        Translation(item, play)
+    }
+}
+
 /** The line against what they typed: the same in ink, what they missed lit, what they added struck through. */
 private fun diffText(line: String, typed: String) = buildAnnotatedString {
     for (piece in Answer.diff(line, typed)) {
@@ -302,7 +351,7 @@ private fun diffText(line: String, typed: String) = buildAnnotatedString {
 }
 
 @Composable
-private fun RoundEnd(play: RoundPlay.View, items: Int, kept: Boolean?, badges: List<Badge>, onClose: () -> Unit) {
+private fun RoundEnd(play: RoundPlay.View, items: Int, scene: Boolean, kept: Boolean?, badges: List<Badge>, onClose: () -> Unit) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
@@ -312,7 +361,11 @@ private fun RoundEnd(play: RoundPlay.View, items: Int, kept: Boolean?, badges: L
         Slab {
             Text(stringResource(R.string.round_end), color = PiyoTokens.ink, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
             IrisSweep()
-            Text(stringResource(R.string.first_try, countUp(play.firstTry), items), color = PiyoTokens.ink, fontSize = 17.sp)
+            Text(
+                if (scene) stringResource(R.string.scenes_said, countUp(play.said), items)
+                else stringResource(R.string.first_try, countUp(play.firstTry), items),
+                color = PiyoTokens.ink, fontSize = 17.sp,
+            )
             if (badges.isNotEmpty()) {
                 Text(stringResource(R.string.badges_earned), color = PiyoTokens.inkDim, fontSize = 14.sp)
                 badges.forEachIndexed { i, badge -> EarnedBadge(badge, 450L + 250L * i) }

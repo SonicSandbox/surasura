@@ -13,8 +13,8 @@ import java.io.File
 class PackReaderTest {
     @get:Rule val tmp = TemporaryFolder()
 
-    private fun problem(json: String): String = try {
-        PackReader.parse(json, Fixtures.AUDIO)
+    private fun problem(json: String, audio: Set<String> = Fixtures.AUDIO): String = try {
+        PackReader.parse(json, audio)
         fail("expected a PackProblem"); ""
     } catch (e: PackProblem) {
         e.message!!
@@ -127,5 +127,28 @@ class PackReaderTest {
         } catch (e: PackProblem) {
             assertEquals(pack, store.current())
         }
+    }
+
+    @Test
+    fun aSceneIsReadWithItsLineAndReplies() {
+        val pack = PackReader.parse(Fixtures.SCENE_JSON, Fixtures.SCENE_AUDIO)
+        val round = pack.rounds.single()
+        assertEquals("scene", round.kind)
+        val scene = round.items[0] as Item.Scene
+        assertEquals("ねえ、引っ越しが大変なんだ。", scene.line)
+        assertEquals("audio/s1.mp3", scene.audio)
+        assertEquals("Offer to help.", scene.prompt)
+        assertEquals(listOf(Item.Reply("手伝おうか？", "audio/s1a.mp3"), Item.Reply("何か手伝えることある？", "audio/s1b.mp3")), scene.replies)
+        assertEquals(null, (round.items[1] as Item.Scene).prompt)
+    }
+
+    @Test
+    fun aSceneNeedsItsLineAudioAndOneToThreeVoicedReplies() {
+        fun broken(from: String, to: String) = problem(Fixtures.SCENE_JSON.replaceFirst(from, to), Fixtures.SCENE_AUDIO)
+        assertTrue(broken("\"audio\": \"audio/s1.mp3\",", "").contains("its audio is missing"))
+        assertTrue(broken("\"line\": \"ねえ、引っ越しが大変なんだ。\",", "").contains("its line is missing"))
+        assertTrue(broken("{\"text\": \"うん、運ぶね。\", \"audio\": \"audio/s2a.mp3\"}", "").contains("1 to 3 replies"))
+        assertTrue(broken("\"audio\": \"audio/s1b.mp3\"", "\"audio\": \"audio/nope.mp3\"").contains("isn't in the pack"))
+        assertTrue(broken("{\"text\": \"うん、運ぶね。\", ", "{").contains("each reply needs its text and audio"))
     }
 }

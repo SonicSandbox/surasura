@@ -399,7 +399,9 @@ def test_a_newer_undo_never_pushes_an_older_undos_let_go_back(world, monkeypatch
     settle()
     tray.undo_moved(writer.saved[0], "asked")           # (Ctrl+Z's ask; its undo never lands)
     import time
-    time.sleep(0.6)
+    (older,) = tray._back.values()
+    older[4] -= 0.6                                      # (asked 0.6 s before the next: its clock, not a wait)
+    tray._arm_back()
     tray.undo_moved(writer.saved[1], "asked")
     assert a.key in tray.keys() and b.key in tray.keys()
     began = time.monotonic()

@@ -365,7 +365,7 @@ def test_a_pressed_job_never_queues_behind_background_jobs_holding_every_slot(qa
     import gc
     from PyQt6.QtCore import QThreadPool
     from tests.qt.conftest import wait_until
-    pool = QThreadPool()
+    pool = QThreadPool(qapp)                        # (parented: deleted on the main thread after its test)
     pool.setMaxThreadCount(2)
     hold = threading.Event()
     running, pressed, queued = [], [], []
@@ -383,6 +383,7 @@ def test_a_pressed_job_never_queues_behind_background_jobs_holding_every_slot(qa
         hold.set()
     assert wait_until(lambda: queued == ["queued"], 5)
     assert pool.waitForDone(5000) and pool.maxThreadCount() == 2 and pool.activeThreadCount() == 0   # (given back)
+    pool.deleteLater()
 
 
 def test_press_run_hands_its_work_to_the_pool_as_a_press(qapp, monkeypatch):

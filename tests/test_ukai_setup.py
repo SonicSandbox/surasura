@@ -87,6 +87,52 @@ def test_the_learner_build_has_its_licence_no_probe_no_debug_and_no_name_the_bro
         assert "probe:start" not in f.read()
 
 
+def test_the_vendored_manifest_carries_its_build_so_the_browser_sees_each_vendoring_as_a_new_version():
+    """UKAI-STALE (3.0.28.1, Sonic's laptop): the files on disk were new but the manifest still said 0.2.0, so Chrome
+    kept running the old worker. Each vendoring stamps the ukai commit's count as the version's fourth part: a later
+    commit is always a higher version, and hello's `ukai_build` is that version."""
+    with open(os.path.join(VENDOR, "ukai", "manifest.json"), encoding="utf-8") as f:
+        version = json.load(f)["version"]
+    parts = version.split(".")
+    assert len(parts) == 4 and all(p.isdigit() and int(p) <= 65535 for p in parts), version
+
+
+@pytest.mark.parametrize("raw, build, want", [
+    (b'{\n  "version": "0.2.0",\n  "name": "x"\n}\n', 431, b'{\n  "version": "0.2.0.431",\n  "name": "x"\n}\n'),
+    (b'{"version":"1.4","key":"k"}', 7, b'{"version":"1.4.7","key":"k"}'),
+    (b'{"version_name": "0.2.0", "version": "0.2.0"}', 9, b'{"version_name": "0.2.0", "version": "0.2.0.9"}'),
+])
+def test_the_stamp_changes_the_version_alone_byte_for_byte(raw, build, want):
+    assert vendor_ukai.stamp(raw, build) == want
+
+
+@pytest.mark.parametrize("raw, build", [
+    (b'{"version": "0.2.0.9"}', 431),                   # (stamped already: four parts is Chrome's most)
+    (b'{"version": "0.2.0"}', 65536),                   # (a part over Chrome's 65535)
+    (b'{"version": "65536.0.0"}', 3),                   # (the manifest's own part over it: never a version Chrome takes)
+    (b'{"version": "0.2.0"}', -1),
+    (b'{"version": "v0.2"}', 3),
+    (b'{"name": "no version"}', 3),
+    (b'{"version": "0.2.0", "x": {"version": "0.2.0"}}', 3),   # (two: never a guess which is the manifest's)
+])
+def test_the_stamp_refuses_a_version_it_cant_make_a_higher_one_of(raw, build):
+    with pytest.raises(SystemExit):
+        vendor_ukai.stamp(raw, build)
+
+
+@pytest.mark.parametrize("shallow", ["true", ""])
+def test_a_shallow_clone_is_refused_before_anything_is_staged(monkeypatch, shallow):
+    """A shallow clone's commit count is its depth (0.2.0.1 after 0.2.0.163): a lower version, so a browser running the
+    older build would never reload it (UKAI-STALE review). Refused before anything is staged; an answer git didn't
+    give (an old git: no `--is-shallow-repository`) is refused too."""
+    head = "6a6e56dd" + "0" * 32
+    answers = {("rev-parse", "HEAD"): head, ("status", "--porcelain"): "", ("rev-parse", "--is-shallow-repository"): shallow}
+    monkeypatch.setattr(vendor_ukai, "_git", lambda checkout, *a: answers[a])
+    monkeypatch.setattr(vendor_ukai, "stage", lambda *a: pytest.fail("nothing is staged"))
+    with pytest.raises(SystemExit, match="shallow"):
+        vendor_ukai.main(["ukai-checkout", "--commit", head[:7]])
+
+
 def test_the_vendoring_script_refuses_a_name_the_browser_refuses(tmp_path):
     with pytest.raises(SystemExit):
         vendor_ukai.write({"_metadata/x.json": b"{}"}, {}, out=str(tmp_path / "ukai"),

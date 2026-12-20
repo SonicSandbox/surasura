@@ -4104,9 +4104,11 @@ class ShellWindow(QMainWindow):
                              youtube=self.bridge.run_ukai_youtube,
                              arrivals=lambda: getattr(self, "arrival_numbers", None),    # (UKAI-YT-AUTO-5)
                              change=getattr(services.settings, "set_if", None),   # Ukai's changes (UKAI-SYNC-2WAY)
-                             services=lambda: services)     # ✓ Known from Ukai's words (FRICTION-UKAI)
+                             services=lambda: services,     # ✓ Known from Ukai's words (FRICTION-UKAI)
+                             finished=self.bridge.run_ukai_finished)    # a video finished (UKAI-WATCH-FIRST)
         self.bridge.ukai_asked.connect(self._ukai_allow, Qt.ConnectionType.QueuedConnection)
         self.bridge.ukai_youtube.connect(self._ukai_youtube, Qt.ConnectionType.QueuedConnection)
+        self.bridge.ukai_finished.connect(self._ukai_finished, Qt.ConnectionType.QueuedConnection)
         self.ukai_pairing = ukai_pairing.Pairing(ask=self.bridge.ask_ukai, changed=self.bridge.ukai_changed)
         return self.ukai_pairing.extension(routes)
 
@@ -4135,6 +4137,11 @@ class ShellWindow(QMainWindow):
         """Ukai's YouTube links (UKAI-S3), on this window's thread: the downloader runs them (`modules/ukai/qt_youtube`)."""
         from modules.ukai import qt_youtube
         qt_youtube.run(self, *job)
+
+    def _ukai_finished(self, job):
+        """Ukai saw a video finished (UKAI-WATCH-FIRST), on this window's thread: its commands, toast and Undo."""
+        from modules.ukai import qt_youtube
+        qt_youtube.finished(self, job)
 
     # --- Kotoba-K: Known / Ignore on the word card ----------------------------------------------------------------- #
     def _card_mark(self, marks):

@@ -55,7 +55,6 @@ UKAI_STEPS = ("Paste <b>{page}</b> in the address bar",
               "Paste Ukai's folder (⎘ Folder), then <b>Select Folder</b>",
               "🧩 → 📌 pin 鵜 Ukai")
 UKAI_STEPS_NO_BROWSER = "Needs Chrome or Edge."
-UKAI_STEPS_AFTER = "After a Surasura update: restart the browser."
 HATO_CONNECTED = "hato {version} is connected"
 HATO_CONNECTED_PLAIN = "hato is connected"
 HATO_NOT_CONNECTED = {                       # `tools_found.open_hato` / `hato_seen`'s why -> the bar's words
@@ -691,6 +690,11 @@ ROWS = {
                                  "Never one you added, moved or mined. 0: never.",
                                  "Minutes: a shorter watch takes the video out again",
                                  "ukai youtube short watch minutes remove trash two 2 minute rule"),
+    "ukai_watch_first": ("✓ Done with a video you studied? Its cards first",
+                         "When you watch a video you opened with ▶ Study this now to its end, Surasura marks it ✓ Done "
+                         "and puts its cards first in Anki. Undo in Surasura.",
+                         "▶-studied video ends → ✓ Done, its cards first",
+                         "ukai watch first finished studied study this now cards first pin anki done end"),
     "practice_ai": ("Practice with your AI",
                     "Your AI quizzes you. What it's told goes to that AI's company.",
                     "Copy the setup, paste it to your AI. Try a short story.",
@@ -1400,6 +1404,9 @@ ROWS.update({
     "journey_word_size": ("Word size", "", "How big the word is on your journey", "word size text font big small"),
     "journey_sentence_size": ("Sentence size", "", "How big the sentences are on your journey",
                               "sentence size text font big small"),
+    "journey_meaning_size": ("Meaning size", "", "How big a word's meanings are on your journey",
+                             "meaning meanings definition definitions english dictionary size text font big small "
+                             "bigger eyes zoom"),
     "journey_theme": ("The page's theme", "", "Your journey's look: Night or Light",
                       "theme look night light dark journey page"),
     "journey_keys": ("Keys", "One key of your own: the page's ⚙ › Keys", "The keys your journey answers to",
@@ -1418,6 +1425,7 @@ OPTIONS.update({
     "journey_source": {"icon": "Icon", "full": "Icon + name", "hover": "Only on hover"},
     "journey_word_size": _SIZES,
     "journey_sentence_size": _SIZES,
+    "journey_meaning_size": {n: f"{n} %" for n in (90, 100, 115, 130, 150, 175, 200)},   # J.MEANING_SIZES (a test)
     "journey_theme": {"Dark Flow": "Night", "Modern Light": "Light"},
     "journey_keys": {"qwerty": "QWERTY", "dvorak": "Dvorak"},
     "journey_focus_desk": {"keep": "Keep the meaning column", "hide": "Hide it"},

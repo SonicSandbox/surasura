@@ -554,6 +554,15 @@ def test_the_short_watch_keeps_a_long_watch_an_ended_one_and_everything_while_of
         assert lib.store.item(item) is not None and _trash(lib) == []
 
 
+def test_a_video_he_studied_with_study_this_now_is_never_the_short_watchs(lib):
+    # UKAI-WATCH-FIRST (v13): ▶ Study this now is acting on it — 30 s, then off to watch it later, kept
+    item = _land(lib)
+    status, got = _ask(lib, "POST", "/v1/youtube/watched", {"schema": 1, "video": VIDEO, "seconds": 30,
+                                                           "ended": False, "studied": True})
+    assert (status, got) == (200, {"ok": True, "removed": False, "why": youtube.KEPT_STUDIED})
+    assert lib.store.item(item) is not None and _trash(lib) == []
+
+
 def test_a_video_he_added_himself_is_never_removed_however_short(lib):
     item = _land(lib, auto=False)
     assert _watched(lib, 5) == (200, {"ok": True, "removed": False, "why": youtube.KEPT_YOURS})

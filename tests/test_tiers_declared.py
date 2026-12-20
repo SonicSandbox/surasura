@@ -330,6 +330,34 @@ def test_a_raw_thread_started_from_an_undeclared_app_site_fails_the_reconciler(s
     assert [v[1] for v in got] == ["app/sneaky_fixture.py:sneaky"]
 
 
+def test_a_fake_put_in_threads_name_while_the_count_runs_keeps_its_own_start(monkeypatch):
+    """(s2, GitHub's run at ce0d54af: 15 reds) A test that puts a fake in `threading.Thread`'s name (connect session
+    window's `Now`, telemetry's `_Inline`, the full swap's `_Now`) has it undone only after the conftest's count ends.
+    The count wrote the real start back through the name, onto the fake: the next test's `Now().start()` reached
+    the real Thread's (no `_bootstrap`), and the real class kept the count's wrapper, wrapped again each test (one
+    start, three violations). The count puts back the class it patched."""
+    from tests import tiers_reconcile
+
+    class Fake:
+        def __init__(self, target=None, daemon=None):
+            self.target = target
+
+        def start(self):
+            self.target()
+
+    own = dict(Fake.__dict__)
+    before = (threading.Thread.__init__, threading.Thread.start)
+    monkeypatch.setattr(tiers_reconcile, "_depth", [0])          # (as the conftest's own count: the outermost)
+    with pytest.MonkeyPatch.context() as mp:
+        with tiers_reconcile.counting():
+            mp.setattr(threading, "Thread", Fake)                # the test's fake, undone after the count ends
+        assert dict(Fake.__dict__) == own
+    assert (threading.Thread.__init__, threading.Thread.start) == before
+    ran = []
+    Fake(target=lambda: ran.append(1)).start()
+    assert ran == [1]
+
+
 # --- the review's rows (s1: its three lenses) ------------------------------------------------------------------- #
 def test_two_starters_raising_in_one_schedule_still_start_the_third(strict):
     """(i, review F1) The first failed start's `_end` runs the next schedule, which raises for the second: kept, and

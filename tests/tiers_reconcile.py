@@ -20,6 +20,7 @@ _ROOT = os.path.normcase(tier_sites.ROOT) + os.sep
 _SCANNED = tuple(s if s.endswith(".py") else s + "/" for s in tier_sites.SCANNED)
 LISTED = frozenset((path, func) for path, func, kind, _callee, _target in PENDING if kind in ("thread", "queue"))
 _depth = [0]
+_THREAD = threading.Thread     # the real class, at import (before any test can put a fake in its name)
 _STEPS = ("<locals>", "<lambda>", "<listcomp>", "<dictcomp>", "<setcomp>", "<genexpr>")
 
 
@@ -48,7 +49,11 @@ def counting():
     if _depth[0]:
         yield
         return
-    init, start = threading.Thread.__init__, threading.Thread.start
+    # The one real class, kept: a test may put a fake in its name (`monkeypatch.setattr(threading, "Thread", Now)`)
+    # and undo it only after this ends — written back through the name, the real start would land on the fake
+    # (HIER-DECLARE s2: GitHub's run, test_connect_session_window's `Now`, test_telemetry_url's `_Inline`)
+    cls = _THREAD
+    init, start = cls.__init__, cls.start
 
     def made(self, *args, **kwargs):
         init(self, *args, **kwargs)
@@ -65,10 +70,10 @@ def counting():
                                   f"{site[0]}:{site[1]}")
         return start(self)
 
-    threading.Thread.__init__, threading.Thread.start = made, started
+    cls.__init__, cls.start = made, started
     _depth[0] += 1
     try:
         yield
     finally:
         _depth[0] -= 1
-        threading.Thread.__init__, threading.Thread.start = init, start
+        cls.__init__, cls.start = init, start

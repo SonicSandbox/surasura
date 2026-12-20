@@ -1734,6 +1734,7 @@ class _Duties:
         self.update_state = self.generate_state = self.auto_state = None
         self.notice = self.junban_said = self.updated_said = None      # the lines toasted once (IK-23)
         self.payoff_said = None             # the review loop's last *From your phone* toasted (its sync, once)
+        self.withdrawn_said = None          # the rows-follow-their-card pass toasted (once)
         self.update_unseen = ()             # the update's failures not looked at yet (the bar's line: HR-23)
         self.update_applies = False         # W31A-1: the update chip has something to say (it then holds the slot)
         self.paints = {}                    # control -> how many times it was repainted (S19)
@@ -4425,6 +4426,10 @@ class ShellWindow(QMainWindow):
         if payoff and payoff != d.payoff_said:             # the review loop's *From your phone*, once a sync
             d.payoff_said = payoff
             self._show_payoff(payoff)
+        withdrawn = getattr(state, "withdrawn", None)
+        if withdrawn and withdrawn != d.withdrawn_said:     # the one-time pass's rows taken back, once
+            d.withdrawn_said = withdrawn
+            self._show_withdrawn(withdrawn)
         known = getattr(state, "known", None)
         self._known_road()
         if d.known.set_known(known, strings.BAR_KNOWN_TIP):     # W3.1a: the known corner (repainted on a change only)
@@ -4656,6 +4661,24 @@ class ShellWindow(QMainWindow):
             automation.undo_payoff(language, sync_id, then=self._payoff_relay.call)
         self.toasts.show(strings.LOOP_PAYOFF.format(known=known, swap=swap, ignored=ignored),
                          undo=undo if automation is not None else None, tip=strings.LOOP_PAYOFF_TIP)
+
+    def _show_withdrawn(self, withdrawn):
+        """The one-time pass of rows following their card (KNOWN-COUNT): *↩ N known rows taken back* with *Undo* —
+        those rows put back and kept, on the automation's worker, its answer said in a toast. Another language's: not
+        shown here."""
+        language, at, n = withdrawn
+        automation = self.services.automation
+        if language != self.language:
+            return
+        if getattr(self, "_withdrawn_relay", None) is None:
+            self._withdrawn_relay = bridge.Relay(self)
+            self._withdrawn_relay.said.connect(
+                lambda back: self.toasts.show(strings.WITHDRAWN_UNDONE if back else strings.WITHDRAWN_UNDO_FAILED))
+
+        def undo():
+            automation.undo_withdrawn(language, at, then=self._withdrawn_relay.call)
+        self.toasts.show(strings.WITHDRAWN_PASS.format(n=n), undo=undo if automation is not None else None,
+                         tip=strings.WITHDRAWN_PASS_TIP)
 
     def _job_cause(self, kind):
         """The newest `kind` job's cause in the registry (help cards §5.2: a toast reads its job's record, never a copy

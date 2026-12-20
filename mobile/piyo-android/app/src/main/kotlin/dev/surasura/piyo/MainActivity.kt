@@ -31,6 +31,8 @@ import dev.surasura.piyo.ui.HomeScreen
 import dev.surasura.piyo.ui.LinkAsk
 import dev.surasura.piyo.ui.LinkState
 import dev.surasura.piyo.ui.LinkTyping
+import dev.surasura.piyo.ui.ChatScreen
+import dev.surasura.piyo.ui.ChatState
 import dev.surasura.piyo.ui.TutorHelp
 import dev.surasura.piyo.ui.TutorScreen
 import dev.surasura.piyo.ui.TutorState
@@ -64,7 +66,7 @@ class MainActivity : ComponentActivity() {
                         RoundScreen(playing, model.pack?.language ?: "ja", view, model.kept,
                             Cheering(model.cheer, model.cheers, model.badges), model::choose, model::type, model::said, model::tryAgain, model::next,
                             model::playAudio, model::leaveRound,
-                            if (model.tutorReady) TutorHelp(model.tutor.model, model.help, model::askWhy, model::askJudge, model::askHint) else null)
+                            if (model.tutorReady) TutorHelp(model.tutor.model, model.help, model::askWhy, model::askJudge, model::askHint, model::startChat) else null)
                     } else {
                         HomeScreen(
                             pack = model.pack,
@@ -97,6 +99,23 @@ class MainActivity : ComponentActivity() {
                     model.offered?.let {
                         BackHandler { model.refuseLink() }
                         LinkAsk(it, model::acceptLink, model::refuseLink)
+                    }
+                    model.chat?.let { session ->
+                        val round = model.playing?.play?.round
+                        BackHandler { model.leaveChat() }
+                        ChatScreen(ChatState(
+                            name = round?.speaker?.name ?: round?.speaker?.role ?: "",
+                            language = model.pack?.language ?: "ja",
+                            lines = model.chatLines,
+                            coming = model.chatComing,
+                            canSend = session.canSend(),
+                            problem = model.chatProblem,
+                            voice = model.voiceReady,
+                            model = model.tutor.model,
+                            onSend = model::sendChat,
+                            onSay = model::sayChat,
+                            onLeave = model::leaveChat,
+                        ))
                     }
                     if (model.tutorOpen) {
                         BackHandler { model.tutorOpen = false }

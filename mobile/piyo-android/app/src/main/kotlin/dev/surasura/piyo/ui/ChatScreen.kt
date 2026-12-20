@@ -1,0 +1,148 @@
+package dev.surasura.piyo.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.surasura.piyo.R
+import dev.surasura.piyo.record.ChatLineJson
+import dev.surasura.piyo.tutor.ChatSession
+import dev.surasura.piyo.tutor.TutorModel
+import dev.surasura.piyo.tutor.TutorProblem
+
+/** The chat as the screen shows it. */
+class ChatState(
+    val name: String,
+    val language: String,
+    val lines: List<ChatLineJson>,
+    /** The character's reply so far, while it comes in. */
+    val coming: String?,
+    val canSend: Boolean,
+    val problem: TutorProblem?,
+    val voice: Boolean?,
+    val model: TutorModel,
+    val onSend: (String) -> Unit,
+    val onSay: (String) -> Unit,
+    val onLeave: () -> Unit,
+)
+
+/** Keep talking: typed lines, the character's replies read aloud, Send only by its button. */
+@Composable
+fun ChatScreen(state: ChatState) {
+    var text by rememberSaveable { mutableStateOf("") }
+    val list = rememberLazyListState()
+    val count = state.lines.size + (if (state.coming != null) 1 else 0)
+    LaunchedEffect(count, state.coming) { if (count > 0) list.animateScrollToItem(count - 1) }
+    Column(Modifier.fillMaxSize().background(PiyoTokens.bg).imePadding()) {
+        Bar {
+            Text(stringResource(R.string.chat_title, state.name), color = PiyoTokens.ink, fontSize = 18.sp,
+                modifier = Modifier.weight(1f))
+            AiMark(state.model)
+        }
+        if (state.voice == false) {
+            Text(stringResource(R.string.chat_no_voice, stringResource(
+                if (state.language == "zh") R.string.language_zh else R.string.language_ja)),
+                color = PiyoTokens.warn, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(16.dp))
+        }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(state.lines) { line -> ChatLine(line, state) }
+            state.coming?.let { coming ->
+                item { ChatLine(ChatLineJson(ChatSession.CHARACTER, coming.ifEmpty { "…" }), state, playable = false) }
+            }
+            state.problem?.let { item { Text(stringResource(it.text), color = PiyoTokens.warn, fontSize = 14.sp) } }
+        }
+        Column(Modifier.fillMaxWidth().background(PiyoTokens.frame).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (state.canSend) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(PiyoTokens.cut, BUTTON_SHAPE)
+                        .border(1.dp, PiyoTokens.lineHi, BUTTON_SHAPE)
+                        .padding(14.dp),
+                ) {
+                    if (text.isEmpty()) Text(stringResource(R.string.chat_field), color = PiyoTokens.inkFaint, fontSize = 17.sp)
+                    BasicTextField(
+                        value = text,
+                        onValueChange = { text = it },
+                        textStyle = TextStyle(color = PiyoTokens.ink, fontSize = 17.sp, lineHeight = 26.sp),
+                        cursorBrush = SolidColor(PiyoTokens.accent),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.None),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PiyoButton(stringResource(R.string.done), state.onLeave, Modifier.weight(1f))
+                    PiyoButton(stringResource(R.string.chat_send), { state.onSend(text); text = "" }, Modifier.weight(1f),
+                        enabled = text.isNotBlank() && state.coming == null, main = true)
+                }
+            } else {
+                PiyoButton(stringResource(R.string.done), state.onLeave, Modifier.fillMaxWidth(), main = true)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatLine(line: ChatLineJson, state: ChatState, playable: Boolean = true) {
+    val mine = line.who == ChatSession.LEARNER
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
+        verticalAlignment = Alignment.Top) {
+        if (!mine && playable && state.voice == true) {
+            val play = stringResource(R.string.chat_play)
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button) { state.onSay(line.text) }
+                    .semantics { contentDescription = play },
+                contentAlignment = Alignment.Center,
+            ) { Text("▶", color = PiyoTokens.accent, fontSize = 16.sp) }
+        }
+        Column(
+            Modifier
+                .background(if (mine) PiyoTokens.raised else PiyoTokens.slab, BUTTON_SHAPE)
+                .border(1.dp, PiyoTokens.line, BUTTON_SHAPE)
+                .padding(12.dp),
+        ) {
+            Text(line.text, color = PiyoTokens.ink, fontSize = 18.sp, lineHeight = 27.sp)
+            line.correction?.let {
+                Text(stringResource(R.string.chat_correction, it), color = PiyoTokens.warn, fontSize = 15.sp, lineHeight = 22.sp)
+            }
+        }
+    }
+}

@@ -124,4 +124,13 @@
     <string name="verdict_also_right">Also right</string>
     <string name="verdict_close">Close</string>
     <string name="verdict_wrong">Wrong</string>
+    <string name="chat_start">Keep talking with %1$s</string>
+    <string name="chat_title">Talking with %1$s</string>
+    <string name="chat_field">Type your line</string>
+    <string name="chat_send">Send</string>
+    <string name="chat_play">Play the line</string>
+    <string name="chat_correction">Better: %1$s</string>
+    <string name="chat_no_voice">No %1$s voice on this phone: add one in Settings → Text-to-speech.</string>
+    <string name="language_ja">Japanese</string>
+    <string name="language_zh">Chinese</string>
 </resources>

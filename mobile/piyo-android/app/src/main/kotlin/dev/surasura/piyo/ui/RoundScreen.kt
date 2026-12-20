@@ -81,7 +81,8 @@ fun RoundScreen(now: AppViewModel.Playing, language: String, view: RoundPlay.Vie
 }
 
 /** The tutor on the round screen: null when it is off or has no key. */
-class TutorHelp(val model: TutorModel, val help: Help?, val onWhy: () -> Unit, val onJudge: () -> Unit, val onHint: () -> Unit)
+class TutorHelp(val model: TutorModel, val help: Help?, val onWhy: () -> Unit, val onJudge: () -> Unit, val onHint: () -> Unit,
+                val onChat: () -> Unit)
 
 /** The answer's cheer and the round's badges, as the view model keeps them. */
 data class Cheering(val cheer: Cheer?, val count: Int, val badges: List<Badge>)
@@ -161,6 +162,10 @@ private fun RoundBody(now: AppViewModel.Playing, language: String, view: RoundPl
             Row(Modifier.fillMaxWidth().background(PiyoTokens.frame).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (round.items[view.index] is Item.Scene) {
                     PiyoButton(stringResource(R.string.try_again), actions.onTryAgain, Modifier.weight(1f))
+                }
+                if (tutor != null && round.items[view.index] is Item.Scene && view.index == round.items.lastIndex) {
+                    PiyoButton(stringResource(R.string.chat_start, round.speaker?.name ?: round.speaker?.role ?: ""),
+                        tutor.onChat, Modifier.weight(1f))
                 }
                 PiyoButton(stringResource(if (view.index == round.items.lastIndex) R.string.finish else R.string.next), actions.onNext,
                     Modifier.weight(1f), main = true)

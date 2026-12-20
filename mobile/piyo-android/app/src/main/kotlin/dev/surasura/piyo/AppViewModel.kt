@@ -34,7 +34,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import dev.surasura.piyo.audio.Voice
 import dev.surasura.piyo.record.AiNoteJson
+import dev.surasura.piyo.record.ChatLineJson
+import dev.surasura.piyo.tutor.ChatSession
+import dev.surasura.piyo.tutor.TutorProblem
 import dev.surasura.piyo.tutor.Ask
 import dev.surasura.piyo.tutor.Helpers
 import dev.surasura.piyo.tutor.KeyVault
@@ -131,7 +135,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     class Playing(val play: RoundPlay, val started: String, val practiceOnly: Boolean) {
         /** What the tutor said in this round, kept with its results. */
         val ai = mutableListOf<AiNoteJson>()
+        /** The typed chat after a scene's last line, kept with its results. */
+        var chat: List<ChatLineJson> = emptyList()
     }
+
+    /** Keep talking: the chat with the scene's character, while it is open. */
+    var chat by mutableStateOf<ChatSession?>(null)
+        private set
+    /** The character's reply while it comes in, and what stopped the last one. */
+    var chatComing by mutableStateOf<String?>(null)
+        private set
+    var chatProblem by mutableStateOf<TutorProblem?>(null)
+        private set
+    /** Bumps on every chat change, so the screen redraws. */
+    var chatLines by mutableStateOf<List<ChatLineJson>>(emptyList())
+        private set
+    var voice: Voice? = null
+        private set
+    var voiceReady by mutableStateOf<Boolean?>(null)
+        private set
+    private var chatting: Job? = null
 
     /** What a helper is saying on the current item, and the call behind it. */
     var help by mutableStateOf<Help?>(null)
@@ -428,6 +451,70 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Opens Keep talking after the scene's last line. */
+    fun startChat() {
+        val current = pack ?: return
+        if (playing == null || !tutorReady) return
+        stopHelp()
+        player.stop()
+        chat = ChatSession()
+        chatLines = emptyList()
+        chatComing = null
+        chatProblem = null
+        val spoken = Voice(getApplication(), current.language)
+        voice = spoken
+        voiceReady = null
+        viewModelScope.launch { spoken.ready.collect { voiceReady = it } }
+    }
+
+    fun sendChat(text: String) {
+        val session = chat ?: return
+        val now = playing ?: return
+        val current = pack ?: return
+        val client = tutorClient() ?: return
+        if (chatComing != null || !session.learner(text)) return
+        chatLines = session.lines
+        chatProblem = null
+        chatComing = ""
+        val asked = Prompts.chat(current, now.play.round, session.lines, session.last)
+        chatting = viewModelScope.launch {
+            var reply = ""
+            try {
+                client.stream(asked, 400, chat = true).collect {
+                    reply = it
+                    chatComing = it
+                }
+            } catch (e: TutorException) {
+                chatProblem = e.problem
+            } finally {
+                if (reply.isNotBlank()) {
+                    val (line, correction) = ChatSession.split(reply, Prompts.correctionMark(current))
+                    session.character(line, correction)
+                    chatLines = session.lines
+                    voice?.say(line)
+                }
+                chatComing = null
+            }
+        }
+    }
+
+    fun sayChat(text: String) {
+        voice?.say(text)
+    }
+
+    /** Leaves the chat: the scene round ends and is kept with the chat. */
+    fun leaveChat() {
+        val session = chat ?: return
+        chatting?.cancel()
+        voice?.close()
+        voice = null
+        chat = null
+        chatComing = null
+        val now = playing ?: return
+        now.chat = session.lines
+        if (now.play.step == RoundPlay.Step.SHOWN && now.play.isLast) next()
+    }
+
     private fun ask(helper: String, call: suspend (TutorClient, Pack, Playing, Item) -> Unit) {
         val now = playing ?: return
         val current = pack ?: return
@@ -498,7 +585,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun keep(now: Playing) {
         val current = pack ?: return
         val round = Keep.round(now.play, current, now.started, now(), now.practiceOnly, now.play.finished,
-            now.ai.toList(), emptyList(), "phone-" + UUID.randomUUID())
+            now.ai.toList(), now.chat, "phone-" + UUID.randomUUID())
         if (round == null || round.practice) {
             kept = false
             if (round == null) return

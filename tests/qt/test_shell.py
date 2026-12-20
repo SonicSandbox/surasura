@@ -409,9 +409,10 @@ def test_the_window_process_tells_its_background_when_the_window_rests(qapp):
         assert len(shell._IDLE_WIRED) == 1
         QTimer.singleShot(0, lambda: seen.append((window_idle.idle(), sys.getswitchinterval())))
         assert wait_until(lambda: seen, 5)                      # the slot ran (waited for: tests/FLAKES.md)
-        # Mado-SP: inside the stretch Python's lock comes back to the window at once; at rest, every millisecond
-        assert seen == [(False, pytest.approx(0.00025))]
-        assert shell.AWAKE_SWITCH_INTERVAL_S < shell.SWITCH_INTERVAL_S
+        # Mado-SP: inside the stretch Python's lock comes back to the window at once (on Windows every millisecond
+        # still: PERF-LOCATE, the next test); at rest, every millisecond
+        assert seen == [(False, pytest.approx(shell.AWAKE_SWITCH_INTERVAL_S))]
+        assert shell.AWAKE_SWITCH_INTERVAL_S <= shell.SWITCH_INTERVAL_S
     finally:
         shell.unwire_idle()                                     # (its rest: every millisecond again)
         rested = sys.getswitchinterval()
@@ -421,6 +422,35 @@ def test_the_window_process_tells_its_background_when_the_window_rests(qapp):
     window_idle.busy()                                          # unwired: the window's process changes it no more
     window_idle.rest()
     assert sys.getswitchinterval() == pytest.approx(before)
+
+
+def test_on_windows_the_awake_window_never_hands_pythons_lock_over_finer_than_a_millisecond(qapp):
+    """PERF-LOCATE (2026-12-19, PERF-PROBE's row 0; Sonic's laptop #6GX059, 1–5.8 s holds): Windows' Python rounds a
+    wait under 1 ms down to 0 ms, so at the window's old awake hand-over (0.25 ms) every thread waiting for the lock —
+    the idle ones too, each time a timed wait of theirs ends — asked for it at every turn. On a 2-core share they took
+    the cores from the window's thread, its stretch never ended, it never rested, and the fine hand-over stayed: a tab
+    shown held the window 6–21 s, at 1 ms 0.1–0.2 s. So inside a stretch on Windows it is never finer than at rest
+    (elsewhere a sub-millisecond wait is a real one: the fine hand-over stays)."""
+    from PyQt6.QtCore import QTimer
+    import sys
+    from app.services import window_idle
+    seen = []
+    before = sys.getswitchinterval()
+    try:
+        sys.setswitchinterval(0.005)                            # (Python's own: the wiring must set it, not find it)
+        shell.wire_idle()
+        assert len(shell._IDLE_WIRED) == 1
+        QTimer.singleShot(0, lambda: seen.append((window_idle.idle(), sys.getswitchinterval())))
+        assert wait_until(lambda: seen, 5)                      # inside the slot's stretch (waited for: tests/FLAKES.md)
+    finally:
+        shell.unwire_idle()
+        sys.setswitchinterval(before)
+    awake, interval = seen[0]
+    assert awake is False                                       # the window was told it woke: this is the awake one
+    if sys.platform == "win32":
+        assert interval == pytest.approx(0.001) == shell.SWITCH_INTERVAL_S
+    else:
+        assert interval == pytest.approx(0.00025)
 
 
 def test_quitting_flushes_settings_and_tells_the_jobs(qapp, monkeypatch):

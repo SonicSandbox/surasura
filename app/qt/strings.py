@@ -399,9 +399,11 @@ UPDATE_MARK_WAIT_TIP = "v{version} is downloaded; waiting for running jobs.\n•
 UPDATE_MARK_HANDING_TIP = "Surasura closes, the update installs, and Surasura opens again by itself"
 UPDATE_SHEET_TITLE = "Surasura v{version}"
 UPDATE_SHEET_CRITICAL = "Surasura v{version}: an important update"
-# BETA-CHANNEL's 🔥 preview chip in the header (OPEN 62 d; its look PROVISIONAL)
-PREVIEW_CHIP = "🔥 .{n}"
-PREVIEW_CHIP_TIP = "🔥 Preview v{version}: ahead of the next release.\n• What's new: the ✦."
+# A preview build's mark on the name's line (BETA-CHANNEL; CARD-BUILD, Sonic 12-19: the red gem, `frame.PreviewGem`,
+# in place of the 🔥 chip): its number after the gem, the version in its hover
+PREVIEW_GEM = ".{n}"
+PREVIEW_GEM_TIP = "Preview v{version}: ahead of the next release.\n• What's new: the ✦."
+PREVIEW_GEM_NAME = "Preview .{n}"
 # BETA-CHANNEL's ↩ Back (the update's own path, no download: this version's files are checked first)
 UPDATE_BACK_TITLE = "↩ Back to Surasura v{version}"
 UPDATE_BACK_LINE = "Getting v{version} ready… {pct} %"
@@ -439,8 +441,9 @@ NEEDS_UPDATE_TITLE = "Install the update"
 NEEDS_UPDATE_LINE = "Surasura v{version} is ready to install"
 NEEDS_UPDATE_FAILED_TITLE = "The update didn't finish"
 UPDATED = "Updated to v{version} ✓"
-# BETA-AUTO: the start after a 🔥 preview went in by itself at the close (PROVISIONAL: OPEN 71's words)
-PREVIEW_UPDATED = "🔥 .{n} — what's new"
+# BETA-AUTO: the start after a preview went in by itself at the close (PROVISIONAL: OPEN 71's words; CARD-BUILD: the
+# gem stays in the header, so the words say *Preview*, Sonic 12-19)
+PREVIEW_UPDATED = "Preview .{n} — what's new"
 PREVIEW_UPDATED_OPEN = "What's new"
 PREVIEW_UPDATED_TIP = "Each line's Show me takes you there."
 PREVIEW_UPDATED_BACK = "↩ Back to {version}"

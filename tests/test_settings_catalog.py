@@ -1237,6 +1237,16 @@ def test_the_moved_rows_are_found_by_search_under_their_old_and_new_words(query,
     assert "connect_card_pace" not in catalog.find("clips", settings, "ja", EVERYTHING)
 
 
+@pytest.mark.parametrize("language", ["ja", "zh"])
+@pytest.mark.parametrize("query", ["card type", "audio card", "sentence card", "front"])
+def test_the_card_front_switch_is_found_through_its_chapter_with_no_row_of_its_own(query, language):
+    """CARD-BUILD (CARD-PICK 1 A): *front* is a switch under the card, no row of its own — its words find the Card
+    chapter (through *Surasura adds*), and the chapter brings its card, the switch under it."""
+    settings = dict(CONNECT_ON, enable_junban=True)
+    found = catalog.find(query, settings, language, EVERYTHING | {"card_types"})
+    assert "card_type" not in catalog.ROW
+    assert catalog.CARD_ADDS in found and "card_picture" in found, (query, found)
+
 # S2 (the Settings revamp, BUILD-PLAN register § Left): each chapter's rows in sight — the rest in its fold
 IN_SIGHT = {
     "know": ("anki_connection", "known_road", "anki_decks", "known_import"),
@@ -1246,7 +1256,7 @@ IN_SIGHT = {
     "line": ("connect_sentence_dial",),
     "length": ("sentence_length", "max_chars"),
     "spoil": ("spoilers", "keep_watched"),
-    "card": ("card_type", "card_adds", "junban_backfill_replace", "junban_auto_backfill"),     # 66 a: *front* first
+    "card": ("card_adds", "junban_backfill_replace", "junban_auto_backfill"),     # CARD-BUILD: *front* is under the card
     # S10: Ahead's three starts are its picture; the line, Pre-studied's switch and the cap they write sit in the fold
     "ahead": ("connect_enabled", "connect_needs_miner", "new_cards_a_day", "connect_open_anki"),
     "flags": ("loop_swap_flag", "loop_ignore_flag", "known_from_anki"),

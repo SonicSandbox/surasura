@@ -15,6 +15,7 @@ import re
 import pytest
 
 from app.qt import settings_catalog as catalog
+from app.qt import settings_ch_cards_strings as CS
 from app.qt import settings_strings as S
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -164,6 +165,8 @@ ADDED = {"new_episode", "youtube_hear_auto",     # YT3: *Hear auto-captions*, fo
          # FRICTION-SETTINGS (C9, C13): reworded rows, found by their new words ("card": "…onto the card", "cards are
          # cut at the subtitles' own times")
          "junban_write_frequency", "connect_trust_timing"}
+# CARD-BUILD: *front* (a switch under the card, no row) lends *Surasura adds* its words — found by those alone
+FRONT_FOUND = {catalog.CARD_ADDS: CS.FRONT_WORDS}
 
 
 def _own_words(row_id, settings, language):
@@ -205,6 +208,7 @@ def test_search_finds_every_row_it_found_before_the_chapters(variant, language):
         named = catalog._chapters_named(catalog._fold(query))
         # (S5: *Start from a list* shows on either road now, so a query finds it on Anki's too)
         added = {r for r in ADDED if catalog._fold(query).strip() in _own_words(r, settings, language)}
+        added |= {r for r, words in FRONT_FOUND.items() if catalog._fold(query).strip() in catalog._fold(words)}
         assert found - want - added - {"known_import"} - set(catalog.PICTURES) <= \
             {row.id for row in catalog.ROWS if row.section in named and not row.adv}, query
         # a chapter found or named brings its picture (Q4), and only then (Card look named in the core: its picture

@@ -4,6 +4,9 @@ The chapter's own strings table (BUILD-PLAN § 5.2 #19): the rows' words (`ROWS`
 by the catalog, same shape: label, help, tip, search words), their options, and the picture's. A glyph and a few
 words (DESIGN-LANGUAGE § 2.4); the chips' names hold no Japanese, so they read in any language (Sonic, round 6).
 """
+# CARD-BUILD: *front*, the switch under the card, has no row of its own: its words find the chapter (on *Surasura
+# adds*) — never "anki miner": every Anki query would bring the Card chapter up
+FRONT_WORDS = "card type front audio card sentence card isaudiocard issentencecard listen read kiku lapis"
 ROWS = {
     # one row of chips: what Surasura adds (Backfill's fills and 順's marks)
     "card_adds": ("Surasura adds", "",
@@ -12,7 +15,7 @@ ROWS = {
                   "furigana accent example sentences backfill markers star lopsided ✦ tag "
                   # (the five rows it took over: their words still find it)
                   "card order re-order ✦ ⚖ 📖 marks on your cards sentences from your own content reading ruby sentencefurigana "
-                  "pitchposition how the word is used"),
+                  "pitchposition how the word is used " + FRONT_WORDS),
     "junban_backfill_replace": ("into", "",
                                 "Every field: you see the cards first; Restore puts them back.",
                                 "replace overwrite every field empty fields yours stay into backfill "
@@ -21,12 +24,13 @@ ROWS = {
                              "By itself fills only empty fields of new cards.",
                              "by itself when i press auto backfill automatic fill new cards when "
                              "fill new cards by itself after each reorder unstudied"),
-    # 66 a: the card Anki Miner makes (its profile's card type), two tiles drawn as the card's front
-    "card_type": ("front", "",
-                  "No sound yet: a sentence card, until the line gets its sound.",
-                  "card type audio card sentence card isaudiocard issentencecard front listen read kiku lapis "
-                  "anki miner"),
 }
+# 66 a / CARD-BUILD (CARD-PICK 1 A): *front*, the card Anki Miner makes, a small switch under the card; its ? one line
+# (PROVISIONAL words)
+TYPE_LABEL = "front"
+TYPE_NAME = "Card front"
+TYPE_WHY = "What a new card shows first. No sound yet: a sentence card."
+CARD_KINDS = {"audio": "Audio card", "sentence": "Sentence card"}       # the toast's names
 # The chips: key -> (glyph, name, tip). `marks` is 順's (`junban_tag_markers`), the rest Backfill's fills
 CHIPS = {
     "patterns": ("〜", "Patterns", "How the word is used."),
@@ -40,12 +44,11 @@ OPTIONS = {
     "card_adds": {key: f"{glyph}  {name}" for key, (glyph, name, _tip) in CHIPS.items()},
     "junban_backfill_replace": {False: "Empty fields", True: "Every field"},
     "junban_auto_backfill": {True: "By itself", False: "When I press"},
-    "card_type": {"audio": "Audio card", "sentence": "Sentence card"},
+    "card_type": {"audio": "▶ Audio", "sentence": "Sentence"},
 }
 OPTION_LINES = {
     "junban_backfill_replace": {False: "yours stay", True: "replaces yours"},
     "junban_auto_backfill": {True: "each new card", False: ""},
-    "card_type": {"audio": "hear the line", "sentence": "read the line"},
 }
 OPTION_TIPS = {
     "card_adds": {key: tip for key, (_glyph, _name, tip) in CHIPS.items()},

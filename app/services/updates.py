@@ -84,7 +84,7 @@ CHECK_WAIT = 60                             # s: *Check again* while the start's
 # BETA-CHANNEL's words (PROVISIONAL, the spec's § 3.5): the sheet's first line for a test version or a preview, and
 # its warning when the offer moves a data format (↩ Back is then not offered: `update_snapshot.back_version`).
 TEST_LINE = "🧪 Test version · ↩ Back stays one press away."
-PREVIEW_LINE = "🔥 Preview · ↩ Back stays one press away."
+PREVIEW_LINE = "Preview · ↩ Back stays one press away."           # CARD-BUILD (Sonic 12-19): *Preview* in words
 FORMAT_LINE = "⚠ This version changes your library's format: ↩ Back can't undo it. A copy is kept in Backups."
 SNAPSHOT_FAILED = "Couldn't keep a copy of your library first: {error}. Nothing changed."
 BACK_FAILED = "Couldn't go back: {error}. Nothing changed."

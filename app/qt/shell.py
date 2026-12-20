@@ -38,9 +38,11 @@ if __name__ == "__main__":
     sys.exit(_one.main())
 
 from PyQt6 import sip
-from PyQt6.QtCore import QEvent, QObject, QPointF, QRect, QSize, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import (QFontMetrics, QFontMetricsF, QGuiApplication, QIcon, QKeySequence,
-                         QLinearGradient, QPainter, QShortcut)
+from PyQt6.QtCore import (QChildEvent, QDynamicPropertyChangeEvent, QEvent, QObject, QPointF, QRect, QSize, Qt, QTimer,
+                          QTimerEvent, pyqtSignal)
+from PyQt6.QtGui import (QFontMetrics, QFontMetricsF, QGuiApplication, QHideEvent, QHoverEvent, QIcon,
+                         QInputMethodQueryEvent, QKeySequence, QLinearGradient, QMoveEvent, QPainter, QPaintEvent,
+                         QResizeEvent, QShortcut, QShowEvent)
 from PyQt6.QtWidgets import (QApplication, QButtonGroup, QDialog, QHBoxLayout, QLabel, QMainWindow, QPushButton,
                              QSizePolicy, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
@@ -1646,13 +1648,20 @@ class AppFilter(QObject):
     """The app's one event filter (a9.1): the tooltip bubble's (`tooltip.Tooltips`), then Esc and Back's
     (`EscapeRouter`) — the order they ran in as two filters (the one installed last runs first). Every event in the
     app passes an app-wide filter, each pass a call into Python: two were ~25 % of a Settings switch and of opening
-    the Settings tab (250 %). An event neither reads goes on at once."""
+    the Settings tab (250 %). An event neither reads goes on at once — most without being asked their type
+    (PERF-FIX): `event.type()` makes a Python enum (~0.5 µs), and 13–16k events pass a tab switch. An event whose
+    class carries no type either reads goes on (`_QUIET`), and so does a plain event or a hide (Leave, Hide,
+    WindowDeactivate, a deferred delete) while no bubble waits or shows: only the bubble reads those, and only then
+    (`_IDLE`)."""
 
     def __init__(self, tooltips, router, parent=None):
         super().__init__(parent)
         self.tooltips, self.router = tooltips, router
 
     def eventFilter(self, obj, event):
+        kind = type(event)
+        if kind in _QUIET or (kind in _IDLE and self.tooltips._target is None):
+            return False
         if event.type() not in _FILTERED:
             return False
         try:
@@ -1664,6 +1673,13 @@ class AppFilter(QObject):
 
 
 _FILTERED = tooltip.Tooltips.TYPES | EscapeRouter.TYPES
+# PERF-FIX: the event classes whose every type is one neither filter reads (a move, a paint, a resize, a show, a
+# child's add or polish, a timer, a property, an input-method ask, a hover) — 9,720 of 19,766 events over five tab
+# switches and a Settings search — and the two whose filtered types (Leave, Hide, WindowDeactivate, DeferredDelete)
+# only the bubble reads, and only while it waits or shows (another 9,962). A class not named here is asked its type.
+_QUIET = frozenset({QMoveEvent, QPaintEvent, QResizeEvent, QShowEvent, QChildEvent, QTimerEvent,
+                    QDynamicPropertyChangeEvent, QInputMethodQueryEvent, QHoverEvent})
+_IDLE = frozenset({QEvent, QHideEvent})
 
 
 class Central(QWidget):
@@ -5610,14 +5626,19 @@ SWITCH_INTERVAL_S = 0.001
 # `window_idle.LONG_S` while a page is built in slices (`window_idle.slice_ran`: Settings, the window never resting
 # between them; beside the start's ten busy workers the spin left it ~1 % of the lock — Settings 21 s to build instead
 # of 1.3 s). The start's own first stretch keeps the fine one (OPEN-GAP: at 1 ms the 20,000-file open's input waited
-# 0.7 s)
-AWAKE_SWITCH_INTERVAL_S = 0.00025
+# 0.7 s, against 0.2 — a cost Windows now pays). **None of it on Windows** (PERF-LOCATE, 2026-12-19): there the spin is every waiting thread's — the idle ones too,
+# each time a timed wait of theirs ends (gentle's, the held watcher's, the writer's, the door's) — and on a CPU that
+# has no core to spare (a laptop on battery, a mining job: Sonic's 1–5.8 s holds) the spinners take the cores from the
+# window's own thread, its stretch never ends, so it never rests and the fine hand-over stays: on a 2-core share a tab
+# shown held the window 6–21 s (the process burning 28–200 CPU-s, ~80 % in the kernel), at 1 ms 0.1–0.2 s. A busy
+# worker costs the window up to 1 ms a take there instead
+AWAKE_SWITCH_INTERVAL_S = SWITCH_INTERVAL_S if sys.platform == "win32" else 0.00025
 
 
 def prepare_process():
     """The window process's own settings: an exception escaping a slot is logged, never fatal (PyQt6 aborts
     otherwise); Python's lock changes hands every millisecond (`SWITCH_INTERVAL_S`; finer while the window is awake,
-    `wire_idle`)."""
+    off Windows: `wire_idle`)."""
     sys.excepthook = _log_unhandled
     sys.setswitchinterval(SWITCH_INTERVAL_S)
     wire_idle()
@@ -5630,8 +5651,9 @@ def wire_idle():
     """The window's idle for its process's background threads (`services.window_idle`): woken → busy, back to wait →
     idle — the event dispatcher's own signals, wired once a process (the writer, the reader and the numbers start a
     step only while the window rests, so a press's stretch never takes turns at Python's lock with them), and while it
-    is awake the lock comes back to it at once (`AWAKE_SWITCH_INTERVAL_S`) — but for a stretch that has run a page's
-    build slices (`window_idle.slice_ran`) and outlasted `window_idle.LONG_S`: that one hands it over as at rest."""
+    is awake the lock comes back to it at once (`AWAKE_SWITCH_INTERVAL_S`; on Windows every millisecond still) — but
+    for a stretch that has run a page's build slices (`window_idle.slice_ran`) and outlasted `window_idle.LONG_S`: that
+    one hands it over as at rest."""
     from PyQt6.QtCore import QAbstractEventDispatcher
     d = QAbstractEventDispatcher.instance()
     if d is None or any(x is d for x in _IDLE_WIRED):

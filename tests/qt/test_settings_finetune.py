@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import QApplication, QWidget
 
 from app.qt import settings_catalog as catalog
 from app.qt import settings_strings as S
+from tests.qt.conftest import wait_until
 from tests.qt.test_settings_page import ALL_ON, change, make_page
 
 # What EZ-4 says a reset never touches: each one turned the other way from its default, so a reset that touched it
@@ -111,6 +112,7 @@ def test_a_search_typed_deep_in_the_page_shows_its_matches_from_the_top(qapp, la
     bar = page.scroll.verticalScrollBar()
     bar.setValue(bar.maximum())
     QTest.keyClicks(page.search.edit, "anki")
+    assert wait_until(lambda: page._query == "anki", 2)              # (typed: answered once the typing pauses)
     QApplication.processEvents()
     assert bar.maximum() > page.scroll.viewport().height()          # (still longer than its view)
     assert bar.value() == 0

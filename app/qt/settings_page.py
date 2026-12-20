@@ -85,6 +85,7 @@ LINE_ROWS = ("known_from_anki", "connect_needs_miner", "junban_scope")   # rows 
 # chapter*, `_show_value`, export and search go on as for any row of that kind
 CONTROLS = {}
 SETTLE_MORE = 4                 # `hold`: layout passes after the first settle while the held row still moves
+SEARCH_SETTLE_MS = 200          # PERF-FIX: a typed search answered once the typing pauses this long (PROVISIONAL)
 # `_settle`'s passes: one per level a size change climbs, from the deepest widget under the body (a field's edit, 8
 # down) to the body the scroll area resizes. Fewer and a line re-flowed deep in a row (Your setup's, 5 down) reached
 # the body a turn late: the page squeezed a row to fit, then slid once it grew (AD-1). Each empty pass costs nothing.
@@ -1398,6 +1399,12 @@ class SettingsPage(QWidget):
         self.top = QWidget(self)
         top = QHBoxLayout(self.top)
         self.search = Search(self.top)
+        self._typed = None                    # the text the last key typed (`textEdited` comes before `textChanged`)
+        self._search_wait = QTimer(self)      # typing on: the rows answer once it pauses (`_searched`)
+        self._search_wait.setSingleShot(True)
+        self._search_wait.setInterval(SEARCH_SETTLE_MS)
+        self._search_wait.timeout.connect(self._search_settled)
+        self.search.edit.textEdited.connect(self._edited)
         self.search.edit.textChanged.connect(self._searched)
         top.addWidget(self.search)
         top.addStretch(1)
@@ -1526,8 +1533,8 @@ class SettingsPage(QWidget):
 
     def _route_pressed(self, chapter):
         """A route stone: its chapter — a search standing (one for setup shows the route) cleared first, so the chapter
-        it hid shows."""
-        if self._query:
+        it hid shows (or typed and still waiting for its answer: `_searched`)."""
+        if self.search.edit.text():
             self.search.edit.clear()
         self.go_to(chapter)
 
@@ -2459,34 +2466,49 @@ class SettingsPage(QWidget):
         afresh first (a row shown or hidden under a paused layout never told its slab's), the body given its new
         height by the scroll area, then each layout laid out at its container's final size, outermost first — resumed
         deepest first, each one laid out inside its container's old size and again once the body grew: every slab
-        moved twice and the page in view repainted, rows above the change too. Nested: the outermost resumes."""
+        moved twice and the page in view repainted, rows above the change too. Nested: the outermost resumes.
+        Only the slabs whose rows moved are asked afresh (PERF-FIX): a slab whose rows all stayed keeps its laid-out
+        size, so the page's pass moves it and lays nothing inside it again (each key of a search asked all ~14 slabs'
+        ~270 lines their heights again, ~960 asks and 261 resizes a key)."""
         if getattr(self, "_pausing", False):
             yield
             return
-        layouts = []
+        groups = []                               # (a slab's layouts, the layouts it watches); the page's last
         for slab in self.slabs.values():
-            layouts += [slab.main_box, slab.adv.layout(), slab.layout()] + list(getattr(slab, "inner_boxes", ()))
-        layouts += [self.column_box, self.body.layout()]
-        watched = layouts + [slab.adv_box for slab in self.slabs.values()]     # (the options' rows: nested in adv)
-        watched += [slab.main_grid for slab in self.slabs.values() if slab.main_grid is not None]   # (S11a: in main)
-        before = _shown_in(watched)
+            own = [slab.main_box, slab.adv.layout(), slab.layout()] + list(getattr(slab, "inner_boxes", ()))
+            watched = own + [slab.adv_box]                                   # (the options' rows: nested in adv)
+            if slab.main_grid is not None:
+                watched.append(slab.main_grid)                               # (S11a: in main)
+            groups.append((own, watched))
+        page = [self.column_box, self.body.layout()]
+        groups.append((page, page))
+        before = [_shown_in(watched) for _own, watched in groups]
         self._pausing = True
-        for layout in layouts:
-            layout.setEnabled(False)
+        for own, _watched in groups:
+            for layout in own:
+                layout.setEnabled(False)
         try:
             yield
         finally:
             self._pausing = False
-            for layout in layouts:
-                layout.setEnabled(True)
-            if _shown_in(watched) == before:      # nothing shown, hidden or put in: nothing to lay out again
-                for layout in layouts:
-                    if layout.parentWidget().isVisible():
-                        layout.activate()         # (a row's own change, if any, as it asked)
+            for own, _watched in groups:
+                for layout in own:
+                    layout.setEnabled(True)
+            moved = [_shown_in(watched) != was for (_own, watched), was in zip(groups, before)]
+            if not any(moved):                    # nothing shown, hidden or put in: nothing to lay out again
+                for own, _watched in groups:
+                    for layout in own:
+                        if layout.parentWidget().isVisible():
+                            layout.activate()     # (a row's own change, if any, as it asked)
             else:
-                for layout in layouts:            # deepest first: sizes asked afresh, nothing laid out yet
-                    layout.invalidate()
-                    layout.parentWidget().updateGeometry()
+                moved[-1] = True                  # (the page's own: its slabs' sizes moved)
+                for (own, _watched), asked in zip(groups, moved):
+                    for layout in own:
+                        if asked:                 # deepest first: sizes asked afresh, nothing laid out yet
+                            layout.invalidate()
+                            layout.parentWidget().updateGeometry()
+                        elif layout.parentWidget().isVisible():
+                            layout.activate()     # (a slab that stayed: only a row's own change, as it asked)
                 # the body at its new height: the scroll area resizes it, and the resize lays each layout out in turn
                 # from the top, each at its container's final size (an invalidated layout lays out as its widget
                 # resizes)
@@ -2593,10 +2615,36 @@ class SettingsPage(QWidget):
         return set(self._open)
 
     # --- search ---------------------------------------------------------------------------------------------------- #
+    def _edited(self, text):
+        """A key typed (Qt says `textEdited` before `textChanged`): `_searched` then knows the change was typed."""
+        self._typed = text
+
     def _searched(self, text):
-        """A keystroke: rows hidden and shown, nothing rebuilt, nothing settled or corrected on it (S3); the rows are
-        laid out once as the pass ends (`_paused`). The search stands above the scroll (always in view): its matches
-        are shown from the page's top, wherever the page was."""
+        """The search's words changed. Typed (a letter added or taken back, the field not emptied): the letter shows in
+        the field at once, and the rows answer once the typing pauses `SEARCH_SETTLE_MS` — a word typed is one pass,
+        not one a key (PERF-FIX: each key laid the page out, 4.4 s a key on a laptop at 250 %). Emptied, or set by the
+        page itself (Esc, a reveal, a walk, a test's `setText`): at once."""
+        typed, self._typed = self._typed, None
+        if typed == text and text.strip():
+            self._search_wait.start()                # (again: the pause counts from the newest key)
+            return
+        self._search_wait.stop()
+        self._search_now(text)
+
+    def _search_settled(self):
+        self._search_now(self.search.edit.text())
+
+    def _search_due(self):
+        """A typed search still waiting for the typing to pause: answered now (a chapter pressed meanwhile is judged by
+        the search the field shows, not the one before it, and no late answer hides it under its glide)."""
+        if self._search_wait.isActive():
+            self._search_wait.stop()
+            self._search_now(self.search.edit.text())
+
+    def _search_now(self, text):
+        """The search answered: rows hidden and shown, nothing rebuilt, nothing settled or corrected on it (S3); the
+        rows are laid out once as the pass ends (`_paused`). The search stands above the scroll (always in view): its
+        matches are shown from the page's top, wherever the page was."""
         self._query = text
         self._let_go()
         self._refresh_visibility(anchor=None, fallback=False)
@@ -2645,6 +2693,7 @@ class SettingsPage(QWidget):
         """The nav's click: the page glides so the section's slab stands at the top (reduced motion: a jump). A walk
         on is left first, where it is."""
         self.walk.leave()
+        self._search_due()
         self._let_go()
         if section_id in FALLBACK and not self._section_shows(section_id, self._settings(), self._ctx()):
             self.reveal(FALLBACK[section_id])         # a route stone on a chapter that shows nothing (Card, 順 off)
@@ -2721,7 +2770,7 @@ class SettingsPage(QWidget):
             if row_id is not None and not self._visible(catalog.ROW[row_id], settings, ctx):
                 row_id = None
         if not self.on_side(section_id):              # S3: a Tools row on Tools' own screen, a chapter's on Settings'
-            if self._query and self._section_built(section_id):
+            if self.search.edit.text() and self._section_built(section_id):      # (a typed one waiting too)
                 self.search.edit.clear()              # (first: one visibility pass, not the side's and then the clear's)
             self.set_side("tools" if section_id == "tools" else "settings")
         if not self._section_built(section_id):
@@ -2730,7 +2779,7 @@ class SettingsPage(QWidget):
             self._reveal_wanted = row_id or section_id
             self._prioritise(section_id)
             return True
-        if self._query:
+        if self.search.edit.text():                   # (a typed search still waiting too: its answer would come)
             self.search.edit.clear()                  # a reveal shows the row: the search would hide it
         row = catalog.ROW.get(row_id) if row_id else None
         if row is not None and row.adv and section_id not in self._open:

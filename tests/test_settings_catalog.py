@@ -960,29 +960,31 @@ def test_the_tk_panel_still_has_the_moved_values():
 
 
 # --- the credits -------------------------------------------------------------------------------------------------- #
-def _credits_before_the_move():
-    """DATA_CREDITS as app/main.py held it before W3.3 moved it (git: the newest main.py that defines it)."""
-    def defined(text):
-        for node in ast.parse(text).body:
-            if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "DATA_CREDITS" for t in node.targets):
-                return ast.literal_eval(node.value)
-        return None
+# 2.4's DATA_CREDITS as app/main.py held it before W3.3 moved it (`git show e8d4ca72^:app/main.py`, 2026-10-15). Kept here,
+# not read from git: GitHub's checkout is shallow, so the history read skipped there and a credits line went red only
+# in a train's join run (TESTKIT-1219, 2026-12-19; the pin checked against that commit's text byte for byte).
+CREDITS_AT_2_4 = """Data credits — what Surasura ships or is built from
 
-    def show(rev):
-        proc = subprocess.run(["git", "show", f"{rev}:app/main.py"], cwd=ROOT, capture_output=True, timeout=60)
-        return proc.stdout.decode("utf-8") if proc.returncode == 0 else None
+Dictionaries
+• JMdict and JMnedict (JMdict created {jmdict}) — the Electronic Dictionary Research and Development Group (EDRDG), CC BY-SA 4.0: the set phrases, which compounds are phrases or titles, the お / ご words of their own, the words the tokenizer cuts at their grammar (くだらない, いつも), kanji spellings, the one-kanji words the list can offer, and person names (via anki_miner's name lists). Those tables are shared under the same licence.
+• UniDic, as unidic-lite — the UniDic Consortium, BSD licence; read by MeCab (BSD) through fugashi (MIT): how Japanese is split into words.
+• jieba — MIT licence: how Chinese is split into words.
+• OpenCC 1.4.2 — Carbo Kuo and contributors, Apache License 2.0: Simplified and Traditional Chinese, Traditional in Taiwan's standard characters.
+• CC-CEDICT — MDBG, CC BY-SA 4.0: which of jieba's phrases are words, the numbers and doubled forms Chinese counts as their word, the Traditional spellings read as their Simplified pair, the surnames a name jieba guesses starts with, and the Chinese measure words. Those tables (app/cedict_data.py, and those phrases of app/zh_script_data.py) are shared under the same licence.
+• Universal Dependencies Chinese treebanks (GSDSimp, HK, CFL) — CC BY-SA 4.0: which Chinese counts are a number and a measure word (一个 is 一 + 个).
 
-    try:
-        text = show("HEAD")
-        if text is not None and defined(text) is not None:
-            return defined(text)
-        proc = subprocess.run(["git", "log", "-1", "--format=%H", "-S", 'DATA_CREDITS = """', "--", "app/main.py"],
-                              cwd=ROOT, capture_output=True, text=True, timeout=60)
-        sha = proc.stdout.strip()
-        text = show(f"{sha}^") if sha else None
-        return defined(text) if text else None
-    except (OSError, subprocess.SubprocessError, SyntaxError, ValueError):
-        return None
+Frequency lists (ranks only)
+• JPDB 2024 and Jiten: which compounds, affixed words, set phrases, adverbs cut at their particles and one-kanji words are words, and which words live only inside a phrase.
+• TMW Netflix, Anime & J-drama, Novels and VN lists: the 文 reading-word badge.
+
+Text, counted into statistics only (never a sentence)
+• RealPersonaChat — Yamashita et al. (2023), CC BY-SA 4.0.
+• Aozora Bunko — public-domain works, via aozorabunko-clean (CC BY 4.0).
+• Japanese and Chinese Wikipedia — Wikipedia contributors, CC BY-SA 4.0.
+• Leipzig Corpora Collection — Universität Leipzig, CC BY 4.0: Japanese news and web text, Chinese news.
+• Tatoeba — CC BY 2.0 FR. KdConv — Zhou et al. (2020), Apache License 2.0. Chinese Wikinews — CC BY 4.0.
+
+The shared パターン data is shared under CC BY-SA 4.0."""
 
 
 # Lines added to the credits since 2.4, each with the data it credits (a new shipped table must be credited).
@@ -995,14 +997,11 @@ ADDED_SINCE_2_4 = (
 def test_the_credits_are_2_4s_text_byte_for_byte_and_the_tk_window_still_reads_them():
     from app import credits, dictionary_data
     import app.main as main_module
-    before = _credits_before_the_move()
-    if before is None:
-        pytest.skip("git history isn't readable here")
     now = credits.DATA_CREDITS
     for line in ADDED_SINCE_2_4:
         assert line in now
         now = now.replace(line, "", 1)
-    assert now == before
+    assert now == CREDITS_AT_2_4
     assert credits.data_credits() == credits.DATA_CREDITS.replace("{jmdict}", dictionary_data.JMDICT_CREATED or "unknown")
     assert main_module.DATA_CREDITS is credits.DATA_CREDITS
     assert main_module.data_credits is credits.data_credits

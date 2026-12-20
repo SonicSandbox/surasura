@@ -271,8 +271,15 @@ def save_times(project_root):
 # file of. A private folder the private repo tracks but this checkout lacks is named, never skipped quietly.
 # tests/test_run_tests_runner.py proves the two halves hold every file of --all between them (the cover check), and
 # that no tracked core file importing a private module is left out of the set (the import check).
+# A tracked core file that skips on GitHub by its own word is in the set too (TESTKIT-1219, 2026-12-19: GitHub skipped
+# them and no local gate ran them): one using `@WITH_MODULES` (tests/test_settings_catalog's mark: it skips unless every
+# optional module is here, and GitHub has no private one), and one that says why at its top, `LOCAL_ONLY = "<why>"`
+# (tests/test_update_format3's 2.x clients read from git tags; GitHub's checkout is shallow).
 
 PRIVATE_TOPS = ("modules", "tests")      # the private repo's code folders: modules/<name>/ and tests/<name>/
+SKIPS_ON_GITHUB = "skips on GitHub: "    # a local-only reason given by the file itself (above)
+_LOCAL_ONLY_SAID = re.compile(r'^LOCAL_ONLY\s*=\s*"([^"\n]+)"', re.M)   # at the top: a line of its own, not indented
+_WITH_MODULES_USED = re.compile(r"^[ \t]*@WITH_MODULES\b", re.M)       # the mark on a test or a class's method, never a comment
 _SEP = r"""(?:[./\\]+|["']\s*,\s*["'])"""  # modules/x, modules.x, modules\x (or \\x), "modules", "x"
 
 
@@ -360,6 +367,12 @@ def local_only(project_root):
         for user in users:
             why = f"names {', '.join(hits)}" + ("" if user == path else f" (through {path})")
             core.setdefault(user, why)
+    for path in tracked_core:
+        said = _LOCAL_ONLY_SAID.search(texts[path])
+        if said:
+            core.setdefault(path, SKIPS_ON_GITHUB + said.group(1))
+        elif _WITH_MODULES_USED.search(texts[path]):
+            core.setdefault(path, SKIPS_ON_GITHUB + "uses @WITH_MODULES (every optional module, a private one too)")
     suites = [f"{folder}/tests" for folder in here
               if folder.startswith("modules/") and os.path.isdir(os.path.join(project_root, folder, "tests"))]
     gone = [f"{folder}/tests" for folder in here
@@ -370,9 +383,11 @@ def local_only(project_root):
 
 def _local_only_summary(part):
     """The set's size, by part: said on every --local-only run."""
-    untracked = sum(1 for why in part["core"].values() if not why.startswith("names "))
+    skipping = sum(1 for why in part["core"].values() if why.startswith(SKIPS_ON_GITHUB))
+    untracked = sum(1 for why in part["core"].values() if not why.startswith(("names ", SKIPS_ON_GITHUB)))
     lines = [f"Local-only set: {len(part['core'])} core test file(s) ({untracked} the public repo doesn't track, "
-             f"{len(part['core']) - untracked} naming a private folder) + {len(part['suites'])} private module "
+             f"{len(part['core']) - untracked - skipping} naming a private folder"
+             f"{f', {skipping} skipping on GitHub' if skipping else ''}) + {len(part['suites'])} private module "
              f"suite(s){': ' + ', '.join(part['suites']) if part['suites'] else ''}"]
     if part["missing"]:
         lines.append(f"  NOT HERE (a private folder this checkout lacks, or a private module without its tests/): "
@@ -1098,10 +1113,14 @@ GUARDS = {
      "test_every_short_hash_in_the_app_is_an_install_key_identity_knows_or_hashes_no_install"): ("app/", "modules/"),
     ("tests/test_services_phase.py::"
      "test_every_job_kind_the_window_can_register_names_its_circle_or_none"): ("app/", "modules/"),
-    ("tests/test_settings_catalog.py::"
-     "test_an_empty_slot_row_with_no_filler_fails_the_placement_proof"): ("app/", "modules/"),
-    ("tests/test_settings_catalog.py::"
-     "test_every_installed_placed_setting_is_in_exactly_one_row_or_not_shown"): ("app/", "modules/"),
+    # (TESTKIT-1219, 2026-12-19: the Settings catalog's scans whole — every row, its words, every place that names one —
+    # after a tooltip of 13 words and a credits line went red on GitHub or in a train's join only; and the stand-ins
+    # check, a scan of every test file.)
+    "tests/test_settings_catalog.py": ("app/", "modules/"),
+    "tests/test_settings_targets.py": ("app/", "modules/"),
+    "tests/test_settings_words.py": ("app/qt/", "modules/"),
+    ("tests/test_services_automation.py::"
+     "test_every_stand_in_of_the_automation_service_has_only_its_real_methods"): ("app/services/", "tests/"),
     "tests/test_tsubasa_bundle.py::test_nothing_of_surasuras_imports_tsubasa": ("app/", "modules/"),
     ("tests/test_real_profile_refusal.py::"
      "test_every_live_drill_stops_on_the_real_profile_before_anything_else"): ("tests/connect/",),

@@ -100,6 +100,34 @@ class Held:
                     return []                       # (not taken: never run twice)
             return mine
 
+    def drop(self, video, language):
+        """`video`'s links of `language`'s library out of the record (UKAI-STALE: it came in by its page's captions; a
+        kept playlist keeps its other links). -> False only when the record can't be written."""
+        from modules.ukai.youtube import watch_id
+        with self._lock:
+            links = self._read()
+            left = []
+            for e in links:
+                urls = [u for u in e["urls"] if e.get("language") != language or watch_id(u) != video]
+                if urls:
+                    left.append(dict(e, urls=urls))
+            if left == links:
+                return True                         # (nothing of it kept: no write)
+            try:
+                self._write(left)
+            except OSError:
+                return False
+        return True
+
+    def auto_of(self, video, language):
+        """How `video` was kept for `language`'s library: True (Ukai's automatic add alone), False (a Send of his among
+        its kept links: his), None (not kept)."""
+        from modules.ukai.youtube import watch_id
+        with self._lock:
+            links = self._read()
+        mine = [e for e in links if e.get("language") == language and any(watch_id(u) == video for u in e["urls"])]
+        return all(e.get("auto") is True for e in mine) if mine else None
+
     def kept(self, video=None):
         """Whether links are kept (`video`: one of that video's watch links)."""
         from modules.ukai.youtube import watch_id

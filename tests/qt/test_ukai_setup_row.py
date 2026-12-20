@@ -43,7 +43,8 @@ def test_a_button_per_browser_found_and_the_steps_name_the_first(qapp, fakes, tm
     assert {b for b in S.UKAI_BROWSERS if not part[b].isHidden()} == here and not part["folder"].isHidden()
     about = page.row("ukai_setup").mark.toolTip()
     first = found[0][0] if found else "chrome"
-    assert ukai_setup.PAGES[first] in about and S.UKAI_STEPS_AFTER in about
+    assert ukai_setup.PAGES[first] in about
+    assert "restart" not in about.lower(), "no browser restart after an update: Ukai reloads itself (UKAI-STALE)"
     assert (S.UKAI_STEPS_NO_BROWSER in about) == (not found)
     page.close()
 

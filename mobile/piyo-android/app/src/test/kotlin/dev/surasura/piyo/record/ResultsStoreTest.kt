@@ -1,5 +1,7 @@
 package dev.surasura.piyo.record
 
+import dev.surasura.piyo.pack.Labels
+import dev.surasura.piyo.play.AttemptResult
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -47,6 +49,15 @@ class ResultsStoreTest {
         assertEquals(setOf("word", "ok", "attempt", "pattern"), result.keys)
         assertEquals(setOf("id", "pack_id", "from_round", "language", "kind", "started", "ended", "results"),
             root["rounds"]!!.jsonArray[0].jsonObject.keys)
+    }
+
+    @Test
+    fun aMissKeepsWhatWasAnsweredAsItsNote() {
+        val miss = ResultJson.of(AttemptResult("歩いて", false, 1, Labels(), "あるいてく"))
+        assertEquals("あるいてく", miss.note)
+        assertEquals(null, ResultJson.of(AttemptResult("歩いて", true, 2, Labels())).note)
+        val long = ResultJson.of(AttemptResult("w", false, 1, Labels(), "あ".repeat(500)))
+        assertEquals(200, long.note!!.length)
     }
 
     @Test

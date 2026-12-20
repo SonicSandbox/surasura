@@ -133,6 +133,7 @@ harmless.
 - **One play counts.** A pack round's first finished play is kept. Playing it again is practice only and adds nothing.
   A round left before its end adds nothing.
 - **One result per attempt**, in `surasura_save_round`'s own fields and nothing else: `word`, `ok`, `attempt`, and
-  `pattern`, `rule` or `review` when the item has one.
+  `pattern`, `rule` or `review` when the item has one, and on a miss `note`: what the learner typed, or the choice
+  they picked (at most 200 characters).
 - The file is written whole to a temporary file and then renamed over the old one, so a crash never leaves half a
   file.

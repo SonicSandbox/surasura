@@ -48,10 +48,14 @@ data class ResultJson(
     val pattern: String? = null,
     val rule: String? = null,
     val review: String? = null,
+    /** What the learner answered, on a miss: the PC shows it with the miss. */
+    val note: String? = null,
 ) {
     companion object {
+        const val NOTE_CHARS = 200
+
         fun of(result: AttemptResult) = ResultJson(result.word, result.ok, result.attempt, result.labels.pattern,
-            result.labels.rule, result.labels.review)
+            result.labels.rule, result.labels.review, result.missed?.trim()?.take(NOTE_CHARS)?.ifEmpty { null })
     }
 }
 

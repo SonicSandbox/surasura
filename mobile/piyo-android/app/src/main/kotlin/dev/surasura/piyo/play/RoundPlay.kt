@@ -4,8 +4,9 @@ import dev.surasura.piyo.pack.Item
 import dev.surasura.piyo.pack.Labels
 import dev.surasura.piyo.pack.Round
 
-/** One attempt, as `surasura_save_round` takes it. */
-data class AttemptResult(val word: String, val ok: Boolean, val attempt: Int, val labels: Labels)
+/** One attempt, as `surasura_save_round` takes it; [missed] is what the learner answered, on a miss only. */
+data class AttemptResult(val word: String, val ok: Boolean, val attempt: Int, val labels: Labels,
+                         val missed: String? = null)
 
 /**
  * A round being played, one item at a time: two tries an item (a miss shows the hint and asks again), then the
@@ -42,7 +43,7 @@ class RoundPlay(val round: Round) {
         val current = item as? Item.Choice ?: error("not a choice item")
         lastChoice = choice
         _chosen += choice
-        judge(choice == current.answer)
+        judge(choice == current.answer, current.choices.getOrNull(choice) ?: "")
     }
 
     fun type(text: String) {
@@ -52,12 +53,12 @@ class RoundPlay(val round: Round) {
             is Item.Choice -> error("a choice item takes choose()")
         }
         lastTyped = text
-        judge(Answer.matches(text, accepted))
+        judge(Answer.matches(text, accepted), text)
     }
 
-    private fun judge(ok: Boolean) {
+    private fun judge(ok: Boolean, answered: String) {
         check(step != Step.SHOWN && !finished) { "this item is already answered" }
-        _results += AttemptResult(item.word, ok, attempt, item.labels)
+        _results += AttemptResult(item.word, ok, attempt, item.labels, if (ok) null else answered)
         if (!ok && step == Step.ASKING) {
             step = Step.RETRY
         } else {

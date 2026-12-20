@@ -21,7 +21,8 @@ class RoundPlayTest {
         assertEquals(RoundPlay.Step.SHOWN, play.step)
         assertTrue(play.rightInTheEnd)
         val labels = Labels(pattern = "casual refusal")
-        assertEquals(listOf(AttemptResult("Q1", false, 1, labels), AttemptResult("Q1", true, 2, labels)), play.results)
+        assertEquals(listOf(AttemptResult("Q1", false, 1, labels, "はい、暇でございます。"), AttemptResult("Q1", true, 2, labels)),
+            play.results)
         assertEquals(0, play.firstTry)
     }
 
@@ -34,6 +35,7 @@ class RoundPlayTest {
         assertFalse(play.rightInTheEnd)
         assertEquals(listOf(false, false), play.results.map { it.ok })
         assertEquals(listOf(1, 2), play.results.map { it.attempt })
+        assertEquals(listOf("食べる", "のんだ"), play.results.map { it.missed })
     }
 
     @Test
@@ -41,6 +43,7 @@ class RoundPlayTest {
         val play = RoundPlay(pack.rounds[2])
         play.type("ぱんを たべる")
         assertEquals(listOf(AttemptResult("食べる", true, 1, Labels(review = "rule-te-shimau"))), play.results)
+        assertEquals(null, play.results.single().missed)
         assertTrue(play.isLast)
         play.next()
         assertTrue(play.finished)

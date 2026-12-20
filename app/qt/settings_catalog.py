@@ -705,12 +705,15 @@ ROWS = (
     _row("fresh_library", "library", "custom", adv=True),           # K7: the library set aside, the folders read again
 
     # ── journey: *How should a word look on your page?* (J-SET, SPEC §1.4; words PROVISIONAL) ────────────────────── #
-    # The journey's ten keys have one table, `journey_settings` (the keys, the choices, how an older value reads); the
+    # The journey's eleven keys have one table, `journey_settings` (the keys, the choices, how an older value reads); the
     # page's ⚙ writes the same. The old page's own rows are gone — their keys stay in settings.json (`_V3_NOT_SHOWN`).
     _shows(_picture("journey")),                    # S11: a live word (`settings_ch_shelf.JourneyWord`)
     _row("journey_word_size", "journey", "choice", ("journey_word_size",), options=J.CHOICES["journey_word_size"]),
     _row("journey_sentence_size", "journey", "choice", ("journey_sentence_size",),
          options=J.CHOICES["journey_sentence_size"]),
+    # DEF-SIZE (Sonic 2026-12-19; PROVISIONAL): the meanings' size, beside the word's and the sentences'; the page's
+    # A− / A+ on its Meaning card write the same key
+    _row("journey_meaning_size", "journey", "choice", (J.MEANING_SIZE,), options=J.CHOICES[J.MEANING_SIZE]),
     _row("journey_pitch", "journey", "choice", ("journey_pitch",), options=J.CHOICES["journey_pitch"]),
     _row("journey_meanings", "journey", "choice", ("journey_meanings",), options=J.CHOICES["journey_meanings"]),
     _row("journey_source", "journey", "choice", ("source_display",),
@@ -908,7 +911,8 @@ NOT_SHOWN.update({key: "Reels: sunset (2026-09-22), excluded from every build" f
 # (Card line's fold), and the old page's own rows are gone — their keys stay in settings.json, read by no page since the
 # old page retired whole (WEBAPP-RETIRE, 3.0.29; the 2.x dashboard still writes them) (`_V3_NOT_SHOWN`).
 _V3_ROWS = ("journey_pitch", "journey_meanings", "journey_source", "journey_first_meeting", "journey_word_size",
-            "journey_sentence_size", "journey_theme", "journey_keys", "journey_focus_desk")   # the page's ⚙ order (SPEC §1.4)
+            "journey_sentence_size", "journey_meaning_size", "journey_theme", "journey_keys",
+            "journey_focus_desk")                    # the page's ⚙ order (SPEC §1.4; Meaning size: DEF-SIZE)
 _OLD_PAGE = "retired from Settings by journey v3 (Sonic 2026-11-22): the old page's, retired whole (WEBAPP-RETIRE)"
 _V3_NOT_SHOWN = dict({
     "logic.inline_completed_files": _OLD_PAGE,
@@ -979,7 +983,8 @@ def _decks(settings, language):
 def _one(settings, key, language):
     """A key's value as its control shows it: a per-language key this language's entry; a key the journey's page
     shares as the page reads it (an old *Midnight* or *Zen Mode* is Night: `journey_settings.stored_now`)."""
-    if key in ("theme", "source_display", "logic.context.max_contexts", "journey_meanings"):   # Meanings: unchosen reads
+    if key in ("theme", "source_display", "logic.context.max_contexts", "journey_meanings",   # Meanings: unchosen reads
+               "meaning_size"):                     # a hand-edited 120 lights 115, as the page reads it (DEF-SIZE)
         from app.services import journey_settings
         return journey_settings.stored_now(settings, key)
     if key == "connect_backlog_cap":

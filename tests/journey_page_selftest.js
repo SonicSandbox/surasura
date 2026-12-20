@@ -165,8 +165,8 @@
        way to `offline` (SPEC §3.5); a route not yet built drops the group that is only that route */
     const OFFLINE = MODE !== "on";
     const CONTRACT = Q.get("rail") === "contract";      // another rail plugged in: the page's own groups + `contract`
-    const SKIP = new Set(CONTRACT ? ["word", "marks", "pre", "busy", "pn", "picker", "door", "queue", "player", "flag", "asks", "settings", "meet", "carry", "list", "choose", "focus", "search", "lookup", "notyet", "a11y", "offline", "layout"]
-      : OFFLINE ? ["marks", "pre", "busy", "flag", "asks", "door", "queue", "settings", "meet", "carry", "choose", "contract"] : ["offline", "contract"]);
+    const SKIP = new Set(CONTRACT ? ["word", "marks", "pre", "busy", "pn", "picker", "door", "queue", "player", "flag", "asks", "settings", "msize", "meet", "carry", "list", "choose", "focus", "search", "lookup", "notyet", "a11y", "offline", "layout"]
+      : OFFLINE ? ["marks", "pre", "busy", "flag", "asks", "door", "queue", "settings", "msize", "meet", "carry", "choose", "contract"] : ["offline", "contract"]);
     if (NOTYET.has("episode/prestudied")) { SKIP.add("pre"); SKIP.add("busy"); }
     if (NOTYET.has("line/flag")) SKIP.add("flag");
     if (NOTYET.has("swap/queue") || NOTYET.has("card/make")) SKIP.add("asks");
@@ -1043,7 +1043,7 @@
     if (group("settings")) {
       await goWord(E, 0);
       J.openSettings(); await settle();
-      ok("the page's settings: one row per setting (word size and sentence size are two: SPEC §1.4 as corrected)", $$("#set-sheet .srow").length === J.SETTINGS.length && J.SETTINGS.length === 10, $$("#set-sheet .srow").length);
+      ok("the page's settings: one row per setting (word size and sentence size are two: SPEC §1.4 as corrected; Meaning size: DEF-SIZE)", $$("#set-sheet .srow").length === J.SETTINGS.length && J.SETTINGS.length === 11, $$("#set-sheet .srow").length);
       ok("each row's ? shows bullets", (() => { $("#set-sheet [data-shelp]").click(); return $$("#shelp li").length > 0; })());
       let r = await press(() => $('#set-sheet .srow[data-set="theme"] [data-val="\\"light\\""]').click());
       ok("Theme › Light: the page turns light", document.documentElement.dataset.theme === "light");
@@ -1090,6 +1090,80 @@
         J.setSetting("meanings", "en"); await settle();
       }
       J.closeLayer();
+    }
+
+    /* ---- Meaning size (DEF-SIZE): only the meanings scale — English, Yours, the pane's own lines and the kanji hover —
+       at once on A− / A+ (one ⚙ write each, greyed at the ends), Ctrl + / − / 0 only while the card has the pointer or
+       the keyboard (elsewhere the browser's zoom keeps its keys), the head's value or 100 for one the page doesn't offer,
+       and the word and its sentences never move ---- */
+    if (group("msize")) {
+      const root = document.documentElement;
+      const mf = () => Number(getComputedStyle(root).getPropertyValue("--mf"));
+      const px = (el) => parseFloat(getComputedStyle(el).fontSize);
+      const sent = () => CALLS.filter(([, rt, b]) => rt === "settings/set" && b.key === "meaning_size").map(([, , b]) => b.value);
+      const headV = Number(H.settings.meaning_size), want = J.MSIZES.includes(headV) ? headV : 100;
+      ok("Meaning size: the head's value, or 100 % for one the page doesn't offer", J.msize() === want && Math.abs(mf() - want / 100) < 1e-9, `${JSON.stringify(H.settings.meaning_size)} → ${J.msize()} · --mf ${mf()}`);
+      ok("its steps run 90 % to 200 %, 100 % among them", J.MSIZES[0] === 90 && J.MSIZES[J.MSIZES.length - 1] === 200 && J.MSIZES.includes(100), J.MSIZES.join(","));
+      if (J.msize() !== 100) { J.meaningSize(0); await settle(); }
+      if (!J.S.open.meaning) { J.toggleMeaning(); await settle(); }
+      let gl = null;                                     // a word with English meanings, its pane shown
+      for (const i of big.slice(0, 20)) {
+        for (let wi = 0; wi < Math.min(6, (J.seq(i) || []).length) && !gl; wi++) { await goWord(i, wi); await J.blob("meanings"); J.drawDesk(); await settle(); gl = $("#meaning .gl"); }
+        if (gl) break;
+      }
+      ok("a word with meanings to read", !!gl);
+      if (gl) {
+        const word = $("#stage .w"), line = $("#stage .ln .tx");
+        const g0 = px(gl), w0 = word && px(word), l0 = line && px(line), body0 = px(document.body);
+        ok("at 100 % the meanings are today's size (13 px)", Math.abs(g0 - 13) < 0.01, g0);
+        ok("A− and A+ are a glyph pair with a name and a tip each", $("#b-mszdn").getAttribute("aria-label") && $("#b-mszup").getAttribute("aria-label") && $("#b-mszdn").dataset.tip.includes("100 %") && $("#b-mszup").dataset.tip.includes("Ctrl +"));
+        const n0 = sent().length;
+        let seen = null;
+        let r = await press(() => { $("#b-mszup").click(); seen = root.style.getPropertyValue("--mf"); });   // (no layout read inside the press)
+        ok("A+: the meanings one step bigger in the press's own turn", seen === "1.15" && J.msize() === 115 && Math.abs(px($("#meaning .gl")) - 13 * 1.15) < 0.05, seen);
+        ok("…written once through the ⚙'s door (settings/set {meaning_size: 115})", sent().length === n0 + 1 && sent()[n0] === 115, sent().join(","));
+        budget(ok, "a setting: meaning size", r, ["root", "desk"]);
+        ok("…and only the meanings: the word, its sentences and the page's text keep their size", (!word || px(word) === w0) && (!line || px(line) === l0) && px(document.body) === body0, `${w0}/${l0}/${body0}`);
+        for (let k = 0; k < 10 && !$("#b-mszup").disabled; k++) { $("#b-mszup").click(); await settle(); }
+        ok("A+ up to 200 %, then greyed", J.msize() === 200 && $("#b-mszup").disabled && !$("#b-mszdn").disabled && Math.abs(px($("#meaning .gl")) - 26) < 0.05, J.msize());
+        const n1 = sent().length;
+        J.meaningSize(1); await settle();
+        ok("past the end nothing is written", sent().length === n1 && J.msize() === 200);
+        const ctrl = (k) => { const e = new KeyboardEvent("keydown", { key: k, ctrlKey: true, bubbles: true, cancelable: true }); document.dispatchEvent(e); return e.defaultPrevented; };
+        if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+        const away = ctrl("0"); await settle();
+        ok("Ctrl 0 away from the card: the browser's zoom keeps it (not taken, nothing changed)", !away && J.msize() === 200, J.msize());
+        $("#b-meaning").focus();
+        const took = ctrl("0"); await settle();
+        ok("Ctrl 0 on the card: back to 100 %", took && J.msize() === 100 && Math.abs(px($("#meaning .gl")) - 13) < 0.05, J.msize());
+        ctrl("-"); await settle();
+        ok("Ctrl − on the card: 90 %, A− greyed", J.msize() === 90 && $("#b-mszdn").disabled && Math.abs(px($("#meaning .gl")) - 11.7) < 0.05, J.msize());
+        ctrl("="); ctrl("+"); await settle();
+        ok("Ctrl = and Ctrl + on the card: a step each", J.msize() === 115, J.msize());
+        const probe = (cls, inside) => { const el = document.createElement("div"); el.className = cls; (inside || $("#meaning")).appendChild(el); const v = px(el); el.remove(); return v; };
+        ok("Yours' meanings follow the same size", Math.abs(probe("yours") - 13 * 1.15) < 0.05, probe("yours"));
+        ok("the pane's own lines (No meaning…, Opening…) follow it", Math.abs(probe("nop") - 11.5 * 1.15) < 0.05, probe("nop"));
+        const tip = $("#tip"), was = tip.className;
+        tip.classList.add("kj");
+        ok("the kanji hover follows it", Math.abs(px(tip) - 12 * 1.15) < 0.05, px(tip));
+        tip.classList.remove("kj");
+        ok("…and no other hover does", Math.abs(px(tip) - 12) < 0.05, px(tip));
+        tip.className = was;
+        J.toggleMeaning(); await settle();
+        ok("Meaning hidden: A− / A+ go with it", getComputedStyle($("#msz")).display === "none");
+        $("#b-meaning").focus();
+        const hidden = ctrl("="); await settle();
+        ok("…and Ctrl + is the browser's again", !hidden && J.msize() === 115, J.msize());
+        J.toggleMeaning(); await settle();
+        J.openSettings(); await settle();
+        ok("the ⚙ has its row, its step lit", $('#set-sheet .srow[data-set="meaning_size"] .on') && $('#set-sheet .srow[data-set="meaning_size"] .on').textContent === "115 %");
+        r = await press(() => $('#set-sheet .srow[data-set="meaning_size"] [data-val="150"]').click());
+        ok("› 150 %: the meanings at once", J.msize() === 150 && Math.abs(px($("#meaning .gl")) - 19.5) < 0.05);
+        budget(ok, "a setting: meaning size from the ⚙", r, ["root", "desk", "layer"]);
+        J.closeLayer();
+        J.meaningSize(0); await settle();
+        ok("back to 100 % at the end", J.msize() === 100);
+      }
     }
 
     /* ---- the first-meeting line (SPEC § Sentences are the list's): of the lines shown, the one from the episode the

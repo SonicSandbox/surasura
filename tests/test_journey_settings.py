@@ -25,7 +25,7 @@ from app.services import settings_io
 
 RESOURCES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Test Resources", "settings")
 NEW_KEYS = ("journey_pitch", "journey_meanings", "journey_word_size", "journey_sentence_size", "journey_keys",
-            "journey_first_meeting", "journey_focus_desk")
+            "journey_first_meeting", "journey_focus_desk", "meaning_size")      # (Meaning size: DEF-SIZE)
 SHARED_KEYS = ("theme", "source_display", "logic.context.max_contexts")
 
 
@@ -57,14 +57,14 @@ def old_zh():
 
 
 # --- the keys: seven new, three the app already has -------------------------------------------------------------- #
-def test_the_page_has_ten_settings_seven_new_keys_and_three_it_shares():
+def test_the_page_has_eleven_settings_eight_new_keys_and_three_it_shares():
     """The table's count: no new key where one means the same — the theme is `theme`, where-from `source_display`,
     sentences `logic.context.max_contexts` — and every new key a default, a place and no run signature."""
     assert set(J.KEYS) == set(NEW_KEYS) | set(SHARED_KEYS)
     defaults = settings_manager.DEFAULT_SETTINGS
     assert {key: defaults[key] for key in NEW_KEYS} == {
         "journey_pitch": "shown", "journey_meanings": None, "journey_word_size": "m", "journey_sentence_size": "m",
-        "journey_keys": "qwerty", "journey_first_meeting": True, "journey_focus_desk": "keep"}
+        "journey_keys": "qwerty", "journey_first_meeting": True, "journey_focus_desk": "keep", "meaning_size": 100}
     for key in NEW_KEYS:
         # the page applies these itself; Meanings the v3 render draws with (the cut-over's rule: placed `report`)
         assert settings_placement.PLACED[key] == ("report" if key == "journey_meanings" else "neither"), key
@@ -78,7 +78,7 @@ def test_a_fresh_profile_reads_the_pages_defaults():
     assert J.page_values(settings_manager.DEFAULT_SETTINGS) == {
         "logic.context.max_contexts": 3, "journey_pitch": "shown", "journey_meanings": "en",
         "source_display": "icon", "journey_word_size": "m", "journey_sentence_size": "m", "theme": "night",
-        "journey_keys": "qwerty", "journey_first_meeting": True, "journey_focus_desk": "keep"}
+        "journey_keys": "qwerty", "journey_first_meeting": True, "journey_focus_desk": "keep", "meaning_size": 100}
 
 
 def _anki_miner_with_a_dictionary(root, enabled=True):
@@ -233,11 +233,13 @@ def test_under_v3_journey_page_is_the_shelfs_chapter_before_app_and_the_old_rows
     assert catalog.HEAD_OF["journey"] == "shelf"
     rows = [row for row in catalog.rows("journey") if row.id not in catalog.PICTURES]
     ids = [row.id for row in rows]
-    # in sight the five r7 draws (BUILD-PLAN § 1.1), the ⚙'s other four first in the fold
-    assert [row.id for row in rows if not row.adv] == ["journey_word_size", "journey_sentence_size", "journey_pitch",
-                                                       "journey_meanings", "journey_source"]
-    assert ids[5:9] == ["journey_theme", "journey_keys", "journey_first_meeting", "journey_focus_desk"]
-    assert set(catalog._V3_ROWS) == set(ids[:9])
+    # in sight the five r7 draws (BUILD-PLAN § 1.1) and *Meaning size* beside the other sizes (DEF-SIZE, PROVISIONAL),
+    # the ⚙'s other four first in the fold
+    assert [row.id for row in rows if not row.adv] == ["journey_word_size", "journey_sentence_size",
+                                                       "journey_meaning_size", "journey_pitch", "journey_meanings",
+                                                       "journey_source"]
+    assert ids[6:10] == ["journey_theme", "journey_keys", "journey_first_meeting", "journey_focus_desk"]
+    assert set(catalog._V3_ROWS) == set(ids[:10])
     for gone in ("theme", "source_display", "inline_completed_files", "hide_audio_button", "zen_limit",
                  "enable_koe", "koe_door", "show_words_per_day", "max_contexts"):
         assert gone not in catalog.ROW, gone
@@ -351,7 +353,7 @@ def test_reset_journey_leaves_meanings_unchosen_so_it_follows_anki_miners_dictio
 def test_export_and_import_carry_the_pages_settings(tmp_path, old_ja):
     old_ja.update(journey_pitch="hidden", journey_meanings="yours_en", journey_word_size="s",
                   journey_sentence_size="l", journey_keys={"known": "j", "ignore": "k"}, journey_first_meeting=False,
-                  theme="Modern Light", source_display="hover", journey_focus_desk="hide")
+                  theme="Modern Light", source_display="hover", journey_focus_desk="hide", meaning_size=130)
     old_ja["logic"]["context"]["max_contexts"] = 0
     _install(old_ja)
     out = tmp_path / "設定.json"

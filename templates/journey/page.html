@@ -25,7 +25,7 @@
   --f-ja:"Segoe UI","Yu Gothic UI","Yu Gothic",Meiryo,"Hiragino Sans","Noto Sans CJK JP",sans-serif;
   --f-zh:"Segoe UI","Microsoft YaHei UI","PingFang SC","Noto Sans CJK SC",sans-serif;
   --fast:120ms; --pop:140ms; --slow:260ms; --glide:160ms; --ease:cubic-bezier(.2,.7,.3,1);
-  --wsz:52px; --ssz:20px; --pre:#b3c8ff; --pre-spark:#eef3ff;
+  --wsz:52px; --ssz:20px; --mf:1; --pre:#b3c8ff; --pre-spark:#eef3ff;
   --pre-core-halo:#4b8ff0; --pre-core:#98c0fa; --pre-core-heart:#ffffff;
   color-scheme:dark;
 }
@@ -161,8 +161,14 @@ body:not(.zh) .rd { margin-top:12px; }
 .card { border:1px solid var(--line-hi); border-radius:12px; background:var(--surface); padding:14px 16px; margin-bottom:18px; }
 .card h4 { margin:0; display:flex; align-items:center; gap:8px; font:700 13.5px var(--f-ui); }
 .tabs { display:flex; gap:4px; margin:10px 0 6px; } .tabs button { border:1px solid var(--line-hi); background:none; border-radius:6px; padding:2px 10px; min-height:32px; color:var(--ink-dim); cursor:pointer; font-size:11.5px; } .tabs button.on { color:var(--ink); background:var(--raised); }
-.gl { margin:6px 0 0; padding:0 0 0 18px; color:var(--ink-meta); } .gl li { margin:3px 0; } .gl i { color:var(--ink-faint); font-style:normal; font-size:11px; margin-right:6px; }
-.yours { white-space:pre-wrap; color:var(--ink-meta); font:13px/1.5 var(--f-ja); margin-top:6px; }
+.gl { margin:6px 0 0; padding:0 0 0 18px; color:var(--ink-meta); font-size:calc(13px * var(--mf)); } .gl li { margin:3px 0; } .gl i { color:var(--ink-faint); font-style:normal; font-size:calc(11px * var(--mf)); margin-right:6px; }
+.yours { white-space:pre-wrap; color:var(--ink-meta); font:calc(13px * var(--mf))/1.5 var(--f-ja); margin-top:6px; }
+/* Meaning size (DEF-SIZE, PROVISIONAL): only the meanings scale (--mf, `meaning_size` ÷ 100), never the page; A− / A+ on
+   the card's head, Ctrl + / − / 0 while the pointer is on the card (elsewhere Ctrl + stays the browser's zoom) */
+#meaning .nop { font-size:calc(11.5px * var(--mf)); }
+.msz { display:inline-flex; gap:2px; } .msz .ib { width:28px; height:28px; } .msz .ib:disabled { opacity:.35; cursor:default; }
+.msz .ib.sm { font-size:11px; } .msz .ib.lg { font-size:15px; }
+.tip.kj { font-size:calc(12px * var(--mf)); max-width:calc(340px * var(--mf)); }
 .mrow { display:flex; align-items:center; gap:8px; padding:7px 4px; color:var(--ink-meta); cursor:pointer; border-radius:6px; }
 .mrow:hover { background:var(--row-hover); } .mrow .c { margin-left:auto; color:var(--ink-dim); font-family:var(--f-ja); }
 .kj { font:600 15px var(--f-ja); padding:0 3px; border-radius:4px; cursor:default; } .kj:hover { background:var(--raised); }
@@ -270,7 +276,7 @@ body.focus .scope { opacity:.35; } body.focus .scope:hover { opacity:1; }
   <div class="body">
     <aside id="rail" class="rail" data-r="rail" aria-label="Episodes"></aside>
     <main id="stage" class="stage" data-r="word" tabindex="-1"><div class="sk">Opening your journey…</div></main>
-    <section id="desk" class="desk" data-r="desk" aria-label="Meaning and more"><div class="card"><h4>Meaning <span class="kc" id="k-meaning"></span><span class="sp"></span><button class="btn quiet" id="b-meaning" data-act="meaning">Show</button></h4><div id="meaning" data-r="meaning"></div></div>
+    <section id="desk" class="desk" data-r="desk" aria-label="Meaning and more"><div class="card"><h4>Meaning <span class="kc" id="k-meaning"></span><span class="sp"></span><span class="msz" id="msz"><button class="ib sm" id="b-mszdn" data-act="msz-" aria-label="Smaller meanings">A−</button><button class="ib lg" id="b-mszup" data-act="msz+" aria-label="Bigger meanings">A+</button></span><button class="btn quiet" id="b-meaning" data-act="meaning">Show</button></h4><div id="meaning" data-r="meaning"></div></div>
       <div class="sh">More <button class="q" data-help="more" aria-label="About More">?</button></div><div id="more" data-r="more"></div></section>
   </div>
 </div>
@@ -328,6 +334,8 @@ const SETTINGS = [
     help: ["The big word, three steps."] },
   { k: "sentence_size", key: "journey_sentence_size", name: "Sentence size", def: "m", opts: [["s", "S"], ["m", "M"], ["l", "L"]],
     help: ["The sentences, three steps."] },
+  { k: "meaning_size", key: "meaning_size", name: "Meaning size", def: 100, opts: [90, 100, 115, 130, 150, 175, 200].map((n) => [n, n + " %"]),
+    help: ["The meanings and the kanji hover, in % of their usual size: only they grow.", "A− / A+ on the Meaning card change it too, or Ctrl + / − / 0 with the pointer on the card."] },
   { k: "theme", key: "theme", name: "The page's theme", def: "night", opts: [["night", "Night"], ["light", "Light"]],
     help: ["For this page only: Surasura's window keeps its own."] },
   { k: "keys", key: "journey_keys", name: "Keys", def: "qwerty", opts: [["qwerty", "QWERTY"], ["dvorak", "Dvorak"]],
@@ -1154,7 +1162,7 @@ function flagLine(id, k, reasons, note, on) {
 /* a look or data setting (§1.4): look ones applied here at once; every one written to Surasura on the press only */
 /* each setting redraws only the part it owns (the redraw rule): a look one is CSS, a data one its own part */
 const SET_DRAW = {
-  theme: () => applyLook(), word_size: () => applyLook(), sentence_size: () => applyLook(), where_from: () => applyLook(), focus_desk: () => applyLook(),
+  theme: () => applyLook(), word_size: () => applyLook(), sentence_size: () => applyLook(), meaning_size: () => applyLook(), where_from: () => applyLook(), focus_desk: () => applyLook(),
   pitch: () => drawPart("reading"), sentences: () => linesAgain(), first_meeting: () => linesAgain(), meanings: () => drawDesk(),
   keys: () => { drawPart("acts"); drawDesk(); },
 };
@@ -1176,6 +1184,29 @@ function setSetting(k, value) {
     drawSetRow(k);
   }, () => { if (SET_WAIT[k] === "send") { SET_WAIT[k] = "wait"; drawSetRow(k); } });
 }
+/* Meaning size (DEF-SIZE): the step lit (a value it doesn't offer reads 100), A− / A+ greyed at the ends, a press one
+   step (0: back to 100); applied at once, written like every ⚙ press */
+const MSIZES = SETTINGS.find((s) => s.k === "meaning_size").opts.map((o) => o[0]);
+function msize() { const v = Number(SET.meaning_size); return MSIZES.includes(v) ? v : 100; }
+function meaningSize(d) {
+  const v = msize(), i = MSIZES.indexOf(v);
+  const to = d === 0 ? 100 : MSIZES[Math.max(0, Math.min(MSIZES.length - 1, i + d))];
+  if (to !== v) setSetting("meaning_size", to);
+}
+function drawMsz() {
+  const v = msize(), lo = $("b-mszdn"), hi = $("b-mszup");
+  if (!lo || !hi) return;
+  const at = MSIZES.indexOf(v);
+  if (lo.disabled !== (at === 0)) lo.disabled = at === 0;
+  if (hi.disabled !== (at === MSIZES.length - 1)) hi.disabled = at === MSIZES.length - 1;
+  const tl = `Smaller meanings · Ctrl −\nNow ${v} %`, th = `Bigger meanings · Ctrl +\nNow ${v} % · Ctrl 0: 100 %`;
+  if (lo.dataset.tip !== tl) lo.dataset.tip = tl;
+  if (hi.dataset.tip !== th) hi.dataset.tip = th;
+}
+/* Ctrl + / − / 0 belong to the meanings only while the pointer (or the keyboard's focus) is on the Meaning card and it
+   is shown; anywhere else they stay the browser's zoom */
+function onMeaningCard() { const c = $("desk").querySelector(".card"); return !!S.open.meaning && !!c && (c.matches(":hover") || c.contains(document.activeElement)); }
+const MSZ_KEYS = { "+": 1, "=": 1, "-": -1, "_": -1, "0": 0 };
 function applyLook() {
   const r = document.documentElement, theme = SET.theme === "light" ? "light" : "night";
   if (r.dataset.theme !== theme) r.dataset.theme = theme;
@@ -1183,6 +1214,9 @@ function applyLook() {
   const wsz = [44, 52, 62][ws] + "px", ssz = [17, 20, 23][ss] + "px";
   if (r.style.getPropertyValue("--wsz") !== wsz) r.style.setProperty("--wsz", wsz);
   if (r.style.getPropertyValue("--ssz") !== ssz) r.style.setProperty("--ssz", ssz);
+  const mf = String(msize() / 100);
+  if (r.style.getPropertyValue("--mf") !== mf) r.style.setProperty("--mf", mf);
+  drawMsz();
   const st = $("stage");
   setCls(st, "wf-icon", SET.where_from === "icon");
   setCls(st, "wf-hover", SET.where_from === "hover");
@@ -1411,6 +1445,7 @@ function drawDesk() {
   setCls($("desk"), "idle", !w);
   setText($("k-meaning"), keyOf("meaning"));
   setText($("b-meaning"), S.open.meaning ? "Hide" : "Show");
+  setCls($("msz"), "hide", !S.open.meaning);
   const tip = "Meaning" + kt("meaning");
   if ($("b-meaning").dataset.tip !== tip) $("b-meaning").dataset.tip = tip;
   setHtml($("meaning"), w ? meaningHtml(id, w) : "");
@@ -1677,6 +1712,7 @@ function showTip(t) {
   const text = tipText(t);
   if (!text) { tipEl.classList.add("hide"); return; }
   tipEl.textContent = text;
+  setCls(tipEl, "kj", !!t.dataset.kanji);
   tipEl.classList.remove("hide");
   const r = t.getBoundingClientRect(), w = tipEl.offsetWidth, h = tipEl.offsetHeight;
   tipEl.style.left = Math.max(6, Math.min(innerWidth - w - 6, r.left + r.width / 2 - w / 2)) + "px";
@@ -1887,6 +1923,8 @@ document.addEventListener("click", (e) => {
     else if (a === "walk") walk();
     else if (a === "picker") { if (rail.picker) rail.picker(); }
     else if (a === "meaning") toggleMeaning();
+    else if (a === "msz-") meaningSize(-1);
+    else if (a === "msz+") meaningSize(1);
     else if (a === "word") playWord();
     else if (a === "pick") pickLine(lineK());
     return;
@@ -1930,6 +1968,7 @@ function toggleFocus(on) { S.focus = on == null ? !S.focus : on; document.body.c
 function toggleList() { S.list = !S.list; $("b-list").classList.toggle("on", S.list); $("b-list").dataset.tip = S.list ? "Word view: one word at a time" : "List view: the episode's words as cards"; drawWord(); saveSoon(); }
 document.addEventListener("keydown", (e) => {
   if (e.isComposing || e.keyCode === 229) return;     // the IME's own Enter / Esc: never the page's (J-FIX 2)
+  if (e.ctrlKey && !e.metaKey && !e.altKey && e.key in MSZ_KEYS && onMeaningCard()) { e.preventDefault(); meaningSize(MSZ_KEYS[e.key]); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const inField = e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA");
   if (ARM) { e.preventDefault(); if (e.key !== "Escape" && e.key.length === 1 && !e.shiftKey) { const a = ARM; ARM = null; bindKey(a, e.key.toLowerCase()); openKeys(); } else { ARM = null; openKeys(); } return; }
@@ -2123,7 +2162,7 @@ function afterFirstWord() {
 window.__J = { S, page, rail: () => rail, TIMES, D, HS, MARK, MWAIT, PRE, PN, PNWAIT, STEPPED, SHOWN_NEW, isNew, newCount, FLAGGED, ASKS, setAsks, readSwaps, ASK_POLL_MS, BUSY_RETRY_MS, QUEUE: () => QUEUE, SET, SET_WAIT, SETTINGS, KEYS: () => KEYS, ACTIONS, PRESETS,
   RC, go, step, walk, walkNext, epStep, markWord, pickLine, selLine, srcOf, shownLines, drawPart, drawDesk, redrawMarks, prestudied, setSetting, setFilter, setOrder, toggleFocus, toggleList, search, jumpTo, hello, readState, flushQueue, drawWord,
   openSettings, openKeys, openFlag, flagLine, closeLayer, doAction, curWordId, wordNow, seq, loadEp, epReady, blob, blobNow, kanjiTip, lineId, lineItem, stoneSvg, setDoor, mediaUrl,
-  CHUNKS, SIDX, buildSearch, tipText, nextEp, listScrolled, D14_MS, SWAP_SHOWN };
+  CHUNKS, SIDX, buildSearch, tipText, nextEp, listScrolled, D14_MS, SWAP_SHOWN, MSIZES, msize, meaningSize, toggleMeaning };
 start();
 </script>
 </body>

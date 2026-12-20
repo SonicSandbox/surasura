@@ -137,6 +137,10 @@ DEFAULT_SETTINGS = {
     "journey_keys": "qwerty",
     "journey_first_meeting": True,
     "journey_focus_desk": "keep",
+    # *Meaning size* (DEF-SIZE, PROVISIONAL): a word's meanings in % of today's size — the journey's Meaning pane and
+    # kanji hover, Settings' picture, the Stats page's word card; 90 · 100 · 115 · 130 · 150 · 175 · 200
+    # (`journey_settings.MEANING_SIZES`), a look applied where it is drawn (never a run's or a render's)
+    "meaning_size": 100,
     # Surasura Connect's preview switch (P2.1; docs/agent instructions/3.0/P1.5-connect/): off until the user turns it
     # on (2.x: an opt-in preview); with it off, `register` writes nothing. `placing_rules` = {source: target}: where a
     # program's drop goes instead of waiting in New arrivals (3.0 only, the store's `arrivals_on`; ✅ Q2-3, RD-S16:

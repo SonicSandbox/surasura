@@ -1399,6 +1399,9 @@ ROWS.update({
     "journey_word_size": ("Word size", "", "How big the word is on your journey", "word size text font big small"),
     "journey_sentence_size": ("Sentence size", "", "How big the sentences are on your journey",
                               "sentence size text font big small"),
+    "journey_meaning_size": ("Meaning size", "", "How big a word's meanings are on your journey",
+                             "meaning meanings definition definitions english dictionary size text font big small "
+                             "bigger eyes zoom"),
     "journey_theme": ("The page's theme", "", "Your journey's look: Night or Light",
                       "theme look night light dark journey page"),
     "journey_keys": ("Keys", "One key of your own: the page's ⚙ › Keys", "The keys your journey answers to",
@@ -1417,6 +1420,7 @@ OPTIONS.update({
     "journey_source": {"icon": "Icon", "full": "Icon + name", "hover": "Only on hover"},
     "journey_word_size": _SIZES,
     "journey_sentence_size": _SIZES,
+    "journey_meaning_size": {n: f"{n} %" for n in (90, 100, 115, 130, 150, 175, 200)},   # J.MEANING_SIZES (a test)
     "journey_theme": {"Dark Flow": "Night", "Modern Light": "Light"},
     "journey_keys": {"qwerty": "QWERTY", "dvorak": "Dvorak"},
     "journey_focus_desk": {"keep": "Keep the meaning column", "hide": "Hide it"},

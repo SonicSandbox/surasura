@@ -1105,7 +1105,8 @@
       ok("Meaning size: the head's value, or 100 % for one the page doesn't offer", J.msize() === want && Math.abs(mf() - want / 100) < 1e-9, `${JSON.stringify(H.settings.meaning_size)} → ${J.msize()} · --mf ${mf()}`);
       ok("its steps run 90 % to 200 %, 100 % among them", J.MSIZES[0] === 90 && J.MSIZES[J.MSIZES.length - 1] === 200 && J.MSIZES.includes(100), J.MSIZES.join(","));
       if (J.msize() !== 100) { J.meaningSize(0); await settle(); }
-      if (!J.S.open.meaning) { J.toggleMeaning(); await settle(); }
+      const wasOpen = !!J.S.open.meaning;               // put back at the end: the groups after read it
+      if (!wasOpen) { J.toggleMeaning(); await settle(); }
       let gl = null;                                     // a word with English meanings, its pane shown
       for (const i of big.slice(0, 20)) {
         for (let wi = 0; wi < Math.min(6, (J.seq(i) || []).length) && !gl; wi++) { await goWord(i, wi); await J.blob("meanings"); J.drawDesk(); await settle(); gl = $("#meaning .gl"); }
@@ -1124,7 +1125,9 @@
         ok("…written once through the ⚙'s door (settings/set {meaning_size: 115})", sent().length === n0 + 1 && sent()[n0] === 115, sent().join(","));
         budget(ok, "a setting: meaning size", r, ["root", "desk"]);
         ok("…and only the meanings: the word, its sentences and the page's text keep their size", (!word || px(word) === w0) && (!line || px(line) === l0) && px(document.body) === body0, `${w0}/${l0}/${body0}`);
+        $("#b-mszup").focus();                           // a keyboard press: its place must stay on the card
         for (let k = 0; k < 10 && !$("#b-mszup").disabled; k++) { $("#b-mszup").click(); await settle(); }
+        ok("…the keyboard's place handed to A− when A+ greys (still on the card)", document.activeElement === $("#b-mszdn"), document.activeElement && document.activeElement.id);
         ok("A+ up to 200 %, then greyed", J.msize() === 200 && $("#b-mszup").disabled && !$("#b-mszdn").disabled && Math.abs(px($("#meaning .gl")) - 26) < 0.05, J.msize());
         const n1 = sent().length;
         J.meaningSize(1); await settle();
@@ -1164,6 +1167,7 @@
         J.meaningSize(0); await settle();
         ok("back to 100 % at the end", J.msize() === 100);
       }
+      if (!!J.S.open.meaning !== wasOpen) { J.toggleMeaning(); await settle(); }
     }
 
     /* ---- the first-meeting line (SPEC § Sentences are the list's): of the lines shown, the one from the episode the

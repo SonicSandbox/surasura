@@ -26,8 +26,8 @@ def test_the_row_shows_the_step_the_page_reads_and_a_pick_writes_only_its_key(qa
     view = page.rows["journey_meaning_size"]
     assert view.isVisibleTo(page)                                       # in sight, beside the other two sizes
     control = view.controls[0]
-    assert isinstance(control, sc.Choice) and control.value() == 115
-    assert control.values() == list(J.MEANING_SIZES)
+    assert isinstance(control, sc.Select) and control.value() == 115
+    assert [v for v, _label, _tip in control._options] == list(J.MEANING_SIZES)
     store.calls.clear()
     change(control, 175)
     assert [changes for changes, _u in store.calls] == [{KEY: 175}]

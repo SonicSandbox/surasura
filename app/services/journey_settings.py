@@ -107,8 +107,9 @@ def page_value(settings, key):
 def _meaning_size(found):
     """A meaning size as the page reads it: a step as it is; another number clamped to the steps' ends and snapped to
     the nearest step (a hand-edited 120 reads 115, 400 reads 200); anything else (a switch, a word, NaN) the default."""
-    if isinstance(found, bool) or not isinstance(found, (int, float)) or not math.isfinite(found):
-        return _default(MEANING_SIZE)
+    if isinstance(found, bool) or not isinstance(found, (int, float)) or (isinstance(found, float)
+                                                                          and not math.isfinite(found)):
+        return _default(MEANING_SIZE)         # (an int is always finite: `isfinite` of a 400-digit one would raise)
     return min(MEANING_SIZES, key=lambda step: (abs(step - found), step))
 
 

@@ -166,7 +166,7 @@ body:not(.zh) .rd { margin-top:12px; }
 /* Meaning size (DEF-SIZE, PROVISIONAL): only the meanings scale (--mf, `meaning_size` ÷ 100), never the page; A− / A+ on
    the card's head, Ctrl + / − / 0 while the pointer is on the card (elsewhere Ctrl + stays the browser's zoom) */
 #meaning .nop { font-size:calc(11.5px * var(--mf)); }
-.msz { display:inline-flex; gap:2px; } .msz .ib { width:28px; height:28px; } .msz .ib:disabled { opacity:.35; cursor:default; }
+.msz { display:inline-flex; gap:2px; } .msz .ib { width:32px; height:32px; } .msz .ib:disabled { opacity:.35; cursor:default; }
 .msz .ib.sm { font-size:11px; } .msz .ib.lg { font-size:15px; }
 .tip.kj { font-size:calc(12px * var(--mf)); max-width:calc(340px * var(--mf)); }
 .mrow { display:flex; align-items:center; gap:8px; padding:7px 4px; color:var(--ink-meta); cursor:pointer; border-radius:6px; }
@@ -1196,9 +1196,11 @@ function meaningSize(d) {
 function drawMsz() {
   const v = msize(), lo = $("b-mszdn"), hi = $("b-mszup");
   if (!lo || !hi) return;
-  const at = MSIZES.indexOf(v);
-  if (lo.disabled !== (at === 0)) lo.disabled = at === 0;
-  if (hi.disabled !== (at === MSIZES.length - 1)) hi.disabled = at === MSIZES.length - 1;
+  const at = MSIZES.indexOf(v), loOff = at === 0, hiOff = at === MSIZES.length - 1;
+  /* a greyed end hands the keyboard's place to its other half, so it stays on the card (a disabled button drops it) */
+  if (loOff && document.activeElement === lo) hi.focus(); else if (hiOff && document.activeElement === hi) lo.focus();
+  if (lo.disabled !== loOff) lo.disabled = loOff;
+  if (hi.disabled !== hiOff) hi.disabled = hiOff;
   const tl = `Smaller meanings · Ctrl −\nNow ${v} %`, th = `Bigger meanings · Ctrl +\nNow ${v} % · Ctrl 0: 100 %`;
   if (lo.dataset.tip !== tl) lo.dataset.tip = tl;
   if (hi.dataset.tip !== th) hi.dataset.tip = th;

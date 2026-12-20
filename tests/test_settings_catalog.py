@@ -1251,7 +1251,8 @@ IN_SIGHT = {
     "ahead": ("connect_enabled", "connect_needs_miner", "new_cards_a_day", "connect_open_anki"),
     "flags": ("loop_swap_flag", "loop_ignore_flag", "known_from_anki"),
     "library": ("library_folders", "new_episode", "finish_cards", "covers_download"),        # S11
-    "journey": ("journey_word_size", "journey_sentence_size", "journey_pitch", "journey_meanings", "journey_source"),
+    "journey": ("journey_word_size", "journey_sentence_size", "journey_meaning_size",   # Meaning size: DEF-SIZE, in
+                "journey_pitch", "journey_meanings", "journey_source"),                  # sight beside the sizes (PROVISIONAL)
     "app": ("text_size", "updates", "update_test_versions", "app_motion", "telemetry_enabled"),   # S11 + 🧪 (BETA-CHANNEL)
 }
 

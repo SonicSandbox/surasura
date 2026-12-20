@@ -68,7 +68,9 @@ def test_an_older_settings_file_reads_todays_size(settings_file):
     (90, 90), (100, 100), (115, 115), (200, 200),                     # a step as it is
     (150.0, 150),                                                       # a float a hand edit wrote
     (120, 115), (123, 130), (107, 100), (108, 115),                     # between steps: the nearest (a tie: the smaller)
+    (95, 90), (140, 130), (122.5, 115),                                 # the ties themselves
     (400, 200), (201, 200), (1e9, 200),                                 # past the top: the top
+    (10 ** 400, 200), (-10 ** 400, 90),                                 # a 400-digit hand edit (json reads an int): no raise
     (89, 90), (10, 90), (0, 90), (-50, 90),                             # under the bottom: the bottom
 ])
 def test_a_hand_edited_number_is_clamped_to_the_ends_and_snapped_to_the_nearest_step(held, reads):
@@ -133,7 +135,9 @@ def test_the_read_back_carries_the_meaning_size_as_the_page_reads_it():
 # --- Settings: one row in the Journey page chapter, its steps' words ---------------------------------------------- #
 def test_settings_has_one_row_for_it_beside_word_and_sentence_size_with_each_step_named():
     row = catalog.ROW["journey_meaning_size"]
-    assert row.section == "journey" and row.kind == "choice" and row.keys == (KEY,) and not row.adv
+    # a menu (as *Sentences per word*'s ten steps): seven steps side by side are wider than the chapter's column beside
+    # its picture, and the chapter would stack (test_settings_slab_layout)
+    assert row.section == "journey" and row.kind == "select" and row.keys == (KEY,) and not row.adv
     assert tuple(row.options) == J.MEANING_SIZES
     ids = [r.id for r in catalog.rows("journey") if not r.adv and r.id not in catalog.PICTURES]
     assert ids.index("journey_meaning_size") == ids.index("journey_sentence_size") + 1

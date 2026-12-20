@@ -712,8 +712,9 @@ ROWS = (
     _row("journey_sentence_size", "journey", "choice", ("journey_sentence_size",),
          options=J.CHOICES["journey_sentence_size"]),
     # DEF-SIZE (Sonic 2026-12-19; PROVISIONAL): the meanings' size, beside the word's and the sentences'; the page's
-    # A− / A+ on its Meaning card write the same key
-    _row("journey_meaning_size", "journey", "choice", (J.MEANING_SIZE,), options=J.CHOICES[J.MEANING_SIZE]),
+    # A− / A+ on its Meaning card write the same key. A menu, as *Sentences per word*: seven steps side by side are
+    # wider than the column beside the chapter's picture
+    _row("journey_meaning_size", "journey", "select", (J.MEANING_SIZE,), options=J.CHOICES[J.MEANING_SIZE]),
     _row("journey_pitch", "journey", "choice", ("journey_pitch",), options=J.CHOICES["journey_pitch"]),
     _row("journey_meanings", "journey", "choice", ("journey_meanings",), options=J.CHOICES["journey_meanings"]),
     _row("journey_source", "journey", "choice", ("source_display",),

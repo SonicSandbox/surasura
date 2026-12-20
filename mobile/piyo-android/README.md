@@ -3,7 +3,7 @@
 A small companion app to Surasura: it plays practice packs that Surasura makes on the PC, fully offline, and gives
 the results back to the PC. It is not a phone version of Surasura.
 
-Status: phase 1, the pack player: choice, cloze and dictation rounds from a `.piyo` pack, results shared as
+Status: phase 3, the pack player: choice, cloze, dictation and scene rounds from a `.piyo` pack, results shared as
 a `.piyoresults` file. The formats are in `docs/formats.md`.
 
 Feedback: each answer gets a badge (right, a miss, a run of 3, 5, 8… right first time), a short sound and a light

@@ -115,6 +115,46 @@ class SyncClient(private val host: String, private val port: Int, private val pi
             }
         }
 
+    /** What [days] days of packs from [start] would hold (`/v0/prepare/preview`). */
+    fun preview(token: String, days: Int, start: String): Preview =
+        request("GET", "/v0/prepare/preview?days=$days&start=$start", token, null) { status, bytes ->
+            when (status) {
+                200 -> PrepareReplies.preview(bytes.decodeToString()) ?: throw SyncProblem("The PC's answer couldn't be read.")
+                404 -> throw SyncProblem("This PC can't prepare packs yet.")
+                else -> throw SyncProblem(errorOf(bytes) ?: "The PC answered $status.")
+            }
+        }
+
+    /** Starts preparing [days] days of packs from [start]. -> the job's id; a [SyncProblem] while another job runs. */
+    fun prepare(token: String, days: Int, start: String): String {
+        val body = """{"days": $days, "start": "$start"}""".toByteArray()
+        return request("POST", "/v0/prepare", token, body) { status, bytes ->
+            when (status) {
+                202 -> Regex("\"job\"\\s*:\\s*\"([0-9a-f]+)\"").find(bytes.decodeToString())?.groupValues?.get(1)
+                    ?: throw SyncProblem("The PC's answer couldn't be read.")
+                409 -> throw SyncProblem("The PC is already preparing packs.")
+                else -> throw SyncProblem(errorOf(bytes) ?: "The PC answered $status.")
+            }
+        }
+    }
+
+    /** How the job [job] is going; null when the PC no longer knows it. */
+    fun job(token: String, job: String): JobView? =
+        request("GET", "/v0/prepare/$job", token, null) { status, bytes ->
+            when (status) {
+                200 -> PrepareReplies.job(bytes.decodeToString())
+                404 -> null
+                else -> throw unexpected(status)
+            }
+        }
+
+    /** Builds the failed day [date] of [job] again. -> false while the PC is busy. */
+    fun retry(token: String, job: String, date: String): Boolean =
+        request("POST", "/v0/prepare/$job/retry", token, """{"date": "$date"}""".toByteArray()) { status, _ -> status == 202 }
+
+    private fun errorOf(bytes: ByteArray): String? =
+        Regex("\"error\"\\s*:\\s*\"([^\"]{1,200})\"").find(bytes.decodeToString())?.groupValues?.get(1)
+
     /** The PC's newest pack, or null when it has none. */
     fun latestPack(token: String): PackInfo? =
         request("GET", "/v0/pack", token, null) { status, bytes ->

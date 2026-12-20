@@ -11,6 +11,26 @@
     <string name="open_pack">Open pack</string>
     <string name="share_results">Share results</string>
     <string name="share_results_help">Send the results file to your PC. Sending it twice is fine: each round counts once.</string>
+    <plurals name="prepare_days">
+        <item quantity="one">%d day</item>
+        <item quantity="other">%d days</item>
+    </plurals>
+    <plurals name="prepare_new">
+        <item quantity="one">%d new word</item>
+        <item quantity="other">%d new words</item>
+    </plurals>
+    <plurals name="prepare_reviews">
+        <item quantity="one">about %d review</item>
+        <item quantity="other">about %d reviews</item>
+    </plurals>
+    <plurals name="prepare_minutes">
+        <item quantity="one">About %d minute on your PC. Keep it on.</item>
+        <item quantity="other">About %d minutes on your PC. Keep it on.</item>
+    </plurals>
+    <plurals name="prepare_go">
+        <item quantity="one">Prepare %d day</item>
+        <item quantity="other">Prepare %d days</item>
+    </plurals>
     <plurals name="rounds">
         <item quantity="one">%d round</item>
         <item quantity="other">%d rounds</item>
@@ -125,6 +145,21 @@
     <string name="tutor_new_hint">New hint</string>
     <string name="tutor_thinking">Thinking…</string>
     <string name="home_coming">Coming</string>
+    <string name="prepare_button">Prepare packs</string>
+    <string name="prepare_title">Prepare packs</string>
+    <string name="prepare_help">One pack a day, made on your PC from that day\'s new Anki words and the reviews due. Play each after that day\'s Anki.</string>
+    <string name="prepare_tomorrow">From tomorrow</string>
+    <string name="prepare_today">From today</string>
+    <string name="prepare_reading">Asking your PC…</string>
+    <string name="prepare_row">%1$s · %2$s</string>
+    <string name="prepare_waiting">Waiting</string>
+    <string name="prepare_writing">Writing</string>
+    <string name="prepare_voices">Voices</string>
+    <string name="prepare_done">Done</string>
+    <string name="prepare_failed">Failed</string>
+    <string name="prepare_retry">Try again</string>
+    <string name="prepare_new">Prepare more</string>
+    <string name="prepare_all_done">Your packs are ready. Sync to get them.</string>
     <string name="tutor_pc_thinking">Thinking… (on your PC)</string>
     <string name="tutor_pc_failed">Your PC couldn\'t answer.</string>
     <string name="ai_mark_pc">Checked by Piyo · on your PC</string>

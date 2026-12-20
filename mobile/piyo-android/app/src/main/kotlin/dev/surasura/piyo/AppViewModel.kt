@@ -50,6 +50,8 @@ import dev.surasura.piyo.tutor.Tutor
 import dev.surasura.piyo.tutor.TutorClient
 import dev.surasura.piyo.pack.ankiDay
 import dev.surasura.piyo.sync.PackSync
+import dev.surasura.piyo.sync.JobView
+import dev.surasura.piyo.sync.Preview
 import dev.surasura.piyo.tutor.HintGuard
 import dev.surasura.piyo.tutor.PcAnswer
 import dev.surasura.piyo.tutor.Route
@@ -122,6 +124,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Where the tutor's next question goes first. */
     private fun ways(): List<Way> = Route.ways(tutor.on, tutor.viaPc, linked != null, hasKey)
     val tutorPcFirst: Boolean get() = ways().firstOrNull() == Way.PC
+
+    /** Prepare packs: whether its screen is open, what it asks for, the PC's preview and the job's days. */
+    var preparing by mutableStateOf(false)
+        private set
+    var prepareDays by mutableIntStateOf(3)
+        private set
+    var prepareToday by mutableStateOf(false)
+        private set
+    var preview by mutableStateOf<Preview?>(null)
+        private set
+    var jobView by mutableStateOf<JobView?>(null)
+        private set
+    var prepareProblem by mutableStateOf<String?>(null)
+        private set
+    private var jobId: String? = null
+    private var previewing: Job? = null
+    private var polling: Job? = null
+    private val jobFile = File(files, "prepare_job")
 
     /** Packs prepared for the days after today's, the soonest first (not the pack on Home). */
     var coming by mutableStateOf<List<Pack>>(emptyList())
@@ -745,6 +765,98 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         pack = today
         coming = later
+    }
+
+    fun openPrepare() {
+        if (linked == null) return
+        preparing = true
+        prepareProblem = null
+        jobId = jobId ?: runCatching { jobFile.readText().trim() }.getOrNull()?.takeIf { it.isNotEmpty() }
+        loadPreview()
+        if (jobId != null) poll()
+    }
+
+    fun closePrepare() {
+        preparing = false
+        previewing?.cancel()
+        polling?.cancel()
+    }
+
+    fun pickDays(n: Int) {
+        prepareDays = n.coerceIn(1, 14)
+        loadPreview()
+    }
+
+    fun pickStart(today: Boolean) {
+        prepareToday = today
+        loadPreview()
+    }
+
+    private fun prepareStart(): String = ankiDay(LocalDateTime.now()).plusDays(if (prepareToday) 0 else 1).toString()
+
+    private fun loadPreview() {
+        val link = linked ?: return
+        previewing?.cancel()
+        preview = null
+        val days = prepareDays
+        val start = prepareStart()
+        previewing = viewModelScope.launch {
+            try {
+                preview = withContext(Dispatchers.IO) { SyncClient(link.host, link.port, link.pin).preview(link.token, days, start) }
+                prepareProblem = null
+            } catch (e: SyncProblem) {
+                if (e.unlinked) unlink()
+                prepareProblem = e.message
+            }
+        }
+    }
+
+    /** Asks the PC to prepare the chosen days; their states come every 5 s while the screen is open. */
+    fun startPrepare() {
+        val link = linked ?: return
+        if (jobView?.running == true) return
+        val days = prepareDays
+        val start = prepareStart()
+        viewModelScope.launch {
+            try {
+                val id = withContext(Dispatchers.IO) {
+                    SyncClient(link.host, link.port, link.pin).prepare(link.token, days, start).also { jobFile.writeText(it) }
+                }
+                jobId = id
+                prepareProblem = null
+                poll()
+            } catch (e: SyncProblem) {
+                if (e.unlinked) unlink()
+                prepareProblem = e.message
+            }
+        }
+    }
+
+    fun retryDay(date: String) {
+        val link = linked ?: return
+        val id = jobId ?: return
+        viewModelScope.launch {
+            val ok = runCatching {
+                withContext(Dispatchers.IO) { SyncClient(link.host, link.port, link.pin).retry(link.token, id, date) }
+            }.getOrDefault(false)
+            if (ok) poll() else prepareProblem = "The PC is busy. Try again in a moment."
+        }
+    }
+
+    private fun poll() {
+        val link = linked ?: return
+        val id = jobId ?: return
+        polling?.cancel()
+        polling = viewModelScope.launch {
+            while (preparing) {
+                val view = runCatching {
+                    withContext(Dispatchers.IO) { SyncClient(link.host, link.port, link.pin).job(link.token, id) }
+                }.getOrNull()
+                jobView = view
+                if (view == null || !view.running) break
+                kotlinx.coroutines.delay(5_000)
+            }
+        }
     }
 
     /** Opens a pack from Coming before its day. */

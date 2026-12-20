@@ -50,6 +50,19 @@ harmless: the PC keeps each round once, by its `id`.
 **`GET /v0/packs`** (added in version 0; an older PC answers `404`) → `200 [{"id": "2026-12-22-day", "date":
 "2026-12-22", "size": 380928, "sha256": "<hex>"}, …]`: every pack the PC has, `date` when it was prepared for a day.
 
+**Prepare packs** (added in version 0; an older PC answers `404`, and Piyo says it can't prepare packs yet): one
+pack a day for the days ahead, made on the PC from each day's new Anki words and the reviews due, by the learner's
+own Claude Code there. Japanese only for now.
+- `GET /v0/prepare/preview?days=3&start=2026-12-22` → `200 {"days": [{"date": "2026-12-22", "new": 12, "reviews":
+  8}, …], "minutes": 15}`; `400 {"error": "…"}` when Anki's queue can't be read or the days are wrong (1 to 14, from
+  Anki's today on).
+- `POST /v0/prepare` `{"days": 3, "start": "2026-12-22"}` → `202 {"job": "<hex>"}`; `409` while another job runs.
+- `GET /v0/prepare/<job>` → `200 {"days": [{"date", "state": "waiting"|"writing"|"voices"|"done"|"failed", "pack"?,
+  "why"?}]}`; `404` for a job the PC doesn't know. Piyo asks every 5 s while its Prepare screen is open; a state it
+  doesn't know counts as failed.
+- `POST /v0/prepare/<job>/retry` `{"date": "2026-12-23"}` → `202`, or `409` when that day isn't failed or a job runs.
+A day that fails never stops the others. The packs come with the next Sync (`/v0/packs`).
+
 **`GET /v0/pack`** → `200 {"id": "2026-12-20-2", "size": 380928, "sha256": "<hex>"}`, or `204` when there is no pack.
 
 **`GET /v0/pack/<id>`** → `200` with the `.piyo` file's bytes (`application/zip`).

@@ -30,6 +30,8 @@ import androidx.core.content.IntentCompat
 import dev.surasura.piyo.ui.HomeScreen
 import dev.surasura.piyo.ui.LinkAsk
 import dev.surasura.piyo.ui.LinkState
+import dev.surasura.piyo.ui.PrepareScreen
+import dev.surasura.piyo.ui.PrepareState
 import dev.surasura.piyo.ui.LinkTyping
 import dev.surasura.piyo.ui.ChatScreen
 import dev.surasura.piyo.ui.ChatState
@@ -86,6 +88,7 @@ class MainActivity : ComponentActivity() {
                                 onLink = { model.linking = true },
                                 onSync = model::sync,
                                 onUnlink = model::unlink,
+                                onPrepare = model::openPrepare,
                             ),
                             onOpen = { pick.launch(arrayOf("*/*")) },
                             onShare = ::share,
@@ -93,6 +96,22 @@ class MainActivity : ComponentActivity() {
                             coming = model.coming,
                             onComing = model::openComing,
                         )
+                    }
+                    if (model.preparing) {
+                        BackHandler { model.closePrepare() }
+                        PrepareScreen(PrepareState(
+                            days = model.prepareDays,
+                            today = model.prepareToday,
+                            preview = model.preview,
+                            job = model.jobView,
+                            problem = model.prepareProblem,
+                            onDays = model::pickDays,
+                            onToday = model::pickStart,
+                            onPrepare = model::startPrepare,
+                            onRetry = model::retryDay,
+                            onSync = { model.closePrepare(); model.sync() },
+                            onClose = model::closePrepare,
+                        ))
                     }
                     if (model.linking) {
                         BackHandler { model.linking = false }

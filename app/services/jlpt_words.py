@@ -1,6 +1,7 @@
 """The Stats page's JLPT words (STATS-BUILD, Sonic's picks of 2026-12-19: 1B, 3A + 3B; TheForge
 tracks/window/work/stats-r2/README.md): what the panel beside the grid shows for the word the pointer rests on, read
-for that one word on a worker — its meaning (the journey's, `journey_render.Meanings`: the shipped JMdict) and a few of
+for that one word on a worker — its meaning (the journey's, as its *Meanings* setting says: the shipped JMdict,
+`journey_render.Meanings`, or the learner's own dictionaries, `own_dicts.lookup`) and a few of
 the learner's own lines (the one sentence picker, `connect/sentences.choose`: its first line is the line a card would
 take) —, ⛏'s ask for a card (the journey's *Add now*: `swap.make_card`, Connect woken), and the grid's first groups
 (3B: the first two shows the study order meets the coming-up words in). Qt-free; it decides nothing another piece
@@ -52,17 +53,53 @@ def source_name(path):
     return shown_name(os.path.basename(path or "")) if path else ""
 
 
-def meaning(lemma, reading, spelling="", language="ja"):
-    """The word's meaning as the journey shows it (the shipped table looked up as the journey's page does: its lemma,
-    reading and spelling; its first sense: up to MEANINGS glosses joined by " · "), "" when the table has none.
-    ≈ 20–25 ms a word warm (one block decoded; ~120 ms the first, its import): a worker's."""
+def _yours(lemma, reading, language):
+    """The learner's own dictionaries' text for the word (`own_dicts.lookup`, the chain's first hit, as the journey's
+    *Yours* tab and MainDefinition read it; its answers kept in the journey's own memo), "" when none holds it. Its
+    lines joined by " · " (the panel draws one line; the whole in its hover)."""
+    from app import own_dicts
+    try:
+        memo = own_dicts.Memo(own_dicts.memo_path(language))
+    except Exception:
+        memo = None
+    found = own_dicts.lookup([(lemma, reading)], memo=memo).get((lemma, reading))
+    if memo is not None:
+        try:
+            memo.save()
+        except Exception:
+            pass
+    text = found[1] if found else ""
+    return " · ".join(part.strip() for part in (text or "").splitlines() if part.strip())
+
+
+def _shipped(lemma, reading, spelling, language):
     from app.journey_render import Meanings
     table = Meanings(language)
     table.prepare([(lemma, reading, spelling)])
     senses = table.of(lemma, reading, spelling) or []
     glosses = senses[0][1] if senses else []
-    # DEF-SIZE hook: the panel's meaning font × journey_settings.meaning_scale(settings) once DEF-SIZE lands
     return " · ".join(g for g in glosses[:MEANINGS] if g)
+
+
+def meaning(lemma, reading, spelling="", language="ja", settings=None):
+    """The word's meaning as the journey shows it — its *Meanings* setting (`journey_settings.page_value`: unchosen
+    reads *Yours, then English* once Anki Miner's dictionaries are found): *English* the shipped table looked up as
+    the journey's page does (its lemma, reading and spelling; its first sense: up to MEANINGS glosses joined by
+    " · "), *Yours, then English* the learner's own dictionaries first, *Yours only* theirs alone; "" when none has
+    it. ≈ 20–25 ms a word warm (one block decoded; ~120 ms the first, its import): a worker's. One source for a word's
+    meaning: the journey's (the lead, 2026-12-19)."""
+    from app.services import journey_settings
+    mode = journey_settings.page_value(settings or {}, "journey_meanings")
+    if mode != "en":
+        try:
+            own = _yours(lemma, reading, language)
+        except Exception as e:              # a private format: a failed read is English, quietly (as the page)
+            print(f"Warning: your dictionaries weren't read for the word: {e}")
+            own = ""
+        if own or mode == "yours":
+            return own
+    # DEF-SIZE hook: the panel's meaning font × journey_settings.meaning_scale(settings) once DEF-SIZE lands
+    return _shipped(lemma, reading, spelling, language)
 
 
 def word_span(text, lemma, spelling=""):
@@ -89,11 +126,12 @@ def lines(language, key, spelling="", top=LINES):
     return out
 
 
-def look(language, key, spelling, with_lines=True):
-    """(A worker.) The panel's read for one word — `key` (lemma, reading), `spelling` the list's: `Look`. A word not
-    in the library (`with_lines` False) is its meaning alone: it has no line to show."""
+def look(language, key, spelling, with_lines=True, settings=None):
+    """(A worker.) The panel's read for one word — `key` (lemma, reading), `spelling` the list's, `settings` the
+    window's (the journey's *Meanings*): `Look`. A word not in the library (`with_lines` False) is its meaning alone:
+    it has no line to show."""
     try:
-        found = meaning(key[0], key[1], spelling, language)
+        found = meaning(key[0], key[1], spelling, language, settings)
     except Exception as e:                  # never the panel's fault: it shows the word without a meaning
         print(f"Warning: the word's meaning wasn't read: {e}")
         found = ""

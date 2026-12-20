@@ -861,9 +861,13 @@ SIZES.update({
     "stats-cover-tile-w": 24.5, "stats-cover-tile-h": 36.5,
     # TITLES-COVERS (look-titles-2, Sonic 12-18): the Titles tile's covers, each the bar: 26 × 48, 4.6 apart
     "stats-title-cover-w": 22.5, "stats-title-cover-h": 41.5, "stats-title-cover-gap": 4,
-    "stats-cover-narrow-at": 487, "stats-cover-small-at": 348,
+    "stats-cover-narrow-at": 487, "stats-cover-small-at": 348,                   # under this column width the small tiles go two by two: 1,000
     # STATS-BUILD (Sonic's 1B / 2A): the word panel beside the grid (322 in the mock) and the grammar card (430)
-    "stats-word-panel-w": 280, "stats-grammar-card-w": 374,                   # under this column width the small tiles go two by two: 1,000
+    "stats-word-panel-w": 280, "stats-grammar-card-w": 374,
+    # STATS-BUILD (Sonic's 5A): the picked title's cover beside its name in Titles' panel (54 × 76 in the mock);
+    # 6A: a milestone's channel (30 high, its gem 15, the rock at its end 18 × 20, a 6+ Months title's cover 26 × 36)
+    "stats-detail-cover-w": 47, "stats-detail-cover-h": 66,
+    "stats-channel-h": 26, "stats-channel-gem": 13, "stats-channel-end": 19.5, "stats-channel-name-w": 182.5,
 })
 SPACING.update({
     "settings-column-gap": 29.5,             # the list → the column: 34

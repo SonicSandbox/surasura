@@ -4,11 +4,13 @@ words: tooltips), then the next three, the very next inside its progress arc wit
 `CoverStrip` of what you finished (Hours). **No two words collide:** every text owns a cell of the road's own width and
 is never wider than it (a name wraps to two lines, then elides; the full words in the tooltip); under the mid band the
 stones stand alone on the string and the three texts are rows under it. Every word is a label or a tooltip; the
-painted parts paint shapes only, in the theme's colours by name."""
+painted parts paint shapes only, in the theme's colours by name. The opened milestone draws `Channels` (6A, Sonic
+2026-12-19: a channel a milestone ahead, a gem at how far along; no glow, nothing on the clock); the board's tile keeps
+the road."""
 from PyQt6 import sip
 from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPen, QRadialGradient
-from PyQt6.QtWidgets import QLabel, QSizePolicy, QWidget
+from PyQt6.QtWidgets import QGridLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from app import scrub, theme
 from app.qt import motion, rows, strings, style
@@ -381,6 +383,101 @@ class NextRoad(QWidget):
                     QToolTip.showText(e.globalPos(), tip, self)
                     return True
         return super().event(e)
+
+
+class Channel(QWidget):
+    """6A (Sonic, 2026-12-19; stats-r2/mocks.html `.chan`): one milestone's channel — the bar (`stats_board.paint_bar`,
+    every bar's one painter: the nearest lit, the rest dimmed), a cut gem where you are, at its end a rock still to
+    reach (a 6+ Months title: its cover, `goal_cover`). Shapes only; nothing moves (no clock: the opened milestone
+    asks for no frames at rest)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.share, self.lit, self.seed, self.title, self.ref = 0.0, False, 71, None, None
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setFixedHeight(round(size("stats-channel-h")))
+
+    def set_channel(self, share, lit, seed, title=None, ref=None):
+        self.share, self.lit, self.seed, self.title, self.ref = share, lit, seed, title, ref
+        self.update()
+
+    def paintEvent(self, _event):
+        from app.qt.stats_board import paint_bar
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        end, mid = size("stats-channel-end"), self.height() / 2
+        track = QRectF(0, mid - px(4), max(0.0, self.width() - end - px(4)), px(8))
+        paint_bar(p, track, self.share, 0, 1, dim=not self.lit)
+        stone(p, QPointF(track.left() + track.width() * self.share, mid), size("stats-channel-gem"), "cut", self.seed)
+        centre = QPointF(self.width() - end / 2, mid)
+        if self.title is not None:
+            goal_cover(p, centre, min(end * 1.25, self.height()), self.title, self.ref, self.devicePixelRatioF(),
+                       on_ready=self.update)
+        else:
+            stone(p, centre, end, "rock", self.seed + 7)
+        p.end()
+
+
+class Channels(QWidget):
+    """6A: the opened milestone's road — a channel a milestone ahead (`stats_board.channel_rows`: the road's next three,
+    the nearest first and bright, a 6+ Months title last with its cover): its name and where you are, the channel, what
+    is left and when. Words are labels (this file's rule); remade only when the rows change."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAccessibleName(strings.ACH_CHANNELS_NAME)
+        self.grid = QGridLayout(self)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setHorizontalSpacing(px(18))
+        self.grid.setVerticalSpacing(px(14))
+        self.grid.setColumnStretch(1, 1)
+        self.made = None
+        self.cells = []                                   # [(name, where, channel, togo, when)] a row
+        self.rows = []
+
+    def show_channels(self, rows_):
+        rows_ = [tuple(r) for r in rows_]
+        if rows_ == self.made:
+            return
+        self.made = rows_
+        for row in self.cells:
+            for w in row:
+                self.grid.removeWidget(w)
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+        self.cells = []
+        for k, (name, where, togo, when, tip, share, title, ref, _key) in enumerate(rows_):
+            left = QWidget(self)
+            box = QVBoxLayout(left)
+            box.setContentsMargins(0, 0, 0, 0)
+            box.setSpacing(px(2))
+            name_l = label(name, "statsname", left)
+            where_l = label(where, "statsfig", left)
+            box.addWidget(name_l)
+            box.addWidget(where_l)
+            left.setFixedWidth(round(size("stats-channel-name-w")))
+            fit_lines(name_l, name, round(size("stats-channel-name-w")), 1)
+            chan = Channel(self)
+            chan.set_channel(share, k == 0, 71 + k, title, ref)
+            right = QWidget(self)
+            rbox = QVBoxLayout(right)
+            rbox.setContentsMargins(0, 0, 0, 0)
+            rbox.setSpacing(px(2))
+            togo_l = label(togo, "statsname", right)
+            when_l = label(when, "statsfig", right)
+            for w in (togo_l, when_l):
+                w.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                rbox.addWidget(w)
+            when_l.setVisible(bool(when))
+            for w in (left, chan, right):
+                w.setToolTip(tip)
+            left.setAccessibleName(f"{name}: {where} · {togo}" + (f" {when}" if when else ""))
+            self.grid.addWidget(left, k, 0)
+            self.grid.addWidget(chan, k, 1)
+            self.grid.addWidget(right, k, 2)
+            self.cells.append((left, chan, right))
+        self.rows = rows_
 
 
 def goal_cover(p, centre, side, title, ref, dpr, on_ready=None):

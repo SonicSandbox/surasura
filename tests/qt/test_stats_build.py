@@ -13,9 +13,9 @@ import pytest
 pytest.importorskip("PyQt6")
 
 from app import jlpt
-from app.qt import stats_board
+from app.qt import stats_board, strings
 from app.qt.stats_jlpt import SHOWN, WordGrid, word_heads
-from app.services import jlpt_words
+from app.services import jlpt_words, stats
 from tests.qt.conftest import wait_until
 from tests.qt.test_stats_page import main  # noqa: F401  (the main window fixture)
 from tests.qt.test_yardstick_loanwords import library  # noqa: F401  (a real episode in a real token store)
@@ -102,3 +102,218 @@ def test_the_section_opens_on_coming_up_and_a_rest_fills_the_panel(main, library
     assert all(line.text and (line.span is None or line.text[line.span[0]:line.span[1]]) for line in look.lines)
     assert section.looks[cell.key] is look, "kept: the next rest on it reads nothing"
     assert section.panel.know.isVisibleTo(section.panel) == (cell.state != "known")
+
+
+# --- the meaning follows the journey's *Meanings* (the lead's ruling, 2026-12-19: one source for a word's meaning) -- #
+def _own(monkeypatch, held):
+    """The learner's own dictionaries as Anki Miner's chain would answer: `held` {(lemma, reading): (title, text)}."""
+    from app import own_dicts
+    asked = []
+    monkeypatch.setattr(own_dicts, "lookup", lambda words, root=None, memo=None:
+                        asked.append(list(words)) or {w: held[w] for w in words if w in held})
+    return asked
+
+
+def test_the_panels_meaning_follows_the_journeys_meanings_setting(monkeypatch):
+    # Why: the panel and the journey's Meaning pane must say the same thing for a word — English, Yours then English,
+    # or Yours only, as the learner set the journey; a second rule here would show him two meanings for one word
+    english = jlpt_words.meaning("食べる", "タベル", "食べる", "ja", {"journey_meanings": "en"})
+    assert english and "eat" in english.lower(), "English: the shipped JMdict's first sense"
+    asked = _own(monkeypatch, {("食べる", "タベル"): ("大辞林", "たべる【食べる】\n 食物を口に入れ、かんで飲みこむ。")})
+    assert jlpt_words.meaning("食べる", "タベル", "食べる", "ja", {"journey_meanings": "en"}) == english
+    assert asked == [], "English never opens his dictionaries"
+    yours = "たべる【食べる】 · 食物を口に入れ、かんで飲みこむ。"
+    assert jlpt_words.meaning("食べる", "タベル", "食べる", "ja", {"journey_meanings": "yours_en"}) == yours
+    assert jlpt_words.meaning("食べる", "タベル", "食べる", "ja", {"journey_meanings": "yours"}) == yours
+    # a word his dictionaries don't hold: English after Yours; nothing under Yours only (as the page's pane)
+    assert jlpt_words.meaning("飲む", "ノム", "飲む", "ja", {"journey_meanings": "yours_en"}) == \
+        jlpt_words.meaning("飲む", "ノム", "飲む", "ja", {"journey_meanings": "en"}) != ""
+    assert jlpt_words.meaning("飲む", "ノム", "飲む", "ja", {"journey_meanings": "yours"}) == ""
+
+
+def test_an_unchosen_meanings_reads_as_the_journey_does_and_a_broken_dictionary_is_english(monkeypatch):
+    from app import own_dicts
+    english = jlpt_words.meaning("食べる", "タベル", "食べる", "ja", {"journey_meanings": "en"})
+    monkeypatch.setattr(own_dicts, "chain", lambda root=None: [])           # no Anki Miner: English
+    _own(monkeypatch, {("食べる", "タベル"): ("大辞林", "たべる")})
+    assert jlpt_words.meaning("食べる", "タベル", "食べる", "ja", {}) == english
+    monkeypatch.setattr(own_dicts, "chain", lambda root=None: [("d1", "x.db")])     # found: Yours, then English
+    assert jlpt_words.meaning("食べる", "タベル", "食べる", "ja", None) == "たべる"
+
+    def broken(words, root=None, memo=None):
+        raise ValueError("a private format")
+    monkeypatch.setattr(own_dicts, "lookup", broken)
+    assert jlpt_words.meaning("食べる", "タベル", "食べる", "ja", {"journey_meanings": "yours_en"}) == english
+
+
+def test_a_chinese_word_reads_its_cc_cedict_meaning_and_marks_its_line():
+    # Why: the service is Qt-free and language-blind (the JLPT section itself is Japanese only: next test)
+    got = jlpt_words.meaning("学习", "xué xí", "学习", "zh", {"journey_meanings": "en"})
+    assert got and "learn" in got.lower()
+    line = "我每天晚上都学习中文。"
+    span = jlpt_words.word_span(line, "学习")
+    assert line[span[0]:span[1]] == "学习"
+
+
+def test_a_chinese_library_never_reads_the_jlpt_section(main):
+    # Why: JLPT is a Japanese yardstick; a Chinese learner's page has no JLPT tile and its section never reads
+    main.show_tab("stats")
+    page = main.stats_page
+    section = page.sections["jlpt"]
+    asked = section.asked
+    real = page.language
+    try:
+        page.language = "zh"
+        section.load()
+        assert section.asked == asked and section.detail is None
+        page.open_section("jlpt")
+        assert page.open_key != "jlpt", "no JLPT section to open"
+    finally:
+        page.language = real
+
+
+def test_a_meanings_change_drops_the_kept_reads(main, library, monkeypatch):
+    main.show_tab("stats")
+    page = main.stats_page
+    assert wait_until(lambda: page.figures is not None and page.figures.get("jlpt"), 15)
+    page.open_section("jlpt")
+    section = page.sections["jlpt"]
+    assert wait_until(lambda: section.detail is not None and section.grid.cells, 10)
+    cell = section.grid.cells[0]
+    section.grid.rested.emit(cell)
+    assert wait_until(lambda: cell.key in section.looks, 10)
+    from app.qt import stats_page
+    held = dict(stats_page._settings(main))
+    held["journey_meanings"] = "yours"
+    monkeypatch.setattr(stats_page, "_settings", lambda _shell: held)
+    _own(monkeypatch, {tuple(cell.key): ("大辞林", "ひとこと")})
+    section.grid.rested.emit(cell)
+    assert section.panel.look is None, "read again: the kept meaning was the old setting's"
+    assert wait_until(lambda: section.panel.look is not None, 10)
+    assert section.panel.look.meaning == "ひとこと"
+
+
+# --- ✓ then Undo from the panel, ⛏ only while Connect may make cards ------------------------------------------- #
+def _rest_on_a_waiting_word(main):
+    main.show_tab("stats")
+    page = main.stats_page
+    assert wait_until(lambda: page.figures is not None and page.figures.get("jlpt"), 15)
+    page.open_section("jlpt")
+    section = page.sections["jlpt"]
+    assert wait_until(lambda: section.detail is not None and section.grid.cells, 10)
+    cell = next(c for c in section.grid.cells if c.state != "known" and c.uses > 0)
+    section.grid.rested.emit(cell)
+    assert wait_until(lambda: section.panel.look is not None, 10)
+    return section, cell
+
+
+def test_the_panels_check_writes_the_word_known_and_the_toasts_undo_takes_it_back(main, library, monkeypatch):
+    # Why: ✓ must dim the word at once, write it known on a worker (the shell's mark_words, the one writer), and the
+    # toast's Undo must put it back — the word not known in his file and not dimmed on the grid
+    from tests.qt.test_yardstick_loanwords import _known
+    toasts = []
+    monkeypatch.setattr(main.toasts, "show", lambda message, undo=None, **_k: toasts.append((message, undo)))
+    section, cell = _rest_on_a_waiting_word(main)
+    word = cell.key[0]
+    assert section.panel.know.isVisibleTo(section.panel)
+    section.panel.know.click()
+    assert cell.key in section.grid.known_now and section.panel.known, "dimmed at once, before the write"
+    assert not section.panel.know.isVisibleTo(section.panel), "a known word has no buttons"
+    assert wait_until(lambda: toasts, 10) and word in toasts[0][0]
+    assert wait_until(lambda: word in _known(library), 10), "written known in his file"
+    toasts[0][1]()
+    assert wait_until(lambda: word not in _known(library), 10), "Undo: not known again"
+    assert wait_until(lambda: cell.key not in section.grid.known_now, 10)
+
+
+def test_the_pick_is_hidden_while_connect_may_not_make_cards_and_shown_when_it_may(main, library, monkeypatch):
+    # Why: ⛏ asks Connect for a card; with Connect off it would ask for something that never comes
+    from app.qt import stats_page
+    held = dict(stats_page._settings(main))
+    held.update(connect_enabled=False)
+    monkeypatch.setattr(stats_page, "_settings", lambda _shell: held)
+    section, cell = _rest_on_a_waiting_word(main)
+    assert not section.panel.mine and not section.panel.card.isVisibleTo(section.panel)
+    held.update(connect_enabled=True, automation=True)
+    section.grid.rested.emit(cell)
+    if section.panel.look.lines:                    # (⛏ needs a line of his for the card)
+        assert section.panel.mine and section.panel.card.isVisibleTo(section.panel)
+
+
+# --- 2A: the grammar card's six kept lines ------------------------------------------------------------------------ #
+def test_the_grammar_card_paints_the_tables_kept_lines_and_an_old_table_reads_as_none(qapp, tmp_path):
+    # Why: 2A — the card shows his lines from the table itself (no read at the hover); a table from before
+    # GRAMMAR_VERSION 3 holds one line a point, so it reads as none and is folded again
+    import json
+    from PyQt6.QtWidgets import QWidget
+    from app.qt.stats_jlpt import CARD_LINES, GrammarCard, GrammarRow
+    point = next(p for p in jlpt.points() if p.pattern.startswith("〜ことにする"))
+    lines = [["HighPriority/夜市の味/01.srt", 3, "明日から毎朝走ることにした。"],
+             ["HighPriority/夜市の味/02.srt", 9, "もう彼には会わないことにする。"],
+             ["HighPriority/こたつ日和/01.srt", 1, "今年は日本へ行くことにしたんだ。"]]
+    row = {"id": point.id, "clear": 3, "files": 3, "lines": 3, "first": 1, "example": lines[0], "examples": lines}
+    host = QWidget()
+    host.resize(800, 600)
+    grammar_row = GrammarRow(point, row, host)
+    grammar_row.setGeometry(0, 0, 800, 60)
+    assert [ex[2] for ex in grammar_row.lines()] == [ex[2] for ex in lines]
+    card = GrammarCard(host)
+    card.show_for(grammar_row)
+    assert card.isVisibleTo(host) and card.height() > 3 * card.line_h
+    card.grab()                                                      # paints without a read
+    for text in (ex[2] for ex in lines):
+        assert jlpt_words.mark_span(text, point.pattern) is not None, "the grammar marked in each line"
+    many = dict(row, examples=lines * 3)
+    assert len(GrammarRow(point, many, host).lines()) == CARD_LINES
+    old = GrammarRow(point, {k: v for k, v in row.items() if k != "examples"}, host)
+    assert [ex[2] for ex in old.lines()] == [lines[0][2]], "a row with one example: that one"
+    (tmp_path / jlpt.GRAMMAR_FILE).write_text(json.dumps({"version": 2, "points": [row]}), encoding="utf-8")
+    assert jlpt.read_grammar(str(tmp_path)) is None
+    (tmp_path / jlpt.GRAMMAR_FILE).write_text(json.dumps({"version": jlpt.GRAMMAR_VERSION, "points": [row]}),
+                                              encoding="utf-8")
+    assert jlpt.read_grammar(str(tmp_path))["points"][0]["examples"] == lines
+
+
+# --- 5A: the picked title's cover; 6A: a channel a milestone ahead ------------------------------------------------ #
+def test_the_picked_titles_cover_sits_beside_its_name_and_is_never_asked_online(qapp, monkeypatch):
+    # Why: 5A — the cover beside the name, from what is on this computer only (the Stats tab never downloads)
+    from app.qt import covers as qcovers
+    from app.qt.stats_media import TitleCover
+    asked = []
+    real = qcovers.decoded
+    monkeypatch.setattr(qcovers, "decoded", lambda *a, **k: asked.append(k.get("online")) or real(*a, **k))
+    cover = TitleCover()
+    cover.set_cover("こたつ日和", ["anilist", "123", "x.jpg"])
+    cover.grab()
+    assert asked == [False]
+    cover.set_cover("夜市の味", None)
+    cover.grab()                                                   # no record: the generated cover, no decode
+    assert asked == [False] and cover.title == "夜市の味"
+    cover.set_cover("こたつ日和", ("broken",))                     # a bad record: the generated cover, never an error
+    cover.grab()
+
+
+def test_the_milestone_channels_light_the_nearest_and_end_a_goal_in_its_cover(qapp):
+    # Why: 6A — you see at once how far along each is; the nearest on top and bright, a 6+ Months title last
+    from app.qt import stats_board
+    from app.qt.stats_road import Channels
+    figures = {"known": {"2026-10": 2100, "2026-11": 2200, "2026-12": 2234}, "month": "2026-12",
+               "reach": [["雨音の町", "2027-05", "w9", None]], "titles": [{"key": "w9", "pct": 82.4}]}
+    from app.services.achievements import _one          # (the shape `achievements.read` makes)
+    ach = [_one("hours-100", "watching", "hours", 100, 88, False, None),
+           _one("cards-500", "cards", "cards", 500, 120, False, None)]
+    got = stats_board.channel_rows(figures, ach)
+    assert got and got[-1][6] == "雨音の町" and got[-1][1] == strings.ACH_CHANNEL_GOAL.format(pct=82)
+    assert abs(got[-1][5] - 82.4 / stats.REACH_PCT) < 1e-9
+    plain = [r for r in got if r[6] is None]
+    assert [r[5] for r in plain] == sorted((r[5] for r in plain), reverse=True)
+    assert all(0.0 <= r[5] <= 1.0 for r in got)
+    w = Channels()
+    w.resize(700, 300)
+    w.show_channels(got)
+    assert len(w.cells) == len(got) and w.cells[0][1].lit and not any(c[1].lit for c in w.cells[1:])
+    cells = w.cells
+    w.show_channels(got)
+    assert w.cells is cells, "the same rows: nothing remade"
+    w.grab()
+    assert stats_board.channel_rows({}, []) == []

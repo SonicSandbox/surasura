@@ -846,6 +846,58 @@ def greeting(figures, all_):
     return strings.STATS_GREET_STEADY.format(when=when)
 
 
+def ahead_words(figures, all_):
+    """The road's next three in words (`achievements.ahead`: one source for the board's road and the opened
+    milestone's channels, 6A) -> [(name, line, tip, the `ahead` entry)]."""
+    from app.services import achievements, stats
+    from app.qt.stats_ach import ach_words
+    out = []
+    for x in achievements.ahead(figures, all_) if figures else []:
+        if x["kind"] == "words":
+            name = strings.ACH_ROAD_STEPS["words"].format(n=n(x["need"]))
+            line = strings.ACH_NEXT_TOGO.format(togo=n(x["togo"]), when=stats.month_name(x["when"])) if x["when"] \
+                else strings.ACH_NEXT_TOGO_NO_PACE.format(togo=n(x["togo"]))
+        elif x["kind"] == "goal":
+            name = x["title"]
+            line = strings.ACH_REACH.format(month=stats.month_name(x["when"])) if x["when"] else strings.ACH_REACH_NOW
+        else:
+            name = ach_words(x["a"])[0]
+            line = strings.ACH_TOGO_ONLY.format(togo=n(max(0, int(x["need"]) - int(x["have"]))))
+        tip = strings.ACH_NEXT_STONE_TIP.format(name=name, line=line)
+        if x["kind"] == "goal":
+            tip += "\n" + strings.ACH_REACH_TIP.format(pct=stats.REACH_PCT)
+        out.append((name, line, tip, x))
+    return out
+
+
+def channel_rows(figures, all_):
+    """6A (Sonic, 2026-12-19): the opened milestone's channels from the road's next three (`ahead_words`) ->
+    [(name, where you are, to go, when, tip, share 0–1, 6+ Months title or None, its cover record or None, key)],
+    the nearest first (the largest share), a 6+ Months title last. Its share: its known % of `stats.REACH_PCT`
+    (the title's row in the figures' titles), 0 when not known."""
+    from app.services import stats
+    pcts = {t.get("key"): t.get("pct") for t in (figures or {}).get("titles") or []}
+    out = []
+    for name, _line, tip, x in ahead_words(figures, all_):
+        if x["kind"] == "goal":
+            pct = pcts.get(x.get("title_key"))
+            where = strings.ACH_CHANNEL_GOAL.format(pct=int(pct)) if pct is not None else strings.ACH_CHANNEL_GOAL_NO_PCT
+            share = min(1.0, max(0.0, (pct or 0) / stats.REACH_PCT))
+            togo = strings.ACH_CHANNEL_REACH
+            when = strings.ACH_CHANNEL_WHEN.format(when=stats.month_name(x["when"])) if x["when"] \
+                else strings.ACH_CHANNEL_NOW
+            out.append((name, where, togo, when, tip, share, x["title"], tuple(x.get("cover") or ()) or None, "goal"))
+            continue
+        have, need = x["have"] or 0, x["need"] or 0
+        where = strings.ACH_HAVE_OF.format(have=n(int(have)), need=n(int(need)))
+        togo = strings.ACH_TOGO_ONLY.format(togo=n(max(0, int(need) - int(have))))
+        when = strings.ACH_CHANNEL_WHEN.format(when=stats.month_name(x["when"])) if x.get("when") else ""
+        share = min(1.0, max(0.0, float(x["share"] or 0.0)))
+        out.append((name, where, togo, when, tip, share, None, None, x["key"]))
+    out.sort(key=lambda r: (r[6] is not None, -r[5]))     # vet: ok — three rows at most (`achievements.ahead`)
+    return out
+
+
 def road_show(road, figures, all_, board=False):
     """The road's words from the figures (board and opened milestone): the newest earned, the next three."""
     from app.services import achievements, stats
@@ -857,25 +909,9 @@ def road_show(road, figures, all_, board=False):
         tip = strings.ACH_ROAD_EARNED_TIP.format(name=name, month=stats.month_name(a["month"]) if a["month"]
                                                  else strings.ACH_EARLIER)
         stones.append((tip, a["group"] == "piyo", 21 + k))
-    ahead = []
-    share = 0.0
-    for k, x in enumerate(achievements.ahead(figures, all_) if figures else []):
-        if x["kind"] == "words":
-            name = strings.ACH_ROAD_STEPS["words"].format(n=n(x["need"]))
-            line = strings.ACH_NEXT_TOGO.format(togo=n(x["togo"]), when=stats.month_name(x["when"])) if x["when"] \
-                else strings.ACH_NEXT_TOGO_NO_PACE.format(togo=n(x["togo"]))
-        elif x["kind"] == "goal":
-            name = x["title"]
-            line = strings.ACH_REACH.format(month=stats.month_name(x["when"])) if x["when"] else strings.ACH_REACH_NOW
-        else:
-            name = ach_words(x["a"])[0]
-            line = strings.ACH_TOGO_ONLY.format(togo=n(max(0, int(x["need"]) - int(x["have"]))))
-        if k == 0:
-            share = x["share"] or 0.0
-        tip = strings.ACH_NEXT_STONE_TIP.format(name=name, line=line)
-        if x["kind"] == "goal":
-            tip += "\n" + strings.ACH_REACH_TIP.format(pct=stats.REACH_PCT)
-        ahead.append((name, line, tip, x["kind"], tuple(x.get("cover") or ()) or None))
+    told = ahead_words(figures, all_)
+    share = (told[0][3]["share"] or 0.0) if told else 0.0
+    ahead = [(name, line, tip, x["kind"], tuple(x.get("cover") or ()) or None) for name, line, tip, x in told]
     count = count_words(all_, road=True) if board else ""
     newest = achievements.newest(all_, 1)
     new = strings.ACH_NEW if newest and fresh(figures, all_) is not None else strings.ACH_LATEST

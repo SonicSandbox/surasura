@@ -640,6 +640,7 @@ class JlptSection(parts.Slab):
         self.detail = None
         self.asked = 0
         self.looks = {}                                   # key -> jlpt_words.Look: the panel's reads, kept
+        self.looks_meanings = None                        # the journey's *Meanings* the kept reads followed
         self.carded = set()                               # keys whose card ⛏ asked for
         self.area = None                                  # the page's scroll area (3A's fill, the panel's place)
         self.views = QButtonGroup(self)
@@ -888,7 +889,12 @@ class JlptSection(parts.Slab):
         from app.qt.stats_page import _settings
         from app.services import jlpt_words
         known = cell.state == "known" or cell.key in self.grid.known_now
-        mine = jlpt_words.can_mine(_settings(self.page.shell) if self.page is not None else None)
+        settings = _settings(self.page.shell) if self.page is not None else None
+        mine = jlpt_words.can_mine(settings)
+        meanings = (settings or {}).get("journey_meanings")
+        if meanings != self.looks_meanings:               # the journey's *Meanings* changed: the kept reads are old
+            self.looks.clear()
+            self.looks_meanings = meanings
         hit = self.looks.get(cell.key)
         self.grid.peeked = cell.key
         self.grid.update()
@@ -896,7 +902,7 @@ class JlptSection(parts.Slab):
         if hit is not None:
             return
         language = self.page.language if self.page is not None else "ja"
-        bridge.run_in_worker(jlpt_words.look, language, cell.key, cell.word, cell.uses > 0,
+        bridge.run_in_worker(jlpt_words.look, language, cell.key, cell.word, cell.uses > 0, settings,
                              then=lambda got, key=cell.key: self._looked(key, got, mine),
                              failed=lambda _info, key=cell.key: self._looked(key, jlpt_words.Look("", []), mine))
 

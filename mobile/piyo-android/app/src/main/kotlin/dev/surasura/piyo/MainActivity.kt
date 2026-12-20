@@ -1,23 +1,114 @@
 package dev.surasura.piyo
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.IntentCompat
 import dev.surasura.piyo.ui.HomeScreen
+import dev.surasura.piyo.ui.PiyoButton
 import dev.surasura.piyo.ui.PiyoTheme
+import dev.surasura.piyo.ui.PiyoTokens
+import dev.surasura.piyo.ui.RoundScreen
+import dev.surasura.piyo.ui.Slab
 
 class MainActivity : ComponentActivity() {
+    private val model: AppViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) openFrom(intent)
         setContent {
             PiyoTheme {
-                HomeScreen()
+                val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                    uri?.let(model::openPack)
+                }
+                Box(Modifier.fillMaxSize().background(PiyoTokens.bg).systemBarsPadding()) {
+                    val playing = model.playing
+                    val view = model.view
+                    if (playing != null && view != null) {
+                        BackHandler { model.leaveRound() }
+                        RoundScreen(playing, model.pack?.language ?: "ja", view, model.kept, model::choose, model::type, model::next, model::playAudio, model::leaveRound)
+                    } else {
+                        HomeScreen(
+                            pack = model.pack,
+                            played = model.played,
+                            toShare = model.toShare,
+                            keptRounds = model.keptRounds,
+                            busy = model.busy,
+                            onOpen = { pick.launch(arrayOf("*/*")) },
+                            onShare = ::share,
+                            onRound = model::start,
+                        )
+                    }
+                    model.problem?.let { (title, detail) ->
+                        Problem(stringResource(title), detail) { model.problem = null }
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openFrom(intent)
+    }
+
+    /** A pack handed over by "Open with" or a share. */
+    private fun openFrom(intent: Intent?) {
+        val uri: Uri? = when (intent?.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+            else -> null
+        }
+        uri?.let(model::openPack)
+    }
+
+    private fun share() {
+        val uri = model.shareUri() ?: return
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "application/json"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(Intent.createChooser(send, getString(R.string.share_results)))
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun Problem(title: String, detail: String, onDismiss: () -> Unit) {
+    Box(Modifier.fillMaxSize().background(PiyoTokens.bg.copy(alpha = 0.85f)).padding(20.dp), contentAlignment = Alignment.Center) {
+        Slab {
+            Text(title, color = PiyoTokens.warn, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            Text(detail, color = PiyoTokens.ink, fontSize = 16.sp, lineHeight = 24.sp)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PiyoButton(stringResource(R.string.ok), onDismiss, Modifier.fillMaxWidth(), main = true)
             }
         }
     }

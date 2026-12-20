@@ -2,8 +2,56 @@
 <!-- Every label the app shows. None depends on the study language. -->
 <resources>
     <string name="app_name">Piyo ぴよ</string>
+    <string name="state_offline">Offline</string>
+    <string name="action_help">What\'s this?</string>
+
+    <!-- Home -->
     <string name="home_empty">No pack yet</string>
     <string name="home_empty_help">Make a pack on your PC, then open it here.</string>
-    <string name="action_help">What\'s this?</string>
-    <string name="state_offline">Offline</string>
+    <string name="open_pack">Open pack</string>
+    <string name="share_results">Share results</string>
+    <string name="share_results_help">Send the results file to your PC. Sending it twice is fine: each round counts once.</string>
+    <plurals name="to_share">
+        <item quantity="one">%1$d round to share</item>
+        <item quantity="other">%1$d rounds to share</item>
+    </plurals>
+    <string name="all_shared">All shared</string>
+    <string name="round_new">New</string>
+    <string name="round_done">Done</string>
+    <string name="pack_problem">Can\'t open this pack</string>
+    <string name="ok">OK</string>
+    <string name="results_problem">The results can\'t be saved</string>
+
+    <!-- Kinds -->
+    <string name="kind_quiz">Quiz</string>
+    <string name="kind_recognize">Meaning</string>
+    <string name="kind_cloze">Fill in</string>
+    <string name="kind_review">Review</string>
+    <string name="kind_dictation">Dictation</string>
+    <string name="kind_reading">Reading</string>
+    <string name="kind_passage">Passage</string>
+
+    <!-- A round -->
+    <string name="close_round">Close round</string>
+    <string name="progress">%1$d / %2$d</string>
+    <string name="speaker_purpose">%1$s · %2$s</string>
+    <string name="replay">↻ Replay</string>
+    <string name="check">✓ Check</string>
+    <string name="next">Next →</string>
+    <string name="finish">Finish</string>
+    <string name="type_answer">Type the missing word</string>
+    <string name="type_heard">Type what you hear</string>
+    <string name="right">✓ Right</string>
+    <string name="not_quite">Not quite</string>
+    <string name="try_again">↻ Try again</string>
+    <string name="hint">Hint</string>
+    <string name="your_answer">Yours</string>
+    <string name="practice_only">Practice only</string>
+
+    <!-- The round's end -->
+    <string name="round_end">Round done</string>
+    <string name="first_try">Right first time: %1$d / %2$d</string>
+    <string name="saved_for_pc">Saved for your PC</string>
+    <string name="practice_not_saved">Practice only: this round counted once already</string>
+    <string name="back_home">Back home</string>
 </resources>

@@ -1,0 +1,138 @@
+# Piyo's file formats, version 0
+
+Two files move between Surasura on the PC and Piyo on the phone, by hand: a **pack** goes to the phone, a **results**
+file comes back. Both are plain data, so any other app (an iPhone one, say) can read and write them the same way.
+
+Version 0 is provisional: Surasura's own pack format, settled after 3.0, replaces it. Fields not listed here are
+ignored, so a newer PC can add some without breaking an older phone.
+
+Times are local and written as `YYYY-MM-DDTHH:MM:SS`, as Surasura writes them.
+
+## The pack: `*.piyo`
+
+A zip holding `pack.json` and the audio it names, under `audio/` (mp3). Nothing else in the zip is read. Its sizes
+are capped: `pack.json` 2 MB, one audio file 20 MB, the whole pack 300 MB.
+
+```json
+{
+  "format": "piyo-pack/0",
+  "id": "2026-12-20-morning",
+  "language": "ja",
+  "title": "Sunday morning",
+  "made": "2026-12-20T07:30:00",
+  "rounds": [ ... ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `format` | Always `piyo-pack/0`. Anything else is refused. |
+| `id` | The pack's id: letters, digits, `-` and `_`, 80 at most. |
+| `language` | `ja` or `zh`. |
+| `title` | Shown on the phone. Optional. |
+| `made` | When the PC made it. |
+| `rounds` | One or more rounds, in the order they are played. |
+
+### A round
+
+```json
+{
+  "round_id": "r-20261220-073001-1a2b",
+  "kind": "quiz",
+  "title": "Plans for the weekend",
+  "speaker": {"role": "friend", "name": "Mika"},
+  "purpose": "Turn down a friend's invitation",
+  "items": [ ... ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `round_id` | The PC's own round id (`surasura_practice_start`). The results name it as `from_round`. Unique in the pack. |
+| `kind` | One of Piyo's kinds the phone plays: `quiz`, `recognize`, `cloze`, `review`, `dictation`, `reading`, `passage`. A round of another kind is skipped. |
+| `title` | Shown on the phone. |
+| `speaker` | Who says the lines: `role` (Piyo's roles) and an optional `name`. Optional. |
+| `purpose` | Why they say it, one short line. Optional. |
+| `items` | One or more items. An item of an unknown `type` is skipped; a round left with none is skipped. |
+
+### Items
+
+Every item has a `type`, a `word` (the round word, or `Q1`…, which names it in the results) and may have:
+
+- `hint`: one cue, shown after a miss. It never gives the answer away.
+- `pattern` or `rule`: a mistake worth bringing back (Piyo's review labels). Sent back on every result for the item.
+- `review`: a review item's id (a review round's). Sent back on every result for the item.
+- `translation`: shown only after the learner has tried.
+
+**`choice`**: pick one.
+
+| Field | Meaning |
+| --- | --- |
+| `prompt` | The question or the line. |
+| `prompt_audio` | Optional: `audio/…mp3`, played with ▶. |
+| `choices` | Two to six choices. |
+| `answer` | The right choice's index, from 0. |
+| `explanation` | Optional: shown after the try. |
+| `example_audio` | Optional: played right after the try. |
+
+**`cloze`**: fill the blank.
+
+| Field | Meaning |
+| --- | --- |
+| `line` | The line with the blank written `{}`, exactly once. |
+| `accepted` | Every form the PC accepts (kanji, kana, variants). One or more. |
+| `audio` | Optional: the full line, played right after the try. |
+
+**`dictation`**: type what you hear.
+
+| Field | Meaning |
+| --- | --- |
+| `audio` | The line. Replayed as often as the learner likes. |
+| `text` | The line as written, shown after the try. |
+| `accepted` | Every form the PC accepts. One or more. |
+
+Every audio path is `audio/<name>.mp3` and must be in the zip.
+
+### Grading
+
+The phone has no dictionary: a typed answer is right when it equals one of `accepted` after both are normalised:
+NFKC, Latin letters lowercased, and spaces and punctuation dropped. A choice is right when it is `answer`.
+
+Each item gets two tries. A miss shows the hint (when there is one) and asks again. After the second try, or a
+right first one, the answer shows and its audio plays.
+
+## The results: `*.piyoresults`
+
+JSON, written by the phone, read by the PC. It holds every round finished on this phone since the app was installed;
+the PC imports each round once, by its `id`, and skips the ones it already has, so sharing the same file twice is
+harmless.
+
+```json
+{
+  "format": "piyo-results/0",
+  "device_id": "4f6c2c0e-…",
+  "written": "2026-12-20T18:02:11",
+  "rounds": [
+    {
+      "id": "phone-0b8e3b1e-…",
+      "pack_id": "2026-12-20-morning",
+      "from_round": "r-20261220-073001-1a2b",
+      "language": "ja",
+      "kind": "quiz",
+      "started": "2026-12-20T08:10:02",
+      "ended": "2026-12-20T08:14:40",
+      "results": [
+        {"word": "Q1", "ok": false, "attempt": 1, "pattern": "は vs が for a new topic"},
+        {"word": "Q1", "ok": true, "attempt": 2, "pattern": "は vs が for a new topic"}
+      ]
+    }
+  ]
+}
+```
+
+- **One play counts.** A pack round's first finished play is kept. Playing it again is practice only and adds nothing.
+  A round left before its end adds nothing.
+- **One result per attempt**, in `surasura_save_round`'s own fields and nothing else: `word`, `ok`, `attempt`, and
+  `pattern`, `rule` or `review` when the item has one.
+- The file is written whole to a temporary file and then renamed over the old one, so a crash never leaves half a
+  file.

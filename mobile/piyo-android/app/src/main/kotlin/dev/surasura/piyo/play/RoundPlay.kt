@@ -1,0 +1,99 @@
+package dev.surasura.piyo.play
+
+import dev.surasura.piyo.pack.Item
+import dev.surasura.piyo.pack.Labels
+import dev.surasura.piyo.pack.Round
+
+/** One attempt, as `surasura_save_round` takes it. */
+data class AttemptResult(val word: String, val ok: Boolean, val attempt: Int, val labels: Labels)
+
+/**
+ * A round being played, one item at a time: two tries an item (a miss shows the hint and asks again), then the
+ * answer. Every attempt is kept as a result. Pure: no Android, no clock; the screen drives it.
+ */
+class RoundPlay(val round: Round) {
+    enum class Step { ASKING, RETRY, SHOWN }
+
+    var index = 0
+        private set
+    var step = Step.ASKING
+        private set
+    /** Whether the current item ended right (on either try); meaningful when [step] is SHOWN. */
+    var rightInTheEnd = false
+        private set
+    /** The learner's last answer on this item: a choice's index or the typed text. */
+    var lastChoice: Int? = null
+        private set
+    var lastTyped: String? = null
+        private set
+    /** The choices tried on this item, in order. */
+    val chosen: List<Int> get() = _chosen
+    private val _chosen = mutableListOf<Int>()
+    private val _results = mutableListOf<AttemptResult>()
+    val results: List<AttemptResult> get() = _results
+
+    val item: Item get() = round.items[index]
+    val attempt: Int get() = if (step == Step.RETRY) 2 else 1
+    val isLast: Boolean get() = index == round.items.lastIndex
+    var finished = false
+        private set
+
+    fun choose(choice: Int) {
+        val current = item as? Item.Choice ?: error("not a choice item")
+        lastChoice = choice
+        _chosen += choice
+        judge(choice == current.answer)
+    }
+
+    fun type(text: String) {
+        val accepted = when (val current = item) {
+            is Item.Cloze -> current.accepted
+            is Item.Dictation -> current.accepted
+            is Item.Choice -> error("a choice item takes choose()")
+        }
+        lastTyped = text
+        judge(Answer.matches(text, accepted))
+    }
+
+    private fun judge(ok: Boolean) {
+        check(step != Step.SHOWN && !finished) { "this item is already answered" }
+        _results += AttemptResult(item.word, ok, attempt, item.labels)
+        if (!ok && step == Step.ASKING) {
+            step = Step.RETRY
+        } else {
+            rightInTheEnd = ok
+            step = Step.SHOWN
+        }
+    }
+
+    /** On to the next item, or the round's end. */
+    fun next() {
+        check(step == Step.SHOWN) { "answer the item first" }
+        if (isLast) {
+            finished = true
+            return
+        }
+        index++
+        step = Step.ASKING
+        rightInTheEnd = false
+        lastChoice = null
+        lastTyped = null
+        _chosen.clear()
+    }
+
+    /** What the screen shows, as one value: a new one after every step. */
+    fun view() = View(index, step, rightInTheEnd, chosen.toList(), lastTyped, finished, firstTry)
+
+    data class View(
+        val index: Int,
+        val step: Step,
+        val rightInTheEnd: Boolean,
+        val chosen: List<Int>,
+        val lastTyped: String?,
+        val finished: Boolean,
+        val firstTry: Int,
+    )
+
+    /** Items right on the first try. */
+    val firstTry: Int get() = _results.count { it.attempt == 1 && it.ok }
+}

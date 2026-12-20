@@ -1,0 +1,268 @@
+package dev.surasura.piyo.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.surasura.piyo.AppViewModel
+import dev.surasura.piyo.R
+import dev.surasura.piyo.pack.Item
+import dev.surasura.piyo.play.Answer
+import dev.surasura.piyo.play.RoundPlay
+
+/** A round: one item at a time in one slab, one clear action under it. */
+@Composable
+fun RoundScreen(now: AppViewModel.Playing, language: String, view: RoundPlay.View, kept: Boolean?, onChoose: (Int) -> Unit, onType: (String) -> Unit,
+                onNext: () -> Unit, onPlay: (String?) -> Unit, onClose: () -> Unit) {
+    val round = now.play.round
+    val item = round.items[view.index]
+    Column(Modifier.fillMaxSize().background(PiyoTokens.bg).imePadding()) {
+        Bar {
+            val close = stringResource(R.string.close_round)
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button) { onClose() }
+                    .semantics { contentDescription = close },
+                contentAlignment = Alignment.Center,
+            ) { Text("✕", color = PiyoTokens.ink, fontSize = 18.sp) }
+            Spacer(Modifier.size(8.dp))
+            Text(round.title, color = PiyoTokens.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1)
+            Text(
+                stringResource(R.string.progress, view.index + 1, round.items.size),
+                color = PiyoTokens.inkDim, fontSize = 14.sp,
+            )
+        }
+        if (view.finished) {
+            RoundEnd(view, round.items.size, kept, onClose)
+            return@Column
+        }
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            if (now.practiceOnly) StateWord(stringResource(R.string.practice_only), PiyoTokens.inkDim)
+            val who = round.speaker?.let { it.name ?: it.role }
+            when {
+                who != null && round.purpose != null -> stringResource(R.string.speaker_purpose, who, round.purpose)
+                else -> who ?: round.purpose
+            }?.let { Text(it, color = PiyoTokens.inkDim, fontSize = 15.sp, lineHeight = 22.sp) }
+            // Keyed on the item, so a typed answer starts empty on each item.
+            androidx.compose.runtime.key(view.index) {
+                when (item) {
+                    is Item.Choice -> ChoiceItem(item, view, onChoose, onPlay)
+                    is Item.Cloze -> TypedItem(item, view, language, onType, onPlay)
+                    is Item.Dictation -> TypedItem(item, view, language, onType, onPlay)
+                }
+            }
+        }
+        if (view.step == RoundPlay.Step.SHOWN) {
+            Column(Modifier.fillMaxWidth().background(PiyoTokens.frame).padding(16.dp)) {
+                PiyoButton(stringResource(if (view.index == round.items.lastIndex) R.string.finish else R.string.next), onNext, Modifier.fillMaxWidth(), main = true)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Verdict(play: RoundPlay.View) {
+    when (play.step) {
+        RoundPlay.Step.RETRY -> StateWord(stringResource(R.string.not_quite) + " · " + stringResource(R.string.try_again), PiyoTokens.warn)
+        RoundPlay.Step.SHOWN -> if (play.rightInTheEnd) StateWord(stringResource(R.string.right), PiyoTokens.ok)
+            else StateWord(stringResource(R.string.not_quite), PiyoTokens.warn)
+        RoundPlay.Step.ASKING -> Unit
+    }
+}
+
+@Composable
+private fun HintWell(item: Item, play: RoundPlay.View) {
+    val hint = item.hint ?: return
+    if (play.step != RoundPlay.Step.RETRY) return
+    Well {
+        Text(stringResource(R.string.hint), color = PiyoTokens.accent, fontSize = 13.sp)
+        Text(hint, color = PiyoTokens.ink, fontSize = 16.sp, lineHeight = 24.sp)
+    }
+}
+
+@Composable
+private fun Translation(item: Item, play: RoundPlay.View) {
+    if (play.step == RoundPlay.Step.SHOWN) {
+        item.translation?.let { Text(it, color = PiyoTokens.inkDim, fontSize = 15.sp, lineHeight = 22.sp) }
+    }
+}
+
+@Composable
+private fun ChoiceItem(item: Item.Choice, play: RoundPlay.View, onChoose: (Int) -> Unit, onPlay: (String?) -> Unit) {
+    val missed = play.chosen.filter { it != item.answer }.toSet()
+    Slab {
+        Text(item.prompt, color = PiyoTokens.ink, fontSize = 22.sp, lineHeight = 34.sp)
+        if (item.promptAudio != null) PiyoButton(stringResource(R.string.replay), { onPlay(item.promptAudio) })
+    }
+    Verdict(play)
+    HintWell(item, play)
+    val shown = play.step == RoundPlay.Step.SHOWN
+    item.choices.forEachIndexed { index, choice ->
+        val right = shown && index == item.answer
+        val wrong = index in missed
+        PiyoButton(
+            text = when {
+                right -> "✓ $choice"
+                wrong -> "✕ $choice"
+                else -> choice
+            },
+            onClick = { onChoose(index) },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !shown && !wrong,
+            ring = when {
+                right -> PiyoTokens.ok
+                wrong -> PiyoTokens.warn
+                else -> null
+            },
+            textAlign = TextAlign.Start,
+        )
+    }
+    if (shown) {
+        item.explanation?.let { Text(it, color = PiyoTokens.ink, fontSize = 16.sp, lineHeight = 24.sp) }
+        Translation(item, play)
+        if (item.exampleAudio != null) PiyoButton(stringResource(R.string.replay), { onPlay(item.exampleAudio) })
+    }
+}
+
+@Composable
+private fun TypedItem(item: Item, play: RoundPlay.View, language: String, onType: (String) -> Unit, onPlay: (String?) -> Unit) {
+    var text by rememberSaveable { mutableStateOf("") }
+    val shown = play.step == RoundPlay.Step.SHOWN
+    val focus = remember { FocusRequester() }
+    when (item) {
+        is Item.Cloze -> Slab {
+            Text(
+                buildAnnotatedString {
+                    append(item.before)
+                    if (shown) withStyle(SpanStyle(color = PiyoTokens.accent, fontWeight = FontWeight.SemiBold)) { append(item.accepted.first()) }
+                    else withStyle(SpanStyle(color = PiyoTokens.accent)) { append("＿＿＿") }
+                    append(item.after)
+                },
+                color = PiyoTokens.ink, fontSize = 22.sp, lineHeight = 34.sp,
+            )
+            if (shown && item.audio != null) PiyoButton(stringResource(R.string.replay), { onPlay(item.audio) })
+        }
+        is Item.Dictation -> Slab {
+            PiyoButton(stringResource(R.string.replay), { onPlay(item.audio) }, Modifier.fillMaxWidth())
+            if (shown) {
+                Text(item.text, color = PiyoTokens.ink, fontSize = 22.sp, lineHeight = 34.sp)
+                val typed = play.lastTyped
+                if (!play.rightInTheEnd && typed != null) {
+                    Text(stringResource(R.string.your_answer), color = PiyoTokens.accent, fontSize = 13.sp)
+                    Text(diffText(item.text, typed), fontSize = 20.sp, lineHeight = 30.sp)
+                }
+            }
+        }
+        is Item.Choice -> Unit
+    }
+    Verdict(play)
+    HintWell(item, play)
+    if (!shown) {
+        val check = { if (Answer.normalise(text).isNotEmpty()) onType(text) }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .background(PiyoTokens.cut, BUTTON_SHAPE)
+                .border(1.dp, PiyoTokens.lineHi, BUTTON_SHAPE)
+                .padding(16.dp),
+        ) {
+            if (text.isEmpty()) {
+                Text(
+                    stringResource(if (item is Item.Dictation) R.string.type_heard else R.string.type_answer),
+                    color = PiyoTokens.inkFaint, fontSize = 20.sp,
+                )
+            }
+            BasicTextField(
+                value = text,
+                onValueChange = { text = it },
+                textStyle = TextStyle(color = PiyoTokens.ink, fontSize = 20.sp, lineHeight = 30.sp),
+                cursorBrush = SolidColor(PiyoTokens.accent),
+                // The keyboard is asked for the pack's language (the labels never are).
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done, hintLocales = LocaleList(language)),
+                keyboardActions = KeyboardActions(onDone = { check() }),
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+            )
+        }
+        PiyoButton(stringResource(R.string.check), check, Modifier.fillMaxWidth(), enabled = Answer.normalise(text).isNotEmpty(), main = true)
+        LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    }
+    Translation(item, play)
+}
+
+/** The line against what they typed: the same in ink, what they missed lit, what they added struck through. */
+private fun diffText(line: String, typed: String) = buildAnnotatedString {
+    for (piece in Answer.diff(line, typed)) {
+        when (piece.kind) {
+            Answer.Kind.SAME -> withStyle(SpanStyle(color = PiyoTokens.ink)) { append(piece.text) }
+            Answer.Kind.MISSED -> withStyle(SpanStyle(color = PiyoTokens.accent, textDecoration = TextDecoration.Underline)) { append(piece.text) }
+            Answer.Kind.EXTRA -> withStyle(SpanStyle(color = PiyoTokens.inkFaint, textDecoration = TextDecoration.LineThrough)) { append(piece.text) }
+        }
+    }
+}
+
+@Composable
+private fun RoundEnd(play: RoundPlay.View, items: Int, kept: Boolean?, onClose: () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.Center) {
+        Slab {
+            Text(stringResource(R.string.round_end), color = PiyoTokens.ink, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(R.string.first_try, play.firstTry, items), color = PiyoTokens.ink, fontSize = 17.sp)
+            when (kept) {
+                true -> StateWord(stringResource(R.string.saved_for_pc), PiyoTokens.ok)
+                false -> StateWord(stringResource(R.string.practice_not_saved), PiyoTokens.inkDim)
+                null -> Unit
+            }
+            Spacer(Modifier.height(4.dp))
+            PiyoButton(stringResource(R.string.back_home), onClose, Modifier.fillMaxWidth(), main = true)
+        }
+    }
+}

@@ -1,0 +1,100 @@
+package dev.surasura.piyo.record
+
+import dev.surasura.piyo.play.AttemptResult
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
+/** The results file (docs/formats.md): every round finished on this phone, each once. */
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+data class ResultsFile(
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val format: String = FORMAT,
+    @SerialName("device_id") val deviceId: String,
+    val written: String,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val rounds: List<PhoneRound> = emptyList(),
+) {
+    companion object {
+        const val FORMAT = "piyo-results/0"
+    }
+}
+
+@Serializable
+data class PhoneRound(
+    val id: String,
+    @SerialName("pack_id") val packId: String,
+    @SerialName("from_round") val fromRound: String,
+    val language: String,
+    val kind: String,
+    val started: String,
+    val ended: String,
+    val results: List<ResultJson>,
+)
+
+/** Exactly `surasura_save_round`'s fields; the labels only when the item has them. */
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+data class ResultJson(
+    val word: String,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val ok: Boolean,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val attempt: Int,
+    val pattern: String? = null,
+    val rule: String? = null,
+    val review: String? = null,
+) {
+    companion object {
+        fun of(result: AttemptResult) = ResultJson(result.word, result.ok, result.attempt, result.labels.pattern,
+            result.labels.rule, result.labels.review)
+    }
+}
+
+/**
+ * The results file in the app's storage. A pack round counts once: its first finished play. The file is written
+ * whole to a temporary file, synced, then renamed over the old one, so a crash never leaves half a file.
+ */
+class ResultsStore(private val file: File, private val deviceId: () -> String) {
+    private val json = Json { prettyPrint = true; explicitNulls = false; ignoreUnknownKeys = true }
+
+    @Synchronized
+    fun load(): ResultsFile? {
+        if (!file.isFile) return null
+        return json.decodeFromString(ResultsFile.serializer(), file.readText())
+    }
+
+    /** Whether a round of [packId] was already finished here (so another play is practice only). */
+    fun played(packId: String, fromRound: String): Boolean =
+        load()?.rounds?.any { it.packId == packId && it.fromRound == fromRound } == true
+
+    /** Keeps [round] unless its pack round is already kept. -> true when it was added. */
+    @Synchronized
+    fun add(round: PhoneRound, now: String): Boolean {
+        val old = load()
+        if (old?.rounds?.any { it.packId == round.packId && it.fromRound == round.fromRound } == true) return false
+        val next = ResultsFile(deviceId = old?.deviceId ?: deviceId(), written = now, rounds = (old?.rounds ?: emptyList()) + round)
+        write(json.encodeToString(ResultsFile.serializer(), next))
+        return true
+    }
+
+    private fun write(text: String) {
+        file.parentFile?.mkdirs()
+        val tmp = File(file.path + ".tmp")
+        FileOutputStream(tmp).use { out ->
+            out.write(text.toByteArray(Charsets.UTF_8))
+            out.flush()
+            out.fd.sync()
+        }
+        try {
+            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } catch (e: IOException) {
+            tmp.delete()
+            throw e
+        }
+    }
+}

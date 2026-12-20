@@ -1,0 +1,75 @@
+package dev.surasura.piyo.pack
+
+/** A pack as the phone plays it: read and checked by [PackReader] (docs/formats.md). */
+data class Pack(
+    val id: String,
+    val language: String,
+    val title: String?,
+    val made: String,
+    val rounds: List<Round>,
+)
+
+data class Speaker(val role: String, val name: String?)
+
+data class Round(
+    val roundId: String,
+    val kind: String,
+    val title: String,
+    val speaker: Speaker?,
+    val purpose: String?,
+    val items: List<Item>,
+)
+
+/** What every item carries back into its results. */
+data class Labels(val pattern: String? = null, val rule: String? = null, val review: String? = null)
+
+sealed interface Item {
+    val word: String
+    val hint: String?
+    val translation: String?
+    val labels: Labels
+
+    data class Choice(
+        override val word: String,
+        val prompt: String,
+        val promptAudio: String?,
+        val choices: List<String>,
+        val answer: Int,
+        val explanation: String?,
+        val exampleAudio: String?,
+        override val hint: String?,
+        override val translation: String?,
+        override val labels: Labels,
+    ) : Item
+
+    data class Cloze(
+        override val word: String,
+        /** The line with the blank written `{}`, once. */
+        val line: String,
+        val accepted: List<String>,
+        val audio: String?,
+        override val hint: String?,
+        override val translation: String?,
+        override val labels: Labels,
+    ) : Item {
+        val before: String get() = line.substringBefore(BLANK)
+        val after: String get() = line.substringAfter(BLANK)
+    }
+
+    data class Dictation(
+        override val word: String,
+        val audio: String,
+        val text: String,
+        val accepted: List<String>,
+        override val hint: String?,
+        override val translation: String?,
+        override val labels: Labels,
+    ) : Item
+
+    companion object {
+        const val BLANK = "{}"
+    }
+}
+
+/** The kinds the phone plays (Piyo's own names on the PC). */
+val PLAYABLE_KINDS = setOf("quiz", "recognize", "cloze", "review", "dictation", "reading", "passage")

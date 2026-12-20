@@ -1,0 +1,56 @@
+package dev.surasura.piyo.play
+
+import dev.surasura.piyo.Fixtures
+import dev.surasura.piyo.pack.Labels
+import dev.surasura.piyo.pack.PackReader
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class RoundPlayTest {
+    private val pack = PackReader.parse(Fixtures.PACK_JSON, Fixtures.AUDIO)
+
+    @Test
+    fun aMissGivesOneRetryAndEachAttemptIsAResult() {
+        val play = RoundPlay(pack.rounds[0])
+        play.choose(1)
+        assertEquals(RoundPlay.Step.RETRY, play.step)
+        assertEquals(2, play.attempt)
+        play.choose(0)
+        assertEquals(RoundPlay.Step.SHOWN, play.step)
+        assertTrue(play.rightInTheEnd)
+        val labels = Labels(pattern = "casual refusal")
+        assertEquals(listOf(AttemptResult("Q1", false, 1, labels), AttemptResult("Q1", true, 2, labels)), play.results)
+        assertEquals(0, play.firstTry)
+    }
+
+    @Test
+    fun twoMissesShowTheAnswer() {
+        val play = RoundPlay(pack.rounds[1])
+        play.type("食べる")
+        play.type("のんだ")
+        assertEquals(RoundPlay.Step.SHOWN, play.step)
+        assertFalse(play.rightInTheEnd)
+        assertEquals(listOf(false, false), play.results.map { it.ok })
+        assertEquals(listOf(1, 2), play.results.map { it.attempt })
+    }
+
+    @Test
+    fun rightFirstTimeIsOneResultAndTheRoundEnds() {
+        val play = RoundPlay(pack.rounds[2])
+        play.type("ぱんを たべる")
+        assertEquals(listOf(AttemptResult("食べる", true, 1, Labels(review = "rule-te-shimau"))), play.results)
+        assertTrue(play.isLast)
+        play.next()
+        assertTrue(play.finished)
+        assertEquals(1, play.firstTry)
+    }
+
+    @Test(expected = IllegalStateException::class)
+    fun anAnsweredItemTakesNoMoreAnswers() {
+        val play = RoundPlay(pack.rounds[2])
+        play.type("パンを食べる")
+        play.type("パンを食べる")
+    }
+}

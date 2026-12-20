@@ -439,9 +439,10 @@ def test_a_profile_on_another_card_type_lights_neither_and_keeps_it_until_a_pres
     assert _settle(lambda: chapter.type_line.isVisibleTo(page))
     switch = chapter.type_tiles
     assert switch.value() is None and not switch.lit and switch._vein_rect(switch.vein()).isEmpty()
+    assert switch._ink(True) == switch._ink(False)                      # no option's text bright either
     assert card_types["writes"] == []
     switch._choose(0)                                                    # *Audio*: lit at once, then written
-    assert switch.value() == "audio" and switch.lit
+    assert switch.value() == "audio" and switch.lit and switch._ink(True) != switch._ink(False)
     assert _settle(lambda: card_types["writes"] == [("ja", "audio")] and chapter.card_type == "audio")
 
 

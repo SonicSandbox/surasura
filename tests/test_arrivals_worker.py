@@ -1119,3 +1119,102 @@ def test_a_listener_that_raises_a_runtime_error_never_stops_the_reader():
     finally:
         client.stop()
         registry.quit(timeout=30)
+
+
+# --- HIER-P1: warm while 鵜 Ukai is in use (`keep_warm`, a request's `"idle"`, the `warm` request) ----------------- #
+# A stand-in worker that answers each request with the request as it was written (its `"idle"` read back).
+_ASKED = r"""
+import json, sys
+for line in sys.stdin.buffer:
+    request = json.loads(line)
+    sys.stdout.buffer.write((json.dumps({"id": request["id"], "op": request["op"], "asked": request}) + "\n").encode())
+    sys.stdout.buffer.flush()
+"""
+
+
+def test_a_requests_stay_is_read_only_when_longer_than_its_own_and_sane():
+    """`stay_after`: a request's `"idle"` keeps the worker longer, never shorter than its own minutes, never past
+    `WARM_CAP_S`, and a value that isn't a number (a bool, a string, NaN) is never trusted."""
+    from app import arrivals_worker as w
+    assert w.stay_after({"op": "estimate", "idle": 600}, 120) == 600.0
+    assert w.stay_after({"op": "estimate", "idle": 30.5}, 120) == 120
+    assert w.stay_after({"op": "estimate"}, 120) == 120
+    for bad in (True, "600", None, float("nan"), -5, [600]):
+        assert w.stay_after({"op": "warm", "idle": bad}, 120) == 120, bad
+    assert w.stay_after({"op": "warm", "idle": float("inf")}, 120) == w.WARM_CAP_S
+    assert w.stay_after({"op": "warm", "idle": 10 ** 9}, 120) == w.WARM_CAP_S
+
+
+def test_a_request_asking_a_longer_stay_keeps_the_real_worker_past_its_idle_minutes(library):
+    """The real worker (`--idle-seconds 1`): a `warm` request with `"idle": 4` is answered (nothing worked out) and
+    keeps it past its own idle second, then it ends by itself — Ukai's next add finds it warm, never cold."""
+    root = library["rp2-ja"]["root"]
+    worker = _Worker(root, "ja", ["--idle-seconds", "1"])
+    answer = worker.ask({"id": 1, "op": "warm", "idle": 4})
+    asked = time.perf_counter()
+    assert answer == {"id": 1, "op": "warm"}
+    time.sleep(2.0)
+    assert worker.p.poll() is None                      # past its own idle second: still warm
+    assert worker.p.wait(timeout=30) == 0
+    assert time.perf_counter() - asked >= 3.5
+
+
+def _asked(got):
+    return got.get(timeout=30)["asked"]
+
+
+def test_while_ukai_is_in_use_each_request_carries_its_stay_and_a_live_worker_is_pinged_once(monkeypatch):
+    """`keep_warm` (Ukai's door, each figures poll): every request written from now on carries the stay left of
+    `WARM_S`; a live worker whose stay runs short is sent one `warm` request — not one per poll — and it is never held
+    for a turn (a laptop behind Connect's mining). With nobody asking it warm, a request carries no stay."""
+    from app.services import arrivals as client_module, gentle, jobs
+    turns = []
+
+    def busy_laptop(kind, stop, nap):                   # every automatic request waits until the worker ends
+        turns.append(kind)
+        while not stop():
+            nap(0.05)
+    registry = jobs.JobRegistry()
+    client = client_module.ArrivalsWorker(registry, "ja", command=[sys.executable, "-c", _ASKED])
+    got = queue.Queue()
+    try:
+        client.estimate("猫の事務所.txt", callback=got.put, pressed=True)      # a press: never held, warm from it
+        first = _asked(got)
+        assert first["op"] == "estimate" and first["idle"] >= client_module.WARM_S - 5
+        assert _until(lambda: client.running, 10)
+        monkeypatch.setattr(gentle, "wait_turn", busy_laptop)
+        assert client.keep_warm() is False              # its stay was told with the press: nothing to send
+        now = time.monotonic()
+        client._stay_ends = now + 10                    # (the stay told long ago: ten seconds of it left)
+        assert client.keep_warm() is True
+        assert client.keep_warm() is False and client.keep_warm() is False   # one ping, however often it is polled
+        warm = client._pending                          # (the ping's answer goes nowhere: `_nothing`)
+        assert _until(lambda: not warm, 10), "the warm request was answered though every turn is held"
+        assert turns == []
+    finally:
+        client.stop()
+        registry.quit(timeout=30)
+
+
+def test_keep_warm_never_starts_a_worker_and_a_plain_request_carries_no_stay():
+    """Ukai polling with no worker running starts none (it may never add anything); a worker started later for an
+    arrival is told the stay all the same. Nobody asking warm: the request is written as before."""
+    from app.services import arrivals as client_module, jobs
+    registry = jobs.JobRegistry()
+    client = client_module.ArrivalsWorker(registry, "ja", command=[sys.executable, "-c", _ASKED])
+    got = queue.Queue()
+    try:
+        client.stats(callback=got.put)
+        assert "idle" not in _asked(got)                # nobody asked it warm
+        client.stop()
+        registry.quit(timeout=30)
+        registry = jobs.JobRegistry()
+        client = client_module.ArrivalsWorker(registry, "zh", command=[sys.executable, "-c", _ASKED])
+        assert client.keep_warm() is False
+        time.sleep(0.3)
+        assert registry.live() == () and not client.running
+        client.stats(callback=got.put)
+        assert _asked(got)["idle"] >= client_module.WARM_S - 5
+    finally:
+        client.stop()
+        registry.quit(timeout=30)

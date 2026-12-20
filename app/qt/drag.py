@@ -1173,6 +1173,18 @@ def _tell(ticket, event):
         ticket.told(event)
 
 
+def _tray_undo(win, change, how):
+    """HIER-P1: New arrivals told of the undo of `change` — "asked" (Ctrl+Z naming it), "landed" or "refused"
+    (`ArrivalsTray.undo_moved`: a tray move's rows back at the Undo's press, the store's view following)."""
+    tray = getattr(win, "arrivals_tray", None)
+    if change is None or tray is None or not hasattr(tray, "undo_moved"):
+        return
+    try:
+        tray.undo_moved(change, how)
+    except Exception as e:                           # (the store's next view puts them back all the same)
+        print(f"Window drag: New arrivals weren't told of an undo: {e!r}")
+
+
 def _sources_stopped(win, change, undone=False, language=None):
     """T6: a *Stop reading it* (`Writer.stop_reading`, a gone folder's card, Settings' *Stop reading*) saved or undone
     — the folders listed again by the looks (`SourceLooks.listing`, its worker), so the card goes, or comes back with
@@ -2557,6 +2569,7 @@ class DragController(QObject):
                 self._marks_ahead(label, back, ticket.keys[0] if ticket.keys else None)
             self._undo_pressed()
             if self._undo_to_writer(ticket.change, label=label) is None:
+                _tray_undo(self.win, ticket.change, "refused")
                 if anki is not None:
                     self._anki_landed(anki)
                 elif label is not None:
@@ -2599,8 +2612,11 @@ class DragController(QObject):
             if marks:                                # a8: a Done's undo, the next the writer takes: its stones now
                 self._mark_undos.append(label)
                 self._marks_ahead(label, {i: not on for i, on in marks.items()}, key)
-            if self._undo_to_writer(change, label=label) is None and marks:
-                self._marks_landed(label, empty=True)
+            _tray_undo(self.win, change, "asked")    # HIER-P1: a tray move's rows back at the press
+            if self._undo_to_writer(change, label=label) is None:
+                _tray_undo(self.win, change, "refused")
+                if marks:
+                    self._marks_landed(label, empty=True)
             self._let_go()
 
     def _saved(self, change, label):
@@ -2647,6 +2663,7 @@ class DragController(QObject):
         _words_heard(self.win, change)
 
     def _undone(self, change, label):
+        _tray_undo(self.win, change, "landed")       # HIER-P1
         _skips_moved(self.win, change, undone=True)
         _sources_stopped(self.win, change, undone=True, language=getattr(self.writer, "language", None))
         _trash_moved(self.win, change)

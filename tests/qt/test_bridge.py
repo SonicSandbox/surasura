@@ -336,6 +336,45 @@ def test_a_pool_job_starts_only_while_the_window_rests(qapp, monkeypatch):
         window_idle.rest()
 
 
+def test_a_pressed_pool_job_starts_at_once_while_the_window_is_busy(qapp, monkeypatch):
+    """HIER-P1 (every press first): a press's own work (`press.run` → `run_in_worker(pressed=True)`) never waits for
+    the window's rest — it was held up to `CAP_S` like background work. The automatic job beside it still waits."""
+    import time
+    from app.services import window_idle
+    from tests.qt.conftest import wait_until
+    monkeypatch.setattr(window_idle, "CAP_S", 5.0)
+    pressed, automatic = [], []
+    window_idle.busy()
+    try:
+        began = time.monotonic()
+        bridge.run_in_worker(lambda: "automatic", then=automatic.append)
+        bridge.run_in_worker(lambda: "pressed", then=pressed.append, pressed=True)
+        assert wait_until(lambda: pressed == ["pressed"], 3)
+        assert time.monotonic() - began < 1.0 and automatic == []     # (the window still busy)
+        window_idle.rest()
+        assert wait_until(lambda: automatic == ["automatic"], 5)
+    finally:
+        window_idle.rest()
+
+
+def test_press_run_hands_its_work_to_the_pool_as_a_press(qapp, monkeypatch):
+    """`press.run` (every pressed action's one door: ▶'s look, Generate, Open its folder…) asks the pool as a press;
+    `run_in_worker` alone stays automatic."""
+    from app.qt import press as qpress
+    asked = []
+    real = bridge.run_in_worker
+
+    def spy(fn, *args, **kw):
+        asked.append(kw.get("pressed", False))
+        return real(fn, *args, **kw)
+    monkeypatch.setattr(bridge, "run_in_worker", spy)
+    done = []
+    assert qpress.run(None, ("hier-p1", "a press"), lambda: "ok", then=done.append) is not None
+    from tests.qt.conftest import wait_until
+    assert wait_until(lambda: done == ["ok"], 5)
+    assert asked == [True]
+
+
 # --- Mado-SP: the Qt enums a worker uses, made on the GUI thread before the pool's first job ------------------------- #
 # PyQt6 makes a class's enums at their first look-up, and two threads looking at once can each make their own (the
 # loser's `QImage.Format` is then "unexpected type 'Format'"): a two-thread probe in fresh processes failed 7 of 150

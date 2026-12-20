@@ -16,6 +16,9 @@ Anki, a busy computer, a heavier job on a gentle PC — the step between two est
 line in the app's log (how long it lived, its exit, how many it answered, and why the window ended it). The worker
 ends by itself after its idle minutes: the next request starts it again, and a request the ending worker never
 answered is sent once more to the new one. A worker that crashed answers each request it held with {"id", "error"}.
+HIER-P1: while 鵜 Ukai is in use — its door asked anything (`keep_warm`), or a press asked an estimate — within
+`WARM_S`, each request tells the worker to stay that long after it (`"idle"`), and a live worker whose stay runs short
+is sent a `warm` request (never held for a turn): an arrival Ukai adds never waits for a cold start.
 Nothing here imports Qt, Tk, pandas or the analyzer (the import guard).
 """
 import itertools
@@ -34,6 +37,7 @@ LABEL = "Counting new arrivals"
 GRACE = 2.0                     # s a worker asked to stop has to end before it is stopped
 STUCK = 120.0                   # s a request may wait for its answer before the worker is taken as stuck and ended
 LOG_CAP = 1 << 20               # bytes: a worker's log past this starts again (the last one kept as .old)
+WARM_S = 600.0                  # HIER-P1: s the worker stays after 鵜 Ukai's last ask (or a press's), never its 120 s
 
 
 def kind_of(language):
@@ -89,6 +93,8 @@ class ArrivalsWorker:
         self._wake = threading.Event()  # UKAI-FAST: a press asked (or the worker ended) — the turn's nap ends at once
         self._proc = None
         self._closed = False
+        self._warm_until = 0.0          # HIER-P1: Ukai (or a press) asked: each request keeps the worker until then
+        self._stay_ends = 0.0           # ... the live worker's stay, as the last request told it
 
     # --- asking ----------------------------------------------------------------------------------------------------- #
     def estimate(self, path, placed=(), callback=None, piece=None, pressed=False):
@@ -119,6 +125,20 @@ class ArrivalsWorker:
         """What the worker has worked out, and its memory."""
         return self._ask({"op": "stats"}, callback)
 
+    def keep_warm(self, clock=time.monotonic):
+        """HIER-P1: 鵜 Ukai's door asked something (its figures' poll, any thread): the worker stays `WARM_S` after now
+        — a live one whose stay as last told ends sooner than half of that is sent a `warm` request (nothing worked
+        out); none is started for it. -> True when one was sent."""
+        now = clock()
+        with self._lock:
+            self._warm_until = max(self._warm_until, now + WARM_S)
+            due = self._proc is not None and not self._closed and self._stay_ends < now + WARM_S / 2
+            if due:
+                self._stay_ends = now + WARM_S      # (one ping per half stay, however often the door is asked)
+        if due:
+            self._ask({"op": "warm"}, _nothing)
+        return due
+
     def stop(self):
         """End the worker (and answer what it still held with an error); no request starts it again."""
         with self._lock:
@@ -143,6 +163,7 @@ class ArrivalsWorker:
                 self._pending[rid] = [dict(request, id=rid), callback, 0]
                 if pressed:
                     self._pressed.add(rid)
+                    self._warm_until = max(self._warm_until, time.monotonic() + WARM_S)   # HIER-P1
                 self._outbox.put(rid)
                 if pressed:
                     self._wake.set()        # (an estimate napping for its turn sees it now, not at the next look)
@@ -236,7 +257,8 @@ class ArrivalsWorker:
                 answered()
                 if entry is None:
                     continue
-                if rid not in self._pressed:        # Haya-LD: the step between two estimates waits for its turn
+                light = entry[0].get("op") == "warm"    # HIER-P1: a stay asked, nothing worked out: never held
+                if rid not in self._pressed and not light:        # Haya-LD: the step between two estimates waits for its turn
                     # (a press's never does). It stops waiting only for a press still to send (sent first: this goes
                     # back behind it); a press already sent and waiting for its answer leaves it waiting its turn —
                     # never taken and put back again at once, which spun a core while you waited (found in train 53)
@@ -249,11 +271,12 @@ class ArrivalsWorker:
                         continue
                 sent.add(rid)                           # before writing: a worker that ends now is asked again after
                 sent_at[rid] = time.monotonic()         # (after its turn: a hold is no time the worker took to answer)
-                if not marked[0]:
+                if not marked[0] and not light:
                     marked[0] = True
                     gentle.working(kind, True)
+                written = self._stay(_written(entry[0]))
                 try:
-                    proc.stdin.write((json.dumps(_written(entry[0]), ensure_ascii=False) + "\n").encode("utf-8"))
+                    proc.stdin.write((json.dumps(written, ensure_ascii=False) + "\n").encode("utf-8"))
                     proc.stdin.flush()
                 except (OSError, ValueError):
                     break                               # it is ending: what it held is settled below
@@ -264,6 +287,15 @@ class ArrivalsWorker:
         _log_end(self.language, getattr(proc, "pid", None), time.monotonic() - began, proc.returncode, self._answered,
                  "stuck: stopped" if stuck else "the window ended it" if job.cancelled or self._closed else None)
         self._ended(job, proc.returncode, sent, "The arrivals worker stopped answering." if stuck else None)
+
+    def _stay(self, request, clock=time.monotonic):
+        """HIER-P1: `request` as written — with `"idle"`, the seconds left of the warm stay, while Ukai (or a press)
+        asked within `WARM_S`; the live worker's stay noted (`keep_warm` pings it before it runs out)."""
+        now = clock()
+        with self._lock:
+            left = self._warm_until - now
+            self._stay_ends = now + max(left, 0.0)
+        return dict(request, idle=round(left, 1)) if left > 0 else request
 
     def _read(self, proc, done):
         try:
@@ -293,6 +325,7 @@ class ArrivalsWorker:
         with self._lock:
             self._proc = None
             self._job = None
+            self._stay_ends = 0.0
             stopping = self._closed or job.cancelled
             lost = [rid for rid in sorted(sent) if rid in self._pending]
             retry = []
@@ -367,6 +400,10 @@ class ArrivalsWorker:
             callback(answer)
         except Exception as e:                          # a listener's fault never stops the reader
             print(f"Arrivals: a listener failed: {e}")
+
+
+def _nothing(_answer):
+    """A `warm` request's answer: nothing to hand on (never the client's `on_answer`)."""
 
 
 def _log_end(language, pid, lived, code, answered, why):

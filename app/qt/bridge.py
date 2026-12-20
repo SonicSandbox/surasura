@@ -178,13 +178,14 @@ class _Relay(QObject):
 
 
 class _Job(QRunnable):
-    def __init__(self, fn, args, gate):
+    def __init__(self, fn, args, gate, pressed=False):
         super().__init__()
-        self.fn, self.args, self.gate = fn, args, gate
+        self.fn, self.args, self.gate, self.pressed = fn, args, gate, pressed
         self.setAutoDelete(True)
 
     def run(self):
-        window_idle.wait()                         # Up next 2: a job starts while the window rests (never taking turns
+        if not self.pressed:                       # HIER-P1: a press's own work is what he waits for — never held
+            window_idle.wait()                     # Up next 2: a job starts while the window rests (never taking turns
         try:                                       # at Python's lock with the window's stretch: Needs you's gather at
             value = self.fn(*self.args)            # each Goal move)
         except BaseException as e:                 # the answer is the failure; the worker thread never dies of it
@@ -223,9 +224,11 @@ def warm_worker_types():
     return tuple(out)
 
 
-def run_in_worker(fn, *args, then=None, failed=None, pool=None):
+def run_in_worker(fn, *args, then=None, failed=None, pool=None, pressed=False):
     """Run `fn(*args)` on the thread pool; `then(value)` or `failed((exception, traceback))` runs on the GUI thread
-    afterwards. Call it on the GUI thread. A failure with no `failed` handler is printed (never raised in the pool)."""
+    afterwards. Call it on the GUI thread. A failure with no `failed` handler is printed (never raised in the pool).
+    A job waits for the window's rest before it starts (`window_idle.wait`) — unless `pressed` (HIER-P1: `press.run`,
+    the work a press waits on, starts at once)."""
     if not _warmed:
         warm_worker_types()                         # (before the pool's first job can look at a Qt enum)
     relay = _Relay()                               # made here, so it lives on the caller's (the GUI) thread
@@ -250,7 +253,7 @@ def run_in_worker(fn, *args, then=None, failed=None, pool=None):
     relay.done.connect(finish)
     relay.failed.connect(finish)
     _pending.add(relay)
-    (pool or QThreadPool.globalInstance()).start(_Job(fn, args, gate))
+    (pool or QThreadPool.globalInstance()).start(_Job(fn, args, gate, pressed))
     return relay
 
 

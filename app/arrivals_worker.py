@@ -14,13 +14,17 @@ JSON lines on stdin, one answer line each on stdout (UTF-8):
                                   data for one title (鵜 Ukai, UKAI-SCORE; `Worker.study`), or {"reason"}
     {"id": 2, "op": "reload"}  -> the view built again          {"op": "stats"} -> what it has worked out, its memory
     {"op": "quit"}             -> it answers, then ends
+    {"id": 4, "op": "warm", "idle": 600} -> {"id": 4, "op": "warm"}: nothing worked out, it only stays (HIER-P1)
+
+Any request may carry `"idle"`: the seconds it stays after it without a request, when longer than its own idle minutes
+(HIER-P1: while 鵜 Ukai is in use the client keeps it warm, so an arrival Ukai adds never pays its cold start).
 
 `placed`: the files placed since the plan, in the order placed — each counted in with this one by the gates, and in
 the order *N new* reads (a bare path, or a tier of None: after its folder's last item, else the top of NOW; anchors are
 data-folder-relative ids, as the plan names its files). A request it can't answer gets {"id", "error"}.
 
 It ends when its input closes (its parent died), on "quit", and after `IDLE_SECONDS` without a request (Sonic, E2.2-2;
-`--idle-seconds` for a test). It reloads the view by itself when the plan file's run signature or the known words
+`--idle-seconds` for a test), or the last request's `"idle"` when that is longer. It reloads the view by itself when the plan file's run signature or the known words
 change, and when the settings or the word lists change what a run reads (the analyzer's arguments read again from the
 settings, unless the command line gave them; a new tokenizer then). A view whose known words, word lists, settings,
 arguments, frequency lists or engine aren't the plan's (`order_free_parts`) answers nothing as exact ("stale"): the next
@@ -40,6 +44,7 @@ import threading
 from collections import OrderedDict
 
 IDLE_SECONDS = 120              # Sonic (E2.2-2): "could even be after 1-2 minutes"
+WARM_CAP_S = 3600.0             # HIER-P1: the longest a request may keep it (a client's mistake never holds it for ever)
 KEEP = 64                       # answers (and arrivals read) kept, newest last
 # The run signature's parts a view must share with its plan for an answer to be exact (`plan_rules.part_digests`; the
 # files are the arrivals' own business, the remembered band the band gate's).
@@ -422,7 +427,7 @@ class Worker:
             out["plan"] = warm["signature"] is not None
         elif op == "stats":
             out.update(self.counts, memory=_memory(), plan=self.warm is not None and self.warm["signature"] is not None)
-        elif op != "quit":
+        elif op not in ("quit", "warm"):
             out["error"] = f"unknown op {op!r}"
         return out
 
@@ -515,6 +520,15 @@ def study_rows(est, rec, view, picked, lines, title, source=None, said=None):
     return rows
 
 
+def stay_after(request, idle_seconds):
+    """HIER-P1: how long the worker waits for its next request after `request` — its own idle minutes, or the
+    request's `"idle"` when longer (the client keeps it warm while 鵜 Ukai is in use); a bad value is never trusted."""
+    asked = request.get("idle")
+    if isinstance(asked, bool) or not isinstance(asked, (int, float)) or not asked == asked:
+        return idle_seconds                         # (a bool, a string, NaN: its own minutes)
+    return max(idle_seconds, min(float(asked), WARM_CAP_S))
+
+
 def main(argv=None, before_exit=None):
     """The worker: its loop, then the process ends — exit 0 when its input closed, on "quit", or idle. Ended with
     `os._exit`: the thread reading stdin is blocked in a read nothing can interrupt, and an interpreter shutting down
@@ -565,9 +579,10 @@ def _loop(argv):
         worker.current()                            # warm before the first request (cold start)
     except Exception as e:
         print(f"arrivals worker: the view couldn't be built yet: {e}", file=sys.stderr)
+    idle = ours.idle_seconds
     while True:
         try:
-            raw = lines.get(timeout=ours.idle_seconds)
+            raw = lines.get(timeout=idle)
         except queue.Empty:
             return 0                                # idle: memory back to the system
         if raw is None:
@@ -579,6 +594,7 @@ def _loop(argv):
         except (ValueError, UnicodeDecodeError) as e:
             send({"id": None, "error": f"bad request: {e}"})
             continue
+        idle = stay_after(request, ours.idle_seconds)
         try:
             answer = worker.answer(request)
         except Exception as e:                      # one arrival it can't read never ends the worker

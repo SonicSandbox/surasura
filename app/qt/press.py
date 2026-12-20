@@ -115,7 +115,7 @@ def run(control, key, fn, *args, busy=None, then=None, failed=None, win=None, go
             failed(info)
         else:
             print(f"A background task failed: {info[1]}", file=sys.stderr)
-    bridge.run_in_worker(fn, *args, then=ended, failed=broke)
+    bridge.run_in_worker(fn, *args, then=ended, failed=broke, pressed=True)     # HIER-P1: never held for the rest
     return p
 
 

@@ -72,6 +72,16 @@ def test_a_kana_form_never_joins_two_kanji_words_it_sounds_like():
     assert anki_sync.twins(_word_rows(["みる", "見る", "観る"]), "ja") == [["見る", "みる"]]
 
 
+def test_each_rule_alone_keeps_two_words_apart():
+    # Why (mutants): each rule must hold on its own, not only through the others.
+    assert not anki_sync._written_alike("付近", "近付く"), "the same kanji in another order is another word"
+    assert not anki_sync._one_entry("暑い", "熱い", frozenset({"あつい"}), frozenset({"あつい"})), "two JMdict entries"
+    # a kana form JMdict has decides by its entries, never by sounding like the kanji form (はな is 花 / 鼻 / 端 …,
+    # never 糊, even read so)
+    assert not anki_sync._one_entry("はな", "糊", frozenset({"はな"}), frozenset({"はな"}))
+    assert anki_sync._one_entry("はな", "花", frozenset({"はな"}), frozenset({"はな"}))
+
+
 def test_two_kana_spellings_and_chinese_are_never_twins():
     # Why: rule 3 is kanji against kana — はったり / ハッタリ has no kanji to tell it by; Chinese has no kana.
     assert anki_sync.twins(_word_rows(["はったり", "ハッタリ"]), "ja") == []
@@ -216,6 +226,37 @@ def test_a_sentence_line_never_swallows_the_same_word_on_another_card():
     rows = {w["dictForm"]: w for w in _rows()}
     assert "はい" in rows and "はい。" in rows
     assert not rows["はい"].get(anki_sync.SENTENCE) and rows["はい。"][anki_sync.SENTENCE] == 1
+
+
+def test_a_sentence_after_its_word_is_written_too():
+    # Why (mutant): a kept word row (はい) never stops a sentence that only looks like it (はい。), sync after sync.
+    fake = MarkedCollection()
+    fake.card("はい", "彼は本を読んでいる。")
+    _sync(fake)
+    fake.card("返事", "はい。")
+    _sync(fake)
+    assert {"はい", "はい。"} <= {w["dictForm"] for w in _rows()}
+
+
+def test_the_marks_wait_for_a_read_of_every_studied_card():
+    # Why (mutant): a card the read missed may give the key as its word — no mark, no pass, until every card is read.
+    fake = MarkedCollection()
+    fake.card("接点", FRAGMENT)
+    missed = fake.card("友達", JA_SENTENCE)
+    _sync(fake)
+    _before_the_mark()
+    answer = fake._answer
+
+    def lose(payload):
+        if payload["action"] == "notesInfo":
+            payload = dict(payload, params={"notes": [n for n in payload["params"]["notes"] if n != missed]})
+        return answer(payload)
+    fake._answer = lose
+    _sync(fake)
+    assert not any(w.get(anki_sync.SENTENCE) for w in _rows())
+    fake._answer = answer
+    _sync(fake)
+    assert next(w for w in _rows() if w["dictForm"] == FRAGMENT)[anki_sync.SENTENCE] == 1
 
 
 def test_a_stored_record_of_another_shape_never_breaks_the_count():

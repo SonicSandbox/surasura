@@ -120,13 +120,14 @@ def known_over_time(entries, language=None, record=None):
         elif m is not None and (first[word] is None or m < first[word]):
             first[word] = m
     if isinstance(record, dict):        # (a word written two ways once, at the earlier of its two dates)
+        kept_of = {}
+        for folded, kept_key in twin_pairs(record):
+            kept_of.setdefault(folded, kept_key)
         for word in _folded(record, set(first)):
-            m = first.pop(word)
-            for folded, kept_key in twin_pairs(record):
-                if folded == word and kept_key in first:
-                    kept = first[kept_key]
-                    first[kept_key] = None if None in (m, kept) else min(m, kept)
-                    break
+            m, kept_key = first.pop(word), kept_of[word]
+            if kept_key in first:
+                kept = first[kept_key]
+                first[kept_key] = None if None in (m, kept) else min(m, kept)
     months = list(first.values())
     if sentences and isinstance(record, dict):
         for created, n in record.get("first") or ():

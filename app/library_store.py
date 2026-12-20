@@ -16065,18 +16065,24 @@ def _store_audiobook_readings(self, rows=None):
     return {k: audiobooks.reading(v) for k, v in by_book.items()}
 
 
-def _store_reading_key(self, item_id, rows=None):
-    """AB-VOLUMES: the line-up key of the reading whose first volume is `item_id` (`audiobook_readings`: its volumes'
-    own, `audiobooks.reading_key`) — the key its line-up's mark is written and asked under — else None (not read with
-    other volumes, or not its first). `rows`: that item's records already read. One read of the records, only when it
-    is paired."""
+def _store_volume_reading(self, item_id, rows=None):
+    """AB-VOLUMES: the reading whose first volume is `item_id` (`audiobook_readings`' joined record: its `items` in
+    volume order, its book's `key` the reading's own) — else None (not read with other volumes, or not its first).
+    `rows`: that item's records already read. One read of the records, only when it is paired."""
     rows = self._audiobook_rows(item_id) if rows is None else rows
     book = next(((r.get("audiobook") or {}).get("book") for _k, _i, r in rows), None)
     epub = book.get("epub") if isinstance(book, dict) else None
     if not isinstance(epub, str) or not epub:
         return None
     got = self.audiobook_readings(self._audiobook_rows()).get(path_key(os.path.abspath(epub)))
-    return got[1]["book"].get("key") if got is not None and got[0] == item_id and got[1].get("items") else None
+    return got[1] if got is not None and got[0] == item_id and got[1].get("items") else None
+
+
+def _store_reading_key(self, item_id, rows=None):
+    """AB-VOLUMES: the line-up key of the reading whose first volume is `item_id` (`volume_reading`: its volumes' own,
+    `audiobooks.reading_key`) — the key its line-up's mark is written and asked under — else None."""
+    got = self._volume_reading(item_id, rows)
+    return got["book"].get("key") if got is not None else None
 
 
 def _store_audiobook_place(self, book):
@@ -16843,38 +16849,55 @@ def _store_audiobook_separate(self, item_id, key=None, by="user"):
     audiobook's title, yours: kept as named), alone again (`_audio_state`: a transcript of its own is its content). ONE
     command whose Change (`audiobook_pick`'s shape) Undo takes back as it takes back a pick: the records, the answer and
     the title as they were, the title it made gone once empty. `key`: the pair the card asked about (another since:
-    nothing). -> the Change, or None."""
+    nothing). AB-VOLUMES (the lead's lean, 2026-12-19): `key` the reading's (its card, on its first volume) — every
+    volume of it separated in that one command, into ONE title named as the card named the reading, each pair kept *No*;
+    a volume's own key (the joined toast's) separates that volume only. -> the Change, or None."""
     with self._command("audiobook_pick", by) as cmd:
         rows = self._audiobook_rows(item_id)
         ab = (rows[0][2].get("audiobook") or {}) if rows else {}
         book = ab.get("book")
-        if not isinstance(book, dict) or not book.get("key") or \
-                (key is not None and book["key"] != key and self._reading_key(item_id, rows) != key):
-            return None                     # (AB-VOLUMES, PROVISIONAL: a reading's card separates its first volume)
-        found = self.conn.execute("SELECT work_id FROM items WHERE id = ?", (item_id,)).fetchone()
-        if found is None:
+        if not isinstance(book, dict) or not book.get("key"):
             return None
+        volumes, title = [(item_id, rows)], ab.get("title")
+        if key is not None and book["key"] != key:
+            reading = self._volume_reading(item_id, rows)
+            if reading is None or reading["book"].get("key") != key:
+                return None
+            volumes += [(i, self._audiobook_rows(i)) for i in reading["items"][1:]]
+            title = reading.get("title")
+        ids = [i for i, _r in volumes]
+        found = dict(self.conn.execute(f"SELECT id, work_id FROM items WHERE id IN ({', '.join('?' * len(ids))})",
+                                       ids).fetchall())
+        if item_id not in found:
+            return None
+        pairs = {i: next((b["key"] for _k, _i, r in rs for b in [(r.get("audiobook") or {}).get("book")]
+                          if isinstance(b, dict) and b.get("key")), None) for i, rs in volumes}
+        volumes = [(i, r) for i, r in volumes if i in found and pairs[i]]       # (a volume paired still, as read)
         change = self._change(cmd, "audiobook_pick")
-        self._before(change, list(self._rows([item_id]).values()))
+        self._before(change, list(self._rows([i for i, _r in volumes]).values()))
         row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (AUDIOBOOK_ANSWERS,)).fetchone()
         said = (_json_dict(row[0]) if row else None) or {}
-        change.audiobook = {"records": [(k, json.dumps(r, sort_keys=True, ensure_ascii=False)) for k, _i, r in rows],
-                            "answer": (book["key"], said.get(book["key"])), "item": item_id, "separated": True}
-        new = self._new_work(str(ab.get("title") or "").strip() or "Audiobook", None, cmd)
+        parts = [{"records": [(k, json.dumps(r, sort_keys=True, ensure_ascii=False)) for k, _i, r in rs],
+                  "answer": (pairs[i], said.get(pairs[i])), "item": i} for i, rs in volumes]
+        change.audiobook = dict(parts[0], separated=True, **({"volumes": parts} if len(parts) > 1 else {}))
+        new = self._new_work(str(title or "").strip() or "Audiobook", None, cmd)
         self.conn.execute("UPDATE works SET title_by_user = 1 WHERE id = ?", (new,))
-        change.works = {"rows": [], "items": [(item_id, found[0], new)], "fields": [], "created": [new]}
-        said[book["key"]] = False
+        change.works = {"rows": [], "items": [(i, found[i], new) for i, _r in volumes], "fields": [], "created": [new]}
+        said.update({part["answer"][0]: False for part in parts})
         self._set_meta({AUDIOBOOK_ANSWERS: _dumps(said), "copy_dirty": self._meta().get("copy_dirty", 0) + 1})
-        for content_key, _i, rec in rows:
-            one = dict(rec.get("audiobook") or {}, book=None, ask=None, placed=True)   # Kantan-B3: no Find card,
-            one.pop("said_no", None)                                                   # an older *No* replaced
-            self.conn.execute("UPDATE pairings SET pairing = ? WHERE content_key = ?",
-                              (json.dumps(dict(rec, audiobook=one), sort_keys=True, ensure_ascii=False), content_key))
-        self.conn.execute("UPDATE items SET work_id = ? WHERE id = ?", (new, item_id))
-        cmd.reworked.add(item_id)
-        cmd.fed_works.update(w for w in (found[0], new) if w is not None)
-        cmd.feed([item_id])
-        self._audio_state(cmd, item_id)
+        for i, rs in volumes:
+            for content_key, _i, rec in rs:
+                one = dict(rec.get("audiobook") or {}, book=None, ask=None, placed=True)   # Kantan-B3: no Find card,
+                one.pop("said_no", None)                                                   # an older *No* replaced
+                self.conn.execute("UPDATE pairings SET pairing = ? WHERE content_key = ?",
+                                  (json.dumps(dict(rec, audiobook=one), sort_keys=True, ensure_ascii=False),
+                                   content_key))
+            self.conn.execute("UPDATE items SET work_id = ? WHERE id = ?", (new, i))
+            cmd.reworked.add(i)
+        cmd.fed_works.update(w for w in [found[i] for i, _r in volumes] + [new] if w is not None)
+        cmd.feed([i for i, _r in volumes])
+        for i, _r in volumes:
+            self._audio_state(cmd, i)
         cmd.touch()
         return change
 
@@ -16886,41 +16909,48 @@ def _store_undo_audiobook_pick(self, cmd, change):
     (what a look wrote since — its files, a move's mark — stays; a record moved away stays as it is); the answer as it
     was; the item's title (the one it left, back if the helper tidied it away) and its place."""
     said = change.audiobook
-    key = said["answer"][0]
-    item = self.conn.execute("SELECT work_id FROM items WHERE id = ?", (said["item"],)).fetchone()
-    moved = change.works["items"][0] if change.works["items"] else None
-    if item is None or (moved is not None and item[0] != moved[2]):
-        return self._skipped(cmd, 1), []
-    before = {k: (json.loads(v).get("audiobook") or {}) for k, v in said["records"]}
-    back, live = [], 0
-    for content_key, _i, rec in self._audiobook_rows(said["item"]):
-        live += 1
-        now = rec.get("audiobook") or {}
-        if said.get("separated"):           # Stage B's *Separate them*: a record still alone, as it left it
-            if now.get("book") is not None or now.get("ask") is not None:
+    moved = {i: new for i, _old, new in change.works["items"]}
+    parts = said.get("volumes") or [said]   # AB-VOLUMES: a reading's *Separate them*: every volume back, or none
+    back, live, answered, undone = [], 0, [], []
+    for part in parts:
+        key = part["answer"][0]
+        item = self.conn.execute("SELECT work_id FROM items WHERE id = ?", (part["item"],)).fetchone()
+        if item is None or (part["item"] in moved and item[0] != moved[part["item"]]):
+            return self._skipped(cmd, len(parts)), []
+        before = {k: (json.loads(v).get("audiobook") or {}) for k, v in part["records"]}
+        mine = []
+        for content_key, _i, rec in self._audiobook_rows(part["item"]):
+            live += 1
+            now = rec.get("audiobook") or {}
+            if said.get("separated"):       # Stage B's *Separate them*: a record still alone, as it left it
+                if now.get("book") is not None or now.get("ask") is not None:
+                    continue
+            elif not (isinstance(now.get("book"), dict) and now["book"].get("key") == key):
                 continue
-        elif not (isinstance(now.get("book"), dict) and now["book"].get("key") == key):
-            continue
-        was = before.get(content_key) or next(iter(before.values()), {})
-        ab = dict(now, book=was.get("book"), ask=was.get("ask"))
-        if was.get("said_no"):
-            ab["said_no"] = was["said_no"]
-        if not was.get("placed"):           # (Kantan-B3: *Separate them*'s mark goes with its Undo)
-            ab.pop("placed", None)
-        back.append((json.dumps(dict(rec, audiobook=ab), sort_keys=True, ensure_ascii=False), content_key))
-    if not back:
-        return self._skipped(cmd, 1), []
+            was = before.get(content_key) or next(iter(before.values()), {})
+            ab = dict(now, book=was.get("book"), ask=was.get("ask"))
+            if was.get("said_no"):
+                ab["said_no"] = was["said_no"]
+            if not was.get("placed"):       # (Kantan-B3: *Separate them*'s mark goes with its Undo)
+                ab.pop("placed", None)
+            mine.append((json.dumps(dict(rec, audiobook=ab), sort_keys=True, ensure_ascii=False), content_key))
+        if not mine:                        # (one volume paired or asked since: the reading's Undo is refused whole)
+            return self._skipped(cmd, len(parts)), []
+        back += mine
+        answered.append(part["answer"])
+        undone.append(part["item"])
     self.conn.executemany("UPDATE pairings SET pairing = ? WHERE content_key = ?", back)
     row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (AUDIOBOOK_ANSWERS,)).fetchone()
     answers = (_json_dict(row[0]) if row else None) or {}
-    for k, v in [said["answer"]] + ([said["taken"]] if said.get("taken") else []):
+    for k, v in answered + ([said["taken"]] if said.get("taken") else []):
         if v is None:                                    # (Kura-AB4: a taken pair's answer back too)
             answers.pop(k, None)
         else:
             answers[k] = v
     self._set_meta({AUDIOBOOK_ANSWERS: _dumps(answers), "copy_dirty": self._meta().get("copy_dirty", 0) + 1})
-    cmd.feed([said["item"]])
-    self._audio_state(cmd, said["item"])                 # a6: alone again, its transcript is its content again
+    cmd.feed(undone)
+    for item_id in undone:
+        self._audio_state(cmd, item_id)                  # a6: alone again, its transcript is its content again
     skipped = []
     if change.works["items"]:
         _o, skipped = self._undo_works(cmd, change)
@@ -17149,6 +17179,7 @@ Store.audiobook_answers = _store_audiobook_answers
 Store.audiobook_asks = _store_audiobook_asks
 Store._audiobook_parts = _store_audiobook_parts
 Store.audiobook_readings = _store_audiobook_readings
+Store._volume_reading = _store_volume_reading
 Store._reading_key = _store_reading_key
 Store._audiobook_place = _store_audiobook_place
 Store._book_gone = _store_book_gone

@@ -383,21 +383,65 @@ def test_the_reading_is_asked_and_answered_once_by_its_own_key():
         assert store.audiobook_mismatches() == []
 
 
-def test_separate_on_the_readings_card_separates_its_first_volume():
-    """*Separate them* on the reading's card (PROVISIONAL): its first volume alone again, kept *No*; the other volume
-    stays paired, read alone with its own key."""
-    language = "ja"
+@pytest.mark.parametrize("language", ("ja", "zh"))
+def test_separate_on_the_readings_card_separates_every_volume_and_one_undo_puts_the_reading_back(language):
+    """*Separate them* on the reading's card (the lead's lean, 2026-12-19): ONE press, every volume alone again, each
+    pair kept *No*, all in one title of their own named as the card named the reading. Before, only 上 left and 下 stayed
+    paired, read alone, so the book still heard half an audiobook the learner had said wasn't its. ONE Undo puts the
+    reading, its answers and the book's title back. A volume's own key (the joined toast names one volume) still
+    separates that volume only."""
     store, _data_dir, src, _title, book, files = _drop(language)
     with store:
         root = store.add_source(src)
         _look(store, language, root, first=True)
         got = connect_library.audiobook_of_book(store, book)
-        assert store.audiobook_separate(got["item_id"], key="another") is None
-        assert store.audiobook_separate(got["item_id"], key=got["key"]) is not None
-        assert _record(store, got["item_id"])["book"] is None
-        left = connect_library.audiobook_of_book(store, book)
-        assert left["item_id"] != got["item_id"] and left["files"] == [os.path.abspath(files[1])]
-        assert left["key"] == _record(store, left["item_id"])["book"]["key"]
+        heard = _heard(store)
+        keys = {i: _record(store, i)["book"]["key"] for i in heard}
+        book_work = store.item(got["item_id"])["work_id"]
+        assert store.mark_audiobook_lineup(got["item_id"], got["key"], "none") is True
+        [card] = store.audiobook_mismatches()
+        before = {k: store.audiobook_answers().get(k) for k in keys.values()}
+        assert store.audiobook_separate(card["item_id"], key="another") is None
+        change = store.audiobook_separate(card["item_id"], key=card["key"])
+        assert change is not None
+        assert all(_record(store, i)["book"] is None and _record(store, i)["ask"] is None for i in heard)
+        assert all(store.audiobook_answers()[k] is False for k in keys.values())
+        assert connect_library.audiobook_of_book(store, book) is None and not connect_library.paired_parts(store)
+        own = {store.item(i)["work_id"] for i in heard}
+        assert len(own) == 1 and book_work not in own                       # one title for the reading, not two
+        assert store.conn.execute("SELECT title FROM works WHERE id = ?", (*own,)).fetchone()[0] == card["title"]
+        assert store.audiobook_mismatches() == [] and store.audiobook_finds() == []
+        store.undo(change)
+        assert all(store.item(i)["work_id"] == book_work for i in heard)
+        assert {i: _record(store, i)["book"]["key"] for i in heard} == keys
+        assert {k: store.audiobook_answers().get(k) for k in keys.values()} == before
+        assert store.conn.execute("SELECT 1 FROM works WHERE id = ?", (*own,)).fetchone() is None
+        assert connect_library.audiobook_of_book(store, book)["files"] == [os.path.abspath(f) for f in files]
+        assert [a["item_id"] for a in store.audiobook_mismatches()] == [got["item_id"]], "the question is back"
+        lower = next(i for i in heard if i != got["item_id"])
+        assert store.audiobook_separate(lower, key=keys[lower]) is not None    # the toast's: that volume only
+        assert _record(store, lower)["book"] is None and _record(store, got["item_id"])["book"]["key"] == keys[got["item_id"]]
+
+
+@pytest.mark.parametrize("language", ("ja", "zh"))
+def test_a_readings_separate_whose_volume_was_paired_again_since_is_never_half_undone(language):
+    """Separate the reading, then *Find its book…* puts 下 back with the book: Undo of the Separate changes nothing.
+    Half an Undo would put 上 back paired while 下 sits where the pick put it, its *No* gone, so the next look could pair
+    上 again on its own. Whole or not at all, as one volume's Undo is."""
+    store, _data_dir, src, _title, book, _files = _drop(language)
+    with store:
+        root = store.add_source(src)
+        _look(store, language, root, first=True)
+        got = connect_library.audiobook_of_book(store, book)
+        upper, lower = got["item_id"], next(i for i in _heard(store) if i != got["item_id"])
+        change = store.audiobook_separate(upper, key=got["key"])
+        own = store.item(upper)["work_id"]
+        assert store.pick_audiobook_book(lower, book) is not None
+        lower_rec, answers = _record(store, lower), store.audiobook_answers()
+        out = store.undo(change)
+        assert any("changed since" in n for n in out.notes)
+        assert store.item(upper)["work_id"] == own and _record(store, upper)["book"] is None
+        assert _record(store, lower) == lower_rec and store.audiobook_answers() == answers
 
 
 def test_a_title_ending_in_its_own_number_is_named_whole(tmp_path):

@@ -87,6 +87,8 @@ MATURE_DAYS = 21                    # Anki's own line: a card is mature from a 2
 # analyzer would load fugashi/pandas into the dashboard (I6). The copy this replaced stopped at U+9FAF,
 # so a card whose word is written in CJK Extension B (𠮷, 𩸽) was dropped as "no Japanese".
 _JA_TARGET_RE = re.compile(f'[{KANA}{HAN}]')  # Hiragana + Katakana + Kanji
+_KANA_CHAR_RE = re.compile(f'[{KANA}]')
+_HAN_CHAR_RE = re.compile(f'[{HAN}]')
 _ZH_TARGET_RE = re.compile(f'[{HAN}]')        # any CJK ideograph
 
 # The dashboard's auto-sync thread and the window's Sync button may overlap; one writer at a time.
@@ -329,9 +331,13 @@ def count_known(language, path=None):
 # word row already makes known; worked out by that read — the indexer's, after every sync, or a Generate's (tier 2) —
 # and kept in the token store beside the known cache (`Store.cached_figure`). The count itself (tier 1) parses the file
 # as it always did and reads that record: no tokenizer.
-Figure = namedtuple("Figure", "total words sentence_words sentences fresh")
+Figure = namedtuple("Figure", "total words sentence_words sentences fresh folded", defaults=(frozenset(),))
 _SENTENCE_KEYS = {}             # (language, key) -> is that key a sentence (`_sentence_key`): the figure reads it often
 _SENTENCE_KEYS_KEPT = 200000
+# A row the sync wrote from a sentence — an "Also read" line, or a word field holding a sentence — carries this mark
+# (its provenance: a fragment such as 日本や日本文化との接点は is no set phrase, whatever its shape); rows from before it
+# are marked by the first pass over every studied card (`_stamp`). Unmarked rows go by their shape (`_sentence_key`).
+SENTENCE = "sentence"
 
 
 def _sentence_key(key, language):
@@ -349,48 +355,175 @@ def _sentence_key(key, language):
     return found
 
 
+def marked_sentences(words):
+    """The keys of the known rows of `words` the sync marked as from a sentence (`SENTENCE`)."""
+    return {_norm(w.get("dictForm")) for w in words if _is_known(w) and w.get(SENTENCE)} - {""}
+
+
 def figure_keys(words, language):
-    """(the word rows' keys, the sentence rows' keys) of KnownWord.json's known `words`, each its NFKC dictForm."""
+    """(the word rows' keys, the sentence rows' keys) of KnownWord.json's known `words`, each its NFKC dictForm: a
+    sentence by its mark (`SENTENCE`) or its shape."""
     keys = _known_keys(words)
-    sentences = {key for key in keys if _sentence_key(key, language)}
+    sentences = (keys & marked_sentences(words)) | {key for key in keys if _sentence_key(key, language)}
     return keys - sentences, sentences
 
 
-def figure_record(rows, language):
+def sentence_bare(key):
+    """A sentence row's key without the punctuation around it: an Anki card's word field gives its sentence bare and
+    its "Also read" field the same sentence with its stop (…ゼロに / …ゼロに。) — one sentence."""
+    from app import anki_match
+    return anki_match._bare(key).strip()
+
+
+# --- One word written two ways counts once (Sonic, QUESTIONS § ~01:0x local, item 1) ----------------------------- #
+# いじめ / 虐め and 近づく / 近付く are one word; 速い / 早い, 上手い / 旨い, 歳 / 年, 推す / 押す, 斬る / 切る are two, though
+# JMdict files several of them in one entry (同訓異字). Two word rows are one word when all hold: (1) the same reading
+# (the analyzer's, the longest its read gives the row); (2) one dictionary entry where the bundled JMdict has one
+# (`anki_match._dictionary_entries`) — a kana form it lacks (いじめ) when its letters are the kanji form's reading; (3)
+# they differ only in writing kanji or kana: one is kana alone, or the kanji of one are the other's, in order, with
+# fewer written in kana (近づく / 近付く). Two forms with different kanji are never one. The figure only: Generate's
+# known set is as it was. Japanese only (Chinese has no kana).
+def _twin_shape(key):
+    return bool(key) and all(_KANA_CHAR_RE.match(c) or _HAN_CHAR_RE.match(c) for c in key)
+
+
+def _kanji_of(key):
+    return "".join(c for c in key if _HAN_CHAR_RE.match(c))
+
+
+def _written_alike(a, b):
+    """Rule (3): `a` and `b` differ only in which of their parts are written in kana."""
+    if a == b:
+        return False
+    ka, kb = _kanji_of(a), _kanji_of(b)
+    if not ka or not kb:
+        return bool(ka or kb)               # one in kana alone (two in kana alone: no kanji to tell them by)
+    short, long = (ka, kb) if len(ka) <= len(kb) else (kb, ka)
+    rest = iter(long)
+    return all(c in rest for c in short)    # (in order: 近 of 近付)
+
+
+def _one_entry(a, b, reading_a, reading_b):
+    """Rule (2): `a` and `b` are one JMdict entry (kanji spellings by their entries; a kana form by its reading's
+    entries, or — a kana form JMdict lacks — by being the kanji form's reading). False when it can't be read."""
+    from app import anki_match
+    entries = anki_match._dictionary_entries()
+    if entries is None:
+        return False
+    kanji, readings = entries
+    if _kanji_of(a) and _kanji_of(b):
+        return not kanji.get(a).isdisjoint(kanji.get(b))
+    kana, kan, kan_reading = (a, b, reading_b) if not _kanji_of(a) else (b, a, reading_a)
+    ids = kanji.get(kan)
+    if not ids:
+        return False
+    kana = anki_match.fold_kana(kana)
+    own = readings.get(kana)
+    return not ids.isdisjoint(own) if own else kana in kan_reading
+
+
+def _whole_readings(tuples):
+    """The readings (in hiragana) of a row's whole: the longest its read gave it (its pieces' are shorter)."""
+    from app import anki_match
+    said = [r for _, r in tuples or () if isinstance(r, str) and r]
+    if not said:
+        return frozenset()
+    most = max(len(r) for r in said)
+    return frozenset(anki_match.fold_kana(r) for r in said if len(r) == most)
+
+
+def twins(rows, language):
+    """[[a word row's key, the key of the earlier row it is one word with], …] of `rows`, [(key, its (lemma,
+    reading)s)] in the file's order (word rows only). A row joins a group only when it is one word with every row of
+    it (みる never makes 見る and 観る one)."""
+    if language != "ja":
+        return []
+    readings, groups, by_reading, out = {}, [], {}, []
+    for key, tuples in rows:
+        if not key or key in readings or not _twin_shape(key):
+            continue
+        said = readings[key] = _whole_readings(tuples)
+        joined = None
+        for group in sorted({id(g): g for r in said for g in by_reading.get(r, ())}.values(), key=lambda g: g[0][1]):
+            if all(_written_alike(key, other) and _one_entry(key, other, said, readings[other])
+                   for other, _ in group):
+                joined = group
+                break
+        if joined is None:
+            joined = []
+            groups.append(joined)
+            for r in said:
+                by_reading.setdefault(r, []).append(joined)
+        else:
+            out.append([key, joined[0][0]])
+        joined.append((key, len(readings)))
+    return out
+
+
+def _folded(record, word_keys):
+    """The word keys the record's twins fold into an earlier word still known (`twins`)."""
+    folded = set()
+    for pair in (record or {}).get("twins") or ():
+        if isinstance(pair, (list, tuple)) and len(pair) == 2 and pair[0] != pair[1] \
+                and pair[0] in word_keys and pair[1] in word_keys:
+            folded.add(pair[0])
+    return frozenset(folded)
+
+
+def figure_record(rows, language, per_sentence=False):
     """The figure's record from one read of the known words: `rows`, [(a known row's NFKC dictForm, the lemmas the
-    analyzer read it as, its `created`)] in the file's order -> {"words": the words only sentence rows make known,
-    "first": [[a sentence row's `created`, how many of them it was first to make known], …]} (Stats' months: each such
-    word from the first sentence that holds it; the file is append-only, so its order is the order they came)."""
-    covered, sentences = set(), []
-    for key, lemmas, created in rows:
+    analyzer read it as, its `created`[, marked a sentence (`SENTENCE`)[, its (lemma, reading)s]])] in the file's order
+    -> {"words": the words only sentence rows make known, "first": [[a sentence row's `created`, how many of them it
+    was first to make known], …] (Stats' months: each such word from the first sentence that holds it; the file is
+    append-only, so its order is the order they came), "twins": the word rows that are one word with an earlier one
+    (`twins`)}. A sentence row whose read gives nothing but itself is one word (an "Also read" line holding a word).
+    `per_sentence`: also "own", {a sentence row's key: [the words only it makes known]} (CONNECT-IPLUS1: what a
+    sentence taught that no word row and no other sentence holds)."""
+    covered, sentences, word_rows = set(), [], []
+    marked = {row[0] for row in rows if len(row) > 3 and row[3] and row[0]}
+    for row in rows:
+        key, lemmas, created = row[:3]
         if not key:
             continue
-        if _sentence_key(key, language):
+        if key in marked or _sentence_key(key, language):
             sentences.append((created, key, lemmas))
         else:
             covered.add(key)
             covered.update(_norm(lemma) for lemma in lemmas or ())
-    only, first = set(), []
+            word_rows.append((key, row[4] if len(row) > 4 else ()))
+    only, first, holders = set(), [], {}
     for created, key, lemmas in sentences:
         added = 0
-        for lemma in lemmas or ():
-            word = _norm(lemma)
-            # (never the sentence itself, nor a lemma that is one: a Chinese sentence converted to the run's script)
-            if (not word or word == key or word in covered or word in only or not _has_target(word, language)
-                    or _sentence_key(word, language)):
+        words = {_norm(lemma) for lemma in lemmas or ()} - {""}
+        own = words - {key} or words      # (a sentence's words, never itself — unless it is one word)
+        for word in own:
+            # (nor a lemma that is a sentence: a Chinese sentence converted to the run's script)
+            if word in covered or not _has_target(word, language) or (word != key and _sentence_key(word, language)):
+                continue
+            if per_sentence:
+                holders.setdefault(word, set()).add(key)
+            if word in only:
                 continue
             only.add(word)
             added += 1
         if added:
             first.append([created if isinstance(created, (str, int, float)) else None, added])
-    return {"words": len(only), "first": first}
+    record = {"words": len(only), "first": first, "twins": twins(word_rows, language)}
+    if per_sentence:
+        mine = {}
+        for word, keys in holders.items():
+            if len(keys) == 1:
+                mine.setdefault(next(iter(keys)), []).append(word)
+        record["own"] = {key: sorted(words) for key, words in mine.items()}
+    return record
 
 
 def known_figure(language, words, path=None):
     """The known-words figure of KnownWord.json's `words` (parsed; the file at `path`, else the language's own):
-    Figure(total, words: word rows, sentence_words, sentences: sentence rows, fresh). The sentence words are the
-    record's (`figure_record`) from the last read of this language's own file — fresh while the file is the one it
-    read, else as near as the last read (the indexer reads it again after a sync); none for another file."""
+    Figure(total, words: the word rows' words (twins once), sentence_words, sentences: sentence rows, fresh, folded:
+    the word rows that are an earlier one's twin). The sentence words and twins are the record's (`figure_record`)
+    from the last read of this language's own file — fresh while the file is the one it read, else as near as the last
+    read (the indexer reads it again after a sync); none for another file."""
     word_keys, sentence_keys = figure_keys(words, language)
     record = None
     own = _known_path(language)
@@ -400,13 +533,16 @@ def known_figure(language, words, path=None):
             record = token_index.known_figure_record(language, own)
         except Exception:
             record = None
-    extra, fresh = 0, record is not None and record[1]
-    if record is not None and sentence_keys:
-        try:
-            extra = max(0, int(record[0].get("words") or 0))
-        except (TypeError, ValueError):
-            extra = 0
-    return Figure(len(word_keys) + extra, len(word_keys), extra, len(sentence_keys), fresh)
+    extra, fresh, folded = 0, record is not None and record[1], frozenset()
+    if record is not None and isinstance(record[0], dict):
+        folded = _folded(record[0], word_keys)
+        if sentence_keys:
+            try:
+                extra = max(0, int(record[0].get("words") or 0))
+            except (TypeError, ValueError):
+                extra = 0
+    words_n = len(word_keys) - len(folded)
+    return Figure(words_n + extra, words_n, extra, len(sentence_keys), fresh, folded)
 
 
 # --------------------------------------------------------------------------- #
@@ -697,15 +833,18 @@ def _field_order(value):
         return 0
 
 
-def _terms_from_notes(notes, fields, language, result, newest=None, named=None):
+def _terms_from_notes(notes, fields, language, result, newest=None, named=None, sentences=None):
     """[(term, note_id)] from notesInfo entries, in note order, deduped within the batch.
     Fills result.fields_by_model and result.skipped_by_model. `newest` (a dict): filled {term key: the newest note id
     naming it} — a word Still learning holds back counts from a note made after the mark, whichever note named it
     first (`_not_held`). `named` (a dict): filled {note id: [every term key it names]}, each note read with a usable
-    field (none named: []) — what each studied card holds now (`_follow`: rows follow their card)."""
+    field (none named: []) — what each studied card holds now (`_follow`: rows follow their card). `sentences` (a set):
+    filled with the keys read from a sentence — an "Also read" line, or a word field holding one (`SENTENCE`, their
+    provenance). A sentence a note gives twice, bare and with its stop (word field and "Also read"), is one term
+    (`sentence_bare`)."""
     from app import anki_match
     out = []
-    seen = set()
+    seen, said, as_word = set(), set(), set()
     for note in notes:
         model = str(note.get("modelName", ""))
         note_fields = note.get("fields") if isinstance(note.get("fields"), dict) else {}
@@ -723,6 +862,7 @@ def _terms_from_notes(notes, fields, language, result, newest=None, named=None):
             result.skipped_by_model[model] = result.skipped_by_model.get(model, 0) + 1
             continue
         words = word_field(ordered, fields) if language == "ja" else []
+        word_names = words if language == "ja" else word_field(ordered, fields)
         for name in resolved:
             value = note_fields.get(name)
             raw = value.get("value", "") if isinstance(value, dict) else ""
@@ -743,11 +883,13 @@ def _terms_from_notes(notes, fields, language, result, newest=None, named=None):
                          for line in clean_field_html(anki_match._LINE_TAG_RE.sub("\n", raw)).split("\n")]
             else:
                 lines = clean_field_html(anki_match._LINE_TAG_RE.sub("\n", raw) if language == "ja" else raw).split("\n")
+            from_sentence = sentence or name not in word_names
             for line in lines:
                 term = line.strip()
                 key = _norm(term)
                 if not key or not _has_target(term, language):
                     continue
+                (said if from_sentence else as_word).add(key)
                 if holds is not None and key not in holds:
                     holds.append(key)
                 if newest is not None:
@@ -755,10 +897,13 @@ def _terms_from_notes(notes, fields, language, result, newest=None, named=None):
                         newest[key] = max(int(note.get("noteId")), newest.get(key, 0))
                     except (TypeError, ValueError):
                         pass
-                if key in seen:
+                once = sentence_bare(key) if from_sentence else key
+                if once in seen:
                     continue
-                seen.add(key)
+                seen.add(once)
                 out.append((term, note.get("noteId")))
+    if sentences is not None:           # (a key some card gives as its word is a word: never marked a sentence)
+        sentences.update(said - as_word)
     return out
 
 
@@ -843,7 +988,7 @@ def _made_before(note_id, ms):
         return True
 
 
-def _entry(term, note_id, language, now):
+def _entry(term, note_id, language, now, sentence=False):
     # `created` is the date the word became known (*Your words*, newest first; `recently_known` read it). Still
     # learning, then known again, needs no other date: a new card's sync or a fresh Known move appends a new entry
     # (its own `created`), and clearing the mark puts the same entry back as it was (known since then).
@@ -854,7 +999,34 @@ def _entry(term, note_id, language, now):
         entry["ankiNoteId"] = int(note_id)
     except (TypeError, ValueError):
         pass
+    if sentence:
+        entry[SENTENCE] = 1
     return entry
+
+
+def _stamp(words, sentences):
+    """The first pass marks the rows the sync wrote before `SENTENCE` came, whose key a studied card holds as a
+    sentence (`sentences`, read from every studied card) -> (the rows, how many it marked)."""
+    out, n = [], 0
+    for w in words:
+        if (isinstance(w, dict) and w.get("source") == SOURCE and _is_known(w) and not w.get(SENTENCE)
+                and _norm(w.get("dictForm")) in sentences):
+            w = dict(w)
+            w[SENTENCE] = 1
+            n += 1
+        out.append(w)
+    return out, n
+
+
+def _new_sentence(term, known, sentences, bare):
+    """Is `term` a sentence some known row already holds but for the punctuation around it (…ゼロに / …ゼロに。)?
+    `bare` (a dict): {"keys": the known keys' bare forms}, made at the first ask."""
+    key = _norm(term)
+    if key not in sentences:
+        return False
+    if "keys" not in bare:
+        bare["keys"] = {sentence_bare(k) for k in known}
+    return sentence_bare(key) in bare["keys"]
 
 
 def _fresh_file(words):
@@ -1093,8 +1265,8 @@ def _sync(language, url, decks, fields, include_suspended, full, settings=None, 
     notes = anki_connect.notes_info(url, todo)
     result.scanned = len(notes)
     result.read = notes
-    newest, named = {}, {}
-    terms = _terms_from_notes(notes, fields, language, result, newest, named)
+    newest, named, sentences = {}, {}, set()
+    terms = _terms_from_notes(notes, fields, language, result, newest, named, sentences)
     counted = set(note_ids)
     note_terms = {n: before[n] for n in note_ids if n in before and n not in named}
     note_terms.update({n: keys for n, keys in named.items() if n in counted})
@@ -1113,7 +1285,7 @@ def _sync(language, url, decks, fields, include_suspended, full, settings=None, 
     now = _now_iso()
     held_back = turned_since(words or [], known)
     words = list(words or [])
-    withdrew = back = 0
+    withdrew = back = stamped = 0
     put_back, first, unsafe = set(), None, False
     unmarked = set(_int_list(state.get("unmarked")))
     if words:
@@ -1128,20 +1300,25 @@ def _sync(language, url, decks, fields, include_suspended, full, settings=None, 
                 return None
         followed, withdrew, back, put_back, unmarked = _follow(words, note_terms, set(named), may_edit, newest,
                                                                held_back, now, ask, complete, unmarked)
-        if withdrew and not state.get("withdraw_pass"):
+        if complete and not state.get("withdraw_pass"):
+            followed, stamped = _stamp(followed, sentences)
+        if (withdrew or stamped) and not state.get("withdraw_pass"):
             try:                                # the one-time pass over today's stale rows: a dated copy first
                 from app.path_utils import backup_to_trash
                 first = backup_to_trash(known_path)
             except OSError as e:
                 print(f"Anki sync: no rows withdrawn: the backup couldn't be made ({e}).")
                 unsafe = True                   # the pass waits for a sync whose backup works
-                followed, withdrew = [o if _withdrawn(w) and not _withdrawn(o) else w
-                                      for w, o in zip(followed, words)], 0
+                followed, withdrew, stamped = [
+                    o if (_withdrawn(w) and not _withdrawn(o)) or (w.get(SENTENCE) and not o.get(SENTENCE)) else w
+                    for w, o in zip(followed, words)], 0, 0
         words = followed
-    new_entries = [_entry(t, nid, language, now) for t, nid in _not_held(terms, newest, held_back)
-                   if _norm(t) not in known and _norm(t) not in put_back]
+    bare = {}
+    new_entries = [_entry(t, nid, language, now, _norm(t) in sentences)
+                   for t, nid in _not_held(terms, newest, held_back)
+                   if _norm(t) not in known and _norm(t) not in put_back and not _new_sentence(t, known, sentences, bare)]
 
-    if new_entries or withdrew or back:
+    if new_entries or withdrew or back or stamped:
         if data is None:
             data = _fresh_file(new_entries)
         elif isinstance(data, list):
@@ -1755,10 +1932,10 @@ def replace(language, url, decks, fields, include_suspended=False, dry_run=False
             result.total_known = count_known(language)
             return result
         result.scanned = len(notes)
-        newest = {}
-        terms = _terms_from_notes(notes, fields, language, result, newest)
+        newest, sentences = {}, set()
+        terms = _terms_from_notes(notes, fields, language, result, newest, sentences=sentences)
         now = _now_iso()
-        words = [_entry(t, nid, language, now) for t, nid in terms]
+        words = [_entry(t, nid, language, now, _norm(t) in sentences) for t, nid in terms]
         result.added = len(words)
 
         if not words:

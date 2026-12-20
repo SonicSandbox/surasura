@@ -2297,16 +2297,17 @@ class Store:
             logic = settings_manager.loaded(settings)["logic"]
         except Exception:
             return ""
+        reading = f"|reading={KNOWN_READING}"
         if self.language == "zh":
             # The Chinese names layer (app/names.py § Chinese): a known word is read with the table, while it's on.
             stamp = (self.names_tables() or {}).get("stamp") if logic.get("names_zh_terms", True) else None
-            return f"|names=1:{stamp}" if stamp is not None else ""
-        suffix = ""
+            return f"{reading}|names=1:{stamp}" if stamp is not None else reading
+        suffix = reading
         switches = [bool(logic.get(k, True))
                     for k in ("names_katakana", "names_recurring", "names_kanji", "names_work_terms")]
         stamp = (self.names_tables() or {}).get("stamp") if any(switches[1:]) else None
         if switches != [True] * 4 or stamp is not None:
-            suffix = f"|names={''.join('1' if s else '0' for s in switches)}:{stamp}"
+            suffix = f"{suffix}|names={''.join('1' if s else '0' for s in switches)}:{stamp}"
         for key in ("phrases_and_titles", "pronoun_bases"):
             if not logic.get(key, True):
                 suffix = f"{suffix}|{key}=off"
@@ -4053,6 +4054,9 @@ def known_figure_record(language, known_path):
 
 
 _IGNORED_ENTRIES = {}   # KnownWord.json's path -> (its signature, its IGNORED dictForms), for ignored_entries
+# How the analyzer reads a known term beyond the tokenizer and the settings (`known_suffix`): 1 = a sentence's speaker
+# label is no word of it (analyzer ENGINE_REVISION 74). Raised when that reading changes: every known cache reads again.
+KNOWN_READING = 1
 _KNOWN_READ = [None]    # ((the known cache's two values as stored), their tuples, their lemmas): Store.get_cached_known
 
 

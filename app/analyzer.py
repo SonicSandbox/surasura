@@ -325,7 +325,10 @@ ENSURE_AUDIO_EXAMPLE = False
 #     file's clear lines (the walk's Known sentences none of whose words is left to learn), one bit a sentence, in the
 #     study order, and the set-aside files; the window folds the JLPT grammar table (results/grammar_ja.json) from it
 #     off the Generate (`jlpt.refresh`). Every other output as before.
-ENGINE_REVISION = 73
+# 74: a known sentence's speaker label (Host:はい / Learner:はい — a Latin name and a colon at its start) is no word of
+#     it: the sentence's words are read without it (`_unlabelled`, KNOWN-COUNT), so "Host" and "Learner" are no longer
+#     known through every line they open. The known cache reads again (`token_index.KNOWN_READING`).
+ENGINE_REVISION = 74
 COVERAGE_SENTENCES_REV = 66    # the revision from which Coverage % counts sentences (a plan before it counted words)
 
 # Load Logic Settings from settings.json
@@ -3769,6 +3772,23 @@ def _known_term(term):
     cut = _sanitize_term(term)
     return term.strip() if _JA_TARGET_RE.search(term.strip()[len(cut) + 1:]) else cut
 
+# A speaker's label opening a known sentence (Host:当初は… , Learner：はい…; Connect's dialogue lines): a Latin name of
+# three letters or more and a colon. Its words are read without it (ENGINE_REVISION 74); the row keeps its text.
+# Two letters or fewer stay (Re:ゼロ is a title); so does a label with nothing in the language after it.
+_SPEAKER_RE = re.compile(r"^\s*[A-Za-z]{3,20}(?: [A-Za-z]{1,20})?\s*[:：]\s*")
+
+
+def _unlabelled(term):
+    """`term` without a speaker's label at its start (`_SPEAKER_RE`), when what follows holds the language's script."""
+    if not isinstance(term, str):
+        return term
+    found = _SPEAKER_RE.match(term)
+    if found is None:
+        return term
+    rest = term[found.end():]
+    return rest if _JA_TARGET_RE.search(rest) else term
+
+
 # The spelling a row shows and the spellings it was met in: one rule, the analyzer's and the fast re-plan's
 # (app/plan_rules.py).
 from app.plan_rules import (FORMS_LIMIT, _jmdict_to_readings, _said_with_to,  # noqa: E402
@@ -4272,10 +4292,11 @@ def load_known_words(json_path, tokenizer, terms=None, figure=None):
                         # affixes: 時間 is known only through the user's 時間帯 (Patterns_Quality_Spec §6.2a).
                         pieces = [] if isinstance(tokenizer, JapaneseTokenizer) else None
                         sentences = ()
+                        read = _unlabelled(term)    # (a speaker's label is no word of the sentence)
                         if pieces is None:
-                            tokens = tokenizer.tokenize(term)
+                            tokens = tokenizer.tokenize(read)
                         else:
-                            sentences = list(tokenizer.tokenize_sentences(term, pieces))
+                            sentences = list(tokenizer.tokenize_sentences(read, pieces))
                             tokens = [token for _, s_tokens in sentences for token in s_tokens]
                         term = zh_script.convert(term, script)
 
@@ -4325,7 +4346,8 @@ def load_known_words(json_path, tokenizer, terms=None, figure=None):
                 all_tuples.update(held[0])
                 all_lemmas.update(held[1])
                 if rows is not None:        # (the figure's: the row as the count keys it, and what it made known)
-                    rows.append((anki_sync._norm(entry.get("dictForm")), held[1], entry.get("created")))
+                    rows.append((anki_sync._norm(entry.get("dictForm")), held[1], entry.get("created"),
+                                 bool(entry.get(anki_sync.SENTENCE)), held[0]))
     if rows is not None:
         figure.update(signature=signature, record=anki_sync.figure_record(rows, language))
     known_tuples, known_lemmas = all_tuples, all_lemmas

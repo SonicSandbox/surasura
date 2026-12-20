@@ -489,7 +489,7 @@ class WordListsWindow(SecondaryWindow):
 
     def _fold_shown(self):
         """The ⁂ fold: on the Known tab while it holds sentences, its count and tip."""
-        n = len(self.sentences[0]) if self.kind == word_lists.KNOWN else 0
+        n = word_lists.sentence_count(self.sentences[0]) if self.kind == word_lists.KNOWN else 0
         self.fold.setVisible(n > 0)
         if n:
             label = s.WORD_LISTS_SENTENCES.format(n=n)

@@ -98,18 +98,20 @@ def known_over_time(entries, language=None, record=None):
     """KnownWord.json's entries -> {"total", "undated", "months": [[month, words known by its end], …]}: the words the
     app counts known, as the figure counts them (`anki_sync.known_figure`, so `total` is `anki_sync.count_known`'s):
     each word row once at its earliest readable date (`anki_sync._is_known`: KNOWN or on a card; `_norm`: NFKC, spaces
-    trimmed); with `language`, a sentence row is no word (`anki_sync._sentence_key`) and the words only sentences make
+    trimmed; a word written two ways once, `record`'s twins); with `language`, a sentence row is no word (its mark or
+    shape: `anki_sync.figure_keys`) and the words only sentences make
     known come from `record` (`Store.cached_figure`'s: each at the date of the first sentence holding it) while a
     sentence row is there. One with no readable date counted from the start (in every month's total, and `undated`)."""
-    from app.anki_sync import _is_known, _norm, _sentence_key
+    from app.anki_sync import _folded, _is_known, _norm, _sentence_key, marked_sentences
     first, sentences = {}, False
+    marked = marked_sentences([e for e in entries or () if isinstance(e, dict)]) if language is not None else set()
     for entry in entries or ():
         if not _is_known(entry) or not isinstance(entry.get("dictForm"), str):
             continue
         word = _norm(entry.get("dictForm"))
         if not word:
             continue
-        if language is not None and _sentence_key(word, language):
+        if language is not None and (word in marked or _sentence_key(word, language)):
             sentences = True
             continue
         m = month_of(entry.get("created"))
@@ -117,6 +119,14 @@ def known_over_time(entries, language=None, record=None):
             first[word] = m
         elif m is not None and (first[word] is None or m < first[word]):
             first[word] = m
+    if isinstance(record, dict):        # (a word written two ways once, at the earlier of its two dates)
+        for word in _folded(record, set(first)):
+            m = first.pop(word)
+            for pair in record.get("twins") or ():
+                if pair[0] == word and pair[1] in first:
+                    kept = first[pair[1]]
+                    first[pair[1]] = None if None in (m, kept) else min(m, kept)
+                    break
     months = list(first.values())
     if sentences and isinstance(record, dict):
         for created, n in record.get("first") or ():

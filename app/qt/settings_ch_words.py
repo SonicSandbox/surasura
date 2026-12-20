@@ -54,7 +54,7 @@ def read_known_split(language):
     words = [w for w in words or () if isinstance(w, dict)]
     figure = anki_sync.known_figure(language, words)
     anki_words, _sentences = anki_sync.figure_keys([w for w in words if w.get("source") == anki_sync.SOURCE], language)
-    anki = len(anki_words) + figure.sentence_words
+    anki = len(anki_words - figure.folded) + figure.sentence_words
     return figure.total, max(0, figure.total - anki)
 
 

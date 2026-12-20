@@ -251,7 +251,9 @@ def read(kind, language):
         except anki_sync._KnownFileError as e:
             listing.error = str(e)
             return listing
-        sentence = [anki_sync._sentence_key(anki_sync._norm(e.word), language) for e in entries]
+        marked = anki_sync.marked_sentences([w for w in words or () if isinstance(w, dict)])
+        sentence = [anki_sync._norm(e.word) in marked or anki_sync._sentence_key(anki_sync._norm(e.word), language)
+                    for e in entries]
         listing.entries = _phrase_spellings([e for e, s in zip(entries, sentence) if not s], language)
         listing.sentences = [e for e, s in zip(entries, sentence) if s]
         listing.figure = figure.total
@@ -292,6 +294,12 @@ def _phrase_spellings(entries, language):
         display = found.entry(index).display if index is not None else ""
         out.append(entry._replace(shown=display) if display and display != entry.word else entry)
     return out
+
+
+def sentence_count(sentences):
+    """How many sentences the Known tab's sentence rows hold (`Listing.sentences`, or their tuples): one sentence once,
+    whether a card gave it with its stop or without (`anki_sync.sentence_bare`)."""
+    return len({anki_sync.sentence_bare(anki_sync._norm(e[0])) for e in sentences or ()})
 
 
 def _known_words(language, words=None):

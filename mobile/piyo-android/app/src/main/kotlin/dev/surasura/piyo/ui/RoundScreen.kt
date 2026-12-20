@@ -52,6 +52,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.surasura.piyo.AppViewModel
 import dev.surasura.piyo.R
+import dev.surasura.piyo.tutor.Helpers
+import dev.surasura.piyo.tutor.TutorModel
 import dev.surasura.piyo.pack.Item
 import dev.surasura.piyo.play.Badge
 import dev.surasura.piyo.play.Cheer
@@ -71,12 +73,15 @@ import dev.surasura.piyo.play.RoundPlay
 @Composable
 fun RoundScreen(now: AppViewModel.Playing, language: String, view: RoundPlay.View, kept: Boolean?, cheering: Cheering,
                 onChoose: (Int) -> Unit, onType: (String) -> Unit, onSaid: () -> Unit, onTryAgain: () -> Unit, onNext: () -> Unit,
-                onPlay: (String?) -> Unit, onClose: () -> Unit) {
+                onPlay: (String?) -> Unit, onClose: () -> Unit, tutor: TutorHelp? = null) {
     Buzz(cheering.cheer, cheering.count)
     CompositionLocalProvider(LocalCheering provides cheering) {
-        RoundBody(now, language, view, kept, Actions(onChoose, onType, onSaid, onTryAgain, onNext, onPlay, onClose))
+        RoundBody(now, language, view, kept, Actions(onChoose, onType, onSaid, onTryAgain, onNext, onPlay, onClose), tutor)
     }
 }
+
+/** The tutor on the round screen: null when it is off or has no key. */
+class TutorHelp(val model: TutorModel, val help: Help?, val onWhy: () -> Unit, val onJudge: () -> Unit, val onHint: () -> Unit)
 
 /** The answer's cheer and the round's badges, as the view model keeps them. */
 data class Cheering(val cheer: Cheer?, val count: Int, val badges: List<Badge>)
@@ -87,7 +92,8 @@ private class Actions(val onChoose: (Int) -> Unit, val onType: (String) -> Unit,
                       val onNext: () -> Unit, val onPlay: (String?) -> Unit, val onClose: () -> Unit)
 
 @Composable
-private fun RoundBody(now: AppViewModel.Playing, language: String, view: RoundPlay.View, kept: Boolean?, actions: Actions) {
+private fun RoundBody(now: AppViewModel.Playing, language: String, view: RoundPlay.View, kept: Boolean?, actions: Actions,
+                      tutor: TutorHelp?) {
     val round = now.play.round
     val onClose = actions.onClose
     val onPlay = actions.onPlay
@@ -142,6 +148,13 @@ private fun RoundBody(now: AppViewModel.Playing, language: String, view: RoundPl
                         is Item.Scene -> SceneItem(item, shown, who, actions.onSaid, onPlay)
                     }
                 }
+            }
+            tutor?.let { t ->
+                val item = round.items[view.index]
+                val helpers = Helpers.shown(item, view.step, view.rightInTheEnd, view.lastTyped, ready = true)
+                val help = t.help?.takeIf { it.index == view.index }
+                HelperButtons(helpers, help?.busy == true, t.onWhy, t.onJudge, t.onHint)
+                help?.let { HelpCard(it, t.model) }
             }
         }
         if (view.step == RoundPlay.Step.SHOWN) {

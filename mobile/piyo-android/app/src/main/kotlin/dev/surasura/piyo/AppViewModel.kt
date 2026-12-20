@@ -34,7 +34,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import dev.surasura.piyo.record.AiNoteJson
+import dev.surasura.piyo.tutor.Ask
+import dev.surasura.piyo.tutor.Helpers
 import dev.surasura.piyo.tutor.KeyVault
+import dev.surasura.piyo.tutor.Prompts
+import dev.surasura.piyo.tutor.TutorException
+import dev.surasura.piyo.ui.Help
 import dev.surasura.piyo.tutor.KeystoreVault
 import dev.surasura.piyo.tutor.Tutor
 import dev.surasura.piyo.tutor.TutorClient
@@ -122,7 +128,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var playing by mutableStateOf<Playing?>(null)
         private set
 
-    class Playing(val play: RoundPlay, val started: String, val practiceOnly: Boolean)
+    class Playing(val play: RoundPlay, val started: String, val practiceOnly: Boolean) {
+        /** What the tutor said in this round, kept with its results. */
+        val ai = mutableListOf<AiNoteJson>()
+    }
+
+    /** What a helper is saying on the current item, and the call behind it. */
+    var help by mutableStateOf<Help?>(null)
+        private set
+    private var helping: Job? = null
 
     /** The round's state as the screen shows it, and whether its results were kept (null until known). */
     var view by mutableStateOf<RoundPlay.View?>(null)
@@ -168,6 +182,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun start(round: Round) {
         val current = pack ?: return
+        stopHelp()
         playing = Playing(RoundPlay(round), now(), round.roundId in played)
         kept = null
         cheer = null
@@ -198,6 +213,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun next() {
         val now = playing ?: return
+        stopHelp()
         now.play.next()
         view = now.play.view()
         cheer = null
@@ -371,7 +387,72 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun leaveRound() {
         delayed?.cancel()
         player.stop()
+        stopHelp()
+        val left = playing
         playing = null
+        // A round left halfway keeps what the tutor said, as a practice entry.
+        if (left != null && !left.play.finished && left.ai.isNotEmpty()) keep(left)
+    }
+
+    /** Why the answer was wrong, streamed. */
+    fun askWhy() = ask(Helpers.WHY) { client, current, now, item ->
+        val typed = (item as? Item.Cloze ?: item as? Item.Dictation)?.let { now.play.lastTyped }
+        val asked = Prompts.why(current, now.play.round, item, typed)
+        var text = ""
+        try {
+            client.stream(asked, 600, chat = false).collect {
+                text = it
+                help = help?.copy(text = it)
+            }
+        } finally {
+            if (text.isNotEmpty()) note(now, item, Helpers.WHY, asked, text, null)
+        }
+    }
+
+    /** Whether the typed answer the grader refused is right too. */
+    fun askJudge() = ask(Helpers.JUDGE) { client, current, now, item ->
+        val typed = now.play.lastTyped ?: return@ask
+        val asked = Prompts.judge(current, now.play.round, item, typed)
+        val verdict = client.judge(asked)
+        help = help?.copy(text = verdict.line, verdict = verdict.verdict)
+        note(now, item, Helpers.JUDGE, asked, verdict.line, verdict.verdict)
+    }
+
+    /** Another hint, never the answer. */
+    fun askHint() = ask(Helpers.HINT) { client, current, now, item ->
+        val asked = Prompts.hint(current, now.play.round, item)
+        val hint = Helpers.newHint(item) { client.hint(asked) }
+        if (hint != null) {
+            help = help?.copy(text = hint)
+            note(now, item, Helpers.HINT, asked, hint, null)
+        }
+    }
+
+    private fun ask(helper: String, call: suspend (TutorClient, Pack, Playing, Item) -> Unit) {
+        val now = playing ?: return
+        val current = pack ?: return
+        val client = tutorClient() ?: return
+        helping?.cancel()
+        val index = now.play.index
+        help = Help(index, helper, "", null, busy = true, problem = null)
+        helping = viewModelScope.launch {
+            try {
+                call(client, current, now, now.play.item)
+                help = help?.copy(busy = false)
+            } catch (e: TutorException) {
+                help = help?.copy(busy = false, problem = e.problem)
+            }
+        }
+    }
+
+    private fun note(now: Playing, item: Item, helper: String, asked: Ask, reply: String, verdict: String?) {
+        now.ai += AiNoteJson(item.word, helper, tutor.model.id, asked.user, reply, verdict)
+    }
+
+    private fun stopHelp() {
+        helping?.cancel()
+        helping = null
+        help = null
     }
 
     fun playAudio(path: String?) {
@@ -417,7 +498,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun keep(now: Playing) {
         val current = pack ?: return
         val round = Keep.round(now.play, current, now.started, now(), now.practiceOnly, now.play.finished,
-            emptyList(), emptyList(), "phone-" + UUID.randomUUID())
+            now.ai.toList(), emptyList(), "phone-" + UUID.randomUUID())
         if (round == null || round.practice) {
             kept = false
             if (round == null) return

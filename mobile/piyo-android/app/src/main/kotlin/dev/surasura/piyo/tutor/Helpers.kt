@@ -1,0 +1,38 @@
+package dev.surasura.piyo.tutor
+
+import dev.surasura.piyo.pack.Item
+import dev.surasura.piyo.play.RoundPlay.Step
+
+/** Which of the tutor's helpers an item shows, and the hint rule. */
+object Helpers {
+    const val WHY = "why"
+    const val JUDGE = "judge"
+    const val HINT = "hint"
+
+    /**
+     * New hint beside the hint on the retry; Why? after a miss; Was mine right too? after a typed miss. Scenes get
+     * none (Keep talking is theirs), and nothing shows unless the tutor is [ready].
+     */
+    fun shown(item: Item, step: Step, rightInTheEnd: Boolean, typed: String?, ready: Boolean): Set<String> {
+        if (!ready || item is Item.Scene) return emptySet()
+        return when (step) {
+            Step.ASKING -> emptySet()
+            Step.RETRY -> if (item.hint != null) setOf(HINT) else emptySet()
+            Step.SHOWN -> when {
+                rightInTheEnd -> emptySet()
+                item is Item.Choice -> setOf(WHY)
+                typed != null -> setOf(WHY, JUDGE)
+                else -> setOf(WHY)
+            }
+        }
+    }
+
+    /** A new hint the guard allows: asked once more when refused, then none. */
+    suspend fun newHint(item: Item, ask: suspend () -> String): String? {
+        repeat(2) {
+            val hint = ask()
+            if (HintGuard.allowed(hint, item)) return hint
+        }
+        return null
+    }
+}

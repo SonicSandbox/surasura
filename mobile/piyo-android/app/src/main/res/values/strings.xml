@@ -115,4 +115,13 @@
     <string name="tutor_month">Used this month: about $%1$s</string>
     <string name="tutor_sends">Sends only the exercise, your answer and the round\'s words, never your Anki cards or library.</string>
     <string name="done">Done</string>
+    <string name="ai_mark">AI, unchecked · %1$s</string>
+    <string name="tutor_why">Why?</string>
+    <string name="tutor_judge">Was mine right too?</string>
+    <string name="tutor_new_hint">New hint</string>
+    <string name="tutor_thinking">Thinking…</string>
+    <string name="tutor_no_new_hint">No new hint this time.</string>
+    <string name="verdict_also_right">Also right</string>
+    <string name="verdict_close">Close</string>
+    <string name="verdict_wrong">Wrong</string>
 </resources>

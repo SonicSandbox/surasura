@@ -1,0 +1,49 @@
+package dev.surasura.piyo.tutor
+
+import dev.surasura.piyo.pack.Item
+import dev.surasura.piyo.pack.Labels
+import dev.surasura.piyo.play.RoundPlay.Step
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class HelpersTest {
+    private val director = Item.Cloze("院長", "この{}です。", emptyList(), listOf(listOf("院長", "いんちょう")),
+        null, "Den som leder ett barnhem.", null, Labels())
+    private val choice = Item.Choice("Q1", "暇？", null, listOf("a", "b"), 0, null, null, "Casual.", null, Labels())
+    private val scene = Item.Scene("遊ぶ", "遊ぼう！", "audio/s1.mp3", null, emptyList(), "Play.", null, Labels())
+
+    @Test fun nothingShowsWhenTheTutorIsOff() =
+        assertEquals(emptySet<String>(), Helpers.shown(director, Step.SHOWN, rightInTheEnd = false, typed = "院長さん", ready = false))
+
+    @Test fun aNewHintShowsBesideTheHintOnTheRetry() =
+        assertEquals(setOf(Helpers.HINT), Helpers.shown(director, Step.RETRY, false, "いん", true))
+
+    @Test fun noNewHintWithoutAHint() =
+        assertEquals(emptySet<String>(), Helpers.shown(director.copy(hint = null), Step.RETRY, false, "いん", true))
+
+    @Test fun aTypedMissGetsWhyAndJudge() =
+        assertEquals(setOf(Helpers.WHY, Helpers.JUDGE), Helpers.shown(director, Step.SHOWN, false, "院長さん", true))
+
+    @Test fun aChoiceMissGetsOnlyWhy() =
+        assertEquals(setOf(Helpers.WHY), Helpers.shown(choice, Step.SHOWN, false, null, true))
+
+    @Test fun aRightAnswerGetsNothing() =
+        assertEquals(emptySet<String>(), Helpers.shown(director, Step.SHOWN, true, "院長", true))
+
+    @Test fun aSceneGetsNothing() =
+        assertEquals(emptySet<String>(), Helpers.shown(scene, Step.RETRY, false, null, true))
+
+    @Test fun aRefusedHintIsAskedOnceMore() = runBlocking {
+        val replies = ArrayDeque(listOf("Det är 院長.", "Den som leder ett barnhem."))
+        var asked = 0
+        assertEquals("Den som leder ett barnhem.", Helpers.newHint(director) { asked++; replies.removeFirst() })
+        assertEquals(2, asked)
+    }
+
+    @Test fun twoRefusedHintsGiveNone() = runBlocking {
+        var asked = 0
+        assertEquals(null, Helpers.newHint(director) { asked++; "いんちょう" })
+        assertEquals(2, asked)
+    }
+}

@@ -31,6 +31,7 @@ import dev.surasura.piyo.ui.HomeScreen
 import dev.surasura.piyo.ui.LinkAsk
 import dev.surasura.piyo.ui.LinkState
 import dev.surasura.piyo.ui.LinkTyping
+import dev.surasura.piyo.ui.TutorHelp
 import dev.surasura.piyo.ui.TutorScreen
 import dev.surasura.piyo.ui.TutorState
 import dev.surasura.piyo.ui.PiyoButton
@@ -62,7 +63,8 @@ class MainActivity : ComponentActivity() {
                         BackHandler { model.leaveRound() }
                         RoundScreen(playing, model.pack?.language ?: "ja", view, model.kept,
                             Cheering(model.cheer, model.cheers, model.badges), model::choose, model::type, model::said, model::tryAgain, model::next,
-                            model::playAudio, model::leaveRound)
+                            model::playAudio, model::leaveRound,
+                            if (model.tutorReady) TutorHelp(model.tutor.model, model.help, model::askWhy, model::askJudge, model::askHint) else null)
                     } else {
                         HomeScreen(
                             pack = model.pack,

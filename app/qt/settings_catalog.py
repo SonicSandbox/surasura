@@ -154,7 +154,6 @@ FILLED_BY = {
     "practice_ai": _LIVE,                       # --- A6: the practice server's setup, one Copy per AI app
     "ai_audio": "modules.irodori.qt_settings",  # --- Iro-AA: the AI voice's beta (its switch, Install, Remove)
     "card_sound_add": _LIVE,                    # --- AUDIO-FILL: *Add sound* (+ its count)
-    "card_type": "app.qt.settings_ch_cards",   # --- 66 a: *front* — the audio card or the sentence card
     "card_sound_remove_ai": _LIVE,              # --- AUDIO-FILL: *Remove all AI audio…*
     "word_list": "app.qt.settings_word_list",   # --- WL-4: *Your word list* (its name, Change / Remove, its numbers)
     # S2: each chapter's picture, drawn by its chapter file (BUILD-PLAN § 2, § 6)
@@ -298,6 +297,12 @@ def _card_shows(settings, language, ctx):
     """S8: Card look's card — with 順 Junban on, or without its module (his card as it is, nothing to press). With the
     module here and switched off it hides, so the chapter's stone still lands on 順's switch (716d6ffc)."""
     return "modules.junban" not in ctx or _JUNBAN_ON(settings, language, ctx)
+
+
+def _card_or_front(settings, language, ctx):
+    """CARD-BUILD: the card shows as S8 says (`_card_shows`) — or, with 順 off, while *front* has a choice to show under
+    it (Connect on, its profile marking both card types: the chapter's `card_types`)."""
+    return _card_shows(settings, language, ctx) or (_CONNECT(settings, language, ctx) and "card_types" in ctx)
 
 
 def _first_applies(settings, language, ctx):
@@ -574,12 +579,13 @@ ROWS = (
     # ── card: *How should your card look?* (Backfill, with modules/junban; hides with Junban's switch, as in 2.4: N3) ─ #
     # S8 (r7; DESIGN-LANGUAGE § 2.2): one card — his newest, or the sample — drawn by `settings_ch_cards`, shown with 順
     # on or without its module (`_card_shows`); *Surasura adds* as chips; *into* and *when* as two tiles each
-    _picture("card")._replace(when=_card_shows),
-    # 66 a (Sonic 12-19): *front* — the card Anki Miner makes, the audio card or the sentence card (its profile's
-    # `card_type`, read and written by Surasura's own setup: `anki_miner_setup.card_type` / `set_card_type`), two tiles
-    # drawn as the card's front; shown with Connect once that profile's note type marks both ("card_types", the chapter's
-    # read: `settings_ch_cards`). No settings key: Anki Miner's profile holds it
-    _row("card_type", "card", "custom", when=_all(_CONNECT, _module("card_types"))),
+    # 66 a (Sonic 12-19; CARD-BUILD, CARD-PICK 1 A): *front* — the card Anki Miner makes, the audio card or the
+    # sentence card (its profile's `card_type`, read and written by Surasura's own setup: `anki_miner_setup.card_type`
+    # / `set_card_type`) — is no row: a small switch under the card, the chapter's own (`settings_ch_cards`), so the
+    # rows beside the card stand as before; it shows with Connect once that profile's note type marks both
+    # ("card_types", the chapter's read), the card with it even while 順 is off. No settings key: Anki Miner's profile
+    # holds it; its words find the chapter through *Surasura adds* (`settings_ch_cards_strings.ROWS`)
+    _picture("card")._replace(when=_card_or_front),
     _row(CARD_ADDS, "card", "tablets", (FILLS_KEY, MARKS_KEY), when=_JUNBAN_ON),
     _row("junban_backfill_replace", "card", "choice", ("junban_backfill_replace",), options=(False, True),
          when=_JUNBAN_ON),
@@ -822,8 +828,7 @@ ROW = {row.id: row for row in ROWS}
 STACKED = ("open_video", "open_book", "finish_cards", "word_list",
            # S7: *Your sentences*' tiles are their chapters' pictures (`settings_ch_sentences`): across the row
            "sentence_sources", "connect_sentence_dial", "sentence_length", "spoilers",
-           CARD_ADDS, "junban_backfill_replace", "junban_auto_backfill",    # S8: r7's name over its chips / tiles
-           "card_type")                                                     # 66 a: *front*, as *into* and *when*
+           CARD_ADDS, "junban_backfill_replace", "junban_auto_backfill")    # S8: r7's name over its chips / tiles
 # S12: value rows whose tiles are their chapter's picture (r7): the tiles alone across the slab — no name, ? or line
 # over them (the slab's question and its ? say it; the control keeps the row's name and tip for a screen reader)
 UNTITLED = ("sentence_sources", "connect_sentence_dial", "sentence_length", "spoilers")

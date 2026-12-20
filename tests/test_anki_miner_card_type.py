@@ -56,6 +56,18 @@ def miner(monkeypatch, tmp_path):
     monkeypatch.setattr(anki_miner, "settings_export", settings_export)
     monkeypatch.setattr(anki_miner, "settings_import", settings_import)
     monkeypatch.setattr(M, "_busy", lambda: state["busy"])
+    # CARD-BUILD: Anki's answer for the note type's fields (a profile with no type asks: `_makes_default`)
+    state["note_fields"], state["asked"] = ["Expression", "Sentence", "SentenceAudio", "IsSentenceCard",
+                                            "IsAudioCard"], []
+
+    def invoke(action, url, timeout=30, **params):
+        state["asked"].append((action, params))
+        if isinstance(state["note_fields"], Exception):
+            raise state["note_fields"]
+        return state["note_fields"]
+    from app import anki_connect
+    monkeypatch.delenv("SURASURA_NO_ANKI_SYNC", raising=False)
+    monkeypatch.setattr(anki_connect, "invoke", invoke)
     from app import path_utils, settings_manager
     monkeypatch.setattr(path_utils, "get_local_data_path", lambda: str(tmp_path / "local"))
     state["saved"] = []         # never the real settings.json
@@ -78,12 +90,38 @@ def test_the_card_type_is_read_from_the_profile_connect_mines_with_and_its_expor
 @pytest.mark.parametrize("marks, card_type, want", [
     ({"sentence": "IsSentenceCard"}, "sentence", {"type": "sentence", "both": False}),   # no audio mark: no choice
     ({"audio": "IsAudioCard", "sentence": " "}, "audio", {"type": "audio", "both": False}),
-    (None, "", {"type": "", "both": False}),                                            # a Basic note type
-    (BOTH_MARKS, "", {"type": "", "both": True}),       # Kiku with its type cleared (a setup onto it): no tile lit
+    (None, "", {"type": "", "both": False, "default": False}),                          # a Basic note type
+    (BOTH_MARKS, "", {"type": "", "both": True, "default": True}),  # Kiku, its type cleared: Surasura's audio card
 ])
 def test_both_marks_are_needed_for_the_choice_and_an_empty_type_reads_as_none(miner, marks, card_type, want):
     miner["settings"] = dict(PROFILE, card_type=card_type, card_type_marker_fields=marks)
     assert M.card_type({}, "ja") == want
+
+
+@pytest.mark.parametrize("note_fields, roles, want", [
+    (["Expression", "IsSentenceCard", "IsAudioCard"], None, True),           # Kiku: the run makes the audio card
+    (["word", "sentence", "sentenceCard", "audioCard"], None, False),        # Senren under Anki Miner's default map
+    (["Expression", "Sentence"], None, False),                               # the learner's own: no marks at all
+    (None, None, True),                                                      # Anki closed: the run asks again
+    (["Expression", "IsAudioCard"], {"word": "Expression", "audio": "IsAudioCard"}, False),  # a mapped field
+])
+def test_no_type_is_the_audio_card_only_where_a_run_can_make_it(miner, note_fields, roles, want):
+    """Review (CARD-BUILD s2): Anki Miner's default mark map names `IsAudioCard` / `IsSentenceCard` for any note type
+    (3.14.0 `config.py`), so "both" holds for nearly every profile; whether a run makes the audio card is the note
+    type's (`fields.with_note_fields`). The read asks Anki once, as the run does, and says so in "default" — so
+    *front* never lights a card no run will make. A profile with a type of its own never asks."""
+    from app import anki_connect
+    miner["settings"] = dict(PROFILE, card_type="", card_type_marker_fields=dict(
+        BOTH_MARKS, word_and_sentence="IsWordAndSentenceCard", click="IsClickCard"))
+    if roles is not None:
+        miner["settings"]["anki_fields"] = roles
+    miner["note_fields"] = note_fields if note_fields is not None else anki_connect.AnkiError(
+        "Could not reach Anki.", kind="offline")
+    assert M.card_type({}, "ja") == {"type": "", "both": True, "default": want}
+    assert all(params == {"modelName": "Kiku"} for _action, params in miner["asked"])
+    miner["settings"] = dict(PROFILE)
+    miner["asked"].clear()
+    assert M.card_type({}, "ja") == {"type": "audio", "both": True} and miner["asked"] == []
 
 
 def test_no_anki_miner_or_a_failed_read_is_no_answer_never_a_crash(miner):

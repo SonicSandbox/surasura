@@ -1445,30 +1445,40 @@ def _run_mapping(loaded, lang, mapping):
     return fields.for_run(mapping, loaded, lang, decks if isinstance(decks, list) else None)
 
 
+# CARD-BUILD: each note type's fields as Anki last answered them, by (address, note type) — so a run while Anki is
+# busy or closed keeps the card type the run before it made (the audio card by default: `fields.with_note_fields`)
+_NOTE_FIELDS = {}
+
+
 def _check_note_type(loaded, mapping, info=None):
     """The note type Anki Miner fills must take its mapping (the word field first): asked of Anki when it answers;
     when it doesn't, Anki Miner's own `check` asks again before it mines. `info`: Anki Miner's version answer (where
     it's set right: `fields.pointer`, A5F3). -> `mapping`, its sentence card's mark none when the note type has no
-    field for it (BOOK-CARD: `fields.with_note_fields`)."""
+    field for it (BOOK-CARD: `fields.with_note_fields`), the audio card where the profile holds no type and the note
+    type has its mark (CARD-BUILD) — Anki busy or closed: as the note type's fields were last answered."""
     from app import anki_connect
     from app.connect import fields
     if os.environ.get("SURASURA_NO_ANKI_SYNC"):
         return mapping
     url = anki_connect.address(loaded)
+    known = (url, mapping.note_type)
     if not anki_connect.probe(url, timeout=2).get("ok"):
-        return mapping
+        return fields.with_note_fields(mapping, _NOTE_FIELDS.get(known))
     try:            # busy with a collection operation (the last episode's cards going in): asked again for a while
         model_fields = anki_connect.patient("modelFieldNames", url, modelName=mapping.note_type)
     except anki_connect.AnkiError as e:
         if e.kind != "action" or e.busy:
-            return mapping      # busy, timed out, not answering: unknown, never a missing note type (2026-12-04:
+            return fields.with_note_fields(mapping, _NOTE_FIELDS.get(known))
+            #                     busy, timed out, not answering: unknown, never a missing note type (2026-12-04:
             #                     Mine again's next episodes stopped on *no note type "Kiku"* with Kiku there) —
             #                     Anki Miner's own `check` asks again before it mines, as with Anki closed
         model_fields = None     # Anki's own answer: no such note type
+    _NOTE_FIELDS.pop(known, None)   # (Anki answered: an older answer never stands in for a check that fails now)
     try:
         fields.check_note_type(mapping, model_fields, fields.pointer(info))
     except fields.NeedsYou as e:
         raise CliError("needs-you", e.message, ask=e.message, need="anki-miner-setup") from None
+    _NOTE_FIELDS[known] = list(model_fields)
     return fields.with_note_fields(mapping, model_fields)
 
 

@@ -5,7 +5,7 @@ title's bar row and a row of kind chips. Every word is a label or a tooltip; the
 theme's colours by name."""
 from PyQt6 import sip
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QPainter, QPen
+from PyQt6.QtGui import QIcon, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (QBoxLayout, QButtonGroup, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
                              QVBoxLayout, QWidget)
 
@@ -491,9 +491,40 @@ class BarRows(QWidget):
             self.lines.append((name, bar, figure))
 
 
+_SWATCHES = {}
+
+
+def swatch(colour, dashed=False):
+    """A chip's swatch (the bars' legend): a small square of the theme's `colour` — `dashed`, the empty channel's
+    outline (*Not in your library*) — painted once a theme, text size and screen."""
+    side, dpr = px(10), 2.0
+    key = (style.current(), colour, dashed, side)
+    icon = _SWATCHES.get(key)
+    if icon is None:
+        pm = QPixmap(round(side * dpr), round(side * dpr))
+        pm.setDevicePixelRatio(dpr)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        r = QRectF(0.5, 0.5, side - 1, side - 1)
+        if dashed:
+            pen = QPen(rows.c("line-hi"), 1)
+            pen.setStyle(Qt.PenStyle.DashLine)
+            p.setPen(pen)
+            p.setBrush(rows.c(colour))
+        else:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(rows.c(colour))
+        p.drawRoundedRect(r, px(2), px(2))
+        p.end()
+        icon = _SWATCHES[key] = QIcon(pm)
+    return icon
+
+
 class Chips(QWidget):
     """A row of kind chips (DESIGN-LANGUAGE § 2.2): none lit is every kind; a press lights one, a press on the lit one
-    puts it out. `picked(key or None)`. `set_chips([(key, words, tip)])` makes them again only when they changed."""
+    puts it out. `picked(key or None)`. `set_chips([(key, words, tip)])` makes them again only when they changed; a
+    chip `(key, words, tip, swatch)` carries its swatch (`swatch`: the JLPT bars' legend, STATS-BUILD 4A)."""
 
     picked = pyqtSignal(object)
 
@@ -519,8 +550,11 @@ class Chips(QWidget):
                 b.setParent(None)
                 b.deleteLater()
             self.buttons = {}
-            for k, words, tip in chips:
+            for k, words, tip, *mark in chips:
                 b = QPushButton(words.replace("&", "&&"), self)       # "&" shown, never a mnemonic
+                if mark and mark[0]:
+                    b.setIcon(swatch(*mark[0]) if isinstance(mark[0], tuple) else swatch(mark[0]))
+                    b.setIconSize(QSize(px(10), px(10)))
                 b.setProperty("kind", "statschip")
                 b.setCheckable(True)
                 b.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)

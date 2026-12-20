@@ -63,7 +63,7 @@ def test_the_headline_is_the_lowest_level_known_under_ninety_percent(qapp):
     board._tile_jlpt({"jlpt": LEVELS})
     fig, bars, state = board.small_parts["jlpt"]
     assert fig.text() == "N4" and board.small_units["jlpt"].text() == "70 % you know"
-    assert state.text() == "◌ 150 N4 words in your library" and bars.lit == "N4"
+    assert "150 N4 words coming up" in state.text() and "■" in state.text() and bars.lit == "N4"
     done = [[name, 100, 100, 0, 0, 0, 3] for name in jlpt.LEVELS]
     assert stats_board.jlpt_headline(done)[0][0] == "N1", "every level known: the last one, never none"
     assert stats_board.jlpt_headline([]) is None

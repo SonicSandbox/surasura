@@ -8,7 +8,7 @@ name. No motion of its own: the swap is instant (the design's 260 ms fade is pha
 milestone's glow is `stats_road.Glow`'s. Round 3 (DESIGN3.md): How far leads with the words known and the hours immersed,
 the milestone tile is the road (`stats_road.NextRoad`), Hours shows the newest finished covers."""
 from PyQt6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QImage, QPainter, QPainterPath, QPen, QPixmap
+from PyQt6.QtGui import QFont, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (QAbstractButton, QBoxLayout, QGridLayout, QHBoxLayout, QPushButton, QSizePolicy,
                              QVBoxLayout, QWidget)
 
@@ -134,11 +134,14 @@ class MiniBars(QWidget):
 
 
 class LevelBars(QWidget):
-    """The JLPT tile's picture and its section's level switch (YARDSTICK, look.html § A): one bar a level, N5 → N1, a
-    name at its left — its solid part the words you know, a ring on the same bar the words of that level your library
-    holds and you don't know yet (one ring = *in your library, not known*, everywhere). `lit` is the level the headline
-    or the section is about. Shapes only; each bar's tooltip says its numbers. `picked(level)` on a press (the
-    section's switch: `pressable`)."""
+    """The JLPT tile's picture and its section's level switch (YARDSTICK, look.html § A; STATS-BUILD, Sonic's 4A): one
+    bar a level, N5 → N1, a name at its left — three tones in one channel, the words you know (the accent), the words
+    of that level coming up in your library (`jlpt-coming`, the mid tone) and the empty channel for the rest, a small
+    gap between parts; the section's bars end in their figure (*83 % · 506 of 611*: the share `jlpt_headline` reads,
+    over the words Surasura can count). The chips under them carry the same swatches: the legend. `lit` is the level
+    the headline or the section is about. **The one painter of the bars** (`paint_bar`: the tile's and the section's;
+    STATS-FACET's look drops in there). Each bar's numbers in the bubble on a rest (`event`: never a tooltip set per
+    move). `picked(level)` on a press (the section's switch: `pressable`)."""
 
     picked = pyqtSignal(str)
 
@@ -163,11 +166,18 @@ class LevelBars(QWidget):
             self.levels, self.lit = levels, lit
             self.update()
 
+    def _figures_w(self):
+        """The section's figure column at the bars' right (*83 %* right-aligned in its own column, then *506 of
+        611*): none on the tile."""
+        return px(150) if self.pressable else 0
+
     def _rows(self):
         count = len(self.levels) or 1
         step = self.height() / count
         name_w = px(30)
-        return [(level, QRectF(name_w, i * step + step * 0.22, max(1.0, self.width() - name_w), step * 0.56),
+        bar_w = max(1.0, self.width() - name_w - self._figures_w())
+        high = min(step * 0.56, px(14)) if self.pressable else step * 0.56
+        return [(level, QRectF(name_w, i * step + (step - high) / 2, bar_w, high),
                  QRectF(0, i * step, self.width(), step)) for i, level in enumerate(self.levels)]
 
     def level_at(self, pos):
@@ -176,12 +186,29 @@ class LevelBars(QWidget):
                 return level
         return None
 
+    @staticmethod
+    def figures(level):
+        """(share 0–1, known, countable) — the words Surasura can't count (`apart`) left out, as the headline's."""
+        countable = (level[1] or 0) - (level[6] if len(level) > 6 else 0) or 0
+        return (level[2] / countable if countable else 1.0), level[2], countable
+
+    def event(self, e):
+        if e.type() == QEvent.Type.ToolTip:
+            for level, _bar, row in self._rows():
+                if row.contains(QPointF(e.pos())):
+                    tips = getattr(self.window(), "tooltips", None)
+                    if tips is not None:
+                        tips.request(self, row.toRect(), strings.JLPT_BAR_TIP.format(
+                            level=level[0], known=n(level[2]), total=n(self.figures(level)[2]), waiting=n(level[3])))
+                    return True
+            e.ignore()
+            return True
+        return super().event(e)
+
     def mouseMoveEvent(self, event):
-        level = self.level_at(event.position())
-        tip = strings.JLPT_BAR_TIP.format(level=level[0], known=n(level[2]), total=n(level[1]),
-                                          waiting=n(level[3])) if level else ""
-        if self.toolTip() != tip:
-            self.setToolTip(tip)
+        tips = getattr(self.window(), "tooltips", None)
+        if tips is not None:
+            tips.hide_part_unless(self, event.position().toPoint())
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
@@ -190,32 +217,65 @@ class LevelBars(QWidget):
             self.picked.emit(level[0])
         super().mouseReleaseEvent(event)
 
-    def paintEvent(self, _event):
+    def paintEvent(self, event):
         if not self.levels:
             return
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        exposed = QRectF(event.rect())
         for level, bar, row in self._rows():
-            name, total, known, waiting = level[0], level[1] or 1, level[2], level[3]
-            p.setPen(rows.c("ink" if name == self.lit else "ink-dim"))
+            if not row.intersects(exposed):
+                continue
+            name = level[0]
+            lit = name == self.lit
+            p.setPen(rows.c("ink" if lit else "ink-dim"))
             p.drawText(QRectF(0, row.y(), bar.x() - px(4), row.height()),
                        int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), name)
-            radius = bar.height() / 2
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(rows.c("accent-wash"))
-            p.drawRoundedRect(bar, radius, radius)
-            k = bar.width() * min(1.0, known / total)
-            if k > 0:
-                p.setBrush(rows.c("accent"))
-                p.drawRoundedRect(QRectF(bar.x(), bar.y(), max(k, bar.height()), bar.height()), radius, radius)
-            w = bar.width() * min(1.0 - known / total, waiting / total)
-            if w > 0.5:
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                p.setPen(QPen(rows.c("accent"), 1))
-                p.drawRoundedRect(QRectF(bar.x() + k, bar.y(), w, bar.height()).adjusted(0.5, 0.5, -0.5, -0.5),
-                                  radius, radius)
-                p.setPen(Qt.PenStyle.NoPen)
+            share, known, countable = self.figures(level)
+            paint_bar(p, bar, known, level[3], countable, dim=not lit and self.lit is not None)
+            if self.pressable:
+                pct, of = strings.JLPT_BAR_FIGURE
+                fig_x = bar.right() + px(10)
+                pct_w = px(42)
+                p.setPen(rows.c("ink" if lit else "jlpt-known-ink"))
+                font = p.font()
+                bold = QFont(font)
+                bold.setWeight(QFont.Weight.DemiBold)
+                p.setFont(bold)
+                p.drawText(QRectF(fig_x, row.y(), pct_w, row.height()),
+                           int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
+                           pct.format(pct=int(share * 100)))
+                p.setFont(font)
+                p.setPen(rows.c("ink-dim"))
+                p.drawText(QRectF(fig_x + pct_w + px(10), row.y(), self.width() - fig_x - pct_w - px(10),
+                                  row.height()), int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                           of.format(known=n(known), of=n(countable)))
         p.end()
+
+
+def paint_bar(p, bar, known, coming, total, dim=False):
+    """One JLPT bar in `bar` (4A): the empty channel (`cut`), then from its left the known part (the accent) and the
+    coming-up part (`jlpt-coming`), a small gap between parts; `dim` a level other than the lit one (its parts a little
+    quieter). Filled rects only — no gradient, no effect — so a later look (STATS-FACET) changes this one place."""
+    total = total or 1
+    radius = min(bar.height() / 2, px(4))
+    gap = px(2)
+    p.save()
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(rows.c("cut"))
+    p.drawRoundedRect(bar, radius, radius)
+    if dim:
+        p.setOpacity(0.72)
+    k = bar.width() * min(1.0, max(0, known) / total)
+    w = bar.width() * min(1.0 - k / bar.width(), max(0, coming) / total)
+    if k > 0:
+        p.setBrush(rows.c("accent"))
+        p.drawRoundedRect(QRectF(bar.x(), bar.y(), max(k, radius * 2), bar.height()), radius, radius)
+    if w > gap:
+        p.setBrush(rows.c("jlpt-coming"))
+        left = bar.x() + k + (gap if k > 0 else 0)
+        p.drawRect(QRectF(left, bar.y(), max(0.0, min(w - (gap if k > 0 else 0), bar.right() - left)), bar.height()))
+    p.restore()
 
 
 def jlpt_headline(levels):
@@ -677,7 +737,8 @@ class Board(QWidget):
         set_text(fig, head[0][0] if head else "–")
         set_text(unit, strings.STATS_TILE_UNITS["jlpt"].format(pct=int(head[1] * 100)) if head else "")
         waiting = head[0][3] if head else 0
-        set_text(state, strings.JLPT_WAITING_LINE.format(n=n(waiting), level=head[0][0]) if waiting else
+        swatch = strings.JLPT_SWATCH.format(colour=rows.c("jlpt-coming").name())   # the mid tone's legend (4A)
+        set_text(state, strings.JLPT_WAITING_LINE.format(swatch=swatch, n=n(waiting), level=head[0][0]) if waiting else
                  (strings.JLPT_ALL_KNOWN if head and head[1] >= JLPT_BAR else ""))
 
     def _tile_media(self, figures):

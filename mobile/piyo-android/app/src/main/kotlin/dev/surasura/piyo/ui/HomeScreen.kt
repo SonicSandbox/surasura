@@ -14,16 +14,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,6 +42,8 @@ fun HomeScreen(
     toShare: Int,
     keptRounds: Int,
     busy: Boolean,
+    soundOn: Boolean,
+    onSound: () -> Unit,
     onOpen: () -> Unit,
     onShare: () -> Unit,
     onRound: (Round) -> Unit,
@@ -50,6 +55,16 @@ fun HomeScreen(
             Text(stringResource(R.string.app_name), color = PiyoTokens.ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.weight(1f))
             Text(stringResource(R.string.state_offline), color = PiyoTokens.inkDim, fontSize = 13.sp)
+            Spacer(Modifier.size(12.dp))
+            val soundName = stringResource(if (soundOn) R.string.sound_on else R.string.sound_off)
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Switch, onClick = onSound)
+                    .semantics { contentDescription = soundName },
+                contentAlignment = Alignment.Center,
+            ) { Text(if (soundOn) "🔊" else "🔇", fontSize = 18.sp) }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (pack == null) {
@@ -67,16 +82,22 @@ fun HomeScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     item {
-                        Text(
-                            pack.title ?: pack.id,
-                            color = PiyoTokens.ink,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(bottom = 6.dp),
-                        )
+                        val done = pack.rounds.count { it.roundId in played }
+                        Row(Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                pack.title ?: pack.id,
+                                color = PiyoTokens.ink,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(stringResource(R.string.pack_progress, done, pack.rounds.size), color = PiyoTokens.inkDim, fontSize = 14.sp)
+                            Spacer(Modifier.size(10.dp))
+                            ProgressRing(done, pack.rounds.size)
+                        }
                     }
-                    items(pack.rounds, key = { it.roundId }) { round ->
-                        RoundRow(round, done = round.roundId in played, onClick = { onRound(round) })
+                    itemsIndexed(pack.rounds, key = { _, round -> round.roundId }) { i, round ->
+                        ComeIn(i) { RoundRow(round, done = round.roundId in played, onClick = { onRound(round) }) }
                     }
                 }
             }
@@ -102,6 +123,18 @@ fun HomeScreen(
             }
         }
     }
+}
+
+/** A row fading and rising in, one after the other. */
+@Composable
+private fun ComeIn(index: Int, content: @Composable () -> Unit) {
+    val motion = motionOn()
+    val shown = remember { androidx.compose.animation.core.MutableTransitionState(!motion).apply { targetState = true } }
+    androidx.compose.animation.AnimatedVisibility(
+        shown,
+        enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(260, delayMillis = 70 * index)) +
+            androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(260, delayMillis = 70 * index)) { it / 3 },
+    ) { content() }
 }
 
 @Composable

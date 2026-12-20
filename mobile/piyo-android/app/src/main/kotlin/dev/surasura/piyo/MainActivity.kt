@@ -31,6 +31,7 @@ import dev.surasura.piyo.ui.HomeScreen
 import dev.surasura.piyo.ui.PiyoButton
 import dev.surasura.piyo.ui.PiyoTheme
 import dev.surasura.piyo.ui.PiyoTokens
+import dev.surasura.piyo.ui.Cheering
 import dev.surasura.piyo.ui.RoundScreen
 import dev.surasura.piyo.ui.Slab
 
@@ -54,7 +55,8 @@ class MainActivity : ComponentActivity() {
                     val view = model.view
                     if (playing != null && view != null) {
                         BackHandler { model.leaveRound() }
-                        RoundScreen(playing, model.pack?.language ?: "ja", view, model.kept, model::choose, model::type, model::next, model::playAudio, model::leaveRound)
+                        RoundScreen(playing, model.pack?.language ?: "ja", view, model.kept,
+                            Cheering(model.cheer, model.cheers, model.badges), model::choose, model::type, model::next, model::playAudio, model::leaveRound)
                     } else {
                         HomeScreen(
                             pack = model.pack,
@@ -62,6 +64,8 @@ class MainActivity : ComponentActivity() {
                             toShare = model.toShare,
                             keptRounds = model.keptRounds,
                             busy = model.busy,
+                            soundOn = model.soundOn,
+                            onSound = model::toggleSound,
                             onOpen = { pick.launch(arrayOf("*/*")) },
                             onShare = ::share,
                             onRound = model::start,

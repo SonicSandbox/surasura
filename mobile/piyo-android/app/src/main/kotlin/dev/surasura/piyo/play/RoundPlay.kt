@@ -38,6 +38,13 @@ class RoundPlay(val round: Round) {
     val isLast: Boolean get() = index == round.items.lastIndex
     var finished = false
         private set
+    /** Items right on the first try in a row, up to the last answered one; the longest such run; items right in the end. */
+    var streak = 0
+        private set
+    var bestStreak = 0
+        private set
+    var rightAtLast = 0
+        private set
 
     fun choose(choice: Int) {
         val current = item as? Item.Choice ?: error("not a choice item")
@@ -58,12 +65,16 @@ class RoundPlay(val round: Round) {
 
     private fun judge(ok: Boolean, answered: String) {
         check(step != Step.SHOWN && !finished) { "this item is already answered" }
-        _results += AttemptResult(item.word, ok, attempt, item.labels, if (ok) null else answered)
+        val tried = attempt
+        _results += AttemptResult(item.word, ok, tried, item.labels, if (ok) null else answered)
         if (!ok && step == Step.ASKING) {
             step = Step.RETRY
         } else {
             rightInTheEnd = ok
             step = Step.SHOWN
+            streak = if (ok && tried == 1) streak + 1 else 0
+            bestStreak = maxOf(bestStreak, streak)
+            if (ok) rightAtLast++
         }
     }
 
@@ -83,7 +94,7 @@ class RoundPlay(val round: Round) {
     }
 
     /** What the screen shows, as one value: a new one after every step. */
-    fun view() = View(index, step, rightInTheEnd, chosen.toList(), lastTyped, finished, firstTry)
+    fun view() = View(index, step, rightInTheEnd, chosen.toList(), lastTyped, finished, firstTry, streak)
 
     data class View(
         val index: Int,
@@ -93,6 +104,7 @@ class RoundPlay(val round: Round) {
         val lastTyped: String?,
         val finished: Boolean,
         val firstTry: Int,
+        val streak: Int = 0,
     )
 
     /** Items right on the first try. */

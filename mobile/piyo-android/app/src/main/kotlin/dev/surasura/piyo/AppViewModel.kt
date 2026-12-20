@@ -10,16 +10,23 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.surasura.piyo.audio.Player
+import dev.surasura.piyo.audio.Sounds
 import dev.surasura.piyo.pack.Item
 import dev.surasura.piyo.pack.Pack
 import dev.surasura.piyo.pack.PackProblem
 import dev.surasura.piyo.pack.PackStore
 import dev.surasura.piyo.pack.Round
+import dev.surasura.piyo.play.Badge
+import dev.surasura.piyo.play.Badges
+import dev.surasura.piyo.play.Cheer
+import dev.surasura.piyo.play.Cheers
 import dev.surasura.piyo.play.RoundPlay
 import dev.surasura.piyo.record.PhoneRound
 import dev.surasura.piyo.record.ResultJson
 import dev.surasura.piyo.record.ResultsStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -34,6 +41,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val results = ResultsStore(File(files, "results/results.piyoresults")) { deviceId() }
     private val sharedCount = File(files, "shared_count")
     val player = Player()
+    private val sounds = Sounds(app, File(files, "sound_off"))
+    /** The learner's sound switch. */
+    var soundOn by mutableStateOf(sounds.enabled)
+        private set
+    /** The last answer's cheer, and a count that changes with every answer (the screen buzzes and pops on it). */
+    var cheer by mutableStateOf<Cheer?>(null)
+        private set
+    var cheers by mutableIntStateOf(0)
+        private set
+    /** What the finished round earned. */
+    var badges by mutableStateOf<List<Badge>>(emptyList())
+        private set
+    private var delayed: Job? = null
 
     var pack by mutableStateOf<Pack?>(null)
         private set
@@ -98,6 +118,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val current = pack ?: return
         playing = Playing(RoundPlay(round), now(), round.roundId in played)
         kept = null
+        cheer = null
+        badges = emptyList()
         view = playing?.play?.view()
         onItemShown(current)
     }
@@ -109,10 +131,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val now = playing ?: return
         now.play.next()
         view = now.play.view()
-        if (now.play.finished) keep(now) else pack?.let { onItemShown(it) }
+        cheer = null
+        if (now.play.finished) {
+            badges = Badges.of(now.play)
+            player.stop()
+            sounds.roundEnd()
+            keep(now)
+        } else {
+            pack?.let { onItemShown(it) }
+        }
+    }
+
+    fun toggleSound() {
+        sounds.enabled = !sounds.enabled
+        soundOn = sounds.enabled
     }
 
     fun leaveRound() {
+        delayed?.cancel()
         player.stop()
         playing = null
     }
@@ -125,17 +161,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun act(answer: (RoundPlay) -> Unit) {
         val now = playing ?: return
         answer(now.play)
-        view = now.play.view()
+        val shown = now.play.view()
+        view = shown
+        val cheered = Cheers.after(shown)
+        cheer = cheered
+        cheers++
+        sounds.play(cheered)
         if (now.play.step == RoundPlay.Step.SHOWN) {
-            when (val item = now.play.item) {
-                is Item.Choice -> playAudio(item.exampleAudio)
-                is Item.Cloze -> playAudio(item.audio)
-                is Item.Dictation -> Unit
+            val example = when (val item = now.play.item) {
+                is Item.Choice -> item.exampleAudio
+                is Item.Cloze -> item.audio
+                is Item.Dictation -> null
+            } ?: return
+            // The line plays once the cheer has rung out.
+            delayed?.cancel()
+            delayed = viewModelScope.launch {
+                if (sounds.audible) delay(CHEER_MS)
+                if (playing === now && now.play.index == shown.index) playAudio(example)
             }
         }
     }
 
     private fun onItemShown(current: Pack) {
+        delayed?.cancel()
         player.stop()
         when (val item = playing?.play?.item) {
             is Item.Choice -> playAudio(item.promptAudio)
@@ -205,9 +253,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         player.stop()
+        sounds.release()
     }
 
     companion object {
+        const val CHEER_MS = 550L
         private val STAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
         fun now(): String = LocalDateTime.now().format(STAMP)
     }

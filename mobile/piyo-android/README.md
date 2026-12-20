@@ -6,6 +6,11 @@ the results back to the PC. It is not a phone version of Surasura.
 Status: phase 1, the pack player: choice, cloze and dictation rounds from a `.piyo` pack, results shared as
 a `.piyoresults` file. The formats are in `docs/formats.md`.
 
+Feedback: each answer gets a badge (right, a miss, a run of 3, 5, 8… right first time), a short sound and a light
+buzz; a round's end shows what it earned. The sounds are plain tones made by `tools/make_sounds.sh` (no recorded or
+third-party audio); they stay quiet with the in-app switch off or the phone on silent, and the motion follows the
+phone's animation setting. The buzz needs no permission.
+
 ## Build
 
 Needs JDK 17 or newer and the Android SDK (`ANDROID_HOME`, or `sdk.dir` in `local.properties`).

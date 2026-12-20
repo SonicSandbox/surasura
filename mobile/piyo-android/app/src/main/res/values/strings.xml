@@ -54,4 +54,14 @@
     <string name="saved_for_pc">Saved for your PC</string>
     <string name="practice_not_saved">Practice only: this round counted once already</string>
     <string name="back_home">Back home</string>
+    <!-- Cheers and badges: a symbol and a few words each. -->
+    <string name="cheer_streak">🔥 %1$d in a row</string>
+    <string name="badges_earned">Earned</string>
+    <string name="badge_perfect">★ Perfect round</string>
+    <string name="badge_sharp_ears">♪ Sharp ears</string>
+    <string name="badge_streak">🔥 Best run: %1$d</string>
+    <string name="badge_comeback">↻ Every miss fixed</string>
+    <string name="sound_on">Sound on</string>
+    <string name="sound_off">Sound off</string>
+    <string name="pack_progress">Done: %1$d / %2$d</string>
 </resources>

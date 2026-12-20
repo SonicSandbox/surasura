@@ -306,12 +306,15 @@ def test_an_undo_after_a_library_switch_never_paints_the_old_librarys_row(world)
     seed, win, writer = world()
     tray = tray_of(win)
     row = tray_rows(win)[1]
-    writer.stuck = True
     tray.act(row.arrival, "goal")
-    win.language = "zh"                                   # (switched while the move waited)
+    assert _settled(win, writer)
+    settle()
+    win.language = "zh"                                   # (the window shows the Chinese library now)
     try:
+        tray.set_groups(tuple(g._replace(rows=g.rows[:1], keys=g.keys[:1]) for g in tray._given))
+        writer.stuck = True                              # (its undo never lands in the check)
         _undo_button(win).click()
-        assert row.key not in tray.keys()
+        assert row.key not in tray.keys() and row.key not in {a.key for g in tray.groups for a in g.rows}
     finally:
         win.language = "ja"
         writer.free()

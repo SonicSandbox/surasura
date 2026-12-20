@@ -178,12 +178,19 @@ class _Relay(QObject):
 
 
 class _Job(QRunnable):
-    def __init__(self, fn, args, gate, pressed=False):
+    def __init__(self, fn, args, gate, pressed=False, extra=None):
         super().__init__()
-        self.fn, self.args, self.gate, self.pressed = fn, args, gate, pressed
+        self.fn, self.args, self.gate, self.pressed, self.extra = fn, args, gate, pressed, extra
         self.setAutoDelete(True)
 
     def run(self):
+        try:
+            self._run()
+        finally:
+            if self.extra is not None:
+                _one_more(self.extra, -1)          # (the pool's thread it was given back: its count as it was)
+
+    def _run(self):
         if not self.pressed:                       # HIER-P1: a press's own work is what he waits for — never held
             window_idle.wait()                     # Up next 2: a job starts while the window rests (never taking turns
         try:                                       # at Python's lock with the window's stretch: Needs you's gather at
@@ -192,6 +199,17 @@ class _Job(QRunnable):
             self.gate.emit("failed", (e, traceback.format_exc()))
             return
         self.gate.emit("done", value)
+
+
+PRESSED = 100                                      # a pressed job's place in the pool's queue: before every other
+_counts = threading.Lock()                         # (the pool's count raised and lowered from two threads)
+
+
+def _one_more(pool, step):
+    """HIER-P1: the pool's thread count raised (+1) for a pressed job that found every thread taken, or lowered (-1)
+    as it ends — one count changed at a time."""
+    with _counts:
+        pool.setMaxThreadCount(pool.maxThreadCount() + step)
 
 
 _pending = set()                                   # relays waiting for their answer (kept alive until it arrives)
@@ -255,12 +273,13 @@ def run_in_worker(fn, *args, then=None, failed=None, pool=None, pressed=False):
     relay.failed.connect(finish)
     _pending.add(relay)
     pool = pool or QThreadPool.globalInstance()
-    job = _Job(fn, args, gate, pressed)
-    if pressed and pool.activeThreadCount() >= pool.maxThreadCount():
-        pool.reserveThread()                        # (one thread past the pool's count, given back as the job ends —
-        pool.startOnReservedThread(job)             # skipping the rest's wait frees no slot a running job holds)
-    else:
-        pool.start(job)
+    if not pressed:
+        pool.start(_Job(fn, args, gate))
+        return relay
+    full = pool.activeThreadCount() >= pool.maxThreadCount()
+    pool.start(_Job(fn, args, gate, True, pool if full else None), PRESSED)
+    if full:                                        # skipping the rest's wait frees no thread a running job holds:
+        _one_more(pool, +1)                         # one more, whose first job is this one (first in the queue)
     return relay
 
 

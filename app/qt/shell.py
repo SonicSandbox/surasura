@@ -5597,14 +5597,19 @@ SWITCH_INTERVAL_S = 0.001
 # `window_idle.LONG_S` while a page is built in slices (`window_idle.slice_ran`: Settings, the window never resting
 # between them; beside the start's ten busy workers the spin left it ~1 % of the lock — Settings 21 s to build instead
 # of 1.3 s). The start's own first stretch keeps the fine one (OPEN-GAP: at 1 ms the 20,000-file open's input waited
-# 0.7 s)
-AWAKE_SWITCH_INTERVAL_S = 0.00025
+# 0.7 s). **Not on Windows** (PERF-LOCATE, 2026-12-19): there the spin is every waiting thread's — the idle ones too,
+# each time a timed wait of theirs ends (gentle's, the held watcher's, the writer's, the door's) — and on a CPU that
+# has no core to spare (a laptop on battery, a mining job: Sonic's 1–5.8 s holds) the spinners take the cores from the
+# window's own thread, its stretch never ends, so it never rests and the fine hand-over stays: on a 2-core share a tab
+# shown held the window 6–21 s (the process burning 28–200 CPU-s, ~80 % in the kernel), at 1 ms 0.1–0.2 s. A busy
+# worker costs the window up to 1 ms a take there instead
+AWAKE_SWITCH_INTERVAL_S = SWITCH_INTERVAL_S if sys.platform == "win32" else 0.00025
 
 
 def prepare_process():
     """The window process's own settings: an exception escaping a slot is logged, never fatal (PyQt6 aborts
     otherwise); Python's lock changes hands every millisecond (`SWITCH_INTERVAL_S`; finer while the window is awake,
-    `wire_idle`)."""
+    off Windows: `wire_idle`)."""
     sys.excepthook = _log_unhandled
     sys.setswitchinterval(SWITCH_INTERVAL_S)
     wire_idle()
@@ -5617,8 +5622,9 @@ def wire_idle():
     """The window's idle for its process's background threads (`services.window_idle`): woken → busy, back to wait →
     idle — the event dispatcher's own signals, wired once a process (the writer, the reader and the numbers start a
     step only while the window rests, so a press's stretch never takes turns at Python's lock with them), and while it
-    is awake the lock comes back to it at once (`AWAKE_SWITCH_INTERVAL_S`) — but for a stretch that has run a page's
-    build slices (`window_idle.slice_ran`) and outlasted `window_idle.LONG_S`: that one hands it over as at rest."""
+    is awake the lock comes back to it at once (`AWAKE_SWITCH_INTERVAL_S`; on Windows every millisecond still) — but
+    for a stretch that has run a page's build slices (`window_idle.slice_ran`) and outlasted `window_idle.LONG_S`: that
+    one hands it over as at rest."""
     from PyQt6.QtCore import QAbstractEventDispatcher
     d = QAbstractEventDispatcher.instance()
     if d is None or any(x is d for x in _IDLE_WIRED):

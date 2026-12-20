@@ -1629,11 +1629,20 @@ class _Look:
         meta = self.store.meta()
         stale = books_came or meta.get(ls.AUDIOBOOKS_STALE) == "1"
         due = str(meta.get(ls.TRANSCRIPT_RULE)) != str(audiobooks.FOUND_RULE)   # Kura-AB6: weighed by another rule
+        rule = str(meta.get(ls.PAIR_RULE)) != str(audiobooks.PAIR_RULE)         # AB-VOLUMES: paired by another rule
+        held_in = None
+        if rule and not stale:                               # (once: only a lone one with a volume is weighed again)
+            held_in = self.store.audiobooks()
+            stale = any(r["audiobook"].get("volume") and not r["audiobook"].get("no_book") and
+                        (not r["audiobook"].get("book") or r.get("book_gone")) for r in held_in)
+            if not stale and not self.stopped():
+                self.store.audiobooks_weighed(pair_rule=True)
+                rule = False
         if not folders and not stale:
             self._transcripts(due)
             return
         self._load()
-        held_in = self.store.audiobooks()                    # one per item
+        held_in = self.store.audiobooks() if held_in is None else held_in      # one per item
         records = {r["item_id"]: r["audiobook"] for r in held_in}
         by_file = {}                                         # {a recorded audiobook's file: (its item, its size)}
         for r in held_in:
@@ -1673,6 +1682,8 @@ class _Look:
                 not r["audiobook"].get("no_book")] if stale else []
         wanted = fresh + [audiobooks.from_record(rec) for _i, rec in lone]
         books = self._library_books(wanted) if wanted else []
+        # AB-VOLUMES: the audiobooks a volume's set is looked for among: this look's and the library's records'
+        siblings = fresh + back + [audiobooks.from_record(r["audiobook"]) for r in held_in] if books else []
         answers = self.store.audiobook_answers() if books else {}
         heard_at = {}                                        # a6: an item counted by its transcript is still found by
         for r in held_in:                                    # its audio's name (the same files in another source: one)
@@ -1700,7 +1711,7 @@ class _Look:
                 self.out["skipped"] += 1
         for ab in fresh:
             f = self._audio_found(ab, clean_name, pair=meant.get(id(ab)) or
-                                  (audiobooks.decide(ab, books, answers) if books else None))
+                                  (audiobooks.decide(ab, books, answers, siblings) if books else None))
             if f is None:
                 continue
             if any(ab is b for b in back):
@@ -1733,14 +1744,14 @@ class _Look:
         for item_id, rec in lone:                            # weighed again: the next book after a *No*, a new book
             if self.stopped():
                 return
-            pair = audiobooks.decide(audiobooks.from_record(rec), books, answers) if books else None
+            pair = audiobooks.decide(audiobooks.from_record(rec), books, answers, siblings) if books else None
             said = audiobooks.set_pair(dict(rec), pair)
             if rec.get("book") and not (said["book"] or said["ask"]):
                 continue                                     # (Kura-AB5: its removed book's pair kept for Put back)
             if (said["book"], said["ask"]) != (rec.get("book"), rec.get("ask")):
                 self.store.pair_audiobook(item_id, book=said["book"], ask=said["ask"])
-        if stale and self.store.meta().get(ls.AUDIOBOOKS_STALE) == "1":
-            self.store.audiobooks_weighed()
+        if stale and (rule or self.store.meta().get(ls.AUDIOBOOKS_STALE) == "1"):
+            self.store.audiobooks_weighed(pair_rule=rule)
         self._transcripts(due)
 
     def _meant(self, fresh, held_in=()):

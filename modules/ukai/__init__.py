@@ -12,7 +12,9 @@ has checked the address, the extension's Origin and the paired token before a ro
   *Download covers* is on (Ukai fetches the show's artwork only then, U7). Its CONTRACT.md's v1 shape, plus `door`,
   `covers` and **Surasura's say** on Ukai's options (UKAI-YT-AUTO; CONTRACT.md § *Surasura's say*): true / false from
   Settings › Connections › Ukai, null when it is left to Ukai's own box (`SAYS`) — what a Ukai before v6 reads; since
-  v6 also `settings`, the three options with each one's last change time (`say.py`).
+  v6 also `settings`, the three options with each one's last change time (`say.py`); and `ukai_build` (UKAI-STALE):
+  the version of the Ukai this Surasura put in the learner's folder (`ukai_setup.installed_version`, stamped per
+  vendoring), or null — a browser still running an older Ukai reloads it once (Ukai's `src/build.js`).
 - `POST /v1/settings` (paired; UKAI-SYNC-2WAY, contract 6) -> {"settings"}: Ukai's own change of an option, kept
   when it is newer than Surasura's (`say.py`): the options are the same on both sides, the last change winning.
   `GET /v1/jobs` and `GET /v1/stats/…` carry `settings` too: requests Ukai already makes bring Surasura's change.
@@ -62,10 +64,11 @@ without this folder — Ukai's class is then never built and nothing listens for
 Surasura can decide (`SAYS`) and the short watch's minutes (`ukai_short_watch_minutes`), all in settings.json.
 """
 import os
+import re
 import sqlite3
 import threading
 
-CONTRACT = 12                   # Ukai's CONTRACT.md: v1, the subtitle; v2, the clips (U-S4); v3, v2 plus YouTube
+CONTRACT = 13                   # Ukai's CONTRACT.md: v1, the subtitle; v2, the clips (U-S4); v3, v2 plus YouTube
                                 # links (U-S3); v4, v3 plus the episode line (UKAI-STATS); v5, v4 plus the automatic
                                 # YouTube add and its watch report (UKAI-YT-AUTO), Removed's way back and the
                                 # watch-time log (UKAI-YT-AUTO-3: still 5, none of it released yet); v6, v5 plus
@@ -80,7 +83,11 @@ CONTRACT = 12                   # Ukai's CONTRACT.md: v1, the subtitle; v2, the 
                                 # v12, v11 plus YouTube's wait kept (FRICTION-UKAI: the risk read's `hold`, the
                                 # Send's `held`, the score's kind `held`, the stats' `pending` "held", `tier`,
                                 # `since`; the subtitle's `tier`) and ✓ Known from the popup's words (POST
-                                # /v1/words/mark, /v1/words/undo: the journey page's own `word_marks` routes)
+                                # /v1/words/mark, /v1/words/undo: the journey page's own `word_marks` routes);
+                                # v13, v12 plus the finish (UKAI-WATCH-FIRST: POST /v1/study/<site>/<id>/finished,
+                                # hello's `watch_first`, the watch report's `studied`, ▶'s + Add: study/cards'
+                                # `place: false`)
+BUILD = re.compile(r"[0-9]{1,5}(\.[0-9]{1,5}){0,3}\Z")    # hello's `ukai_build`: a manifest version, nothing else (UKAI-STALE)
 SAYS = {"auto_record": "ukai_auto_record", "youtube_add": "ukai_youtube_add"}   # hello's field: its setting
 SAY = {"on": True, "off": False}        # a setting's value -> hello's say; anything else ("ukai") -> None
 GONE = "that job or line doesn't wait for a clip"
@@ -130,7 +137,7 @@ WORD_MAX = 64                   # a word's characters from Ukai's list (its plan
 MARK_STATUS = {"refused": 400, "busy": 503, "failed": 409}  # `word_marks`' refusals -> Ukai's class's HTTP status
 
 
-def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=None, services=None):
+def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=None, services=None, finished=None):
     """The paired routes (and `hello`) for the door's Ukai class. `writer()` -> the open library's writer
     (`moves.Writer`) or None, asked at each call (a language switch gives another); `settings()` -> the settings as
     the window holds them (`placing_rules`, `covers_download`, the YouTube downloader's switch and tick);
@@ -139,7 +146,8 @@ def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=Non
     `connect.browser.folder()`); `arrivals()` -> New arrivals' numbers (`app/qt/arrivals.ArrivalNumbers`, its
     `figures`) or None: no estimates here, an arrival's line keeps no figure; `change(decide)` compares and writes
     settings.json keys in one step (`SettingsService.set_if`), for Ukai's own changes of its options (None: busy);
-    `services()` -> the window's `Services` (✓ Known from Ukai's words, written as the word card's) or None: busy."""
+    `services()` -> the window's `Services` (✓ Known from Ukai's words, written as the word card's) or None: busy;
+    `finished(job)` hands a finished video's commands to the window's thread (`qt_youtube.finished`), or None: busy."""
     from app import __version__, door
     from app.connect import browser
     from app.services import word_marks
@@ -161,7 +169,17 @@ def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=Non
             got = held.get(key)
             answer[field] = SAY.get(got) if isinstance(got, str) else None
         answer["settings"] = say.view(held)     # v6: both ways, the last change winning (`say.py`)
+        answer["watch_first"] = held.get(study.SETTING, True) is not False     # v13: the popup's ✓ line
+        answer["ukai_build"] = ukai_build()     # UKAI-STALE: the build in the learner's folder (a stale worker reloads)
         return answer
+
+    def ukai_build():
+        try:
+            from app.services import ukai_setup
+            got = ukai_setup.installed_version()
+        except Exception:
+            return None
+        return got if isinstance(got, str) and BUILD.match(got) else None
 
     def online_subtitle(call):
         try:
@@ -280,4 +298,5 @@ def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=Non
             r"POST /v1/jobs/(\d{1,9})/clips/(\d{1,5})": clip, r"POST /v1/jobs/(\d{1,9})/done": done,
             r"GET /v1/stats/(netflix|disneyplus|youtube)/([A-Za-z0-9_-]{1,64})": stats,
             **score.routes(writer, settings, arrivals, libraries, study.SCORES),
-            **study.routes(writer, arrivals, study.SCORES)}
+            **study.routes(writer, arrivals, study.SCORES),
+            **study.finished_route(writer, values, finished)}

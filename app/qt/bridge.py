@@ -89,6 +89,7 @@ class Bridge(QObject):
     ukai_asked = pyqtSignal(object)              # 鵜 Ukai asks to pair (`ukai_pairing.Request`): the Allow card
     ukai_paired = pyqtSignal(object)             # 鵜 Ukai paired or forgotten: Settings' Ukai row (UKAI-S2)
     ukai_youtube = pyqtSignal(object)            # 鵜 Ukai's YouTube links (urls, release): the downloader's run (U-S3)
+    ukai_finished = pyqtSignal(object)           # 鵜 Ukai saw a video finished: ✓ Done + its cards first (WATCH-FIRST)
 
     def __init__(self, settings=None, registry=None, status=None, library=None, parent=None):
         super().__init__(parent)
@@ -138,6 +139,11 @@ class Bridge(QObject):
         automatic add of the video a tab opened (UKAI-YT-AUTO); `captions`: the video's own page captions, written with
         no download (UKAI-CAPTIONS)."""
         self._emit("ukai_youtube", (urls, release, auto, captions))
+
+    def run_ukai_finished(self, job):
+        """(Any thread: the door's.) Ukai's `POST /v1/study/…/finished` (`modules/ukai/study.py`, UKAI-WATCH-FIRST): its
+        commands given on the window's thread, with their toast and Undo (`qt_youtube.finished`)."""
+        self._emit("ukai_finished", job)
 
     def stop(self):
         """The window closed: no service's callback reaches a slot from here on. The quit runs on the window's thread

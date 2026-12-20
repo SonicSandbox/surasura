@@ -1073,6 +1073,7 @@ WITHDRAWN_STATUS = "WITHDRAWN"
 # carry no mark of his (deleted, out of the decks, Surasura's or Anki's suspension): never asked again
 _FOLLOW_STATE = ("note_terms", "withdraw_pass", "unmarked", "sentence_pass")
 WITHDRAW_KEPT = "withdrawKept"
+PASS_ROW = "pass"               # in a row's `withdrawn`: the one-time pass withdrew it (its Undo's rows)
 SUSPENDED, SWAPPED, EDITED, DELETED = "suspended", "swap", "edited", "deleted"
 _EXISTS_CHUNK = 500             # note ids per `nid:` search (`_marked_in_anki`: a deleted card is one Anki no longer has)
 
@@ -1214,7 +1215,8 @@ def undo_withdrawn(language, at):
                 return None
             now, out, back = _now_iso(), [], 0
             for e in words or []:
-                if _withdrawn(e) and (e.get(WITHDRAWN) or {}).get("at") == at:
+                mark = e.get(WITHDRAWN) if isinstance(e, dict) else None
+                if _withdrawn(e) and isinstance(mark, dict) and mark.get("at") == at and mark.get(PASS_ROW):
                     e = dict(_restored(e), **{WITHDRAW_KEPT: {"at": now}})
                     back += 1
                 out.append(e)
@@ -1335,6 +1337,11 @@ def _sync(language, url, decks, fields, include_suspended, full, settings=None, 
                     o if (_withdrawn(w) and not _withdrawn(o)) or (isinstance(w, dict) and w.get(SENTENCE)
                                                                    and not o.get(SENTENCE)) else w
                     for w, o in zip(followed, words)], 0, 0
+        if withdrew and not state.get("withdraw_pass") and not unsafe:
+            # (the pass's own rows: its Undo takes back these, never a later withdrawal made in the same second)
+            followed = [dict(w, **{WITHDRAWN: dict(w[WITHDRAWN], **{PASS_ROW: 1})})
+                        if _withdrawn(w) and not _withdrawn(o) and isinstance(w.get(WITHDRAWN), dict) else w
+                        for w, o in zip(followed, words)]
         words = followed
     bare = {}
     new_entries = [_entry(t, nid, language, now, _norm(t) in sentences)

@@ -114,7 +114,7 @@ def test_stats_and_the_settings_split_count_twins_once(ja_resources_dir):
 def test_a_card_giving_its_sentence_bare_and_with_its_stop_writes_one_row(ja_resources_dir):
     _resources_line(ja_resources_dir, JA_SENTENCE)
     fake = MarkedCollection()
-    fake.card(JA_SENTENCE.rstrip("。"), JA_SENTENCE)       # the word field holds the sentence (bare), Also read with 。
+    fake.card(JA_SENTENCE, JA_SENTENCE)       # the word field holds the sentence (read bare), Also read with its 。
     _sync(fake)
     rows = [w["dictForm"] for w in _rows()]
     assert rows == [JA_SENTENCE.rstrip("。")], rows

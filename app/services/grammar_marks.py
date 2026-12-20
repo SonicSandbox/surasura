@@ -27,7 +27,9 @@ FILE = "KnownGrammar.json"
 VERSION = 1
 UNDO_DEPTH = 40
 
-_LOCK = threading.Lock()            # one writer at a time in this process (only the window writes the file)
+_LOCK = threading.RLock()           # one reader or writer at a time in this process (only the window writes the
+                                    # file): on Windows a read holding the file open makes the write's replace fail
+                                    # (WinError 5) — the page's re-read beside the toast's Undo did (FLAKE-YARDSTICK)
 _UNDO = {}                          # language -> [(undo id, {point id: its entry before, or None})]
 _IDS = itertools.count(1)
 
@@ -48,12 +50,13 @@ def read(language):
     """(the file's dict, None) — `{"version": 1, "points": {}}` when there is no file — or (None, why) when it can't be
     read whole or isn't the file's shape."""
     p = path(language)
-    if not os.path.exists(p):
-        return {"version": VERSION, "points": {}}, None
-    try:
-        data = json.loads(path_utils.read_text(p, language, errors="strict"))
-    except (OSError, UnicodeDecodeError, ValueError) as e:
-        return None, f"Nothing was changed: your known grammar could not be read ({e})."
+    with _LOCK:                                    # (never open while a write replaces it: `_LOCK`)
+        if not os.path.exists(p):
+            return {"version": VERSION, "points": {}}, None
+        try:
+            data = json.loads(path_utils.read_text(p, language, errors="strict"))
+        except (OSError, UnicodeDecodeError, ValueError) as e:
+            return None, f"Nothing was changed: your known grammar could not be read ({e})."
     if not isinstance(data, dict) or not isinstance(data.get("points", {}), dict):
         return None, "Nothing was changed: your known grammar file isn't in its shape."
     data.setdefault("points", {})

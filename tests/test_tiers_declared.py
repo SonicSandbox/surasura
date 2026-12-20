@@ -9,8 +9,6 @@ with its reason: a new T1 is a reviewed diff here ("wrong T1" is the costly mist
 runtime half's red tests — the registry's kinds (`jobs.TIERS`), the strict ledger (`window_idle`) and the conftest's
 reconciler — each proved on its own fixture.
 """
-import ast
-import collections
 import os
 import threading
 import time
@@ -294,10 +292,10 @@ def test_a_dispatch_left_open_at_the_end_is_reported(strict):
     assert window_idle.open_dispatches() == []
 
 
-def test_a_t2_step_of_100_ms_cpu_is_a_violation_and_100_ms_asleep_is_not(strict):
+def test_a_t2_step_of_100_ms_cpu_is_a_violation_and_100_ms_blocked_is_not(strict):
     """(e) The runtime half (v4 § 1.11: one step a dispatch, no checkpoint inside running code): CPU, not wall time."""
     with window_idle.dispatch("tests:sleeper", window_idle.T2):
-        time.sleep(0.1)
+        threading.Event().wait(0.1)                                      # (blocked 100 ms: no CPU)
     assert window_idle.take_violations() == []
     with window_idle.dispatch("tests:spinner", window_idle.T2):
         end = time.thread_time() + 0.1

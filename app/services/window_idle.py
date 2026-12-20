@@ -195,7 +195,9 @@ def strict():
 class Dispatch:
     """One declared piece of work: `id` (process-wide, never reused), `site` (where it was declared:
     `module:function`, or `job:<kind>`), `tier` (None: a start still listed in tests/tiers_pending.py, not declared
-    yet), `job` (the registry job's id it serves, else None), `parent` (the dispatch that made it, else None)."""
+    yet), `job` (the registry job's id it serves — its parent's when it names none —, else None), `parent` (the id of
+    the dispatch that made it, else None: an id, never the object, so a queue call that puts the next keeps no chain
+    of the ones before alive)."""
     __slots__ = ("id", "site", "tier", "job", "parent", "record", "cpu")
 
     def __init__(self, site, tier, job=None, parent=None):
@@ -262,11 +264,13 @@ def check_tier(tier, site):
 def enqueue(site, tier, queue, job=None, pressed=None):
     """A piece of work asked for at `site` and put in `queue` (a `Worker`'s name, the registry): its Dispatch, and in
     strict runs its record (`eligible_at` now). It is then run (`dispatch(…, queued=d)`) or settled (`settle`)."""
-    d = Dispatch(site, check_tier(tier, site), job, _current.get())
+    made_in = _current.get()
+    d = Dispatch(site, check_tier(tier, site), job if job is not None or made_in is None else made_in.job,
+                 made_in.id if made_in is not None else None)
     if strict():
         d.record = {f: None for f in EVENT_FIELDS}
         d.record.update(id=d.id, site=site, tier=d.tier, pressed=pressed, queue=queue, eligible_at=time.monotonic(),
-                        job=job, parent=d.parent.id if d.parent is not None else None, cpu=[])
+                        job=d.job, parent=d.parent, cpu=[])
         with _LEDGER_LOCK:
             _ledger[d.id] = d.record
     return d
@@ -343,12 +347,7 @@ def thread(target, *, name, tier, args=(), kwargs=None, daemon=True):
     **kwargs)` runs as one dispatch, its site the target's `module:qualname`, its parent (and the registry job it
     serves) the dispatch that made it — a job's start (`jobs`). The guard (`tests/test_tiers_declared.py`) takes it
     as declared when its call names `tier=`."""
-    site = site_of(target)
-    d = enqueue(site, tier, "thread:" + name)
-    if d.parent is not None:
-        d.job = d.parent.job
-        if d.record is not None:
-            d.record["job"] = d.job
+    d = enqueue(site_of(target), tier, "thread:" + name)
     kwargs = kwargs or {}
 
     def run():

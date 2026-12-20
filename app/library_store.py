@@ -16776,7 +16776,9 @@ def _store_mark_audiobook_lineup(self, item_id, key, status, by=SOURCE_PRODUCER)
     then that reading's, on this item's records. -> True when written."""
     with self._command("audiobook", by) as cmd:
         rows = self._audiobook_rows(item_id)
-        wrote, reading = False, self._reading_key(item_id, rows)
+        wrote, reading = False, None
+        if key and any(((r.get("audiobook") or {}).get("book") or {}).get("key") != key for _k, _i, r in rows):
+            reading = self._reading_key(item_id, rows)          # (only then: a plain pair reads nothing more)
         for content_key, _i, rec in rows:
             ab = rec.get("audiobook") or {}
             book = ab.get("book")

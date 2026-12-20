@@ -33,6 +33,7 @@ Nothing here writes anything, opens Anki or the network. Standard library (and `
 """
 import bisect
 import difflib
+import functools
 import hashlib
 import os
 import re
@@ -710,6 +711,12 @@ def _set_length(members, book):
     return LENGTH_FIT[0] <= book.chars / sum(seconds) <= LENGTH_FIT[1]
 
 
+@functools.lru_cache(maxsize=4096)
+def _title_forms(titles):
+    """`_forms`' clean names of a tuple of titles, kept (a look weighs each volume against every other's)."""
+    return frozenset(_forms(titles)[0])
+
+
 def _volume_set(audiobook, siblings):
     """AB-VOLUMES: the whole set of volumes `audiobook` is one of -> [Audiobook] (itself among them), else None —
     `siblings` of the same clean title (an exact one), in its folder or beside it (`_near` < 2), one each by their
@@ -717,14 +724,14 @@ def _volume_set(audiobook, siblings):
     of that title farther away that the set lacks (上 + 下 with a 中 elsewhere: a gap)."""
     if not audiobook.volume or not siblings:
         return None
-    forms = _forms(audiobook.titles)[0]
+    forms = _title_forms(tuple(audiobook.titles))
     if not forms:
         return None
     mine = tuple(audiobook.sizes or (audiobook.size,))
     members, seen, farther = [audiobook], {mine}, set()
-    for s in siblings:
+    for s in siblings:                                   # (each sibling's titles cleaned once a process: `_title_forms`)
         sizes = tuple(s.sizes or (s.size,))
-        if sizes in seen or not s.volume or _title_level(forms, _forms(s.titles)[0]) != EXACT:
+        if sizes in seen or not s.volume or not forms & _title_forms(tuple(s.titles)):
             continue
         if _near(s.folder, audiobook.folder) > 1:
             farther.add(s.volume)

@@ -148,25 +148,33 @@ def test_a_level_switch_reads_each_level_once_a_read_and_keeps_its_chips(main, l
     assert calls == [first, other], "each level made once a read; a switch back makes none"
 
 
-def test_the_grammar_view_makes_only_the_rows_its_view_needs_once_they_are_placed(main, library):
-    # Why: the first switch to Grammar made five batches at once (60 rows, ~0.6 s on the window's thread): the fill
-    # measured rows the layout had not placed yet (all at the top) and asked for more. Now a batch waits for its
-    # rows to be placed; the rows made end within one batch of the view's bottom + AHEAD.
+def _grammar_table(n):
+    """A Generate's grammar table of `n` real waiting points (N4 / N3), each with one of a learner's lines."""
     import json
     import os
     from app import path_utils
-    from app.qt.stats_jlpt import AHEAD, GRAMMAR_SHOWN
-    from PyQt6.QtTest import QTest
     results = path_utils.get_user_file("results")
     os.makedirs(results, exist_ok=True)
     line = ["HighPriority/episode.srt", 3, "明日から毎朝走ることにした。"]
-    points = [p for p in jlpt.points() if p.level in ("N4", "N3")][:90]
+    points = [p for p in jlpt.points() if p.level in ("N4", "N3")][:n]
     table = {"version": jlpt.GRAMMAR_VERSION, "openjlpt": "0.3.0", "lines": 4000, "files": 9, "unread": 0,
-             "points": [{"id": p.id, "level": p.level, "lines": 4, "clear": 90 - n, "files": 1, "first": 0,
-                         "basic": False, "example": line, "examples": [line]} for n, p in enumerate(points)],
+             "points": [{"id": p.id, "level": p.level, "lines": 4, "clear": n - i, "files": 1, "first": 0,
+                         "basic": False, "example": line, "examples": [line]} for i, p in enumerate(points)],
              "met": []}
     with open(os.path.join(results, jlpt.GRAMMAR_FILE), "w", encoding="utf-8") as f:
         json.dump(table, f, ensure_ascii=False)
+    return points
+
+
+def test_the_grammar_list_is_one_view_of_painted_rows_each_one_height(main, library):
+    # Why: each grammar row was a widget of six, and a batch made near the list's end re-measured every row made
+    # before it (scrolling to the end: 158 ms, 14 dropped frames on two cores, STATS-BUILD s3's timing). Now every
+    # waiting point is a painted row of one height in one view as tall as its rows: no widget a row, none measured
+    # again; ✓ is a click on the row's chip or Space on the current row (the keyboard: one Tab stop, arrows within).
+    from PyQt6.QtCore import QPoint, Qt
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QWidget
+    points = _grammar_table(90)
     main.show_tab("stats")
     page = main.stats_page
     assert wait_until(lambda: page.figures is not None and page.figures.get("jlpt"), 15)
@@ -174,15 +182,82 @@ def test_the_grammar_view_makes_only_the_rows_its_view_needs_once_they_are_place
     section = page.sections["jlpt"]
     assert wait_until(lambda: section.detail is not None and section.grid.cells, 10)
     section.set_view("grammar")
-    assert wait_until(lambda: section.row_widgets, 5)
-    QTest.qWait(400)                                      # every resize and scroll the rows cause
-    rows = section.row_widgets
-    view = page.scroll.viewport()
-    bottom = section.grammar.mapFrom(view, view.rect().bottomLeft()).y() + AHEAD * view.height()
-    assert len(rows) < len(points), "never every row at once"
-    assert len(rows) <= GRAMMAR_SHOWN or rows[-GRAMMAR_SHOWN - 1].geometry().bottom() < bottom, \
-        "no batch past the one that reaches the view's bottom + AHEAD"
-    assert rows[-1].geometry().bottom() >= bottom or len(rows) == len(points), "the view is filled"
+    lst = section.g_list
+    assert wait_until(lambda: len(lst.rows_model.items) == len(points), 5), "every waiting point a row at once"
+    high = lst.delegate.row_height()
+    assert lst.height() == len(points) * high, "as tall as its rows: the page scrolls, never the list"
+    assert lst.row_rect(0).height() == lst.row_rect(89).height() == high and lst.row_rect(89).top() == 89 * high
+    assert len(lst.findChildren(QWidget)) < 8, "no widget a row"
+    assert [p.id for p, _r in lst.rows_model.items[:3]] == [p.id for p in points[:3]], "ranked by the lines unlocked"
+    lst.grab()                                                       # painted: the ✓ chips' places kept
+    know = next(rect for rect, kind, _w in lst.delegate.hits[1] if kind == "know")
+    got = []
+    lst.known.disconnect()
+    lst.known.connect(got.append)
+    QTest.mouseClick(lst.viewport(), Qt.MouseButton.LeftButton, pos=know.center().toPoint())
+    assert got == [points[1].id], "a click on a row's ✓"
+    off = lst.row_rect(1)
+    QTest.mouseClick(lst.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(off.left() + 4, off.center().y()))
+    assert got == [points[1].id], "a click off every ✓ marks nothing"
+    lst.setCurrentIndex(lst.rows_model.index(2))
+    QTest.keyClick(lst, Qt.Key.Key_Space)
+    assert got == [points[1].id, points[2].id], "Space on the current row"
+
+
+def test_a_redraw_paints_the_grid_once_never_between_two_layout_passes(main, library, monkeypatch):
+    # Why: a level switch painted the section three times (61 ms on two cores against the base's 12): the layouts
+    # climbed one level a turn (the grid, the Words view, the section, the page's body) and a paint came between
+    # two of them. Now a redraw settles its layouts in its own turn (`settle`), so the grid paints once.
+    from PyQt6.QtCore import QEvent, QObject
+    from PyQt6.QtTest import QTest
+    main.show_tab("stats")
+    page = main.stats_page
+    assert wait_until(lambda: page.figures is not None and page.figures.get("jlpt"), 15)
+    page.open_section("jlpt")
+    section = page.sections["jlpt"]
+    assert wait_until(lambda: section.detail is not None and section.grid.cells, 10)
+    _settle(page)
+    monkeypatch.setattr(section, "load", lambda: None)
+    QTest.qWait(300)
+
+    class Paints(QObject):
+        n = 0
+
+        def eventFilter(self, obj, event):
+            if event.type() == QEvent.Type.Paint:
+                Paints.n += 1
+            return False
+    paints = Paints()
+    section.grid.installEventFilter(paints)
+    seen = []
+    for key in ("known", None, "absent", None):              # few cells, then every cell: the grid's height moves
+        Paints.n = 0
+        section._filtered(key)
+        QTest.qWait(250)
+        seen.append(Paints.n)
+    section.grid.removeEventFilter(paints)
+    assert max(seen) == 1, f"one paint a redraw (paints: {seen})"
+
+
+def test_a_rest_repaints_only_the_cells_it_lights(main, library, monkeypatch):
+    # Why: a rest lit its cell by repainting the whole grid (5–10 ms a rest); a ✓ did too. Now the cell the panel
+    # leaves and the one it shows are repainted, and a ✓ repaints its own cell.
+    main.show_tab("stats")
+    page = main.stats_page
+    assert wait_until(lambda: page.figures is not None and page.figures.get("jlpt"), 15)
+    page.open_section("jlpt")
+    section = page.sections["jlpt"]
+    assert wait_until(lambda: section.detail is not None and len(section.grid.items) > 3, 10)
+    grid = section.grid
+    asked, real = [], grid.update
+    monkeypatch.setattr(grid, "update", lambda *a: asked.append(a) or real(*a))
+    first, second = (grid.cells[grid.items[k][1]] for k in (1, 3))
+    section._peek(first)
+    section._peek(second)
+    section._peek(second)                                    # the same word again: nothing to repaint
+    assert asked and all(a for a in asked), "never the whole grid"
+    assert [a[0] for a in asked] == [grid.items[k][0].adjusted(-1, -1, 1, 1).toAlignedRect() for k in (1, 1, 3)]
+    assert grid.peeked == second.key
 
 
 # --- the meaning follows the journey's *Meanings* (the lead's ruling, 2026-12-19: one source for a word's meaning) -- #
@@ -335,7 +410,8 @@ def test_the_grammar_card_paints_the_tables_kept_lines_and_an_old_table_reads_as
     # GRAMMAR_VERSION 3 holds one line a point, so it reads as none and is folded again
     import json
     from PyQt6.QtWidgets import QWidget
-    from app.qt.stats_jlpt import CARD_LINES, GrammarCard, GrammarRow
+    from PyQt6.QtCore import QRect
+    from app.qt.stats_jlpt import CARD_LINES, GrammarCard, grammar_lines
     point = next(p for p in jlpt.points() if p.pattern.startswith("〜ことにする"))
     lines = [["HighPriority/夜市の味/01.srt", 3, "明日から毎朝走ることにした。"],
              ["HighPriority/夜市の味/02.srt", 9, "もう彼には会わないことにする。"],
@@ -343,23 +419,23 @@ def test_the_grammar_card_paints_the_tables_kept_lines_and_an_old_table_reads_as
     row = {"id": point.id, "clear": 3, "files": 3, "lines": 3, "first": 1, "example": lines[0], "examples": lines}
     host = QWidget()
     host.resize(800, 600)
-    grammar_row = GrammarRow(point, row, host)
-    grammar_row.setGeometry(0, 0, 800, 60)
-    assert [ex[2] for ex in grammar_row.lines()] == [ex[2] for ex in lines]
+    at = QRect(0, 0, 800, 60)                                        # the list row's place
+    assert [ex[2] for ex in grammar_lines(row)] == [ex[2] for ex in lines]
     card = GrammarCard(host)
-    card.show_for(grammar_row)
+    card.show_for(point, row, at)
+    assert card.y() >= at.bottom(), "under its row"
     assert card.isVisibleTo(host) and card.height() > 3 * card.line_h
     card.grab()                                                      # paints without a read
     card.put_away()                                                  # out of sight by its size, never hidden
     assert card.row is None and card.size().isEmpty() and not card.isHidden()
-    card.show_for(grammar_row)
-    assert card.row is grammar_row and card.height() > 3 * card.line_h
+    card.show_for(point, row, QRect(0, 560, 800, 60))               # near the end: above its row
+    assert card.row is row and card.height() > 3 * card.line_h and card.y() + card.height() <= 560
     for text in (ex[2] for ex in lines):
         assert jlpt_words.mark_span(text, point.pattern) is not None, "the grammar marked in each line"
     many = dict(row, examples=lines * 3)
-    assert len(GrammarRow(point, many, host).lines()) == CARD_LINES
-    old = GrammarRow(point, {k: v for k, v in row.items() if k != "examples"}, host)
-    assert [ex[2] for ex in old.lines()] == [lines[0][2]], "a row with one example: that one"
+    assert len(grammar_lines(many)) == CARD_LINES
+    old = {k: v for k, v in row.items() if k != "examples"}
+    assert [ex[2] for ex in grammar_lines(old)] == [lines[0][2]], "a row with one example: that one"
     (tmp_path / jlpt.GRAMMAR_FILE).write_text(json.dumps({"version": 2, "points": [row]}), encoding="utf-8")
     assert jlpt.read_grammar(str(tmp_path)) is None
     (tmp_path / jlpt.GRAMMAR_FILE).write_text(json.dumps({"version": jlpt.GRAMMAR_VERSION, "points": [row]}),

@@ -27,9 +27,11 @@ from bisect import bisect_right
 from collections import Counter
 
 from PyQt6 import sip
-from PyQt6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QAbstractListModel, QEvent, QModelIndex, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, \
+    pyqtSignal
 from PyQt6.QtGui import QFontMetrics, QPainter, QPen
-from PyQt6.QtWidgets import QButtonGroup, QHBoxLayout, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QAbstractItemView, QApplication, QButtonGroup, QFrame, QHBoxLayout, QListView, \
+    QPushButton, QScrollArea, QSizePolicy, QStyledItemDelegate, QVBoxLayout, QWidget
 
 from app import scrub, theme
 from app.qt import bridge, press, rows, strings
@@ -39,11 +41,20 @@ from app.qt.stats_board import LevelBars, jlpt_headline
 from app.services.jlpt_words import mark_span  # noqa: F401  (the grammar's mark; tests read it here)
 
 SHOWN = 120                     # grid cells placed a batch: the first at open, the next as the scroll nears the end
-GRAMMAR_SHOWN = 4               # waiting grammar rows made a batch, the same way (one batch a layout pass:
-#                                 a 12-row batch held the window's thread ~90 ms on two cores, STATS-BUILD s3)
 AHEAD = 1.0                     # ... the next batch once the placed end is this many views below the view's bottom
 PEEK_LINES = 3                  # the panel's lines (the picker's best first)
 CARD_LINES = 6                  # the grammar card's lines (the table keeps `jlpt.EXAMPLES`)
+SETTLE_PASSES = 10              # `settle`'s layout passes: one a level a size climbs, the grid's to the page's body
+GRAMMAR_ROW = Qt.ItemDataRole.UserRole + 1      # a grammar list row's (Point, its table row)
+
+
+def settle():
+    """The layouts a redraw asked for done now, in this turn, so its paint is the only one: each pass climbs one level
+    (the grid, its row, the Words view, the section, the page's body), and a paint between two passes painted the
+    section again at a size it only passed through (a level switch painted it three times, STATS-BUILD s4). As
+    Settings' `_settle`."""
+    for _ in range(SETTLE_PASSES):
+        QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
 
 
 def _detail(language, settings):
@@ -63,6 +74,7 @@ def _detail(language, settings):
     # every level's cells here, once a read: a level switch on the window's thread makes none
     cells = {level: jlpt.cells(level, got.counts, got.known, got.aside, first) for level in jlpt.LEVELS} \
         if got is not None else {}
+    jlpt_words.warm()                                 # the panel's first rest finds its modules imported
     return {"read": got, "first": first, "shows": shows, "grammar": grammar, "cells": cells,
             "known_points": set(grammar_marks.known(language))}
 
@@ -120,6 +132,7 @@ class WordGrid(QWidget):
         self.hover = None               # the item under the pointer
         self.known_now = set()          # keys marked ✓ here: painted known in place until the next read
         self.peeked = None              # the key the panel shows (its cell keeps the hover's ring)
+        self._at = {}                   # a placed cell's key -> its item (a cell repainted alone)
         self._x = self._y = 0.0
         self._rest = QTimer(self)
         self._rest.setSingleShot(True)
@@ -139,7 +152,7 @@ class WordGrid(QWidget):
         self._replace(SHOWN)
 
     def _replace(self, count):
-        self.items, self._tops, self.placed, self.hover = [], [], 0, None
+        self.items, self._tops, self.placed, self.hover, self._at = [], [], 0, None, {}
         self._x = self._y = 0.0
         self.place_more(count)
         self.update()
@@ -169,6 +182,7 @@ class WordGrid(QWidget):
             w = fm.horizontalAdvance(scrub.shown(self.cells[i].word)) + 2 * pad
             if x and x + w > width:
                 x, y = 0, y + high + gap
+            self._at[self.cells[i].key] = len(self.items)
             self.items.append((QRectF(x, y, w, high), i, None))
             self._tops.append(y)
             x += w + gap
@@ -218,6 +232,19 @@ class WordGrid(QWidget):
     def cell_at(self, pos):
         k = self.item_at(pos)
         return self.cells[self.items[k][1]] if k is not None else None
+
+    def update_key(self, key):
+        """The cell of `key` repainted alone (a ✓, the panel's word): never the whole grid."""
+        k = self._at.get(key)
+        if k is not None and k < len(self.items):
+            self.update(self.items[k][0].adjusted(-1, -1, 1, 1).toAlignedRect())
+
+    def set_peeked(self, key):
+        """The word the panel shows: its cell lit, the cell it moves from back (those two repainted)."""
+        if key != self.peeked:
+            old, self.peeked = self.peeked, key
+            self.update_key(old)
+            self.update_key(key)
 
     def _set_hover(self, k):
         if k == self.hover:
@@ -454,75 +481,249 @@ class WordPanel(QWidget):
         p.end()
 
 
-class GrammarRow(QWidget):
-    """One waiting grammar point (look.html § C): its pattern, level and meaning, *unlocks n lines · m titles*, a line
-    of your own with the grammar marked, ✓ *I know this* at its right (`known(point id)`). Resting on it shows its card
-    (`entered` / `left` to the section)."""
+def grammar_lines(row):
+    """A grammar point's card lines: the table's kept ones (`examples`, its example first), else its one example —
+    each [path, line number, text] with its text."""
+    got = row.get("examples") or ([row["example"]] if row.get("example") else [])
+    return [ex for ex in got if isinstance(ex, (list, tuple)) and len(ex) > 2 and ex[2]][:CARD_LINES]
+
+
+class GrammarModel(QAbstractListModel):
+    """〜 Grammar's waiting points, ranked (`grammar_groups`): [(Point, its table row)], a list row each."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.items = []
+
+    def set_items(self, items):
+        self.beginResetModel()
+        self.items = list(items)
+        self.endResetModel()
+
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.items)
+
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+        if not index.isValid() or not 0 <= index.row() < len(self.items):
+            return None
+        point, row = self.items[index.row()]
+        if role == GRAMMAR_ROW:
+            return point, row
+        if role == Qt.ItemDataRole.DisplayRole:
+            return point.pattern
+        if role == Qt.ItemDataRole.AccessibleTextRole:
+            ex = row.get("example")
+            return " · ".join(part for part in (point.pattern, point.level, point.meaning, _unlocks(row),
+                                                ex[2] if ex and len(ex) > 2 else "") if part)
+        return None
+
+
+def _unlocks(row):
+    return parts.plural(strings.JLPT_UNLOCKS, row.get("clear") or 0).format(
+        clear=parts.n(row.get("clear") or 0), files=parts.n(row.get("files") or 0))
+
+
+class GrammarDelegate(QStyledItemDelegate):
+    """One waiting grammar point's row, painted (look.html § C): its pattern (≈: also an ordinary word), level and
+    meaning, *unlocks n lines · m titles* at the right, a line of your own under them with the grammar marked (the
+    dotted amber of a new thing) and the title it is from, and ✓ *I know this* at the row's end. Every row the same
+    height. What it painted where is kept (`hits`: the ✓, a part with a hover's words) for the list's pointer."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.hits = {}                                    # row -> [(QRectF, "know" | "tip", its words)]
+
+    def row_height(self):
+        return (parts.px(8) * 2 + TEXT.metrics("settings-question").height() + parts.px(4)
+                + TEXT.metrics("settings-state").height())
+
+    def sizeHint(self, option, index):
+        return QSize(max(1, option.rect.width()), self.row_height())
+
+    def paint(self, p, option, index):
+        item = index.data(GRAMMAR_ROW)
+        if item is None:
+            return
+        point, row = item
+        view = option.widget
+        r = QRectF(option.rect)
+        pad = parts.px(8)
+        q_fm, s_fm = TEXT.metrics("settings-question"), TEXT.metrics("settings-state")
+        hits = []
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        # ✓ at the row's end, drawn as the page's chips are (`statschip`: its edge lit under the pointer)
+        lit = getattr(view, "pointer", None) == (index.row(), "know")
+        chip_w = s_fm.horizontalAdvance(strings.JLPT_KNOW) + 2 * parts.px(10)
+        know = QRectF(r.right() - chip_w, r.top() + pad, chip_w, parts.px(theme.SIZES["settings-chip-h"]))
+        radius = theme.RADII["settings-chip"]
+        p.setPen(QPen(rows.c("accent" if lit else "line-hi"), 1))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(know.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
+        TEXT.draw(p, know.left(), know.center().y(), strings.JLPT_KNOW, "settings-state", know.width(),
+                  rows.c("ink" if lit else "ink-dim"), align="centre")
+        hits.append((know, "know", strings.JLPT_KNOW_TIP))
+        right = know.left() - parts.px(12)
+        # its pattern, level, meaning; what it unlocks at the right
+        mid = r.top() + pad + q_fm.height() / 2
+        x = r.left()
+        w, _cut = TEXT.draw(p, x, mid, point.pattern + (" ≈" if point.plain else ""), "settings-question",
+                            max(0.0, (right - x) / 2), rows.c(theme.SETTINGS_TEXT["label"]))
+        if point.plain:
+            hits.append((QRectF(x, mid - q_fm.height() / 2, w, q_fm.height()), "tip", strings.JLPT_PLAIN_TIP))
+        x += w + parts.px(10)
+        w, _cut = TEXT.draw(p, x, mid, point.level, "settings-row-body", max(0.0, right - x), rows.c("ink-dim"))
+        x += w + parts.px(10)
+        unlocks = _unlocks(row)
+        uw = s_fm.horizontalAdvance(unlocks)
+        TEXT.draw(p, right - uw, mid, unlocks, "settings-state", uw + 2, rows.c(theme.SETTINGS_TEXT["help"]),
+                  elide=False)
+        hits.append((QRectF(right - uw, mid - s_fm.height() / 2, uw, s_fm.height()), "tip", strings.JLPT_UNLOCKS_TIP))
+        room = right - uw - parts.px(10) - x
+        w, cut = TEXT.draw(p, x, mid, point.meaning, "settings-state", max(0.0, room), rows.c("ink-dim"))
+        if cut:
+            hits.append((QRectF(x, mid - s_fm.height() / 2, w, s_fm.height()), "tip", point.meaning))
+        # a line of your own, the grammar marked, then the title it is from (quieter)
+        ex = row.get("example")
+        if ex and len(ex) > 2 and ex[2]:
+            text = ex[2]
+            y = r.top() + pad + q_fm.height() + parts.px(4) + s_fm.height() / 2
+            title = os.path.splitext(os.path.basename(ex[0] or ""))[0]
+            tw = min(s_fm.horizontalAdvance(title), (right - r.left()) * 0.3) if title else 0
+            room = max(0.0, right - r.left() - (tw + parts.px(12) if title else 0))
+            if paint_line(p, r.left(), y, room, text, mark_span(text, point.pattern), "settings-state",
+                          rows.c("ink-dim"), "new"):
+                hits.append((QRectF(r.left(), y - s_fm.height() / 2, room, s_fm.height()), "tip", text))
+            if title:
+                TEXT.draw(p, r.left() + min(room, s_fm.horizontalAdvance(text)) + parts.px(12), y, title,
+                          "settings-state", tw, rows.c("ink-faint"))
+        # the keyboard's current row: its ring (after a key only)
+        if view is not None and getattr(view, "focus_visible", False) and view.hasFocus() \
+                and view.currentIndex().row() == index.row():
+            p.setPen(QPen(rows.c("accent"), 2))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(r.adjusted(1, 1, -1, -1), parts.px(6), parts.px(6))
+        p.restore()
+        self.hits[index.row()] = hits
+
+
+class GrammarList(QListView):
+    """〜 Grammar's waiting points: one view, a painted row each (`GrammarDelegate`), as tall as its rows — the page
+    scrolls, never the list. Every row is the same height, so a row is never measured again and the view paints only
+    the rows the page shows (a widget a row made each new batch re-measure every row made before it: the grammar
+    scroll, STATS-BUILD s4). The pointer moving onto a row says `hovered(row)` (−1 off every row: the card's rest); ✓
+    — a click on it, or Space on the current row (one Tab stop, arrows within) — says `known(point id)`."""
 
     known = pyqtSignal(str)
-    entered = pyqtSignal(object)
-    left = pyqtSignal(object)
+    hovered = pyqtSignal(int)
 
-    def __init__(self, point, row, parent=None):
+    def __init__(self, parent=None):
         super().__init__(parent)
-        self.point_id = point.id
-        self.point, self.row = point, row
-        box = QHBoxLayout(self)
-        box.setContentsMargins(0, 0, 0, 0)
-        box.setSpacing(parts.px(12))
-        text = QVBoxLayout()
-        text.setSpacing(parts.px(2))
-        head = QHBoxLayout()
-        head.setSpacing(parts.px(10))
-        self.pattern = parts.label(point.pattern + (" ≈" if point.plain else ""), "settingsquestion", self)
-        if point.plain:
-            self.pattern.setToolTip(strings.JLPT_PLAIN_TIP)
-        head.addWidget(self.pattern)
-        head.addWidget(parts.label(point.level, "statsdim", self))
-        head.addWidget(parts.label(point.meaning, "statsfig", self), 1)
-        unlocks = parts.label(parts.plural(strings.JLPT_UNLOCKS, row["clear"]).format(
-            clear=parts.n(row["clear"]), files=parts.n(row["files"])), "settingsstate", self)
-        unlocks.setToolTip(strings.JLPT_UNLOCKS_TIP)
-        head.addWidget(unlocks)
-        text.addLayout(head)
-        self.example = parts.label("", "statsfig", self, wrap=True)
-        self.example.setTextFormat(Qt.TextFormat.RichText)
-        ex = row.get("example")
-        if ex:
-            line = ex[2]
-            span = mark_span(line, point.pattern)
-            from html import escape
-            amber = theme.STATUS["warn"]                  # the new-thing-in-a-line mark's amber (ruled 12-15)
-            shown = escape(line) if span is None else (
-                escape(line[:span[0]]) + f'<span style="color:{amber}; text-decoration: underline;">'
-                + escape(line[span[0]:span[1]]) + "</span>" + escape(line[span[1]:]))
-            title = os.path.splitext(os.path.basename(ex[0] or ""))[0]
-            self.example.setText(strings.JLPT_EXAMPLE_LINE.format(line=shown, faint=rows.c("ink-faint").name(),
-                                                                   title=escape(title)))
-        parts.show(self.example, ex)
-        text.addWidget(self.example)
-        box.addLayout(text, 1)
-        self.know = QPushButton(strings.JLPT_KNOW, self)
-        self.know.setProperty("kind", "statschip")
-        self.know.setToolTip(strings.JLPT_KNOW_TIP)
-        self.know.setAccessibleName(strings.JLPT_KNOW_TIP.split("\n")[0] + ": " + point.pattern)
-        self.know.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self.know.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.know.clicked.connect(lambda _c=False: self.known.emit(self.point_id))
-        box.addWidget(self.know, 0, Qt.AlignmentFlag.AlignTop)
+        self.setObjectName("statsgrammar")
+        self.setAccessibleName(strings.JLPT_WAITING_HEAD)
+        self.rows_model = GrammarModel(self)
+        self.setModel(self.rows_model)
+        self.delegate = GrammarDelegate(self)
+        self.setItemDelegate(self.delegate)
+        self.setUniformItemSizes(True)
+        self.setResizeMode(QListView.ResizeMode.Adjust)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setMouseTracking(True)
+        self.pointer = None                               # (row, "know") while the pointer is on a row's ✓
+        self.hover_row = -1
+        self.focus_visible = False                        # the current row's ring: after a key, never a click
+        self.setFixedHeight(0)
 
-    def lines(self):
-        """The card's lines: the table's kept ones (`examples`, its example first), else its one example."""
-        got = self.row.get("examples") or ([self.row["example"]] if self.row.get("example") else [])
-        return [ex for ex in got if isinstance(ex, (list, tuple)) and len(ex) > 2 and ex[2]][:CARD_LINES]
+    def set_items(self, items):
+        self.rows_model.set_items(items)
+        self.delegate.hits = {}
+        self.pointer, self.hover_row = None, -1
+        self.fit()
 
-    def enterEvent(self, event):
-        self.entered.emit(self)
-        super().enterEvent(event)
+    def fit(self):
+        """As tall as its rows (one height a row: no row measured)."""
+        self.setFixedHeight(len(self.rows_model.items) * self.delegate.row_height())
+
+    def item(self, row):
+        items = self.rows_model.items
+        return items[row] if row is not None and 0 <= row < len(items) else None
+
+    def row_rect(self, row):
+        return self.visualRect(self.rows_model.index(row))
+
+    def hit(self, pos):
+        """(the row under `pos` or −1, the painted part there: (QRectF, kind, words) or None)."""
+        index = self.indexAt(pos)
+        if not index.isValid():
+            return -1, None
+        at = QPointF(pos)
+        return index.row(), next((h for h in self.delegate.hits.get(index.row(), ()) if h[0].contains(at)), None)
+
+    def _point(self, pointer):
+        if pointer != self.pointer:
+            old, self.pointer = self.pointer, pointer
+            for one in (old, pointer):
+                if one is not None:
+                    self.viewport().update(self.row_rect(one[0]))
+
+    def mouseMoveEvent(self, event):
+        row, part = self.hit(event.position().toPoint())
+        self._point((row, "know") if part is not None and part[1] == "know" else None)
+        if row != self.hover_row:
+            self.hover_row = row
+            self.hovered.emit(row)
+        tips = getattr(self.window(), "tooltips", None)
+        if tips is not None:
+            tips.hide_part_unless(self.viewport(), event.position().toPoint())
+        super().mouseMoveEvent(event)
 
     def leaveEvent(self, event):
-        self.left.emit(self)
+        self._point(None)
+        if self.hover_row != -1:
+            self.hover_row = -1
+            self.hovered.emit(-1)
         super().leaveEvent(event)
+
+    def mousePressEvent(self, event):
+        if self.focus_visible:                            # a click: the ring goes (its row repainted alone)
+            self.focus_visible = False
+            self.viewport().update(self.visualRect(self.currentIndex()))
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            row, part = self.hit(event.position().toPoint())
+            if part is not None and part[1] == "know" and self.item(row) is not None:
+                self.known.emit(self.item(row)[0].id)
+                event.accept()
+                return
+        super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event):
+        current = self.currentIndex()
+        if event.key() == Qt.Key.Key_Space and current.isValid() and self.item(current.row()) is not None:
+            self.known.emit(self.item(current.row())[0].id)
+            return
+        if not self.focus_visible:
+            self.focus_visible = True
+            self.viewport().update(self.visualRect(current))
+        super().keyPressEvent(event)
+
+    def viewportEvent(self, e):
+        if e.type() == QEvent.Type.ToolTip:               # a part's words, asked on a rest only
+            _row, part = self.hit(e.pos())
+            tips = getattr(self.window(), "tooltips", None)
+            if part is not None and tips is not None:
+                tips.request(self.viewport(), part[0].toAlignedRect(), part[2])
+            e.ignore()
+            return True
+        return super().viewportEvent(e)
 
 
 class GrammarCard(QWidget):
@@ -532,23 +733,23 @@ class GrammarCard(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.row = None
+        self.point = self.row = None                      # the point shown and its table row (None: put away)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setVisible(False)
 
-    def show_for(self, row):
-        self.row = row
-        lines = row.lines()
+    def show_for(self, point, row, rect):
+        """The card of `point` (its table `row`) for the list row at `rect` (in this card's parent)."""
+        self.point, self.row = point, row
+        lines = grammar_lines(row)
         pad = parts.px(14)
         l_fm, f_fm = TEXT.metrics("stats-peek-line"), TEXT.metrics("stats-peek-meaning")
         self.line_h = l_fm.height() + parts.px(6)
         high = pad * 2 + f_fm.height() + (parts.px(10) + len(lines) * self.line_h if lines else 0)
-        width = min(max(parts.size("stats-grammar-card-w"), row.width() // 2), row.width())
-        parent = self.parentWidget()
-        at = row.mapTo(parent, QPoint(0, row.height() + parts.px(4)))
-        if at.y() + high > parent.height():
-            at = row.mapTo(parent, QPoint(0, -high - parts.px(4)))
-        self.setGeometry(at.x(), max(0, at.y()), width, high)
+        width = min(max(parts.size("stats-grammar-card-w"), rect.width() // 2), rect.width())
+        y = rect.y() + rect.height() + parts.px(4)
+        if y + high > self.parentWidget().height():
+            y = rect.y() - high - parts.px(4)
+        self.setGeometry(rect.x(), max(0, y), width, high)
         self.raise_()
         if self.isHidden():                               # once: after it, put away by its size (`put_away`)
             self.show()
@@ -556,12 +757,12 @@ class GrammarCard(QWidget):
 
     def put_away(self):
         """Out of sight without a hide (each show costs ~10 ms on the window's thread): no row, no size."""
-        self.row = None
+        self.point = self.row = None
         if not self.size().isEmpty():
             self.setGeometry(0, 0, 0, 0)
 
     def paintEvent(self, _event):
-        row = self.row
+        point, row = self.point, self.row
         if row is None:
             return
         p = QPainter(self)
@@ -573,16 +774,16 @@ class GrammarCard(QWidget):
         width = self.width() - 2 * pad
         f_fm, l_fm = TEXT.metrics("stats-peek-meaning"), TEXT.metrics("stats-peek-line")
         y = pad + f_fm.height() / 2
-        TEXT.draw(p, pad, y, row.point.formation or row.point.meaning, "stats-peek-meaning", width,
+        TEXT.draw(p, pad, y, point.formation or point.meaning, "stats-peek-meaning", width,
                   rows.c("overlay-ink-dim"))
         y = pad + f_fm.height() + parts.px(10)
         source_w = width * 0.3
-        for path, _no, text in row.lines():
+        for path, _no, text in grammar_lines(row):
             source = os.path.splitext(os.path.basename(path or ""))[0]
             sw, _c = TEXT.draw(p, pad + width - source_w, y + l_fm.height() / 2, source, "stats-peek-source",
                                source_w, rows.c("overlay-ink-faint"), align="right")
             paint_line(p, pad, y + l_fm.height() / 2, max(0, width - sw - parts.px(10)), text,
-                       mark_span(text, row.point.pattern), "stats-peek-line", rows.c("ink"), "new")
+                       mark_span(text, point.pattern), "stats-peek-line", rows.c("ink"), "new")
             y += self.line_h
         p.end()
 
@@ -640,7 +841,6 @@ class JlptSection(parts.Slab):
         self.view = "words"
         self.pick = "waiting"                             # the chip asked for (Coming up when it opens; None: every)
         self.filter = None                                # ... and the chip lit now (`_draw_words`)
-        self.grammar_limit = GRAMMAR_SHOWN
         self.detail = None
         self.level_made = (None, {})                      # (the read, {level: (cells, apart, counts, {chip: shown})})
         self.asked = 0
@@ -696,9 +896,12 @@ class JlptSection(parts.Slab):
         gbox.addWidget(self.g_state)
         self.g_head = parts.label("", "statsdim", self.grammar)
         gbox.addWidget(self.g_head)
-        self.g_rows = QVBoxLayout()
-        self.g_rows.setSpacing(parts.px(16))
-        gbox.addLayout(self.g_rows)
+        self.g_list = GrammarList(self.grammar)
+        self.g_list.known.connect(self._know)
+        self.g_list.hovered.connect(self._grammar_hovered)
+        self.g_list.selectionModel().currentChanged.connect(  # the keyboard's row: its card, as a rest shows it
+            lambda current, _old: self._grammar_hovered(current.row()) if self.g_list.focus_visible else None)
+        gbox.addWidget(self.g_list)
         self.g_folds = {}
         for key, words, tip in (("met", strings.JLPT_MET, strings.JLPT_MET_TIP),
                                 ("basics", strings.JLPT_BASICS, strings.JLPT_BASICS_TIP),
@@ -719,11 +922,10 @@ class JlptSection(parts.Slab):
         self.g_rest.setInterval(theme.MOTION["tooltip-delay"])
         self.g_rest.timeout.connect(self._grammar_rested)
         self.g_hover = None
-        self.g_made = []                                  # the waiting rows' signature the rows were made for
+        self.g_made = None                                # the waiting list's signature the list was set for
         self.apart = parts.label("", "statsfig", self.fold, wrap=True)
         self.apart.setToolTip(strings.JLPT_APART_TIP)
         self.fold_box.addWidget(self.apart)
-        self.row_widgets = []
         self._lay_panel_room()
 
     def restyle(self):
@@ -731,6 +933,7 @@ class JlptSection(parts.Slab):
         if hasattr(self, "panel"):
             self.panel.restyle()
             self.grid.restyle()
+            self.g_list.set_items(self.g_list.rows_model.items)     # (its row height follows the text size)
             self._lay_panel_room()
 
     def _lay_panel_room(self):
@@ -820,13 +1023,21 @@ class JlptSection(parts.Slab):
     def _filtered(self, key):
         self.pick = key
         self._draw_words()
+        self._settled()
 
     def _draw(self):
         if self.view == "words":
             self._draw_words()
         else:
             self._draw_grammar()
-        QTimer.singleShot(0, self._scrolled)
+        self._settled()
+
+    def _settled(self):
+        """A redraw's layouts done in this turn, then the fill (3A) and the panel's place for that settled geometry,
+        and their layouts: the redraw is one paint (`settle`)."""
+        settle()
+        self._scrolled()
+        settle()
 
     # --- 3A: the fill as you scroll, and the panel kept in sight ----------------------------------------------- #
     def _scrolled(self, _value=None):
@@ -841,8 +1052,6 @@ class JlptSection(parts.Slab):
         else:
             self.g_card.put_away()
             self.g_rest.stop()
-            bottom = self.grammar.mapFrom(view, QPoint(0, view.height())).y()
-            self._grammar_ensure(bottom + AHEAD * view.height())
 
     def _place_panel(self):
         """1B: the panel at the grid's right, kept in sight while the grid scrolls past (never above the grid's top,
@@ -911,8 +1120,7 @@ class JlptSection(parts.Slab):
             self.looks.clear()
             self.looks_meanings = meanings
         hit = self.looks.get(cell.key)
-        self.grid.peeked = cell.key
-        self.grid.update()
+        self.grid.set_peeked(cell.key)
         self.panel.show_word(cell, known, hit, mine, cell.key in self.carded)
         if hit is not None:
             return
@@ -943,7 +1151,7 @@ class JlptSection(parts.Slab):
             return
         language, key = self.page.language, cell.key
         self.grid.known_now.add(key)                      # at once: the cell and the panel known
-        self.grid.update()
+        self.grid.update_key(key)
         self.panel.show_word(cell, True, self.looks.get(key), self.panel.mine, key in self.carded)
 
         def done(result):
@@ -965,7 +1173,7 @@ class JlptSection(parts.Slab):
         if sip.isdeleted(self):
             return
         self.grid.known_now.discard(key)
-        self.grid.update()
+        self.grid.update_key(key)
         cell = self.panel.cell
         if cell is not None and cell.key == key:
             self.panel.show_word(cell, cell.state == "known", self.looks.get(key), self.panel.mine,
@@ -1011,7 +1219,6 @@ class JlptSection(parts.Slab):
                 body.setVisible(False)
             return
         waiting, met, basics, absent = grammar_groups(table, self.detail.get("known_points"))
-        self.g_waiting = waiting
         unread = table.get("unread") or 0
         parts.set_text(self.g_state, strings.JLPT_UNREAD.format(n=parts.n(unread)) if unread else "")
         parts.show(self.g_state, unread)
@@ -1019,11 +1226,11 @@ class JlptSection(parts.Slab):
         parts.show(self.g_head, True)
         made = [(point.id, row.get("clear"), row.get("files"), tuple(row.get("example") or ()))
                 for point, row in waiting]
-        if made != self.g_made:                           # rows made once per change of the list, never per draw
-            self._clear_rows()
+        if made != self.g_made:                           # the list set once per change of it, never per draw
+            self.g_card.put_away()
+            self.g_hover = None
             self.g_made = made
-            self.grammar_limit = 0
-            self._grammar_more(GRAMMAR_SHOWN)
+            self.g_list.set_items(waiting)
         for key, items in (("met", [p.pattern for p in met]), ("basics", [p.pattern for p, _r in basics]),
                            ("absent", None)):
             words, link, body = self.g_folds[key]
@@ -1037,54 +1244,27 @@ class JlptSection(parts.Slab):
     def _clear_rows(self):
         self.g_card.put_away()
         self.g_hover = None
-        for w in self.row_widgets:
-            self.g_rows.removeWidget(w)
-            w.hide()
-            w.deleteLater()
-        self.row_widgets = []
-        self.g_made = []
+        self.g_list.set_items([])
+        self.g_made = None
 
-    def _grammar_more(self, count):
-        waiting = getattr(self, "g_waiting", [])
-        start, stop = self.grammar_limit, min(len(waiting), self.grammar_limit + count)
-        for point, row in waiting[start:stop]:
-            w = GrammarRow(point, row, self.grammar)
-            w.known.connect(self._know)
-            w.entered.connect(self._grammar_entered)
-            w.left.connect(self._grammar_left)
-            self.g_rows.addWidget(w)
-            self.row_widgets.append(w)
-        self.grammar_limit = stop
-        return stop - start
-
-    def _grammar_ensure(self, bottom):
-        """3A for grammar: the next rows made once the made ones end above `bottom` (the grammar's coordinates)."""
-        if not self.row_widgets or self.grammar_limit >= len(getattr(self, "g_waiting", [])):
-            return False
-        last = self.row_widgets[-1]
-        want = last.heightForWidth(last.width()) if last.hasHeightForWidth() else last.sizeHint().height()
-        if (len(self.row_widgets) > 1 and last.y() <= self.row_widgets[-2].y()) or last.height() * 4 < want * 3:
-            return False      # its rows not placed yet, or squeezed into the old height (a placed row is ~its want):
-            #                   the section's resize asks again once they are
-        if last.mapTo(self.grammar, QPoint(0, last.height())).y() >= bottom:
-            return False
-        return bool(self._grammar_more(GRAMMAR_SHOWN))
-
-    def _grammar_entered(self, row):
-        self.g_hover = row
-        self.g_rest.start()
-
-    def _grammar_left(self, row):
-        if self.g_hover is row:
-            self.g_hover = None
+    def _grammar_hovered(self, row):
+        """The pointer on a list row (−1: off them): the card of the row it left put away, the rest timed again."""
         self.g_rest.stop()
-        if self.g_card.row is row:
+        if row != self.g_hover:
             self.g_card.put_away()
+        self.g_hover = row if row >= 0 else None
+        if self.g_hover is not None:
+            self.g_rest.start()
 
     def _grammar_rested(self):
-        row = self.g_hover
-        if row is not None and not sip.isdeleted(row) and row.isVisible() and (row.lines() or row.point.formation):
-            self.g_card.show_for(row)
+        item = self.g_list.item(self.g_hover)
+        if item is None or not self.g_list.isVisible():
+            return
+        point, row = item
+        if grammar_lines(row) or point.formation:
+            rect = self.g_list.row_rect(self.g_hover)
+            self.g_card.show_for(point, row, QRect(self.g_list.viewport().mapTo(self.grammar, rect.topLeft()),
+                                                   rect.size()))
 
     def _know(self, point_id):
         """✓ I know this: the point written known (`grammar_marks`, on a worker), the toast's Undo takes it back."""
@@ -1096,7 +1276,7 @@ class JlptSection(parts.Slab):
         pattern = next((p.pattern for p in jlpt.points() if p.id == point_id), point_id)
         if self.detail is not None:                       # at once: the row moves to Met (the write follows)
             self.detail["known_points"] = set(self.detail.get("known_points") or ()) | {point_id}
-            self._draw_grammar()
+            self._draw()
 
         def done(result):
             if result is None or not getattr(result, "done", False) or getattr(result, "error", None):

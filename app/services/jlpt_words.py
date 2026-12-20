@@ -136,6 +136,14 @@ def look(language, key, spelling, with_lines=True, settings=None):
     return Look(found, got)
 
 
+def warm():
+    """(A worker: the section's read, `stats_jlpt._detail`.) The modules the panel's read needs, imported before the
+    first rest: an import holds the interpreter's lock through each module it loads, so one made at a rest held the
+    window's thread past a frame (STATS-BUILD s4, lib2k on two cores). Imported once a process: then nothing."""
+    from app import journey_render, own_dicts, static_html_generator  # noqa: F401
+    from app.connect import sentences  # noqa: F401
+
+
 def ask_card(language, lemma, reading, settings):
     """(A worker: ⛏.) A card asked for the word, as the journey's *Add now* asks one (`swap.make_card`, BY_ADD_NOW;
     the word's ask still open is the answer: two presses make one ask), Swap picking its line; Connect started when it

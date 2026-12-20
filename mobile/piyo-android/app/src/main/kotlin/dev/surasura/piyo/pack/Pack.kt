@@ -54,6 +54,8 @@ sealed interface Item {
         override val translation: String?,
         override val labels: Labels,
     ) : Item {
+        /** The blank as the line writes it: the first accepted form, else each part's first form. */
+        val answer: String get() = accepted.firstOrNull() ?: parts.joinToString("") { it.first() }
         val before: String get() = line.substringBefore(BLANK)
         val after: String get() = line.substringAfter(BLANK)
     }

@@ -78,6 +78,7 @@ class PackReaderTest {
         val cloze = PackReader.parse(withParts, Fixtures.AUDIO).rounds[1].items[0] as Item.Cloze
         assertEquals(listOf(listOf("飲む", "のむ")), cloze.parts)
         assertEquals(emptyList<String>(), cloze.accepted)
+        assertEquals("飲む", cloze.answer)
         assertTrue(problem(Fixtures.PACK_JSON.replace("\"accepted\": [\"飲む\", \"のむ\"]",
             "\"parts\": [[]]")).contains("parts"))
     }

@@ -186,7 +186,7 @@ private fun TypedItem(item: Item, play: RoundPlay.View, language: String, onType
             Text(
                 buildAnnotatedString {
                     append(item.before)
-                    if (shown) withStyle(SpanStyle(color = PiyoTokens.accent, fontWeight = FontWeight.SemiBold)) { append(item.accepted.first()) }
+                    if (shown) withStyle(SpanStyle(color = PiyoTokens.accent, fontWeight = FontWeight.SemiBold)) { append(item.answer) }
                     else withStyle(SpanStyle(color = PiyoTokens.accent)) { append("＿＿＿") }
                     append(item.after)
                 },

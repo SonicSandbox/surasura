@@ -11,6 +11,15 @@ buzz; a round's end shows what it earned. The sounds are plain tones made by `to
 third-party audio); they stay quiet with the in-app switch off or the phone on silent, and the motion follows the
 phone's animation setting. The buzz needs no permission.
 
+## Online tutor (optional)
+
+Off by default. The learner turns it on under Tutor and pastes their own Anthropic API key; usage is billed to their
+Anthropic account. The key is kept encrypted with the Android Keystore, never backed up, and can be removed at any
+time. The learner picks the model (Sonnet 5.5 by default; Opus 5.5; Haiku 5.5), with a warning that cheaper models
+are more often wrong. A request sends only the exercise, the learner's answer, the round's words and the pack's
+`learner` line, never Anki cards or the library. Everything the tutor says is marked "AI, unchecked" and kept with the
+round's results, and Surasura on the PC checks it all again when the results come back.
+
 ## Build
 
 Needs JDK 17 or newer and the Android SDK (`ANDROID_HOME`, or `sdk.dir` in `local.properties`).
@@ -22,8 +31,9 @@ Needs JDK 17 or newer and the Android SDK (`ANDROID_HOME`, or `sdk.dir` in `loca
 
 ## Rules
 
-- One permission, the network, used only to link to Surasura on the local network (`docs/sync.md`). Playing
-  never needs it; plain HTTP is refused, and only Surasura's own pinned certificate is trusted.
+- One permission, the network, used to link to Surasura on the local network (`docs/sync.md`) and, only when the
+  learner turns it on, by the online tutor. Playing never needs it; plain HTTP is refused, and on the local network
+  only Surasura's own pinned certificate is trusted.
 - Every colour is a Surasura token, written once in `ui/PiyoTokens.kt`.
 - Every label lives in `res/values/strings.xml`; none depends on the study language.
 

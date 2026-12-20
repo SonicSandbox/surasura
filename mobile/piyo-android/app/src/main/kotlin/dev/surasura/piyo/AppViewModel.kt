@@ -3,6 +3,7 @@ package dev.surasura.piyo
 import android.app.Application
 import android.net.Uri
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -33,6 +34,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import dev.surasura.piyo.tutor.KeyVault
+import dev.surasura.piyo.tutor.KeystoreVault
+import dev.surasura.piyo.tutor.Tutor
+import dev.surasura.piyo.tutor.TutorClient
+import dev.surasura.piyo.tutor.TutorModel
+import dev.surasura.piyo.tutor.TutorSettings
+import dev.surasura.piyo.tutor.Usage
+import dev.surasura.piyo.tutor.cleanKey
 import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -76,6 +85,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     data class Synced(val sent: Int, val newPack: String?)
 
+    private val tutorSettings = TutorSettings(File(files, "tutor/settings.json"))
+    private val vault: KeyVault = KeystoreVault(File(files, "tutor/key"))
+    private val usage = Usage(File(files, "tutor/usage.json"))
+    /** The online tutor's settings (off by default) and whether a key is kept. */
+    var tutor by mutableStateOf(Tutor(false, TutorModel.DEFAULT))
+        private set
+    var hasKey by mutableStateOf(false)
+        private set
+    var tutorOpen by mutableStateOf(false)
+    /** The last thing the tutor's settings said (key saved, key works, a problem). */
+    var tutorStatus by mutableStateOf<Int?>(null)
+        private set
+    var testingKey by mutableStateOf(false)
+        private set
+    var monthDollars by mutableDoubleStateOf(0.0)
+        private set
+    /** Whether the tutor's helpers show: it is on and a key is kept. */
+    val tutorReady: Boolean get() = tutor.on && hasKey
+
     var pack by mutableStateOf<Pack?>(null)
         private set
     /** Pack rounds already finished here (their first play counted). */
@@ -107,6 +135,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val current = withContext(Dispatchers.IO) { packs.current() }
             pack = current
             linked = withContext(Dispatchers.IO) { links.load() }
+            tutor = withContext(Dispatchers.IO) { tutorSettings.load() }
+            hasKey = withContext(Dispatchers.IO) { vault.get() != null }
             refreshResults()
         }
     }
@@ -282,6 +312,56 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    fun openTutor() {
+        tutorStatus = null
+        tutorOpen = true
+        viewModelScope.launch { monthDollars = withContext(Dispatchers.IO) { usage.thisMonthDollars() } }
+    }
+
+    fun setTutorOn(on: Boolean) = saveTutor(tutor.copy(on = on))
+
+    fun pickModel(model: TutorModel) = saveTutor(tutor.copy(model = model))
+
+    private fun saveTutor(next: Tutor) {
+        tutor = next
+        viewModelScope.launch(Dispatchers.IO) { runCatching { tutorSettings.save(next) } }
+    }
+
+    fun saveKey(pasted: String) {
+        val key = cleanKey(pasted)
+        if (key == null) {
+            tutorStatus = R.string.tutor_key_paste_whole
+            return
+        }
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) { runCatching { vault.put(key) }.isSuccess }
+            hasKey = saved
+            tutorStatus = if (saved) R.string.tutor_key_saved else R.string.tutor_key_not_saved
+            if (saved) testKey()
+        }
+    }
+
+    fun testKey() {
+        val client = tutorClient() ?: return
+        testingKey = true
+        viewModelScope.launch {
+            val problem = client.test()
+            testingKey = false
+            tutorStatus = problem?.text ?: R.string.tutor_key_works
+        }
+    }
+
+    fun removeKey() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { vault.remove() }
+            hasKey = false
+            tutorStatus = R.string.tutor_key_removed
+        }
+    }
+
+    /** A client on the kept key and the chosen model; null when no key is kept. */
+    private fun tutorClient(): TutorClient? = vault.get()?.let { TutorClient(it, tutor.model, usage) }
 
     fun toggleSound() {
         sounds.enabled = !sounds.enabled

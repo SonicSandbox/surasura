@@ -31,6 +31,8 @@ import dev.surasura.piyo.ui.HomeScreen
 import dev.surasura.piyo.ui.LinkAsk
 import dev.surasura.piyo.ui.LinkState
 import dev.surasura.piyo.ui.LinkTyping
+import dev.surasura.piyo.ui.TutorScreen
+import dev.surasura.piyo.ui.TutorState
 import dev.surasura.piyo.ui.PiyoButton
 import dev.surasura.piyo.ui.PiyoTheme
 import dev.surasura.piyo.ui.PiyoTokens
@@ -70,6 +72,8 @@ class MainActivity : ComponentActivity() {
                             busy = model.busy,
                             soundOn = model.soundOn,
                             onSound = model::toggleSound,
+                            tutorOn = model.tutorReady,
+                            onTutor = model::openTutor,
                             link = LinkState(
                                 pc = model.linked?.pc,
                                 syncing = model.syncing,
@@ -91,6 +95,22 @@ class MainActivity : ComponentActivity() {
                     model.offered?.let {
                         BackHandler { model.refuseLink() }
                         LinkAsk(it, model::acceptLink, model::refuseLink)
+                    }
+                    if (model.tutorOpen) {
+                        BackHandler { model.tutorOpen = false }
+                        TutorScreen(TutorState(
+                            tutor = model.tutor,
+                            hasKey = model.hasKey,
+                            status = model.tutorStatus?.let { stringResource(it) },
+                            testing = model.testingKey,
+                            monthDollars = model.monthDollars,
+                            onOn = model::setTutorOn,
+                            onSaveKey = model::saveKey,
+                            onTestKey = model::testKey,
+                            onRemoveKey = model::removeKey,
+                            onModel = model::pickModel,
+                            onClose = { model.tutorOpen = false },
+                        ))
                     }
                     model.problem?.let { (title, detail) ->
                         Problem(stringResource(title), detail) { model.problem = null }

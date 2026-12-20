@@ -44,6 +44,8 @@ fun HomeScreen(
     busy: Boolean,
     soundOn: Boolean,
     onSound: () -> Unit,
+    tutorOn: Boolean,
+    onTutor: () -> Unit,
     link: LinkState,
     onOpen: () -> Unit,
     onShare: () -> Unit,
@@ -57,6 +59,13 @@ fun HomeScreen(
             Spacer(Modifier.weight(1f))
             Text(stringResource(R.string.state_offline), color = PiyoTokens.inkDim, fontSize = 13.sp)
             Spacer(Modifier.size(12.dp))
+            Text(
+                stringResource(R.string.tutor_button),
+                color = if (tutorOn) PiyoTokens.accent else PiyoTokens.inkDim,
+                fontSize = 14.sp,
+                modifier = Modifier.clip(BUTTON_SHAPE).clickable(role = Role.Button, onClick = onTutor).padding(8.dp),
+            )
+            Spacer(Modifier.size(4.dp))
             val soundName = stringResource(if (soundOn) R.string.sound_on else R.string.sound_off)
             Box(
                 Modifier

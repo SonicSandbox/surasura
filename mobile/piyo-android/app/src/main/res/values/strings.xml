@@ -88,4 +88,6 @@
     <string name="sound_on">Sound on</string>
     <string name="sound_off">Sound off</string>
     <string name="pack_progress">Done: %1$d / %2$d</string>
+    <string name="tutor_warning_sonnet">Corrections may now and then be wrong. Surasura on your PC checks everything again when you sync.</string>
+    <string name="tutor_warning_haiku">Cheapest, and more often wrong, especially on grammar. Surasura on your PC checks everything again when you sync.</string>
 </resources>

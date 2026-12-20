@@ -51,4 +51,15 @@ class AppRulesTest {
         val offenders = kotlinSources.filter { literal.containsMatchIn(it.readText()) }
         assertEquals(emptyList<String>(), offenders.map { it.name })
     }
+
+    @Test
+    fun theTutorIsNotBackedUp() {
+        val res = File(app, "src/main/res/xml")
+        val manifest = File(app, "src/main/AndroidManifest.xml").readText()
+        assertTrue(manifest.contains("android:fullBackupContent=\"@xml/backup_rules\""))
+        assertTrue(manifest.contains("android:dataExtractionRules=\"@xml/data_extraction_rules\""))
+        for (name in listOf("backup_rules.xml", "data_extraction_rules.xml")) {
+            assertTrue(name, File(res, name).readText().contains("<exclude domain=\"file\" path=\"tutor/\""))
+        }
+    }
 }

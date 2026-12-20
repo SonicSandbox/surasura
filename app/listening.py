@@ -373,7 +373,8 @@ def status(language, round_id, start=True):
             out["next"] = (f"Some of its files were moved or deleted: surasura_practice_start(again=\"{round_id}\") "
                            "makes them again.")
             return out
-        out["next"] = ("Tell the learner it's ready: any player or phone plays the mp3 with its .srt. "
+        out["next"] = ("It's made: any player or phone plays the mp3 with its .srt. Once the learner has typed ready "
+                       "(ask them to, after saying how the round goes, if they haven't), "
                        "surasura_listening_status(round_id, play=true) opens it in their player; open_folder=true "
                        "shows its folder.")
         return out

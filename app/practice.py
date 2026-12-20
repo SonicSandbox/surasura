@@ -358,7 +358,11 @@ class Checker:
                                  {"word": answer, "found": False})
         folded = unicodedata.normalize("NFKC", text).casefold()
         for answer in answers:
-            if answer not in found:
+            if answer not in found and _OPTION.fullmatch(answer):
+                # a choice's label (b, B, 2): every multiple-choice prompt shows its labels on purpose (Piyo learning,
+                # 2026-12-13: answers=["b"] failed on the question's own "b)")
+                found[answer] = {"word": answer, "found": False, "how": "option label"}
+            elif answer not in found:
                 at = re.search(r"(?<!\w)" + re.escape(answer.casefold()) + r"(?!\w)", folded)
                 found[answer] = ({"word": answer, "found": True, "how": "written", "form": answer} if at else
                                  {"word": answer, "found": False})
@@ -636,6 +640,8 @@ def _near_ends(ends, start, length):
     only windows, found by position before any slice is taken (a 3,000-character text: 3.95 s before, every end)."""
     return ends[bisect.bisect_left(ends, start + max(1, length - 1)):bisect.bisect_right(ends, start + length + 1)]
 
+
+_OPTION = re.compile(r"[A-Za-z0-9]")    # a multiple-choice answer given as its option's label
 
 def _words_of(values):
     """The targets or banned words a check is given, each stripped (NFKC), once; a lone string is one word. Too many

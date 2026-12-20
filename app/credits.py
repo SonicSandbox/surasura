@@ -35,6 +35,10 @@ Text, counted into statistics only (never a sentence)
 • Leipzig Corpora Collection — Universität Leipzig, CC BY 4.0: Japanese news and web text, Chinese news.
 • Tatoeba — CC BY 2.0 FR. KdConv — Zhou et al. (2020), Apache License 2.0. Chinese Wikinews — CC BY 4.0.
 
+Piyo's reviews
+• ts-fsrs — Open Spaced Repetition, MIT licence (its FSRS-7, from fsrs-rs): how Piyo schedules a mistake's next review (app/fsrs7.py, licenses/ts-fsrs-MIT.txt).
+• Fluent — m98, MIT licence: the ideas of Piyo's practice loop, setup and hooks.
+
 The shared パターン data is shared under CC BY-SA 4.0."""
 
 

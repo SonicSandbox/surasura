@@ -143,7 +143,7 @@ def test_forget_every_missing_file_is_one_writer_command_one_toast_one_undo(worl
     assert wait_until(lambda: writer.saved, 5)
     removes = [c for c in writer.calls if c[0] == "remove"]
     assert len(removes) == 1 and sorted(removes[0][1]) == sorted(e.data["item_ids"][0] for e in entries[1:])
-    assert win.toasts.card.base == strings.NEEDS_FORGOT.format(n=40)
+    assert win.toasts.card.base == "Forgot 40 missing files · in the trash 30 days"     # not the deletes' line
     win.toasts.card.buttons[0].click()                         # one Undo for all of them
     assert wait_until(lambda: writer.undone and writer.undone[-1].op == "remove", 5)
 

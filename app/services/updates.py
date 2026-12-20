@@ -71,7 +71,10 @@ _MB = 1 << 20
 Program = namedtuple("Program", "key name can_stop")
 Failure = namedtuple("Failure", "text at seen version report")
 State = namedtuple("State", "state version cls body notes_url critical open_now done total programs message report "
-                            "needs_you updated seq retry check_failed back", defaults=(False, None, False))
+                            "needs_you updated seq retry check_failed back back_to",
+              defaults=(False, None, False, ""))
+# `back_to` (BETA-AUTO): after an update landed, ↩ Back's version (`back_version`, read by `reconcile` on its worker),
+# or "": the next start's 🔥 toast offers it.
 # A check that couldn't check (UPDATE-SAYS): `why` "busy" · "offline" · "error" (update_checker.CheckFailure's), `at`
 # when (epoch seconds), `reset` when GitHub answers again (or None), `detail` the error as the app log has it.
 CheckFailed = namedtuple("CheckFailed", "why at reset detail")
@@ -85,6 +88,13 @@ PREVIEW_LINE = "🔥 Preview · ↩ Back stays one press away."
 FORMAT_LINE = "⚠ This version changes your library's format: ↩ Back can't undo it. A copy is kept in Backups."
 SNAPSHOT_FAILED = "Couldn't keep a copy of your library first: {error}. Nothing changed."
 BACK_FAILED = "Couldn't go back: {error}. Nothing changed."
+# BETA-AUTO (OPEN 71): with 🧪 on, an offer on these channels is never asked about: copied quietly while the window runs
+# (`_stage_for_close`) and put in when the window closes (`install_on_close`). A 🧪 beta from GitHub still asks
+# (PROVISIONAL: the ruling names previews); a stable release always asks.
+AUTO_CHANNELS = ("preview",)
+CLOSE_WAIT = 45.0       # s the closing window gives Surasura's other programs to end (Piyo's server steps aside by
+                        # itself once the update lock is held: two looks, then a read under way gets its 30 s)
+CLOSE_POLL = 0.5
 OFFLINE = ("Couldn't reach GitHub to download the update. Check your connection, then Try again — or download it from "
            "the releases page.")
 
@@ -191,6 +201,10 @@ class UpdateService:
         self._quitting = False
         self._held_at_quit = False      # closed while an update waited: the jobs it held stay held
         self._updated = None
+        self._back_to = ""              # BETA-AUTO: ↩ Back's version, read once an update landed
+        self._staging = None            # BETA-AUTO: the version being copied for the close, or None
+        self._ready = None              # BETA-AUTO: (info, marker) staged, put in when the window closes
+        self._kept = None               # BETA-AUTO: the locks an armed close holds until this process ends
         self._subscribers = []
         self._state = State(NONE, "", "NONE", "", "", False, False, None, None, (), None, None, (), None, 0)
         registry.gate(self._holds)
@@ -251,8 +265,9 @@ class UpdateService:
                 telemetry.send_update_event(res.get("from") or res.get("to") or "")
             except Exception:
                 pass
+            back_to = self.back_version()         # (a file read: this worker's)
             with self._lock:
-                self._updated = __version__
+                self._updated, self._back_to = __version__, back_to
                 snap = self._assign(self._state.state, keep=True)
             self._send(snap)
             return "ok"
@@ -293,7 +308,8 @@ class UpdateService:
 
     def check_again(self):
         """Settings' *Check again* (a worker's call: its press is live until this returns): the check now, on this
-        thread -> "found" (on offer: the usual offer), "none" (up to date), "failed" (couldn't check), "off" (the test
+        thread -> "found" (on offer: the usual offer), "quiet" (a 🔥 preview that goes in at the close: BETA-AUTO),
+        "none" (up to date), "failed" (couldn't check), "off" (the test
         switch, or *Check for updates* off: no request) — or, a check already running (the start's), its answer once it
         ends ("waiting" while it hasn't after CHECK_WAIT): never a second request."""
         if not self._may_check():
@@ -315,13 +331,22 @@ class UpdateService:
             path_utils.write_app_log(f"updates: the check broke ({type(e).__name__}: {e})")
             info, cls, failed, outcome = None, "NONE", None, "failed"
             gone_wrong = CheckFailed("error", time.time(), None, f"{type(e).__name__}: {e}")
-        snap = None
+        snap, quiet = None, False
+        try:
+            quiet = cls != "NONE" and info is not None and self._installs_on_close(info, cls)
+        except Exception as e:                        # (a settings read: never expected) asked about, as today
+            path_utils.write_app_log(f"updates: the quiet install's look failed ({type(e).__name__}: {e})")
         try:
             with self._lock:
                 if failed is not None:
                     self._failed_version = failed
                 was, self._check_failed, self._outcome = self._check_failed, gone_wrong, outcome
-                if cls != "NONE" and info is not None and self._update is None:
+                if quiet:                             # never on offer: copied now, put in at the close
+                    quiet = self._update is None and not self._quitting
+                    outcome = self._outcome = "quiet" if quiet else outcome   # (*Check again*: no sheet to open)
+                    if was != gone_wrong:
+                        snap = self._assign(self._state.state, keep=True)
+                elif cls != "NONE" and info is not None and self._update is None:
                     self._info, self._cls = info, cls
                     critical = bool(getattr(info, "critical", False))
                     open_now = critical and info.version not in self._surfaced
@@ -335,6 +360,9 @@ class UpdateService:
             with self._lock:
                 self._checking = False
                 self._checked.notify_all()
+        if quiet:
+            threading.Thread(target=self._stage_for_close, args=(info,), name="update-stage-quiet",
+                             daemon=True).start()
         return outcome
 
     def _ask(self):
@@ -455,11 +483,138 @@ class UpdateService:
             if not version or self._update is not None or self._quitting:
                 return False
             update = self._update = _Update(update_checker.UpdateInfo(version=version), "BACK")
+            self._ready = None                        # (its stage may go: never armed at the close)
         job = self.registry.submit(
             "update", f"Going back to Surasura v{version}", start=lambda job: self._begin(update, job),
             cancel=lambda job: self.cancel(start_held=not self._quitting), on_quit="detach")
         update.job = job
         return True
+
+    # --- 🔥 on close (BETA-AUTO) ------------------------------------------------------------------------------- #
+    def _installs_on_close(self, info, cls):
+        """Is this offer put in quietly at the close instead of asked about: an in-place update (APP: a failed one is a
+        download, FULL, and asks) on `AUTO_CHANNELS` while 🧪 *Test versions* is on."""
+        if cls != "APP" or getattr(info, "channel", "stable") not in AUTO_CHANNELS:
+            return False
+        from app import settings_manager
+        from app.services.settings import thaw
+        return settings_manager.update_test_versions_on(thaw(self.settings.get()))
+
+    def _stage_for_close(self, info, stage=None):
+        """(A worker.) `info`'s program put together beside this one (`updater.prepare_update`, headless: no splash, no
+        new window after the swap) — no update lock, nothing held, nothing stepping aside: the learner's work goes on.
+        One at a time; a version already staged isn't staged again. A failure is logged and left: the next check (the
+        next start) tries again. -> True when staged."""
+        stage = stage or (lambda i: updater.prepare_update(i, window=False))
+        version = getattr(info, "version", "")
+        with self._lock:
+            ready = self._ready
+            if self._staging or self._quitting or self._update is not None \
+                    or (ready is not None and ready[0].version == version):
+                return False
+            self._staging, self._ready = version, None   # (a newer copy discards the older one's folder first)
+        marker = None
+        try:
+            marker = stage(info)
+        except Exception as e:
+            path_utils.write_app_log(f"updates: 🔥 v{version} couldn't be copied for the close "
+                                     f"({type(e).__name__}: {e}); this version keeps running, tried again next start")
+        finally:
+            with self._lock:
+                self._staging = None
+                if marker is not None and not self._quitting and self._update is None:
+                    self._ready = (info, marker)
+                else:
+                    marker = None
+        if marker is not None:
+            path_utils.write_app_log(f"updates: 🔥 v{version} is ready: it goes in when Surasura closes")
+        return marker is not None
+
+    def install_on_close(self, wait=CLOSE_WAIT, poll=CLOSE_POLL, clock=time.monotonic, sleep=time.sleep):
+        """(The closing window's last step, after its own work ended: `MainWindow.shutdown`.) The 🔥 version staged by
+        `_stage_for_close` put in: the update lock taken — Piyo's MCP server (`surasura-cli mcp`) and Connect see an
+        update staged and step aside by themselves (`mcp_server.step_aside`, Connect's runner) —, Surasura's other
+        programs given `wait` s to end (never one stopped from here), the library's locks, the copy kept first
+        (`_keep_copy`'s, byte-checked), the swapper armed and started; this process ends next and the OS frees the
+        locks. Anything short of that — still copying, another update, a program still running, the store's upkeep,
+        the copy or the swapper failing — leaves this version running, logs why and lets everything go: the next close
+        tries again (one try a close: never a loop). Never raises. -> "installed", or why not."""
+        try:
+            return self._install_on_close(wait, poll, clock, sleep)
+        except Exception as e:                        # a fault nobody foresaw: this version keeps running
+            path_utils.write_app_log(f"updates: 🔥 the install at close broke ({type(e).__name__}: {e})")
+            return "broke"
+
+    def _install_on_close(self, wait, poll, clock, sleep):
+        with self._lock:
+            ready, staging, update = self._ready, self._staging, self._update
+        if staging:                                   # (a newer copy may be discarding the ready one's folder)
+            path_utils.write_app_log(f"updates: 🔥 v{staging} was still being copied at the close: next close")
+            return "staging"
+        if ready is None:
+            return "none"
+        info, marker = ready
+        if not self._installs_on_close(info, "APP"):  # 🧪 turned off since: asked about at the next check
+            with self._lock:
+                self._ready = None
+            return "off"
+        version = getattr(info, "version", "")
+        if (update is not None and not update.ended) or os.path.exists(updater.marker_path()):
+            return "another update"                   # *Update now* / ↩ Back handed over (or holds the lock)
+        if not os.path.isdir(str(marker.get("staged") or "")):
+            with self._lock:
+                self._ready = None
+            path_utils.write_app_log(f"updates: 🔥 v{version}'s copy is gone: not put in; the next start copies it again")
+            return "gone"
+
+        def give_up(why, result):
+            path_utils.write_app_log(f"updates: 🔥 v{version} not put in at this close ({why}); "
+                                     f"v{__version__} keeps running, tried again next close")
+            return result
+
+        lock = updater.take_update_lock()
+        if lock is None:
+            return give_up("another Surasura update holds its lock", "locked")
+        held = None
+        try:
+            deadline = clock() + wait
+            while True:
+                left = updater.running_children(list(self._active() or ()))
+                if not left:
+                    break
+                if clock() >= deadline:
+                    return give_up("still running: " + ", ".join(sorted({str(c.get("name")) for c in left})), "busy")
+                sleep(poll)
+            held = updater.hold_library_locks()
+            if held is None:
+                return give_up("the library's upkeep is running", "upkeep")
+            channel = getattr(info, "channel", "preview")
+            try:
+                newer = data_formats.moved(getattr(info, "data_formats", None), data_formats.current())
+                snapshot = update_snapshot.keep(__version__, version, channel, newer)
+            except Exception as e:
+                updater.write_report("keep a copy", e, to_version=version)
+                return give_up(f"the library's copy couldn't be kept: {e}", "no copy")
+            update_snapshot.record(__version__, version, channel, snapshot, newer)
+            try:
+                path_utils.write_install_note()
+            except Exception as e:
+                print(f"Install note: {e}")
+            try:
+                updater.arm_and_launch(marker)
+            except Exception as e:
+                updater.write_report("start updater", e, to_version=version)
+                return give_up(f"the updater couldn't start: {e}", "no updater")
+            with self._lock:                          # held until this process ends: the swap comes after (a
+                self._kept, self._ready = (lock, held), None   # dropped handle would be closed by the collector)
+            held = lock = None
+            path_utils.write_app_log(f"updates: 🔥 v{version} goes in now (Surasura closed; its copy is in Backups)")
+            return "installed"
+        finally:
+            if held is not None:
+                updater.release_library_locks(held)
+            if lock is not None:
+                updater.drop_update_lock(lock)
 
     def open_download(self):
         """*Download* (a manual release) / *Open the download page*: the browser, on a worker."""
@@ -501,6 +656,7 @@ class UpdateService:
             if self._update is not None or self._info is None or self._quitting or self._cls not in ("APP", "INSTALLER"):
                 return False
             update = self._update = _Update(self._info, self._cls)
+            self._ready = None                        # (its stage goes: never armed at the close)
         # `detach`: closing never waits for a download — `quit()` cancels it, as the Tk `on_closing` did.
         job = self.registry.submit(
             "update", "Updating Surasura", start=lambda job: self._begin(update, job),
@@ -895,13 +1051,13 @@ class UpdateService:
         now = self._state
         if keep:
             self._state = now._replace(needs_you=tuple(self._needs), updated=self._updated, open_now=False,
-                                       seq=now.seq + 1, check_failed=self._check_failed)
+                                       seq=now.seq + 1, check_failed=self._check_failed, back_to=self._back_to)
             return self._state
         update = self._update
         if update is not None and update.back and not update.ended:   # ↩ Back under way: its version, no offer's words
             self._state = State(state, version if version is not None else update.info.version, "BACK", "", "", False,
                                 False, done, total, tuple(programs), message, report, tuple(self._needs),
-                                self._updated, now.seq + 1, False, self._check_failed, True)
+                                self._updated, now.seq + 1, False, self._check_failed, True, self._back_to)
             return self._state
         info = self._info
         cls = self._cls if info is not None else "NONE"
@@ -909,7 +1065,7 @@ class UpdateService:
             state, version if version is not None else getattr(info, "version", ""), cls,
             body(cls, info, self._failed_version) if info is not None else "", getattr(info, "notes_url", "") or "",
             bool(getattr(info, "critical", False)), open_now, done, total, tuple(programs), message, report,
-            tuple(self._needs), self._updated, now.seq + 1, retry, self._check_failed)
+            tuple(self._needs), self._updated, now.seq + 1, retry, self._check_failed, False, self._back_to)
         return self._state
 
     def _send(self, snap):

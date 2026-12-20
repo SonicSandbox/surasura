@@ -49,7 +49,7 @@ window.JourneyRail = function (page, box) {
     if (w.ep < 0) return "";
     const e = page.ep(w.ep);
     return `<div class="rs-head">${page.kindIcon(e.kind, e.gem)}<span class="ht" data-tip="${esc(e.title)}">${esc(e.part)}</span>` +
-      `<span class="pc ${page.pcClass(e.pct)}">${page.fmtPct(e.pct)}</span><span class="nn">· <b>${e.new}</b> new</span>${page.stone(w.ep, true)}</div>` +
+      `<span class="pc ${page.pcClass(e.pct)}">${page.fmtPct(e.pct)}</span><span class="nn">· <b>${e.new}</b> new</span>${page.mine ? page.mine(w.ep) : ""}${page.stone(w.ep, true)}</div>` +
       `<div class="rs-gb">${page.growth(w.ep)}</div>`;
   }
   /* a row is its class (where you are, its mark, waiting) and its inside (the word): a mark is one class write, and
@@ -112,7 +112,12 @@ window.JourneyRail = function (page, box) {
     if (rows && rowsKey) patchAll(rows, drawnWi);
   }
   function pre(i) {                                     // a stone's mark: that stone, its row, its show's mark
-    if (i === drawnEp) { const st = headEl.querySelector(`[data-pre="${i}"], .st`); if (st) { swap(st, page.stone(i, true)); headEl.__h = null; } }
+    if (i === drawnEp) {
+      const st = headEl.querySelector(`[data-pre="${i}"], .st`);
+      const mine = page.mine ? page.mine(i) : "", was = headEl.querySelector(".minep");   // ⛏ beside the lit stone (FIX-PRESTUDY)
+      if (was && !mine) was.remove(); else if (was) swap(was, mine); else if (mine && st) st.insertAdjacentHTML("beforebegin", mine);
+      if (st) { swap(st, page.stone(i, true)); headEl.__h = null; }
+    }
     if (P.open) {
       const rows = [P.rows.get("e" + i)];                // its row, and its Ready to watch row: the same stone twice
       (P.ready || []).forEach(([j], k) => { if (j === i) rows.push(P.rows.get("r" + k)); });

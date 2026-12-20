@@ -124,10 +124,11 @@ def test_the_learners_settings_are_unchanged_after_a_book_is_mined(fake_miner, t
 # The card types it never changes, and the note types with no sentence card
 # --------------------------------------------------------------------------- #
 @pytest.mark.parametrize("lang", ["ja", "zh"])
-@pytest.mark.parametrize("card_type", ["", "sentence", "click", "word_and_sentence"])
+@pytest.mark.parametrize("card_type", ["sentence", "click", "word_and_sentence"])
 def test_a_card_type_other_than_the_audio_card_is_the_learners_for_a_book_too(fake_miner, tmp_path, lang, card_type):
-    """The rule is about the audio card only: a learner's plain word card ("" — no mark), sentence, click or
-    word-and-sentence card has nothing to play on its front, so a book's mine keeps it (nothing sent)."""
+    """The rule is about the audio card only: a learner's sentence, click or word-and-sentence card has nothing to play
+    on its front, so a book's mine keeps it (nothing sent). (No type at all, "", is the audio card by default once the
+    note type is read: `tests/connect/test_card_default.py`.)"""
     config = _mine(fake_miner, tmp_path, lang, _export(lang, card_type))
     assert "card_type" not in config
 

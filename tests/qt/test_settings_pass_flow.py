@@ -59,6 +59,7 @@ def test_a_learner_finds_a_fold_row_by_its_words_switches_it_by_keyboard_and_a_n
     search = page.search.edit
 
     QTest.keyClicks(search, "clips")
+    assert wait_until(lambda: page._query == "clips", 5)              # (typed: answered once the typing pauses)
     QApplication.processEvents()
     assert "connect_card_pace" not in page.rows and "connect_card_pace" not in shown(page)
     search.clear()

@@ -60,30 +60,57 @@ def emerald_lit(key):
 
 
 ANKI_GEM_SEED = 1              # ANKI-GEM: which of the kit's cut stones the footer's emerald is (a compact, even one)
-_ANKI_GEM = {}
+PREVIEW_GEM_SEED = 5           # CARD-BUILD (Sonic 12-19, CARD-PICK 4): the preview's ruby, its own six-sided cut
+_GEMS = {}
 
 
-def unlit_rgb(rgb):
-    """A facet's colour on the unlit gem: drawn toward the emerald's base (so a pale facet stays green, never grey),
+def unlit_rgb(rgb, kind="emerald"):
+    """A facet's colour on the unlit gem: drawn toward its kind's base (so a pale facet stays its colour, never grey),
     then dimmed (`emerald-unlit`: the share toward the base, the brightness kept)."""
     toward, keep = F["emerald-unlit"]
-    base = theme.parse(theme.GEM["emerald"][0])[:3]
+    base = theme.parse(theme.GEM[kind][0])[:3]
     return tuple(int(round((c + (b - c) * toward) * keep)) for c, b in zip(rgb, base))
 
 
-def anki_gem(lit=True):
-    """The footer's emerald (ANKI-GEM, Sonic 12-19: a green gem, lit or not): the cut gem the journey's and Stats'
-    milestones draw (`stone_shapes.stone_ops("cut", …)`, one recipe), in the emerald; unlit, the same faces with
-    each colour dimmed (`unlit_rgb`). Its display list, centre and height in the kit's units, made once a state.
-    -> (ops, cx, cy, height)."""
-    if lit not in _ANKI_GEM:
-        ops = tuple(stone_shapes.stone_ops("cut", "emerald", ANKI_GEM_SEED))
+def gem(kind, seed, lit=True):
+    """One of the kit's cut gems (`stone_shapes.stone_ops("cut", …)`, the recipe the journey's and Stats' milestones
+    draw): `kind` its colour (`theme.GEM`: emerald, ruby, sapphire), `seed` its cut; unlit, the same faces with each
+    colour dimmed (`unlit_rgb`). Its display list, centre and height in the kit's units, made once a (kind, cut,
+    state). -> (ops, cx, cy, height)."""
+    key = (kind, seed, bool(lit))
+    if key not in _GEMS:
+        ops = tuple(stone_shapes.stone_ops("cut", kind, seed))
         if not lit:                                     # the kit's cut stone holds fills and lines: colour at [2]
-            ops = tuple((op[0], op[1], unlit_rgb(op[2])) + tuple(op[3:]) for op in ops)
+            ops = tuple((op[0], op[1], unlit_rgb(op[2], kind)) + tuple(op[3:]) for op in ops)
         pts = [pt for op in ops if op[0] == "fill" for pt in op[1]]
         xs, ys = [pt[0] for pt in pts], [pt[1] for pt in pts]
-        _ANKI_GEM[lit] = (ops, (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, max(ys) - min(ys))
-    return _ANKI_GEM[lit]
+        _GEMS[key] = (ops, (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, max(ys) - min(ys))
+    return _GEMS[key]
+
+
+def anki_gem(lit=True):
+    """The footer's emerald (ANKI-GEM, Sonic 12-19: a green gem, lit or not): `gem` in the emerald, its cut
+    `ANKI_GEM_SEED`. -> (ops, cx, cy, height)."""
+    return gem("emerald", ANKI_GEM_SEED, lit)
+
+
+def preview_gem():
+    """The header's preview mark (CARD-BUILD, Sonic 12-19: a red gem in place of the 🔥): `gem` in the kit's ruby, its
+    own six-sided cut (`PREVIEW_GEM_SEED`), so its shape tells it from the Anki gem too. -> (ops, cx, cy, height)."""
+    return gem("ruby", PREVIEW_GEM_SEED)
+
+
+def paint_gem(p, x, mid, d, made):
+    """The one gem drawer (the footer's emerald, the header's ruby): `made` (`gem`'s answer) `d` high, centred in a
+    `d`-wide slot from `x`, its middle at `mid`."""
+    ops, gx, gy, gh = made
+    k = d / gh
+    p.save()
+    p.translate(x + d / 2, mid)
+    p.scale(k, k)
+    p.translate(-gx, -gy)
+    stones.paint_ops(p, ops)
+    p.restore()
 
 
 def milestone(n):
@@ -864,16 +891,45 @@ class AnkiMark(QWidget):
         f = theme.text_factor(style.current()[1])
         d = F["emerald"]
         x, mid = round(9 * f), self.height() / 2
-        ops, gx, gy, gh = anki_gem(self.lit)
-        k = d / gh                                          # the gem `d` high, centred in its `d`-wide slot
-        p.save()
-        p.translate(x + d / 2, mid)
-        p.scale(k, k)
-        p.translate(-gx, -gy)
-        stones.paint_ops(p, ops)
-        p.restore()
+        paint_gem(p, x, mid, d, anki_gem(self.lit))           # the gem `d` high, centred in its `d`-wide slot
         rows.TEXT.draw(p, x + d + round(6 * f), mid, self.text(), "foot-chip", self.width(), rows.c("ink-dim"),
                        elide=False)
+        p.end()
+
+
+class PreviewGem(QWidget):
+    """A preview build's mark on the name's line (CARD-BUILD, Sonic 12-19, CARD-PICK 3 A: *Surasura ◆ .1*, in place of
+    the 🔥 .N chip): the ruby (`preview_gem`, drawn by `paint_gem` as the footer's emerald is) and `.N`, the preview's
+    own number; its hover the version. Made only in a preview build (`shell.preview_number`); never lit or unlit."""
+
+    GAP = 5                     # between the gem and its number (the mock's 5 px)
+
+    def __init__(self, number, version, parent=None):
+        super().__init__(parent)
+        self.setObjectName("previewgem")
+        self.number = str(number)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.setToolTip(strings.PREVIEW_GEM_TIP.format(version=version))
+        self.setAccessibleName(strings.PREVIEW_GEM_NAME.format(n=self.number))
+        self.paints = 0
+
+    def text(self):
+        return strings.PREVIEW_GEM.format(n=self.number)
+
+    def sizeHint(self):
+        f = theme.text_factor(style.current()[1])
+        w = F["emerald"] + round(self.GAP * f) + rows.TEXT.metrics("chip").horizontalAdvance(self.text())
+        return QSize(w + 2, max(F["emerald"], round(20 * f)))
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        f = theme.text_factor(style.current()[1])
+        d, mid = F["emerald"], self.height() / 2
+        paint_gem(p, 0, mid, d, preview_gem())
+        rows.TEXT.draw(p, d + round(self.GAP * f), mid, self.text(), "chip", self.width(), rows.c("ink-dim"),
+                       elide=False)
+        self.paints += 1
         p.end()
 
 

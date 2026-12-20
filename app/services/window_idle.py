@@ -15,7 +15,8 @@ before the first (someone's own setting since stays theirs). A save holds `SAVE_
 write lock (F13's leftover, Kura-F13 2026-11-12: a save gives the lock up at each of its ~70 SQLite steps and the
 commit's ring, and waited for it back a whole interval each time a busy thread ran Python — a look's pass over 20,000
 origins made a ~3 ms move save in 0.1–0.5 s); a re-order host in the window's own process holds 1 ms while it lives
-(`replan_preview`). Under 1 ms two busy threads take turns at every step (Mado-SP: 3.5× as long), so a save holds it
+(`replan_preview`). Under 1 ms two busy threads take turns at every step (Mado-SP: 3.5× as long; on Windows every
+waiting thread spins: PERF-LOCATE, the window's own never under 1 ms there), so a save holds it
 only while it holds the write lock — never while it waits for it, nor for a whole look: a window's save lasts
 milliseconds; the long writes under the lock (the store's reset, a migration's or Repair's rebuild, a checkpoint) run
 in the helper or once, with no other busy thread to take turns with.
@@ -31,7 +32,13 @@ _idle = threading.Event()
 _idle.set()
 _woke = [0.0]                   # when the window last woke from rest (perf_counter)
 _switch = [None, None]          # Python's lock hand-over while the window is awake, and at rest (`set_switch`)
-SAVE_SWITCH_S = 0.00025         # while a save holds the store's write lock: the lock comes back to it at once
+# While a save holds the store's write lock: the lock comes back to it at once — on Windows too, where under 1 ms
+# Python waits 0 ms and every waiting thread spins (PERF-LOCATE, 2026-12-19: the window's awake hand-over is never
+# finer than 1 ms there, `shell.AWAKE_SWITCH_INTERVAL_S`). A save's spin lasts only the milliseconds it holds the write
+# lock, and it is what brings the lock back: at 1 ms each of its SQLite steps beside a busy Python pass waited a whole
+# timed wait again, and the move took 0.98 s against F13's 0.2 s
+# (`test_a_window_move_made_while_a_look_runs_python_saves_at_once_however_long_the_pass`, GitHub's Windows runner)
+SAVE_SWITCH_S = 0.00025
 _holds = []                     # finer hand-overs held while something runs (`hold`): a save's, a re-order host's
 _handed = {"before": None, "set": None}   # (no window wired) the hand-over under the holds, and the last one set here
 _SWITCH_LOCK = threading.Lock() # the hand-over is set by one at a time: the window's busy / rest, a hold, a let-go
@@ -41,7 +48,9 @@ _SWITCH_LOCK = threading.Lock() # the hand-over is set by one at a time: the win
 # start's ten busy workers Settings took 21 s to build instead of 1.3 s (a 2,500-file library; the window's own share of
 # Python's lock fell to about 1 %). Only then (OPEN-GAP, 2026-11-25): the start's own first stretch (20,000 files: ~0.9 s
 # of the rows' first paint, Goal's dock, the level's pop-up) handed over as at rest from 0.1 s on kept the window's
-# input 0.6–0.7 s late instead of 0.2 s (each of its events waited for a busy worker's whole millisecond)
+# input 0.6–0.7 s late instead of 0.2 s (each of its events waited for a busy worker's whole millisecond). On Windows
+# the window's awake and at-rest hand-overs are one 1 ms (`shell.AWAKE_SWITCH_INTERVAL_S`), so this changes nothing
+# there; kept for the other platforms
 LONG_S = 0.1
 _long = [False]                 # this stretch outlasted LONG_S and ran a slice: at rest till the window rests
 _sliced = [None]                # when a page built in slices last ran one (`slice_ran`; perf_counter)

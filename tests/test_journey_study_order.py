@@ -255,3 +255,48 @@ def test_an_empty_journey_by_leverage_opens_on_its_empty_state(tmp_path, lang):
         errs = e.errors()
     assert not errs, errs
     assert order == "freq" and "Generate" in stage, (order, stage)
+
+
+_KEYS = {"ArrowDown": ("ArrowDown", 40, ""), "ArrowUp": ("ArrowUp", 38, ""), "q": ("KeyQ", 81, "q"), "w": ("KeyW", 87, "w")}
+
+
+def _press(e, key):
+    # a real key through DevTools, as the learner presses it: the page's keydown handler, never step() or doAction()
+    code, vk, text = _KEYS[key]
+    e.call("Input.dispatchKeyEvent", type="keyDown", key=key, code=code, text=text, windowsVirtualKeyCode=vk,
+           nativeVirtualKeyCode=vk)
+    e.call("Input.dispatchKeyEvent", type="keyUp", key=key, code=code, windowsVirtualKeyCode=vk, nativeVirtualKeyCode=vk)
+    e.evaluate("new Promise((r) => setTimeout(r, 300))")     # a walk across the journey loads its episode first
+
+
+@needs_edge
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+@pytest.mark.parametrize("order", ["content", "priority"])
+def test_the_arrow_keys_and_known_ignore_keys_go_to_the_next_word_in_the_same_episode_never_another_show(tmp_path,
+                                                                                                         lang, order):
+    # RR-WC9B7Q (a tester on 3.0.28, By leverage): ↑ / ↓ changed the show, and Known (Q) / Ignore (W) too, where each
+    # should go to the next word in the list on screen. OPEN 67 b: inside the episode; the walk across is its own press.
+    # Q / W step on after the mark (markWord → step), so they keep the arrows' rule. The real keys, not step().
+    path = _page(tmp_path, f"k-{lang}-{order}.html", lang, 40, words_per_ep=8, study_order=order)
+    with Edge() as e:
+        assert e.open(_url(path), seconds=30), e.errors()
+        e.evaluate("localStorage.clear(), true")
+        assert e.open(_url(path), seconds=30), e.errors()
+        first = json.loads(_where(e))
+        words = json.loads(e.evaluate("JSON.stringify(window.__J.seq(window.__J.S.ep))"))
+        assert len(words) >= 6, words                          # room for every press below inside the episode
+        seen, marked = [first], []
+        for key in ("ArrowDown", "ArrowDown", "ArrowUp", "q", "w", "ArrowDown"):
+            on = json.loads(_where(e))[3]
+            _press(e, key)
+            seen.append(json.loads(_where(e)))
+            if key in ("q", "w"):
+                marked.append((on, json.loads(e.evaluate("JSON.stringify(window.__J.wordNow(%d))" % on))[0]))
+        marks = json.loads(e.evaluate("JSON.stringify([...window.__J.MARK])"))
+        errs = e.errors()
+    assert not errs, errs
+    assert [w[1] for w in seen] == [first[1]] * len(seen), ("a key changed the episode", seen)
+    assert [w[2] for w in seen] == [0, 1, 2, 1, 2, 3, 4], seen  # ↓ ↓ ↑, then Q and W each one word on, then ↓
+    assert [w[3] for w in seen] == [words[k] for k in (0, 1, 2, 1, 2, 3, 4)], (seen, words)
+    assert [m[0] for m in marked] == [words[1], words[2]], "Q / W mark the word on screen, then step on"
+    assert dict(marks) == {marked[0][1]: "known", marked[1][1]: "ignore"}, marks

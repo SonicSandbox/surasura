@@ -87,6 +87,7 @@ class _Swatch(QWidget):
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(rows.c(self.ink))
         p.drawRoundedRect(QRectF(self.rect()), 2, 2)
+        p.end()
 
 
 class _Bar(QWidget):
@@ -113,6 +114,7 @@ class _Bar(QWidget):
         p.setBrush(rows.c("line"))
         p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
         if not total:
+            p.end()
             return
         p.setClipRect(r)
         x = r.left()
@@ -122,6 +124,7 @@ class _Bar(QWidget):
                 p.setBrush(rows.c(INK[name]))
                 p.drawRect(QRectF(x, r.top(), w, r.height()))
             x += w
+        p.end()
 
 
 class WordListRow(QObject):

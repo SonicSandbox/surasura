@@ -131,6 +131,7 @@ class _SplitBar(QWidget):
         anki, listed = self.parts
         total = anki + listed
         if total <= 0:
+            p.end()
             return
         gap = 2 if anki and listed else 0
         left = (w - gap) * anki / total
@@ -140,6 +141,7 @@ class _SplitBar(QWidget):
         if listed:
             p.setBrush(sc._c("accent"))
             p.drawRoundedRect(QRectF(left + gap, 0, w - left - gap, h), h / 2, h / 2)
+        p.end()
 
 
 class KnownPicture(QObject):

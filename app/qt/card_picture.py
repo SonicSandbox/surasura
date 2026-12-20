@@ -100,6 +100,7 @@ class CardPicture(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
         self._draw(p)
+        p.end()
 
     def _draw(self, p):
         """The card laid out top to bottom; painted when `p` is given -> its height."""

@@ -29,6 +29,9 @@ from app import update_checker
 PROJECT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SEED = hashlib.sha256("スラスラ test signing key (tests only)".encode("utf-8")).digest()
 OTHER_SEED = hashlib.sha256(b"another key").digest()
+# Its 2.x tests read v2.4.0 / v2.5.0 from git tags, which GitHub's shallow checkout lacks (they skip there): run_tests.py
+# --local-only runs this file for that reason (TESTKIT-1219).
+LOCAL_ONLY = "reads v2.4.0 and v2.5.0 from git tags, which GitHub's shallow checkout has none of"
 INSTALLER = "Surasura-3.0.1-setup.exe"
 FOR_UPDATES = "in-app-updates-3.0.1.exe"     # the same bytes, the updater's own name (update.json's asset)
 STUB_INSTALLER = b"MZ\x90\x00stub-installer-\xe3\x81\x99\xe3\x82\x89" * 8
@@ -41,7 +44,7 @@ def _old_module(tag, path, name, monkeypatch):
     except (OSError, subprocess.SubprocessError):
         pytest.skip("git is not available")
     if out.returncode != 0:
-        pytest.skip(f"{tag} is not in this clone")
+        pytest.skip(f"{tag} is not in this clone: --local-only runs it ({LOCAL_ONLY})")
     module = types.ModuleType(name)
     module.__file__ = os.path.join(PROJECT, path)
     monkeypatch.setitem(sys.modules, name, module)

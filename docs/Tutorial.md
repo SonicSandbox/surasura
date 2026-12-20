@@ -77,8 +77,28 @@
     drills on your most frequent mistakes, then a task.
   - Ask "how am I doing?": your top mistakes, how many right each week, days in a row and a level per skill,
     from your kept rounds. Tell it your level, your interests and the language to explain in: it keeps them.
+  - *Set up Piyo* asks your name, your level now and the one you aim at, by when, minutes a day and why you
+    learn, then writes a plan with you. *Learn with Piyo* (or just "let's practise") starts your day: your streak,
+    reviews due, then a suggested order — reviews, a workout on your mistakes, a story with today's Anki words, a
+    listening round of them.
+  - *review*: your own mistakes come back. A missed pattern or grammar point ("は vs が", "〜てしまう") is
+    scheduled with FSRS-7 and comes back as a fresh exercise when it is due — never a word: Anki has those.
+  - A round's end keeps a session file (practice/sessions/) with its mistakes, strengths and what to work on next;
+    the next round builds on it. Achievements, minutes against your goal and a trend per skill show in "how am I
+    doing?". Piyo backs up its files every day (practice/backups/).
+  - *dictation*: Surasura's voices read a short line per word; you type what you hear, and what you mishear
+    comes back as a review. "How am I doing?" also says whether you're on track for your own plan (and how many
+    minutes a day would catch up), and which words you keep missing — to look at in Anki; Piyo never changes your
+    cards. Each Monday last week's report is written to practice/sessions/week-….md.
+  - Claude Code: the setup's two extra commands add Piyo's commands and hooks to Piyo's folder (practice/) only:
+    open Claude Code there to practise. /piyo:learn opens your day (streak,
+    reviews due, focus, level → target, and a menu: writing, conversation, words, reading, listening, review,
+    surprise me); /piyo:writing, /piyo:speaking, /piyo:vocab, /piyo:reading, /piyo:review, /piyo:listening,
+    /piyo:progress and /piyo:setup go straight to one. The hooks: your day when a session starts, a guard that
+    stops a drill showing its own answer, and Piyo's files changed only through its tools.
   - Every answer gets the same feedback: ✅ what was right, each mistake and why, the corrected sentence, a score
-    out of 10 and 🔴 / 🟡 / 🟢.
+    out of 10 and 🔴 / 🟡 / 🟢. After a 🔴 you type the right version once; every few answers the next ones get
+    easier or harder. A finished round closes with its minutes, answers right, what went well and next time.
 - **Report a problem** (the bug icon, top right): **Send report** shows exactly what goes, your Windows name taken
   out, then sends it to Sonic; **Make a zip instead** keeps it on your PC.
 - Questions: [FAQ](Surasura%20FAQ.md) · [How Parsing Works](How%20Parsing%20Works.md) ·

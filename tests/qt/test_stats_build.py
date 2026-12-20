@@ -81,8 +81,11 @@ def test_the_grid_places_a_batch_and_fills_in_as_the_scroll_nears_its_end(qapp):
     assert grid.cell_at(type(rect.topLeft())(-5, -5)) is None, "off every cell: none"
     rect, index, _h = grid.items[-1]
     assert grid.cell_at(rect.center()) is grid.cells[index], "the last cell placed is found too (the bisect's end)"
+    grid.set_cells(_cells(SHOWN * 2 + 7)[SHOWN:])                   # another level's words: a cell repainted alone
+    keys = {grid.cells[i].key for _r, i, _h in grid.items if i is not None}   # is found by its key among these only
+    assert set(grid._at) == keys and all(grid.cells[grid.items[k][1]].key == key for key, k in grid._at.items())
     grid.set_cells([])
-    assert grid.height() == 0 and grid.items == []
+    assert grid.height() == 0 and grid.items == [] and grid._at == {}
 
 
 def test_a_bars_known_share_is_the_figure_at_its_end(qapp):
@@ -199,6 +202,10 @@ def test_the_grammar_list_is_one_view_of_painted_rows_each_one_height(main, libr
     off = lst.row_rect(1)
     QTest.mouseClick(lst.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(off.left() + 4, off.center().y()))
     assert got == [points[1].id], "a click off every ✓ marks nothing"
+    unlocks = next(rect for rect, kind, words in lst.delegate.hits[1]
+                   if kind == "tip" and words == strings.JLPT_UNLOCKS_TIP)
+    QTest.mouseClick(lst.viewport(), Qt.MouseButton.LeftButton, pos=unlocks.center().toPoint())
+    assert got == [points[1].id], "a click on a part with a hover's words (what it unlocks) marks nothing"
     lst.setCurrentIndex(lst.rows_model.index(2))
     QTest.keyClick(lst, Qt.Key.Key_Space)
     assert got == [points[1].id, points[2].id], "Space on the current row"

@@ -395,7 +395,11 @@ def route(writer, settings, start, runs=None, kept=None):
     `runs`: the links running (`LinkRuns`, shared with `watched_route`). An automatic add of a video in Removed
     (`removed`) runs nothing: {"queued": 0, "removed": true}. While YouTube's bot-check hold runs (and no page
     captions came), the links are kept (`kept`: `held.Held`, the window's by default) and go by themselves once it
-    ends: {"queued": n, "held": true} (FRICTION-UKAI) — the same checks then (`again`), one run."""
+    ends: {"queued": n, "held": true} (FRICTION-UKAI) — the same checks then (`again`), one run. **Captions always win
+    over a kept link** (UKAI-STALE): a held video's page captions are taken as any captions are (no download) and its
+    kept links dropped, as it was kept (`held.Held.auto_of`: his Send stays his, Ukai's add stays Ukai's); a link with
+    no captions in the hold for a video in already or landing now is {"queued": 0, "in": true}, never kept; a kept link
+    whose video came in meanwhile is dropped at the hold's end, never run."""
     from app import door
     from modules.ukai import captions as page, held as holding
     runs = LinkRuns() if runs is None else runs
@@ -421,6 +425,8 @@ def route(writer, settings, start, runs=None, kept=None):
         if caps is not None and present(held, video, caps):     # in already (or waiting to be heard): nothing written
             return {"queued": 0, "added": 0, "in": True}
         if caps is None and hold_words() is not None:   # the bot-check hold: kept, and run by itself once it ends
+            if video is not None and came_in(runs, held, video):     # in by its captions (UKAI-STALE): never kept
+                return {"queued": 0, "in": True}
             if not kept.keep(urls, auto, held.language):
                 raise door.RouteError("Surasura is busy: try again later", "busy", 503)
             kept.arm()
@@ -439,6 +445,8 @@ def route(writer, settings, start, runs=None, kept=None):
         except BaseException:
             runs.release(urls)
             raise
+        if caps is not None and not kept.drop(video, held.language):     # (its kept links: the captions won)
+            _note(f"youtube {video}: in by its captions, its kept link not dropped (the hold's end drops it)")
         if caps is not None:                        # (`queued` too: an add is an add, whichever way it comes)
             return dict({"queued": 1, "added": 0 if caps["hear"] else 1, "from": "captions", "asr": caps["asr"]},
                         **({"hear": True} if caps["hear"] else {}))
@@ -454,9 +462,13 @@ def route(writer, settings, start, runs=None, kept=None):
         values = settings()
         for entry in kept.take(held.language):
             urls, auto = entry["urls"], entry.get("auto") is True
+            video = watch_id(urls[0]) if len(urls) == 1 else None
+            if video is not None and came_in(runs, held, video):
+                _note(f"youtube {video}: kept through the hold, in by its captions meanwhile (not run)")
+                continue
             try:
                 refusal(values, auto, None)
-                go(urls, auto, watch_id(urls[0]) if len(urls) == 1 else None, None, values, held)
+                go(urls, auto, video, None, values, held)
             except door.RouteError as e:
                 _note(f"youtube {','.join(urls)[:200]}: kept through the hold, not run ({e})")
             except Exception as e:                  # (never the timer's end: the rest still go)
@@ -478,6 +490,9 @@ def route(writer, settings, start, runs=None, kept=None):
             caps = page.of(body, video)
         except Bad as e:
             raise door.RouteError(str(e), "body", 400) from None
+        if caps is not None:                        # a held video's captions: as it was kept (his Send stays his)
+            was = kept.auto_of(video, caps["language"])
+            auto = auto if was is None else was
         call.note = ("auto · " if auto else "") + ("captions · " if caps else "") + "videos " \
             + ",".join(watch_id(url) or "list" for url in urls[:5]) \
             + (f" +{len(urls) - 5}" if len(urls) > 5 else "")      # (the log line's: video ids only)
@@ -515,16 +530,27 @@ def hears(values):
     return values.get(hearing.SETTING, True) is True and values.get(RISK_KEY) is True and hold_words() is None
 
 
-def present(held, video, caps):
+def came_in(runs, held, video):
+    """Whether `video` is in `held`'s library or landing now (`runs`: its run, or its grace after) — a link of it in
+    YouTube's hold is then never kept, nor run at the hold's end (UKAI-STALE). A store that can't be read: not (kept,
+    as before: the hold's end looks again)."""
+    try:
+        return runs.running(video) or present(held, video)
+    except Exception:                               # (busy, or no store to ask: can't tell — kept, never lost)
+        return False
+
+
+def present(held, video, caps=None):
     """Whether `video` is in `held`'s library already — its item (`stats.item_of`: its file's `[<id>]`, wherever it
-    was moved), its file where the captions would be written, or waiting to be heard (`hearing.waiting_ids`): page
-    captions write nothing then. Raises door.RouteError 503 *busy* when the store can't be read now."""
+    was moved), its file where the captions would be written (`caps`), or waiting to be heard (`hearing.waiting_ids`):
+    page captions write nothing then, and a link in the hold is not kept. Never a link kept through the hold
+    (`held.json`: not in yet). Raises door.RouteError 503 *busy* when the store can't be read now."""
     from app import door
     from modules.ukai import captions as page, stats
     data_dir = getattr(held.opener, "data_dir", None)
     if data_dir is None:
         raise door.RouteError(NO_LIBRARY, "busy", 503)
-    if os.path.exists(page.place(data_dir, caps)):
+    if caps is not None and os.path.exists(page.place(data_dir, caps)):
         return True
     try:
         from modules.youtube_downloader import hearing

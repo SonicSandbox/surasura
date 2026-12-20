@@ -12,7 +12,9 @@ has checked the address, the extension's Origin and the paired token before a ro
   *Download covers* is on (Ukai fetches the show's artwork only then, U7). Its CONTRACT.md's v1 shape, plus `door`,
   `covers` and **Surasura's say** on Ukai's options (UKAI-YT-AUTO; CONTRACT.md § *Surasura's say*): true / false from
   Settings › Connections › Ukai, null when it is left to Ukai's own box (`SAYS`) — what a Ukai before v6 reads; since
-  v6 also `settings`, the three options with each one's last change time (`say.py`).
+  v6 also `settings`, the three options with each one's last change time (`say.py`); and `ukai_build` (UKAI-STALE):
+  the version of the Ukai this Surasura put in the learner's folder (`ukai_setup.installed_version`, stamped per
+  vendoring), or null — a browser still running an older Ukai reloads it once (Ukai's `src/build.js`).
 - `POST /v1/settings` (paired; UKAI-SYNC-2WAY, contract 6) -> {"settings"}: Ukai's own change of an option, kept
   when it is newer than Surasura's (`say.py`): the options are the same on both sides, the last change winning.
   `GET /v1/jobs` and `GET /v1/stats/…` carry `settings` too: requests Ukai already makes bring Surasura's change.
@@ -62,6 +64,7 @@ without this folder — Ukai's class is then never built and nothing listens for
 Surasura can decide (`SAYS`) and the short watch's minutes (`ukai_short_watch_minutes`), all in settings.json.
 """
 import os
+import re
 import sqlite3
 import threading
 
@@ -81,6 +84,7 @@ CONTRACT = 12                   # Ukai's CONTRACT.md: v1, the subtitle; v2, the 
                                 # Send's `held`, the score's kind `held`, the stats' `pending` "held", `tier`,
                                 # `since`; the subtitle's `tier`) and ✓ Known from the popup's words (POST
                                 # /v1/words/mark, /v1/words/undo: the journey page's own `word_marks` routes)
+BUILD = re.compile(r"\d{1,5}(\.\d{1,5}){0,3}\Z")    # hello's `ukai_build`: a manifest version, nothing else (UKAI-STALE)
 SAYS = {"auto_record": "ukai_auto_record", "youtube_add": "ukai_youtube_add"}   # hello's field: its setting
 SAY = {"on": True, "off": False}        # a setting's value -> hello's say; anything else ("ukai") -> None
 GONE = "that job or line doesn't wait for a clip"
@@ -149,7 +153,16 @@ def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=Non
             got = held.get(key)
             answer[field] = SAY.get(got) if isinstance(got, str) else None
         answer["settings"] = say.view(held)     # v6: both ways, the last change winning (`say.py`)
+        answer["ukai_build"] = ukai_build()     # UKAI-STALE: the build in the learner's folder (a stale worker reloads)
         return answer
+
+    def ukai_build():
+        try:
+            from app.services import ukai_setup
+            got = ukai_setup.installed_version()
+        except Exception:
+            return None
+        return got if isinstance(got, str) and BUILD.match(got) else None
 
     def online_subtitle(call):
         try:

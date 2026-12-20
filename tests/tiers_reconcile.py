@@ -56,6 +56,8 @@ def counting():
 
     def started(self):
         site = getattr(self, "_surasura_made_at", None)
+        if site is not None and site[1].endswith(".__init__") and (site[0], site[1][:-9]) in LISTED:
+            site = None                             # (a class of Thread's: the scan names its class)
         if site is not None and not hasattr(self, "surasura_dispatch") and site not in LISTED \
                 and site[0] != "app/services/window_idle.py":
             window_idle.violation(f"thread {self.name!r} started with no tier: made at {site[0]}:{site[1]}, "

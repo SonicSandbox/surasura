@@ -164,14 +164,15 @@ def let_go_of_holds_left():
 # and fails only with SURASURA_TIERS_OPEN=fail until that survey shows which are real (a call still running as its
 # test ends would be a flake; HIER-DECLARE s2). The registry's own jobs end with their test's registry: never listed.
 # A test that breaks one on purpose takes it (`take_violations`).
-os.environ.setdefault("SURASURA_TIERS_STRICT", "1")
+os.environ.setdefault("SURASURA_TIERS_STRICT", str(os.getpid()))   # (this process only: `window_idle.strict`)
+_TIERS_LATE = []        # violations a thread of an earlier test kept after its end: the run fails for them, at its end
 
 
 @pytest.fixture(autouse=True)
 def _tiers_strict(request):
     from app.services import window_idle
     from tests import tiers_reconcile
-    window_idle.take_violations()
+    _TIERS_LATE.extend(window_idle.take_violations())      # (never the next test's: whose they were is unknown)
     window_idle.open_dispatches()
     with tiers_reconcile.counting():
         yield
@@ -180,9 +181,13 @@ def _tiers_strict(request):
     if not os.environ.get("SURASURA_TIERS_SURVEY") and os.environ.get("SURASURA_TIERS_OPEN") != "fail":
         left = []
     survey = os.environ.get("SURASURA_TIERS_SURVEY")     # (a whole run's list, written down instead of failed: K6's)
+    if not survey:
+        window_idle.take_slow()                             # (kept for a survey only: never grown run-long)
     if survey:
         with open(survey, "a", encoding="utf-8") as f:
             f.writelines(f"violation\t{request.node.nodeid}\t{site}\t{what}\n" for what, site, _thread in broke)
+            f.writelines(f"slow\t{request.node.nodeid}\t{site}\t{what}\n"
+                         for what, site, _thread in window_idle.take_slow())
             f.writelines(f"open\t{request.node.nodeid}\t{r['site']}\t{r['queue']}\n" for r in left)
         broke, left = [], []
     if broke or left:
@@ -488,6 +493,11 @@ _TIMES = {"path": os.environ.get("SURASURA_TEST_TIMES"), "files": {}}
 
 def pytest_sessionfinish(session, exitstatus):
     session_finish_guards(session)
+    if _TIERS_LATE:                 # (the interaction hierarchy: a violation kept after its test ended — the run fails)
+        print("\nthe interaction hierarchy's declarations broken after their test ended (tests/conftest.py):\n"
+              + "\n".join(f"  {what} - at {site} (thread {thread})" for what, site, thread in _TIERS_LATE),
+              file=sys.stderr)
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
     if not _TIMES["path"]:
         return
     try:

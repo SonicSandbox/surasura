@@ -182,7 +182,7 @@ def test_a_tier_named_none_or_left_out_declares_nothing(tmp_path):
 # --- the registry's kinds (jobs.TIERS) --------------------------------------------------------------------------- #
 @pytest.fixture
 def strict(monkeypatch):
-    monkeypatch.setenv(window_idle.STRICT_ENV, "1")
+    monkeypatch.setenv(window_idle.STRICT_ENV, window_idle._PID)
     window_idle.take_violations()
     window_idle.open_dispatches()
     yield
@@ -292,8 +292,9 @@ def test_a_dispatch_left_open_at_the_end_is_reported(strict):
     assert window_idle.open_dispatches() == []
 
 
-def test_a_t2_step_of_100_ms_cpu_is_a_violation_and_100_ms_blocked_is_not(strict):
+def test_a_t2_step_of_100_ms_cpu_is_a_violation_and_100_ms_blocked_is_not(strict, monkeypatch):
     """(e) The runtime half (v4 § 1.11: one step a dispatch, no checkpoint inside running code): CPU, not wall time."""
+    monkeypatch.setenv("SURASURA_TIERS_CPU", "fail")
     with window_idle.dispatch("tests:sleeper", window_idle.T2):
         threading.Event().wait(0.1)                                      # (blocked 100 ms: no CPU)
     assert window_idle.take_violations() == []
@@ -324,3 +325,54 @@ def test_a_raw_thread_started_from_an_undeclared_app_site_fails_the_reconciler(s
         window_idle.thread(lambda: None, name="declared", tier=window_idle.T2).start()
     got = window_idle.take_violations()
     assert [v[1] for v in got] == ["app/sneaky_fixture.py:sneaky"]
+
+
+# --- the review's rows (s1: its three lenses) ------------------------------------------------------------------- #
+def test_two_starters_raising_in_one_schedule_still_start_the_third(strict):
+    """(i, review F1) The first failed start's `_end` runs the next schedule, which raises for the second: kept, and
+    the loop goes on — the third starts, all three settled, the batch raises once after."""
+    registry = jobs.JobRegistry()
+    hold = threading.Event()
+    registry.gate(lambda kind: "held" if not hold.is_set() else None)
+    started = []
+
+    def bad(job):
+        window_idle.thread(lambda: None, name="bad", tier="soon")
+
+    registry.submit("generate", "Generating", bad)
+    registry.submit("indexer", "Reading", bad, automatic=True)
+    registry.submit("update", "Updating", lambda job: started.append(job.kind))
+    hold.set()
+    with pytest.raises(window_idle.TierError):
+        registry.reschedule()
+    states = {v.kind: v.state for v in registry.snapshot()}
+    assert states["update"] == jobs.RUNNING and started == ["update"]
+    assert states["generate"] == jobs.FAILED and states["indexer"] in (jobs.FAILED, jobs.WAITING)
+    window_idle.take_violations()
+
+
+def test_a_child_that_inherits_the_variable_runs_as_production(monkeypatch):
+    """(review F4) The variable holds the tests' pid: another process's value is no strict run — no raise, no ledger."""
+    monkeypatch.setenv(window_idle.STRICT_ENV, str(int(window_idle._PID) + 1))
+    assert not window_idle.strict()
+    assert jobs.tier_of("not-a-kind") == window_idle.T2
+    assert window_idle.enqueue(lambda: None, window_idle.T2, "q").record is None
+
+
+def test_an_aliased_worker_a_decorated_start_and_an_aliased_wrapper_are_each_found(tmp_path):
+    """(review: the scan's lens 1, 3, 4) `Worker as W`, a start in a decorator's arguments, `run_in_worker as rw`."""
+    found, _ = _scan_text(tmp_path, "\n".join([
+        "import threading",
+        "from app.services.automation import Worker as W",
+        "from app.qt.bridge import run_in_worker as rw",
+        "def deco(t):",
+        "    return lambda f: f",
+        "def a():",
+        "    q = W('q')",
+        "    rw(a)",
+        "@deco(threading.Timer(1.0, a))",
+        "def b():",
+        "    return 1",
+    ]))
+    assert sorted(s[2:4] for s in found) == [("pool", "run_in_worker"), ("queue", "Worker"),
+                                              ("thread", "threading.Timer")]

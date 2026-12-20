@@ -123,6 +123,8 @@ def _classify(call, aliases):
     f = call.func
     dotted = _dotted(f, aliases)
     last = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else None
+    if isinstance(f, ast.Name) and dotted and dotted != last:
+        last = dotted.rsplit(".", 1)[-1]            # (`from … import run_in_worker as rw`: its own name)
     if dotted in THREADS:
         target = _kw(call, "target") if dotted.endswith("Thread") else \
             (call.args[1] if len(call.args) > 1 else _kw(call, "function"))
@@ -165,7 +167,8 @@ def scan(rel, root=ROOT):
     aliases = _aliases(tree)
     # A statement whose lines name no start (nor a name an import bound to one: `T` for `Thread as T`) holds none:
     # its subtree is skipped — one prefix-sum look a statement (the walk of every node took 5 s, this 1).
-    local = sorted(n for n, v in aliases.items() if _START_MODULES.search(v) and not _MAY_START.search(n))
+    local = sorted(n for n, v in aliases.items() if (_START_MODULES.search(v) or _MAY_START.search(v.rsplit(".", 1)[-1]))
+                   and not _MAY_START.search(n))
     may = re.compile(_MAY_START.pattern + "".join(rf"|\b{re.escape(n)}\b" for n in local))
     starts = [0] + [m.end() for m in re.finditer("\n", text)]
     hit = [0] * (len(starts) + 1)
@@ -177,7 +180,9 @@ def scan(rel, root=ROOT):
 
     def visit(node, owner):
         for child in ast.iter_child_nodes(node):
-            if isinstance(child, ast.stmt) and not hits[child.end_lineno] - hits[child.lineno - 1]:
+            first = min([child.lineno, *(d.lineno for d in getattr(child, "decorator_list", ()))]) \
+                if isinstance(child, ast.stmt) else 0
+            if isinstance(child, ast.stmt) and not hits[child.end_lineno] - hits[first - 1]:
                 continue
             name = owner
             if isinstance(child, ast.ClassDef):

@@ -106,7 +106,7 @@ class Worker:
 
     def put(self, call, *args):
         """Queue `call(*args)`. False once closed."""
-        d = window_idle.enqueue(window_idle.site_of(call), self.tier, self.name)
+        d = window_idle.enqueue(call, self.tier, self.name)
         with self._lock:
             if self._closed:
                 window_idle.settle(d, "rejected")

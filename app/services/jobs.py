@@ -438,7 +438,10 @@ class JobRegistry:
             except Exception as e:                    # a start that fails is a failed job, never a stuck one
                 if isinstance(e, TierError):
                     faults.append(e)
-                self._end(job, FAILED, f"couldn't start: {e}")
+                try:
+                    self._end(job, FAILED, f"couldn't start: {e}")
+                except TierError as nested:           # (strict: the next schedule's own raise — kept, the loop goes on)
+                    faults.append(nested)
         if faults and window_idle.strict():
             raise faults[0]                           # (every job settled first: the rest of the batch started, M9)
 

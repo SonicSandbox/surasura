@@ -526,7 +526,7 @@ def stay_after(request, idle_seconds):
     asked = request.get("idle")
     if isinstance(asked, bool) or not isinstance(asked, (int, float)) or not asked == asked:
         return idle_seconds                         # (a bool, a string, NaN: its own minutes)
-    return max(idle_seconds, min(float(asked), WARM_CAP_S))
+    return max(idle_seconds, float(min(asked, WARM_CAP_S)))    # (capped before float: a huge int never overflows)
 
 
 def main(argv=None, before_exit=None):

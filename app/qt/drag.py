@@ -2646,6 +2646,7 @@ class DragController(QObject):
                         if m[1] is label:
                             m[1] = undo
                 if self._undo_to_writer(change, label=undo) is None:
+                    _tray_undo(self.win, change, "refused")     # HIER-P1: its rows leave again
                     if back is not None:
                         self._anki_landed(back)
                     elif undo is not None:

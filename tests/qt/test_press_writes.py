@@ -202,7 +202,7 @@ def test_a_folder_copied_in_turns_the_bars_arc_before_its_walk_starts(world, tmp
     folder.mkdir()
     monkeypatch.setattr(win, "looks", None, raising=False)            # no looks (a 2.x library): copied in
     handed = []
-    monkeypatch.setattr(qpress.bridge, "run_in_worker", lambda fn, *a, then=None, failed=None, pool=None:
+    monkeypatch.setattr(qpress.bridge, "run_in_worker", lambda fn, *a, then=None, failed=None, pool=None, pressed=False:
                         handed.append((fn, win.bar_arc.isVisible(), then)))
     win.adder.read_folder(str(folder))
     assert handed and handed[0][0] is add_menu.walk_folder and handed[0][1] is True
@@ -214,7 +214,7 @@ def test_the_paste_cards_add_says_adding_in_the_bar_before_its_file_is_written_u
     _seed, win, writer = world()
     paints, before = _bar(win)
     handed = []
-    monkeypatch.setattr(qpress.bridge, "run_in_worker", lambda fn, *a, then=None, failed=None, pool=None:
+    monkeypatch.setattr(qpress.bridge, "run_in_worker", lambda fn, *a, then=None, failed=None, pool=None, pressed=False:
                         handed.append((fn, a, win.bar_line.full(), paints.n - before, then)))
     title, text = "台所の会話", "朝ごはんは何にする？\n昨日の味噌汁が残ってるよ。\n"
     win.adder._pasted(title, text)

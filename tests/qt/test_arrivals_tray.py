@@ -151,6 +151,27 @@ def test_two_picked_rows_leave_together_at_the_press_and_one_undo_brings_both_ba
     assert tray.keys() == order
 
 
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_every_row_picked_and_undone_comes_back_in_its_groups_and_places(world, language):
+    # why: a mass Undo (every row of every group, so each group is gone with its rows) is put back one group at a
+    # time (the vet's L2: one rebuild per group, never one per row) — the groups and their rows in their old order.
+    seed, win, writer = world(language)
+    tray = tray_of(win)
+    shown = lambda: ([g.kind for g in tray.groups], [a.key for g in tray.groups for a in g.rows])   # noqa: E731
+    before = shown()
+    assert len(before[0]) >= 1 and len(before[1]) >= 3
+    tray.act_many([a for g in tray.groups for a in g.rows], "goal")
+    assert shown() == ([], [])
+    assert _settled(win, writer)
+    settle()
+    _undo_button(win).click()
+    assert shown() == before                             # at the Undo's press, before the store's view
+    assert wait_until(lambda: calls(writer, "undo"), 3)
+    assert wait_until(lambda: not tray._back, 5)
+    settle()
+    assert shown() == before
+
+
 def test_the_tray_emptied_by_a_press_closes_in_that_press(world):
     # why: A2 #32 — placing the last closes the tray; it no longer waits for the store's view to say so.
     seed, win, writer = world()
@@ -243,6 +264,82 @@ def test_an_undo_asked_before_the_save_keeps_the_row_and_never_takes_it_out_agai
     assert wait_until(lambda: not tray._back and not tray._skips and not win.moves.tickets, 5)
     settle()
     assert tray.keys() == order and not any(seen), seen
+
+
+def test_an_undo_asked_before_the_save_and_refused_at_it_takes_the_row_out_again(world):
+    # why: the Undo pressed while the move waited puts the row back at once; the move then saves and the store
+    # refuses its undo (`_saved`'s deferred undo) — the move stands, so the row leaves again at once, never only
+    # after BACK_S (the review's finding: that refusal told the tray nothing).
+    seed, win, writer = world("zh")
+    tray = tray_of(win)
+    row = tray_rows(win)[1]
+    order = tray.keys()
+    writer.stuck = True
+    tray.act(row.arrival, "soon")
+    _undo_button(win).click()
+    assert tray.keys() == order
+    writer.refuse_undo = True
+    writer.free()
+    assert wait_until(lambda: len(writer.saved) == 1, 5)
+    assert wait_until(lambda: not tray._back and row.key not in tray.keys(), 3)
+
+
+def test_a_skips_undo_lets_go_of_saved_skips_only_never_a_tray_moves_rows(world):
+    # why: `skips_undone` (a skip's Ctrl+Z, which tells no skip's own ticket) hands every saved skip's rows to the
+    # store's view; a tray move's saved rows are its own ticket's (`leaves`) and stay out until the store's view
+    # drops them — else they blink back while that view lags.
+    seed, win, writer = world()
+    tray = tray_of(win)
+    row = tray_rows(win)[0]
+    writer.stuck = True
+    tray.act(row.arrival, "goal")
+    (entry,) = tray._skips.values()
+    entry[1] = True                                      # (saved, the store's view still holding it)
+    tray.skips_undone()
+    assert row.key not in tray.keys() and tray._skips
+    writer.free()
+
+
+def test_an_undo_after_a_library_switch_never_paints_the_old_librarys_row(world):
+    # why: the rows an Undo puts back are stamped with the library they were taken from at the press — an Undo
+    # that comes once the window shows another library paints nothing in it (item ids repeat across libraries).
+    seed, win, writer = world()
+    tray = tray_of(win)
+    row = tray_rows(win)[1]
+    writer.stuck = True
+    tray.act(row.arrival, "goal")
+    win.language = "zh"                                   # (switched while the move waited)
+    try:
+        _undo_button(win).click()
+        assert row.key not in tray.keys()
+    finally:
+        win.language = "ja"
+        writer.free()
+
+
+def test_a_newer_undo_never_pushes_an_older_undos_let_go_back(world, monkeypatch):
+    # why: one timer serves every Undo waiting — armed for the soonest one's BACK_S, so an older Undo whose undo
+    # never landed lets go on time even after a newer Undo was pressed.
+    from app.qt import arrivals
+    monkeypatch.setattr(arrivals, "BACK_S", 1.0)
+    seed, win, writer = world()
+    tray = tray_of(win)
+    a, b = tray_rows(win)[0], tray_rows(win)[1]
+    tray.act(a.arrival, "soon")
+    assert _settled(win, writer)
+    settle()
+    tray.act(b.arrival, "soon")
+    assert _settled(win, writer, 2)
+    settle()
+    tray.undo_moved(writer.saved[0], "asked")           # (Ctrl+Z's ask; its undo never lands)
+    import time
+    time.sleep(0.6)
+    tray.undo_moved(writer.saved[1], "asked")
+    assert a.key in tray.keys() and b.key in tray.keys()
+    began = time.monotonic()
+    assert wait_until(lambda: a.key not in tray.keys(), 3)
+    assert time.monotonic() - began < 0.9 and b.key in tray.keys()       # (a's own second, not b's)
+    assert wait_until(lambda: b.key not in tray.keys(), 3)
 
 
 def test_ctrl_z_after_the_save_puts_the_row_back_at_its_press(world):

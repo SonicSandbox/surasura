@@ -1143,6 +1143,7 @@ def test_a_requests_stay_is_read_only_when_longer_than_its_own_and_sane():
         assert w.stay_after({"op": "warm", "idle": bad}, 120) == 120, bad
     assert w.stay_after({"op": "warm", "idle": float("inf")}, 120) == w.WARM_CAP_S
     assert w.stay_after({"op": "warm", "idle": 10 ** 9}, 120) == w.WARM_CAP_S
+    assert w.stay_after({"op": "warm", "idle": 10 ** 400}, 120) == w.WARM_CAP_S    # (no float overflow)
 
 
 def test_a_request_asking_a_longer_stay_keeps_the_real_worker_past_its_idle_minutes(library):
@@ -1191,6 +1192,43 @@ def test_while_ukai_is_in_use_each_request_carries_its_stay_and_a_live_worker_is
         warm = client._pending                          # (the ping's answer goes nowhere: `_nothing`)
         assert _until(lambda: not warm, 10), "the warm request was answered though every turn is held"
         assert turns == []
+    finally:
+        client.stop()
+        registry.quit(timeout=30)
+
+
+_ENDS_AT_WARM = r"""
+import json, os, sys
+with open(os.environ["HIER_P1_STARTS"], "a", encoding="utf-8") as f:
+    f.write("start\n")
+for line in sys.stdin.buffer:
+    request = json.loads(line)
+    if request["op"] == "warm":
+        sys.exit(0)                                     # (its idle minutes ran out just as the warm came)
+    sys.stdout.buffer.write((json.dumps({"id": request["id"], "op": request["op"]}) + "\n").encode())
+    sys.stdout.buffer.flush()
+"""
+
+
+def test_a_warm_the_ending_worker_never_answered_starts_no_worker(tmp_path, monkeypatch):
+    """A `warm` written as the worker's idle minutes ran out (it ended, exit 0, unanswered): never sent again to a new
+    worker — `keep_warm` starts none, and a retry would start one for nothing (the review's finding)."""
+    from app.services import arrivals as client_module, jobs
+    starts = tmp_path / "starts.txt"
+    monkeypatch.setenv("HIER_P1_STARTS", str(starts))
+    registry = jobs.JobRegistry()
+    client = client_module.ArrivalsWorker(registry, "ja", command=[sys.executable, "-c", _ENDS_AT_WARM])
+    got = queue.Queue()
+    try:
+        client.stats(callback=got.put)
+        assert got.get(timeout=30)["op"] == "stats"
+        assert _until(lambda: client.running, 10)
+        client._stay_ends = time.monotonic() + 10       # (its stay nearly out: the ping is due)
+        assert client.keep_warm() is True
+        assert _until(lambda: not client.running, 10)
+        time.sleep(0.5)
+        assert not client.running and not client._pending
+        assert starts.read_text(encoding="utf-8").count("start") == 1
     finally:
         client.stop()
         registry.quit(timeout=30)

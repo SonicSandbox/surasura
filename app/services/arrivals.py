@@ -136,7 +136,7 @@ class ArrivalsWorker:
             if due:
                 self._stay_ends = now + WARM_S      # (one ping per half stay, however often the door is asked)
         if due:
-            self._ask({"op": "warm"}, _nothing)
+            self._ask({"op": "warm"}, _nothing, start=False)
         return due
 
     def stop(self):
@@ -155,7 +155,7 @@ class ArrivalsWorker:
             return self._proc is not None
 
     # --- inside ----------------------------------------------------------------------------------------------------- #
-    def _ask(self, request, callback, pressed=False):
+    def _ask(self, request, callback, pressed=False, start=True):
         with self._lock:
             rid = next(self._ids)
             closed = self._closed
@@ -173,7 +173,8 @@ class ArrivalsWorker:
         if closed:
             self._deliver(callback, {"id": rid, "op": request.get("op"), "error": "the arrivals worker was stopped"})
             return rid
-        self._ensure()
+        if start:
+            self._ensure()                  # (`start` False, a `warm`: it rides with the next worker's start, if any)
         return rid
 
     def _ensure(self):
@@ -327,6 +328,9 @@ class ArrivalsWorker:
             self._job = None
             self._stay_ends = 0.0
             stopping = self._closed or job.cancelled
+            warms = [rid for rid, e in self._pending.items() if e[0].get("op") == "warm"]
+            for rid in warms:               # HIER-P1: a stay asked of the worker that ended — none started for it
+                self._pending.pop(rid, None)
             lost = [rid for rid in sorted(sent) if rid in self._pending]
             retry = []
             for rid in lost:

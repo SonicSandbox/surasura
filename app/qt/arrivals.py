@@ -1705,14 +1705,19 @@ class ArrivalsTray(motion.Overlay):
                 out.append(g._replace(rows=rows, keys=tuple(map(_KEY, rows))))
         if back:
             changed = True
-            for pos, kind, at, a, g in sorted(back, key=lambda r: (r[0], r[2])):
-                k = next((n for n, x in enumerate(out) if x.kind == kind), None)
-                if k is None:                    # (its group gone with it: back in its old place)
-                    out.insert(min(pos, len(out)), g._replace(rows=(a,), keys=(a.key,)))
-                    continue
+            kinds = {x.kind: n for n, x in enumerate(out)}
+            into, lost = {}, {}
+            for r in sorted(back, key=lambda r: (r[0], r[2])):      # (old places, ascending: each lands where it was)
+                (into.setdefault(kinds[r[1]], []) if r[1] in kinds else lost.setdefault(r[1], [])).append(r)
+            for k, rs in into.items():           # (one rebuild per group, however many rows come back: a mass Undo)
                 rows = list(out[k].rows)
-                rows.insert(min(at, len(rows)), a)
+                for _pos, _kind, at, a, _g in rs:
+                    rows.insert(min(at, len(rows)), a)
                 out[k] = out[k]._replace(rows=tuple(rows), keys=tuple(map(_KEY, rows)))
+            for rs in lost.values():             # (its group gone with it: back in its old place)
+                pos, g = rs[0][0], rs[0][4]
+                rows = tuple(r[3] for r in rs)
+                out.insert(min(pos, len(out)), g._replace(rows=rows, keys=tuple(map(_KEY, rows))))
         return tuple(out) if changed else groups
 
     def _coming_back(self, groups, gone):
@@ -1720,8 +1725,10 @@ class ArrivalsTray(motion.Overlay):
         `groups` doesn't hold (by its files: the store's new row of them is its own) and no move under way takes."""
         held = {i for g in groups for a in g.rows for i in a.item_ids}
         keys = {a.key for g in groups for a in g.rows}
-        out, seen = [], set()
+        out, seen, language = [], set(), getattr(self.win, "language", None)
         for e in self._back.values():
+            if e[5] != language:
+                continue                         # (taken from another library: `_settle_back` lets it go)
             for r in e[0]:
                 a = r[3]
                 ids = a.item_ids
@@ -1751,6 +1758,7 @@ class ArrivalsTray(motion.Overlay):
         ids = frozenset(ids)
         token = object()
         rows = self._rows_of(ids)
+        language = getattr(self.win, "language", None)     # (its rows are this library's, whenever its Undo comes)
         self._skips[token] = [ids, False, 0, ticket]   # [its ids, saved, the store's views since, its ticket]
         self._leaving()
         if self.open_now() and not any(g.rows for g in self.groups) and not self.kept_out[0]:
@@ -1768,12 +1776,12 @@ class ArrivalsTray(motion.Overlay):
             elif event == "undone":
                 self._skips.pop(token, None)
                 if rows:
-                    self._back_now(token, rows, ticket.change)
+                    self._back_now(token, rows, ticket.change, language)
                 self._leaving(force=True)
             elif event == "saved":
                 change = ticket.change
                 if change is not None and rows:
-                    self._moved_rows[change] = rows
+                    self._moved_rows[change] = (rows, language)
                     while len(self._moved_rows) > MOVED_KEPT:
                         self._moved_rows.popitem(last=False)
                 if token in self._back:
@@ -1784,10 +1792,17 @@ class ArrivalsTray(motion.Overlay):
                     self.groups = self._without_leaving(self._given)
         return told
 
-    def _back_now(self, token, rows, change):
-        """HIER-P1: `rows` painted back now, for the undo of `change` (None: not saved yet — the save names it)."""
-        self._back[token] = [rows, change, False, 0, time.monotonic(), getattr(self.win, "language", None)]
-        self._back_timer.start(int(BACK_S * 1000) + 50)
+    def _back_now(self, token, rows, change, language):
+        """HIER-P1: `rows` painted back now, for the undo of `change` (None: not saved yet — the save names it);
+        `language`: the library they were taken from (another's view never shows them)."""
+        self._back[token] = [rows, change, False, 0, time.monotonic(), language]
+        self._arm_back()
+
+    def _arm_back(self):
+        """HIER-P1: the timer set for the soonest of `_back`'s own `BACK_S` (a newer Undo never pushes an older's back)."""
+        if self._back:
+            left = min(e[4] for e in self._back.values()) + BACK_S - time.monotonic()
+            self._back_timer.start(max(int(left * 1000), 0) + 50)
 
     def undo_moved(self, change, how):
         """HIER-P1 (the drag controller): the undo of `change` — "asked" (Ctrl+Z naming it: a saved tray move's rows
@@ -1797,9 +1812,9 @@ class ArrivalsTray(motion.Overlay):
             return False
         changed = False
         if how == "asked":
-            rows = self._moved_rows.pop(change, None)
-            if rows and not any(e[1] is change for e in self._back.values()):
-                self._back_now(object(), rows, change)
+            kept = self._moved_rows.pop(change, None)
+            if kept and not any(e[1] is change for e in self._back.values()):
+                self._back_now(object(), kept[0], change, kept[1])
                 changed = True
             for token, s in list(self._skips.items()):
                 if len(s) > 3 and s[3].change is change:
@@ -1813,7 +1828,7 @@ class ArrivalsTray(motion.Overlay):
             for e in self._back.values():
                 if e[1] is change:
                     e[2], e[4] = True, time.monotonic()     # (its BACK_S runs again from the landing)
-                    self._back_timer.start(int(BACK_S * 1000) + 50)
+            self._arm_back()
         elif how == "refused":
             for token in [t for t, e in self._back.items() if e[1] is change]:
                 del self._back[token]
@@ -1843,8 +1858,7 @@ class ArrivalsTray(motion.Overlay):
         if not self._back:
             return
         self._settle_back(self._given)
-        if self._back:
-            self._back_timer.start(int(BACK_S * 1000) + 50)
+        self._arm_back()
         self._leaving(force=True)
 
     def _leaving(self, force=False):
@@ -1862,8 +1876,8 @@ class ArrivalsTray(motion.Overlay):
     def skips_undone(self):
         """A skip undone (its toast's Undo or Ctrl+Z, whose own ticket is no skip's — `drag._skips_moved`): every saved
         skip's rows are the store's to show now; a skip still on its way keeps its own out."""
-        if any(s[1] for s in self._skips.values()):
-            self._skips = {t: s for t, s in self._skips.items() if not s[1]}
+        if any(s[1] and len(s) < 4 for s in self._skips.values()):     # (HIER-P1: a tray move's are its own)
+            self._skips = {t: s for t, s in self._skips.items() if not s[1] or len(s) > 3}
             self._leaving()
 
     def _settled(self, groups, view=False):

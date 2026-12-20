@@ -228,7 +228,8 @@ def run_in_worker(fn, *args, then=None, failed=None, pool=None, pressed=False):
     """Run `fn(*args)` on the thread pool; `then(value)` or `failed((exception, traceback))` runs on the GUI thread
     afterwards. Call it on the GUI thread. A failure with no `failed` handler is printed (never raised in the pool).
     A job waits for the window's rest before it starts (`window_idle.wait`) — unless `pressed` (HIER-P1: `press.run`,
-    the work a press waits on, starts at once)."""
+    the work a press waits on, starts at once: on a thread of its own when every one of the pool's is taken, so it
+    never queues behind background jobs already running)."""
     if not _warmed:
         warm_worker_types()                         # (before the pool's first job can look at a Qt enum)
     relay = _Relay()                               # made here, so it lives on the caller's (the GUI) thread
@@ -253,7 +254,13 @@ def run_in_worker(fn, *args, then=None, failed=None, pool=None, pressed=False):
     relay.done.connect(finish)
     relay.failed.connect(finish)
     _pending.add(relay)
-    (pool or QThreadPool.globalInstance()).start(_Job(fn, args, gate, pressed))
+    pool = pool or QThreadPool.globalInstance()
+    job = _Job(fn, args, gate, pressed)
+    if pressed and pool.activeThreadCount() >= pool.maxThreadCount():
+        pool.reserveThread()                        # (one thread past the pool's count, given back as the job ends —
+        pool.startOnReservedThread(job)             # skipping the rest's wait frees no slot a running job holds)
+    else:
+        pool.start(job)
     return relay
 
 

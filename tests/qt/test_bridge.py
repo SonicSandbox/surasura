@@ -357,6 +357,34 @@ def test_a_pressed_pool_job_starts_at_once_while_the_window_is_busy(qapp, monkey
         window_idle.rest()
 
 
+def test_a_pressed_job_never_queues_behind_background_jobs_holding_every_slot(qapp):
+    """HIER-P1 (the adversary's M3): skipping the rest's wait frees no slot — with every thread of the pool taken by
+    background work already running (a Stats gather, a cover decode), a press's job used to wait for one of them to
+    end. It now runs at once on a thread of its own, the pool's count back as it was after; an automatic job still
+    queues. Its runnable lives until it ran (a Python QRunnable collected early would crash the pool)."""
+    import gc
+    from PyQt6.QtCore import QThreadPool
+    from tests.qt.conftest import wait_until
+    pool = QThreadPool()
+    pool.setMaxThreadCount(2)
+    hold = threading.Event()
+    running, pressed, queued = [], [], []
+    try:
+        for n in range(2):                              # (both slots taken by running background work)
+            bridge.run_in_worker(lambda n=n: running.append(n) or hold.wait(10), pool=pool)
+        assert wait_until(lambda: len(running) == 2, 5)
+        bridge.run_in_worker(lambda: "queued", then=queued.append, pool=pool)
+        gc.collect()
+        bridge.run_in_worker(lambda: "朝ごはん", then=pressed.append, pool=pool, pressed=True)
+        gc.collect()
+        assert wait_until(lambda: pressed == ["朝ごはん"], 3)
+        assert queued == []                             # (an automatic job still waits for a slot)
+    finally:
+        hold.set()
+    assert wait_until(lambda: queued == ["queued"], 5)
+    assert pool.waitForDone(5000) and pool.maxThreadCount() == 2 and pool.activeThreadCount() == 0   # (given back)
+
+
 def test_press_run_hands_its_work_to_the_pool_as_a_press(qapp, monkeypatch):
     """`press.run` (every pressed action's one door: ▶'s look, Generate, Open its folder…) asks the pool as a press;
     `run_in_worker` alone stays automatic."""

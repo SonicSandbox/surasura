@@ -881,7 +881,8 @@ WITHDRAWN_STATUS = "WITHDRAWN"
 # carry no mark of his (deleted, out of the decks, Surasura's or Anki's suspension): never asked again
 _FOLLOW_STATE = ("note_terms", "withdraw_pass", "unmarked")
 WITHDRAW_KEPT = "withdrawKept"
-SUSPENDED, SWAPPED, EDITED = "suspended", "swap", "edited"
+SUSPENDED, SWAPPED, EDITED, DELETED = "suspended", "swap", "edited", "deleted"
+_EXISTS_CHUNK = 500             # note ids per `nid:` search (`_marked_in_anki`: a deleted card is one Anki no longer has)
 
 
 def _withdrawn(entry):
@@ -918,9 +919,10 @@ def _note_terms(value):
 
 def _marked_in_anki(url, decks, settings, ids):
     """{note id: why} for those of `ids` (notes no longer counted) the learner marked in Anki: SWAPPED (the review
-    loop's Swap flag, suspended or not: green wins) or SUSPENDED (suspended, no flag; never a card Surasura suspended,
-    a leech, or one carrying Count as known in Anki's signal, `known_signal.carries`). One request; raises AnkiError
-    when Anki couldn't answer one of its searches (then nothing is withdrawn)."""
+    loop's Swap flag, suspended or not: green wins), SUSPENDED (suspended, no flag; never a card Surasura suspended,
+    a leech, or one carrying Count as known in Anki's signal, `known_signal.carries`) or DELETED (a note Anki no longer
+    has; one only out of the decks is kept). One request; raises AnkiError when Anki couldn't answer one of its
+    searches (then nothing is withdrawn)."""
     from app.connect import known_signal, review_loop
     if settings is None:
         from app import settings_manager
@@ -932,6 +934,9 @@ def _marked_in_anki(url, decks, settings, ids):
     terms = known_signal.terms(settings)
     if terms:
         queries.append(f"{scope} {known_signal.carries(terms, settings)}")
+    asked = sorted(set(ids))
+    chunks = [asked[at:at + _EXISTS_CHUNK] for at in range(0, len(asked), _EXISTS_CHUNK)]
+    queries += ["nid:" + ",".join(str(n) for n in chunk) for chunk in chunks]
     replies = list(anki_connect.multi([{"action": "findNotes", "params": {"query": q}} for q in queries], url))
     found = []
     for reply in replies + [None] * (len(queries) - len(replies)):
@@ -941,8 +946,10 @@ def _marked_in_anki(url, decks, settings, ids):
         found.append(set(anki_connect._int_ids(result)))
     swapped = found[0]
     plain = found[1] - swapped - (found[2] if terms else set())
+    exists = set().union(*found[len(found) - len(chunks):]) if chunks else set()
     ids = set(ids)
-    out = {n: SUSPENDED for n in plain & ids}
+    out = {n: DELETED for n in ids - exists}
+    out.update({n: SUSPENDED for n in plain & ids})
     out.update({n: SWAPPED for n in swapped & ids})
     return out
 

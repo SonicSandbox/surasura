@@ -45,6 +45,10 @@ class MarkedCollection(FakeCollection):
         return note_id
 
     def _find(self, query):
+        asked = re.fullmatch(r"nid:([\d,]+)", query)
+        if asked:                                          # Anki's note-id search: the notes it still has
+            ids = {int(n) for n in asked.group(1).split(",")}
+            return [n["noteId"] for n in self.notes if n["noteId"] in ids]
         out = []
         for note_id in super()._find(query):
             n = self.note(note_id)
@@ -228,16 +232,16 @@ def test_a_word_another_studied_card_holds_stays_known(ja_lines):
     assert _row(JA_SENTENCE)["withdrawn"]["why"] == anki_sync.SUSPENDED
 
 
-@pytest.mark.parametrize("why", ["leech", "surasura::later", "signal", "deleted", "other source"])
-def test_rows_never_withdrawn_cards_surasura_or_anki_put_away_the_signal_deleted_cards_other_sources(ja_lines, why):
+@pytest.mark.parametrize("why", ["leech", "surasura::later", "signal", "out of the decks", "other source"])
+def test_rows_never_withdrawn_cards_surasura_or_anki_put_away_the_signal_out_of_the_decks_other_sources(ja_lines, why):
     # Why: only HIS marks take rows back — a leech (Anki's), Junban's later (Surasura's), Count as known in Anki's
-    # suspended + marked (Connect's known signal), a deleted card (append-only, as before) and rows another source
-    # wrote stay as they are.
+    # suspended + marked (Connect's known signal), a card only moved out of the decks (append-only, as before) and
+    # rows another source wrote stay as they are.
     fake = MarkedCollection()
     note = fake.card(JA_WORD, JA_SENTENCE)
     _sync(fake)
-    if why == "deleted":
-        fake.notes = [n for n in fake.notes if n["noteId"] != note]
+    if why == "out of the decks":
+        fake.note(note)["deck"] = "Elsewhere"
     elif why == "other source":
         rows = _rows()
         for row in rows:
@@ -251,6 +255,47 @@ def test_rows_never_withdrawn_cards_surasura_or_anki_put_away_the_signal_deleted
     result = _sync(fake)
     assert result.withdrawn == 0 and not result.error
     assert "駅" in _known()
+
+
+def test_count_as_known_in_ankis_own_rows_are_never_withdrawn(ja_lines):
+    # Why: the signal's rows (`knownBy`) are its own — it marks a suspended + marked card's word known.
+    fake = MarkedCollection()
+    note = fake.card(JA_WORD, JA_SENTENCE)
+    _sync(fake)
+    rows = [dict(r, knownBy="anki-signal") for r in _rows()]
+    with open(_path(), "w", encoding="utf-8") as f:
+        json.dump({"words": rows}, f, ensure_ascii=False)
+    fake.note(note)["suspended"] = True
+    assert _sync(fake).withdrawn == 0 and "駅" in _known()
+
+
+def test_rows_read_under_other_fields_are_never_withdrawn_as_edited(ja_lines):
+    # Why: Also read turned off reads the card differently — that is a setting, not an edit of his card.
+    fake = MarkedCollection()
+    fake.card(JA_WORD, JA_SENTENCE)
+    _sync(fake)
+    with mock.patch("urllib.request.urlopen", fake):
+        result = anki_sync.sync("ja", URL, ["TheBank"], ["Expression"])
+    assert result.withdrawn == 0 and _row(JA_SENTENCE)["knownStatus"] == "KNOWN"
+
+
+def test_a_read_that_missed_a_counted_card_withdraws_nothing(ja_lines):
+    # Why: the card it missed may hold the word — so nothing is withdrawn until every counted card is read.
+    fake = MarkedCollection()
+    note = fake.card(JA_WORD, JA_SENTENCE)
+    _sync(fake)
+    fake.note(note)["suspended"] = True
+    other = fake.card(JA_WORD, JA_SENTENCE_2)              # a new card for the word, lost before its text was read
+    answer = fake._answer
+
+    def lose(payload):
+        if payload["action"] == "notesInfo":
+            payload = dict(payload, params={"notes": [n for n in payload["params"]["notes"] if n != other]})
+        return answer(payload)
+    fake._answer = lose
+    assert _sync(fake).withdrawn == 0 and _row(JA_WORD)["knownStatus"] == "KNOWN"
+    fake._answer = answer
+    assert _sync(fake).withdrawn == 1 and _row(JA_WORD)["knownStatus"] == "KNOWN"   # 友達: the new card holds it
 
 
 def test_the_first_pass_backs_the_file_up_first_and_its_undo_keeps_the_rows(ja_lines):
@@ -269,6 +314,7 @@ def test_the_first_pass_backs_the_file_up_first_and_its_undo_keeps_the_rows(ja_l
     assert _row(JA_SENTENCE)["knownStatus"] == "KNOWN" and _row(JA_SENTENCE)[anki_sync.WITHDRAW_KEPT]
     later = _sync(fake)                                    # kept: the next sync never takes them again
     assert later.withdrawn == 0 and "駅" in _known()
+    assert anki_sync.undo_withdrawn("ja", first.withdraw_undo) == 0      # twice is nothing more
     assert not later.withdraw_undo                         # once: later withdrawals are marks, no backup, no toast
 
     other = fake.card(JA_WORD_2, JA_SENTENCE_2)
@@ -277,6 +323,8 @@ def test_the_first_pass_backs_the_file_up_first_and_its_undo_keeps_the_rows(ja_l
     fake.note(other)["suspended"] = True
     second = _sync(fake)
     assert second.withdrawn == 2 and not second.withdraw_undo and _trash() == copies
+    assert anki_sync.undo_withdrawn("ja", first.withdraw_undo) == 0      # the pass's Undo: its own rows only
+    assert _row(JA_SENTENCE_2)["knownStatus"] == anki_sync.WITHDRAWN_STATUS
 
 
 def test_no_backup_means_nothing_withdrawn(ja_lines, monkeypatch):
@@ -336,13 +384,25 @@ def test_a_sync_missing_a_cards_answer_still_puts_rows_back_never_a_second_row(j
     assert _row(JA_WORD)["knownStatus"] == "KNOWN" and _row(JA_SENTENCE)["knownStatus"] == "KNOWN"
 
 
-def test_a_deleted_cards_rows_are_asked_about_once_never_at_every_sync(ja_lines):
-    # Why: rows of a deleted card stay (append-only); Anki is asked which cards he marked only for cards it hasn't
-    # answered for yet — never the same question every five minutes.
+def test_a_deleted_cards_rows_are_withdrawn(ja_lines):
+    # Why: a card he deleted no longer vouches for its sentence (the lead, from the laptop audit: 2 such rows).
+    fake = MarkedCollection()
+    note = fake.card(JA_WORD, JA_SENTENCE)
+    fake.card(JA_WORD_2, JA_SENTENCE_2)
+    _sync(fake)
+    fake.notes = [n for n in fake.notes if n["noteId"] != note]
+    assert _sync(fake).withdrawn == 2
+    assert {_row(t)["withdrawn"]["why"] for t in (JA_WORD, JA_SENTENCE)} == {anki_sync.DELETED}
+    assert "駅" not in _known() and "読む" in _known()
+
+
+def test_rows_of_a_card_out_of_the_decks_are_asked_about_once_never_at_every_sync(ja_lines):
+    # Why: rows of a card moved out of the decks stay (append-only); Anki is asked which cards he marked only for
+    # cards it hasn't answered for yet — never the same question every five minutes.
     fake = MarkedCollection()
     note = fake.card(JA_WORD, JA_SENTENCE)
     _sync(fake)
-    fake.notes = [n for n in fake.notes if n["noteId"] != note]
+    fake.note(note)["deck"] = "Elsewhere"
 
     def asks():
         return [r for r in fake.requests if r["action"] == "multi"
@@ -353,6 +413,20 @@ def test_a_deleted_cards_rows_are_asked_about_once_never_at_every_sync(ja_lines)
     fake.requests.clear()
     _sync(fake)
     assert asks() == [] and "駅" in _known()
+
+
+def test_a_card_back_in_the_decks_then_suspended_is_asked_about_again(ja_lines):
+    # Why: "no mark" is remembered only while the card stays out of the counted set — once it counts again and is
+    # then suspended, Anki is asked again and its rows withdrawn.
+    fake = MarkedCollection()
+    note = fake.card(JA_WORD, JA_SENTENCE)
+    _sync(fake)
+    fake.note(note)["deck"] = "Elsewhere"                  # out of the decks: kept, answered "no mark"
+    assert _sync(fake).withdrawn == 0
+    fake.note(note)["deck"] = "TheBank"
+    _sync(fake)
+    fake.note(note)["suspended"] = True
+    assert _sync(fake).withdrawn == 2
 
 
 @pytest.mark.parametrize("start_over", ["replace", "restore"])

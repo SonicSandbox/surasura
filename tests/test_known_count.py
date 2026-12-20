@@ -229,3 +229,14 @@ def test_stats_months_count_a_sentences_words_at_its_date_and_never_the_sentence
     assert out["months"] == [["2026-10", 1], ["2026-11", 1 + extra]]
     # Without the record (a store not read yet): the word row alone, the sentence never one
     assert stats.known_over_time(entries, "ja", None)["total"] == 1
+
+
+def test_a_file_whose_sentence_rows_are_gone_never_adds_an_older_records_sentence_words(ja_resources_dir):
+    # Why: the record answers while stale (the indexer reads again later) — but a file with no sentence rows left has
+    # no sentence words to add: its figure is its word rows, never the old record's extra.
+    _resources_line(ja_resources_dir, JA_SENTENCE)
+    path = _write("ja", ["友達", JA_SENTENCE])
+    _recount("ja", path)
+    assert anki_sync.count_known("ja") > 1
+    _write("ja", ["友達", "駅"])
+    assert anki_sync.count_known("ja") == 2

@@ -453,7 +453,7 @@ LOOP_UNDONE = "Put back: your phone's moves are undone"
 LOOP_UNDO_FAILED = "Couldn't undo your phone's moves just now."
 # Rows follow their card (KNOWN-COUNT; PROVISIONAL words): the one-time pass that withdrew the known rows of cards you
 # suspended, flagged green or edited — once, with Undo (those rows back, kept)
-WITHDRAWN_PASS = "↩ {n} words & sentences taken back: suspended, swapped or edited cards"
+WITHDRAWN_PASS = "↩ {n} words & sentences taken back: suspended, swapped, edited or deleted cards"
 WITHDRAWN_PASS_TIP = "Kept in your known words file, marked. Un-suspend or un-flag a card and its words come back."
 WITHDRAWN_UNDONE = "Put back: those rows count again"
 WITHDRAWN_UNDO_FAILED = "Couldn't put those rows back just now."

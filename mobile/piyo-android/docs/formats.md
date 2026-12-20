@@ -169,10 +169,12 @@ harmless.
   `{"word": "Q1", "helper": "judge", "model": "claude-sonnet-5-5", "asked": "…", "reply": "…", "verdict": "close"}`.
   `helper` is `why`, `judge` (was my answer right too?) or `hint`; `verdict`, for `judge` only, is `also_right`,
   `close` or `wrong`. Nothing here changed the score on the phone: every entry is provisional, and the PC checks
-  each one again.
+  each one again. `"via": "pc"` marks an answer from the learner's own PC (sync.md, `/v0/tutor`), already checked
+  there; it is absent for answers on the learner's key.
 - **`chat`**, a scene's typed chat after its last line: `[{"who": "learner", "text": "…", "correction": "…"},
   {"who": "character", "text": "…"}]`. `correction` is the tutor's, under a learner line. The PC checks every line:
-  the learner's for mistakes, the character's with its text check.
+  the learner's for mistakes, the character's with its text check. A line with `"via": "pc"` came from the
+  learner's own PC and was checked there.
 - `practice`, `ai` and `chat` are left out when they are empty.
 - The file is written whole to a temporary file and then renamed over the old one, so a crash never leaves half a
   file.

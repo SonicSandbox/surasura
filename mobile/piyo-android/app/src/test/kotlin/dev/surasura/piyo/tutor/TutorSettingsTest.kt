@@ -29,6 +29,14 @@ class TutorSettingsTest {
     }
 
     @Test
+    fun viaPcIsKeptAndOffByDefault() {
+        val file = File(tmp.root, "tutor/settings.json").apply { parentFile!!.mkdirs(); writeText("""{"on":true,"model":"claude-sonnet-5-5"}""") }
+        assertEquals(false, TutorSettings(file).load().viaPc)
+        TutorSettings(file).save(Tutor(true, TutorModel.SONNET, viaPc = true))
+        assertEquals(true, TutorSettings(file).load().viaPc)
+    }
+
+    @Test
     fun cleanKeyTrimsAndRefusesEmpty() {
         assertEquals("sk-ant-xxxxxxxxxxxxxxxxxxxx", cleanKey(" sk-ant-xxxxxxxx\nxxxxxxxxxxxx\n"))
         assertNull(cleanKey("   "))

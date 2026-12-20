@@ -105,6 +105,19 @@ class ResultsStoreTest {
     }
 
     @Test
+    fun viaIsKeptAndLeftOutWhenAbsent() {
+        val file = File(tmp.root, "v.piyoresults")
+        val store = ResultsStore(file) { "device-1" }
+        val pc = AiNoteJson("Q1", "why", "claude-sonnet-5-5", "why?", "because", via = "pc")
+        val line = ChatLineJson("character", "いいね", via = "pc")
+        store.add(round("phone-a").copy(ai = listOf(pc, pc.copy(via = null)), chat = listOf(line)), "2026-12-20T10:00:00")
+        val kept = store.load()!!.rounds.single()
+        assertEquals("pc", kept.ai[0].via)
+        assertEquals("pc", kept.chat[0].via)
+        assertEquals(2, Regex("\"via\"").findAll(file.readText()).count())   // the PC note and line; none on the key's note
+    }
+
+    @Test
     fun aRoundsAiNotesAndChatAreKept() {
         val file = File(tmp.root, "r.piyoresults")
         val store = ResultsStore(file) { "device-1" }

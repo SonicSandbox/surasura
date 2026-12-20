@@ -3,6 +3,9 @@ package dev.surasura.piyo.sync
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import dev.surasura.piyo.tutor.Ask
+import dev.surasura.piyo.tutor.PcAnswer
+import dev.surasura.piyo.tutor.PcReplies
 import java.io.File
 import java.io.IOException
 import java.net.URL
@@ -25,6 +28,10 @@ private data class PairRequest(val code: String, val phone: String)
 
 @Serializable
 private data class Received(val received: List<String>)
+
+@Serializable
+private data class TutorRequest(val helper: String, val language: String, val model: String, val system: String,
+                                val context: String, val user: String)
 
 /**
  * Talks to Surasura on the local network (docs/sync.md): HTTPS to [host]:[port] only, trusting only the certificate
@@ -57,6 +64,40 @@ class SyncClient(private val host: String, private val port: Int, private val pi
             if (status != 200) throw unexpected(status)
             decode(Received.serializer(), bytes).received.toSet()
         }
+
+    /**
+     * One tutor question for the learner's own PC (`/v0/tutor`). Never throws: a PC that doesn't take the connection
+     * within 3 s is [PcAnswer.Unreachable]; anything else that goes wrong is [PcAnswer.Failed].
+     */
+    fun tutor(token: String, helper: String, language: String, model: String, ask: Ask): PcAnswer {
+        val body = json.encodeToString(TutorRequest.serializer(),
+            TutorRequest(helper, language, model, ask.system, ask.context, ask.user)).toByteArray()
+        val c = try {
+            open("POST", "/v0/tutor", token).apply {
+                connectTimeout = 3_000
+                readTimeout = TUTOR_WAIT
+                connect()
+            }
+        } catch (e: IOException) {
+            return PcAnswer.Unreachable
+        }
+        return try {
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            c.setFixedLengthStreamingMode(body.size)
+            c.outputStream.use { it.write(body) }
+            val status = c.responseCode
+            val stream = if (status in 200..299) c.inputStream else c.errorStream
+            val bytes = stream?.use { it.readCapped(MOST_ANSWER) } ?: ByteArray(0)
+            PcReplies.read(helper, status, bytes.decodeToString())
+        } catch (e: IOException) {
+            PcAnswer.Failed
+        } catch (e: SyncProblem) {
+            PcAnswer.Failed
+        } finally {
+            c.disconnect()
+        }
+    }
 
     /** The PC's newest pack, or null when it has none. */
     fun latestPack(token: String): PackInfo? =
@@ -168,5 +209,7 @@ class SyncClient(private val host: String, private val port: Int, private val pi
     companion object {
         const val MOST_PACK = 300L * 1024 * 1024
         const val MOST_ANSWER = 1024 * 1024
+        /** The PC gives a tutor run 60 s; the phone waits a little longer for its answer. */
+        const val TUTOR_WAIT = 65_000
     }
 }

@@ -58,11 +58,13 @@ data class AiNoteJson(
     val asked: String,
     val reply: String,
     val verdict: String? = null,
+    /** "pc" when the learner's own PC answered and Piyo checked it there; absent for the learner's key. */
+    val via: String? = null,
 )
 
 /** One line of a scene's chat: [who] is learner or character; [correction] is the tutor's, under a learner line. */
 @Serializable
-data class ChatLineJson(val who: String, val text: String, val correction: String? = null)
+data class ChatLineJson(val who: String, val text: String, val correction: String? = null, val via: String? = null)
 
 /** Exactly `surasura_save_round`'s fields; the labels only when the item has them. */
 @OptIn(ExperimentalSerializationApi::class)

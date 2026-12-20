@@ -132,6 +132,7 @@ def test_a_daily_start_across_midnight_answers_for_one_day(monkeypatch):
     _round("chat", night - timedelta(minutes=30), results=[{"word": "冒険", "ok": True}])
     _clock(monkeypatch, night, night + timedelta(seconds=2))                 # the first read before midnight
     got = _data(_today(state, monkeypatch))
+    assert got["streak"] == 1                                               # the round read, either day
     assert got["keeps_streak_today"] is (got["minutes_today"] == 20), got
     assert got["status"]["keeps_streak_today"] is got["keeps_streak_today"]
 

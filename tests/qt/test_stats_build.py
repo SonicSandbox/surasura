@@ -135,6 +135,43 @@ def test_a_level_switch_reads_each_level_once_a_read_and_keeps_its_chips(main, l
     assert calls == [other, first]
 
 
+def test_the_grammar_view_makes_only_the_rows_its_view_needs_once_they_are_placed(main, library):
+    # Why: the first switch to Grammar made five batches at once (60 rows, ~0.6 s on the window's thread): the fill
+    # measured rows the layout had not placed yet (all at the top) and asked for more. Now a batch waits for its
+    # rows to be placed; the rows made end within one batch of the view's bottom + AHEAD.
+    import json
+    import os
+    from app import path_utils
+    from app.qt.stats_jlpt import AHEAD, GRAMMAR_SHOWN
+    from PyQt6.QtTest import QTest
+    results = path_utils.get_user_file("results")
+    os.makedirs(results, exist_ok=True)
+    line = ["HighPriority/episode.srt", 3, "明日から毎朝走ることにした。"]
+    points = [p for p in jlpt.points() if p.level in ("N4", "N3")][:90]
+    table = {"version": jlpt.GRAMMAR_VERSION, "openjlpt": "0.3.0", "lines": 4000, "files": 9, "unread": 0,
+             "points": [{"id": p.id, "level": p.level, "lines": 4, "clear": 90 - n, "files": 1, "first": 0,
+                         "basic": False, "example": line, "examples": [line]} for n, p in enumerate(points)],
+             "met": []}
+    with open(os.path.join(results, jlpt.GRAMMAR_FILE), "w", encoding="utf-8") as f:
+        json.dump(table, f, ensure_ascii=False)
+    main.show_tab("stats")
+    page = main.stats_page
+    assert wait_until(lambda: page.figures is not None and page.figures.get("jlpt"), 15)
+    page.open_section("jlpt")
+    section = page.sections["jlpt"]
+    assert wait_until(lambda: section.detail is not None and section.grid.cells, 10)
+    section.set_view("grammar")
+    assert wait_until(lambda: section.row_widgets, 5)
+    QTest.qWait(400)                                      # every resize and scroll the rows cause
+    rows = section.row_widgets
+    view = page.scroll.viewport()
+    bottom = section.grammar.mapFrom(view, view.rect().bottomLeft()).y() + AHEAD * view.height()
+    assert len(rows) < len(points), "never every row at once"
+    assert len(rows) <= GRAMMAR_SHOWN or rows[-GRAMMAR_SHOWN - 1].geometry().bottom() < bottom, \
+        "no batch past the one that reaches the view's bottom + AHEAD"
+    assert rows[-1].geometry().bottom() >= bottom or len(rows) == len(points), "the view is filled"
+
+
 # --- the meaning follows the journey's *Meanings* (the lead's ruling, 2026-12-19: one source for a word's meaning) -- #
 def _own(monkeypatch, held):
     """The learner's own dictionaries as Anki Miner's chain would answer: `held` {(lemma, reading): (title, text)}."""

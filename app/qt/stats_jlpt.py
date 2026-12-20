@@ -1050,6 +1050,10 @@ class JlptSection(parts.Slab):
         if not self.row_widgets or self.grammar_limit >= len(getattr(self, "g_waiting", [])):
             return False
         last = self.row_widgets[-1]
+        want = last.heightForWidth(last.width()) if last.hasHeightForWidth() else last.sizeHint().height()
+        if (len(self.row_widgets) > 1 and last.y() <= self.row_widgets[-2].y()) or last.height() * 4 < want * 3:
+            return False      # its rows not placed yet, or squeezed into the old height (a placed row is ~its want):
+            #                   the section's resize asks again once they are
         if last.mapTo(self.grammar, QPoint(0, last.height())).y() >= bottom:
             return False
         return bool(self._grammar_more(GRAMMAR_SHOWN))

@@ -164,16 +164,27 @@ def test_a_key_some_card_gives_as_its_word_is_never_marked():
     assert not any(w.get(anki_sync.SENTENCE) for w in _rows())
 
 
+def _before_the_mark():
+    """The state a build before the sentence mark left: rows unmarked, its own pass not made (rows following their
+    card already were: `withdraw_pass` and `note_terms` kept)."""
+    words = [{k: v for k, v in w.items() if k != anki_sync.SENTENCE} for w in _rows()]
+    with open(_path(), "w", encoding="utf-8") as f:
+        json.dump({"words": words}, f, ensure_ascii=False)
+    path = os.path.join(get_user_files_path("ja"), anki_sync.STATE_FILE)
+    with open(path, encoding="utf-8") as f:
+        state = json.load(f)
+    assert state.pop("sentence_pass") and state.get("withdraw_pass") and state.get("note_terms")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(state, f)
+
+
 def test_the_first_pass_marks_older_rows_after_backing_the_file_up():
+    # Why: a learner whose rows already followed their card (that pass made) still gets the mark's own pass, which
+    # reads every studied card once — an unchanged card's Also read line is read too.
     fake = MarkedCollection()
     fake.card("接点", FRAGMENT)
     _sync(fake)
-    words = _rows()
-    for w in words:
-        w.pop(anki_sync.SENTENCE, None)                    # as an older version wrote them
-    with open(_path(), "w", encoding="utf-8") as f:
-        json.dump({"words": words}, f, ensure_ascii=False)
-    _as_before()
+    _before_the_mark()
     before = _trash()
     _sync(fake)
     assert next(w for w in _rows() if w["dictForm"] == FRAGMENT)[anki_sync.SENTENCE] == 1
@@ -187,13 +198,31 @@ def test_no_backup_no_marks():
     fake = MarkedCollection()
     fake.card("接点", FRAGMENT)
     _sync(fake)
-    words = [{k: v for k, v in w.items() if k != anki_sync.SENTENCE} for w in _rows()]
-    with open(_path(), "w", encoding="utf-8") as f:
-        json.dump({"words": words}, f, ensure_ascii=False)
-    _as_before()
+    _before_the_mark()
     with mock.patch("app.path_utils.backup_to_trash", side_effect=OSError("disk full")):
         _sync(fake)
     assert not any(w.get(anki_sync.SENTENCE) for w in _rows()), "the pass waits for a sync whose backup works"
+    _sync(fake)
+    assert next(w for w in _rows() if w["dictForm"] == FRAGMENT)[anki_sync.SENTENCE] == 1, "… and comes"
+
+
+def test_a_sentence_line_never_swallows_the_same_word_on_another_card():
+    # Why (review): one dedupe set for words and sentences let はい。 on one card's Also read line drop the word はい of
+    # the next card, and a kept word row stopped a sentence that only looked like it.
+    fake = MarkedCollection()
+    fake.card("返事", "はい。")
+    fake.card("はい", "彼は本を読んでいる。")
+    _sync(fake)
+    rows = {w["dictForm"]: w for w in _rows()}
+    assert "はい" in rows and "はい。" in rows
+    assert not rows["はい"].get(anki_sync.SENTENCE) and rows["はい。"][anki_sync.SENTENCE] == 1
+
+
+def test_a_stored_record_of_another_shape_never_breaks_the_count():
+    for twins in (5, "x", [[["x"], "y"]], [[None, "y"]], [["a", "b", "c"]]):
+        assert anki_sync._folded({"twins": twins}, {"x", "y", "a", "b"}) == frozenset()
+        assert anki_sync.twin_pairs({"twins": twins}) == []
+    assert anki_sync.twin_pairs(None) == []
 
 
 def test_a_marked_row_of_one_word_counts_that_word():

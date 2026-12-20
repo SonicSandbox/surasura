@@ -102,7 +102,7 @@ def known_over_time(entries, language=None, record=None):
     shape: `anki_sync.figure_keys`) and the words only sentences make
     known come from `record` (`Store.cached_figure`'s: each at the date of the first sentence holding it) while a
     sentence row is there. One with no readable date counted from the start (in every month's total, and `undated`)."""
-    from app.anki_sync import _folded, _is_known, _norm, _sentence_key, marked_sentences
+    from app.anki_sync import _folded, _is_known, _norm, _sentence_key, marked_sentences, twin_pairs
     first, sentences = {}, False
     marked = marked_sentences([e for e in entries or () if isinstance(e, dict)]) if language is not None else set()
     for entry in entries or ():
@@ -122,10 +122,10 @@ def known_over_time(entries, language=None, record=None):
     if isinstance(record, dict):        # (a word written two ways once, at the earlier of its two dates)
         for word in _folded(record, set(first)):
             m = first.pop(word)
-            for pair in record.get("twins") or ():
-                if pair[0] == word and pair[1] in first:
-                    kept = first[pair[1]]
-                    first[pair[1]] = None if None in (m, kept) else min(m, kept)
+            for folded, kept_key in twin_pairs(record):
+                if folded == word and kept_key in first:
+                    kept = first[kept_key]
+                    first[kept_key] = None if None in (m, kept) else min(m, kept)
                     break
     months = list(first.values())
     if sentences and isinstance(record, dict):

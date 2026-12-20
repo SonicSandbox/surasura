@@ -39,7 +39,8 @@ from app.qt.stats_board import LevelBars, jlpt_headline
 from app.services.jlpt_words import mark_span  # noqa: F401  (the grammar's mark; tests read it here)
 
 SHOWN = 120                     # grid cells placed a batch: the first at open, the next as the scroll nears the end
-GRAMMAR_SHOWN = 12              # waiting grammar rows made a batch, the same way
+GRAMMAR_SHOWN = 4               # waiting grammar rows made a batch, the same way (one batch a layout pass:
+#                                 a 12-row batch held the window's thread ~90 ms on two cores, STATS-BUILD s3)
 AHEAD = 1.0                     # ... the next batch once the placed end is this many views below the view's bottom
 PEEK_LINES = 3                  # the panel's lines (the picker's best first)
 CARD_LINES = 6                  # the grammar card's lines (the table keeps `jlpt.EXAMPLES`)
@@ -59,7 +60,10 @@ def _detail(language, settings):
     # the table, folded here at once when the last Generate's lines are newer than it (option D: its background
     # step hasn't run yet) — read only, on this worker
     grammar = jlpt.grammar_now(settings or {}, results) if language == "ja" else None
-    return {"read": got, "first": first, "shows": shows, "grammar": grammar,
+    # every level's cells here, once a read: a level switch on the window's thread makes none
+    cells = {level: jlpt.cells(level, got.counts, got.known, got.aside, first) for level in jlpt.LEVELS} \
+        if got is not None else {}
+    return {"read": got, "first": first, "shows": shows, "grammar": grammar, "cells": cells,
             "known_points": set(grammar_marks.known(language))}
 
 
@@ -178,13 +182,13 @@ class WordGrid(QWidget):
 
     def ensure(self, bottom):
         """3A: batches placed until the placed end is past `bottom` (in this widget's coordinates) or none are left."""
-        grew = False
+        grew, was = False, self.height()
         while self.more_left() and self.height() < bottom:
             if not self.place_more(SHOWN):
                 break
             grew = True
-        if grew:
-            self.update()
+        if grew:                                          # only the part added (often below the view: no paint)
+            self.update(0, max(0, was - self._metrics()[3] - parts.px(6)), self.width(), self.height())
         return grew
 
     def resizeEvent(self, event):
@@ -546,8 +550,15 @@ class GrammarCard(QWidget):
             at = row.mapTo(parent, QPoint(0, -high - parts.px(4)))
         self.setGeometry(at.x(), max(0, at.y()), width, high)
         self.raise_()
-        self.show()
+        if self.isHidden():                               # once: after it, put away by its size (`put_away`)
+            self.show()
         self.update()
+
+    def put_away(self):
+        """Out of sight without a hide (each show costs ~10 ms on the window's thread): no row, no size."""
+        self.row = None
+        if not self.size().isEmpty():
+            self.setGeometry(0, 0, 0, 0)
 
     def paintEvent(self, _event):
         row = self.row
@@ -795,7 +806,7 @@ class JlptSection(parts.Slab):
     def set_view(self, view):
         self.view = view
         self.view_buttons[view].setChecked(True)
-        self.g_card.setVisible(False)
+        self.g_card.put_away()
         parts.show(self.words, view == "words")
         parts.show(self.grammar, view == "grammar")
         self._question()
@@ -828,7 +839,7 @@ class JlptSection(parts.Slab):
                 self.beside.updateGeometry()
             self._place_panel()
         else:
-            self.g_card.setVisible(False)
+            self.g_card.put_away()
             self.g_rest.stop()
             bottom = self.grammar.mapFrom(view, QPoint(0, view.height())).y()
             self._grammar_ensure(bottom + AHEAD * view.height())
@@ -864,7 +875,8 @@ class JlptSection(parts.Slab):
             made = {}
             self.level_made = (self.detail, made)
         if self.level not in made:                        # once a level a read (a switch back reads none of it)
-            cells, apart = jlpt.cells(self.level, got.counts, got.known, got.aside, self.detail.get("first"))
+            cells, apart = (self.detail.get("cells") or {}).get(self.level) or \
+                jlpt.cells(self.level, got.counts, got.known, got.aside, self.detail.get("first"))
             counts = Counter(c.state for c in cells)     # one pass (the chips' four counts)
             counts["absent"] += counts["aside"]
             made[self.level] = (cells, apart, counts, {})
@@ -1023,7 +1035,7 @@ class JlptSection(parts.Slab):
                 body.setVisible(False)
 
     def _clear_rows(self):
-        self.g_card.setVisible(False)
+        self.g_card.put_away()
         self.g_hover = None
         for w in self.row_widgets:
             self.g_rows.removeWidget(w)
@@ -1067,7 +1079,7 @@ class JlptSection(parts.Slab):
             self.g_hover = None
         self.g_rest.stop()
         if self.g_card.row is row:
-            self.g_card.setVisible(False)
+            self.g_card.put_away()
 
     def _grammar_rested(self):
         row = self.g_hover

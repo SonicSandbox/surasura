@@ -17,7 +17,7 @@ from app.qt import stats_board, strings
 from app.qt.stats_jlpt import SHOWN, WordGrid, word_heads
 from app.services import jlpt_words, stats
 from tests.qt.conftest import wait_until
-from tests.qt.test_stats_page import main  # noqa: F401  (the main window fixture)
+from tests.qt.test_stats_page import _settle, main  # noqa: F401  (the main window fixture)
 from tests.qt.test_yardstick_loanwords import library  # noqa: F401  (a real episode in a real token store)
 
 Cell = namedtuple("Cell", "word reading key state uses first")
@@ -66,7 +66,14 @@ def test_the_grid_places_a_batch_and_fills_in_as_the_scroll_nears_its_end(qapp):
     grid.set_cells(_cells(SHOWN * 2 + 7))
     assert grid.placed == SHOWN and grid.more_left()
     first_h = grid.height()
+    painted = []
+    grid.update = lambda *a: painted.append(a)                     # the fill repaints only what it added
     assert grid.ensure(first_h + 10) and grid.placed == SHOWN * 2 and grid.height() > first_h
+    added = [r for r, i, _h in grid.items if i is not None and i >= SHOWN]
+    (x, y, w, h), = painted
+    assert y <= min(r.top() for r in added) and y + h >= max(r.bottom() for r in added) and w == grid.width()
+    assert y > 0, "never the whole grid again"
+    del grid.update
     grid.ensure(10 ** 6)
     assert grid.placed == SHOWN * 2 + 7 and not grid.more_left()
     rect, index, _h = grid.items[5]
@@ -108,13 +115,17 @@ def test_the_section_opens_on_coming_up_and_a_rest_fills_the_panel(main, library
 
 def test_a_level_switch_reads_each_level_once_a_read_and_keeps_its_chips(main, library, monkeypatch):
     # Why: the level switch went from 18 ms to 264 ms (STATS-BUILD s2's timing): every switch read the level's every
-    # word again (`jlpt.cells`) and made the chips again. A switch back reads nothing; a new read makes them again.
+    # word again (`jlpt.cells`) on the window's thread and made the chips again. Now the read's worker makes every
+    # level's cells (`_detail`), a switch makes none; a read without them makes each level once; the chips stay.
     main.show_tab("stats")
     page = main.stats_page
     assert wait_until(lambda: page.figures is not None and page.figures.get("jlpt"), 15)
     page.open_section("jlpt")
     section = page.sections["jlpt"]
     assert wait_until(lambda: section.detail is not None and section.grid.cells, 10)
+    _settle(page)                                         # the page's reads landed: no later read replaces it
+    monkeypatch.setattr(section, "load", lambda: None)
+    assert set(section.detail["cells"]) == set(jlpt.LEVELS), "the worker made every level's cells"
     calls, real = [], jlpt.cells
     monkeypatch.setattr(jlpt, "cells", lambda level, *a, **k: calls.append(level) or real(level, *a, **k))
     first, chips = section.level, dict(section.chips.buttons)
@@ -123,16 +134,18 @@ def test_a_level_switch_reads_each_level_once_a_read_and_keeps_its_chips(main, l
     words = {k: b.text() for k, b in section.chips.buttons.items()}
     section.set_level(first)
     section.set_level(other)
-    assert calls == [other], "each level read once a read; a switch back reads none"
+    assert calls == [], "a switch makes no cells on the window's thread"
     assert section.chips.buttons == chips, "the same chips, their figures in place"
     assert {k: b.text() for k, b in section.chips.buttons.items()} == words
-    want = real(other, section.detail["read"].counts, section.detail["read"].known, section.detail["read"].aside,
-                section.detail.get("first"))[0]
+    read = section.detail["read"]
+    want = real(other, read.counts, read.known, read.aside, section.detail.get("first"))[0]
     assert {c.key for c in section.grid.cells} == {c.key for c in want if section.filter is None
                                                    or c.state == section.filter}, "the level's own words"
-    section.detail = dict(section.detail)                 # a new read (a Generate, a sync): made again
+    section.detail = {k: v for k, v in section.detail.items() if k != "cells"}    # a read without them
     section.set_level(first)
-    assert calls == [other, first]
+    section.set_level(other)
+    section.set_level(first)
+    assert calls == [first, other], "each level made once a read; a switch back makes none"
 
 
 def test_the_grammar_view_makes_only_the_rows_its_view_needs_once_they_are_placed(main, library):
@@ -337,6 +350,10 @@ def test_the_grammar_card_paints_the_tables_kept_lines_and_an_old_table_reads_as
     card.show_for(grammar_row)
     assert card.isVisibleTo(host) and card.height() > 3 * card.line_h
     card.grab()                                                      # paints without a read
+    card.put_away()                                                  # out of sight by its size, never hidden
+    assert card.row is None and card.size().isEmpty() and not card.isHidden()
+    card.show_for(grammar_row)
+    assert card.row is grammar_row and card.height() > 3 * card.line_h
     for text in (ex[2] for ex in lines):
         assert jlpt_words.mark_span(text, point.pattern) is not None, "the grammar marked in each line"
     many = dict(row, examples=lines * 3)

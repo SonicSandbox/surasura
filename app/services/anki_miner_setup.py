@@ -712,6 +712,14 @@ def card_types():
     return fields.AUDIO_CARD, fields.SENTENCE_CARD
 
 
+def shown_type(kind):
+    """CARD-BUILD (Sonic 12-19): the card type Settings › Card lights for the profile's `kind` (`card_type`'s "type"):
+    its own, or — none set ("") — Surasura's default, the audio card (`fields.DEFAULT_CARD`: what a Connect run then
+    makes, `fields.with_note_fields`). Nothing is written for it: the profile's own type always wins."""
+    from app.connect import fields
+    return fields.DEFAULT_CARD if kind == "" else kind
+
+
 def _card_type_folder():
     from app.cli.verbs import _connect_folder
     folder = os.path.join(_connect_folder(), CARD_TYPE_FOLDER)

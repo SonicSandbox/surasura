@@ -86,8 +86,6 @@ def stylesheet(theme_name=theme.DEFAULT_THEME, text_size=theme.DEFAULT_TEXT_SIZE
 /* the window's own parts (shell.py names them). Their dividing lines are separators, never borders: a border lands
    between device pixels at 125 / 175 % and smears over two rows; a separator's fill stays one crisp row */
 QWidget#header {{ background: {c['frame']}; }}
-QLabel#previewchip {{ color: {c['ink-dim']}; border: 1px solid {c['line-hi']}; border-radius: {px(8)};
-  padding: 0 {px(6)}; {font('key-hint')} }}
 QLabel#wordsub {{ color: {c['ink-dim']}; {font('status-pill')} font-weight: 400; }}
 QWidget#tabbar {{ background: {c['frame']}; }}
 QToolButton#tab {{ background: transparent; border: 0; border-bottom: 2px solid transparent; color: {c['ink-dim']};

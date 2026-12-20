@@ -1624,7 +1624,8 @@ class SettingsPage(QWidget):
 
     def set_card_types(self, on):
         """66 a: whether the profile Connect mines with marks both card types, as Card's read found (`settings_ch_cards`):
-        *front* shows only while it does — shown or hidden when it moved."""
+        *front*, under the card, shows only while it does, and the card with it while 順 is off (CARD-BUILD:
+        `catalog._card_or_front`) — shown or hidden when it moved."""
         if self._card_types != bool(on):
             self._card_types = bool(on)
             self._refresh_visibility()

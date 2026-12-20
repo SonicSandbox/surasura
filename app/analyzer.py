@@ -3875,6 +3875,8 @@ def read_known_words(store, known_file, known_sig, tokenizer, keep=True, missed=
     if store and suffix is None:
         suffix = store.known_suffix(settings)
         cached = store.get_cached_known(known_sig, suffix)
+        if cached is not None and keep and _figure_missing(store, known_file):
+            cached = None   # a store from before the figure's record (KNOWN-COUNT): read once more, its terms cached
         if cached is not None:
             print("Reused cached known-words normalization.")
             try:            # the ignore set's IGNORED entries kept beside them: the file parsed for none (ONE-READ 4)
@@ -3899,17 +3901,32 @@ def read_known_words(store, known_file, known_sig, tokenizer, keep=True, missed=
         except Exception:
             terms = None
     held = set(terms) if terms is not None else None
-    known = load_known_words(known_file, tokenizer, terms)
+    figure = {} if store and keep else None
+    known = load_known_words(known_file, tokenizer, terms, figure=figure)
     if store and keep:
         try:
             # The per-term cache written only when its terms changed: a move that adds no term (a card Connect
             # wrote) rewrote all ~10k terms' blob for nothing (SYQF-FIX); with the signature, in one commit.
             store.set_cached_known(known_sig, *known, suffix=suffix,
                                    terms=terms if terms is not None and set(terms) != held else None, script=script,
-                                   ignored=token_index.kept_ignored_entries(known_file, language))
+                                   ignored=token_index.kept_ignored_entries(known_file, language),
+                                   figure=(figure["signature"], figure["record"]) if "record" in figure else None)
         except Exception:
             pass
     return known
+
+
+def _figure_missing(store, known_file):
+    """Has the token store no figure record (`Store.cached_figure`) for KnownWord.json as it is now? A store from
+    before the record, or one another file's read left: the known words are read once more for it. No file: none."""
+    from app import token_index
+    if not os.path.exists(known_file):
+        return False
+    try:
+        found = store.cached_figure(token_index.known_signature(known_file))
+    except Exception:
+        return False
+    return found is None or not found[1]
 
 
 def _text_and_clues(file_path, language):
@@ -4157,11 +4174,14 @@ def get_tier_from_rank(rank):
             
     return str(len(thresholds) + 1)
 
-def load_known_words(json_path, tokenizer, terms=None):
+def load_known_words(json_path, tokenizer, terms=None, figure=None):
     """(known (lemma, reading)s, known lemmas) of KnownWord.json's known and carded entries, each term read by
     `tokenizer` (G8: what one term gives depends on the term alone — and on what `Store.known_terms` keys it on — so a
     term met before isn't tokenized again). `terms`, a dict: {term: (its (lemma, reading)s, its lemmas)} read from,
-    then left holding this file's terms alone (the store keeps it); a term repeated in the file is read once."""
+    then left holding this file's terms alone (the store keeps it); a term repeated in the file is read once.
+    `figure`, a dict: given "signature" (the file's `known_signature`, taken before this read) and "record", the
+    known-words figure's sentence words worked out from the lemmas read here (`anki_sync.figure_record`, KNOWN-COUNT:
+    no term read twice)."""
     try:
         print(f"Loading known words from {json_path}...")
     except UnicodeEncodeError:
@@ -4172,7 +4192,7 @@ def load_known_words(json_path, tokenizer, terms=None):
     
     # In the file's own encoding (path_utils.read_text): saved with a BOM (Notepad's "UTF-8 with
     # BOM") or as UTF-16, json.load refused it and Generate stopped. The tokenizer says the language.
-    from app import anki_match, token_index
+    from app import anki_match, anki_sync, token_index
     language = "ja" if isinstance(tokenizer, JapaneseTokenizer) else "zh"
     signature = token_index.known_signature(json_path)
     data = json.loads(read_text(json_path, language))
@@ -4183,6 +4203,7 @@ def load_known_words(json_path, tokenizer, terms=None):
         
     all_tuples, all_lemmas = set(), set()
     met, before = {}, terms or {}
+    rows = [] if figure is not None else None
     # A Chinese tokenizer reading in one script (`zh_script`) converts every term it tokenizes; the
     # raw term trusted below must be read in that same script or it can never match. Converted
     # separately from the ORIGINAL term, exactly as the tokenizer converts it, so the two can't drift.
@@ -4303,6 +4324,10 @@ def load_known_words(json_path, tokenizer, terms=None):
                 met[asked] = held
                 all_tuples.update(held[0])
                 all_lemmas.update(held[1])
+                if rows is not None:        # (the figure's: the row as the count keys it, and what it made known)
+                    rows.append((anki_sync._norm(entry.get("dictForm")), held[1], entry.get("created")))
+    if rows is not None:
+        figure.update(signature=signature, record=anki_sync.figure_record(rows, language))
     known_tuples, known_lemmas = all_tuples, all_lemmas
     if terms is not None:
         terms.clear()

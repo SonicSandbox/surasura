@@ -41,18 +41,21 @@ SWITCH_KEYS = ("logic.ignore_names", "logic.phrase_rows", "logic.count_song_lyri
 
 # --- the reads (a worker's; Qt-free) -------------------------------------------------------------------------------- #
 def read_known_split(language):
-    """(known words, of them the head start beyond Anki's) from KnownWord.json: distinct dictForms (`anki_sync.count_known`'s
-    count); Anki's side the words its sync wrote (`anki_sync.SOURCE`), a word Anki and a list both hold counted there;
-    the rest — a list, a deck file, your own marks — the head start. (0, 0): no file."""
+    """(known words, of them the head start beyond Anki's) from KnownWord.json: the known words as every figure counts
+    them (`anki_sync.known_figure`: word rows, and the words only sentences make known — never a sentence row); Anki's
+    side the words its sync wrote (`anki_sync.SOURCE`) and every sentence's words (only its sync writes sentences), a
+    word Anki and a list both hold counted there; the rest — a list, a deck file, your own marks — the head start.
+    (0, 0): no file."""
     from app import anki_sync
     try:
         _data, words = anki_sync._read_known_file(language)
     except anki_sync._KnownFileError:
         return 0, 0
     words = [w for w in words or () if isinstance(w, dict)]
-    total = len(anki_sync._known_keys(words))
-    anki = len(anki_sync._known_keys([w for w in words if w.get("source") == anki_sync.SOURCE]))
-    return total, max(0, total - anki)
+    figure = anki_sync.known_figure(language, words)
+    anki_words, _sentences = anki_sync.figure_keys([w for w in words if w.get("source") == anki_sync.SOURCE], language)
+    anki = len(anki_words) + figure.sentence_words
+    return figure.total, max(0, figure.total - anki)
 
 
 _passages = {}

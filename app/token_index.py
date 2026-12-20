@@ -2376,10 +2376,12 @@ class Store:
         self._put_meta((("known_terms", self._known_terms_value(script, terms, suffix)),))
 
     def set_cached_known(self, signature, known_tuples, known_lemmas, suffix=None, terms=None, script="asis",
-                         ignored=None):
+                         ignored=None, figure=None):
         """Keep a normalization for `signature` — and, given `terms`, the per-term cache with it, in the same
         transaction (one commit a miss; `suffix`: the miss's own `known_suffix`). `ignored`: (the file's own
-        `known_signature`, its IGNORED dictForms) from the miss's one parse, kept beside them (`cached_ignored`)."""
+        `known_signature`, its IGNORED dictForms) from the miss's one parse, kept beside them (`cached_ignored`).
+        `figure`: (the file's own `known_signature`, `anki_sync.figure_record`'s record) from the same read, kept
+        beside them (`cached_figure`: the known-words figure's sentence words, KNOWN-COUNT)."""
         if suffix is None:
             suffix = self.known_suffix()
         rows = [("known_sig", self._known_key(signature, suffix)),
@@ -2389,7 +2391,25 @@ class Store:
             rows.append(("known_terms", self._known_terms_value(script, terms, suffix)))
         if ignored is not None:
             rows.append(self._ignored_row(ignored))
+        if figure is not None:
+            rows.append(("known_figure", json.dumps(list(figure), ensure_ascii=False)))
         self._put_meta(rows)
+
+    def cached_figure(self, file_signature=None):
+        """(the record, fresh) the last read of the known words left for the figure (`set_cached_known(figure=)`;
+        `anki_sync.figure_record`): `fresh` while KnownWord.json is the file it read (`file_signature`, its
+        `known_signature` now). A stale record still answers — the figure stays near until the indexer reads the file
+        again (tier 2), never 0 for a moment. None: a store from before the row, or one that can't be read."""
+        try:
+            raw = self.get_meta("known_figure")
+            if not raw:
+                return None
+            signature, record = json.loads(raw)
+        except Exception:
+            return None
+        if not isinstance(record, dict):
+            return None
+        return record, signature == file_signature
 
     @staticmethod
     def _ignored_row(ignored):
@@ -4013,6 +4033,23 @@ def kept_ignored_entries(path, language):
     if kept is None or kept[0][0] != language:
         return None
     return kept[0][1], kept[1]
+
+
+def known_figure_record(language, known_path):
+    """(the record, fresh) of `Store.cached_figure` for the KnownWord.json at `known_path`, read through `open_reader`
+    (writes nothing, makes nothing; no tokenizer) — or None: no store, a store from before the row, a busy one."""
+    try:
+        store = open_reader(language)
+    except Exception:
+        return None
+    if store is None:
+        return None
+    try:
+        return store.cached_figure(known_signature(known_path))
+    except Exception:
+        return None
+    finally:
+        store.close()
 
 
 _IGNORED_ENTRIES = {}   # KnownWord.json's path -> (its signature, its IGNORED dictForms), for ignored_entries

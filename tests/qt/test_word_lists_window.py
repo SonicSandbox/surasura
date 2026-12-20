@@ -504,3 +504,29 @@ def test_a_mark_pressed_while_a_write_runs_is_greyed_not_silently_dropped(main, 
     assert wait_until(lambda: not w.busy() and _rows(w) == ["毎日", "ストレート"])
     assert len([c for c in calls if c[0] == "remove"]) == 1
     assert delegate.mark_colour(option) == active and w.add_button.isEnabled() and w.add_field.isEnabled()
+
+
+def test_known_tab_folds_sentence_rows_under_the_fold_and_counts_words(main, ja_resources_dir):
+    # KNOWN-COUNT: a sentence an "Also read" field synced is no word: not a row of the Known tab, the count is the
+    # known-words figure (never the sentence), and ⁂ shows the sentences at the list's end — then folds them away.
+    from app import anki_sync
+    sentence = "私は昨日駅で友達に会いました。"                 # tests/Test Resources/ja/sentence_words.txt
+    with open(os.path.join(ja_resources_dir, "sentence_words.txt"), encoding="utf-8") as f:
+        assert sentence in f.read().splitlines()
+    folder = path_utils.get_user_files_path("ja")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "KnownWord.json"), "w", encoding="utf-8") as f:
+        json.dump({"words": [{"dictForm": t, "knownStatus": "KNOWN", "hasCard": 1, "source": anki_sync.SOURCE}
+                             for t in ("友達", "勘違い", sentence)]}, f, ensure_ascii=False)
+    w = _open(main, "known")
+    assert _rows(w) and sentence not in " ".join(_rows(w)), "the sentence is no row while folded"
+    assert w.fold.isVisible() and w.fold.text() == s.WORD_LISTS_SENTENCES.format(n=1) and w.fold.toolTip()
+    assert w.count.text() == s.WORD_LISTS_COUNT.format(n=anki_sync.count_known("ja"))
+    w.fold.click()
+    assert any(sentence in row for row in _rows(w)), "opened: the sentence shown"
+    assert w.count.text() == s.WORD_LISTS_COUNT.format(n=3)
+    w.fold.click()
+    assert not any(sentence in row for row in _rows(w)), "folded away again"
+    w.show_kind("ignore")
+    assert wait_until(lambda: w.entries is not None)
+    assert not w.fold.isVisible(), "the fold is the Known tab's alone"

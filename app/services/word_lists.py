@@ -98,6 +98,11 @@ Candidate = namedtuple("Candidate", "word spelling status")   # status: "new" ·
 class Listing:
     entries: list = field(default_factory=list)
     error: "str | None" = None      # a plain sentence: the list can't be read whole, so it can't be changed here
+    # The Known tab (KNOWN-COUNT): the sentence rows an "Also read" field synced — no words, so never in `entries`
+    # (shown under the window's ⁂ fold) — and the known-words figure (`anki_sync.known_figure`: its words, never a
+    # sentence; None elsewhere)
+    sentences: list = field(default_factory=list)
+    figure: "int | None" = None
 
 
 @dataclass
@@ -240,9 +245,16 @@ def read(kind, language):
     listing = Listing()
     if kind == KNOWN:
         try:
-            listing.entries = _phrase_spellings(_known_words(language), language)
+            _data, words = anki_sync._read_known_file(language)
+            entries = _known_words(language, words)
+            figure = anki_sync.known_figure(language, [w for w in words or () if isinstance(w, dict)])
         except anki_sync._KnownFileError as e:
             listing.error = str(e)
+            return listing
+        sentence = [anki_sync._sentence_key(anki_sync._norm(e.word), language) for e in entries]
+        listing.entries = _phrase_spellings([e for e, s in zip(entries, sentence) if not s], language)
+        listing.sentences = [e for e, s in zip(entries, sentence) if s]
+        listing.figure = figure.total
         return listing
     path = list_path(kind, language)
     try:
@@ -282,11 +294,13 @@ def _phrase_spellings(entries, language):
     return out
 
 
-def _known_words(language):
-    """The Known tab (see the module docstring) -> [Entry]. `anki_sync._KnownFileError` when the file can't be read."""
+def _known_words(language, words=None):
+    """The Known tab (see the module docstring) -> [Entry]. `anki_sync._KnownFileError` when the file can't be read.
+    `words`: the file's entries, already read."""
     from app import practice
     from app.services import word_marks
-    _data, words = anki_sync._read_known_file(language)
+    if words is None:
+        _data, words = anki_sync._read_known_file(language)
     firsts = {}                     # NFKC word -> {"known": (index, entry) first known, "turned": … first turned}
     for i, e in enumerate(words or ()):
         word = str(e.get("dictForm") or "").strip() if isinstance(e, dict) else ""

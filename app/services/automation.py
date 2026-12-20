@@ -739,8 +739,9 @@ class Automation:
         self.worker.put(self.generate.maybe)
 
     def known_changed(self):
-        """A known-words import ended having written (W3.4 row 2: the deck, Migaku, Jiten): the bar's count read again
-        and the journey asked again. Any thread; returns at once. Nothing once closed."""
+        """A known-words import ended having written (W3.4 row 2: the deck, Migaku, Jiten), or the indexer ended (it
+        works out the figure's sentence words, KNOWN-COUNT): the bar's count read again and the journey asked again.
+        Any thread; returns at once. Nothing once closed."""
         if self.closed:
             return
         self.worker.put(self._read_known)

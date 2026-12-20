@@ -247,6 +247,8 @@ class WordListsWindow(SecondaryWindow):
         super().__init__(shell, s.WORD_LISTS_NAME, language)
         self.kind = s.WORD_LISTS_KINDS[0][0]
         self.entries = None                               # the list as last read (None: not read yet)
+        self.sentences = ([], [])                         # the Known tab's sentence rows and their search texts
+        self.figure = None                                # the Known tab's figure (`Listing.figure`; None: not read)
         self.spelled = {}                                 # a set phrase's key -> its spelling, as its row shows it
         self.list_paints = 0                              # how many times the rows were rebuilt (S19)
         self.candidates = None                            # the chips as last found (None: none asked)
@@ -297,6 +299,12 @@ class WordListsWindow(SecondaryWindow):
         self.count.setObjectName("windowline")
         self.count.setTextFormat(Qt.TextFormat.PlainText)
         row.addWidget(self.count)
+        # KNOWN-COUNT: the sentences an "Also read" field synced are no words — folded under ⁂, shown in the list
+        # only when it is opened (PROVISIONAL)
+        self.fold = self._button(s.WORD_LISTS_SENTENCES.format(n=0), s.WORD_LISTS_SENTENCES_TIP, self._toggle_sentences,
+                                 row)
+        self.fold.setCheckable(True)
+        self.fold.setVisible(False)
         self.body.addLayout(row)
 
         self.model = _Words(self)                         # every entry; it shows the search's rows itself
@@ -420,7 +428,12 @@ class WordListsWindow(SecondaryWindow):
         """`made`: the entries as tuples and their search texts, made with the read on the worker (`_read`)."""
         if asked != self._asked:
             return                                        # read for a list or a language the window has left
-        entries, finds = made or _made(listing)
+        entries, finds = made[:2] if made else _made(listing)
+        self.sentences = tuple(made[2:4]) if made and len(made) > 3 else _made(listing, sentences=True)
+        self.figure = listing.figure
+        if self.fold.isChecked() and self.sentences[0]:
+            entries, finds = entries + self.sentences[0], finds + self.sentences[1]
+        self._fold_shown()
         entries = self._still_wanted(entries)
         if entries != self.entries:                       # touched only when the words changed (S19)
             self._update_rows(entries, finds)
@@ -467,10 +480,36 @@ class WordListsWindow(SecondaryWindow):
 
     def _count(self):
         n, shown = len(self.model.entries), self.model.rowCount()
+        if self.kind == word_lists.KNOWN and self.figure is not None and shown == n and not self.fold.isChecked():
+            n = shown = self.figure                       # the known words as every figure counts them (KNOWN-COUNT)
         text = (s.WORD_LISTS_COUNT_SHOWN.format(shown=shown, n=n) if shown != n
                 else s.WORD_LISTS_COUNT_ONE if n == 1 else s.WORD_LISTS_COUNT.format(n=n))
         if self.count.text() != text:
             self.count.setText(text)
+
+    def _fold_shown(self):
+        """The ⁂ fold: on the Known tab while it holds sentences, its count and tip."""
+        n = len(self.sentences[0]) if self.kind == word_lists.KNOWN else 0
+        self.fold.setVisible(n > 0)
+        if n:
+            label = s.WORD_LISTS_SENTENCES.format(n=n)
+            if self.fold.text() != label:
+                self.fold.setText(label)
+                self.fold.setAccessibleName(label)
+
+    def _toggle_sentences(self):
+        """⁂ pressed: the sentence rows shown at the list's end, or folded away again — no read (they came with it)."""
+        if self.entries is None or self.kind != word_lists.KNOWN:
+            return
+        folded = set(self.sentences[0])
+        words = [e for e in self.entries if e not in folded]
+        finds = [_find(*e).casefold() for e in words]
+        if self.fold.isChecked():
+            words, finds = words + self.sentences[0], finds + self.sentences[1]
+        self._update_rows(words, finds)
+        self.entries = words
+        self._count()
+        self._picked_changed()
 
     def _filter(self, text):
         """The search's rows shown; the current word stays current while the search still shows it."""
@@ -496,6 +535,9 @@ class WordListsWindow(SecondaryWindow):
                                    else QAbstractItemView.SelectionMode.SingleSelection)
         self.batch = None                                 # (its Undo is the Known tab's, for the rows it showed)
         self.entries = None
+        self.sentences, self.figure = ([], []), None
+        self.fold.setChecked(False)
+        self._fold_shown()
         self.model.fill([], [])
         self._count()
         self._picked_changed()
@@ -1047,11 +1089,11 @@ def _read(kind, language):
     """(on the worker) The list read, its entries as tuples and each one's search text: none made on the window's
     thread."""
     listing = word_lists.read(kind, language)
-    return (listing,) + _made(listing)
+    return (listing,) + _made(listing) + _made(listing, sentences=True)
 
 
-def _made(listing):
-    entries = [tuple(e) for e in listing.entries]
+def _made(listing, sentences=False):
+    entries = [tuple(e) for e in (listing.sentences if sentences else listing.entries)]
     return entries, [_find(*e).casefold() for e in entries]
 
 

@@ -32,6 +32,7 @@ import tempfile
 import threading
 import time
 import unicodedata
+from collections import namedtuple
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -303,13 +304,103 @@ def _known_keys(words):
 
 
 def count_known(language, path=None):
-    """Distinct known dictForms in KnownWord.json (all sources; or the one at `path`), NFKC-normalised. 0 when the file
-    is missing or unreadable. A JSON count — known ENTRIES, not the analyzer's expanded lemma set."""
+    """The known WORDS of KnownWord.json (or the one at `path`): every figure's one count (the footer, Settings › Known
+    words, Stats, the Anki window, Your words) — `known_figure`'s total. 0 when the file is missing or unreadable."""
     try:
         _data, words = _read_known_file(language, path)
     except _KnownFileError:
         return 0
-    return len(_known_keys(words or []))
+    return known_figure(language, words or [], path).total
+
+
+# --- The known-words figure counts words, never sentences (KNOWN-COUNT; Sonic 2026-12-20) --------------------------- #
+# A sentence an "Also read" field synced is a row of KnownWord.json the shape of a word's (it is there so Generate marks
+# every word in it known: the i+1 premise), so counting rows counted each card twice. The figure is the distinct WORDS
+# the known words hold: each word row once (a set phrase is one: 気が付く), and the words only the known sentences
+# make known, each once — never the sentence row itself. Which row is a sentence: `anki_match.holds_sentence`, the
+# sync's own rule for a word field holding one. A sentence's words are the lemmas `analyzer.load_known_words` reads
+# it as (its tokens, set phrases, a joined word's pieces: what Generate marks known through it), less every word a
+# word row already makes known; worked out by that read — the indexer's, after every sync, or a Generate's (tier 2) —
+# and kept in the token store beside the known cache (`Store.cached_figure`). The count itself (tier 1) parses the file
+# as it always did and reads that record: no tokenizer.
+Figure = namedtuple("Figure", "total words sentence_words sentences fresh")
+_SENTENCE_KEYS = {}             # (language, key) -> is that key a sentence (`_sentence_key`): the figure reads it often
+_SENTENCE_KEYS_KEPT = 200000
+
+
+def _sentence_key(key, language):
+    """Is the known row keyed `key` (its NFKC dictForm) a sentence rather than a word (`anki_match.holds_sentence`)?"""
+    found = _SENTENCE_KEYS.get((language, key))
+    if found is None:
+        from app import anki_match
+        try:
+            found = bool(anki_match.holds_sentence(key, language))
+        except Exception:
+            found = False
+        if len(_SENTENCE_KEYS) >= _SENTENCE_KEYS_KEPT:
+            _SENTENCE_KEYS.clear()
+        _SENTENCE_KEYS[(language, key)] = found
+    return found
+
+
+def figure_keys(words, language):
+    """(the word rows' keys, the sentence rows' keys) of KnownWord.json's known `words`, each its NFKC dictForm."""
+    keys = _known_keys(words)
+    sentences = {key for key in keys if _sentence_key(key, language)}
+    return keys - sentences, sentences
+
+
+def figure_record(rows, language):
+    """The figure's record from one read of the known words: `rows`, [(a known row's NFKC dictForm, the lemmas the
+    analyzer read it as, its `created`)] in the file's order -> {"words": the words only sentence rows make known,
+    "first": [[a sentence row's `created`, how many of them it was first to make known], …]} (Stats' months: each such
+    word from the first sentence that holds it; the file is append-only, so its order is the order they came)."""
+    covered, sentences = set(), []
+    for key, lemmas, created in rows:
+        if not key:
+            continue
+        if _sentence_key(key, language):
+            sentences.append((created, key, lemmas))
+        else:
+            covered.add(key)
+            covered.update(_norm(lemma) for lemma in lemmas or ())
+    only, first = set(), []
+    for created, key, lemmas in sentences:
+        added = 0
+        for lemma in lemmas or ():
+            word = _norm(lemma)
+            # (never the sentence itself, nor a lemma that is one: a Chinese sentence converted to the run's script)
+            if (not word or word == key or word in covered or word in only or not _has_target(word, language)
+                    or _sentence_key(word, language)):
+                continue
+            only.add(word)
+            added += 1
+        if added:
+            first.append([created if isinstance(created, (str, int, float)) else None, added])
+    return {"words": len(only), "first": first}
+
+
+def known_figure(language, words, path=None):
+    """The known-words figure of KnownWord.json's `words` (parsed; the file at `path`, else the language's own):
+    Figure(total, words: word rows, sentence_words, sentences: sentence rows, fresh). The sentence words are the
+    record's (`figure_record`) from the last read of this language's own file — fresh while the file is the one it
+    read, else as near as the last read (the indexer reads it again after a sync); none for another file."""
+    word_keys, sentence_keys = figure_keys(words, language)
+    record = None
+    own = _known_path(language)
+    if path is None or os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(own)):
+        try:
+            from app import token_index
+            record = token_index.known_figure_record(language, own)
+        except Exception:
+            record = None
+    extra, fresh = 0, record is not None and record[1]
+    if record is not None and sentence_keys:
+        try:
+            extra = max(0, int(record[0].get("words") or 0))
+        except (TypeError, ValueError):
+            extra = 0
+    return Figure(len(word_keys) + extra, len(word_keys), extra, len(sentence_keys), fresh)
 
 
 # --------------------------------------------------------------------------- #
@@ -1471,7 +1562,7 @@ def _count_replacement(result, path, language, words, newest=None):
     result.added = len(words)
     final, result.kept_graduated, result.dropped_ignored = replaced_words(path, language, words + learning)
     result.total_known = count_known(language)
-    result.total_after = len(_known_keys(final))
+    result.total_after = known_figure(language, final).total     # (in the figure's words, as the total now)
     return final
 
 
@@ -1595,7 +1686,7 @@ def replace_numbers(language, words, path=None):
     path = path or _known_path(language)
     trial = copy.deepcopy([w for w in words if isinstance(w, dict)])
     final, graduated, ignored = replaced_words(path, language, trial)
-    return count_known(language, path), len(_known_keys(final)), graduated, ignored
+    return count_known(language, path), known_figure(language, final, path).total, graduated, ignored
 
 
 def _added(current, words):
@@ -1645,7 +1736,7 @@ def add_numbers(language, words, path=None):
         return 0, 0
     current = list(current or [])
     final, _added_n = _added(current, words)
-    return len(_known_keys(current)), len(_known_keys(final))
+    return known_figure(language, current, path).total, known_figure(language, final, path).total
 
 
 # A replacing import's child (Migaku's, Jiten's) given the numbers its confirmation stated (`--expect now,after,

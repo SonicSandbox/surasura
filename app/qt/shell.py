@@ -265,7 +265,9 @@ class Services:
             chores = self.chores
             self.automation = automation_module.Automation(self.registry, self.controller, self.settings,
                                                            self.language, index=lambda: chores.index(force=True))
-            chores.on_indexed(lambda _language: self.automation.recheck())     # IK-10: asked again after the indexer
+            # IK-10: asked again after the indexer — and the known words counted again: it worked out the figure's
+            # sentence words (KNOWN-COUNT)
+            chores.on_indexed(lambda _language: self.automation.known_changed())
             chores.on_indexed(self._known_moved)                                 # CARD-LEFT: the ✓'s known words
             self.controller.on_end(chores.after_generate)       # YARDSTICK: the grammar step after a Japanese list
         if self.replan is None:

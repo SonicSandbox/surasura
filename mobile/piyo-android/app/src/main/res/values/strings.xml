@@ -120,6 +120,11 @@
     <string name="tutor_judge">Was mine right too?</string>
     <string name="tutor_new_hint">New hint</string>
     <string name="tutor_thinking">Thinking…</string>
+    <string name="tutor_pc_thinking">Thinking… (on your PC)</string>
+    <string name="tutor_pc_failed">Your PC couldn\'t answer.</string>
+    <string name="ai_mark_pc">Checked by Piyo · on your PC</string>
+    <string name="tutor_via_pc">Through my PC when linked</string>
+    <string name="tutor_via_pc_line">Answers come from Claude Code on your PC and are checked there. Your key is used when the PC can\'t answer.</string>
     <string name="tutor_no_new_hint">No new hint this time.</string>
     <string name="verdict_also_right">Also right</string>
     <string name="verdict_close">Close</string>

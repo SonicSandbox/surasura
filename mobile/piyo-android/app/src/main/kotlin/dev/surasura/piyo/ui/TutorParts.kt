@@ -22,12 +22,20 @@ data class Help(
     val verdict: String?,
     val busy: Boolean,
     val problem: TutorProblem?,
+    /** "pc" while the learner's PC is asked, and for its answer. */
+    val via: String? = null,
+    /** The PC was asked and couldn't answer; the key answers below. */
+    val pcFailed: Boolean = false,
 )
 
-/** Every word from the tutor carries this: it is the model's, unchecked until the PC checks it. */
+/**
+ * Every word from the tutor carries this: the model's, unchecked until the PC checks it; or, from the learner's own
+ * PC ([pc]), already checked there by Piyo.
+ */
 @Composable
-fun AiMark(model: TutorModel) {
-    Text(stringResource(R.string.ai_mark, model.shown), color = PiyoTokens.warn, fontSize = 12.sp)
+fun AiMark(model: TutorModel, pc: Boolean = false) {
+    if (pc) Text(stringResource(R.string.ai_mark_pc), color = PiyoTokens.ok, fontSize = 12.sp)
+    else Text(stringResource(R.string.ai_mark, model.shown), color = PiyoTokens.warn, fontSize = 12.sp)
 }
 
 @Composable
@@ -39,8 +47,9 @@ fun HelpCard(help: Help, model: TutorModel) {
                 Helpers.JUDGE -> R.string.tutor_judge
                 else -> R.string.tutor_new_hint
             }), color = PiyoTokens.accent, fontSize = 13.sp)
-            AiMark(model)
+            AiMark(model, pc = help.via == "pc")
         }
+        if (help.pcFailed) Text(stringResource(R.string.tutor_pc_failed), color = PiyoTokens.warn, fontSize = 14.sp)
         help.verdict?.let {
             Text(stringResource(when (it) {
                 "also_right" -> R.string.verdict_also_right
@@ -50,7 +59,7 @@ fun HelpCard(help: Help, model: TutorModel) {
         }
         when {
             help.text.isNotEmpty() -> Text(help.text, color = PiyoTokens.ink, fontSize = 16.sp, lineHeight = 24.sp)
-            help.busy -> Text(stringResource(R.string.tutor_thinking), color = PiyoTokens.inkDim, fontSize = 15.sp)
+            help.busy -> Text(stringResource(if (help.via == "pc") R.string.tutor_pc_thinking else R.string.tutor_thinking), color = PiyoTokens.inkDim, fontSize = 15.sp)
             help.helper == Helpers.HINT && help.problem == null ->
                 Text(stringResource(R.string.tutor_no_new_hint), color = PiyoTokens.inkDim, fontSize = 15.sp)
         }

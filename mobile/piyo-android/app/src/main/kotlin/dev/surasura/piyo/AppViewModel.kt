@@ -48,6 +48,10 @@ import dev.surasura.piyo.ui.Help
 import dev.surasura.piyo.tutor.KeystoreVault
 import dev.surasura.piyo.tutor.Tutor
 import dev.surasura.piyo.tutor.TutorClient
+import dev.surasura.piyo.tutor.HintGuard
+import dev.surasura.piyo.tutor.PcAnswer
+import dev.surasura.piyo.tutor.Route
+import dev.surasura.piyo.tutor.Way
 import dev.surasura.piyo.tutor.TutorModel
 import dev.surasura.piyo.tutor.TutorSettings
 import dev.surasura.piyo.tutor.Usage
@@ -111,8 +115,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var monthDollars by mutableDoubleStateOf(0.0)
         private set
-    /** Whether the tutor's helpers show: it is on and a key is kept. */
-    val tutorReady: Boolean get() = tutor.on && hasKey
+    /** Whether the tutor's helpers show: it is on, with a key kept or the PC chosen and linked. */
+    val tutorReady: Boolean get() = Helpers.ready(tutor.on, hasKey, tutor.viaPc, linked != null)
+    /** Where the tutor's next question goes first. */
+    private fun ways(): List<Way> = Route.ways(tutor.on, tutor.viaPc, linked != null, hasKey)
+    val tutorPcFirst: Boolean get() = ways().firstOrNull() == Way.PC
 
     var pack by mutableStateOf<Pack?>(null)
         private set
@@ -146,6 +153,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var chatComing by mutableStateOf<String?>(null)
         private set
     var chatProblem by mutableStateOf<TutorProblem?>(null)
+        private set
+    /** The PC is writing the character's reply. */
+    var chatOnPc by mutableStateOf(false)
+        private set
+    /** The PC was asked for the last reply and couldn't answer. */
+    var chatPcFailed by mutableStateOf(false)
         private set
     /** Bumps on every chat change, so the screen redraws. */
     var chatLines by mutableStateOf<List<ChatLineJson>>(emptyList())
@@ -362,6 +375,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun pickModel(model: TutorModel) = saveTutor(tutor.copy(model = model))
 
+    fun setViaPc(on: Boolean) = saveTutor(tutor.copy(viaPc = on))
+
     private fun saveTutor(next: Tutor) {
         tutor = next
         viewModelScope.launch(Dispatchers.IO) { runCatching { tutorSettings.save(next) } }
@@ -417,10 +432,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (left != null && !left.play.finished && left.ai.isNotEmpty()) keep(left)
     }
 
-    /** Why the answer was wrong, streamed. */
-    fun askWhy() = ask(Helpers.WHY) { client, current, now, item ->
-        val typed = Helpers.learnerAnswer(item, now.play.lastTyped, now.play.chosen)
-        val asked = Prompts.why(current, now.play.round, item, typed)
+    /** Why the answer was wrong: streamed on the key, whole from the PC. */
+    fun askWhy() = ask(
+        Helpers.WHY,
+        { current, now, item ->
+            Prompts.why(current, now.play.round, item, Helpers.learnerAnswer(item, now.play.lastTyped, now.play.chosen))
+        },
+        { now, item, asked, answer ->
+            (answer as? PcAnswer.Text)?.let {
+                help = help?.copy(text = it.text)
+                note(now, item, Helpers.WHY, asked, it.text, null, PC)
+            } != null
+        },
+    ) { client, now, item, asked ->
         var text = ""
         try {
             client.stream(asked, 600, chat = false).collect {
@@ -433,17 +457,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Whether the typed answer the grader refused is right too. */
-    fun askJudge() = ask(Helpers.JUDGE) { client, current, now, item ->
-        val typed = now.play.lastTyped ?: return@ask
-        val asked = Prompts.judge(current, now.play.round, item, typed)
+    fun askJudge() = ask(
+        Helpers.JUDGE,
+        { current, now, item -> now.play.lastTyped?.let { Prompts.judge(current, now.play.round, item, it) } },
+        { now, item, asked, answer ->
+            (answer as? PcAnswer.Judged)?.verdict?.let {
+                help = help?.copy(text = it.line, verdict = it.verdict)
+                note(now, item, Helpers.JUDGE, asked, it.line, it.verdict, PC)
+            } != null
+        },
+    ) { client, now, item, asked ->
         val verdict = client.judge(asked)
         help = help?.copy(text = verdict.line, verdict = verdict.verdict)
         note(now, item, Helpers.JUDGE, asked, verdict.line, verdict.verdict)
     }
 
-    /** Another hint, never the answer. */
-    fun askHint() = ask(Helpers.HINT) { client, current, now, item ->
-        val asked = Prompts.hint(current, now.play.round, item)
+    /** Another hint, never the answer. A PC hint that gives the answer away counts as no answer. */
+    fun askHint() = ask(
+        Helpers.HINT,
+        { current, now, item -> Prompts.hint(current, now.play.round, item) },
+        { now, item, asked, answer ->
+            (answer as? PcAnswer.Hint)?.hint?.takeIf { HintGuard.allowed(it, item) }?.let {
+                help = help?.copy(text = it)
+                note(now, item, Helpers.HINT, asked, it, null, PC)
+            } != null
+        },
+    ) { client, now, item, asked ->
         val hint = Helpers.newHint(item) { client.hint(asked) }
         if (hint != null) {
             help = help?.copy(text = hint)
@@ -471,18 +510,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val session = chat ?: return
         val now = playing ?: return
         val current = pack ?: return
-        val client = tutorClient() ?: return
+        val ways = ways()
+        if (ways.isEmpty()) return
         if (chatComing != null || !session.learner(text)) return
         chatLines = session.lines
         chatProblem = null
+        chatPcFailed = false
         chatComing = ""
         val asked = Prompts.chat(current, now.play.round, session.lines, session.last)
         chatting = viewModelScope.launch {
             var reply = ""
+            var via: String? = null
             try {
-                client.stream(asked, 400, chat = true).collect {
-                    reply = it
-                    chatComing = it
+                for ((i, way) in ways.withIndex()) {
+                    if (way == Way.PC) {
+                        chatOnPc = true
+                        val answer = try { fromPc(CHAT, asked) } finally { chatOnPc = false }
+                        if (answer is PcAnswer.Text) {
+                            reply = answer.text
+                            via = PC
+                            break
+                        }
+                        if (answer != PcAnswer.Unreachable || i == ways.lastIndex) chatPcFailed = true
+                    } else {
+                        val client = tutorClient() ?: break
+                        client.stream(asked, 400, chat = true).collect {
+                            reply = it
+                            chatComing = it
+                        }
+                        break
+                    }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -491,7 +548,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 if (reply.isNotBlank()) {
                     val (line, correction) = ChatSession.split(reply, Prompts.correctionMark(current))
-                    session.character(line, correction)
+                    session.character(line, correction, via)
                     chatLines = session.lines
                     voice?.say(line)
                 }
@@ -517,16 +574,40 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (now.play.step == RoundPlay.Step.SHOWN && now.play.isLast) next()
     }
 
-    private fun ask(helper: String, call: suspend (TutorClient, Pack, Playing, Item) -> Unit) {
+    /**
+     * Asks [helper] the way [Route] says: the learner's PC first when chosen and linked ([pc] takes its answer, false
+     * when it isn't one), then the key ([key]). A PC that doesn't take the connection is passed over without a word;
+     * one that answers badly is mentioned ("Your PC couldn't answer.") before the key answers.
+     */
+    private fun ask(
+        helper: String,
+        prompt: (Pack, Playing, Item) -> Ask?,
+        pc: (Playing, Item, Ask, PcAnswer) -> Boolean,
+        key: suspend (TutorClient, Playing, Item, Ask) -> Unit,
+    ) {
         val now = playing ?: return
         val current = pack ?: return
-        val client = tutorClient() ?: return
+        val ways = ways()
+        if (ways.isEmpty()) return
+        val item = now.play.item
+        val asked = prompt(current, now, item) ?: return
         helping?.cancel()
         val index = now.play.index
-        help = Help(index, helper, "", null, busy = true, problem = null)
+        help = Help(index, helper, "", null, busy = true, problem = null, via = if (ways.first() == Way.PC) PC else null)
         helping = viewModelScope.launch {
             try {
-                call(client, current, now, now.play.item)
+                for ((i, way) in ways.withIndex()) {
+                    if (way == Way.PC) {
+                        val answer = fromPc(helper, asked)
+                        if (answer != PcAnswer.Unreachable && pc(now, item, asked, answer)) break
+                        val failed = answer != PcAnswer.Unreachable || i == ways.lastIndex
+                        help = help?.copy(via = null, pcFailed = failed)
+                    } else {
+                        val client = tutorClient() ?: break
+                        key(client, now, item, asked)
+                        break
+                    }
+                }
                 help = help?.copy(busy = false)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -536,8 +617,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun note(now: Playing, item: Item, helper: String, asked: Ask, reply: String, verdict: String?) {
-        now.ai += AiNoteJson(item.word, helper, tutor.model.id, asked.user, reply, verdict)
+    private fun note(now: Playing, item: Item, helper: String, asked: Ask, reply: String, verdict: String?, via: String? = null) {
+        now.ai += AiNoteJson(item.word, helper, tutor.model.id, asked.user, reply, verdict, via)
+    }
+
+    /** One question for the learner's own PC over the link (docs/sync.md, `/v0/tutor`). */
+    private suspend fun fromPc(helper: String, asked: Ask): PcAnswer {
+        val link = linked ?: return PcAnswer.Unreachable
+        val language = pack?.language ?: "ja"
+        return withContext(Dispatchers.IO) {
+            runCatching { SyncClient(link.host, link.port, link.pin).tutor(link.token, helper, language, tutor.model.id, asked) }
+                .getOrDefault(PcAnswer.Failed)
+        }
     }
 
     private fun stopHelp() {
@@ -646,6 +737,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         const val CHEER_MS = 550L
+        /** The `via` of answers from the learner's own PC. */
+        const val PC = "pc"
+        /** The chat's helper name on `/v0/tutor`. */
+        const val CHAT = "chat"
         private val STAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
         fun now(): String = LocalDateTime.now().format(STAMP)
     }

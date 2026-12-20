@@ -113,6 +113,9 @@ class MainActivity : ComponentActivity() {
                             problem = model.chatProblem,
                             voice = model.voiceReady,
                             model = model.tutor.model,
+                            onPc = model.chatOnPc,
+                            pcFailed = model.chatPcFailed,
+                            pcFirst = model.tutorPcFirst,
                             onSend = model::sendChat,
                             onSay = model::sayChat,
                             onLeave = model::leaveChat,
@@ -131,6 +134,8 @@ class MainActivity : ComponentActivity() {
                             onTestKey = model::testKey,
                             onRemoveKey = model::removeKey,
                             onModel = model::pickModel,
+                            linked = model.linked != null,
+                            onViaPc = model::setViaPc,
                             onClose = { model.tutorOpen = false },
                         ))
                     }

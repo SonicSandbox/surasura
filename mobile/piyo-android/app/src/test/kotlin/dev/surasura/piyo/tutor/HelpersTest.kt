@@ -5,6 +5,8 @@ import dev.surasura.piyo.pack.Labels
 import dev.surasura.piyo.play.RoundPlay.Step
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HelpersTest {
@@ -51,5 +53,13 @@ class HelpersTest {
         var asked = 0
         assertEquals(null, Helpers.newHint(director) { asked++; "いんちょう" })
         assertEquals(2, asked)
+    }
+
+    @Test
+    fun readyWithThePcAlone() {
+        assertTrue(Helpers.ready(on = true, hasKey = false, viaPc = true, linked = true))
+        assertFalse(Helpers.ready(on = true, hasKey = false, viaPc = true, linked = false))
+        assertTrue(Helpers.ready(on = true, hasKey = true, viaPc = false, linked = false))
+        assertFalse(Helpers.ready(on = false, hasKey = true, viaPc = true, linked = true))
     }
 }

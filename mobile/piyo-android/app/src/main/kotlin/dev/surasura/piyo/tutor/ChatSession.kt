@@ -18,8 +18,9 @@ class ChatSession(val limit: Int = 10) {
         return true
     }
 
-    fun character(text: String, correction: String?) {
-        _lines += ChatLineJson(CHARACTER, text, correction)
+    /** The character's reply; [via] "pc" when the learner's own PC wrote and checked it. */
+    fun character(text: String, correction: String?, via: String? = null) {
+        _lines += ChatLineJson(CHARACTER, text, correction, via)
     }
 
     /** The next reply is the goodbye: the learner has used every line. */

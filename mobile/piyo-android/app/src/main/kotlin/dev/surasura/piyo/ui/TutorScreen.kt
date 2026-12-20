@@ -51,6 +51,9 @@ class TutorState(
     val onTestKey: () -> Unit,
     val onRemoveKey: () -> Unit,
     val onModel: (TutorModel) -> Unit,
+    /** Whether a PC is linked: the PC setting is shown only then. */
+    val linked: Boolean = false,
+    val onViaPc: (Boolean) -> Unit = {},
     val onClose: () -> Unit,
 )
 
@@ -68,7 +71,7 @@ fun TutorScreen(state: TutorState) {
                     {
                         val on = !state.tutor.on
                         state.onOn(on)
-                        if (on && !state.hasKey) runCatching { keyField.requestFocus() }
+                        if (on && !state.hasKey && !(state.tutor.viaPc && state.linked)) runCatching { keyField.requestFocus() }
                     }, Modifier.width(110.dp), main = state.tutor.on,
                     ring = if (state.tutor.on) PiyoTokens.ok else null)
             }
@@ -103,6 +106,16 @@ fun TutorScreen(state: TutorState) {
                     Modifier.fillMaxWidth(), enabled = pasted.isNotBlank(), main = true)
             }
             state.status?.let { Text(it, color = PiyoTokens.inkDim, fontSize = 14.sp, lineHeight = 20.sp) }
+            if (state.linked) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.tutor_via_pc), color = PiyoTokens.ink, fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    PiyoButton(stringResource(if (state.tutor.viaPc) R.string.tutor_on else R.string.tutor_off),
+                        { state.onViaPc(!state.tutor.viaPc) }, Modifier.width(110.dp), main = state.tutor.viaPc,
+                        ring = if (state.tutor.viaPc) PiyoTokens.ok else null)
+                }
+                Text(stringResource(R.string.tutor_via_pc_line), color = PiyoTokens.inkDim, fontSize = 14.sp, lineHeight = 20.sp)
+            }
             Text(stringResource(R.string.tutor_model), color = PiyoTokens.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             TutorModel.entries.forEach { model -> ModelRow(model, model == state.tutor.model) { state.onModel(model) } }
             Text(stringResource(R.string.tutor_month, String.format(java.util.Locale.US, "%.2f", state.monthDollars)), color = PiyoTokens.inkDim, fontSize = 14.sp)

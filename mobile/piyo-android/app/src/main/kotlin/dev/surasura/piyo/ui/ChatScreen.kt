@@ -58,6 +58,12 @@ class ChatState(
     val problem: TutorProblem?,
     val voice: Boolean?,
     val model: TutorModel,
+    /** The PC is writing the reply (it comes whole). */
+    val onPc: Boolean = false,
+    /** The PC was asked for the last reply and couldn't answer. */
+    val pcFailed: Boolean = false,
+    /** The PC answers first, so its mark shows until another way answers. */
+    val pcFirst: Boolean = false,
     val onSend: (String) -> Unit,
     val onSay: (String) -> Unit,
     val onLeave: () -> Unit,
@@ -74,7 +80,8 @@ fun ChatScreen(state: ChatState) {
         Bar {
             Text(stringResource(R.string.chat_title, state.name), color = PiyoTokens.ink, fontSize = 18.sp,
                 modifier = Modifier.weight(1f))
-            AiMark(state.model)
+            val replies = state.lines.filter { it.who == ChatSession.CHARACTER }
+            AiMark(state.model, pc = if (replies.isEmpty()) state.pcFirst else replies.all { it.via == "pc" })
         }
         if (state.voice == false) {
             Text(stringResource(R.string.chat_no_voice, stringResource(
@@ -87,8 +94,12 @@ fun ChatScreen(state: ChatState) {
             state.opening?.let { item { ChatLine(ChatLineJson(ChatSession.CHARACTER, it), state) } }
             items(state.lines) { line -> ChatLine(line, state) }
             state.coming?.let { coming ->
-                item { ChatLine(ChatLineJson(ChatSession.CHARACTER, coming.ifEmpty { "…" }), state, playable = false) }
+                item {
+                    if (state.onPc) Text(stringResource(R.string.tutor_pc_thinking), color = PiyoTokens.inkDim, fontSize = 15.sp)
+                    else ChatLine(ChatLineJson(ChatSession.CHARACTER, coming.ifEmpty { "…" }), state, playable = false)
+                }
             }
+            if (state.pcFailed) item { Text(stringResource(R.string.tutor_pc_failed), color = PiyoTokens.warn, fontSize = 14.sp) }
             state.problem?.let { item { Text(stringResource(it.text), color = PiyoTokens.warn, fontSize = 14.sp) } }
         }
         Column(Modifier.fillMaxWidth().background(PiyoTokens.frame).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

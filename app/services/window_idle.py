@@ -372,8 +372,9 @@ def dispatch(site=None, tier=None, job=None, queued=None, queue=None):
                 # (a violation only where the run asks — SURASURA_TIERS_CPU=fail; the survey writes it down: on a
                 # loaded PC a 15.6 ms tick turns 40 into 47, so the budget reads ±1 tick and a default fail would
                 # be a flake. The s2 survey's steps are listed above; K6 splits them and decides the default)
-                (violation if os.environ.get("SURASURA_TIERS_CPU") == "fail" else slow)(f"a T2 step ran {spent:.0f} ms of CPU (budget {PIECE_MS * 10} ms): split it, or list its "
-                          f"site in window_idle.RUNTIME_PENDING", d.site)
+                kept = violation if os.environ.get("SURASURA_TIERS_CPU") == "fail" else slow
+                kept(f"a T2 step ran {spent:.0f} ms of CPU (budget {PIECE_MS * 10} ms): split it, or list its site in "
+                     f"window_idle.RUNTIME_PENDING", d.site)
 
 
 @contextlib.contextmanager

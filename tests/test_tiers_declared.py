@@ -15,7 +15,7 @@ import time
 
 import pytest
 
-from app.services import jobs, window_idle
+from app.services import jobs, phase, window_idle
 from app.services.automation import Worker
 from tests import flake_lints, tier_sites
 from tests.tiers_pending import PENDING
@@ -195,6 +195,9 @@ def test_every_kind_the_app_asks_for_has_a_tier_and_the_two_mirrors_and_the_copy
     `mine-anki` — and a missing kind is recorded and raised before any Job: the registry's list unchanged."""
     registry = jobs.JobRegistry()
     assert set(jobs.RESOURCES) <= set(jobs.TIERS)
+    # (and every kind the bar draws: the s2 survey found a test submitting `library-look`, a `phase.KINDS` kind no
+    # job asks for yet, with no tier)
+    assert set(phase.KINDS) <= set(jobs.TIERS)
     registry.submit("finished-import", "Copying your finished works", lambda job: None)
     registry.record("mine-wait", "Waiting for its video", automatic=True, on_quit="detach")
     registry.record("mine-anki", "Waiting for Anki", automatic=True, on_quit="detach")

@@ -421,19 +421,24 @@ def test_on_windows_the_awake_window_never_hands_pythons_lock_over_finer_than_a_
     (elsewhere a sub-millisecond wait is a real one: the fine hand-over stays)."""
     from PyQt6.QtCore import QTimer
     import sys
+    from app.services import window_idle
     seen = []
     before = sys.getswitchinterval()
     try:
+        sys.setswitchinterval(0.005)                            # (Python's own: the wiring must set it, not find it)
         shell.wire_idle()
-        QTimer.singleShot(0, lambda: seen.append(sys.getswitchinterval()))
+        assert len(shell._IDLE_WIRED) == 1
+        QTimer.singleShot(0, lambda: seen.append((window_idle.idle(), sys.getswitchinterval())))
         assert wait_until(lambda: seen, 5)                      # inside the slot's stretch (waited for: tests/FLAKES.md)
     finally:
         shell.unwire_idle()
         sys.setswitchinterval(before)
+    awake, interval = seen[0]
+    assert awake is False                                       # the window was told it woke: this is the awake one
     if sys.platform == "win32":
-        assert seen[0] >= 0.001 and shell.AWAKE_SWITCH_INTERVAL_S == shell.SWITCH_INTERVAL_S
+        assert interval == pytest.approx(0.001) == shell.SWITCH_INTERVAL_S
     else:
-        assert seen[0] == pytest.approx(0.00025)
+        assert interval == pytest.approx(0.00025)
 
 
 def test_quitting_flushes_settings_and_tells_the_jobs(qapp, monkeypatch):

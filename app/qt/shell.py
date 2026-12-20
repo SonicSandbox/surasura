@@ -5597,7 +5597,7 @@ SWITCH_INTERVAL_S = 0.001
 # `window_idle.LONG_S` while a page is built in slices (`window_idle.slice_ran`: Settings, the window never resting
 # between them; beside the start's ten busy workers the spin left it ~1 % of the lock — Settings 21 s to build instead
 # of 1.3 s). The start's own first stretch keeps the fine one (OPEN-GAP: at 1 ms the 20,000-file open's input waited
-# 0.7 s). **Not on Windows** (PERF-LOCATE, 2026-12-19): there the spin is every waiting thread's — the idle ones too,
+# 0.7 s, against 0.2 — a cost Windows now pays). **None of it on Windows** (PERF-LOCATE, 2026-12-19): there the spin is every waiting thread's — the idle ones too,
 # each time a timed wait of theirs ends (gentle's, the held watcher's, the writer's, the door's) — and on a CPU that
 # has no core to spare (a laptop on battery, a mining job: Sonic's 1–5.8 s holds) the spinners take the cores from the
 # window's own thread, its stretch never ends, so it never rests and the fine hand-over stays: on a 2-core share a tab

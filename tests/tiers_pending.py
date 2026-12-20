@@ -264,6 +264,7 @@ PENDING = {
     ('app/qt/settings_page.py', 'SettingsPage.__init__', 'pool', 'run_in_worker', '_warm'): (1, 'T1'),
     ('app/qt/settings_page.py', 'SettingsPage.__init__', 'timer', 'QTimer.singleShot', 'self._look'): (1, 'T1'),
     ('app/qt/settings_page.py', 'SettingsPage.__init__', 'timer', 'QTimer.singleShot', 'self._slice'): (1, 'T1'),
+    ('app/qt/settings_page.py', 'SettingsPage._build_frame', 'timer', 'QTimer', ''): (1, 'T1'),
     ('app/qt/settings_page.py', 'SettingsPage._first_build_over', 'timer', 'QTimer.singleShot', '<lambda>'): (1, 'T1'),
     ('app/qt/settings_page.py', 'SettingsPage._look_now', 'pool', 'run_in_worker', '_look_for'): (1, 'T1'),
     ('app/qt/settings_page.py', 'SettingsPage._slice', 'timer', 'QTimer.singleShot', 'self._slice'): (1, 'T1'),

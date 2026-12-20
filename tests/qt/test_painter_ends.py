@@ -24,11 +24,7 @@ from tests.flake_lints import ROOT, _parse, _text, app_files
 _NESTED = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
 
 # "file:Class.function" -> why it is not ended yet. An entry no longer needed fails too (the stale check below).
-ALLOWED = {
-    "app/qt/stats_media.py:EpisodeBars.paintEvent": "its file is being changed on another branch (STATS-BUILD): "
-                                                   "the two `p.end()` (before the empty-values return and at the "
-                                                   "end) go in with that change, and this entry goes",
-}
+ALLOWED = {}
 
 
 def _own(node):
@@ -251,9 +247,10 @@ def test_the_check_finds_a_painter_never_ended_and_one_an_early_return_leaves_op
 def test_a_stats_charts_paint_frame_kept_past_the_paint_holds_no_open_painter(qapp):
     # why: the crash's own shape — something else keeps the paint's frame (as the held watcher's look does), so the
     # painter lives on past the paint; ended in the paint, it is closed whoever lets the frame go later, and on whatever
-    # thread. Both ways out of each paint: with months (the line, the bars) and with none (the early return).
+    # thread. Both ways out of each paint: with data (the line, bars, episodes) and with none (the early return).
     from PyQt6.QtGui import QPainter
     from app.qt.stats_figures import MonthBars
+    from app.qt.stats_media import EpisodeBars
     from app.qt.stats_page import KnownChart
 
     months = [["2026-10", 1100], ["2026-11", 1180], ["2026-12", 1234]]
@@ -264,7 +261,9 @@ def test_a_stats_charts_paint_frame_kept_past_the_paint_holds_no_open_painter(qa
                        [["2026-11", 10.0], ["2026-12", 2.5]] if filled else None)
         bars = MonthBars(lambda m, v: f"{m}: {v}")
         bars.set_months(months if filled else [])
-        widgets += [chart, bars]
+        episodes = EpisodeBars()
+        episodes.set_values([42, 0, 17] if filled else [], "episode")    # (a 0: the ready tick)
+        widgets += [chart, bars, episodes]
     kept, shots = [], []
 
     def keep(frame, event, _arg):
@@ -284,5 +283,5 @@ def test_a_stats_charts_paint_frame_kept_past_the_paint_holds_no_open_painter(qa
         p.end()
     names = sorted({f.f_code.co_filename.replace(os.sep, "/").rsplit("/", 1)[-1] for f in kept})
     kept.clear()
-    assert len(painters) == len(widgets) and names == ["stats_figures.py", "stats_page.py"]
+    assert len(painters) == len(widgets) and names == ["stats_figures.py", "stats_media.py", "stats_page.py"]
     assert still_open == [], f"{len(still_open)} of {len(painters)} paints left their painter open"

@@ -20,6 +20,14 @@ cleaned names + the EPUB's metadata + the audio's tags + a length check, then ON
   subtracts (a narrator differs); a nearer folder breaks a tie; a volume on one side only, or a title that only holds
   the other away from its folder (a sequel), is asked. *sure* is paired with no question, *ask* is the one question,
   and an answer (`answer_key`: it survives a move or a rename) always wins.
+- **Volumes of one reading** (AB-VOLUMES, PROVISIONAL): a book with no volume (one EPUB of the whole novel) and its
+  audiobook in volumes (`上.m4b` + `下.m4b`): audiobooks of the same clean title, in one folder (or side by side), each
+  its own volume, the set whole (上 下 · 上 中 下 · 前 後 · 1…n: `whole_set`), none told *No* for that book, and their
+  summed length fitting LENGTH_FIT are *sure*, every one of them (`decide`'s `siblings`); a gap (上 + 下 of a 上中下),
+  a length that doesn't fit or one unknown is asked, as before. A book in volumes (an EPUB a volume) keeps pairing
+  volume to volume (SAME outranks the set). Read back, the volumes paired with one book are ONE audiobook of their
+  files in volume order (`reading` / `joined`: chapters and seconds run on, its own line-up key), so every reader of a
+  book's audiobook (Connect's line-up, the journey's ▶, ⇄, card sound) hears 上 then 下 as one; no file is joined.
 
 Nothing here writes anything, opens Anki or the network. Standard library (and `extract`'s EPUB reading) only.
 """
@@ -76,14 +84,16 @@ _BRACKET_MARKS = re.compile(r"[\[\]【】()（）〔〕［］]")
 _FORM_WORDS = re.compile(r"オーディオブック|朗読(?:版)?(?!者)|audio\s*books?|unabridged|abridged|audible|"
                          r"\b(?:mp3|m4b|m4a|aac|flac)\b|\d+\s*kbps|完全版")
 _TRACK_WORDS = re.compile(r"\b(?:track|trk|chapter|ch)\s*\.?\s*\d+\b|第\s*\d+\s*(?:章|話|回|トラック)")
-_SET = re.compile(r"全\s*\d+\s*巻")                         # 全10巻: a set of ten, never a volume
-# a volume: 1巻 · 第2巻 · Vol.3 (`SAO_vol03` too) · (2) · 上 / 中 / 下 (巻) · 前編 / 後編, or a name's trailing number
+_SET = re.compile(r"全\s*\d+\s*[巻卷冊册]")                 # 全10巻 / 全3册: a set of ten, never a volume
+# a volume: 1巻 · 第2巻 · Vol.3 (`SAO_vol03` too) · (2) · 上 / 中 / 下 (巻) · 前編 / 後編, or a name's trailing number;
+# AB-VOLUMES: Chinese names' 卷 / 冊 / 册 as 巻 (三体 上册, 第2卷) and a part's 第1部 / 第2部
 _VOLUME = (
-    re.compile(r"(?<!\d)第?\s*(\d{1,3})\s*巻"),
+    re.compile(r"(?<!\d)第?\s*(\d{1,3})\s*[巻卷冊册]"),
     re.compile(r"(?<![a-z])vol(?:ume)?\s*\.?\s*(\d{1,3})(?!\d)"),
     re.compile(r"[(\[【]\s*(\d{1,3})\s*[)\]】]"),             # (NFKC: （ is ( ); a year's four digits are none
-    re.compile(r"(?:^|[\s(\[【_\-])([上中下])\s*巻?[)\]】]?(?=(?:\s|【[^】]*】|\[[^\]]*\])*$)|([上中下])巻"),
+    re.compile(r"(?:^|[\s(\[【_\-])([上中下])\s*[巻卷冊册]?[)\]】]?(?=(?:\s|【[^】]*】|\[[^\]]*\])*$)|([上中下])[巻卷冊册]"),
     re.compile(r"(前|後)編(?!集)"),
+    re.compile(r"第\s*(\d{1,3})\s*部"),
 )
 # a folder named only for what it holds (`吾輩は猫である/audio/`): its audiobook takes the name of the folder above
 _GENERIC = frozenset({"audio", "sound", "sounds", "mp3", "音声", "朗読", "オーディオブック", "audiobook", "audiobooks"})
@@ -584,6 +594,10 @@ def book_of(epub, book_id=None, chars=None, sha256=None):
 
 # --- pairing ------------------------------------------------------------------------------------------------------- #
 SAME, NONE, ONE_SIDED, DIFFER = "same", "none", "one", "differ"     # what the two sides' volumes say (`score`)
+SET = "set"             # AB-VOLUMES: one volume of a whole set that reads the volume-free book (`decide`)
+PAIR_RULE = 2           # `decide`'s rule (1: before AB-VOLUMES): another, and the library's next look weighs once more
+                        # every audiobook left asking or alone (meta `PAIR_RULE`, `sources._Look._audiobooks`)
+_VOLUME_SETS = (("上", "下"), ("上", "中", "下"), ("前", "後"))
 
 
 def same_book_title(a, b):
@@ -659,18 +673,81 @@ def answer_key(audiobook, book):
 
 
 def _rank(s):
-    return (s.title, {SAME: 2, NONE: 1, ONE_SIDED: 0}[s.volumes], s.author, {True: 2, None: 1, False: 0}[s.length])
+    return (s.title, {SAME: 3, SET: 2, NONE: 1, ONE_SIDED: 0}[s.volumes], s.author,
+            {True: 2, None: 1, False: 0}[s.length])
 
 
-def decide(audiobook, books, answers=None):
+def volume_rank(vol):
+    """AB-VOLUMES: a volume's place in its set — 上 中 下 · 前 後 · 1 2 3 … — as a sort key (its kind first, so a mix
+    is seen), else None (no volume)."""
+    if not vol:
+        return None
+    if vol.isdigit():
+        return (1, int(vol))
+    for n, names in enumerate(_VOLUME_SETS[1:]):         # 上 中 下, then 前 後
+        if vol in names:
+            return (2 + n, names.index(vol))
+    return None
+
+
+def whole_set(vols):
+    """AB-VOLUMES: do these volumes make a whole set, each once and none missing — 上 + 下, 上 + 中 + 下, 前 + 後, or
+    1 … n (n ≥ 2)? A gap (1 + 3; 上 + 中 alone), a repeat or a mix: no. (上 + 下 is whole by its names: its 中, when
+    the library knows one, makes it a gap — `_volume_set`.)"""
+    vols = list(vols)
+    if len(vols) < 2 or len(set(vols)) != len(vols) or not all(vols):
+        return False
+    if all(v.isdigit() for v in vols):
+        return sorted(int(v) for v in vols) == list(range(1, len(vols) + 1))
+    return set(vols) in [set(names) for names in _VOLUME_SETS]          # (each once: checked above)
+
+
+def _set_length(members, book):
+    """The volumes' summed length against the book's characters: True / False (LENGTH_FIT), None when unknown."""
+    seconds = [m.seconds for m in members]
+    if not book.chars or not all(seconds):
+        return None
+    return LENGTH_FIT[0] <= book.chars / sum(seconds) <= LENGTH_FIT[1]
+
+
+def _volume_set(audiobook, siblings):
+    """AB-VOLUMES: the whole set of volumes `audiobook` is one of -> [Audiobook] (itself among them), else None —
+    `siblings` of the same clean title (an exact one), in its folder or beside it (`_near` < 2), one each by their
+    files' sizes (a moved copy is the same one), each its own volume and the set whole (`whole_set`) — and no volume
+    of that title farther away that the set lacks (上 + 下 with a 中 elsewhere: a gap)."""
+    if not audiobook.volume or not siblings:
+        return None
+    forms = _forms(audiobook.titles)[0]
+    if not forms:
+        return None
+    mine = tuple(audiobook.sizes or (audiobook.size,))
+    members, seen, farther = [audiobook], {mine}, set()
+    for s in siblings:
+        sizes = tuple(s.sizes or (s.size,))
+        if sizes in seen or not s.volume or _title_level(forms, _forms(s.titles)[0]) != EXACT:
+            continue
+        if _near(s.folder, audiobook.folder) > 1:
+            farther.add(s.volume)
+            continue
+        seen.add(sizes)
+        members.append(s)
+    vols = {m.volume for m in members}
+    return members if whole_set(m.volume for m in members) and farther <= vols else None
+
+
+def decide(audiobook, books, answers=None, siblings=()):
     """Which book `audiobook` reads aloud -> Pair(book, SURE | ASK | ANSWERED, its answer key) or None (alone).
     `answers` {answer key: True (the same book) / False (not)}: a yes wins at once, a no leaves that book out for good.
     Volumes that differ are never a pair. *sure*: an exact title (a close one only in the same folder: a sequel, 続・…,
     holds its first book's name), volumes the same or on neither side, a length that fits or is unknown, near (or an
     author tag naming the creator, or an exact title whose length fits), and no other book as good save farther away.
+    AB-VOLUMES: `siblings`, the other audiobooks the library knows: a volume (上) of a whole set beside it
+    (`_volume_set`) against a book with no volume is the set's (SET), its length the set's summed — *sure* only when
+    that fits and no volume of the set was told *No* for this book; a book of its own volume still outranks it.
     Anything else with a title alike is the ONE question (*ask*), about the best book only: a *no* lets the next be
     asked."""
     answers = answers or {}
+    members = _volume_set(audiobook, siblings)
     weighed = []
     for book in books:
         key = answer_key(audiobook, book)
@@ -680,6 +757,9 @@ def decide(audiobook, books, answers=None):
         if said is False:
             continue
         s = score(audiobook, book)
+        if members and s.volumes == ONE_SIDED and not _forms(book.titles)[1] and \
+                not any(answers.get(answer_key(m, book)) is False for m in members):
+            s = s._replace(volumes=SET, length=_set_length(members, book))
         if s.title and s.volumes != DIFFER:
             weighed.append((book, s, key))
     if not weighed:
@@ -687,10 +767,77 @@ def decide(audiobook, books, answers=None):
     weighed.sort(key=lambda x: (tuple(-v for v in _rank(x[1])), x[1].near, os.path.normcase(x[0].path or "")))
     book, s, key = weighed[0]
     tie = any(_rank(o) == _rank(s) and o.near == s.near for _, o, _k in weighed[1:])
-    sure = ((s.title == EXACT or (s.title == CLOSE and s.near == 0)) and s.volumes in (SAME, NONE) and
-            s.length is not False and not tie and
+    sure = ((s.title == EXACT or (s.title == CLOSE and s.near == 0)) and s.volumes in (SAME, NONE, SET) and
+            s.length is not False and (s.volumes != SET or s.length is True) and not tie and
             (s.near < 2 or s.author or (s.title == EXACT and s.length is True)))
     return Pair(book, SURE if sure else ASK, key)
+
+
+# --- one reading of a book's volumes (AB-VOLUMES) ------------------------------------------------------------------ #
+def reading_key(keys):
+    """The line-up's key of volumes read as one (`joined`): the sha1 of their pairs' answer keys in volume order — a new
+    edition of any is a new reading, lined up again; None when one has no key."""
+    keys = list(keys)
+    if not keys or not all(isinstance(k, str) and k for k in keys):
+        return None
+    return hashlib.sha1("+".join(keys).encode("utf-8")).hexdigest()
+
+
+def reading(recs):
+    """AB-VOLUMES: the audiobooks paired with ONE book — [(item id, record)], the first first (by item id) — as the one
+    reading every reader hears -> (item id, record). The volumes near the first (`_near` < 2; else only those in its
+    folder) that are each their own volume, two or more, are one record (`joined`) in volume order, the item the
+    first volume's (上: its records carry the line-up's mark); anything else — one audiobook, two editions (a volume
+    twice), one with no volume — is the first, as before. Never a file read."""
+    first = recs[0]
+    folder = lambda r: r.get("folder") or os.path.dirname(next(iter(r.get("files") or ()), "") or "")   # noqa: E731
+    near = [x for x in recs if _near(folder(x[1]), folder(first[1])) < 2]
+    for group in (near, [x for x in near if _near(folder(x[1]), folder(first[1])) == 0]):
+        vols = [x[1].get("volume") for x in group]
+        if len(group) > 1 and all(volume_rank(v) for v in vols) and len(set(vols)) == len(vols) and \
+                len({volume_rank(v)[0] for v in vols}) == 1:
+            ordered = sorted(group, key=lambda x: volume_rank(x[1]["volume"]))
+            return ordered[0][0], joined([r for _i, r in ordered], [i for i, _r in ordered])
+    return first
+
+
+def joined(records, items=()):
+    """AB-VOLUMES: volumes' records in volume order -> one record as ONE audiobook of all their files (the first's
+    record, its book's `key` the reading's own `reading_key`): files and sizes run on, its length their sum, each one's
+    chapters shifted by the volumes before it (None unless every length is known), the line-up's mark of that reading
+    (on whichever volume holds it), no transcript (a timing subtitle is one audio file's: the reading is lined up),
+    `title` naming every volume once (`reading_title`), `volumes` / `items` for its readers. Never a file read."""
+    first = records[0]
+    files, sizes, chapters, at = [], [], [], 0
+    known = all(r.get("seconds") for r in records)
+    for r in records:
+        files += [f for f in r.get("files") or () if isinstance(f, str) and f]
+        sizes += list(r.get("sizes") or ())
+        if known:
+            for c in r.get("chapters") or ():
+                if isinstance(c, dict):
+                    chapters.append(dict(c, start_ms=int(c.get("start_ms") or 0) + at,
+                                         **({"end_ms": int(c["end_ms"]) + at} if c.get("end_ms") is not None else {})))
+            at += int(round(r["seconds"] * 1000))
+    key = reading_key((r.get("book") or {}).get("key") for r in records)
+    mark = next((r["lineup"] for r in records if isinstance(r.get("lineup"), dict) and key and
+                 r["lineup"].get("key") == key), None)
+    book = dict(first["book"], key=key) if isinstance(first.get("book"), dict) else first.get("book")
+    return dict(first, files=files, sizes=sizes, size=sum(int(r.get("size") or 0) for r in records),
+                seconds=sum(r["seconds"] for r in records) if known else None, chapters=chapters if known else None,
+                book=book, lineup=mark, transcript=None, title=reading_title(records),
+                volumes=[r.get("volume") for r in records], items=list(items))
+
+
+def reading_title(records):
+    """`世界の終りとハードボイルド・ワンダーランド 上 + 下`: the first volume's title, then each other's volume once
+    (a first title that doesn't end with its volume: every title, joined by ` + `)."""
+    first = str(records[0].get("title") or "")
+    vol = records[0].get("volume")
+    end = re.sub(r"[\s\W_]+$", "", _nfkc(first)).rstrip("巻卷冊册編部")
+    if vol and all(r.get("volume") for r in records) and end.endswith(vol):
+        return " + ".join([first] + [str(r["volume"]) for r in records[1:]])
+    return " + ".join([first] + [str(r.get("title") or "") for r in records[1:]])
 
 
 # --- the library's record (PR 2: `sources` finds, `library_store` keeps) ------------------------------------------- #

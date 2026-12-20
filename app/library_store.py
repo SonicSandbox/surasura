@@ -15961,6 +15961,10 @@ AUDIOBOOKS_STALE = "audiobooks_stale"
 # Another (a library from before, a new rule) and the next look — a quick one too — weighs them all once, so a verdict
 # the rule itself changes is made again (`sources._Look._transcripts`); then it says this rule (`transcripts_weighed`)
 TRANSCRIPT_RULE = "transcript_rule"
+# AB-VOLUMES: the `audiobooks.PAIR_RULE` the look last weighed the lone audiobooks by. Another (a library from before)
+# and the next look weighs once more each one asking or alone that carries a volume (a 上 asked alone, its 下 beside
+# it: now one reading, sure), then says this rule (`audiobooks_weighed(pair_rule=True)`)
+PAIR_RULE = "audiobook_pair_rule"
 
 
 def _store_audiobook_rows(self, item_id=None):
@@ -16035,6 +16039,44 @@ def _store_audiobook_parts(self, book):
     if not ids and isinstance(book.get("item"), int) and not isinstance(book.get("item"), bool):
         ids = {book["item"]}
     return ids
+
+
+def _store_audiobook_readings(self, rows=None):
+    """AB-VOLUMES: each book an audiobook is paired with (its record's `book`, sure or answered, naming an EPUB — or a
+    split book's joined `.txt`) -> {its path key: (the audiobook's item id, its record)}: the ONE reading of it
+    (`audiobooks.reading`) — the volumes paired with it (上 + 下) as one record of their files in volume order, else
+    its first audiobook (by item id), as before. One record an item (an item in two sources keeps them alike). The rule
+    every reader of a book's audiobook reads (`connect.library`), the line-up's marks and the 🎧 hover too. `rows`: the
+    records already read (`_audiobook_rows`), else one read."""
+    from app import audiobooks
+    if rows is None:
+        with self._reading():
+            rows = self._audiobook_rows()
+    by_book, seen = {}, set()
+    for _k, item_id, rec in sorted(rows, key=lambda r: r[1]):
+        if item_id in seen:
+            continue
+        seen.add(item_id)
+        ab = rec.get("audiobook") or {}
+        book = ab.get("book")
+        epub = book.get("epub") if isinstance(book, dict) else None
+        if isinstance(epub, str) and epub:
+            by_book.setdefault(path_key(os.path.abspath(epub)), []).append((item_id, ab))
+    return {k: audiobooks.reading(v) for k, v in by_book.items()}
+
+
+def _store_reading_key(self, item_id, rows=None):
+    """AB-VOLUMES: the line-up key of the reading whose first volume is `item_id` (`audiobook_readings`: its volumes'
+    own, `audiobooks.reading_key`) — the key its line-up's mark is written and asked under — else None (not read with
+    other volumes, or not its first). `rows`: that item's records already read. One read of the records, only when it
+    is paired."""
+    rows = self._audiobook_rows(item_id) if rows is None else rows
+    book = next(((r.get("audiobook") or {}).get("book") for _k, _i, r in rows), None)
+    epub = book.get("epub") if isinstance(book, dict) else None
+    if not isinstance(epub, str) or not epub:
+        return None
+    got = self.audiobook_readings(self._audiobook_rows()).get(path_key(os.path.abspath(epub)))
+    return got[1]["book"].get("key") if got is not None and got[0] == item_id and got[1].get("items") else None
 
 
 def _store_audiobook_place(self, book):
@@ -16190,14 +16232,18 @@ def _store_audiobook_hovers(self):
     transcript, parts}} (its files' count, the first and last file's names, its length, paired or alone; a6: what its
     transcript is for, `audiobooks.transcript_use`, None without one; a9.1: `parts`, its book's item ids — every row
     holding one shows the 🎧, so each part of a split book keeps it). One read; the reader asks again only when an
-    audiobook's item changed (`pair_audiobook`, `set_transcript` feed it) or its book's title took in a new item."""
+    audiobook's item changed (`pair_audiobook`, `set_transcript` feed it) or its book's title took in a new item.
+    AB-VOLUMES: each volume of a book's one reading (`audiobook_readings`) says the reading — every volume named once
+    (`上 + 下`), all their files, their length."""
     from app import audiobooks
     out = {}
     with self._reading():
-        for _k, item_id, rec in self._audiobook_rows():
+        rows = self._audiobook_rows()
+        readings = {i: got[1] for got in self.audiobook_readings(rows).values() for i in got[1].get("items") or ()}
+        for _k, item_id, rec in rows:
             if item_id in out:
                 continue
-            ab = rec.get("audiobook") or {}
+            ab = readings.get(item_id) or rec.get("audiobook") or {}
             names = [os.path.basename(str(f)) for f in ab.get("files") or ()]
             paired = isinstance(ab.get("book"), dict)
             out[item_id] = {"title": ab.get("title") or "", "n": len(names),
@@ -16726,14 +16772,16 @@ def _store_audiobook_no_book(self, item_id):
 def _store_mark_audiobook_lineup(self, item_id, key, status, by=SOURCE_PRODUCER):
     """Connect's mark (`none`: nothing lined up — *Needs you* asks) or your *Keep them together* (`kept`) on every live
     record of the audiobook item still paired with that pair (`key`); the same mark already there writes nothing
-    (S19). -> True when written."""
+    (S19). AB-VOLUMES: `key` may be the reading's (`audiobook_readings`: the item is its first volume) — the mark is
+    then that reading's, on this item's records. -> True when written."""
     with self._command("audiobook", by) as cmd:
         rows = self._audiobook_rows(item_id)
-        wrote = False
+        wrote, reading = False, self._reading_key(item_id, rows)
         for content_key, _i, rec in rows:
             ab = rec.get("audiobook") or {}
             book = ab.get("book")
-            if not isinstance(book, dict) or book.get("key") != key or ab.get("lineup") == {"key": key, "status": status}:
+            if not isinstance(book, dict) or (book.get("key") != key and (not reading or reading != key)) or \
+                    ab.get("lineup") == {"key": key, "status": status}:
                 continue
             one = dict(ab, lineup={"key": key, "status": status})
             self.conn.execute("UPDATE pairings SET pairing = ? WHERE content_key = ?",
@@ -16748,15 +16796,21 @@ def _store_mark_audiobook_lineup(self, item_id, key, status, by=SOURCE_PRODUCER)
 def _store_audiobook_mismatches(self):
     """The one question's cards: [{item_id, key, title (the audiobook's), book (the book's title), files, seconds}] —
     an audiobook item still paired with the book its line-up found nothing in (`none` for that pair), unanswered. One an
-    item; one read."""
+    item; one read. AB-VOLUMES: a reading of volumes is asked once, on its first volume, by the reading's key (its
+    title naming every volume, its files and length all of theirs)."""
     out, seen = [], set()
     with self._reading():
-        for _k, item_id, rec in self._audiobook_rows():
+        rows = self._audiobook_rows()
+        readings = {got[0]: got[1] for got in self.audiobook_readings(rows).values() if got[1].get("items")}
+        for _k, item_id, rec in rows:
             ab = rec.get("audiobook") or {}
             book, mark = ab.get("book"), ab.get("lineup")
             if item_id in seen or not isinstance(book, dict) or not isinstance(mark, dict):
                 continue
             seen.add(item_id)
+            one = readings.get(item_id)
+            if one is not None and mark.get("key") == one["book"].get("key"):
+                ab, book = one, one["book"]
             if mark.get("status") == "none" and mark.get("key") == book.get("key") and \
                     self.conn.execute("SELECT 1 FROM items WHERE id = ?", (item_id,)).fetchone():
                 out.append({"item_id": item_id, "key": mark["key"], "title": ab.get("title") or "",
@@ -16770,9 +16824,11 @@ def _store_audiobook_keep_together(self, item_id, key, by="user"):
     again — an answer kept (`kept`), nothing to undo. -> True when that question was still open."""
     with self._reading():
         rows = self._audiobook_rows(item_id)
-    ab = (rows[0][2].get("audiobook") or {}) if rows else {}
-    if (ab.get("lineup") or {}).get("status") != "none" or (ab.get("book") or {}).get("key") != key:
-        return False
+        ab = (rows[0][2].get("audiobook") or {}) if rows else {}
+        pair = (ab.get("book") or {}).get("key")
+        if (ab.get("lineup") or {}).get("status") != "none" or \
+                (pair != key and (not key or self._reading_key(item_id, rows) != key)):
+            return False                     # (AB-VOLUMES: a reading of volumes asked by its own key)
     return self.mark_audiobook_lineup(item_id, key, "kept", by=by)
 
 
@@ -16787,8 +16843,9 @@ def _store_audiobook_separate(self, item_id, key=None, by="user"):
         rows = self._audiobook_rows(item_id)
         ab = (rows[0][2].get("audiobook") or {}) if rows else {}
         book = ab.get("book")
-        if not isinstance(book, dict) or not book.get("key") or (key is not None and book["key"] != key):
-            return None
+        if not isinstance(book, dict) or not book.get("key") or \
+                (key is not None and book["key"] != key and self._reading_key(item_id, rows) != key):
+            return None                     # (AB-VOLUMES, PROVISIONAL: a reading's card separates its first volume)
         found = self.conn.execute("SELECT work_id FROM items WHERE id = ?", (item_id,)).fetchone()
         if found is None:
             return None
@@ -16870,9 +16927,11 @@ def _store_undo_audiobook_pick(self, cmd, change):
     return out, list(skipped) + [i for i in more if i not in skipped]
 
 
-def _store_audiobooks_weighed(self):
-    """The look weighed the lone audiobooks again: AUDIOBOOKS_STALE off (bookkeeping)."""
-    self.bookkeeping({AUDIOBOOKS_STALE: "0"})
+def _store_audiobooks_weighed(self, pair_rule=False):
+    """The look weighed the lone audiobooks again: AUDIOBOOKS_STALE off (bookkeeping); `pair_rule`: by this
+    `audiobooks.PAIR_RULE` (PAIR_RULE says it)."""
+    from app import audiobooks
+    self.bookkeeping({AUDIOBOOKS_STALE: "0", **({PAIR_RULE: audiobooks.PAIR_RULE} if pair_rule else {})})
 
 
 def _store_transcripts_weighed(self):
@@ -17084,6 +17143,8 @@ Store.audiobooks = _store_audiobooks
 Store.audiobook_answers = _store_audiobook_answers
 Store.audiobook_asks = _store_audiobook_asks
 Store._audiobook_parts = _store_audiobook_parts
+Store.audiobook_readings = _store_audiobook_readings
+Store._reading_key = _store_reading_key
 Store._audiobook_place = _store_audiobook_place
 Store._book_gone = _store_book_gone
 Store.pair_audiobook = _store_pair_audiobook

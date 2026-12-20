@@ -13,8 +13,8 @@
   "options/options.js": "ff6e03acbf398d5721afc1f1c281930f0f3698ffb7a2ca0909d2a8972bed3511",
   "popup/mining.js": "bb36ba9eab5d930cade40e9eca257dbdb9f1d3892f7bb5fa615b52ee407de8bb",
   "popup/pair.js": "635dfbee6233bea13f3f29f569cf144f12fbf0b842679d7b6e5b3286c53ff1c6",
-  "popup/popup.html": "e3c4bc172c49d526e4f87416b00b9435c9a7468ce814ab8fdf7b5150ba6fe33e",
-  "popup/popup.js": "0f378a155fd668038e6c86111ff250c78614b033d2055f2aef59e2fe23642b2f",
+  "popup/popup.html": "16c359d024d21e684b304e61268c7800fcdc11bbee4b6e5f941aca117fae8c55",
+  "popup/popup.js": "a46159cbd57b23cfffe96ba972e8ba5fb8d219f2387453cbf0272290b63a72e7",
   "popup/score.js": "51c7121019591041bb359eb0b7e9b5d91c5cb0f5a70f4555841840cfe3078690",
   "popup/words.js": "dca09e44fc0f18a8491d764e7e8de076291e6b3c7fef892c97985ea9b386aafd",
   "src/auto.js": "af3642c310c762ee310fcc0118263c87e8c03cdb7762e934491dd12bcca75025",
@@ -48,7 +48,7 @@
   "ui/ukai.css": "4561510b61a208df7dc1e91dd61fd900e42e05ad737a05722f7894c2697a27c1"
  },
  "ukai": {
-  "commit": "bcbc7d9bfee9a0c081084da01b8120c5546e805d",
+  "commit": "48b11bc01c7425731bfe28783d22462a15821a6f",
   "id": "anmealdhabopknliojdjdmpnlndimgac",
   "repo": "https://github.com/SonicSandbox/ukai",
   "version": "0.2.0"

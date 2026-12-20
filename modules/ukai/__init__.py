@@ -153,7 +153,7 @@ def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=Non
             got = held.get(key)
             answer[field] = SAY.get(got) if isinstance(got, str) else None
         answer["settings"] = say.view(held)     # v6: both ways, the last change winning (`say.py`)
-        answer["watch_first"] = held.get(study.SETTING, True) is not False     # v13: the popup's 🏁 line
+        answer["watch_first"] = held.get(study.SETTING, True) is not False     # v13: the popup's ✓ line
         return answer
 
     def online_subtitle(call):

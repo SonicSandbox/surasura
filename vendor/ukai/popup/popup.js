@@ -111,17 +111,17 @@ async function showStats() {
   if (s.study === true && studyMake && !(studyIn && studyIn.gone)) studyIn = studyIn || studyMake();
   box.replaceChildren(p, ...(fold ? [fold.list] : []), ...(s.study === true && studyIn && !studyIn.gone ? [studyIn] : []));
   box.hidden = false;
-  // its 🏁 line under ▶, once known (a later ask's redraw has replaced this one: nothing added to it)
+  // its ✓ line under ▶, once known (a later ask's redraw has replaced this one: nothing added to it)
   finishLine().then((f) => { if (f && mine === statsAsk && alive()) box.appendChild(f); }, () => {});
 }
 
-// UKAI-WATCH-FIRST (CONTRACT.md v13): the 🏁 line of a YouTube video he opened with ▶ Study this now — its finish to
+// UKAI-WATCH-FIRST (CONTRACT.md v13): the ✓ line of a YouTube video he opened with ▶ Study this now — its finish to
 // come, taken, or waiting for Surasura (kept a week, src/yt_finish.js `stateOf`). None for a video not studied, when
-// his setting is off (hello's `watch_first`) or Surasura took it as off, or for a Surasura before 13. PROVISIONAL words:
-// a studied video ends ✓ Done, so its line says ✓ Done; 🏁 Finished stays for a video that lands in Finished (the
-// lead's lean, 12-19).
+// his setting is off (hello's `watch_first`) or Surasura took it as off, or for a Surasura before 13. Ruled words
+// (Sonic, 12-19): a studied video ends ✓ Done, so every line says ✓, never 🏁; 🏁 Finished stays the Finished tier's
+// name, for a video that lands there.
 const FINISH = {
-  studied: ['▶ Studied · 🏁 finish it: its cards go first', 'When you watch it to the end, Surasura marks it ✓ Done and puts its cards first in Anki.'],
+  studied: ['▶ Studied · finish it → ✓ Done, cards first', 'When you watch it to the end, Surasura marks it ✓ Done and puts its cards first in Anki.'],
   done: ['✓ Done · cards first', 'Its cards go first in Anki. Undo in Surasura.'],
   waiting: ['⏳ ✓ Done · waiting for Surasura', 'Surasura does it when it opens (kept a week).'],
 };

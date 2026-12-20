@@ -381,7 +381,7 @@ def _tier(held, item):
         return None
 
 
-# --- 🏁 The finish (UKAI-WATCH-FIRST B, contract 13; Sonic 12-18 + OPEN 70) ------------------------------------- #
+# --- ✓ The finish (UKAI-WATCH-FIRST B, contract 13; Sonic 12-18 + OPEN 70) ------------------------------------- #
 FINISH_REACH = 0.9                      # finished: the furthest point really played ≥ 90 % of the video ...
 FINISH_COVERED = 0.6                    # ... and at least 60 % of it played (a seek to the end covers nothing)
 MAX_REACH = 1.5                         # a body's bounds (finite): reach as a share, covered seconds, the length

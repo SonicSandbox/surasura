@@ -40,7 +40,7 @@ def chapter_page(qapp, monkeypatch):
 
     def init(self, *a, **k):
         real(self, *a, **k)
-        self.attach_later(ch.attach, (ch.PICTURE, ch.CARD_TYPE))
+        self.attach_later(ch.attach, (ch.PICTURE,))
     monkeypatch.setattr(sp.SettingsPage, "__init__", init)
 
     def make(data=CARDS_ON, language="ja", found=EVERYTHING):
@@ -390,9 +390,9 @@ def test_front_shows_the_profiles_card_type_and_a_press_writes_it_into_anki_mine
     Miner's profile to change (no settings.json key) and says so."""
     page, store = chapter_page()
     chapter = page.card_chapter
-    assert _settle(lambda: page.row(ch.CARD_TYPE).isVisibleTo(page))
+    assert _settle(lambda: chapter.type_line.isVisibleTo(page))
     tiles = chapter.type_tiles
-    assert isinstance(tiles, sp.sc.ChoiceTiles) and tiles.value() == "audio"
+    assert isinstance(tiles, ch.TypeSwitch) and tiles.value() == "audio"
     calls = len(store.calls)
     tiles._choose(1)                                                    # *Sentence card*
     assert _settle(lambda: card_types["writes"] and chapter.card_type == "sentence")
@@ -426,15 +426,110 @@ def test_front_stays_hidden_without_both_marks_anki_miner_or_connect(chapter_pag
     from app.qt import bridge
     bridge.wait_for_workers(5000)
     _settle(lambda: False, rounds=20)
-    assert not page.row(ch.CARD_TYPE).isVisibleTo(page)
+    assert not page.card_chapter.type_line.isVisibleTo(page)
 
 
-def test_a_profile_on_another_card_type_lights_no_tile(chapter_page, card_types):
-    """Kiku with its card type cleared (a setup onto it): both tiles dim until a press — never guessed."""
-    card_types["read"] = {"type": "", "both": True}
+@pytest.mark.parametrize("kind", ["click", "word_and_sentence"])
+def test_a_profile_on_another_card_type_lights_neither_and_keeps_it_until_a_press(chapter_page, card_types, kind):
+    """Anki Miner's own types beyond these two (JPMN's Click, Word + Sentence): shown as they are — neither option
+    lit, no vein, nothing written (the profile's choice always wins) — until a press lights one and writes it."""
+    card_types["read"] = {"type": kind, "both": True}
     page, _store = chapter_page()
-    assert _settle(lambda: page.row(ch.CARD_TYPE).isVisibleTo(page))
-    assert page.card_chapter.type_tiles.value() is None
+    chapter = page.card_chapter
+    assert _settle(lambda: chapter.type_line.isVisibleTo(page))
+    switch = chapter.type_tiles
+    assert switch.value() is None and not switch.lit and switch._vein_rect(switch.vein()).isEmpty()
+    assert switch._ink(True) == switch._ink(False)                      # no option's text bright either
+    assert card_types["writes"] == []
+    switch._choose(0)                                                    # *Audio*: lit at once, then written
+    assert switch.value() == "audio" and switch.lit and switch._ink(True) != switch._ink(False)
+    assert _settle(lambda: card_types["writes"] == [("ja", "audio")] and chapter.card_type == "audio")
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_profile_with_no_card_type_lights_audio_the_default_and_writes_nothing(chapter_page, card_types, language):
+    """CARD-BUILD (Sonic 12-19, CARD-PICK 2): Audio is the default wherever no type is set — "" (Anki Miner's own
+    start): *front* lights Audio and writes nothing into the profile (a run makes the audio card for it:
+    `fields.DEFAULT_CARD`); a press on Sentence writes the learner's choice, and from then on it wins."""
+    card_types["read"] = {"type": "", "both": True}
+    page, _store = chapter_page(language=language)
+    chapter = page.card_chapter
+    assert _settle(lambda: chapter.type_line.isVisibleTo(page))
+    assert chapter.type_tiles.value() == "audio" and chapter.card_type == ""
+    from app.qt import bridge
+    bridge.wait_for_workers(5000)
+    _settle(lambda: False, rounds=10)
+    assert card_types["writes"] == []                                    # the default is never written
+    chapter.type_tiles._choose(1)
+    assert _settle(lambda: card_types["writes"] == [(language, "sentence")] and chapter.card_type == "sentence")
+    assert chapter.type_tiles.value() == "sentence"
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_no_type_on_a_note_type_with_no_audio_field_lights_nothing_and_writes_nothing(chapter_page, card_types,
+                                                                                      language):
+    """Review (CARD-BUILD s2): with no type set and a note type that has no field for the audio card's mark (the
+    read's "default" False), a run makes Anki Miner's own card — so *front* lights neither, writes nothing, and a
+    press still writes the learner's pick."""
+    card_types["read"] = {"type": "", "both": True, "default": False}
+    page, _store = chapter_page(language=language)
+    chapter = page.card_chapter
+    assert _settle(lambda: chapter.type_line.isVisibleTo(page))
+    assert chapter.type_tiles.value() is None and chapter.card_type == ""
+    from app.qt import bridge
+    bridge.wait_for_workers(5000)
+    _settle(lambda: False, rounds=10)
+    assert card_types["writes"] == []
+    chapter.type_tiles._choose(1)
+    assert _settle(lambda: card_types["writes"] == [(language, "sentence")] and chapter.card_type == "sentence")
+
+
+@pytest.mark.parametrize("kind", ["audio", "sentence"])
+def test_a_type_set_in_anki_miner_is_lit_as_it_is_and_never_rewritten(chapter_page, card_types, kind):
+    """A type the learner set in Anki Miner (audio or sentence) is what *front* lights: the default yields to it, and
+    nothing is written until a press."""
+    card_types["read"] = {"type": kind, "both": True}
+    page, _store = chapter_page()
+    chapter = page.card_chapter
+    assert _settle(lambda: chapter.type_line.isVisibleTo(page) and chapter.type_tiles.value() == kind)
+    from app.qt import bridge
+    bridge.wait_for_workers(5000)
+    _settle(lambda: False, rounds=10)
+    assert card_types["writes"] == []
+
+
+def test_front_is_a_small_switch_under_the_card_with_its_one_line_and_the_rows_stand_as_before(chapter_page,
+                                                                                               card_types):
+    """CARD-PICK 1 A (Sonic 12-19: "A is perfect. Still needs the question mark"): *front* is one line under the card —
+    its name, the segmented switch (▶ Audio │ Sentence, each option's own hover) and a ? whose one line says what it
+    is — inside the card's column, never a row beside it: the rows there are only *Surasura adds*, *into* and *when*
+    (and the fill's bar), so the chapter stands as it did before *front* came (3.0.28.1's tiles made it 191 px taller)."""
+    page, _store = chapter_page()
+    chapter = page.card_chapter
+    assert _settle(lambda: chapter.type_line.isVisibleTo(page))
+    line, switch, look = chapter.type_line, chapter.type_tiles, chapter.look
+    assert [label for _v, label, _t in switch._options] == ["▶ Audio", "Sentence"]
+    assert [tip for _v, _l, tip in switch._options] == [ch.CS.OPTION_TIPS["card_type"]["audio"],
+                                                        ch.CS.OPTION_TIPS["card_type"]["sentence"]]
+    assert isinstance(chapter.type_mark, sp.HelpMark) and chapter.type_mark.toolTip() == ch.CS.TYPE_WHY
+    assert "\n" not in ch.CS.TYPE_WHY and len(ch.CS.TYPE_WHY) <= 80                  # one succinct line
+    top = look.mapTo(page, look.rect().bottomLeft())
+    at = line.mapTo(page, line.rect().topLeft())
+    assert at.y() >= top.y() and abs(at.x() - top.x()) <= 1                           # under the card, its left edge
+    assert line.width() <= look.width() + 1                                            # within the card's column
+    assert switch.height() <= round(34 * sp.sc._f())                                   # small: one line, never tiles
+    assert "card_type" not in catalog.ROW                                              # no row of its own beside it
+    beside = [r.id for r in catalog.rows("card") if not r.adv and r.id not in catalog.PICTURES]
+    assert beside == [catalog.CARD_ADDS, "junban_backfill_replace", "junban_auto_backfill"]
+
+
+def test_front_shows_with_the_card_while_junban_is_off(chapter_page, card_types):
+    """With 順 off the chapter's rows hide (S8), but *front* still has its choice: the card shows as it is, with the
+    switch under it (`catalog._card_or_front`)."""
+    page, _store = chapter_page(dict(CARDS_ON, enable_junban=False))
+    chapter = page.card_chapter
+    assert _settle(lambda: chapter.type_line.isVisibleTo(page) and chapter.look.isVisibleTo(page))
+    assert not page.row(catalog.CARD_ADDS).isVisibleTo(page)
 
 
 def test_a_read_begun_before_a_press_never_undoes_it_and_a_second_press_waits_for_the_first(chapter_page, card_types,

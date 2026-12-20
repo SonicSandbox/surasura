@@ -1288,8 +1288,8 @@ def fit_on_screens(rect, screens, default=DEFAULT_SIZE):
 
 # --- small parts ---------------------------------------------------------------------------------------------------- #
 def preview_number(version=None):
-    """A 🔥 preview's own number (`3.0.29.1` -> "1": `<published>.<n>`, BETA-CHANNEL), else "" (a release, a beta, a
-    source checkout's odd version)."""
+    """A preview's own number, after its red gem in the header (`3.0.29.1` -> "1": `<published>.<n>`, BETA-CHANNEL),
+    else "" (a release, a beta, a source checkout's odd version)."""
     if version is None:
         from app import __version__ as version
     parts = str(version).split(".")
@@ -1632,7 +1632,7 @@ def settings_attaches():
                 (settings_ch_shelf.attach, settings_ch_shelf.ROWS),             # S11: Your shelf's chapters
                 (settings_ch_words.attach, settings_ch_words.ROWS),             # S5: *Your words*' chapters
                 (settings_ch_sentences.attach, settings_ch_sentences.ROWS),     # S7: *Your sentences*' chapters
-                (settings_ch_cards.attach, (settings_ch_cards.PICTURE, settings_ch_cards.CARD_TYPE)),   # S8 + 66 a
+                (settings_ch_cards.attach, (settings_ch_cards.PICTURE,)),   # S8 + 66 a (*front*: under the card)
                 (settings_ch_flags.attach, (settings_ch_flags.PICTURE, settings_ch_flags.SWAP_ROW))]   # S10: Ahead, Flags
     try:
         from modules.irodori import qt_settings
@@ -2080,23 +2080,29 @@ class ShellWindow(QMainWindow):
         names.setSpacing(0)
         names.setContentsMargins(0, 0, 0, 0)
         self.wordmark = Wordmark(header)
-        names.addWidget(self.wordmark)
+        # --- BETA-CHANNEL (Sonic 2026-12-18, OPEN 62 d; CARD-BUILD 12-19, CARD-PICK 3 A): a preview's red gem and its
+        # number on the name's line (*Surasura ◆ .N*, N its number past the release it builds on), so nothing else
+        # moves; no widget at all in any other build
+        self.preview_gem = None
+        number = preview_number()
+        if number:
+            from app import __version__
+            line = QHBoxLayout()
+            line.setContentsMargins(0, 0, 0, 0)
+            line.setSpacing(round(8 * theme.text_factor(style.current()[1])))
+            line.addWidget(self.wordmark)
+            self.preview_gem = frame.PreviewGem(number, __version__, header)
+            line.addWidget(self.preview_gem, 0, Qt.AlignmentFlag.AlignVCenter)
+            line.addStretch(1)
+            names.addLayout(line)
+        else:
+            names.addWidget(self.wordmark)
+        # --- end BETA-CHANNEL
         self.subline = SubLine(header)
         self.subline.setObjectName("wordsub")
         self.subline.setText(strings.LANGUAGE_NAMES.get(self.language, ""))
         names.addWidget(self.subline.holder)
         row.addLayout(names)
-        # --- BETA-CHANNEL (Sonic 2026-12-18, OPEN 62 d): a 🔥 preview's chip after the name (`🔥 .N`, N its number past
-        # the release it builds on); no widget at all in any other build
-        self.preview_chip = None
-        number = preview_number()
-        if number:
-            self.preview_chip = QLabel(strings.PREVIEW_CHIP.format(n=number), header)
-            self.preview_chip.setObjectName("previewchip")
-            from app import __version__
-            self.preview_chip.setToolTip(strings.PREVIEW_CHIP_TIP.format(version=__version__))
-            row.addWidget(self.preview_chip, 0, Qt.AlignmentFlag.AlignVCenter)
-        # --- end BETA-CHANNEL
         # --- W3.2 Q3: the search cut after the name (shown with a library); + Add at the right, before ? (the level ▾
         # goes before it: `_attach_duties`)
         from app.qt import add_menu, search as search_ui

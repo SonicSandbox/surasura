@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,8 +63,8 @@ fun HelpCard(help: Help, model: TutorModel) {
 fun HelperButtons(shown: Set<String>, busy: Boolean, onWhy: () -> Unit, onJudge: () -> Unit, onHint: () -> Unit) {
     if (shown.isEmpty()) return
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (Helpers.HINT in shown) PiyoButton(stringResource(R.string.tutor_new_hint), onHint, enabled = !busy)
-        if (Helpers.WHY in shown) PiyoButton(stringResource(R.string.tutor_why), onWhy, enabled = !busy)
-        if (Helpers.JUDGE in shown) PiyoButton(stringResource(R.string.tutor_judge), onJudge, enabled = !busy)
+        if (Helpers.HINT in shown) PiyoButton(stringResource(R.string.tutor_new_hint), onHint, Modifier.weight(1f), enabled = !busy)
+        if (Helpers.WHY in shown) PiyoButton(stringResource(R.string.tutor_why), onWhy, Modifier.weight(1f), enabled = !busy)
+        if (Helpers.JUDGE in shown) PiyoButton(stringResource(R.string.tutor_judge), onJudge, Modifier.weight(1f), enabled = !busy)
     }
 }

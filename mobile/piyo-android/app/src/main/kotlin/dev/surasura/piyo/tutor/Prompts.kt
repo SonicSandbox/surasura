@@ -30,7 +30,7 @@ object Prompts {
     )
 
     fun hint(pack: Pack, round: Round, item: Item): Ask = Ask(
-        teacher(pack, "Write one new hint, one line, that helps the learner find the answer by its meaning. Never write " +
+        teacher(pack, "Write one new hint, one short sentence of at most 15 words, that helps the learner find the answer by its meaning. Never write " +
             "the answer, its reading or any of its kanji, and no ${language(pack)} at all. Reply with JSON only: " +
             "{\"hint\": the hint}."),
         exercise(round, item, readings = false),

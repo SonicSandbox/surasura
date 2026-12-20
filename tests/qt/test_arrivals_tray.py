@@ -66,13 +66,29 @@ class UndoWriter(ArrivalsWriter):
         return next((c for c in reversed(self.saved) if not any(c is u for u in self.undone)), None)
 
 
+class LateUndoneWriter(UndoWriter):
+    """The Undo written at once but its `undone` held (`late`) until the test lets it go: the reader's view of the
+    Undo reaching the window before the writer's word that it landed (the two come from different threads)."""
+
+    def __init__(self, library):
+        super().__init__(library)
+        self.late = []
+
+    def undo(self, change=None, label=None):
+        real, self.on_undone = self.on_undone, lambda *a: self.late.append(a)
+        try:
+            return super().undo(change, label)
+        finally:
+            self.on_undone = real
+
+
 @pytest.fixture
 def world(qapp):
     made = []
 
-    def make(language="ja"):
+    def make(language="ja", kind=UndoWriter):
         seed = window_seed.build(language=language)
-        writer = UndoWriter(seed.library)
+        writer = kind(seed.library)
         win, services = open_window(qapp, seed, writer)
         made.append((win, services))
         open_tray(win)
@@ -147,6 +163,32 @@ def test_two_picked_rows_leave_together_at_the_press_and_one_undo_brings_both_ba
     assert tray.keys() == order                          # both back at the Undo's press, in their places
     assert wait_until(lambda: calls(writer, "undo"), 3)
     assert wait_until(lambda: not tray._back, 5)         # the store's view holds them: its rows from now on
+    settle()
+    assert tray.keys() == order
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_an_undo_whose_view_comes_before_its_landing_lets_its_rows_go_at_the_landing(world, language):
+    # why: the reader's view of an Undo and the writer's word that it landed come on different threads — the view
+    # first (a busy laptop), the painted-back rows were kept until BACK_S (the two-picked test red in company), and a
+    # later view without them (moved from Current meanwhile) would paint the old rows back. At the landing the view
+    # already holds them: let go there.
+    seed, win, writer = world(language, kind=LateUndoneWriter)
+    tray = tray_of(win)
+    picked = [r.arrival for r in tray_rows(win)[:2]]
+    ids = {i for a in picked for i in a.item_ids}
+    order = tray.keys()
+    tray.act_many(picked, "goal")
+    assert _settled(win, writer)
+    settle()
+    _undo_button(win).click()
+    assert tray.keys() == order and tray._back
+    held = lambda: ids <= {i for g in tray._given for a in g.rows for i in a.item_ids}     # noqa: E731
+    assert wait_until(lambda: writer.late and held(), 5)  # the store's view of the Undo, its landing not yet told
+    settle()
+    assert tray._back                                    # (not landed yet: kept)
+    writer.on_undone(*writer.late[0])
+    assert wait_until(lambda: not tray._back, 1)         # let go at the landing, not BACK_S later
     settle()
     assert tray.keys() == order
 

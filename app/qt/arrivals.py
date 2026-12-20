@@ -1828,6 +1828,10 @@ class ArrivalsTray(motion.Overlay):
             for e in self._back.values():
                 if e[1] is change:
                     e[2], e[4] = True, time.monotonic()     # (its BACK_S runs again from the landing)
+            if self._back:                       # (the reader's view of it may have come first: let go of what it holds)
+                n = len(self._back)
+                self._settle_back(self._given)
+                changed = changed or len(self._back) != n
             self._arm_back()
         elif how == "refused":
             for token in [t for t, e in self._back.items() if e[1] is change]:

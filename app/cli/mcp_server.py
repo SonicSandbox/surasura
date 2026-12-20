@@ -1430,12 +1430,13 @@ def workout_start(seen):
     return f"Their newest {of} answers kept: {right} right ({share}%), so {where}."
 
 
-def _progress(language, every=False):
+def _progress(language, every=False, now=None):
     """practice_rounds.progress for a round's brief (the newest AIM_SCAN round files; every: all of them, for a streak
-    that is never cut short), or None when it can't be read just now (a round still starts)."""
+    that is never cut short; `now`: the caller's reading of the clock), or None when it can't be read just now (a
+    round still starts)."""
     from app import practice_rounds
     try:
-        return practice_rounds.progress(language, files=None if every else practice_rounds.AIM_SCAN)
+        return practice_rounds.progress(language, now=now, files=None if every else practice_rounds.AIM_SCAN)
     except Exception:
         contract.log.exception("mcp: the practice progress wasn't read")
         return None
@@ -1493,14 +1494,14 @@ def progress_tool(state, language=None):
     return out
 
 
-def _insights(language):
-    """pace and anki_check (app/practice_insights.py) for progress and the daily start, each left out when empty or
-    when it can't be read just now."""
+def _insights(language, now=None):
+    """pace and anki_check (app/practice_insights.py) for progress and the daily start (`now`: its reading of the
+    clock), each left out when empty or when it can't be read just now."""
     from app import practice_insights
     out = {}
     for key, read in (("pace", practice_insights.pace), ("anki_check", practice_insights.anki_check)):
         try:
-            got = read(language)
+            got = read(language, now=now)
         except Exception:
             contract.log.exception("mcp: Piyo's %s wasn't read", key)
             continue
@@ -1656,8 +1657,10 @@ def plan_for(plan, now):
 def today_tool(state, language=None):
     """surasura_today: the learner's day at a glance and a suggested session: reviews first when due, a workout on
     their top mistakes, a round on today's Anki words, then a listening round of them. It reads, but once a week it
-    writes last week's report (practice_insights.weekly_report): a write tool, the same answer again."""
+    writes last week's report (practice_insights.weekly_report): a write tool, the same answer again. The clock is read
+    once, so a call across midnight answers for one day (PIYO-DATE)."""
     from app import practice_reviews, practice_rounds
+    now = datetime.now()
     lang = state.language(language)
     try:
         learner = practice_rounds.profile(lang)
@@ -1669,25 +1672,25 @@ def today_tool(state, language=None):
     keep = state.keep_rounds()
     seen, due = {}, 0
     if keep:
-        seen = _progress(lang, every=True) or {}
+        seen = _progress(lang, every=True, now=now) or {}
         try:
-            due = practice_reviews.queue(lang)["today"]
+            due = practice_reviews.queue(lang, now=now)["today"]
         except ValueError:
             due = 0
         out.update(streak=seen.get("days_in_a_row", 0),
-                   keeps_streak_today=seen.get("last_practised") == datetime.now().date().isoformat(),
+                   keeps_streak_today=seen.get("last_practised") == now.date().isoformat(),
                    minutes_today=(seen.get("minutes") or {}).get("today", 0), reviews_due=due)
         last = practice_rounds.last_session(lang)
         if last and last.get("focus_next"):
             out["focus_next"] = last["focus_next"]
         if seen.get("patterns"):
             out["aim_at"] = seen["patterns"][:practice_rounds.AIM_AT]
-        today_plan = plan_for(learner.get("plan") or [], datetime.now())
+        today_plan = plan_for(learner.get("plan") or [], now)
         if today_plan:
             out["plan_today"] = today_plan
-        out.update(_insights(lang))
+        out.update(_insights(lang, now))
         from app import practice_insights
-        report = practice_insights.weekly_report(lang)
+        report = practice_insights.weekly_report(lang, now=now)
         if report:
             out["weekly_report"] = os.path.basename(report)
     else:
@@ -1738,7 +1741,6 @@ def today_tool(state, language=None):
         out["status"]["passage"] = True
     if learner.get("daily_minutes"):
         out["status"]["daily_minutes"] = learner["daily_minutes"]
-    now = datetime.now()
     out["screen"] = piyo_screens.day_screen(lang, out["status"], seen.get("skills_last") or {}, now, day_extra(out))
     out["menu"] = piyo_screens.menu(out["status"], seen.get("skills_last") or {}, now)
     if not out["set_up"]:

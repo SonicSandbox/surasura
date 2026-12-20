@@ -54,15 +54,39 @@ def _kept():
     return state
 
 
+def _clock(monkeypatch, *times):
+    """Piyo's clock pinned: each read gives the next of `times`, the last one from then on -> the first. Every module
+    the daily start reads the time in is pinned, the round files' stamps (`_round`, `pr.save`) too. Why (PIYO-DATE,
+    tests/FLAKES.md): a round made "40 minutes ago" from the PC's clock falls on yesterday from 00:00 to 00:40, and its
+    answers 20 minutes after its start on tomorrow from 23:40, so a day screen read by the real clock changed."""
+    from app import piyo_screens, practice_insights
+    reads = list(times)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            when = reads.pop(0) if len(reads) > 1 else reads[0]
+            return when if tz is None else when.astimezone(tz)
+    for module in (pr, practice_reviews, practice_insights, piyo_screens, mcp_server):
+        monkeypatch.setattr(module, "datetime", Clock)
+    return times[0]
+
+
+def _noon(monkeypatch):
+    """Piyo's clock pinned to today at noon, far from either midnight -> that time."""
+    return _clock(monkeypatch, datetime.now().replace(hour=12, minute=0, second=0, microsecond=0))
+
+
 def test_today_suggests_reviews_first_then_mix_then_todays_words_then_listening(monkeypatch):
     state = _kept()
+    now = _noon(monkeypatch)                                # a round "30 minutes ago" is today's (PIYO-DATE)
     pr.set_profile("ja", name="Sora", explain_in="Swedish", level="N4", target_level="N2", daily_minutes=30,
                    goal="anime", plan=["Daily: a review round when due, 30 min"])
     miss = {"word": "Q1", "ok": False, "category": "particles", "severity": "yellow", "score": 5,
             "pattern": "は vs が for a new topic"}
-    _round("cloze", datetime.now() - timedelta(minutes=30), results=[miss])
+    _round("cloze", now - timedelta(minutes=30), results=[miss])
     from tests.test_mcp_piyo_reviews import _due_now
-    _due_now()                                                          # the miss's hours have passed
+    _due_now(now - timedelta(hours=1))                                  # the miss's hours have passed
     got = _data(_today(state, monkeypatch))
     assert got["name"] == "Sora" and got["set_up"] is True and got["streak"] == 1
     assert got["keeps_streak_today"] is True and got["minutes_today"] >= 20 and got["daily_minutes"] == 30
@@ -94,6 +118,45 @@ def test_today_with_rounds_not_kept_says_so_and_still_offers_todays_words(monkey
     assert "Keeping practice rounds is off" in got["note"] and "streak" not in got
     assert [s["step"] for s in got["suggest"]] == ["today's words", "listening"]
     assert not os.path.exists(practice_reviews.path("ja"))
+
+
+def test_a_daily_start_across_midnight_answers_for_one_day(monkeypatch):
+    # PIYO-DATE: surasura_today read the clock for the streak (progress), again for keeps_streak_today, the plan's
+    # weekday and the screen: a call at 23:59:59 said the learner practised 20 minutes today and hadn't kept the
+    # streak today. One reading, so every line of the answer is about one day
+    state = _kept()
+    pr.set_profile("ja", name="Sora", level="N4", target_level="N2", daily_minutes=30,
+                   plan=["Mon-Sun: a review round when due, 30 min"])
+    night = datetime.now().replace(hour=23, minute=59, second=59, microsecond=0)
+    _clock(monkeypatch, night - timedelta(minutes=29))
+    _round("chat", night - timedelta(minutes=30), results=[{"word": "冒険", "ok": True}])
+    _clock(monkeypatch, night, night + timedelta(seconds=2))                 # the first read before midnight
+    got = _data(_today(state, monkeypatch))
+    assert got["streak"] == 1                                               # the round read, either day
+    assert got["keeps_streak_today"] is (got["minutes_today"] == 20), got
+    assert got["status"]["keeps_streak_today"] is got["keeps_streak_today"]
+
+
+@pytest.mark.parametrize("at, day", [("23:59:59", -1), ("00:00:00", 0), ("00:00:01", 0)])
+@pytest.mark.parametrize("zone", ["local", "utc"])
+def test_an_answer_counts_on_the_local_day_it_was_given(at, day, zone):
+    # the day edge pinned (PIYO-DATE): an answer just before local midnight is yesterday's practice, at or after it
+    # today's; a stamp written with a zone (a hand edit, another tool) is the same instant in local time
+    from datetime import timezone
+    _set_up("ja")
+    midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    when = datetime.combine(midnight.date() + timedelta(days=day), datetime.strptime(at, "%H:%M:%S").time())
+    round_id = _round("cloze", midnight - timedelta(hours=2), results=[{"word": "冒険", "ok": True}])
+    path = os.path.join(pr.folder("ja"), round_id + ".json")
+    data = json.load(open(path, encoding="utf-8"))
+    stamp = when.astimezone(timezone.utc) if zone == "utc" else when
+    data["saved"] = data["ended"] = data["results"][0]["at"] = stamp.isoformat(timespec="seconds")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+    seen = pr.progress("ja", now=midnight + timedelta(hours=12))
+    assert seen["skills_last"]["recognition"] == when.date().isoformat()
+    assert seen["last_practised"] == when.date().isoformat()
+    assert seen["days_in_a_row"] == 2 + day                     # yesterday's start, and today's answer when it is
 
 
 def test_minutes_today_count_against_the_daily_goal():

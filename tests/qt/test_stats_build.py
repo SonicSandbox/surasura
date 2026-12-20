@@ -72,6 +72,8 @@ def test_the_grid_places_a_batch_and_fills_in_as_the_scroll_nears_its_end(qapp):
     rect, index, _h = grid.items[5]
     assert grid.cell_at(rect.center()) is grid.cells[index], "the hit test finds the cell under the pointer"
     assert grid.cell_at(type(rect.topLeft())(-5, -5)) is None, "off every cell: none"
+    rect, index, _h = grid.items[-1]
+    assert grid.cell_at(rect.center()) is grid.cells[index], "the last cell placed is found too (the bisect's end)"
     grid.set_cells([])
     assert grid.height() == 0 and grid.items == []
 
@@ -102,6 +104,35 @@ def test_the_section_opens_on_coming_up_and_a_rest_fills_the_panel(main, library
     assert all(line.text and (line.span is None or line.text[line.span[0]:line.span[1]]) for line in look.lines)
     assert section.looks[cell.key] is look, "kept: the next rest on it reads nothing"
     assert section.panel.know.isVisibleTo(section.panel) == (cell.state != "known")
+
+
+def test_a_level_switch_reads_each_level_once_a_read_and_keeps_its_chips(main, library, monkeypatch):
+    # Why: the level switch went from 18 ms to 264 ms (STATS-BUILD s2's timing): every switch read the level's every
+    # word again (`jlpt.cells`) and made the chips again. A switch back reads nothing; a new read makes them again.
+    main.show_tab("stats")
+    page = main.stats_page
+    assert wait_until(lambda: page.figures is not None and page.figures.get("jlpt"), 15)
+    page.open_section("jlpt")
+    section = page.sections["jlpt"]
+    assert wait_until(lambda: section.detail is not None and section.grid.cells, 10)
+    calls, real = [], jlpt.cells
+    monkeypatch.setattr(jlpt, "cells", lambda level, *a, **k: calls.append(level) or real(level, *a, **k))
+    first, chips = section.level, dict(section.chips.buttons)
+    other = next(lv[0] for lv in section.levels if lv[0] != first)
+    section.set_level(other)
+    words = {k: b.text() for k, b in section.chips.buttons.items()}
+    section.set_level(first)
+    section.set_level(other)
+    assert calls == [other], "each level read once a read; a switch back reads none"
+    assert section.chips.buttons == chips, "the same chips, their figures in place"
+    assert {k: b.text() for k, b in section.chips.buttons.items()} == words
+    want = real(other, section.detail["read"].counts, section.detail["read"].known, section.detail["read"].aside,
+                section.detail.get("first"))[0]
+    assert {c.key for c in section.grid.cells} == {c.key for c in want if section.filter is None
+                                                   or c.state == section.filter}, "the level's own words"
+    section.detail = dict(section.detail)                 # a new read (a Generate, a sync): made again
+    section.set_level(first)
+    assert calls == [other, first]
 
 
 # --- the meaning follows the journey's *Meanings* (the lead's ruling, 2026-12-19: one source for a word's meaning) -- #

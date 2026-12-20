@@ -277,6 +277,12 @@ class WordGrid(QWidget):
         k = max(0, bisect_right(self._tops, exposed.top() - fm.height() * 3) - 1)
         dashed = QPen(rows.c("line-hi"), 1)
         dashed.setStyle(Qt.PenStyle.DashLine)
+        none = Qt.BrushStyle.NoBrush                      # each look's pen, fill and ink: once a paint, not a cell
+        looks = {"lit": (QPen(rows.c("accent"), 1), rows.c("accent-wash"), rows.c("ink")),
+                 "waiting": (QPen(rows.c("jlpt-coming"), 1), rows.c("raised"), rows.c("ink")),
+                 "known": (QPen(rows.c("line"), 1), none, rows.c("jlpt-known-ink")),
+                 None: (dashed, none, rows.c("ink-faint"))}
+        head_ink = rows.c("ink-faint")
         for k in range(k, len(self.items)):
             rect, index, head = self.items[k]
             if rect.top() > exposed.bottom():
@@ -284,28 +290,15 @@ class WordGrid(QWidget):
             if not rect.intersects(exposed):
                 continue
             if head is not None:
-                TEXT.draw(p, rect.x(), rect.center().y(), head, "eyebrow", rect.width(), rows.c("ink-faint"))
+                TEXT.draw(p, rect.x(), rect.center().y(), head, "eyebrow", rect.width(), head_ink)
                 continue
             cell = self.cells[index]
             r = rect.adjusted(0.5, 0.5, -0.5, -0.5)
             state = "known" if cell.key in self.known_now else cell.state
             lit = k == self.hover or cell.key == self.peeked
-            if lit:
-                p.setPen(QPen(rows.c("accent"), 1))
-                p.setBrush(rows.c("accent-wash"))
-                ink = rows.c("ink")
-            elif state == "waiting":
-                p.setPen(QPen(rows.c("jlpt-coming"), 1))
-                p.setBrush(rows.c("raised"))
-                ink = rows.c("ink")
-            elif state == "known":
-                p.setPen(QPen(rows.c("line"), 1))
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                ink = rows.c("jlpt-known-ink")
-            else:
-                p.setPen(dashed)
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                ink = rows.c("ink-faint")
+            pen, brush, ink = looks["lit" if lit else state if state in ("waiting", "known") else None]
+            p.setPen(pen)
+            p.setBrush(brush)
             p.drawRoundedRect(r, radius, radius)
             p.setPen(ink)
             p.drawText(r, int(Qt.AlignmentFlag.AlignCenter), scrub.shown(cell.word))
@@ -638,6 +631,7 @@ class JlptSection(parts.Slab):
         self.filter = None                                # ... and the chip lit now (`_draw_words`)
         self.grammar_limit = GRAMMAR_SHOWN
         self.detail = None
+        self.level_made = (None, {})                      # (the read, {level: (cells, apart, counts, {chip: shown})})
         self.asked = 0
         self.looks = {}                                   # key -> jlpt_words.Look: the panel's reads, kept
         self.looks_meanings = None                        # the journey's *Meanings* the kept reads followed
@@ -865,21 +859,30 @@ class JlptSection(parts.Slab):
                 parts.set_text(self.state, "")
             return
         parts.set_text(self.state, "")
-        cells, apart = jlpt.cells(self.level, got.counts, got.known, got.aside, self.detail.get("first"))
-        counts = Counter(c.state for c in cells)         # one pass a draw (the chips' four counts)
-        counts["absent"] += counts["aside"]
+        held, made = self.level_made
+        if held is not self.detail:                       # a new read: every level made again
+            made = {}
+            self.level_made = (self.detail, made)
+        if self.level not in made:                        # once a level a read (a switch back reads none of it)
+            cells, apart = jlpt.cells(self.level, got.counts, got.known, got.aside, self.detail.get("first"))
+            counts = Counter(c.state for c in cells)     # one pass (the chips' four counts)
+            counts["absent"] += counts["aside"]
+            made[self.level] = (cells, apart, counts, {})
+        cells, apart, counts, shown_by = made[self.level]
         # Coming up when it opens; a level with nothing coming up opens on every word
         self.filter = None if self.pick == "waiting" and not counts["waiting"] else self.pick
         swatches = {"known": "accent", "waiting": "jlpt-coming", "absent": ("cut", True)}
         self.chips.set_chips([(key, f"{words}  {parts.n(counts[key])}",
                                strings.JLPT_FILTER_TIP.format(what=strings.JLPT_FILTER_WHAT[key]), swatches[key])
                               for key, words in strings.JLPT_FILTERS], self.filter)
-        shown = [c for c in cells if self.filter is None or c.state == self.filter
-                 or (self.filter == "absent" and c.state == "aside")]
-        heads = {}
-        if self.filter == "waiting":                      # 3B: the first two shows by name, then the rest
-            shown, heads = word_heads(shown, self.detail.get("shows") or {})
-        self.grid.set_cells(shown, heads)
+        if self.filter not in shown_by:
+            shown = [c for c in cells if self.filter is None or c.state == self.filter
+                     or (self.filter == "absent" and c.state == "aside")]
+            heads = {}
+            if self.filter == "waiting":                  # 3B: the first two shows by name, then the rest
+                shown, heads = word_heads(shown, self.detail.get("shows") or {})
+            shown_by[self.filter] = (shown, heads)
+        self.grid.set_cells(*shown_by[self.filter])
         self.set_fold(len(apart), parts.plural(strings.JLPT_APART, len(apart)).format(n=parts.n(len(apart))))
         parts.set_text(self.apart, " · ".join(f"{w.word}（{w.reading}）" for w in apart))
 

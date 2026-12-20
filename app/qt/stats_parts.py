@@ -541,7 +541,16 @@ class Chips(QWidget):
 
     def set_chips(self, chips, key=None):
         chips = [tuple(c) for c in chips]
-        if chips != self.made:
+        same = self.made is not None and [(c[0], c[3:]) for c in chips] == [(c[0], c[3:]) for c in self.made]
+        if chips != self.made and same:                   # the same chips, new figures (a level switch): in place
+            self.made = chips
+            for k, words, tip, *_mark in chips:
+                b = self.buttons[k]
+                if b.text() != words.replace("&", "&&"):
+                    b.setText(words.replace("&", "&&"))
+                if b.toolTip() != tip:
+                    b.setToolTip(tip)
+        elif chips != self.made:
             self.made = chips
             for b in self.buttons.values():
                 self.group.removeButton(b)

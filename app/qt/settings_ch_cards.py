@@ -216,6 +216,7 @@ class CardChapter:
         self.type_tiles = None                # 66 a: *front*'s switch (`TypeSwitch`), once built
         self.type_line = None                 # CARD-BUILD: its line under the card: *front*, the switch, its ?
         self.card_type = None                 # 66 a: the profile's card type as last read or written ("" none)
+        self.card_default = True              # CARD-BUILD: a run under a profile with no type makes the audio card
         self.type_turn = 0                    # 66 a: one more each press: a read started before it is dropped
         self.type_pending = None              # 66 a: the type a press is writing, until it answers
         self.look = card_picture.CardLook()
@@ -271,6 +272,7 @@ class CardChapter:
         if language != self.page.language or turn != self.type_turn or not settings_page._alive(self.look):
             return
         self.card_type = got.get("type") if got else None
+        self.card_default = bool(got.get("default", True)) if got else True
         self._show_type(bool(got and got.get("both")))
         self._light_type()
 
@@ -285,7 +287,7 @@ class CardChapter:
         tiles = self.type_tiles
         shown = self.type_pending or self.card_type
         if shown is not None:
-            shown = anki_miner_setup.shown_type(shown)
+            shown = anki_miner_setup.shown_type(shown, self.card_default)
         if tiles is not None and settings_page._alive(tiles):
             tiles.set_value(shown if shown in anki_miner_setup.card_types() else None)
 

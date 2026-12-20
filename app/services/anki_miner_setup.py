@@ -712,12 +712,39 @@ def card_types():
     return fields.AUDIO_CARD, fields.SENTENCE_CARD
 
 
-def shown_type(kind):
+def shown_type(kind, default=True):
     """CARD-BUILD (Sonic 12-19): the card type Settings › Card lights for the profile's `kind` (`card_type`'s "type"):
     its own, or — none set ("") — Surasura's default, the audio card (`fields.DEFAULT_CARD`: what a Connect run then
-    makes, `fields.with_note_fields`). Nothing is written for it: the profile's own type always wins."""
+    makes, `fields.with_note_fields`), unless `default` is False (`card_type`'s "default": the run can't make it) — ""
+    then, no option lit. Nothing is written for it: the profile's own type always wins."""
     from app.connect import fields
-    return fields.DEFAULT_CARD if kind == "" else kind
+    if kind == "":
+        return fields.DEFAULT_CARD if default else ""
+    return kind
+
+
+def _makes_default(settings, got):
+    """CARD-BUILD: whether a Connect run under this export's profile (`got`, holding no card type) makes Surasura's
+    default — its mark map names the audio card's mark (`fields._default_marks`) and Anki's note type holds that field,
+    as the run itself asks (`fields.with_note_fields`; Anki Miner's default map names `IsAudioCard` for any note type).
+    Anki not answering: True (the run asks again before it mines). One loopback request, 2 s at most (a worker)."""
+    from app import anki_connect
+    from app.connect import fields
+    roles = got.get("anki_fields")
+    mapped = {str(r): str(f) for r, f in roles.items() if isinstance(f, str) and f.strip()} \
+        if isinstance(roles, dict) else {}
+    marks = fields._default_marks(got, mapped)
+    note_type = got.get("anki_note_type")
+    if not marks or not isinstance(note_type, str) or not note_type.strip():
+        return False
+    if os.environ.get("SURASURA_NO_ANKI_SYNC"):
+        return True
+    try:
+        model_fields = anki_connect.invoke("modelFieldNames", anki_connect.address(settings), modelName=note_type,
+                                           timeout=2)
+    except anki_connect.AnkiError:
+        return True
+    return isinstance(model_fields, list) and marks[0] in model_fields
 
 
 def _card_type_folder():
@@ -742,7 +769,8 @@ def _connect_profile(settings):
 def card_type(settings, language):
     """66 a: {"type": the profile's `card_type` ("" for none), "both": its mark map names both the audio card's and the
     sentence card's field} for `language` under the profile Connect mines with — or None (no Anki Miner, or it couldn't
-    be read). Blocking (a worker); never raises. The export is removed once read (it may hold a key)."""
+    be read); with no type, also "default": a run makes Surasura's audio card (`_makes_default`, CARD-BUILD). Blocking
+    (a worker); never raises. The export is removed once read (it may hold a key)."""
     try:
         found = _connect_profile(settings)
         if found is None:
@@ -763,7 +791,10 @@ def card_type(settings, language):
         marks = got.get("card_type_marker_fields")
         both = isinstance(marks, dict) and all(isinstance(marks.get(kind), str) and marks[kind].strip()
                                                for kind in card_types())
-        return {"type": str(got.get("card_type") or ""), "both": both}
+        kind = str(got.get("card_type") or "")
+        if kind:
+            return {"type": kind, "both": both}
+        return {"type": kind, "both": both, "default": _makes_default(settings, got)}
     except Exception:               # not read: the chapter shows no choice
         return None
 

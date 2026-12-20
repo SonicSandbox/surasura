@@ -176,6 +176,22 @@ def test_a_busy_anki_never_answered_gives_no_default(anki):
     assert verbs._check_note_type({}, raw) is raw and raw.card_type is None
 
 
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_check_anki_answers_drops_its_older_answer_so_a_busy_anki_after_a_failed_one_gives_no_default(anki, lang):
+    """Review (CARD-BUILD s2): the learner reworks the note type — its word field and the audio card's mark gone —
+    and Anki says so (the check stops the run: needs you); Anki busy at the next run must not fall back on the
+    answer from before the change, which would ask Anki Miner for a mark field the note type no longer has."""
+    raw = fields.from_export(_export(lang, ""))
+    assert verbs._check_note_type({}, raw).card_type == "audio"
+    anki["answer"] = [f for f in LAPIS if f not in ("Expression", "IsAudioCard")]
+    with pytest.raises(verbs.CliError):
+        verbs._check_note_type({}, raw)
+    anki["answer"] = anki_connect.AnkiError("Could not reach Anki (timed out).", kind="offline")
+    assert verbs._check_note_type({}, raw).card_type is None
+    anki["up"] = False
+    assert verbs._check_note_type({}, raw).card_type is None
+
+
 # --------------------------------------------------------------------------- #
 # Settings › Card shows the same default
 # --------------------------------------------------------------------------- #
@@ -183,3 +199,10 @@ def test_a_busy_anki_never_answered_gives_no_default(anki):
                                          ("click", "click"), ("word_and_sentence", "word_and_sentence")])
 def test_settings_lights_the_default_only_where_no_type_is_set(kind, shown):
     assert anki_miner_setup.shown_type(kind) == shown
+
+
+@pytest.mark.parametrize("kind, shown", [("", ""), ("audio", "audio"), ("sentence", "sentence")])
+def test_settings_lights_no_default_where_a_run_cant_make_it(kind, shown):
+    """Review (CARD-BUILD s2): no type, and the note type lacks the audio card's field (`card_type`'s "default"
+    False): nothing lit, as a run then makes Anki Miner's own card; a type the profile holds is lit as before."""
+    assert anki_miner_setup.shown_type(kind, False) == shown

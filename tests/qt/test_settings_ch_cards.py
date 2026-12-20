@@ -464,6 +464,25 @@ def test_a_profile_with_no_card_type_lights_audio_the_default_and_writes_nothing
     assert chapter.type_tiles.value() == "sentence"
 
 
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_no_type_on_a_note_type_with_no_audio_field_lights_nothing_and_writes_nothing(chapter_page, card_types,
+                                                                                      language):
+    """Review (CARD-BUILD s2): with no type set and a note type that has no field for the audio card's mark (the
+    read's "default" False), a run makes Anki Miner's own card — so *front* lights neither, writes nothing, and a
+    press still writes the learner's pick."""
+    card_types["read"] = {"type": "", "both": True, "default": False}
+    page, _store = chapter_page(language=language)
+    chapter = page.card_chapter
+    assert _settle(lambda: chapter.type_line.isVisibleTo(page))
+    assert chapter.type_tiles.value() is None and chapter.card_type == ""
+    from app.qt import bridge
+    bridge.wait_for_workers(5000)
+    _settle(lambda: False, rounds=10)
+    assert card_types["writes"] == []
+    chapter.type_tiles._choose(1)
+    assert _settle(lambda: card_types["writes"] == [(language, "sentence")] and chapter.card_type == "sentence")
+
+
 @pytest.mark.parametrize("kind", ["audio", "sentence"])
 def test_a_type_set_in_anki_miner_is_lit_as_it_is_and_never_rewritten(chapter_page, card_types, kind):
     """A type the learner set in Anki Miner (audio or sentence) is what *front* lights: the default yields to it, and

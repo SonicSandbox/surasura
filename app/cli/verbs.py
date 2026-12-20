@@ -1473,6 +1473,7 @@ def _check_note_type(loaded, mapping, info=None):
             #                     Mine again's next episodes stopped on *no note type "Kiku"* with Kiku there) —
             #                     Anki Miner's own `check` asks again before it mines, as with Anki closed
         model_fields = None     # Anki's own answer: no such note type
+    _NOTE_FIELDS.pop(known, None)   # (Anki answered: an older answer never stands in for a check that fails now)
     try:
         fields.check_note_type(mapping, model_fields, fields.pointer(info))
     except fields.NeedsYou as e:

@@ -4,6 +4,9 @@ The chapter's own strings table (BUILD-PLAN § 5.2 #19): the rows' words (`ROWS`
 by the catalog, same shape: label, help, tip, search words), their options, and the picture's. A glyph and a few
 words (DESIGN-LANGUAGE § 2.4); the chips' names hold no Japanese, so they read in any language (Sonic, round 6).
 """
+# CARD-BUILD: *front*, the switch under the card, has no row of its own: its words find the chapter (on *Surasura
+# adds*) — never "anki miner": every Anki query would bring the Card chapter up
+FRONT_WORDS = "card type front audio card sentence card isaudiocard issentencecard listen read kiku lapis"
 ROWS = {
     # one row of chips: what Surasura adds (Backfill's fills and 順's marks)
     "card_adds": ("Surasura adds", "",
@@ -12,10 +15,7 @@ ROWS = {
                   "furigana accent example sentences backfill markers star lopsided ✦ tag "
                   # (the five rows it took over: their words still find it)
                   "card order re-order ✦ ⚖ 📖 marks on your cards sentences from your own content reading ruby sentencefurigana "
-                  "pitchposition how the word is used "
-                  # (CARD-BUILD: *front*, the switch under the card, has no row of its own: its words find the chapter —
-                  # never "anki miner": every Anki query would bring the Card chapter up)
-                  "card type front audio card sentence card isaudiocard issentencecard listen read kiku lapis"),
+                  "pitchposition how the word is used " + FRONT_WORDS),
     "junban_backfill_replace": ("into", "",
                                 "Every field: you see the cards first; Restore puts them back.",
                                 "replace overwrite every field empty fields yours stay into backfill "

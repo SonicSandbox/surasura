@@ -125,6 +125,28 @@ def test_the_loanword_sheet_grows_the_window_and_keeps_the_word_list_its_room(ma
     assert w.height() == grown and w.list.height() == kept     # (never grown again by each open: taken once)
 
 
+def test_a_sheet_opened_while_maximised_never_grows_the_window_set_back_to_the_screens_bottom(main, library):
+    # Why: the list's room is taken once, at the first sheet's press; taken while maximised (the whole screen's
+    # height), the next press after the learner set the window back would grow it to the screen's bottom
+    w = windows.show(main, "word-lists", WordListsWindow)
+    assert wait_until(lambda: w.entries is not None)
+    area = w.screen().availableGeometry()
+    w.move(area.topLeft())
+    normal = w.height()
+    w.showMaximized()
+    assert wait_until(lambda: w.isMaximized() and w.height() > normal)
+    QTest.mouseClick(w.loans_button, Qt.MouseButton.LeftButton)
+    assert wait_until(lambda: w.loan_chips.isVisible() and not w.status.isVisible())
+    QTest.mouseClick(w.loans_button, Qt.MouseButton.LeftButton)
+    w.showNormal()
+    w.resize(w.width(), normal)
+    w.move(area.topLeft())
+    assert wait_until(lambda: not w.isMaximized() and w.height() == normal)
+    QTest.mouseClick(w.paste_button, Qt.MouseButton.LeftButton)  # the next sheet, the window as the learner set it
+    w.layout().activate()
+    assert w.frameGeometry().bottom() < area.bottom() - 1, (w.frameGeometry(), area)
+
+
 def test_chinese_shows_no_loanwords_button(main):
     w = windows.show(main, "word-lists", WordListsWindow)
     assert wait_until(lambda: w.entries is not None)

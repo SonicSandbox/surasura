@@ -913,8 +913,10 @@ class WordListsWindow(SecondaryWindow):
 
     def _sheet_asked(self):
         """A sheet's press: the list's height now is the room it keeps while a sheet shows (`_grow`). Taken once: a sheet
-        closed and opened again finds the window grown already, and never grows it again."""
-        if not self._list_room and self.isVisible():
+        closed and opened again finds the window grown already, and never grows it again. Not while maximised: a room
+        that size would grow the window to the screen's bottom once the learner sets it back."""
+        if not self._list_room and self.isVisible() and not (self.isMaximized() or self.isFullScreen()):
+            self.layout().activate()                      # (laid out first: a hidden line's room is the list's)
             self._list_room = self.list.height()
 
     def _grow(self):

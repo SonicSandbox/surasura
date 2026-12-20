@@ -22,7 +22,8 @@ Needs JDK 17 or newer and the Android SDK (`ANDROID_HOME`, or `sdk.dir` in `loca
 
 ## Rules
 
-- No permissions at all, the network included: Piyo works offline by construction.
+- One permission, the network, used only to link to Surasura on the local network (`docs/sync.md`). Playing
+  never needs it; plain HTTP is refused, and only Surasura's own pinned certificate is trusted.
 - Every colour is a Surasura token, written once in `ui/PiyoTokens.kt`.
 - Every label lives in `res/values/strings.xml`; none depends on the study language.
 

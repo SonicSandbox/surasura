@@ -139,7 +139,7 @@ def paint_ops(p, ops):
     sx, sy = t.m11(), t.m22()
     key = (id(ops), round(sx, 4), round(sy, 4), p.testRenderHint(QPainter.RenderHint.Antialiasing))
     kept = _PICTURES.get(key)
-    if kept is None or kept[0] is not ops:
+    if kept is None:                            # (a key's list is held by its entry: its id names it alone)
         if _SEEN.get(key) is not ops:
             _SEEN[key] = ops                    # (held: the list's id stays its own while it is named here)
             while len(_SEEN) > PICTURES_KEPT:
@@ -157,7 +157,9 @@ def paint_ops(p, ops):
 
 
 PICTURES_KEPT = 256                             # `paint_ops`' pictures kept (a Stats tab shows ~216 stones)
-PICTURES_BYTES = 8 * 1024 * 1024                # ... and by bytes (a stone at 250 % is ~5–40 KB)
+PICTURES_BYTES = 16 * 1024 * 1024               # ... and by bytes, past the count's: a stone at 250 % is ~5–44 KB, the
+                                                # Stats board's ~216 at Large text ~9.5 MB (under its own cap, a board
+                                                # scrolled through would let each go and make it again on every pass)
 _PICTURES = OrderedDict()                       # (id(ops), sx, sy, antialiased) -> (ops, QImage, x0, y0), oldest first
 _SEEN = OrderedDict()                           # the same key -> ops, painted once as it is
 _picture_bytes = [0]
@@ -177,9 +179,6 @@ def _keep(key, ops, sx, sy, antialiased):
     q.scale(sx, sy)
     _paint(q, ops)
     q.end()
-    old = _PICTURES.pop(key, None)
-    if old is not None:
-        _picture_bytes[0] -= old[1].sizeInBytes()
     _PICTURES[key] = kept = (ops, image, x0, y0)
     _picture_bytes[0] += image.sizeInBytes()
     while len(_PICTURES) > 1 and (len(_PICTURES) > PICTURES_KEPT or _picture_bytes[0] > PICTURES_BYTES):

@@ -367,4 +367,66 @@ def test_a_reveal_or_the_route_clears_a_typed_search_still_waiting_for_its_answe
     assert not wait_until(lambda: page._query, 0.4)
     _settled()
     assert page.rows["names_kanji"].isVisibleTo(page)
+    QTest.keyClicks(page.search.edit, "zzzz")
+    page._route_pressed("words")                                 # a route stone: its chapter, the search cleared
+    assert page.search.edit.text() == "" and not page._search_wait.isActive()
+    QTest.keyClicks(page.search.edit, "zzzz")
+    page.walk.loaded, page.walk.progress = False, None           # (the walk from a fresh start: no read waited on)
+    page.walk.start()                                            # the walk: what the search hid shows again first
+    assert page.search.edit.text() == "" and not page._search_wait.isActive()
+    page.walk.leave()
+    assert not wait_until(lambda: page._query, 0.4)
+
+
+@pytest.mark.parametrize("typed, shown", [("kanji", True), ("zzzz", False)])
+def test_a_chapter_pressed_while_a_typed_search_waits_is_judged_by_that_search_and_no_late_answer_hides_it(
+        qapp, monkeypatch, typed, shown):
+    """The nav's chapter pressed inside the typing's pause: the search the field shows is answered first, so the
+    chapter shows (and the page glides to it) only if that search finds it — never judged by the search before it and
+    then hidden under its glide by the late answer."""
+    from PyQt6.QtTest import QTest
+    from tests.qt.conftest import wait_until
+    page, _store = make_page(ALL_ON, "ja")
+    _settled()
+    answers = _typed(page, monkeypatch)
+    QTest.keyClicks(page.search.edit, typed)
+    assert page._search_wait.isActive() and answers == []
+    page.go_to("words")                                          # (names_kanji's chapter)
+    assert answers == [typed] and not page._search_wait.isActive() and page._query == typed
+    assert page.slabs["words"].isHidden() is not shown
+    assert not wait_until(lambda: len(answers) > 1, 0.4)        # nothing answered late
+    _settled()
+    assert page.slabs["words"].isHidden() is not shown
+
+
+def test_spaces_typed_alone_are_answered_at_once_as_an_empty_search(qapp, monkeypatch):
+    """A space or two typed into an empty field find what an empty search finds: no wait, every row stays."""
+    from PyQt6.QtTest import QTest
+    page, _store = make_page(ALL_ON, "zh")
+    _settled()
+    answers = _typed(page, monkeypatch)
+    every = len(shown_views(page))
+    QTest.keyClicks(page.search.edit, "  ")
+    assert answers == [" ", "  "] and not page._search_wait.isActive()
+    _settled()
+    assert len(shown_views(page)) == every
+
+
+def test_more_options_opened_in_one_chapter_asks_no_other_chapters_lines_their_height(qapp, monkeypatch):
+    """A fold's pass lays out again only the slab whose rows moved: the other chapters keep their laid-out sizes, so
+    none of their lines is asked its height (all laid out again, ~100–170 asks a fold at 250 %)."""
+    page, _store = make_page(ALL_ON, "ja")
+    _settled()
+    slab_of = {id(w): sid for sid, slab in page.slabs.items() for w in slab.findChildren(sp.Words)}
+    asks = []
+    real = sp.Words.heightForWidth
+    monkeypatch.setattr(sp.Words, "heightForWidth",
+                        lambda self, width: (asks.append(slab_of.get(id(self))), real(self, width))[1])
+    for chapter in ("words", "focus"):
+        for _turn in ("open", "close"):
+            asks.clear()
+            page.fold(chapter)
+            _settled()
+            assert chapter in asks                               # its own lines: laid out at their new place
+            assert [a for a in asks if a != chapter] == []       # no other chapter's
 

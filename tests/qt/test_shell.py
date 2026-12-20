@@ -925,5 +925,9 @@ def test_the_filter_asks_no_type_of_a_move_paint_resize_or_plain_event_while_no_
     QApplication.sendEvent(tab, QEvent(QEvent.Type.Leave))     # the bubble up: its control's leave is read
     assert asked and window.tooltips.showing() is None
     asked.clear()
+    tab = _bubble_on(window)
+    QApplication.sendEvent(tab, QHideEvent())                   # ... and its control's hide (a real QHideEvent)
+    assert QEvent.Type.Hide in asked and window.tooltips.showing() is None
+    asked.clear()
     QTest.keyClick(window.centralWidget(), Qt.Key.Key_A)
     assert QEvent.Type.KeyPress in asked                        # a key: asked, as before

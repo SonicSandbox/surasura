@@ -421,6 +421,24 @@ def test_a_turned_or_faded_painter_and_a_new_scale_paint_the_list_as_it_is(qapp,
     assert len(painted) == 12 and len(stones._PICTURES) == 1   # at its own ratio: its own picture
 
 
+def test_a_painter_blending_another_way_paints_the_list_as_it_is(qapp, monkeypatch):
+    """A picture is drawn over the ground as the list would be (source over): a painter set to blend another way
+    (adding light, a mask's destination-in) paints the list itself, every time."""
+    ops = _route_stone("ring", 1)
+    painted = _count_paints(monkeypatch)
+    image = QImage(160, 160, QImage.Format.Format_ARGB32_Premultiplied)
+    image.setDevicePixelRatio(2.5)
+    for mode in (QPainter.CompositionMode.CompositionMode_Plus, QPainter.CompositionMode.CompositionMode_DestinationIn):
+        for _ in range(3):
+            p = QPainter(image)
+            p.setCompositionMode(mode)
+            p.translate(QPointF(30.5, 31.25))
+            p.scale(1.9, 1.9)
+            stones.paint_ops(p, ops)
+            p.end()
+    assert len(painted) == 6 and stones._PICTURES == {}
+
+
 def test_the_pictures_kept_stay_within_their_count_and_bytes_oldest_first_and_clear_drops_them(qapp, monkeypatch):
     monkeypatch.setattr(stones, "PICTURES_KEPT", 3)
     lists = [_route_stone("cut", seed) for seed in range(1, 6)]

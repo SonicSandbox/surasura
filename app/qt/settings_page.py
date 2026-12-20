@@ -2627,6 +2627,13 @@ class SettingsPage(QWidget):
     def _search_settled(self):
         self._search_now(self.search.edit.text())
 
+    def _search_due(self):
+        """A typed search still waiting for the typing to pause: answered now (a chapter pressed meanwhile is judged by
+        the search the field shows, not the one before it, and no late answer hides it under its glide)."""
+        if self._search_wait.isActive():
+            self._search_wait.stop()
+            self._search_now(self.search.edit.text())
+
     def _search_now(self, text):
         """The search answered: rows hidden and shown, nothing rebuilt, nothing settled or corrected on it (S3); the
         rows are laid out once as the pass ends (`_paused`). The search stands above the scroll (always in view): its
@@ -2679,6 +2686,7 @@ class SettingsPage(QWidget):
         """The nav's click: the page glides so the section's slab stands at the top (reduced motion: a jump). A walk
         on is left first, where it is."""
         self.walk.leave()
+        self._search_due()
         self._let_go()
         if section_id in FALLBACK and not self._section_shows(section_id, self._settings(), self._ctx()):
             self.reveal(FALLBACK[section_id])         # a route stone on a chapter that shows nothing (Card, 順 off)

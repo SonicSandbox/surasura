@@ -476,7 +476,8 @@ class Channels(QWidget):
             when_l.setVisible(bool(when))
             for w in (left, chan, right):
                 w.setToolTip(tip)
-            left.setAccessibleName(f"{name}: {where} · {togo}" + (f" {when}" if when else ""))
+            left.setAccessibleName(strings.ACH_ROAD_SAYS.format(name=name, where=where, togo=togo,
+                                                                when=" " + when if when else ""))
             self.grid.addWidget(left, k, 0)
             self.grid.addWidget(chan, k, 1)
             self.grid.addWidget(right, k, 2)

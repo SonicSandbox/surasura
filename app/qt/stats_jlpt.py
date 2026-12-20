@@ -90,9 +90,12 @@ def paint_line(p, x, y_mid, width, text, span, role, ink, mark):
     `span` marked — `mark` "new": the dotted amber underline (a new thing, ruled 12-15), "known": the accent's ink, None:
     plain. -> whether it was cut."""
     fm = TEXT.metrics(role)
-    shown = fm.elidedText(text, Qt.TextElideMode.ElideRight, max(0, int(width)))
+    full = scrub.shown(text)                              # (a picture: its names scrubbed before the cut; a line the
+    if full != text:                                      #  scrub changed keeps no mark, its span no longer fits)
+        span = None
+    shown = fm.elidedText(scrub.shown(text), Qt.TextElideMode.ElideRight, max(0, int(width)))
     TEXT.draw(p, x, y_mid, shown, role, width + 2, ink, elide=False)
-    cut = shown != text
+    cut = shown != full
     if span is not None and mark:
         start, end = span
         room = len(shown) - (1 if cut else 0)

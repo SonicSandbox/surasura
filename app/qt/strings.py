@@ -3132,8 +3132,9 @@ STATS_HEAD_SINCE = "Since {month}."
 ACH_BEHIND = "{n} behind you"
 # STATS-BUILD (Sonic's 6A, 2026-12-19): the opened milestone's channels, one a milestone ahead (PROVISIONAL words)
 ACH_CHANNELS_NAME = "Your next milestones"
-ACH_CHANNEL_GOAL = "a 6+ Months title · {pct} % known"
-ACH_CHANNEL_GOAL_NO_PCT = "a 6+ Months title"
+ACH_CHANNEL_GOAL = "a Goal title · {pct} % known"
+ACH_CHANNEL_GOAL_NO_PCT = "a Goal title"
+ACH_ROAD_SAYS = "{name}: {where} · {togo}{when}"         # a road row's accessible name ({when}: " <when>" or "")
 ACH_CHANNEL_REACH = "within reach"
 ACH_CHANNEL_WHEN = "≈ {when}"
 ACH_CHANNEL_NOW = "now"

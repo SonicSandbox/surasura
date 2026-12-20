@@ -12,7 +12,7 @@ from PyQt6.QtGui import QFont, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (QAbstractButton, QBoxLayout, QGridLayout, QHBoxLayout, QPushButton, QSizePolicy,
                              QVBoxLayout, QWidget)
 
-from app import theme
+from app import scrub, theme
 from app.qt import rows, strings, style, tooltip
 from app.qt import settings_controls as sc
 from app.qt.stats_parts import Face, Gem, label, n, plural, px, set_text, show, size
@@ -244,12 +244,12 @@ class LevelBars(QWidget):
                 p.setFont(bold)
                 p.drawText(QRectF(fig_x, row.y(), pct_w, row.height()),
                            int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
-                           pct.format(pct=int(share * 100)))
+                           scrub.shown(pct.format(pct=int(share * 100))))
                 p.setFont(font)
                 p.setPen(rows.c("ink-dim"))
                 p.drawText(QRectF(fig_x + pct_w + px(10), row.y(), self.width() - fig_x - pct_w - px(10),
                                   row.height()), int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-                           of.format(known=n(known), of=n(countable)))
+                           scrub.shown(of.format(known=n(known), of=n(countable))))
         p.end()
 
 

@@ -260,7 +260,7 @@ def test_a_redraw_paints_the_grid_once_never_between_two_layout_passes(main, lib
     # climbed one level a turn (the grid, the Words view, the section, the page's body) and a paint came between
     # two of them. Now a redraw settles its layouts in its own turn (`settle`), so the grid paints once.
     from PyQt6.QtCore import QEvent, QObject
-    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QApplication
     main.show_tab("stats")
     page = main.stats_page
     assert wait_until(lambda: page.figures is not None and page.figures.get("jlpt"), 15)
@@ -269,7 +269,11 @@ def test_a_redraw_paints_the_grid_once_never_between_two_layout_passes(main, lib
     assert wait_until(lambda: section.detail is not None and section.grid.cells, 10)
     _settle(page)
     monkeypatch.setattr(section, "load", lambda: None)
-    QTest.qWait(300)
+
+    def drain(turns=10):                                    # the window's turns run out: a paint a turn later counts
+        for _ in range(turns):
+            QApplication.processEvents()
+    drain()
 
     class Paints(QObject):
         n = 0
@@ -284,7 +288,8 @@ def test_a_redraw_paints_the_grid_once_never_between_two_layout_passes(main, lib
     for key in ("known", None, "absent", None):              # few cells, then every cell: the grid's height moves
         Paints.n = 0
         section._filtered(key)
-        QTest.qWait(250)
+        assert wait_until(lambda: Paints.n >= 1, 5), "the redraw painted"
+        drain()
         seen.append(Paints.n)
     section.grid.removeEventFilter(paints)
     assert max(seen) == 1, f"one paint a redraw (paints: {seen})"
@@ -514,7 +519,7 @@ def test_the_picked_titles_cover_sits_beside_its_name_and_is_never_asked_online(
 
 
 def test_the_milestone_channels_light_the_nearest_and_end_a_goal_in_its_cover(qapp):
-    # Why: 6A — you see at once how far along each is; the nearest on top and bright, a 6+ Months title last
+    # Why: 6A — you see at once how far along each is; the nearest on top and bright, a Goal title last
     from app.qt import stats_board
     from app.qt.stats_road import Channels
     figures = {"known": {"2026-10": 2100, "2026-11": 2200, "2026-12": 2234}, "month": "2026-12",

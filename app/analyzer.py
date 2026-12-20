@@ -6879,6 +6879,7 @@ def settings_signature(settings, language):
         # journey v3's page settings (J-SET): looks applied in the page, and *Meanings*, the render's (never a run's)
         "journey_pitch", "journey_word_size", "journey_sentence_size", "journey_keys", "journey_first_meeting",
         "journey_meanings", "journey_focus_desk",
+        "meaning_size",                 # *Meaning size* (DEF-SIZE): a look, applied where meanings are drawn
         # Connect's switch and the New arrivals placing rules: where an item lands, never what a run counts
         "connect_enabled", "placing_rules",
         # Anki sync config: what it WRITES (KnownWord.json) is already in known_sig; the deck
@@ -6902,6 +6903,7 @@ def settings_signature(settings, language):
         "ukai_auto_record", "ukai_youtube_add",     # 鵜 Ukai's options, Surasura's say (UKAI-YT-AUTO): never a run
         "ukai_badge", "ukai_auto_record_at", "ukai_youtube_add_at", "ukai_badge_at",   # UKAI-SYNC-2WAY: never a run
         "ukai_short_watch_minutes",     # Y4: an auto-added YouTube video's short watch (UKAI-YT-AUTO), never a run
+        "ukai_watch_first",             # UKAI-WATCH-FIRST: a ▶-studied video finished → ✓ Done + its cards first, no run
         "ukai_chosen",                  # UKAI-SETUP: *Add Ukai to your browser* pressed (the door listens), no run
         "setup_seen",                   # the setup pages seen (the setup wizard, WZ-8): never a run
         "setup_passed",                 # the setup pages saved before setup finished (IK2-2): never a run

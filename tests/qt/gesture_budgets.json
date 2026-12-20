@@ -1,0 +1,20 @@
+{
+ "_how": "bench_gestures.py --budgets: each timed gesture's figures (ms) at --laptop, 150 %, no job, against these. Each limit is the fastest earlier build's figure x 1.25 (v3.0.20 where it has the gesture, measured 2026-12-19 on the probe's two-core share), never above the charter's desktop bar (16 ms a laptop frame / 2.5 = 6.4 ms) where that build was under it. Stats came after v3.0.28: its rows are 3.0.29's own figures, a ceiling until its fixes lower them. Lower a row when a build beats it; never raise one without the lead's yes.",
+ "timed": {
+  "settings-search-key": {"input_p95_ms": 10.0, "gap_max_ms": 22.0},
+  "settings-search-back": {"input_p95_ms": 13.0, "gap_max_ms": 16.0},
+  "settings-scroll": {"frame_p95_ms": 3.5, "gap_max_ms": 6.4},
+  "current-scroll": {"frame_p95_ms": 3.2, "gap_max_ms": 6.4},
+  "finished-scroll": {"frame_p95_ms": 4.4, "gap_max_ms": 6.4},
+  "tab-current": {"gap_max_ms": 1200.0},
+  "tab-settings": {"gap_max_ms": 2500.0},
+  "tab-finished": {"gap_max_ms": 6.4},
+  "tab-stats": {"gap_max_ms": 46000.0},
+  "stats-open": {"gap_max_ms": 1600.0},
+  "stats-switch": {"gap_max_ms": 120.0},
+  "stats-scroll": {"frame_p95_ms": 16.0},
+  "jlpt-hover": {"input_p95_ms": 1.2},
+  "jlpt-grammar": {"gap_max_ms": 120.0},
+  "idle-late": {"gap_max_ms": 16.0}
+ }
+}

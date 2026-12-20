@@ -38,6 +38,23 @@ def test_current_from_source_and_from_a_frozen_build(monkeypatch):
     assert df.current() == {"library_store": 9}
 
 
+def test_a_source_run_reads_its_own_numbers_once_a_process(monkeypatch):
+    # The update sheet asks on every state of a test version's offer, under the service's lock, and each read parsed
+    # ~35,000 lines: a download's progress ticks then took seconds each, the window's state() waiting on them (GitHub's
+    # core 2/8 went red twice on the update service's copy-can't-be-made test, 2026-12-19). Read once; a caller that
+    # changes what it got never changes the next answer.
+    monkeypatch.delattr(build_info, "DATA_FORMATS", raising=False)
+    monkeypatch.setattr(df, "_HERE", [])
+    reads = []
+    monkeypatch.setattr(df, "_read_here", lambda path: reads.append(path) or _read(path))
+    first = df.current()
+    assert first == df.from_source(_read) and reads
+    n = len(reads)
+    first["library_store"] = -1
+    assert df.current() == df.from_source(_read) and df.current() == df.from_source(_read)
+    assert len(reads) == n                              # never read again
+
+
 def test_number_in_reads_the_last_plain_assignment_and_skips_others():
     text = "STORE_SCHEMA = 1\n# 語彙\nSTORE_SCHEMA = 2\nOTHER = 5 if x else 4\nFLAG = True\n"
     assert df.number_in(text, "STORE_SCHEMA") == 2

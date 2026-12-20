@@ -90,4 +90,10 @@
     <string name="pack_progress">Done: %1$d / %2$d</string>
     <string name="tutor_warning_sonnet">Corrections may now and then be wrong. Surasura on your PC checks everything again when you sync.</string>
     <string name="tutor_warning_haiku">Cheapest, and more often wrong, especially on grammar. Surasura on your PC checks everything again when you sync.</string>
+    <string name="tutor_no_network">The tutor needs the internet.</string>
+    <string name="tutor_bad_key">The key was refused. Check it in Settings.</string>
+    <string name="tutor_no_credit">Your Anthropic account is out of credit.</string>
+    <string name="tutor_rate_limited">Too many questions at once. Try again in a minute.</string>
+    <string name="tutor_refused">The tutor didn\'t answer that one.</string>
+    <string name="tutor_other">The tutor couldn\'t answer just now.</string>
 </resources>

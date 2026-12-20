@@ -14,7 +14,7 @@ import pytest
 from app import piyo_hooks, piyo_skills, practice_rounds as pr
 from app.cli import mcp_server
 from tests.test_mcp_server import _data, _run
-from tests.test_piyo_today import _kept, _round, _today
+from tests.test_piyo_today import _kept, _noon, _round, _today
 
 pytest.importorskip("mcp")
 
@@ -24,9 +24,10 @@ HIT = {"word": "Q2", "ok": True, "score": 9}
 
 def test_the_day_screen_is_fluents_word_for_word_and_says_what_wasnt_practised_lately(monkeypatch):
     state = _kept()
+    now = _noon(monkeypatch)                    # a round "40 minutes ago" is today's, its answers too (PIYO-DATE)
     pr.set_profile("ja", name="Sora", level="N3", target_level="N1", daily_minutes=30)
-    _round("write", datetime.now() - timedelta(days=5), results=[HIT])
-    _round("chat", datetime.now() - timedelta(minutes=40), results=[HIT, MISS])
+    _round("write", now - timedelta(days=5), results=[HIT])
+    _round("chat", now - timedelta(minutes=40), results=[HIT, MISS])
     got = _data(_today(state, monkeypatch))
     menu = {row["key"]: row for row in got["menu"]}
     assert list(menu) == ["writing", "speaking", "vocabulary", "reading", "review", "surprise", "listening"]
@@ -40,15 +41,15 @@ def test_the_day_screen_is_fluents_word_for_word_and_says_what_wasnt_practised_l
                  f"5. 🔄 Spaced Review (today's {got['reviews_due']} due items)", "6. 🎲 Surprise me! (adaptive mix)",
                  "**Type a number or skill name:**"):
         assert line in screen.splitlines(), line
-    five_days = (datetime.now() - timedelta(days=5)).strftime("%m/%d")
+    five_days = (now - timedelta(days=5)).strftime("%m/%d")
     assert f"1. 📝 Writing (emails, letters, forms) — you haven't practised it since {five_days}" in screen
     assert _data(_today(state, monkeypatch))["screen"] == screen            # the same every time
     assert "exactly as it is" in got["how_to_use"]
 
 
-def test_an_eased_pattern_is_named_for_praise():
-    now = datetime.now()
+def test_an_eased_pattern_is_named_for_praise(monkeypatch):
     _kept()
+    now = _noon(monkeypatch)                    # yesterday's round's answers are yesterday's too (PIYO-DATE)
     for days in (8, 9, 10):                                         # three the week before, one this week
         _round("cloze", now - timedelta(days=days), results=[MISS])
     _round("cloze", now - timedelta(days=1), results=[MISS])

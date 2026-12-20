@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import QApplication, QDialog, QWidget
 
 from app import path_utils, theme
 from app.cli import contract
-from app.qt import shell, strings, style
+from app.qt import frame, shell, strings, style
 from app.services import status as status_service
 from tests.qt.conftest import wait_until
 from tests.qt.pixels import count, rgb_array
@@ -75,26 +75,38 @@ def _opened(qapp, services):
     return win
 
 
-def test_a_preview_build_carries_its_fire_chip_after_the_name_and_no_other_build_does(qapp, services, monkeypatch):
-    """BETA-CHANNEL (Sonic 2026-12-18, OPEN 62 d): a 🔥 preview (`<published>.<n>`) says so in the header, `🔥 .N`
-    after the name, its version in the tooltip; a release, a beta or an odd version makes no widget at all."""
-    from PyQt6.QtWidgets import QLabel
+def test_a_preview_build_carries_its_red_gem_on_the_names_line_and_no_other_build_does(qapp, services, monkeypatch):
+    """BETA-CHANNEL (Sonic 2026-12-18, OPEN 62 d; CARD-BUILD 12-19, CARD-PICK 3 A): a preview (`<published>.<n>`)
+    says so on the name's line, *Surasura ◆ .N* (the ruby, `frame.PreviewGem`), its version in the hover; a release,
+    a beta or an odd version makes no widget at all. It sits in the name's own column — after the name, level with
+    it, above the language line — so with the line as wide as a library makes it, nothing else in the header moves."""
     assert [shell.preview_number(v) for v in ("3.0.29.1", "3.0.29.12", "3.0.29", "3.0.30", "alpha7", "3.0.x.1",
                                               "3.0.29.1.2", "")] == ["1", "12", "", "", "", "", "", ""]
-    for version, text in (("3.0.29", None), ("3.0.29.2", "🔥 .2")):
+    beside = {}
+    for version, text in (("3.0.29", None), ("3.0.29.2", ".2")):
         monkeypatch.setattr("app.__version__", version)
         win = _opened(qapp, services)
         try:
-            chip = win.findChild(QLabel, "previewchip")
+            gem = win.findChild(frame.PreviewGem, "previewgem")
+            win.subline.setText("日本語 · 13 in Current · 66 files")       # the line a library gives it
+            QApplication.processEvents()
+            header = win.header
+            beside[version] = win.subline.mapTo(header, win.subline.rect().topRight()).x()
             if text is None:
-                assert win.preview_chip is None and chip is None
+                assert win.preview_gem is None and gem is None
                 continue
-            assert chip is win.preview_chip and chip.text() == text and chip.isVisible()
-            assert version in chip.toolTip()
-            name = win.wordmark.mapTo(win, win.wordmark.rect().topRight()).x()
-            assert chip.mapTo(win, chip.rect().topLeft()).x() > name          # after the name, never over it
+            assert gem is win.preview_gem and gem.text() == text and gem.isVisible()
+            assert version in gem.toolTip() and "🔥" not in gem.toolTip()
+            name = win.wordmark.mapTo(header, win.wordmark.rect().topLeft())
+            at = gem.mapTo(header, gem.rect().topLeft())
+            assert at.x() >= name.x() + win.wordmark.width()                  # after the name, never over it
+            middle = at.y() + gem.height() / 2                                 # on its line, above the language
+            assert name.y() <= middle <= name.y() + win.wordmark.height()
+            assert at.y() + gem.height() <= win.subline.mapTo(header, win.subline.rect().topLeft()).y() + 2
+            assert at.x() + gem.width() <= beside[version]                      # inside the column the line sets
         finally:
             win.close()
+    assert beside["3.0.29"] == beside["3.0.29.2"]                              # the column as a release has it
 
 
 def test_the_tabs_switch_pages_and_needs_you_is_hidden_while_nothing_waits(window):

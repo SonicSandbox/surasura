@@ -500,6 +500,68 @@ def test_the_emerald_is_the_milestones_cut_gem_never_a_second_drawing():
         assert sum(b[2]) < sum(a[2]) and b[2][1] >= max(b[2][0], b[2][2])
 
 
+def test_the_preview_ruby_is_the_same_gem_recipe_in_ruby_with_its_own_six_sided_cut():
+    """CARD-BUILD (Sonic 12-19, CARD-PICK 3–5): the preview's red gem is the Anki gem's own recipe (`frame.gem`, one
+    drawer: colour and cut its arguments), in the kit's ruby (`theme.GEM`, no new colour) and its own cut — six-sided
+    like the Anki gem, but another shape, so in grey (colour-blind red / green) the two still differ."""
+    from app import stone_shapes
+    ops, _cx, _cy, height = frame.preview_gem()
+    assert ops == tuple(stone_shapes.stone_ops("cut", "ruby", frame.PREVIEW_GEM_SEED)) and height > 0
+    assert frame.preview_gem()[0] is ops                                  # made once, not per paint
+    assert frame.anki_gem()[0] is frame.gem("emerald", frame.ANKI_GEM_SEED)[0]   # the Anki gem: the same function
+    outline = [op[1] for op in ops if op[0] == "line"][0]
+    anki_outline = [op[1] for op in frame.anki_gem()[0] if op[0] == "line"][0]
+    assert len(outline) == len(anki_outline) == 6                         # six-sided, both
+    assert frame.PREVIEW_GEM_SEED != frame.ANKI_GEM_SEED and outline != anki_outline   # ... never the same shape
+    rubies = {theme.parse(c)[:3] for c in theme.GEM["ruby"]}
+    assert any(tuple(op[2]) in rubies for op in ops)                      # the kit's ruby itself
+    unlit = frame.gem("ruby", frame.PREVIEW_GEM_SEED, lit=False)[0]       # (the rule kept for any kind: toward its
+    for a, b in zip(ops, unlit):                                          # own base, never green or grey)
+        assert sum(b[2]) < sum(a[2]) and b[2][0] >= max(b[2][1], b[2][2])
+
+
+def test_the_footer_emerald_and_the_header_ruby_are_drawn_by_one_function(qapp, monkeypatch):
+    """One gem drawer, never a second: the footer's Anki mark and the header's preview mark both paint through
+    `frame.paint_gem`, each with its own gem (`anki_gem` lit / unlit, `preview_gem`)."""
+    drawn = []
+    real = frame.paint_gem
+    monkeypatch.setattr(frame, "paint_gem", lambda p, x, mid, d, made: (drawn.append(made), real(p, x, mid, d, made)))
+    mark, gem = frame.AnkiMark(), frame.PreviewGem("2", "3.0.29.2")
+    mark.show_state("synced", strings.BAR_ANKI["synced"], strings.BAR_ANKI_TIP["synced"])
+    for w in (mark, gem):
+        w.resize(w.sizeHint())
+        w.grab()
+    assert frame.anki_gem(True) in drawn and frame.preview_gem() in drawn and len(drawn) == 2
+
+
+def test_the_preview_gem_paints_the_ruby_and_its_number_and_hovers_todays_words_without_the_fire(qapp):
+    """The mark: the ruby, then `.N` (the preview's own number), in the gem's slot on the frame's ground; its hover
+    says *Preview v<version>: ahead of the next release* and the ✦'s line — today's words, the 🔥 gone (Q6: the
+    toast and the Settings line say *Preview* in words too); a screen reader hears *Preview .N*."""
+    from PyQt6.QtGui import QImage
+    gem = frame.PreviewGem("12", "3.0.29.12")
+    gem.resize(gem.sizeHint())
+    img = QImage(gem.width(), gem.height(), QImage.Format.Format_RGB32)
+    img.fill(rows.c("frame"))
+    gem.render(img, QPoint(), flags=QWidget.RenderFlag.DrawChildren)
+    arr = rgb_array(img)
+    d = frame.F["emerald"]
+    slot, after = arr[:, :d], arr[:, d + 2:]
+    assert count(slot, theme.GEM["ruby"][1], 12) + count(slot, theme.GEM["ruby"][0], 12) > 5     # red, in its slot
+    assert _lit_pixels(arr) == 0                                          # never the emerald
+    assert _gem_mask(after).sum() > 0                                     # the number, right of the gem
+    assert gem.width() >= d + rows.TEXT.metrics("chip").horizontalAdvance(".12")
+    assert gem.text() == ".12" and gem.accessibleName() == "Preview .12"
+    assert gem.toolTip() == "Preview v3.0.29.12: ahead of the next release.\n• What's new: the ✦."
+    from app.qt import settings_strings
+    from app.services import updates
+    for said in (gem.toolTip(), strings.PREVIEW_UPDATED, strings.PREVIEW_GEM, settings_strings.UPDATE_CHECK_LINES["quiet"],
+                 updates.PREVIEW_LINE):
+        assert "🔥" not in said
+    assert strings.PREVIEW_UPDATED.format(n="3").startswith("Preview .3")
+    assert settings_strings.UPDATE_CHECK_LINES["quiet"].startswith("Preview") and updates.PREVIEW_LINE.startswith("Preview")
+
+
 @pytest.mark.parametrize("key, waiting, ankiweb", [("syncing", None, ""), ("synced", None, ""),
                                                    ("synced", 3, ""), ("anki-closed", None, ""),
                                                    ("failed", None, ""), ("off", None, ""), ("off", 3, ""),

@@ -298,7 +298,7 @@ class Walk(QObject):
         if self.chapter is not None or not steps:
             return
         self.progress = begun(self.progress, self.page._settings())
-        if self.page._query:
+        if self.page.search.edit.text():      # (a typed search still waiting too: `SettingsPage._searched`)
             self.page.search.edit.clear()     # (the search hides while walking: what it hid shows again first)
         self.go(self.resumes() or steps[0])
 

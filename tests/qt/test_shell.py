@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import QApplication, QDialog, QWidget
 
 from app import path_utils, theme
 from app.cli import contract
-from app.qt import shell, strings, style
+from app.qt import frame, shell, strings, style
 from app.services import status as status_service
 from tests.qt.conftest import wait_until
 from tests.qt.pixels import count, rgb_array
@@ -75,26 +75,38 @@ def _opened(qapp, services):
     return win
 
 
-def test_a_preview_build_carries_its_fire_chip_after_the_name_and_no_other_build_does(qapp, services, monkeypatch):
-    """BETA-CHANNEL (Sonic 2026-12-18, OPEN 62 d): a 🔥 preview (`<published>.<n>`) says so in the header, `🔥 .N`
-    after the name, its version in the tooltip; a release, a beta or an odd version makes no widget at all."""
-    from PyQt6.QtWidgets import QLabel
+def test_a_preview_build_carries_its_red_gem_on_the_names_line_and_no_other_build_does(qapp, services, monkeypatch):
+    """BETA-CHANNEL (Sonic 2026-12-18, OPEN 62 d; CARD-BUILD 12-19, CARD-PICK 3 A): a preview (`<published>.<n>`)
+    says so on the name's line, *Surasura ◆ .N* (the ruby, `frame.PreviewGem`), its version in the hover; a release,
+    a beta or an odd version makes no widget at all. It sits in the name's own column — after the name, level with
+    it, above the language line — so with the line as wide as a library makes it, nothing else in the header moves."""
     assert [shell.preview_number(v) for v in ("3.0.29.1", "3.0.29.12", "3.0.29", "3.0.30", "alpha7", "3.0.x.1",
                                               "3.0.29.1.2", "")] == ["1", "12", "", "", "", "", "", ""]
-    for version, text in (("3.0.29", None), ("3.0.29.2", "🔥 .2")):
+    beside = {}
+    for version, text in (("3.0.29", None), ("3.0.29.2", ".2")):
         monkeypatch.setattr("app.__version__", version)
         win = _opened(qapp, services)
         try:
-            chip = win.findChild(QLabel, "previewchip")
+            gem = win.findChild(frame.PreviewGem, "previewgem")
+            win.subline.setText("日本語 · 13 in Current · 66 files")       # the line a library gives it
+            QApplication.processEvents()
+            header = win.header
+            beside[version] = win.subline.mapTo(header, win.subline.rect().topRight()).x()
             if text is None:
-                assert win.preview_chip is None and chip is None
+                assert win.preview_gem is None and gem is None
                 continue
-            assert chip is win.preview_chip and chip.text() == text and chip.isVisible()
-            assert version in chip.toolTip()
-            name = win.wordmark.mapTo(win, win.wordmark.rect().topRight()).x()
-            assert chip.mapTo(win, chip.rect().topLeft()).x() > name          # after the name, never over it
+            assert gem is win.preview_gem and gem.text() == text and gem.isVisible()
+            assert version in gem.toolTip() and "🔥" not in gem.toolTip()
+            name = win.wordmark.mapTo(header, win.wordmark.rect().topLeft())
+            at = gem.mapTo(header, gem.rect().topLeft())
+            assert at.x() >= name.x() + win.wordmark.width()                  # after the name, never over it
+            middle = at.y() + gem.height() / 2                                 # on its line, above the language
+            assert name.y() <= middle <= name.y() + win.wordmark.height()
+            assert at.y() + gem.height() <= win.subline.mapTo(header, win.subline.rect().topLeft()).y() + 2
+            assert at.x() + gem.width() <= beside[version]                      # inside the column the line sets
         finally:
             win.close()
+    assert beside["3.0.29"] == beside["3.0.29.2"]                              # the column as a release has it
 
 
 def test_the_tabs_switch_pages_and_needs_you_is_hidden_while_nothing_waits(window):
@@ -397,9 +409,10 @@ def test_the_window_process_tells_its_background_when_the_window_rests(qapp):
         assert len(shell._IDLE_WIRED) == 1
         QTimer.singleShot(0, lambda: seen.append((window_idle.idle(), sys.getswitchinterval())))
         assert wait_until(lambda: seen, 5)                      # the slot ran (waited for: tests/FLAKES.md)
-        # Mado-SP: inside the stretch Python's lock comes back to the window at once; at rest, every millisecond
-        assert seen == [(False, pytest.approx(0.00025))]
-        assert shell.AWAKE_SWITCH_INTERVAL_S < shell.SWITCH_INTERVAL_S
+        # Mado-SP: inside the stretch Python's lock comes back to the window at once (on Windows every millisecond
+        # still: PERF-LOCATE, the next test); at rest, every millisecond
+        assert seen == [(False, pytest.approx(shell.AWAKE_SWITCH_INTERVAL_S))]
+        assert shell.AWAKE_SWITCH_INTERVAL_S <= shell.SWITCH_INTERVAL_S
     finally:
         shell.unwire_idle()                                     # (its rest: every millisecond again)
         rested = sys.getswitchinterval()
@@ -409,6 +422,35 @@ def test_the_window_process_tells_its_background_when_the_window_rests(qapp):
     window_idle.busy()                                          # unwired: the window's process changes it no more
     window_idle.rest()
     assert sys.getswitchinterval() == pytest.approx(before)
+
+
+def test_on_windows_the_awake_window_never_hands_pythons_lock_over_finer_than_a_millisecond(qapp):
+    """PERF-LOCATE (2026-12-19, PERF-PROBE's row 0; Sonic's laptop #6GX059, 1–5.8 s holds): Windows' Python rounds a
+    wait under 1 ms down to 0 ms, so at the window's old awake hand-over (0.25 ms) every thread waiting for the lock —
+    the idle ones too, each time a timed wait of theirs ends — asked for it at every turn. On a 2-core share they took
+    the cores from the window's thread, its stretch never ended, it never rested, and the fine hand-over stayed: a tab
+    shown held the window 6–21 s, at 1 ms 0.1–0.2 s. So inside a stretch on Windows it is never finer than at rest
+    (elsewhere a sub-millisecond wait is a real one: the fine hand-over stays)."""
+    from PyQt6.QtCore import QTimer
+    import sys
+    from app.services import window_idle
+    seen = []
+    before = sys.getswitchinterval()
+    try:
+        sys.setswitchinterval(0.005)                            # (Python's own: the wiring must set it, not find it)
+        shell.wire_idle()
+        assert len(shell._IDLE_WIRED) == 1
+        QTimer.singleShot(0, lambda: seen.append((window_idle.idle(), sys.getswitchinterval())))
+        assert wait_until(lambda: seen, 5)                      # inside the slot's stretch (waited for: tests/FLAKES.md)
+    finally:
+        shell.unwire_idle()
+        sys.setswitchinterval(before)
+    awake, interval = seen[0]
+    assert awake is False                                       # the window was told it woke: this is the awake one
+    if sys.platform == "win32":
+        assert interval == pytest.approx(0.001) == shell.SWITCH_INTERVAL_S
+    else:
+        assert interval == pytest.approx(0.00025)
 
 
 def test_quitting_flushes_settings_and_tells_the_jobs(qapp, monkeypatch):
@@ -900,3 +942,34 @@ def test_a_stones_sheet_that_fails_to_draw_is_written_to_the_apps_log(monkeypatc
         assert key in stones._FAILED and key not in stones._BUILDING
     finally:
         stones._FAILED.discard(key)
+
+
+def test_the_filter_asks_no_type_of_a_move_paint_resize_or_plain_event_while_no_bubble_waits(window, monkeypatch):
+    """PERF-FIX: `event.type()` makes a Python enum (~0.5 µs) and 13–16k events pass a tab switch. An event whose
+    class carries no type either filter reads is never asked; a plain event or a hide only while the bubble waits or
+    shows (the only time Leave, Hide, a deferred delete or the window let go matter) — and a key is asked as before."""
+    from PyQt6.QtCore import QSize, QTimerEvent
+    from PyQt6.QtGui import QHideEvent, QMoveEvent, QPaintEvent, QResizeEvent, QShowEvent
+    asked = []
+
+    class Counting(frozenset):
+        def __contains__(self, item):
+            asked.append(item)
+            return frozenset.__contains__(self, item)
+    monkeypatch.setattr(shell, "_FILTERED", Counting(shell._FILTERED))
+    plain = QWidget(window.centralWidget())
+    for event in (QMoveEvent(QPoint(1, 1), QPoint(0, 0)), QPaintEvent(QRect(0, 0, 4, 4)),
+                  QResizeEvent(QSize(4, 4), QSize(2, 2)), QShowEvent(), QHideEvent(), QTimerEvent(0),
+                  QEvent(QEvent.Type.LayoutRequest), QEvent(QEvent.Type.Leave)):
+        assert window.app_filter.eventFilter(plain, event) is False
+    assert asked == []
+    tab = _bubble_on(window)
+    QApplication.sendEvent(tab, QEvent(QEvent.Type.Leave))     # the bubble up: its control's leave is read
+    assert asked and window.tooltips.showing() is None
+    asked.clear()
+    tab = _bubble_on(window)
+    QApplication.sendEvent(tab, QHideEvent())                   # ... and its control's hide (a real QHideEvent)
+    assert QEvent.Type.Hide in asked and window.tooltips.showing() is None
+    asked.clear()
+    QTest.keyClick(window.centralWidget(), Qt.Key.Key_A)
+    assert QEvent.Type.KeyPress in asked                        # a key: asked, as before

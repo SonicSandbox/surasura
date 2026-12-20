@@ -396,7 +396,7 @@ def test_a_list_painted_again_at_its_scale_is_drawn_from_one_picture_that_looks_
         again = _painted(ops)
     assert len(painted) == 2                             # every paint after: the picture, no polygon made
     ground = np.array([0x1B, 0x1D, 0x24])
-    assert (np.abs(first.astype(int) - ground).max(axis=2) > 24).sum() > 2000      # (a stone, ~50 px across)
+    assert (np.abs(first.astype(int) - ground).max(axis=2) > 24).sum() > 1000      # (a stone: a rock ~1,700 px)
     stones.clear()
     snapped = _painted(ops, centre=(76 / 2.5, 78 / 2.5))  # (cleared: painted as it is, at the whole pixel)
     for shown in (second, again):

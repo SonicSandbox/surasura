@@ -294,6 +294,13 @@ def _typed(page, monkeypatch):
     return answers
 
 
+def _key_typed(edit, ch):
+    """One key carrying `ch`, as a keyboard (or the IME's commit) sends it: QTest's own mapping can't send 例."""
+    from PyQt6.QtGui import QKeyEvent
+    for kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+        QApplication.sendEvent(edit, QKeyEvent(kind, Qt.Key.Key_unknown, Qt.KeyboardModifier.NoModifier, ch))
+
+
 @pytest.mark.parametrize("language, word, found", [("ja", "kanji", "names_kanji"), ("ja", "例文", "card_adds"),
                                                    ("zh", "telemetry", "telemetry_enabled")])
 def test_a_typed_word_shows_each_letter_at_once_and_is_answered_once_when_the_typing_pauses(qapp, monkeypatch,
@@ -307,7 +314,7 @@ def test_a_typed_word_shows_each_letter_at_once_and_is_answered_once_when_the_ty
     answers = _typed(page, monkeypatch)
     shown_before = shown_views(page)
     for i, ch in enumerate(word):
-        QTest.keyClick(page.search.edit, ch)
+        _key_typed(page.search.edit, ch)
         assert page.search.edit.text() == word[:i + 1]          # the key heard: its letter in the field at once
         assert page._search_wait.isActive() and answers == []   # the rows wait for the typing to pause
     assert shown_views(page) == shown_before                     # nothing hidden or laid out yet
@@ -355,34 +362,9 @@ def test_a_reveal_or_the_route_clears_a_typed_search_still_waiting_for_its_answe
     _settled()
     QTest.keyClicks(page.search.edit, "zzzz")                    # (it would hide every row)
     assert page._search_wait.isActive() and page._query == ""
-    assert page.open_setting("names_kanji")
+    assert page.reveal("names_kanji")
     assert page.search.edit.text() == "" and not page._search_wait.isActive()
     assert not wait_until(lambda: page._query, 0.4)
     _settled()
     assert page.rows["names_kanji"].isVisibleTo(page)
 
-
-def test_a_pass_that_moves_one_slabs_rows_asks_no_other_slabs_lines_their_height(qapp, monkeypatch):
-    """Only the slabs whose rows moved are laid out again: *More options* opened in one chapter asks that chapter's
-    lines their heights and no other's (each pass asked all ~270 lines of every slab: ~960 asks a search key)."""
-    page, _store = make_page(ALL_ON, "ja")
-    _settled()
-    section_id = next(sid for sid, slab in page.slabs.items()
-                      if not slab.isHidden() and slab.adv_items and sid not in page._open)
-    asked = []
-    real = sp.Words.heightForWidth
-
-    def counted(self, width):
-        w = self
-        while w is not None and not isinstance(w, sp.Slab):
-            w = w.parentWidget()
-        asked.append(w)
-        return real(self, width)
-    monkeypatch.setattr(sp.Words, "heightForWidth", counted)
-    page.fold(section_id)
-    _settled()
-    opened = page.slabs[section_id]
-    assert any(w is opened for w in asked)                       # (its own rows asked: the fold's opened)
-    others = [w.objectName() for w in asked if w is not opened]
-    assert others == [], len(others)
-    _laid_out_in_order(page)

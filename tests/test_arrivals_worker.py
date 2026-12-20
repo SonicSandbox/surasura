@@ -695,6 +695,24 @@ def test_a_press_the_crashing_worker_held_is_asked_once_more_of_a_new_worker(tmp
         client.stop()
 
 
+def test_a_warm_asked_as_the_live_worker_ends_starts_no_worker():
+    """`keep_warm` saw a live worker, which ends before its `warm` is asked: the warm rides with no new worker (one is
+    never started for a stay alone — the review's R3)."""
+    from app.services import arrivals as client_module
+    started = []
+
+    class Registry:
+        def submit(self, *args, **kwargs):
+            started.append(args)
+            raise AssertionError("a worker started for a warm")
+    client = client_module.ArrivalsWorker(Registry(), "ja", command=[sys.executable, "-c", _MUTE])
+    client._proc = object()              # (live as `keep_warm` looked; ended before the warm is asked: no job)
+    assert client.keep_warm()
+    assert started == []
+    client._proc = None
+    client.stop()
+
+
 def test_a_last_answer_and_the_next_press_tell_the_gate_in_their_order(monkeypatch):
     """A press's last answer turns the gate's way through off, and a press asked at that moment turns it on — each
     told outside the client's lock, the off could land after the on (the gate keeps the newest word), and the new

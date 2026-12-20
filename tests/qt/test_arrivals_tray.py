@@ -187,6 +187,7 @@ def test_an_undo_whose_view_comes_before_its_landing_lets_its_rows_go_at_the_lan
     assert wait_until(lambda: writer.late and held(), 5)  # the store's view of the Undo, its landing not yet told
     settle()
     assert tray._back                                    # (not landed yet: kept)
+    assert tray.keys() == order                          # the store's rows shown, never a second copy beside them
     writer.on_undone(*writer.late[0])
     assert wait_until(lambda: not tray._back, 1)         # let go at the landing, not BACK_S later
     settle()
@@ -288,6 +289,24 @@ def test_the_toasts_undo_after_the_save_puts_the_row_back_at_its_press_in_its_ol
     assert sum(1 for c in seen if c) == 1, seen          # the undo's view: no second change
 
 
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_the_first_row_of_a_group_undone_comes_back_first_not_after_the_others(world, language):
+    # why: a row comes back in its old place inside a group that kept other rows — at the top it was at, never added
+    # after them (the rows' order is the learner's order of what to watch).
+    seed, win, writer = world(language)
+    tray = tray_of(win)
+    group = next(g for g in tray.groups if len(g.rows) >= 2)
+    row = group.rows[0]
+    order = tray.keys()
+    tray.act(row, "goal")
+    assert _settled(win, writer)
+    settle()
+    writer.stuck = True                                  # (the undo's view can't come before the check below)
+    _undo_button(win).click()
+    assert tray.keys() == order
+    writer.free()
+
+
 def test_an_undo_asked_before_the_save_keeps_the_row_and_never_takes_it_out_again(world, monkeypatch):
     # why: Undo pressed while the store is still busy with the move: back at once; the save, then its undo, land
     # later — the row must not leave again for the save's view in between.
@@ -337,8 +356,10 @@ def test_a_skips_undo_lets_go_of_saved_skips_only_never_a_tray_moves_rows(world)
     tray.act(row.arrival, "goal")
     (entry,) = tray._skips.values()
     entry[1] = True                                      # (saved, the store's view still holding it)
+    skip = object()
+    tray._skips[skip] = [frozenset({"(a skip's file)"}), True, 0]      # (a saved skip beside it: Kura-NA's 3 fields)
     tray.skips_undone()
-    assert row.key not in tray.keys() and tray._skips
+    assert row.key not in tray.keys() and list(tray._skips.values()) == [entry]
     writer.free()
 
 

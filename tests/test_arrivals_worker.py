@@ -854,6 +854,41 @@ def test_a_worker_that_ends_before_its_first_take_twice_answers_the_request_with
         registry.quit(timeout=30)
 
 
+_ENDS_AT_RELOAD = r"""
+import json, sys
+with open(sys.argv[1], "a", encoding="utf-8") as f:
+    f.write("start\n")
+for line in sys.stdin.buffer:   # answers each request but a reload, at which it ends (exit 0) without answering
+    r = json.loads(line)
+    if r["op"] == "reload":
+        sys.exit(0)
+    sys.stdout.buffer.write((json.dumps({"id": r["id"], "op": r["op"]}) + "\n").encode())
+    sys.stdout.buffer.flush()
+"""
+
+
+def test_a_request_every_worker_ends_on_is_sent_once_more_though_the_worker_answered_others(tmp_path):
+    """C0.5's other bound: a worker that answered other requests made progress, so the run of attempts that answered
+    nothing never counts it — the request it ended on is still sent only once more, then answered with the error:
+    two starts, never a third."""
+    from app.services import jobs
+    from app.services.arrivals import ArrivalsWorker
+    registry = jobs.JobRegistry()
+    starts = tmp_path / "starts.txt"
+    client = ArrivalsWorker(registry, "ja", command=[sys.executable, "-c", _ENDS_AT_RELOAD, str(starts)])
+    got = queue.Queue()
+    try:
+        client.stats(callback=got.put)
+        assert got.get(timeout=30) == {"id": 1, "op": "stats"}
+        client.reload(callback=got.put)
+        answer = got.get(timeout=30)
+        assert answer["id"] == 2 and "ended before answering" in answer["error"]
+        time.sleep(1.0)
+        assert _starts(starts) == 2 and got.empty()
+    finally:
+        client.stop()
+        registry.quit(timeout=30)
+
 def test_a_request_that_cant_be_written_is_answered_and_the_worker_goes_on():
     """C0.6: a request whose written form can't be made (its piece holds something that is no path) raised inside the
     writer, after it was marked sent — the writer died, the worker's end was never settled, and every request after
@@ -1078,6 +1113,25 @@ def test_a_press_on_a_paused_worker_is_answered_at_once_and_starts_nothing(first
         client.stop()
         registry.quit(timeout=30)
 
+
+def test_a_press_whose_worker_waits_for_another_job_of_its_kind_is_answered_by_it_not_at_once():
+    """M7's `_held` answers only a press a gate holds: a worker job waiting behind another of its kind (an old
+    client's, after a quick ja → zh → ja switch) starts once that one ends, and the press is answered by it."""
+    from app.services import jobs
+    from app.services.arrivals import ArrivalsWorker
+    registry = jobs.JobRegistry()
+    client = ArrivalsWorker(registry, "ja", command=[sys.executable, "-c", _ECHO])
+    got = queue.Queue()
+    try:
+        blocker = registry.submit("arrivals-ja", "Counting new arrivals", start=lambda job: None)  # (the old client's)
+        rid = client._ask({"op": "stats"}, got.put, pressed=True)
+        time.sleep(0.5)
+        assert got.empty() and not client.running       # (waits for the other job: never answered with its reason)
+        blocker.finish(ok=True)
+        assert got.get(timeout=30) == {"id": rid, "op": "stats"}
+    finally:
+        client.stop()
+        registry.quit(timeout=30)
 
 def test_an_answer_from_an_attempt_the_request_was_not_sent_to_is_dropped():
     """M7: one id per request, sent again with a new attempt's number — an answer read by another attempt's reader is

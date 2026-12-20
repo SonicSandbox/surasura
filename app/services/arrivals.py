@@ -216,8 +216,8 @@ class ArrivalsWorker:
         """HIER-P1 M7: the worker's job waits at a gate a press doesn't open (the circle paused at the bar; the quit's
         hold) — each press waiting on it is answered now with the gate's reason, nothing started for it; what the rest
         asked waits for the gate as before. (The gentle scheduler's gate opens for a press: `_tell_gate` first.)"""
-        if job.state != jobs_module.WAITING:
-            return
+        if job.state != jobs_module.WAITING or not self.registry.gate_holds(job):
+            return                                  # (one waiting for another job — an old client's — still goes)
         reason = job.reason or "it waits"
         with self._lock:
             presses = sorted(rid for rid in self._pressed if rid in self._pending)
@@ -455,7 +455,8 @@ class ArrivalsWorker:
                     if again and entry[2] < 1:
                         entry[2] += 1
                         retry.append(rid)
-                doomed = [rid for rid in lost if rid not in retry]
+                resent = set(retry)
+                doomed = [rid for rid in lost if rid not in resent]
                 self._outbox.extendleft(reversed(retry))    # (first, in the order asked)
                 if retry:
                     self._more.notify()

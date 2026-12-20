@@ -1485,9 +1485,9 @@ class SettingsPage(QWidget):
         for name, tab in self.side_tabs.items():
             if tab.isChecked() != (name == side):
                 tab.setChecked(name == side)
-        if side == self.side:
+        self.walk.leave()                     # (a press on the switch while walking, or a Tools row revealed from
+        if side == self.side:                 # elsewhere: the walk is left where it is — *Settings* too: all of them)
             return
-        self.walk.leave()                     # (a Tools row revealed from elsewhere: the walk is left where it is)
         self.side = side
         self._let_go()
         self.list_scroll.setVisible(side == "settings")

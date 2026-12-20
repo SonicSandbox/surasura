@@ -98,7 +98,8 @@ RESOURCES = {
 # pressed is the scheduler's (`gentle.press`, a job's `automatic`), never a second tier. Every kind a job is asked
 # for has a row (`tier_of`): RESOURCES' keys and the ones listed beside them only — the finished works' copy
 # (`services.finished_import`), Connect's two waits as the bar mirrors them (`services.status`) and the Tk dashboard's
-# children (`main._CHILD_KINDS`' "child"), and the scheduler's kinds that have no job (`gentle.BACKGROUND`'s).
+# children (`main._CHILD_KINDS`' "child"), the bar's kinds no job asks for yet (`phase.KINDS`), and the scheduler's kinds
+# that have no job (`gentle.BACKGROUND`'s).
 TIERS = {
     **{kind: T2 for kind in RESOURCES},
     # an update, an install or the start's look at Anki: the learner is watching it, its sheet or its wizard page
@@ -106,6 +107,9 @@ TIERS = {
     "finished-import": T2,
     "mine-wait": T2, "mine-anki": T2,
     "child": T2,
+    # the bar's two folder kinds (`phase.KINDS`, asked of Kura: the folder looks, the drop's copies) — no job asks
+    # for them yet, the bar draws them already
+    "library-look": T2, "library-copy": T2,
     # the scheduler's own kinds, held through `gentle.hold` / `wait_turn` with no registry job: behind the scenes
     "covers": T2, "hato-update": T2, "ytdlp-update": T2,
 }

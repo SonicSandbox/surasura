@@ -185,6 +185,13 @@ RUNTIME_PENDING = frozenset({
     "app.services.automation:AutoSync.maybe",           # 47 ms in tests/test_services_automation.py (HIER-DECLARE s1)
     "app.services.automation:AutoJunban.maybe",         # 62 ms, the same
     "app.services.automation:Automation._read_known",   # 47 ms, the same
+    # the strict --all survey (HIER-DECLARE s2, 3.0-dev 229679ed): the source looks' steps, 47-78 ms in the window's
+    # source tests (tests/qt/test_resort.py, test_window_sources*.py, test_source_looks_busy.py and others)
+    "app.services.source_looks:SourceLooks._add",       # 47-78 ms
+    "app.services.source_looks:SourceLooks._fresh",     # 47-78 ms
+    "app.services.source_looks:SourceLooks._put_back",  # 47-62 ms
+    "app.services.source_looks:SourceLooks._look",      # 47 ms
+    "app.services.source_looks:SourceLooks._find_subs", # 47 ms
 })
 # One dispatch's record in the strict ledger — the schema K2 (HIER-MEASURE) reads too (SPEC v4 § 1.1, K3-DELTA D6):
 # its id; where it was declared; its effective tier; the launch class of the process it runs in (`power`'s, else
@@ -362,8 +369,9 @@ def dispatch(site=None, tier=None, job=None, queued=None, queue=None):
             r["cpu"].append(spent)
             settle(d, outcome)
             if d.tier == T2 and spent > PIECE_MS * 10 and d.site not in RUNTIME_PENDING:
-                # (a violation only where the run asks — SURASURA_TIERS_CPU=fail, or the survey — until the strict
-                # survey has listed today's: on a loaded PC a 15.6 ms tick turns 40 into 47; HIER-DECLARE s2 decides)
+                # (a violation only where the run asks — SURASURA_TIERS_CPU=fail; the survey writes it down: on a
+                # loaded PC a 15.6 ms tick turns 40 into 47, so the budget reads ±1 tick and a default fail would
+                # be a flake. The s2 survey's steps are listed above; K6 splits them and decides the default)
                 (violation if os.environ.get("SURASURA_TIERS_CPU") == "fail" else slow)(f"a T2 step ran {spent:.0f} ms of CPU (budget {PIECE_MS * 10} ms): split it, or list its "
                           f"site in window_idle.RUNTIME_PENDING", d.site)
 

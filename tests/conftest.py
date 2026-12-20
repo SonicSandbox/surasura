@@ -161,8 +161,10 @@ def let_go_of_holds_left():
 # (`tests/tiers_reconcile.py`). A test ends failed for a violation kept while it ran, on any thread — a job kind with no
 # tier, a tier that isn't one, a thread started at an app site neither declared nor listed, a T2 step past its CPU. Work
 # a Worker or a declared thread was given and never ended is written down by the survey run (SURASURA_TIERS_SURVEY)
-# and fails only with SURASURA_TIERS_OPEN=fail until that survey shows which are real (a call still running as its
-# test ends would be a flake; HIER-DECLARE s2). The registry's own jobs end with their test's registry: never listed.
+# and fails only with SURASURA_TIERS_OPEN=fail: the s2 survey (3.0-dev 229679ed) found 175, every one a queue's own
+# shut step `close` puts last (the card chips', the source looks', the numbers', title words', density's) or a read
+# still running as its test ends — teardown timing, no work stranded; failing them would be a flake (HIER-DECLARE
+# s2). The registry's own jobs end with their test's registry: never listed.
 # A test that breaks one on purpose takes it (`take_violations`).
 os.environ.setdefault("SURASURA_TIERS_STRICT", str(os.getpid()))   # (this process only: `window_idle.strict`)
 _TIERS_LATE = []        # violations a thread of an earlier test kept after its end: the run fails for them, at its end

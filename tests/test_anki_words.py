@@ -531,3 +531,29 @@ def test_a_round_takes_the_first_of_the_days_words_studied_first():
     fake, words = _day(2)
     rows = _today_rows(fake, limit=5)
     assert len(rows) == 5 and [r["studied_today"] for r in rows] == [True, True, False, False, False]
+
+
+# --------------------------------------------------------------------------- #
+# Words named by the round (a word list): new cards too, in the order given
+# --------------------------------------------------------------------------- #
+def _named(fake, wanted, settings=None):
+    with mock.patch("urllib.request.urlopen", fake):
+        return anki_words.named("ja", wanted, settings or _settings())
+
+
+def test_named_words_are_found_in_the_chosen_decks_in_the_order_given_new_cards_too():
+    fake, ids = _deck()
+    assert _named(fake, ["冒険家", "求める", "価値"]) == [("冒険家", ids["冒険家"]), ("求める", ids["求める"]),
+                                                       ("価値", ids["価値"])]
+
+
+def test_a_named_word_not_in_the_decks_is_left_out_and_a_deck_outside_is_never_read():
+    fake, ids = _deck()
+    fake.card_note("図書館", [{"ivl": 3}], deck="English::Vocab")
+    assert _named(fake, ["図書館", "冒険"]) == [("冒険", ids["冒険"])]
+
+
+def test_named_words_need_a_chosen_deck():
+    fake, _ids = _deck()
+    with pytest.raises(anki_words.NoDecks):
+        _named(fake, ["冒険"], settings=_settings(decks=()))

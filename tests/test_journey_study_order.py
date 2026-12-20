@@ -295,6 +295,7 @@ def test_the_arrow_keys_and_known_ignore_keys_go_to_the_next_word_in_the_same_ep
         marks = json.loads(e.evaluate("JSON.stringify([...window.__J.MARK])"))
         errs = e.errors()
     assert not errs, errs
+    assert first[0] == ("freq" if order == "priority" else "meet"), first     # By leverage: the order the tester had
     assert [w[1] for w in seen] == [first[1]] * len(seen), ("a key changed the episode", seen)
     assert [w[2] for w in seen] == [0, 1, 2, 1, 2, 3, 4], seen  # ↓ ↓ ↑, then Q and W each one word on, then ↓
     assert [w[3] for w in seen] == [words[k] for k in (0, 1, 2, 1, 2, 3, 4)], (seen, words)

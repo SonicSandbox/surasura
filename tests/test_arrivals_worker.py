@@ -609,6 +609,123 @@ def test_a_worker_that_stops_answering_is_ended_and_its_requests_answered(monkey
     client.stop()
 
 
+# --- HIER-P1: the architecture review's blocker 2 — a press never lost, the gate told in order ---------------------- #
+
+_MUTE_ONCE = r"""
+import json, os, sys
+marker = sys.argv[1]
+first = not os.path.exists(marker)
+open(marker, "a").close()
+for line in sys.stdin.buffer:   # the first worker takes every request and answers none (stuck); the next answers each
+    if not first:
+        r = json.loads(line)
+        sys.stdout.buffer.write((json.dumps({"id": r["id"], "op": r["op"], "run": 2}) + "\n").encode())
+        sys.stdout.buffer.flush()
+"""
+
+_CRASH_ONCE = r"""
+import json, os, sys
+marker = sys.argv[1]
+line = sys.stdin.buffer.readline()
+if not os.path.exists(marker):
+    open(marker, "w").close()
+    sys.exit(3)                 # the first worker crashes on its first request; the next answers
+r = json.loads(line)
+sys.stdout.buffer.write((json.dumps({"id": r["id"], "op": r["op"], "run": 2}) + "\n").encode())
+sys.stdout.buffer.flush()
+"""
+
+
+def test_a_press_taken_from_the_queue_as_the_worker_is_found_stuck_is_sent_to_the_next_worker(tmp_path, monkeypatch):
+    """A request taken from the queue in the very look that found the worker stuck was in neither the queue nor the
+    sent set: the worker ended, what it was sent answered, and that one — a press — waited for ever, its press kept
+    on (every automatic estimate after it put back and taken again at once). It goes back in the queue: the next
+    worker answers it and the press ends."""
+    from app.services import arrivals as client_module, jobs
+    monkeypatch.setattr(client_module, "STUCK", 120.0)
+    registry = jobs.JobRegistry()
+    client = client_module.ArrivalsWorker(registry, "ja",
+                                          command=[sys.executable, "-c", _MUTE_ONCE, str(tmp_path / "first")])
+    looks = []
+
+    class Turning(queue.Queue):          # the second request taken: the first is past STUCK in that same look
+        def get(self, *a, **kw):
+            rid = super().get(*a, **kw)
+            looks.append(rid)
+            client_module.STUCK = 0.0 if rid == 2 and looks.count(2) == 1 else 120.0
+            return rid
+    client._outbox = Turning()
+    first, pressed = queue.Queue(), queue.Queue()
+    client.stats(callback=first.put)
+    try:
+        assert _until(lambda: client.running and 1 in looks, 30)
+        time.sleep(0.3)                                   # (the first one written)
+        client._ask({"op": "stats"}, pressed.put, pressed=True)
+        assert "stopped answering" in first.get(timeout=15)["error"]
+        assert pressed.get(timeout=15) == {"id": 2, "op": "stats", "run": 2}     # the next worker answered it
+        assert _until(lambda: not client._pressed, 5)
+    finally:
+        client.stop()
+
+
+@pytest.mark.parametrize("always", [False, True])
+def test_a_press_the_crashing_worker_held_is_asked_once_more_of_a_new_worker(tmp_path, always):
+    """A press's request held by a worker that crashed is sent once more to a new one (answered, not an error for a
+    worker's one-off crash); a second crash answers it with the error — once, never a loop of starts. (An automatic
+    one still gets the error at once: `test_a_request_the_ending_worker_never_answered`.)"""
+    from app.services import jobs
+    from app.services.arrivals import ArrivalsWorker
+    registry = jobs.JobRegistry()
+    marker = str(tmp_path / "first")
+    script, args = (_FAKE, [marker, "crash"]) if always else (_CRASH_ONCE, [marker])
+    client = ArrivalsWorker(registry, "ja", command=[sys.executable, "-c", script, *args])
+    got = queue.Queue()
+    client._ask({"op": "stats"}, got.put, pressed=True)
+    try:
+        answer = got.get(timeout=60)
+        if always:
+            assert answer["id"] == 1 and "exit code 3" in answer["error"]
+            assert [job.state for job in registry.snapshot()] == [jobs.FAILED, jobs.FAILED]
+        else:
+            assert answer == {"id": 1, "op": "stats", "run": 2}
+        assert _until(lambda: not client._pressed, 5)
+        time.sleep(0.5)
+        assert len(registry.snapshot()) == 2 and got.empty()     # (no third worker, one answer)
+    finally:
+        client.stop()
+
+
+def test_a_last_answer_and_the_next_press_tell_the_gate_in_their_order(monkeypatch):
+    """A press's last answer turns the gate's way through off, and a press asked at that moment turns it on — each
+    told outside the client's lock, the off could land after the on (the gate keeps the newest word), and the new
+    press waited behind the rest for nothing. The gate is told the state as it stands, one word at a time: on."""
+    from app.services import arrivals as client_module, gentle, jobs
+    told, inside, go = [], threading.Event(), threading.Event()
+
+    def press(kind, on):
+        if not on and not inside.is_set():
+            inside.set()
+            go.wait(2)                   # (the last answer's off, between the client's lock and the gate)
+        told.append(on)
+    monkeypatch.setattr(gentle, "press", press)
+    client = client_module.ArrivalsWorker(jobs.JobRegistry(), "ja", command=[sys.executable, "-c", _MUTE])
+    ignore = lambda _answer: None        # noqa: E731
+    client._ask({"op": "stats"}, ignore, pressed=True, start=False)
+    off = threading.Thread(target=client._unpress, args=(1,))
+    off.start()
+    assert inside.wait(5)
+    on = threading.Thread(target=client._ask, args=({"op": "stats"}, ignore), kwargs={"pressed": True, "start": False})
+    on.start()
+    time.sleep(0.3)                      # (the next press asked meanwhile)
+    go.set()
+    off.join(5)
+    on.join(5)
+    try:
+        assert client._pressed == {2} and told[-1] is True, told
+    finally:
+        client.stop()
+
+
 def test_stop_ends_a_worker_that_ignores_its_input_closing_and_answers_what_it_held():
     """`stop` (the window closing) closes the worker's input; one that doesn't end is stopped after GRACE seconds, and
     the request it held is answered with an error."""

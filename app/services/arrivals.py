@@ -95,6 +95,7 @@ class ArrivalsWorker:
         self._closed = False
         self._warm_until = 0.0          # HIER-P1: Ukai (or a press) asked: each request keeps the worker until then
         self._stay_ends = 0.0           # ... the live worker's stay, as the last request told it
+        self._gate_lock = threading.Lock()      # HIER-P1: the gate told of the presses one word at a time (`_tell_gate`)
 
     # --- asking ----------------------------------------------------------------------------------------------------- #
     def estimate(self, path, placed=(), callback=None, piece=None, pressed=False):
@@ -168,8 +169,7 @@ class ArrivalsWorker:
                 if pressed:
                     self._wake.set()        # (an estimate napping for its turn sees it now, not at the next look)
         if pressed and not closed:
-            from app.services import gentle       # Haya-LD: the worker's job goes through the gate for it
-            gentle.press(kind_of(self.language), True)
+            self._tell_gate()               # Haya-LD: the worker's job goes through the gate for it
         if closed:
             self._deliver(callback, {"id": rid, "op": request.get("op"), "error": "the arrivals worker was stopped"})
             return rid
@@ -241,10 +241,11 @@ class ArrivalsWorker:
             measured ~1 s beside Connect's mining, the scheduler's STEP_LOOK_S) — the look after it decides."""
             self._wake.wait(seconds)
             self._wake.clear()
+        taken = None                                # HIER-P1: taken from the queue, not sent yet — never in neither
         try:
             while not done.is_set():
                 try:
-                    rid = self._outbox.get(timeout=0.2)
+                    rid = taken = self._outbox.get(timeout=0.2)
                 except queue.Empty:
                     rid = None
                 now = time.monotonic()
@@ -257,6 +258,7 @@ class ArrivalsWorker:
                     break
                 answered()
                 if entry is None:
+                    taken = None                        # (answered or failed already: nothing to send)
                     continue
                 light = entry[0].get("op") == "warm"    # HIER-P1: a stay asked, nothing worked out: never held
                 if rid not in self._pressed and not light:        # Haya-LD: the step between two estimates waits for its turn
@@ -266,11 +268,13 @@ class ArrivalsWorker:
                     unsent = lambda: any(r not in sent for r in tuple(self._pressed))   # noqa: E731
                     gentle.wait_turn(kind, lambda: answered() or done.is_set() or job.cancelled or unsent(), nap)
                     if done.is_set() or unsent():
+                        taken = None
                         self._outbox.put(rid)           # never sent: after the press that came (or for the next worker,
                         if done.is_set():               # `_ended`)
                             break
                         continue
                 sent.add(rid)                           # before writing: a worker that ends now is asked again after
+                taken = None
                 sent_at[rid] = time.monotonic()         # (after its turn: a hold is no time the worker took to answer)
                 if not marked[0] and not light:
                     marked[0] = True
@@ -282,6 +286,8 @@ class ArrivalsWorker:
                 except (OSError, ValueError):
                     break                               # it is ending: what it held is settled below
         finally:
+            if taken is not None:                   # HIER-P1: taken as the worker was found stuck (or an error): back in
+                self._outbox.put(taken)             # the queue for the next worker (`_ended`), never lost
             if marked[0]:
                 gentle.working(kind, False)         # ended (or ending, or an error): nothing in it holds the rest
         done.wait()
@@ -322,7 +328,8 @@ class ArrivalsWorker:
 
     def _ended(self, job, returncode, sent, message=None):
         """The child ended: its job finishes; a request it took and never answered is sent once more to a new worker
-        after an ordinary end (idle, its input closed), else answered with an error."""
+        after an ordinary end (idle, its input closed) — a press's after a crash too (HIER-P1; once: a second end
+        answers it), never after a stuck end (it would wait as long again) — else answered with an error."""
         with self._lock:
             self._proc = None
             self._job = None
@@ -335,7 +342,8 @@ class ArrivalsWorker:
             retry = []
             for rid in lost:
                 entry = self._pending[rid]
-                if returncode == 0 and not stopping and entry[2] < 1:
+                again = returncode == 0 or (rid in self._pressed and message is None)   # (a press: after a crash)
+                if again and not stopping and entry[2] < 1:
                     entry[2] += 1
                     retry.append(rid)
         ok = returncode == 0 or stopping
@@ -380,8 +388,17 @@ class ArrivalsWorker:
             self._pressed.discard(rid)
             last = not self._pressed
         if last:
-            from app.services import gentle
-            gentle.press(kind_of(self.language), False)
+            self._tell_gate()
+
+    def _tell_gate(self):
+        """HIER-P1: the gate told whether a press waits, as it stands when told — one word at a time, so the last
+        answer's off and the next press's on, each decided outside the lock, never land the wrong way round (the gate
+        keeps only the newest: `Gentle.pressed`)."""
+        from app.services import gentle
+        with self._gate_lock:
+            with self._lock:
+                on = bool(self._pressed)
+            gentle.press(kind_of(self.language), on)
 
     def _fail(self, rid, message):
         self._unpress(rid)

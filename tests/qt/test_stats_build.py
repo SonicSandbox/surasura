@@ -202,6 +202,17 @@ def test_the_grammar_list_is_one_view_of_painted_rows_each_one_height(main, libr
     lst.setCurrentIndex(lst.rows_model.index(2))
     QTest.keyClick(lst, Qt.Key.Key_Space)
     assert got == [points[1].id, points[2].id], "Space on the current row"
+    # the card: a rest on a row shows that row's, the pointer onto another row puts it away at once (never the old
+    # row's card over the new one), off every row too
+    lst.hovered.emit(0)
+    section._grammar_rested()
+    assert section.g_card.point is lst.item(0)[0]
+    lst.hovered.emit(1)
+    assert section.g_card.point is None, "a row change puts the card away before the new row's rest"
+    section._grammar_rested()
+    assert section.g_card.point is lst.item(1)[0]
+    lst.hovered.emit(-1)
+    assert section.g_card.point is None and not section.g_rest.isActive()
 
 
 def test_after_a_check_the_keyboard_stays_on_its_row_and_a_reset_or_hidden_list_forgets_its_pointer(qapp):

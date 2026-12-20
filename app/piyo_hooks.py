@@ -19,7 +19,8 @@ practice/ folder (or a folder in it), the hook's `cwd` (`in_piyo_folder`): an ap
   (surasura_listening_status play=true) is denied until the learner's latest message is "ready": the instructions
   come first, the audio when they say so. So is a voice tool of the AI's own (speak, say, read_aloud, tts,
   open_reader) in the turn that set up a round or checked a reading, the learner's "ready" aside: a reading round
-  heard instead of read is described first and voiced when they say so.
+  heard instead of read is described first and voiced when they say so. A `speak` with `play` false (the audio only
+  written to a file, as the phone's packs are voiced on the PC) passes: no one hears it.
 - pre-compact and session-end: a copy of practice/ (precompact-<time>/, the newest 5 kept; the day's dated one).
 
 Every event is silent outside what it is for, and a failure anywhere is logged and answered with nothing (exit 0):
@@ -313,6 +314,12 @@ def _voice(name):
     return name.startswith("mcp__") and not _tool(name) and name.split("__")[-1] in VOICE_TOOLS
 
 
+def _to_a_file(name, given):
+    """A voice tool's `speak` that only writes the audio to a file (`play` false): nothing is heard, so no ready."""
+    return (str(name).split("__")[-1] == "speak" and isinstance(given, dict)
+            and given.get("play") in (False, "false", "False"))
+
+
 def ready(text):
     """Whether the learner's message says they're ready for the audio."""
     return _READY.fullmatch(text.strip().rstrip(" !！.。~〜…").strip()) is not None
@@ -448,6 +455,8 @@ def pre_tool_guard(payload):
             return "" if ready(_learner_said(payload.get("transcript_path"))) else _deny(NOT_READY)
         return ""
     if _voice(name):
+        if _to_a_file(name, given):                 # heard by no one now: a voice for a phone pack
+            return ""
         transcript = payload.get("transcript_path")
         return _deny(VOICE_NOT_READY) if _set_up_this_turn(transcript) and not ready(_learner_said(transcript)) else ""
     folders = practice_folders()

@@ -10,10 +10,13 @@ search go on as for any row):
   *By itself* while it is on writes *Empty fields* with it — one write, one Undo.
 Without 順 Junban (or with it off) the card shows as it is and the rows don't.
 
-*front* (66 a, Sonic 12-19): the card Anki Miner makes — the audio card or the sentence card, two tiles drawn as the
-card's front. It is Anki Miner's profile's `card_type`, no settings key: read on a worker after the first build
-(`anki_miner_setup.card_type`; the row shows only once that profile marks both, `page.set_card_types`) and, on a press,
-written by Surasura's own setup (`set_card_type`): the tile moves at once, and goes back if Anki Miner didn't take it.
+*front* (66 a, Sonic 12-19; CARD-BUILD, CARD-PICK 1 A): the card Anki Miner makes — `front [▶ Audio │ Sentence] ?`, a
+small switch under the card it changes (`TypeSwitch`, the chapter's own line in the picture's slot: the rows beside the
+card stay as they were), its ? one line. It is Anki Miner's profile's `card_type`, no settings key: read on a worker
+after the first build (`anki_miner_setup.card_type`; the line shows only once that profile marks both,
+`page.set_card_types`) and, on a press, written by Surasura's own setup (`set_card_type`): the option moves at once,
+and goes back if Anki Miner didn't take it. A profile with no type lights Audio, Surasura's default
+(`anki_miner_setup.shown_type`; a run then makes the audio card, `fields.DEFAULT_CARD`): nothing written for it.
 
 *Fill cards…* (S9) is the module's (`modules/junban/qt_fill_place.py`, lazy-imported: no module, no button): placed
 under *when* and shown while *When I press* is, it opens the cards Backfill would fill in the three rows' place (the page
@@ -21,7 +24,7 @@ holds them hidden, `page.hold_rows`), and the card above shows the lit row's car
 """
 from PyQt6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen
-from PyQt6.QtWidgets import QWidget
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from app import scrub, theme
 from app.qt import applog, bridge, press
@@ -101,11 +104,49 @@ class FillChips(sc.Tablets):
         p.end()
 
 
+# --- *front*'s switch ------------------------------------------------------------------------------------------------ #
+class TypeSwitch(sc.Choice):
+    """*front*'s switch (CARD-BUILD): the settings' segmented choice — that may light none, for a card type of Anki
+    Miner's own beyond these two (Word + Sentence, Click): shown as it is, never written over until a press."""
+
+    lit = True
+
+    def set_value(self, value):
+        """Show `value` as chosen, or None: no option lit — no signal, no motion."""
+        self.lit = value is not None
+        super().set_value(value if self.lit else self.values()[0])
+
+    def value(self):
+        return super().value() if self.lit else None
+
+    def _describe(self):
+        if self.lit:
+            super()._describe()
+        else:
+            self.setAccessibleDescription("")
+
+    def _choose(self, i):
+        if not self.lit and self.isEnabled():            # none lit: a press lights its option, whichever it is
+            self.lit = True
+            self._index = self._cursor = i
+            self._vein.stop()
+            self._describe()
+            self.update()
+            self.changed.emit(self.value())
+            return
+        super()._choose(i)
+
+    def _ink(self, chosen):
+        return super()._ink(chosen and self.lit)
+
+    def _vein_rect(self, span):
+        return super()._vein_rect(span) if self.lit else QRectF()
+
+
 # --- the tiles' drawings -------------------------------------------------------------------------------------------- #
 class Drawing(QWidget):
     """A tile's small drawing: `empty` (your line stays, Surasura's fill the rest), `every` (Surasura's on every
-    line), `auto` (a card going round), `press` (a button under the pointer). Grey is yours, blue Surasura's. The card's
-    front (66 a): `audio` (a play mark and the line's sound), `sentence` (the line, its word marked)."""
+    line), `auto` (a card going round), `press` (a button under the pointer). Grey is yours, blue Surasura's."""
 
     def __init__(self, kind, parent=None):
         super().__init__(parent)
@@ -144,31 +185,6 @@ class Drawing(QWidget):
                 p.drawLine(QPointF(15 * f, (9 + 5 * i) * f), QPointF(25 * f, (9 + 5 * i) * f))
             p.drawArc(QRectF(2 * f, 4 * f, 12 * f, 18 * f), 100 * 16, 80 * 16)
             p.drawArc(QRectF(26 * f, 8 * f, 12 * f, 18 * f), 280 * 16, 80 * 16)
-        elif self.kind in ("audio", "sentence"):           # 66 a: the card's front
-            p.setPen(QPen(yours, 1))
-            p.setBrush(style.qcolor(theme.FIXED["tile-sketch"]))
-            p.drawRoundedRect(box, 5, 5)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(ours)
-            if self.kind == "audio":
-                play = QPainterPath(QPointF(8 * f, 9 * f))
-                play.lineTo(QPointF(16 * f, 15 * f))
-                play.lineTo(QPointF(8 * f, 21 * f))
-                play.closeSubpath()
-                p.drawPath(play)
-                for i, h in enumerate((5, 10, 14, 8, 12, 6)):
-                    p.drawRoundedRect(QRectF((20 + 3 * i) * f, (15 - h / 2) * f, 1.8 * f, h * f), 0.9, 0.9)
-            else:                                           # one line, its word marked, and the line's end
-                mark = QColor(ours)
-                mark.setAlphaF(0.25)
-                p.setBrush(mark)
-                p.drawRoundedRect(QRectF(14 * f, 6 * f, 13 * f, 10 * f), 2, 2)
-                p.setBrush(yours)
-                p.drawRoundedRect(QRectF(6 * f, 9.5 * f, 10 * f, 3 * f), 1, 1)
-                p.drawRoundedRect(QRectF(25 * f, 9.5 * f, 9 * f, 3 * f), 1, 1)
-                p.drawRoundedRect(QRectF(6 * f, 18.5 * f, 16 * f, 3 * f), 1, 1)
-                p.setBrush(ours)
-                p.drawRoundedRect(QRectF(16 * f, 9.5 * f, 9 * f, 3 * f), 1, 1)
         else:                                               # press: a button, the pointer on it
             p.setPen(QPen(yours, 1))
             p.setBrush(style.qcolor(theme.FIXED["tile-sketch"]))
@@ -185,8 +201,7 @@ class Drawing(QWidget):
         p.end()
 
 
-DRAWINGS = {REPLACE: {False: "empty", True: "every"}, AUTO: {True: "auto", False: "press"},
-            CARD_TYPE: {"audio": "audio", "sentence": "sentence"}}
+DRAWINGS = {REPLACE: {False: "empty", True: "every"}, AUTO: {True: "auto", False: "press"}}
 
 
 # --- the chapter ---------------------------------------------------------------------------------------------------- #
@@ -198,13 +213,20 @@ class CardChapter:
         self.chips = self.tiles = None
         self.tile_rows = {}
         self.place = None                     # the module's `FillPlace` (S9), once *when* is built with the module here
-        self.type_tiles = None                # 66 a: *front*'s two tiles, once built
+        self.type_tiles = None                # 66 a: *front*'s switch (`TypeSwitch`), once built
+        self.type_line = None                 # CARD-BUILD: its line under the card: *front*, the switch, its ?
         self.card_type = None                 # 66 a: the profile's card type as last read or written ("" none)
+        self.card_default = True              # CARD-BUILD: a run under a profile with no type makes the audio card
         self.type_turn = 0                    # 66 a: one more each press: a read started before it is dropped
         self.type_pending = None              # 66 a: the type a press is writing, until it answers
         self.look = card_picture.CardLook()
         slot = page.custom_row(PICTURE)
-        slot.layout().addWidget(self.look)
+        self.holder = QWidget()               # CARD-BUILD: the card, *front*'s line under it (CARD-PICK 1 A)
+        column = QVBoxLayout(self.holder)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(round(10 * sc._f()))            # (as the card and its footer: `CardLook`)
+        column.addWidget(self.look)
+        slot.layout().addWidget(self.holder)
         self.look.browse.connect(self._browse)
         self.cards = [card_look.sample(page.language)]
         self._show()
@@ -235,7 +257,7 @@ class CardChapter:
         """Anki Miner's card type for `language`, on a worker — only with Connect on (the row's own rule)."""
         if catalog.value_of(settings, "connect_enabled") is not True:
             self.type_turn += 1                 # (a read under way answers for a Connect that is off now: dropped)
-            self.page.set_card_types(False)
+            self._show_type(False)
             return
         turn = self.type_turn
         bridge.run_in_worker(anki_miner_setup.card_type, settings, language,
@@ -243,32 +265,56 @@ class CardChapter:
                              failed=lambda info: applog.log("settings", f"the card type not read: {info[0]!r}"))
 
     def _typed(self, got, language, turn=0):
-        """The read's answer: *front* shows while the profile marks both, its tile the profile's type (none lit for
-        another type: the profile keeps it until a press). Dropped when the page moved language meanwhile, or a press
-        came after the read began (it read the profile before that press wrote it)."""
+        """The read's answer: *front* shows while the profile marks both, lit on the profile's type — Audio where it
+        holds none (Surasura's default, `shown_type`), none lit for another type (the profile keeps it until a press).
+        Dropped when the page moved language meanwhile, or a press came after the read began (it read the profile
+        before that press wrote it)."""
         if language != self.page.language or turn != self.type_turn or not settings_page._alive(self.look):
             return
         self.card_type = got.get("type") if got else None
-        self.page.set_card_types(bool(got and got.get("both")))
+        self.card_default = bool(got.get("default", True)) if got else True
+        self._show_type(bool(got and got.get("both")))
         self._light_type()
+
+    def _show_type(self, on):
+        """*front*'s line shown or hidden (and the page's `card_types`, the picture's own rule with 順 off)."""
+        self.page.set_card_types(on)
+        line = self.type_line
+        if line is not None and settings_page._alive(line) and line.isHidden() == on:
+            line.setVisible(on)
 
     def _light_type(self):
         tiles = self.type_tiles
         shown = self.type_pending or self.card_type
+        if shown is not None:
+            shown = anki_miner_setup.shown_type(shown, self.card_default)
         if tiles is not None and settings_page._alive(tiles):
             tiles.set_value(shown if shown in anki_miner_setup.card_types() else None)
 
     def _make_type(self):
-        """*front*'s two tiles in its row's slot (a custom row: no settings key, so the page writes nothing for it —
-        the press writes Anki Miner's profile, `_choose_type`)."""
-        options = [(v, CS.OPTIONS[CARD_TYPE][v], CS.OPTION_LINES[CARD_TYPE][v], CS.OPTION_TIPS[CARD_TYPE][v])
-                   for v in anki_miner_setup.card_types()]
-        tiles = sc.ChoiceTiles(options, None, name=CS.ROWS[CARD_TYPE][0])
-        for v in anki_miner_setup.card_types():
-            tiles.slot(v).layout().addWidget(Drawing(DRAWINGS[CARD_TYPE][v]), 0, Qt.AlignmentFlag.AlignLeft)
+        """*front*'s line under the card (CARD-PICK 1 A): its name, the switch and its ? (one line, the Qt guide's help
+        mark), hidden until the read finds both marks (`_show_type`). No settings key: the page writes nothing for it
+        — the press writes Anki Miner's profile, `_choose_type`."""
+        kinds = anki_miner_setup.card_types()
+        options = [(v, CS.OPTIONS[CARD_TYPE][v], CS.OPTION_TIPS[CARD_TYPE][v]) for v in kinds]
+        tiles = TypeSwitch(options, anki_miner_setup.shown_type(""), name=CS.TYPE_NAME)
         tiles.changed.connect(self._choose_type)
-        self.page.custom_row(CARD_TYPE).layout().addWidget(tiles)
-        self.type_tiles = tiles
+        line = QWidget(self.holder)
+        line.setObjectName("cardtypeline")
+        row = QHBoxLayout(line)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(round(8 * sc._f()))
+        name = QLabel(CS.TYPE_LABEL, line)
+        name.setObjectName("settingshint")
+        mark = settings_page.HelpMark(line)
+        mark.set_about(CS.TYPE_LABEL, CS.TYPE_WHY)
+        row.addWidget(name, 0, Qt.AlignmentFlag.AlignVCenter)
+        row.addWidget(tiles, 0, Qt.AlignmentFlag.AlignVCenter)
+        row.addWidget(mark, 0, Qt.AlignmentFlag.AlignVCenter)
+        row.addStretch(1)
+        line.setVisible(False)
+        self.holder.layout().addWidget(line)
+        self.type_tiles, self.type_line, self.type_mark = tiles, line, mark
 
     def _choose_type(self, kind):
         """A tile pressed: lit at once (the tiles' own), written into Anki Miner's profile on a worker; the toast says
@@ -288,7 +334,7 @@ class CardChapter:
                     self.card_type = kind
                 self._light_type()              # the type Anki Miner holds now (a failure: as it was)
             if result == anki_miner_setup.CARD_SET:
-                said = CS.CARD_TYPE_SET.format(kind=CS.OPTIONS[CARD_TYPE][kind])
+                said = CS.CARD_TYPE_SET.format(kind=CS.CARD_KINDS[kind])
                 self.page._toast(f"{said} {detail}" if detail else said, None)
                 return
             why = (CS.CARD_TYPE_BUSY if result == anki_miner_setup.BUSY else CS.CARD_TYPE_NO_MINER
@@ -314,7 +360,7 @@ class CardChapter:
             self.chips.set_value(catalog.value(catalog.ROW[catalog.CARD_ADDS], self.page._settings(), language))
         self.cards = [card_look.sample(language)]
         self.card_type = self.type_pending = None   # 66 a: the other language's profile read again (`read`)
-        self.page.set_card_types(False)
+        self._show_type(False)
         if self.place is not None and settings_page._alive(self.place):
             self.place.set_language(language)
         self._show()

@@ -942,3 +942,34 @@ def test_a_stones_sheet_that_fails_to_draw_is_written_to_the_apps_log(monkeypatc
         assert key in stones._FAILED and key not in stones._BUILDING
     finally:
         stones._FAILED.discard(key)
+
+
+def test_the_filter_asks_no_type_of_a_move_paint_resize_or_plain_event_while_no_bubble_waits(window, monkeypatch):
+    """PERF-FIX: `event.type()` makes a Python enum (~0.5 µs) and 13–16k events pass a tab switch. An event whose
+    class carries no type either filter reads is never asked; a plain event or a hide only while the bubble waits or
+    shows (the only time Leave, Hide, a deferred delete or the window let go matter) — and a key is asked as before."""
+    from PyQt6.QtCore import QSize, QTimerEvent
+    from PyQt6.QtGui import QHideEvent, QMoveEvent, QPaintEvent, QResizeEvent, QShowEvent
+    asked = []
+
+    class Counting(frozenset):
+        def __contains__(self, item):
+            asked.append(item)
+            return frozenset.__contains__(self, item)
+    monkeypatch.setattr(shell, "_FILTERED", Counting(shell._FILTERED))
+    plain = QWidget(window.centralWidget())
+    for event in (QMoveEvent(QPoint(1, 1), QPoint(0, 0)), QPaintEvent(QRect(0, 0, 4, 4)),
+                  QResizeEvent(QSize(4, 4), QSize(2, 2)), QShowEvent(), QHideEvent(), QTimerEvent(0),
+                  QEvent(QEvent.Type.LayoutRequest), QEvent(QEvent.Type.Leave)):
+        assert window.app_filter.eventFilter(plain, event) is False
+    assert asked == []
+    tab = _bubble_on(window)
+    QApplication.sendEvent(tab, QEvent(QEvent.Type.Leave))     # the bubble up: its control's leave is read
+    assert asked and window.tooltips.showing() is None
+    asked.clear()
+    tab = _bubble_on(window)
+    QApplication.sendEvent(tab, QHideEvent())                   # ... and its control's hide (a real QHideEvent)
+    assert QEvent.Type.Hide in asked and window.tooltips.showing() is None
+    asked.clear()
+    QTest.keyClick(window.centralWidget(), Qt.Key.Key_A)
+    assert QEvent.Type.KeyPress in asked                        # a key: asked, as before

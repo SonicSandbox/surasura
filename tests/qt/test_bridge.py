@@ -386,6 +386,41 @@ def test_a_pressed_job_never_queues_behind_background_jobs_holding_every_slot(qa
     pool.deleteLater()
 
 
+def test_a_burst_of_presses_on_a_full_pool_is_lent_at_most_two_threads_and_gives_them_back(qapp):
+    """HIER-P1 (the v3 review's M10, as SPEC v4 narrows it): each pressed job that found every thread taken was lent
+    one more, so a burst of presses beside saturating background work grew the pool by one thread a press. At most
+    `BURST_MAX` (2) are lent at once — the rest of the burst waits first in the queue, before any automatic job —
+    and every one is given back as its job ends: the pool's count as it was."""
+    from PyQt6.QtCore import QThreadPool
+    pool = QThreadPool(qapp)                        # (parented: deleted on the main thread after its test)
+    pool.setMaxThreadCount(1)
+    hold, release = threading.Event(), threading.Event()
+    running, pressed, queued, peak = [], [], [], [0]
+
+    def press(n):
+        peak[0] = max(peak[0], pool.activeThreadCount())
+        release.wait(10)
+        return n
+    try:
+        bridge.run_in_worker(lambda: running.append(1) or hold.wait(10), pool=pool)    # (the one slot taken)
+        assert wait_until(lambda: running, 5)
+        bridge.run_in_worker(lambda: "queued", then=queued.append, pool=pool)
+        for n in range(10):
+            bridge.run_in_worker(press, n, then=pressed.append, pool=pool, pressed=True)
+        assert wait_until(lambda: pool.activeThreadCount() == 1 + bridge.BURST_MAX, 3)
+        threading.Event().wait(0.3)
+        assert pool.activeThreadCount() == 1 + bridge.BURST_MAX and pool.maxThreadCount() == 1 + bridge.BURST_MAX
+        release.set()
+        assert wait_until(lambda: sorted(pressed) == list(range(10)), 10)
+        assert queued == [] and peak[0] <= 1 + bridge.BURST_MAX     # (every press before the automatic job)
+    finally:
+        release.set()
+        hold.set()
+    assert wait_until(lambda: queued == ["queued"], 5)
+    assert pool.waitForDone(5000) and pool.maxThreadCount() == 1 and pool not in bridge._lent
+    pool.deleteLater()
+
+
 def test_press_run_hands_its_work_to_the_pool_as_a_press(qapp, monkeypatch):
     """`press.run` (every pressed action's one door: ▶'s look, Generate, Open its folder…) asks the pool as a press;
     `run_in_worker` alone stays automatic."""

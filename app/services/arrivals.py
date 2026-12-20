@@ -19,12 +19,18 @@ answered is sent once more to the new one. A worker that crashed answers each re
 HIER-P1: while 鵜 Ukai is in use — its door asked anything (`keep_warm`), or a press asked an estimate — within
 `WARM_S`, each request tells the worker to stay that long after it (`"idle"`), and a live worker whose stay runs short
 is sent a `warm` request (never held for a turn): an arrival Ukai adds never waits for a cold start.
+HIER-P1 (the request contract C0.5–C0.8, SPEC § 1.7): each worker is one attempt, owned from its launch to its settling
+— whatever fails on the way (its launch, a request that can't be written, the child ending before it took one) ends in
+`_ended` once; `BARREN_MAX` attempts in a row that answered nothing answer what is left with the error (never a loop of
+starts); a stuck worker is found by its own watch, never by the writer a full pipe can block; a stop arms its kill
+before it closes anything. A press goes first without moving the rest, a turn looks again at every answer, and a press
+whose worker waits at a gate (a paused circle) is answered at once, nothing started for it (M7).
 Nothing here imports Qt, Tk, pandas or the analyzer (the import guard).
 """
+import collections
 import itertools
 import json
 import os
-import queue
 import subprocess
 import sys
 import threading
@@ -38,6 +44,8 @@ GRACE = 2.0                     # s a worker asked to stop has to end before it 
 STUCK = 120.0                   # s a request may wait for its answer before the worker is taken as stuck and ended
 LOG_CAP = 1 << 20               # bytes: a worker's log past this starts again (the last one kept as .old)
 WARM_S = 600.0                  # HIER-P1: s the worker stays after 鵜 Ukai's last ask (or a press's), never its 120 s
+BARREN_MAX = 2                  # HIER-P1 C0.5: attempts in a row that answered nothing, then what is left gets the error
+LOOK_S = 0.2                    # s between the writer's looks at its queue, and the watch's at the oldest unanswered
 
 
 def kind_of(language):
@@ -85,17 +93,21 @@ class ArrivalsWorker:
         self._command = command
         self._lock = threading.Lock()
         self._ids = itertools.count(1)
-        self._pending = {}              # id -> [request, callback, times sent again]
-        self._outbox = queue.Queue()    # ids to write, in the order asked
+        self._pending = {}              # id -> [request, callback, times sent again, the attempt it was sent to]
+        self._outbox = collections.deque()      # ids to write, in the order asked (`_take`: a press's first)
+        self._more = threading.Condition(self._lock)    # (an id put in the outbox)
         self._job = None                # the live job (True while it is being made)
-        self._answered = 0              # answers the live worker gave (its end line)
+        self._attempt = None            # HIER-P1: the live worker's `_Attempt` (its generation, what it was sent)
+        self._attempts = itertools.count(1)
+        self._barren = 0                # C0.5: attempts in a row that answered nothing
         self._pressed = set()           # Haya-LD: the ids a press asked (never held for a turn) not answered yet
         self._wake = threading.Event()  # UKAI-FAST: a press asked (or the worker ended) — the turn's nap ends at once
         self._proc = None
         self._closed = False
         self._warm_until = 0.0          # HIER-P1: Ukai (or a press) asked: each request keeps the worker until then
         self._stay_ends = 0.0           # ... the live worker's stay, as the last request told it
-        self._gate_lock = threading.Lock()      # HIER-P1: the gate told of the presses one word at a time (`_tell_gate`)
+        self._owner = object()          # M6: this client, to the gate (a set of live press owners per kind)
+        self._words = itertools.count(1)        # ... and each word's number: an older word never undoes a newer
 
     # --- asking ----------------------------------------------------------------------------------------------------- #
     def estimate(self, path, placed=(), callback=None, piece=None, pressed=False):
@@ -161,11 +173,12 @@ class ArrivalsWorker:
             rid = next(self._ids)
             closed = self._closed
             if not closed:
-                self._pending[rid] = [dict(request, id=rid), callback, 0]
+                self._pending[rid] = [dict(request, id=rid), callback, 0, None]
                 if pressed:
                     self._pressed.add(rid)
                     self._warm_until = max(self._warm_until, time.monotonic() + WARM_S)   # HIER-P1
-                self._outbox.put(rid)
+                self._outbox.append(rid)
+                self._more.notify()
                 if pressed:
                     self._wake.set()        # (an estimate napping for its turn sees it now, not at the next look)
         if pressed and not closed:
@@ -178,19 +191,38 @@ class ArrivalsWorker:
         return rid
 
     def _ensure(self):
-        """A live worker job: made when there is none (the registry starts it at once: it shares nothing)."""
+        """A live worker job: made when there is none (the registry starts it at once: it shares nothing). One a gate
+        holds (a paused circle) answers the presses waiting on it (`_held`)."""
         with self._lock:
-            if self._job is not None or self._closed:
+            if self._closed:
                 return
-            self._job = True
-        job = self.registry.submit(kind_of(self.language), LABEL, start=self._begin, cancel=self._cancel, automatic=True,
-                                   on_quit="cancel")
+            job = self._job
+            if job is None:
+                self._job = True
+        if job is None:
+            job = self.registry.submit(kind_of(self.language), LABEL, start=self._begin, cancel=self._cancel,
+                                       automatic=True, on_quit="cancel")
+            with self._lock:
+                if self._job is True:
+                    self._job = job
+                closed = self._closed
+            if closed:                              # `stop` came while it was being made: no worker after it
+                job.cancel()
+                return
+        if job is not True:
+            self._held(job)
+
+    def _held(self, job):
+        """HIER-P1 M7: the worker's job waits at a gate a press doesn't open (the circle paused at the bar; the quit's
+        hold) — each press waiting on it is answered now with the gate's reason, nothing started for it; what the rest
+        asked waits for the gate as before. (The gentle scheduler's gate opens for a press: `_tell_gate` first.)"""
+        if job.state != jobs_module.WAITING:
+            return
+        reason = job.reason or "it waits"
         with self._lock:
-            if self._job is True:
-                self._job = job
-            closed = self._closed
-        if closed:                                  # `stop` came while it was being made: no worker after it
-            job.cancel()
+            presses = sorted(rid for rid in self._pressed if rid in self._pending)
+        for rid in presses:
+            self._fail(rid, f"The arrivals worker waits: {reason}")
 
     def _begin(self, job):
         with self._lock:
@@ -198,30 +230,72 @@ class ArrivalsWorker:
         threading.Thread(target=self._run, args=(job,), name="arrivals-writer", daemon=True).start()
 
     def _run(self, job):
-        """Start the child, write the requests as they come, and once it has ended settle what it left."""
+        """One attempt, owned from its launch to its settling (HIER-P1 C0.5–C0.8): start the child, write the requests
+        as they come, and once it has ended settle what it left — `_ended` once, whatever failed on the way."""
         try:
-            from app.path_utils import build_subprocess_env, is_frozen
-            command = self._command or command_line(self.language, self.args)
-            log = _log_file(self.language)
-            try:
-                from app.connect.power import popen_below_normal        # a7: below the window
-                proc = popen_below_normal(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
-                                          env=build_subprocess_env(is_frozen()),
-                                          creationflags=0x08000000 if sys.platform == "win32" else 0)  # NO_WINDOW
-            finally:
-                if log is not subprocess.DEVNULL:
-                    log.close()                     # the child holds its own handle
+            proc = self._launch()
         except Exception as e:                      # it can't start: each request waiting is answered, none re-sent
-            self._ended(job, None, set(), f"The arrivals worker couldn't start: {e}")
+            self._ended(job, None, None, f"The arrivals worker couldn't start: {e}")
             return
+        attempt = _Attempt(next(self._attempts), proc)
         with self._lock:
-            self._proc = proc
+            self._proc, self._attempt = proc, attempt
             stop = self._closed or job.cancelled
-        job.started_process(getattr(proc, "pid", None))     # the update's wait list: this job's row alone
-        if stop:
+        message, reading = None, False
+        try:
+            threading.Thread(target=self._read, args=(attempt,), name="arrivals-reader", daemon=True).start()
+            reading = True
+            threading.Thread(target=self._watch, args=(attempt,), name="arrivals-watch", daemon=True).start()
+            job.started_process(getattr(proc, "pid", None))     # the update's wait list: this job's row alone
+            if stop:
+                _end_soon(proc)
+            self._write(job, attempt)
+        except Exception as e:                      # C0.6: anything unforeseen ends the child, never the settling
+            message = f"The arrivals worker failed: {e}"
             _end_soon(proc)
-        sent, sent_at, done, stuck = set(), {}, threading.Event(), False
-        began, self._answered = time.monotonic(), 0
+            if not reading:                         # (no reader to see its end: reaped here)
+                proc.wait()
+                attempt.done.set()
+        attempt.done.wait()
+        _log_end(self.language, getattr(proc, "pid", None), time.monotonic() - attempt.began, proc.returncode,
+                 attempt.answered, "stuck: stopped" if attempt.stuck else "the window ended it"
+                 if job.cancelled or self._closed else message)
+        self._ended(job, proc.returncode, attempt,
+                    "The arrivals worker stopped answering." if attempt.stuck else message)
+
+    def _launch(self):
+        from app.path_utils import build_subprocess_env, is_frozen
+        command = self._command or command_line(self.language, self.args)
+        log = _log_file(self.language)
+        try:
+            from app.connect.power import popen_below_normal        # a7: below the window
+            return popen_below_normal(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
+                                      env=build_subprocess_env(is_frozen()),
+                                      creationflags=0x08000000 if sys.platform == "win32" else 0)  # NO_WINDOW
+        finally:
+            if log is not subprocess.DEVNULL:
+                log.close()                         # the child holds its own handle
+
+    def _take(self, timeout):
+        """HIER-P1 M7: the next id to write — a press's first (in the order asked), else the oldest — or None after
+        `timeout`. One taken and not sent goes back to the front (`_put_back`): the queue is never rotated."""
+        with self._more:
+            if not self._outbox:
+                self._more.wait(timeout)
+            for i, rid in enumerate(self._outbox):
+                if rid in self._pressed:
+                    del self._outbox[i]
+                    return rid
+            return self._outbox.popleft() if self._outbox else None
+
+    def _put_back(self, rid):
+        with self._more:
+            self._outbox.appendleft(rid)
+            self._more.notify()
+
+    def _write(self, job, attempt):
+        """The writer: each request, in its turn, to `attempt`'s child, until it ends."""
+        proc, sent, done = attempt.proc, attempt.sent, attempt.done
         from app.services import gentle             # G2HMMV: an estimate in the worker is a heavy job on a gentle PC
         kind, marked = kind_of(self.language), [False]
 
@@ -230,70 +304,80 @@ class ArrivalsWorker:
             a mark left on there would hold the rest, and a ja and a zh worker each other, for nothing)."""
             if marked[0]:
                 with self._lock:
-                    busy = any(r in self._pending for r in sent_at)
+                    busy = any(r in self._pending for r in attempt.sent_at)
                 if not busy:
                     marked[0] = False
                     gentle.working(kind, False)
-        threading.Thread(target=self._read, args=(proc, done), name="arrivals-reader", daemon=True).start()
 
         def nap(seconds):
-            """The turn's wait between two looks: ended by the worker's end or a press asked meanwhile (UKAI-FAST:
-            measured ~1 s beside Connect's mining, the scheduler's STEP_LOOK_S) — the look after it decides."""
+            """The turn's wait between two looks: ended by the worker's end, a press asked meanwhile (UKAI-FAST:
+            measured ~1 s beside Connect's mining, the scheduler's STEP_LOOK_S) or an answer (M7) — the look after it
+            decides."""
             self._wake.wait(seconds)
             self._wake.clear()
         taken = None                                # HIER-P1: taken from the queue, not sent yet — never in neither
         try:
             while not done.is_set():
-                try:
-                    rid = taken = self._outbox.get(timeout=0.2)
-                except queue.Empty:
-                    rid = None
-                now = time.monotonic()
-                with self._lock:
-                    entry = self._pending.get(rid) if rid is not None else None
-                    waiting = [t for r, t in sent_at.items() if r in self._pending]
-                if waiting and now - min(waiting) > STUCK:
-                    stuck = True                        # alive but answering nothing: ended, its requests answered
-                    proc.kill()
-                    break
+                rid = taken = self._take(LOOK_S)
                 answered()
+                if rid is None:
+                    continue
+                if done.is_set():
+                    break                               # (ended as it was taken: back in the queue, below)
+                with self._lock:
+                    entry = self._pending.get(rid)
                 if entry is None:
                     taken = None                        # (answered or failed already: nothing to send)
                     continue
                 light = entry[0].get("op") == "warm"    # HIER-P1: a stay asked, nothing worked out: never held
                 if rid not in self._pressed and not light:        # Haya-LD: the step between two estimates waits for its turn
                     # (a press's never does). It stops waiting only for a press still to send (sent first: this goes
-                    # back behind it); a press already sent and waiting for its answer leaves it waiting its turn —
-                    # never taken and put back again at once, which spun a core while you waited (found in train 53)
+                    # back to the front, behind it); a press already sent and waiting for its answer leaves it waiting
+                    # its turn — never taken and put back again at once, which spun a core (found in train 53)
                     unsent = lambda: any(r not in sent for r in tuple(self._pressed))   # noqa: E731
                     gentle.wait_turn(kind, lambda: answered() or done.is_set() or job.cancelled or unsent(), nap)
                     if done.is_set() or unsent():
-                        taken = None
-                        self._outbox.put(rid)           # never sent: after the press that came (or for the next worker,
-                        if done.is_set():               # `_ended`)
+                        attempt.held = done.is_set()    # (C0.5: ended while it waited its turn — an idle end, no fault)
+                        if done.is_set():
                             break
+                        taken = None
+                        self._put_back(rid)             # never sent: after the press that came
                         continue
-                sent.add(rid)                           # before writing: a worker that ends now is asked again after
+                try:                                    # C0.6: a request that can't be written is answered with why;
+                    line = (json.dumps(self._stay(_written(entry[0])), ensure_ascii=False) + "\n").encode("utf-8")
+                except Exception as e:                  # the worker goes on with the rest
+                    taken = None
+                    self._fail(rid, f"The arrivals worker couldn't be asked: {e}")
+                    continue
+                with self._lock:
+                    sent.add(rid)                       # before writing: a worker that ends now is asked again after
+                    attempt.sent_at[rid] = time.monotonic()     # (after its turn: a hold is no time it took to answer)
+                    entry[3] = attempt.number
                 taken = None
-                sent_at[rid] = time.monotonic()         # (after its turn: a hold is no time the worker took to answer)
                 if not marked[0] and not light:
                     marked[0] = True
                     gentle.working(kind, True)
-                written = self._stay(_written(entry[0]))
-                try:
-                    proc.stdin.write((json.dumps(written, ensure_ascii=False) + "\n").encode("utf-8"))
+                try:                                    # (C0.7: a write into a full pipe blocks here; the watch's kill
+                    proc.stdin.write(line)              # ends it)
                     proc.stdin.flush()
                 except (OSError, ValueError):
                     break                               # it is ending: what it held is settled below
         finally:
-            if taken is not None:                   # HIER-P1: taken as the worker was found stuck (or an error): back in
-                self._outbox.put(taken)             # the queue for the next worker (`_ended`), never lost
+            if taken is not None:                   # HIER-P1: taken as the worker ended (or an error): back in the
+                self._put_back(taken)               # queue for the next worker (`_ended`), never lost
             if marked[0]:
                 gentle.working(kind, False)         # ended (or ending, or an error): nothing in it holds the rest
-        done.wait()
-        _log_end(self.language, getattr(proc, "pid", None), time.monotonic() - began, proc.returncode, self._answered,
-                 "stuck: stopped" if stuck else "the window ended it" if job.cancelled or self._closed else None)
-        self._ended(job, proc.returncode, sent, "The arrivals worker stopped answering." if stuck else None)
+
+    def _watch(self, attempt):
+        """HIER-P1 C0.7: a worker alive but answering nothing for STUCK seconds is stopped — looked at on a thread of
+        its own, so a write blocked on a child that stopped reading never keeps it from being found."""
+        while not attempt.done.wait(LOOK_S):
+            with self._lock:
+                waiting = [t for r, t in attempt.sent_at.items() if r in self._pending]
+            if waiting and time.monotonic() - min(waiting) > STUCK:
+                attempt.stuck = True                # alive but answering nothing: ended, its requests answered
+                _kill(attempt.proc)
+                return
 
     def _stay(self, request, clock=time.monotonic):
         """HIER-P1: `request` as written — with `"idle"`, the seconds left of the warm stay, while Ukai (or a press)
@@ -304,7 +388,8 @@ class ArrivalsWorker:
             self._stay_ends = now + max(left, 0.0)
         return dict(request, idle=round(left, 1)) if left > 0 else request
 
-    def _read(self, proc, done):
+    def _read(self, attempt):
+        proc = attempt.proc
         try:
             for raw in proc.stdout:
                 try:
@@ -314,23 +399,34 @@ class ArrivalsWorker:
                 if not isinstance(answer, dict):
                     continue
                 with self._lock:
-                    entry = self._pending.pop(answer.get("id"), None)
-                    self._answered += entry is not None
-                self._unpress(answer.get("id"))
+                    entry = self._pending.get(answer.get("id"))
+                    if entry is not None and entry[3] != attempt.number:
+                        entry = None                # (M7: sent to another attempt — one id, its answer that one's)
+                    if entry is not None:
+                        self._pending.pop(answer.get("id"))
+                        attempt.answered += 1
+                        self._barren = 0            # (C0.5: an attempt that answers is no barren one)
                 if entry is not None:
+                    self._unpress(answer.get("id"))
                     self._deliver(entry[1], answer)
+                    self._wake.set()                # M7: a turn waiting looks again at each answer (not its next look)
         except (OSError, ValueError):
             pass
         finally:
             proc.wait()
-            done.set()
+            attempt.done.set()
             self._wake.set()                # (a turn's nap ends with the worker)
 
-    def _ended(self, job, returncode, sent, message=None):
+    def _ended(self, job, returncode, attempt, message=None):
         """The child ended: its job finishes; a request it took and never answered is sent once more to a new worker
         after an ordinary end (idle, its input closed) — a press's after a crash too (HIER-P1; once: a second end
-        answers it), never after a stuck end (it would wait as long again) — else answered with an error."""
+        answers it), never after a stuck end (it would wait as long again) — else answered with an error. HIER-P1
+        C0.5 / C0.8: what is answered is read with `_job`'s clearing (an ask after it is the next attempt's, never
+        failed here), and `BARREN_MAX` attempts in a row that answered nothing answer all they left."""
+        sent = attempt.sent if attempt is not None else set()
         with self._lock:
+            if self._attempt is attempt:
+                self._attempt = None
             self._proc = None
             self._job = None
             self._stay_ends = 0.0
@@ -338,29 +434,59 @@ class ArrivalsWorker:
             warms = [rid for rid, e in self._pending.items() if e[0].get("op") == "warm"]
             for rid in warms:               # HIER-P1: a stay asked of the worker that ended — none started for it
                 self._pending.pop(rid, None)
+            idle = attempt is not None and attempt.held and returncode == 0     # (ended as one waited its turn)
+            if attempt is None or attempt.answered or idle or not self._pending:
+                self._barren = 0
+            else:
+                self._barren += 1
+            barren, self._barren = self._barren >= BARREN_MAX, 0 if self._barren >= BARREN_MAX else self._barren
             lost = [rid for rid in sorted(sent) if rid in self._pending]
             retry = []
-            for rid in lost:
-                entry = self._pending[rid]
-                again = returncode == 0 or (rid in self._pressed and message is None)   # (a press: after a crash)
-                if again and not stopping and entry[2] < 1:
-                    entry[2] += 1
-                    retry.append(rid)
+            if stopping or returncode is None or barren:
+                doomed = list(self._pending)        # every id this attempt leaves, none of the next one's
+                gone = set(doomed)
+                kept = [rid for rid in self._outbox if rid not in gone]
+                self._outbox.clear()
+                self._outbox.extend(kept)
+            else:
+                for rid in lost:
+                    entry = self._pending[rid]
+                    again = returncode == 0 or (rid in self._pressed and message is None)   # (a press: after a crash)
+                    if again and entry[2] < 1:
+                        entry[2] += 1
+                        retry.append(rid)
+                doomed = [rid for rid in lost if rid not in retry]
+                self._outbox.extendleft(reversed(retry))    # (first, in the order asked)
+                if retry:
+                    self._more.notify()
         ok = returncode == 0 or stopping
         if message is None and not ok:
             message = f"The arrivals worker stopped (exit code {returncode})."
         job.finish(ok=ok, message=None if ok else message, cancelled=job.cancelled)
-        if stopping:
-            self._fail_all("the arrivals worker was stopped")
+        why = "the arrivals worker was stopped" if stopping else message or "the arrivals worker ended before answering"
+        for rid in doomed:
+            self._fail(rid, why)
+        if stopping or returncode is None or barren:
+            return                                  # (never a loop of starts: the next request tries again)
+        if idle:                                    # (C0.5: the next starts with that estimate's turn, or a press)
+            threading.Thread(target=self._after_turn, name="arrivals-turn", daemon=True).start()
             return
-        if returncode is None:                      # it never started: every request waiting gets the reason; the
-            self._fail_all(message)                 # next request tries again (never a loop of starts)
-            return
-        for rid in lost:
-            if rid not in retry:
-                self._fail(rid, message or "the arrivals worker ended before answering")
-        for rid in retry:
-            self._outbox.put(rid)
+        with self._lock:
+            waiting = bool(self._pending)
+        if waiting:
+            self._ensure()
+
+    def _after_turn(self):
+        """HIER-P1 C0.5: the worker ended (its idle minutes, or at once) while the writer held an estimate for its turn
+        — no fault, and no new worker for it until that turn comes (or a press, or a stop): never one start per end
+        while a busy computer holds the turn."""
+        from app.services import gentle
+
+        def nap(seconds):
+            self._wake.wait(seconds)
+            self._wake.clear()
+        gentle.wait_turn(kind_of(self.language), lambda: self._closed or self._job is not None or bool(self._pressed),
+                         nap)
         with self._lock:
             waiting = bool(self._pending)
         if waiting:
@@ -391,14 +517,14 @@ class ArrivalsWorker:
             self._tell_gate()
 
     def _tell_gate(self):
-        """HIER-P1: the gate told whether a press waits, as it stands when told — one word at a time, so the last
-        answer's off and the next press's on, each decided outside the lock, never land the wrong way round (the gate
-        keeps only the newest: `Gentle.pressed`)."""
+        """HIER-P1: the gate told whether a press of this client waits, as it stands — the word numbered under the
+        client's lock and told outside every lock of it (M6): the gate keeps each owner's newest word, so the last
+        answer's off and the next press's on never land the wrong way round, an old client's late off never clears a
+        new one's on, and a listener the gate's reschedule calls may press this client again."""
         from app.services import gentle
-        with self._gate_lock:
-            with self._lock:
-                on = bool(self._pressed)
-            gentle.press(kind_of(self.language), on)
+        with self._lock:
+            on, word = bool(self._pressed), next(self._words)
+        gentle.press(kind_of(self.language), on, owner=self._owner, word=word)
 
     def _fail(self, rid, message):
         self._unpress(rid)
@@ -421,6 +547,19 @@ class ArrivalsWorker:
             callback(answer)
         except Exception as e:                          # a listener's fault never stops the reader
             print(f"Arrivals: a listener failed: {e}")
+
+
+class _Attempt:
+    """HIER-P1: one worker's life, from its launch to its settling — its number (the generation an id was last sent
+    to), its process, the ids written to it and when, the answers it gave, and how it ended."""
+
+    def __init__(self, number, proc):
+        self.number, self.proc = number, proc
+        self.sent, self.sent_at = set(), {}
+        self.done = threading.Event()
+        self.began, self.answered = time.monotonic(), 0
+        self.stuck = False              # its watch stopped it: answering nothing for STUCK seconds
+        self.held = False               # it ended while the writer held an estimate for its turn (an idle end)
 
 
 def _nothing(_answer):
@@ -449,15 +588,31 @@ def _written(request):
 
 
 def _end_soon(proc):
-    """Close the worker's input (it ends), and stop it if it hasn't after GRACE seconds. Returns at once."""
-    _close(proc.stdin)
+    """Close the worker's input (it ends), and stop it if it hasn't after GRACE seconds. Returns at once. HIER-P1 C0.7:
+    the kill is armed before the close — a close blocks while a write is under way into a full pipe (a child not
+    reading), and the kill is what ends that write — and the close runs on a thread of its own; the reader reaps."""
+    killer = threading.Timer(GRACE, _kill, args=(proc,))
+    killer.daemon = True
+    killer.start()
 
-    def later():
+    def close():
+        _close(proc.stdin)
         try:
             proc.wait(timeout=GRACE)
         except subprocess.TimeoutExpired:
+            pass                                    # (the killer ends it)
+        else:
+            killer.cancel()
+    threading.Thread(target=close, name="arrivals-stop", daemon=True).start()
+
+
+def _kill(proc):
+    """The worker stopped now, if it still runs (a stop's GRACE passed, or its watch found it stuck)."""
+    try:
+        if proc.poll() is None:
             proc.kill()
-    threading.Thread(target=later, name="arrivals-stop", daemon=True).start()
+    except OSError:
+        pass
 
 
 def _close(stream):

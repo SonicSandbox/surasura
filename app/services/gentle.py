@@ -133,12 +133,13 @@ def busy_line(share, was_busy):
     return share >= power.BUSY or (bool(was_busy) and share >= power.QUIET)
 
 
-def press(kind, on):
+def press(kind, on, owner=None, word=None):
     """A press asks for work of `kind` (Finished's *What if* through the arrivals worker): while `on`, nothing holds
-    that kind — its job starts at once. Off when the press's last answer came. Nothing with no scheduler attached."""
+    that kind — its job starts at once. Off when the press's last answer came. `owner`: who presses (one arrivals
+    client), `word`: its word's number (HIER-P1 M6: `Gentle.pressed`). Nothing with no scheduler attached."""
     gentle = _current[0]
     if gentle is not None:
-        gentle.pressed(kind, on)
+        gentle.pressed(kind, on, owner, word)
 
 
 def working(kind, on):
@@ -198,7 +199,8 @@ class Gentle:
         self._battery_looked = float("-inf")
         self._open = None               # the last state the rules read (a change reschedules)
         self._late = False              # the boot never told by START_HOLD_MAX_S (the watcher says so once)
-        self._pressing = set()          # kinds a press waits on now (`press`): never held
+        self._pressing = {}             # kind -> the owners a press of theirs waits on now (`press`): never held
+        self._words = {}                # (kind, owner) -> the number of its newest word
         self._stepping = set()          # the STEPWISE kinds with a step in them now (`working`)
         self._mark = None               # GEN-YIELD: GENERATE_WAITS while a Generate waits for Connect or runs
         self._mark_failed = False       # its take failed (said once, until one goes through)
@@ -270,10 +272,20 @@ class Gentle:
             except Exception as e:
                 self._log(f"a re-read listener failed: {e!r}")
 
-    def pressed(self, kind, on):
-        """`press`'s: `kind` let through while a press waits on it (the registry asked again at once)."""
+    def pressed(self, kind, on, owner=None, word=None):
+        """`press`'s: `kind` let through while a press of any owner waits on it (the registry asked again at once).
+        HIER-P1 M6: changed under this short lock alone — the registry asked after it, the caller holding none of its
+        own — per owner: an old client's late off never clears a new one's on; a word numbered older than its owner's
+        last is dropped (two words that crossed on their way keep their order)."""
         with self._lock:
-            (self._pressing.add if on else self._pressing.discard)(kind)
+            if word is not None:
+                if word <= self._words.get((kind, owner), 0):
+                    return
+                self._words[(kind, owner)] = word
+            owners = self._pressing.setdefault(kind, set())
+            (owners.add if on else owners.discard)(owner)
+            if not owners:
+                del self._pressing[kind]
         if on:
             self.registry.reschedule()
 

@@ -22,9 +22,10 @@ object SecondHint {
         return first + GAP.repeat(n - 1) + " ($n)"
     }
 
-    /** A wrong choice not yet tried, to grey out; null when none is left. */
+    /** A wrong choice not yet tried, to grey out; null unless another wrong one would still be left (greying the
+     * last one would leave only the answer). */
     fun greyed(item: Item.Choice, chosen: List<Int>): Int? =
-        item.choices.indices.firstOrNull { it != item.answer && it !in chosen }
+        item.choices.indices.filter { it != item.answer && it !in chosen }.takeIf { it.size >= 2 }?.first()
 
     private fun length(text: String) = text.codePointCount(0, text.length)
 

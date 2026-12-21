@@ -38,4 +38,11 @@ class SecondHintTest {
         val two = item.copy(choices = listOf("a", "b"))
         assertNull(SecondHint.greyed(two, listOf(1)))
     }
+
+    @Test
+    fun greyingNeverLeavesOnlyTheAnswer() {
+        val three = Item.Choice("Q1", "?", null, listOf("a", "b", "c"), answer = 0, explanation = null,
+            exampleAudio = null, hint = null, translation = null, labels = Labels())
+        assertNull(SecondHint.greyed(three, listOf(1)))
+    }
 }

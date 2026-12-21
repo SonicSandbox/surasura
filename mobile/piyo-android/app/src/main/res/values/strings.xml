@@ -9,6 +9,7 @@
     <string name="home_empty">No pack yet</string>
     <string name="home_empty_help">Make a pack on your PC, then open it here.</string>
     <string name="open_pack">Open pack</string>
+    <string name="second_hint">Second hint</string>
     <string name="back_to_today">← Back to today</string>
     <string name="share_results">Share results</string>
     <string name="share_results_help">Send the results file to your PC. Sending it twice is fine: each round counts once.</string>

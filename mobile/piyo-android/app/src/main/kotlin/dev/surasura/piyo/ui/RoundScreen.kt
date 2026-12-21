@@ -68,6 +68,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import dev.surasura.piyo.play.Answer
 import dev.surasura.piyo.play.RoundPlay
+import dev.surasura.piyo.play.SecondHint
 
 /** A round: one item at a time in one slab, one clear action under it. */
 @Composable
@@ -198,11 +199,24 @@ private fun Modifier.onMiss(): Modifier {
 
 @Composable
 private fun HintWell(item: Item, play: RoundPlay.View) {
-    val hint = item.hint ?: return
+    if (play.step == RoundPlay.Step.SHOWN) return
+    item.hint?.let { hint ->
+        Well {
+            Text(stringResource(R.string.hint), color = PiyoTokens.accent, fontSize = 13.sp)
+            Text(hint, color = PiyoTokens.ink, fontSize = 16.sp, lineHeight = 24.sp)
+        }
+    }
     if (play.step != RoundPlay.Step.RETRY) return
-    Well {
-        Text(stringResource(R.string.hint), color = PiyoTokens.accent, fontSize = 13.sp)
-        Text(hint, color = PiyoTokens.ink, fontSize = 16.sp, lineHeight = 24.sp)
+    val shape = when (item) {
+        is Item.Cloze -> SecondHint.shape(item.accepted, item.parts)
+        is Item.Dictation -> SecondHint.shape(item.accepted, item.parts)
+        else -> ""
+    }
+    if (shape.isNotEmpty()) {
+        Well {
+            Text(stringResource(R.string.second_hint), color = PiyoTokens.accent, fontSize = 13.sp)
+            Text(shape, color = PiyoTokens.ink, fontSize = 20.sp, lineHeight = 28.sp)
+        }
     }
 }
 
@@ -216,6 +230,7 @@ private fun Translation(item: Item, play: RoundPlay.View) {
 @Composable
 private fun ChoiceItem(item: Item.Choice, play: RoundPlay.View, onChoose: (Int) -> Unit, onPlay: (String?) -> Unit) {
     val missed = play.chosen.filter { it != item.answer }.toSet()
+    val greyed = if (play.step == RoundPlay.Step.RETRY) SecondHint.greyed(item, play.chosen) else null
     Slab(Modifier.onMiss()) {
         Text(item.prompt, color = PiyoTokens.ink, fontSize = 22.sp, lineHeight = 34.sp)
         if (item.promptAudio != null) PiyoButton(stringResource(R.string.replay), { onPlay(item.promptAudio) })
@@ -226,6 +241,10 @@ private fun ChoiceItem(item: Item.Choice, play: RoundPlay.View, onChoose: (Int) 
     item.choices.forEachIndexed { index, choice ->
         val right = shown && index == item.answer
         val wrong = index in missed
+        if (index == greyed) {
+            PiyoButton(choice, {}, Modifier.fillMaxWidth(), enabled = false)
+            return@forEachIndexed
+        }
         PiyoButton(
             text = when {
                 right -> "✓ $choice"

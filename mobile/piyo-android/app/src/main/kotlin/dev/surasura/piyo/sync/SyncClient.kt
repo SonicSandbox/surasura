@@ -44,6 +44,18 @@ private data class PairRequest(val code: String, val phone: String)
 private data class Received(val received: List<String>)
 
 @Serializable
+private data class LiveStart(val kind: String, val source: String, val words: Int, val role: String? = null)
+
+@Serializable
+private data class LiveSay(val text: String)
+
+@Serializable
+private data class NowSpec(val kind: String, val source: String, val words: Int)
+
+@Serializable
+private data class NowRequest(val now: NowSpec)
+
+@Serializable
 private data class TutorRequest(val helper: String, val language: String, val model: String, val system: String,
                                 val context: String, val user: String)
 
@@ -51,8 +63,14 @@ private data class TutorRequest(val helper: String, val language: String, val mo
  * Talks to Surasura on the local network (docs/sync.md): HTTPS to [host]:[port] only, trusting only the certificate
  * whose pin is [pin]. Blocking: call it off the main thread.
  */
-class SyncClient(private val host: String, private val port: Int, private val pin: String) {
-    private val json = Json { ignoreUnknownKeys = true }
+class SyncClient(
+    private val host: String,
+    private val port: Int,
+    private val pin: String,
+    /** How long a live turn may take, in ms (the PC gives one 3 minutes). */
+    private val liveWait: Int = LIVE_WAIT,
+) {
+    private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
     private val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(PinnedTrust(pin)), null) }
     // A certificate on an IP address has no name to check: the pin is the check.
     private val sameCertificate = HostnameVerifier { _, session -> Pin.matches(session.peerCertificates, pin) }
@@ -160,6 +178,69 @@ class SyncClient(private val host: String, private val port: Int, private val pi
     fun retry(token: String, job: String, date: String): Boolean =
         request("POST", "/v0/prepare/$job/retry", token, """{"date": "$date"}""".toByteArray()) { status, _ -> status == 202 }
 
+    /** Starts a live round of [kind] on the PC (`/v0/live`); a new one ends the PC's old one. */
+    fun liveStart(token: String, kind: String, source: String, words: Int, role: String?): LiveTurn {
+        val body = json.encodeToString(LiveStart.serializer(), LiveStart(kind, source, words, role)).toByteArray()
+        return liveTurn("/v0/live", token, body, gone = "This PC can't practise live yet.")
+    }
+
+    /** What the learner typed in the live round [session]. -> the PC's reply. */
+    fun liveSay(token: String, session: String, text: String): LiveTurn {
+        val body = json.encodeToString(LiveSay.serializer(), LiveSay(text)).toByteArray()
+        return liveTurn("/v0/live/${safe(session)}", token, body, gone = null)
+    }
+
+    /** Finishes the live round [session]: the PC saves it. A round the PC no longer has is already saved. */
+    fun liveEnd(token: String, session: String) {
+        request("POST", "/v0/live/${safe(session)}/end", token, "{}".toByteArray()) { status, _ ->
+            if (status != 200 && status != 404) throw unexpected(status)
+        }
+    }
+
+    /** Fetches a live line's voice [name] into [into]. */
+    fun liveAudio(token: String, name: String, into: File) {
+        val c = open("GET", "/v0/live/audio/${safe(name)}.mp3", token)
+        try {
+            val status = c.responseCode
+            if (status != 200) throw unexpected(status)
+            val bytes = c.inputStream.use { it.readCapped(MOST_LIVE_AUDIO) }
+            into.writeBytes(bytes)
+        } catch (e: IOException) {
+            into.delete()
+            throw offline(e)
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    /** Asks the PC to make one round of [kind] right away, as a pack. -> the job's id (`/v0/prepare/<job>`). */
+    fun prepareNow(token: String, kind: String, source: String, words: Int): String {
+        val body = json.encodeToString(NowRequest.serializer(), NowRequest(NowSpec(kind, source, words))).toByteArray()
+        return request("POST", "/v0/prepare", token, body) { status, bytes ->
+            when (status) {
+                202 -> Regex("\"job\"\\s*:\\s*\"([0-9a-f]+)\"").find(bytes.decodeToString())?.groupValues?.get(1)
+                    ?: throw SyncProblem("The PC's answer couldn't be read.")
+                409 -> throw SyncProblem("The PC is already preparing packs.")
+                else -> throw SyncProblem(errorOf(bytes) ?: "The PC answered $status.")
+            }
+        }
+    }
+
+    /** One live turn; a 404 is [gone]'s problem, or with none the round the PC no longer has (ended). */
+    private fun liveTurn(path: String, token: String, body: ByteArray, gone: String?): LiveTurn =
+        request("POST", path, token, body, liveWait) { status, bytes ->
+            when (status) {
+                200 -> decode(LiveTurn.serializer(), bytes)
+                404 -> if (gone != null) throw SyncProblem(gone) else LiveTurn("", ended = true)
+                else -> throw SyncProblem(errorOf(bytes) ?: "The PC answered $status.")
+            }
+        }
+
+    private fun safe(name: String): String {
+        if (!name.matches(Regex("[A-Za-z0-9]{1,40}"))) throw SyncProblem("The PC's answer couldn't be read.")
+        return name
+    }
+
     private fun errorOf(bytes: ByteArray): String? =
         Regex("\"error\"\\s*:\\s*\"([^\"]{1,200})\"").find(bytes.decodeToString())?.groupValues?.get(1)
 
@@ -209,8 +290,10 @@ class SyncClient(private val host: String, private val port: Int, private val pi
         }
     }
 
-    private fun <T> request(method: String, path: String, token: String?, body: ByteArray?, answer: (Int, ByteArray) -> T): T {
+    private fun <T> request(method: String, path: String, token: String?, body: ByteArray?, wait: Int = 30_000,
+                            answer: (Int, ByteArray) -> T): T {
         val c = open(method, path, token)
+        c.readTimeout = wait
         try {
             if (body != null) {
                 c.doOutput = true
@@ -253,7 +336,8 @@ class SyncClient(private val host: String, private val port: Int, private val pi
 
     private fun unexpected(status: Int) = SyncProblem("The PC answered $status.")
 
-    private fun offline(e: IOException) = (e.cause as? SyncProblem) ?: SyncProblem(
+    private fun offline(e: IOException) = (e.cause as? SyncProblem) ?: if (e is java.net.SocketTimeoutException)
+        SyncProblem("Your PC didn't answer in time. Try again.") else SyncProblem(
         if (e is javax.net.ssl.SSLException) "This isn't the PC the QR code named. Scan the QR code again."
         else "The PC can't be reached. Are the phone and the PC on the same Wi-Fi, with Surasura open?",
     )
@@ -275,5 +359,8 @@ class SyncClient(private val host: String, private val port: Int, private val pi
         const val MOST_ANSWER = 1024 * 1024
         /** The PC gives a tutor run 60 s; the phone waits a little longer for its answer. */
         const val TUTOR_WAIT = 65_000
+        /** The PC gives a live turn 3 minutes; the phone waits a little longer. */
+        const val LIVE_WAIT = 185_000
+        const val MOST_LIVE_AUDIO = 20 * 1024 * 1024
     }
 }

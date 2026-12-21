@@ -27,6 +27,8 @@ import dev.surasura.piyo.play.Verdicts
 import dev.surasura.piyo.record.Keep
 import dev.surasura.piyo.record.ResultsStore
 import dev.surasura.piyo.sync.LinkInfo
+import dev.surasura.piyo.sync.Live
+import dev.surasura.piyo.sync.LiveTurn
 import dev.surasura.piyo.sync.LinkStore
 import dev.surasura.piyo.sync.Linked
 import dev.surasura.piyo.sync.Prepare
@@ -433,6 +435,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 synced = Synced(done.first, done.second.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.title ?: it.id })
                 refreshResults()
+                openAfterSync?.let { id ->
+                    openAfterSync = null
+                    openComing(id)
+                }
             } catch (e: SyncProblem) {
                 if (e.unlinked) unlink()
                 problem = R.string.sync_problem to (e.message ?: "")
@@ -963,6 +969,207 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 jobView = view
                 if (view == null || !view.running) break
                 kotlinx.coroutines.delay(5_000)
+            }
+        }
+    }
+
+    // --- Practice live through the PC (docs/sync.md, /v0/live and a round made now) ---
+
+    /** The live form is open. */
+    var liveOpen by mutableStateOf(false)
+    var liveKind by mutableStateOf("chat")
+        private set
+    var liveSource by mutableStateOf("known")
+        private set
+    var liveWords by mutableIntStateOf(5)
+        private set
+    var liveRole by mutableStateOf("friend")
+        private set
+    var liveProblem by mutableStateOf<String?>(null)
+    /** A round being made now on the PC, as its job's state. */
+    var liveJob by mutableStateOf<JobView?>(null)
+    /** A talked round is open (the chat screen). */
+    var liveTalking by mutableStateOf(false)
+    var liveLines by mutableStateOf<List<ChatLineJson>>(emptyList())
+    /** Waiting for the PC's turn. */
+    var liveWaiting by mutableStateOf(false)
+    /** The PC has closed and saved the round. */
+    var liveEnded by mutableStateOf(false)
+    /** Back was pressed in an open round: "Finish this round?". */
+    var liveAsking by mutableStateOf(false)
+    private var liveSession: String? = null
+    private var liveVoices = mapOf<String, File>()
+    private var liveJobId: String? = null
+    private var liveTalk: kotlinx.coroutines.Job? = null
+    private var livePolling: kotlinx.coroutines.Job? = null
+    /** A pack the PC made now: opened once the next Sync has brought it. */
+    private var openAfterSync: String? = null
+
+    fun openLive() {
+        if (linked == null || playing != null) return
+        liveProblem = null
+        liveOpen = true
+        if (liveJobId != null) pollLive()
+    }
+
+    fun closeLive() {
+        liveOpen = false
+        livePolling?.cancel()
+    }
+
+    fun pickLiveKind(kind: String) {
+        if (kind in Live.KINDS) liveKind = kind
+    }
+
+    fun pickLiveSource(source: String) {
+        if (source in Live.SOURCES) liveSource = source
+    }
+
+    fun pickLiveWords(n: Int) {
+        liveWords = n.coerceIn(1, 20)
+    }
+
+    fun pickLiveRole(role: String) {
+        if (role in Live.ROLES) liveRole = role
+    }
+
+    /** Starts the chosen round: made now as a pack, or talked turn by turn. */
+    fun startLive() {
+        val link = linked ?: return
+        if (liveWaiting || liveJob?.running == true) return
+        val kind = Live.sent(liveKind)
+        val source = liveSource
+        val words = liveWords
+        liveProblem = null
+        if (Live.wayOf(liveKind) == Live.Way.NOW) {
+            viewModelScope.launch {
+                try {
+                    liveJobId = withContext(Dispatchers.IO) {
+                        SyncClient(link.host, link.port, link.pin).prepareNow(link.token, kind, source, words)
+                    }
+                    pollLive()
+                } catch (e: SyncProblem) {
+                    if (e.unlinked) unlink()
+                    liveProblem = e.message
+                }
+            }
+            return
+        }
+        val role = if (Live.hasRole(liveKind)) liveRole else null
+        player.stop()
+        liveOpen = false
+        liveTalking = true
+        liveSession = null
+        liveLines = emptyList()
+        liveVoices = emptyMap()
+        liveEnded = false
+        liveTalk = viewModelScope.launch { liveTurn { it.liveStart(link.token, kind, source, words, role) } }
+    }
+
+    /** What the learner typed in the live round. */
+    fun sayLive(text: String) {
+        val link = linked ?: return
+        val session = liveSession ?: return
+        val line = text.trim()
+        if (liveWaiting || liveEnded || line.isEmpty()) return
+        liveLines = liveLines + ChatLineJson(ChatSession.LEARNER, line)
+        liveTalk = viewModelScope.launch { liveTurn { it.liveSay(link.token, session, line) } }
+    }
+
+    fun hasLiveVoice(text: String): Boolean = text in liveVoices
+
+    fun playLive(text: String) {
+        liveVoices[text]?.let(player::play)
+    }
+
+    /** Back in the live round: asks first while the PC still has it open. */
+    fun backFromLive() {
+        if (liveSession != null && !liveEnded) liveAsking = true else leaveLive(end = false)
+    }
+
+    /** Finish: the PC saves the round. */
+    fun finishLive() = leaveLive(end = true)
+
+    private fun leaveLive(end: Boolean) {
+        val link = linked
+        val session = liveSession
+        liveTalk?.cancel()
+        player.stop()
+        liveAsking = false
+        liveTalking = false
+        liveWaiting = false
+        liveSession = null
+        liveLines = emptyList()
+        liveVoices = emptyMap()
+        liveProblem = null
+        val ended = liveEnded
+        liveEnded = false
+        val cache = File(getApplication<Application>().cacheDir, "live")
+        viewModelScope.launch(Dispatchers.IO) {
+            if (end && !ended && session != null && link != null) {
+                runCatching { SyncClient(link.host, link.port, link.pin).liveEnd(link.token, session) }
+            }
+            cache.deleteRecursively()
+        }
+    }
+
+    /** One turn with the PC: its lines are shown, their voices fetched, the first voiced one played. */
+    private suspend fun liveTurn(call: (SyncClient) -> LiveTurn) {
+        val link = linked ?: return
+        liveWaiting = true
+        liveProblem = null
+        try {
+            val (turn, voices) = withContext(Dispatchers.IO) {
+                val client = SyncClient(link.host, link.port, link.pin)
+                val turn = call(client)
+                val dir = File(getApplication<Application>().cacheDir, "live").apply { mkdirs() }
+                turn to turn.messages.mapNotNull { m ->
+                    val name = m.audio ?: return@mapNotNull null
+                    runCatching { File(dir, "$name.mp3").also { client.liveAudio(link.token, name, it) } }.getOrNull()?.let { m.text to it }
+                }
+            }
+            if (turn.session.isNotEmpty()) liveSession = turn.session
+            liveVoices = liveVoices + voices
+            liveLines = liveLines + turn.messages.map { ChatLineJson(ChatSession.CHARACTER, it.text, via = PC) }
+            voices.firstOrNull()?.let { player.play(it.second) }
+            if (turn.ended) liveEnded = true
+        } catch (e: SyncProblem) {
+            if (e.unlinked) unlink()
+            liveProblem = e.message
+        } finally {
+            liveWaiting = false
+        }
+    }
+
+    /** Follows a round made now; once it is done, Sync brings it and it opens. */
+    private fun pollLive() {
+        val link = linked ?: return
+        val id = liveJobId ?: return
+        livePolling?.cancel()
+        livePolling = viewModelScope.launch {
+            while (liveOpen) {
+                val view = runCatching {
+                    withContext(Dispatchers.IO) { SyncClient(link.host, link.port, link.pin).job(link.token, id) }
+                }.getOrNull()
+                liveJob = view
+                val day = view?.days?.firstOrNull()
+                if (view == null || day == null) {
+                    liveJobId = null
+                    break
+                }
+                if (day.state == "done") {
+                    liveJobId = null
+                    liveJob = null
+                    liveOpen = false
+                    openAfterSync = day.pack
+                    sync()
+                    break
+                }
+                if (!view.running) {
+                    liveJobId = null
+                    break
+                }
+                kotlinx.coroutines.delay(3_000)
             }
         }
     }

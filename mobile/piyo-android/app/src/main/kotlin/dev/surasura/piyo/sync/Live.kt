@@ -1,0 +1,40 @@
+package dev.surasura.piyo.sync
+
+import kotlinx.serialization.Serializable
+
+/** One line of a live round from the PC (docs/sync.md, `/v0/live`): its text, and its voice when it has one. */
+@Serializable
+data class LiveMessage(val text: String, val audio: String? = null)
+
+/** The PC's answer to a live turn; [ended] when the PC has closed and saved the round. */
+@Serializable
+data class LiveTurn(val session: String, val messages: List<LiveMessage> = emptyList(), val ended: Boolean = false)
+
+/** Practice live through the PC: what the form offers, and how each kind is played. */
+object Live {
+    enum class Way {
+        /** Made right away as a one-round pack (it needs voices), then played like any pack. */
+        NOW,
+        /** Talked, turn by turn, with the learner's own Claude Code on the PC. */
+        TALK,
+    }
+
+    /** The kinds the PC makes right away as a pack. */
+    val MADE_NOW = setOf("dictation", "listening", "passage", "reading")
+
+    /** The form's kinds, in its order ("story" is sent as reading). */
+    val KINDS = listOf("story", "chat", "quiz", "produce", "recognize", "cloze", "write", "workout", "review",
+        "dictation", "listening", "passage")
+
+    val SOURCES = listOf("known", "today", "struggling", "soon", "top", "mix")
+
+    val ROLES = listOf("friend", "coworker", "boss", "customer", "senpai", "kohai", "shopkeeper", "teacher", "child")
+
+    /** The kind as the PC names it. */
+    fun sent(kind: String): String = if (kind == "story") "reading" else kind
+
+    fun wayOf(kind: String): Way = if (sent(kind) in MADE_NOW) Way.NOW else Way.TALK
+
+    /** A chat takes a role; the other kinds don't. */
+    fun hasRole(kind: String): Boolean = kind == "chat"
+}

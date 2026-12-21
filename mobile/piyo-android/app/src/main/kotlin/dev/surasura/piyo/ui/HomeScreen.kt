@@ -188,6 +188,7 @@ class LinkState(
     val onSync: () -> Unit,
     val onUnlink: () -> Unit,
     val onPrepare: () -> Unit = {},
+    val onLive: () -> Unit = {},
 )
 
 /** Linked: who to, what the last Sync did, and Sync. Not linked: Link to PC. */
@@ -217,6 +218,7 @@ private fun LinkRow(link: LinkState) {
             modifier = Modifier.clip(BUTTON_SHAPE).clickable(role = Role.Button, onClick = link.onUnlink).padding(10.dp),
         )
     }
+    PiyoButton(stringResource(R.string.live_button), link.onLive, Modifier.fillMaxWidth())
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         PiyoButton(stringResource(R.string.prepare_button), link.onPrepare, Modifier.weight(1f))
         PiyoButton(stringResource(R.string.sync), link.onSync, Modifier.weight(1f), enabled = !link.syncing, main = true)

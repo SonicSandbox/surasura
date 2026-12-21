@@ -156,8 +156,10 @@ fun HelpLine(line: String, content: @Composable RowScope.() -> Unit) {
 
 /** A kind's own name. */
 @Composable
-fun kindName(kind: String): String = stringResource(
-    when (kind) {
+fun kindName(kind: String): String = stringResource(KindNames.of(kind))
+
+object KindNames {
+    fun of(kind: String): Int = when (kind) {
         "quiz" -> R.string.kind_quiz
         "recognize" -> R.string.kind_recognize
         "cloze" -> R.string.kind_cloze
@@ -165,6 +167,12 @@ fun kindName(kind: String): String = stringResource(
         "dictation" -> R.string.kind_dictation
         "reading" -> R.string.kind_reading
         "scene" -> R.string.kind_scene
+        "produce" -> R.string.kind_produce
+        "write" -> R.string.kind_write
+        "story" -> R.string.kind_story
+        "chat" -> R.string.kind_chat
+        "workout" -> R.string.kind_workout
+        "listening" -> R.string.kind_listening
         else -> R.string.kind_passage
-    },
-)
+    }
+}

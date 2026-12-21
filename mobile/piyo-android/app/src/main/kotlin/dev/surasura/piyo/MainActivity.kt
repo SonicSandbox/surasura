@@ -29,6 +29,10 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.IntentCompat
 import dev.surasura.piyo.ui.HomeScreen
 import dev.surasura.piyo.ui.LinkAsk
+import dev.surasura.piyo.ui.LiveAsk
+import dev.surasura.piyo.ui.LiveScreen
+import dev.surasura.piyo.ui.LiveState
+import dev.surasura.piyo.ui.kindName
 import dev.surasura.piyo.ui.LinkState
 import dev.surasura.piyo.ui.PrepareScreen
 import dev.surasura.piyo.ui.PrepareState
@@ -94,6 +98,7 @@ class MainActivity : ComponentActivity() {
                                 onSync = model::sync,
                                 onUnlink = model::unlink,
                                 onPrepare = model::openPrepare,
+                                onLive = model::openLive,
                             ),
                             onOpen = { pick.launch(arrayOf("*/*")) },
                             onShare = ::share,
@@ -122,6 +127,50 @@ class MainActivity : ComponentActivity() {
                             onSync = { model.closePrepare(); model.sync() },
                             onClose = model::closePrepare,
                         ))
+                    }
+                    if (model.liveOpen) {
+                        BackHandler { model.closeLive() }
+                        LiveScreen(LiveState(
+                            kind = model.liveKind,
+                            source = model.liveSource,
+                            words = model.liveWords,
+                            role = model.liveRole,
+                            job = model.liveJob,
+                            problem = model.liveProblem,
+                            onKind = model::pickLiveKind,
+                            onSource = model::pickLiveSource,
+                            onWords = model::pickLiveWords,
+                            onRole = model::pickLiveRole,
+                            onStart = model::startLive,
+                            onClose = model::closeLive,
+                        ))
+                    }
+                    if (model.liveTalking) {
+                        BackHandler { model.backFromLive() }
+                        ChatScreen(ChatState(
+                            name = "",
+                            language = model.pack?.language ?: "ja",
+                            opening = null,
+                            lines = model.liveLines,
+                            coming = if (model.liveWaiting) "" else null,
+                            canSend = !model.liveEnded,
+                            problem = null,
+                            voice = true,
+                            model = model.tutor.model,
+                            onPc = model.liveWaiting,
+                            pcFirst = true,
+                            onSend = model::sayLive,
+                            onSay = model::playLive,
+                            onLeave = model::finishLive,
+                            canPlay = { model.hasLiveVoice(it.text) },
+                            title = stringResource(R.string.live_chat_title, kindName(model.liveKind)),
+                            leave = R.string.live_finish,
+                            note = model.liveProblem ?: if (model.liveEnded) stringResource(R.string.live_saved) else null,
+                        ))
+                        if (model.liveAsking) {
+                            BackHandler { model.liveAsking = false }
+                            LiveAsk(model::finishLive) { model.liveAsking = false }
+                        }
                     }
                     if (model.linking) {
                         BackHandler { model.linking = false }

@@ -67,6 +67,14 @@ class ChatState(
     val onSend: (String) -> Unit,
     val onSay: (String) -> Unit,
     val onLeave: () -> Unit,
+    /** A reply line has a ▶ (live rounds: only lines the PC voiced). */
+    val canPlay: (ChatLineJson) -> Boolean = { true },
+    /** The bar's title in place of "Talking with <name>". */
+    val title: String? = null,
+    /** The leave button's word. */
+    val leave: Int = R.string.done,
+    /** A plain note under the lines (a live round's problem, or that it is saved). */
+    val note: String? = null,
 )
 
 /** Keep talking: typed lines, the character's replies read aloud, Send only by its button. */
@@ -78,7 +86,7 @@ fun ChatScreen(state: ChatState) {
     LaunchedEffect(count, state.coming) { if (count > 0) list.animateScrollToItem(count - 1) }
     Column(Modifier.fillMaxSize().background(PiyoTokens.bg).pointerInput(Unit) { detectTapGestures { } }.imePadding()) {
         Bar {
-            Text(stringResource(R.string.chat_title, state.name), color = PiyoTokens.ink, fontSize = 18.sp,
+            Text(state.title ?: stringResource(R.string.chat_title, state.name), color = PiyoTokens.ink, fontSize = 18.sp,
                 modifier = Modifier.weight(1f))
             val replies = state.lines.filter { it.who == ChatSession.CHARACTER }
             AiMark(state.model, pc = if (replies.isEmpty()) state.pcFirst else replies.all { it.via == "pc" })
@@ -101,6 +109,7 @@ fun ChatScreen(state: ChatState) {
             }
             if (state.pcFailed) item { Text(stringResource(R.string.tutor_pc_failed), color = PiyoTokens.warn, fontSize = 14.sp) }
             state.problem?.let { item { Text(stringResource(it.text), color = PiyoTokens.warn, fontSize = 14.sp) } }
+            state.note?.let { item { Text(it, color = PiyoTokens.inkDim, fontSize = 14.sp, lineHeight = 20.sp) } }
         }
         Column(Modifier.fillMaxWidth().background(PiyoTokens.frame).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (state.canSend) {
@@ -122,12 +131,12 @@ fun ChatScreen(state: ChatState) {
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PiyoButton(stringResource(R.string.done), state.onLeave, Modifier.weight(1f))
+                    PiyoButton(stringResource(state.leave), state.onLeave, Modifier.weight(1f))
                     PiyoButton(stringResource(R.string.chat_send), { state.onSend(text); text = "" }, Modifier.weight(1f),
                         enabled = text.isNotBlank() && state.coming == null, main = true)
                 }
             } else {
-                PiyoButton(stringResource(R.string.done), state.onLeave, Modifier.fillMaxWidth(), main = true)
+                PiyoButton(stringResource(state.leave), state.onLeave, Modifier.fillMaxWidth(), main = true)
             }
         }
     }
@@ -138,7 +147,7 @@ private fun ChatLine(line: ChatLineJson, state: ChatState, playable: Boolean = t
     val mine = line.who == ChatSession.LEARNER
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
         verticalAlignment = Alignment.Top) {
-        if (!mine && playable && state.voice == true) {
+        if (!mine && playable && state.voice == true && state.canPlay(line)) {
             val play = stringResource(R.string.chat_play)
             Box(
                 Modifier

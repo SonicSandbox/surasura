@@ -35,6 +35,22 @@ object PackSync {
         return infos.filter { (it.date != null || it == newestUndated) && it.id != playing &&
             !it.sha256.equals(kept(it.id) ?: "", ignoreCase = true) }
     }
+
+    /** What a fetch brought, and what stopped it (null: it got everything). */
+    class Fetched<T>(val got: List<T>, val problem: Exception?)
+
+    /** Fetches [infos] one by one until one fails: those that came before it are kept. */
+    fun <T> fetchEach(infos: List<PackInfo>, fetch: (PackInfo) -> T): Fetched<T> {
+        val got = mutableListOf<T>()
+        for (info in infos) {
+            try {
+                got += fetch(info)
+            } catch (e: Exception) {
+                return Fetched(got, e)
+            }
+        }
+        return Fetched(got, null)
+    }
 }
 
 @Serializable

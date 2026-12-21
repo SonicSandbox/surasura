@@ -13,6 +13,18 @@ class PackSyncTest {
     }
 
     @Test
+    fun aFetchThatStopsPartwayKeepsWhatCame() {
+        val infos = listOf(PackInfo("a", 10, "s1"), PackInfo("b", 10, "s2"), PackInfo("c", 10, "s3"))
+        val lost = SyncProblem("lost")
+        val stopped = PackSync.fetchEach(infos) { if (it.id == "b") throw lost else it.id }
+        assertEquals(listOf("a"), stopped.got)
+        assertEquals(lost, stopped.problem)
+        val whole = PackSync.fetchEach(infos) { it.id }
+        assertEquals(listOf("a", "b", "c"), whole.got)
+        assertEquals(null, whole.problem)
+    }
+
+    @Test
     fun ofThePacksWithoutADateOnlyTheNewestIsFetched() {
         // hand-built packs: the newest becomes current on the phone; older ones would only be fetched to be pruned
         val infos = listOf(PackInfo("2026-12-20-2", 10, "s2"), PackInfo("2026-12-20-10", 10, "s10"),

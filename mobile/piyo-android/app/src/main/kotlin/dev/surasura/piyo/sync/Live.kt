@@ -1,6 +1,7 @@
 package dev.surasura.piyo.sync
 
 import kotlinx.serialization.Serializable
+import java.io.File
 
 /** One line of a live round from the PC (docs/sync.md, `/v0/live`): its text, and its voice when it has one. */
 @Serializable
@@ -41,4 +42,20 @@ object Live {
 
     /** A chat takes a role; the other kinds don't. */
     fun hasRole(kind: String): Boolean = kind == "chat"
+}
+
+/** The fetched voices of live rounds under [root], a folder for each round, so closing one never touches the next. */
+class LiveVoices(private val root: File) {
+    private var rounds = 0
+
+    /** A new round's folder; the first one clears what an earlier run of the app left. */
+    fun open(): File {
+        if (rounds == 0) root.deleteRecursively()
+        rounds++
+        return File(root, "$rounds").apply { mkdirs() }
+    }
+
+    fun close(round: File) {
+        round.deleteRecursively()
+    }
 }

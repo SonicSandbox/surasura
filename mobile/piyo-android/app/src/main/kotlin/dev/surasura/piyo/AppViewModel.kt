@@ -29,6 +29,7 @@ import dev.surasura.piyo.record.ResultsStore
 import dev.surasura.piyo.sync.LinkInfo
 import dev.surasura.piyo.sync.Live
 import dev.surasura.piyo.sync.LiveTurn
+import dev.surasura.piyo.sync.LiveVoices
 import dev.surasura.piyo.sync.LinkStore
 import dev.surasura.piyo.sync.Linked
 import dev.surasura.piyo.sync.Prepare
@@ -56,6 +57,7 @@ import dev.surasura.piyo.tutor.TutorClient
 import dev.surasura.piyo.pack.ankiDay
 import dev.surasura.piyo.pack.HomeDay
 import dev.surasura.piyo.sync.PackSync
+import dev.surasura.piyo.sync.JobDay
 import dev.surasura.piyo.sync.JobView
 import dev.surasura.piyo.sync.Preview
 import dev.surasura.piyo.tutor.HintGuard
@@ -379,7 +381,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * Results to the PC, then the PC's newest pack when it differs from the one here (docs/sync.md). Never during a
      * round. A pack that doesn't read leaves the current one in place.
      */
-    fun sync() {
+    fun sync() = sync(open = null)
+
+    /** Sync, then opens the pack [open] when this Sync leaves it here. */
+    private fun sync(open: String?) {
         val link = linked ?: return
         if (playing != null || busy || syncing) return
         syncing = true
@@ -400,45 +405,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         }
                     }
                     val incoming = File(getApplication<Application>().cacheDir, "sync.piyo")
-                    val fetched = mutableListOf<Pack>()
                     val listed = client.packs(link.token)
-                    if (listed != null) {
-                        // Every pack the PC has that isn't here as it is there (docs/sync.md, /v0/packs).
-                        for (info in PackSync.toFetch(listed, packs::sha256, playing = null)) {
-                            try {
-                                client.fetchPack(link.token, info, incoming)
-                                // a pack built by hand is opened as before; a day's pack waits for its day
-                                fetched += incoming.inputStream().use {
-                                    packs.install(it, makeCurrent = info.date == null, sha256 = info.sha256)
-                                }
-                            } finally {
-                                incoming.delete()
+                    // Every pack the PC has that isn't here as it is there (docs/sync.md, /v0/packs); an older PC: its
+                    // newest pack only, as before.
+                    val wanted = if (listed != null) PackSync.toFetch(listed, packs::sha256, playing = null)
+                        else listOfNotNull(client.latestPack(link.token)?.takeIf { it.id != pack?.id })
+                    sent to PackSync.fetchEach(wanted) { info ->
+                        try {
+                            client.fetchPack(link.token, info, incoming)
+                            // a pack built by hand is opened as before; a day's pack waits for its day
+                            incoming.inputStream().use {
+                                if (listed == null) packs.install(it)
+                                else packs.install(it, makeCurrent = info.date == null, sha256 = info.sha256)
                             }
-                        }
-                    } else {
-                        // An older PC: its newest pack only, as before.
-                        val latest = client.latestPack(link.token)
-                        if (latest != null && latest.id != pack?.id) {
-                            try {
-                                client.fetchPack(link.token, latest, incoming)
-                                fetched += incoming.inputStream().use { packs.install(it) }
-                            } finally {
-                                incoming.delete()
-                            }
+                        } finally {
+                            incoming.delete()
                         }
                     }
-                    sent to fetched.toList()
                 }
-                if (done.second.isNotEmpty()) {
+                val got = done.second.got
+                if (got.isNotEmpty()) {
                     playing = null
                     choosePack()
                 }
-                synced = Synced(done.first, done.second.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.title ?: it.id })
                 refreshResults()
-                openAfterSync?.let { id ->
-                    openAfterSync = null
-                    openComing(id)
-                }
+                done.second.problem?.let { throw it }        // what came before it is already on Home
+                synced = Synced(done.first, got.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.title ?: it.id })
+                open?.let(::openComing)
             } catch (e: SyncProblem) {
                 if (e.unlinked) unlink()
                 problem = R.string.sync_problem to (e.message ?: "")
@@ -866,16 +859,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var doneDays by mutableStateOf<List<String>>(emptyList())
         private set
 
-    /** Reads [doneDays], then the preview of the days after them. */
+    /** The PC's job as the screen shows it. */
+    val prepareJob: JobView? get() = Prepare.shown(jobView, doneDays, ankiDay(LocalDateTime.now()).toString())
+    private var readingDone: Job? = null
+    /** [doneDays] is read from the PC too: only then is it known which day comes next. */
+    private var doneKnown = false
+
+    /** Reads [doneDays], then the preview of the days after them; no old preview can be ordered meanwhile. */
     private fun loadDone() {
         val link = linked ?: return
-        viewModelScope.launch {
+        previewing?.cancel()
+        preview = null
+        doneKnown = false
+        readingDone?.cancel()
+        readingDone = viewModelScope.launch {
             val today = ankiDay(LocalDateTime.now()).toString()
             val here = withContext(Dispatchers.IO) { runCatching { packs.all().mapNotNull { it.date } }.getOrDefault(emptyList()) }
-            val there = withContext(Dispatchers.IO) {
-                runCatching { SyncClient(link.host, link.port, link.pin).packs(link.token)?.mapNotNull { it.date } }.getOrNull()
-            } ?: emptyList()
+            val there = try {
+                withContext(Dispatchers.IO) { SyncClient(link.host, link.port, link.pin).packs(link.token) }
+                    ?.mapNotNull { it.date } ?: emptyList()
+            } catch (e: SyncProblem) {
+                // without the PC's list a day it already made could be ordered again
+                if (e.unlinked) unlink()
+                prepareProblem = e.message
+                return@launch
+            }
             doneDays = (here + there).filter { it >= today }.distinct().sorted()
+            doneKnown = true
             loadPreview()
         }
     }
@@ -883,6 +893,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun closePrepare() {
         preparing = false
         previewing?.cancel()
+        readingDone?.cancel()
         polling?.cancel()
     }
 
@@ -902,6 +913,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val link = linked ?: return
         previewing?.cancel()
         preview = null
+        if (!doneKnown) {                                     // loadDone comes back here once it has the days
+            if (readingDone?.isActive != true) loadDone()
+            return
+        }
         val days = prepareDays
         val start = prepareStart()
         previewing = viewModelScope.launch {
@@ -918,7 +933,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Asks the PC to prepare the chosen days; their states come every 5 s while the screen is open. */
     fun startPrepare() {
         val link = linked ?: return
-        if (jobView?.running == true) return
+        if (jobView?.running == true || preview == null) return
         val days = prepareDays
         val start = prepareStart()
         viewModelScope.launch {
@@ -962,14 +977,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val id = jobId ?: return
         polling?.cancel()
         polling = viewModelScope.launch {
-            while (preparing) {
-                val view = runCatching {
-                    withContext(Dispatchers.IO) { SyncClient(link.host, link.port, link.pin).job(link.token, id) }
-                }.getOrNull()
+            Prepare.follow(5_000, open = { preparing }, ask = {
+                withContext(Dispatchers.IO) { SyncClient(link.host, link.port, link.pin).job(link.token, id) }
+            }, onProblem = {
+                if (it?.unlinked == true) unlink()
+                prepareProblem = it?.message
+            }) { view ->
                 if (Prepare.justEnded(jobView, view)) loadDone()
                 jobView = view
-                if (view == null || !view.running) break
-                kotlinx.coroutines.delay(5_000)
+                view?.running == true
             }
         }
     }
@@ -1006,8 +1022,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var liveJobId: String? = null
     private var liveTalk: kotlinx.coroutines.Job? = null
     private var livePolling: kotlinx.coroutines.Job? = null
-    /** A pack the PC made now: opened once the next Sync has brought it. */
-    private var openAfterSync: String? = null
+    private val liveCache = LiveVoices(File(app.cacheDir, "live"))
+    /** The open live round's folder of voices; a turn of a round left since belongs to another. */
+    private var liveDir: File? = null
 
     fun openLive() {
         if (linked == null || playing != null) return
@@ -1068,6 +1085,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         liveLines = emptyList()
         liveVoices = emptyMap()
         liveEnded = false
+        liveDir = liveCache.open()
         liveTalk = viewModelScope.launch { liveTurn { it.liveStart(link.token, kind, source, words, role, model) } }
     }
 
@@ -1113,25 +1131,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         liveProblem = null
         val ended = liveEnded
         liveEnded = false
-        val cache = File(getApplication<Application>().cacheDir, "live")
+        val voices = liveDir
+        liveDir = null
         viewModelScope.launch(Dispatchers.IO) {
             if (end && !ended && session != null && link != null) {
                 runCatching { SyncClient(link.host, link.port, link.pin).liveEnd(link.token, session) }
             }
-            cache.deleteRecursively()
+            voices?.let(liveCache::close)
         }
     }
 
     /** One turn with the PC: its lines are shown, their voices fetched and played in order. */
     private suspend fun liveTurn(call: (SyncClient) -> LiveTurn) {
         val link = linked ?: return
+        val dir = liveDir ?: return
         liveWaiting = true
         liveProblem = null
         try {
             val (turn, voices) = withContext(Dispatchers.IO) {
                 val client = SyncClient(link.host, link.port, link.pin)
                 val turn = call(client)
-                val dir = File(getApplication<Application>().cacheDir, "live").apply { mkdirs() }
                 turn to turn.messages.mapNotNull { m ->
                     val name = m.audio ?: return@mapNotNull null
                     runCatching { File(dir, "$name.mp3").also { client.liveAudio(link.token, name, it) } }.getOrNull()?.let { m.text to it }
@@ -1146,7 +1165,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (e.unlinked) unlink()
             liveProblem = e.message
         } finally {
-            liveWaiting = false
+            if (liveDir === dir) liveWaiting = false         // not when a new round has begun since
         }
     }
 
@@ -1156,29 +1175,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val id = liveJobId ?: return
         livePolling?.cancel()
         livePolling = viewModelScope.launch {
-            while (liveOpen) {
-                val view = runCatching {
-                    withContext(Dispatchers.IO) { SyncClient(link.host, link.port, link.pin).job(link.token, id) }
-                }.getOrNull()
+            var made: JobDay? = null
+            Prepare.follow(3_000, open = { liveOpen }, ask = {
+                withContext(Dispatchers.IO) { SyncClient(link.host, link.port, link.pin).job(link.token, id) }
+            }, onProblem = {
+                if (it?.unlinked == true) unlink()
+                liveProblem = it?.message
+            }) { view ->
                 liveJob = view
-                val day = view?.days?.firstOrNull()
-                if (view == null || day == null) {
-                    liveJobId = null
-                    break
-                }
-                if (day.state == "done") {
-                    liveJobId = null
-                    liveJob = null
-                    liveOpen = false
-                    openAfterSync = day.pack
-                    sync()
-                    break
-                }
-                if (!view.running) {
-                    liveJobId = null
-                    break
-                }
-                kotlinx.coroutines.delay(3_000)
+                made = view?.days?.firstOrNull()?.takeIf { it.state == "done" }
+                (view?.running == true).also { if (!it) liveJobId = null }
+            }
+            made?.let { day ->
+                liveJob = null
+                liveOpen = false
+                while (syncing) kotlinx.coroutines.delay(200)   // a Sync already going may have missed it
+                sync(open = day.pack)
             }
         }
     }

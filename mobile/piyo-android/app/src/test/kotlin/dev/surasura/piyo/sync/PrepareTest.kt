@@ -1,11 +1,62 @@
 package dev.surasura.piyo.sync
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import java.time.LocalDate
 
 class PrepareTest {
+    @Test
+    fun aFailedDayWithAPackIsDone() {
+        val job = JobView(listOf(JobDay("2026-12-26", "failed", why = "missing: s1"), JobDay("2026-12-27", "failed", why = "Anki")))
+        val shown = Prepare.shown(job, listOf("2026-12-26"), "2026-12-25")!!
+        assertEquals(listOf("done", "failed"), shown.days.map { it.state })
+        assertEquals(listOf(null, "Anki"), shown.days.map { it.why })
+    }
+
+    @Test
+    fun aFailedDayThatHasPassedIsNotShown() {
+        val job = JobView(listOf(JobDay("2026-12-26", "failed"), JobDay("2026-12-27", "done")))
+        assertEquals(listOf("2026-12-27"), Prepare.shown(job, emptyList(), "2026-12-27")!!.days.map { it.date })
+        assertNull(Prepare.shown(JobView(listOf(JobDay("2026-12-26", "failed"))), emptyList(), "2026-12-27"))
+        assertNull(Prepare.shown(null, emptyList(), "2026-12-27"))
+    }
+
+    /** Follows answers in turn (null: the PC forgot the job); -> the views and problems it told. */
+    private fun follow(vararg answers: Any?): Pair<List<JobView?>, List<String?>> {
+        val left = ArrayDeque(answers.toList())
+        val views = mutableListOf<JobView?>()
+        val problems = mutableListOf<String?>()
+        runBlocking {
+            Prepare.follow(pauseMs = 0, open = { left.isNotEmpty() }, ask = {
+                when (val a = left.removeFirst()) {
+                    is SyncProblem -> throw a
+                    else -> a as JobView?
+                }
+            }, onProblem = { problems += it?.message }) { views += it; it?.running == true }
+        }
+        return views to problems
+    }
+
+    private val underway = JobView(listOf(JobDay("2026-12-28", "writing")))
+    private val finished = JobView(listOf(JobDay("2026-12-28", "done")))
+
+    @Test
+    fun aMissedPollKeepsTheJob() =
+        assertEquals(listOf(underway, finished) to emptyList<String?>(), follow(underway, SyncProblem("away"), finished))
+
+    @Test
+    fun aPcThatStaysAwayIsSaidAndStillFollowed() =
+        assertEquals(listOf(underway, finished) to listOf("away", null),
+            follow(underway, SyncProblem("away"), SyncProblem("away"), SyncProblem("away"), finished))
+
+    @Test
+    fun aForgottenJobAndAnUnlinkedPhoneEndIt() {
+        assertEquals(listOf(null) to emptyList<String?>(), follow(null, finished))
+        assertEquals(emptyList<JobView?>() to listOf("gone"), follow(SyncProblem("gone", unlinked = true), finished))
+    }
+
     @Test
     fun aJobThatJustEndedRefreshesTheDoneDays() {
         val running = JobView(listOf(JobDay("2026-12-28", "writing")))

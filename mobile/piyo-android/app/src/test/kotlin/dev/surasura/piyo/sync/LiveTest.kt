@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.security.KeyStore
 import java.security.cert.X509Certificate
 import javax.net.ssl.KeyManagerFactory
@@ -13,6 +14,20 @@ import javax.net.ssl.SSLServerSocket
 import kotlin.concurrent.thread
 
 class LiveTest {
+    @Test
+    fun closingARoundLeavesTheNextRoundsVoices() {
+        val root = File(java.nio.file.Files.createTempDirectory("live").toFile(), "live")
+        File(root, "left").mkdirs()
+        val voices = LiveVoices(root)
+        val first = voices.open()
+        val second = voices.open()
+        File(second, "a.mp3").writeText("x")
+        voices.close(first)
+        assertEquals(listOf(second.name), root.list()!!.toList())
+        assertTrue(File(second, "a.mp3").isFile)
+        root.parentFile!!.deleteRecursively()
+    }
+
     @Test
     fun theLinePlayingIsTheLastWithItsText() {
         val lines = listOf(ChatLineJson("me", "やあ"), ChatLineJson("them", "うん"), ChatLineJson("them", "やあ"))

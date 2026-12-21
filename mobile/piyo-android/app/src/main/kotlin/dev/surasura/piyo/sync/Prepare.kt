@@ -1,5 +1,6 @@
 package dev.surasura.piyo.sync
 
+import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.time.LocalDate
@@ -22,6 +23,40 @@ data class JobView(val days: List<JobDay>) {
 }
 
 object Prepare {
+    /** Polls missed in a row before the learner is told. */
+    private const val MISSES = 3
+
+    /**
+     * The job as the screen shows it: a failed day that has a pack after all ([done]) is done, and one before [today]
+     * is left out. Null when nothing is left to show.
+     */
+    fun shown(job: JobView?, done: Collection<String>, today: String): JobView? = job?.days
+        ?.map { if (it.state == "failed" && it.date in done) it.copy(state = "done", why = null) else it }
+        ?.filterNot { it.state == "failed" && it.date < today }
+        ?.takeIf { it.isNotEmpty() }?.let(::JobView)
+
+    /**
+     * Follows a job on the PC while [open], asking every [pauseMs], until [onView] answers false. A poll that fails
+     * changes nothing; after [MISSES] in a row [onProblem] hears why (and null once the PC answers again).
+     */
+    suspend fun follow(pauseMs: Long, open: () -> Boolean, ask: suspend () -> JobView?,
+                       onProblem: (SyncProblem?) -> Unit, onView: (JobView?) -> Boolean) {
+        var missed = 0
+        while (open()) {
+            try {
+                val view = ask()
+                if (missed >= MISSES) onProblem(null)
+                missed = 0
+                if (!onView(view)) return
+            } catch (e: SyncProblem) {
+                missed++
+                if (e.unlinked || missed == MISSES) onProblem(e)
+                if (e.unlinked) return
+            }
+            delay(pauseMs)
+        }
+    }
+
     /** The job was running and now isn't: its days are made, so the screen reads the days done again. */
     fun justEnded(before: JobView?, now: JobView?): Boolean = before?.running == true && now != null && !now.running
 

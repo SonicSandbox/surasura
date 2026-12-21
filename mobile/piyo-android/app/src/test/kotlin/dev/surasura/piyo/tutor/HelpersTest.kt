@@ -36,6 +36,13 @@ class HelpersTest {
     @Test fun aChoiceMissGetsOnlyWhy() =
         assertEquals(setOf(Helpers.WHY), Helpers.shown(choice, Step.SHOWN, false, null, true))
 
+    @Test fun aFreeAnswerGetsWhyOnlyOnceItIsMarked() {
+        val free = Item.Free("待つ", "Translate: 駅で友達を待っていた。", "I was waiting for a friend at the station.", null,
+            null, null, Labels())
+        assertEquals(emptySet<String>(), Helpers.shown(free, Step.SHOWN, false, "I waited.", true, awaitingMark = true))
+        assertEquals(setOf(Helpers.WHY), Helpers.shown(free, Step.SHOWN, false, "I waited.", true))
+    }
+
     @Test fun aRightAnswerGetsNothing() =
         assertEquals(emptySet<String>(), Helpers.shown(director, Step.SHOWN, true, "院長", true))
 

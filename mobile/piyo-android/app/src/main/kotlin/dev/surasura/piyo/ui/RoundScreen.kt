@@ -172,7 +172,8 @@ private fun RoundBody(now: AppViewModel.Playing, language: String, view: RoundPl
             }
             tutor?.let { t ->
                 val item = round.items[view.index]
-                val helpers = Helpers.shown(item, view.step, view.rightInTheEnd, view.lastTyped, ready = true)
+                val helpers = Helpers.shown(item, view.step, view.rightInTheEnd, view.lastTyped, ready = true,
+                    awaitingMark = view.awaitingMark)
                 val help = t.help?.takeIf { it.index == view.index }
                 HelperButtons(helpers, help?.busy == true, t.onWhy, t.onJudge, t.onHint)
                 help?.let { HelpCard(it, t.model) }

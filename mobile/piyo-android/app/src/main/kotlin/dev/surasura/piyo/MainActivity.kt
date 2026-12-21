@@ -116,7 +116,7 @@ class MainActivity : ComponentActivity() {
                             days = model.prepareDays,
                             today = model.prepareToday,
                             preview = model.preview,
-                            job = model.jobView,
+                            job = model.prepareJob,
                             problem = model.prepareProblem,
                             onDays = model::pickDays,
                             onToday = model::pickStart,

@@ -74,10 +74,11 @@ import dev.surasura.piyo.play.SecondHint
 @Composable
 fun RoundScreen(now: AppViewModel.Playing, language: String, view: RoundPlay.View, kept: Boolean?, cheering: Cheering,
                 onChoose: (Int) -> Unit, onType: (String) -> Unit, onSaid: () -> Unit, onTryAgain: () -> Unit, onNext: () -> Unit,
-                onPlay: (String?) -> Unit, onClose: () -> Unit, tutor: TutorHelp? = null) {
+                onPlay: (String?) -> Unit, onClose: () -> Unit, onFree: (String) -> Unit, onMark: (Boolean) -> Unit,
+                tutor: TutorHelp? = null) {
     Buzz(cheering.cheer, cheering.count)
     CompositionLocalProvider(LocalCheering provides cheering) {
-        RoundBody(now, language, view, kept, Actions(onChoose, onType, onSaid, onTryAgain, onNext, onPlay, onClose), tutor)
+        RoundBody(now, language, view, kept, Actions(onChoose, onType, onSaid, onTryAgain, onNext, onPlay, onClose, onFree, onMark), tutor)
     }
 }
 
@@ -91,7 +92,8 @@ data class Cheering(val cheer: Cheer?, val count: Int, val badges: List<Badge>)
 private val LocalCheering = compositionLocalOf { Cheering(null, 0, emptyList()) }
 
 private class Actions(val onChoose: (Int) -> Unit, val onType: (String) -> Unit, val onSaid: () -> Unit, val onTryAgain: () -> Unit,
-                      val onNext: () -> Unit, val onPlay: (String?) -> Unit, val onClose: () -> Unit)
+                      val onNext: () -> Unit, val onPlay: (String?) -> Unit, val onClose: () -> Unit,
+                      val onFree: (String) -> Unit, val onMark: (Boolean) -> Unit)
 
 @Composable
 private fun RoundBody(now: AppViewModel.Playing, language: String, view: RoundPlay.View, kept: Boolean?, actions: Actions,
@@ -122,10 +124,26 @@ private fun RoundBody(now: AppViewModel.Playing, language: String, view: RoundPl
             RoundEnd(view, round.items.size, round.kind == "scene", kept, LocalCheering.current.badges, onClose)
             return@Column
         }
+        // A round with a text (a reading round's story) opens on it; the questions follow, and it can be read again.
+        var reading by rememberSaveable(round.roundId) { mutableStateOf(round.text != null) }
+        val story = round.text
+        if (reading && story != null) {
+            Column(
+                Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Slab { Text(story, color = PiyoTokens.ink, fontSize = 22.sp, lineHeight = 36.sp) }
+                round.textAudio?.let { PiyoButton(stringResource(R.string.replay), { onPlay(it) }, Modifier.fillMaxWidth()) }
+            }
+            PiyoButton(stringResource(R.string.start_questions), { reading = false },
+                Modifier.fillMaxWidth().background(PiyoTokens.frame).padding(16.dp), main = true)
+            return@Column
+        }
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            if (story != null) PiyoButton(stringResource(R.string.read_story), { reading = true })
             if (now.practiceOnly) StateWord(stringResource(R.string.practice_only), PiyoTokens.inkDim)
             val who = round.speaker?.let { it.name ?: it.role }
             when {
@@ -148,6 +166,7 @@ private fun RoundBody(now: AppViewModel.Playing, language: String, view: RoundPl
                         is Item.Cloze -> TypedItem(item, shown, language, actions.onType, onPlay)
                         is Item.Dictation -> TypedItem(item, shown, language, actions.onType, onPlay)
                         is Item.Scene -> SceneItem(item, shown, who, actions.onSaid, onPlay)
+                        is Item.Free -> FreeItem(item, shown, language, actions.onFree, onPlay)
                     }
                 }
             }
@@ -158,8 +177,16 @@ private fun RoundBody(now: AppViewModel.Playing, language: String, view: RoundPl
                 HelperButtons(helpers, help?.busy == true, t.onWhy, t.onJudge, t.onHint)
                 help?.let { HelpCard(it, t.model) }
             }
+            val item = round.items[view.index]
+            if (item is Item.Free && FreeJudge.selfMark(view.awaitingMark, tutor?.help?.takeIf { it.index == view.index })) {
+                Text(stringResource(R.string.self_mark), color = PiyoTokens.inkDim, fontSize = 15.sp, lineHeight = 22.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PiyoButton(stringResource(R.string.self_had_it), { actions.onMark(true) }, Modifier.weight(1f), main = true)
+                    PiyoButton(stringResource(R.string.self_not_yet), { actions.onMark(false) }, Modifier.weight(1f))
+                }
+            }
         }
-        if (view.step == RoundPlay.Step.SHOWN) {
+        if (view.step == RoundPlay.Step.SHOWN && !view.awaitingMark) {
             if (tutor != null && round.items[view.index] is Item.Scene && view.index == round.items.lastIndex) {
                 PiyoButton(stringResource(R.string.chat_start, round.speaker?.name ?: round.speaker?.role ?: ""),
                     tutor.onChat, Modifier.fillMaxWidth().background(PiyoTokens.frame).padding(start = 16.dp, end = 16.dp, top = 16.dp))
@@ -299,7 +326,7 @@ private fun TypedItem(item: Item, play: RoundPlay.View, language: String, onType
                 }
             }
         }
-        is Item.Choice, is Item.Scene -> Unit
+        is Item.Choice, is Item.Scene, is Item.Free -> Unit
     }
     Verdict(play)
     HintWell(item, play)
@@ -336,6 +363,51 @@ private fun TypedItem(item: Item, play: RoundPlay.View, language: String, onType
         LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     }
     Translation(item, play)
+}
+
+/** A free answer: the task, a field for several lines, ✓ Check; then the model answer, while it is judged. */
+@Composable
+private fun FreeItem(item: Item.Free, play: RoundPlay.View, language: String, onFree: (String) -> Unit, onPlay: (String?) -> Unit) {
+    var text by rememberSaveable { mutableStateOf("") }
+    val shown = play.step == RoundPlay.Step.SHOWN
+    Slab { Text(item.prompt, color = PiyoTokens.ink, fontSize = 20.sp, lineHeight = 30.sp) }
+    if (!shown) {
+        item.hint?.let { hint ->
+            Well {
+                Text(stringResource(R.string.hint), color = PiyoTokens.accent, fontSize = 13.sp)
+                Text(hint, color = PiyoTokens.ink, fontSize = 16.sp, lineHeight = 24.sp)
+            }
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .background(PiyoTokens.cut, BUTTON_SHAPE)
+                .border(1.dp, PiyoTokens.lineHi, BUTTON_SHAPE)
+                .padding(16.dp),
+        ) {
+            if (text.isEmpty()) Text(stringResource(R.string.type_answer), color = PiyoTokens.inkFaint, fontSize = 20.sp)
+            BasicTextField(
+                value = text,
+                onValueChange = { text = it },
+                textStyle = TextStyle(color = PiyoTokens.ink, fontSize = 20.sp, lineHeight = 30.sp),
+                cursorBrush = SolidColor(PiyoTokens.accent),
+                keyboardOptions = KeyboardOptions(hintLocales = LocaleList(language)),
+                minLines = 2,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        PiyoButton(stringResource(R.string.check), { if (text.isNotBlank()) onFree(text.trim()) }, Modifier.fillMaxWidth(),
+            enabled = text.isNotBlank(), main = true)
+    } else {
+        if (!play.awaitingMark) Verdict(play)
+        Text(play.lastTyped ?: "", color = PiyoTokens.ink, fontSize = 18.sp, lineHeight = 28.sp)
+        Well {
+            Text(stringResource(R.string.example_answer), color = PiyoTokens.accent, fontSize = 13.sp)
+            Text(item.example, color = PiyoTokens.ink, fontSize = 18.sp, lineHeight = 28.sp)
+        }
+        item.audio?.let { PiyoButton(stringResource(R.string.replay), { onPlay(it) }) }
+        Translation(item, play)
+    }
 }
 
 /**

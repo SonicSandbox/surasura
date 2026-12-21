@@ -17,11 +17,13 @@ import dev.surasura.piyo.pack.Pack
 import dev.surasura.piyo.pack.PackProblem
 import dev.surasura.piyo.pack.PackStore
 import dev.surasura.piyo.pack.Round
+import dev.surasura.piyo.play.AttemptResult
 import dev.surasura.piyo.play.Badge
 import dev.surasura.piyo.play.Badges
 import dev.surasura.piyo.play.Cheer
 import dev.surasura.piyo.play.Cheers
 import dev.surasura.piyo.play.RoundPlay
+import dev.surasura.piyo.play.Verdicts
 import dev.surasura.piyo.record.Keep
 import dev.surasura.piyo.record.ResultsStore
 import dev.surasura.piyo.sync.LinkInfo
@@ -274,6 +276,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun choose(index: Int) = act { it.choose(index) }
     fun type(text: String) = act { it.type(text) }
 
+    /** A free answer: the tutor judges it along [Route]; when none answers, the learner marks it ([markFree]). */
+    fun typeFree(text: String) {
+        val now = playing ?: return
+        now.play.typeFree(text)
+        view = now.play.view()
+        stopHelp()
+        ask(
+            Helpers.JUDGE,
+            { current, playing, item -> (item as? Item.Free)?.let { Prompts.judgeFree(current, playing.play.round, it, text) } },
+            { playing, item, asked, answer ->
+                (answer as? PcAnswer.Judged)?.verdict?.let {
+                    help = help?.copy(text = it.line, verdict = it.verdict)
+                    note(playing, item, Helpers.JUDGE, asked, it.line, it.verdict, PC)
+                    judged(playing, it.verdict)
+                } != null
+            },
+        ) { client, playing, item, asked ->
+            val verdict = client.judge(asked)
+            help = help?.copy(text = verdict.line, verdict = verdict.verdict)
+            note(playing, item, Helpers.JUDGE, asked, verdict.line, verdict.verdict)
+            judged(playing, verdict.verdict)
+        }
+    }
+
+    /** The learner's own mark on a free answer no tutor judged. */
+    fun markFree(ok: Boolean) {
+        if (playing?.play?.awaitingMark != true) return
+        act { it.markFree(ok, AttemptResult.SELF) }
+    }
+
+    private fun judged(now: Playing, verdict: String) {
+        if (playing !== now || !now.play.awaitingMark) return
+        act { it.markFree(Verdicts.right(verdict), AttemptResult.TUTOR) }
+    }
+
     fun next() {
         val now = playing ?: return
         stopHelp()
@@ -508,12 +545,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             (answer as? PcAnswer.Judged)?.verdict?.let {
                 help = help?.copy(text = it.line, verdict = it.verdict)
                 note(now, item, Helpers.JUDGE, asked, it.line, it.verdict, PC)
+                alsoRight(now, it.verdict)
             } != null
         },
     ) { client, now, item, asked ->
         val verdict = client.judge(asked)
         help = help?.copy(text = verdict.line, verdict = verdict.verdict)
         note(now, item, Helpers.JUDGE, asked, verdict.line, verdict.verdict)
+        alsoRight(now, verdict.verdict)
+    }
+
+    /** The tutor found a refused typed answer right after all: it counts as right. */
+    private fun alsoRight(now: Playing, verdict: String) {
+        if (playing !== now || !Verdicts.right(verdict)) return
+        now.play.judgedRight()
+        view = now.play.view()
     }
 
     /** Another hint, never the answer. A PC hint that gives the answer away counts as no answer. */
@@ -699,6 +745,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val example = when (val item = now.play.item) {
                 is Item.Choice -> item.exampleAudio
                 is Item.Cloze -> item.audio
+                is Item.Free -> item.audio
                 is Item.Dictation, is Item.Scene -> null
             } ?: return
             // The line plays once the cheer has rung out.

@@ -6,6 +6,7 @@ import dev.surasura.piyo.pack.PackReader
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class RoundPlayTest {
@@ -83,5 +84,57 @@ class RoundPlayTest {
         assertTrue(runCatching { play.choose(0) }.isFailure)
         assertTrue(runCatching { play.tryAgain() }.isFailure)
         assertEquals(RoundPlay.Step.ASKING, play.step)
+    }
+
+    private val reading = PackReader.parse(Fixtures.READING_JSON, Fixtures.READING_AUDIO)
+
+    private fun atFree(): RoundPlay = RoundPlay(reading.rounds[0]).apply { choose(0); next() }
+
+    @Test
+    fun freeAnswerWaitsForItsMark() {
+        val play = atFree()
+        play.typeFree("I waited for a friend at the station.")
+        assertTrue(play.awaitingMark)
+        assertEquals(1, play.results.size)                      // only the choice's
+        assertThrows(IllegalStateException::class.java) { play.next() }
+    }
+
+    @Test
+    fun tutorRightCountsAsRight() {
+        val play = atFree()
+        play.typeFree("I waited for a friend at the station.")
+        play.markFree(ok = true, by = "tutor")
+        assertFalse(play.awaitingMark)
+        assertEquals(RoundPlay.Step.SHOWN, play.step)
+        assertTrue(play.rightInTheEnd)
+        assertEquals(AttemptResult("待つ", true, 1, Labels(), by = "tutor", answer = "I waited for a friend at the station."),
+            play.results.last())
+    }
+
+    @Test
+    fun selfMarkIsKeptAsSelf() {
+        val play = atFree()
+        play.typeFree("hmm")
+        play.markFree(ok = true, by = "self")
+        assertEquals("self", play.results.last().by)
+    }
+
+    @Test
+    fun closeCountsAsWrong() {
+        val play = atFree()
+        play.typeFree("I wait friend station")
+        play.markFree(ok = Verdicts.right("close"), by = "tutor")
+        assertFalse(play.results.last().ok)
+        assertTrue(Verdicts.right("also_right"))
+    }
+
+    @Test
+    fun alsoRightOnClozeCountsRight() {
+        val play = RoundPlay(pack.rounds[1])
+        play.type("食べる")
+        play.type("のんだ")
+        play.judgedRight()
+        assertTrue(play.rightInTheEnd)
+        assertEquals(AttemptResult("飲む", true, 2, play.results.last().labels, by = "tutor", answer = "のんだ"), play.results.last())
     }
 }

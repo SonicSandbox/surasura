@@ -18,5 +18,6 @@ object HintGuard {
         is Item.Cloze -> listOf(item.answer) + item.accepted + item.parts.flatten()
         is Item.Dictation -> listOf(item.text) + item.accepted + item.parts.flatten()
         is Item.Scene -> item.replies.map { it.text }
+        is Item.Free -> listOf(item.example)
     }
 }

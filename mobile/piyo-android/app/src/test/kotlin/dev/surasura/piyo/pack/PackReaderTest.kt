@@ -172,4 +172,36 @@ class PackReaderTest {
     fun aPackWithoutLearnerStillReads() {
         assertEquals(null, PackReader.read(Fixtures.packZip(), tmp.newFolder("audio")).pack.learner)
     }
+
+    @Test
+    fun readingRoundKeepsItsText() {
+        val round = PackReader.parse(Fixtures.READING_JSON, Fixtures.READING_AUDIO).rounds[0]
+        assertEquals("駅で友達を待っていた。", round.text)
+        assertEquals("audio/t1.mp3", round.textAudio)
+    }
+
+    @Test
+    fun freeItemIsRead() {
+        val free = PackReader.parse(Fixtures.READING_JSON, Fixtures.READING_AUDIO).rounds[0].items[1] as Item.Free
+        assertEquals("Translate: 駅で友達を待っていた。", free.prompt)
+        assertEquals("I was waiting for a friend at the station.", free.example)
+        assertEquals("Someone is late.", free.hint)
+    }
+
+    @Test
+    fun freeWithoutExampleIsSkipped() {
+        val json = Fixtures.READING_JSON.replace("\"example\": \"I was waiting for a friend at the station.\", ", "")
+        assertEquals(1, PackReader.parse(json, Fixtures.READING_AUDIO).rounds[0].items.size)
+    }
+
+    @Test
+    fun textAudioMustBeInTheZip() {
+        assertTrue(problem(Fixtures.READING_JSON, emptySet()).contains("audio/t1.mp3"))
+    }
+
+    @Test
+    fun produceAndWriteArePlayable() {
+        assertEquals(listOf("reading", "produce", "write"),
+            PackReader.parse(Fixtures.READING_JSON, Fixtures.READING_AUDIO).rounds.map { it.kind })
+    }
 }

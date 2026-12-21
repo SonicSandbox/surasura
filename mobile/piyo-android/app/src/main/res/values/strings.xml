@@ -10,6 +10,12 @@
     <string name="home_empty_help">Make a pack on your PC, then open it here.</string>
     <string name="open_pack">Open pack</string>
     <string name="second_hint">Second hint</string>
+    <string name="start_questions">Start the questions</string>
+    <string name="read_story">📖 Read the story again</string>
+    <string name="example_answer">One way to say it</string>
+    <string name="self_mark">No tutor could check this one. Compare with the example: did you have it?</string>
+    <string name="self_had_it">I had it</string>
+    <string name="self_not_yet">Not yet</string>
     <string name="open_pack_file">Open a pack file</string>
     <string name="back_to_today">← Back to today</string>
     <string name="share_results">Share results</string>

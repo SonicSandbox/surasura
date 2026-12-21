@@ -91,8 +91,11 @@ object PackReader {
         if (raw.kind !in PLAYABLE_KINDS) return null
         val items = raw.items.mapNotNull { item(it, id, audio) }
         if (items.isEmpty()) return null
+        val text = raw.text?.takeIf(String::isNotBlank)
+        val textAudio = raw.textAudio?.also { if (it !in audio) throw PackProblem("Round $id: its text audio $it isn't in the pack.") }
         val speaker = raw.speaker?.role?.takeIf { it.isNotBlank() }?.let { Speaker(it, raw.speaker.name?.takeIf(String::isNotBlank)) }
-        return Round(id, raw.kind!!, raw.title?.takeIf { it.isNotBlank() } ?: id, speaker, raw.purpose?.takeIf { it.isNotBlank() }, items)
+        return Round(id, raw.kind!!, raw.title?.takeIf { it.isNotBlank() } ?: id, speaker, raw.purpose?.takeIf { it.isNotBlank() }, items,
+            text, textAudio)
     }
 
     private fun item(raw: ItemJson, round: String, audio: Set<String>): Item? {
@@ -138,6 +141,11 @@ object PackReader {
                 }.takeIf { it.size in 1..3 } ?: bad("it needs 1 to 3 replies")
                 Item.Scene(word, line, sound(raw.audio, required = true)!!, raw.prompt?.takeIf(String::isNotBlank), replies,
                     hint, translation, labels)
+            }
+            "free" -> {
+                val prompt = raw.prompt?.takeIf(String::isNotBlank) ?: return null
+                val example = raw.example?.takeIf(String::isNotBlank) ?: return null
+                Item.Free(word, prompt, example, sound(raw.audio), hint, translation, labels)
             }
             else -> null                        // a type this app doesn't know yet: skipped
         }

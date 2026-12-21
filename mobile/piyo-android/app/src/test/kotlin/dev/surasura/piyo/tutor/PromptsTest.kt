@@ -73,4 +73,17 @@ class PromptsTest {
         assertTrue(Prompts.chat(pack, scene, emptyList(), last = true).user.contains("goodbye"))
         assertFalse(Prompts.chat(pack, scene, emptyList(), last = false).user.contains("goodbye"))
     }
+
+    @Test
+    fun judgeFreeSendsTheTaskTheExampleAndTheAnswer() {
+        val free = Item.Free("待つ", "Translate: 駅で友達を待っていた。", "I was waiting for a friend at the station.", null,
+            null, null, Labels())
+        val reading = Round("r-read", "reading", "At the station", null, null, listOf(free), text = "駅で友達を待っていた。")
+        val ask = Prompts.judgeFree(pack, reading, free, "I waited for my friend at the station").all()
+        assertTrue(ask.contains("Translate: 駅で友達を待っていた。"))
+        assertTrue(ask.contains("I was waiting for a friend at the station."))
+        assertTrue(ask.contains("I waited for my friend at the station"))
+        assertTrue(ask.contains("also_right"))
+        assertTrue(ask.contains("駅で友達を待っていた。"))
+    }
 }

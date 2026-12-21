@@ -29,6 +29,8 @@ internal data class RoundJson(
     val title: String? = null,
     val speaker: SpeakerJson? = null,
     val purpose: String? = null,
+    val text: String? = null,
+    @SerialName("text_audio") val textAudio: String? = null,
     val items: List<ItemJson> = emptyList(),
 )
 
@@ -42,6 +44,7 @@ internal data class ItemJson(
     val rule: String? = null,
     val review: String? = null,
     val prompt: String? = null,
+    val example: String? = null,
     @SerialName("prompt_audio") val promptAudio: String? = null,
     val choices: List<String>? = null,
     val answer: Int? = null,

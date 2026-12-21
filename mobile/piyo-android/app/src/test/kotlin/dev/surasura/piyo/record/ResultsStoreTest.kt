@@ -132,4 +132,14 @@ class ResultsStoreTest {
         val keys = Json.parseToJsonElement(plain.readText()).jsonObject["rounds"]!!.jsonArray[0].jsonObject.keys
         assertFalse(keys.any { it in setOf("ai", "chat", "practice") })
     }
+
+    @Test
+    fun resultsCarryByAndAnswer() {
+        val free = ResultJson.of(AttemptResult("待つ", true, 1, Labels(), by = "self", answer = "  ここで待つね。 "))
+        assertEquals("self", free.by)
+        assertEquals("ここで待つね。", free.answer)
+        val matched = ResultJson.of(AttemptResult("Q1", true, 1, Labels()))
+        assertEquals(null, matched.by)
+        assertEquals(null, matched.answer)
+    }
 }

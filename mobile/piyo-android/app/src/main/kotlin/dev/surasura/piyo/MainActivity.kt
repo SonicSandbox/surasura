@@ -72,7 +72,7 @@ class MainActivity : ComponentActivity() {
                         BackHandler { model.leaveRound() }
                         RoundScreen(playing, model.pack?.language ?: "ja", view, model.kept,
                             Cheering(model.cheer, model.cheers, model.badges), model::choose, model::type, model::said, model::tryAgain, model::next,
-                            model::playAudio, model::leaveRound,
+                            model::playAudio, model::leaveRound, model::typeFree, model::markFree,
                             if (model.tutorReady) TutorHelp(model.tutor.model, model.help, model::askWhy, model::askJudge, model::askHint, model::startChat) else null)
                     } else {
                         HomeScreen(

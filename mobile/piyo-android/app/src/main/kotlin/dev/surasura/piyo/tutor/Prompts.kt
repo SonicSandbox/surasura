@@ -29,6 +29,17 @@ object Prompts {
         "The learner answered: $typed",
     )
 
+    /** A free answer (a translation, a sentence with the word): right, close or wrong, against the task itself. */
+    fun judgeFree(pack: Pack, round: Round, item: Item.Free, typed: String): Ask = Ask(
+        teacher(pack, "Judge the learner's free answer to this task. It has no one right form: the model answer is " +
+            "one way to do it. Say also_right when it does what the task asks, in natural language (a faithful " +
+            "translation, or a correct sentence that uses the word as asked); close for a small slip; wrong otherwise. " +
+            "Reply with JSON only: {\"verdict\": \"also_right\" | \"close\" | \"wrong\", \"line\": one short " +
+            "sentence saying why}."),
+        exercise(round, item, readings = true),
+        "The learner answered: $typed",
+    )
+
     fun hint(pack: Pack, round: Round, item: Item): Ask = Ask(
         teacher(pack, "Write one new hint, one short sentence of at most 15 words, that helps the learner find the answer by its meaning. Never write " +
             "the answer, its reading or any of its kanji, and no ${language(pack)} at all. Reply with JSON only: " +
@@ -104,6 +115,11 @@ object Prompts {
             is Item.Scene -> {
                 append("A character says: ").append(item.line).append('\n')
                 item.prompt?.let { append("The learner should answer: ").append(it).append('\n') }
+            }
+            is Item.Free -> {
+                round.text?.let { append("The text the learner read: ").append(it).append('\n') }
+                append("A free answer. Task: ").append(item.prompt).append('\n')
+                append("A model answer: ").append(item.example).append('\n')
             }
         }
         item.hint?.let { append("The hint shown: ").append(it).append('\n') }

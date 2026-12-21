@@ -30,7 +30,7 @@ object Helpers {
             Step.RETRY -> if (item.hint != null) setOf(HINT) else emptySet()
             Step.SHOWN -> when {
                 rightInTheEnd -> emptySet()
-                item is Item.Choice -> setOf(WHY)
+                item is Item.Choice || item is Item.Free -> setOf(WHY)
                 typed != null -> setOf(WHY, JUDGE)
                 else -> setOf(WHY)
             }

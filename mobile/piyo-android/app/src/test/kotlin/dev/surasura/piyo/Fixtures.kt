@@ -77,6 +77,28 @@ object Fixtures {
 
     val SCENE_AUDIO = setOf("audio/s1.mp3", "audio/s1a.mp3", "audio/s1b.mp3", "audio/s2.mp3", "audio/s2a.mp3")
 
+    /** A reading round (a story, then questions about it and a line to translate) and a produce round. */
+    val READING_JSON = """
+        {
+          "format": "piyo-pack/0", "id": "reading-test", "language": "ja", "made": "2026-12-21T13:00:00",
+          "rounds": [
+            {"round_id": "r-read-1", "kind": "reading", "title": "At the station",
+             "text": "駅で友達を待っていた。", "text_audio": "audio/t1.mp3",
+             "items": [
+               {"type": "choice", "word": "Q1", "prompt": "Where were they?", "choices": ["駅", "店"], "answer": 0},
+               {"type": "free", "word": "待つ", "prompt": "Translate: 駅で友達を待っていた。",
+                "example": "I was waiting for a friend at the station.", "hint": "Someone is late."}
+             ]},
+            {"round_id": "r-prod-1", "kind": "produce", "title": "Say it",
+             "items": [{"type": "free", "word": "待つ", "prompt": "Say that you'll wait here.", "example": "ここで待つね。"}]},
+            {"round_id": "r-write-1", "kind": "write", "title": "Write",
+             "items": [{"type": "free", "word": "W1", "prompt": "Write two lines about your weekend.", "example": "週末は家で休んだ。"}]}
+          ]
+        }
+    """.trimIndent()
+
+    val READING_AUDIO = setOf("audio/t1.mp3")
+
     fun zip(entries: Map<String, ByteArray>): ByteArrayInputStream {
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zip ->

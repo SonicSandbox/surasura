@@ -51,17 +51,21 @@ are capped: `pack.json` 2 MB, one audio file 20 MB, the whole pack 300 MB.
 | Field | Meaning |
 | --- | --- |
 | `round_id` | The PC's own round id (`surasura_practice_start`). The results name it as `from_round`. Unique in the pack. |
-| `kind` | One of Piyo's kinds the phone plays: `quiz`, `recognize`, `cloze`, `review`, `dictation`, `reading`, `passage`, and `scene` (new: the PC has no such kind yet, see below). A round of another kind is skipped. |
+| `kind` | One of Piyo's kinds the phone plays: `quiz`, `recognize`, `cloze`, `review`, `dictation`, `reading`, `passage`, `produce`, `write`, and `scene` (new: the PC has no such kind yet, see below). A round of another kind is skipped. |
 | `title` | Shown on the phone. |
 | `speaker` | Who says the lines: `role` (Piyo's roles) and an optional `name`. Optional. |
 | `purpose` | Why they say it, one short line. Optional. |
+| `text` | Optional: a story or passage shown before the items (a reading round's), and again on request. |
+| `text_audio` | Optional: `audio/…mp3`, the text read aloud. Must be in the zip. |
 | `items` | One or more items. An item of an unknown `type` is skipped; a round left with none is skipped. |
 
 ### Items
 
 Every item has a `type`, a `word` (the round word, or `Q1`…, which names it in the results) and may have:
 
-- `hint`: one cue, shown after a miss. It never gives the answer away.
+- `hint`: one cue about the meaning, shown from the start. It never gives the answer away. After a miss the phone
+  adds a second hint of its own: the answer's shape (its first character, then ＿ for each other one, and its
+  length) for a typed answer, one wrong choice greyed out for a choice.
 - `pattern` or `rule`: a mistake worth bringing back (Piyo's review labels). Sent back on every result for the item.
 - `review`: a review item's id (a review round's). Sent back on every result for the item.
 - `translation`: shown only after the learner has tried.
@@ -107,6 +111,18 @@ microphone. The line is heard first; its text waits behind a **?**. The learner 
 | `replies` | 1 to 3 example replies, each `{"text": …, "audio": …}`, shown and played after the try. |
 
 A scene's `hint` shows when it is tried again; its `word` is the word the reply should use.
+
+**`free`**: a typed answer with no one right form (a translation, a sentence with the word, a short text).
+
+| Field | Meaning |
+| --- | --- |
+| `prompt` | The task, in the learner's language. |
+| `example` | A model answer, shown after the try. |
+| `audio` | Optional: the example, played after the try. |
+
+A `free` item without its `prompt` or `example` is skipped. The tutor judges the answer (`also_right` counts as
+right; `close` and `wrong` as wrong). When no tutor answers (no link, no key), the learner compares with the example
+and marks it.
 
 A `cloze` or `dictation` item needs `accepted`, `parts` or both. `parts` holds at most 80 words, each with 1 to 6 forms.
 
@@ -161,7 +177,11 @@ harmless.
   round. They never count as the round's play; the PC checks what they hold.
 - **One result per attempt**, in `surasura_save_round`'s own fields and nothing else: `word`, `ok`, `attempt`, and
   `pattern`, `rule` or `review` when the item has one, and on a miss `note`: what the learner typed, or the choice
-  they picked (at most 200 characters).
+  they picked (at most 200 characters). A result the accepted forms didn't decide also has `by`: `tutor` (the tutor
+  judged it; for a cloze or dictation answer it found also right, the result is `ok` with the typed text as
+  `answer`) or `self` (the learner marked a free answer against the example), and `answer`, what was typed. The PC
+  takes `tutor` results as attempts and keeps `self` results as notes: they count for the day's minutes, never for
+  accuracy.
 - **A scene round has no results**: nothing in it is right or wrong. It has `spoken` instead, one entry per line
   said, with how often: `"spoken": [{"word": "手伝う", "tries": 2}]`. Other rounds leave `spoken` out. On the PC
   (for now, by hand) a scene comes in as a `chat` round with the character's role, its lines as notes, and no
@@ -169,8 +189,8 @@ harmless.
 - **`ai`**, when the online tutor was asked: one entry per answer,
   `{"word": "Q1", "helper": "judge", "model": "claude-sonnet-5-5", "asked": "…", "reply": "…", "verdict": "close"}`.
   `helper` is `why`, `judge` (was my answer right too?) or `hint`; `verdict`, for `judge` only, is `also_right`,
-  `close` or `wrong`. Nothing here changed the score on the phone: every entry is provisional, and the PC checks
-  each one again. `"via": "pc"` marks an answer from the learner's own PC (sync.md, `/v0/tutor`), already checked
+  `close` or `wrong`. Only `also_right` changes the score on the phone (see `by` above); every entry is kept, and
+  the PC can check each one again. `"via": "pc"` marks an answer from the learner's own PC (sync.md, `/v0/tutor`), already checked
   there; it is absent for answers on the learner's key.
 - **`chat`**, a scene's typed chat after its last line: `[{"who": "learner", "text": "…", "correction": "…"},
   {"who": "character", "text": "…"}]`. `correction` is the tutor's, under a learner line. The PC checks every line:

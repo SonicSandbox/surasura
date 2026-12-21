@@ -25,6 +25,9 @@ data class Round(
     val speaker: Speaker?,
     val purpose: String?,
     val items: List<Item>,
+    /** A story or passage read before the items (a reading round's), and its audio. */
+    val text: String? = null,
+    val textAudio: String? = null,
 )
 
 /** What every item carries back into its results. */
@@ -95,10 +98,24 @@ sealed interface Item {
 
     data class Reply(val text: String, val audio: String)
 
+    /**
+     * A typed answer with no one right form (a translation, a sentence with the word): the tutor judges it, or, when
+     * no tutor answers, the learner marks it against [example].
+     */
+    data class Free(
+        override val word: String,
+        val prompt: String,
+        val example: String,
+        val audio: String?,
+        override val hint: String?,
+        override val translation: String?,
+        override val labels: Labels,
+    ) : Item
+
     companion object {
         const val BLANK = "{}"
     }
 }
 
 /** The kinds the phone plays (Piyo's own names on the PC). */
-val PLAYABLE_KINDS = setOf("quiz", "recognize", "cloze", "review", "dictation", "reading", "passage", "scene")
+val PLAYABLE_KINDS = setOf("quiz", "recognize", "cloze", "review", "dictation", "reading", "passage", "scene", "produce", "write")

@@ -4,9 +4,24 @@ import dev.surasura.piyo.pack.Item
 import dev.surasura.piyo.pack.Labels
 import dev.surasura.piyo.pack.Round
 
-/** One attempt, as `surasura_save_round` takes it; [missed] is what the learner answered, on a miss only. */
+/**
+ * One attempt, as `surasura_save_round` takes it; [missed] is what the learner answered, on a miss only. [by] says
+ * who judged it: `match` (the accepted forms), `tutor` or `self` (the learner, against an example); [answer] is
+ * what was typed, for an answer judged by the tutor or the learner.
+ */
 data class AttemptResult(val word: String, val ok: Boolean, val attempt: Int, val labels: Labels,
-                         val missed: String? = null)
+                         val missed: String? = null, val by: String = MATCH, val answer: String? = null) {
+    companion object {
+        const val MATCH = "match"
+        const val TUTOR = "tutor"
+        const val SELF = "self"
+    }
+}
+
+/** The tutor's verdicts that count as right: `also_right` (close and wrong count as wrong). */
+object Verdicts {
+    fun right(verdict: String?): Boolean = verdict == "also_right"
+}
 
 /** A scene item said out loud [tries] times. */
 data class Spoken(val word: String, val tries: Int)
@@ -81,6 +96,7 @@ class RoundPlay(val round: Round) {
             is Item.Dictation -> Answer.matches(text, current.accepted, current.parts)
             is Item.Choice -> error("a choice item takes choose()")
             is Item.Scene -> error("a scene is said, not typed")
+            is Item.Free -> error("a free answer takes typeFree()")
         }
         lastTyped = text
         judge(ok, text)
@@ -101,9 +117,43 @@ class RoundPlay(val round: Round) {
         }
     }
 
+    /** A free answer typed and waiting to be judged, by the tutor or the learner ([markFree]). */
+    var awaitingMark = false
+        private set
+
+    fun typeFree(text: String) {
+        check(item is Item.Free) { "not a free item" }
+        check(step == Step.ASKING && !finished) { "this item is already answered" }
+        lastTyped = text
+        awaitingMark = true
+        step = Step.SHOWN
+    }
+
+    /** The free answer judged: right or not, and [by] whom ([AttemptResult.TUTOR] or [AttemptResult.SELF]). */
+    fun markFree(ok: Boolean, by: String) {
+        check(awaitingMark) { "no free answer is waiting" }
+        awaitingMark = false
+        _results += AttemptResult(item.word, ok, 1, item.labels, by = by, answer = lastTyped)
+        rightInTheEnd = ok
+        streak = if (ok) streak + 1 else 0
+        bestStreak = maxOf(bestStreak, streak)
+        if (ok) rightAtLast++
+    }
+
+    /** The tutor found the typed answer, which the accepted forms missed, also right: it counts as right. */
+    fun judgedRight() {
+        check(item is Item.Cloze || item is Item.Dictation) { "only a typed answer is judged" }
+        val last = _results.lastOrNull()?.takeIf { it.word == item.word && !it.ok } ?: return
+        _results[_results.lastIndex] = last.copy(ok = true, missed = null, by = AttemptResult.TUTOR, answer = last.missed)
+        if (step == Step.SHOWN && !rightInTheEnd) {
+            rightInTheEnd = true
+            rightAtLast++
+        }
+    }
+
     /** On to the next item, or the round's end. */
     fun next() {
-        check(step == Step.SHOWN) { "answer the item first" }
+        check(step == Step.SHOWN && !awaitingMark) { "answer the item first" }
         if (isLast) {
             finished = true
             return
@@ -117,7 +167,8 @@ class RoundPlay(val round: Round) {
     }
 
     /** What the screen shows, as one value: a new one after every step. */
-    fun view() = View(index, step, rightInTheEnd, chosen.toList(), lastTyped, finished, firstTry, streak, tries[index], spoken.size)
+    fun view() = View(index, step, rightInTheEnd, chosen.toList(), lastTyped, finished, firstTry, streak, tries[index], spoken.size,
+        awaitingMark)
 
     data class View(
         val index: Int,
@@ -131,6 +182,8 @@ class RoundPlay(val round: Round) {
         /** Scenes: how often this one was said; how many of the round's were said at all. */
         val tries: Int = 0,
         val said: Int = 0,
+        /** A free answer is typed and waits for the tutor's verdict or the learner's own mark. */
+        val awaitingMark: Boolean = false,
     )
 
     /** Items right on the first try. */

@@ -28,6 +28,11 @@ data class Help(
     val pcFailed: Boolean = false,
 )
 
+object FreeJudge {
+    /** A free answer waits and no tutor is being asked (none answered, or none is on): the learner marks it. */
+    fun selfMark(awaiting: Boolean, help: Help?): Boolean = awaiting && (help == null || !help.busy)
+}
+
 /**
  * Every word from the tutor carries this: the model's, unchecked until the PC checks it; or, from the learner's own
  * PC ([pc]), already checked there by Piyo.

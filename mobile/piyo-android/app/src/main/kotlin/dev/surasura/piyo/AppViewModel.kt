@@ -1115,7 +1115,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** One turn with the PC: its lines are shown, their voices fetched, the first voiced one played. */
+    /** One turn with the PC: its lines are shown, their voices fetched and played in order. */
     private suspend fun liveTurn(call: (SyncClient) -> LiveTurn) {
         val link = linked ?: return
         liveWaiting = true
@@ -1133,7 +1133,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (turn.session.isNotEmpty()) liveSession = turn.session
             liveVoices = liveVoices + voices
             liveLines = liveLines + turn.messages.map { ChatLineJson(ChatSession.CHARACTER, it.text, via = PC) }
-            voices.firstOrNull()?.let { player.play(it.second) }
+            if (voices.isNotEmpty()) player.playAll(voices.map { it.second })
             if (turn.ended) liveEnded = true
         } catch (e: SyncProblem) {
             if (e.unlinked) unlink()

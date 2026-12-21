@@ -2,23 +2,21 @@ package dev.surasura.piyo.audio
 
 import android.content.Context
 import android.media.AudioAttributes
-import android.media.AudioManager
 import android.media.SoundPool
 import dev.surasura.piyo.R
 import dev.surasura.piyo.play.Cheer
 import java.io.File
 
 /**
- * The short feedback sounds (res/raw, made by tools/make_sounds.sh). Quiet when the learner turned them off in the
- * app ([offFile] exists) or the phone is on silent or vibrate.
+ * The short feedback sounds (res/raw, made by tools/make_sounds.sh), on the media stream like a game's: the phone's
+ * media volume and the learner's own switch in the app ([offFile] exists when off) are what quiet them, not the ringer.
  */
 class Sounds(context: Context, private val offFile: File) {
-    private val audio = context.getSystemService(AudioManager::class.java)
     private val pool = SoundPool.Builder()
         .setMaxStreams(2)
         .setAudioAttributes(
             AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                .setUsage(AudioAttributes.USAGE_GAME)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build(),
         )
@@ -36,7 +34,7 @@ class Sounds(context: Context, private val offFile: File) {
         }
 
     /** Whether a sound would play now. */
-    val audible: Boolean get() = enabled && audio?.ringerMode == AudioManager.RINGER_MODE_NORMAL
+    val audible: Boolean get() = audible(enabled)
 
     fun play(cheer: Cheer) = play(
         when (cheer) {
@@ -53,4 +51,9 @@ class Sounds(context: Context, private val offFile: File) {
     }
 
     fun release() = pool.release()
+
+    companion object {
+        /** Whether a sound plays: whenever the learner's switch is on, whatever the ringer mode. */
+        fun audible(enabled: Boolean): Boolean = enabled
+    }
 }

@@ -27,6 +27,7 @@ import dev.surasura.piyo.record.ResultsStore
 import dev.surasura.piyo.sync.LinkInfo
 import dev.surasura.piyo.sync.LinkStore
 import dev.surasura.piyo.sync.Linked
+import dev.surasura.piyo.sync.Prepare
 import dev.surasura.piyo.sync.SyncClient
 import dev.surasura.piyo.sync.SyncProblem
 import kotlinx.coroutines.Dispatchers
@@ -804,8 +805,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         preparing = true
         prepareProblem = null
         jobId = jobId ?: runCatching { jobFile.readText().trim() }.getOrNull()?.takeIf { it.isNotEmpty() }
-        loadPreview()
+        loadDone()
         if (jobId != null) poll()
+    }
+
+    /** The days from today on that already have a pack, here or on the PC: Prepare adds days after them. */
+    var doneDays by mutableStateOf<List<String>>(emptyList())
+        private set
+
+    /** Reads [doneDays], then the preview of the days after them. */
+    private fun loadDone() {
+        val link = linked ?: return
+        viewModelScope.launch {
+            val today = ankiDay(LocalDateTime.now()).toString()
+            val here = withContext(Dispatchers.IO) { runCatching { packs.all().mapNotNull { it.date } }.getOrDefault(emptyList()) }
+            val there = withContext(Dispatchers.IO) {
+                runCatching { SyncClient(link.host, link.port, link.pin).packs(link.token)?.mapNotNull { it.date } }.getOrNull()
+            } ?: emptyList()
+            doneDays = (here + there).filter { it >= today }.distinct().sorted()
+            loadPreview()
+        }
     }
 
     fun closePrepare() {
@@ -824,7 +843,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         loadPreview()
     }
 
-    private fun prepareStart(): String = ankiDay(LocalDateTime.now()).plusDays(if (prepareToday) 0 else 1).toString()
+    private fun prepareStart(): String = Prepare.nextStart(doneDays, ankiDay(LocalDateTime.now()), prepareToday).toString()
 
     private fun loadPreview() {
         val link = linked ?: return
@@ -871,7 +890,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         jobView = null
         jobId = null
         jobFile.delete()
-        loadPreview()
+        loadDone()
     }
 
     fun retryDay(date: String) {

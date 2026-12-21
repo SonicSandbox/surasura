@@ -3,6 +3,7 @@ package dev.surasura.piyo.sync
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import java.time.LocalDate
 
 class PrepareTest {
     @Test
@@ -24,5 +25,29 @@ class PrepareTest {
         assertEquals(true, job.running)                                  // 12-23 is still getting its voices
         assertEquals(false, PrepareReplies.job("""{"days":[{"date":"2026-12-22","state":"done"},{"date":"2026-12-23","state":"failed"}]}""")!!.running)
         assertEquals(true, PrepareReplies.job("""{"days":[{"date":"2026-12-22","state":"writing"}]}""")!!.running)
+    }
+
+    private val today = LocalDate.parse("2026-12-21")
+
+    @Test
+    fun startsAfterTheLastDoneDay() {
+        assertEquals(LocalDate.parse("2026-12-24"), Prepare.nextStart(listOf("2026-12-22", "2026-12-23"), today, includeToday = false))
+    }
+
+    /** Days made long ago don't pull the start into the past. */
+    @Test
+    fun pastPacksDoNotPullTheStartBack() {
+        assertEquals(LocalDate.parse("2026-12-22"), Prepare.nextStart(listOf("2026-12-10"), today, includeToday = false))
+        assertEquals(today, Prepare.nextStart(listOf("2026-12-10"), today, includeToday = true))
+    }
+
+    @Test
+    fun noneDoneStartsTomorrow() {
+        assertEquals(LocalDate.parse("2026-12-22"), Prepare.nextStart(emptyList(), today, includeToday = false))
+    }
+
+    @Test
+    fun aBadDateIsIgnored() {
+        assertEquals(LocalDate.parse("2026-12-22"), Prepare.nextStart(listOf("someday"), today, includeToday = false))
     }
 }

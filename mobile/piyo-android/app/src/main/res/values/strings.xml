@@ -29,6 +29,10 @@
         <item quantity="one">About %d minute on your PC. Keep it on.</item>
         <item quantity="other">About %d minutes on your PC. Keep it on.</item>
     </plurals>
+    <plurals name="prepare_more">
+        <item quantity="one">Add %d more day</item>
+        <item quantity="other">Add %d more days</item>
+    </plurals>
     <plurals name="prepare_go">
         <item quantity="one">Prepare %d day</item>
         <item quantity="other">Prepare %d days</item>
@@ -151,6 +155,7 @@
     <string name="home_coming">Coming</string>
     <string name="prepare_button">Prepare packs</string>
     <string name="prepare_title">Prepare packs</string>
+    <string name="prepare_ready">Ready on the phone or the PC:</string>
     <string name="prepare_help">One pack a day, made on your PC from that day\'s new Anki words and the reviews due. Play each after that day\'s Anki.</string>
     <string name="prepare_tomorrow">From tomorrow</string>
     <string name="prepare_today">From today</string>

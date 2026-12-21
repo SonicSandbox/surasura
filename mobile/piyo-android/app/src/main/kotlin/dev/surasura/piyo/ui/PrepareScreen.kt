@@ -34,6 +34,8 @@ class PrepareState(
     val onRetry: (String) -> Unit,
     /** Leaves a finished job's days for the form, to prepare other days. */
     val onMore: () -> Unit = {},
+    /** The days from today on that already have a pack (YYYY-MM-DD): new days come after them. */
+    val done: List<String> = emptyList(),
     val onSync: () -> Unit,
     val onClose: () -> Unit,
 )
@@ -54,6 +56,12 @@ fun PrepareScreen(state: PrepareState) {
                     PiyoButton(stringResource(R.string.sync), state.onSync, Modifier.fillMaxWidth(), main = true)
                 }
                 Text(stringResource(R.string.prepare_help), color = PiyoTokens.inkDim, fontSize = 15.sp, lineHeight = 22.sp)
+                if (state.done.isNotEmpty()) {
+                    Text(stringResource(R.string.prepare_ready), color = PiyoTokens.inkDim, fontSize = 14.sp)
+                    state.done.forEach { date ->
+                        Text("✓ " + shownDay(date), color = PiyoTokens.ok, fontSize = 15.sp)
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(1, 3, 5, 7).forEach { n ->
                         PiyoButton(n.toString(), { state.onDays(n) }, Modifier.weight(1f), main = state.days == n)
@@ -65,7 +73,7 @@ fun PrepareScreen(state: PrepareState) {
                         fontSize = 17.sp, modifier = Modifier.weight(1f))
                     PiyoButton("+", { state.onDays(state.days + 1) }, Modifier.width(56.dp), enabled = state.days < 14)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (state.done.isEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PiyoButton(stringResource(R.string.prepare_tomorrow), { state.onToday(false) }, Modifier.weight(1f), main = !state.today)
                     PiyoButton(stringResource(R.string.prepare_today), { state.onToday(true) }, Modifier.weight(1f), main = state.today)
                 }
@@ -83,7 +91,8 @@ fun PrepareScreen(state: PrepareState) {
                 }
                 if (preview != null) {
                     Text(pluralStringResource(R.plurals.prepare_minutes, preview.minutes, preview.minutes), color = PiyoTokens.inkDim, fontSize = 14.sp)
-                    PiyoButton(pluralStringResource(R.plurals.prepare_go, state.days, state.days), state.onPrepare,
+                    PiyoButton(pluralStringResource(if (state.done.isEmpty()) R.plurals.prepare_go else R.plurals.prepare_more,
+                        state.days, state.days), state.onPrepare,
                         Modifier.fillMaxWidth(), enabled = preview.days.any { it.new > 0 }, main = true)
                 }
             }

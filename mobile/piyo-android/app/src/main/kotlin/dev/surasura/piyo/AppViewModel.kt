@@ -1057,6 +1057,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val role = if (Live.hasRole(liveKind)) liveRole else null
+        val model = tutor.model.id
         player.stop()
         liveOpen = false
         liveTalking = true
@@ -1064,7 +1065,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         liveLines = emptyList()
         liveVoices = emptyMap()
         liveEnded = false
-        liveTalk = viewModelScope.launch { liveTurn { it.liveStart(link.token, kind, source, words, role) } }
+        liveTalk = viewModelScope.launch { liveTurn { it.liveStart(link.token, kind, source, words, role, model) } }
     }
 
     /** What the learner typed in the live round. */

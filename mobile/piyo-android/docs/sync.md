@@ -83,7 +83,8 @@ word, on anything else it says "Your PC couldn't answer." and then uses the key.
 
 **`POST /v0/live`** (added in version 0; a PC without it answers `404`): a round played live, run by the learner's
 own Claude Code on the PC with Piyo's tools, as at the PC. `{"kind": "chat"|"quiz"|"produce"|"recognize"|"cloze"|
-"write"|"workout"|"review"|"reading", "source": "known", "words": 5, "role"?: "friend"}` → `200 {"session": "<hex>",
+"write"|"workout"|"review"|"reading", "source": "known", "words": 5, "role"?: "friend", "model"?:
+"claude-opus-5-5"}` (the model chosen under Tutor; without one the PC uses Sonnet) → `200 {"session": "<hex>",
 "messages": [{"text": "…", "audio": "<name>"|null}]}`.
 - `POST /v0/live/<session>` `{"text": "…"}` → the same shape, the reply to what the learner typed.
 - `POST /v0/live/<session>/end` → `200 {"session", "messages": [], "ended": true}`.

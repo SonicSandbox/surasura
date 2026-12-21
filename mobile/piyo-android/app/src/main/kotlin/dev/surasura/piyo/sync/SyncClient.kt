@@ -44,7 +44,8 @@ private data class PairRequest(val code: String, val phone: String)
 private data class Received(val received: List<String>)
 
 @Serializable
-private data class LiveStart(val kind: String, val source: String, val words: Int, val role: String? = null)
+private data class LiveStart(val kind: String, val source: String, val words: Int, val role: String? = null,
+                             val model: String? = null)
 
 @Serializable
 private data class LiveSay(val text: String)
@@ -178,9 +179,9 @@ class SyncClient(
     fun retry(token: String, job: String, date: String): Boolean =
         request("POST", "/v0/prepare/$job/retry", token, """{"date": "$date"}""".toByteArray()) { status, _ -> status == 202 }
 
-    /** Starts a live round of [kind] on the PC (`/v0/live`); a new one ends the PC's old one. */
-    fun liveStart(token: String, kind: String, source: String, words: Int, role: String?): LiveTurn {
-        val body = json.encodeToString(LiveStart.serializer(), LiveStart(kind, source, words, role)).toByteArray()
+    /** Starts a live round of [kind] on the PC (`/v0/live`), run by [model]; a new one ends the PC's old one. */
+    fun liveStart(token: String, kind: String, source: String, words: Int, role: String?, model: String?): LiveTurn {
+        val body = json.encodeToString(LiveStart.serializer(), LiveStart(kind, source, words, role, model)).toByteArray()
         return liveTurn("/v0/live", token, body, gone = "This PC can't practise live yet.")
     }
 

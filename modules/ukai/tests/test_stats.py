@@ -369,6 +369,47 @@ def _get(d, path, token=TOKEN, origin=None):
     return r.status, got
 
 
+class _WarmClient:
+    """New arrivals' worker client as the route sees it (`numbers.client`): its `keep_warm` counted, or broken."""
+
+    def __init__(self, broken=False):
+        self.warmed, self.broken = 0, broken
+
+    def keep_warm(self):
+        self.warmed += 1
+        if self.broken:
+            raise RuntimeError("the worker's client closed")
+
+    def estimate(self, path, placed=(), callback=None, pressed=False):  # (a Finished item's own %: never answered)
+        return 1
+
+
+def test_each_figures_poll_keeps_new_arrivals_worker_warm_and_a_broken_client_never_fails_it(run, at, tmp_path,
+                                                                                             monkeypatch):
+    """HIER-P1: Ukai asking its figures (the popup's poll, the badge's alarm) is Ukai in use — New arrivals' worker
+    is kept warm for its next add (`keep_warm`, once per poll); a client without it, or one that fails, still answers
+    the line."""
+    held = {"writer": at()}
+    monkeypatch.setattr(door, "EXTENSION_ON", True)
+    monkeypatch.setattr(door, "EXT_PORT", _free_port())
+    box = {"numbers": SimpleNamespace(figures=lambda _item: None, client=_WarmClient())}
+    ext = door.Extension(ukai.routes(writer=lambda: held["writer"], settings=lambda: {},
+                                     arrivals=lambda: box["numbers"]), lambda: (ORIGIN, TOKEN))
+    d = door.Door({}, str(tmp_path / "results"), listen=True, extension=ext).start()
+    try:
+        client = box["numbers"].client
+        for n in range(1, 4):
+            status, got = _get(d, f"/v1/stats/netflix/{NF}")
+            assert status == 200 and got["in_library"] and client.warmed == n
+        box["numbers"] = SimpleNamespace(figures=lambda _item: None, client=_WarmClient(broken=True))
+        status, got = _get(d, f"/v1/stats/netflix/{NF}")
+        assert status == 200 and got["in_library"] and box["numbers"].client.warmed == 1
+        box["numbers"] = SimpleNamespace(figures=lambda _item: None, client=None)
+        assert _get(d, f"/v1/stats/netflix/{NF}")[0] == 200
+    finally:
+        d.stop()
+
+
 def test_the_paired_extension_reads_the_line_and_nobody_else(opened, run):
     """A paired GET (the token; Chrome sends an extension's GET with no Origin) answers the figures; no token, the
     wrong one, a web page's Origin: refused before anything is read. A site that isn't one of the three: no route."""

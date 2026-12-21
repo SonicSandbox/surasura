@@ -184,19 +184,81 @@ class _Relay(QObject):
 
 
 class _Job(QRunnable):
-    def __init__(self, fn, args, gate):
+    def __init__(self, fn, args, gate, pressed=False, extra=None, queued=None):
         super().__init__()
-        self.fn, self.args, self.gate = fn, args, gate
+        self.fn, self.args, self.gate, self.pressed, self.extra = fn, args, gate, pressed, extra
+        self.queued = queued                       # (a press queued past BURST_MAX: its pool)
         self.setAutoDelete(True)
 
     def run(self):
-        window_idle.wait()                         # Up next 2: a job starts while the window rests (never taking turns
+        if self.queued is not None:
+            self.extra = _take_kept(self.queued)   # (a lent thread kept for it: given back at its end)
+        try:
+            self._run()
+        finally:
+            if self.extra is not None:
+                _one_more(self.extra, -1)          # (the pool's thread it was given back: its count as it was)
+
+    def _run(self):
+        if not self.pressed:                       # HIER-P1: a press's own work is what he waits for — never held
+            window_idle.wait()                     # Up next 2: a job starts while the window rests (never taking turns
         try:                                       # at Python's lock with the window's stretch: Needs you's gather at
             value = self.fn(*self.args)            # each Goal move)
         except BaseException as e:                 # the answer is the failure; the worker thread never dies of it
             self.gate.emit("failed", (e, traceback.format_exc()))
             return
         self.gate.emit("done", value)
+
+
+PRESSED = 100                                      # a pressed job's place in the pool's queue: before every other
+BURST_MAX = 2                                      # HIER-P1 (M10): threads a pool is lent at once for presses, at most
+_counts = threading.Lock()                         # (the pool's count raised and lowered from two threads)
+_lent = {}                                         # pool -> the threads it is lent now (`_lend`)
+_queued = {}                                       # pool -> presses queued past BURST_MAX, not started yet
+_kept = {}                                         # pool -> lent threads kept for them (`_one_more`)
+
+
+def _lend(pool):
+    """HIER-P1 M10: a thread lent to `pool` for a pressed job that found every thread taken — at most `BURST_MAX` at
+    once (a burst of presses never grows the pool without end; past it a press waits first in the queue, for a lent
+    thread kept for it). -> True when lent (`_one_more(+1)` raises the count once the job is queued)."""
+    with _counts:
+        lent = _lent.get(pool, 0)
+        if lent >= BURST_MAX:
+            _queued[pool] = _queued.get(pool, 0) + 1
+            return False
+        _lent[pool] = lent + 1
+        return True
+
+
+def _take_kept(pool):
+    """(A press queued past BURST_MAX starts.) -> `pool` when a lent thread was kept for it (it gives it back)."""
+    with _counts:
+        _drop(_queued, pool)
+        if _kept.get(pool, 0):
+            _drop(_kept, pool)
+            return pool
+        return None
+
+
+def _one_more(pool, step):
+    """HIER-P1: the pool's thread count raised (+1) for a pressed job lent one (`_lend`), or lowered (-1) as it ends —
+    one count changed at a time; while a press queued past BURST_MAX waits, the thread stays lent for it instead."""
+    with _counts:
+        if step < 0:
+            if _kept.get(pool, 0) < _queued.get(pool, 0):
+                _kept[pool] = _kept.get(pool, 0) + 1
+                return
+            _drop(_lent, pool)
+        pool.setMaxThreadCount(pool.maxThreadCount() + step)
+
+
+def _drop(counts, pool):
+    left = counts.get(pool, 0) - 1
+    if left > 0:
+        counts[pool] = left
+    else:
+        counts.pop(pool, None)
 
 
 _pending = set()                                   # relays waiting for their answer (kept alive until it arrives)
@@ -229,9 +291,12 @@ def warm_worker_types():
     return tuple(out)
 
 
-def run_in_worker(fn, *args, then=None, failed=None, pool=None):
+def run_in_worker(fn, *args, then=None, failed=None, pool=None, pressed=False):
     """Run `fn(*args)` on the thread pool; `then(value)` or `failed((exception, traceback))` runs on the GUI thread
-    afterwards. Call it on the GUI thread. A failure with no `failed` handler is printed (never raised in the pool)."""
+    afterwards. Call it on the GUI thread. A failure with no `failed` handler is printed (never raised in the pool).
+    A job waits for the window's rest before it starts (`window_idle.wait`) — unless `pressed` (HIER-P1: `press.run`,
+    the work a press waits on, starts at once: on a thread of its own when every one of the pool's is taken, so it
+    never queues behind background jobs already running)."""
     if not _warmed:
         warm_worker_types()                         # (before the pool's first job can look at a Qt enum)
     relay = _Relay()                               # made here, so it lives on the caller's (the GUI) thread
@@ -256,7 +321,15 @@ def run_in_worker(fn, *args, then=None, failed=None, pool=None):
     relay.done.connect(finish)
     relay.failed.connect(finish)
     _pending.add(relay)
-    (pool or QThreadPool.globalInstance()).start(_Job(fn, args, gate))
+    pool = pool or QThreadPool.globalInstance()
+    if not pressed:
+        pool.start(_Job(fn, args, gate))
+        return relay
+    full = pool.activeThreadCount() >= pool.maxThreadCount()
+    lent = full and _lend(pool)
+    pool.start(_Job(fn, args, gate, True, pool if lent else None, pool if full and not lent else None), PRESSED)
+    if lent:                                        # skipping the rest's wait frees no thread a running job holds:
+        _one_more(pool, +1)                         # one more, whose first job is this one (first in the queue)
     return relay
 
 

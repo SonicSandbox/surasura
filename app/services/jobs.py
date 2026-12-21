@@ -295,6 +295,12 @@ class JobRegistry:
             self._gates.append((check, automatic))
         self._schedule()
 
+    def gate_holds(self, job):
+        """HIER-P1 M7: a gate held `job` at the last schedule (a paused circle, the quit's hold) — not a job it waits
+        for in the order asked."""
+        with self._lock:
+            return job in self._gate_held
+
     def reschedule(self):
         """A gate opened: start what it held (in the order asked for)."""
         self._schedule()

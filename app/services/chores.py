@@ -93,11 +93,22 @@ def index_needed(language, script):
             return bool(store.needs_reconcile(files, **more)
                         or store.get_meta("build_sig") != token_index.build_signature(language, script=script)
                         or store.get_cached_known(token_index.known_signature(known_file, script)) is None
+                        or _figure_stale(store, known_file)     # KNOWN-COUNT: the figure's sentence words
                         or store.lengths_missing())     # HOURS-REAL: a store from before: the indexer's back-fill
         finally:
             store.close()
     except Exception:
         return False
+
+
+def _figure_stale(store, known_file):
+    """No figure record (`Store.cached_figure`) for KnownWord.json as it is now, while the file is there: the indexer
+    works it out (`analyzer._figure_missing`'s rule, read without the analyzer: this check is stat-only)."""
+    from app import token_index
+    if not os.path.exists(known_file):
+        return False
+    found = store.cached_figure(token_index.known_signature(known_file))
+    return found is None or not found[1]
 
 
 def indexer_command(language):

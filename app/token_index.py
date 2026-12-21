@@ -2297,16 +2297,17 @@ class Store:
             logic = settings_manager.loaded(settings)["logic"]
         except Exception:
             return ""
+        reading = f"|reading={KNOWN_READING}"
         if self.language == "zh":
             # The Chinese names layer (app/names.py § Chinese): a known word is read with the table, while it's on.
             stamp = (self.names_tables() or {}).get("stamp") if logic.get("names_zh_terms", True) else None
-            return f"|names=1:{stamp}" if stamp is not None else ""
-        suffix = ""
+            return f"{reading}|names=1:{stamp}" if stamp is not None else reading
+        suffix = reading
         switches = [bool(logic.get(k, True))
                     for k in ("names_katakana", "names_recurring", "names_kanji", "names_work_terms")]
         stamp = (self.names_tables() or {}).get("stamp") if any(switches[1:]) else None
         if switches != [True] * 4 or stamp is not None:
-            suffix = f"|names={''.join('1' if s else '0' for s in switches)}:{stamp}"
+            suffix = f"{suffix}|names={''.join('1' if s else '0' for s in switches)}:{stamp}"
         for key in ("phrases_and_titles", "pronoun_bases"):
             if not logic.get(key, True):
                 suffix = f"{suffix}|{key}=off"
@@ -2376,10 +2377,12 @@ class Store:
         self._put_meta((("known_terms", self._known_terms_value(script, terms, suffix)),))
 
     def set_cached_known(self, signature, known_tuples, known_lemmas, suffix=None, terms=None, script="asis",
-                         ignored=None):
+                         ignored=None, figure=None):
         """Keep a normalization for `signature` — and, given `terms`, the per-term cache with it, in the same
         transaction (one commit a miss; `suffix`: the miss's own `known_suffix`). `ignored`: (the file's own
-        `known_signature`, its IGNORED dictForms) from the miss's one parse, kept beside them (`cached_ignored`)."""
+        `known_signature`, its IGNORED dictForms) from the miss's one parse, kept beside them (`cached_ignored`).
+        `figure`: (the file's own `known_signature`, `anki_sync.figure_record`'s record) from the same read, kept
+        beside them (`cached_figure`: the known-words figure's sentence words, KNOWN-COUNT)."""
         if suffix is None:
             suffix = self.known_suffix()
         rows = [("known_sig", self._known_key(signature, suffix)),
@@ -2389,7 +2392,20 @@ class Store:
             rows.append(("known_terms", self._known_terms_value(script, terms, suffix)))
         if ignored is not None:
             rows.append(self._ignored_row(ignored))
+        if figure is not None:
+            rows.append(("known_figure", json.dumps(list(figure), ensure_ascii=False)))
         self._put_meta(rows)
+
+    def cached_figure(self, file_signature=None):
+        """(the record, fresh) the last read of the known words left for the figure (`set_cached_known(figure=)`;
+        `anki_sync.figure_record`): `fresh` while KnownWord.json is the file it read (`file_signature`, its
+        `known_signature` now). A stale record still answers — the figure stays near until the indexer reads the file
+        again (tier 2), never 0 for a moment. None: a store from before the row, or one that can't be read."""
+        try:
+            raw = self.get_meta("known_figure")
+        except Exception:
+            return None
+        return _figure_row(raw, lambda: file_signature)
 
     @staticmethod
     def _ignored_row(ignored):
@@ -4015,7 +4031,32 @@ def kept_ignored_entries(path, language):
     return kept[0][1], kept[1]
 
 
+def known_figure_record(language, known_path):
+    """(the record, fresh) of `Store.cached_figure` for the KnownWord.json at `known_path`: its one meta row, read
+    through `read_meta_text`'s `mode=ro` connection (writes nothing, makes nothing; no tokenizer — surasura-cli's
+    reading verbs count through it and open every store read only) — or None: no store, a store from before the row,
+    a busy one."""
+    return _figure_row(read_meta_text(language, "known_figure"), lambda: known_signature(known_path))
+
+
+def _figure_row(raw, file_signature):
+    """(the record, fresh) from the figure's meta row as stored (`set_cached_known(figure=)`), `fresh` while it was
+    made from `file_signature()` — or None: no row, or one of another shape. Never raises."""
+    try:
+        if not raw:
+            return None
+        signature, record = json.loads(raw)
+        if not isinstance(record, dict):
+            return None
+        return record, signature == file_signature()
+    except Exception:
+        return None
+
+
 _IGNORED_ENTRIES = {}   # KnownWord.json's path -> (its signature, its IGNORED dictForms), for ignored_entries
+# How the analyzer reads a known term beyond the tokenizer and the settings (`known_suffix`): 1 = a sentence's speaker
+# label is no word of it (analyzer ENGINE_REVISION 74). Raised when that reading changes: every known cache reads again.
+KNOWN_READING = 1
 _KNOWN_READ = [None]    # ((the known cache's two values as stored), their tuples, their lemmas): Store.get_cached_known
 
 

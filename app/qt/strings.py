@@ -454,6 +454,12 @@ LOOP_PAYOFF = "From your phone: {known} known · {swap} to swap · {ignored} ign
 LOOP_PAYOFF_TIP = "Saved in Surasura: delete known and ignored cards in Anki freely."
 LOOP_UNDONE = "Put back: your phone's moves are undone"
 LOOP_UNDO_FAILED = "Couldn't undo your phone's moves just now."
+# Rows follow their card (KNOWN-COUNT; PROVISIONAL words): the one-time pass that withdrew the known rows of cards you
+# suspended, flagged green or edited — once, with Undo (those rows back, kept)
+WITHDRAWN_PASS = "↩ {n} words & sentences taken back: suspended, swapped, edited or deleted cards"
+WITHDRAWN_PASS_TIP = "Kept in your known words file, marked. Un-suspend or un-flag a card and its words come back."
+WITHDRAWN_UNDONE = "Put back: those rows count again"
+WITHDRAWN_UNDO_FAILED = "Couldn't put those rows back just now."
 
 # Closing while an Anki write runs (E20: it finishes its batch first, and a line says so) — the bar's one line, and
 # the reason a job asked for meanwhile waits.

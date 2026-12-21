@@ -242,8 +242,9 @@ def _index(language):
             known_file = os.path.join(get_user_files_path(language), "KnownWord.json")
             sig = token_index.known_signature(known_file, script)
             suffix = store.known_suffix()    # the key's settings and tables, worked out once (STORE-KEY)
-            if store.get_cached_known(sig, suffix) is None:
-                from app import analyzer
+            from app import analyzer
+            # (and the known-words figure's record, when the store has none for this file: KNOWN-COUNT)
+            if store.get_cached_known(sig, suffix) is None or analyzer._figure_missing(store, known_file):
                 analyzer.SANITIZE_JA = (language == "ja")
                 # The SAME tokenizer a run uses. This used to build ChineseTokenizer() with no
                 # reinforce while the analyzer passed it, and both write this one cache entry.

@@ -488,8 +488,9 @@ def test_the_known_words_key_moves_with_the_table(tmp_path):
     store, _paths = _store(tmp_path)
     try:
         stamp = store.names_tables()["stamp"]
-        assert store.known_suffix(_settings(names_zh_terms=True)) == f"|names=1:{stamp}"
-        assert store.known_suffix(_settings(names_zh_terms=False)) == ""
+        reading = f"|reading={ti.KNOWN_READING}"     # (how a known term reads beyond the table: KNOWN-COUNT)
+        assert store.known_suffix(_settings(names_zh_terms=True)) == f"{reading}|names=1:{stamp}"
+        assert store.known_suffix(_settings(names_zh_terms=False)) == reading
     finally:
         store.close()
 

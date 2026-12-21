@@ -114,6 +114,7 @@ class MainActivity : ComponentActivity() {
                             onToday = model::pickStart,
                             onPrepare = model::startPrepare,
                             onRetry = model::retryDay,
+                            onMore = model::prepareMore,
                             onSync = { model.closePrepare(); model.sync() },
                             onClose = model::closePrepare,
                         ))

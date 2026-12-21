@@ -32,6 +32,8 @@ class PrepareState(
     val onToday: (Boolean) -> Unit,
     val onPrepare: () -> Unit,
     val onRetry: (String) -> Unit,
+    /** Leaves a finished job's days for the form, to prepare other days. */
+    val onMore: () -> Unit = {},
     val onSync: () -> Unit,
     val onClose: () -> Unit,
 )
@@ -45,7 +47,7 @@ fun PrepareScreen(state: PrepareState) {
             val job = state.job
             if (job != null && (job.running || job.days.any { it.state == "failed" })) {
                 job.days.forEach { DayState(it, state.onRetry) }
-                if (!job.running) PiyoButton(stringResource(R.string.prepare_new), { state.onPrepare() }, Modifier.fillMaxWidth())
+                if (!job.running) PiyoButton(stringResource(R.string.prepare_new), state.onMore, Modifier.fillMaxWidth())
             } else {
                 if (job != null) {
                     Text(stringResource(R.string.prepare_all_done), color = PiyoTokens.ok, fontSize = 15.sp, lineHeight = 22.sp)

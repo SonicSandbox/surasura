@@ -849,6 +849,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Back to the form after a job: its days are no longer shown (the packs it built stay on the PC). */
+    fun prepareMore() {
+        if (jobView?.running == true) return
+        polling?.cancel()
+        jobView = null
+        jobId = null
+        jobFile.delete()
+        loadPreview()
+    }
+
     fun retryDay(date: String) {
         val link = linked ?: return
         val id = jobId ?: return

@@ -21,7 +21,9 @@ Anki now, or in the backlog of the last sync when Anki is closed — is never se
 checks for a duplicate.
 
 The line (IS:256–268, ✅ P1.5-12): never a sung line; a line no other word of this batch took, unless there is no
-other; a line with no other new word first; then one whose audio the subtitle gives no reason to doubt (`Around`:
+other; a line whose card holds no other new word first — before the score's order (CONNECT-IPLUS1, 2026-12-20); a
+word with no such line is still returned, its `other_new` saying how many, and the runner never sends it (it waits
+for an easier sentence: `runner._pick`); then one whose audio the subtitle gives no reason to doubt (`Around`:
 nobody else's line and no song on screen while the card plays, a line said at a speaking pace — a preference only,
 a word with no such line is still sent); then one whose card the 8 s cap doesn't cut (else the shortest card); a
 written-out occurrence over a kana-only one; then the earliest. Its start goes as written (seconds, millisecond
@@ -747,7 +749,8 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
     with the words it may send -> {key: [line text, …]} the score's lines of each inside this file, best first, or
     None; never for a Swap with its `line` (chosen already). The score weighs the Length and the cap itself, so its
     order goes before `length`'s preferences and `fits` here (a book's *Never longer than* alone before it). The score chooses the line and the cut refuses what it can't make (SPEC § 11, overlap 78): of the lines its
-    refusals leave (sung, inside tsubasa's undetermined spans, Swap's old card's), the score's first it holds whose
+    refusals leave (sung, inside tsubasa's undetermined spans, Swap's old card's), of those whose card holds no other
+    new word when there are any (CONNECT-IPLUS1), the score's first it holds whose
     card fits the 8 s cap uncut (`CAP_MS`), else its first (SPEC §§ 11-12) — its line, or one inside the other (Swap's
     `same_line`), the same line first — after a book's *Never longer than* only; none of them there, or a word the
     score holds no line of, and its own rule below, as today.
@@ -992,16 +995,17 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
                                 "why": REASONS[reason]})
             continue
         # a book's sentence within *Never longer than* (LONGSENT-FIX: the learner's own cap goes before every rule
-        # below; one past it only on a Swap's own chosen line, B2); a line no other word took; the score's line
-        # (`ranked`) — of its lines, the best that fits the 8 s cap uncut,
-        # else its first (SPEC §§ 11-12); the word on its own (not inside a rare compound, Kantan-MA); no other new
-        # word; audio the subtitle gives no reason to doubt; a card that fits the cap uncut (else the shortest);
-        # written out
+        # below; one past it only on a Swap's own chosen line, B2); a line no other word took; a card with no other
+        # new word — counted over what it holds, the line and its expansion, against what you know now (CONNECT-IPLUS1:
+        # a rule over the score, which counts the line alone and a co-word placed above in the list as known); the
+        # score's line (`ranked`) — of its lines, the best that fits the 8 s cap uncut,
+        # else its first (SPEC §§ 11-12); the word on its own (not inside a rare compound, Kantan-MA); audio the
+        # subtitle gives no reason to doubt; a card that fits the cap uncut (else the shortest); written out
         texts, at = scored(key)
         best = min(usable, key=lambda o: (length(o.cue)[0],
                                           not taken.isdisjoint(span(o.cue)) or any(map(spent, span(o.cue))),
-                                          chosen(o, texts, at), o.inside,
-                                          others(o) > 0, doubts(o.cue),
+                                          others(o) > 0,
+                                          chosen(o, texts, at), o.inside, doubts(o.cue),
                                           not fits(o.cue),
                                           length(o.cue), 0 if fits(o.cue) else card(o.cue)[3],
                                           -_written_out(o.surface, key[0]), others(o), -fresh(o), o.cue))

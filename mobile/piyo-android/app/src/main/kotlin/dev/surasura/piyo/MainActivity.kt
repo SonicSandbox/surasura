@@ -100,7 +100,10 @@ class MainActivity : ComponentActivity() {
                             onRound = model::start,
                             coming = model.coming,
                             onComing = model::openComing,
+                            awayFromToday = model.awayFromToday,
+                            onBackToToday = model::backToToday,
                         )
+                        BackHandler(enabled = model.awayFromToday) { model.backToToday() }
                     }
                     if (model.preparing) {
                         BackHandler { model.closePrepare() }

@@ -769,8 +769,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             today to packs.coming(day).filter { it.id != today?.id }
         }
         pack = today
+        todayId = today?.id
         coming = later
         pickedFor = day
+    }
+
+    /** Today's pack, as Home picked it; another pack may be open instead ([openComing]). */
+    private var todayId by mutableStateOf<String?>(null)
+
+    val awayFromToday: Boolean get() = HomeDay.awayFromToday(pack?.id, todayId)
+
+    /** Back from a coming day to today's pack. */
+    fun backToToday() {
+        if (busy || playing != null) return
+        viewModelScope.launch {
+            choosePack()
+            refreshResults()
+        }
     }
 
     /** The Anki day Home's pack was picked for; on resume, a later day picks again (unless a round is playing). */

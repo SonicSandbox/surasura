@@ -54,6 +54,9 @@ fun HomeScreen(
     /** Packs prepared for the days ahead; one can be opened early. */
     coming: List<Pack> = emptyList(),
     onComing: (String) -> Unit = {},
+    /** A coming day is open in place of today's pack: a row leads back. */
+    awayFromToday: Boolean = false,
+    onBackToToday: () -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize().background(PiyoTokens.bg)) {
         Bar {
@@ -95,6 +98,16 @@ fun HomeScreen(
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    if (awayFromToday) item {
+                        Text(
+                            stringResource(R.string.back_to_today),
+                            color = PiyoTokens.accent,
+                            fontSize = 16.sp,
+                            modifier = Modifier
+                                .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onBackToToday)
+                                .padding(vertical = 6.dp),
+                        )
+                    }
                     if (pack != null) item {
                         val done = pack.rounds.count { it.roundId in played }
                         Row(Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {

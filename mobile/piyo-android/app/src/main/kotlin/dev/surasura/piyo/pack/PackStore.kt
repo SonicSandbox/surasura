@@ -17,6 +17,9 @@ object HomeDay {
 
     /** A Sync can replace the pack being played and ends by picking Home's pack again: no round starts meanwhile. */
     fun mayStart(syncing: Boolean, busy: Boolean): Boolean = !syncing && !busy
+
+    /** A pack other than today's is open (a coming day opened early): Home offers the way back. */
+    fun awayFromToday(openId: String?, todayId: String?): Boolean = openId != null && todayId != null && openId != todayId
 }
 
 /**

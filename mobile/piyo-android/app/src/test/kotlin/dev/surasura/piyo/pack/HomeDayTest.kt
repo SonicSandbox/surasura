@@ -20,4 +20,16 @@ class HomeDayTest {
         assertEquals(false, HomeDay.mayStart(syncing = true, busy = false))
         assertEquals(false, HomeDay.mayStart(syncing = false, busy = true))
     }
+
+    @Test
+    fun comingPackIsAwayFromToday() {
+        assertEquals(true, HomeDay.awayFromToday("2026-12-22-day", "2026-12-21-day"))
+    }
+
+    @Test
+    fun todayIsNotAway() {
+        assertEquals(false, HomeDay.awayFromToday("2026-12-21-day", "2026-12-21-day"))
+        assertEquals(false, HomeDay.awayFromToday("2026-12-22-day", null))
+        assertEquals(false, HomeDay.awayFromToday(null, "2026-12-21-day"))
+    }
 }

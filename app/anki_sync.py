@@ -952,13 +952,13 @@ def _turned(entry):
     return isinstance(entry, dict) and isinstance(entry.get(TURNED), dict) and not _is_known(entry)
 
 
-def held_learning(path, language, words, newest=None, url=None, notes=()):
+def held_learning(path, language, words, newest=None, url=None, notes=(), waiting=None):
     """Anki's Replace keeps Still learning (Kyou-LR, WL ⑦): the start-over never reads a word known again from a note
     made before the learner took it back (`turned_since` over the KnownWord.json at `path`), and the entries Still
     learning turned are carried over as they are, so the mark holds at every later sync. `newest`: the newest note
     naming each word (`_terms_from_notes`); `url`, `notes`: Anki's and the studied notes read (a word a made swap let
-    go is no longer held: `_let_go`). -> (the entries of `words` to write, those turned entries). A file missing or
-    unreadable holds none."""
+    go is no longer held: `_let_go`); `waiting`: the swaps waiting on a studied card (`_with_waiting`, read here when None),
+    those notes in `notes`. -> (the entries of `words` to write, those turned entries). A file missing or unreadable holds none."""
     try:
         data = json.loads(read_text(path, language, errors="strict"))
     except (OSError, ValueError, UnicodeDecodeError):
@@ -968,7 +968,9 @@ def held_learning(path, language, words, newest=None, url=None, notes=()):
         return words, []
     current = [e for e in current if isinstance(e, dict)]
     held, notes = turned_since(current), set(notes or ())
-    swaps = swaps_made(language) if held and notes else {}
+    if held and notes and waiting is None:
+        waiting = swaps_waiting(language)
+    swaps = _ending_swaps(language, waiting) if held and notes else {}
     held, _let = _let_go(held, swaps, notes, gone_swap_cards(url, held, swaps, notes) if swaps and url else ())
     if not held:
         return words, []
@@ -1022,6 +1024,86 @@ def swaps_made(language):
         key = _norm(s.get("word"))
         if key and ms > out.get(key, (None, None, 0))[2]:
             out[key] = (old, note, ms)
+    return out
+
+
+def swaps_waiting(language, settings=None):
+    """{word key: (the old card's note, when the swap was queued, ms)} for the swaps waiting to be made in *Same card,
+    new sentence* (`swap.in_place_on`: the swap rewrites that card, its schedule kept), the newest per word; the time is
+    the entry id's (`swap_queue`: "<card>-<queued ms>", the review loop's Still learning set just before it). {} in *A
+    new card* (the word becomes a new card, and Swap drops a known word's ask there) or when the queue can't be read."""
+    try:
+        from app.connect import swap, swap_queue
+        if not swap.in_place_on(settings):
+            return {}
+        entries = swap_queue.waiting(language)
+    except Exception:
+        return {}
+    out = {}
+    for s in entries:
+        try:
+            old, ms = int(s.get("note")), int(str(s.get("id")).rsplit("-", 1)[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        key = _norm(s.get("word"))
+        if key and ms > out.get(key, (None, 0))[1]:
+            out[key] = (old, ms)
+    return out
+
+
+def swapped_studied(url, decks, olds):
+    """The notes of `olds` (swaps' old cards) still studied in `decks`, suspended or flagged or not -> a set, counted as
+    studied cards are (the user, 2026-12-21: Still learning only while the word's card is a new card — 離れ's swap
+    waits on its studied card; a new card's sentence copied onto the old one, the new card deleted). One findNotes;
+    set() when Anki can't say (the hold stays)."""
+    olds = sorted(set(olds))
+    if not olds or not decks:
+        return set()
+    try:
+        found = anki_connect.find_notes(url, f"{scope_query(decks, True)} nid:{','.join(str(n) for n in olds)}")
+        return set(anki_connect._int_ids(found or []))
+    except (AnkiError, TypeError, ValueError):
+        return set()
+
+
+def _old_cards_left(url, language, waiting):
+    """The swaps' old cards that are again the word's own card: a swap waiting on it in place (`waiting`), one Swap
+    wrote on it, one whose new card is gone from Anki (`swaps_made`) -> a set of notes. A new card still there keeps
+    its old card out (the word waits for the new one); one Anki can't say about stays out."""
+    olds = {old for old, _ms in (waiting or {}).values()}
+    beside = {}
+    for old, new, _ms in swaps_made(language).values():
+        if new == old:
+            olds.add(old)
+        else:
+            beside[new] = old
+    if beside:
+        try:
+            there = {int(n["noteId"]) for n in anki_connect.notes_info(url, sorted(beside)) or ()
+                     if isinstance(n, dict) and n.get("noteId")}
+            olds |= {old for new, old in beside.items() if new not in there}
+        except (AnkiError, TypeError, ValueError):
+            pass
+    return olds
+
+
+def _with_waiting(url, decks, language, note_ids, settings=None):
+    """`note_ids` (the studied notes the known query found) and the swaps' old cards that are the word's own studied
+    card again (`_old_cards_left`, `swapped_studied`), a flag or a suspend keeping them out of that query -> (the notes
+    counted, the swaps waiting)."""
+    waiting = swaps_waiting(language, settings)
+    olds = _old_cards_left(url, language, waiting) - set(note_ids)
+    extra = swapped_studied(url, decks, olds) if olds else set()
+    return (list(note_ids) + sorted(extra) if extra else note_ids), waiting
+
+
+def _ending_swaps(language, waiting):
+    """`swaps_made` with the swaps waiting in place (`swaps_waiting`, the old note its own card: in place) -> the
+    newest per word."""
+    out = swaps_made(language)
+    for key, (old, ms) in (waiting or {}).items():
+        if ms > out.get(key, (None, None, 0))[2]:
+            out[key] = (old, old, ms)
     return out
 
 
@@ -1339,6 +1421,7 @@ def _sync(language, url, decks, fields, include_suspended, full, settings=None, 
     # card's text is read again (its new words are appended; a row the edit took out is withdrawn: `_follow`).
     note_ids, edited = ((anki_connect.find_notes(url, query), set()) if full
                         else _ids_and_edits(url, query, state.get("last_sync")))
+    note_ids, waiting = _with_waiting(url, decks, language, note_ids, settings)
     seen = set() if full else set(_int_list(state.get("note_ids")))
     # What each counted card holds (rows follow their card, `_follow`): a note the state doesn't hold yet is read too
     # (the first sync since: every studied note once).
@@ -1367,7 +1450,7 @@ def _sync(language, url, decks, fields, include_suspended, full, settings=None, 
     known = file.keys()
     now = _now_iso()
     held_back = turned_since(words or [], known)
-    swaps = swaps_made(language) if held_back else {}
+    swaps = _ending_swaps(language, waiting) if held_back else {}
     held_back, let_go = _let_go(held_back, swaps, counted, gone_swap_cards(url, held_back, swaps, counted))
     unread = sorted({swaps[k][0] for k in let_go} - set(named))
     if unread:                                  # the old card, unedited since a delta read it held: read once more
@@ -2030,6 +2113,7 @@ def replace(language, url, decks, fields, include_suspended=False, dry_run=False
             return result
         try:
             note_ids = anki_connect.find_notes(url, known_query(decks, include_suspended))
+            note_ids, waiting = _with_waiting(url, decks, language, note_ids)
             notes = anki_connect.notes_info(url, note_ids)
         except AnkiError as e:
             result.error = str(e)

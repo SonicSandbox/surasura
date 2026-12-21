@@ -11,7 +11,8 @@ own writes to the old card:
   first (`took`), the flag left as the learner put it; Undo gives back what it took;
 - **d.** a card that loses its Swap flag before Swap made its card drops its entry (green alone too);
 - **e.** a red flag alone does nothing but keep its word out of the known words; Ignore is still Suspend + Red;
-- unchanged: green never counts known, suspended or not.
+- green never counts known from a new card; a studied card whose swap waits on it in *Same card, new sentence* (the
+  default) counts again from the next sync (the user, 2026-12-21: Still learning only while the card is new).
 
 What a wrong answer would cost: a learner's old green flags (put on for their own reasons, before green alone meant
 Swap) turning into a flood of new cards, a swap the learner took back still made, two cards for one word in reviews,
@@ -94,8 +95,9 @@ def test_a_red_flag_alone_does_nothing_but_keep_its_word_out_of_the_known_words(
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])
-def test_green_alone_on_a_word_the_sync_counted_known_takes_it_out_and_never_counts_it_again(anki, language):
-    # why (unchanged, pinned): green never counts known, suspended or not — the move rule turns the word not known
+def test_green_alone_on_a_word_the_sync_counted_known_takes_it_out_then_its_studied_card_counts_it_again(anki, language):
+    # why: the move rule turns the word not known at the flag's sync; its studied card, rewritten in place when the swap
+    # is made, is no new word, so the next sync counts it known again (the user, 2026-12-21: 離れ)
     word, other, *_ = WORDS[language]
     anki.add(1, word)
     anki.add(2, other)
@@ -105,7 +107,7 @@ def test_green_alone_on_a_word_the_sync_counted_known_takes_it_out_and_never_cou
     result, _ = _sync(language)
     assert _known(language) == {other} and result.loop["unknown"] == 1 and _waiting(language) == [(word, 1)]
     _sync(language, full=True)
-    assert _known(language) == {other}
+    assert _known(language) == {word, other} and _waiting(language) == [(word, 1)]
     assert anki_sync.NOT_KNOWN_FLAGS == "-flag:1 -flag:3"
 
 

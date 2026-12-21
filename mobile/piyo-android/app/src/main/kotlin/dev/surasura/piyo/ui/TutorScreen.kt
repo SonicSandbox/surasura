@@ -104,15 +104,23 @@ fun TutorScreen(state: TutorState) {
                     Modifier.fillMaxWidth(), enabled = pasted.isNotBlank(), main = true)
             }
             state.status?.let { Text(it, color = PiyoTokens.inkDim, fontSize = 14.sp, lineHeight = 20.sp) }
-            if (state.tutor.withKey) {
+            if (TutorRows.model(state.tutor.viaPc, state.tutor.withKey)) {
                 Text(stringResource(R.string.tutor_model), color = PiyoTokens.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 TutorModel.entries.forEach { model -> ModelRow(model, model == state.tutor.model) { state.onModel(model) } }
+            }
+            if (state.tutor.withKey) {
                 Text(stringResource(R.string.tutor_month, String.format(java.util.Locale.US, "%.2f", state.monthDollars)), color = PiyoTokens.inkDim, fontSize = 14.sp)
             }
             Text(stringResource(R.string.tutor_sends), color = PiyoTokens.inkFaint, fontSize = 13.sp, lineHeight = 19.sp)
             PiyoButton(stringResource(R.string.done), state.onClose, Modifier.fillMaxWidth())
         }
     }
+}
+
+/** Which parts of the tutor's settings show. */
+object TutorRows {
+    /** The model answers through the PC as well as on the key, so it is chosen when either is on. */
+    fun model(viaPc: Boolean, withKey: Boolean): Boolean = viaPc || withKey
 }
 
 /** One way's switch: its name and an On/Off button. */

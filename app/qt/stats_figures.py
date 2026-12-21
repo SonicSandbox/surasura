@@ -77,6 +77,7 @@ class MonthBars(QWidget):
         p.drawRect(QRectF(r.left(), r.bottom() - 1, r.width(), 1))
         top = max((v for _m, v in self.months), default=0)
         if not self.months or top <= 0:
+            p.end()
             return
         slot = r.width() / len(self.months)
         gap = min(px(10), slot * 0.3)
@@ -85,6 +86,7 @@ class MonthBars(QWidget):
             h = max(2.0, (r.height() - 2) * v / top) if v > 0 else 2.0
             p.setBrush(rows.c("ink" if k == self.hover else ("accent" if k == last else "accent-deep")))
             p.drawRoundedRect(QRectF(r.left() + k * slot + gap / 2, r.bottom() - 1 - h, slot - gap, h), 3, 3)
+        p.end()
 
 
 class MonthChart(QWidget):

@@ -1068,6 +1068,9 @@ GUARDS = {
      "test_the_window_route_sends_the_heartbeat_once_before_the_window"): ("app/qt/", "app/services/"),
     "tests/qt/test_motion.py::test_no_literal_spring_constants_under_app_qt": ("app/qt/",),
     "tests/qt/test_motion.py::test_no_other_animation_engine_and_no_motion_literals_under_app_qt": ("app/", "modules/"),
+    ("tests/qt/test_painter_ends.py::"
+     "test_every_painter_in_the_app_is_ended_where_it_was_made_on_every_way_out"): ("app/", "modules/"),
+    "tests/qt/test_painter_ends.py::test_every_allowed_painter_is_still_open_and_says_why": ("app/", "modules/"),
     "tests/qt/test_picture_mode.py::test_every_delegate_of_its_own_reads_its_words_through_the_scrub": ("app/qt/",),
     ("tests/qt/test_picture_mode.py::"
      "test_every_painter_in_the_window_draws_its_text_through_the_scrub_or_says_why_it_needs_none"): ("app/qt/",),

@@ -387,6 +387,7 @@ class Mark(motion.Spinner):
             p.fillRect(self.rect(), _c(self.ground))   # the screen's own ground: opaque, so nothing under it repaints
         parts = self._cut()
         if not parts:
+            p.end()
             return
         body, upper, lower = parts
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)

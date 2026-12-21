@@ -192,6 +192,7 @@ class KnownChart(QWidget):
             p.drawText(QRectF(0, y - 8, self.LEFT - 8, 16), int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
                        _n(round(top * k / 3)))
         if not self.months:
+            p.end()
             return
         points = [self._point(i) for i in range(len(self.months))]
         tallest = max((self.hours.get(m, 0.0) for m, _v in self.months), default=0.0)
@@ -239,6 +240,7 @@ class KnownChart(QWidget):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(rows.c("ink"))
             p.drawEllipse(pt, 3.5, 3.5)
+        p.end()
 
 
 def _month(month):

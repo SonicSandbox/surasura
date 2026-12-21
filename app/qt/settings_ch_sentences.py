@@ -178,6 +178,7 @@ class _Line(QWidget):
         self.doc.setTextWidth(max(1, self.width()))
         p = QPainter(self)
         self.doc.drawContents(p)
+        p.end()
 
 
 class _Stones(QWidget):
@@ -228,6 +229,7 @@ class _Stones(QWidget):
                 pb = QColor(pebble)
                 pb.setAlphaF(0.55)
                 sc.paint_gem(p, centre, side * 0.7, side * 0.62, pb, pebble_edge, pb.lighter(115))
+        p.end()
 
 
 class _Tiles(sc.ChoiceTiles):
@@ -330,6 +332,7 @@ class _Chip(QWidget):
         p.setFont(sc._font("settings-state"))
         p.setPen(sc._c("ink" if lit else "ink-dim"))
         p.drawText(r, Qt.AlignmentFlag.AlignCenter, scrub.shown(self.words()))
+        p.end()
 
 
 class _Chips(sc._Control):
@@ -403,6 +406,7 @@ class _Chips(sc._Control):
             p = QPainter(self)
             p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             sc.paint_ring(p, QRectF(self.chips[self._cursor].geometry()).adjusted(-2, -2, 2, 2), 9 * sc._f())
+            p.end()
 
     def _at(self, pos):
         for chip in self.chips:
@@ -712,6 +716,7 @@ class _MiniBand(QWidget):
         lo, hi = self.ends
         p.setBrush(sc._c("accent") if self.bright else sc._c("ink-faint"))
         p.drawRoundedRect(QRectF(w * lo / RULER, 0, w * (hi - lo) / RULER, h), h / 2, h / 2)
+        p.end()
 
 
 class _Band(sc._Control):
@@ -827,6 +832,7 @@ class _Band(sc._Control):
             p.drawText(at, scrub.shown(words))
         if self.hasFocus():
             sc.paint_ring(p, QRectF(self.rect()).adjusted(1, 1, -1, -1), 8 * f)
+        p.end()
 
 
 class LengthControl(sc._Control):

@@ -143,6 +143,7 @@ class EpisodeBars(QWidget):
         p.setBrush(rows.c("line-hi"))
         p.drawRect(QRectF(r.left(), r.bottom() - 1, r.width(), 1))
         if not self.values:
+            p.end()
             return
         top = max(max(self.values), 1)
         slot = r.width() / len(self.values)
@@ -165,6 +166,7 @@ class EpisodeBars(QWidget):
             h = max(3.0, (r.height() - 2) * v / top)
             p.setBrush(rows.c("accent-deep"))
             p.drawRoundedRect(QRectF(x, r.bottom() - 1 - h, w, h), 2, 2)
+        p.end()
 
 
 class _Cut(QWidget):

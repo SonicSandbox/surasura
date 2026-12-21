@@ -61,6 +61,9 @@ own Claude Code there. Japanese only for now.
   "why"?}]}`; `404` for a job the PC doesn't know. Piyo asks every 5 s while its Prepare screen is open; a state it
   doesn't know counts as failed.
 - `POST /v0/prepare/<job>/retry` `{"date": "2026-12-23"}` → `202`, or `409` when that day isn't failed or a job runs.
+- `POST /v0/prepare` `{"now": {"kind": "dictation"|"listening"|"passage"|"reading", "source": "known", "words": 6}}`
+  → `202 {"job": "<hex>"}`: one round made right away, as a job of one day. Its pack (`<today>-now-<n>`) has no
+  `date`, so the next Sync makes it the current pack. `400` for another kind or a count outside 1 to 20.
 A day that fails never stops the others. The packs come with the next Sync (`/v0/packs`).
 
 **`GET /v0/pack`** → `200 {"id": "2026-12-20-2", "size": 380928, "sha256": "<hex>"}`, or `204` when there is no pack.
@@ -77,6 +80,18 @@ learner has turned on "Through my PC when linked".
 question or has no Claude Code, `504` past 60 s, `502` when its answer couldn't be read, `400` for a bad body.
 Piyo waits 3 s for the connection and 65 s for the answer; on no connection it uses the learner's key without a
 word, on anything else it says "Your PC couldn't answer." and then uses the key.
+
+**`POST /v0/live`** (added in version 0; a PC without it answers `404`): a round played live, run by the learner's
+own Claude Code on the PC with Piyo's tools, as at the PC. `{"kind": "chat"|"quiz"|"produce"|"recognize"|"cloze"|
+"write"|"workout"|"review"|"reading", "source": "known", "words": 5, "role"?: "friend"}` → `200 {"session": "<hex>",
+"messages": [{"text": "…", "audio": "<name>"|null}]}`.
+- `POST /v0/live/<session>` `{"text": "…"}` → the same shape, the reply to what the learner typed.
+- `POST /v0/live/<session>/end` → `200 {"session", "messages": [], "ended": true}`.
+- `GET /v0/live/audio/<name>.mp3` → the line's voice (`audio/mpeg`), for a message that has one.
+- One session at a time: a new one ends the old. A session ends, and the PC saves its round, on `end`, after 15
+  minutes with no message, or after a turn that took longer than 3 minutes (that answer carries `"ended": true`).
+  Rounds played live are saved on the PC only, never in the phone's results file.
+- `404` for a session the PC doesn't know, `400` for a bad body.
 
 Any other answer, or a token Surasura no longer knows (`401`, the phone was unlinked): Piyo says so and offers to
 link again.

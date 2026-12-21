@@ -578,23 +578,26 @@ def test_achievements_draw_the_forecast_road_record_and_the_goal_line(main, monk
     page.board.tiles["achievements"].click()
     assert page.open_key == "achievements"
     a = page.sections["achievements"]
-    assert isinstance(a.road, stats_road.NextRoad) and isinstance(page.board.road, stats_road.NextRoad)
+    # 6A (STATS-BUILD, Sonic 2026-12-19): the opened milestone is a channel a milestone ahead; the board keeps the road
+    assert isinstance(a.road, stats_road.Channels) and isinstance(page.board.road, stats_road.NextRoad)
     assert a.togo.text().startswith("1,266 words to go. At your pace, about ")
-    assert [x[3] for x in a.road.ahead] == ["words", "ach", "goal"], "the milestone, the nearest other, a title"
-    assert a.road.ahead[0][0] == strings.ACH_ROAD_STEPS["words"].format(n="2,500")
-    assert a.road.ahead[2][0] == "雨音の町"
-    assert a.road.ahead[2][2].endswith(strings.ACH_REACH_TIP.format(pct=stats.REACH_PCT))
-    assert a.reach[0].text() == strings.ACH_REACH_LINE.format(title="雨音の町", month="May 2027")
-    assert a.reach[0].toolTip() == strings.ACH_REACH_TIP.format(pct=stats.REACH_PCT) and a.reach[1].isHidden()
+    names = {r[0]: r for r in a.road.rows}
+    assert len(a.road.rows) == 3 and a.road.rows[-1][8] == "goal", "the milestone, the nearest other, a title last"
+    assert strings.ACH_ROAD_STEPS["words"].format(n="2,500") in names
+    goal = names["雨音の町"]
+    assert goal[4].endswith(strings.ACH_REACH_TIP.format(pct=stats.REACH_PCT))
+    assert goal[3] == strings.ACH_CHANNEL_WHEN.format(when="May 2027") and goal[2] == strings.ACH_CHANNEL_REACH
+    assert [r[5] for r in a.road.rows[:2]] == sorted((r[5] for r in a.road.rows[:2]), reverse=True), "nearest first"
     assert strings.ACH_NAMES["sweep"] == "Every word known"
     names = [line.accessibleName() for line in a.record.lines]
     assert any(x.startswith("Nov: ") and "Every word known · 夜市の味" in x for x in names), names
     assert a.done_head.text() == strings.ACH_DONE_HEAD.format(n=count_words(a.all))
-    assert a.road_count.text() == count_words(a.all, road=True)
+    assert a.road_count.text().startswith(count_words(a.all, road=True))
     from app.qt.stats_board import fresh
     new = strings.ACH_NEW if fresh(page.figures, a.all) is not None else strings.ACH_LATEST    # round 5: ✦ new this month
     assert page.board.road.latest.full.startswith(new.format(name=""))
-    assert a.next.cells and len(a.next.cells) <= 3 and not a.next_head.isHidden()
+    assert len(a.road.cells) == 3 and not hasattr(a, "next_head"), "6A is the bottom's next three: no second list"
+    assert not {r[8] for r in a.road.rows} & {x["key"] for x in a._further()}, "the fold never repeats a channel"
     found, _walked = problems(page)
     assert found == []
 

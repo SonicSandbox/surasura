@@ -68,10 +68,13 @@ WHY_JUNBAN_GENERATE = "Generate ended, and Re-order after Generate is on"
 WHY_BACKLOG = "Generate reads Anki's new cards"
 LANGUAGES = {"ja": "Japanese", "zh": "Chinese"}
 
-State = namedtuple("State", "sync language added known message junban seq shows payoff", defaults=(None, None))
+State = namedtuple("State", "sync language added known message junban seq shows payoff withdrawn",
+                   defaults=(None, None, None))
 #   shows (Michi-C): the shows behind the backlog's last offer, as a short digest — a new one asks *Needs you* again
 #   payoff (Kyou-LR): the review loop's last sync that moved something — (language, sync id, known, swap, ignored) —
 #   the window's *From your phone* toast, once, with its Undo (`Automation.undo_payoff`)
+#   withdrawn (KNOWN-COUNT): the one-time pass that withdrew the rows of cards you suspended, swapped or edited —
+#   (language, its stamp, rows) — the window's toast, once, with its Undo (`Automation.undo_withdrawn`)
 # What `level` reads (IK-28): only a write of one of these reads the token store again for the bar's level chip — and
 # what the band previews behind Automatic's band read besides (BRIDGE-2): Ignore names' names, the phrase rows.
 LEVEL_KEYS = ("logic.selection", "logic.names_recurring", "logic.names_kanji", "logic.names_work_terms", "zh_script",
@@ -366,6 +369,9 @@ class AutoSync:
                 o.worker.put(o._read_known)
         else:
             o.publish(sync=SYNCED, added=result.added, message=None)     # its count is another language's (D31)
+        if not closed and result is not None and not result.error and getattr(result, "withdraw_undo", None):
+            # the one-time pass, whichever language it read (it is made once): its toast, with its Undo
+            o.publish(withdrawn=(language, result.withdraw_undo, result.withdrawn))
         if result is not None:
             o.worker.put(self.result, result, language)
             if not result.error:
@@ -393,7 +399,8 @@ class AutoSync:
         if result.error:
             print(f"Anki sync: {result.error}")
             return
-        if result.added > 0 or result.mode in ("replace", "restore"):
+        if (result.added > 0 or getattr(result, "withdrawn", 0) or getattr(result, "restored", 0)
+                or result.mode in ("replace", "restore")):
             if not o.generate.known_words_changed(language) and o.index is not None:
                 o.index()
             o.recheck()
@@ -739,8 +746,9 @@ class Automation:
         self.worker.put(self.generate.maybe)
 
     def known_changed(self):
-        """A known-words import ended having written (W3.4 row 2: the deck, Migaku, Jiten): the bar's count read again
-        and the journey asked again. Any thread; returns at once. Nothing once closed."""
+        """A known-words import ended having written (W3.4 row 2: the deck, Migaku, Jiten), or the indexer ended (it
+        works out the figure's sentence words, KNOWN-COUNT): the bar's count read again and the journey asked again.
+        Any thread; returns at once. Nothing once closed."""
         if self.closed:
             return
         self.worker.put(self._read_known)
@@ -778,6 +786,30 @@ class Automation:
                 self.recheck()
             if then is not None:
                 then(answer)
+        if self.closed or not self.worker.put(work):
+            if then is not None:
+                then(None)
+
+    def undo_withdrawn(self, language, at, then=None):
+        """The one-time pass's toast's Undo (KNOWN-COUNT): the rows it withdrew put back and kept
+        (`anki_sync.undo_withdrawn`), then the known words read again (a Generate, or the indexer) and the journey asked
+        again. `then(n)` on the worker: the rows put back (0: none left to put back), or None when it failed. Any
+        thread; returns at once."""
+        def work():
+            back = None
+            try:
+                from app import anki_sync
+                back = anki_sync.undo_withdrawn(language, at)
+                if back:
+                    self._read_known()
+                    if not self.generate.known_words_changed(language) and self.index is not None:
+                        self.index()
+                    self.recheck()
+            except Exception as e:
+                print(f"{self.worker.name}: the withdrawn rows' Undo failed: {e}")
+            finally:
+                if then is not None:
+                    then(back)
         if self.closed or not self.worker.put(work):
             if then is not None:
                 then(None)

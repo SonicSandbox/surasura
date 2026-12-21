@@ -344,8 +344,11 @@ class NextUp(QWidget):
 
 class AchievementsSection(Slab):
     """*What's your next milestone?* (round 3, DESIGN3 § 3.4: one column, nothing beside anything) — the forecast
-    sentence, wrapped across the width, then *YOUR ROAD* with the count, the road (`stats_road.NextRoad`, its next
-    stone glowing), then the record, then *Next* (6+ Months titles within reach first) and the fold."""
+    sentence, wrapped across the width, then *YOUR ROAD* with *N behind you · latest · …*, a channel a milestone ahead
+    (6A, `stats_road.Channels`: the road's next three — 6+ Months titles within reach among them — the nearest bright),
+    then the record, and the fold with the rest not earned. 6A replaced round 3's road here (the glowing arc, the
+    earned stones: their count is the head's line) and the bottom's *Next* (the same next three again: Sonic's issue
+    with "the next three milestones" at the bottom, 2026-12-19); the board's tile keeps the road."""
 
     def __init__(self, tint, parent=None):
         super().__init__("achievements", tint, parent)
@@ -362,22 +365,14 @@ class AchievementsSection(Slab):
         self.pace = tooltip.AboutMark(strings.HELP_MARK, self.inner)
         road_head.addWidget(self.pace, 0, Qt.AlignmentFlag.AlignVCenter)
         self.body.addLayout(road_head)
-        from app.qt.stats_road import NextRoad
-        self.road = NextRoad(self.inner, big=True)
+        from app.qt.stats_road import Channels
+        self.road = Channels(self.inner)
         self.body.addWidget(self.road)
         self.body.addWidget(style.separator(self.inner))
         self.done_head = label("", "statshead", self.inner)
         self.body.addWidget(self.done_head)
         self.record = Record(self.inner)
         self.body.addWidget(self.record)
-        self.body.addWidget(style.separator(self.inner))
-        self.next_head = label(strings.ACH_NEXT, "statshead", self.inner)
-        self.body.addWidget(self.next_head)
-        self.reach = [label("", "statsname", self.inner) for _ in range(2)]
-        for r in self.reach:
-            self.body.addWidget(r)
-        self.next = NextUp(self.inner)
-        self.body.addWidget(self.next)
         self.further = NextUp(self.fold)
         self.fold_box.addWidget(self.further)
         self.folded.connect(lambda opened: opened and self._show_further())
@@ -388,7 +383,6 @@ class AchievementsSection(Slab):
 
     def show_figures(self, figures):
         from app.services import achievements, stats
-        from app.qt.stats_board import road_show
         self.figures = figures
         known = figures.get("known") or {}
         month = figures.get("month")
@@ -401,33 +395,27 @@ class AchievementsSection(Slab):
             set_text(self.togo, strings.ACH_PAST_ALL.format(now=n(ahead["now"])) if ahead else "")
         self.pace.set_about(strings.ACH_ROAD, strings.ACH_PACE.format(n=n(round(ahead["pace"])))
                             if ahead and round(ahead["pace"]) > 0 else (strings.ACH_NO_PACE if ahead else ""))
-        road_show(self.road, figures, self.all)
-        set_text(self.road_count, count_words(self.all, road=True) if self.all else "")
+        from app.qt.stats_board import channel_rows
+        self.road.show_channels(channel_rows(figures, self.all) if figures else [])
+        newest = achievements.newest(self.all, 1)
+        set_text(self.road_count, " · ".join(([count_words(self.all, road=True)] if self.all else [])
+                                             + ([strings.ACH_LATEST.format(name=ach_words(newest[0])[0])] if newest
+                                                else [])))
         rec = achievements.record(self.all)
         set_text(self.done_head, strings.ACH_DONE_HEAD.format(n=count_words(self.all)) if self.all else "")
         show(self.done_head, rec["count"])
         from app.qt.stats_board import fresh
         did = fresh(figures, self.all) if self.all else None
         self.record.show_record(rec, did["key"] if did else None)
-        reach = figures.get("reach") or []
-        for k, r in enumerate(self.reach):
-            title, when = reach[k][:2] if k < len(reach) else (None, None)
-            set_text(r, "" if title is None else (strings.ACH_REACH_LINE.format(title=title, month=stats.month_name(when))
-                                                 if when else strings.ACH_REACH_LINE_NOW.format(title=title)))
-            r.setToolTip(strings.ACH_REACH_TIP.format(pct=stats.REACH_PCT) if title else "")
-            show(r, title)
-        near = achievements.closest(self.all, 3) if self.all else []
-        self.next.show_next(near)
-        show(self.next_head, near or reach)
         further = self._further()
         self.set_fold(len(further))
         if self.opened:
             self._show_further()
 
     def _further(self):
-        from app.services import achievements
-        near = {a["key"] for a in achievements.closest(self.all, 3)}
-        return [a for a in self.all if not a["earned"] and a["key"] not in near]
+        """The fold: every milestone not earned that no channel shows (a channel keeps the milestone's key)."""
+        shown = {r[8] for r in self.road.rows}
+        return [a for a in self.all if not a["earned"] and a["key"] not in shown]
 
     def _show_further(self):
         self.further.show_next(self._further(), columns=2)

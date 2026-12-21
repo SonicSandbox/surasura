@@ -94,32 +94,53 @@ def _by_month(dated, running=False, start=0):
     return out
 
 
-def known_over_time(entries):
-    """KnownWord.json's entries -> {"total", "undated", "months": [[month, words known by its end], …]}: the entries
-    the app counts known, each word as it counts one (`anki_sync._is_known`: KNOWN or on a card; `_norm`: NFKC,
-    spaces trimmed — so `total` is `anki_sync.count_known`'s), a word once at its earliest readable date; one with no
-    readable date counted from the start (in every month's total, and `undated`)."""
-    from app.anki_sync import _is_known, _norm
-    first = {}
+def known_over_time(entries, language=None, record=None):
+    """KnownWord.json's entries -> {"total", "undated", "months": [[month, words known by its end], …]}: the words the
+    app counts known, as the figure counts them (`anki_sync.known_figure`, so `total` is `anki_sync.count_known`'s):
+    each word row once at its earliest readable date (`anki_sync._is_known`: KNOWN or on a card; `_norm`: NFKC, spaces
+    trimmed; a word written two ways once, `record`'s twins); with `language`, a sentence row is no word (its mark or
+    shape: `anki_sync.figure_keys`) and the words only sentences make
+    known come from `record` (`Store.cached_figure`'s: each at the date of the first sentence holding it) while a
+    sentence row is there. One with no readable date counted from the start (in every month's total, and `undated`)."""
+    from app.anki_sync import _folded, _is_known, _norm, _sentence_key, marked_sentences, twin_pairs
+    first, sentences = {}, False
+    marked = marked_sentences([e for e in entries or () if isinstance(e, dict)]) if language is not None else set()
     for entry in entries or ():
         if not _is_known(entry) or not isinstance(entry.get("dictForm"), str):
             continue
         word = _norm(entry.get("dictForm"))
         if not word:
             continue
+        if language is not None and (word in marked or _sentence_key(word, language)):
+            sentences = True
+            continue
         m = month_of(entry.get("created"))
         if word not in first:
             first[word] = m
         elif m is not None and (first[word] is None or m < first[word]):
             first[word] = m
-    if not first:
+    if isinstance(record, dict):        # (a word written two ways once, at the earlier of its two dates)
+        kept_of = {}
+        for folded, kept_key in twin_pairs(record):
+            kept_of.setdefault(folded, kept_key)
+        for word in _folded(record, set(first)):
+            m, kept_key = first.pop(word), kept_of[word]
+            if kept_key in first:
+                kept = first[kept_key]
+                first[kept_key] = None if None in (m, kept) else min(m, kept)
+    months = list(first.values())
+    if sentences and isinstance(record, dict):
+        for created, n in record.get("first") or ():
+            if isinstance(n, int) and n > 0:
+                months += [month_of(created)] * n
+    if not months:
         return empty()
-    undated = sum(1 for m in first.values() if m is None)
+    undated = sum(1 for m in months if m is None)
     dated = {}
-    for m in first.values():
+    for m in months:
         if m is not None:
             dated[m] = dated.get(m, 0) + 1
-    return {"total": len(first), "undated": undated, "months": _by_month(dated, running=True, start=undated)}
+    return {"total": len(months), "undated": undated, "months": _by_month(dated, running=True, start=undated)}
 
 
 def made_over_time(made_at):
@@ -746,7 +767,8 @@ def read(language, data_dir=None, user_files_dir=None, settings=None, open_token
            "reach": [], "kept_since": None, "jlpt": None}
     TIMES.clear()
     entries = _alone("known words", lambda: _timed("known", _known_entries, user_files_dir, language), [])
-    out["known"] = _alone("known words", lambda: known_over_time(entries), empty())
+    record = _alone("known words", lambda: _figure_record(user_files_dir, language), None)
+    out["known"] = _alone("known words", lambda: known_over_time(entries, language, record), empty())
     out["milestones"] = milestones(out["known"])
     from app import practice_rounds
     out["piyo_keeping"] = _alone("Piyo's switch", lambda: practice_rounds.keeps(settings), True)
@@ -909,6 +931,14 @@ def _known_entries(user_files_dir, language):
         return words or []
     except Exception:
         return []
+
+
+def _figure_record(user_files_dir, language):
+    """The known-words figure's record for the language's KnownWord.json (`token_index.known_figure_record`), or None."""
+    import os
+    from app import anki_sync, token_index
+    found = token_index.known_figure_record(language, os.path.join(user_files_dir, anki_sync.KNOWN_FILE))
+    return found[0] if found else None
 
 
 def _hours_reader(language, data_dir, items, settings, open_tokens):

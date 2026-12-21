@@ -366,7 +366,8 @@ def file_points(sentences):
 
 # --- Generate's grammar table (SPEC § 2.2, § 3: `results/grammar_ja.json`) --------------------------------------- #
 GRAMMAR_FILE = "grammar_ja.json"
-GRAMMAR_VERSION = 2     # 2: folded off the Generate from its clear lines (`clear`: their file's digest; `range`)
+GRAMMAR_VERSION = 3     # 2: folded off the Generate from its clear lines (`clear`: their file's digest; `range`)
+#                         3: each point keeps up to EXAMPLES lines (`examples`: the Stats grammar card, 2A)
 CLEAR_FILE = "grammar_clear_ja.bin"     # the Generate's part: each counted file's clear lines, one bit a sentence
 _CLEAR_MAGIC = b"SURASURA-CLEAR 1\n"
 BASICS = 0.05           # a point on more than this share of the library's lines is a basic (its folded row)
@@ -452,6 +453,27 @@ class ClearLines:
                 f.write(chunk)
         os.replace(path + ".tmp", path)
         return len(self.files)
+
+
+def clear_places(results_dir):
+    """{study place: the file's row path} of the last Japanese Generate's counted files — the clear lines' head only
+    (`ClearLines.write`: its bits never read), or {} (none, another format, damaged). The Stats grid's groups (3B)
+    name the show each place is in."""
+    import json
+    try:
+        with open(os.path.join(results_dir, CLEAR_FILE), "rb") as f:
+            first = f.read(len(_CLEAR_MAGIC) + 24)
+            if not first.startswith(_CLEAR_MAGIC):
+                return {}
+            at = first.index(b"\n", len(_CLEAR_MAGIC))
+            size = int(first[len(_CLEAR_MAGIC):at])
+            f.seek(at + 1)
+            head = json.loads(f.read(size))
+        if head.get("version") != 1:
+            return {}
+        return {place: row for row, place, _sentences in head["files"] if type(place) is int}
+    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
+        return {}
 
 
 def read_clear(results_dir):
@@ -623,30 +645,31 @@ class GrammarTally:
                     asked.setdefault(path, set()).add(no)
             for path, got in (self.store.some_texts({p: sorted(n) for p, n in asked.items()}) if asked else {}).items():
                 texts.setdefault(path, {}).update(got or {})
-        # Each point's first candidate first: one inside the own window is the pick, its others never read (most of
-        # them: the read a Generate makes stays small); the rest read for the points whose first one isn't.
-        def picked(found):          # its first candidate is the pick (`example`'s first rule)
-            text = texts.get(found[0][0], {}).get(found[0][1])
-            return bool(text) and own_lo <= len(text) <= min(own_hi, hi)
+        # Each point's first candidate first, then the rest (EXAMPLES a point at most, all of them written).
         read(found[0] for found in candidates.values() if found)
-        read(pair for found in candidates.values() if found and not picked(found) for pair in found[1:])
+        # (since GRAMMAR_VERSION 3 every candidate is written, so the rest are read too: one `some_texts`, off the
+        # Generate — the window's background step folds the table)
+        read(pair for found in candidates.values() if found for pair in found[1:])
 
-        def example(index):
+        def examples(index):
+            """The point's lines, its example (`example`'s rule) first, then the rest of its candidates in the
+            study order: up to EXAMPLES, each one a file (the Stats grammar card shows them; no read at its hover)."""
             cands = [(path, no, ((texts.get(path) or {}).get(no) or "")) for path, no in candidates[index]]
             cands = [c for c in cands if c[2] and len(c[2]) <= hi]
             pick = (next((c for c in cands if own_lo <= len(c[2]) <= own_hi), None)
                     or next((c for c in cands if lo <= len(c[2])), None) or (cands[0] if cands else None))
             if pick is None:
-                return None
-            return [rel(pick[0]), pick[1], pick[2]]
+                return []
+            return [[rel(c[0]), c[1], c[2]] for c in [pick] + [c for c in cands if c is not pick]][:EXAMPLES]
 
         out = []
         for index in held:
             lines, clear, files, first = self.sums[:4, index].tolist()
             point = every[index]
+            shown = examples(index)
             out.append({"id": point.id, "level": point.level, "lines": lines, "clear": clear, "files": files,
                         "first": first, "basic": bool(self.lines) and lines > BASICS * self.lines,
-                        "example": example(index)})
+                        "example": shown[0] if shown else None, "examples": shown})
         from app import jlpt_data
         return {"version": GRAMMAR_VERSION, "openjlpt": jlpt_data.OPENJLPT, "lines": self.lines, "files": self.files,
                 "unread": self.unread, "points": out,

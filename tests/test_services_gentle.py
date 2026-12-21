@@ -868,8 +868,8 @@ def test_held_estimates_wait_quietly_while_a_press_waits_for_its_answer(monkeypa
     registry = jobs.JobRegistry()
     client = A.ArrivalsWorker(registry, "ja", command=[sys.executable, "-c", _SLOW_PRESS])
     puts = []
-    real_put = client._outbox.put
-    client._outbox.put = lambda rid, *a, **k: puts.append(rid) or real_put(rid, *a, **k)
+    real_put = client._put_back                                     # (HIER-P1 s4: one taken and not sent goes back)
+    client._put_back = lambda rid: puts.append(rid) or real_put(rid)
     got = queue.Queue()
     try:
         for path in (JA, ZH, JA):
@@ -879,7 +879,7 @@ def test_held_estimates_wait_quietly_while_a_press_waits_for_its_answer(monkeypa
         before = len(puts)
         answer = got.get(timeout=15)
         assert answer["id"] == pressed, "the press goes first"
-        requeued = len(puts) - before - 1                              # (the press's own put)
+        requeued = len(puts) - before
         assert requeued <= 10, f"the held estimates were put back {requeued} times while the press waited"
         with pytest.raises(queue.Empty):
             got.get(timeout=1.5)                                       # still held: none sent behind the press

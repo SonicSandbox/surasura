@@ -17,6 +17,10 @@ WORD_LISTS_SEARCH_NAME = "Search this list"
 WORD_LISTS_COUNT = "{n} words"
 WORD_LISTS_COUNT_ONE = "1 word"
 WORD_LISTS_COUNT_SHOWN = "{shown} of {n} words"
+# KNOWN-COUNT (PROVISIONAL): the Known tab's fold of the sentences an "Also read" field synced — no words themselves
+WORD_LISTS_SENTENCES = "⁂ {n} sentences"
+WORD_LISTS_SENTENCES_TIP = ("Sentences from your studied cards: every word in them counts as known, each once\n"
+                            "• Press to show them in the list")
 WORD_LISTS_LIST_NAME = "The words on this list"
 WORD_LISTS_LIST_TIP = "These words stay off your list, never counted unknown.\n• ✕ or Delete removes."
 WORD_LISTS_LIST_TIPS = {"known": "The words you know, newest first.\n• Click ✓ or Delete: still learning.\n"

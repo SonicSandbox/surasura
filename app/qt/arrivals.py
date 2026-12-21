@@ -213,7 +213,8 @@ class ArrivalNumbers:
     a Generate or a known-words change, it runs `recheck()` itself (the shown files asked again in the background, the
     tray's numbers refreshed with them, as its opening would). UKAI-FAST: an arrival Ukai's line asks for before its
     answer came is asked again once **as a press** (`hurried`): the learner is looking at it, so it never waits its turn
-    behind Connect's mining or a busy computer (`gentle`), and it goes before the tray's own estimates."""
+    behind Connect's mining or a busy computer (`gentle`), and it goes before the tray's own estimates. HIER-P1: an
+    arrival Ukai added is asked as a press **as it lands** (`press`, the writer's `landed`), never at Ukai's first poll."""
 
     def __init__(self, client, language, on_change=None, data_path=None, known_file=None, plan_token=None,
                  run=None, every=HAND_EVERY, later=None, clock=None):
@@ -355,6 +356,22 @@ class ArrivalNumbers:
                                 self._answer(i, c, kn, ans, l), **({"pressed": True} if item_id in hurried else {}))
             except Exception as e:                  # a client that can't take it: the dash stays
                 print(f"New arrivals: an estimate couldn't be asked: {e!r}")
+
+    def press(self, item_id, language=None):
+        """(Any thread: the writer's, as an item 鵜 Ukai added lands — `windows.youtube_arrivals`' `landed`.) HIER-P1:
+        its estimate asked at once as a press, as `figures` would at Ukai's first poll (`hurried`): now if the shown
+        arrivals hold it, else by the view's own ask as the view lands (`want`). `language`: the writer's — another
+        library's item is never asked. -> True when it was asked."""
+        now = self.language
+        if language is not None and language != now:
+            return False
+        with self._lock:
+            self._language_locked(now)
+            if item_id in self.hurried or item_id in self._since:
+                return False                # (asked as a press already, or answered)
+            self.hurried.add(item_id)
+        self._run(lambda: self._hurry(item_id))
+        return True
 
     def _hurry(self, item_id):
         """(A worker.) UKAI-FAST: `item_id`'s estimate asked again, alone, as a press — when the shown arrivals hold it
@@ -780,6 +797,8 @@ class ArrivalsInset(QToolButton):
 # the window's thread at 20,000 rows).
 HEAD = "head:"
 _KEY = operator.attrgetter("key")
+BACK_S = 10.0              # HIER-P1: s an Undo's rows painted back wait for its undo to land (then the store's views)
+MOVED_KEPT = 16            # HIER-P1: the newest saved tray moves whose rows Ctrl+Z puts back at its press
 SETTLE_VIEWS = 2           # Kura-NA: the reader's views after a skip is saved before its pressed rows are the store's
 PARTS = ("more", "icon", "number")          # a row's controls, hit-tested in this order (anything else: the row)
 
@@ -1590,6 +1609,12 @@ class ArrivalsTray(motion.Overlay):
         self._given = ()                    # Kura-NA: ... as the reader gave them (`groups` holds them without
         self.leaving = frozenset()          # the rows of `leaving`: item ids a skip takes, gone from its press —
         self._skips = {}                    # the union of each skip's own: {its token: [ids, saved]})
+        self._back = {}                     # HIER-P1: an Undo's rows painted back ahead of the store's view — {its
+        #                                     token: [rows, its change, its undo landed, views since, at, language]}
+        self._moved_rows = collections.OrderedDict()    # ... the rows of the newest saved moves, by change (Ctrl+Z's, `undo_moved`)
+        self._back_timer = QTimer(self)
+        self._back_timer.setSingleShot(True)
+        self._back_timer.timeout.connect(self._back_expired)
         self._applied = ()                  # ... and those the rows show (the model is brought up to date open only)
         self._target = ((), [], [], {})     # IK-6: (groups, the rows' keys, their objects, {head kind: its row})
         self._filling = False               # ... the rows coming in in steps (a first open at 20,000)
@@ -1653,6 +1678,8 @@ class ArrivalsTray(motion.Overlay):
         self._given = groups
         if any(s[1] for s in self._skips.values()):
             self._settled(groups, view=True)             # (a saved skip's ids the store's view no longer holds)
+        if self._back:
+            self._settle_back(groups, view=True)         # HIER-P1: (an Undo's rows the store's view holds again)
         self.groups = self._without_leaving(groups)
         if self.open_now():
             self._apply()
@@ -1661,25 +1688,188 @@ class ArrivalsTray(motion.Overlay):
     # --- Kura-NA: a skip's rows leave at its press, the store following ------------------------------------------ #
     def _without_leaving(self, groups):
         """`groups` without the rows every item of which a skip under way takes (`leaving`); the same tuple when none
-        does (nothing looked at again while nothing leaves)."""
+        does (nothing looked at again while nothing leaves) — and (HIER-P1) with the rows an Undo puts back ahead of
+        the store's view (`_back`) in their old places, those it doesn't hold yet."""
         gone = self.leaving
-        if not gone:
+        back = self._coming_back(groups, gone) if self._back else ()
+        if not gone and not back:
             return groups
         out, changed = [], False
         for g in groups:
-            rows = tuple(a for a in g.rows if not (a.item_ids and gone.issuperset(a.item_ids)))
+            rows = tuple(a for a in g.rows if not (a.item_ids and gone.issuperset(a.item_ids))) if gone else g.rows
             if len(rows) == len(g.rows):
                 out.append(g)
                 continue
             changed = True
             if rows:
                 out.append(g._replace(rows=rows, keys=tuple(map(_KEY, rows))))
+        if back:
+            changed = True
+            kinds = {x.kind: n for n, x in enumerate(out)}
+            into, lost = {}, {}
+            for r in sorted(back, key=lambda r: (r[0], r[2])):      # (old places, ascending: each lands where it was)
+                (into.setdefault(kinds[r[1]], []) if r[1] in kinds else lost.setdefault(r[1], [])).append(r)
+            for k, rs in into.items():           # (one rebuild per group, however many rows come back: a mass Undo)
+                rows = list(out[k].rows)
+                for _pos, _kind, at, a, _g in rs:
+                    rows.insert(min(at, len(rows)), a)
+                out[k] = out[k]._replace(rows=tuple(rows), keys=tuple(map(_KEY, rows)))
+            for rs in lost.values():             # (its group gone with it: back in its old place)
+                pos, g = rs[0][0], rs[0][4]
+                rows = tuple(r[3] for r in rs)
+                out.insert(min(pos, len(out)), g._replace(rows=rows, keys=tuple(map(_KEY, rows))))
         return tuple(out) if changed else groups
 
-    def _leaving(self):
-        """The rows every skip under way takes leave now (`leaving`: the union of each skip's ids)."""
+    def _coming_back(self, groups, gone):
+        """HIER-P1: the rows of `_back` to paint — [(group's place, kind, row's place, arrival, group)] — each one
+        `groups` doesn't hold (by its files: the store's new row of them is its own) and no move under way takes."""
+        held = {i for g in groups for a in g.rows for i in a.item_ids}
+        keys = {a.key for g in groups for a in g.rows}
+        out, seen, language = [], set(), getattr(self.win, "language", None)
+        for e in self._back.values():
+            if e[5] != language:
+                continue                         # (taken from another library: `_settle_back` lets it go)
+            for r in e[0]:
+                a = r[3]
+                ids = a.item_ids
+                if a.key in keys or a.key in seen or held.issuperset(ids) or (gone and gone.issuperset(ids)):
+                    continue
+                seen.add(a.key)
+                out.append(r)
+        return out
+
+    def _rows_of(self, ids):
+        """HIER-P1: the rows shown that every one of whose files `ids` holds, where they are — [(group's place, kind,
+        row's place, arrival, group)]: what an Undo puts back."""
+        out = []
+        for pos, g in enumerate(self.groups):
+            for at, a in enumerate(g.rows):
+                if a.item_ids and ids.issuperset(a.item_ids):
+                    out.append((pos, g.kind, at, a, g))
+        return out
+
+    def leaves(self, ids, ticket):
+        """HIER-P1 (every press first): a tray move — ✓ Finished, Up next, Soon, Goal, Dismiss (`act`, `act_many`,
+        `finish`, `ask_remove`) — given for `ticket`: its rows leave in the press's own turn (Kura-NA's `leaving`, as
+        Current's drop paints ahead), never after the store's round trip; nothing written (refused, ended unsaved):
+        they come back; saved, the store's own view follows. Its Undo (the toast's, or Ctrl+Z) puts them back at its
+        press, in their old places, until the store's view holds them again (`_back`). The tray emptied by it closes
+        at once (A2 #32, as the view would). -> the ticket's `told(event)`."""
+        ids = frozenset(ids)
+        token = object()
+        rows = self._rows_of(ids)
+        language = getattr(self.win, "language", None)     # (its rows are this library's, whenever its Undo comes)
+        self._skips[token] = [ids, False, 0, ticket]   # [its ids, saved, the store's views since, its ticket]
+        self._leaving()
+        if self.open_now() and not any(g.rows for g in self.groups) and not self.kept_out[0]:
+            self.close()                                # (nothing left in it: the toast says what happened)
+
+        def told(event):
+            if sip.isdeleted(self):
+                return
+            if event in ("refused", "ended"):
+                self._skips.pop(token, None)
+                if self._back.pop(token, None) is not None:
+                    self._leaving(force=True)          # (an Undo asked of what was never saved: the store's view)
+                else:
+                    self._leaving()
+            elif event == "undone":
+                self._skips.pop(token, None)
+                if rows:
+                    self._back_now(token, rows, ticket.change, language)
+                self._leaving(force=True)
+            elif event == "saved":
+                change = ticket.change
+                if change is not None and rows:
+                    self._moved_rows[change] = (rows, language)
+                    while len(self._moved_rows) > MOVED_KEPT:
+                        self._moved_rows.popitem(last=False)
+                if token in self._back:
+                    self._back[token][1] = change      # (its Undo asked before the save: it waits for that undo)
+                if token in self._skips:
+                    self._skips[token][1] = True
+                    self._settled(self._given)         # (the store's view may hold it already)
+                    self.groups = self._without_leaving(self._given)
+        return told
+
+    def _back_now(self, token, rows, change, language):
+        """HIER-P1: `rows` painted back now, for the undo of `change` (None: not saved yet — the save names it);
+        `language`: the library they were taken from (another's view never shows them)."""
+        self._back[token] = [rows, change, False, 0, time.monotonic(), language]
+        self._arm_back()
+
+    def _arm_back(self):
+        """HIER-P1: the timer set for the soonest of `_back`'s own `BACK_S` (a newer Undo never pushes an older's back)."""
+        if self._back:
+            left = min(e[4] for e in self._back.values()) + BACK_S - time.monotonic()
+            self._back_timer.start(max(int(left * 1000), 0) + 50)
+
+    def undo_moved(self, change, how):
+        """HIER-P1 (the drag controller): the undo of `change` — "asked" (Ctrl+Z naming it: a saved tray move's rows
+        back at its press), "landed" (undone: its rows are the store's once its views hold them; a move's rows still
+        kept out are let go — Ctrl+Z tells no move's own ticket) or "refused" (nothing undone: they leave again)."""
+        if change is None:
+            return False
+        changed = False
+        if how == "asked":
+            kept = self._moved_rows.pop(change, None)
+            if kept and not any(e[1] is change for e in self._back.values()):
+                self._back_now(object(), kept[0], change, kept[1])
+                changed = True
+            for token, s in list(self._skips.items()):
+                if len(s) > 3 and s[3].change is change:
+                    del self._skips[token]
+                    changed = True
+        elif how == "landed":
+            for token, s in list(self._skips.items()):
+                if len(s) > 3 and s[3].change is change:
+                    del self._skips[token]
+                    changed = True
+            for e in self._back.values():
+                if e[1] is change:
+                    e[2], e[4] = True, time.monotonic()     # (its BACK_S runs again from the landing)
+            if self._back:                       # (the reader's view of it may have come first: let go of what it holds)
+                n = len(self._back)
+                self._settle_back(self._given)
+                changed = changed or len(self._back) != n
+            self._arm_back()
+        elif how == "refused":
+            for token in [t for t, e in self._back.items() if e[1] is change]:
+                del self._back[token]
+                changed = True
+        if changed:
+            self._leaving(force=True)
+        return changed
+
+    def _settle_back(self, groups, view=False):
+        """HIER-P1: an Undo's rows let go — once its undo landed and the store's view holds them (or SETTLE_VIEWS of
+        its views went by), or `BACK_S` after its press (or its landing) with neither, or on another language's view."""
+        held = {i for g in groups for a in g.rows for i in a.item_ids}
+        language, now = getattr(self.win, "language", None), time.monotonic()
+        for token, e in list(self._back.items()):
+            rows, _change, landed, _views, at, lang = e
+            if lang != language:
+                del self._back[token]
+            elif landed and (all(held.issuperset(r[3].item_ids) for r in rows) or e[3] + bool(view) >= SETTLE_VIEWS):
+                del self._back[token]
+            elif now - at > BACK_S:
+                del self._back[token]
+            elif landed:
+                e[3] += bool(view)
+
+    def _back_expired(self):
+        """HIER-P1: an Undo's rows whose undo never landed in `BACK_S`: the store's view as it stands."""
+        if not self._back:
+            return
+        self._settle_back(self._given)
+        self._arm_back()
+        self._leaving(force=True)
+
+    def _leaving(self, force=False):
+        """The rows every skip under way takes leave now (`leaving`: the union of each skip's ids); `force` (HIER-P1):
+        the rows an Undo puts back moved — looked at again whatever `leaving` is."""
         ids = frozenset().union(*(s[0] for s in self._skips.values()))
-        if ids == self.leaving:
+        if ids == self.leaving and not force:
             return False
         self.leaving = ids
         self.groups = self._without_leaving(self._given)
@@ -1690,8 +1880,8 @@ class ArrivalsTray(motion.Overlay):
     def skips_undone(self):
         """A skip undone (its toast's Undo or Ctrl+Z, whose own ticket is no skip's — `drag._skips_moved`): every saved
         skip's rows are the store's to show now; a skip still on its way keeps its own out."""
-        if any(s[1] for s in self._skips.values()):
-            self._skips = {t: s for t, s in self._skips.items() if not s[1]}
+        if any(s[1] and len(s) < 4 for s in self._skips.values()):     # (HIER-P1: a tray move's are its own)
+            self._skips = {t: s for t, s in self._skips.items() if not s[1] or len(s) > 3}
             self._leaving()
 
     def _settled(self, groups, view=False):
@@ -2288,7 +2478,7 @@ class ArrivalsTray(motion.Overlay):
         elif name == "remove":
             self.ask_remove_many(title, ids)
         else:
-            give_place(moves, self._placed_words(rows_, name, title), ids, name)
+            self._give_place(moves, self._placed_words(rows_, name, title), ids, name)
         self.clear_picks()
 
     def _placed_words(self, rows_, name, title):
@@ -2321,7 +2511,7 @@ class ArrivalsTray(motion.Overlay):
                 return
             ticket = drag.Ticket(strings.TRAY_REMOVED.format(title=title), ids=ids)
             ticket.buttons = removed_door(self.win)             # Kantan-B4: the way to Put back, at the Remove
-            moves._give(ticket, lambda t: moves.writer.remove(ids, label=t))
+            self._ahead(moves, ticket, lambda t: moves.writer.remove(ids, label=t))
         self.question = confirm.ask(
             self.win, strings.TRAY_REMOVE_TITLE.format(title=title),
             strings.TRAY_REMOVE_BODY_ONE if n == 1 else strings.TRAY_REMOVE_BODY.format(n=n),
@@ -2370,15 +2560,42 @@ class ArrivalsTray(motion.Overlay):
         elif name == "remove":
             self.ask_remove(arrival)
         else:
-            give_place(moves, self._placed_words([arrival], name, arrival.title), ids, name)
+            self._give_place(moves, self._placed_words([arrival], name, arrival.title), ids, name)
+
+    def _ahead(self, moves, ticket, command, toast=True):
+        """HIER-P1: a tray move handed to the writer (`moves._give`) with its rows leaving at the press (`leaves`):
+        a store that can't be written (E4) takes nothing out (the writer's note says why). -> the writer's number, or
+        None (refused)."""
+        if moves.writer.can_write():
+            mine, earlier = self.leaves(ticket.ids, ticket), ticket.told
+
+            def tell(event):
+                mine(event)
+                if earlier is not None:
+                    earlier(event)
+            ticket.told = tell
+        try:
+            return moves._give(ticket, command, toast=toast)
+        except BaseException:
+            if ticket.told is not None:
+                ticket.told("ended")                 # (the hand-over broke: the rows it took come back)
+            raise
+
+    def _give_place(self, moves, text, ids, where):
+        """`give_place` from the tray: its rows leave at the press (`_ahead`)."""
+        from app.qt import drag
+        ticket = drag.Ticket(text, (), list(ids))
+        return self._ahead(moves, ticket, lambda t: moves.writer.place(list(ids), where, label=t))
 
     def finish(self, title, ids):
         """To Finished (`place(…, "finished")`) and the finish toast, *✓ {title} finished* with its Undo —
-        FRICTION-WINDOW L5 (54 b): an arrival has no cards, so no cards line and no button (`finish_choice`'s None)."""
+        FRICTION-WINDOW L5 (54 b): an arrival has no cards, so no cards line and no button (`finish_choice`'s None).
+        HIER-P1: its rows leave at the press (`_ahead`)."""
         from app.qt import drag
         moves = self._moves()
         ticket = drag.Ticket(drag.finish_words(None).format(title=title), (), ids)
-        if moves._give(ticket, lambda t: moves.writer.place(list(ids), "finished", label=t), toast=False) is None:
+        if self._ahead(moves, ticket, lambda t: moves.writer.place(list(ids), "finished", label=t),
+                       toast=False) is None:
             return
         moves.finish_choice(ticket, ids, title, how=None, anki=False)
 
@@ -2408,7 +2625,7 @@ class ArrivalsTray(motion.Overlay):
             return None
         ticket = drag.Ticket(strings.TRAY_REMOVED.format(title=arrival.title), ids=ids)
         ticket.buttons = removed_door(self.win)                 # Kantan-B4: the way to Put back, at the Remove
-        return moves._give(ticket, lambda t: moves.writer.remove(ids, label=t))
+        return self._ahead(moves, ticket, lambda t: moves.writer.remove(ids, label=t))
 
     def folder_of(self, arrival):
         """(A worker.) The folder *Open its folder* opens: the content's own (`own_folder`, a7) -> (folder, how)."""

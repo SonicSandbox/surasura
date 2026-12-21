@@ -2026,6 +2026,14 @@ def _pick(steps, ledger, lang, job, record=True):
     # SPOILER-FALLBACK: a word the other episode gave no line has only its own, past what you've watched: it waits
     best += [{"word": w["word"], "reading": w["reading"], "waits": True} for w in words if w.get(UNWATCHED)]
     words = [w for w in words if not w.get(UNWATCHED)]
+    # CONNECT-IPLUS1: every card i+1 — a word whose line (wherever Best cut it) still holds another new word is never
+    # sent: it waits for an easier sentence, said in *left out* (PROVISIONAL). A Swap is the learner's press on one
+    # card, its line the learner's or Swap's own choice (`swap.choose_line`: an i+1 line when it finds one): never refused here
+    if job.get("kind") != SWAP:
+        from app.connect.ledger import LEFT_NOT_I1
+        best += [{"word": w["word"], "reading": w["reading"], "waits": True, "why": LEFT_NOT_I1}
+                 for w in words if not_i1(w)]
+        words = [w for w in words if not not_i1(w)]
     if any(w.get("waits") for w in best):
         # (s6: picked again after a batch — a word this job made already has its card: it waits for nothing)
         made = {(o["word"], o["reading"]) for o in ledger.outcomes(jid) if o["outcome"] == "made"}
@@ -2173,7 +2181,10 @@ def _best(steps, ledger, lang, job, words, here):
                         own_weight = sentences.context_of(lang, here)
                     mine = sentences.Choice(here, own, w.get("line_text"), int(w.get("other_new") or 0),
                                             round(own_weight + float(w.get("young") or 0), 4), True, True)
-                if not spoiled and (top is None or top.here or top.item_id is None or not sentences.better(top, mine)):
+                # (CONNECT-IPLUS1: a word whose own line isn't i+1 takes the other episode's line however the score
+                # ranks the two — that episode's cut counts its card again, and the gate after says whether it goes)
+                if not spoiled and (top is None or top.here or top.item_id is None
+                                    or not (not_i1(w) or sentences.better(top, mine))):
                     kept.append(w)
                     continue
                 if spoiled and top.item_id is None:
@@ -2262,6 +2273,16 @@ def _borrow(steps, lang, job, words):
     return out, sources
 
 
+def not_i1(word):
+    """CONNECT-IPLUS1: does a picked word's card hold another new word (`pick`'s `other_new`: counted over its line
+    and the lines its card adds, against what you know at the pick)? A word with no count (a pick saved before it, a
+    stand-in) is not judged."""
+    try:
+        return int(word.get("other_new") or 0) > 0
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
 def _front(word):
     """The form a picked word's card is named by (its first name sent: `pick.card_front`), its word without one."""
     return (word.get("sent") or [word["word"]])[0]
@@ -2273,7 +2294,7 @@ def _own_lines(picked, which, unwatched=lambda w: False):
     SPOILER-FALLBACK: one whose own line is past what you've watched (`unwatched(word)`, `_unwatched_of`) never goes
     back: it leaves the words (the list itself: `_mine`'s next batch reads it) and waits (`left`, `LEFT_WAITS`: made
     once you've watched it, `level.unwait`) — its key returned too."""
-    from app.connect.ledger import LEFT_WAITS
+    from app.connect.ledger import LEFT_NOT_I1, LEFT_WAITS
     words, back, kept = picked.get("words") or [], [], []
     for w in words:
         if w.get("from") is None or not w.get("own") or not which(w):
@@ -2282,6 +2303,8 @@ def _own_lines(picked, which, unwatched=lambda w: False):
         back.append((w["word"], w["reading"]))
         if unwatched(w):
             picked.setdefault("left", []).append({"word": w["word"], "reading": w["reading"], "why": LEFT_WAITS})
+        elif not_i1(w["own"]):      # CONNECT-IPLUS1: its own line holds another new word: it waits, never goes back
+            picked.setdefault("left", []).append({"word": w["word"], "reading": w["reading"], "why": LEFT_NOT_I1})
         else:
             kept.append(w["own"])
     words[:] = kept
@@ -2419,8 +2442,8 @@ def _left_out(got, declined, outcomes, skipped, elsewhere=()):
     for w in got.get("not_offered") or ():
         if isinstance(w, dict) and w.get("reason") not in CARDED_REASONS and w.get("why"):
             out.append({"word": w.get("word"), "reading": w.get("reading"), "why": w["why"]})
-    out.extend({"word": w["word"], "reading": w["reading"], "why": LEFT_WAITS if w.get("waits") else LEFT_ELSEWHERE}
-               for w in elsewhere)
+    out.extend({"word": w["word"], "reading": w["reading"],
+                "why": w.get("why") or (LEFT_WAITS if w.get("waits") else LEFT_ELSEWHERE)} for w in elsewhere)
     return out
 
 

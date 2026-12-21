@@ -63,7 +63,7 @@ def test_the_headline_is_the_lowest_level_known_under_ninety_percent(qapp):
     board._tile_jlpt({"jlpt": LEVELS})
     fig, bars, state = board.small_parts["jlpt"]
     assert fig.text() == "N4" and board.small_units["jlpt"].text() == "70 % you know"
-    assert state.text() == "◌ 150 N4 words in your library" and bars.lit == "N4"
+    assert "150 N4 words coming up" in state.text() and "■" in state.text() and bars.lit == "N4"
     done = [[name, 100, 100, 0, 0, 0, 3] for name in jlpt.LEVELS]
     assert stats_board.jlpt_headline(done)[0][0] == "N1", "every level known: the last one, never none"
     assert stats_board.jlpt_headline([]) is None
@@ -134,16 +134,20 @@ def test_a_learner_opens_jlpt_picks_n3_reads_grammar_and_takes_a_known_mark_back
     assert section.grid.cells and all(c.word in n3_words for c in section.grid.cells)
     QTest.mouseClick(section.view_buttons["grammar"], Qt.MouseButton.LeftButton)
     assert section.grammar.isVisible() and not section.words.isVisible()
-    assert wait_until(lambda: section.row_widgets, 5)
-    row = section.row_widgets[0]
-    assert row.point_id == "koto-ni-suru" and "ことにし</span>" in row.example.text()
-    QTest.mouseClick(row.know, Qt.MouseButton.LeftButton)
+    lst = section.g_list
+    assert wait_until(lambda: lst.rows_model.items, 5)
+    point, row = lst.item(0)
+    span = mark_span(row["example"][2], point.pattern)
+    assert point.id == "koto-ni-suru" and row["example"][2][span[0]:span[1]].endswith("ことにし")
+    lst.grab()                                                   # painted: its ✓'s place kept
+    know = next(rect for rect, kind, _w in lst.delegate.hits[0] if kind == "know")
+    QTest.mouseClick(lst.viewport(), Qt.MouseButton.LeftButton, pos=know.center().toPoint())
     assert wait_until(lambda: toasts, 5)
     assert grammar_marks.known("ja") == {"koto-ni-suru"}
-    assert wait_until(lambda: not section.row_widgets)          # moved to Met: never ranked as waiting again
+    assert wait_until(lambda: not lst.rows_model.items)         # moved to Met: never ranked as waiting again
     assert section.g_folds["met"][1].text().startswith("✓ Met  1")
     toasts[-1][1]()                                              # the toast's Undo
     assert wait_until(lambda: "koto-ni-suru" not in grammar_marks.known("ja"), 5)
-    assert wait_until(lambda: section.row_widgets and section.row_widgets[0].point_id == "koto-ni-suru", 5)
+    assert wait_until(lambda: lst.rows_model.items and lst.item(0)[0].id == "koto-ni-suru", 5)
     page.close_section()
     assert page.open_key is None and tile.isVisible()

@@ -1004,6 +1004,72 @@ def test_a_hurried_arrival_whose_answer_failed_or_another_languages_is_hurried_n
     assert switching.hurried == set()
 
 
+# --- HIER-P1: Ukai's add is asked as a press as it lands, never at Ukai's first poll ------------------------------- #
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_an_arrival_ukai_added_is_asked_as_a_press_as_it_lands_before_any_figures_poll(tmp_path, language):
+    # why: Sonic waited on Ukai's counting figure — the add's estimate stayed automatic (held behind mining, a busy
+    # computer) until Ukai's popup or its 1-minute badge alarm asked. Landed before the view holds it: the view's own
+    # ask makes it the press; the view holding it already: asked at once. Once, never twice, with no `figures` call.
+    view = _view(window_seed.build(language=language))
+    worker = PressWorker()
+    nums, _known = _press_numbers(worker, tmp_path, language)
+    nums.want(view.arrivals[1:])                                                # the view before the file landed
+    before = len(worker.asked)
+    landed = view.arrivals[0].item_ids[0]
+    assert nums.press(landed, language) is True                                 # the writer's landing
+    assert len(worker.asked) == before                                          # (no path yet: the view's ask)
+    nums.want(view.arrivals)
+    pressed = [n for n, p in worker.pressed[before:] if p]
+    assert pressed == [os.path.basename(view.arrivals[0].rel_paths[0])]
+    assert nums.press(landed, language) is False                                # asked as a press already
+    shown = view.arrivals[1].item_ids[-1]
+    n = len(worker.asked)
+    assert nums.press(shown, language) is True                                  # in the view already: at once
+    assert len(worker.asked) == n + 1 and worker.pressed[-1][1] is True
+    worker.release()
+    assert nums.figures(landed) is not None and nums.figures(shown) is not None
+    assert nums.press(landed, language) is False and nums.hurried == set()      # answered: nothing asked again
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_another_librarys_landing_is_never_asked(tmp_path, language):
+    # why: item ids repeat across libraries — an add landing in the other language's store (a switch mid-download)
+    # must not hurry this library's file of the same id.
+    view = _view(window_seed.build(language=language))
+    worker = PressWorker()
+    nums, _known = _press_numbers(worker, tmp_path, language)
+    nums.want(view.arrivals)
+    n = len(worker.asked)
+    other = "zh" if language == "ja" else "ja"
+    assert nums.press(view.arrivals[0].item_ids[0], other) is False
+    assert len(worker.asked) == n and nums.hurried == set()
+
+
+def test_the_landing_hook_tells_ukais_record_first_then_asks_the_press():
+    # why: `windows.youtube_arrivals`' `landed` keeps Ukai's own record (the short-watch rule's) and asks the item's
+    # estimate as a press; a window with no numbers (no worker), or numbers that fail, still keeps the record.
+    from app.qt import windows
+    from types import SimpleNamespace
+    order = []
+    numbers = SimpleNamespace(press=lambda item_id, language: order.append(("press", item_id, language)))
+    shell_ = SimpleNamespace(arrival_numbers=numbers)
+    told = windows.counted_at_once(shell_, lambda record, item_id, changed_in: order.append(("record", item_id)),
+                                   "zh")
+    told({"video_id": "k3GuCkTa3V4", "added_by": "ukai"}, 41, 7)
+    assert order == [("record", 41), ("press", 41, "zh")]
+    order.clear()
+    windows.counted_at_once(SimpleNamespace(arrival_numbers=None),
+                            lambda record, item_id, changed_in: order.append(("record", item_id)), "ja")({}, 42, 8)
+    assert order == [("record", 42)]
+
+    def broken(item_id, language):
+        raise RuntimeError("the numbers closed")
+    order.clear()
+    windows.counted_at_once(SimpleNamespace(arrival_numbers=SimpleNamespace(press=broken)),
+                            lambda record, item_id, changed_in: order.append(("record", item_id)), "ja")({}, 43, 9)
+    assert order == [("record", 43)]                                            # (logged; asked at the first poll)
+
+
 @pytest.mark.parametrize("language", ["ja", "zh"])
 def test_the_window_asks_each_new_files_estimate_once_and_shows_it_within_300_ms(world, language):
     # fix round (IK-2): with the window's own reader (`coalesce`, as `shell.library_for` makes it) — the number used to

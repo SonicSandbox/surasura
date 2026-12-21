@@ -121,6 +121,18 @@ def _seconds(value):
     return got if 0 <= got < float("inf") else None
 
 
+def _keep_warm(client):
+    """HIER-P1: Ukai asked its figures — New arrivals' worker stays warm while Ukai is in use (`keep_warm`: its next
+    add is counted at once, never after a cold start). A client without it (a test's), or one that fails: nothing."""
+    warm = getattr(client, "keep_warm", None)
+    if warm is None:
+        return
+    try:
+        warm()
+    except Exception:           # (the figures are answered all the same)
+        pass
+
+
 WORD_MAX = 64                   # a word's characters from Ukai's list (its plan's words are short: a cap, not a rule)
 MARK_STATUS = {"refused": 400, "busy": 503, "failed": 409}  # `word_marks`' refusals -> Ukai's class's HTTP status
 
@@ -229,9 +241,11 @@ def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=Non
         if held is not None and getattr(held.opener, "data_dir", None) is not None:
             try:
                 numbers = arrivals() if arrivals is not None else None
+                client = getattr(numbers, "client", None)
+                _keep_warm(client)      # HIER-P1: Ukai in use: New arrivals' worker never cold for its next add
                 answer = figures.stats(held, site, video, values(), arrivals=getattr(numbers, "figures", None),
                                        running=runs.running if site == "youtube" else None,
-                                       client=getattr(numbers, "client", None),
+                                       client=client,
                                        kept=holding.default().kept if site == "youtube" else None)
             except sqlite3.Error:       # (the store busy; any other fault is the door's 503 *crashed*, logged)
                 answer = None

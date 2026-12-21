@@ -10,15 +10,16 @@ spelling, no mis-tokenised isolated word.
 
 The rules that make this safe to run silently in the background:
 
-  * **Append-only.** A sync never modifies, removes or reorders an existing entry (D2/I3). The only
-    path that removes anything is the explicit `replace()`, which backs the file up to `.trash/` and
-    verifies the copy byte-for-byte first (D12).
+  * **Append-only.** A sync never removes or reorders an existing entry (D2/I3), and modifies one only to make
+    it follow its card (KNOWN-COUNT, `_follow`: a card you suspended, swapped or edited withdraws the rows it no
+    longer holds — kept, marked, put back when the card counts again). The only path that removes anything is the
+    explicit `replace()`, which backs the file up to `.trash/` and verifies the copy byte-for-byte first (D12).
   * **Only studied notes count** (`-is:new`, D3) — the new-card backlog is exactly what Junban ranks.
   * **A file we cannot parse is never written** (I4). Every write is temp file + `os.replace` (I5).
   * **Delta by default.** The state file remembers the note ids already seen; only new ones are
     fetched — and, in the same request, those Anki says were edited since the last sync (its own
     `edited:n` search), so a card corrected after it was read is read again. A review is no edit.
-    Still append-only: a word an edit took out stays known (`replace()` starts over). Any change of
+    A word an edit took out is withdrawn while no other counted card holds it (`_follow`). Any change of
     decks/fields/url/suspended, or a KnownWord.json someone else rewrote (D4: its stat signature no
     longer matches the one we recorded AFTER our own write), makes the next run a full one —
     harmless, because appends are deduped.
@@ -32,6 +33,7 @@ import tempfile
 import threading
 import time
 import unicodedata
+from collections import namedtuple
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -85,6 +87,8 @@ MATURE_DAYS = 21                    # Anki's own line: a card is mature from a 2
 # analyzer would load fugashi/pandas into the dashboard (I6). The copy this replaced stopped at U+9FAF,
 # so a card whose word is written in CJK Extension B (𠮷, 𩸽) was dropped as "no Japanese".
 _JA_TARGET_RE = re.compile(f'[{KANA}{HAN}]')  # Hiragana + Katakana + Kanji
+_KANA_CHAR_RE = re.compile(f'[{KANA}]')
+_HAN_CHAR_RE = re.compile(f'[{HAN}]')
 _ZH_TARGET_RE = re.compile(f'[{HAN}]')        # any CJK ideograph
 
 # The dashboard's auto-sync thread and the window's Sync button may overlap; one writer at a time.
@@ -136,6 +140,11 @@ class SyncResult:
     skipped_by_model: dict = field(default_factory=dict)   # {model_name: notes skipped (no usable field)}
     fields_by_model: dict = field(default_factory=dict)    # {model_name: [resolved field names]} ([] = unresolved)
     total_known: int = 0           # count_known() after the operation
+    # sync: rows follow their card (`_follow`): rows withdrawn this time, rows put back; `withdraw_undo`: the one-time
+    # pass's stamp when it withdrew rows (the window's toast, with its Undo: `undo_withdrawn`), else None
+    withdrawn: int = 0
+    restored: int = 0
+    withdraw_undo: "str | None" = None
     backup: "str | None" = None    # replace/restore: backup filename written
     error: "str | None" = None     # human-readable, shown in the UI verbatim; None on success
     busy: bool = False             # refused: another program held KnownWord.json (`held_by` is its record)
@@ -303,13 +312,256 @@ def _known_keys(words):
 
 
 def count_known(language, path=None):
-    """Distinct known dictForms in KnownWord.json (all sources; or the one at `path`), NFKC-normalised. 0 when the file
-    is missing or unreadable. A JSON count — known ENTRIES, not the analyzer's expanded lemma set."""
+    """The known WORDS of KnownWord.json (or the one at `path`): every figure's one count (the footer, Settings › Known
+    words, Stats, the Anki window, Your words) — `known_figure`'s total. 0 when the file is missing or unreadable."""
     try:
         _data, words = _read_known_file(language, path)
     except _KnownFileError:
         return 0
-    return len(_known_keys(words or []))
+    return known_figure(language, words or [], path).total
+
+
+# --- The known-words figure counts words, never sentences (KNOWN-COUNT; Sonic 2026-12-20) --------------------------- #
+# A sentence an "Also read" field synced is a row of KnownWord.json the shape of a word's (it is there so Generate marks
+# every word in it known: the i+1 premise), so counting rows counted each card twice. The figure is the distinct WORDS
+# the known words hold: each word row once (a set phrase is one: 気が付く), and the words only the known sentences
+# make known, each once — never the sentence row itself. Which row is a sentence: `anki_match.holds_sentence`, the
+# sync's own rule for a word field holding one. A sentence's words are the lemmas `analyzer.load_known_words` reads
+# it as (its tokens, set phrases, a joined word's pieces: what Generate marks known through it), less every word a
+# word row already makes known; worked out by that read — the indexer's, after every sync, or a Generate's (tier 2) —
+# and kept in the token store beside the known cache (`Store.cached_figure`). The count itself (tier 1) parses the file
+# as it always did and reads that record: no tokenizer.
+Figure = namedtuple("Figure", "total words sentence_words sentences fresh folded", defaults=(frozenset(),))
+_SENTENCE_KEYS = {}             # (language, key) -> is that key a sentence (`_sentence_key`): the figure reads it often
+_SENTENCE_KEYS_KEPT = 200000
+# A row the sync wrote from a sentence — an "Also read" line, or a word field holding a sentence — carries this mark
+# (its provenance: a fragment such as 日本や日本文化との接点は is no set phrase, whatever its shape); rows from before it
+# are marked by the first pass over every studied card (`_stamp`). Unmarked rows go by their shape (`_sentence_key`).
+SENTENCE = "sentence"
+
+
+def _sentence_key(key, language):
+    """Is the known row keyed `key` (its NFKC dictForm) a sentence rather than a word (`anki_match.holds_sentence`)?"""
+    found = _SENTENCE_KEYS.get((language, key))
+    if found is None:
+        from app import anki_match
+        try:
+            found = bool(anki_match.holds_sentence(key, language))
+        except Exception:
+            found = False
+        if len(_SENTENCE_KEYS) >= _SENTENCE_KEYS_KEPT:
+            _SENTENCE_KEYS.clear()
+        _SENTENCE_KEYS[(language, key)] = found
+    return found
+
+
+def marked_sentences(words):
+    """The keys of the known rows of `words` the sync marked as from a sentence (`SENTENCE`)."""
+    return {_norm(w.get("dictForm")) for w in words if _is_known(w) and w.get(SENTENCE)} - {""}
+
+
+def figure_keys(words, language):
+    """(the word rows' keys, the sentence rows' keys) of KnownWord.json's known `words`, each its NFKC dictForm: a
+    sentence by its mark (`SENTENCE`) or its shape. One pass over the rows (the footer reads it often)."""
+    keys, marked = set(), set()
+    for w in words:
+        if _is_known(w):
+            key = _norm(w.get("dictForm"))
+            if key:
+                keys.add(key)
+                if w.get(SENTENCE):
+                    marked.add(key)
+    sentences = marked | {key for key in keys - marked if _sentence_key(key, language)}
+    return keys - sentences, sentences
+
+
+def sentence_bare(key):
+    """A sentence row's key without the punctuation around it: an Anki card's word field gives its sentence bare and
+    its "Also read" field the same sentence with its stop (…ゼロに / …ゼロに。) — one sentence."""
+    from app import anki_match
+    return anki_match._bare(key).strip()
+
+
+# --- One word written two ways counts once (Sonic, QUESTIONS § ~01:0x local, item 1) ----------------------------- #
+# いじめ / 虐め and 近づく / 近付く are one word; 速い / 早い, 上手い / 旨い, 歳 / 年, 推す / 押す, 斬る / 切る are two, though
+# JMdict files several of them in one entry (同訓異字). Two word rows are one word when all hold: (1) the same reading
+# (the analyzer's, the longest its read gives the row); (2) one dictionary entry where the bundled JMdict has one
+# (`anki_match._dictionary_entries`) — a kana form it lacks (いじめ) when its letters are the kanji form's reading; (3)
+# they differ only in writing kanji or kana: one is kana alone, or the kanji of one are the other's, in order, with
+# fewer written in kana (近づく / 近付く). Two forms with different kanji are never one. The figure only: Generate's
+# known set is as it was. Japanese only (Chinese has no kana).
+def _twin_shape(key):
+    return bool(key) and all(_KANA_CHAR_RE.match(c) or _HAN_CHAR_RE.match(c) for c in key)
+
+
+def _kanji_of(key):
+    found = _KANJI_OF.get(key)
+    if found is None:
+        if len(_KANJI_OF) >= _SENTENCE_KEYS_KEPT:
+            _KANJI_OF.clear()
+        found = _KANJI_OF[key] = "".join(c for c in key if _HAN_CHAR_RE.match(c))
+    return found
+
+
+_KANJI_OF = {}                  # key -> its kanji, in order (`twins` asks each row's against many)
+
+
+def _written_alike(a, b):
+    """Rule (3): `a` and `b` differ only in which of their parts are written in kana."""
+    if a == b:
+        return False
+    ka, kb = _kanji_of(a), _kanji_of(b)
+    if not ka or not kb:
+        return bool(ka or kb)               # one in kana alone (two in kana alone: no kanji to tell them by)
+    short, long = (ka, kb) if len(ka) <= len(kb) else (kb, ka)
+    rest = iter(long)
+    return all(c in rest for c in short)    # (in order: 近 of 近付)
+
+
+def _one_entry(a, b, reading_a, reading_b):
+    """Rule (2): `a` and `b` are one JMdict entry (kanji spellings by their entries; a kana form by its reading's
+    entries, or — a kana form JMdict lacks — by being the kanji form's reading). False when it can't be read."""
+    from app import anki_match
+    entries = anki_match._dictionary_entries()
+    if entries is None:
+        return False
+    kanji, readings = entries
+    if _kanji_of(a) and _kanji_of(b):
+        return not kanji.get(a).isdisjoint(kanji.get(b))
+    kana, kan, kan_reading = (a, b, reading_b) if not _kanji_of(a) else (b, a, reading_a)
+    ids = kanji.get(kan)
+    if not ids:
+        return False
+    kana = anki_match.fold_kana(kana)
+    own = readings.get(kana)
+    return not ids.isdisjoint(own) if own else kana in kan_reading
+
+
+def _whole_readings(tuples):
+    """The readings (in hiragana) of a row's whole: the longest its read gave it (its pieces' are shorter)."""
+    from app import anki_match
+    said = [r for _, r in tuples or () if isinstance(r, str) and r]
+    if not said:
+        return frozenset()
+    most = max(len(r) for r in said)
+    return frozenset(anki_match.fold_kana(r) for r in said if len(r) == most)
+
+
+def twins(rows, language):
+    """[[a word row's key, the key of the earlier row it is one word with], …] of `rows`, [(key, its (lemma,
+    reading)s)] in the file's order (word rows only). A row joins a group only when it is one word with every row of
+    it (みる never makes 見る and 観る one)."""
+    if language != "ja":
+        return []
+    readings, groups, by_reading, out = {}, [], {}, []
+    for key, tuples in rows:
+        if not key or key in readings or not _twin_shape(key):
+            continue
+        said = readings[key] = _whole_readings(tuples)
+        joined = None
+        found = by_reading.get(next(iter(said)), ()) if len(said) == 1 else sorted(
+            {id(g): g for r in said for g in by_reading.get(r, ())}.values(), key=lambda g: g[0][1])
+        for group in found:             # (one reading: its groups are in the file's order already)
+            if all(_written_alike(key, other) and _one_entry(key, other, said, readings[other])
+                   for other, _ in group):
+                joined = group
+                break
+        if joined is None:
+            joined = []
+            groups.append(joined)
+            for r in said:
+                by_reading.setdefault(r, []).append(joined)
+        else:
+            out.append([key, joined[0][0]])
+        joined.append((key, len(readings)))
+    return out
+
+
+def twin_pairs(record):
+    """The record's twins, [(folded, kept)], each two keys (a record of another shape: none)."""
+    pairs = record.get("twins") if isinstance(record, dict) else None
+    return [(p[0], p[1]) for p in pairs if isinstance(p, (list, tuple)) and len(p) == 2
+            and isinstance(p[0], str) and isinstance(p[1], str) and p[0] != p[1]] if isinstance(pairs, list) else []
+
+
+def _folded(record, word_keys):
+    """The word keys the record's twins fold into an earlier word still known (`twins`)."""
+    return frozenset(a for a, b in twin_pairs(record) if a in word_keys and b in word_keys)
+
+
+def figure_record(rows, language, per_sentence=False):
+    """The figure's record from one read of the known words: `rows`, [(a known row's NFKC dictForm, the lemmas the
+    analyzer read it as, its `created`[, marked a sentence (`SENTENCE`)[, its (lemma, reading)s]])] in the file's order
+    -> {"words": the words only sentence rows make known, "first": [[a sentence row's `created`, how many of them it
+    was first to make known], …] (Stats' months: each such word from the first sentence that holds it; the file is
+    append-only, so its order is the order they came), "twins": the word rows that are one word with an earlier one
+    (`twins`)}. A sentence row whose read gives nothing but itself is one word (an "Also read" line holding a word).
+    `per_sentence`: also "own", {a sentence row's key: [the words only it makes known]} (CONNECT-IPLUS1: what a
+    sentence taught that no word row and no other sentence holds)."""
+    covered, sentences, word_rows = set(), [], []
+    marked = {row[0] for row in rows if len(row) > 3 and row[3] and row[0]}
+    for row in rows:
+        key, lemmas, created = row[:3]
+        if not key:
+            continue
+        if key in marked or _sentence_key(key, language):
+            sentences.append((created, key, lemmas))
+        else:
+            covered.add(key)
+            covered.update(_norm(lemma) for lemma in lemmas or ())
+            word_rows.append((key, row[4] if len(row) > 4 else ()))
+    only, first, holders = set(), [], {}
+    for created, key, lemmas in sentences:
+        added = 0
+        words = {_norm(lemma) for lemma in lemmas or ()} - {""}
+        own = words - {key} or words      # (a sentence's words, never itself — unless it is one word)
+        for word in own:
+            # (nor a lemma that is a sentence: a Chinese sentence converted to the run's script)
+            if word in covered or not _has_target(word, language) or (word != key and _sentence_key(word, language)):
+                continue
+            if per_sentence:
+                holders.setdefault(word, set()).add(key)
+            if word in only:
+                continue
+            only.add(word)
+            added += 1
+        if added:
+            first.append([created if isinstance(created, (str, int, float)) else None, added])
+    record = {"words": len(only), "first": first, "twins": twins(word_rows, language)}
+    if per_sentence:
+        mine = {}
+        for word, keys in holders.items():
+            if len(keys) == 1:
+                mine.setdefault(next(iter(keys)), []).append(word)
+        record["own"] = {key: sorted(words) for key, words in mine.items()}
+    return record
+
+
+def known_figure(language, words, path=None):
+    """The known-words figure of KnownWord.json's `words` (parsed; the file at `path`, else the language's own):
+    Figure(total, words: the word rows' words (twins once), sentence_words, sentences: sentence rows, fresh, folded:
+    the word rows that are an earlier one's twin). The sentence words and twins are the record's (`figure_record`)
+    from the last read of this language's own file — fresh while the file is the one it read, else as near as the last
+    read (the indexer reads it again after a sync); none for another file."""
+    word_keys, sentence_keys = figure_keys(words, language)
+    record = None
+    own = _known_path(language)
+    if path is None or os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(own)):
+        try:
+            from app import token_index
+            record = token_index.known_figure_record(language, own)
+        except Exception:
+            record = None
+    extra, fresh, folded = 0, record is not None and record[1], frozenset()
+    if record is not None and isinstance(record[0], dict):
+        folded = _folded(record[0], word_keys)
+        if sentence_keys:
+            try:
+                extra = max(0, int(record[0].get("words") or 0))
+            except (TypeError, ValueError):
+                extra = 0
+    words_n = len(word_keys) - len(folded)
+    return Figure(words_n + extra, words_n, extra, len(sentence_keys), fresh, folded)
 
 
 # --------------------------------------------------------------------------- #
@@ -392,7 +644,7 @@ def follow_known_write(language, before_sig):
 def _save_state(language, state):
     state = dict(state)
     state["version"] = STATE_VERSION
-    _atomic_write_json(_state_path(language), state)
+    _atomic_write_json(_state_path(language), state, indent=None)     # compact: it holds what each card holds
 
 
 # --------------------------------------------------------------------------- #
@@ -600,14 +852,18 @@ def _field_order(value):
         return 0
 
 
-def _terms_from_notes(notes, fields, language, result, newest=None):
+def _terms_from_notes(notes, fields, language, result, newest=None, named=None, sentences=None):
     """[(term, note_id)] from notesInfo entries, in note order, deduped within the batch.
     Fills result.fields_by_model and result.skipped_by_model. `newest` (a dict): filled {term key: the newest note id
     naming it} — a word Still learning holds back counts from a note made after the mark, whichever note named it
-    first (`_not_held`)."""
+    first (`_not_held`). `named` (a dict): filled {note id: [every term key it names]}, each note read with a usable
+    field (none named: []) — what each studied card holds now (`_follow`: rows follow their card). `sentences` (a set):
+    filled with the keys read from a sentence — an "Also read" line, or a word field holding one (`SENTENCE`, their
+    provenance). A sentence a note gives twice, bare and with its stop (word field and "Also read"), is one term
+    (`sentence_bare`)."""
     from app import anki_match
     out = []
-    seen = set()
+    seen, said, as_word = set(), set(), set()
     for note in notes:
         model = str(note.get("modelName", ""))
         note_fields = note.get("fields") if isinstance(note.get("fields"), dict) else {}
@@ -615,10 +871,17 @@ def _terms_from_notes(notes, fields, language, result, newest=None):
         ordered = sorted(note_fields, key=lambda name: _field_order(note_fields[name]))
         resolved = resolve_fields(ordered, fields)
         result.fields_by_model.setdefault(model, resolved)
+        holds = None
+        if named is not None:
+            try:
+                holds = named.setdefault(int(note.get("noteId")), [])
+            except (TypeError, ValueError):
+                holds = None
         if not resolved:
             result.skipped_by_model[model] = result.skipped_by_model.get(model, 0) + 1
             continue
         words = word_field(ordered, fields) if language == "ja" else []
+        word_names = words if language == "ja" else word_field(ordered, fields)
         for name in resolved:
             value = note_fields.get(name)
             raw = value.get("value", "") if isinstance(value, dict) else ""
@@ -639,20 +902,27 @@ def _terms_from_notes(notes, fields, language, result, newest=None):
                          for line in clean_field_html(anki_match._LINE_TAG_RE.sub("\n", raw)).split("\n")]
             else:
                 lines = clean_field_html(anki_match._LINE_TAG_RE.sub("\n", raw) if language == "ja" else raw).split("\n")
+            from_sentence = sentence or name not in word_names
             for line in lines:
                 term = line.strip()
                 key = _norm(term)
                 if not key or not _has_target(term, language):
                     continue
+                (said if from_sentence else as_word).add(key)
+                if holds is not None and key not in holds:
+                    holds.append(key)
                 if newest is not None:
                     try:
                         newest[key] = max(int(note.get("noteId")), newest.get(key, 0))
                     except (TypeError, ValueError):
                         pass
-                if key in seen:
+                once = ("\x00" + sentence_bare(key)) if from_sentence else key   # (a sentence never dedupes a word)
+                if once in seen:
                     continue
-                seen.add(key)
+                seen.add(once)
                 out.append((term, note.get("noteId")))
+    if sentences is not None:           # (a key some card gives as its word is a word: never marked a sentence)
+        sentences.update(said - as_word)
     return out
 
 
@@ -737,7 +1007,7 @@ def _made_before(note_id, ms):
         return True
 
 
-def _entry(term, note_id, language, now):
+def _entry(term, note_id, language, now, sentence=False):
     # `created` is the date the word became known (*Your words*, newest first; `recently_known` read it). Still
     # learning, then known again, needs no other date: a new card's sync or a fresh Known move appends a new entry
     # (its own `created`), and clearing the mark puts the same entry back as it was (known since then).
@@ -748,11 +1018,216 @@ def _entry(term, note_id, language, now):
         entry["ankiNoteId"] = int(note_id)
     except (TypeError, ValueError):
         pass
+    if sentence:
+        entry[SENTENCE] = 1
     return entry
+
+
+def _stamp(words, sentences):
+    """The first pass marks the rows the sync wrote before `SENTENCE` came, whose key a studied card holds as a
+    sentence (`sentences`, read from every studied card) -> (the rows, how many it marked)."""
+    out, n = [], 0
+    for w in words:
+        if (isinstance(w, dict) and w.get("source") == SOURCE and _is_known(w) and not w.get(SENTENCE)
+                and _norm(w.get("dictForm")) in sentences):
+            w = dict(w)
+            w[SENTENCE] = 1
+            n += 1
+        out.append(w)
+    return out, n
+
+
+def _new_sentence(term, words, language, sentences, bare):
+    """Is `term` a sentence a known sentence row already holds but for the punctuation around it (…ゼロに / …ゼロに。)?
+    Never a word row: はい。 on an "Also read" line is a sentence of its own beside the word はい. `bare` (a dict):
+    {"keys": the known sentence rows' bare forms}, made at the first ask."""
+    key = _norm(term)
+    if key not in sentences:
+        return False
+    if "keys" not in bare:
+        bare["keys"] = {sentence_bare(k) for k in figure_keys(words, language)[1]}
+    return sentence_bare(key) in bare["keys"]
 
 
 def _fresh_file(words):
     return {"exportDate": _now_iso(), "source": SOURCE, "statistics": {}, "words": words}
+
+
+# --- Rows follow their card (KNOWN-COUNT; Sonic 2026-12-20, QUESTIONS.md § ~01:0x) ---------------------------------- #
+# A studied card's word and every word of its sentence count known (the i+1 premise). His marks in Anki take that back:
+# a plain suspend (no flag) = a bad sentence / not i+1 -> the card's rows withdrawn, even rows synced before he
+# suspended it; the review loop's Swap flag (green, suspended or not: green wins) -> its rows withdrawn (its word is
+# Still learning already; the swapped-in sentence counts once studied); a card whose text was edited -> the rows it no
+# longer holds (its old sentence) withdrawn. A row is withdrawn only while no counted card holds its word or sentence
+# (the state's `note_terms`: what each counted card holds, read as the sync reads it), and kept in the file, turned not
+# known as Still learning turns one (`knownStatus` WITHDRAWN, `hasCard` 0, what it was under `withdrawn` with why and
+# when), so every reader — older versions too — reads it as not known; any counted card holding it again (un-suspend,
+# un-flag) puts it back as it was. Never withdrawn: a row another source wrote, Count as known in Anki's (`knownBy`),
+# one the pass's Undo kept (`withdrawKept`), one whose card was deleted or left the decks (append-only, as before), a
+# card Surasura suspended, a leech, or one carrying Count as known in Anki's signal. The first time (no `withdraw_pass`
+# in the state: today's stale rows) KnownWord.json is backed up first (`path_utils.backup_to_trash`) and the pass has
+# one Undo (`undo_withdrawn`).
+WITHDRAWN = "withdrawn"
+WITHDRAWN_STATUS = "WITHDRAWN"
+# The state's part of it: what each counted card holds; the pass made; the cards no longer counted that Anki said
+# carry no mark of his (deleted, out of the decks, Surasura's or Anki's suspension): never asked again
+_FOLLOW_STATE = ("note_terms", "withdraw_pass", "unmarked", "sentence_pass")
+WITHDRAW_KEPT = "withdrawKept"
+PASS_ROW = "pass"               # in a row's `withdrawn`: the one-time pass withdrew it (its Undo's rows)
+SUSPENDED, SWAPPED, EDITED, DELETED = "suspended", "swap", "edited", "deleted"
+_EXISTS_CHUNK = 500             # note ids per `nid:` search (`_marked_in_anki`: a deleted card is one Anki no longer has)
+
+
+def _withdrawn(entry):
+    """A row the sync withdrew (its card suspended, swapped or edited), not made known since."""
+    return isinstance(entry, dict) and isinstance(entry.get(WITHDRAWN), dict) and not _is_known(entry)
+
+
+def _withdraw(entry, why, now):
+    """`entry` withdrawn (`why`: SUSPENDED · SWAPPED · EDITED), what it was kept under WITHDRAWN."""
+    was = {k: entry[k] for k in ("knownStatus", "hasCard") if k in entry}
+    return dict(entry, knownStatus=WITHDRAWN_STATUS, hasCard=0, **{WITHDRAWN: {"why": why, "at": now, "was": was}})
+
+
+def _restored(entry, note_id=None):
+    """A withdrawn row put back as it was (`note_id`: the counted card that holds it now)."""
+    was = (entry.get(WITHDRAWN) or {}).get("was")
+    out = {k: v for k, v in entry.items() if k not in (WITHDRAWN, "knownStatus", "hasCard")}
+    out.update(was if isinstance(was, dict) and was else {"knownStatus": "KNOWN", "hasCard": 1})
+    if note_id is not None:
+        out["ankiNoteId"] = int(note_id)
+    return out
+
+
+def _note_terms(value):
+    """The state's `note_terms` ({note id: [term keys]}) as {int: [str]}; {} when missing or not that shape."""
+    out = {}
+    for note_id, keys in (value.items() if isinstance(value, dict) else ()):
+        try:
+            out[int(note_id)] = [str(k) for k in keys] if isinstance(keys, list) else []
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def _marked_in_anki(url, decks, settings, ids):
+    """{note id: why} for those of `ids` (notes no longer counted) the learner marked in Anki: SWAPPED (the review
+    loop's Swap flag, suspended or not: green wins), SUSPENDED (suspended, no flag; never a card Surasura suspended,
+    a leech, or one carrying Count as known in Anki's signal, `known_signal.carries`) or DELETED (a note Anki no longer
+    has; one only out of the decks is kept). One request; raises AnkiError when Anki couldn't answer one of its
+    searches (then nothing is withdrawn)."""
+    from app.connect import known_signal, review_loop
+    if settings is None:
+        from app import settings_manager
+        settings = settings_manager.load_settings()
+    scope = scope_query(decks, True)
+    swap = review_loop.move_flags(settings)[review_loop.SWAP]
+    tags = " ".join(t for t in known_signal._never(settings) if t.startswith("-tag:"))
+    queries = [f"{scope} flag:{swap}", f"{scope} is:suspended flag:0 {tags}"]
+    terms = known_signal.terms(settings)
+    if terms:
+        queries.append(f"{scope} {known_signal.carries(terms, settings)}")
+    asked = sorted(set(ids))
+    chunks = [asked[at:at + _EXISTS_CHUNK] for at in range(0, len(asked), _EXISTS_CHUNK)]
+    queries += ["nid:" + ",".join(str(n) for n in chunk) for chunk in chunks]
+    replies = list(anki_connect.multi([{"action": "findNotes", "params": {"query": q}} for q in queries], url))
+    found = []
+    for reply in replies + [None] * (len(queries) - len(replies)):
+        result = reply.get("result") if isinstance(reply, dict) and reply.get("error") is None else None
+        if not isinstance(result, list):
+            raise AnkiError("Anki could not say which cards you suspended or swapped", kind="action")
+        found.append(set(anki_connect._int_ids(result)))
+    swapped = found[0]
+    plain = found[1] - swapped - (found[2] if terms else set())
+    exists = set().union(*found[len(found) - len(chunks):]) if chunks else set()
+    ids = set(ids)
+    out = {n: DELETED for n in ids - exists}
+    out.update({n: SUSPENDED for n in plain & ids})
+    out.update({n: SWAPPED for n in swapped & ids})
+    return out
+
+
+def _follow(words, note_terms, reread, may_edit, newest, held, now, ask, withdraw=True, unmarked=()):
+    """Rows follow their card: `words` (KnownWord.json's) -> (the words to write, rows withdrawn, rows put back, the
+    keys put back, the notes no longer counted Anki said carry no mark). `note_terms` {counted note: the keys it
+    holds}; `reread`: the notes read this time (an EDITED row's card was read again, `may_edit`: under the fields and
+    reading its rows were read with); `newest` {key: the newest note naming it}; `held`: Still learning's
+    (`turned_since`): a word held back is put back only from a note made after the mark. `ask(note ids)` -> {note id:
+    why} for notes no longer counted (`_marked_in_anki`), None when Anki couldn't say; a note in `unmarked` is never
+    asked again. `withdraw` False (a read that missed a counted card): rows are only put back."""
+    live = set()
+    for keys in note_terms.values():
+        live.update(keys)
+    back, maybe = {}, {}
+    for i, e in enumerate(words):
+        if not isinstance(e, dict):
+            continue
+        key = _norm(e.get("dictForm"))
+        if not key:
+            continue
+        if _withdrawn(e):                       # a counted card holds it again (Still learning's mark still holds)
+            if key in live and not (key in held and _made_before(newest.get(key), held[key])):
+                back[i] = key
+            continue
+        if (key in live or not _is_known(e) or e.get("source") != SOURCE or e.get("knownBy")
+                or e.get(WITHDRAW_KEPT)):
+            continue
+        try:
+            maybe[i] = int(e.get("ankiNoteId"))
+        except (TypeError, ValueError):
+            continue
+    why, unmarked = {}, set(unmarked)
+    gone = {n for n in maybe.values() if n not in note_terms} if withdraw else set()
+    unmarked &= gone
+    if gone - unmarked:
+        answer = ask(gone - unmarked)
+        if answer is not None:
+            unmarked |= gone - unmarked - set(answer)
+            why = dict(answer)
+    if not withdraw:
+        maybe = {}
+    elif may_edit:
+        why.update({n: EDITED for n in maybe.values() if n in note_terms and n in reread})
+    out, withdrew = list(words), 0
+    for i, note_id in maybe.items():
+        if why.get(note_id):
+            out[i] = _withdraw(words[i], why[note_id], now)
+            withdrew += 1
+    for i, key in back.items():
+        out[i] = _restored(words[i], newest.get(key))
+    return out, withdrew, len(back), set(back.values()), unmarked
+
+
+def undo_withdrawn(language, at):
+    """The one-time pass's Undo (the window's toast): every row it withdrew (its `withdrawn` stamped `at`) put back as
+    it was and kept from now on (`withdrawKept`: never withdrawn again). Under the known-words lock; the next sync stays
+    a delta (`follow_known_write`). -> how many came back, or None when the file couldn't be read or was held."""
+    with _LOCK:
+        held, refused = hold_known_words(language, "the known words' Undo")
+        if refused is not None:
+            return None
+        try:
+            file = KnownFile(language)
+            try:
+                data, words = file.read()
+            except _KnownFileError as e:
+                print(f"Anki sync: the Undo changed nothing ({e})")
+                return None
+            now, out, back = _now_iso(), [], 0
+            for e in words or []:
+                mark = e.get(WITHDRAWN) if isinstance(e, dict) else None
+                if _withdrawn(e) and isinstance(mark, dict) and mark.get("at") == at and mark.get(PASS_ROW):
+                    e = dict(_restored(e), **{WITHDRAW_KEPT: {"at": now}})
+                    back += 1
+                out.append(e)
+            if back:
+                before_sig = known_signature(file.path)
+                file.write(out if isinstance(data, list) else dict(data, words=out))
+                follow_known_write(language, before_sig)
+            return back
+        finally:
+            if held is not None:
+                held.release()
 
 
 # --------------------------------------------------------------------------- #
@@ -801,16 +1276,24 @@ def _sync(language, url, decks, fields, include_suspended, full, settings=None, 
 
     query = known_query(decks, include_suspended, settings)
     # A delta asks, in one request, for the studied notes and for those edited since the last sync — an edited
-    # card's text is read again (add-only: its new words are appended; a word the edit took out stays known).
+    # card's text is read again (its new words are appended; a row the edit took out is withdrawn: `_follow`).
     note_ids, edited = ((anki_connect.find_notes(url, query), set()) if full
                         else _ids_and_edits(url, query, state.get("last_sync")))
     seen = set() if full else set(_int_list(state.get("note_ids")))
-    todo = [n for n in note_ids if n not in seen or n in edited]
+    # What each counted card holds (rows follow their card, `_follow`): a note the state doesn't hold yet is read too
+    # (the first sync since: every studied note once).
+    # (the sentence mark's pass, `_stamp`, reads every studied note once: what each holds as a word or a sentence)
+    before = {} if full or not state.get("sentence_pass") else _note_terms(state.get("note_terms"))
+    todo = [n for n in note_ids if n not in seen or n in edited or n not in before]
     notes = anki_connect.notes_info(url, todo)
     result.scanned = len(notes)
     result.read = notes
-    newest = {}
-    terms = _terms_from_notes(notes, fields, language, result, newest)
+    newest, named, sentences = {}, {}, set()
+    terms = _terms_from_notes(notes, fields, language, result, newest, named, sentences)
+    counted = set(note_ids)
+    note_terms = {n: before[n] for n in note_ids if n in before and n not in named}
+    note_terms.update({n: keys for n, keys in named.items() if n in counted})
+    complete = len(note_terms) == len(counted)
 
     # Re-read right before writing: never append to a stale in-memory copy.
     file = known if known is not None else KnownFile(language)
@@ -824,21 +1307,66 @@ def _sync(language, url, decks, fields, include_suspended, full, settings=None, 
     known = file.keys()
     now = _now_iso()
     held_back = turned_since(words or [], known)
-    new_entries = [_entry(t, nid, language, now) for t, nid in _not_held(terms, newest, held_back)
-                   if _norm(t) not in known]
+    words = list(words or [])
+    withdrew = back = stamped = 0
+    put_back, first, unsafe = set(), None, False
+    stamping = not state.get("sentence_pass") and counted <= set(named)    # (every counted card read now)
+    unmarked = set(_int_list(state.get("unmarked")))
+    if words:
+        may_edit = (bool(state) and isinstance(state.get("fields"), list) and list(state["fields"]) == fields
+                    and (language != "ja" or state.get("reading", 1) == READING_VERSION))
 
-    if new_entries:
+        def ask(ids):
+            try:
+                return _marked_in_anki(url, decks, settings, ids)
+            except Exception as e:              # nothing withdrawn this time; asked again at the next sync
+                print(f"Anki sync: rows weren't checked against their cards ({e}).")
+                return None
+        followed, withdrew, back, put_back, unmarked = _follow(words, note_terms, set(named), may_edit, newest,
+                                                               held_back, now, ask, complete, unmarked)
+        if stamping:
+            followed, stamped = _stamp(followed, sentences)
+        if (withdrew and not state.get("withdraw_pass")) or stamped:
+            try:                                # the one-time pass over today's stale rows: a dated copy first
+                from app.path_utils import backup_to_trash
+                first = backup_to_trash(known_path)
+            except OSError as e:
+                print(f"Anki sync: no rows withdrawn: the backup couldn't be made ({e}).")
+                unsafe = True                   # the pass waits for a sync whose backup works
+                followed, withdrew, stamped = [
+                    o if (_withdrawn(w) and not _withdrawn(o)) or (isinstance(w, dict) and w.get(SENTENCE)
+                                                                   and not o.get(SENTENCE)) else w
+                    for w, o in zip(followed, words)], 0, 0
+        if withdrew and not state.get("withdraw_pass") and not unsafe:
+            # (the pass's own rows: its Undo takes back these, never a later withdrawal made in the same second)
+            followed = [dict(w, **{WITHDRAWN: dict(w[WITHDRAWN], **{PASS_ROW: 1})})
+                        if _withdrawn(w) and not _withdrawn(o) and isinstance(w.get(WITHDRAWN), dict) else w
+                        for w, o in zip(followed, words)]
+        words = followed
+    bare = {}
+    new_entries = [_entry(t, nid, language, now, _norm(t) in sentences)
+                   for t, nid in _not_held(terms, newest, held_back)
+                   if _norm(t) not in known and _norm(t) not in put_back
+                   and not _new_sentence(t, words, language, sentences, bare)]
+
+    if new_entries or withdrew or back or stamped:
         if data is None:
             data = _fresh_file(new_entries)
         elif isinstance(data, list):
-            data = data + new_entries
+            data = words + new_entries
         else:
             data = dict(data)      # every other top-level key (e.g. databaseFile) kept untouched
-            data["words"] = list(words) + new_entries
+            data["words"] = words + new_entries
         file.write(data)
         words = data if isinstance(data, list) else data["words"]
 
     result.added = len(new_entries)
+    result.withdrawn, result.restored = withdrew, back
+    passed = state.get("withdraw_pass")
+    if complete and not passed and not unsafe:  # the pass is made once: later withdrawals are marks, each reversible
+        passed = {"at": now, "withdrew": withdrew, "backup": os.path.basename(first) if first else None}
+        if withdrew:
+            result.withdraw_undo = now
     result.total_known = len(file.keys())
     # Before the state: its known_sig signs the sentences too. Unreadable in a delta: the next sync reads in full.
     kept = _keep_sentences(language, notes, fields, full=full)
@@ -849,6 +1377,11 @@ def _sync(language, url, decks, fields, include_suspended, full, settings=None, 
         "known_sig": known_signature(known_path),           # AFTER our own write (gotcha 7)
         "last_sync": now, "last_added": result.added,
         "last_backup": state.get("last_backup"),
+        "note_terms": {str(n): keys for n, keys in sorted(note_terms.items())},
+        "withdraw_pass": passed,
+        "sentence_pass": state.get("sentence_pass") or ({"at": now, "marked": stamped} if stamping and not unsafe
+                                                         else None),
+        "unmarked": sorted(unmarked),
     })
     return result
 
@@ -1432,10 +1965,10 @@ def replace(language, url, decks, fields, include_suspended=False, dry_run=False
             result.total_known = count_known(language)
             return result
         result.scanned = len(notes)
-        newest = {}
-        terms = _terms_from_notes(notes, fields, language, result, newest)
+        newest, sentences = {}, set()
+        terms = _terms_from_notes(notes, fields, language, result, newest, sentences=sentences)
         now = _now_iso()
-        words = [_entry(t, nid, language, now) for t, nid in terms]
+        words = [_entry(t, nid, language, now, _norm(t) in sentences) for t, nid in terms]
         result.added = len(words)
 
         if not words:
@@ -1471,7 +2004,7 @@ def _count_replacement(result, path, language, words, newest=None):
     result.added = len(words)
     final, result.kept_graduated, result.dropped_ignored = replaced_words(path, language, words + learning)
     result.total_known = count_known(language)
-    result.total_after = len(_known_keys(final))
+    result.total_after = known_figure(language, final).total     # (in the figure's words, as the total now)
     return final
 
 
@@ -1503,6 +2036,8 @@ def _replace_held(language, result, known_path, words, url, decks, fields, inclu
             "note_ids": sorted(note_ids), "known_sig": known_signature(known_path),
             "last_sync": now, "last_added": result.added, "last_backup": result.backup,
         })
+        for key in _FOLLOW_STATE:                   # a new file: what each card holds read again, the pass made again
+            state.pop(key, None)
         _save_state(language, state)
     except OSError as e:
         result.error = f"Replace failed: {e}"
@@ -1595,7 +2130,7 @@ def replace_numbers(language, words, path=None):
     path = path or _known_path(language)
     trial = copy.deepcopy([w for w in words if isinstance(w, dict)])
     final, graduated, ignored = replaced_words(path, language, trial)
-    return count_known(language, path), len(_known_keys(final)), graduated, ignored
+    return count_known(language, path), known_figure(language, final, path).total, graduated, ignored
 
 
 def _added(current, words):
@@ -1645,7 +2180,7 @@ def add_numbers(language, words, path=None):
         return 0, 0
     current = list(current or [])
     final, _added_n = _added(current, words)
-    return len(_known_keys(current)), len(_known_keys(final))
+    return known_figure(language, current, path).total, known_figure(language, final, path).total
 
 
 # A replacing import's child (Migaku's, Jiten's) given the numbers its confirmation stated (`--expect now,after,
@@ -1715,6 +2250,8 @@ def _restore_held(language, expect=None, now=None):
         _atomic_write_bytes(known_path, payload)
         state.update({"note_ids": [], "known_sig": None,   # full resync next time
                       "last_backup": result.backup})
+        for key in _FOLLOW_STATE:                   # an older file back: its stale rows get the pass (backup, Undo)
+            state.pop(key, None)
         _save_state(language, state)
     except OSError as e:
         result.error = f"Restore failed, nothing was changed: {e}"

@@ -673,7 +673,8 @@ def youtube_arrivals(shell, then=None, quiet=False, mark=None, landed=None):
     8, setup's *YouTube*): told once they landed, on the window's thread; `quiet` (a playlist's rest, which says its own
     line): the bar and the downloader's line say nothing. `mark` (鵜 Ukai's automatic add, UKAI-YT-AUTO): fields added
     to each file's pairing record (`{"added_by": "ukai"}`: who added it, the store's provenance); `landed` the
-    writer's `register(landed=)`, told each new item."""
+    writer's `register(landed=)`, told each new item — and (HIER-P1) each such item's estimate asked as a press as it
+    lands (`counted_at_once`: Ukai's figure never waits for its first poll)."""
 
     def complete(paths):
         writer = getattr(shell.services, "writer", None)  # the library open now (a switch makes another)
@@ -689,16 +690,33 @@ def youtube_arrivals(shell, then=None, quiet=False, mark=None, landed=None):
             rules = None
         rules = {str(k): v for k, v in rules.items()} if hasattr(rules, "items") else {}
         language = writer.language
+        told = counted_at_once(shell, landed, language) if landed is not None else None
         relay = bridge.Relay(parent=shell)
         relay.said.connect(lambda counts: _arrived(shell, relay, counts, then, quiet))
         seq = writer.register(paths, lambda path: dict(youtube_record(path, language), **(mark or {})), rules=rules,
                               label=strings.YT_ARRIVED_LABEL,
                               done=lambda waiting, placed, missed: relay.call((waiting, placed, missed)),
-                              **({"landed": landed} if landed is not None else {}))
+                              **({"landed": told} if told is not None else {}))
         if seq is None:
             relay.deleteLater()
             raise RuntimeError(strings.YT_READ_ONLY.format(reason=writer.reason()))
     return complete
+
+
+def counted_at_once(shell, landed, language):
+    """HIER-P1: the writer's `landed(record, item_id, changed_in)` (its thread) for 鵜 Ukai's add — `landed` told
+    first, then the item's estimate asked as a press (`ArrivalNumbers.press`: what Ukai shows is tier 1 from its
+    landing, never asked only at Ukai's first figures poll). No numbers (no worker): `landed` alone."""
+    def told(record, item_id, changed_in):
+        landed(record, item_id, changed_in)
+        numbers = getattr(shell, "arrival_numbers", None)
+        if numbers is None or not hasattr(numbers, "press"):
+            return
+        try:
+            numbers.press(item_id, language)
+        except Exception as e:                       # (asked at Ukai's first poll instead, as before)
+            applog.log("windows", f"Ukai's arrival wasn't asked at its landing: {e!r}")
+    return told
 
 
 def resume_youtube(shell):

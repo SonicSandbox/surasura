@@ -165,7 +165,9 @@ def test_two_words_never_share_a_line_the_second_takes_its_scores_next():
     import os
     root = os.environ["SURASURA_TEST_ROOT"]
     path = os.path.join(root, "two.srt")
-    lines = ["文化祭の看板は私が描くね。", "文化祭の準備、手伝ってくれない？看板も。", "文化祭まで、あと三日しかないよ。"]
+    # (every line holds both new words: no line is i+1 for either, so CONNECT-IPLUS1's i+1-first rule decides nothing
+    # here and the score's order is what this checks)
+    lines = ["文化祭の看板は私が描くね。", "文化祭の準備、手伝ってくれない？看板も。", "文化祭まで、あと三日。看板もまだだよ。"]
     with open(path, "w", encoding="utf-8", newline="\r\n") as f:
         for n, text in enumerate(lines, 1):
             f.write(f"{n}\n00:00:{n * 4:02d},000 --> 00:00:{n * 4 + 2:02d},000\n{text}\n\n")

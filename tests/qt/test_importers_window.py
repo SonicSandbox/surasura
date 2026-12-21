@@ -437,7 +437,7 @@ def test_a_plan_read_for_one_language_is_never_asked_in_the_other(main, runs, mo
     from app import importers_view
     plans = []
 
-    def run_in_worker(fn, *a, then=None, failed=None):
+    def run_in_worker(fn, *a, then=None, failed=None, pressed=False):
         if getattr(fn, "__self__", None) is main.services:   # (the window's own language switch: same bridge, W3.2)
             return fn(*a)
         plans.append((fn(*a), then))
@@ -998,7 +998,7 @@ def test_extract_is_off_while_its_name_is_checked_and_runs_what_was_clicked(main
     file, split, section and language of the click."""
     checks = []
     monkeypatch.setattr(importers.bridge, "run_in_worker",
-                        lambda fn, *a, then=None, failed=None: checks.append((fn(*a), then)))
+                        lambda fn, *a, then=None, failed=None, pressed=False: checks.append((fn(*a), then)))
     w = importers.open_extract(main)
     src = _text(tmp_path)
     w.path.setText(src)

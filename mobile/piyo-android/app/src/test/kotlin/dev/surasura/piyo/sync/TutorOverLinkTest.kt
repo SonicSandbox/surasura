@@ -18,7 +18,7 @@ class TutorOverLinkTest {
     fun aPcThatDoesNotAnswerIsUnreachable() {
         val port = ServerSocket(0).use { it.localPort }          // free now, so nothing listens there
         val answer = SyncClient("127.0.0.1", port, "BLG6TR3AE3SZMOMN")
-            .tutor("token", "why", "ja", "claude-sonnet-5-5", Ask("system", "context", "why?"))
+            .tutor("token", "why", "ja", "claude-sonnet-5-6", Ask("system", "context", "why?"))
         assertEquals(PcAnswer.Unreachable, answer)
     }
 
@@ -51,7 +51,7 @@ class TutorOverLinkTest {
         }
         val answer = server.use {
             SyncClient("127.0.0.1", server.localPort, pin)
-                .tutor("token", "why", "ja", "claude-sonnet-5-5", Ask("system", "context", "why?"))
+                .tutor("token", "why", "ja", "claude-sonnet-5-6", Ask("system", "context", "why?"))
         }
         pc.join(5_000)
         assertEquals(PcAnswer.Text("Because 気 is the feeling."), answer)

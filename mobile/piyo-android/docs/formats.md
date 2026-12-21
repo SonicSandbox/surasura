@@ -187,7 +187,7 @@ harmless.
   (for now, by hand) a scene comes in as a `chat` round with the character's role, its lines as notes, and no
   results, so it counts for the day's minutes and never for accuracy.
 - **`ai`**, when the online tutor was asked: one entry per answer,
-  `{"word": "Q1", "helper": "judge", "model": "claude-sonnet-5-5", "asked": "…", "reply": "…", "verdict": "close"}`.
+  `{"word": "Q1", "helper": "judge", "model": "claude-sonnet-5-6", "asked": "…", "reply": "…", "verdict": "close"}`.
   `helper` is `why`, `judge` (was my answer right too?) or `hint`; `verdict`, for `judge` only, is `also_right`,
   `close` or `wrong`. Only `also_right` changes the score on the phone (see `by` above); every entry is kept, and
   the PC can check each one again. `"via": "pc"` marks an answer from the learner's own PC (sync.md, `/v0/tutor`), already checked

@@ -527,7 +527,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     ) { client, now, item, asked ->
         var text = ""
         try {
-            client.stream(asked, 600, chat = false).collect {
+            client.stream(asked, 600).collect {
                 text = it
                 help = help?.copy(text = it)
             }
@@ -623,7 +623,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         if (answer != PcAnswer.Unreachable || i == ways.lastIndex) chatPcFailed = true
                     } else {
                         val client = tutorClient() ?: break
-                        client.stream(asked, 400, chat = true).collect {
+                        client.stream(asked, 400).collect {
                             reply = it
                             chatComing = it
                         }

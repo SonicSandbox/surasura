@@ -41,6 +41,16 @@ class TutorSettingsTest {
         assertEquals(Tutor(viaPc = false, withKey = true, TutorModel.SONNET), TutorSettings(file).load())
     }
 
+    /** A choice saved before a newer version of the model came out stays with that kind of model. */
+    @Test
+    fun anOlderVersionIsTheSameChoice() {
+        fun model(id: String) = TutorSettings(saved("""{"viaPc":true,"withKey":false,"model":"$id"}""")).load().model
+        assertEquals(TutorModel.OPUS, model("claude-opus-5-5"))
+        assertEquals(TutorModel.SONNET, model("claude-sonnet-5-5"))
+        assertEquals(TutorModel.HAIKU, model("claude-haiku-5-5"))
+        assertEquals(TutorModel.DEFAULT, model("something-else"))
+    }
+
     private fun saved(text: String) = File(tmp.root, "tutor/settings.json").apply { parentFile!!.mkdirs(); writeText(text) }
 
     @Test

@@ -11,7 +11,6 @@ import com.anthropic.models.beta.messages.BetaMessage
 import com.anthropic.models.beta.messages.BetaOutputConfig
 import com.anthropic.models.beta.messages.BetaStopReason
 import com.anthropic.models.beta.messages.BetaTextBlockParam
-import com.anthropic.models.beta.messages.BetaThinkingConfigBetweenTools
 import com.anthropic.models.beta.messages.MessageCreateParams
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -28,11 +27,11 @@ class TutorClient(key: String, private val model: TutorModel, private val usage:
     private val client: AnthropicClient = AnthropicOkHttpClient.builder().apiKey(key).build()
 
     /** A streamed text answer (Why?, Keep talking): the text so far, growing. */
-    fun stream(ask: Ask, maxTokens: Long, chat: Boolean): Flow<String> = flow {
+    fun stream(ask: Ask, maxTokens: Long): Flow<String> = flow {
         val accumulator = BetaMessageAccumulator.create()
         val text = StringBuilder()
         call {
-            client.beta().messages().createStreaming(params(ask, maxTokens, chat, null)).use { response ->
+            client.beta().messages().createStreaming(params(ask, maxTokens, null)).use { response ->
                 val events = response.stream().iterator()
                 while (events.hasNext()) {
                     val event = accumulator.accumulate(events.next())
@@ -63,7 +62,7 @@ class TutorClient(key: String, private val model: TutorModel, private val usage:
 
     private suspend fun <T> structured(ask: Ask, schema: Map<String, Any>, read: (String) -> T?): T =
         withContext(Dispatchers.IO) {
-            val message = call { client.beta().messages().create(params(ask, 400, false, schema)) }
+            val message = call { client.beta().messages().create(params(ask, 400, schema)) }
             val text = finish(message)
             read(text) ?: throw TutorException(TutorProblem.OTHER)
         }
@@ -77,7 +76,7 @@ class TutorClient(key: String, private val model: TutorModel, private val usage:
         return message.content().mapNotNull { it.text().getOrNull()?.text() }.joinToString("")
     }
 
-    private fun params(ask: Ask, maxTokens: Long, chat: Boolean, schema: Map<String, Any>?): MessageCreateParams {
+    internal fun params(ask: Ask, maxTokens: Long, schema: Map<String, Any>?): MessageCreateParams {
         val output = BetaOutputConfig.builder().effort(BetaOutputConfig.Effort.LOW)
         if (schema != null) {
             val format = BetaJsonOutputFormat.Schema.builder()
@@ -86,7 +85,7 @@ class TutorClient(key: String, private val model: TutorModel, private val usage:
         }
         val builder = MessageCreateParams.builder()
             .model(model.id)
-            .maxTokens(maxTokens)
+            .maxTokens(maxTokens + THINKING_ROOM)
             .systemOfBetaTextBlockParams(listOf(
                 BetaTextBlockParam.builder().text(ask.system + "\n\n" + ask.context)
                     .cacheControl(BetaCacheControlEphemeral.builder().build()).build(),
@@ -94,7 +93,6 @@ class TutorClient(key: String, private val model: TutorModel, private val usage:
             .addUserMessage(ask.user)
             .outputConfig(output.build())
         if (model != TutorModel.HAIKU) builder.addBeta(FALLBACK_BETA).fallbacksDefault()
-        if (chat && model == TutorModel.SONNET) builder.thinking(BetaThinkingConfigBetweenTools.builder().build())
         return builder.build()
     }
 
@@ -111,6 +109,8 @@ class TutorClient(key: String, private val model: TutorModel, private val usage:
     }
 
     companion object {
+        /** The models think before they answer, and that counts toward the limit too. */
+        private const val THINKING_ROOM = 1024L
         const val FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
         private val VERDICT_SCHEMA = mapOf(

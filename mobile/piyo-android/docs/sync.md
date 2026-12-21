@@ -73,7 +73,7 @@ A day that fails never stops the others. The packs come with the next Sync (`/v0
 **`POST /v0/tutor`** (added in version 0; a PC without it answers `404`): one question for the online tutor,
 answered by the learner's own Claude Code on the PC and checked there with Surasura's text check. Only when the
 learner has turned on "Through my PC when linked".
-`{"helper": "why"|"judge"|"hint"|"chat", "language": "ja"|"zh", "model": "claude-sonnet-5-5", "system": "…",
+`{"helper": "why"|"judge"|"hint"|"chat", "language": "ja"|"zh", "model": "claude-sonnet-5-6", "system": "…",
 "context": "…", "user": "…"}` (the same prompt the phone would send on its own key)
 → `200 {"text": "…", "checked": true}` for `why` and `chat`, `{"verdict": "also_right"|"close"|"wrong", "line": "…",
 "checked": true}` for `judge`, `{"hint": "…", "checked": true}` for `hint`. `503` when the PC is answering another
@@ -84,7 +84,7 @@ word, on anything else it says "Your PC couldn't answer." and then uses the key.
 **`POST /v0/live`** (added in version 0; a PC without it answers `404`): a round played live, run by the learner's
 own Claude Code on the PC with Piyo's tools, as at the PC. `{"kind": "chat"|"quiz"|"produce"|"recognize"|"cloze"|
 "write"|"workout"|"review"|"reading", "source": "known", "words": 5, "role"?: "friend", "model"?:
-"claude-opus-5-5"}` (the model chosen under Tutor; without one the PC uses Sonnet) → `200 {"session": "<hex>",
+"claude-opus-5-6"}` (the model chosen under Tutor; without one the PC uses Sonnet) → `200 {"session": "<hex>",
 "messages": [{"text": "…", "audio": "<name>"|null}]}`.
 - `POST /v0/live/<session>` `{"text": "…"}` → the same shape, the reply to what the learner typed.
 - `POST /v0/live/<session>/end` → `200 {"session", "messages": [], "ended": true}`.

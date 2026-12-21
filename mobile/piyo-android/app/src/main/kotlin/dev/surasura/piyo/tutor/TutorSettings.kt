@@ -25,7 +25,7 @@ class TutorSettings(private val file: File) {
         return Tutor(
             viaPc = saved.viaPc ?: !older,
             withKey = saved.withKey ?: (saved.on ?: false),
-            model = TutorModel.entries.firstOrNull { it.id == saved.model } ?: TutorModel.DEFAULT,
+            model = TutorModel.saved(saved.model),
         )
     }
 

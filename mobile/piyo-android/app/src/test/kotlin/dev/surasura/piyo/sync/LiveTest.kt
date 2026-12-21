@@ -54,13 +54,13 @@ class LiveTest {
     @Test
     fun liveStartOverTheLink() {
         val pc = Stub("""{"session": "abc123", "messages": [{"text": "やあ！", "audio": "l1a2b3"}, {"text": "Your turn.", "audio": null}]}""")
-        val turn = pc.use { pc.client().liveStart("token", "chat", "known", 5, "friend", "claude-opus-5-5") }
+        val turn = pc.use { pc.client().liveStart("token", "chat", "known", 5, "friend", "claude-opus-5-6") }
         assertEquals("abc123", turn.session)
         assertEquals(listOf(LiveMessage("やあ！", "l1a2b3"), LiveMessage("Your turn.", null)), turn.messages)
         assertTrue(pc.asked.startsWith("POST /v0/live "))
         assertTrue(pc.asked.contains("\"kind\":\"chat\""))
         assertTrue(pc.asked.contains("\"role\":\"friend\""))
-        assertTrue(pc.asked.contains("\"model\":\"claude-opus-5-5\""))
+        assertTrue(pc.asked.contains("\"model\":\"claude-opus-5-6\""))
     }
 
     @Test

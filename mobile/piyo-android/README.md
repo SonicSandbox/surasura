@@ -15,7 +15,7 @@ phone's animation setting. The buzz needs no permission.
 
 Off by default. The learner turns it on under Tutor and pastes their own Anthropic API key; usage is billed to their
 Anthropic account. The key is kept encrypted with the Android Keystore, never backed up, and can be removed at any
-time. The learner picks the model (Sonnet 5.5 by default; Opus 5.5; Haiku 5.5), with a warning that cheaper models
+time. The learner picks the model (Sonnet 5.6 by default; Opus 5.6; Haiku 5.5), with a warning that cheaper models
 are more often wrong. A request sends only the exercise, the learner's answer, the round's words and the pack's
 `learner` line, never Anki cards or the library. Everything the tutor says is marked "AI, unchecked" and kept with the
 round's results, and Surasura on the PC checks it all again when the results come back.

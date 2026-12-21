@@ -11,7 +11,7 @@ import org.junit.Test
 
 class KeepTest {
     private val pack = PackReader.parse(Fixtures.PACK_JSON, Fixtures.AUDIO)
-    private val note = AiNoteJson("Q1", "why", "claude-sonnet-5-5", "why?", "because")
+    private val note = AiNoteJson("Q1", "why", "claude-sonnet-5-6", "why?", "because")
 
     private fun finishedPlay() = RoundPlay(pack.rounds[0]).apply { choose(0); next() }
 

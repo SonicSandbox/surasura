@@ -86,7 +86,7 @@ class ResultsStoreTest {
     @Test
     fun practiceEntriesAreAlwaysAdded() {
         val store = ResultsStore(File(tmp.root, "r.piyoresults")) { "device-1" }
-        val note = AiNoteJson("Q1", "why", "claude-sonnet-5-5", "why?", "because")
+        val note = AiNoteJson("Q1", "why", "claude-sonnet-5-6", "why?", "because")
         val practice = round("phone-p1").copy(results = emptyList(), practice = true, ai = listOf(note))
         assertTrue(store.add(practice, "2026-12-20T10:00:00"))
         assertTrue(store.add(practice.copy(id = "phone-p2"), "2026-12-20T10:01:00"))
@@ -108,7 +108,7 @@ class ResultsStoreTest {
     fun viaIsKeptAndLeftOutWhenAbsent() {
         val file = File(tmp.root, "v.piyoresults")
         val store = ResultsStore(file) { "device-1" }
-        val pc = AiNoteJson("Q1", "why", "claude-sonnet-5-5", "why?", "because", via = "pc")
+        val pc = AiNoteJson("Q1", "why", "claude-sonnet-5-6", "why?", "because", via = "pc")
         val line = ChatLineJson("character", "いいね", via = "pc")
         store.add(round("phone-a").copy(ai = listOf(pc, pc.copy(via = null)), chat = listOf(line)), "2026-12-20T10:00:00")
         val kept = store.load()!!.rounds.single()
@@ -121,7 +121,7 @@ class ResultsStoreTest {
     fun aRoundsAiNotesAndChatAreKept() {
         val file = File(tmp.root, "r.piyoresults")
         val store = ResultsStore(file) { "device-1" }
-        val note = AiNoteJson("Q1", "judge", "claude-opus-5-5", "mine?", "close", verdict = "close")
+        val note = AiNoteJson("Q1", "judge", "claude-opus-5-6", "mine?", "close", verdict = "close")
         val chat = listOf(ChatLineJson("character", "いいね"), ChatLineJson("learner", "好ましいだよ", correction = "好ましいよ"))
         store.add(round("phone-a").copy(ai = listOf(note), chat = chat), "2026-12-20T10:00:00")
         val kept = store.load()!!.rounds.single()

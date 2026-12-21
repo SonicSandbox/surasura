@@ -966,6 +966,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val view = runCatching {
                     withContext(Dispatchers.IO) { SyncClient(link.host, link.port, link.pin).job(link.token, id) }
                 }.getOrNull()
+                if (Prepare.justEnded(jobView, view)) loadDone()
                 jobView = view
                 if (view == null || !view.running) break
                 kotlinx.coroutines.delay(5_000)

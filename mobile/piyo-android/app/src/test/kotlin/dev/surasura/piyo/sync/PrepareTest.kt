@@ -7,6 +7,16 @@ import java.time.LocalDate
 
 class PrepareTest {
     @Test
+    fun aJobThatJustEndedRefreshesTheDoneDays() {
+        val running = JobView(listOf(JobDay("2026-12-28", "writing")))
+        val done = JobView(listOf(JobDay("2026-12-28", "done", pack = "2026-12-28-day")))
+        assertEquals(true, Prepare.justEnded(running, done))
+        assertEquals(false, Prepare.justEnded(done, done))
+        assertEquals(false, Prepare.justEnded(null, done))
+        assertEquals(false, Prepare.justEnded(running, running))
+    }
+
+    @Test
     fun aPreviewIsReadAsRows() {
         val preview = PrepareReplies.preview("""{"days":[{"date":"2026-12-22","new":12,"reviews":8},
             {"date":"2026-12-23","new":12,"reviews":0}],"minutes":10}""")!!

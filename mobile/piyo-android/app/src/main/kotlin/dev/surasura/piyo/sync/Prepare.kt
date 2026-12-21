@@ -22,6 +22,9 @@ data class JobView(val days: List<JobDay>) {
 }
 
 object Prepare {
+    /** The job was running and now isn't: its days are made, so the screen reads the days done again. */
+    fun justEnded(before: JobView?, now: JobView?): Boolean = before?.running == true && now != null && !now.running
+
     /**
      * The first day to prepare: the day after the last one that already has a pack ([done], dates as YYYY-MM-DD),
      * never before today (or tomorrow, unless [includeToday]).

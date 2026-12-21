@@ -46,43 +46,41 @@ class TutorState(
     val status: String?,
     val testing: Boolean,
     val monthDollars: Double,
-    val onOn: (Boolean) -> Unit,
+    val onWithKey: (Boolean) -> Unit,
     val onSaveKey: (String) -> Unit,
     val onTestKey: () -> Unit,
     val onRemoveKey: () -> Unit,
     val onModel: (TutorModel) -> Unit,
-    /** Whether a PC is linked: the PC setting is shown only then. */
+    /** Whether a PC is linked: the PC way is used only then. */
     val linked: Boolean = false,
     val onViaPc: (Boolean) -> Unit = {},
     val onClose: () -> Unit,
 )
 
-/** The online tutor's settings: off by default, on the learner's own Anthropic key. */
+/** The tutor's two ways: the learner's PC (on by default) and their own Anthropic key (off by default). */
 @Composable
 fun TutorScreen(state: TutorState) {
     var pasted by remember { mutableStateOf("") }
     val keyField = remember { FocusRequester() }
     Overlay {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.tutor_title), color = PiyoTokens.ink, fontSize = 20.sp,
-                    fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                PiyoButton(stringResource(if (state.tutor.on) R.string.tutor_on else R.string.tutor_off),
-                    {
-                        val on = !state.tutor.on
-                        state.onOn(on)
-                        if (on && !state.hasKey && !(state.tutor.viaPc && state.linked)) runCatching { keyField.requestFocus() }
-                    }, Modifier.width(110.dp), main = state.tutor.on,
-                    ring = if (state.tutor.on) PiyoTokens.ok else null)
+            Text(stringResource(R.string.tutor_title), color = PiyoTokens.ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            Switch(stringResource(R.string.tutor_via_pc), state.tutor.viaPc) { state.onViaPc(!state.tutor.viaPc) }
+            Text(stringResource(if (state.linked) R.string.tutor_via_pc_line else R.string.tutor_via_pc_unlinked),
+                color = PiyoTokens.inkDim, fontSize = 14.sp, lineHeight = 20.sp)
+            Switch(stringResource(R.string.tutor_with_key), state.tutor.withKey) {
+                val on = !state.tutor.withKey
+                state.onWithKey(on)
+                if (on && !state.hasKey) runCatching { keyField.requestFocus() }
             }
             Text(stringResource(R.string.tutor_key_help), color = PiyoTokens.inkDim, fontSize = 15.sp, lineHeight = 22.sp)
-            if (state.hasKey) {
+            if (state.tutor.withKey && state.hasKey) {
                 StateWord(stringResource(R.string.tutor_key_kept), PiyoTokens.ok)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PiyoButton(stringResource(R.string.tutor_test_key), state.onTestKey, Modifier.weight(1f), enabled = !state.testing)
                     PiyoButton(stringResource(R.string.tutor_remove_key), state.onRemoveKey, Modifier.weight(1f))
                 }
-            } else {
+            } else if (state.tutor.withKey) {
                 Box(
                     Modifier
                         .fillMaxWidth()
@@ -106,22 +104,24 @@ fun TutorScreen(state: TutorState) {
                     Modifier.fillMaxWidth(), enabled = pasted.isNotBlank(), main = true)
             }
             state.status?.let { Text(it, color = PiyoTokens.inkDim, fontSize = 14.sp, lineHeight = 20.sp) }
-            if (state.linked) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.tutor_via_pc), color = PiyoTokens.ink, fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    PiyoButton(stringResource(if (state.tutor.viaPc) R.string.tutor_on else R.string.tutor_off),
-                        { state.onViaPc(!state.tutor.viaPc) }, Modifier.width(110.dp), main = state.tutor.viaPc,
-                        ring = if (state.tutor.viaPc) PiyoTokens.ok else null)
-                }
-                Text(stringResource(R.string.tutor_via_pc_line), color = PiyoTokens.inkDim, fontSize = 14.sp, lineHeight = 20.sp)
+            if (state.tutor.withKey) {
+                Text(stringResource(R.string.tutor_model), color = PiyoTokens.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                TutorModel.entries.forEach { model -> ModelRow(model, model == state.tutor.model) { state.onModel(model) } }
+                Text(stringResource(R.string.tutor_month, String.format(java.util.Locale.US, "%.2f", state.monthDollars)), color = PiyoTokens.inkDim, fontSize = 14.sp)
             }
-            Text(stringResource(R.string.tutor_model), color = PiyoTokens.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            TutorModel.entries.forEach { model -> ModelRow(model, model == state.tutor.model) { state.onModel(model) } }
-            Text(stringResource(R.string.tutor_month, String.format(java.util.Locale.US, "%.2f", state.monthDollars)), color = PiyoTokens.inkDim, fontSize = 14.sp)
             Text(stringResource(R.string.tutor_sends), color = PiyoTokens.inkFaint, fontSize = 13.sp, lineHeight = 19.sp)
             PiyoButton(stringResource(R.string.done), state.onClose, Modifier.fillMaxWidth())
         }
+    }
+}
+
+/** One way's switch: its name and an On/Off button. */
+@Composable
+private fun Switch(name: String, on: Boolean, onFlip: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(name, color = PiyoTokens.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        PiyoButton(stringResource(if (on) R.string.tutor_on else R.string.tutor_off), onFlip, Modifier.width(110.dp),
+            main = on, ring = if (on) PiyoTokens.ok else null)
     }
 }
 

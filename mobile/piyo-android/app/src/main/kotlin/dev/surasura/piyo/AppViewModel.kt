@@ -108,7 +108,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val vault: KeyVault = KeystoreVault(File(files, "tutor/key"))
     private val usage = Usage(File(files, "tutor/usage.json"))
     /** The online tutor's settings (off by default) and whether a key is kept. */
-    var tutor by mutableStateOf(Tutor(false, TutorModel.DEFAULT))
+    var tutor by mutableStateOf(Tutor(viaPc = true, withKey = false, TutorModel.DEFAULT))
         private set
     var hasKey by mutableStateOf(false)
         private set
@@ -121,9 +121,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var monthDollars by mutableDoubleStateOf(0.0)
         private set
     /** Whether the tutor's helpers show: it is on, with a key kept or the PC chosen and linked. */
-    val tutorReady: Boolean get() = Helpers.ready(tutor.on, hasKey, tutor.viaPc, linked != null)
+    val tutorReady: Boolean get() = Helpers.ready(tutor.viaPc, linked != null, tutor.withKey, hasKey)
     /** Where the tutor's next question goes first. */
-    private fun ways(): List<Way> = Route.ways(tutor.on, tutor.viaPc, linked != null, hasKey)
+    private fun ways(): List<Way> = Route.ways(tutor.viaPc, linked != null, tutor.withKey, hasKey)
     val tutorPcFirst: Boolean get() = ways().firstOrNull() == Way.PC
 
     /** Prepare packs: whether its screen is open, what it asks for, the PC's preview and the job's days. */
@@ -414,7 +414,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { monthDollars = withContext(Dispatchers.IO) { usage.thisMonthDollars() } }
     }
 
-    fun setTutorOn(on: Boolean) = saveTutor(tutor.copy(on = on))
+    fun setWithKey(on: Boolean) = saveTutor(tutor.copy(withKey = on))
 
     fun pickModel(model: TutorModel) = saveTutor(tutor.copy(model = model))
 

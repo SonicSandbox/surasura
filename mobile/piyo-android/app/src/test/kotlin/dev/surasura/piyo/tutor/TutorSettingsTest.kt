@@ -11,30 +11,37 @@ class TutorSettingsTest {
     @get:Rule val tmp = TemporaryFolder()
 
     @Test
-    fun offByDefault() {
-        assertEquals(Tutor(false, TutorModel.DEFAULT), TutorSettings(File(tmp.root, "tutor/settings.json")).load())
+    fun noFileMeansPcOnly() {
+        assertEquals(Tutor(viaPc = true, withKey = false, TutorModel.DEFAULT), TutorSettings(File(tmp.root, "tutor/settings.json")).load())
     }
 
     @Test
-    fun aBrokenFileIsOff() {
+    fun aBrokenFileIsPcOnly() {
         val file = File(tmp.root, "settings.json").apply { writeText("{not json") }
-        assertEquals(Tutor(false, TutorModel.DEFAULT), TutorSettings(file).load())
+        assertEquals(Tutor(viaPc = true, withKey = false, TutorModel.DEFAULT), TutorSettings(file).load())
     }
 
     @Test
     fun settingsAreKept() {
         val file = File(tmp.root, "tutor/settings.json")
-        TutorSettings(file).save(Tutor(true, TutorModel.HAIKU))
-        assertEquals(Tutor(true, TutorModel.HAIKU), TutorSettings(file).load())
+        TutorSettings(file).save(Tutor(viaPc = false, withKey = true, TutorModel.HAIKU))
+        assertEquals(Tutor(viaPc = false, withKey = true, TutorModel.HAIKU), TutorSettings(file).load())
+    }
+
+    /** The file Mattias's phone has: the old master switch off, the PC on. */
+    @Test
+    fun oldFileWithPcOnlyKeepsThePc() {
+        val file = saved("""{"on":false,"model":"claude-sonnet-5-5","viaPc":true}""")
+        assertEquals(Tutor(viaPc = true, withKey = false, TutorModel.SONNET), TutorSettings(file).load())
     }
 
     @Test
-    fun viaPcIsKeptAndOffByDefault() {
-        val file = File(tmp.root, "tutor/settings.json").apply { parentFile!!.mkdirs(); writeText("""{"on":true,"model":"claude-sonnet-5-5"}""") }
-        assertEquals(false, TutorSettings(file).load().viaPc)
-        TutorSettings(file).save(Tutor(true, TutorModel.SONNET, viaPc = true))
-        assertEquals(true, TutorSettings(file).load().viaPc)
+    fun oldFileOnMeansKey() {
+        val file = saved("""{"on":true,"model":"claude-sonnet-5-5"}""")
+        assertEquals(Tutor(viaPc = false, withKey = true, TutorModel.SONNET), TutorSettings(file).load())
     }
+
+    private fun saved(text: String) = File(tmp.root, "tutor/settings.json").apply { parentFile!!.mkdirs(); writeText(text) }
 
     @Test
     fun cleanKeyTrimsAndRefusesEmpty() {

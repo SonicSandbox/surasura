@@ -156,7 +156,7 @@ class MainActivity : ComponentActivity() {
                             status = model.tutorStatus?.let { stringResource(it) },
                             testing = model.testingKey,
                             monthDollars = model.monthDollars,
-                            onOn = model::setTutorOn,
+                            onWithKey = model::setWithKey,
                             onSaveKey = model::saveKey,
                             onTestKey = model::testKey,
                             onRemoveKey = model::removeKey,

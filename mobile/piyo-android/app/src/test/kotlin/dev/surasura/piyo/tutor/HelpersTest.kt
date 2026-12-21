@@ -57,9 +57,9 @@ class HelpersTest {
 
     @Test
     fun readyWithThePcAlone() {
-        assertTrue(Helpers.ready(on = true, hasKey = false, viaPc = true, linked = true))
-        assertFalse(Helpers.ready(on = true, hasKey = false, viaPc = true, linked = false))
-        assertTrue(Helpers.ready(on = true, hasKey = true, viaPc = false, linked = false))
-        assertFalse(Helpers.ready(on = false, hasKey = true, viaPc = true, linked = true))
+        assertTrue(Helpers.ready(viaPc = true, linked = true, withKey = false, hasKey = false))
+        assertFalse(Helpers.ready(viaPc = true, linked = false, withKey = false, hasKey = true))
+        assertTrue(Helpers.ready(viaPc = false, linked = false, withKey = true, hasKey = true))
+        assertFalse(Helpers.ready(viaPc = false, linked = true, withKey = false, hasKey = true))
     }
 }

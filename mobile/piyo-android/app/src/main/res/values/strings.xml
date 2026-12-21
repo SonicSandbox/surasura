@@ -121,7 +121,9 @@
     <string name="tutor_refused">The tutor didn\'t answer that one.</string>
     <string name="tutor_other">The tutor couldn\'t answer just now.</string>
     <string name="tutor_button">Tutor</string>
-    <string name="tutor_title">Online tutor</string>
+    <string name="tutor_title">Tutor</string>
+    <string name="tutor_with_key">With my API key</string>
+    <string name="tutor_via_pc_unlinked">Answers come from Claude Code on your PC while the phone is linked to it.</string>
     <string name="tutor_on">On</string>
     <string name="tutor_off">Off</string>
     <string name="tutor_key_help">Uses your own Anthropic API key. Usage is billed to your Anthropic account; set a spending limit there.</string>
@@ -164,7 +166,7 @@
     <string name="tutor_pc_failed">Your PC couldn\'t answer.</string>
     <string name="ai_mark_pc">Checked by Piyo · on your PC</string>
     <string name="tutor_via_pc">Through my PC when linked</string>
-    <string name="tutor_via_pc_line">Answers come from Claude Code on your PC and are checked there. Your key is used when the PC can\'t answer.</string>
+    <string name="tutor_via_pc_line">Answers come from Claude Code on your PC and are checked there. When the PC can\'t answer, your key is used if it is on.</string>
     <string name="tutor_no_new_hint">No new hint this time.</string>
     <string name="verdict_also_right">Also right</string>
     <string name="verdict_close">Close</string>

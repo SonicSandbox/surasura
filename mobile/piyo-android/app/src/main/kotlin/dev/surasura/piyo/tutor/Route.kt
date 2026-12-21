@@ -7,11 +7,10 @@ import kotlinx.serialization.json.Json
 enum class Way { PC, KEY }
 
 object Route {
-    /** The ways to try, in order: the PC first while it is chosen and linked, then the key. */
-    fun ways(on: Boolean, viaPc: Boolean, linked: Boolean, hasKey: Boolean): List<Way> = buildList {
-        if (!on) return@buildList
+    /** The ways to try, in order: the PC first while it is chosen and linked, then the key while chosen and kept. */
+    fun ways(viaPc: Boolean, linked: Boolean, withKey: Boolean, hasKey: Boolean): List<Way> = buildList {
         if (viaPc && linked) add(Way.PC)
-        if (hasKey) add(Way.KEY)
+        if (withKey && hasKey) add(Way.KEY)
     }
 }
 

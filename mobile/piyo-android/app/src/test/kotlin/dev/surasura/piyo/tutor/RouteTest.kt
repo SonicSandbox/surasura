@@ -7,12 +7,22 @@ import org.junit.Test
 
 class RouteTest {
     @Test
-    fun pcFirstThenTheKey() {
-        assertEquals(listOf(PC, KEY), Route.ways(on = true, viaPc = true, linked = true, hasKey = true))
-        assertEquals(listOf(KEY), Route.ways(on = true, viaPc = true, linked = false, hasKey = true))
-        assertEquals(listOf(PC), Route.ways(on = true, viaPc = true, linked = true, hasKey = false))
-        assertEquals(listOf(KEY), Route.ways(on = true, viaPc = false, linked = true, hasKey = true))
-        assertEquals(emptyList<Way>(), Route.ways(on = false, viaPc = true, linked = true, hasKey = true))
+    fun bothInOrder() {
+        assertEquals(listOf(PC, KEY), Route.ways(viaPc = true, linked = true, withKey = true, hasKey = true))
+        assertEquals(listOf(KEY), Route.ways(viaPc = true, linked = false, withKey = true, hasKey = true))
+        assertEquals(listOf(KEY), Route.ways(viaPc = false, linked = true, withKey = true, hasKey = true))
+    }
+
+    /** The PC needs no other switch: the key's switch being off doesn't stop it. */
+    @Test
+    fun pcWithoutTheMasterSwitch() {
+        assertEquals(listOf(PC), Route.ways(viaPc = true, linked = true, withKey = false, hasKey = true))
+    }
+
+    @Test
+    fun keyNeedsItsSwitch() {
+        assertEquals(emptyList<Way>(), Route.ways(viaPc = false, linked = true, withKey = false, hasKey = true))
+        assertEquals(emptyList<Way>(), Route.ways(viaPc = false, linked = true, withKey = true, hasKey = false))
     }
 
     @Test

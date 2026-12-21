@@ -5,24 +5,32 @@ import kotlinx.serialization.json.Json
 import java.io.File
 
 /**
- * Whether the online tutor is on, and with which model; [viaPc]: ask the learner's own PC first while linked. Off unless
- * the learner turns it on.
+ * The tutor's two ways, each with its own switch: [viaPc] asks the learner's own PC while linked (on unless turned
+ * off; costs nothing), [withKey] asks Anthropic's API on their key (off unless turned on), with [model].
  */
-data class Tutor(val on: Boolean, val model: TutorModel, val viaPc: Boolean = false)
+data class Tutor(val viaPc: Boolean, val withKey: Boolean, val model: TutorModel)
 
 class TutorSettings(private val file: File) {
+    /** [on] is the single switch of the versions before the two: it meant the key, and the PC only along with it. */
     @Serializable
-    private data class Saved(val on: Boolean = false, val model: String? = null, val viaPc: Boolean = false)
+    private data class Saved(val viaPc: Boolean? = null, val withKey: Boolean? = null, val model: String? = null,
+                             val on: Boolean? = null)
 
     private val json = Json { ignoreUnknownKeys = true }
 
     fun load(): Tutor {
         val saved = runCatching { json.decodeFromString(Saved.serializer(), file.readText()) }.getOrNull()
-            ?: return Tutor(false, TutorModel.DEFAULT)
-        return Tutor(saved.on, TutorModel.entries.firstOrNull { it.id == saved.model } ?: TutorModel.DEFAULT, saved.viaPc)
+            ?: return Tutor(viaPc = true, withKey = false, TutorModel.DEFAULT)
+        val older = saved.on != null && saved.withKey == null
+        return Tutor(
+            viaPc = saved.viaPc ?: !older,
+            withKey = saved.withKey ?: (saved.on ?: false),
+            model = TutorModel.entries.firstOrNull { it.id == saved.model } ?: TutorModel.DEFAULT,
+        )
     }
 
-    fun save(tutor: Tutor) = writeSafely(file, json.encodeToString(Saved.serializer(), Saved(tutor.on, tutor.model.id, tutor.viaPc)))
+    fun save(tutor: Tutor) =
+        writeSafely(file, json.encodeToString(Saved.serializer(), Saved(tutor.viaPc, tutor.withKey, tutor.model.id)))
 }
 
 /** A pasted key without its spaces and line breaks; null when nothing like a key is left. */

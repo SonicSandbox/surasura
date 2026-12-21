@@ -14,8 +14,8 @@ object Helpers {
      * none (Keep talking is theirs), and nothing shows unless the tutor is [ready].
      */
     /** Whether the helpers show: the tutor is on, with a key kept or the learner's own PC chosen and linked. */
-    fun ready(on: Boolean, hasKey: Boolean, viaPc: Boolean, linked: Boolean): Boolean =
-        on && (hasKey || (viaPc && linked))
+    fun ready(viaPc: Boolean, linked: Boolean, withKey: Boolean, hasKey: Boolean): Boolean =
+        Route.ways(viaPc, linked, withKey, hasKey).isNotEmpty()
 
     /** What the learner answered, for Why?: the typed text, or the text of the choice picked last. */
     fun learnerAnswer(item: Item, typed: String?, chosen: List<Int>): String? = when (item) {

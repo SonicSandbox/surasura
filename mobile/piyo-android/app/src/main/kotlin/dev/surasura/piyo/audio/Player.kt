@@ -7,19 +7,26 @@ import java.io.File
 class Player {
     private var player: MediaPlayer? = null
     private var queued: List<File> = emptyList()
+    private var onPlay: (File?) -> Unit = {}
 
     fun play(file: File) = playAll(listOf(file))
 
-    /** Plays [files] one after another. */
-    fun playAll(files: List<File>) {
+    /** Plays [files] one after another; [onPlay] hears each file as it starts, and null once nothing plays. */
+    fun playAll(files: List<File>, onPlay: (File?) -> Unit = {}) {
         stop()
         queued = files.filter { it.isFile }
+        this.onPlay = onPlay
         next()
     }
 
     private fun next() {
-        val file = queued.firstOrNull() ?: return
+        val file = queued.firstOrNull()
+        if (file == null) {
+            onPlay(null)
+            return
+        }
         queued = queued.drop(1)
+        onPlay(file)
         player = MediaPlayer().apply {
             setDataSource(file.path)
             setOnCompletionListener { done ->
@@ -36,6 +43,8 @@ class Player {
 
     fun stop() {
         queued = emptyList()
+        onPlay(null)
+        onPlay = {}
         player?.let {
             runCatching { it.stop() }
             it.release()

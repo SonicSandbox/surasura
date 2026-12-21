@@ -1,5 +1,6 @@
 package dev.surasura.piyo.sync
 
+import dev.surasura.piyo.record.ChatLineJson
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -12,6 +13,15 @@ import javax.net.ssl.SSLServerSocket
 import kotlin.concurrent.thread
 
 class LiveTest {
+    @Test
+    fun theLinePlayingIsTheLastWithItsText() {
+        val lines = listOf(ChatLineJson("me", "やあ"), ChatLineJson("them", "うん"), ChatLineJson("them", "やあ"))
+        assertEquals(2, Live.playing(lines, "やあ"))
+        assertEquals(1, Live.playing(lines, "うん"))
+        assertEquals(null, Live.playing(lines, null))
+        assertEquals(null, Live.playing(lines, "いいえ"))
+    }
+
     @Test
     fun readingIsMadeNow() {
         assertEquals(Live.Way.NOW, Live.wayOf("reading"))

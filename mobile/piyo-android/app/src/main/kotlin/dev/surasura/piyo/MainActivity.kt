@@ -163,6 +163,7 @@ class MainActivity : ComponentActivity() {
                             onSay = model::playLive,
                             onLeave = model::finishLive,
                             canPlay = { model.hasLiveVoice(it.text) },
+                            playing = dev.surasura.piyo.sync.Live.playing(model.liveLines, model.livePlaying),
                             title = stringResource(R.string.live_chat_title, kindName(model.liveKind)),
                             leave = R.string.live_finish,
                             note = model.liveProblem ?: if (model.liveEnded) stringResource(R.string.live_saved) else null,

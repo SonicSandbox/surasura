@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -75,6 +77,8 @@ class ChatState(
     val leave: Int = R.string.done,
     /** A plain note under the lines (a live round's problem, or that it is saved). */
     val note: String? = null,
+    /** The index in [lines] of the line being read aloud: it is marked and scrolled to the middle. */
+    val playing: Int? = null,
 )
 
 /** Keep talking: typed lines, the character's replies read aloud, Send only by its button. */
@@ -83,7 +87,14 @@ fun ChatScreen(state: ChatState) {
     var text by rememberSaveable { mutableStateOf("") }
     val list = rememberLazyListState()
     val count = state.lines.size + (if (state.coming != null) 1 else 0)
-    LaunchedEffect(count, state.coming) { if (count > 0) list.animateScrollToItem(count - 1) }
+    LaunchedEffect(count, state.coming) { if (count > 0 && state.playing == null) list.animateScrollToItem(count - 1) }
+    LaunchedEffect(state.playing) {
+        val index = (state.playing ?: return@LaunchedEffect) + (if (state.opening != null) 1 else 0)
+        list.animateScrollToItem(index)
+        val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index } ?: return@LaunchedEffect
+        val middle = (list.layoutInfo.viewportStartOffset + list.layoutInfo.viewportEndOffset) / 2
+        list.animateScrollBy((item.offset + item.size / 2 - middle).toFloat())
+    }
     Column(Modifier.fillMaxSize().background(PiyoTokens.bg).pointerInput(Unit) { detectTapGestures { } }.imePadding()) {
         Bar {
             Text(state.title ?: stringResource(R.string.chat_title, state.name), color = PiyoTokens.ink, fontSize = 18.sp,
@@ -100,7 +111,7 @@ fun ChatScreen(state: ChatState) {
             contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             state.opening?.let { item { ChatLine(ChatLineJson(ChatSession.CHARACTER, it), state) } }
-            items(state.lines) { line -> ChatLine(line, state) }
+            itemsIndexed(state.lines) { i, line -> ChatLine(line, state, now = i == state.playing) }
             state.coming?.let { coming ->
                 item {
                     if (state.onPc) Text(stringResource(R.string.tutor_pc_thinking), color = PiyoTokens.inkDim, fontSize = 15.sp)
@@ -143,7 +154,7 @@ fun ChatScreen(state: ChatState) {
 }
 
 @Composable
-private fun ChatLine(line: ChatLineJson, state: ChatState, playable: Boolean = true) {
+private fun ChatLine(line: ChatLineJson, state: ChatState, playable: Boolean = true, now: Boolean = false) {
     val mine = line.who == ChatSession.LEARNER
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
         verticalAlignment = Alignment.Top) {
@@ -161,7 +172,7 @@ private fun ChatLine(line: ChatLineJson, state: ChatState, playable: Boolean = t
         Column(
             Modifier
                 .background(if (mine) PiyoTokens.raised else PiyoTokens.slab, BUTTON_SHAPE)
-                .border(1.dp, PiyoTokens.line, BUTTON_SHAPE)
+                .border(if (now) 2.dp else 1.dp, if (now) PiyoTokens.accent else PiyoTokens.line, BUTTON_SHAPE)
                 .padding(12.dp),
         ) {
             Text(line.text, color = PiyoTokens.ink, fontSize = 18.sp, lineHeight = 27.sp)

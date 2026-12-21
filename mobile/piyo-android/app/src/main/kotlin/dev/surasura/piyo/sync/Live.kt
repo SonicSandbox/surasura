@@ -12,6 +12,10 @@ data class LiveTurn(val session: String, val messages: List<LiveMessage> = empty
 
 /** Practice live through the PC: what the form offers, and how each kind is played. */
 object Live {
+    /** Which of [lines] is being read aloud: the last one saying [text]. */
+    fun playing(lines: List<dev.surasura.piyo.record.ChatLineJson>, text: String?): Int? =
+        text?.let { t -> lines.indexOfLast { it.text == t }.takeIf { it >= 0 } }
+
     enum class Way {
         /** Made right away as a one-round pack (it needs voices), then played like any pack. */
         NOW,

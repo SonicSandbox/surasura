@@ -992,6 +992,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** A talked round is open (the chat screen). */
     var liveTalking by mutableStateOf(false)
     var liveLines by mutableStateOf<List<ChatLineJson>>(emptyList())
+    /** The text of the live line being read aloud. */
+    var livePlaying by mutableStateOf<String?>(null)
+        private set
     /** Waiting for the PC's turn. */
     var liveWaiting by mutableStateOf(false)
     /** The PC has closed and saved the round. */
@@ -1081,7 +1084,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun hasLiveVoice(text: String): Boolean = text in liveVoices
 
     fun playLive(text: String) {
-        liveVoices[text]?.let(player::play)
+        liveVoices[text]?.let { playVoices(listOf(text to it)) }
+    }
+
+    private fun playVoices(voices: List<Pair<String, File>>) {
+        player.playAll(voices.map { it.second }) { file -> livePlaying = voices.firstOrNull { it.second == file }?.first }
     }
 
     /** Back in the live round: asks first while the PC still has it open. */
@@ -1133,7 +1140,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (turn.session.isNotEmpty()) liveSession = turn.session
             liveVoices = liveVoices + voices
             liveLines = liveLines + turn.messages.map { ChatLineJson(ChatSession.CHARACTER, it.text, via = PC) }
-            if (voices.isNotEmpty()) player.playAll(voices.map { it.second })
+            if (voices.isNotEmpty()) playVoices(voices)
             if (turn.ended) liveEnded = true
         } catch (e: SyncProblem) {
             if (e.unlinked) unlink()

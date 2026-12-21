@@ -66,6 +66,18 @@ fun HomeScreen(
             Spacer(Modifier.weight(1f))
             Text(stringResource(R.string.state_offline), color = PiyoTokens.inkDim, fontSize = 13.sp)
             Spacer(Modifier.size(12.dp))
+            if (!HomeButtons.files(link.pc != null)) {
+                val openName = stringResource(R.string.open_pack_file)
+                Text(
+                    "⋯",
+                    color = PiyoTokens.inkDim,
+                    fontSize = 18.sp,
+                    modifier = Modifier.clip(BUTTON_SHAPE)
+                        .clickable(role = Role.Button, enabled = !busy, onClick = onOpen)
+                        .semantics { contentDescription = openName }
+                        .padding(8.dp),
+                )
+            }
             Text(
                 stringResource(R.string.tutor_button),
                 color = if (tutorOn) PiyoTokens.accent else PiyoTokens.inkDim,
@@ -139,7 +151,8 @@ fun HomeScreen(
         Column(Modifier.fillMaxWidth().background(PiyoTokens.frame)) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(PiyoTokens.line))
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (pack != null && keptRounds > 0) {
+                val files = HomeButtons.files(link.pc != null)
+                if (files && pack != null && keptRounds > 0) {
                     HelpLine(stringResource(R.string.share_results_help)) {
                         if (toShare > 0) {
                             StateWord(pluralStringResource(R.plurals.to_share, toShare, toShare), PiyoTokens.warn)
@@ -149,7 +162,7 @@ fun HomeScreen(
                     }
                 }
                 LinkRow(link)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (files) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PiyoButton(stringResource(R.string.open_pack), onOpen, Modifier.weight(1f), enabled = !busy, main = pack == null)
                     if (pack != null) {
                         PiyoButton(stringResource(R.string.share_results), onShare, Modifier.weight(1f), enabled = toShare > 0, main = toShare > 0)
@@ -161,6 +174,11 @@ fun HomeScreen(
 }
 
 /** The link to the PC as the home screen shows it, and what its buttons do. */
+object HomeButtons {
+    /** Open pack and Share results: only without a link, since Sync fetches packs and sends results. */
+    fun files(linked: Boolean): Boolean = !linked
+}
+
 class LinkState(
     val pc: String?,
     val syncing: Boolean,

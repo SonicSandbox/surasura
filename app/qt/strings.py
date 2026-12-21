@@ -3009,8 +3009,10 @@ STATS_TITLE_COVER_TIP = "{title} · {pct} % you know"       # a Titles tile cove
 STATS_TILE_UNITS = {"media": "you know in Current", "hours": "a month, lately", "words": "cards you made",
                     "piyo": "days in a row", "jlpt": "{pct} % you know"}
 # YARDSTICK (PROVISIONAL: the learner-visible words wait on Sonic's look) — the JLPT tile and its section
-JLPT_WAITING_LINE = "◌ {n} {level} words in your library"
-JLPT_BAR_TIP = "{level} · you know {known} of {total}\n• {waiting} more are in your library"
+JLPT_WAITING_LINE = "{swatch} {n} {level} words coming up"        # STATS-BUILD 4A: the mid tone's swatch is its legend
+JLPT_SWATCH = "<span style='color:{colour}'>■</span>"
+JLPT_BAR_TIP = "{level} · you know {known} of {total}\n• {waiting} more are coming up in your library"
+JLPT_BAR_FIGURE = ("{pct} %", "{known} of {of}")                   # 4A: each bar's end, *83 % · 506 of 611*
 JLPT_ALL_KNOWN = "You know most of every level"
 JLPT_VIEWS = (("words", "Words"), ("grammar", "〜 Grammar"))
 JLPT_VIEW_TIP = {"words": "The level's words: known, coming up in your library, not in it yet",
@@ -3020,11 +3022,24 @@ JLPT_FILTERS = (("known", "Known"), ("waiting", "Coming up"), ("absent", "Not in
 JLPT_FILTER_TIP = "Shows only the words {what}\n• Press it again for every word"
 JLPT_FILTER_WHAT = {"known": "you know", "waiting": "your library holds that you don't know yet",
                     "absent": "your library doesn't hold yet"}
-JLPT_CELL_TIP = "{word}（{reading}）\n{state}"
-JLPT_CELL_STATE = {"known": "You know it", "waiting": ("In your library {n}×", "In your library {n}×"),
+JLPT_CELL_STATE = {"known": "✓ You know it", "waiting": ("In your library {n}×", "In your library {n}×"),
                    "aside": "On your Ignore list", "absent": "Not in your library yet"}
-JLPT_MORE = "⋯ {n} more ›"
-JLPT_MORE_TIP = "Shows more of the level's words"
+# STATS-BUILD (Sonic's 1B, 3A + 3B, 2026-12-19; PROVISIONAL words): the panel beside the grid, the grid's groups
+JLPT_PANEL_NAME = "The word you rest on"
+JLPT_PANEL_EMPTY = "Rest on a word: its meaning and your lines show here"
+JLPT_PANEL_KNOW = "✓"
+JLPT_PANEL_KNOW_TIP = "Known\n• You know this word: it leaves Coming up"
+JLPT_PANEL_CARD = "⛏"
+JLPT_PANEL_CARD_TIP = "Card\n• Anki Miner makes its card from one of your lines"
+JLPT_PANEL_ON_WAY = "⏳"
+JLPT_PANEL_ON_WAY_TIP = "Card on its way"
+JLPT_PANEL_NO_LINES = "None of your lines holds it yet"
+JLPT_WORD_KNOWN_TOAST = "{word}: marked as known"
+JLPT_CARD_DROPPED = {"known": "{word}: you know it, so no card", "ignored": "{word} is on your Ignore list: no card"}
+JLPT_GROUP_FIRST = "First in {show}"
+JLPT_GROUP_THEN = "Then in {show}"
+JLPT_GROUP_REST = "Later"
+JLPT_GROUP_COUNT = "  ·  {n}"
 JLPT_APART = ("{n} word Surasura can't count yet", "{n} words Surasura can't count yet")
 JLPT_APART_TIP = "Phrases, numbers and words read another way: Surasura doesn't count them as one word yet"
 JLPT_READING = "Reading your library…"
@@ -3037,6 +3052,7 @@ JLPT_EXAMPLE_LINE = "{line}&nbsp;&nbsp;<span style='color:{faint}'>{title}</span
 JLPT_PLAIN_TIP = "≈ also an ordinary word: counted only where it ends the line"
 JLPT_KNOW = "✓"
 JLPT_KNOW_TIP = "I know this\n• Moves it to Met"
+JLPT_KNOW_KEY = "Space: I know this"
 JLPT_KNOWN_TOAST = "{pattern}: marked as known"
 JLPT_MET = "✓ Met"
 JLPT_MET_TIP = "Grammar in what you finished or watched, and grammar you marked known"
@@ -3062,7 +3078,6 @@ STATS_UKAI = "in your browser, timed by Ukai"
 STATS_UKAI_TIP = "Real time on the clock, since Ukai began timing: only while Ukai is paired."
 ACH_DONE_HEAD = "What you have done · {n}"     # {n}: *17 so far* or *17 of 35* (stats_ach.ACH_COUNT)
 ACH_EARLIER = "Earlier"
-ACH_NEXT = "Next"
 ACH_HAVE_OF = "{have} of {need}"
 ACH_ENTRY = "{name}"
 ACH_JOIN = "·"
@@ -3093,8 +3108,6 @@ ACH_NEXT_TOGO = "{togo} to go · ≈ {when}"
 ACH_NEXT_TOGO_NO_PACE = "{togo} to go"
 ACH_REACH = "within reach ≈ {month}"
 ACH_REACH_NOW = "within reach now"
-ACH_REACH_LINE = "{title} · within reach about {month}"
-ACH_REACH_LINE_NOW = "{title} · within reach now"
 ACH_REACH_TIP = ("A Goal title: you would know {pct} % of its words by then, at the pace it has been rising. "
                  "From your Generates' own numbers.")
 ACH_NEXT_STONE_TIP = "{name}: {line}"
@@ -3120,6 +3133,14 @@ STATS_CELL_NAME = "{figure} {caption}"           # a readout cell's accessible n
 STATS_FIGURE_NAME = "{title}: {words}"         # a figure row's accessible name
 STATS_HEAD_SINCE = "Since {month}."
 ACH_BEHIND = "{n} behind you"
+# STATS-BUILD (Sonic's 6A, 2026-12-19): the opened milestone's channels, one a milestone ahead (PROVISIONAL words)
+ACH_CHANNELS_NAME = "Your next milestones"
+ACH_CHANNEL_GOAL = "a Goal title · {pct} % known"
+ACH_CHANNEL_GOAL_NO_PCT = "a Goal title"
+ACH_ROAD_SAYS = "{name}: {where} · {togo}{when}"         # a road row's accessible name ({when}: " <when>" or "")
+ACH_CHANNEL_REACH = "within reach"
+ACH_CHANNEL_WHEN = "≈ {when}"
+ACH_CHANNEL_NOW = "now"
 ACH_NEW = "✦ new · {name}"
 ACH_DID_THIS = "✦ you did this · this month"
 ACH_TOGO_ONLY = "{togo} to go"

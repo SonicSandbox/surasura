@@ -69,6 +69,15 @@ def test_a_generate_writes_each_points_lines_files_and_first_file_as_the_store_k
             index = next(p.index for p in every if p.id == point["id"])
             assert line in hits[by_rel[rel]][index][1], "a sure line of the point, in that file"
             assert tokens.file_tokens(by_rel[rel])[line][0] == text
+        # 2A (the Stats grammar card): each point keeps up to EXAMPLES lines, its example first, every one a sure line
+        # of the point in its file — a point met in several files keeps more than one
+        for point in got["points"]:
+            assert point["examples"][:1] == ([point["example"]] if point["example"] else [])
+            assert len(point["examples"]) <= jlpt.EXAMPLES
+            index = next(p.index for p in every if p.id == point["id"])
+            for rel, line, text in point["examples"]:
+                assert line in hits[by_rel[rel]][index][1] and tokens.file_tokens(by_rel[rel])[line][0] == text
+        assert any(len(p["examples"]) > 1 for p in got["points"]), "a point in several files keeps several lines"
         assert got["met"] == []                                 # nothing set aside
     finally:
         tokens.close()

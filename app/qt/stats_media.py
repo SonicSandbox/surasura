@@ -1,7 +1,7 @@
 """The Stats tab's Media (PR 990's section; redrawn in the design language by STATS-ADAPT, 2026-12-17): every
 title of this language, filtered the learner's way — which titles (a segmented choice) and which kinds (chips), sorted
 by a column's head — six rows in sight and the rest behind the fold (filled only while it is open), the picked title
-beside the table (its new words episode by episode). The rows are `stats.titles`', the orders `stats.sort_titles`', the
+beside the table (its cover beside its name, 5A; its new words episode by episode). The rows are `stats.titles`', the orders `stats.sort_titles`', the
 filters `stats.filter_titles`'; this only draws them."""
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
 from PyQt6.QtGui import QPainter, QPainterPath, QPen
@@ -178,6 +178,56 @@ class _Cut(QWidget):
         p.end()
 
 
+class TitleCover(QWidget):
+    """5A (Sonic, 2026-12-19): the picked title's cover beside its name in the panel — the picture already on this
+    computer (`covers.decoded`, never asked online: the Stats tab's rule), else the app's generated cover; painted
+    again when its decode lands."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.title, self.ref = "", None
+        self.setFixedSize(round(size("stats-detail-cover-w")), round(size("stats-detail-cover-h")))
+
+    def _landed(self):                                    # (a decode that lands after the panel went: none)
+        from PyQt6 import sip
+        if not sip.isdeleted(self):
+            self.update()
+
+    def set_cover(self, title, ref):
+        title, ref = title or "", tuple(ref) if ref else None
+        if (title, ref) != (self.title, self.ref):
+            self.title, self.ref = title, ref
+            self.update()
+
+    def paintEvent(self, _event):
+        from app import theme
+        from app.qt import covers as qcovers
+        from app.services.view_rows import CoverRef
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        r, dpr = QRectF(self.rect()), self.devicePixelRatioF()
+        pix = None
+        if self.ref:
+            try:
+                pix = qcovers.decoded(CoverRef(*self.ref), self.width(), self.height(), dpr, "tile",
+                                      on_ready=self._landed, online=False)
+            except Exception:                             # noqa: BLE001 — a bad record: the generated cover
+                pix = None
+        if pix is None:
+            pix = rows.cover(self.title, self.width(), self.height(), dpr, large=True)
+        radius = theme.RADII["cover-tile"]
+        path = QPainterPath()
+        path.addRoundedRect(r, radius, radius)
+        p.save()
+        p.setClipPath(path)
+        p.drawPixmap(self.rect(), pix)
+        p.restore()
+        p.setPen(QPen(rows.c("line"), 1))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
+        p.end()
+
+
 class MediaSection(Slab):
     """*How well do you know each title?*"""
 
@@ -274,8 +324,18 @@ class MediaSection(Slab):
         box.setSpacing(px(8))
         self.d_title = label("", "settingsrowname", w, wrap=True)
         self.d_sub = label("", "settingsstate", w)
-        box.addWidget(self.d_title)
-        box.addWidget(self.d_sub)
+        head = QHBoxLayout()                                        # 5A: the cover beside its name
+        head.setSpacing(px(14))
+        self.d_cover = TitleCover(w)
+        head.addWidget(self.d_cover, 0, Qt.AlignmentFlag.AlignVCenter)
+        names = QVBoxLayout()
+        names.setSpacing(px(2))
+        names.addStretch(1)
+        names.addWidget(self.d_title)
+        names.addWidget(self.d_sub)
+        names.addStretch(1)
+        head.addLayout(names, 1)
+        box.addLayout(head)
         self.d_figs = Readout(3, w, compact=True)
         box.addWidget(self.d_figs)
         self.d_then = label("", "statsname", w, wrap=True)          # W1: then → now (round 2)
@@ -436,6 +496,7 @@ class MediaSection(Slab):
         u = unit(r.get("kind"))
         units = u + "s"
         set_text(self.d_title, r["title"])
+        self.d_cover.set_cover(r["title"], r.get("cover"))
         set_text(self.d_sub, strings.STATS_DETAIL_SUB.format(kind=strings.STATS_KINDS.get(r.get("kind"), ""),
                                                              n=r.get("episodes") or 0,
                                                              units=u if r.get("episodes") == 1 else units))

@@ -776,6 +776,10 @@ MIXES.update({
     "settings-fold": ("r7 .fine", ("mix", "bg", 55, "slab", None)),
     # the big count (*9,874* known) in the bottom bar's own known ink (§ 2.3 *Type*: `known-ink`)
     "settings-count": ("DESIGN-LANGUAGE § 2.3; FRAME_COLOURS known-ink", FRAME_COLOURS["known-ink"]),
+    # STATS-BUILD (Sonic's 4A, 2026-12-19; stats-r2/mocks.html --coming): the JLPT bars' and grid's three tones —
+    # known the accent, coming up this mid blue, not in your library the empty channel; a known word's ink
+    "jlpt-coming": ("stats-r2 mocks.html --coming", "#2d5f8c"),
+    "jlpt-known-ink": ("stats-r2 mocks.html --known-ink; FRAME_COLOURS known-ink", FRAME_COLOURS["known-ink"]),
 })
 _COLOURS = {theme_: _build(theme_) for theme_ in THEMES}
 # Type (§ 2.3 *Type*): name -> (px at S, weight). Numbers are tabular (the painters set it).
@@ -796,6 +800,11 @@ TYPE.update({
     "settings-list-head": (10, 700),         # the list's act head: 11.5 / 700, caps
     "settings-state": (11.5, 400),           # a state / example line: 13.2–13.5
     "settings-fold-count": (12, 600),        # the fold's count: 13.8
+    # STATS-BUILD: the JLPT word panel (1B) and the grammar card (2A), stats-r2/mocks.html `.card`
+    "stats-peek-word": (22.5, 600),          # the word: 26 / 600
+    "stats-peek-meaning": (12, 400),         # its meaning, its reading, a card's formation: 14
+    "stats-peek-line": (13.5, 400),          # one of your lines: 15.5
+    "stats-peek-source": (10.5, 400),        # its source: 12
 })
 LETTER_SPACING_EM.update({"settings-act": 0.1, "settings-list-head": 0.1})
 SETTINGS_LINE_HEIGHT = MappingProxyType({"settings-question": 1.25, "settings-sample": 1.6, "settings-sample-wide": 1.6})
@@ -853,6 +862,12 @@ SIZES.update({
     # TITLES-COVERS (look-titles-2, Sonic 12-18): the Titles tile's covers, each the bar: 26 × 48, 4.6 apart
     "stats-title-cover-w": 22.5, "stats-title-cover-h": 41.5, "stats-title-cover-gap": 4,
     "stats-cover-narrow-at": 487, "stats-cover-small-at": 348,                   # under this column width the small tiles go two by two: 1,000
+    # STATS-BUILD (Sonic's 1B / 2A): the word panel beside the grid (322 in the mock) and the grammar card (430)
+    "stats-word-panel-w": 280, "stats-grammar-card-w": 374,
+    # STATS-BUILD (Sonic's 5A): the picked title's cover beside its name in Titles' panel (54 × 76 in the mock);
+    # 6A: a milestone's channel (30 high, its gem 15, the rock at its end 18 × 20, a 6+ Months title's cover 26 × 36)
+    "stats-detail-cover-w": 47, "stats-detail-cover-h": 66,
+    "stats-channel-h": 26, "stats-channel-gem": 13, "stats-channel-end": 19.5, "stats-channel-name-w": 182.5,
 })
 SPACING.update({
     "settings-column-gap": 29.5,             # the list → the column: 34

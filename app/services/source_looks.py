@@ -227,7 +227,8 @@ class SourceLooks:
         self._asks = Worker(f"window-sources-asks-{language}", tier=window_idle.T2)
         self._finding = False                         # a hato run queued or running
         self._find_again = False                      # asked meanwhile: one more after it
-        self._find_later = False                      # SUBS-ASK: a run that couldn't be (another's, an Undo's stop)
+        self._find_later = False                      # SUBS-ASK: a run is owed: a fill's end hands over, or one that
+        #                                               couldn't be (another library's, an Undo's stop: the next tick's)
         self._owed = False                            # SUBS-ASK: a scan took videos in (or may have): a fill is owed
         self._lock = threading.Lock()
         self._closing = threading.Event()             # the window closes: a look under way stops between files
@@ -262,7 +263,6 @@ class SourceLooks:
         if no_subs.overdue(self.language):            # SUBS-ASK: a finder stuck is never waited for (on the asks'
             self._asks.put(self._settle, True)        # ... worker: the stuck one may hold any other)
         elif self._find_later:
-            self._find_later = False
             self._ask_hato()
         with self._lock:
             if self._closing.is_set():
@@ -586,18 +586,20 @@ class SourceLooks:
         `stuck`: ended whatever still runs. The videos are listed before the check: one taken in after is a later
         round's."""
         try:
-            store = None if self._closing.is_set() else self._store()
+            store = None if self._closing.is_set() or not stuck and self._finders_left() else self._store()
             if store is None:
                 return
             number = None if stuck else no_subs.round_number(self.language)
             rels = [rel for _i, rel, _r in store.waiting_tracks()]
-            with self._lock:
-                if self._closing.is_set() or not stuck and (self._owed or self._running or self._tracking
-                                                            or self._finding or self._find_later):
-                    return
+            if self._closing.is_set() or not stuck and self._finders_left():
+                return
             no_subs.settle(store, self.language, rels, number, stuck)
         except Exception as e:                        # the next round's end, or `overdue`, says it
             print(f"Sources: the look for subtitles wasn't ended: {e!r}")
+
+    def _finders_left(self):
+        with self._lock:
+            return self._owed or self._running or self._tracking or self._finding or self._find_later
 
     def looked_for_again(self):
         """SUBS-ASK: the yes to hato was just given: the waiting videos say they are looked for at once, and nothing asks
@@ -646,6 +648,8 @@ class SourceLooks:
             with self._lock:
                 self._tracking = False
                 again, self._tracks_again = self._tracks_again, False
+                self._owed = self._owed or again      # SUBS-ASK: no moment between a finder's end and the next one's
+                self._find_later = self._find_later or hato       # ... start looks like the round's end
             if again:
                 self._ask_tracks()
             if hato:
@@ -662,6 +666,7 @@ class SourceLooks:
         with self._lock:
             if self._closing.is_set():
                 return
+            self._find_later = False
             if self._finding:
                 self._find_again = True
                 return
@@ -694,6 +699,7 @@ class SourceLooks:
             with self._lock:
                 self._finding = False
                 again, self._find_again = self._find_again, False
+                self._find_later = self._find_later or again
             if again:
                 self._ask_hato()
             else:
@@ -706,10 +712,11 @@ class SourceLooks:
 
     def _scan(self, store, row, full=False, first=False, progress=None, stop=None, book=None):
         path = row["path"]
-        if not self._closing.is_set():
-            no_subs.open_round(self.language)         # SUBS-ASK: before the first video is taken in
         with self._lock:
-            self._owed = True
+            self._owed = True                         # SUBS-ASK: first, so the round opened next can't end under it
+        if not self._closing.is_set():
+            no_subs.open_round(self.language)         # ... before the first video is taken in
+        with self._lock:
             kept = self._meant.get(row["id"])
             if kept is not None and self._clock() - kept[1] > MEANT_S:
                 self._meant.pop(row["id"], None)          # (never a later audiobook's, an hour on)

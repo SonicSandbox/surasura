@@ -45,6 +45,7 @@ Standard library only; no Qt, no Tk. Every call blocks: run it on a worker. Neve
 only Anki Miner's run folder and its own models.
 """
 import hashlib
+import itertools
 import json
 import logging
 import os
@@ -90,10 +91,11 @@ WAITING_NOTES = (MAKING, NO_SPEECH, UNREADABLE, QUEUED, LOOKING, NOT_FOUND)     
 DONE_NOTES = (NO_SPEECH, UNREADABLE)  # a video made no subtitle from: not offered again until it changes
 
 STUCK_S = 15 * 60.0                 # PROVISIONAL: a round with no sign of life this long is ended (> HATO_SILENT_S)
-STARTING_S = 2 * 60.0               # a window that just started: the videos not settled wait this long for its looks
-_BORN = time.monotonic()
+STARTING_S = 2 * 60.0               # a library just shown: its videos not settled wait this long for its looks
 _ROUNDS = {}                        # `_where`'s key -> {"n": its number, "beat": the last sign of life, "done": {rel}}
-_ROUNDED = set()                    # the libraries this process opened a round for
+_NUMBERS = itertools.count(1)       # a round's number, never used twice (a library closed and opened again: another's)
+_ROUNDED = set()                    # the libraries this process opened a round for (until their looks close)
+_ASKED = {}                         # a library whose looks aren't open yet -> when its rows were first asked about
 
 _make_lock = threading.Lock()       # one `make` at a time in a process
 _find_lock = threading.Lock()       # one hato run at a time in a process (hato holds its own lock too: `--wait`)
@@ -128,8 +130,9 @@ def open_round(language):
     key = _where(language)[0]
     with _state_lock:
         _ROUNDED.add(key)
+        _ASKED.pop(key, None)
         held = _ROUNDS.setdefault(key, {"n": 0, "done": set()})
-        held["n"] += 1
+        held["n"] = next(_NUMBERS)
         held["beat"] = time.monotonic()
         return held["n"]
 
@@ -155,22 +158,25 @@ def overdue(language):
 
 def drop_round(language):
     """The looks close (the window, or another library): the round goes, nothing is settled — the next start goes on."""
-    _ROUNDS.pop(_where(language)[0], None)
+    key = _where(language)[0]
+    with _state_lock:                               # (`settle` asked meanwhile ends nothing: its round is gone)
+        _ROUNDS.pop(key, None)
+        _ROUNDED.discard(key)
 
 
 def settle(store, language, rels, number=None, stuck=False):
     """Every finder had its turn for the waiting videos at `rels`: the round `number` ends (one opened meanwhile goes
-    on, nothing written) and what is still missing may be asked about. `stuck`: videos still *Next in line* stop
+    on, or gone with its looks: nothing written) and what is still missing may be asked about. `stuck`: videos still *Next in line* stop
     saying so (their run may never start). Written only when it moved; the rows that said more are drawn again.
     -> True when the round ended."""
     store_id, key = store.meta().get("store_id"), _where(language)[0]
     with _state_lock:
         held = _ROUNDS.get(key)
-        if held is not None and not stuck and held["n"] != number:
+        if held is None or not stuck and held["n"] != number:
             return False
         data = _load(language, store_id)
         was, now = set(data.get("settled") or ()), set(rels)
-        moved = (now - was) | (held["done"] if held is not None else set())
+        moved = (now - was) | held["done"]
         queued = {r for r, v in data["notes"].items() if r in now and v[0] == QUEUED} if stuck else set()
         if now != was or "settled" not in data or queued:
             data["settled"] = sorted(now)
@@ -199,13 +205,14 @@ def look_again(store, language):
 def _being_looked_for(rel, langs):
     """(a finder may still settle the waiting video at `rel`, every finder had a turn for it before, hato is done with
     it in this round)."""
-    known = [(_where(lang)[0], _held(lang)) for lang in langs]
-    if any(rel in held["settled"] for _k, held in known):
-        return False, True, any(rel in _ROUNDS[k]["done"] for k, _h in known if k in _ROUNDS)
-    for key, held in known:
-        if key in _ROUNDS:
-            return True, False, rel in _ROUNDS[key]["done"]
-        if held["rounds"] and key not in _ROUNDED and time.monotonic() - _BORN < STARTING_S:
+    known = [(key, _held(lang), _ROUNDS.get(key)) for lang in langs for key in (_where(lang)[0],)]
+    if any(rel in held["settled"] for _k, held, _r in known):
+        return False, True, any(rel in going["done"] for _k, _h, going in known if going is not None)
+    for key, held, going in known:
+        if going is not None:
+            return True, False, rel in going["done"]
+        now = time.monotonic()
+        if held["rounds"] and key not in _ROUNDED and now - _ASKED.setdefault(key, now) < STARTING_S:
             return True, False, False
     return False, False, False
 

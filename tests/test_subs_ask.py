@@ -100,8 +100,7 @@ def test_a_restart_in_the_middle_goes_on_looking_and_a_quiet_look_later_moves_no
     waiting = rels()
     assert _notes(waiting) == [no_subs.CHECKING] * 2 and not _asks(waiting)
     first.close()                                    # quit in the middle
-    no_subs._ROUNDS.clear(), no_subs._ROUNDED.clear(), no_subs._NOTES.clear()     # another process
-    monkeypatch.setattr(no_subs, "_BORN", no_subs.time.monotonic())
+    no_subs._ROUNDS.clear(), no_subs._ROUNDED.clear(), no_subs._NOTES.clear(), no_subs._ASKED.clear()   # another process
     assert _notes(waiting) == [no_subs.CHECKING] * 2, "the start, before the looks open"
     looks = source_looks.SourceLooks(first.opener, language, kind=lambda _p: "network")
     try:
@@ -121,9 +120,11 @@ def test_a_start_whose_looks_never_open_asks_after_a_while(looks_of, monkeypatch
     looks, _rels = looks_of("ja")
     with ls.open_store("ja", looks.opener.data_dir, looks.opener.user_files_dir) as s:
         no_subs.settle(s, "ja", [], no_subs.round_number("ja"))
-    no_subs._ROUNDS.clear(), no_subs._ROUNDED.clear()
+    no_subs._ROUNDS.clear(), no_subs._ROUNDED.clear(), no_subs._ASKED.clear()
+    # (the wait is each library's own: one opened an hour after the program started waits for its looks as well)
+    monkeypatch.setattr(no_subs, "_BORN", no_subs.time.monotonic() - 3600, raising=False)
     assert no_subs.note("Library/a/1.mkv", waiting=True) == no_subs.CHECKING
-    monkeypatch.setattr(no_subs, "_BORN", no_subs.time.monotonic() - no_subs.STARTING_S - 1)
+    monkeypatch.setattr(no_subs, "STARTING_S", -1.0)
     assert no_subs.note("Library/a/1.mkv", waiting=True) is None
 
 
@@ -143,6 +144,50 @@ def test_a_stuck_finder_is_not_waited_for(looks_of, monkeypatch):
         assert looks._asks.idle(WAIT_S) and _asks(waiting)
     finally:
         go.set()
+
+
+def test_a_round_never_ends_between_a_scans_start_and_its_fill(looks_of, monkeypatch):
+    """Another worker asks *is it over?* the moment a press's scan opens its round: its videos' look is still to come."""
+    looks, rels = looks_of("ja")
+    real = no_subs.open_round
+
+    def opened(language):
+        n = real(language)
+        looks._settle()
+        return n
+    monkeypatch.setattr(source_looks.no_subs, "open_round", opened)
+    looks._scan(looks._store(), looks._store().sources(counts=False)[0], full=True)
+    assert no_subs.round_number("ja") is not None
+    assert _notes(rels()) == [no_subs.CHECKING] * 2 and not _asks(rels())
+
+
+def test_a_round_never_ends_between_the_look_inside_and_hatos_run(looks_of, monkeypatch):
+    calls, seen = [], []
+    looks, rels = looks_of("ja", popen=lambda c, **_k: _Proc([{"type": "run", "videos": 0}], calls, c))
+    real = looks._ask_hato
+
+    def handed():
+        looks._settle()
+        seen.append(no_subs.round_number("ja"))
+        real()
+    monkeypatch.setattr(looks, "_ask_hato", handed)
+    looks.asked(refreshed=True)
+    assert looks.idle(WAIT_S) and looks.idle(WAIT_S)
+    assert seen and None not in seen, "the round ended before hato was asked"
+    assert calls and _asks(rels())
+
+
+def test_a_window_that_closes_settles_nothing_and_an_old_looks_answer_never_ends_the_next_ones_round(looks_of):
+    looks, rels = looks_of("ja")
+    store = looks._store()
+    looks._scan(store, store.sources(counts=False)[0], full=True)
+    old = no_subs.round_number("ja")
+    no_subs.drop_round("ja")
+    assert not no_subs.settle(store, "ja", rels(), old), "closed: nothing ended"
+    assert not os.path.exists(no_subs.state_path("ja")) or \
+        not json.load(open(no_subs.state_path("ja"), encoding="utf-8")).get("settled")
+    new = no_subs.open_round("ja")                   # the library opened again
+    assert new != old and not no_subs.settle(store, "ja", rels(), old) and no_subs.round_number("ja") == new
 
 
 def test_the_rows_count_hatos_answers_and_a_looked_for_video_wins_a_mix():

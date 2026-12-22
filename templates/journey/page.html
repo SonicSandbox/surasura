@@ -2074,6 +2074,8 @@ try {
 } catch (e) { console.error(e); }
 
 /* ---- the presses, by click and by key ---- */
+let DOWN = null;                                       // where the mouse went down: a click ending elsewhere selected text (a key's click has no `detail`)
+document.addEventListener("mousedown", (e) => { DOWN = [e.clientX, e.clientY]; }, true);
 document.addEventListener("click", (e) => {
   const t = e.target;
   const c = (sel) => t.closest && t.closest(sel);
@@ -2109,7 +2111,7 @@ document.addEventListener("click", (e) => {
     const note = $("fnote") ? $("fnote").value : ""; closeLayer(); flagLine(flagFor ?? curWordId(), Number(el.dataset.flagit), reasons, note, true); return;
   }
   if ((el = c("[data-unflag]"))) { closeLayer(); flagLine(flagFor ?? curWordId(), Number(el.dataset.unflag), [], "", false); return; }
-  if ((el = c("[data-li]"))) { chooseLine(Number(el.dataset.li)); return; }
+  if ((el = c("[data-li]"))) { (e.detail && DOWN && Math.hypot(e.clientX - DOWN[0], e.clientY - DOWN[1]) > 4 ? selLine : chooseLine)(Number(el.dataset.li)); return; }
   if ((el = c("[data-mtab]"))) { const t = S.open.mtab = el.dataset.mtab; hold($("desk"), () => $("meaning").querySelector(`[data-mtab="${t}"]`), drawDesk); return; }
   if ((el = c("[data-open]"))) { const k = el.dataset.open; S.open[k] = !S.open[k]; hold($("desk"), () => $("more").querySelector(`[data-open="${k}"]`), drawDesk); saveSoon(); return; }
   if ((el = c("[data-help]"))) { openHelp(el.dataset.help); return; }
@@ -2193,11 +2195,14 @@ function wordBox() {                                   // the shown word's part 
   return S.list ? $("stage").querySelector(`.lc[data-k="${S.wi}"]`) : $("stage");
 }
 /* a click on a line (ASK-MOVE-2, PROVISIONAL: ← → only look): the word's card will hold that sentence. A card asked: it
-   moves there. A word with its card (or known, or ignored): the line is only lit, ⇄ swaps. */
+   moves there. A word with its card (or known, or ignored): the line is only lit, ⇄ swaps. One that can't be its card
+   says so (no ☆ comes); text dragged over in it stays selected, nothing chosen (choosing draws the lines again). */
 function chooseLine(p) {
   selLine(p);
   const id = curWordId(), w = id != null && wordNow(id);
-  if (!w || pickOff(id, w) || hasCard(w) && !askedFor(w[0])) return;
+  if (!w || !SWAP_SHOWN || !built("line/choose") || MARK.get(w[0]) || hasCard(w) && !askedFor(w[0])) return;
+  const off = pickOff(id, w);
+  if (off) { toast(`${w[0]}: ${off[0].toLowerCase()}${off.slice(1)}.`); return; }
   pickLine(lineK(), id, true);
 }
 function selLine(k) {                                   // the highlighted line: two lines' class, and its ⇄
@@ -2293,6 +2298,7 @@ async function sendAsk(route, id, word, key, mine, body, again, choose) {
   if (choose) {                                          // a choice says nothing: its ☆ is the answer
     if (a && a.kind === "not_yet") D.routes = (D.routes || []).filter((r) => r !== route);
     else if (!(a && a.ok)) toast(`${word}: ${a && a.error || "Surasura couldn't take that."}`);
+    else if (a.after && ASKS.get(key) === mine) toast(`${word}: its card is being made. This sentence replaces it right after.`);
     if (mine.state !== "chosen" || !(a && a.ok)) readSwaps();
     return;
   }

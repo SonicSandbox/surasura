@@ -886,6 +886,8 @@
         if (f && c) break;
       }
       ok("choice: a word with no card and one with, two lines each, were found", f && c);
+      // (as a mouse: down where it goes up; `dx`: dragged over the text)
+      const mouse = async (p, dx) => { const el = $(`#stage .ln[data-li="${p}"] .tx`), at = (t, x) => el.dispatchEvent(new MouseEvent(t, { bubbles: true, detail: 1, clientX: x, clientY: 200 })); at("mousedown", 200); at("click", 200 + dx); await settle(6); };
       const click = async (p) => { $(`#stage .ln[data-li="${p}"] .tx`).click(); await settle(6); };
       const star = (p) => { const el = $(`#stage .ln[data-li="${p}"] .cm`); return !el ? "" : el.classList.contains("ask") ? "lit" : el.classList.contains("pick") ? "plain" : "card"; };
       const stars = () => $$("#stage .lines > .ln").map((_, p) => star(p) || "-").join("");
@@ -915,6 +917,10 @@
         await settle(6);
         ok("…sent once as a choice, no card asked, no toast", asksOnly(n).length === 1 && asksOnly(n)[0][1] === "line/choose" && asksOnly(n)[0][2].line_id === lid(1) && !rec.length && !said(), JSON.stringify([asksOnly(n).map((x) => x[1]), said()]));
         ok("…its hover says what it is", /^☆ Your sentence/.test(tipOf(1)), tipOf(1));
+        n = CALLS.length; await mouse(0, 60);
+        ok("text dragged over in another sentence: it is highlighted, nothing chosen, its text not drawn again", J.S.line === 0 && !asksOnly(n).length && stars() === "-lit" + rest, stars());
+        await mouse(0, 1); await mouse(1, 0);
+        ok("…a plain mouse click chooses", asksOnly(n).length === 2 && stars() === "-lit" + rest, stars());
         n = CALLS.length; await click(1);
         ok("the same sentence again: nothing sent", !asksOnly(n).length);
         await J.readSwaps(); await settle();
@@ -993,6 +999,9 @@
         window.__J_DOOR_HOOK = null; window.__J_DOOR_MODE = "off"; J.setDoor("off");
         await J.pickLine(ks[0]); await settle(); await click(1); $("#toast button").click(); await settle();
         ok("…closed: nothing waits, Surasura's pick again", !queued().length && stars() === "plain-" + rest, JSON.stringify([queued().length, stars()]));
+        J.markWord("known", id); await settle(); await J.go(f.i, f.wi); await settle(); await J.pickLine(ks[0]); await settle();
+        ok("closed: ⇄ on a word you know is never kept, the toast says why", !queued().length && /you know this word/.test(said()), said());
+        J.markWord("known", id); await settle(); await J.go(f.i, f.wi); await settle();
         window.__J_DOOR_HOOK = door; window.__J_DOOR_MODE = "on"; await J.hello(); await settle(8);
         // the sentence its card takes isn't on the page any more (a new list): said under the lines, never no mark at all
         const awayTxt = () => ($("#stage [data-away]") || { textContent: "" }).textContent;
@@ -1002,11 +1011,25 @@
         ok("…another one clicked: its ☆ there, the words gone", stars() === "lit-" + rest && !awayTxt(), stars() + awayTxt());
         // made since the render: one answer to *has it a card* — the head's ★, the rail's, ⇄'s words, no ☆
         rec = [{ id: 1, word: w[0], line: lid(0), state: "made", why: "" }]; await J.readSwaps(); await settle();
+        ok("…its ★ in the rail's list too", J.page.words(f.i)[f.wi].marks & 8);
+        J.drawWord(); await settle();
         ok("made since the render: ★ by the word, on its line, and no ☆", J.hasCard(w) && $$("#stage .wrow .anki").length === 1 && stars() === "card-" + rest, stars());
         await click(1);
         ok("…a click on another line only highlights, ⇄ would swap", stars() === "card-" + rest && J.S.line === 1 && /instead/.test($('#stage [data-act="pick"]').dataset.tip), stars());
         rec = []; cho = []; await J.readSwaps(); await settle();
         ok("…undone: the ★ goes", !$("#stage .wrow .anki") && stars() === "plain-" + rest, stars());
+        // a click while its card is being made: kept, and said (it is swapped after)
+        rec = [{ id: 1, word: w[0], line: lid(0), state: "running", why: "" }]; await J.readSwaps(); await settle(); $("#toast").textContent = "";
+        window.__J_DOOR_HOOK = (rt, b) => (rt === "line/choose" ? { ok: true, chosen: true, moved: true, after: true } : rt === "state" ? { ok: true, at: 1, swaps: [{ id: 1, word: w[0], line: lid(1), state: "running", why: "" }], chosen: [] } : door(rt, b));
+        await click(1);
+        ok("a sentence clicked while its card is being made: the toast says it replaces it right after", /is being made\. This sentence replaces it/.test(said()) && /^-/.test(stars()), said());
+        window.__J_DOOR_HOOK = door; rec = []; cho = []; await J.readSwaps(); await settle();
+        // a line no library file holds: said, no ☆
+        const noFile = await (async () => { for (const i of big.slice(0, 40)) { await J.loadEp(i); const s = J.seq(i) || []; for (let wi = 0; wi < s.length; wi++) { const x = J.wordNow(s[wi]), ks2 = J.shownLines(s[wi], x).ks, p = ks2.findIndex((k) => J.lineItem(J.srcOf(s[wi], x[9][k][1])) == null); if (!(x[6] & 8) && !J.MARK.get(x[0]) && p >= 0) return { i, wi, p }; } } return null; })();
+        if (noFile) {
+          await goWord(noFile.i, noFile.wi); $("#toast").textContent = ""; n = CALLS.length; await click(noFile.p);
+          ok("a sentence whose file isn't in the library: a click says so, nothing chosen", /file isn't in your library/.test(said()) && !asksOnly(n).length && !$("#stage .cm.ask"), said());
+        }
         // a word with its card
         await goWord(c.i, c.wi); n = CALLS.length; await click(1);
         ok("a word with a card: a click only highlights, nothing sent, no ☆", !asksOnly(n).length && J.S.line === 1 && /^card-/.test(stars()), stars());

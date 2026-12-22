@@ -275,3 +275,33 @@ def test_two_pages_at_one_moment_end_on_the_newest_press(ledger, lang):
     assert swap.chosen(lang) == [{"word": word, "line": second}]
     swap.take_chosen(ledger, lang, [(word, "")])
     assert not swap.choose(ledger, lang, word, first, at=1000)["moved"] and _asks(ledger)[0]["line_id"] == second
+
+
+@LANGS
+def test_connects_own_pick_leaves_a_word_with_a_chosen_sentence_to_its_ask(ledger, lang, tmp_path):
+    word, item, _first, (second, _text) = _lines(ledger, lang)
+    steps = FakeSteps(str(tmp_path), {"words": {str(item): [[word, ""], ["本", ""]]}})
+    job_id = ledger.queue(lang, item, "user", None, store_id="s1")
+    swap.choose(ledger, lang, word, second)
+    runner._pick(steps, ledger, lang, ledger.job_by_id(job_id))
+    picked = ledger.picked(job_id)
+    assert [w["word"] for w in picked["words"]] == ["本"] and [(w["word"], w["item_id"]) for w in picked["elsewhere"]] == [(word, item)]
+    assert [(r["line_id"], r["by"]) for r in _asks(ledger)] == [(second, swap.BY_CHOSEN)]
+
+
+@LANGS
+def test_a_swaps_own_job_keeps_its_word_whatever_is_asked(ledger, lang):
+    # why: its ask is the one the job is for: left to it, the job would wait for itself
+    word, _item, first, _second = _lines(ledger, lang)
+    swap.make_card(lang, word, line_id=first, by=swap.BY_ADD_NOW, ledger=ledger, wake=False)
+    words = [{"word": word, "reading": ""}]
+    assert runner._chosen_lines(ledger, lang, {"kind": "swap"}, words) == (words, [])
+
+
+@LANGS
+def test_an_ask_a_later_click_moved_is_never_moved_back_by_an_older_press(ledger, lang):
+    word, _item, first, (second, _text) = _lines(ledger, lang)
+    _press("card/make", lang, word, first, at=1000)
+    _press("line/choose", lang, word, second, at=3000)
+    assert _refused("card/make", lang, word, first, at=2000).kind == journey_door.STALE
+    assert [r["line_id"] for r in _asks(ledger)] == [second]

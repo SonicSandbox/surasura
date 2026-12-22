@@ -3,12 +3,15 @@
 It is a choice, never an order: no job, no wake, no card by itself. When Connect sends the word anyway, the choice becomes
 the word's one ask, from exactly that line. Real Japanese and Chinese lines; the ledger and the library store are real.
 """
+import sqlite3
+
 import pytest
 
 from app import door
-from app.connect import runner, swap
+from app.connect import fit_check, ledger as ledger_mod, runner, swap
 from app.services import journey_door
 from tests import cli_helpers as h
+from tests.connect.fake_steps import FakeSteps
 from tests.connect.test_ask_move import _look, _quiet, _third  # noqa: F401
 from tests.connect.test_j_swap_door import _asks, _connects_card, _library, _line
 from tests.connect.test_kantan_sl_swap import CASES, _make_the_job, _row, ledger  # noqa: F401
@@ -179,3 +182,96 @@ def test_a_line_a_swap_left_can_be_chosen_again_for_the_same_word(ledger, lang):
     _look(ledger, lang)
     row = _row(ledger, asked["id"])
     assert (row["state"], row["line"]) == (swap.QUEUED, back[1])
+
+
+@LANGS
+def test_a_chosen_line_that_gave_no_card_keeps_connect_from_taking_another(ledger, lang):
+    # why: the ask waits and says why; the next episode's job then made the word's card from its own line, silently
+    word, item, _first, (second, _text) = _lines(ledger, lang)
+    swap.choose(ledger, lang, word, second)
+    swap.take_chosen(ledger, lang, [(word, "")])
+    swap._set(ledger, _asks(ledger)[0]["id"], state=swap.WAITS, why=swap.LINE_GONE)
+    kept, left = runner._chosen_lines(ledger, lang, {"kind": "auto"}, [{"word": word, "reading": ""}])
+    assert kept == [] and [(w["word"], w["item_id"]) for w in left] == [(word, item)] and len(_asks(ledger)) == 1
+
+
+@LANGS
+def test_a_ledger_too_busy_to_say_the_choice_makes_the_job_wait(ledger, lang, monkeypatch):
+    # why: the pick went on with its own lines, so the choice was dropped in silence
+    word = _lines(ledger, lang)[0]
+    monkeypatch.setattr(swap, "take_chosen", _raises(sqlite3.OperationalError("database is locked")))
+    with pytest.raises(runner.Wait) as e:
+        runner._chosen_lines(ledger, lang, {"kind": "auto"}, [{"word": word, "reading": ""}])
+    assert e.value.reason == runner.LIBRARY_BUSY
+
+
+def _raises(error):
+    def fn(*_a, **_k):
+        raise error
+    return fn
+
+
+@LANGS
+def test_a_sentence_chosen_after_the_pick_is_never_sent_from_the_picks_own_line(ledger, lang, tmp_path):
+    # why: the timing check, or the batch before, can take minutes: the word went out from the line picked before it
+    word, item, _first, (second, _text) = _lines(ledger, lang)
+    steps = FakeSteps(str(tmp_path))
+    job_id = ledger.queue(lang, item, "user", None, store_id="s1")
+    words = [{"word": w, "reading": "", "line_start": s, "line_end": s + 1, "line_text": w} for s, w in ((1.0, word), (3.0, "本"))]
+    ledger.set_state(job_id, "mining", picked={
+        "video": "ep.mkv", "subtitle": "ep.ass", "profile": "p1", "words": words,
+        "pairing": fit_check.version(steps.pairing(lang, ledger.job_by_id(job_id)))})
+    swap.choose(ledger, lang, word, second)
+    runner._mine(steps, ledger, lang, ledger.job_by_id(job_id))
+    assert [w for e in steps.log if e[0] == "mine" for w in e[3]] == ["本"]
+    assert [(r["line_id"], r["by"]) for r in _asks(ledger)] == [(second, swap.BY_CHOSEN)]
+    picked = ledger.picked(job_id)
+    assert [w["word"] for w in picked["words"]] == ["本"]
+    assert picked["left"] == [{"word": word, "reading": "", "why": ledger_mod.LEFT_CHOSEN}]
+
+
+@LANGS
+@pytest.mark.parametrize("same", [False, True])
+def test_a_sentence_chosen_while_its_card_was_being_made_goes_on_that_card(ledger, lang, same):
+    # why: the page showed no ask, so the choice waited for a word Connect never sends again: lit, never on the card
+    word, old, other = CASES[lang]
+    item = _library(lang)
+    swap.ensure(ledger)
+    line = _line(lang, item, old if same else other)[0]
+    swap.choose(ledger, lang, word, line)
+    assert not swap.due(ledger, lang)
+    _connects_card(ledger, lang, item, note=900)
+    assert swap.due(ledger, lang)
+    _look(ledger, lang)
+    row, = _asks(ledger)
+    assert swap.chosen(lang) == [] and row["line_id"] == line
+    assert (row["state"], row["new_note"] if same else row["old_note"]) == ((swap.MADE if same else swap.QUEUED), 900)
+
+
+@LANGS
+def test_a_sentence_clicked_for_a_word_carded_since_the_list_says_so_and_keeps_nothing(ledger, lang):
+    word, _old, other = CASES[lang]
+    item = _library(lang)
+    swap.ensure(ledger)
+    _connects_card(ledger, lang, item)
+    e = _refused("line/choose", lang, word, _line(lang, item, other)[0])
+    assert e.kind == "carded" and "⇄" in str(e) and swap.chosen(lang) == [] and _asks(ledger) == []
+
+
+@LANGS
+def test_a_word_picked_in_two_readings_gets_one_ask_from_the_chosen_line(ledger, lang):
+    word, _item, first, _second = _lines(ledger, lang)
+    swap.choose(ledger, lang, word, first)
+    assert len(swap.take_chosen(ledger, lang, [(word, "あ"), (word, "い")])) == 2
+    assert [(r["line_id"], r["reading"]) for r in _asks(ledger)] == [(first, "")] and swap.chosen(lang) == []
+
+
+@LANGS
+def test_two_pages_at_one_moment_end_on_the_newest_press(ledger, lang):
+    # why: the door's check comes before the write; the older press may write last
+    word, _item, first, (second, _text) = _lines(ledger, lang)
+    swap.choose(ledger, lang, word, second, at=2000)
+    swap.choose(ledger, lang, word, first, at=1000)
+    assert swap.chosen(lang) == [{"word": word, "line": second}]
+    swap.take_chosen(ledger, lang, [(word, "")])
+    assert not swap.choose(ledger, lang, word, first, at=1000)["moved"] and _asks(ledger)[0]["line_id"] == second

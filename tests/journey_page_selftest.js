@@ -977,6 +977,29 @@
         await J.pickLine(ks[0]); await settle();
         ok("a reply lost on the way: kept, never dropped", queued().length === 1 && J.D.state === "off");
         window.__J_DOOR_HOOK = door; await J.hello(); await settle(8);
+        // a press waiting goes out while another sentence is clicked and the library is busy for it: that one still waits, and shows it
+        window.__J_DOOR_HOOK = null; window.__J_DOOR_MODE = "off"; J.setDoor("off"); rec = []; cho = []; J.ASKS.clear(); J.drawWord();
+        await J.pickLine(ks[0]); await settle(); window.__J_DOOR_MODE = "on";
+        let let_go; const held = new Promise((r) => { let_go = r; });
+        window.__J_DOOR_HOOK = (rt, b) => (rt === "card/make" ? held.then(() => door(rt, b)) : rt === "line/choose" ? { ok: false, kind: "busy", error: "busy" } : door(rt, b));
+        const opened = J.hello(); await settle(8); await click(1); let_go(); await opened; await settle(8);
+        ok("a sentence clicked while the press before it is on its way, the library busy: it waits, its ☆ lit", queued().length === 1 && queued()[0].body.line_id === lid(1) && stars() === "-lit" + rest && /waiting for Surasura/i.test(tipOf(1)), JSON.stringify([queued().map((q) => q.body.line_id), stars(), tipOf(1)]));
+        window.__J_DOOR_HOOK = door; await J.flushQueue(); await settle(8);
+        ok("…and goes: the ask is on it", !queued().length && rec.length === 1 && rec[0].line === lid(1), JSON.stringify(rec));
+        // ⇄, then another sentence clicked, then the toast's Undo: the ask goes, wherever it is
+        rec = []; cho = []; await J.readSwaps(); await J.pickLine(ks[0]); await settle(); await click(1); n = CALLS.length;
+        $("#toast button").click(); await settle(10);
+        ok("⇄, another sentence clicked, Undo: the ask is taken back from where it is now", !rec.length && asksOnly(n).length === 1 && asksOnly(n)[0][2].undo === true && asksOnly(n)[0][2].line_id === lid(1) && stars() === "plain-" + rest, JSON.stringify([asksOnly(n).map((x) => x[2]), stars()]));
+        window.__J_DOOR_HOOK = null; window.__J_DOOR_MODE = "off"; J.setDoor("off");
+        await J.pickLine(ks[0]); await settle(); await click(1); $("#toast button").click(); await settle();
+        ok("…closed: nothing waits, Surasura's pick again", !queued().length && stars() === "plain-" + rest, JSON.stringify([queued().length, stars()]));
+        window.__J_DOOR_HOOK = door; window.__J_DOOR_MODE = "on"; await J.hello(); await settle(8);
+        // the sentence its card takes isn't on the page any more (a new list): said under the lines, never no mark at all
+        const awayTxt = () => ($("#stage [data-away]") || { textContent: "" }).textContent;
+        cho = [{ word: w[0], line: "999999:1" }]; await J.readSwaps(); await settle();
+        ok("a chosen sentence no longer listed: said under the lines, no ☆ on another", stars() === "--" + rest && /^☆ Your sentence · .*isn't listed/.test(awayTxt()), stars() + awayTxt());
+        await click(0);
+        ok("…another one clicked: its ☆ there, the words gone", stars() === "lit-" + rest && !awayTxt(), stars() + awayTxt());
         // made since the render: one answer to *has it a card* — the head's ★, the rail's, ⇄'s words, no ☆
         rec = [{ id: 1, word: w[0], line: lid(0), state: "made", why: "" }]; await J.readSwaps(); await settle();
         ok("made since the render: ★ by the word, on its line, and no ☆", J.hasCard(w) && $$("#stage .wrow .anki").length === 1 && stars() === "card-" + rest, stars());

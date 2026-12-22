@@ -987,7 +987,7 @@ function stateKey() {                                     // what a state answer
   return JSON.stringify([[...MARK], pre, [...FLAGGED], SET, SCORE, wait]);
 }
 function answered(route, body, a) {
-  if (ASK_ROUTES.includes(route)) for (const x of openAsks(body.word)) x[1].queued = false;   // taken: the record's from here on
+  if (ASK_ROUTES.includes(route) && !queuedTag("a:" + body.word)) for (const x of openAsks(body.word)) x[1].queued = false;   // taken: the record's from here on (a newer press still waits)
   if (route === "episode/prestudied") {                 // a newer press on it (waiting, or on its way) is what's drawn
     const i = ID_IX.get(body.id), cur = i != null ? PRE.get(i) : null;
     if (i == null || queuedTag("p:" + body.id) || cur && (cur.wait === "send" || cur.wait === "wait")) return;
@@ -1471,10 +1471,13 @@ function linesPart(id, w, list) {
   // choose another)
   const pk = !hasCard(w) && !MARK.get(w[0]) && !(ASKS.size && openAsks(w[0]).length) ? ks[0] : -1;
   ks.forEach((k, p) => { h += lineHtml(id, w, k, p, p === sel, k === meet, k === pk); });
+  // ASK-MOVE-2: the sentence its card takes isn't a line shown (a new list, fewer lines a word): said, never no mark at all (PROVISIONAL words)
+  const away = ASKS.size && openAsks(w[0]).find(([key]) => askOf(w, key.slice(w[0].length + 1))), look = away && ASK_LOOK[away[1].state];
+  const gone = away && !ks.some((k) => askKey(w[0], lineId(w[9][k], srcOf(id, w[9][k][1]))) === away[0]) ? `<div class="more" data-away="1"${away[1].why ? ` data-tip="${esc(away[1].why)}"` : ""}>${look[1]}${look[0]} · its sentence isn't listed here now. Click one to change it</div>` : "";
   const more = left > 0 ? `<div class="more">+${left} more in Settings › Sentences per word</div>` : "";
   // SPOILER-SAFE (C1, PROVISIONAL words): under Settings' *Spoilers* a word with no line in what you've watched waits
   const nos = !w[9].length && HEAD.settings && HEAD.settings.spoilers ? `<div class="nos"><b>No sentence yet</b> from what you've watched. Its card comes after you watch its episode.</div>` : "";
-  return `<div class="lines" data-r="lines"><div class="sh">Sentences · ${ks.length} <button class="q" data-help="lines" aria-label="About the sentences">?</button></div>${h}${more}${nos}</div>`;
+  return `<div class="lines" data-r="lines"><div class="sh">Sentences · ${ks.length} <button class="q" data-help="lines" aria-label="About the sentences">?</button></div>${h}${gone}${more}${nos}</div>`;
 }
 function wordHtml(id, w, list) {
   const s = seq(S.ep) || [];
@@ -2238,13 +2241,14 @@ function undoAsk(route, id, word, key, mine, body, moved) {
   if (moved) return at < 0 ? undefined : () => { if (ASKS.has(key)) pickLine(at, id); };
   const chose = mine.was.find(([, x]) => x.state === "chosen"), back = chose && w ? w[9].findIndex((ln) => askKey(word, lineId(ln, srcOf(id, ln[1]))) === chose[0]) : -1;
   return async () => {
-    const now = ASKS.get(key);
+    // (a sentence clicked since moved the ask: it is taken back where it is now)
+    const [at, now] = ASKS.has(key) ? [key, ASKS.get(key)] : openAsks(word).find(([, x]) => x.state !== "chosen") || [];
     if (!now || now.state === "made" || now.send) return;
-    now.send = true; ASKS.delete(key); drawAsk(word);
-    const a = await doorCall(route, Object.assign({}, body, { undo: true }));
+    now.send = true; ASKS.delete(at); drawAsk(word);
+    const a = await doorCall(route, Object.assign({}, body, { undo: true, line_id: at.slice(word.length + 1) }));
     now.send = false;
     if (a && a.ok) { ASK_SEQ++; toast(`${word}: no card asked.`); if (back >= 0) { pickLine(back, id, true); return; } }   // the sentence chosen before it, again
-    else { if (!openAsks(word).length) { ASKS.set(key, now); drawAsk(word); } toast(a && a.error || "Surasura is closed: that Undo can't be kept."); }
+    else { if (!openAsks(word).length) { ASKS.set(at, now); drawAsk(word); } toast(a && a.error || "Surasura is closed: that Undo can't be kept."); }
     if (live()) readSwaps();
   };
 }
@@ -2262,10 +2266,12 @@ function keepAsk(word, key, mine, q, choose) {
   mine.queued = true; drawAsk(word);
   if (choose) return;
   toast(`⇄ ${word}: ` + (live() ? "Surasura's library is busy, it is sent again by itself." : D.state === "unopened" ? "kept on this page until you open it from Surasura." : "kept, its card is asked when you next open the journey from Surasura."), () => {
-    if (q.sent || !QUEUE.includes(q)) { if (ASKS.get(key) === mine) toast("Already sent to Surasura: press another sentence to change it."); return; }
-    dequeue(q);
+    const cur = QUEUE.find((x) => x.tag === q.tag);      // (this press, or the sentence clicked since: the word's one entry)
+    if (!cur || cur.sent) { toast("Already sent to Surasura: press another sentence to change it."); return; }
+    dequeue(cur);
     if (prior && !prior.sent) enqueue(prior);
-    if (ASKS.get(key) === mine) putBack(word, key, mine);
+    for (const [k] of openAsks(word)) ASKS.delete(k);
+    putBack(word, key, mine);
     flushQueue();
   });
 }

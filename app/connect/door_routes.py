@@ -64,6 +64,7 @@ IGNORED = "「{}」 is on your Ignore list: no card is made."
 NOT_READ = "Surasura couldn't read that."
 NOT_SAVED = "Surasura couldn't keep that ask ({}). Nothing was made."
 NOT_KEPT = "Surasura couldn't keep that sentence ({})."
+HAS_CARD = "「{}」 has its card already: ⇄ gives it this sentence."      # (made since the page's list; PROVISIONAL words)
 OLDER = "You chose another sentence for 「{}」 since: that one is kept."
 
 
@@ -153,6 +154,8 @@ def _choose(body):
             open_ = swap.open_ask_of(ledger, lang, word)
             if open_ is not None:
                 _not_its_own(swap, sentences, ledger, open_["old_note"], picked[1])
+            elif swap.has_card(ledger, lang, word):
+                raise door.RouteError(HAS_CARD.format(word), "carded")
             line = picked[1] if swap._parse_book_id(line_id) is not None else None
             got = swap.choose(ledger, lang, word, line_id, line, page_line, at)
     except (ledger_mod.TooNew, OSError, sqlite3.Error) as e:

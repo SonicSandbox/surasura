@@ -173,6 +173,8 @@ def test_the_counts_hover_names_each_silent_card_and_why():
     assert on[0] == S.SOUND_COUNT_TIP and len(on) == 4
     assert "みすぼらしい" in on[1] and "見素晴らしく見えた" in on[1] and "waits" in on[2] and "下雨" in on[3]
     assert "off" in sound_count_tip({"voice": False, "why": why}).split("\n")[2]
+    long = sound_count_tip({"voice": True, "why": [dict(why[0], heard="見素晴らしく見えた" * 20)]}).split("\n")[1]
+    assert len(long) < 110 and "見素晴らしく見えた…" not in on[1] and "…" in long, "a whole paragraph heard: its start"
     assert sound_count_tip(None) == sound_count_tip({"voice": True}) == S.SOUND_COUNT_TIP
 
 

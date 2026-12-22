@@ -248,8 +248,9 @@ def sound_count_line(got):
 def sound_count_tip(got):
     """The count's hover: the silent cards and why each is (`card_sound._whys`), under when they were counted."""
     voice = (got or {}).get("voice")
+    short = lambda text: text if len(text) <= 48 else text[:47] + "…"       # (up to 12 cards in one bubble)
     lines = [(S.SOUND_WHY_VOICE_OFF if w["why"] == "ai" and not voice else S.SOUND_WHY[w["why"]]).format(
-        word=w.get("word") or "?", heard=w.get("heard") or "…") for w in (got or {}).get("why") or ()
+        word=w.get("word") or "?", heard=short(w.get("heard") or "…")) for w in (got or {}).get("why") or ()
         if w.get("why") in S.SOUND_WHY]
     return "\n".join([S.SOUND_COUNT_TIP] + lines)
 

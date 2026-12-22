@@ -76,15 +76,16 @@ def _play(raw, now):
     if started is None or ended is None or started < OLDEST:
         raise ValueError(f"{phone_id}: it doesn't say when it was played.")
     kind = raw.get("kind") if isinstance(raw.get("kind"), str) else ""
-    results, notes = _split(raw.get("results"), kind, language)
-    if kind == "scene":
-        notes += [_cut(f"{s.get('word')}: said {s.get('tries')}x", pr.TEXT_CHARS)
-                  for s in raw.get("spoken") or [] if isinstance(s, dict)]
     end = min(ended, now)                       # a phone's clock ahead of this one: never a day to come
+    start = min(started, end)
+    results, notes = _split(raw.get("results"), kind, language, start, end)
+    if kind == "scene":
+        notes += [{"text": _cut(f"{s.get('word')}: said {s.get('tries')}x", pr.TEXT_CHARS), "at": _iso(end)}
+                  for s in raw.get("spoken") or [] if isinstance(s, dict)]
     return {"id": phone_id, "language": language, "kind": kind, "practice": raw.get("practice") is True,
             "trial": any(str(raw.get(k) or "").startswith(TRIALS) for k in ("pack_id", "from_round")),
             "from_round": raw.get("from_round"), "own_id": _own_id(phone_id, started),
-            "started": min(started, end).isoformat(timespec="seconds"), "ended": end.isoformat(timespec="seconds"),
+            "started": _iso(start), "ended": _iso(end),
             "pack": _cut(raw.get("pack_id"), 80), "results": results, "notes": notes,
             "ai": _entries(raw.get("ai"), ("word", "helper", "model", "asked", "reply", "verdict", "via"), AI_CHARS),
             "chat": _entries(raw.get("chat"), ("who", "text", "correction", "via"), pr.TEXT_CHARS)}
@@ -95,9 +96,14 @@ def _own_id(phone_id, started):
     return started.strftime("%Y%m%d-%H%M%S-") + hashlib.sha256(phone_id.encode("utf-8")).hexdigest()[:8]
 
 
-def _split(raw, kind, language):
-    """The phone's results -> (attempts, notes): an answer the learner marked against the example is a note, never an
-    attempt. ValueError when one isn't a result."""
+def _iso(when):
+    return when.isoformat(timespec="seconds")
+
+
+def _split(raw, kind, language, start, end):
+    """The phone's results -> (attempts, notes), each with its time `at`: the phone's when it says one, kept inside the
+    round, else the round's end. An answer the learner marked against the example is a note, never an attempt.
+    ValueError when one isn't a result."""
     if raw is None:
         return [], []
     if not isinstance(raw, list) or any(not isinstance(x, dict) for x in raw):
@@ -105,9 +111,11 @@ def _split(raw, kind, language):
     attempts, notes = [], []
     for x in raw:
         answer = _cut(x.get("answer"), pr.TEXT_CHARS)
+        at = _iso(min(max(pr._when(x.get("at")) or end, start), end))
         if x.get("by") == "self":
             mark = "had it" if x.get("ok") is True else "not yet"
-            notes.append(_cut(f"{x.get('word')}: {answer} (marked '{mark}' by the learner)", pr.TEXT_CHARS))
+            notes.append({"text": _cut(f"{x.get('word')}: {answer} (marked '{mark}' by the learner)", pr.TEXT_CHARS),
+                          "at": at})
             continue
         out = {k: x[k] for k in FIELDS if x.get(k) not in (None, "")}
         out.update(word=_cut(x.get("word"), pr.WORD_CHARS), ok=x.get("ok"))
@@ -126,7 +134,7 @@ def _split(raw, kind, language):
             out["kind"] = kind
         # Checked as any result, but for one thing: a produce answer needs no error type here. Only the AI names one,
         # and the phone has none: a made-up one would be counted as the learner's mistake.
-        attempts += pr._results([out], language)
+        attempts += [dict(r, at=at) for r in pr._results([out], language)]
     return attempts, notes
 
 
@@ -189,15 +197,15 @@ def _add(data, play):
         if not worked:                          # made ahead for the phone: it began when the learner began it
             data["started"] = play["started"]
         at = play["ended"]
-        data["notes"] = (data.get("notes") or []) + [{"text": text, "at": at} for text in play["notes"]]
+        data["notes"] = (data.get("notes") or []) + play["notes"]
         if play["results"]:
-            data["results"] = (data.get("results") or []) + [dict(r, at=at) for r in play["results"]]
+            data["results"] = (data.get("results") or []) + play["results"]
         data["saved"] = max(str(data.get("saved") or ""), at) if worked else at
         data["ended"] = at
         if any(r.get(k) for r in play["results"] for k in ("pattern", "rule", "review")):
             entry["rated"] = False
     elif play["results"] or play["notes"]:
-        entry["results"], entry["notes"] = play["results"], play["notes"]
+        entry["results"], entry["notes"] = play["results"], [note["text"] for note in play["notes"]]
     data["phone"] = [p for p in data.get("phone") or [] if isinstance(p, dict)] + [entry]
     return entry
 

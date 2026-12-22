@@ -145,6 +145,42 @@ def test_a_practice_entry_keeps_what_the_tutor_said_and_leaves_the_round_open():
     assert len(pr.load("ja", round_id)["results"]) == 3
 
 
+def test_a_round_only_looked_into_on_the_phone_is_no_practice():
+    """Opened, the tutor asked once, left halfway: kept for what the tutor said, but no round, no day, no streak."""
+    entry = {**_played("20261120-070001-00000001", id="phone-practice-1"), "practice": True, "results": [],
+             "ai": [{"word": "樽", "helper": "why", "model": "m", "asked": "?", "reply": "A barrel."}]}
+    assert _receive(entry)["received"] == ["phone-practice-1"]
+    (kept,) = _rounds()
+    now = pr.progress("ja", now=NOW)
+    assert (now["rounds"], now["answers"], now["last_practised"], now["days_in_a_row"]) == (0, 0, None, 0)
+    assert pr.history("ja") == {"rounds": [], "answers": []}
+    assert "first_round" not in [w["id"] for w in pr.achievements("ja", now=NOW)["earned"]]
+    _receive(_played("20261120-070001-00000001"))                        # the real play still counts afterwards
+    assert pr.progress("ja", now=NOW)["rounds"] == 1
+
+
+def test_a_pause_in_a_round_is_no_practice_when_the_phone_says_when_each_answer_came():
+    round_id = _keep()
+    times = ["2026-11-20T12:02:00", "2026-11-20T12:04:00", "2026-11-20T13:49:00"]        # (lunch in between)
+    play = _played(round_id, started="2026-11-20T12:00:00", ended="2026-11-20T13:50:00")
+    play["results"] = [dict(r, at=at) for r, at in zip(play["results"], times)]
+    play["results"].append({"word": "Q9", "ok": True, "by": "self", "answer": "はい", "at": times[0]})
+    _receive(play)
+    data = pr.load("ja", round_id)
+    assert [r["at"] for r in data["results"]] == times and data["notes"][0]["at"] == times[0]
+    assert pr.minutes_of(data) == 4 + pr.PAUSE_MINUTES_MOST + 1
+
+
+@pytest.mark.parametrize("at, kept", [("2026-11-20T08:00:00", "2026-11-20T08:10:02"), (7, "2026-11-20T08:14:40"),
+                                      ("2026-11-25T08:00:00", "2026-11-20T08:14:40"), ("x", "2026-11-20T08:14:40")])
+def test_an_answers_time_never_leaves_its_round(at, kept):
+    round_id = _keep()
+    play = _played(round_id)
+    play["results"] = [dict(play["results"][0], at=at)]
+    _receive(play)
+    assert pr.load("ja", round_id)["results"][0]["at"] == kept
+
+
 def test_a_dictation_counts_as_listening_in_the_reading_round_it_was_made_as():
     round_id = _keep({"round": {"kind": "reading", "role": "friend", "source": "known", "words": 1}, "words": []})
     _receive(_played(round_id, kind="dictation"))

@@ -9,6 +9,7 @@ import threading
 from app import piyo_phone
 from app.piyo_phone import link as linking
 from app.piyo_phone import server
+from app.services import window_idle
 
 HOST = "0.0.0.0"
 
@@ -41,7 +42,7 @@ class Phone:
             return self._link
 
     def follow_soon(self):
-        threading.Thread(target=self.follow, name="piyo-phone-follow", daemon=True).start()
+        window_idle.thread(self.follow, name="piyo-phone-follow", tier=window_idle.T2).start()
 
     def follow(self):
         """Listening or not, as the switch says now. A listener that can't start is a fault to show, never raised."""

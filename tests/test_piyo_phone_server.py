@@ -108,9 +108,16 @@ def test_what_this_surasura_cannot_do_yet_answers_404(pc, link, token, method, p
 
 
 @pytest.mark.parametrize("body", [b"", b"not json", b"[]", b'{"format": "other", "rounds": []}', b"\xff\xfe{}",
-                                  b"[" * 200_000])
+                                  b"[" * 200_000], ids=["empty", "text", "list", "other", "bytes", "deep"])
 def test_a_body_that_is_not_a_results_file_is_400(pc, link, token, body):
     assert _call(pc, link, "POST", "/v0/results", token, body)[0] == 400
+
+
+def test_a_round_that_was_not_taken_is_said_with_why(pc, link, token):
+    bad = dict(_played(_keep()), id="phone-2", started="never")
+    status, told = _call(pc, link, "POST", "/v0/results", token, _file(_played(_keep()), bad))
+    assert status == 200 and told["received"] == ["phone-0b8e3b1e-0001"]
+    assert told["problems"] == ["phone-2: it doesn't say when it was played."]
 
 
 def test_a_wrong_code_is_403_and_the_sixth_try_with_the_right_one_too(pc, link):
@@ -129,7 +136,8 @@ def test_a_file_past_the_cap_is_refused(pc, link, token, monkeypatch):
 def test_with_rounds_not_kept_the_phone_is_not_told_they_are_safe(link, token):
     s = server.Server(link, host="127.0.0.1", ports=(0,), settings=lambda: {"practice_keep_rounds": False}).start()
     try:
-        assert _call(s, link, "POST", "/v0/results", token, _file(_played(_keep()))) == (200, {"received": []})
+        assert _call(s, link, "POST", "/v0/results", token, _file(_played(_keep()))) == (200, {
+            "received": [], "problems": ["Surasura isn't keeping practice rounds, so none was saved."]})
     finally:
         s.stop()
 

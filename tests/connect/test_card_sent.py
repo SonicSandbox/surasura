@@ -516,3 +516,27 @@ def test_a_line_pressed_in_a_book_with_no_audiobook_reaches_anki_miner_as_its_ow
     [sent] = runfile.word_requests(out["words"], ["reading"], book=True)
     assert sent["line_text"].strip("「“") == chosen.format(" "), "as that chapter writes it: the piece Anki Miner cuts to"
     assert sentences.norm_line(sent["line_text"]) == sentences.norm_line(said.sentence) and after not in sent["line_text"]
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_card_sound_never_gives_a_sentences_card_the_whole_speech_with_another_new_word(tmp_path, lang):
+    # why: the card was cut to its sentence, then Card sound gave it the whole speech's clip, its other new word and all
+    from app.connect import add_audio
+    from app.connect.ledger import Ledger, rooms
+    word, chosen, after, new, _easy = CASES[lang]
+    line = chosen.format("")
+    body = f"<p>{QUOTES[lang].format(line + after)}</p>"
+    cue = lineup.Cue("book.m4b", "book.srt", 1.0, 6.0, lineup.clean(line + after))
+    for n, (unknown, want) in enumerate((([word, new], None), ([word], cue)), 1):
+        picked = _picked(tmp_path, lang, body, unknown)[word]
+        path = str(tmp_path / f"ledger-{n}.sqlite")
+        with Ledger(path) as ledger:
+            job = ledger.queue(lang, 1, "user", None, store_id="s1")
+            ledger.set_state(job, "mining", picked={"words": [picked]})
+            ledger.end_batch(job, 1, "done", [{"word": picked["word"], "reading": picked["reading"], "outcome": "made",
+                                               "note_id": 500, "sentence": line}], deck="D")
+        room = rooms(path, [500, 501])
+        assert room == {500: picked["room"]}
+        assert add_audio.place(line, word, [cue], room.get(500)) == want
+    assert add_audio.place(line, word, [cue]) == cue, "a card with no room kept isn't judged"
+    assert rooms(str(tmp_path / "none.sqlite"), [500]) == {}

@@ -85,7 +85,8 @@ def plan(language, notes, mapping, steps, ledger_path=None):
         left = {n: c for n, c in cards.items() if n not in out}
         if not left:
             break
-        out.update(step(language, steps, left, lines))
+        more = {"ledger_path": ledger_path or ledger.path()} if step is _audiobooks else {}
+        out.update(step(language, steps, left, lines, **more))
     for nid in cards:
         out.setdefault(nid, Source(NONE, why=AI if language == "ja" else SILENT))
     return out
@@ -190,7 +191,7 @@ def _own_lines(language, steps, cards, lines):
     return out
 
 
-def _audiobooks(language, steps, cards, lines):
+def _audiobooks(language, steps, cards, lines, ledger_path=None):
     """Step 2: a card Connect made from a paired book, placed in that book's line-up (read once a book)."""
     from app.connect import add_audio, lineup
     books = []
@@ -199,6 +200,7 @@ def _audiobooks(language, steps, cards, lines):
         if lined:
             books.append((lined, nids))
     out = {}
+    rooms = add_audio._rooms(ledger_path, list(cards)) if books else {}
     for lined, nids in books:
         try:
             found = lineup.Book(lineup.cues(lined["lineup"]))     # (indexed once: every card of the book placed in it)
@@ -207,7 +209,7 @@ def _audiobooks(language, steps, cards, lines):
             continue
         for nid in sorted(nids - set(out)):         # (a note two books claim: the first's)
             card = cards[nid]
-            cue = add_audio.place(card.sentence, add_audio._form(card.raw, card.word), found)
+            cue = add_audio.place(card.sentence, add_audio._form(card.raw, card.word), found, rooms.get(nid))
             if cue is not None:
                 out[nid] = Source(AUDIOBOOK, lined.get("item_id"), _ms(cue.start), _ms(cue.end), cue=cue)
     return out

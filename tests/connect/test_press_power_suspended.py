@@ -101,6 +101,34 @@ def test_anki_gone_at_the_first_leaves_every_refused_word_after_it_to_be_tried_a
     assert got["then"].reason == runner.ANKI_CLOSED
 
 
+def test_a_new_card_whose_answer_was_lost_is_in_doubt_and_the_words_after_it_untried(ledger, tmp_path,  # noqa: F811
+                                                                                     monkeypatch):
+    # why: `not_attempted`, the next try reads the card just added as a duplicate in reviews and records it refused;
+    # a word in doubt is found by the job's tag first
+    steps = _steps(tmp_path, monkeypatch, _away("ja"), None)
+    monkeypatch.setattr(steps, "suspended_twin", lambda *_a: 900)
+
+    def lost(*_a):
+        raise runner.Wait(runner.ANKI_CLOSED)
+    monkeypatch.setattr(steps, "swap_new_card", lost)
+    words = [_words("ja")[0], dict(_words("ja")[0], word="努力")]
+    got = {"outcomes": [dict(runner._unsure(w), outcome="duplicate") for w in words]}
+    job = ledger.job_by_id(ledger.queue("ja", 7, "user", None, store_id="s1"))
+    runner._beside_suspended(steps, ledger, "ja", job, {"video": "a.mkv"}, words, 1, got)
+    assert [o["outcome"] for o in got["outcomes"]] == ["uncertain", "not_attempted"]
+
+
+def test_never_beside_a_suspended_card_while_another_note_of_the_word_cant_be_read(ledger, tmp_path,  # noqa: F811
+                                                                                   monkeypatch):
+    anki = _away("ja")
+    real = anki.find_notes
+    monkeypatch.setattr(anki, "find_notes", lambda q: real(q) + ([901] if q.startswith('"note:') else []))
+    real_notes = anki.notes
+    monkeypatch.setattr(anki, "notes", lambda ids: [{} if i == 901 else real_notes([i])[0] for i in ids])
+    row, _got = _refused(ledger, "ja", anki, tmp_path, monkeypatch)
+    assert row["outcome"] == "duplicate" and not [e for e in anki.log if e[0] == "add_note"]
+
+
 def test_an_episodes_other_new_card_is_never_taken_for_this_words(ledger, tmp_path, monkeypatch):  # noqa: F811
     # why: every card of an episode's job carries its tag; only this word's note is an earlier try's answer
     anki = _away("ja")

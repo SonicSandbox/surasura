@@ -105,3 +105,19 @@ def test_the_episodes_own_end_leaves_the_presss_question_open(ledger, tmp_path, 
     pp._run(ledger, tmp_path, queue={"ja": [1]})
     assert {j["kind"]: j["state"] for j in ledger.jobs("ja")} == {"mine": "done", SWAP: "waiting"}
     assert REFUSED in [n["say"] for n in ledger.needs("ja", listed=False)]
+
+
+def test_a_not_timed_questions_play_finds_the_episodes_pick_beside_a_newer_press(ledger, tmp_path):
+    own, _press = _two(ledger, reason="not timed")
+    ledger.set_state(own, "waiting", reason="not timed", picked={"video": "D:/a.mkv", "file": "D:/a.ja.srt"})
+    assert book.timing_pick(str(tmp_path / "ledger.sqlite"), "ja", 1) == ("D:/a.mkv", "D:/a.ja.srt")
+
+
+def test_the_episodes_job_dropped_leaves_the_presss_question_open(ledger):
+    own, press = _two(ledger, reason="not timed")
+    ledger.set_state(press, "waiting", reason=REFUSED)
+    ledger.need("ja", "not-timed", "not timed", item_id=1, job_id=own)
+    ledger.need("ja", "swap-line", REFUSED, item_id=1, job_id=press)
+    with ledger.transaction():
+        assert inbox._drop(ledger, "ja", 1, "left_mine_line") is True
+    assert [n["say"] for n in ledger.needs("ja", listed=False)] == [REFUSED]

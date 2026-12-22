@@ -112,6 +112,9 @@ def naming(progress):
 
 ONE_OPEN_JOB = "CREATE UNIQUE INDEX IF NOT EXISTS one_open_job ON jobs (language, item_id) WHERE state IN ({}) "\
                "AND kind != '{}'".format(", ".join(f"'{s}'" for s in OPEN), SWAP)
+# The item's job (PRESS-POWER): its own open one before any press's (a swap's, newer, open beside it or over), else the
+# latest
+ITS_JOB = "ORDER BY (state IN ({}) AND kind != '{}') DESC, id DESC LIMIT 1".format(", ".join(f"'{s}'" for s in OPEN), SWAP)
 _SCHEMA_SQL = (
     "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
     """CREATE TABLE IF NOT EXISTS jobs (
@@ -573,7 +576,7 @@ def timing_pick(ledger_path, language, item_id):
         return None
     try:
         conn.execute("PRAGMA query_only=1")
-        row = conn.execute("SELECT picked FROM jobs WHERE language = ? AND item_id = ? ORDER BY id DESC LIMIT 1",
+        row = conn.execute(f"SELECT picked FROM jobs WHERE language = ? AND item_id = ? {ITS_JOB}",
                            (language, item_id)).fetchone()
     except sqlite3.Error:
         return None
@@ -697,11 +700,8 @@ class Ledger:
         return _Transaction(self.conn)
 
     def job(self, language, item_id):
-        """The item's latest job as a dict, or None — its own open one before any press's (PRESS-POWER: a swap's one-word
-        job may be newer, open beside it or over)."""
-        marks = ",".join("?" * len(OPEN))
-        cur = self.conn.execute(f"SELECT * FROM jobs WHERE language = ? AND item_id = ? ORDER BY (state IN ({marks}) AND "
-                                "kind != ?) DESC, id DESC LIMIT 1", (language, item_id) + OPEN + (SWAP,))
+        """The item's latest job as a dict, or None — its own open one before any press's (`ITS_JOB`)."""
+        cur = self.conn.execute(f"SELECT * FROM jobs WHERE language = ? AND item_id = ? {ITS_JOB}", (language, item_id))
         row = cur.fetchone()
         return None if row is None else self._tagged(dict(zip([d[0] for d in cur.description], row)))
 
@@ -1022,6 +1022,9 @@ class Ledger:
                 "n.fixed_at IS NULL AND EXISTS (SELECT 1 FROM jobs j WHERE j.language = n.language AND "
                 "j.state = 'waiting' AND "
                 "j.item_id != n.item_id AND j.reason = n.say)", (language, item_id, BOOK_AUDIO_NEED))]
+            if not swaps:                   # the press that stays keeps its own question
+                held += [r[0] for r in self.conn.execute("SELECT reason FROM jobs WHERE language = ? AND item_id = ? AND "
+                                                         "state = 'waiting' AND reason IS NOT NULL", (language, item_id))]
             for row in self.fix(language, item_id=item_id, keep=held):
                 _log.info("Connect: fixed by itself (%s, %s): %s", language, row["kind"], row["say"])
         return cur.rowcount > 0

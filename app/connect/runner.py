@@ -3275,7 +3275,7 @@ def _beside_suspended(steps, ledger, lang, job, picked, todo, attempt, got):
     rows = {(o["word"], o["reading"]): o for o in got["outcomes"]}
     refused = [w for w in todo if _row(got, w) == "duplicate" and w.get("from") is None]
     for n, word in enumerate(refused):
-        row = rows[(word["word"], word["reading"])]
+        row, old = rows[(word["word"], word["reading"])], None
         try:
             old = twin(lang, word, row)
             done = steps.swap_new_card(lang, job, _part_read(steps, lang, job, picked), [word], f"{attempt}-s{n + 1}",
@@ -3283,6 +3283,8 @@ def _beside_suspended(steps, ledger, lang, job, picked, todo, attempt, got):
         except Wait as w:
             for later in refused[n:]:           # this one and those not looked at yet: `duplicate` would settle them
                 rows[(later["word"], later["reading"])]["outcome"] = "not_attempted"
+            if old is not None:                 # its card may be in Anki, the answer lost: found by the job's tag first
+                row["outcome"] = "uncertain"
             got["then"] = got.get("then") or w
             return
         except (Needs, Skip):
@@ -6390,7 +6392,7 @@ class Steps:
             ids = anki.find_notes(f'"note:{esc(mapping.note_type)}" (' + " OR ".join(
                 f'"{esc(mapping.word)}:{esc(n)}"' for n in names) + ")")
             infos = [n for n in (anki.notes(ids) if ids else ()) or () if isinstance(n, dict) and n.get("noteId")]
-            if not infos or not all(swap.put_away(anki, info, self.loaded) for info in infos):
+            if not infos or len(infos) < len(ids) or not all(swap.put_away(anki, info, self.loaded) for info in infos):
                 return None
         except anki_connect.AnkiError as e:
             raise _anki_wait(self.url, "mining", e) from None

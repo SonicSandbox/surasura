@@ -97,6 +97,18 @@ window.__anchor = async function () {
     // a filter on and off within the second: its short list showed the end card, the whole one he is back on doesn't
     J.PRE.delete(E); J.page.go(E, 0); await settle(); J.setFilter(1); await settle(); J.setFilter(0); await sec();
     if (on()) miss.push("a filter on and off marked the episode pre-studied");
+    // List left within the second: its end card is gone, and marks nothing
+    J.PRE.delete(E); J.page.go(E, 0); await settle(); stage.scrollTop = 1e9; await settle(); J.toggleList(); J.go(E, 0); await sec();
+    if (on()) miss.push("an end card left within its second marked the episode");
+    J.toggleList(); await settle();
+    // a list that fits the screen whole: nothing was brought, its end counts after its second as ever
+    let X = -1;
+    for (let i = 0; i < J.page.count() && X < 0; i++) {
+      const e = J.page.ep(i); if (e.watched || e.new < 2 || e.new > 3) continue;
+      await J.loadEp(i); for (const id of J.seq(i)) J.wordNow(id)[9].length = 1; J.go(i, 1); await settle(); if (stage.scrollHeight <= stage.clientHeight) X = i;
+    }
+    if (X < 0) miss.push("no episode fits the screen: nothing tried");
+    else { J.PRE.delete(X); J.go(E, 0); await settle(); J.go(X, 1); await sec(); if (!(J.PRE.get(X) || {}).on) miss.push("a list that fits whole never marked its episode"); }
     J.PRE.delete(E); J.page.go(E, 0); await settle();
   }
   J.toggleList(); await settle();

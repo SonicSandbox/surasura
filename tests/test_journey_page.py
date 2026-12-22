@@ -288,7 +288,7 @@ def test_a_long_name_cuts_in_its_own_box_at_every_width_and_scale(tmp_path, lang
 
 # J-VIEW: the screens the anchor check runs at, as CSS px at each Windows scale, one so low that every box scrolls, and one so tall
 # that List's end card is on screen from its last word
-ANCHOR_SIZES = [(1366, 768, 1.0), (911, 512, 1.5), (683, 384, 2.0), (1280, 420, 1.0), (1920, 1080, 1.0)]
+ANCHOR_SIZES = [(1366, 768, 1.0), (911, 512, 1.5), (683, 384, 2.0), (1280, 420, 1.0), (1920, 1200, 1.0)]
 
 
 @needs_edge

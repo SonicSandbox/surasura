@@ -1682,7 +1682,7 @@ const END_T = new Map();                               // an end card on screen 
 const D14_MS = 1000;
 function drawList() {
   const st = $("stage"), i = S.ep;
-  if (!epReady(i)) { setHtml(st, `<div class="sk">Opening ${esc(epTitle(i))}…</div>`); loadEp(i).then(() => { resetSeqEp(i); drawList(); toWord(true); }); return; }
+  if (!epReady(i)) { setHtml(st, `<div class="sk">Opening ${esc(epTitle(i))}…</div>`); loadEp(i).then(() => { resetSeqEp(i); if (S.list && S.ep === i) { drawList(); toWord(true); } }); return; }
   const s = seq(i) || [];
   RC.drawList = (RC.drawList || 0) + 1;
   let h = `<div class="lv"><div class="meta"><span class="ml" data-tip="${esc(epTitle(i))}">${kindIcon(EPS[i][5], gemOf(i))} ${esc(epTitle(i))}</span> · ${s.length} words</div>`;
@@ -1701,7 +1701,7 @@ function watchListEnd() {                              // D14: its end on screen
   listObs = new IntersectionObserver((ents) => {
     for (const en of ents) {
       const i = Number(en.target.dataset.ep);
-      if (en.isIntersecting && !BROUGHT) { if (!END_T.has(i)) END_T.set(i, setTimeout(() => { END_T.delete(i); prestudied(i, "end"); }, D14_MS)); }
+      if (en.isIntersecting && !BROUGHT) { if (!END_T.has(i)) END_T.set(i, setTimeout(() => { END_T.delete(i); if (S.list && S.ep === i) prestudied(i, "end"); }, D14_MS)); }
       else { clearTimeout(END_T.get(i)); END_T.delete(i); }     // a fly-past doesn't count: its second starts again
     }
   }, { root: $("stage"), threshold: 0.6 });
@@ -1724,10 +1724,11 @@ function moved() {                                    // he moves List himself: 
   if (listObs) for (const el of document.querySelectorAll("#stage .lend")) { listObs.unobserve(el); listObs.observe(el); }
 }
 function toWord(brought) {
-  if (brought) BROUGHT = S.wi > 0 && S.wi < (seq(S.ep) || []).length; else moved();
+  if (!brought) moved();
   const st = $("stage"), el = S.list && S.wi > 0 ? st.querySelector(`.lc[data-k="${S.wi}"]`) || st.querySelector(".lend") : null;
   if (el) st.scrollTop += el.getBoundingClientRect().top - st.getBoundingClientRect().top; else st.scrollTop = 0;   // (this box alone: scrollIntoView moved a low window's whole page too)
   OWN_TOP = st.scrollTop; OWN_WI = S.wi;
+  if (brought) BROUGHT = OWN_TOP > 0;                  // (a list that fits whole is all on screen: nothing was brought)
 }
 function listScrolled() {
   if (!S.list || $("stage").scrollTop === OWN_TOP && S.wi === OWN_WI) return;

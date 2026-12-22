@@ -2890,6 +2890,7 @@ def _mine(steps, ledger, lang, job, record=True):
         began = _clock()
         try:
             got = _mine_batch(steps, ledger, lang, job, picked, todo, attempt)
+            _beside_suspended(steps, ledger, lang, job, picked, todo, attempt, got)
             # Haya-LD: each batch's length in the log (a startup's timeline had Connect's start and nothing after)
             log.info("Connect: job %s batch %s: %d words in %.1f s, %d made", jid, attempt, len(todo),
                      _clock() - began, sum(o.get("outcome") == "made" for o in got.get("outcomes") or ()))
@@ -3260,6 +3261,32 @@ def _browser_clips(steps, ledger, lang, job, picked, record=True):
         raise _Finished("skipped")
     ledger.set_state(jid, "mining", picked=picked)
     return picked
+
+
+def _beside_suspended(steps, ledger, lang, job, picked, todo, attempt, got):
+    """PRESS-POWER: a word Anki Miner refused as a `duplicate` only because of a card the learner put away (suspended, no
+    flag: a bad sentence, `swap.put_away`) gets its new card beside that one, which stays as it is — `got`'s outcome for
+    it turned `made`. Never beside a card in reviews, nor on the put-away card's own line (`Steps.suspended_twin`).
+    A word cut from another episode, or from a clip of Ukai's, stays refused. A wait (you review, Anki closed) leaves
+    the word unsettled: the batch is recorded, then it waits (`then`)."""
+    twin = getattr(steps, "suspended_twin", None)
+    if twin is None or got.get("stopped") or got.get("paused") or picked.get("clips"):
+        return
+    for n, word in enumerate(w for w in todo if _row(got, w) == "duplicate" and w.get("from") is None):
+        row = next(o for o in got["outcomes"] if (o["word"], o["reading"]) == (word["word"], word["reading"]))
+        try:
+            old = twin(lang, word, row)
+            done = steps.swap_new_card(lang, job, _part_read(steps, lang, job, picked), [word], f"{attempt}-s{n + 1}",
+                                       ledger, {"old_note": old}) if old is not None else None
+        except Wait as w:
+            row["outcome"] = "not_attempted"
+            got["then"] = got.get("then") or w
+            return
+        except (Needs, Skip):
+            return                              # an Anki Miner with no `render`: refused, as before
+        if done is not None and not done.get("doubt"):
+            got["outcomes"] = _merge(got["outcomes"], done["outcomes"], ("duplicate",))
+            log.info("Connect: job %s: a new card beside note %s, which you suspended", job["id"], old)
 
 
 def _mine_batch(steps, ledger, lang, job, picked, todo, attempt):
@@ -6342,6 +6369,32 @@ class Steps:
         outcome = dict(_unsure(word), outcome="made", note_id=int(said), mined_form=word["word"])
         return {"outcomes": [outcome], "app": None, "doubt": False, "deck": getattr(mapping, "deck", None),
                 "in_place": True}
+
+    def suspended_twin(self, lang, word, row):
+        """PRESS-POWER: the note that made Anki Miner call `word` a duplicate (`row`: its outcome, the names it was sent
+        by), when every note holding it is one the learner put away (`swap.put_away`) -> the newest one's id; None when
+        any of them is in reviews, flagged or Surasura's own suspend, when one holds this very line, or none is found."""
+        from app import anki_connect
+        from app.connect import sentences, swap
+        mapping = getattr(self, "_mapping", None)
+        names = sorted({n for n in (word["word"], word.get("orth"), row.get("mined_form"), *(row.get("statuses") or ()))
+                        if n})
+        if mapping is None or not mapping.word:
+            return None
+        esc = anki_connect.escape_query
+        anki = swap.AnkiSwap(self.url)
+        try:
+            ids = anki.find_notes(f'"note:{esc(mapping.note_type)}" (' + " OR ".join(
+                f'"{esc(mapping.word)}:{esc(n)}"' for n in names) + ")")
+            infos = [n for n in (anki.notes(ids) if ids else ()) or () if isinstance(n, dict) and n.get("noteId")]
+            if not infos or not all(swap.put_away(anki, info, self.loaded) for info in infos):
+                return None
+        except anki_connect.AnkiError as e:
+            raise _anki_wait(self.url, "mining", e) from None
+        lines = [s for s in map(swap._sentence_of, infos) if s]
+        if lines and sentences.same_line(word.get("line_text") or "", lines):
+            return None
+        return max(int(info["noteId"]) for info in infos)
 
     def swap_new_card(self, lang, job, picked, words, attempt, ledger, row):
         """AM-FIX: a simple swap's new card whose old card is of the note type Connect's cards are made in — Anki Miner's

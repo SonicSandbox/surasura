@@ -50,7 +50,7 @@ ROWS_OF = {
     # UKAI-SETUP: *Add Ukai to your browser* first, as its stones go (In Chrome → Pair → Lines arrive)
     "ukai": ("ukai_setup", "ukai") + tuple(T.UKAI_ROWS) + ("ukai_short_watch_minutes", "ukai_watch_first"),
     "piyo": ("practice_ai", "practice_keep_rounds", "piyo_phone", "piyo_phone_link",
-             "piyo_phone_packs"),
+             "piyo_phone_claude"),
     "card_order": ("enable_junban", "junban_scope", "junban_phrases", "junban_off_list", "junban_later_flag",
                    "junban_later_suspend", "junban_auto_reorder", "junban_auto_actions", "put_back"),
     "ai_voice": ("ai_audio",),

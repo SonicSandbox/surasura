@@ -15,7 +15,7 @@ from app import practice_rounds as pr
 from app.piyo_phone import days, packs, prepare, rules, voices
 
 NOW = datetime(2026, 11, 21, 20, 0, 0)
-ON = {"piyo_phone": True, "piyo_phone_packs": True}
+ON = {"piyo_phone": True, "piyo_phone_claude": True}
 ROUND = {"kind": "cloze", "title": "Dagens ord", "items": [
     {"type": "cloze", "word": "飲む", "line": "毎朝コーヒーを{}。", "accepted": ["飲む", "のむ"], "audio": "audio/c1.mp3"}]}
 GOOD = {"pack.json": {"rounds": [ROUND]}, "voice.json": {"c1": "毎朝コーヒーを飲む。"}}
@@ -218,7 +218,7 @@ def test_what_is_missing_is_said_before_anything_starts(made, monkeypatch):
     for ask in (lambda: p.preview(1, ""), lambda: p.start(1, ""), lambda: p.start_now({"kind": "reading"})):
         with pytest.raises(ValueError, match="Install the voice"):
             ask()
-    for off in ({}, {"piyo_phone": True}, {"piyo_phone_packs": True}):
+    for off in ({}, {"piyo_phone": True}, {"piyo_phone_claude": True}):
         with pytest.raises(ValueError, match="Turn on"):
             prepare.Prepare(lambda: off, program=["x"]).preview(1, "")
     monkeypatch.setattr(prepare.claude_run, "find", lambda: None)

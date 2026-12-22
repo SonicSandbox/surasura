@@ -32,7 +32,6 @@ MINUTES_A_DAY = 5                   # about how long a day takes, as the phone s
 WHY_CHARS = 200
 UNDERWAY = ("waiting", "writing", "voices")
 AUDIO_MOST = 20 * 1024 * 1024       # the phone's own caps (formats.md), with packs.JSON_MOST and packs.PACK_MOST
-OFF = "Turn on Make packs with Claude Code in Surasura's settings on the PC."
 STOPPED = "Surasura stopped before this day was made."
 
 log = logging.getLogger(__name__)
@@ -136,7 +135,7 @@ class Prepare:
     def _ready(self):
         """ValueError with the first thing missing for making a pack."""
         settings = self._settings()
-        why = OFF if not piyo_phone.makes_packs(settings) else \
+        why = piyo_phone.OFF if not piyo_phone.uses_claude(settings) else \
             claude_run.MISSING if not (self._program or claude_run.find()) else voices.why_not(settings)
         if why:
             raise ValueError(why)

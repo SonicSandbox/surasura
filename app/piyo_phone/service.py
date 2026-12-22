@@ -8,7 +8,7 @@ import threading
 
 from app import piyo_phone
 from app.piyo_phone import link as linking
-from app.piyo_phone import prepare, server
+from app.piyo_phone import live, prepare, server, tutor
 
 HOST = "0.0.0.0"
 
@@ -32,7 +32,7 @@ class Phone:
         self._host, self._where = host or HOST, where
         self._lock = threading.RLock()
         self._link = self._server = self._fault = None
-        self._prepare = prepare.Prepare(settings)
+        self._prepare, self._live, self._tutor = prepare.Prepare(settings), live.Live(settings), tutor.Tutor(settings)
         self._closed = False
 
     def link(self):
@@ -46,8 +46,10 @@ class Phone:
 
     def follow(self):
         """Listening or not, as the switch says now. A listener that can't start is a fault to show, never raised."""
-        if not piyo_phone.makes_packs(self._settings()):
-            self._prepare.stop()                # (outside the lock: a line being read aloud is finished first)
+        if not piyo_phone.uses_claude(self._settings()):
+            self._tutor.stop()                  # (outside the lock: a line being read aloud is finished first)
+            self._live.stop()
+            self._prepare.stop()
         with self._lock:
             wanted = not self._closed and piyo_phone.wanted(self._settings())
             if wanted == (self._server is not None):
@@ -56,7 +58,7 @@ class Phone:
                 try:
                     self._server = server.Server(self.link(), host=self._host, ports=server.PORTS,
                                                  settings=self._settings, on_call=self._on_call,
-                                                 prepare=self._prepare).start()
+                                                 prepare=self._prepare, live=self._live, tutor=self._tutor).start()
                     self._fault = None
                 except Exception as e:
                     log.exception("the phone's listener didn't start")
@@ -73,7 +75,9 @@ class Phone:
             listening.stop()
 
     def close(self):
-        """At quit: stopped, with the packs being made, and never started again."""
+        """At quit: stopped, with all it runs, and never started again."""
+        self._tutor.close()
+        self._live.close()
         self._prepare.close()
         with self._lock:
             self._closed = True

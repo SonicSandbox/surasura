@@ -14,6 +14,7 @@ from datetime import date
 import pytest
 
 from app import practice_rounds as pr
+from app.piyo_phone import Refused
 from app.piyo_phone import link as linking
 from app.piyo_phone import days, packs, server
 from tests.test_piyo_phone_packs import _pack
@@ -104,7 +105,8 @@ def test_an_unlinked_phone_sending_all_its_rounds_hears_that_it_is_unlinked(pc, 
 
 
 @pytest.mark.parametrize("method,path", [("POST", "/v0/prepare"), ("GET", "/v0/prepare/preview?days=3"),
-                                         ("POST", "/v0/live"), ("POST", "/v0/tutor"), ("GET", "/v0/pack/unknown"),
+                                         ("POST", "/v0/live"), ("POST", "/v0/live/ab/end"), ("GET", "/v0/live/audio/l1.mp3"),
+                                         ("POST", "/v0/tutor"), ("GET", "/v0/pack/unknown"),
                                          ("GET", "/v0/pack/..%2f..%2fsettings"), ("GET", "/v0/pack/../../x")])
 def test_what_this_surasura_cannot_do_yet_answers_404(pc, link, token, method, path):
     assert _call(pc, link, method, path, token, b"{}" if method == "POST" else None)[0] == 404
@@ -315,3 +317,41 @@ def test_only_a_linked_phone_has_packs_made(pc, link):
                          ("POST", "/v0/prepare/ab12/retry")):
         assert _call(pc, link, method, path, "not-a-token", {} if method == "POST" else None)[0] == 401
     assert prepare.asked == []
+
+
+def test_a_live_round_and_the_tutor_are_asked_and_a_refusal_reaches_the_phone_in_words(pc, link, token, tmp_path):
+    voice = tmp_path / "l1.mp3"
+    voice.write_bytes(b"mp3")
+
+    class Live:
+        def start(self, asked):
+            if asked.get("kind") != "chat":
+                raise Refused(503, 'Say "it" so')
+            return {"session": "ab", "messages": []}
+
+        def say(self, session, text):
+            return {"session": session, "messages": [{"text": text, "audio": None}]} if session == "ab" else None
+
+        def end(self, session):
+            return {"session": session, "messages": [], "ended": True} if session == "ab" else None
+
+        def audio(self, name):
+            return {"l1": str(voice), "l2": str(voice) + "x"}.get(name)
+
+    class Tutor:
+        def ask(self, asked):
+            return {"text": asked["user"], "checked": True}
+    pc.live, pc.tutor = Live(), Tutor()
+
+    def ask(method, path, body=None):
+        return _call(pc, link, method, path, token, body)
+    assert ask("POST", "/v0/live", {"kind": "chat"}) == (200, {"session": "ab", "messages": []})
+    assert ask("POST", "/v0/live", {"kind": "x"}) == (503, {"error": "Say it so"})
+    assert ask("POST", "/v0/live/ab", {"text": "雨だ"})[1]["messages"] == [{"text": "雨だ", "audio": None}]
+    assert ask("POST", "/v0/live/ab/end", b"") == ask("POST", "/v0/live/ab/end", b"{}")
+    assert ask("POST", "/v0/live/ff", {"text": "x"})[0] == ask("POST", "/v0/live/ff/end", b"")[0] == 404
+    assert ask("GET", "/v0/live/audio/l1.mp3") == (200, b"mp3")
+    assert ask("GET", "/v0/live/audio/l2.mp3")[0] == ask("GET", "/v0/live/audio/l3.mp3")[0] == 404
+    assert ask("POST", "/v0/tutor", {"user": "なぜ"}) == (200, {"text": "なぜ", "checked": True})
+    assert _call(pc, link, "POST", "/v0/tutor", None, {"user": "x"})[0] == 401
+    assert not any("ab" in line.split(": ", 1)[1] or "雨" in line for line in pc.said)

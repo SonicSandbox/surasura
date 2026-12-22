@@ -35,7 +35,8 @@ Items, by "type":
 (other conjugations that fit, kana and kanji spellings, synonyms that keep the meaning); "parts": [[the word as \
 written, its reading in hiragana]], for the blank only, never the rest of the line; "hint"; "translation"; "audio" = \
 the full line. Use the round's cloze_lines, and write your own line for a word in no_line. When the line leaves a \
-verb's ending outside the blank, move the ending into the blank.
+verb's ending outside the blank, move the ending into the blank. The learner must be able to tell which form is \
+wanted: when the line would take several (past or not, plain or polite), write your own line, one that settles it.
 - "dictation": "word"; "text": one short, casual sentence with the word; "parts": every word of the text in order, \
 each [as written, its reading in hiragana] (a particle alone: ["は"]); "translation"; "audio" = the text.
 - "choice": "word": "Q1", "Q2", ...; "prompt"; "choices": 3 of them; "answer": the right one's index from 0; \
@@ -136,3 +137,33 @@ def asked(day):
 
 def fix_prompt(problems):
     return "Surasura can't use the files yet. Fix these in pack.json or voice.json, then stop:\n" + "\n".join(problems)
+
+
+# --- a round played live, and the tutor --------------------------------------------------------------------------------- #
+ROLES = ("friend", "coworker", "boss", "customer", "senpai", "kohai", "shopkeeper", "teacher", "child")
+LIVE_KINDS = ("reading", "chat", "quiz", "produce", "recognize", "cloze", "write", "workout", "review")
+
+
+def live_prompt(spec):
+    """The first turn of a live round. ValueError for one Surasura can't play so."""
+    kind, source, words, role = (spec.get(k) for k in ("kind", "source", "words", "role"))
+    source, words = source or "known", 5 if words is None else words
+    if kind not in LIVE_KINDS or source not in SOURCES or role is not None and role not in ROLES \
+            or not isinstance(words, int) or isinstance(words, bool) or not 1 <= words <= WORDS_MOST:
+        raise ValueError(f"Surasura can't play that round. Choose 1 to {WORDS_MOST} words.")
+    start = f'surasura_practice_start(kind="{kind}", source="{source}", words={words}, language="ja"' + (
+        f', role="{role}")' if role else ")")
+    return (f"The learner is practising live from the Piyo phone app, through this PC. Start the round with {start} and "
+            f"follow the rules it returns, one turn at a time: each of your replies goes to the phone as it is, and the "
+            f"learner's answers come back as the next message. Write one line per message the learner should see, plain "
+            f"text, no markdown, Japanese and explanations on separate lines: Surasura reads each Japanese line aloud "
+            f"for the phone itself. Ask nothing about settings. You have Surasura's tools and no others.")
+
+
+LIVE_CLOSE = ("The learner has finished on the phone. Call surasura_save_round once for each of these rounds and for no "
+              "other: {rounds}. Give it every result and note not saved yet, a summary, and done=true. Then stop; reply with one word.")
+
+TUTOR = ("Before you answer, put every {language} word and line of your answer through surasura_check_text (mode chat, "
+         "language \"{code}\"), each line or word in a call of its own, all in one go, and rewrite what fails; what stands in the question itself needs no check. "
+         "Surasura refuses an answer with {language} it hasn't checked. Use the tools for nothing else. Answer with the "
+         "reply alone: no preamble, and for a JSON reply the JSON only.")

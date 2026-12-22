@@ -35,7 +35,8 @@ def test_a_turn_reads_the_prompt_in_its_folder_and_gives_the_session_and_the_las
         say(type="system", session_id="s-1")
         say(type="result", session_id="s-1", result="Done.\\nBye", is_error=False)
         """)
-    assert run.turn("冒険 を", folder, seconds=30) == claude_run.Answer("s-1", "Done. Bye", False, False, False)
+    answer = run.turn("冒険 を", folder, seconds=30)
+    assert answer == claude_run.Answer("s-1", "Done. Bye", False, False, False, "Done.\nBye")
     assert open(os.path.join(folder, "pack.json"), encoding="utf-8").read() == "冒険 を"
 
 
@@ -123,6 +124,43 @@ def test_it_is_told_what_it_may_do_and_no_key_goes_with_it(folder, monkeypatch):
     assert os.listdir(folder) == []                             # (nothing of ours where it reads and writes)
     claude_run.clean(folder)
     assert os.listdir(os.path.dirname(folder)) == [os.path.basename(folder)]
+
+
+def test_a_run_without_files_gets_none_and_its_own_words_by_file(folder):
+    tutor = claude_run.Profile(("check_text",), system="長い" * 20_000, kept=False, model="claude-haiku-5-5")
+    args = claude_run.arguments(folder, profile=tutor)
+    assert args[args.index("--tools") + 1] == "" and args[args.index("--model") + 1] == "claude-haiku-5-5"
+    assert args[args.index("--allowedTools") + 1] == "mcp__surasura__surasura_check_text"
+    assert "--no-session-persistence" in args and len(" ".join(args)) < 4000
+    assert open(args[args.index("--append-system-prompt-file") + 1], encoding="utf-8").read() == tutor.system
+    claude_run.clean(folder)
+    assert os.listdir(os.path.dirname(folder)) == [os.path.basename(folder)]
+    with pytest.raises(ValueError):
+        claude_run.arguments(folder, profile=tutor._replace(model="--help"))
+
+
+def test_each_tool_used_comes_with_what_it_was_given_and_what_it_told(tmp_path, folder):
+    run = _run(tmp_path, """
+        use = lambda i, name, **given: say(type="assistant", message={"content": [
+            {"type": "text", "text": "x"}, {"type": "tool_use", "id": i, "name": name, "input": given}]})
+        got = lambda i, content: say(type="user", message={"content": [
+            {"type": "tool_result", "tool_use_id": i, "content": content}]})
+        use("1", "mcp__surasura__surasura_check_text", text="雨だ。")
+        use("2", "mcp__surasura__surasura_save_round", round_id="r")
+        got("2", "Surasura couldn't write it")
+        got("1", [{"type": "text", "text": json.dumps({"pass": True})}])
+        use("3", "never answered")
+        say(type="result", session_id="s", result="ok", is_error=False)
+        """)
+    assert run.turn("x", folder, seconds=30).calls == (
+        ("save_round", {"round_id": "r"}, {}), ("check_text", {"text": "雨だ。"}, {"pass": True}))
+
+
+def test_half_a_character_from_a_phone_never_holds_a_turn(tmp_path, folder):
+    run = _run(tmp_path, """
+        say(type="result", session_id="s", result=sys.stdin.buffer.read().decode("utf-8"), is_error=False)
+        """)
+    assert run.turn("a\ud800b", folder, seconds=10).whole == "a?b"
 
 
 def test_no_program_is_said(folder, monkeypatch):

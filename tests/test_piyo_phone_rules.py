@@ -49,3 +49,13 @@ def test_what_is_asked_is_what_the_check_holds_the_rounds_to():
     assert len(kinds["cloze"]) == 8 and len(kinds["produce"]) == rules.PRODUCE_WORDS and kinds["reading"] == []
     assert rules.asked(_day()) == ({"write": []}, [])
     assert rules.asked(rules.now_day({"kind": "listening"}, "2026-11-22")) == ({"dictation": []}, [])
+
+
+def test_a_blank_must_settle_which_form_is_wanted():
+    assert "which form is wanted" in rules.day_prompt(_day(["冒険"]), {})
+
+
+def test_a_live_round_starts_as_the_phone_asked():
+    asked = rules.live_prompt({"kind": "chat", "role": "senpai", "source": "struggling", "words": 7})
+    assert 'surasura_practice_start(kind="chat", source="struggling", words=7, language="ja", role="senpai")' in asked
+    assert 'source="known", words=5, language="ja")' in rules.live_prompt({"kind": "quiz"})

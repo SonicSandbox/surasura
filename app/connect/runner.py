@@ -1094,6 +1094,15 @@ def _swap_look(steps, ledger, lang, store_now):
         log.warning("Connect's swap look didn't go this time (%s)", lang, exc_info=True)
 
 
+def _swap_moved(ledger, job):
+    """ASK-MOVE: a swap's job whose word the learner gave another line, nothing sent to Anki Miner yet -> True: the job
+    is let go (`swap.take_next`) and the look after it asks again from that line."""
+    if job.get("kind") != SWAP:
+        return False
+    from app.connect import swap
+    return swap.take_next(ledger, job)
+
+
 def _spoiler_offer(steps, ledger, lang):
     """SPOILER-SAFE D2: *Spoilers* switched on — the never-studied cards with a sentence from something you haven't
     watched, offered once on *Needs you* (`spoiler_offer.check`: worked out once a switch-on, never raises). A Steps
@@ -1470,6 +1479,9 @@ def _job(steps, ledger, lang, job, store_now, line, out, only_marked=False):
     """One job from where it stands to `done` (or a finished state). Raises Wait / Needs. `only_marked`: *Mine only
     episodes I've pre-studied* on for this pass (`_prestudied_switch`)."""
     jid, item_id = job["id"], job["item_id"]
+    if _swap_moved(ledger, job):            # ASK-MOVE: the learner picked another line for its word since
+        out["dropped"].append(item_id)
+        return
     step = _resume_of(job)
     droppable = step in BEFORE_MINING and not _started(ledger, jid)
     foreign = bool(job.get("store_id") and store_now and job["store_id"] != store_now)
@@ -1542,6 +1554,9 @@ def _job(steps, ledger, lang, job, store_now, line, out, only_marked=False):
                         step = "mining"
                     if step == "mining":
                         _stop_here(steps, ledger, lang, job, step, record)
+                        if _swap_moved(ledger, job):        # (the timing check can take minutes: pressed meanwhile)
+                            out["dropped"].append(item_id)
+                            return
                         _mine(steps, ledger, lang, job, record=record)
                         _drop_online(steps, job)    # Michi-YT: its clips and pictures are made: the video goes now
                         _drop_browser(steps, job)   # Netflix / Disney+: Ukai's clips too (`connect.browser`)
@@ -1740,10 +1755,11 @@ def _line_up(steps, ledger, lang, job, book):
     return got.get("lineup") or None
 
 
-def _queue_sound(ledger, lang, ids):
-    """AUDIO-FILL: a part's new cards noted for Card sound's automatic pass (`card_sound.queue_new`; never raises)."""
+def _queue_sound(ledger, lang, ids, rewritten=()):
+    """AUDIO-FILL: a part's new cards noted for Card sound's automatic pass (`card_sound.queue_new`; never raises);
+    `rewritten`: those a swap rewrote in place (VOICE-CHECK: one it left silent gets the voice before its day)."""
     from app.connect import card_sound
-    card_sound.queue_new(ledger, lang, ids)
+    card_sound.queue_new(ledger, lang, ids, rewritten)
 
 
 def _card_sound(steps, ledger, lang, parked, tried=()):
@@ -3790,7 +3806,7 @@ def _fill(steps, ledger, lang, job):
     if not ids:
         ledger.set_state(jid, "ordering")
         return
-    _queue_sound(ledger, lang, ids)                   # AUDIO-FILL: Card sound's automatic pass looks at them
+    _queue_sound(ledger, lang, ids, _rewritten(ledger, job))     # AUDIO-FILL: Card sound's automatic pass looks at them
     if _circle_paused(steps, "junban"):     # Kantan-G: 順 paused — its cards made, Backfill and the re-order wait
         raise Wait(JUNBAN_PAUSED, look=False, resume="filling")
     wait = _blocked(steps, lang, "filling", asked=bool(job.get("asked_at")))
@@ -5512,7 +5528,12 @@ class Steps:
             raise Needs("no-subtitle", "An episode's subtitle isn't in Surasura's library any more.")
         if not borrow:
             self._pick_context = {}
+        part = None
+        if reading is not None and str(reading).lower().endswith(".epub"):     # CARD-SENT: a part's own documents
+            from app.connect import reading as reading_file
+            part = (reading_file.chapter(self.pairing(lang, job)) or {}).get("hrefs")
         ns = SimpleNamespace(lang=lang, file=subtitle, video=video, reading=reading, words=None, job=str(job["id"]),
+                             part=part,
                              waiting=waiting,       # PRESTUDY-NEW: held while *Mine only … pre-studied* holds the job
                              wait=WAIT_S, made=made, listed=got.listed if got is not None else None,
                              held=self._anki_miner_held(lang),

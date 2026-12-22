@@ -251,6 +251,7 @@ def test_a_queued_green_becomes_one_swap_job_then_made_with_the_pair_and_the_old
     assert (job["kind"], job["item_id"], job["words"], job["state"]) == (SWAP, 7, [key], "queued")
     assert job["asked_at"]                                           # the learner's move: never held by the cap
     assert swap.spec_of(job["id"], lang) == {"word": word, "reading": key[1], "avoid": [old], "line": other,
+                                             "pressed": False,       # (Swap's own choice of line)
                                              "known": True}     # *Same card, new sentence*: sent known or not
     _make_the_job(ledger, row)
     swap.look(Steps(), ledger, lang, anki=anki, files=5)

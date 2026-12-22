@@ -4456,11 +4456,21 @@ class RowsView(QListView):
         if entry[0] not in (HERO, ROW):
             return
         key = entry[1].key
+        top = self.visualRect(index).top()
         self._set_ep("ep_key", None)                 # --- row 28 (AD-1): opened or closed, the keyboard is on its head
         model.open_key = None if model.open_key == key else key
         self._unfolded = (None, NO_IDS)              # --- a8: a row opens with its watched runs folded
         self.relayout()
+        self._hold(index, top)
         self.opened.emit(model.open_key)
+
+    def _hold(self, index, top):
+        """J-VIEW: the pressed row back at `top`, where the hand is: one row is open at a time, so opening one closes the
+        open row above it and everything below went up by its lines. Laid out now, before any paint; at the list's end
+        or start, as near as it scrolls."""
+        self.executeDelayedItemsLayout()
+        bar = self.verticalScrollBar()
+        bar.setValue(bar.value() + self.visualRect(index).top() - top)
 
     # --- a8: an opened row's folds ------------------------------------------------------------------------------- #
     @property

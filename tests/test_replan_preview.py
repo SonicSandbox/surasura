@@ -1,8 +1,8 @@
 """The fast re-plan's preview (app/replan_preview.py; E1.1-fast-replan/04-preview.md, RUNBOOK E3.1.2–E3.1.4).
 
 On a real library (tests/plan_file_cases.py's RP-2 Japanese library: twelve files of real text across NOW, Soon and
-6+ Months), generated once per test with the preview on (so the plan file is written), its library store as the
-Generate left it, and a fake AnkiConnect holding one new card per word of the library's own list (the Junban suite's
+6+ Months), generated once a run and a clean copy per test, with the preview on (so the plan file is written), its
+library store as the Generate left it, and a fake AnkiConnect holding one new card per word of the library's own list (the Junban suite's
 `ModCollection`: real state, every write checked under the 999,999 ceiling). What these tests prove:
 
   - a move in the store → one job → the engine's re-plan → Junban's spaced delta: tomorrow's cards in the first
@@ -68,14 +68,19 @@ def _language(root=None):
         return "ja"
 
 
-def _settings_file(root, language=None, **over):
+def _settings(language, **over):
     # 3.0: the host runs when 順 recorded the (language, deck) pair (its deck save does: W3.5 row 7) — the box is
-    # 2.x's and kept on here only so the 2.x tests read the same. The language stays the library's (`_language`)
-    language = language or _language(root)
+    # 2.x's and kept on here only so the 2.x tests read the same.
     settings = {"junban_replan_preview": True, "junban_deck": DECK, "junban_scope": "deck",
                 "junban_replan_language": language, "junban_replan_deck": DECK,
                 "junban_order": "content", "anki_connect_url": URL, "target_language": language}
     settings.update(over)
+    return settings
+
+
+def _settings_file(root, language=None, **over):
+    # the language stays the library's (`_language`): read before the file is opened to write, which empties it
+    settings = _settings(language or _language(root), **over)
     with open(os.path.join(root, "settings.json"), "w", encoding="utf-8") as f:
         json.dump(settings, f, ensure_ascii=False)
 
@@ -91,21 +96,17 @@ def _generate(root):
 
 
 @pytest.fixture
-def lib(tmp_path, monkeypatch, request):
+def lib(tmp_path_factory, monkeypatch, request):
     """A generated library with the preview on, this test's data root: (root, store). RP-2's Japanese library, or
-    its Chinese twin with `@pytest.mark.parametrize("lib", ["zh"], indirect=True)` (CLAUDE.md: both languages)."""
+    its Chinese twin with `@pytest.mark.parametrize("lib", ["zh"], indirect=True)` (CLAUDE.md: both languages).
+    Generated once a run, each test's its own clean copy (`cases.kept_library`)."""
     language = getattr(request, "param", "ja")
-    root = str(tmp_path / "lib")
-    env = cases.child_env(root)
-    for name in ("SURASURA_TEST_ROOT", "APPDATA", "LOCALAPPDATA"):
-        monkeypatch.setenv(name, env[name])
     monkeypatch.delenv("SURASURA_NO_ANKI_SYNC", raising=False)
     cases.needs_junban()                         # the preview needs Junban (3.0: the plan doesn't)
-    cases.build(root, f"rp2-{language}")
-    _settings_file(root, language)
-    from app.path_utils import ensure_data_setup
-    ensure_data_setup(language)                  # what every window's open makes sure of (the word lists' files)
-    _generate(root)
+    from app import run_args
+    settings = _settings(language)
+    root = cases.kept_library(tmp_path_factory, f"rp2-{language}", monkeypatch, settings,
+                              run_args.analyzer_args(settings, language, headless=True)[1:])
     from app.path_utils import get_data_path, get_user_files_path
     store = library_store.open_store(language, get_data_path(language), get_user_files_path(language))
     assert store is not None, "the Generate left no library store"

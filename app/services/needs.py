@@ -420,6 +420,9 @@ STRINGS = {
     "swapped_why_word": "You'd changed its old card to another word in Anki, so it got a new card.",
     "swapped_why_gone": "Its card was gone from Anki, so it got a new card.",                    # SWAP-KEEP s0
     "swapped_why_no_field": "Its note type has no sentence field, so it got a new card.",         # SWAP-KEEP s0
+    # PRESS-POWER (PROVISIONAL): the whole line — that card was out of reviews before, and Undo leaves it so
+    "swapped_why_put_away": ("You'd suspended its old card: that one stays as it is, and the word got a new card. Undo "
+                             "deletes the new one (a copy is kept)."),
     # CONNECT-KEYS (PROVISIONAL): *Add now*'s own line — the word had no card to flag, suspend or put back
     "swapped_say_add_now": "You asked for a card for this word. Undo deletes it (a copy is kept).",
     # ADDNOW-TITLE (PROVISIONAL): *Add now*'s own title — the card was asked for; its sentence isn't "another"
@@ -603,7 +606,7 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
     seen, answered, hidden = frozenset(seen or ()), frozenset(answered or ()), frozenset(hidden or ())
     rows = tuple(view.rows) if view is not None and view.mode == "store" else ()
     by_id = {e.id: (r, e) for r in rows for e in r.episodes}
-    order = list(dict.fromkeys(_group(r) for r in rows))
+    order = dict.fromkeys(_group(r) for r in rows)
     roots = [r if isinstance(r, Root) else Root(*r) for r in offline_roots or ()]
 
     def offline(rel):
@@ -617,12 +620,20 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
         for e in r.episodes:
             if e.missing and not offline(e.rel_path) and item_key(e.id) not in answered:
                 gone.setdefault(_group(r), []).append((r, e))
-    # no video: Connect's jobs waiting on their video, by show
-    novideo, unplaced = {}, []
+    # no video: Connect's jobs waiting on their video, by show; Finished's and New arrivals' titles too (UX-FLOW 12: an
+    # episode asked for there — Connect drops every other job of theirs — has no other place that asks)
+    novideo, unplaced, beside, waits = {}, [], None, set()
     for job in (connect or {}).get("jobs") or ():
-        if not _waits_on_video(job.get("reason")) or job.get("item") is None:
-            continue
+        if not _waits_on_video(job.get("reason")) or job.get("item") is None or job["item"] in waits:
+            continue                        # (its own job and a press's wait on one video: one episode, PRESS-POWER)
+        waits.add(job["item"])
         hit = by_id.get(job["item"])
+        if hit is None:
+            if beside is None:
+                beside = {e.id: (r, e) for r in _beside_rows(view) for e in getattr(r, "episodes", None) or ()}
+            hit = beside.get(job["item"])
+            if hit is not None:
+                order.setdefault(_group(hit[0]))
         if hit is None:
             unplaced.append(job)
             continue
@@ -640,7 +651,8 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
         if group in gone:
             shows.append(_gone_entry(group, gone[group], seen))
         if group in novideo:
-            shows.append(_video_entry(group, novideo[group], seen, mine_line))
+            shows.append(_video_entry(group, novideo[group], seen, mine_line,
+                                      asked=not any(e.id in by_id for _r, e in novideo[group])))
     shows = [e for e in shows if e.key not in hidden]
     out = []
     if emptied:
@@ -697,7 +709,7 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
     update = _miner_entry(miner_update, rows, seen) if miner_update and cards_on else None    # Connect may run
     if update is not None:
         out.append(update)
-    subs = _no_subs_entry(view, no_subs, seen) if no_subs else None            # Michi-NS: with Connect off too (Q3)
+    subs = _no_subs_entry(view, no_subs, seen, hidden) if no_subs else None            # Michi-NS: with Connect off too (Q3)
     if subs is not None:
         out.append(subs)
     bulk = _bulk(shows)
@@ -949,8 +961,7 @@ def _no_subs_all(view):
     if view is None or view.mode != "store":
         return []
     out, seen = [], set()
-    finished = tuple(r for m in getattr(view, "finished", None) or () for r in getattr(m, "rows", None) or ())
-    for r in tuple(view.rows) + tuple(getattr(view, "arrivals", None) or ()) + finished:
+    for r in tuple(view.rows) + _beside_rows(view):
         for e in getattr(r, "episodes", None) or ():
             if e.id not in seen and getattr(e, "waiting", False) and not e.missing and not view_rows._heard(e):
                 seen.add(e.id)
@@ -958,16 +969,44 @@ def _no_subs_all(view):
     return out
 
 
+def _subs_kind(e):
+    """(the kind an episode's subtitle note says, else None; every finder had a turn for it before)."""
+    said = getattr(e, "subs", None)
+    return (said[0], bool(said[2:3] and said[2] is True)) if isinstance(said, (tuple, list)) and said else (said, False)
+
+
+def subs_key(item_id):
+    """One waiting video's own answer (UX-FLOW 11): *Not now*, *Stop asking* and *seen* are kept for each video the card
+    named, so a video that gets its subtitle never brings the card back — only one not answered yet does."""
+    return f"{NO_SUBS}-item:{item_id}"
+
+
+def own_keys(entry):
+    """The keys an answer or a look at `entry` is kept under: the card's, and each video's (`subs_key`; those of the
+    card's a finder or a make has in hand just now too: empty-handed, they never bring it back) or swap's."""
+    data = entry.data or {}
+    if entry.kind == NO_SUBS:
+        return (entry.key,) + tuple(subs_key(i) for i in data.get("held_ids") or ())
+    return (entry.key,) + (tuple(data.get("rows") or ()) if entry.kind == SWAPPED else ())
+
+
+def waits_read(rows):
+    """What the no-subtitles card reads of `rows` (the window: did another tab's change move it?) -> a set."""
+    return {(e.id, e.subs, e.missing) for r in rows for e in getattr(r, "episodes", None) or ()
+            if getattr(e, "waiting", False)}
+
+
 def no_subs_waiting(view):
     """Michi-NS: the view's waiting videos a way could get a subtitle for -> [(row, episode)] (Current's rows, then New
-    arrivals', then Finished's — FINISHED-VIDEOS —, each once): never an audiobook's own item, a file gone, one being made now, or one Anki Miner already
-    heard no speech in or couldn't open (`no_subs.DONE_NOTES`: offered again once a subtitle file comes)."""
+    arrivals', then Finished's — FINISHED-VIDEOS —, each once): never an audiobook's own item, a file gone, one being
+    made now, one a finder still has its turn for (SUBS-ASK: `no_subs.FINDING`, until the round ends), or one Anki
+    Miner already heard no speech in or couldn't open (`no_subs.DONE_NOTES`: offered again once a subtitle file
+    comes)."""
     from app import no_subs
     out = []
     for r, e in _no_subs_all(view):
-        said = getattr(e, "subs", None)
-        said = said[0] if isinstance(said, tuple) else said
-        if said != no_subs.MAKING and said not in no_subs.DONE_NOTES:
+        said = _subs_kind(e)[0]
+        if said != no_subs.MAKING and said not in no_subs.DONE_NOTES + no_subs.FINDING:
             out.append((r, e))
     return out
 
@@ -988,11 +1027,14 @@ def no_subs_offer(view, settings):
     return {"make": make, "hato": hato} if make or hato else None
 
 
-def _no_subs_entry(view, offer, seen):
+def _no_subs_entry(view, offer, seen, hidden=frozenset()):
     """Michi-NS: ONE card for every video with no subtitle — a line per show (*Frieren (3)*, its own *Make them from
     the audio* while Anki Miner can), *Find them with hato* on the card while hato takes a list and you haven't said
-    yes. Its key holds the videos' ids: a new one brings it back after *Not now* (SPEC §6); *Stop asking* (⋯) ends it."""
-    hits = no_subs_waiting(view)
+    yes. Its key holds the videos' ids: a new one brings it back after *Not now* (SPEC §6), alone (`subs_key`); *Stop
+    asking* (⋯) ends it. A video looked for the first time is no part of the key yet (SUBS-ASK: the card already there
+    never counts again for it); one hato looks for again stays in it."""
+    from app import no_subs
+    hits = [(r, e) for r, e in no_subs_waiting(view) if subs_key(e.id) not in hidden]
     if not hits:
         return None
     shows = {}
@@ -1004,15 +1046,18 @@ def _no_subs_entry(view, offer, seen):
                            actions=("make_from_audio",) if make else ())
                   for g, (r, eps) in shows.items())
     ids = sorted(e.id for _r, e in hits)
-    key = f"{NO_SUBS}:{_digest(sorted(e.id for _r, e in _no_subs_all(view)))}"
+    held = [e.id for _r, e in _no_subs_all(view) if subs_key(e.id) not in hidden and
+            (_subs_kind(e)[0] not in no_subs.FINDING or _subs_kind(e)[1])]
+    key = f"{NO_SUBS}:{_digest(sorted(held))}"
     zh = "_zh" if getattr(view, "language", "ja") == "zh" else ""      # Zh-H: the Chinese card's own sites and yes
     say = STRINGS[f"no_subs_say_both{zh}" if make and offer.get("hato") else "no_subs_say_make" if make else
                   f"no_subs_say_hato{zh}"]
     title = STRINGS["no_subs_title_one"] if len(ids) == 1 else STRINGS["no_subs_title"].format(n=len(ids))
     return Entry(key=key, kind=NO_SUBS, title=title, lines=lines,
-                 actions=(f"find_with_hato{zh}",) if offer.get("hato") else (), unseen=key not in seen, say=say,
+                 actions=(f"find_with_hato{zh}",) if offer.get("hato") else (),
+                 unseen=key not in seen and not all(subs_key(i) in seen for i in ids), say=say,
                  data={"shows": {f"subs:{g}": tuple(e.id for e in eps) for g, (_r, eps) in shows.items()},
-                       "item_ids": tuple(ids)})
+                       "item_ids": tuple(ids), "held_ids": tuple(sorted(held))})
 
 
 def _gone_entry(group, hits, seen):
@@ -1034,17 +1079,25 @@ def _gone_entry(group, hits, seen):
                        "folder": _folder(hits[0][1].rel_path), "group": group})
 
 
-def _video_entry(group, hits, seen, mine_line):
+def _beside_rows(view):
+    """New arrivals' and Finished's rows of a store view (Current's are `view.rows`)."""
+    if view is None or view.mode != "store":
+        return ()
+    return tuple(getattr(view, "arrivals", None) or ()) + tuple(
+        r for m in getattr(view, "finished", None) or () for r in getattr(m, "rows", None) or ())
+
+
+def _video_entry(group, hits, seen, mine_line, asked=False):
     row = hits[0][0]
     word = view_rows.MEDIA_WORD.get(row.media, "video")
     ids = [e.id for _r, e in hits]
     s = view_rows.STRINGS
     if len(hits) == 1:
         title = s["need_title_one"].format(title=row.title, ep=hits[0][1].label, word=word)
-        say = s["need_line_one"].format(line=mine_line, word=word)
+        say = s["need_line_one_asked" if asked else "need_line_one"].format(line=mine_line, word=word)
     else:
         title = s["need_title_n"].format(title=row.title, n=len(hits), unit=_unit(row.media), word=word)
-        say = s["need_line_n"].format(line=mine_line, word=word)
+        say = s["need_line_n_asked" if asked else "need_line_n"].format(line=mine_line, word=word)
     lines = tuple(NeedLine(key=item_key(e.id), text=f"{e.label} · " + s["need_ep"].format(word=word), item_id=e.id,
                            label=e.label, number=e.number, rel_path=e.rel_path,
                            actions=("choose_video",)) for _r, e in hits)
@@ -1801,7 +1854,7 @@ def _swap_why(why):
     s = _swap()
     return {s.HAND_EDITED: "swapped_why_hand", s.NOT_CONNECTS: "swapped_why_not_ours", s.NOT_FITS: "swapped_why_not_fits",
             s.NO_RENDER: "swapped_why_render", s.WORD_EDITED: "swapped_why_word", s.CARD_GONE: "swapped_why_gone",
-            s.NO_SENTENCE_FIELD: "swapped_why_no_field"}.get(why)
+            s.NO_SENTENCE_FIELD: "swapped_why_no_field", s.PUT_AWAY: "swapped_why_put_away"}.get(why)
 
 
 def _swap_entries(connect, seen, answered=frozenset()):
@@ -1829,6 +1882,8 @@ def _swap_entries(connect, seen, answered=frozenset()):
             if made.get("by") == _swap().BY_ADD_NOW:    # *Add now* (CONNECT-KEYS): no old card taken; a ⇄ it became says why
                 title = STRINGS["swapped_title_add_now"].format(word=word)                   # ADDNOW-TITLE
                 say = STRINGS[why or "swapped_say_add_now"]
+            elif why == "swapped_why_put_away":
+                say = STRINGS[why]
             else:
                 say = (STRINGS[why] + " " if why else "") + STRINGS[
                     "swapped_say_journey" if made.get("by") == _swap().BY_JOURNEY else "swapped_say"]
@@ -2076,7 +2131,8 @@ def prune(language, view, offline_roots=None, connect=None, asks=None, lines=Non
     judged = ({"item", "gone", "files", "library"} | ({"offline"} if offline_roots is not None else set()) |
               ({"video", "gap", KNOWN_OFFER, GREEN_OFFER, SPOILER_OFFER, "anki"} if connect is not None else set()) |
               ({"ask"} if asks is not None else set()) |
-              ({"folder"} if gone_folders is not None else set())) if store else set()
+              ({"folder"} if gone_folders is not None else set()) |
+              (set() if getattr(view, "cached", False) else {f"{NO_SUBS}-item"})) if store else set()
     if lines is not None:
         judged.add("line")
     roots = [r if isinstance(r, Root) else Root(*r) for r in offline_roots or ()]
@@ -2085,6 +2141,8 @@ def prune(language, view, offline_roots=None, connect=None, asks=None, lines=Non
         present = set(lines or ())
         if store:
             present |= {item_key(e.id) for r in view.rows for e in r.episodes if e.missing}
+            present |= {subs_key(e.id) for r in tuple(view.rows) + _beside_rows(view)
+                        for e in getattr(r, "episodes", None) or () if getattr(e, "waiting", False)}
             present |= {e.key for e in entries(view, connect=connect, offline_roots=roots, asks=asks or (),
                                               answered=frozenset(data["answered"]), settled=True)}   # K1's card too
             present |= {_offline_entry(r, {}, frozenset()).key for r in roots}          # answered ones too
@@ -2157,8 +2215,8 @@ def keep_to_library(language, library):
     """(IK-10; a worker's call, before the gather's reads.) The seen file's answers are one library's — `library`, its
     store id (`LibraryReader.store_id`). A file naming none takes it as its own, every answer kept (an older file, the
     first gather). One naming another library (a reinstall, *Start fresh*: a new store id, its item ids from 1 again)
-    lets go of that library's *Stop asking* and *Not now* and of every answer keyed by a file's id (`item:`, which
-    names another file now); a line's or a step's answer stays. `library` None (not read yet): nothing judged. Nothing
+    lets go of that library's *Stop asking* and *Not now* and of every answer keyed by a file's id (`item:`, `subs_key`:
+    it names another file now); a line's or a step's answer stays. `library` None (not read yet): nothing judged. Nothing
     moved, nothing written (S19). -> how many answers went."""
     if not library:
         return 0
@@ -2174,7 +2232,7 @@ def keep_to_library(language, library):
             gone = len(data["stopped"]) + len(data["later"])
             data["stopped"], data["later"] = [], {}
             for f in ("seen", "answered"):
-                kept = [k for k in data[f] if not k.startswith("item:")]
+                kept = [k for k in data[f] if not k.startswith(("item:", f"{NO_SUBS}-item:"))]
                 gone += len(data[f]) - len(kept)
                 data[f] = kept
         data["library"] = library
@@ -2186,7 +2244,7 @@ def mark_all_seen(language, entries_, connect_path=None):
     """Every unseen entry shown, marked seen where it lives: the store's here, Connect's through `status.mark_seen`
     (failures are the status service's own: `StatusService.mark_seen`). A worker's call -> (here, Connect's)."""
     mine = [k for e in entries_ if e.unseen and e.kind not in (FAILURE,) and not (e.data or {}).get("connect")
-            for k in (e.key, *(((e.data or {}).get("rows") or ()) if e.kind == SWAPPED else ()))]   # (2): each row
+            for k in own_keys(e)]                                                  # (2): each row, each video
     theirs = [i for e in entries_ if e.unseen and (e.data or {}).get("connect")
               for i in (e.data.get("need_ids") or (e.data["need_id"],))]      # SWAP-ASK: a folded card's every need
     n_connect = 0

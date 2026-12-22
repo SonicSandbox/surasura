@@ -146,10 +146,11 @@ def build(record, language, now=None):
     need_says = {n.get("say") for n in rec.get("needs") or () if n.get("say") and n.get("kind") not in FAULT_KINDS}
     skipped = set(rec.get("skipped") or ())
     items, mining = {}, set()
-    for job in rec.get("jobs") or ():
+    for job in sorted(rec.get("jobs") or (), key=lambda j: j.get("state") not in book.IN_FLIGHT):
         item_id = job.get("item")
         if item_id is None or item_id in items:
-            continue                        # one stone an item: its first open job (the record's order)
+            continue                        # one stone an item: the job under way (PRESS-POWER: a press's goes before
+            #                                 the episode's own), else its first open one (the record's order)
         reason = job.get("reason") or ""
         if job.get("state") in book.IN_FLIGHT and running:
             kind = MINING

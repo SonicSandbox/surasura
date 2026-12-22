@@ -2066,8 +2066,9 @@ async function pickLine(k, id = curWordId()) {         // ⇄ for a carded word 
   let answered; const turn = new Promise((r) => { answered = r; }); ASK_LAST.set(w[0], turn);
   try {
     if (before) await before;
-    if (ASKS.get(key) === mine) await sendAsk(route, id, w[0], key, mine, { word: w[0], line_id: lid, item: lineItem(src), line: ln[0] }, again);
-  } finally { answered(); if (ASK_LAST.get(w[0]) === turn) ASK_LAST.delete(w[0]); }   // (a newer press took its place: never sent)
+    if (ASKS.get(key) !== mine) mine.refused = true;     // (a newer press took its place: never sent, never a mark to go back to)
+    else await sendAsk(route, id, w[0], key, mine, { word: w[0], line_id: lid, item: lineItem(src), line: ln[0] }, again);
+  } finally { answered(); if (ASK_LAST.get(w[0]) === turn) ASK_LAST.delete(w[0]); }
 }
 const ASK_LAST = new Map();                              // a word -> its newest press, until answered
 /* the toast's Undo: the press taken back while its card isn't made. A moved ask goes back to its line before; a new one goes */

@@ -1581,6 +1581,8 @@ def _finish(ledger, language, row, out, state_of=None, anki=None):
             own = {"kind_why": row.get("kind_why")} if r["id"] == row["id"] else {}
             own["wrote"] = row.get("wrote")             # a twin of an in-place swap (the same card): one write, one Undo
             with ledger.transaction():
+                if r["id"] != row["id"] and _moved_since(ledger, r):
+                    continue                # ASK-MOVE: a line pressed on that ask meanwhile: its own card's, next look
                 later = ledger.conn.execute("SELECT next_line FROM swaps WHERE id = ?", (r["id"],)).fetchone()[0]
                 _update(ledger.conn, r["id"], state=MADE, why=None, new_note=note, job_id=row["job_id"],
                         item_id=row["item_id"], line=row["line"], kind=row.get("kind"), next_line=None, **own)

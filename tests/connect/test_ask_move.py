@@ -267,6 +267,29 @@ def test_a_press_moves_a_review_flags_ask_too_and_its_line_is_marked(ledger, lan
     assert [m[0] for m in _marks(lang)] == [line]
 
 
+@LANGS
+def test_a_press_as_the_words_other_ask_shares_the_card_just_made_is_kept(ledger, lang, monkeypatch):
+    # why: two flags of one word share one card; a line pressed between the two writes was written over and lost
+    word, _old, other = CASES[lang]
+    item = _library(lang)
+    monkeypatch.setattr(swap, "word_state", lambda *a, **k: None)
+    first, second = (swap.make_card(lang, word, ledger=ledger, wake=False, by=swap.BY_SWAP, ref=ref, line_id=at)["id"]
+                     for ref, at in (("e1", _line(lang, item, other)[0]), ("e2", None)))
+    _look(ledger, lang)
+    row, line = _row(ledger, first), _third(lang, item)[0]
+    assert (row["state"], _row(ledger, second)["state"]) == (swap.QUEUED, swap.ASKED)
+    _make_the_job(ledger, row, note=950)
+    pressed = []
+
+    def made(language, ref, note):
+        if not pressed:                                             # the first ask is made, the second not written yet
+            pressed.append(_press("card/make", lang, word, line)["id"])
+    monkeypatch.setattr(swap, "_queue_made", made)
+    swap._finish(ledger, lang, row, {"made": 0, "dropped": 0, "waits": 0}, anki=Anki())
+    assert pressed == [second]
+    assert (_row(ledger, second)["state"], _row(ledger, second)["line_id"]) == (swap.ASKED, line)
+
+
 def test_an_ask_with_no_line_of_its_own_never_moves_the_one_the_learner_chose(ledger, monkeypatch):
     # why: the JLPT page's ⛏ asks for a card from any line (no line id): the chosen sentence stays
     word, _old, other = CASES["ja"]

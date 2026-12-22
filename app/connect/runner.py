@@ -6220,12 +6220,10 @@ class Steps:
             from app.connect import lineup
             # LONGSENT-FIX (C2): a word whose sentence is within *Never longer than* but whose spoken unit runs past
             # it goes as the book (Anki Miner cuts it to the sentence; no sentence audio)
-            groups, rest = lineup.split(words, lined, cap=verbs._sentence_length(self._settings(lang))[2])
             # RR-48HWFH: each file's words with a copy of its subtitle holding only their lines (Anki Miner parses the
             # whole subtitle it is handed: a one-file audiobook's is the whole book's), one folder a file
-            lines = os.path.join(self.run_dir(job), "lines")
-            groups = {(video, lineup.lines_only(srt, ws, os.path.join(lines, str(n)))): ws
-                      for n, ((video, srt), ws) in enumerate(groups.items(), 1)}
+            groups, rest = lineup.cut(words, lined, os.path.join(self.run_dir(job), "lines"),
+                                      cap=verbs._sentence_length(self._settings(lang))[2])
         runs = [dict(picked, video=video, subtitle=srt, reading=None, offset=0.0, _words=ws)
                 for (video, srt), ws in groups.items()]
         if rest:
@@ -6322,14 +6320,14 @@ class Steps:
         lined = picked.get("lineup") if picked.get("reading") else None
         if lined:
             # SWAP-BOOK: a book lined up with its audiobook — its word placed there is cut from the audio, as `mine`
-            # cuts it (`lineup.split`, its file's lines alone); not placed, it renders on the book's line
+            # cuts it (`lineup.cut`, its file's lines alone); not placed, it renders on the book's line
             from app.cli import verbs
             from app.connect import lineup
-            groups, _rest = lineup.split(words, lined, cap=verbs._sentence_length(self._settings(lang))[2])
+            groups, _rest = lineup.cut(words, lined, os.path.join(run_dir, "lines"),
+                                       cap=verbs._sentence_length(self._settings(lang))[2])
             if groups:
                 (audio, srt), words = next(iter(groups.items()))
-                picked = dict(picked, reading=None, video=audio, offset=0.0,
-                              subtitle=lineup.lines_only(srt, words, os.path.join(run_dir, "lines", "1")))
+                picked = dict(picked, reading=None, video=audio, offset=0.0, subtitle=srt)
         try:
             got = anki_miner.render_line(miner, lang, _tag(job), picked.get("video"), picked.get("subtitle"), words,
                                          mapping, self.loaded.get("connect_anki_miner_profile") or "Surasura", run_dir,

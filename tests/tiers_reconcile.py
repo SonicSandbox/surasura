@@ -41,26 +41,24 @@ def _made_at():
     return rel, func
 
 
-@contextlib.contextmanager
-def counting():
-    """While it lasts, each Thread made records where; each start of one made at an undeclared app site is a
-    violation. Put back as it was after, however it ends. Inside another (the conftest's, around every test): the
-    same count, never a second."""
-    if _depth[0]:
-        yield
-        return
+def _install():
+    """The count's two wrappers put on the class, once a process, and left there: they count only while `counting`
+    lasts. Taken off after each test they came back: a test that patches `Thread.start` keeps the wrapper it found as
+    the one to put back, and its undo runs after the count's end — one more wrapper each time (train 160, GitHub's
+    core 1/8: one start, two violations)."""
     # The one real class, kept: a test may put a fake in its name (`monkeypatch.setattr(threading, "Thread", Now)`)
-    # and undo it only after this ends — written back through the name, the real start would land on the fake
+    # and undo it only after the count ends — patched through the name, the wrapper would land on the fake
     # (HIER-DECLARE s2: GitHub's run, test_connect_session_window's `Now`, test_telemetry_url's `_Inline`)
     cls = _THREAD
     init, start = cls.__init__, cls.start
 
     def made(self, *args, **kwargs):
         init(self, *args, **kwargs)
-        self._surasura_made_at = _made_at()
+        if _depth[0]:
+            self._surasura_made_at = _made_at()
 
     def started(self):
-        site = getattr(self, "_surasura_made_at", None)
+        site = getattr(self, "_surasura_made_at", None) if _depth[0] else None
         if site is not None and site[1].endswith(".__init__") and (site[0], site[1][:-9]) in LISTED:
             site = None                             # (a class of Thread's: the scan names its class)
         if site is not None and not hasattr(self, "surasura_dispatch") and site not in LISTED \
@@ -71,9 +69,17 @@ def counting():
         return start(self)
 
     cls.__init__, cls.start = made, started
+
+
+_install()
+
+
+@contextlib.contextmanager
+def counting():
+    """While it lasts, each Thread made records where; each start of one made at an undeclared app site is a
+    violation. Inside another (the conftest's, around every test): the same count, never a second."""
     _depth[0] += 1
     try:
         yield
     finally:
         _depth[0] -= 1
-        cls.__init__, cls.start = init, start

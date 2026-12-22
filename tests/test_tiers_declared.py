@@ -358,6 +358,28 @@ def test_a_fake_put_in_threads_name_while_the_count_runs_keeps_its_own_start(mon
     assert ran == [1]
 
 
+def test_a_start_patched_while_the_count_runs_never_leaves_a_second_count_on_the_class(strict, monkeypatch):
+    """(train 160, GitHub's core 1/8) A test that patches `threading.Thread.start` itself (the store switch's burst, the
+    jobs bar's quit) keeps the count's own start as the one to put back, and puts it back after the count has ended:
+    a count taken off the class each time was left on it, under the next one (one start, two violations)."""
+    from tests import tiers_reconcile
+    before = threading.Thread.start
+    monkeypatch.setattr(tiers_reconcile, "_depth", [0])          # (as the conftest's own count: the outermost)
+    with pytest.MonkeyPatch.context() as mp:
+        with tiers_reconcile.counting():
+            real = threading.Thread.start
+            mp.setattr(threading.Thread, "start", lambda thread: real(thread))     # undone after the count ends
+    assert threading.Thread.start is before
+    code = compile("import threading\ndef sneaky():\n    t = threading.Thread(target=lambda: None)\n    t.start()\n"
+                   "    t.join()\n", os.path.join(tier_sites.ROOT, "app", "sneaky_fixture.py"), "exec")
+    space = {}
+    exec(code, space)
+    with tiers_reconcile.counting():
+        space["sneaky"]()
+    space["sneaky"]()                                            # (no count running: nothing kept)
+    assert [v[1] for v in window_idle.take_violations()] == ["app/sneaky_fixture.py:sneaky"]
+
+
 # --- the review's rows (s1: its three lenses) ------------------------------------------------------------------- #
 def test_two_starters_raising_in_one_schedule_still_start_the_third(strict):
     """(i, review F1) The first failed start's `_end` runs the next schedule, which raises for the second: kept, and

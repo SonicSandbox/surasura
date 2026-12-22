@@ -13,10 +13,9 @@ import kotlin.random.Random
 
 /**
  * One item of a round beside the day's own, made from what [pack] holds. With a [kind] it decides: right first time
- * the word has earned it. [step] of [steps] on the way to a word never right yet; [again]: asked once more after a miss.
+ * the word has earned it. A [filler] only stands between two questions about the same word.
  */
-data class BonusTask(val item: Item, val pack: Pack, val word: String, val kind: String?, val step: Int = 1, val steps: Int = 1,
-                     val again: Boolean = false)
+data class BonusTask(val item: Item, val pack: Pack, val word: String, val kind: String?, val filler: Boolean = false)
 
 /** What a bonus round would hold: how many [words], how many of them never right yet, and about how long. */
 data class Offer(val tasks: List<BonusTask>, val words: Int, val dark: Int) {
@@ -29,30 +28,64 @@ object Bonus {
     const val RECALL = "recall"
     const val CHOOSE = "choose"
 
-    /** The next bonus round for [stars], the weakest words first; null when every star is full or nothing is left to ask. */
-    fun offer(pack: Pack, stars: List<Star>): Offer? {
-        val chosen = stars.filter { it.level < Star.FULL }.sortedBy { it.level }
-            .mapNotNull { star -> tasks(pack, star).takeIf { it.isNotEmpty() }?.let { star to it } }.take(WORDS)
-        if (chosen.isEmpty()) return null
-        return Offer(chosen.flatMap { it.second }, chosen.size, chosen.count { !it.first.lit })
+    /** How many other questions stand between two about the same word: an answer just seen is no answer. */
+    const val GAP = 2
+
+    /** The next bonus round for [stars], the weakest words; null when every star is full or nothing is left to ask. */
+    fun offer(pack: Pack, stars: List<Star>, random: Random = Random.Default): Offer? {
+        val weak = stars.filter { it.level < Star.FULL }.shuffled(random).sortedBy { it.level }
+            .filter { tasks(pack, it, emptySet(), random).isNotEmpty() }.take(WORDS)
+        if (weak.isEmpty()) return null
+        val asked = weak.map { it.word }.toSet()
+        return Offer(mixed(weak.map { tasks(pack, it, asked, random) }, asked, emptyList(), random), weak.size, weak.count { !it.lit })
     }
 
-    private fun tasks(pack: Pack, star: Star): List<BonusTask> {
+    private fun tasks(pack: Pack, star: Star, asked: Set<String>, random: Random): List<BonusTask> {
         val had = star.kinds + star.extra
-        if (!star.lit) return ladder(pack, star.word, decides = true)
+        if (!star.lit) return ladder(pack, star.word, asked, random, decides = true)
         val ways = listOf(cloze(pack, star.word)?.let { "cloze" to it }, dictation(pack, star.word)?.let { "dictation" to it },
-            recall(pack, star.word)?.let { RECALL to it }, choose(pack, star.word)?.let { CHOOSE to it })
+            recall(pack, star.word)?.let { RECALL to it }, choose(pack, star.word, asked, random)?.let { CHOOSE to it })
         val (kind, item) = ways.filterNotNull().firstOrNull { it.first !in had } ?: return emptyList()
         return listOf(BonusTask(item, pack, star.word, kind))
     }
 
-    /** From easy to hard: hear and see the word, choose it, write it. */
-    fun ladder(pack: Pack, word: String, decides: Boolean): List<BonusTask> {
-        val write = cloze(pack, word)?.let { "cloze" to it } ?: dictation(pack, word)?.let { "dictation" to it } ?: return emptyList()
-        val items = listOfNotNull(look(pack, word), choose(pack, word), write.second)
-        return items.mapIndexed { i, item ->
-            BonusTask(item, pack, word, write.first.takeIf { decides && i == items.lastIndex }, i + 1, items.size)
+    /** From easy to hard: tell the word by ear, by its meaning, then write it. Nothing shows it before it is asked for. */
+    fun ladder(pack: Pack, word: String, asked: Set<String>, random: Random, decides: Boolean): List<BonusTask> {
+        val dictation = dictation(pack, word)
+        val write = cloze(pack, word)?.let { "cloze" to it } ?: dictation?.let { "dictation" to it } ?: return emptyList()
+        val items = listOfNotNull(hear(pack, word, asked, random) ?: dictation.takeIf { it != write.second }, mean(pack, word, asked, random), write.second)
+        return items.mapIndexed { i, item -> BonusTask(item, pack, word, write.first.takeIf { decides && i == items.lastIndex }) }
+    }
+
+    /**
+     * [groups] (each one word's tasks, in their order) mixed at random, never two of a word within [GAP] of each other:
+     * where the round's own words don't reach, the day's others fill in. [before]: the words asked just before.
+     */
+    fun mixed(groups: List<List<BonusTask>>, asked: Set<String>, before: List<String>, random: Random): List<BonusTask> {
+        val waiting = groups.filter { it.isNotEmpty() }.map { it.toMutableList() }.toMutableList()
+        val names = groups.flatten().map { it.word }.toSet()
+        val fillers = groups.flatten().map { it.pack }.distinct().flatMap { p -> DayWords.of(p).map { p to it } }
+            .filter { it.second !in names }.shuffled(random).sortedBy { it.second in asked }
+            .map { (p, word) -> listOfNotNull(cloze(p, word), dictation(p, word)).shuffled(random).map { BonusTask(it, p, word, null, filler = true) } }
+            .let { both -> both.mapNotNull { it.getOrNull(0) } + both.mapNotNull { it.getOrNull(1) } }.toMutableList()
+        val mixed = mutableListOf<BonusTask>()
+        while (waiting.isNotEmpty()) {
+            val near = (before + mixed.map { it.word }).takeLast(GAP)
+            val free = waiting.filter { it.first().word !in near }
+            val most = free.maxOfOrNull { it.size }
+            val filler = fillers.firstOrNull { it.word !in near }
+            if (most == null && filler != null) {
+                fillers -= filler
+                mixed += filler
+                continue
+            }
+            // the longest first, or its tasks would be left alone at the end
+            val group = if (most != null) free.filter { it.size == most }.random(random)
+                else waiting.maxBy { g -> near.asReversed().indexOf(g.first().word) }
+            mixed += group.removeAt(0)
+            if (group.isEmpty()) waiting -= group
         }
+        return mixed
     }
 
     fun cloze(pack: Pack, word: String): Item.Cloze? = items(pack).filterIsInstance<Item.Cloze>().firstOrNull { it.word == word }
@@ -61,13 +94,6 @@ object Bonus {
 
     private fun items(pack: Pack) = pack.rounds.flatMap { it.items }
 
-    private fun look(pack: Pack, word: String): Item.Look? {
-        val cloze = cloze(pack, word)
-        val reading = cloze?.takeIf { it.answer == word }?.let(Sky::kana)
-        dictation(pack, word)?.let { return Item.Look(word, it.text, it.audio, reading, cloze?.hint ?: it.hint, it.translation, NONE) }
-        return cloze?.let { Item.Look(word, it.before + it.answer + it.after, it.audio, reading, it.hint, it.translation, NONE) }
-    }
-
     /** The word from its meaning alone; only where the blank asks for the word as it is learned. */
     private fun recall(pack: Pack, word: String): Item.Cloze? =
         cloze(pack, word)?.takeIf { it.hint != null && it.answer == word }?.let {
@@ -75,25 +101,45 @@ object Bonus {
             it.copy(line = Item.BLANK, accepted = listOfNotNull(word, Sky.kana(it)), translation = null, labels = NONE)
         }
 
+    /** Its line read aloud, the word left out: which one was it? */
+    private fun hear(pack: Pack, word: String, asked: Set<String>, random: Random): Item.Choice? {
+        val line = dictation(pack, word)?.takeIf { word in it.text } ?: return null
+        val wrong = others(pack, word, asked, random) { it } ?: return null
+        return choice(word, line.text.replace(word, BLANK), line.audio, word, wrong, line.audio, null, line.translation, random)
+    }
+
+    /** Which word means this? */
+    private fun mean(pack: Pack, word: String, asked: Set<String>, random: Random): Item.Choice? {
+        val cloze = cloze(pack, word)
+        val hint = cloze?.hint ?: return choose(pack, word, asked, random)
+        val wrong = others(pack, word, asked, random) { it } ?: return null
+        return choice(word, hint, null, word, wrong, null, null, null, random)
+    }
+
     /** The word among two others of its day, in the dictation's line when it stands there as it is, else in the fill-in's. */
-    private fun choose(pack: Pack, word: String): Item.Choice? {
+    private fun choose(pack: Pack, word: String, asked: Set<String>, random: Random): Item.Choice? {
         val cloze = cloze(pack, word)
         val heard = dictation(pack, word)?.takeIf { word in it.text }
         val answer = if (heard != null) word else cloze?.answer ?: return null
-        val prompt = heard?.text?.replaceFirst(word, GAP) ?: cloze?.line?.replace(Item.BLANK, GAP) ?: return null
-        val fits = cloze?.accepted.orEmpty().map(Answer::normalise) + Answer.normalise(answer)
-        val others = DayWords.of(pack).filter { it != word }
-            .mapNotNull { if (heard != null) it else cloze(pack, it)?.answer }
-            .distinct().filter { Answer.normalise(it) !in fits }
-        val random = Random(word.hashCode())
-        val wrong = others.shuffled(random).take(2)
-        if (wrong.isEmpty()) return null
-        val choices = (wrong + answer).shuffled(random)
-        return Item.Choice(word, prompt, null, choices, choices.indexOf(answer), null, heard?.audio ?: cloze?.audio, cloze?.hint,
-            heard?.translation ?: cloze?.translation, NONE)
+        val prompt = heard?.text?.replace(word, BLANK) ?: cloze?.line?.replace(Item.BLANK, BLANK) ?: return null
+        val wrong = others(pack, word, asked, random) { if (heard != null) it else cloze(pack, it)?.answer } ?: return null
+        return choice(word, prompt, null, answer, wrong, heard?.audio ?: cloze?.audio, cloze?.hint, heard?.translation ?: cloze?.translation, random)
     }
 
-    private const val GAP = "＿＿＿"
+    private fun choice(word: String, prompt: String, promptAudio: String?, answer: String, wrong: List<String>, audio: String?, hint: String?,
+                       translation: String?, random: Random): Item.Choice {
+        val choices = (wrong + answer).shuffled(random)
+        return Item.Choice(word, prompt, promptAudio, choices, choices.indexOf(answer), null, audio, hint, translation, NONE)
+    }
+
+    /** Two wrong choices for [word], [form]ed alike: first words the round doesn't ask for, which a choice would give away. */
+    private fun others(pack: Pack, word: String, asked: Set<String>, random: Random, form: (String) -> String?): List<String>? {
+        val fits = (cloze(pack, word)?.accepted.orEmpty() + listOfNotNull(word, cloze(pack, word)?.answer)).map(Answer::normalise)
+        return DayWords.of(pack).filter { it != word }.shuffled(random).sortedBy { it in asked }.mapNotNull(form).distinct()
+            .filter { Answer.normalise(it) !in fits }.take(2).ifEmpty { null }
+    }
+
+    private const val BLANK = "＿＿＿"
     private val NONE = Labels()
 }
 
@@ -103,7 +149,7 @@ data class Carry(val left: List<Pair<Pack, String>>, val done: Int, val yesterda
     val tasks: List<BonusTask> get() = left.map { (pack, word) ->
         val cloze = Bonus.cloze(pack, word)
         BonusTask(cloze ?: Bonus.dictation(pack, word)!!, pack, word, if (cloze != null) "cloze" else "dictation")
-    }
+    }.shuffled()
 
     companion object {
         /** How many days a word comes back, and the most words in one. */
@@ -140,19 +186,22 @@ data class Carry(val left: List<Pair<Pack, String>>, val done: Int, val yesterda
 }
 
 /**
- * A round of [BonusTask]s being played: a [RoundPlay] that grows. In a bonus round a word missed is asked once more at
- * the end; with [carry] a word missed is gone through step by step there, and waits for the next day.
+ * A round of [BonusTask]s being played: a [RoundPlay] that grows. What was missed is asked again after the rest, mixed
+ * anew and never right after its answer was shown: once more in a bonus round; with [carry] step by step, to wait for
+ * the next day.
  */
-class BonusPlay(title: String, tasks: List<BonusTask>, val carry: Boolean, now: () -> String? = { null }) {
+class BonusPlay(title: String, tasks: List<BonusTask>, val carry: Boolean, private val random: Random = Random.Default, now: () -> String? = { null }) {
     /** A word decided: whether it was right first time. */
     data class Outcome(val task: BonusTask, val right: Boolean)
 
     private val _tasks = tasks.toMutableList()
     private val decided = mutableListOf<Outcome>()
+    private val missed = mutableListOf<BonusTask>()
+    private var again = false
     private var settled = -1
     val play = RoundPlay(Round("bonus", "bonus", title, null, null, tasks.map { it.item }), now)
     val task: BonusTask get() = _tasks[play.index]
-    val words: Int = tasks.map { it.word }.distinct().size
+    val words: Int = tasks.filter { it.kind != null }.map { it.word }.distinct().size
     /** Words right first time so far. */
     val won: Int get() = decided.filter { it.right }.map { it.task.word }.distinct().size
 
@@ -161,17 +210,24 @@ class BonusPlay(title: String, tasks: List<BonusTask>, val carry: Boolean, now: 
         if (play.step != RoundPlay.Step.SHOWN || settled == play.index) return null
         settled = play.index
         val done = task
-        if (done.kind == null) return null
         val last = play.results.last()
         val first = if (last.attempt == 1) last else play.results[play.results.size - 2]
         val item = done.item
         // a dictation is about its word here too, as for its star
         val right = first.ok || item is Item.Dictation && Answer.holds(first.missed.orEmpty(), item.word, item.parts)
-        if (!right) (if (carry) Bonus.ladder(done.pack, done.word, decides = false)
-            else if (done.again) emptyList() else listOf(done.copy(again = true, step = 1, steps = 1))).forEach {
-            _tasks += it
-            play.append(it.item)
+        if (!right && !done.filler && !again) missed += done
+        if (play.isLast && !again && missed.isNotEmpty()) askAgain()
+        return if (done.kind == null) null else Outcome(done, right).also { decided += it }
+    }
+
+    private fun askAgain() {
+        again = true
+        val asked = _tasks.map { it.word }.toSet()
+        val groups = if (carry) missed.map { Bonus.ladder(it.pack, it.word, asked, random, decides = false) }
+            else missed.groupBy { it.word }.values.toList()
+        for (next in Bonus.mixed(groups, asked, _tasks.map { it.word }, random)) {
+            _tasks += next
+            play.append(next.item)
         }
-        return Outcome(done, right).also { decided += it }
     }
 }

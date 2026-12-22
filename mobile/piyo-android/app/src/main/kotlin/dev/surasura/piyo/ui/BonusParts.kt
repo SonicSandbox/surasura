@@ -4,7 +4,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,9 +33,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.surasura.piyo.R
-import dev.surasura.piyo.pack.Item
 import dev.surasura.piyo.play.BonusPlay
-import dev.surasura.piyo.play.BonusTask
 import dev.surasura.piyo.play.Offer
 
 /** "Light the last 2 stars", or "Make 6 stars brighter" once every word is lit. */
@@ -72,40 +69,9 @@ private fun BonusStar(lit: Boolean) {
     }
 }
 
-/** Where the word is on its way from heard to written; nothing for a word asked only once. */
-@Composable
-fun BonusSteps(task: BonusTask) {
-    if (task.steps < 2) return
-    val names = if (task.steps == 3) listOf(R.string.bonus_hear, R.string.bonus_choose, R.string.bonus_write)
-        else listOf(R.string.bonus_hear, R.string.bonus_write)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        names.forEachIndexed { i, name ->
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(Modifier.fillMaxWidth().height(3.dp).background(if (i < task.step) PiyoTokens.warn else PiyoTokens.lineHi, BUTTON_SHAPE))
-                Text(stringResource(name), color = if (i + 1 == task.step) PiyoTokens.ink else PiyoTokens.inkDim, fontSize = 13.sp)
-            }
-        }
-    }
-}
-
-/** A word to hear and see before it is asked for: large, with its reading, its line and what it means. */
-@Composable
-fun LookItem(item: Item.Look, onPlay: (String?) -> Unit) {
-    Slab {
-        Text(item.word, color = PiyoTokens.ink, fontSize = 34.sp, lineHeight = 42.sp, fontWeight = FontWeight.Bold)
-        item.reading?.let { Text(it, color = PiyoTokens.accent, fontSize = 18.sp) }
-        item.hint?.let { Text(it, color = PiyoTokens.inkDim, fontSize = 16.sp, lineHeight = 23.sp) }
-    }
-    Slab {
-        Text(item.text, color = PiyoTokens.ink, fontSize = 22.sp, lineHeight = 34.sp)
-        if (item.audio != null) PiyoButton(stringResource(R.string.replay), { onPlay(item.audio) }, Modifier.fillMaxWidth())
-        item.translation?.let { Text(it, color = PiyoTokens.inkDim, fontSize = 15.sp, lineHeight = 22.sp) }
-    }
-}
-
 /** The end of a round beside the day's own: how many words made it, and the way back. */
 @Composable
-fun BonusEnd(bonus: BonusPlay, onClose: () -> Unit) {
+fun BonusEnd(bonus: BonusPlay, onAgain: () -> Unit, onClose: () -> Unit) {
     val all = bonus.won == bonus.words
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -120,7 +86,9 @@ fun BonusEnd(bonus: BonusPlay, onClose: () -> Unit) {
                 if (!all) Text(stringResource(if (bonus.carry) R.string.carry_rest else R.string.bonus_rest), color = PiyoTokens.inkDim,
                     fontSize = 15.sp, lineHeight = 22.sp, textAlign = TextAlign.Start)
                 Spacer(Modifier.height(4.dp))
-                PiyoButton(stringResource(if (bonus.carry) R.string.sky_back else R.string.today_see_sky), onClose, Modifier.fillMaxWidth(), main = true)
+                val again = !all && !bonus.carry
+                if (again) PiyoButton(stringResource(R.string.bonus_again), onAgain, Modifier.fillMaxWidth(), main = true, ring = PiyoTokens.warn)
+                PiyoButton(stringResource(if (bonus.carry) R.string.sky_back else R.string.today_see_sky), onClose, Modifier.fillMaxWidth(), main = !again)
             }
         }
         if (all) Confetti()

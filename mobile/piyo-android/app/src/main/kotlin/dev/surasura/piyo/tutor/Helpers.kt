@@ -26,7 +26,7 @@ object Helpers {
     fun shown(item: Item, step: Step, rightInTheEnd: Boolean, typed: String?, ready: Boolean,
               awaitingMark: Boolean = false): Set<String> {
         // a free answer still waiting for its mark: asking Why? would stop the tutor that is judging it
-        if (!ready || awaitingMark || item is Item.Scene || item is Item.Look) return emptySet()
+        if (!ready || awaitingMark || item is Item.Scene) return emptySet()
         return when (step) {
             Step.ASKING -> emptySet()
             Step.RETRY -> if (item.hint != null) setOf(HINT) else emptySet()

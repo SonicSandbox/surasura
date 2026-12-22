@@ -75,10 +75,10 @@ import dev.surasura.piyo.play.SecondHint
 fun RoundScreen(now: AppViewModel.Playing, language: String, view: RoundPlay.View, kept: Boolean?, cheering: Cheering,
                 onChoose: (Int) -> Unit, onType: (String) -> Unit, onSaid: () -> Unit, onTryAgain: () -> Unit, onNext: () -> Unit,
                 onPlay: (String?) -> Unit, onClose: () -> Unit, onFree: (String) -> Unit, onMark: (Boolean) -> Unit,
-                tutor: TutorHelp? = null) {
+                tutor: TutorHelp? = null, /** Another bonus round, right after this one. */ onAgain: () -> Unit = {}) {
     Buzz(cheering.cheer, cheering.count)
     CompositionLocalProvider(LocalCheering provides cheering) {
-        RoundBody(now, language, view, kept, Actions(onChoose, onType, onSaid, onTryAgain, onNext, onPlay, onClose, onFree, onMark), tutor)
+        RoundBody(now, language, view, kept, Actions(onChoose, onType, onSaid, onTryAgain, onNext, onPlay, onClose, onFree, onMark, onAgain), tutor)
     }
 }
 
@@ -93,7 +93,7 @@ private val LocalCheering = compositionLocalOf { Cheering(null, 0, emptyList()) 
 
 private class Actions(val onChoose: (Int) -> Unit, val onType: (String) -> Unit, val onSaid: () -> Unit, val onTryAgain: () -> Unit,
                       val onNext: () -> Unit, val onPlay: (String?) -> Unit, val onClose: () -> Unit,
-                      val onFree: (String) -> Unit, val onMark: (Boolean) -> Unit)
+                      val onFree: (String) -> Unit, val onMark: (Boolean) -> Unit, val onAgain: () -> Unit)
 
 @Composable
 private fun RoundBody(now: AppViewModel.Playing, language: String, view: RoundPlay.View, kept: Boolean?, actions: Actions,
@@ -122,7 +122,7 @@ private fun RoundBody(now: AppViewModel.Playing, language: String, view: RoundPl
                 color = PiyoTokens.inkDim, fontSize = 14.sp,
             )
         }
-        if (view.finished && now.bonus != null) return@Column BonusEnd(now.bonus, onClose)
+        if (view.finished && now.bonus != null) return@Column BonusEnd(now.bonus, actions.onAgain, onClose)
         if (view.finished) {
             RoundEnd(view, round.items.size, round.kind == "scene", kept, LocalCheering.current.badges, onClose)
             return@Column
@@ -147,7 +147,6 @@ private fun RoundBody(now: AppViewModel.Playing, language: String, view: RoundPl
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             if (story != null) PiyoButton(stringResource(R.string.read_story), { reading = true })
-            now.bonus?.let { BonusSteps(it.task) }
             if (now.practiceOnly) StateWord(stringResource(if (now.bonus != null) R.string.bonus_practice else R.string.practice_only), PiyoTokens.inkDim)
             val who = round.speaker?.let { it.name ?: it.role }
             when {
@@ -171,7 +170,6 @@ private fun RoundBody(now: AppViewModel.Playing, language: String, view: RoundPl
                         is Item.Dictation -> TypedItem(item, shown, language, actions.onType, onPlay)
                         is Item.Scene -> SceneItem(item, shown, who, actions.onSaid, onPlay)
                         is Item.Free -> FreeItem(item, shown, language, actions.onFree, onPlay)
-                        is Item.Look -> LookItem(item, onPlay)
                     }
                 }
             }
@@ -333,7 +331,7 @@ private fun TypedItem(item: Item, play: RoundPlay.View, language: String, onType
                 }
             }
         }
-        is Item.Choice, is Item.Scene, is Item.Free, is Item.Look -> Unit
+        is Item.Choice, is Item.Scene, is Item.Free -> Unit
     }
     Verdict(play)
     HintWell(item, play)

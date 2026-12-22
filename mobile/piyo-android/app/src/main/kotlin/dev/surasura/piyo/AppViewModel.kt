@@ -365,14 +365,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** The bonus round under the sky; it leads back there. */
     fun startBonus() {
         val tasks = offer?.tasks ?: return
-        beginExtra(BonusPlay(getApplication<Application>().getString(R.string.bonus_title), tasks, carry = false, ::now))
+        beginExtra(BonusPlay(getApplication<Application>().getString(R.string.bonus_title), tasks, carry = false, now = ::now))
+    }
+
+    /** Once more with the words still missed: straight from the end of a bonus round into the next. */
+    fun bonusAgain() {
+        leaveRound()
+        startBonus()
     }
 
     /** The words of the last days. */
     fun startCarry() {
         val words = carry?.takeIf { it.left.isNotEmpty() } ?: return
         beginExtra(BonusPlay(getApplication<Application>().getString(if (words.yesterday) R.string.carry_yesterday else R.string.carry_earlier),
-            words.tasks, carry = true, ::now))
+            words.tasks, carry = true, now = ::now))
     }
 
     private fun beginExtra(bonus: BonusPlay) {
@@ -979,7 +985,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 is Item.Choice -> item.exampleAudio
                 is Item.Cloze -> item.audio
                 is Item.Free -> item.audio
-                is Item.Dictation, is Item.Scene, is Item.Look -> null
+                is Item.Dictation, is Item.Scene -> null
             } ?: return
             // The line plays once the cheer has rung out.
             delayed?.cancel()
@@ -997,7 +1003,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             is Item.Choice -> playAudio(item.promptAudio)
             is Item.Dictation -> playAudio(item.audio)
             is Item.Scene -> playAudio(item.audio)
-            is Item.Look -> playAudio(item.audio)
             else -> Unit
         }
     }

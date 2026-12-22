@@ -1,5 +1,6 @@
 package dev.surasura.piyo.play
 
+import dev.surasura.piyo.pack.DayWords
 import dev.surasura.piyo.pack.Item
 import dev.surasura.piyo.pack.Labels
 import dev.surasura.piyo.pack.Pack
@@ -19,6 +20,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.time.LocalDate
+import kotlin.random.Random
 
 class BonusTest {
     @get:Rule val folder = TemporaryFolder()
@@ -39,19 +41,40 @@ class BonusTest {
 
     private fun win(pack: Pack, extra: Extra, task: BonusTask) = extra.copy(lights = extra.lights + Light(pack.id, task.word, task.kind!!, ""))
 
+    /** The word's own answer is never up just before it is asked for, whatever the shuffle, also when only one word is left. */
     @Test
-    fun aDarkWordIsHeardChosenAndWritten() {
+    fun aDarkWordIsHeardChosenAndWrittenWithOthersBetween() {
+        val pack = pack(words = words + listOf("約束", "秘密", "将来"))
+        val full = DayWords.of(pack).map { Star(it, null, null, listOf("cloze", "dictation", "produce"), true, 0f, 0f) }
+        repeat(50) { seed ->
+            for (dark in listOf(listOf("樽"), listOf("樽", "危険"), DayWords.of(pack))) {
+                val offer = Bonus.offer(pack, full.map { if (it.word in dark) it.copy(kinds = emptyList()) else it }, Random(seed))!!
+                assertEquals(minOf(dark.size, Bonus.WORDS), offer.dark)
+                for (word in offer.tasks.filter { it.kind != null }.map { it.word }) {
+                    val at = offer.tasks.indices.filter { offer.tasks[it].word == word }
+                    assertEquals(3, at.size)
+                    assertTrue("$seed $at", at.zipWithNext().all { (a, b) -> b - a > Bonus.GAP })
+                    val (hear, mean, write) = at.map { offer.tasks[it] }
+                    assertEquals("audio/d.mp3", (hear.item as Item.Choice).promptAudio)
+                    assertEquals("about it", (mean.item as Item.Choice).prompt)
+                    assertEquals("cloze", write.kind)
+                    for (choice in listOf(hear.item, mean.item)) {
+                        assertEquals(word, choice.choices[choice.answer])
+                        assertFalse(word in choice.prompt || word in choice.hint.orEmpty())
+                    }
+                }
+            }
+        }
+    }
+
+    /** A wrong choice doesn't give away another word the round will ask for, while the day has others. */
+    @Test
+    fun theWrongChoicesAreWordsTheRoundDoesNotAskFor() {
         val pack = pack()
-        val offer = Bonus.offer(pack, Sky.of(pack, listOf(played(pack, "cloze", words - "樽"), played(pack, "dictation", words - "樽"))))!!
-        assertEquals(1, offer.dark)
-        assertEquals("樽", offer.tasks.first().word)
-        assertTrue(offer.tasks[0].item is Item.Look)
-        val choice = offer.tasks[1].item as Item.Choice
-        assertEquals("樽", choice.choices[choice.answer])
-        assertEquals(3, choice.choices.distinct().size)
-        assertFalse("樽" in choice.prompt)
-        assertEquals(listOf(null, null, "cloze"), offer.tasks.take(3).map { it.kind })
-        assertEquals(listOf(1, 2, 3), offer.tasks.take(3).map { it.step })
+        val stars = listOf(Star("樽", null, null, emptyList(), true, 0f, 0f), Star("危険", null, null, listOf("cloze", "dictation"), true, 0f, 0f))
+        val choices = Bonus.offer(pack, stars, Random(1))!!.tasks.mapNotNull { it.item as? Item.Choice }
+        assertEquals(2, choices.size)
+        choices.forEach { assertEquals(setOf("樽", "冒険", "準備"), it.choices.toSet()) }
     }
 
     /** The button stays until every star is full, and it always gets there, whatever the pack holds. */
@@ -124,37 +147,50 @@ class BonusTest {
 
     private fun BonusPlay.answer(right: Boolean) {
         when (val item = play.item) {
-            is Item.Look -> Unit
             is Item.Choice -> { if (!right) play.choose((item.answer + 1) % item.choices.size); play.choose(item.answer) }
             else -> { if (!right) play.type("ちがう"); play.type((item as? Item.Cloze)?.answer ?: (item as Item.Dictation).text) }
         }
     }
 
-    @Test
-    fun aWordMissedIsAskedOnceMoreAtTheEnd() {
-        val pack = pack()
-        val full = Star("樽", null, null, listOf("dictation"), true, 0f, 0f)
-        val bonus = BonusPlay("", Bonus.offer(pack, listOf(full, full.copy(word = "危険")))!!.tasks, carry = false)
-        bonus.answer(false)
-        assertEquals(false, bonus.settle()!!.right)
-        assertNull(bonus.settle())                                  // once an item
-        bonus.play.next()
-        bonus.answer(true)
-        assertEquals(true, bonus.settle()!!.right)
-        bonus.play.next()
-        assertTrue(bonus.task.again)
-        bonus.answer(true)
-        assertEquals("樽", bonus.settle()!!.task.word)
-        bonus.play.next()
-        assertTrue(bonus.play.finished)
-        assertEquals(2 to 2, bonus.won to bonus.words)
+    private fun BonusPlay.next(right: Boolean): BonusPlay.Outcome? {
+        answer(right)
+        return settle().also { assertNull(settle()); play.next() }         // once an item
     }
 
     @Test
-    fun twoMissesEndIt() {
-        val bonus = BonusPlay("", Bonus.offer(pack(), listOf(Star("樽", null, null, listOf("dictation"), true, 0f, 0f)))!!.tasks, carry = false)
-        repeat(2) { bonus.answer(false); bonus.settle(); bonus.play.next() }
+    fun aWordMissedIsAskedAgainLaterNotRightAfterItsAnswer() {
+        val pack = pack()
+        val full = Star("樽", null, null, listOf("dictation"), true, 0f, 0f)
+        val bonus = BonusPlay("", Bonus.offer(pack, listOf(full), Random(1))!!.tasks, carry = false, random = Random(1))
+        assertEquals(false, bonus.next(false)!!.right)
+        repeat(Bonus.GAP) {
+            assertTrue(bonus.task.filler && bonus.task.word != "樽")
+            assertNull(bonus.next(it == 0))                             // a filler missed is not asked again
+        }
+        assertEquals("樽", bonus.task.word)
+        assertEquals(true, bonus.next(true)!!.right)
         assertTrue(bonus.play.finished)
+        assertEquals(1 to 1, bonus.won to bonus.words)
+    }
+
+    @Test
+    fun aWordMissedNextToLastStillWaits() {
+        val pack = pack()
+        val full = Star("樽", null, null, listOf("dictation"), true, 0f, 0f)
+        val bonus = BonusPlay("", Bonus.offer(pack, listOf(full, full.copy(word = "危険")), Random(1))!!.tasks, carry = false)
+        val missed = bonus.task.word
+        bonus.next(false)
+        bonus.next(true)
+        assertTrue(bonus.task.filler)
+        bonus.next(true)
+        assertEquals(missed, bonus.task.word)
+    }
+
+    @Test
+    fun missedTwiceItWaitsForAnotherRound() {
+        val bonus = BonusPlay("", Bonus.offer(pack(), listOf(Star("樽", null, null, listOf("dictation"), true, 0f, 0f)))!!.tasks, carry = false)
+        while (!bonus.play.finished) bonus.next(false)
+        assertEquals(2 + Bonus.GAP, bonus.play.round.items.size)
         assertEquals(0, bonus.won)
     }
 
@@ -190,16 +226,15 @@ class BonusTest {
         val pack = pack()
         val carry = Carry.of(listOf(pack), listOf(played(pack, "cloze", words - "樽")), Extra(), null, today)!!
         val play = BonusPlay("", carry.tasks, carry = true)
-        play.answer(false)
-        assertEquals(false, play.settle()!!.right)
-        assertEquals(4, play.play.round.items.size)
-        repeat(3) {
-            play.play.next()
-            play.answer(true)
-            assertNull(play.settle())
+        assertEquals(false, play.next(false)!!.right)
+        assertTrue(play.task.filler)
+        val rest = mutableListOf<String>()
+        while (!play.play.finished) {
+            rest += play.task.word
+            assertNull(play.next(true))
         }
-        play.play.next()
-        assertTrue(play.play.finished)
+        assertEquals(3, rest.count { it == "樽" })
+        assertTrue(rest.zipWithNext().none { it.first == it.second })
         assertEquals(0, play.won)
     }
 

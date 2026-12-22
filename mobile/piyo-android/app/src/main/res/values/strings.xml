@@ -245,9 +245,7 @@
     <string name="bonus_title">Bonus round</string>
     <string name="bonus_practice">Practice only, your scores stay as they are</string>
     <string name="bonus_recall">Write the word from its meaning.</string>
-    <string name="bonus_hear">Hear</string>
-    <string name="bonus_choose">Choose</string>
-    <string name="bonus_write">Write</string>
+    <string name="bonus_again">Try again with the ones left</string>
     <plurals name="bonus_light">
         <item quantity="one">Light %d more star</item>
         <item quantity="other">Light %d more stars</item>
@@ -264,7 +262,7 @@
         <item quantity="one">%1$d of %2$d star shines brighter now.</item>
         <item quantity="other">%1$d of %2$d stars shine brighter now.</item>
     </plurals>
-    <string name="bonus_rest">The others wait under your sky for another round.</string>
+    <string name="bonus_rest">The others need another round before they light up.</string>
     <string name="carry_yesterday">From yesterday</string>
     <string name="carry_earlier">From the last days</string>
     <plurals name="carry_words">

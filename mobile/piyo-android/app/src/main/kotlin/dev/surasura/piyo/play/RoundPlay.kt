@@ -41,7 +41,7 @@ class RoundPlay(round: Round, private val now: () -> String? = { null }) {
 
     var index = 0
         private set
-    var step = opening()
+    var step = Step.ASKING
         private set
     /** Whether the current item ended right (on either try); meaningful when [step] is SHOWN. */
     var rightInTheEnd = false
@@ -103,7 +103,6 @@ class RoundPlay(round: Round, private val now: () -> String? = { null }) {
             is Item.Choice -> error("a choice item takes choose()")
             is Item.Scene -> error("a scene is said, not typed")
             is Item.Free -> error("a free answer takes typeFree()")
-            is Item.Look -> error("nothing is asked here")
         }
         lastTyped = text
         judge(ok, text)
@@ -167,9 +166,6 @@ class RoundPlay(round: Round, private val now: () -> String? = { null }) {
         }
     }
 
-    /** How an item opens: one only looked at has nothing to answer. */
-    private fun opening() = if (round.items.getOrNull(index) is Item.Look) Step.SHOWN else Step.ASKING
-
     /** One more item at the end of the round. */
     fun append(item: Item) {
         check(!finished) { "the round is over" }
@@ -185,7 +181,7 @@ class RoundPlay(round: Round, private val now: () -> String? = { null }) {
             return
         }
         index++
-        step = opening()
+        step = Step.ASKING
         rightInTheEnd = false
         lastChoice = null
         lastTyped = null

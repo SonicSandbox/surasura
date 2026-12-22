@@ -566,6 +566,18 @@ def _schema_ready(conn):
     return True
 
 
+def _figure_text(conn):
+    """The known-words figure's row (`set_cached_known(figure=)`) of a store about to be built again, as stored — the
+    one row a build keeps: it is a count of words, no schema's tokens. None: no row, or no such table."""
+    try:
+        row = conn.execute("SELECT value FROM meta WHERE key='known_figure'").fetchone()
+    except sqlite3.OperationalError as e:
+        if "no such" in str(e).lower():
+            return None
+        raise
+    return row[0] if row else None
+
+
 def _ensure_schema(conn):
     """The schema, built when it is missing or old — inside BEGIN IMMEDIATE, the version looked at again inside the lock:
     two first opens (Generate and the indexer) both read user_version 0, and the second's drops, landing between the
@@ -577,8 +589,11 @@ def _ensure_schema(conn):
         conn.execute("BEGIN IMMEDIATE")
         try:
             if not _schema_ready(conn):
+                figure = _figure_text(conn)
                 for statement in _REBUILD:
                     conn.execute(statement)
+                if figure is not None:      # (the known-words figure's last read: no lower count until the next one)
+                    conn.execute("INSERT INTO meta(key, value) VALUES('known_figure', ?)", (figure,))
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             conn.commit()
         except BaseException:
@@ -3518,11 +3533,12 @@ def read_names_tables(language):
     return _read_meta(language, "names_tables")
 
 
-def read_meta_text(language, key):
+def read_meta_text(language, key, any_schema=False):
     """The text `key` the language's store keeps in its meta table, as written (`Store.set_meta`), read through a
     `mode=ro` connection — None when there is no store, no such value, or a store of another schema: read as not built,
     as `open_reader` reads it (SKEW-READERS; its values are that schema's, and the writer builds it again at its next
-    open). Never writes, never raises."""
+    open) — but for `any_schema`, a value no schema decides (the figure's row, which that build keeps). Never writes,
+    never raises."""
     path = store_path_for(language)
     if not os.path.isfile(path):
         return None
@@ -3530,7 +3546,7 @@ def read_meta_text(language, key):
         from pathlib import Path
         conn = sqlite3.connect(Path(os.path.abspath(path)).as_uri() + "?mode=ro", uri=True, timeout=5.0)
         try:
-            if conn.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+            if not any_schema and conn.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
                 return None
             row = conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
         finally:
@@ -4034,9 +4050,16 @@ def kept_ignored_entries(path, language):
 def known_figure_record(language, known_path):
     """(the record, fresh) of `Store.cached_figure` for the KnownWord.json at `known_path`: its one meta row, read
     through `read_meta_text`'s `mode=ro` connection (writes nothing, makes nothing; no tokenizer — surasura-cli's
-    reading verbs count through it and open every store read only) — or None: no store, a store from before the row,
-    a busy one."""
-    return _figure_row(read_meta_text(language, "known_figure"), lambda: known_signature(known_path))
+    reading verbs count through it and open every store read only), an older schema's too (before the store is built
+    again). A store that can't give it now (busy, set aside as damaged): the last one this process read, not fresh —
+    never a count without its sentence words for a moment. None: no row there, and none read by this process."""
+    store = store_path_for(language)
+    found = _figure_row(read_meta_text(language, "known_figure", any_schema=True), lambda: known_signature(known_path))
+    if found is None:
+        kept = _FIGURE_KEPT.get(store)
+        return (kept, False) if kept is not None else None
+    _FIGURE_KEPT[store] = found[0]
+    return found
 
 
 def _figure_row(raw, file_signature):
@@ -4053,6 +4076,7 @@ def _figure_row(raw, file_signature):
         return None
 
 
+_FIGURE_KEPT = {}       # a token store's path -> the figure's record last read from it (`known_figure_record`)
 _IGNORED_ENTRIES = {}   # KnownWord.json's path -> (its signature, its IGNORED dictForms), for ignored_entries
 # How the analyzer reads a known term beyond the tokenizer and the settings (`known_suffix`): 1 = a sentence's speaker
 # label is no word of it (analyzer ENGINE_REVISION 74). Raised when that reading changes: every known cache reads again.

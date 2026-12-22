@@ -1372,7 +1372,7 @@ function actsPart(w) {
   const m = MARK.get(w[0]) || "", mw = shownWait(MWAIT.get(w[0]));
   const b = (a, label, tipOn, tipOff) => `<button class="btn ${m === a ? "lit " + a + " " + mw : ""}" data-act="${a}" data-tip="${m === a ? tipOn : tipOff}${kt(a)}${m === a && mw === "queued" ? "\n" + waitWord() : ""}">${label} <span class="kc">${esc(keyOf(a))}</span></button>`;
   const route = (w[6] & 8) ? "swap/queue" : "card/make";
-  const pick = SWAP_SHOWN && built(route) ? `<button class="btn" data-act="pick" data-tip="${(w[6] & 8) ? "⇄ Make its card from the chosen sentence instead" : "Add now: make its card from the chosen sentence, first in your order"}${kt("pick")}">⇄ <span class="kc">${esc(keyOf("pick"))}</span></button>` : "";
+  const pick = SWAP_SHOWN && built(route) ? `<button class="btn" data-act="pick" data-tip="${(w[6] & 8) ? "⇄ Make its card from the chosen sentence instead" : "Add now: make its card from the chosen sentence"}${kt("pick")}">⇄ <span class="kc">${esc(keyOf("pick"))}</span></button>` : "";
   const look = lookOn() ? `<a class="ib" href="https://nadeshiko.co/en/search/${encodeURIComponent(w[0])}${lookQuery()}" target="_blank" rel="noopener noreferrer" aria-label="Look the word up" data-tip="⌕ Look it up in your browser${kt("lookup")}">⌕</a>` : "";
   return `<div class="actw" data-r="acts" data-w="${esc(w[0])}"><div class="acts">${b("known", "✓ Known", "Known: press again to clear it", "Known: off your list")}${b("ignore", "⊘ Ignore", "Ignored: press again to clear it", "Ignore: never study it")}${pick}</div>${look}</div>`;
 }
@@ -2105,7 +2105,7 @@ async function sendAsk(route, id, word, key, mine, body, again) {
   else if (a && a.ok && a.after) toast(`${word}: its card is being made. This sentence replaces it right after.` + far, undo(true));
   else if (a && a.ok && a.moved) toast(`☆ ${word}: this sentence now.` + far, undo(true));
   else if (a && a.ok && a.already) toast(`☆ ${word}: this sentence, asked already.` + far);
-  else if (a && a.ok) toast((route === "swap/queue" || a.swapped ? (a.same ? `⇄ ${word}: queued, its card gets this line.` : `⇄ ${word}: queued, Swap makes its new card from this line.`) : `${word}: asked, Connect makes its card from this line, first in your order.`) + far, undo(false));
+  else if (a && a.ok) toast((route === "swap/queue" || a.swapped ? (a.same ? `⇄ ${word}: queued, its card gets this line.` : `⇄ ${word}: queued, Swap makes its new card from this line.`) : `${word}: asked, Connect makes its card from this line.`) + far, undo(false));
   else if (a && a.kind === "not_yet") { D.routes = (D.routes || []).filter((r) => r !== route); drawPart("acts"); }
   else toast(a && a.error || "Surasura is closed: this needs Surasura open (nothing kept).");
   if (a && (a.ok || !a.offline && a.kind !== "not_yet") && live()) readSwaps();   // the record's answer (a lost reply too)

@@ -254,7 +254,7 @@
       await goWord(E, n - 1);
       key("ArrowDown"); await settle();
       ok("↓ on the last word → the end card, centred", !!$("#stage .end") && Math.abs(gbr.call($("#stage .end")).left + gbr.call($("#stage .end")).width / 2 - (gbr.call($("#stage")).left + gbr.call($("#stage")).width / 2)) < 30);
-      ok("the end card: the growth line carries the bar and the numbers when the render has them; no second %", !page.ep(E).watched && (H.eps[E][12] ? !!$("#stage .end .gline .gb") : !$("#stage .end .gline")));
+      ok("the end card: one line with its bar, its figure the rail's own; a start (→) only where the render has one", !page.ep(E).watched && !!$("#stage .end .gline .gb") && $("#stage .end .gline .pc").textContent === page.fmtPct(page.ep(E).pct) && /→/.test($("#stage .end .gline").textContent) === !!H.eps[E][12]);
       ok("the end card has a way back without a keyboard: ↑ Back to its last word, ☰ Episodes, Next", !!$('#stage .end [data-act="prev"]') && !!$('#stage .end [data-act="picker"]') && !!$('#stage .end [data-act="next"]'));
       $('#stage .end [data-act="prev"]').click(); await settle();
       ok("…and ↑ Back lands on its last word", J.S.wi === n - 1 && !!$("#stage .w"));
@@ -284,12 +284,12 @@
       let r = await press(() => key(keyName("known")));
       SPEED.knownNext = r.dt;
       ok("Known (Q): marked, the next word drawn in the same turn, ≤ 16 ms", J.MARK.get(w0) === "known" && J.S.wi === 1 && r.dt <= 16, r.dt.toFixed(2) + " ms");
-      budget(ok, "Known → next", r, ["word", "meaning", "more", "desk", "rail-words", "toast"], { "rail-words": 4 });
+      budget(ok, "Known → next", r, ["word", "meaning", "more", "desk", "rail-top", "rail-head", "rail-words", "toast"], { "rail-top": 2, "rail-head": 2, "rail-words": 4 });
       ok("the door got words/mark {word, mark: known, was: '', at}", CALLS.some(([, rt, b]) => rt === "words/mark" && b.marks && b.marks[0].word === w0 && b.marks[0].mark === "known" && b.marks[0].was === "" && b.at));
       ok("Known rows look different in the rail (struck through)", $(`.rw[data-id="${id0}"]`) && $(`.rw[data-id="${id0}"]`).classList.contains("known"));
       r = await press(() => $("#toast button").click());
       ok("Undo in the toast goes back to the word's mark (cleared), through words/undo", !J.MARK.has(w0) && CALLS.some(([, rt]) => rt === "words/undo"));
-      budget(ok, "Undo a mark", r, ["word", "rail-words", "toast"], { "rail-words": 1 });
+      budget(ok, "Undo a mark", r, ["word", "rail-top", "rail-head", "rail-words", "toast"], { "rail-top": 2, "rail-head": 2, "rail-words": 1 });
       await goWord(E, 0);
       key(keyName("ignore")); await settle();
       ok("Ignore (W): marked ignore, next word", J.MARK.get(w0) === "ignore" && J.S.wi === 1);
@@ -1400,7 +1400,7 @@
       ok("carried: the page shows them Ignored", mine.every((w) => J.MARK.get(w) === "ignore") && J.MARK.get(known) !== "ignore");
       const tl = $("#toast");
       ok("carried: one line, how many, with Undo (PROVISIONAL)", !tl.classList.contains("hide") && /\b3 words from your old journey page/.test(tl.textContent) && /Ignore list/.test(tl.textContent) && tl.querySelector("button"), tl.textContent);
-      budget(ok, "the old ignores carried: only the three rows whose mark changed, and the toast", r, ["rail-words", "toast"], { "rail-words": 3 });
+      budget(ok, "the old ignores carried: only the three rows whose mark changed, the counts of what is left, and the toast", r, ["rail-words", "rail-head", "rail-top", "toast"], { "rail-words": 3, "rail-head": 2, "rail-top": 2 });   // (J-VIEW: the head's N new; ‹ ›'s hover, a word of the next one)
       n0 = CALLS.length;
       await J.hello(); await settle();
       ok("never again: a later hello sends nothing", !marksSent(n0).length);

@@ -204,6 +204,7 @@
     const epsWith = (n) => { const o = []; for (let i = 0; i < N; i++) { const e = page.ep(i); if (!e.watched && e.new >= n && e.id != null) o.push(i); } return o; };
     const visible = (el) => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
     const goWord = async (i, wi) => { J.go(i, wi || 0); await J.loadEp(i); J.drawWord(); await settle(); };
+    const readEnd = async (i) => { await goWord(i, J.seq(i).length - 1); await new Promise((res) => setTimeout(res, J.D14_MS + 60)); J.step(1); await settle(); };   // its last word read, then ↓ (J-PLACE)
     const big = epsWith(3);
     const E = big[0];
 
@@ -299,8 +300,8 @@
       ok("the door got words/mark {word, mark: known, was: '', at}", CALLS.some(([, rt, b]) => rt === "words/mark" && b.marks && b.marks[0].word === w0 && b.marks[0].mark === "known" && b.marks[0].was === "" && b.at));
       ok("Known rows look different in the rail (struck through)", $(`.rw[data-id="${id0}"]`) && $(`.rw[data-id="${id0}"]`).classList.contains("known"));
       r = await press(() => $("#toast button").click());
-      ok("Undo in the toast goes back to the word's mark (cleared), through words/undo", !J.MARK.has(w0) && CALLS.some(([, rt]) => rt === "words/undo"));
-      budget(ok, "Undo a mark", r, ["word", "rail-top", "rail-head", "rail-words", "toast"], { "rail-top": 2, "rail-head": 2, "rail-words": 1 });
+      ok("Undo in the toast goes back to the word's mark (cleared), through words/undo, and to the word (J-PLACE)", !J.MARK.has(w0) && CALLS.some(([, rt]) => rt === "words/undo") && J.curWordId() === id0);
+      budget(ok, "Undo a mark", r, ["word", "meaning", "more", "desk", "rail-top", "rail-head", "rail-words", "toast"], { "rail-top": 2, "rail-head": 2, "rail-words": 4 });
       await goWord(E, 0);
       key(keyName("ignore")); await settle();
       ok("Ignore (W): marked ignore, next word", J.MARK.get(w0) === "ignore" && J.S.wi === 1);
@@ -372,8 +373,7 @@
       ok("again never un-marks it (FIX-PRESTUDY: un-marking is ⋯'s alone)", page.ep(P).pre.on);
       J.prestudied(P, "unmark"); await settle();
       ok("⋯'s Un-mark takes it off at once", !page.ep(P).pre.on && page.ep(P).pre.by === "off");
-      const nw = J.seq(P).length;
-      await goWord(P, nw);
+      await readEnd(P);
       ok("an un-mark from ⋯ sticks: reaching its end card leaves it un-marked", !page.ep(P).pre.on);
       key(keyName("pre")); await settle();
       ok("on the end card, R marks it again (the chip follows)", page.ep(P).pre.on && $(`#stage [data-prechip="${P}"]`).classList.contains("on"));
@@ -384,8 +384,9 @@
       ok("the end card's ⋯ → Un-mark pre-studied un-marks it (the chip follows)", !page.ep(P).pre.on && !$(`#stage [data-prechip="${P}"]`).classList.contains("on"));
       const F = big.find((i) => !page.ep(i).pre.on && !PREBY[page.ep(i).id] && i !== P && i !== E);
       if (F != null) {
-        await goWord(F, J.seq(F).length);
-        await settle();
+        await goWord(F, J.seq(F).length); await settle();
+        ok("an end card shown any other way than reading on to it marks nothing (J-PLACE)", !page.ep(F).pre.on);
+        await readEnd(F);
         ok("reaching an episode's end card marks it pre-studied by itself (why: end); the chip lit", page.ep(F).pre.on && page.ep(F).pre.by === "end" && $(`#stage [data-prechip="${F}"]`).classList.contains("on"));
         ok("pre-studied is not watched: its words stay in your order", !page.ep(F).watched && J.seq(F).length > 0);
         $(`#stage [data-prechip="${F}"]`).click(); await settle();
@@ -605,7 +606,7 @@
           if (rt === "episode/prestudied" || rt === "episode/seen") sent++;     // the queue's head goes first: its words, then the mark
           return busy && (rt === "episode/prestudied" || rt === "episode/seen") ? { ok: false, kind: "busy", error: "Surasura's library is busy: try again in a moment." } : null;
         };
-        await goWord(B, J.seq(B).length); await settle(6);
+        await readEnd(B); await settle(6);
         ok("busy: the end card's mark waits ⧗ in the queue (drawn as marked)", queued().length === 1 && page.ep(B).pre.on && page.ep(B).pre.wait === "queued", JSON.stringify(page.ep(B).pre));
         const n0 = sent;
         ok("…a retry is set while the library is busy (no focus, no press needed)", landNow(J.BUSY_RETRY_MS));
@@ -1647,13 +1648,14 @@
       ok("List: the episode's words as cards, 3 lines each by default", $$("#stage .lc").length === J.seq(E).length && $$("#stage .lc")[0].querySelectorAll(".ln").length === Math.min(3, J.wordNow(J.seq(E)[0])[9].length));
       const st = $("#stage");
       const endEl = $("#stage .lend");
+      if (page.ep(E).pre.by === "off") { J.PRE.delete(E); delete PREBY[page.ep(E).id]; }   // (taken back by an Undo above: that sticks, J-PLACE)
       const target = page.ep(E).pre.on || !page.canPre(E) ? null : E;   // no mark to make when its route isn't built
       if (target != null) {
         endEl.scrollIntoView(); await new Promise((res) => setTimeout(res, J.D14_MS - 150));
         st.scrollTop = 0; await new Promise((res) => setTimeout(res, 300));
         ok("List (D14): a fly-past doesn't count (off screen before a full second)", !page.ep(E).pre.on);
         endEl.scrollIntoView(); await new Promise((res) => setTimeout(res, J.D14_MS + 250));
-        ok("List (D14): its end on screen one full second marks it pre-studied", page.ep(E).pre.on && page.ep(E).pre.by === "end");
+        ok("List (D14): its end on screen one full second marks it pre-studied", page.ep(E).pre.on && page.ep(E).pre.by === "end", JSON.stringify([page.ep(E).pre, J.S.wi, J.S.filter, J.seq(E).length]));
       }
       st.scrollTop = 0; J.listScrolled(); await settle();
       const third = $$("#stage .lc")[2]; const t1 = performance.now(); st.scrollTop = third ? third.offsetTop - st.offsetTop : 400; J.listScrolled(); const sd = performance.now() - t1;

@@ -1656,12 +1656,23 @@ def _stand_in_methods():
     """Every test stand-in of the automation service: a class named for it, or a `type(...)` set as `.automation`
     (or handed in as `automation=`) — and the methods each defines itself."""
     import ast
+    import gc
     import glob
+    from tests.flake_lints import as_read
     root = os.path.dirname(os.path.abspath(__file__))
     found = []
     for path in glob.glob(os.path.join(root, "**", "*.py"), recursive=True):
         with open(path, encoding="utf-8") as f:
-            tree = ast.parse(f.read(), path)
+            source = f.read()
+        was = gc.isenabled()
+        gc.disable()            # (a tree has no cycles: a collection while one is built only re-scans what is kept)
+        try:
+            tree = ast.parse(source, path)                    # (every file: one that doesn't parse fails here)
+        finally:
+            if was:
+                gc.enable()
+        if "utomation" not in as_read(source):                # (no stand-in without the word: walked only where it is)
+            continue
         name = os.path.relpath(path, root)
         for node in ast.walk(tree):
             if isinstance(node, ast.ClassDef) and "Automation" in node.name:

@@ -135,6 +135,8 @@ REASONS = {
     "line-gone": "the line you chose can't be found in its file now",
     # ...or a book's line Anki Miner splits another way, so that its card would be cut from the word's first place
     "line-uncut": "Anki Miner can't cut a card from the line you chose",
+    # ONLINE-LINE: ...or an online title's line, and its video says something else there (`online.heard_at`)
+    "line-unheard": "its video says something else where the line you chose is",
     # PRESTUDY-NEW (3.0.27; words PROVISIONAL): new in a pre-studied episode's list since its mark, not looked at yet
     # (*Mine only episodes I've pre-studied* is on) — held, never a refusal: it is mined once he steps onto it
     "waiting": "new since you pre-studied its episode: waiting until you step onto it in the journey",

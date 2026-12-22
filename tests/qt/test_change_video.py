@@ -221,6 +221,7 @@ def test_the_cards_arc_turns_from_the_click_and_needs_you_is_read_again_once_che
 def test_a_language_switch_before_the_picker_or_another_languages_card_asks_nothing(act, monkeypatch, tmp_path):
     """Ids repeat across stores: a link must land in the library it was asked of — the window switched before the
     start came back opens no picker; a card of another language than the window's asks nothing."""
+    from app.qt import press as qpress
     seed, win, writer = act()
     i, row = _not_timed_row(lst_of(win))
     ep = row.episodes[0]
@@ -232,9 +233,11 @@ def test_a_language_switch_before_the_picker_or_another_languages_card_asks_noth
     try:
         assert win.mine.change_video(ep.id, ep.label, ep.rel_path) is not None
         win.language = "zh"                                     # switched before the start came back
+        key = ("change-video", seed.language, ep.id)
+        assert qpress.live(win, key)
         gate.set()
-        for _ in range(40):
-            QApplication.processEvents()
+        # the look's answer met while the language is still zh: waited for (its press ended), never a count of turns
+        assert wait_until(lambda: not qpress.live(win, key), 10)
         assert rec.started == [] and _links(writer) == [] and rec.checks == []
         win.language = seed.language
         win.needs_you.language = "zh"                           # its card is another library's

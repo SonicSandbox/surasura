@@ -30,6 +30,7 @@ TINY_RAIL = os.path.join(HERE, "journey_page_rail_tiny.js")
 # SPEC §3.3: the frozen route names; the page sends each by this name and no other
 ROUTES = ("hello", "state", "words/mark", "words/undo", "episode/prestudied", "episode/undo", "line/flag",
           "settings/set", "swap/queue", "card/make", "clip/cut", "word/audio", "episode/seen",     # + PRESTUDY-NEW
+          "find/words", "find/lines",                                                              # + J-FIND
           "study/cards")                                                                           # + UKAI-SCORE §8.4
 
 # the one learning-side item the page may keep in the browser: its waiting queue (SPEC §3.2, §3.5), one per library
@@ -40,7 +41,8 @@ VIEW_KEY = "surasura_journey_view_${LIB}"
 # with Surasura closed draws no dot again on a word already sent — the page's own memory; the fact is the store's
 VIEW_FIELDS = {"id", "name", "wi", "list", "focus", "filter", "order", "open", "seen",
                "word",             # J-PLACE: the word he is on, beside its number (a place, no learning fact)
-               "so", "st"}         # JOURNEY-STUDY-ORDER: the study order the view was saved under, and its render
+               "so", "st",         # JOURNEY-STUDY-ORDER: the study order the view was saved under, and its render
+               "back"}             # J-FIND: the place the ↩ goes back to (an episode, a word's place, the filter)
 
 TIMING = re.compile(r"≤ [\d.,]+ ?(ms|s|MB)\b|long task|JS heap")
 

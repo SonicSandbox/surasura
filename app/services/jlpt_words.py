@@ -104,12 +104,13 @@ def word_span(text, lemma, spelling=""):
     return None
 
 
-def lines(language, key, spelling="", top=LINES):
+def lines(language, key, spelling="", top=LINES, runs=None):
     """[`Line`] — the learner's lines that hold the word `key` (lemma, reading), the one picker's choice, best first
     (`sentences.choose`; [] when it finds none). A worker's: it reads the token store and the sentence table
-    (≈ 10 ms a word warm; under a second the first, its imports)."""
+    (≈ 10 ms a word warm; under a second the first, its imports). `runs`: a key of several words, as `choose` takes it
+    (the journey's search, `word_find`)."""
     from app.connect import sentences
-    got = sentences.choose(language, [tuple(key)], top=top).get(tuple(key)) or []
+    got = sentences.choose(language, [tuple(key)], top=top, runs=runs).get(tuple(key)) or []
     out = []
     for choice in got[:top]:
         text = (choice.text or "").strip()

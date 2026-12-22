@@ -108,6 +108,7 @@ def _git(*args, stdin=None):
 TOLERATED = (
     ("docs/agent instructions/", "the leak checks read the private docs' never-public list when it is there"),
     ("debug/test_times.json", "the shard packer reads the recorded times, else the files' sizes"),
+    ("debug/guard_times.json", "the guard packer reads this copy's times, else the tracked ones"),
     ("tests/parsing/", "a local-only test folder: its readers skip without it"),
     (".env", "app/telemetry.py's load_dotenv() reads the top folder's .env as it is imported, only when there"),
 )

@@ -48,7 +48,7 @@ from tests import user_bases
 from tests.open_guard_site import shipped_sqlite
 from tests.user_bases import BASE_NAMES, ROOTS_PREFIX  # noqa: F401  (the harness's own names, as before)
 
-try:                                    # before anything of the app: whoever imports sqlite3 first chooses the DLL
+try:                                    # (loaded by the top folder's conftest.py: a suite's package may import sqlite3)
     _SQLITE, _SQLITE_REFUSAL = shipped_sqlite.check(), None
 except RuntimeError as _e:              # said by configure_guards, before any test
     _SQLITE, _SQLITE_REFUSAL = None, str(_e)

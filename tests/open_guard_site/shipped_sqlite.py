@@ -4,8 +4,9 @@ build swaps in packaging/sqlite/sqlite3.dll (package_app.swap_sqlite), so the su
 Windows gives a module that asks for "sqlite3.dll" the one of that name already loaded in the process: so the shipped
 one is loaded by its path before Python's `_sqlite3` is. Nothing is copied, and the Python the tests run on is never
 written. Who loads it:
-* the pytest process: tests/harness_guards.py, before it imports anything of the app (`check`: it stops the run when
-  the SQLite in use isn't the shipped one, and its answer is the line in pytest's header);
+* the pytest process: the top folder's conftest.py, which pytest reads before it imports a suite's package (`load`);
+  then tests/harness_guards.py (`check`: it stops the run when the SQLite in use isn't the shipped one, and its answer
+  is the line in pytest's header);
 * run_tests.py, for the line it prints (`check`);
 * every Python child of either, a pool's workers too: this folder is first on their PYTHONPATH, and its
   `sitecustomize.py` calls `load`.

@@ -38,9 +38,10 @@ def pythons_own():
 
 
 def _env(**changes):
-    """This run's environment for a nested pytest run, which starts as any run does."""
+    """This run's environment for a nested pytest run, which starts as one typed by hand does: no PYTHONPATH, so nothing
+    has loaded the file for it (with this run's own, the module suites' gap went unseen: GitHub found it)."""
     env = {k: v for k, v in os.environ.items() if k not in ("PYTEST_CURRENT_TEST", "PYTEST_ADDOPTS",
-                                                            "SURASURA_TEST_ROOT")}
+                                                            "SURASURA_TEST_ROOT", "PYTHONPATH")}
     return dict(env, PYTHONIOENCODING="utf-8", **changes)
 
 
@@ -74,13 +75,16 @@ def test_every_python_child_and_a_pools_worker_run_it_too(shipped):
     assert said == dict.fromkeys(said, shipped)
 
 
-@pytest.mark.parametrize("suite", ["tests/test_shipped_sqlite.py", "modules/junban/tests/test_module_contract.py"])
-def test_a_runs_header_names_the_version_in_use(shipped, suite):
-    # A module suite never loads tests/conftest.py: its own conftest takes the line from the shared guards.
-    if not os.path.isfile(os.path.join(PROJECT, suite)):
-        pytest.skip(f"{suite} is not in this checkout")
-    out = subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "--collect-only", suite],
-                         env=_env(), cwd=PROJECT, capture_output=True, text=True, encoding="utf-8", timeout=120)
+@pytest.mark.parametrize("suite", ["tests/test_shipped_sqlite.py", *run_tests._suites(PROJECT)[1:]])
+def test_a_run_started_by_hand_is_on_it_and_its_header_says_so(shipped, suite):
+    # Every module suite here, by its folder: a suite that is a package has its module's __init__ imported before its own
+    # conftest (one of them imports sqlite3 there), so the file must be loaded before that: the top folder's conftest.
+    # Its folder is named in the environment, not in the command: the Popen watch gives a command naming modules/ the guard's
+    # folder, and the file with it, which a run typed by hand never has.
+    plain = "import os, sys, pytest; sys.exit(pytest.main(['-p', 'no:cacheprovider', '--collect-only', os.environ['SUITE']]))"
+    out = subprocess.run([sys.executable, "-c", plain], env=_env(SUITE=suite), cwd=PROJECT,
+                         capture_output=True, text=True, encoding="utf-8", timeout=120)
+    assert out.returncode == 0, out.stdout[-2000:] + out.stderr[-2000:]
     header = out.stdout.split("collected ")[0]
     assert header.count(f"SQLite {shipped}: the one the program ships") == 1, out.stdout[-2000:] + out.stderr[-2000:]
 

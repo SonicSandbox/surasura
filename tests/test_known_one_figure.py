@@ -220,6 +220,19 @@ def test_known_from_anki_is_counted_from_the_file_never_added_on_top(monkeypatch
     assert anki_sync.count_known("ja") == total + 1 == _truth("ja")
 
 
+def test_a_list_unreadable_at_the_syncs_very_end_keeps_the_syncs_own_count(monkeypatch, ja_resources_dir):
+    # Why: another program holding or half-writing the file just then made the bar say 0 known words.
+    path, total = _counted("ja")
+
+    def signal(language, url, decks, fields, settings, known=None):
+        with open(path, "w", encoding="utf-8") as f:
+            f.write('{"words": [{"dictForm": "友達"')
+        return {"marked": ["友達"], "offered": 0}
+    monkeypatch.setattr(anki_sync, "read_known_signal", signal)
+    first, _later, _marked = CARDS["ja"]
+    assert _sync(_collection(first), "ja").total_known == total
+
+
 def test_restore_previous_says_the_backups_figure_as_the_count_says_todays(ja_resources_dir):
     # Why: "now" counted words and "then" rows, so putting back the very same list read as a gain of its sentences.
     from app.path_utils import backup_to_trash

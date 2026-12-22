@@ -1,0 +1,345 @@
+"""ASK-MOVE: one word, one chosen sentence — the newest press on the journey is the one its card is made from.
+
+The word's open ask (Swap's `swaps` row) owns the chosen line. A press on another line moves that ask, in the one
+transaction of the ledger's write; Connect alone touches its own jobs. What each test holds still:
+  - asked, or waiting with no line: the same ask takes the new line, never a second ask;
+  - its job made but no batch sent to Anki Miner: Connect lets that job go and makes the card from the new line;
+  - its card being made: it is finished, then becomes a swap to the new line (one word, one card in reviews);
+  - Connect picking the ask up at the very moment of the press never writes the earlier line over it;
+  - the page reads the mark back on the new line alone, at once.
+
+What a wrong answer costs: a card from a sentence the learner moved away from, or two cards for one word. Real Japanese
+and Chinese lines (tests/Test Resources); the ledger, the library store and the door are real; Anki is Kantan-SL's fake.
+"""
+import pytest
+
+from app import cues, door
+from app.connect import door_routes, ledger as ledger_mod, runner, swap
+from app.services import journey_door
+from tests.connect.test_j_swap_door import (JourneyAnki, _asks, _connects_card, _library, _line, _press)
+from tests.connect.test_kantan_sl_swap import CASES, JA, ZH, Anki, Steps, _make_the_job, _row, ledger  # noqa: F401
+
+LANGS = pytest.mark.parametrize("lang", ["ja", "zh"])
+
+
+def _steps(lang):
+    return Steps(subtitle=JA if lang == "ja" else ZH)
+
+
+def _third(lang, item):
+    """A line of the case's file that is neither the old card's nor the case's other one -> (its id, its text)."""
+    _word, old, other = CASES[lang]
+    for cue in cues.read(JA if lang == "ja" else ZH, lang):
+        text = cue.text or ""
+        if len(text) > 6 and old not in text and other not in text and text not in (old, other):
+            return swap.line_id(item, cues.seconds(cue.start)), text
+    raise AssertionError("no third line")
+
+
+def _look(ledger, lang, anki=None):
+    swap.look(_steps(lang), ledger, lang, anki=anki or Anki(), files=5)
+
+
+def _marks(lang):
+    return [(a["line"], a["state"], a["why"]) for a in door_routes.swaps_state(lang, None, journey_door.App())]
+
+
+@pytest.fixture(autouse=True)
+def _quiet(monkeypatch):
+    monkeypatch.setattr(door_routes, "_start_connect", lambda settings: None)
+    monkeypatch.setattr(door_routes, "_connect_running", lambda: True)
+
+
+@LANGS
+@pytest.mark.parametrize("route", ["card/make", "swap/queue"])
+def test_a_press_on_another_line_moves_the_words_one_ask_and_its_card_is_made_from_the_newest(ledger, lang, route,
+                                                                                               monkeypatch):
+    # why: the second sentence was dropped ("asked first"): the card came from the one the learner had moved away from
+    word, _old, other = CASES[lang]
+    item = _library(lang)
+    first, (second, text) = _line(lang, item, other)[0], _third(lang, item)
+    a = _press(route, lang, word, first)
+    b = _press(route, lang, word, second)
+    assert (b["id"], b["already"], b["moved"], b["after"]) == (a["id"], False, True, False)
+    assert len(_asks(ledger)) == 1
+    assert _marks(lang) == [(second, "pending", door_routes.ASK_SOON)]          # the newest line alone
+    monkeypatch.setattr(swap, "choose_line", lambda *x, **k: pytest.fail("the learner pressed a line"))
+    _look(ledger, lang)
+    row = _row(ledger, a["id"])
+    assert (row["state"], row["line"]) == (swap.QUEUED, text)
+    back = _press(route, lang, word, second)                                    # the same line again: the same ask
+    assert (back["already"], back["moved"]) == (True, False)
+
+
+@LANGS
+def test_a_move_after_connect_made_its_job_lets_that_job_go_and_makes_one_card_from_the_new_line(ledger, lang):
+    # why: an ask is a job within seconds; until Anki Miner has it nothing is made, so the newest press still wins
+    word, _old, other = CASES[lang]
+    item = _library(lang)
+    first, (second, text) = _line(lang, item, other)[0], _third(lang, item)
+    a = _press("card/make", lang, word, first)
+    _look(ledger, lang)
+    old_job = _row(ledger, a["id"])["job_id"]
+    b = _press("card/make", lang, word, second)
+    assert (b["moved"], b["after"]) == (True, False)
+    assert ledger.job_by_id(old_job)["state"] == "queued"           # the door never writes Connect's jobs
+    assert [m[0] for m in _marks(lang)] == [second]
+    assert swap.due(ledger, lang)                                   # a parked job's ask moved is work to do
+    _look(ledger, lang)
+    row = _row(ledger, a["id"])
+    assert ledger.job_by_id(old_job)["state"] == "dropped"
+    assert (row["state"], row["line"], row["next_line"]) == (swap.QUEUED, text, None) and row["job_id"] != old_job
+    assert len(ledger.open_jobs(lang)) == 1 and len(_asks(ledger)) == 1
+    _make_the_job(ledger, row)
+    _look(ledger, lang)
+    assert [r["state"] for r in _asks(ledger)] == [swap.MADE]
+
+
+@LANGS
+def test_connects_job_checks_for_a_newer_line_before_it_starts_and_again_before_anki_miner(ledger, lang, monkeypatch):
+    # why: a long job may run between Swap's look and this one, and the timing check can take minutes: neither may
+    # make the card from a line the learner has moved away from
+    word, _old, other = CASES[lang]
+    item = _library(lang)
+    first, (second, _text) = _line(lang, item, other)[0], _third(lang, item)
+    for at in ("start", "before mining"):
+        a = _press("card/make", lang, word, first)
+        _look(ledger, lang)
+        job = [j for j in ledger.open_jobs(lang)][0]
+        ran = []
+
+        def pick(*args, **k):
+            ran.append("pick")
+            _press("card/make", lang, word, second)                 # the learner presses while it is picked
+            return {"words": []}
+        if at == "start":
+            _press("card/make", lang, word, second)
+        monkeypatch.setattr(runner, "_pick", pick)
+        monkeypatch.setattr(runner, "_fit", lambda *x: ran.append("fit"))
+        for name in ("_books_aside", "_full", "_stop_here", "_through"):        # its other waits: none here
+            monkeypatch.setattr(runner, name, lambda *x, **k: None)
+        monkeypatch.setattr(runner, "_mine", lambda *x, **k: pytest.fail("made from the line moved away from"))
+        out = {"dropped": [], "done": [], "skipped": [], "failed": []}
+        runner._job(_JobSteps(), ledger, lang, job, None, {item}, out)
+        assert out["dropped"] == [item] and ran == ([] if at == "start" else ["pick", "fit"])
+        row = _row(ledger, a["id"])
+        assert (row["state"], row["line_id"], row["next_line"]) == (swap.ASKED, second, None)
+        assert ledger.job_by_id(job["id"])["state"] == "dropped"
+        swap._set(ledger, a["id"], state=swap.UNDONE)               # the next round starts clean
+
+
+class _JobSteps:
+    """Only what `runner._job` reads of a swap's job before its steps."""
+    def __getattr__(self, name):
+        if name.startswith("__") or name in ("in_current", "watched"):
+            raise AttributeError(name)
+        return lambda *a, **k: None
+
+
+@LANGS
+def test_a_press_while_the_card_is_being_made_finishes_it_then_swaps_that_same_card(ledger, lang):
+    # why: a batch at Anki Miner can't be called back; the press is kept, never lost, and never a second card
+    word, _old, other = CASES[lang]
+    item = _library(lang)
+    first, (second, text) = _line(lang, item, other)[0], _third(lang, item)
+    a = _press("card/make", lang, word, first)
+    _look(ledger, lang)
+    row = _row(ledger, a["id"])
+    ledger.start_batch(row["job_id"], 1, "run")
+    ledger.set_state(row["job_id"], "mining")
+    b = _press("card/make", lang, word, second)
+    assert (b["moved"], b["after"]) == (True, True)
+    assert _marks(lang) == [(second, "pending", door_routes.ASK_AFTER)]
+    _look(ledger, lang)
+    assert ledger.job_by_id(row["job_id"])["state"] == "mining"     # never dropped under Anki Miner
+    _make_the_job(ledger, row, note=950)
+    _look(ledger, lang, _with_card(lang, 950, word))
+    made, after = _asks(ledger)
+    assert (made["state"], made["new_note"], made["next_line"]) == (swap.MADE, 950, None)
+    assert (after["by"], after["old_note"], after["line_id"]) == (swap.BY_JOURNEY, 950, second)
+    assert [(m[0], m[1]) for m in _marks(lang)] == [(first, "made"), (second, "pending")]
+
+
+def _with_card(lang, note, word):
+    anki = JourneyAnki()
+    anki.add(note, "Japanese", word, 1, cards=[{"reps": 0, "type": 0, "queue": 0}])
+    return anki
+
+
+@LANGS
+def test_pressing_the_line_being_made_again_takes_the_later_choice_back(ledger, lang):
+    word, _old, other = CASES[lang]
+    item = _library(lang)
+    first, second = _line(lang, item, other)[0], _third(lang, item)[0]
+    a = _press("card/make", lang, word, first)
+    _look(ledger, lang)
+    job = _row(ledger, a["id"])["job_id"]
+    ledger.start_batch(job, 1, "run")
+    _press("card/make", lang, word, second)
+    back = _press("card/make", lang, word, first)
+    assert back["moved"] and not back["after"] and _row(ledger, a["id"])["next_line"] is None
+    _make_the_job(ledger, _row(ledger, a["id"]))
+    _look(ledger, lang)
+    assert len(_asks(ledger)) == 1
+
+
+@LANGS
+def test_a_job_that_makes_no_card_goes_on_with_the_newer_line_not_another_try_of_the_old(ledger, lang):
+    word, _old, other = CASES[lang]
+    item = _library(lang)
+    first, (second, text) = _line(lang, item, other)[0], _third(lang, item)
+    a = _press("card/make", lang, word, first)
+    _look(ledger, lang)
+    job = _row(ledger, a["id"])["job_id"]
+    ledger.start_batch(job, 1, "run")
+    _press("card/make", lang, word, second)
+    ledger.set_state(job, "failed", reason="x")
+    _look(ledger, lang)
+    row = _row(ledger, a["id"])
+    # (the same episode again: its earlier try was the other line's, so it is not left out)
+    assert (row["state"], row["line"], row["item_id"]) == (swap.QUEUED, text, item)
+
+
+@LANGS
+def test_an_ask_no_line_could_make_starts_again_from_the_line_pressed(ledger, lang):
+    word, _old, other = CASES[lang]
+    item = _library(lang)
+    first, (second, text) = _line(lang, item, other)[0], _third(lang, item)
+    a = _press("card/make", lang, word, first)
+    swap._set(ledger, a["id"], state=swap.WAITS, why=swap.TRIED, tried=f"[{item}]", tried_at=9e12, tried_files=5)
+    b = _press("card/make", lang, word, second)
+    assert b["moved"] and b["id"] == a["id"]
+    _look(ledger, lang)
+    assert (_row(ledger, a["id"])["state"], _row(ledger, a["id"])["line"]) == (swap.QUEUED, text)
+
+
+@LANGS
+@pytest.mark.parametrize("ends", ["job", "waits"])
+def test_a_press_at_the_moment_connect_picks_the_ask_up_is_never_written_over(ledger, lang, monkeypatch, ends):
+    # why: Connect reads the ask, chooses, then writes its job: a press between the two must survive that write
+    word, _old, other = CASES[lang]
+    item = _library(lang)
+    first, (second, text) = _line(lang, item, other)[0], _third(lang, item)
+    a = _press("card/make", lang, word, first)
+    real, pressed = swap._resolve_line_id, []
+
+    def resolve(steps, language, line_id, *rest, **k):
+        got = real(steps, language, line_id, *rest, **k)
+        if isinstance(steps, Steps) and not pressed:                # Connect's look, never the press's own
+            pressed.append(1)
+            _press("card/make", lang, word, second)
+            return got if ends == "job" else None
+        return got
+    monkeypatch.setattr(swap, "_resolve_line_id", resolve)
+    monkeypatch.setattr(swap, "choose_line", lambda *x, **k: None)
+    _look(ledger, lang)
+    row = _row(ledger, a["id"])
+    assert pressed and (row["state"], row["line_id"], row["job_id"]) == (swap.ASKED, second, None)
+    assert ledger.open_jobs(lang) == []                             # no job of the earlier line left behind
+    _look(ledger, lang)
+    assert (_row(ledger, a["id"])["state"], _row(ledger, a["id"])["line"]) == (swap.QUEUED, text)
+
+
+@LANGS
+def test_the_old_cards_own_line_is_refused_and_the_ask_stays_where_it_is(ledger, lang):
+    word, old, other = CASES[lang]
+    item = _library(lang)
+    _connects_card(ledger, lang, item)
+    second = _line(lang, item, other)[0]
+    _press("swap/queue", lang, word, second)
+    with pytest.raises(door.RouteError) as e:
+        _press("swap/queue", lang, word, _line(lang, item, old)[0])
+    assert e.value.message == door_routes.SAME and [m[0] for m in _marks(lang)] == [second]
+
+
+@LANGS
+def test_a_press_moves_a_review_flags_ask_too_and_its_line_is_marked(ledger, lang, monkeypatch):
+    # why: a green flag's ask has no line of the page's; the learner's own press on one is the newer choice
+    word, _old, other = CASES[lang]
+    item = _library(lang)
+    monkeypatch.setattr(swap, "word_state", lambda *a, **k: None)
+    flag = swap.make_card(lang, word, ledger=ledger, wake=False, by=swap.BY_SWAP, ref="e1")
+    line = _line(lang, item, other)[0]
+    got = _press("card/make", lang, word, line)
+    row = _row(ledger, flag["id"])
+    assert got["id"] == flag["id"] and got["moved"]
+    assert (row["line_id"], row["by"], row["ref"]) == (line, swap.BY_SWAP, "e1") and len(_asks(ledger)) == 1
+    assert [m[0] for m in _marks(lang)] == [line]
+
+
+def test_an_ask_with_no_line_of_its_own_never_moves_the_one_the_learner_chose(ledger, monkeypatch):
+    # why: the JLPT page's ⛏ asks for a card from any line (no line id): the chosen sentence stays
+    word, _old, other = CASES["ja"]
+    line = _line("ja", _library("ja"), other)[0]
+    _press("card/make", "ja", word, line)
+    got = swap.make_card("ja", word, ledger=ledger, wake=False, by=swap.BY_ADD_NOW, open_ask=True)
+    assert not got["new"] and _asks(ledger)[0]["line_id"] == line
+
+
+def test_a_ledger_from_before_reads_its_asks_back(ledger, monkeypatch):
+    # why: the page reads the record before anything writes to it: a column not there yet is no error
+    monkeypatch.setattr(swap, "word_state", lambda *a, **k: None)
+    swap.make_card("ja", "借りる", line_id="7:1000", ledger=ledger, wake=False, by=swap.BY_ADD_NOW, page_line="7:1000")
+    ledger.conn.execute("ALTER TABLE swaps DROP COLUMN next_line")
+    assert [a["line"] for a in swap.journey_asks("ja")] == ["7:1000"]
+    swap.ensure(ledger)
+    assert _asks(ledger)[0]["next_line"] is None and ledger_mod.SCHEMA
+
+
+def _undo(lang, word, line_id):
+    return journey_door.routes(journey_door.App())["card/make"]({"lang": lang, "word": word, "line_id": line_id,
+                                                                "undo": True})
+
+
+@LANGS
+@pytest.mark.parametrize("when", ["asked", "queued", "waits"])
+def test_undo_takes_an_ask_back_while_its_card_is_not_made(ledger, lang, when):
+    # why: a card asked by mistake could only be undone after it was made; ✓, ⊘ and ✧ all have Undo at once
+    word, _old, other = CASES[lang]
+    line = _line(lang, _library(lang), other)[0]
+    a = _press("card/make", lang, word, line)
+    if when == "queued":
+        _look(ledger, lang)
+    if when == "waits":
+        swap._set(ledger, a["id"], state=swap.WAITS, why=swap.TRIED)
+    assert _undo(lang, word, line)["undone"]
+    assert _marks(lang) == []                                       # gone from the page at once
+    _look(ledger, lang)
+    assert (_row(ledger, a["id"])["state"], _row(ledger, a["id"])["why"]) == (swap.DROPPED, swap.TAKEN_BACK)
+    assert ledger.open_jobs(lang) == []
+    again = _press("card/make", lang, word, line)                   # and the word can be asked again
+    assert not again["already"] and [m[0] for m in _marks(lang)] == [line]
+
+
+@LANGS
+def test_a_line_pressed_after_an_undo_connect_has_not_read_yet_is_asked(ledger, lang):
+    word, _old, other = CASES[lang]
+    item = _library(lang)
+    first, (second, text) = _line(lang, item, other)[0], _third(lang, item)
+    a = _press("card/make", lang, word, first)
+    _look(ledger, lang)
+    _undo(lang, word, first)
+    _press("card/make", lang, word, second)
+    _look(ledger, lang)
+    assert (_row(ledger, a["id"])["state"], _row(ledger, a["id"])["line"]) == (swap.QUEUED, text)
+
+
+def test_undo_is_refused_once_its_card_is_being_made_after_a_move_or_for_a_review_flags_ask(ledger, monkeypatch):
+    lang, (word, _old, other) = "ja", CASES["ja"]
+    item = _library(lang)
+    first, second = _line(lang, item, other)[0], _third(lang, item)[0]
+    a = _press("card/make", lang, word, first)
+    _press("card/make", lang, word, second)
+    with pytest.raises(door.RouteError):
+        _undo(lang, word, first)                                    # another window moved it: not this line's any more
+    _look(ledger, lang)
+    ledger.start_batch(_row(ledger, a["id"])["job_id"], 1, "run")
+    with pytest.raises(door.RouteError) as e:
+        _undo(lang, word, second)
+    assert e.value.message == door_routes.TOO_LATE and _row(ledger, a["id"])["next_line"] is None
+    swap._set(ledger, a["id"], state=swap.UNDONE)
+    monkeypatch.setattr(swap, "word_state", lambda *x, **k: None)
+    flag = swap.make_card(lang, word, ledger=ledger, wake=False, by=swap.BY_SWAP, ref="e1", line_id=first)
+    with pytest.raises(door.RouteError):
+        _undo(lang, word, first)
+    assert _row(ledger, flag["id"])["state"] == swap.ASKED

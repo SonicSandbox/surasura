@@ -1094,6 +1094,15 @@ def _swap_look(steps, ledger, lang, store_now):
         log.warning("Connect's swap look didn't go this time (%s)", lang, exc_info=True)
 
 
+def _swap_moved(ledger, job):
+    """ASK-MOVE: a swap's job whose word the learner gave another line, nothing sent to Anki Miner yet -> True: the job
+    is let go (`swap.take_next`) and the look after it asks again from that line."""
+    if job.get("kind") != SWAP:
+        return False
+    from app.connect import swap
+    return swap.take_next(ledger, job)
+
+
 def _spoiler_offer(steps, ledger, lang):
     """SPOILER-SAFE D2: *Spoilers* switched on — the never-studied cards with a sentence from something you haven't
     watched, offered once on *Needs you* (`spoiler_offer.check`: worked out once a switch-on, never raises). A Steps
@@ -1470,6 +1479,9 @@ def _job(steps, ledger, lang, job, store_now, line, out, only_marked=False):
     """One job from where it stands to `done` (or a finished state). Raises Wait / Needs. `only_marked`: *Mine only
     episodes I've pre-studied* on for this pass (`_prestudied_switch`)."""
     jid, item_id = job["id"], job["item_id"]
+    if _swap_moved(ledger, job):            # ASK-MOVE: the learner picked another line for its word since
+        out["dropped"].append(item_id)
+        return
     step = _resume_of(job)
     droppable = step in BEFORE_MINING and not _started(ledger, jid)
     foreign = bool(job.get("store_id") and store_now and job["store_id"] != store_now)
@@ -1542,6 +1554,9 @@ def _job(steps, ledger, lang, job, store_now, line, out, only_marked=False):
                         step = "mining"
                     if step == "mining":
                         _stop_here(steps, ledger, lang, job, step, record)
+                        if _swap_moved(ledger, job):        # (the timing check can take minutes: pressed meanwhile)
+                            out["dropped"].append(item_id)
+                            return
                         _mine(steps, ledger, lang, job, record=record)
                         _drop_online(steps, job)    # Michi-YT: its clips and pictures are made: the video goes now
                         _drop_browser(steps, job)   # Netflix / Disney+: Ukai's clips too (`connect.browser`)

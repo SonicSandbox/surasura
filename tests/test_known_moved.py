@@ -77,6 +77,27 @@ def test_words_known_from_anki_are_in_the_number_and_the_last_line_agrees(monkey
     assert result.moved == len(first) + 1 == AW.known_view("ja").moved
 
 
+def test_a_swap_taken_back_and_a_mark_by_hand_meanwhile(monkeypatch):
+    # Why: the review loop makes a word known again without calling it new: the total beside it was the one before. A
+    # word marked by hand while Anki was read is no sync's: no number once the sync's end is past.
+    first, _later, marked = CARDS["ja"]
+    from app.services import word_marks
+
+    def signal(language, url, decks, fields, settings, known=None):
+        data, words = known.read()
+        known.write(dict(data, words=words + [{"dictForm": "準備", "knownStatus": "KNOWN", "hasCard": 1}]))
+        return {"marked": [], "offered": 0}
+    monkeypatch.setattr(anki_sync, "read_known_signal", signal)
+    result = _sync(_collection(first), "ja")
+    assert result.total_known == len(first) + 1 == anki_sync.count_known("ja")
+    assert result.moved == len(first) + 1 == AW.known_view("ja").moved
+
+    monkeypatch.setattr(anki_sync, "read_known_signal", lambda *a, **k: None)
+    monkeypatch.setattr(anki_sync, "sync_backlog", lambda *a: word_marks.apply("ja", [(marked, "known")]))
+    _sync(_collection(first), "ja")
+    assert AW.known_view("ja").moved is None
+
+
 def test_a_failed_sync_and_another_languages_say_no_number():
     first, _later, _marked = CARDS["ja"]
     auto = _new_window("ja")

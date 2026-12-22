@@ -685,7 +685,7 @@ def moved_since_sync(language, total=None, state=None):
 
 def _sign_moved(language, signed):
     """The rest of one sync (Known from Anki, the review loop) wrote KnownWord.json after `_sync` signed it (`signed`):
-    its number covers that write too (`moved_since_sync`). A state it can't write leaves the time alone to say."""
+    its number covers that write too (`moved_since_sync`). With a state it can't write, no number is said later."""
     with _LOCK:
         held, refused = hold_known_words(language, "Anki known-words sync")
         if refused is not None:
@@ -1055,7 +1055,8 @@ def _unstudied_swaps(url, language, counted, studied=None):
     log = log if isinstance(log, dict) else {}
 
     def since(card, ms):                        # (an answer: ease 0 is a day set by hand or a reset, no review; `ms` is
-        for r in log.get(str(card)) or ():      # kept to the second, so the swap's own second is before it)
+        lines = log.get(str(card))              # kept to the second, so the swap's own second is before it)
+        for r in lines if isinstance(lines, list) else ():
             try:
                 if int(r["id"]) >= ms + 1000 and int(r.get("ease") or 0) > 0:
                     return True
@@ -1064,6 +1065,14 @@ def _unstudied_swaps(url, language, counted, studied=None):
         return False
     done = {n: s for n, s in ask.items() if since(s[1], s[2])}
     return set(ask) - set(done), done
+
+
+def _studied(value):
+    """The state's `swaps_studied` ({note id: ms}) as {int: int}; {} when missing or not that shape."""
+    try:
+        return {int(n): int(ms) for n, ms in value.items()} if isinstance(value, dict) else {}
+    except (TypeError, ValueError):
+        return {}
 
 
 def _let_go(held, swaps):
@@ -1417,7 +1426,7 @@ def _sync(language, url, decks, fields, include_suspended, full, settings=None, 
     before = {} if full or not state.get("sentence_pass") else _note_terms(state.get("note_terms"))
     counted = set(note_ids)
     # A card swapped in place counts from its next review (read again then); a full sync asks about every one again.
-    studied = {} if full else {int(n): ms for n, ms in (state.get("swaps_studied") or {}).items()}
+    studied = {} if full else _studied(state.get("swaps_studied"))
     waiting, reviewed = _unstudied_swaps(url, language, counted, studied)
     todo = [n for n in note_ids if n not in seen or n in edited or n not in before or n in reviewed]
     notes = anki_connect.notes_info(url, todo)
@@ -1783,6 +1792,7 @@ def sync_all(language, url, decks, fields, settings, include_suspended=False, fu
         print(f"Anki sync: the young cards' read failed ({e})")
     if isinstance(getattr(result, "read", None), list):
         result.read = []                    # read: the notes aren't kept past the sync
+    ours = known_signature(_known_path(language))       # (a word marked by hand while Anki was read: not this sync's)
     signal = read_known_signal(language, url, decks, fields, settings, known=known)
     marked = len((signal or {}).get("marked") or ())
     if result is not None:
@@ -1797,7 +1807,7 @@ def sync_all(language, url, decks, fields, settings, include_suspended=False, fu
                 result.total_known = known_figure(language, known.read()[1] or []).total
             except _KnownFileError:
                 pass                        # (unreadable just now: the sync's own count stands)
-        if wrote:
+        if wrote and ours == signed:
             _sign_moved(language, signed)
     return result, signal
 

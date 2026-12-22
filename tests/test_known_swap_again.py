@@ -173,6 +173,91 @@ def test_a_swap_made_twice_waits_for_a_review_after_the_second(language):
 
 
 @BOTH
+def test_a_review_days_after_the_swap_counts_though_the_card_was_long_since_read(language):
+    # Why: the sync reads a card again only while its edit is fresh; the review it waits for is no edit.
+    word, _old, new = CARDS[language]
+    fake, note = _studied(language, "learning")
+    made = _swap(fake, language, note, new)
+    _sync(fake, language)
+    fake.note(note)["edited"] = 9
+    _sync(fake, language)
+    fake.review(note, made + 9 * 86_400_000)
+    result = _sync(fake, language)
+    assert result.mode == "delta" and _known(language) == _keys(word, new)
+
+
+@BOTH
+def test_a_line_changed_twice_from_the_journey_waits_again(language):
+    word, old, new = CARDS[language]
+    third = "他のカード。" if language == "ja" else "我们一起去看书。"
+    fake = ReviewedCollection()
+    note = fake.card(word, old)
+    _sync(fake, language)
+    made = _swap(fake, language, note, new)
+    fake.review(note, made + 1_500)
+    _sync(fake, language)
+    assert _known(language) == _keys(word, new)
+    with mock.patch.object(swap_queue, "_now", lambda: datetime.fromtimestamp(made / 1000 + 100).isoformat()):
+        _swap(fake, language, note, third)
+    _sync(fake, language)
+    assert _known(language) == _keys(word)
+
+
+@BOTH
+def test_a_swap_that_made_a_new_card_never_brings_the_word_back_from_the_old_one(language):
+    word = CARDS[language][0]
+    fake, note = _studied(language, "learning")
+    fake.note(note)["flag"] = 0
+    entry = swap_queue.add(language, word, note + CARD, note, "1")
+    swap_queue.made(language, entry["id"], note + 77)
+    fake.review(note, 4_000_000_000_000)
+    _sync(fake, language)
+    assert word not in _known(language) and fake.asked_reviews() == []
+
+
+@BOTH
+def test_a_swap_undone_leaves_the_card_as_it_was(language):
+    word, old, new = CARDS[language]
+    fake, note = _studied(language, "withdrawn")
+    _swap(fake, language, note, new)
+    swap_queue.undone(language, swap_queue.load(language)[-1]["id"])
+    fake.edit(note, [("Expression", word), ("Sentence", old)])
+    _sync(fake, language)
+    assert _known(language) == _keys(word, old) and fake.asked_reviews() == []
+
+
+@BOTH
+def test_an_older_list_put_back_after_the_review_still_gets_its_word(language):
+    # Why: the sync remembers which swaps were reviewed; a list from before that has the word Still learning again.
+    word, _old, new = CARDS[language]
+    fake, note = _studied(language, "learning")
+    made = _swap(fake, language, note, new)
+    _sync(fake, language)
+    path = anki_sync._known_path(language)
+    with open(path, "rb") as f:
+        before = f.read()
+    fake.review(note, made + 60_000)
+    _sync(fake, language)
+    assert word in _known(language)
+    with open(path, "wb") as f:
+        f.write(before)
+    assert _sync(fake, language).mode == "full"
+    assert _known(language) == _keys(word, new)
+
+
+@pytest.mark.parametrize("odd", [[1], {"abc": 1}, {"1": None}, "x"])
+def test_an_odd_state_or_answer_stops_no_sync(odd):
+    word, _old, new = CARDS["ja"]
+    fake, note = _studied("ja", "learning")
+    _swap(fake, "ja", note, new)
+    state = anki_sync.load_state("ja")
+    state["swaps_studied"] = odd
+    anki_sync._save_state("ja", state)
+    fake.log[note + CARD] = 5
+    assert _sync(fake).error is None and _known("ja") == set()
+
+
+@BOTH
 def test_another_studied_card_of_the_word_keeps_counting_while_the_swapped_one_waits(language):
     word, _old, new = CARDS[language]
     fake, note = _studied(language, "withdrawn")

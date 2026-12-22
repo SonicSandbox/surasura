@@ -693,12 +693,28 @@ def _window_open(steps):
         return True
 
 
+def _ledger_whole(ledger):
+    """LEDGER-ASIDE, inside an `except`: SQLite's damage error and the ledger itself damaged (not the library's store) →
+    the error raised on: the run ends here, and `connect_verbs` sets the file aside. Anything else: nothing."""
+    import sys
+    from app.connect import ledger_aside
+    if ledger_aside.damaged(sys.exc_info()[1]) and ledger_aside.wrong(_file_of(ledger), full=True):
+        raise
+
+
+def _file_of(ledger):
+    return ledger.conn.execute("PRAGMA database_list").fetchone()[2]
+
+
 def _consume(steps, ledger, lang):
     """The inbox and the level raise's look, and the jobs skipped for want of Anki Miner queued again once it's there
     (intent keeper P2.4-A #11) -> True when it failed (a busy or read-only store, a ledger error: looked at again;
     adversary P2.4-A #5)."""
+    from app.connect import ledger_aside
     try:
+        began = time.time()
         steps.consume(lang, ledger)
+        ledger_aside.READ_AT[lang] = began
         if ledger.skipped_for(lang, MINER_ABSENT) and steps.miner_found():
             line = steps.mine_line(lang)
             with ledger.transaction():
@@ -706,6 +722,7 @@ def _consume(steps, ledger, lang):
         _books_aside(steps, ledger, lang, ledger.jobs(lang, states=OPEN))
         _close_browser_folders(ledger)
     except Exception:
+        _ledger_whole(ledger)
         log.exception("Connect couldn't read its inbox (%s); it looks again", lang)
         return True
     return False
@@ -1061,6 +1078,7 @@ def _language(steps, ledger, lang, prepared, parked, out):
             if n.whole:                     # the language's trouble: every episode waits on it, named once
                 return _waiting_all(ledger, lang, parked, out, n.say, False, tried) or outside
         except Exception as e:              # R15: a fault of one job never ends the run nor hides it
+            _ledger_whole(ledger)           # (but a damaged ledger does: no card is made that it can't record)
             log.exception("Connect's job %s stopped on an error", job["id"])
             say = f"Surasura stopped on an error while making an episode's cards ({type(e).__name__}): {e}"
             if _crashed(steps, ledger, lang, job, e, store_now):
@@ -1098,6 +1116,7 @@ def _swap_look(steps, ledger, lang, store_now):
         from app.connect import swap
         swap.look(steps, ledger, lang, store_id=store_now)
     except Exception:
+        _ledger_whole(ledger)
         log.warning("Connect's swap look didn't go this time (%s)", lang, exc_info=True)
 
 

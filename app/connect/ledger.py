@@ -124,6 +124,9 @@ ITS_JOB = "ORDER BY (state IN ({}) AND kind != '{}') DESC, id DESC LIMIT 1".form
 NOT_ITS_OWN = (LEVEL, SWAP)
 MINED = "state = '{}' AND kind NOT IN ({})".format(DONE, ", ".join(f"'{k}'" for k in NOT_ITS_OWN))
 LEFT_TOP = "left the top 20"            # a job's reason once its episode left the line before its mining (`drop`)
+# LEDGER-ASIDE (`ledger_aside`): a new ledger's marks — `jobs_lost:<lang>`: the damaged one's jobs couldn't be read, so the
+# next look at the inbox names the top 20's episodes with no cards; `aside_at`: when the damaged one was set aside
+JOBS_LOST, ASIDE_AT = "jobs_lost:", "aside_at"
 HELD_BACK = "held_back:"                # meta, `held_back:<lang>`: the gap that asks about those an older Surasura let pass
 _SCHEMA_SQL = (
     "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
@@ -716,13 +719,32 @@ def cut_from(picked):
     return out
 
 
+def _put_in(db_path):
+    """LEDGER-ASIDE: a kill between a damaged ledger's move to the trash and the new one's: finished before any open, so
+    no empty ledger takes its place."""
+    from app.connect import ledger_aside
+    try:
+        ledger_aside.finish(db_path)
+    except OSError as e:
+        raise sqlite3.OperationalError(f"Connect's new ledger can't be put in its place now: {e}") from e
+
+
 class Ledger:
     """One connection to the ledger; `with Ledger() as ledger:` closes it."""
 
     def __init__(self, db_path=None):
         db_path = db_path or path()
         os.makedirs(os.path.dirname(db_path), exist_ok=True)
+        if not os.path.exists(db_path) and os.path.exists(db_path + ".new"):
+            _put_in(db_path)
         self.conn = sqlite3.connect(db_path, timeout=5.0, isolation_level=None)
+        try:
+            self._set_up()
+        except BaseException:           # (a damaged one: left open, it couldn't be set aside)
+            self.conn.close()
+            raise
+
+    def _set_up(self):
         self.conn.execute("PRAGMA busy_timeout=5000")
         for wait in (0.05, 0.1, 0.2, 0.4, 0.8, 1.6, None):
             try:            # two Connects opening a new ledger at once: switching it to WAL skips the busy handler
@@ -730,15 +752,10 @@ class Ledger:
                 break
             except sqlite3.OperationalError as e:
                 if wait is None or "locked" not in str(e):
-                    self.conn.close()
                     raise
                 time.sleep(wait)
         self._uid = None
-        try:
-            self._refuse_newer()
-        except BaseException:
-            self.conn.close()
-            raise
+        self._refuse_newer()
         with self.transaction():
             for sql in _SCHEMA_SQL + _RUNNER_SQL:
                 self.conn.execute(sql)
@@ -940,6 +957,10 @@ class Ledger:
                     f"(SELECT 1 FROM jobs WHERE language = ? AND item_id = ? AND ((state IN ({marks}) AND kind != ?) OR "
                     f"({MINED})))", (_now(), job_id, language, item_id) + OPEN + (SWAP,)).rowcount
         return n
+
+    def jobs_lost(self, language):
+        """LEDGER-ASIDE: were the jobs lost with a damaged ledger, nothing asked about it yet (`inbox.consume`)?"""
+        return self.conn.execute("SELECT 1 FROM meta WHERE key = ?", (JOBS_LOST + language,)).fetchone() is not None
 
     def last_read(self, language):
         """When Connect last read the language's placement log, or None."""

@@ -1769,7 +1769,7 @@ async function wantCards(i, end) {
   const a = await doorCall("episode/cards", { id: epId(i), words: ecWords(i).map((w) => w[0]) });
   c.busy = false; c.at = c.stale ? 0 : Date.now();
   const was = JSON.stringify(c.a || null);
-  if (a && a.ok && a.cards) c.a = a; else if (!c.a) c.a = { none: true };
+  if (a && a.ok && a.cards) c.a = a; else if (!c.a && !(a && a.kind === "busy")) c.a = { none: true };   // (busy: asked again, its room kept)
   if (JSON.stringify(c.a) !== was) { c.next = EC_SOON; drawCards(i); if (i === S.ep && !end) drawPart("lines"); }
   if (c.stale) wantCards(i, end); else if (end) watchCards(i);
 }
@@ -1782,8 +1782,8 @@ function cardsAgain(i) {                               // what its answer rests 
 }
 function watchCards(i) {                               // only while its end card is on screen and its cards are to come
   const c = EC.get(i);
-  if (EC_T || !c || !c.a || !c.a.open || !live() || document.visibilityState !== "visible" || !ecShown(i)) return;
-  EC_T = setTimeout(() => { EC_T = 0; c.at = 0; c.next = Math.min(ASK_POLL_MAX, (c.next || EC_SOON) * 2); if (i === S.ep && ecShown(i)) wantCards(i, true); }, c.next || EC_SOON);
+  if (EC_T || !c || c.a && !c.a.open || !live() || document.visibilityState !== "visible" || !ecShown(i)) return;
+  EC_T = setTimeout(() => { EC_T = 0; c.at = 0; c.next = Math.min(ASK_POLL_MAX, (c.next || EC_SOON) * 2); if (i === S.ep && ecShown(i)) wantCards(i, true); else watchCards(S.ep); }, c.next || EC_SOON);   // (he went on: the one he is at now)
 }
 /* a word's own part of the answer: null with a card (or known, or ignored), else [why, does its card come by itself, is it
    looked at again]; one asked from a line says its ask's */

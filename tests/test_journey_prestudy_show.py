@@ -22,6 +22,7 @@ FAKE = """window.__asks = 0; window.__made = false; window.__J_FAKE_DOOR = async
   if (route === "episode/seen") return { ok: true, seen: body.keys.length, was_waiting: 0 };
   if (route !== "episode/cards") return { ok: false, kind: "not_yet" };
   window.__asks++; window.__sent = body;
+  if (window.__busy) return { ok: false, kind: "busy", error: "busy" };
   await new Promise((r) => setTimeout(r, 150));
   if (!window.__made) return { ok: true, cards: {}, queue: null, other: {}, left: {}, waits: [], again: [], off: !!window.__off,
     wait: window.__pre ? "Making its cards" : "Waiting until you pre-study it", coming: true, open: !window.__off };
@@ -117,4 +118,22 @@ def test_with_cards_made_for_you_off_the_end_card_says_nothing_of_cards(tmp_path
         e.evaluate("window.__J.hello(), true")
         e.open_wait("window.__asks > 0")
         assert e.open_wait(f"!{BOX}", 3)
+        assert not e.errors()
+
+
+def test_a_busy_first_answer_keeps_its_room_and_is_asked_again(tmp_path):
+    # why: Connect writing as he reaches the end card is the usual moment; the block went blank and stayed so
+    rows, plan, _w = _setup("ja")
+    path = str(tmp_path / "journey-ja.html")
+    jr.write_page(jr.build("ja", rows, facts=_facts(), plan=plan, pitch=_NoPitch(), stamp="1765300000000"),
+                  journey_template(), path)
+    with Edge() as e:
+        assert e.open("file:///" + path.replace("\\", "/"))
+        e.evaluate("localStorage.clear(), sessionStorage.clear()")
+        e.evaluate(FAKE + "; window.__busy = window.__made = true; window.__J.go(0, 2), true")
+        e.evaluate("window.__J.hello(), true")
+        assert e.open_wait("window.__asks > 0")
+        assert e.evaluate(f"{BOX}.innerText").strip() == "★ …"
+        e.evaluate("window.__busy = false, true")
+        assert e.open_wait(f"{BOX}.innerText.includes('1 card made')", 12)
         assert not e.errors()

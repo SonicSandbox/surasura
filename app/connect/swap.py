@@ -2042,6 +2042,8 @@ def spec_of(job_id, language):
         return {"word": "", "reading": "", "avoid": [], "line": None}     # a swap job with no record: nothing to send
     word, reading, avoid, line, by = row
     return {"word": word, "reading": reading or "", "avoid": json.loads(avoid) if avoid else [], "line": line,
+            # CARD-SENT: a line pressed on the journey: its card holds the sentence the page showed, no line more
+            "pressed": bool(line) and by in (BY_JOURNEY, BY_ADD_NOW),
             "known": swaps_known(by)}       # SWAP-FIX: the pick sends a known word only where Swap kept its ask
 
 

@@ -74,6 +74,7 @@ from app.unicode_ranges import KANA_LETTERS
 
 MODES = ("list", "unknown", "i1")
 SIDE = 2                # line_expansion: at most this many lines each side
+ROOM = 30               # a book's sentences looked at each side of a word's own for `room`
 GAP_MS = 2000           # ...across gaps up to this long
 CAP_MS = 8000           # ...and never past this, first start to last end (Sonic: "8 second cap is wonderful")
 PASS_MS = 4500          # a card the punctuation rule makes this short stays as it is ("a pass between 2 characters")
@@ -709,7 +710,7 @@ def occurrences(cues, tokens, language, is_known, skip_single=True, phrase_set=N
 def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None, carded_source="anki",
          ignore_names=False, send_grammar=True, skip_single=True, phrase_set=None, readable=None, unsure=(),
          sentence_length=None, view=None, young=None, never=None, swap=None, ranked=None, allowed=None, waiting=None,
-         used=None):
+         used=None, units=None):
     """The words of one subtitle to make cards from, and why the rest of its new words aren't sent:
     {"words": [...], "not_offered": [...]} (row 1.3.3's shapes). `is_known((lemma, reading))`: known or ignored, by the
     analyzer's rule; `readable(key)`: a word read through known words (`analyzer.LearningView`), no new word in a line.
@@ -740,7 +741,8 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
     from again — a word with no other line is not sent (`only-line`).
 
     `swap` (Kantan-SL, Swap's simple version: `app/connect/swap.py`): {"word", "reading" ("" for any), "avoid": [line
-    texts], "line": a line text or None, "known": send it though known (`swap.swaps_known`)} — only that word is sent,
+    texts], "line": a line text or None, "pressed": its card holds the page's sentence alone (CARD-SENT), "known": send
+    it though known (`swap.swaps_known`)} — only that word is sent,
     whatever the mode, the list or its old card (it has one: that's the card being swapped), never a known one unless
     `known`; its `avoid` lines join `never` for it (the picker's one rule,
     `sentences.same_line`); from `line` when the episode says it there (the learner's pick), else as any word.
@@ -763,7 +765,12 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
     swaps included): `used` (a set of `sentences.norm_line` texts, `ledger.used_lines`: the lines Connect's cards hold
     now, plus the job's own earlier picks) is taken too — a line said here that another card was cut from is never
     this word's sentence; and *Every new word* (`unknown`) keeps the rule as every other mode does (it was a
-    preference there)."""
+    preference there).
+
+    `units` (CARD-SENT, a book's or a text's: `book_units.Units`): what each sentence's card will really hold — Anki
+    Miner's whole unit where it can't cut it to the sentence —, so its new words and its length are counted over that;
+    a sentence no unit holds is never i+1 (its card would be cut from another place). Each word then carries `named`,
+    the sentence as its unit writes it (sent in place of `line_text` when they differ), and `room`."""
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
     found, new_in = occurrences(cues, tokens, language, is_known, skip_single, phrase_set, readable, ignore_names,
@@ -784,14 +791,65 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
     lines = Lines(cues, tokens, language)
     cards = {}
 
+    books = bool(getattr(cues, "units", False))
+    units = units if books and units is not None and units.fits([cue.text or "" for cue in cues]) else None
+    real = {}
+
+    def unit_card(at):
+        """CARD-SENT: what Anki Miner makes of a book's sentence (`book_units.Card`); None: no unit holds it."""
+        if at not in real:
+            real[at] = units.card(line_of(at))
+        return real[at]
+
+    def around_line(at, step, wanted):
+        """The book's sentences next to `at` (`step` -1 before, 1 after) that `wanted` more letters reach into."""
+        from app.connect import book_units
+        out, n = [], at + step
+        while wanted > 0 and 0 <= n < len(cues):
+            out.append(n)
+            wanted -= book_units.letters(cues[n].text)
+            n += step
+        return out
+
+    def room(at, key):
+        """[before, after]: the letters around a book's sentence up to the nearest one with another new word (ROOM
+        sentences looked at): what an audiobook's cue may hold beside it and stay i+1 (`lineup.split`)."""
+        from app.connect import book_units
+        out = []
+        for step in (-1, 1):
+            n, free = at + step, 0
+            while 0 <= n < len(cues) and abs(n - at) <= ROOM and not set(new_in.get(n, ())) - {key}:
+                free += book_units.letters(cues[n].text)
+                n += step
+            out.append(free)
+        return out
+
+    pressed = {}
+
+    def shown_with(o):
+        """CARD-SENT: [before, after], Anki Miner's lines that say the rest of the sentence the page shows for `o` (the
+        tokenizer's, `Token.sentence`: one object a sentence): a pressed line's card holds that, whatever `window`
+        takes for its sentence (引き抜け, an order, read as a 連用形 that runs on)."""
+        n = lines.place.get(o.cue)
+        if n is None:
+            return [0, 0]
+        said = [lines.place[t.cue] for t in tokens if t.sentence is o.token.sentence and t.cue in lines.place]
+        return [n - min(said + [n]), max(said + [n]) - n]
+
     def card(at):
         """A card cut from line `at`: (the cues it holds — the line and its expansion —, [before, after], whether the
         cap cut it, its length in ms, the offsets of its lines that show another of them again: `line_skip`)."""
         if at not in cards:
             before, after, cut, ms = window(cues, at, lines)
             n = lines.place.get(at)
+            if at in pressed and n is not None:
+                (before, after), cut = pressed[at], False
+                ms = _spread(cues, lines.kept, n - before, n + after)
             held = lines.kept[n - before:n + after + 1] if n is not None else [at]
             skip = _copies(cues, lines.kept, n, n - before, n + after) if n is not None else []
+            unit = unit_card(at) if units is not None else None
+            if unit is not None and (unit.before or unit.after):    # CARD-SENT: Anki Miner's whole unit
+                held = around_line(at, -1, unit.before)[::-1] + [at] + around_line(at, 1, unit.after)
             cards[at] = (held, [before, after], cut, ms, skip)
         return cards[at]
 
@@ -804,7 +862,8 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
         return not card(at)[2] and card(at)[3] <= CAP_MS
 
     def others(o):
-        return len(set().union(*(new_in.get(c, ()) for c in span(o.cue))) - {o.key})
+        lost = units is not None and unit_card(o.cue) is None       # CARD-SENT: its card would hold another place's
+        return len(set().union(*(new_in.get(c, ()) for c in span(o.cue))) - {o.key}) + int(lost)
 
     spans = [(float(lo) + UNSURE_EDGE_S, float(hi) - UNSURE_EDGE_S) for lo, hi in unsure or ()]
 
@@ -813,9 +872,8 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
         runs from a line's end to a line's start (tsubasa 0.1.12), give or take the file's own rounding."""
         return not any(lo < seconds(cues[c].start) < hi for c in span(o.cue) for lo, hi in spans)
 
-    units = bool(getattr(cues, "units", False))
     named, book = {}, None
-    around, doubted = (None if units else Around(cues)), {}
+    around, doubted = (None if books else Around(cues)), {}
 
     def doubts(at):
         """The signs that the audio of a card cut from line `at` is not its sentence alone (`Around.doubts`); a
@@ -831,7 +889,7 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
         more places of the book than with it (畜生め。 inside an earlier 「なるほど、畜生め。」…: Anki Miner takes the
         first unit holding it — adversary SHOULD 1); a video's line as the subtitle writes it."""
         nonlocal book
-        if not units:
+        if not books:
             return cues[at].text
         if at not in named:
             text = cues[at].text or ""
@@ -849,10 +907,11 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
         then past the cap — the report's examples' order ("past the cap" goes first of the pick's every rule, and a
         word with only such sentences is not sent: LONGSENT-FIX); (0, 0, 0) for a video's line or with no
         Length handed in. Based on the approach in #372 by Mattias."""
-        if not units or not sentence_length:
+        if not books or not sentence_length:
             return (0, 0, 0)
         low, high, cap = sentence_length
-        n = len(line_of(at))
+        unit = unit_card(at) if units is not None else None
+        n = unit.size if unit is not None and (unit.before or unit.after) else len(line_of(at))
         return (int(bool(cap) and n > cap), int(n < low), int(n > high))
 
     young = young or {}
@@ -873,6 +932,8 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
     wanted = None
     if swap and swap.get("line"):
         wanted = lambda o: sentences.same_line(line_of(o.cue), [swap["line"]])                # noqa: E731
+        if swap.get("pressed") and not books:
+            pressed.update({o.cue: shown_with(o) for o in found if o.key[0] == swap["word"] and wanted(o)})
     candidates = []
     for key, uses in by_key.items():
         if swap:
@@ -1031,6 +1092,9 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
             "listed": (key in listed) if on_list else None,
             "first_spelling": first_spelling(uses, best),
         })
+        if books:
+            unit = unit_card(best.cue) if units is not None else None
+            words[-1].update(named=unit.named if unit is not None else None, room=room(best.cue, key))
     return {"words": words, "not_offered": not_offered}
 
 

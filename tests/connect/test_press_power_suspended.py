@@ -164,5 +164,19 @@ def test_the_new_cards_news_says_nothing_of_a_card_leaving_or_coming_back(monkey
             "kind_why": swap.PUT_AWAY}
     entry, = needs._swap_entries({"swaps": {"made": [made]}}, set())
     assert entry.say == needs.STRINGS["swapped_why_put_away"]
-    assert entry.actions[0] == "undo_swap_deleted", "its toast says only that the new card is gone"
     assert "suspended" in entry.say and "left your reviews" not in entry.say and "back" not in entry.say
+
+
+@pytest.mark.parametrize("why, says", [("swapped_why_put_away", "is back as it was"),
+                                       (None, "the old one is back in your reviews")])
+def test_its_undo_never_says_the_suspended_card_is_back_in_reviews(monkeypatch, why, says):
+    pytest.importorskip("PyQt6")
+    from types import SimpleNamespace
+    from app.qt import needs as page
+    host = next(c for c in vars(page).values() if isinstance(c, type) and "_do_undo_swap" in vars(c))
+    monkeypatch.setattr(swap, "act_undo", lambda *a: {})
+    told = []
+    me = SimpleNamespace(language="ja", read_settings=dict, refresh=lambda: None, _say=told.append, _stays=told.append,
+                         _press=lambda name, entry, work, then, busy: then(work()))
+    host._do_undo_swap(me, SimpleNamespace(data={"id": 1, "word": CASES["ja"][0], "why": why}), None)
+    assert len(told) == 1 and says in told[0]

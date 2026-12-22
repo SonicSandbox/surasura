@@ -1827,8 +1827,8 @@ def _swap_entries(connect, seen, answered=frozenset()):
             if made.get("by") == _swap().BY_ADD_NOW:    # *Add now* (CONNECT-KEYS): no old card taken; a ⇄ it became says why
                 title = STRINGS["swapped_title_add_now"].format(word=word)                   # ADDNOW-TITLE
                 say = STRINGS[why or "swapped_say_add_now"]
-            elif why == "swapped_why_put_away":         # (its Undo's toast: nothing comes back to reviews)
-                say, actions = STRINGS[why], ("undo_swap_deleted", "leave_swap")
+            elif why == "swapped_why_put_away":
+                say = STRINGS[why]
             else:
                 say = (STRINGS[why] + " " if why else "") + STRINGS[
                     "swapped_say_journey" if made.get("by") == _swap().BY_JOURNEY else "swapped_say"]

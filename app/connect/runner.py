@@ -1024,7 +1024,8 @@ def _language(steps, ledger, lang, prepared, parked, out):
                     _swap_update_gone(ledger, lang)
             if ended.get("state") in ENDED:     # its troubles went, but a step it ended without (Backfill…) stands
                 keep = _skipped_says(ended)
-                if ended.get("kind") == LEVEL:  # Mattias #5: a level raise says nothing of a failed part's words
+                if ended.get("kind") in (LEVEL, SWAP):  # Mattias #5: a level raise says nothing of a failed part's words
+                    #                             (nor does a press's one word, PRESS-POWER)
                     keep |= _failed_says(ledger, lang, job["item_id"])
                 elif ended.get("state") in ("done", "undone"):  # Michi-RM2: the part went through: its records go
                     _forget_alone(ledger, lang, job["item_id"])     # (never skipped: reopened; nor dropped: unmined)
@@ -1032,9 +1033,8 @@ def _language(steps, ledger, lang, prepared, parked, out):
                 needs = ledger.needs(lang, listed=False)
                 keep |= {n["say"] for n in needs     # a line Ukai didn't record: stays till a *Mine*
                          if n["kind"] == BROWSER_LINE and n["item_id"] == job["item_id"]}
-                if ended.get("kind") == SWAP:       # PRESS-POWER: the episode's own job still waits on its question
-                    keep |= {j["reason"] for j in ledger.open_jobs(lang)
-                             if j["item_id"] == job["item_id"] and j.get("reason")}
+                keep |= {j["reason"] for j in ledger.open_jobs(lang)     # PRESS-POWER: the episode's other job (its
+                         if j["item_id"] == job["item_id"] and j.get("reason")}     # own, a press's) still asks
                 keep |= {n["say"] for n in needs     # MEDIA-EXPECTED: the cards this job couldn't make whole
                          if n["kind"] == NO_MEDIA_NEED and n["job_id"] == job["id"]}
                 _fixed(ledger, lang, item_id=job["item_id"], keep=keep)
@@ -3272,14 +3272,17 @@ def _beside_suspended(steps, ledger, lang, job, picked, todo, attempt, got):
     twin = getattr(steps, "suspended_twin", None)
     if twin is None or got.get("stopped") or got.get("paused") or picked.get("clips"):
         return
-    for n, word in enumerate(w for w in todo if _row(got, w) == "duplicate" and w.get("from") is None):
-        row = next(o for o in got["outcomes"] if (o["word"], o["reading"]) == (word["word"], word["reading"]))
+    rows = {(o["word"], o["reading"]): o for o in got["outcomes"]}
+    refused = [w for w in todo if _row(got, w) == "duplicate" and w.get("from") is None]
+    for n, word in enumerate(refused):
+        row = rows[(word["word"], word["reading"])]
         try:
             old = twin(lang, word, row)
             done = steps.swap_new_card(lang, job, _part_read(steps, lang, job, picked), [word], f"{attempt}-s{n + 1}",
                                        ledger, {"old_note": old}) if old is not None else None
         except Wait as w:
-            row["outcome"] = "not_attempted"
+            for later in refused[n:]:           # this one and those not looked at yet: `duplicate` would settle them
+                rows[(later["word"], later["reading"])]["outcome"] = "not_attempted"
             got["then"] = got.get("then") or w
             return
         except (Needs, Skip):

@@ -697,9 +697,11 @@ class Ledger:
         return _Transaction(self.conn)
 
     def job(self, language, item_id):
-        """The item's latest job as a dict, or None."""
-        cur = self.conn.execute("SELECT * FROM jobs WHERE language = ? AND item_id = ? ORDER BY id DESC LIMIT 1",
-                                (language, item_id))
+        """The item's latest job as a dict, or None — its own open one before any press's (PRESS-POWER: a swap's one-word
+        job may be newer, open beside it or over)."""
+        marks = ",".join("?" * len(OPEN))
+        cur = self.conn.execute(f"SELECT * FROM jobs WHERE language = ? AND item_id = ? ORDER BY (state IN ({marks}) AND "
+                                "kind != ?) DESC, id DESC LIMIT 1", (language, item_id) + OPEN + (SWAP,))
         row = cur.fetchone()
         return None if row is None else self._tagged(dict(zip([d[0] for d in cur.description], row)))
 
@@ -1003,14 +1005,15 @@ class Ledger:
     def resort_paid(self, language):
         self.conn.execute("DELETE FROM meta WHERE key = ?", (f"resort_due:{language}",))
 
-    def drop(self, language, item_id, reason):
+    def drop(self, language, item_id, reason, swaps=True):
         """The item's job, if it hasn't started (an item that left the top 20 before mining) -> dropped or not. Once
-        mining has started, it finishes (02 §2)."""
+        mining has started, it finishes (02 §2). `swaps` False: a press's one-word job of the item stays (PRESS-POWER:
+        it names its line, not the top 20)."""
         marks = ",".join("?" * (len(BEFORE_MINING) - 1))
         cur = self.conn.execute(f"UPDATE jobs SET state = 'dropped', reason = ?, resume = NULL, updated_at = ? "
                                 f"WHERE language = ? AND item_id = ? AND (state = 'queued' OR (state = 'waiting' AND "
-                                f"(resume IS NULL OR resume IN ({marks}))))",
-                                (reason, _now(), language, item_id) + BEFORE_MINING[1:])
+                                f"(resume IS NULL OR resume IN ({marks})))) AND (? OR kind != ?)",
+                                (reason, _now(), language, item_id) + BEFORE_MINING[1:] + (bool(swaps), SWAP))
         if cur.rowcount > 0:                # its troubles went with it (03 §4: fixed by itself, IK P2.5 #3)
             # Kura-AB5 (11-20 report: the card went and came back as the parts left the top 20): a book's question
             # another waiting part still holds stays — `runner._book_orphans` lets it go once none does

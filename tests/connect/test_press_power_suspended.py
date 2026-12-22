@@ -85,6 +85,22 @@ def test_anki_gone_meanwhile_leaves_the_word_to_be_tried_again(ledger, tmp_path,
     assert row["outcome"] in runner.UNSETTLED and got["then"].reason == runner.ANKI_CLOSED
 
 
+def test_anki_gone_at_the_first_leaves_every_refused_word_after_it_to_be_tried_again(ledger, tmp_path,  # noqa: F811
+                                                                                     monkeypatch):
+    # why: the rest stayed `duplicate`, which is settled: nothing ever looked at them again
+    steps = _steps(tmp_path, monkeypatch, _away("ja"), None)
+
+    def closed(*_a):
+        raise runner.Wait(runner.ANKI_CLOSED)
+    monkeypatch.setattr(steps, "suspended_twin", closed)
+    words = [_words("ja")[0], dict(_words("ja")[0], word="努力"), dict(_words("ja")[0], word="気配")]
+    got = {"outcomes": [dict(runner._unsure(w), outcome=o) for w, o in zip(words, ("duplicate", "duplicate", "made"))]}
+    job = ledger.job_by_id(ledger.queue("ja", 7, "user", None, store_id="s1"))
+    runner._beside_suspended(steps, ledger, "ja", job, {"video": "a.mkv"}, words, 1, got)
+    assert [o["outcome"] for o in got["outcomes"]] == ["not_attempted", "not_attempted", "made"]
+    assert got["then"].reason == runner.ANKI_CLOSED
+
+
 def test_an_episodes_other_new_card_is_never_taken_for_this_words(ledger, tmp_path, monkeypatch):  # noqa: F811
     # why: every card of an episode's job carries its tag; only this word's note is an earlier try's answer
     anki = _away("ja")

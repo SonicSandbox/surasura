@@ -293,7 +293,7 @@ class Writer:
         self._mode_at = 0.0
         self._defer_until = 0.0                     # a press's command waits until then, or the window's `go()`
         self._thread = None
-        self._copier = Worker(f"window-copier-{language}")    # an Explorer drop's files, off the writer's thread
+        self._copier = Worker(f"window-copier-{language}", tier=window_idle.T1)    # an Explorer drop's files, off the writer's thread
         self._copying = 0                           # drops whose files are being copied (not queued yet)
         self._let_go = []                           # W3.2: labels of commands that landed as nothing (`landed_empty`)
         self.attempts = 0                           # store writes tried (tests)
@@ -2801,7 +2801,7 @@ class Numbers:
         self._growth = {}                           # Kura-GS: {item_id: {kind: snapshot}} — the % hover's line
         self._asked = False                         # OPEN-RACE: a load was asked (`load`) ...
         self._first = threading.Event()             # ... and has answered (`wait_first`)
-        self.worker = Worker(f"window-numbers-{language}")
+        self.worker = Worker(f"window-numbers-{language}", tier=window_idle.T1)
         self.renumbered = 0                         # full passes (tests)
 
     def __call__(self):

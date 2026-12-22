@@ -100,9 +100,9 @@ def known_over_time(entries, language=None, record=None):
     each word row once at its earliest readable date (`anki_sync._is_known`: KNOWN or on a card; `_norm`: NFKC, spaces
     trimmed; a word written two ways once, `record`'s twins); with `language`, a sentence row is no word (its mark or
     shape: `anki_sync.figure_keys`) and the words only sentences make
-    known come from `record` (`Store.cached_figure`'s: each at the date of the first sentence holding it) while a
+    known come from `record` (`anki_sync.taught`: each at the date of the first sentence holding it) while a
     sentence row is there. One with no readable date counted from the start (in every month's total, and `undated`)."""
-    from app.anki_sync import _folded, _is_known, _norm, _sentence_key, marked_sentences, twin_pairs
+    from app.anki_sync import _folded, _is_known, _norm, _sentence_key, marked_sentences, taught, twin_pairs
     first, sentences = {}, False
     marked = marked_sentences([e for e in entries or () if isinstance(e, dict)]) if language is not None else set()
     for entry in entries or ():
@@ -119,6 +119,7 @@ def known_over_time(entries, language=None, record=None):
             first[word] = m
         elif m is not None and (first[word] is None or m < first[word]):
             first[word] = m
+    by_sentence = taught(record, set(first)) if sentences else ()
     if isinstance(record, dict):        # (a word written two ways once, at the earlier of its two dates)
         kept_of = {}
         for folded, kept_key in twin_pairs(record):
@@ -129,10 +130,8 @@ def known_over_time(entries, language=None, record=None):
                 kept = first[kept_key]
                 first[kept_key] = None if None in (m, kept) else min(m, kept)
     months = list(first.values())
-    if sentences and isinstance(record, dict):
-        for created, n in record.get("first") or ():
-            if isinstance(n, int) and n > 0:
-                months += [month_of(created)] * n
+    for created, n in by_sentence:
+        months += [month_of(created)] * n
     if not months:
         return empty()
     undated = sum(1 for m in months if m is None)

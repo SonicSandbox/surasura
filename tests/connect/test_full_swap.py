@@ -794,11 +794,12 @@ def test_the_runner_hands_a_rewritten_card_to_the_record_and_to_backfill(ledger,
     monkeypatch.setattr(runner, "_through", lambda *a: None)
     monkeypatch.setattr(runner, "_blocked", lambda *a, **k: None)
     monkeypatch.setattr(runner, "_circle_paused", lambda *a: False)
-    monkeypatch.setattr(runner, "_queue_sound", lambda *a: None)
+    monkeypatch.setattr(runner, "_queue_sound", lambda led, lang_, ids, rewritten=(): seen.update(
+        sound=(list(ids), list(rewritten))))                                # (its old clip gone: the voice's first)
     monkeypatch.setattr(ledger, "undo_record", lambda jid: [900])
     runner._record_made(S(), ledger, lang, job, True)
     runner._fill(S(), ledger, lang, job)
-    assert seen == {"record": ({row["word"]: [900]}, None, [900]), "fill": ([900], [900])}
+    assert seen == {"record": ({row["word"]: [900]}, None, [900]), "fill": ([900], [900]), "sound": ([900], [900])}
 
 
 def test_the_swapped_cards_media_are_named_by_the_line_before_the_write_so_its_undo_still_works(

@@ -31,6 +31,7 @@ _Cue = namedtuple("_Cue", "start end text")
 UNSAID = {"ja": _Cue(4000, 6000, "今日は朝から雨が降っている。"), "zh": _Cue(4000, 6000, "今天从早上开始一直下雨。")}
 MARKED = MAPPING._replace(quiet_mark=MARKS[0], sound_mark=MARKS[1])
 DAY = cs._today()
+REAL_ANKI = cs.Anki
 
 
 @pytest.fixture(autouse=True)
@@ -506,7 +507,9 @@ def test_the_count_plans_each_soundless_card_once_a_day_and_the_window_reads_it(
     assert planned == [[1600, 1601, 1602], [1604]], "each card planned once a day"
     assert (again["real"], again["cards"]) == (1, 3)
     assert cs.counted(lang, ledger_path=env["ledger"]) == {k: again[k] for k in ("cards", "real", "ai", "silent",
-                                                                                 "at")}
+                                                                                 "at", "why")}
+    assert [(w["note"], w["word"], w["why"]) for w in again["why"]] == [
+        (n, UNSAID[lang].text[:2], cs.AI if lang == "ja" else cs.SILENT) for n in (1604, 1602)], "the silent ones named"
     assert cs.counted("zh" if lang == "ja" else "ja", ledger_path=env["ledger"]) is None
 
 
@@ -935,3 +938,165 @@ def test_an_undo_of_the_folds_last_record_drops_the_fold(tmp_path, monkeypatch):
             sa._write_record(ledger, _old(1), dict(rec, state=sa.UNDONE))
         assert cs._meta_json(ledger, sa.FOLD, None) is None
         assert cs.ai_held(ledger) == {}
+
+
+# --- VOICE-CHECK: a swap's silent card, why a card is silent, another writer of Anki ------------------------------ #
+def _busy(verb="the automatic 順 step"):
+    from app import locks
+    return locks.Busy("anki-writer", {"verb": verb})
+
+
+def _swapped(env, ids):
+    with Ledger(env["ledger"]) as ledger:
+        cs.queue_new(ledger, env["lang"], ids, rewritten=ids)
+
+
+def _whys(env):
+    return {w["note"]: (w["why"], w["heard"]) for w in cs.counted(env["lang"], ledger_path=env["ledger"])["why"]}
+
+
+def test_a_card_a_swap_left_silent_gets_the_voice_before_its_day_and_waits_while_the_pc_is_busy(auto_env):
+    """Its old clip went with its old line: due in 20 days (outside the 3-day window), it is voiced at the next quiet
+    pass, ahead of today's — still so when the first pass found the PC busy — and is on no list once it has sound."""
+    env = auto_env("ja", due={1701: 20, 1702: 0}, voice_on=True)
+    for n in (1701, 1702):
+        env["anki"].add(n, UNSAID["ja"].text, "雨")
+    _swapped(env, [1701])
+    _auto(env, ai_hold=lambda: True)
+    assert env["voiced"] == [] and _new(env, []) == [], "looked at for real sound; the voice held"
+    _auto(env)
+    assert env["voiced"] == [[1701, 1702]] and env["anki"].value(1701).startswith("[sound:")
+    with Ledger(env["ledger"]) as ledger:
+        assert cs._meta_json(ledger, cs.SWAPPED + "ja", []) == []
+
+
+def test_a_swapped_card_the_voice_misread_waits_for_its_own_day_again(auto_env, monkeypatch):
+    """Tried once before its day; refused, it isn't listened to again every day until then. A run stopped before its
+    second try keeps it listed."""
+    env = auto_env("ja", due={1705: 20}, voice_on=True)
+    env["anki"].add(1705, UNSAID["ja"].text, "雨")
+    _swapped(env, [1705])
+    asked, stopped = [], [True, False]
+
+    def misread(ids, *a):
+        asked.append(list(ids))
+        return {"files": {}, "problems": [], "unheard": list(ids), "heard": {n: "飴が" for n in ids},
+                "stopped": stopped.pop(0)}
+    monkeypatch.setattr(cs, "_make_ai", lambda s, l, stop: misread)
+    _auto(env)
+    with Ledger(env["ledger"]) as ledger:
+        assert cs._meta_json(ledger, cs.SWAPPED + "ja", []) == [1705]
+        cs._put_meta(ledger, cs.TRIED + "ja", {"day": "2026-12-01", "notes": [1705]})
+    _auto(env)
+    assert asked == [[1705]] * 2 and _whys(env) == {1705: (cs.MISREAD, "飴が")}
+    with Ledger(env["ledger"]) as ledger:
+        assert cs._meta_json(ledger, cs.SWAPPED + "ja", []) == []
+        cs._put_meta(ledger, cs.TRIED + "ja", {"day": "2026-12-01", "notes": [1705]})       # another day
+    _auto(env)
+    assert asked == [[1705]] * 2 and _whys(env) == {1705: (cs.MISREAD, "飴が")}, "not yet its day: its reason still said"
+
+
+def test_a_chinese_card_a_swap_left_silent_is_never_voiced_and_says_why(auto_env):
+    env = auto_env("zh")
+    env["anki"].add(1711, UNSAID["zh"].text, "下雨")
+    _swapped(env, [1711])
+    _auto(env)
+    assert env["voiced"] == [] and _whys(env) == {1711: (cs.SILENT, "")}
+
+
+def test_a_misread_card_keeps_what_was_heard_until_it_has_sound(auto_env, monkeypatch):
+    env = auto_env("ja", due={1721: 0}, voice_on=True)
+    env["anki"].add(1721, "<b>みすぼらしく</b>見えた。", "みすぼらしい")
+    monkeypatch.setattr(cs, "_make_ai", lambda s, l, stop: lambda *a: {
+        "files": {}, "problems": [], "unheard": [1721], "heard": {1721: "見素晴らしく見えた"}})
+    _auto(env)
+    assert _whys(env) == {1721: (cs.MISREAD, "見素晴らしく見えた")}
+    env["anki"].notes_[1721]["fields"]["SentenceAudio"]["value"] = "[sound:mine.mp3]"
+    with Ledger(env["ledger"]) as ledger:
+        cs.recount(env["anki"], ledger, "ja", MAPPING, env["steps"], ledger_path=env["ledger"])
+        assert cs._meta_json(ledger, cs.WHY + "ja", {}) == {}, "a card with sound keeps no reason"
+    assert _whys(env) == {}
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_line_that_couldnt_be_cut_says_why(auto_env, monkeypatch, lang):
+    env = auto_env(lang)
+    _made(env, EPISODE, [(1731, env["said"][0], None)])
+    _new(env, [1731])
+
+    def cut(*a):
+        raise OSError("the video is away")
+    monkeypatch.setattr(cs, "_cut_line", cut)
+    _auto(env)
+    assert _whys(env) == {1731: (cs.NOT_CUT, "the video is away")}
+
+
+def test_a_swapped_card_whose_line_cant_be_cut_is_tried_once_not_at_every_pass(auto_env, monkeypatch):
+    # why: kept on the swaps' list it was cut again, and failed again, at each of Connect's passes
+    env = auto_env("ja", due={1735: 20}, voice_on=True)
+    _made(env, EPISODE, [(1735, env["said"][0], None)])
+    _swapped(env, [1735])
+    tries = []
+
+    def cut(*a):
+        tries.append(1)
+        raise OSError("the video is away")
+    monkeypatch.setattr(cs, "_cut_line", cut)
+    _auto(env)
+    _auto(env)
+    assert len(tries) == 1 and _whys(env) == {1735: (cs.NOT_CUT, "the video is away")}
+
+
+def test_a_pass_that_finds_anki_busy_ends_quietly_and_the_next_one_writes(auto_env, monkeypatch):
+    """The 順 step held the writer past the wait: no error, the card still listed and its reason said, then written."""
+    env = auto_env("ja", due={1742: 0}, voice_on=True)
+    env["anki"].add(1742, UNSAID["ja"].text, "雨")
+    _swapped(env, [1742])
+    real = type(env["anki"]).writer
+
+    def held(verb):
+        raise _busy()
+    env["anki"].writer = held
+    got = _auto(env)
+    assert got["id"] is None and "順" in got["skipped"] and _new(env, []) == [1742]
+    assert _whys(env) == {1742: (cs.WAITS, "")}
+    env["anki"].writer = lambda verb: real(env["anki"], verb)
+    assert _auto(env)["ai"] == 1 and _whys(env) == {}
+
+
+@pytest.mark.parametrize("busy, verb, stop, tries, taken", [
+    (3, "the automatic 順 step", lambda: False, 4, True),       # waited for, then taken
+    (9, "the automatic 順 step", lambda: True, 1, False),       # Connect has something to do first: one 10 s wait
+    (9, "an update", lambda: False, 1, False),                  # an update waits: never held up
+    (9, "Backfill", None, 1, False),                            # a press: told at once, as before
+])
+def test_connects_pass_waits_for_another_writer_of_anki(monkeypatch, caplog, busy, verb, stop, tries, taken):
+    from app import anki_connect
+    asked = []
+
+    def writer(name, wait=0.0, **kw):
+        asked.append(wait)
+        if len(asked) <= busy:
+            raise _busy(verb)
+        return "held"
+    monkeypatch.setattr(anki_connect, "writer", writer)
+    anki = REAL_ANKI("http://127.0.0.1:8765")
+    anki.stop = stop
+    caplog.set_level("INFO")
+    if taken:
+        assert anki.writer("Adding sound") == "held"
+    else:
+        with pytest.raises(type(_busy())):
+            anki.writer("Adding sound")
+    assert asked == [10.0] * tries
+    assert caplog.text.count("Card sound waits") == (1 if taken else 0), "said once, not every 10 s"
+
+
+def test_the_wait_for_another_writer_ends(monkeypatch):
+    from app import anki_connect
+    monkeypatch.setattr(cs, "WRITER_WAIT_S", 0.0)
+    monkeypatch.setattr(anki_connect, "writer", lambda *a, **k: (_ for _ in ()).throw(_busy()))
+    anki = REAL_ANKI("http://127.0.0.1:8765")
+    anki.stop = lambda: False
+    with pytest.raises(type(_busy())):
+        anki.writer("Adding sound")

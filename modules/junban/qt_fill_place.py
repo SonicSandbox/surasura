@@ -25,7 +25,7 @@ from PyQt6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QPushBut
                              QWidget)
 
 from app import anki_connect, scrub, theme
-from app.qt import bridge, confirm, press
+from app.qt import bridge, card_picture, confirm, press
 from app.qt import settings_ch_cards_strings as CS
 from app.qt import settings_controls as sc
 from app.services import card_look
@@ -33,14 +33,16 @@ from modules.junban import backfill
 from modules.junban import backfill_view as V
 from modules.junban import qt_strings as S
 
-WRITES = ("fill", "replace")             # the planner's actions that write (`backfill.plan`)
+COLOUR = "colour"                        # a line that only adds pitch colours: what is there stays (never struck)
 GLYPHS = {key: glyph for key, (glyph, _name, _tip) in CS.CHIPS.items()}
+GLYPHS[COLOUR] = GLYPHS["pitch"]
 LIST_MAX = 330                           # the list's height at most (px at S): seven short rows, then it scrolls
 ROW_PAD, LINE_H, WORD_W, WAS_W, GLYPH_W, ARROW_W = 9, 22, 78, 150, 20, 22
 TEXT_PX, WORD_PX = 12.5, 15
 
 # --- what the list shows (Qt-free) ---------------------------------------------------------------------------------- #
-Card = namedtuple("Card", "note_id word lines")          # lines: [(fill key, before, after)], in the planner's order
+Card = namedtuple("Card", "note_id word lines")          # lines: [(fill key or COLOUR, before, after)], in the
+#                                                           planner's order
 Listing = namedtuple("Listing", "cards replace stay")    # the cards it fills; how many replace his text; how many stay
 
 _RUBY = re.compile(r" ?([一-鿿々〆ヵヶ]+)\[([^\]]*)\]")   # Anki's furigana, 距離[きょり]
@@ -52,14 +54,14 @@ def listing(result):
     order, lines = [], {}
     for note_id, word, field, action, _value, key in result.get("rows") or ():
         change = (edits.get(note_id) or {}).get(field)
-        if action not in WRITES or change is None:
+        if action not in backfill.WRITES or change is None:
             continue
         if note_id not in lines:
             order.append((note_id, word))
             lines[note_id] = []
-        lines[note_id].append((key, change.get("before") or "", change.get("after") or ""))
+        lines[note_id].append((COLOUR if action == "colour" else key, change.get("before") or "", change.get("after") or ""))
     cards = [Card(note_id, word, lines[note_id]) for note_id, word in order]
-    replace = sum(1 for card in cards if any(before.strip() for _k, before, _a in card.lines))
+    replace = sum(1 for card in cards if any(before.strip() for key, before, _a in card.lines if key != COLOUR))
     notes = (result.get("scope") or {}).get("notes") or ()
     return Listing(cards, replace, max(0, len(notes) - len(cards)))
 
@@ -68,6 +70,28 @@ def text(value):
     """A field's value as one line of the list: no markup, its lines joined, a reading in brackets after its kanji."""
     value = _RUBY.sub(lambda m: f"{m.group(1)}（{m.group(2)}）", str(value or ""))
     return " · ".join(line for line in card_look.text_of(value).split("\n") if line.strip())
+
+
+def coloured(value):
+    """`text(value)` and each of its characters' pitch pattern (None: plain)."""
+    line, runs = card_look.unmarked(text(card_look.marked(value)))
+    tones = [None] * len(line)
+    for start, end, kind in runs:
+        tones[start:end] = [kind if kind in theme.PITCH_TEXT else None] * (end - start)
+    return line, tones
+
+
+def _paint_line(p, fm, value, x, y, room, height, ink):
+    """One field on one line, cut to `room`, each word in the pitch colour the field gives it."""
+    line, tones = coloured(value)
+    shown = scrub.shown(line)
+    said = fm.elidedText(shown, Qt.TextElideMode.ElideRight, room)
+    if shown != line:                                    # (picture mode: another text, no colours)
+        tones = []
+    tones = (tones + [None] * len(said))[:len(said)]
+    if said != shown:
+        tones[-1:] = [None] if said else []              # (its …)
+    card_picture.paint_runs(p, fm, said, tones, x, y + (height - fm.height()) / 2, ink)
 
 
 def card_note(result, note_id):
@@ -214,6 +238,11 @@ class FillList(QWidget):
                 p.setPen(dim)
                 p.drawText(QRectF((ROW_PAD + WORD_W) * f, y, GLYPH_W * f, LINE_H * f), Qt.AlignmentFlag.AlignCenter,
                            GLYPHS.get(key, "·"))
+                if key == COLOUR:                            # his text stays: once, across the row, in its colours
+                    p.fillRect(QRectF(x_was, band.top() + 4 * f, 2 * f, LINE_H * f - 8 * f), accent)
+                    _paint_line(p, QFontMetricsF(body), after, x_was + 7 * f, y, max(1.0, w - x_was - 10 * f),
+                                LINE_H * f, ink)
+                    continue
                 was = text(before)
                 if was:                                      # his own text, struck: Every field writes over it
                     p.setFont(struck)
@@ -230,11 +259,8 @@ class FillList(QWidget):
                 p.setPen(faint)
                 p.drawText(QRectF(x_arrow, y, ARROW_W * f, LINE_H * f), Qt.AlignmentFlag.AlignCenter, "→")
                 p.fillRect(QRectF(x_new, band.top() + 4 * f, 2 * f, LINE_H * f - 8 * f), accent)
-                p.setPen(ink)
-                fm = QFontMetricsF(body)
-                room = max(1.0, w - x_new - 10 * f)
-                p.drawText(QRectF(x_new + 7 * f, y, room, LINE_H * f), Qt.AlignmentFlag.AlignVCenter,
-                           fm.elidedText(scrub.shown(text(after)), Qt.TextElideMode.ElideRight, room))
+                _paint_line(p, QFontMetricsF(body), after, x_new + 7 * f, y, max(1.0, w - x_new - 10 * f), LINE_H * f,
+                            ink)
         p.end()
 
 
@@ -357,10 +383,11 @@ class FillPlace(QWidget):
         self.wait.setText(line if self.is_open else "")
 
     def _key(self):
-        """What a preview is made for: the language, Backfill's choices, and *When I press* (a list never opens under
-        *By itself*)."""
+        """What a preview is made for: the language, Backfill's choices, *every word* under Pitch, and *When I press* (a
+        list never opens under *By itself*)."""
         saved = self.page._settings()
-        return (V.Choices.from_settings(saved).key(self.language), saved.get("junban_auto_backfill") is True)
+        return (V.Choices.from_settings(saved).key(self.language), backfill._colours(saved),
+                saved.get("junban_auto_backfill") is True)
 
     def stale(self):
         """The options changed: a preview on screen (or on its way) describes other cards — the options come back, a

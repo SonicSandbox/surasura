@@ -550,7 +550,8 @@ def known_sync(args):
     window's automatic sync, with its gates (`anki_sync.may_sync`), under the `known-words-<lang>` lock. Connect's
     preview on: its session's sync first, so the phone's reviews are in before what you studied is read (P2.3).
     `added` / `total` count the words Known from Anki marked too (`anki_sync.sync_all`); `known_from_anki.marked` says
-    how many of `added` they were — never to be added to it again."""
+    how many of `added` they were — never to be added to it again. `added` counts the entries written, a card's sentence
+    one of them; `moved` = how far `total` moved, up or down: the number to say."""
     from app import anki_connect, anki_sync
     loaded = settings()
     lang = language(args, loaded)
@@ -559,7 +560,7 @@ def known_sync(args):
     if gate is not None:
         why, words = gate
         if why in ("off", "throttled"):
-            return {"language": lang, "added": 0, "total": anki_sync.count_known(lang),
+            return {"language": lang, "added": 0, "moved": 0, "total": anki_sync.count_known(lang),
                     "backlog": anki_sync.count_backlog(lang), "last_sync": anki_sync.load_state(lang).get("last_sync"),
                     "skipped": words}
         raise CliError("needs-you", words, ask=words)
@@ -584,7 +585,7 @@ def known_sync(args):
                                             full=args.full, progress=contract.emit_progress)
         if result.error:
             raise CliError("failed", result.error)
-    out = {"language": lang, "added": result.added, "total": result.total_known,
+    out = {"language": lang, "added": result.added, "moved": result.moved, "total": result.total_known,
            "backlog": anki_sync.count_backlog(lang), "last_sync": anki_sync.load_state(lang).get("last_sync")}
     if signal is not None:
         out["known_from_anki"] = {"marked": len(signal.get("marked") or ()), "offered": signal.get("offered", 0)}
@@ -1604,8 +1605,12 @@ def pick(args):
         kept["used"], kept["mine"] = ledger_mod.used_lines(lang), {}
     asked = {tuple(key) for key in only or ()}
     used = kept["used"] | {line for line, key in kept["mine"].items() if key not in asked}
+    units = None
+    if book and setup is not None:      # CARD-SENT: what a book's card will really hold, as this Anki Miner cuts it
+        from app.connect import book_units
+        units = book_units.of(book, lang, getattr(args, "part", None), setup[0].get("app"))
     chosen = picking.pick(read, tokens, lang, is_known, mode=mode, listed=listed, carded=keys, carded_source=source,
-                          allowed=allowed,
+                          allowed=allowed, units=units,
                           readable=view.readable if lang == "ja" else None,
                           ignore_names=bool((loaded.get("logic") or {}).get("ignore_names", False)),
                           send_grammar=bool(loaded.get("connect_send_grammar", True)),

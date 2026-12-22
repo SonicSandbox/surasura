@@ -43,9 +43,12 @@
   its first episodes in the top 20 before Connect was on, never logged — is mined from its first episode. A title
   with no episode numbers keeps Current's order; a part that had a job once (dropped, done) is never queued by it
   again; the cap holds them as any. Kept below the top 20 while in Current; one placed out of it is dropped.
+- **One card is no mining** (MINED-BY-PRESS): a card pressed for from an episode (⇄, *Add now*) never counts as its own
+  mining (`ledger.MINED`), so entering the top 20 queues it all the same. The ones an older Surasura let pass are asked
+  about once, on a gap's card (`_held_back`).
 """
 from app.connect import library
-from app.connect.ledger import ASKED, LEVEL, NOT_STARTED, SHOW, SWAP, Ledger, stamp_key
+from app.connect.ledger import ASKED, LEFT_TOP, LEVEL, NOT_STARTED, SHOW, SWAP, Ledger, stamp_key
 
 ENTERS = ("entered_mine_line",)
 LEAVES = ("left_mine_line", "removed", "finished")
@@ -115,7 +118,7 @@ def _drop(ledger, language, item_id, event=None, store=None):
     current = in_current(store, item_id) if store is not None and job is not None and job.get("kind") == SHOW else None
     if job is not None and job["state"] in NOT_STARTED and keeps(job, event, current):
         return False
-    return ledger.drop(language, item_id, "left the top 20")
+    return ledger.drop(language, item_id, LEFT_TOP, swaps=event == "removed")
 
 
 def first_run_waits(language, ledger):
@@ -132,6 +135,24 @@ def first_run_waits(language, ledger):
     if not needs.first_cards_waiting(language):
         return False
     return not ledger.mined_from_log(language)
+
+
+def _held_back(store, language, ledger, line):
+    """MINED-BY-PRESS, once a language (inside the caller's transaction): an older Surasura read one pressed card as its
+    whole episode mined, so that episode, entering the top 20, got no job — and its entry is read and gone. Those in the
+    line now with no receipt (`Ledger.held_back`) go on one gap card, *Make their cards* -> [their ids]. Never queued by
+    themselves: up to twenty episodes' cards at once after an update, and one high in the study order goes past the cap
+    (`Steps.slides_in`). One a gap's card named before isn't asked about again (*Leave them* holds). A first run still
+    waiting for its yes: nothing yet, looked at again."""
+    if ledger.held_back_gap(language) is not None:
+        return []
+    found = [i for i in ledger.held_back(language, line) if library.mined_at(store, i) is None]
+    if found and first_run_waits(language, ledger):
+        return []
+    named = {i for gap in ledger.gaps(language) for i in gap["items"]} if found else ()
+    found = [i for i in found if i not in named]
+    ledger.record_held_back(language, ledger.add_gap(language, found) if found else 0)
+    return found
 
 
 def first_run_held(job):
@@ -198,6 +219,7 @@ def consume(store, language, ledger=None):
                     if job.get("kind") == SHOW and item_id in named and item_id not in latest \
                             and item_id not in in_line and _drop(ledger, language, item_id, None, store):
                         dropped.append(item_id)
+            missed = missed + _held_back(store, language, ledger, line)
             _asks(store, language, ledger, found, queued, dropped, asked, shows)
             if rows or gap or ledger.last_read(language) is None:   # an idle look writes nothing (charter S19)
                 ledger.mark_read(language)

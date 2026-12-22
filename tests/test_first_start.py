@@ -269,7 +269,8 @@ def _child_store(tmp_path, monkeypatch, language):
     """The token store the Generate child wrote (its own LOCALAPPDATA), read in this process too (conftest points the
     store at a temp of its own: `_isolate_token_store`)."""
     import glob
-    found = glob.glob(str(tmp_path / "lib" / "**" / f"token_store_{language}.db"), recursive=True)
+    root = os.environ["SURASURA_TEST_ROOT"]
+    found = glob.glob(os.path.join(root, "**", f"token_store_{language}.db"), recursive=True)
     assert len(found) == 1, found
     monkeypatch.setattr("app.token_index.store_path_for", lambda lang: found[0] if lang == language else
                         str(tmp_path / f"none_{lang}.db"))

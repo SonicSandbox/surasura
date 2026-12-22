@@ -110,6 +110,21 @@ def naming(progress):
             return False
     return isinstance(progress, dict) and progress.get("step") == "naming"
 
+# One open job per item (N4): a re-read of the same events can never queue it twice. A swap's one-word job isn't counted
+# (PRESS-POWER): a press goes ahead of its episode's own job while that one waits (`queue_swap`). Made once the columns
+# are in (`_swap_beside`): a SCHEMA 1 ledger has no `kind` before
+ONE_OPEN_JOB = "CREATE UNIQUE INDEX IF NOT EXISTS one_open_job ON jobs (language, item_id) WHERE state IN ({}) "\
+               "AND kind != '{}'".format(", ".join(f"'{s}'" for s in OPEN), SWAP)
+# The item's job (PRESS-POWER): its own open one before any press's (a swap's, newer, open beside it or over), else the
+# latest
+ITS_JOB = "ORDER BY (state IN ({}) AND kind != '{}') DESC, id DESC LIMIT 1".format(", ".join(f"'{s}'" for s in OPEN), SWAP)
+# MINED-BY-PRESS: one card made from an episode never stands for its episode's own mining — a press's (⇄, *Add now*: a
+# swap's) nor a level job's (a Best sentence's may be cut from an episode never mined). The one answer to "is this episode
+# mined?" (`has_work`, `mined`, `mined_items`, `mined_since`, `status`): a finished job of any other kind
+NOT_ITS_OWN = (LEVEL, SWAP)
+MINED = "state = '{}' AND kind NOT IN ({})".format(DONE, ", ".join(f"'{k}'" for k in NOT_ITS_OWN))
+LEFT_TOP = "left the top 20"            # a job's reason once its episode left the line before its mining (`drop`)
+HELD_BACK = "held_back:"                # meta, `held_back:<lang>`: the gap that asks about those an older Surasura let pass
 _SCHEMA_SQL = (
     "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
     """CREATE TABLE IF NOT EXISTS jobs (
@@ -124,9 +139,6 @@ _SCHEMA_SQL = (
       updated_at TEXT NOT NULL,
       kind TEXT NOT NULL DEFAULT 'mine',
       words TEXT)""",
-    # One open job per item (N4): a re-read of the same events can never queue it twice
-    "CREATE UNIQUE INDEX IF NOT EXISTS one_open_job ON jobs (language, item_id) WHERE state IN ({})".format(
-        ", ".join(f"'{s}'" for s in OPEN)),
     # A gap in the placement log (✅ P2.1-3): the top-20 episodes with no cards when Connect lost track, from its last
     # read (`since`) to the gap's read (`until`) — never mined; named once (2.x: the start-up notice; 3.0: Needs you)
     """CREATE TABLE IF NOT EXISTS gaps (
@@ -312,7 +324,8 @@ def left_of(language, item_ids, db_path=None):
             chunk, marks = ids[k:k + 500], ",".join("?" * min(500, len(ids) - k))
             for item_id, raw in conn.execute(     # only the newest pick of each item is read
                     f"SELECT item_id, picked FROM jobs WHERE id IN (SELECT MAX(id) FROM jobs WHERE language = ? "
-                    f"AND picked IS NOT NULL AND item_id IN ({marks}) GROUP BY item_id)", [language] + chunk):
+                    f"AND picked IS NOT NULL AND kind != ? AND item_id IN ({marks}) GROUP BY item_id)",
+                    [language, SWAP] + chunk):          # (a press's pick names its one word, never the episode's)
                 try:
                     left = (json.loads(raw) or {}).get("left") or ()
                 except (ValueError, AttributeError):
@@ -334,6 +347,19 @@ def left_of(language, item_ids, db_path=None):
     finally:
         conn.close()
     return out
+
+
+def held_back_of(conn, language, item_ids):
+    """MINED-BY-PRESS: the items among `item_ids` (the top 20) whose entry an older Surasura let pass because one card
+    was made from them (its press read as their mining) -> [item id], in their order: a job that isn't their own, and
+    none of their own ever — but ones dropped when they left the line, which they are in again. One queued, mined,
+    undone, stopped short or failed has a job of its own: never named. `conn`: the ledger's own or a read-only one."""
+    own = {}
+    for item_id, state, reason, kind in conn.execute(
+            "SELECT item_id, state, reason, kind FROM jobs WHERE language = ? AND item_id IN (SELECT item_id FROM jobs "
+            "WHERE language = ? AND kind IN (?, ?))", (language, language) + NOT_ITS_OWN):
+        own[item_id] = own.get(item_id, False) or (kind not in NOT_ITS_OWN and (state, reason) != (DROPPED, LEFT_TOP))
+    return [i for i in item_ids if own.get(i) is False]
 
 
 def waiting_of(conn, language):
@@ -571,7 +597,7 @@ def timing_pick(ledger_path, language, item_id):
         return None
     try:
         conn.execute("PRAGMA query_only=1")
-        row = conn.execute("SELECT picked FROM jobs WHERE language = ? AND item_id = ? ORDER BY id DESC LIMIT 1",
+        row = conn.execute(f"SELECT picked FROM jobs WHERE language = ? AND item_id = ? {ITS_JOB}",
                            (language, item_id)).fetchone()
     except sqlite3.Error:
         return None
@@ -586,6 +612,47 @@ def timing_pick(ledger_path, language, item_id):
     video, subtitle = picked.get("video"), picked.get("copy") or picked.get("file")
     return (video if isinstance(video, str) and video else None,
             subtitle if isinstance(subtitle, str) and subtitle else None)
+
+
+def rooms(ledger_path, note_ids):
+    """CARD-SOUND-WHOLE: {note id: its pick's `room`} of the cards of `note_ids` Connect made from a book: how many letters
+    around the card's sentence a clip may say before it says another word that was new (`lineup.crowded`), as the job that
+    made it, or last gave it a sentence, kept it; none for a card picked before `room` was kept. Read only; raises
+    `sqlite3.Error` when the ledger can't be read now; {} when there is none."""
+    if not ledger_path or not os.path.isfile(ledger_path) or not note_ids:
+        return {}
+    from pathlib import Path
+    ids, newest, jobs, out = sorted({int(n) for n in note_ids}), {}, {}, {}
+    conn = sqlite3.connect(Path(os.path.abspath(ledger_path)).as_uri() + "?mode=ro", uri=True, timeout=2.0,
+                           isolation_level=None)
+    try:
+        conn.execute("PRAGMA query_only=1")
+        if "picked" not in {r[1] for r in conn.execute("PRAGMA table_info(jobs)")}:
+            return {}                       # (an older Surasura's ledger: no pick kept)
+        for at in range(0, len(ids), 500):
+            part = ids[at:at + 500]
+            for note, job, word, reading in conn.execute(
+                    f"SELECT note_id, job_id, word, reading FROM outcomes WHERE outcome = 'made' AND note_id IN "
+                    f"({','.join('?' * len(part))}) ORDER BY job_id, rowid", part):
+                newest[note] = (job, word, reading)     # (the newest job's last)
+        for note, (job, word, reading) in newest.items():
+            jobs.setdefault(job, {})[(word, reading)] = note
+        for job, words in jobs.items():
+            row = conn.execute("SELECT picked FROM jobs WHERE id = ?", (job,)).fetchone()
+            try:
+                picked = (json.loads(row[0]) or {}).get("words") or () if row and row[0] else ()
+            except (TypeError, ValueError, AttributeError):
+                continue                    # (a pick that can't be read judges nothing)
+            for w in picked if isinstance(picked, list) else ():
+                room = w.get("room") if isinstance(w, dict) else None
+                if not (isinstance(room, list) and len(room) == 2 and all(isinstance(n, int) for n in room)):
+                    continue
+                note = words.get((w.get("word"), w.get("reading")))
+                if note is not None:
+                    out[note] = room
+    finally:
+        conn.close()
+    return out
 
 
 def cut_from(picked):
@@ -637,12 +704,23 @@ class Ledger:
                     self.conn.execute(f"ALTER TABLE jobs ADD COLUMN {name} {decl}")
             for sql in _REASON_AT_SQL:
                 self.conn.execute(sql)
+            self._swap_beside()
             self._needs_v4()
             self.conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', ?)", (str(SCHEMA),))
             # this ledger's own name in its jobs' tags: a ledger made again never reuses a lost one's tags
             self.conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('uid', ?)", (uuid.uuid4().hex[:8],))
             self.conn.execute("UPDATE meta SET value = ? WHERE key = 'schema' AND CAST(value AS INTEGER) < ?",
                               (str(SCHEMA), SCHEMA))
+
+    def _swap_beside(self):
+        """PRESS-POWER (inside the opening transaction, the columns in): `one_open_job` made — again, without swap jobs, in
+        a ledger whose index still counts them. No SCHEMA bump: an older Surasura keeps the index it finds, and reads two
+        open jobs."""
+        row = self.conn.execute("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'one_open_job'"
+                                ).fetchone()
+        if row is not None and "kind" not in (row[0] or ""):
+            self.conn.execute("DROP INDEX one_open_job")
+        self.conn.execute(ONE_OPEN_JOB)
 
     def _needs_v4(self):
         """SCHEMA 4's *Needs you* (inside the opening transaction): its columns, and one open entry per language +
@@ -685,9 +763,8 @@ class Ledger:
         return _Transaction(self.conn)
 
     def job(self, language, item_id):
-        """The item's latest job as a dict, or None."""
-        cur = self.conn.execute("SELECT * FROM jobs WHERE language = ? AND item_id = ? ORDER BY id DESC LIMIT 1",
-                                (language, item_id))
+        """The item's latest job as a dict, or None — its own open one before any press's (`ITS_JOB`)."""
+        cur = self.conn.execute(f"SELECT * FROM jobs WHERE language = ? AND item_id = ? {ITS_JOB}", (language, item_id))
         row = cur.fetchone()
         return None if row is None else self._tagged(dict(zip([d[0] for d in cur.description], row)))
 
@@ -716,10 +793,12 @@ class Ledger:
         return job
 
     def has_work(self, language, item_id):
-        """An open job, or one already done (its receipt may not be written yet): never queue the item again."""
-        marks = ",".join("?" * (len(OPEN) + 1))
-        return self.conn.execute(f"SELECT 1 FROM jobs WHERE language = ? AND item_id = ? AND state IN ({marks}) "
-                                 "LIMIT 1", (language, item_id) + OPEN + (DONE,)).fetchone() is not None
+        """An open job of the item's own, or its mining done (`MINED`; its receipt may not be written yet): never queue the
+        item again. A press's job, open or done, is none (MINED-BY-PRESS)."""
+        marks = ",".join("?" * len(OPEN))
+        return self.conn.execute(f"SELECT 1 FROM jobs WHERE language = ? AND item_id = ? AND ((state IN ({marks}) AND "
+                                 f"kind != ?) OR ({MINED})) LIMIT 1",
+                                 (language, item_id) + OPEN + (SWAP,)).fetchone() is not None
 
     def queue(self, language, item_id, source, event_id, store_id=None, kind=MINE):
         """A `queued` job for the item -> its id, or None when it already has work. `store_id`: the store it was read
@@ -734,11 +813,14 @@ class Ledger:
 
     def queue_swap(self, language, item_id, word, reading, asked_at, store_id=None):
         """Kantan-SL: a `queued` job of kind `swap` for the item, naming one word ((word, reading); reading "" when the
-        old card doesn't say) -> its id, or None while the item has an open job (one open job per item, N4: the swap
-        is tried again at the next look)."""
+        old card doesn't say) -> its id, or None while the item has another swap's job, one under way, or an asked one
+        about to go (the swap is tried again at the next look). PRESS-POWER: never behind the episode's own job while
+        that one only waits (the charger, the cap, its pre-study mark …) or stands in line unasked — a press goes first,
+        and that job picks after it, the word made."""
         marks = ",".join("?" * len(OPEN))
-        if self.conn.execute(f"SELECT 1 FROM jobs WHERE language = ? AND item_id = ? AND state IN ({marks}) LIMIT 1",
-                             (language, item_id) + OPEN).fetchone():
+        if self.conn.execute(f"SELECT 1 FROM jobs WHERE language = ? AND item_id = ? AND state IN ({marks}) AND "
+                             "(kind = ? OR state NOT IN ('queued', 'waiting') OR (state = 'queued' AND asked_at IS NOT "
+                             "NULL)) LIMIT 1", (language, item_id) + OPEN + (SWAP,)).fetchone():
             return None
         now = _now()
         cur = self.conn.execute("INSERT INTO jobs (language, item_id, state, source, event_id, created_at, updated_at, "
@@ -749,9 +831,28 @@ class Ledger:
 
     def ever_had_job(self, language, item_id):
         """Michi-EO: has the item had any job, in any state (a show's catch-up queues only a part that never had)? One
-        the first run's *Not now* set aside (Kantan-B2b) doesn't count: your *Mine now* on a later part brings it."""
+        the first run's *Not now* set aside (Kantan-B2b) doesn't count: your *Mine now* on a later part brings it. Nor
+        does one card made from it (`NOT_ITS_OWN`)."""
         return self.conn.execute("SELECT 1 FROM jobs WHERE language = ? AND item_id = ? AND NOT (state = 'skipped' "
-                                 "AND reason IS ?) LIMIT 1", (language, item_id, FIRST_RUN_ASIDE)).fetchone() is not None
+                                 "AND reason IS ?) AND kind NOT IN (?, ?) LIMIT 1",
+                                 (language, item_id, FIRST_RUN_ASIDE) + NOT_ITS_OWN).fetchone() is not None
+
+    def held_back(self, language, item_ids):
+        return held_back_of(self.conn, language, item_ids)
+
+    def one_by_one(self, language, item_id):
+        """MINED-BY-PRESS: the notes made one by one from the item (`NOT_ITS_OWN`'s jobs), as a set: none is its mining."""
+        return {row[0] for row in self.conn.execute(
+            "SELECT o.note_id FROM jobs j JOIN outcomes o ON o.job_id = j.id AND o.outcome = 'made' AND o.note_id IS NOT "
+            "NULL WHERE j.language = ? AND j.item_id = ? AND j.kind IN (?, ?)", (language, item_id) + NOT_ITS_OWN)}
+
+    def held_back_gap(self, language):
+        """The gap whose card asks about them (0: there were none), or None: not looked for yet (`inbox._held_back`)."""
+        row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (HELD_BACK + language,)).fetchone()
+        return None if row is None else int(row[0])
+
+    def record_held_back(self, language, gap_id):
+        self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (HELD_BACK + language, str(gap_id)))
 
     def mined_from_log(self, language):
         """Kantan-B2b: has Connect ever finished an episode from the placement log in this language, with cards (a
@@ -782,9 +883,9 @@ class Ledger:
 
     def back_from_aside(self, language):
         """Kantan-B2b (the first run's *Make cards*, after a *Not now*): the jobs it set aside queued again, oldest
-        first, where the item has no other open job and none done (your *Mine now* mined it meanwhile) -> how many.
+        first, where the item has no other open job of its own and isn't mined (your *Mine now* mined it meanwhile) -> how many.
         One whose item left the top 20 meanwhile is dropped at its turn, as any (`runner._job`)."""
-        marks = ",".join("?" * (len(OPEN) + 1))
+        marks = ",".join("?" * len(OPEN))
         n = 0
         with self.transaction():            # one row at a time: never two open jobs of one item (one_open_job)
             for job_id, item_id in self.conn.execute("SELECT id, item_id FROM jobs WHERE language = ? AND state = "
@@ -792,8 +893,8 @@ class Ledger:
                                                      (language, FIRST_RUN_ASIDE)).fetchall():
                 n += self.conn.execute(
                     f"UPDATE jobs SET state = 'queued', reason = NULL, updated_at = ? WHERE id = ? AND NOT EXISTS "
-                    f"(SELECT 1 FROM jobs o WHERE o.language = ? AND o.item_id = ? AND o.state IN ({marks}))",
-                    (_now(), job_id, language, item_id) + OPEN + (DONE,)).rowcount
+                    f"(SELECT 1 FROM jobs WHERE language = ? AND item_id = ? AND ((state IN ({marks}) AND kind != ?) OR "
+                    f"({MINED})))", (_now(), job_id, language, item_id) + OPEN + (SWAP,)).rowcount
         return n
 
     def last_read(self, language):
@@ -845,13 +946,13 @@ class Ledger:
         return row is not None and (row[0] == "queued" or (row[0] == "waiting" and row[1] is None))
 
     def mined(self, language, item_id):
-        """Has Connect finished mining the item (a `done` job)? The store's receipt says so too, once written."""
-        return self.conn.execute("SELECT 1 FROM jobs WHERE language = ? AND item_id = ? AND state = ? LIMIT 1",
-                                 (language, item_id, DONE)).fetchone() is not None
+        """Has Connect finished mining the item (`MINED`)? The store's receipt says so too, once written."""
+        return self.conn.execute(f"SELECT 1 FROM jobs WHERE language = ? AND item_id = ? AND {MINED} LIMIT 1",
+                                 (language, item_id)).fetchone() is not None
 
     def queue_level(self, language, item_id, words, source="level", store_id=None, asked_at=None):
         """A `queued` job of kind `level` for an item already mined, naming only `words` ((word, reading) pairs) ->
-        its id. A level job still waiting gains the words (-> its id). Another open job of the item -> None: a first
+        its id. A level job still waiting gains the words (-> its id). Another open job of the item's own -> None: a first
         mining not started picks from the list as it is now, so the new words are its already. Kantan-SD: a Best
         sentence's job (`level.BEST`) and a raise's never share one (each keeps its own rules: the watched drop, the
         unlisted word) -> None. TOP-UP (3.0.21): `asked_at` — *Mine the new words*' press time (`stamp`): the job goes
@@ -861,7 +962,8 @@ class Ledger:
             return None
         marks = ",".join("?" * len(OPEN))
         row = self.conn.execute(f"SELECT id, kind, state, words, source FROM jobs WHERE language = ? AND item_id = ? "
-                                f"AND state IN ({marks}) ORDER BY id DESC LIMIT 1", (language, item_id) + OPEN).fetchone()
+                                f"AND state IN ({marks}) AND kind != ? ORDER BY id DESC LIMIT 1",   # (never a press's)
+                                (language, item_id) + OPEN + (SWAP,)).fetchone()
         now = _now()
         if row is not None:
             job_id, kind, state, had, was = row
@@ -882,12 +984,12 @@ class Ledger:
         return cur.lastrowid
 
     def waiting_words(self, language):
-        """SPOILER-SAFE: `waiting_of` for the items no open job holds (an open job picks them again itself)."""
+        """SPOILER-SAFE: `waiting_of` for the items no open job of their own holds (it picks them again itself)."""
         found = waiting_of(self.conn, language)
         if found:
             marks = ",".join("?" * len(OPEN))
             for (item_id,) in self.conn.execute(f"SELECT DISTINCT item_id FROM jobs WHERE language = ? AND state IN "
-                                                f"({marks})", (language,) + OPEN):
+                                                f"({marks}) AND kind != ?", (language,) + OPEN + (SWAP,)):
                 found.pop(item_id, None)
         return found
 
@@ -916,11 +1018,9 @@ class Ledger:
         return n
 
     def mined_items(self, language):
-        """TOP-UP: every item a first mining finished (`mined`, one read for all): a `done` job of any kind but a level
-        top-up's or a swap's (those make no receipt)."""
+        """TOP-UP: every item a first mining finished (`mined`, one read for all)."""
         return {row[0] for row in self.conn.execute(
-            "SELECT DISTINCT item_id FROM jobs WHERE language = ? AND state = ? AND kind NOT IN (?, ?)",
-            (language, DONE, LEVEL, SWAP))}
+            f"SELECT DISTINCT item_id FROM jobs WHERE language = ? AND {MINED}", (language,))}
 
     def recorded_list(self, language):
         """(the run signature of the list Connect last looked at, its keys as a set of (word, reading)), or
@@ -969,11 +1069,10 @@ class Ledger:
         return [i for i in items if isinstance(i, int)] if isinstance(items, list) else None
 
     def mined_since(self, language, since):
-        """[item ids] with a job other than a level job that ended `done` at or after `since`, in the order they
-        ended."""
-        rows = self.conn.execute("SELECT item_id, MAX(updated_at) FROM jobs WHERE language = ? AND kind != ? AND "
-                                 "state = 'done' AND updated_at >= ? GROUP BY item_id ORDER BY MAX(updated_at)",
-                                 (language, LEVEL, since)).fetchall()
+        """[item ids] mined (`MINED`) at or after `since`, in the order they ended."""
+        rows = self.conn.execute(f"SELECT item_id, MAX(updated_at) FROM jobs WHERE language = ? AND {MINED} AND "
+                                 "updated_at >= ? GROUP BY item_id ORDER BY MAX(updated_at)",
+                                 (language, since)).fetchall()
         return [r[0] for r in rows]
 
     def owe_resort(self, language):
@@ -987,14 +1086,15 @@ class Ledger:
     def resort_paid(self, language):
         self.conn.execute("DELETE FROM meta WHERE key = ?", (f"resort_due:{language}",))
 
-    def drop(self, language, item_id, reason):
+    def drop(self, language, item_id, reason, swaps=True, job_id=None):
         """The item's job, if it hasn't started (an item that left the top 20 before mining) -> dropped or not. Once
-        mining has started, it finishes (02 §2)."""
+        mining has started, it finishes (02 §2). `swaps` False: a press's one-word job of the item stays (PRESS-POWER:
+        it names its line, not the top 20). `job_id`: that one job alone, never the item's other open one."""
         marks = ",".join("?" * (len(BEFORE_MINING) - 1))
         cur = self.conn.execute(f"UPDATE jobs SET state = 'dropped', reason = ?, resume = NULL, updated_at = ? "
                                 f"WHERE language = ? AND item_id = ? AND (state = 'queued' OR (state = 'waiting' AND "
-                                f"(resume IS NULL OR resume IN ({marks}))))",
-                                (reason, _now(), language, item_id) + BEFORE_MINING[1:])
+                                f"(resume IS NULL OR resume IN ({marks})))) AND (? OR kind != ?) AND (? IS NULL OR id = ?)",
+                                (reason, _now(), language, item_id) + BEFORE_MINING[1:] + (bool(swaps), SWAP, job_id, job_id))
         if cur.rowcount > 0:                # its troubles went with it (03 §4: fixed by itself, IK P2.5 #3)
             # Kura-AB5 (11-20 report: the card went and came back as the parts left the top 20): a book's question
             # another waiting part still holds stays — `runner._book_orphans` lets it go once none does
@@ -1003,6 +1103,9 @@ class Ledger:
                 "n.fixed_at IS NULL AND EXISTS (SELECT 1 FROM jobs j WHERE j.language = n.language AND "
                 "j.state = 'waiting' AND "
                 "j.item_id != n.item_id AND j.reason = n.say)", (language, item_id, BOOK_AUDIO_NEED))]
+            if not swaps or job_id is not None:         # the job that stays keeps its own question
+                held += [r[0] for r in self.conn.execute("SELECT reason FROM jobs WHERE language = ? AND item_id = ? AND "
+                                                         "state = 'waiting' AND reason IS NOT NULL", (language, item_id))]
             for row in self.fix(language, item_id=item_id, keep=held):
                 _log.info("Connect: fixed by itself (%s, %s): %s", language, row["kind"], row["say"])
         return cur.rowcount > 0
@@ -1027,7 +1130,8 @@ class Ledger:
             return None
         marks = ",".join("?" * len(OPEN))
         row = self.conn.execute(f"SELECT id FROM jobs WHERE language = ? AND item_id = ? AND state IN ({marks}) "
-                                "ORDER BY id DESC LIMIT 1", (language, item_id) + OPEN).fetchone()
+                                "ORDER BY kind = ?, id DESC LIMIT 1",       # (the episode's own before a swap's)
+                                (language, item_id) + OPEN + (SWAP,)).fetchone()
         now = _now()
         if row is not None and self.conn.execute("SELECT kind FROM jobs WHERE id = ?", (row[0],)).fetchone()[0] == SWAP:
             return None                 # Kantan-SL: a swap's one word is under way: the ask is read again after it
@@ -1109,7 +1213,7 @@ class Ledger:
         if row is None:
             return None
         if row[0] == ASKED:
-            self.drop(row[1], row[2], "left: ask undone")
+            self.drop(row[1], row[2], "left: ask undone", job_id=job_id)    # (a press beside it stays)
             return "dropped"
         self.conn.execute("UPDATE jobs SET asked_at = NULL, updated_at = ? WHERE id = ?", (_now(), job_id))
         return "cleared"
@@ -1329,15 +1433,16 @@ class Ledger:
 
     def reopen_skipped(self, language, item_ids, reason):
         """Jobs `skipped` for `reason` (Anki Miner wasn't installed) of these items queued again, where the item has
-        no other open job -> how many (intent keeper P2.4-A #11: installed later, they're mined in turn)."""
+        no other open job of its own (a press's is Swap's to ask again) -> how many (intent keeper P2.4-A #11: installed later, they're mined in turn)."""
         marks = ",".join("?" * len(OPEN))
         n = 0
         for item_id in item_ids:
             cur = self.conn.execute(
                 f"UPDATE jobs SET state = 'queued', reason = NULL, resume = NULL, skipped = NULL, updated_at = ? "
-                f"WHERE id = (SELECT MAX(id) FROM jobs WHERE language = ? AND item_id = ?) AND state = 'skipped' AND "
-                f"reason = ? AND NOT EXISTS (SELECT 1 FROM jobs WHERE language = ? AND item_id = ? AND state IN "
-                f"({marks}))", (_now(), language, item_id, reason, language, item_id) + OPEN)
+                f"WHERE id = (SELECT MAX(id) FROM jobs WHERE language = ? AND item_id = ? AND kind != ?) AND state = "
+                f"'skipped' AND reason = ? AND NOT EXISTS (SELECT 1 FROM jobs WHERE language = ? AND item_id = ? AND "
+                f"kind != ? AND state IN ({marks}))",
+                (_now(), language, item_id, SWAP, reason, language, item_id, SWAP) + OPEN)
             n += cur.rowcount
         return n
 

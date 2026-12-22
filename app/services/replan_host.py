@@ -46,6 +46,7 @@ the keeper's timer, or lets a host go (`stop` never waits).
 import threading
 import time
 
+from app.services import window_idle
 from app.services.automation import Worker
 
 LABEL = "Re-ordering Anki's new cards"     # the `replan` job's words (the bar, the update's list: `updater.REPLAN_ROW`)
@@ -177,7 +178,7 @@ class ReplanHost:
         self._settle_until = 0.0            # monotonic: a move told until then may still be settling (`settling`)
         self._trigger = None                # (call, wall time) of the newest call handed to the host: its write's
                                             # *Why:* (help cards), used once by the `replan` job it starts
-        self.worker = Worker("replan-host")
+        self.worker = Worker("replan-host", tier=window_idle.T2)
         self.opened = 0                     # hosts opened (tests)
         self._deferred = set()              # Haya-LD: the held calls put back for a later turn (one a kind)
         self._timer = None                  # its timer (a test's stand-in: `timer(delay, call)`)

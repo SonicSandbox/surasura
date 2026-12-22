@@ -795,12 +795,14 @@ def notes_gone(store, gone):
     return store.notes_gone(sorted(gone), by=READER)
 
 
-def unmake(store, item_id, note_ids, words=()):
+def unmake(store, item_id, note_ids, words=(), one_by_one=()):
     """*Undo this batch* (P2.5 row 2.5.5, ✅ P2.5-1): the undone notes out of the item's made words, in one short write
     as role `connect`'s command — a word left with no note is free again (its row goes: Connect may make it again),
     and so is one of `words` (the undone notes' words) whose row the deleted-card check already emptied; the item's
     receipt cleared when none of its made words is left -> the words freed. Nothing to change → nothing written
-    (S19)."""
+    (S19). `one_by_one` (MINED-BY-PRESS): notes that are no mining of the item (⇄, *Add now*): left alone, they keep
+    no receipt."""
+    from app import library_store
     gone = {int(n) for n in note_ids or ()}
     undone = set(words or ())
     if not gone or not store.conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'made_words'"
@@ -835,8 +837,9 @@ def unmake(store, item_id, note_ids, words=()):
         cmd.touch()
         # the receipt goes once none of the item's cards is left in Anki (a word you deleted by hand keeps its
         # empty row — never made again, G1.3-4 — and holds nothing of the item in Anki)
-        if not store.conn.execute("SELECT 1 FROM made_words WHERE item_id = ? AND note_ids NOT IN ('[]', '') LIMIT 1",
-                                  (item_id,)).fetchone():
+        left = {int(n) for (ids,) in store.conn.execute("SELECT note_ids FROM made_words WHERE item_id = ?", (item_id,))
+                for n in library_store._json_list(ids)}
+        if left <= set(one_by_one):
             store.receipt(item_id, None)
     return sorted(w for w, left in changed.items() if not left)
 

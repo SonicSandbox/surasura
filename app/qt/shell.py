@@ -5876,7 +5876,8 @@ def start_phone(window):
         from app.piyo_phone import service
         phone = window.piyo_phone = service.Phone(window.services.settings.get, changed=window.bridge.tell_phone,
                                                   on_call=lambda line: applog.log("phone", line))
-        window.services.settings.subscribe(lambda keys: phone.follow_soon() if piyo_phone.SETTING in keys else None)
+        window.services.settings.subscribe(lambda keys: phone.follow_soon()
+                                                 if {piyo_phone.SETTING, piyo_phone.PACKS_SETTING} & set(keys) else None)
         phone.follow_soon()
         return phone
     except Exception as e:

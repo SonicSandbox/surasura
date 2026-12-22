@@ -20,12 +20,14 @@ from datetime import datetime
 
 from app import practice_reviews
 from app import practice_rounds as pr
+from app.piyo_phone import packs
 
 FORMAT = "piyo-results/0"
 LANGUAGES = ("ja", "zh")
 FIELDS = ("attempt", "pattern", "rule", "review")
 AI_CHARS = 600                      # one of the tutor's answers, kept
 ENTRIES_MOST = 200                  # a play's tutor answers or chat lines, kept
+WORD_KINDS = ("cloze", "dictation", "produce")      # a pack's rounds whose items are named by the word practised
 OLDEST = datetime(2020, 1, 1)       # a play before this isn't a time (a phone whose clock was never set)
 TRIALS = ("sample-", "test-")       # a pack made to try the app with: its rounds aren't practice
 _PHONE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}\Z")
@@ -166,10 +168,23 @@ def _round_of(play):
         data = pr._read(pr._path(language, round_id), language) if round_id else None
         if data is not None:
             return round_id, dict(data, round_id=round_id)
+    # A round is kept once it is played: its pack says what it was, and it takes the pack's id, so another play of it
+    # finds it. Its pack gone: a round of the play's own.
+    made = packs.round_of(play["pack"], given) if given else None
+    round_id, words = given if made else play["own_id"], _words_of(made)
     kind = "chat" if play["kind"] == "scene" else play["kind"] if play["kind"] in pr.SKILLS else "quiz"
-    return play["own_id"], {"round_id": play["own_id"], "language": language, "started": play["started"],
-                            "round": {"words": 0, "role": "friend", "kind": kind, "source": "known"}, "words": [],
-                            "lines": [], "notes": []}
+    source = "reviews" if kind == "review" else "list" if words else "known"
+    return round_id, {"round_id": round_id, "language": language, "started": play["started"],
+                      "round": {"words": len(words), "role": "friend", "kind": kind, "source": source},
+                      "words": words, "lines": [], "notes": []}
+
+
+def _words_of(made):
+    """The words a pack's round practises, as a round keeps them; none for one whose items only number its questions."""
+    if not made or made.get("kind") not in WORD_KINDS or not isinstance(made.get("items"), list):
+        return []
+    found = [_cut(i.get("word"), pr.WORD_CHARS) for i in made["items"] if isinstance(i, dict)]
+    return [{"word": w, "orth": w, "reading": "", "lines": []} for w in dict.fromkeys(found) if w]
 
 
 def _add(data, play):

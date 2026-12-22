@@ -791,6 +791,8 @@ ROWS = (
     # Piyo on the phone (`app/piyo_phone`): only while this Surasura has it (`piyo_phone.available`)
     _row("piyo_phone", "tools", "toggle", ("piyo_phone",), sub=True, when=_module("piyo_phone_on")),
     _row("piyo_phone_link", "tools", "custom", sub=True, when=_all(_module("piyo_phone_on"), _on("piyo_phone"))),
+    _row("piyo_phone_packs", "tools", "toggle", ("piyo_phone_packs",), sub=True,
+         when=_all(_module("piyo_phone_on"), _on("piyo_phone"))),
     # VOICE-SETUP (3.0.21, Sonic § 108 10; PROVISIONAL): *Card sound* — the AI voice's row, still BETA: its switch, the
     # setup guide, *Voice*, *Made ahead for*, own packs, *Test again*, *Remove* (`modules.irodori.qt_settings`); a
     # Japanese library only (the voice reads Japanese)

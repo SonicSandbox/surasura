@@ -46,20 +46,21 @@ def _import(file):
 def _serve():
     from app.cli import contract
     from app.piyo_phone import link as linking
-    from app.piyo_phone import server
+    from app.piyo_phone import prepare, server
     address = server.local_address()
     if address is None:
         raise contract.CliError("failed", "This computer isn't on a local network, so no phone can reach it.")
-    link = linking.Link()
+    link, packs = linking.Link(), prepare.Prepare(_settings)
     try:
         listening = server.Server(link, host=HOST, ports=server.PORTS, settings=_settings,
-                                  on_call=contract.log.info).start()
+                                  on_call=contract.log.info, prepare=packs).start()
     except OSError as e:
         raise contract.CliError("failed", f"Surasura couldn't listen for the phone: {e}") from None
     try:
         contract.emit_progress(linking.link_text(address, listening.port, link.code()["code"], link.certificate_pin()), 0)
         _until_done()
     finally:
+        packs.close()
         listening.stop()
     return {"port": listening.port, "phones": len(link.phones())}
 

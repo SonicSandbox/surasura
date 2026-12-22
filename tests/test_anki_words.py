@@ -531,3 +531,126 @@ def test_a_round_takes_the_first_of_the_days_words_studied_first():
     fake, words = _day(2)
     rows = _today_rows(fake, limit=5)
     assert len(rows) == 5 and [r["studied_today"] for r in rows] == [True, True, False, False, False]
+
+
+# --------------------------------------------------------------------------- #
+# Words named by the round (a word list): new cards too, in the order given
+# --------------------------------------------------------------------------- #
+def _named(fake, wanted, settings=None):
+    with mock.patch("urllib.request.urlopen", fake):
+        return anki_words.named("ja", wanted, settings or _settings())
+
+
+def test_named_words_are_found_in_the_chosen_decks_in_the_order_given_new_cards_too():
+    fake, ids = _deck()
+    assert _named(fake, ["冒険家", "求める", "価値"]) == [("冒険家", ids["冒険家"]), ("求める", ids["求める"]),
+                                                       ("価値", ids["価値"])]
+
+
+def test_a_named_word_not_in_the_decks_is_left_out_and_a_deck_outside_is_never_read():
+    fake, ids = _deck()
+    fake.card_note("図書館", [{"ivl": 3}], deck="English::Vocab")
+    assert _named(fake, ["図書館", "冒険"]) == [("冒険", ids["冒険"])]
+
+
+def test_named_words_need_a_chosen_deck():
+    fake, _ids = _deck()
+    with pytest.raises(anki_words.NoDecks):
+        _named(fake, ["冒険"], settings=_settings(decks=()))
+
+
+# --------------------------------------------------------------------------- #
+# The days ahead (the phone's packs, app/piyo_phone/days.py)
+# --------------------------------------------------------------------------- #
+class DaysCollection(CardCollection):
+    """CardCollection that also answers for a deck's options and for cards: a card's id is its note's times ten and
+    its place, `due` the order Anki shows new cards in."""
+
+    def __init__(self, per_day, **kw):
+        super().__init__(**kw)
+        self.per_day, self.bury, self.options = per_day, True, {}
+
+    def _cards(self, query=None):
+        decks = [self._unescape(d) for d in re.findall(r'deck:"((?:[^"\\]|\\.)*)"', query or "")]
+        for note in self.notes:
+            for n, card in enumerate(note["cards"]):
+                if query is None or (card["deck"] in decks and ("introduced:1" in query) == card["today"]
+                                     and (" is:new" not in query or (card["new"] and not card["suspended"]))):
+                    yield note["noteId"] * 10 + n, note["noteId"], n, card
+
+    def _answer(self, payload):
+        params = payload.get("params") or {}
+        if payload["action"] == "deckNames":
+            return _ok(sorted({c["deck"] for note in self.notes for c in note["cards"]}))
+        if payload["action"] == "getDeckConfig":
+            return _ok({"new": {"perDay": self.per_day.get(params["deck"], 0), "bury": self.bury}, **self.options})
+        if payload["action"] == "findCards":
+            return _ok([i for i, *_ in self._cards(params["query"])])
+        if payload["action"] == "cardsInfo":
+            return _ok([{"cardId": i, "note": note, "ord": n, "due": card.get("due", 0)}
+                        for i, note, n, card in self._cards() if i in params["cards"]])
+        return super()._answer(payload)
+
+
+def _coming(fake, days, **settings):
+    with mock.patch("urllib.request.urlopen", fake):
+        return anki_words.coming("ja", {**_settings(), **settings}, days)
+
+
+def _queue(**per_day):
+    fake = DaysCollection({JA_DECK: 2, "日本語::Recall": 3})
+    fake.card_note("求める", [{"today": True}])
+    for due, word in ((30, "危険"), (10, "冒険"), (20, "準備"), (40, "価値")):
+        fake.card_note(word, [{"new": True, "due": due}, {"new": True, "due": due}])
+    fake.card_note("有名", [{"new": True, "due": 5, "suspended": True}])
+    fake.card_note("今夜", [{"new": True, "due": 1}], deck="日本語::Recall")
+    return fake
+
+
+def test_each_day_ahead_takes_the_next_new_cards_in_anki_s_order_and_today_starts_with_what_was_studied():
+    assert _coming(_queue(), 3) == [["求める", "冒険"], ["準備", "危険"], ["価値"]]
+
+
+def test_the_days_ahead_come_from_junban_s_deck_alone_when_it_is_one_of_the_decks():
+    both = {"anki_sync_decks": {"ja": [JA_DECK, "日本語::Recall"]}, "junban_scope": "deck"}
+    assert _coming(_queue(), 1, **both, junban_deck=JA_DECK) == [["求める", "冒険"]]
+    assert _coming(_queue(), 1, **both) == [["求める", "冒険", "今夜"]]
+    assert _coming(_queue(), 1, **both, junban_deck="英語") == [["求める", "冒険", "今夜"]]
+
+
+def test_no_deck_chosen_or_an_anki_that_refuses_is_said_never_an_empty_week():
+    with pytest.raises(anki_words.NoDecks):
+        _coming(_queue(), 2, anki_sync_decks={"ja": []})
+    with pytest.raises(AnkiError):
+        fake = _queue()
+        fake.busy = True
+        _coming(fake, 2)
+
+
+def test_a_second_card_that_isn_t_buried_takes_a_place_of_its_own():
+    fake = _queue()
+    fake.bury = False
+    assert _coming(fake, 3) == [["求める", "冒険"], ["準備"], ["危険"]]
+
+
+@pytest.mark.parametrize("options", [{"newGatherPriority": 3}, {"newGatherPriority": 2}, {"newSortOrder": 4}])
+def test_a_deck_that_shows_new_cards_in_another_order_is_said(options):
+    fake = _queue()
+    fake.options = options
+    with pytest.raises(AnkiError, match="Ascending position"):
+        _coming(fake, 2)
+
+
+def test_a_word_field_with_furigana_is_found_by_its_plain_word():
+    asked = []
+
+    def find(_url, query):
+        asked.append(query)
+        return [7] if "re:" in query else []
+    with mock.patch.object(anki_words.anki_connect, "find_notes", find), \
+            mock.patch.object(anki_words, "words", lambda *_a: [("食べる", 7)]):
+        assert anki_words.named("ja", ["食べる", "無い"], _settings()) == [("食べる", 7)]
+    pattern = re.search(r'"re:(食.*?)" OR', asked[1]).group(1)
+    for written in ("食[た]べる", "<ruby>食<rt>た</rt></ruby>べる", "食べる"):
+        assert re.search(pattern, written)
+    assert not re.search(pattern, "食う・調べる")

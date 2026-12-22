@@ -9,12 +9,13 @@ import socket
 import ssl
 import threading
 import time
+from datetime import date
 
 import pytest
 
 from app import practice_rounds as pr
 from app.piyo_phone import link as linking
-from app.piyo_phone import packs, server
+from app.piyo_phone import days, packs, server
 from tests.test_piyo_phone_packs import _pack
 from tests.test_piyo_phone_results import _file, _keep, _played
 
@@ -65,7 +66,9 @@ def _call(pc, link, method, path, token=None, body=None):
     return answer.status, data
 
 
-def test_a_phone_links_sends_its_rounds_and_fetches_a_pack(pc, link):
+def test_a_phone_links_sends_its_rounds_and_fetches_a_pack(pc, link, monkeypatch):
+    monkeypatch.setattr(days, "anki_day", lambda _now: date(2026, 11, 29))
+    _pack("2026-11-21-day.piyo", date="2026-11-21")                 # (over a week old: the phone has dropped it)
     round_id, pack = _keep(), _pack("2026-11-22-day.piyo", date="2026-11-22")
     status, answer = _call(pc, link, "POST", "/v0/pair", body={"code": link.code()["code"], "phone": "Pixel 9"})
     assert status == 200 and answer["pc"] == socket.gethostname()
@@ -261,3 +264,54 @@ def test_a_pack_that_goes_while_it_is_asked_for_is_404(pc, link, token):
     packs.listing()
     os.remove(path)
     assert _call(pc, link, "GET", "/v0/pack/gone", token)[0] == 404
+
+
+class _Prepare:
+    """`prepare.Prepare` as the routes see it."""
+    busy, asked = False, []
+
+    def preview(self, days, start):
+        if days == "0":
+            raise ValueError("Choose 1 to 14 days.")
+        return {"days": [{"date": start, "new": int(days), "reviews": 0}], "minutes": 5}
+
+    def start(self, days, start):
+        self.asked.append((days, start))
+        return None if self.busy else "ab12"
+
+    def start_now(self, spec):
+        self.asked.append(spec)
+        return "cd34"
+
+    def view(self, job):
+        return {"days": []} if job == "ab12" else None
+
+    def retry(self, job, date):
+        return (job, date) == ("ab12", "2026-11-22")
+
+
+def test_a_phone_has_packs_made_and_follows_them(pc, link, token):
+    pc.prepare = prepare = _Prepare()
+    prepare.asked = []
+    ask = lambda method, path, body=None: _call(pc, link, method, path, token, body)      # noqa: E731
+    assert ask("GET", "/v0/prepare/preview?days=3&start=2026-11-22") == (
+        200, {"days": [{"date": "2026-11-22", "new": 3, "reviews": 0}], "minutes": 5})
+    assert ask("GET", "/v0/prepare/preview?days=0&start=x") == (400, {"error": "Choose 1 to 14 days."})
+    assert ask("POST", "/v0/prepare", {"days": 3, "start": "2026-11-22"}) == (202, {"job": "ab12"})
+    assert ask("POST", "/v0/prepare", {"now": {"kind": "reading"}}) == (202, {"job": "cd34"})
+    assert prepare.asked == [(3, "2026-11-22"), {"kind": "reading"}]
+    prepare.busy = True
+    assert ask("POST", "/v0/prepare", {"days": 1, "start": ""})[0] == 409
+    assert ask("GET", "/v0/prepare/ab12") == (200, {"days": []}) and ask("GET", "/v0/prepare/ff")[0] == 404
+    assert ask("POST", "/v0/prepare/ab12/retry", {"date": "2026-11-22"})[0] == 202
+    assert ask("POST", "/v0/prepare/ab12/retry", {"date": "2026-11-23"})[0] == 409
+    assert ask("GET", "/v0/prepare/ab12/retry")[0] == 404 and ask("POST", "/v0/prepare/ab12", {})[0] == 404
+
+
+def test_only_a_linked_phone_has_packs_made(pc, link):
+    pc.prepare = prepare = _Prepare()
+    prepare.asked = []
+    for method, path in (("GET", "/v0/prepare/preview?days=1"), ("POST", "/v0/prepare"), ("GET", "/v0/prepare/ab12"),
+                         ("POST", "/v0/prepare/ab12/retry")):
+        assert _call(pc, link, method, path, "not-a-token", {} if method == "POST" else None)[0] == 401
+    assert prepare.asked == []

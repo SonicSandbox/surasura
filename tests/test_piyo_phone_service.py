@@ -161,3 +161,17 @@ def test_a_window_without_the_phone_keeps_none(monkeypatch):
     window = SimpleNamespace(piyo_phone=None)   # (nothing of it is touched)
     assert shell.start_phone(window) is None and window.piyo_phone is None
     shell.stop_phone(window)
+
+
+def test_packs_being_made_stop_with_their_switch_and_at_quit(phone, settings, monkeypatch):
+    did = []
+    monkeypatch.setattr(phone._prepare, "stop", lambda: did.append("stop"))
+    monkeypatch.setattr(phone._prepare, "close", lambda: did.append("close"))
+    settings.update(piyo_phone=True, piyo_phone_packs=True)
+    phone.follow()
+    assert did == [] and phone._server.prepare is phone._prepare
+    settings["piyo_phone_packs"] = False
+    phone.follow()
+    assert did == ["stop"] and phone.state()["on"]
+    phone.close()
+    assert did == ["stop", "close"]

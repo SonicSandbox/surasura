@@ -1133,6 +1133,8 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
         if books:
             unit = unit_card(best.cue) if units is not None else None
             words[-1].update(named=unit.named if unit is not None else None, room=room(best.cue, key))
+            if swap and swap.get("pressed"):
+                words[-1]["pressed"] = True     # CARD-DRILL: its card's text is that line alone (`lineup.split`)
     return {"words": words, "not_offered": not_offered}
 
 

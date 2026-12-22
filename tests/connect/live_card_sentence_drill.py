@@ -11,7 +11,8 @@ profile back at the end).
   the card's Sentence beside the line pressed (`bare`: letter for letter, the page's own edge marks aside), and how long
   its sound is.
 - `move`: pressed on one line, then on another before Connect looked; `queued`: moved once Connect had its job; `swap`:
-  ⇄ of the card just made. A line inside a speech holding another new word; Card sound must leave it silent.
+  ⇄ of the card just made. A line inside a speech the narrator says in one go: with another new word in it the card is
+  silent, and Card sound leaves it so; with none it keeps the narrator's clip. Its text is the line alone both ways.
 
 `getActiveProfile == "DevTest"` before anything and before teardown. The cards go in a deck of the drill's own, refused
 when it is there already; teardown deletes that deck's notes, the deck, and the media this run added, counted to 0.
@@ -36,7 +37,8 @@ EPISODE = ["ツェダカの鍛冶職人を引き抜け", "我らがジャイア�
            "馬が暴れだすぞ", "彼は手綱を握っていた。", "古い城壁が見える。", "敵は城壁の前にいる。"]
 BOOK = ["「灯台守だ！」", "「あの灯台守を呼び戻せ。報酬は惜しむな。」", "「待て。……羅針盤が狂っている。」", "夜になると……砂浜に足跡が残っていた。",
         "二人は桟橋で船を待った。", "古い桟橋は雨に濡れていた。"]
-AUDIO = ["丘の上に風車が立っている。", "「この縄梯子を使え。財宝は船の底だ。」", "「お前の望遠鏡を貸せ。早くしろ。」", "窓の外で稲妻が光った。"]
+AUDIO = ["丘の上に風車が立っている。", "「この縄梯子を使え。財宝は船の底だ。」", "「お前の望遠鏡を貸せ。早くしろ。」", "窓の外で稲妻が光った。",
+         "「古い町のあの風車を見ろ。早くしろ。」"]
 # (name, the word pressed, the file's kind, the lines pressed in order, how)
 CASES = [("subtitle, an order", "鍛冶職人", SHOW, [EPISODE[0]], "add"),
          ("subtitle, moved", "手綱", SHOW, [EPISODE[5], EPISODE[3]], "move"),
@@ -48,7 +50,8 @@ CASES = [("subtitle, an order", "鍛冶職人", SHOW, [EPISODE[0]], "add"),
          ("audiobook, its own cue", "風車", HEARD, [AUDIO[0]], "add"),
          ("audiobook, a speech with another new word", "縄梯子", HEARD, ["この縄梯子を使え。"], "add"),
          ("audiobook, a speech with none", "望遠鏡", HEARD, ["お前の望遠鏡を貸せ。"], "add"),
-         ("subtitle, ⇄", "鍛冶職人", SHOW, [EPISODE[2]], "swap")]
+         ("subtitle, ⇄", "鍛冶職人", SHOW, [EPISODE[2]], "swap"),
+         ("audiobook, ⇄ into a speech with none", "風車", HEARD, ["古い町のあの風車を見ろ。"], "swap")]
 NEW = ("鍛冶", "職人", "手綱", "城壁", "灯台守", "羅針盤", "足跡", "桟橋", "風車", "縄梯子", "財宝", "望遠鏡", "報酬", "ギルド")
 
 
@@ -57,8 +60,9 @@ def say(*parts):
 
 
 def bare(line):
-    """A line without what the page shows around it: the 。 it closes a caption with, a speech's quote marks."""
-    return line.strip("「」。")
+    """A line without what the page shows around it: the 。 it closes a caption with, a speech's quote marks, the dots
+    that lead it in (Anki Miner gives them to the sentence before: `book_units`)."""
+    return line.strip("「」。…")
 
 
 def plain(value):
@@ -255,8 +259,8 @@ def main():
                     f.write(base64.b64decode(write("retrieveMediaFile", filename=sound.group(1))))
                 seconds = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of",
                                                 "csv=p=0", path], capture_output=True, text=True).stdout or 0)
-            return {"pressed": body(word, line)["line"], "sentence": sentence, "equal": bare(sentence) == bare(line), "word": value.get("Expression"),
-                    "sound_s": seconds, "note": row["new_note"]}
+            return {"pressed": body(word, line)["line"], "sentence": sentence, "equal": bare(sentence) == bare(line),
+                    "word": value.get("Expression"), "sound_s": seconds, "note": row["new_note"]}
 
         def connect():
             began = time.monotonic()
@@ -280,6 +284,7 @@ def main():
         whole = next(v for n, v in out["cards"].items() if n.endswith("another new word"))
         out["wrong"] = [n for n, v in out["cards"].items() if not v.get("equal")]
         out["sound_says_more"] = whole.get("sound_s") is not None
+        out["narrator_lost"] = [n for n, v in out["cards"].items() if n.endswith("with none") and not v.get("sound_s")]
     finally:
         try:
             if media is not None and ask("getActiveProfile") == "DevTest":
@@ -300,7 +305,8 @@ def main():
                 on(a.back_to)
                 out["profile_back"] = ask("getActiveProfile")
             say(json.dumps({k: v for k, v in out.items() if k != "cards"}, ensure_ascii=False, default=str))
-    return 1 if out["wrong"] or out["sound_says_more"] or out.get("teardown_left") != (0, False, 0) else 0
+    return 1 if out["wrong"] or out["sound_says_more"] or out["narrator_lost"] or \
+        out.get("teardown_left") != (0, False, 0) else 0
 
 
 if __name__ == "__main__":

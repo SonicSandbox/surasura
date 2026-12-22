@@ -387,8 +387,10 @@ def lines_only(subtitle, words, folder):
     `line_start`, which `split` took from this file's cues — each block's timing and rows as the file writes them,
     numbered again -> its path. Anki Miner parses every cue of the subtitle it is handed before it looks for a word
     (its first stage): a one-file audiobook's .srt is the whole book's, so every part's run parsed the whole book (the
-    report: 4 words in 662 s). The same lines at the same times: the same cards and clips. No word's cue in it, a file
-    that isn't UTF-8, or a copy that can't be written: `subtitle` itself (sent whole, as before: slower, never wrong)."""
+    report: 4 words in 662 s). The same lines at the same times: the same cards and clips — a pressed word's cue says
+    its line alone (`split`'s `says`). No word's cue in it, a file that isn't UTF-8, or a copy that can't be written:
+    `subtitle` itself (sent whole, as before: slower, never wrong; a word with `says` isn't sent with it: `cut`)."""
+    says = {round(float(w["line_start"]), 3): w["says"] for w in words if w.get("says")}
     starts = {round(float(w["line_start"]), 3) for w in words if w.get("line_start") is not None}
     if not starts:
         return subtitle
@@ -401,7 +403,7 @@ def lines_only(subtitle, words, folder):
     for rows, m in _blocks(text):
         start = round(_seconds(*m.groups()[:4]), 3)
         if start in starts:
-            kept.append("\n".join(rows))
+            kept.append(f"{rows[0]}\n{says[start]}" if start in says else "\n".join(rows))
             found.add(start)
     dest = os.path.join(folder, os.path.basename(subtitle))
     if found != starts or os.path.abspath(dest) == os.path.abspath(subtitle):
@@ -892,7 +894,11 @@ def split(words, state, cap=0):
     it but whose cue runs past it (the cue is Anki Miner's whole unit, a 「…」 speech of several sentences) goes as
     the book too — Anki Miner cuts that card to the sentence (#148), with no sentence audio. A sentence past the cap
     itself keeps its clip (no shorter card as the book: the pick's own fallback). A cue that holds another new word
-    beside the word's sentence (`crowded`) is not used: that word goes as the book too (CARD-SENT)."""
+    beside the word's sentence (`crowded`) is not used: that word goes as the book too (CARD-SENT).
+
+    CARD-DRILL: a line pressed on the journey (pick's `pressed`) is its card's whole text, as the page writes it. Its cue
+    keeps its times and says that line alone (`says`: the narrator's clip may say a few known words more, the text
+    never); a cue that holds only a piece of the line goes as the book."""
     groups, rest = {}, []
     found = Book(cues(state)) if usable(state) else []       # (indexed once for every word)
     for word in words:
@@ -902,9 +908,32 @@ def split(words, state, cap=0):
                                                  cue.size > cap >= len(word["line_text"])):
             rest.append(word)
             continue
+        says = {}
+        if word.get("pressed"):
+            if clean(word["line_text"]) not in cue.text:
+                rest.append(word)
+                continue
+            says = {"says": " ".join(word["line_text"].splitlines()).strip()}
         groups.setdefault((cue.audio, cue.subtitle), []).append(
-            dict(word, line_start=cue.start, line_end=cue.end, line_expansion=[0, 0], line_skip=[]))
+            dict(word, line_start=cue.start, line_end=cue.end, line_expansion=[0, 0], line_skip=[], **says))
     return groups, rest
+
+
+def cut(words, state, folder, cap=0):
+    """`split`, each file's words with the copy of its subtitle Anki Miner is handed (`lines_only`, one folder a file in
+    `folder`) -> ({(audio, that copy): [word, …]}, [the rest]). A word whose cue says its line alone (`says`) with no
+    such copy to write goes as the book (CARD-DRILL): the subtitle itself would put the whole speech on its card."""
+    groups, rest = split(words, state, cap=cap)
+    out, rest = {}, list(rest)
+    for n, ((audio, subtitle), ws) in enumerate(groups.items(), 1):
+        copy = lines_only(subtitle, ws, os.path.join(folder, str(n)))
+        if copy == subtitle:
+            back = {(w["word"], w.get("reading")) for w in ws if w.get("says")}
+            rest += [w for w in words if (w["word"], w.get("reading")) in back]
+            ws = [w for w in ws if not w.get("says")]
+        if ws:
+            out[(audio, copy)] = ws
+    return out, rest
 
 
 # --------------------------------------------------------------------------- #

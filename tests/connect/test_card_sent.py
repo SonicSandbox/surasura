@@ -540,3 +540,95 @@ def test_card_sound_never_gives_a_sentences_card_the_whole_speech_with_another_n
         assert add_audio.place(line, word, [cue], room.get(500)) == want
     assert add_audio.place(line, word, [cue]) == cue, "a card with no room kept isn't judged"
     assert rooms(str(tmp_path / "none.sqlite"), [500]) == {}
+
+
+def _mined(tmp_path, monkeypatch, lang, cue, new, pressed=None):
+    """What `Steps.mine` hands Anki Miner for a line of a book lined up with its audiobook -> [(the lines at its word's
+    time in the subtitle sent, or None: the book; its words)]. `cue`: the lines the narrator's subtitle has it in; `pressed`: a swap the learner pressed, or one Connect asked for
+    itself (False); None: Connect's own pick."""
+    from app.cli import verbs
+    from app.connect import runner
+    word, chosen, after, _new, _easy = CASES[lang]
+    srt, audio = tmp_path / "book.srt", tmp_path / "book.m4b"
+    srt.write_text(f"1\n00:00:01,000 --> 00:00:06,000\n{cue}\n\n2\n00:00:07,000 --> 00:00:09,000\n{after}\n\n",
+                   encoding="utf-8")
+    audio.write_bytes(b"\0")
+    state = {"status": lineup.DONE, "grade": "A", "key": "k",
+             "files": [{"status": "synced", "audio_file": str(audio), "subtitle_file": str(srt)}]}
+    more = {"swap": {"word": word, "reading": "", "avoid": [], "line": chosen.format(""),
+                     "pressed": pressed}} if pressed is not None else {}
+    row = _picked(tmp_path, lang, f"<p>{QUOTES[lang].format(chosen.format('') + after)}</p>", new, **more)[word]
+    steps, sent = runner.Steps({}), []
+
+    def one(lang, job, run, ws, attempt):
+        said = None if run["reading"] else [(lo, hi, text) for lo, hi, text in lineup.srt_cues(run["subtitle"])
+                                            if lo == ws[0]["line_start"]]
+        sent.append((said, ws))
+        return {"outcomes": [{"word": w["word"], "reading": w["reading"], "outcome": "made"} for w in ws],
+                "app": "3.14.0", "doubt": False, "tag_pending": [], "stopped": False}
+    monkeypatch.setattr(steps, "_mine_one", one)
+    monkeypatch.setattr(verbs, "settings", lambda: {"target_language": lang})
+    book = {"reading": "book.epub", "book": "book.epub", "video": None, "subtitle": None, "lineup": state}
+    done = steps.mine(lang, {"id": 3}, book, [row], 1)
+    assert [o["outcome"] for o in done["outcomes"]] == ["made"]
+    return sent
+
+
+def _pressed_text(line):
+    """`line` as the page writes it: the tokenizer drops a half-width space inside a Japanese line."""
+    return line.replace(" ", "") if "職人" in line else line
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_pressed_audiobook_lines_card_says_that_line_and_keeps_the_narrator_when_nothing_else_is_new(
+        tmp_path, monkeypatch, lang):
+    # why: the line pressed was one sentence of a speech read as one cue, and the card came with the whole speech
+    word, chosen, after, new, _easy = CASES[lang]
+    line, speech = chosen.format(""), chosen.format("") + after
+    [(said, _ws)] = _mined(tmp_path, monkeypatch, lang, speech, [word], pressed=True)
+    [(lo, hi, text)] = said
+    assert text.strip("“") == _pressed_text(line), "the text: the pressed line, nothing of the rest"
+    assert (lo, hi) == (1.0, 6.0), "the sound: the speech's own times"
+    [(said, [row])] = _mined(tmp_path, monkeypatch, lang, speech, [word, new], pressed=True)
+    assert said is None and lineup.clean(row["line_text"]) == lineup.clean(line), "another new word in it: the book, cut to the line"
+    for own in (None, False):
+        [(said, _ws)] = _mined(tmp_path, monkeypatch, lang, speech, [word], pressed=own)
+        assert [t for _lo, _hi, t in said] == [speech], "Connect's own pick, its own swap: as before"
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_pressed_audiobook_line_that_no_cue_can_be_written_for_goes_as_the_book(tmp_path, monkeypatch, lang):
+    # why: a copy that can't be written sends the whole subtitle, and the card would hold the whole speech again
+    word, chosen, after, _new, _easy = CASES[lang]
+    line = chosen.format("")
+    [(said, _ws)] = _mined(tmp_path, monkeypatch, lang, line, [word], pressed=True)
+    [(_lo, _hi, text)] = said
+    assert text.strip("“") == _pressed_text(line), "its own cue: the page's letters"
+    [(said, _ws)] = _mined(tmp_path, monkeypatch, lang, f"<i>{line.rstrip('。')}…</i>", [word], pressed=True)
+    assert said[0][2] == text, "the subtitle's other marks never reach the card"
+    piece = line[1:]
+    [(said, _ws)] = _mined(tmp_path, monkeypatch, lang, piece, [word], pressed=True)
+    assert said is None, "a cue with only a piece of the line: the card would lose the rest"
+    monkeypatch.setattr(lineup, "lines_only", lambda subtitle, words, folder: subtitle)
+    [(said, _ws)] = _mined(tmp_path, monkeypatch, lang, line + after, [word], pressed=True)
+    assert said is None
+
+
+@pytest.mark.parametrize("picked, want", [
+    ('{"words": [{"word": "職人", "reading": "ショクニン", "room": [0, 7]}]}', {900: [0, 7]}),
+    ('{"words": [{"word": "職人", "reading": "ショクニン", "room": 7}]}', {}), ('{"words": 5}', {}), ("[1]", {}), ("{", {}),
+    (None, {}), ("no column", {})])
+def test_a_pick_that_cant_be_read_or_an_older_ledger_judges_no_card(tmp_path, picked, want):
+    # why: an older Surasura's ledger keeps no pick: read as busy, Card sound would wait for it for good
+    import sqlite3
+    from app.connect.ledger import rooms
+    path = str(tmp_path / "ledger.sqlite")
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE jobs (id INTEGER PRIMARY KEY" + (")" if picked == "no column" else ", picked TEXT)"))
+    conn.execute("CREATE TABLE outcomes (job_id INTEGER, word TEXT, reading TEXT, outcome TEXT, note_id INTEGER)")
+    conn.execute("INSERT INTO jobs VALUES (1)" if picked == "no column" else "INSERT INTO jobs VALUES (1, ?)",
+                 () if picked == "no column" else (picked,))
+    conn.execute("INSERT INTO outcomes VALUES (1, '職人', 'ショクニン', 'made', 900)")
+    conn.commit()
+    conn.close()
+    assert rooms(path, list(range(1, 1200))) == want        # (more notes than one query takes)

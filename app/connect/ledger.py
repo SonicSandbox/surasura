@@ -596,16 +596,18 @@ def rooms(ledger_path, note_ids):
     if not ledger_path or not os.path.isfile(ledger_path) or not note_ids:
         return {}
     from pathlib import Path
-    want, jobs, out = set(note_ids), {}, {}
+    ids, newest, jobs, out = sorted({int(n) for n in note_ids}), {}, {}, {}
     conn = sqlite3.connect(Path(os.path.abspath(ledger_path)).as_uri() + "?mode=ro", uri=True, timeout=2.0,
                            isolation_level=None)
     try:
         conn.execute("PRAGMA query_only=1")
-        newest = {}
-        for note, job, word, reading in conn.execute(
-                "SELECT note_id, job_id, word, reading FROM outcomes WHERE outcome = 'made' AND note_id IS NOT NULL "
-                "ORDER BY job_id, rowid"):
-            if note in want:
+        if "picked" not in {r[1] for r in conn.execute("PRAGMA table_info(jobs)")}:
+            return {}                       # (an older Surasura's ledger: no pick kept)
+        for at in range(0, len(ids), 500):
+            part = ids[at:at + 500]
+            for note, job, word, reading in conn.execute(
+                    f"SELECT note_id, job_id, word, reading FROM outcomes WHERE outcome = 'made' AND note_id IN "
+                    f"({','.join('?' * len(part))}) ORDER BY job_id, rowid", part):
                 newest[note] = (job, word, reading)     # (the newest job's last)
         for note, (job, word, reading) in newest.items():
             jobs.setdefault(job, {})[(word, reading)] = note
@@ -615,9 +617,11 @@ def rooms(ledger_path, note_ids):
                 picked = (json.loads(row[0]) or {}).get("words") or () if row and row[0] else ()
             except (TypeError, ValueError, AttributeError):
                 continue                    # (a pick that can't be read judges nothing)
-            for w in picked:
+            for w in picked if isinstance(picked, list) else ():
                 room = w.get("room") if isinstance(w, dict) else None
-                note = words.get((w.get("word"), w.get("reading"))) if room else None
+                if not (isinstance(room, list) and len(room) == 2 and all(isinstance(n, int) for n in room)):
+                    continue
+                note = words.get((w.get("word"), w.get("reading")))
                 if note is not None:
                     out[note] = room
     finally:

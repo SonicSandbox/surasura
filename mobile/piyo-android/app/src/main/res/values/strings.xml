@@ -50,6 +50,10 @@
     <string name="sync_problem">Couldn\'t sync</string>
     <string name="sync_sent">Sent to PC: %1$d</string>
     <string name="sync_new_pack">New pack: %1$s</string>
+    <plurals name="sync_new_packs">
+        <item quantity="one">%d new pack</item>
+        <item quantity="other">%d new packs</item>
+    </plurals>
     <string name="sync_nothing">Up to date</string>
     <string name="results_problem">The results can\'t be saved</string>
 
@@ -199,6 +203,8 @@
     <string name="today_start">Start %1$s</string>
     <string name="today_see_sky">See your sky</string>
     <string name="today_make_days">Make days</string>
+    <string name="today_get_days">Get your days</string>
+    <string name="today_empty_waiting">Your PC has days ready for you.</string>
     <string name="today_empty_linked">Make a few days on your PC, and they turn up here.</string>
     <string name="today_empty_unlinked">Link to Surasura on your PC to get a pack a day, made from your own words.</string>
     <string name="stone_part">%1$s %2$d of %3$d</string>
@@ -284,6 +290,7 @@
         <item quantity="other">Redo %d days?</item>
     </plurals>
     <string name="redo_new">New rounds from the words Anki has for that day now</string>
+    <string name="redo_new_days">New rounds from the words Anki has for those days now</string>
     <string name="redo_old_stays">The old pack stays until the new one is ready</string>
     <string name="redo_played">Rounds you have played stay in your progress</string>
     <string name="redo_played_today">Today\'s path starts again from the first round. The rounds you have played stay in your progress.</string>
@@ -323,6 +330,7 @@
     <string name="making_done">Ready</string>
     <string name="making_failed">Couldn\'t be made</string>
     <string name="making_failed_again">Couldn\'t be made, the old pack is still here</string>
+    <string name="making_leave">Leave it for now</string>
     <string name="making_back">Back to your days</string>
     <string name="try_again_plain">Try again</string>
     <plurals name="add_more">

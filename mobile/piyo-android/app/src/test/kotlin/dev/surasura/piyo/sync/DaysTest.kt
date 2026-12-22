@@ -105,4 +105,26 @@ class DaysTest {
         assertEquals(dates.take(14), Days.togetherWith(dates[2], rows))
         assertEquals(dates.take(13) + dates[18], Days.togetherWith(dates[18], rows))
     }
+
+    /** One day picked while others changed too: the question is about all of them, today among them. */
+    @Test
+    fun theQuestionSaysThatTodayStartsAgainWhenItIsAmongTheDays() {
+        val rows = Days.rows(emptyList(), DaysAnswer(true, days = listOf(check(today, emptyList(), listOf("a")),
+            check("2026-12-24", emptyList(), listOf("b")), check("2026-12-25", listOf("c")))), today)
+        assertEquals(listOf(today, "2026-12-24"), Days.asked(listOf("2026-12-24"), rows))
+        assertEquals(listOf("2026-12-25"), Days.asked(listOf("2026-12-25"), rows))
+        assertTrue(Days.restartsToday(Days.asked(listOf("2026-12-24"), rows), today, played = 1))
+        assertFalse(Days.restartsToday(Days.asked(listOf("2026-12-24"), rows), today, played = 0))
+        assertFalse(Days.restartsToday(listOf("2026-12-25"), today, played = 1))
+    }
+
+    /** What the learner sees decides: a failed day that has its pack after all, or that has passed, holds nothing up. */
+    @Test
+    fun aJobIsFinishedWhenNothingItShowsIsLeft() {
+        val job = JobView(listOf(JobDay("2026-12-24", "done"), JobDay("2026-12-25", "failed"), JobDay("2026-12-20", "failed")))
+        assertTrue(Prepare.finished(Prepare.shown(job, listOf("2026-12-25"), today)))
+        assertTrue(Prepare.finished(null))
+        assertFalse(Prepare.finished(Prepare.shown(job, listOf("2026-12-25"), today, again = setOf("2026-12-25"))))
+        assertFalse(Prepare.finished(JobView(listOf(JobDay("2026-12-24", "voices")))))
+    }
 }

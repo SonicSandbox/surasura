@@ -90,7 +90,7 @@ fun DaysScreen(state: DaysState) {
                 Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     val job = state.job
                     if (job != null) JobPanel(job, state.onMaking)
-                    if (changed.isNotEmpty() && job?.running != true) ChangedPanel(changed.size) { state.onRedo(changed.take(Days.MOST).map { it.date }) }
+                    if (changed.isNotEmpty() && !state.oldPc && job?.running != true) ChangedPanel(changed.size) { state.onRedo(changed.take(Days.MOST).map { it.date }) }
                     when {
                         !state.linked -> {
                             Text(stringResource(R.string.days_unlinked), color = PiyoTokens.inkDim, fontSize = 16.sp, lineHeight = 24.sp)
@@ -215,7 +215,7 @@ fun DayScreen(row: DayRow, state: DaysState) {
         }
         Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (state.job?.running == true) PiyoButton(stringResource(R.string.day_making), state.onMaking, Modifier.fillMaxWidth())
-            else if (state.linked) PiyoButton(stringResource(R.string.day_redo), { state.onRedo(listOf(row.date)) }, Modifier.fillMaxWidth(), main = true,
+            else if (state.linked && !state.oldPc) PiyoButton(stringResource(R.string.day_redo), { state.onRedo(listOf(row.date)) }, Modifier.fillMaxWidth(), main = true,
                 detail = pluralStringResource(R.plurals.days_about, Days.minutes(1), Days.minutes(1)))
             if (row.here) PiyoButton(stringResource(R.string.day_play), { state.onPlay(row) }, Modifier.fillMaxWidth())
         }

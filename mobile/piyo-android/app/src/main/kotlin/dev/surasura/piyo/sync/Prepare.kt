@@ -66,6 +66,9 @@ object Prepare {
         day.state == "done" && before?.days?.any { it.date == day.date && it.state in PrepareReplies.UNDERWAY } == true
     }.map { it.date }
 
+    /** Nothing in the job as it is [shown] is being made or has failed. */
+    fun finished(shown: JobView?): Boolean = shown?.days.orEmpty().all { it.state == "done" }
+
     /** The job was running and now isn't: its days are made, so the screen reads the days done again. */
     fun justEnded(before: JobView?, now: JobView?): Boolean = before?.running == true && now != null && !now.running
 

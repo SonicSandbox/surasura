@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -46,6 +47,7 @@ import dev.surasura.piyo.ui.PiyoTokens
 import dev.surasura.piyo.ui.Cheering
 import dev.surasura.piyo.ui.RoundScreen
 import dev.surasura.piyo.sync.Days
+import dev.surasura.piyo.sync.DayState
 import dev.surasura.piyo.ui.AddDaysScreen
 import dev.surasura.piyo.ui.AddDaysState
 import dev.surasura.piyo.ui.DayScreen
@@ -110,10 +112,11 @@ class MainActivity : ComponentActivity() {
                         }
                         model.redoAsked?.let { dates ->
                             BackHandler { model.refuseRedo() }
+                            val together = Days.asked(dates, model.dayRows)
                             RedoSheet(RedoState(
                                 dates = dates,
-                                together = dates.singleOrNull()?.let { Days.togetherWith(it, model.dayRows) } ?: dates,
-                                playedToday = model.dayNow in dates && (model.todayDone?.first ?: 0) > 0,
+                                together = together,
+                                playedToday = Days.restartsToday(together, model.dayNow, model.todayDone?.first ?: 0),
                                 sending = model.ordering,
                                 problem = model.prepareProblem,
                                 onYes = model::redo,
@@ -217,11 +220,14 @@ class MainActivity : ComponentActivity() {
             landed = model.landed,
             away = model.awayFromToday,
             linked = model.linked != null,
+            loaded = model.loaded,
+            waiting = model.dayRows.any { it.state == DayState.OnPc },
             syncing = model.syncing,
             note = model.synced?.let { did ->
                 val sent = did.sent
                 when {
                     did.newPack != null -> stringResource(R.string.sync_new_pack, did.newPack)
+                    did.packs > 1 -> pluralStringResource(R.plurals.sync_new_packs, did.packs, did.packs)
                     sent > 0 -> stringResource(R.string.sync_sent, sent)
                     else -> stringResource(R.string.sync_nothing)
                 }
@@ -264,7 +270,7 @@ class MainActivity : ComponentActivity() {
             onMake = model::startPrepare,
             onBack = model::back,
         ))
-        Place.Making -> MakingScreen(MakingState(model.prepareJob, model.again, model.prepareProblem, model::retryDay, model::back))
+        Place.Making -> MakingScreen(MakingState(model.prepareJob, model.again, model.prepareProblem, model::retryDay, model::leaveFailed, model::back))
         Place.Live -> LiveScreen(LiveState(
             kind = model.liveKind,
             source = model.liveSource,

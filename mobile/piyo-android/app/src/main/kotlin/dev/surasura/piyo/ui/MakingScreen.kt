@@ -103,7 +103,7 @@ fun RedoSheet(state: RedoState) {
             Text(if (one != null) stringResource(R.string.redo_one, DayNames.weekday(one) + " " + DayNames.number(one))
                 else pluralStringResource(R.plurals.redo_many, state.dates.size, state.dates.size),
                 color = PiyoTokens.ink, fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold)
-            Promise(R.string.redo_new)
+            Promise(if (state.dates.size == 1) R.string.redo_new else R.string.redo_new_days)
             Promise(R.string.redo_old_stays)
             Promise(if (state.playedToday) R.string.redo_played_today else R.string.redo_played)
             val others = state.together - state.dates.toSet()
@@ -144,6 +144,8 @@ class MakingState(
     val again: Set<String>,
     val problem: String?,
     val onRetry: (String) -> Unit = {},
+    /** Leaves the days that failed as they are, and says no more about them. */
+    val onLeave: () -> Unit = {},
     val onBack: () -> Unit = {},
 )
 
@@ -179,7 +181,10 @@ fun MakingScreen(state: MakingState) {
             Spacer(Modifier.height(16.dp))
             days.forEach { MakingLine(it, it.date in state.again, state.onRetry) }
         }
-        PiyoButton(stringResource(R.string.making_back), state.onBack, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp))
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (state.job?.running == false && ready < days.size) PiyoButton(stringResource(R.string.making_leave), state.onLeave, Modifier.fillMaxWidth())
+            PiyoButton(stringResource(R.string.making_back), state.onBack, Modifier.fillMaxWidth())
+        }
     }
 }
 

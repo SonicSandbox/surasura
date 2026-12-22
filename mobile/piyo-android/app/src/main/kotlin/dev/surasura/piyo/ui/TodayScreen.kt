@@ -82,6 +82,10 @@ class TodayState(
     val syncing: Boolean,
     /** What the last Sync did, for a little while. */
     val note: String?,
+    /** The phone's packs have been read. */
+    val loaded: Boolean = true,
+    /** The PC has days the phone hasn't fetched. */
+    val waiting: Boolean = false,
     val onLanded: () -> Unit = {},
     val onRound: (String) -> Unit = {},
     val onSky: () -> Unit = {},
@@ -97,6 +101,7 @@ class TodayState(
 fun TodayScreen(state: TodayState) {
     Column(Modifier.fillMaxSize()) {
         TodayBar(state)
+        if (!state.loaded) return@Column
         if (state.day == null) {
             NoPack(state)
             return@Column
@@ -152,9 +157,11 @@ private fun NoPack(state: TodayState) {
         horizontalAlignment = Alignment.CenterHorizontally) {
         HoppingChick(170.dp, hops = 1)
         Text(stringResource(R.string.home_empty), color = PiyoTokens.ink, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-        Text(stringResource(if (state.linked) R.string.today_empty_linked else R.string.today_empty_unlinked), color = PiyoTokens.inkDim,
+        Text(stringResource(if (state.linked) if (state.waiting) R.string.today_empty_waiting else R.string.today_empty_linked else R.string.today_empty_unlinked), color = PiyoTokens.inkDim,
             fontSize = 16.sp, lineHeight = 24.sp, textAlign = TextAlign.Center)
-        if (state.linked) PiyoButton(stringResource(R.string.today_make_days), state.onDays, Modifier.fillMaxWidth(), main = true)
+        if (state.linked && state.waiting) PiyoButton(stringResource(if (state.syncing) R.string.syncing else R.string.today_get_days), state.onSync,
+            Modifier.fillMaxWidth(), enabled = !state.syncing, main = true)
+        else if (state.linked) PiyoButton(stringResource(R.string.today_make_days), state.onDays, Modifier.fillMaxWidth(), main = true)
         else PiyoButton(stringResource(R.string.link_pc), state.onLink, Modifier.fillMaxWidth(), main = true)
     }
 }
@@ -187,12 +194,12 @@ private fun DayRoad(state: TodayState, modifier: Modifier) {
     val scroll = rememberScrollState()
 
     LaunchedEffect(Unit) {
+        state.onLanded()                                        // once, also when there was nothing to land on
         if (landing == null) {
             enter.animateTo(1f, tween(if (motion) 850 else 0, easing = LinearOutSlowInEasing))
             chick.land()
             return@LaunchedEffect
         }
-        state.onLanded()
         if (motion) delay(320)
         turned = true
         burst++

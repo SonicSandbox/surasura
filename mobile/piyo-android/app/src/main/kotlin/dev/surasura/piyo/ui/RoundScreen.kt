@@ -462,32 +462,34 @@ private fun diffText(line: String, typed: String) = buildAnnotatedString {
 
 @Composable
 private fun RoundEnd(play: RoundPlay.View, items: Int, scene: Boolean, kept: Boolean?, badges: List<Badge>, onClose: () -> Unit) {
-    if (Badge.Perfect in badges) Confetti()
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        HoppingChick(180.dp)
-        Slab {
-            Text(stringResource(R.string.round_end), color = PiyoTokens.ink, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-            IrisSweep()
-            Text(
-                if (scene) stringResource(R.string.scenes_said, countUp(play.said), items)
-                else stringResource(R.string.first_try, countUp(play.firstTry), items),
-                color = PiyoTokens.ink, fontSize = 17.sp,
-            )
-            if (badges.isNotEmpty()) {
-                Text(stringResource(R.string.badges_earned), color = PiyoTokens.inkDim, fontSize = 14.sp)
-                badges.forEachIndexed { i, badge -> EarnedBadge(badge, 450L + 250L * i) }
+    Box(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            HoppingChick(180.dp)
+            Slab {
+                Text(stringResource(R.string.round_end), color = PiyoTokens.ink, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                IrisSweep()
+                Text(
+                    if (scene) stringResource(R.string.scenes_said, countUp(play.said), items)
+                    else stringResource(R.string.first_try, countUp(play.firstTry), items),
+                    color = PiyoTokens.ink, fontSize = 17.sp,
+                )
+                if (badges.isNotEmpty()) {
+                    Text(stringResource(R.string.badges_earned), color = PiyoTokens.inkDim, fontSize = 14.sp)
+                    badges.forEachIndexed { i, badge -> EarnedBadge(badge, 450L + 250L * i) }
+                }
+                when (kept) {
+                    true -> StateWord(stringResource(R.string.saved_for_pc), PiyoTokens.ok)
+                    false -> StateWord(stringResource(R.string.practice_not_saved), PiyoTokens.inkDim)
+                    null -> Unit
+                }
+                Spacer(Modifier.height(4.dp))
+                PiyoButton(stringResource(R.string.back_home), onClose, Modifier.fillMaxWidth(), main = true)
             }
-            when (kept) {
-                true -> StateWord(stringResource(R.string.saved_for_pc), PiyoTokens.ok)
-                false -> StateWord(stringResource(R.string.practice_not_saved), PiyoTokens.inkDim)
-                null -> Unit
-            }
-            Spacer(Modifier.height(4.dp))
-            PiyoButton(stringResource(R.string.back_home), onClose, Modifier.fillMaxWidth(), main = true)
         }
+        if (Badge.Perfect in badges) Confetti()
     }
 }

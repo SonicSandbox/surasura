@@ -80,4 +80,10 @@ object Days {
         if (date !in changed) return listOf(date)
         return if (changed.indexOf(date) < MOST) changed.take(MOST) else changed.take(MOST - 1) + date
     }
+
+    /** The days the question is about when [dates] were asked for: with one day, those that go with it. */
+    fun asked(dates: List<String>, rows: List<DayRow>): List<String> = dates.singleOrNull()?.let { togetherWith(it, rows) } ?: dates
+
+    /** Making [dates] again starts today's path over: the learner is told when rounds of it are [played]. */
+    fun restartsToday(dates: List<String>, today: String, played: Int): Boolean = today in dates && played > 0
 }

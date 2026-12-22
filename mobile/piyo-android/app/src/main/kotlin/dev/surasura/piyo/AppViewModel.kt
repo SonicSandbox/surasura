@@ -118,6 +118,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** The PC this phone is linked to, if any (docs/sync.md). */
     var linked by mutableStateOf<Linked?>(null)
         private set
+    /** The packs on the phone have been looked at: until then "no pack" would be a guess. */
+    var loaded by mutableStateOf(false)
+        private set
     /** A link string waiting for the learner's yes: nothing links without it. */
     var offered by mutableStateOf<LinkInfo?>(null)
         private set
@@ -129,7 +132,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var synced by mutableStateOf<Synced?>(null)
         private set
 
-    data class Synced(val sent: Int, val newPack: String?)
+    /** [newPack]: the one that came; [packs]: how many did. */
+    data class Synced(val sent: Int, val newPack: String?, val packs: Int = 0)
 
     private val tutorSettings = TutorSettings(File(files, "tutor/settings.json"))
     private val vault: KeyVault = KeystoreVault(File(files, "tutor/key"))
@@ -256,6 +260,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch {
             choosePack()
+            loaded = true
             linked = withContext(Dispatchers.IO) { links.load() }
             tutor = withContext(Dispatchers.IO) { tutorSettings.load() }
             hasKey = withContext(Dispatchers.IO) { vault.get() != null }
@@ -467,7 +472,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 left?.let { problem = R.string.sync_problem to it }
                 val lost = fetched.problem
                 if (lost != null && lost !is PackProblem) throw lost        // what came before it is already on Home
-                synced = Synced(sent, fetched.got.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.title ?: it.id })
+                synced = Synced(sent, fetched.got.singleOrNull()?.let { it.title ?: it.id }, fetched.got.size)
                 viewModelScope.launch {
                     val shown = synced
                     delay(NOTE_MS)
@@ -975,7 +980,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Goes to another part of the app; what it shows is asked for on the way. */
     fun go(to: Place) {
         val from = place
-        if (from == to) return
+        if (from == to) {
+            if (to == Place.Days) refreshDays()                     // the lit tab again: ask once more
+            return
+        }
         place = to
         if (from == Place.Making) forgetIfDone()
         if (from == Place.Live && liveJob?.running == false) {      // it failed and was read: the next time starts at the form
@@ -1050,7 +1058,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 daysAnswer = null
                 daysAsked = false
                 daysWhy = e.message
-                if (e.unlinked) unlink()
+                if (place == Place.AddDays) prepareProblem = e.message     // no preview comes: say why
+                if (e.unlinked) unlinked(e)
             }
             daysAsking = false
             if (place == Place.AddDays) loadPreview()
@@ -1102,13 +1111,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 poll()
             } catch (e: SyncProblem) {
                 prepareProblem = e.message
-                if (e.unlinked) unlink()
+                if (e.unlinked) unlinked(e)
             } catch (e: java.io.IOException) {
                 prepareProblem = e.message
             } finally {
                 ordering = false
             }
         }
+    }
+
+    /** The PC no longer knows this phone: the link goes, and the learner hears it wherever they are. */
+    private fun unlinked(e: SyncProblem) {
+        unlink()
+        problem = R.string.sync_problem to e.message.orEmpty()
     }
 
     private fun forgetJob() {
@@ -1121,7 +1136,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** A job whose every day was made has nothing more to say. */
     private fun forgetIfDone() {
-        if (jobView?.days?.all { it.state == "done" } == true) forgetJob()
+        if (jobView != null && Prepare.finished(prepareJob)) forgetJob()
+    }
+
+    /** The learner leaves the days that failed as they are. */
+    fun leaveFailed() {
+        if (jobView?.running == true) return
+        forgetJob()
+        go(Place.Days)
     }
 
     fun pickDays(n: Int) {
@@ -1188,7 +1210,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             Prepare.follow(5_000, open = { visible }, ask = {
                 withContext(Dispatchers.IO) { SyncClient(link.host, link.port, link.pin).job(link.token, id) }
             }, onProblem = {
-                if (it?.unlinked == true) unlink()
+                if (it?.unlinked == true) unlinked(it)
                 prepareProblem = it?.message
             }) { view ->
                 val before = jobView
@@ -1417,11 +1439,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private var openingLive: Job? = null
+
     /** Opens the round that was made now and got ready while the learner was elsewhere. */
     fun openLiveReady() {
         val id = liveReady ?: return
-        liveReady = null
-        viewModelScope.launch {
+        if (openingLive?.isActive == true) return
+        openingLive = viewModelScope.launch {
+            while (syncing || busy) delay(100)                      // it may be on its way right now
+            liveReady = null
             if (withContext(Dispatchers.IO) { packs.sha256(id) } != null) openComing(id) else sync(open = id)
         }
     }

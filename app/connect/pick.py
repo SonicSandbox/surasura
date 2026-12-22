@@ -932,8 +932,8 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
 
     def ways(key, uses):
         """PRESTUDY-MINE: what can make a card of `key` from one of `uses` later (`needs`), the shortest wait first:
-        this pick's own cards don't count (one may be turned down yet); a line that needs all another needs is left
-        out, and one past *Never longer than* is no way."""
+        this pick's own cards don't count (one may be turned down yet, and a line that is clear without it is a way open
+        now: []); a line that needs all another needs is left out, and one past *Never longer than* is no way."""
         def place(k):
             return "" if k not in places else "above" if places[k] < places.get(key, off) else "below"
 
@@ -945,7 +945,7 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
                 sets.append(frozenset(blocking(o, lambda k: card_waits(k, coming, language))))
         kept = []
         for need in sorted(set(sets), key=lambda need: (len(need), sorted(need))):
-            if need and not any(one <= need for one in kept):
+            if not any(one <= need for one in kept):
                 kept.append(need)
         return sorted(held) + [[[*k, place(k)] for k in sorted(need)] for need in kept[:WAYS]]
 

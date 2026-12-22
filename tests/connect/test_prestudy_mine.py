@@ -53,20 +53,19 @@ def rounds(monkeypatch, tmp_path):
     path = str(tmp_path / "ledger.sqlite")
     monkeypatch.setattr(L, "path", lambda: path)
 
-    def run(lang, lines, new, listed, items, waiting=(), order="priority", reorder=True):
+    def run(lang, lines, new, listed, items, order="priority", reorder=True, **plan):
         analyzer.SANITIZE_JA = lang == "ja"
         verbs._COUNTED.clear()
         monkeypatch.setattr(verbs, "settings", lambda: {"target_language": lang, "study_order": order,
                                                         "junban_auto_reorder": reorder})
         monkeypatch.setattr(verbs, "_known_test", lambda *a: (lambda key: key[0] not in {w for w, _r in new}))
-        monkeypatch.setattr(anki_sync, "load_backlog",
-                            lambda _l: {"notes": {str(n): {"word": w, "keys": [w]} for n, w in enumerate(waiting, 1)}})
+        monkeypatch.setattr(anki_sync, "load_backlog", lambda _l: {})
         for item, texts in lines.items():
             (tmp_path / f"{item}.{lang}.srt").write_text("".join(
                 f"{n}\n00:00:{n * 10:02d},000 --> 00:00:{n * 10 + 3:02d},000\n{t}\n\n"
                 for n, t in enumerate(texts, 1)), encoding="utf-8")
         steps = RealPick(str(tmp_path), {"line": {lang: items}, "queue": {lang: items},
-                                         "listed": {k: n for n, k in enumerate(listed)}})
+                                         "listed": {k: n for n, k in enumerate(listed)}, **plan})
         with Ledger(path) as ledger:
             runner.run({}, [lang], steps=steps, ledger=ledger, sleep=lambda s: None, looks=1)
         return steps
@@ -224,6 +223,20 @@ def test_words_left_out_by_an_older_surasura_are_looked_at_once_and_then_say_wha
         assert _look(ledger, "ja", listed, "s2") == []
 
 
+def test_the_look_after_an_update_makes_nothing_past_keep_up_to(rounds):
+    # why: every waiting word of every mined episode is looked at at once then: a pile the learner never asked for
+    lines, listed = {2: JA[2][:1], 3: ["壁に亀裂がある。"]}, [DAIZA, KIRETSU]
+    rounds("ja", lines, [SHISHI, DAIZA, KIRETSU], listed, [2])
+    with Ledger(rounds.path) as ledger:
+        _forget_needs(ledger)
+        assert _look(ledger, "ja", listed, "s1") == [2]
+    assert rounds("ja", lines, [DAIZA], listed, [2], cap=5, waiting=5).anki.words() == []
+    with Ledger(rounds.path) as ledger:
+        (job,) = [j for j in ledger.open_jobs("ja") if j["kind"] == L.LEVEL]
+        assert job["state"] == "waiting" and "cards are waiting" in job["reason"]
+    assert rounds("ja", lines, [DAIZA], listed, [2], cap=5, waiting=4).anki.words() == ["台座"], "kept, not lost"
+
+
 def test_a_word_whose_line_another_word_took_is_looked_at_again_and_ends_with_its_card(rounds):
     # why: 四肢 took the only line, then waited itself: no card holds that line, yet 台座 said "taken" for ever
     lines, both = {2: JA[2][:1]}, [SHISHI, DAIZA]
@@ -341,15 +354,57 @@ def test_a_press_whose_line_cant_be_cut_ends_no_wait(rounds):
         assert _look(ledger, "ja", [DAIZA], "s1", learned={SHISHI}) == [2]
 
 
-def _cut(path, lang, new, listed, **more):
-    """`pick.pick` over a real file, every word known but `new`, the list best first -> {word: its picked row}."""
+def _cut(path, lang, new, listed, mode="list", left=False, **more):
+    """`pick.pick` over a real file, every word known but `new`, the list best first -> {word: its picked row} (`left`:
+    its left-out one)."""
     if path.suffix == ".txt":
         read, tokens = cues.reading(str(path), lang)
     else:
         read = cues.read(str(path), lang)
         tokens = cues.tokens(read, lang)
-    return {w["word"]: w for w in pick.pick(read, tokens, lang, lambda key: key not in new, mode="list",
-                                            listed={k: n for n, k in enumerate(listed)}, **more)["words"]}
+    got = pick.pick(read, tokens, lang, lambda key: key not in new, mode=mode,
+                    listed={k: n for n, k in enumerate(listed)}, **more)
+    return {w["word"]: w for w in got["not_offered" if left else "words"]}
+
+
+def _episode(tmp_path, *texts, gap=10):
+    path = tmp_path / "episode.srt"
+    path.write_text("".join(f"{n}\n00:00:{n * gap:02d},000 --> 00:00:{n * gap + 3:02d},000\n{text}\n\n"
+                            for n, text in enumerate(texts, 1)), encoding="utf-8")
+    return path
+
+
+BOTH, SHISHI_LINE, CRACKED = JA[2][0], JA[2][1], "四肢に亀裂がある。"
+
+
+@pytest.mark.parametrize("texts, listed, more, new_beside", [
+    ([BOTH], [SHISHI, DAIZA], {"coming": {"四肢"}, "waiting": {SHISHI}}, 0),                # above, its card waits
+    ([BOTH], [DAIZA, SHISHI], {"coming": {"四肢"}, "waiting": {SHISHI}}, 1),                # below: shown after
+    ([BOTH, SHISHI_LINE], [DAIZA, SHISHI], {"coming": set(), "unlock": True}, 0),           # below: Junban brings it
+    ([BOTH, CRACKED, "壁に亀裂がある。"], [DAIZA, KIRETSU, SHISHI], {"coming": set(), "unlock": True}, 1),    # a chain
+    ([BOTH, SHISHI_LINE], [DAIZA], {"coming": set(), "unlock": True, "mode": "unknown"}, 1),    # off the list: never
+    ([CRACKED, BOTH], [SHISHI, DAIZA], {"coming": set()}, 1),                               # 四肢 has no easy line itself
+], ids=["above", "below", "unlocked", "chain", "off-list", "no-card-itself"])
+def test_which_neighbours_count_as_learned(tmp_path, texts, listed, more, new_beside):
+    # why: each case is what Anki shows; a word counted too soon is a card with a second new word on it
+    row = _cut(_episode(tmp_path, *texts), "ja", {SHISHI, DAIZA, KIRETSU}, listed, **more)["台座"]
+    assert row["other_new"] == new_beside
+
+
+def test_a_word_that_leaned_on_a_card_never_made_takes_its_own_easy_line_next(tmp_path):
+    # why: 台座's line leaned on 四肢, which Anki Miner has no definition for; its other line was clear all along
+    path = _episode(tmp_path, BOTH, SHISHI_LINE, "古い台座がある。")
+    row = _cut(path, "ja", {SHISHI, DAIZA}, [SHISHI, DAIZA], coming=set(), ranked=lambda _k: {DAIZA: [BOTH]})["台座"]
+    assert row["line_text"] == BOTH and row["leans"] == [list(SHISHI)] and row["needs"] == [[]]
+    alone = _cut(path, "ja", {SHISHI, DAIZA}, [DAIZA], coming=set(), ranked=lambda _k: {DAIZA: [BOTH]})["台座"]
+    assert alone["line_text"] == "古い台座がある。" and alone["other_new"] == 0
+
+
+def test_a_line_inside_another_words_card_waits_for_that_cards_own_line(tmp_path):
+    # why: the ledger keeps a card by the line it was cut from; the line it adds is in no record, so it read as free
+    path = _episode(tmp_path, "台座の前で、", "亀裂を見つけた。", gap=3)
+    row = _cut(path, "ja", {DAIZA, KIRETSU}, [DAIZA, KIRETSU], left=True)["亀裂"]
+    assert row["reason"] == "line-taken" and row["needs"] == [sentences.norm_line("台座の前で、")]
 
 
 def test_an_easy_line_beside_another_cards_line_is_taken_before_one_that_holds_a_new_word(tmp_path):
@@ -373,6 +428,15 @@ def test_a_books_sentence_anki_miner_cant_cut_is_nothing_to_wait_for(tmp_path, l
                                 card=lambda line: book_units.Card(line, 0, 0, len(line)) if cuts else None)
         row = _cut(path, lang, {first, word}, [first, word], units=units, unlock=True, waiting={first})[word[0]]
         assert row["other_new"] > 0 and row["needs"] == needs
+
+
+def test_a_books_sentence_anki_miner_cant_cut_is_never_sent_for_junbans_sake(tmp_path):
+    # why: 四肢's card coming first clears the new word, not the place its card would be cut from
+    path = tmp_path / "book.txt"
+    path.write_text(BOTH + "\n" + SHISHI_LINE + "\n", encoding="utf-8")
+    units = SimpleNamespace(fits=lambda _l: True, card=lambda s: None if "台座" in s else book_units.Card(s, 0, 0, len(s)))
+    row = _cut(path, "ja", {SHISHI, DAIZA}, [DAIZA, SHISHI], units=units, coming=set(), unlock=True)["台座"]
+    assert row["other_new"] > 0
 
 
 def test_a_row_edited_by_hand_never_stops_the_other_words_look(rounds):
@@ -399,11 +463,12 @@ def _past_look(rounds, needs):
     ([[[*SHISHI, "above"]]], {}, True),                                                 # was on the list, left it
     ([[[*SHISHI, ""]]], {}, False),                                                     # never on it, still new
     ([[[*SHISHI, ""]]], {"coming": {"四肢"}}, False),                                   # a card, but no place before it
-    (["taken"], {}, True), ([], {"learned": {SHISHI}}, False),
+    (["taken"], {}, True), ([], {"learned": {SHISHI}}, False), ([[]], {}, True),
     ([[[*KIRETSU, "above"]], "taken"], {"coming": {"亀裂"}}, True),                       # either way is enough
     ([[[*SHISHI, ""]]], {"learned": {SHISHI, DAIZA}}, False),                           # learned itself: no card
     ([[[*SHISHI, ""]]], {"learned": {SHISHI}, "coming": {"台座"}}, False),              # its card is there already
-], ids=["one-of-two", "both", "left-the-list", "off-list-new", "off-list-card", "line-free", "nothing", "either",
+], ids=["one-of-two", "both", "left-the-list", "off-list-new", "off-list-card", "line-free", "nothing", "open",
+        "either",
         "known", "carded"])
 def test_what_ends_a_words_wait(rounds, needs, state, again):
     # why: each way a wait can end, and each that must not: a look too many is a pick for nothing, one too few a word lost

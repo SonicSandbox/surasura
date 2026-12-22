@@ -290,6 +290,78 @@ def test_a_press_as_the_words_other_ask_shares_the_card_just_made_is_kept(ledger
     assert (_row(ledger, second)["state"], _row(ledger, second)["line_id"]) == (swap.ASKED, line)
 
 
+@LANGS
+def test_a_press_goes_to_the_ask_connect_has_a_job_for_when_a_word_has_two(ledger, lang, monkeypatch):
+    # why: moved on the other one, the job goes on from the line the learner left and its card serves both
+    word, _old, other = CASES[lang]
+    item = _library(lang)
+    monkeypatch.setattr(swap, "word_state", lambda *a, **k: None)
+    first = swap.make_card(lang, word, ledger=ledger, wake=False, ref="e1", line_id=_line(lang, item, other)[0])["id"]
+    _look(ledger, lang)
+    swap.make_card(lang, word, ledger=ledger, wake=False, ref="e2")
+    got = _press("card/make", lang, word, _third(lang, item)[0])
+    assert got["id"] == first and got["moved"] and _row(ledger, first)["next_line"]
+
+
+@LANGS
+def test_two_presses_at_one_moment_end_on_the_later_ones_line(ledger, lang, monkeypatch):
+    # why: the second press looks before the first is written, so it meets the ask only inside its own write
+    word, _old, other = CASES[lang]
+    item = _library(lang)
+    first, second = _line(lang, item, other)[0], _third(lang, item)[0]
+    a = _press("card/make", lang, word, first)
+    monkeypatch.setattr(swap, "word_state", lambda *x, **k: None)
+    b = swap.make_card(lang, word, ledger=ledger, wake=False, by=swap.BY_ADD_NOW, line_id=second, page_line=second,
+                       open_ask=True)
+    assert (b["id"], b["new"], b["moved"]) == (a["id"], False, True)
+    assert [m[0] for m in _marks(lang)] == [second] and len(_asks(ledger)) == 1
+
+
+def test_another_line_of_the_same_book_part_moves_the_ask(ledger, monkeypatch):
+    # why: a book's lines share one id (its part's): only their text tells them apart
+    monkeypatch.setattr(swap, "word_state", lambda *a, **k: None)
+    lines = [CASES["ja"][1], CASES["ja"][2]]
+    a = swap.make_card("ja", "借りる", ledger=ledger, wake=False, by=swap.BY_ADD_NOW, line_id="b7", line=lines[0])
+    assert not swap.move_ask(ledger, "ja", "借りる", "b7", lines[0])["moved"]
+    assert swap.move_ask(ledger, "ja", "借りる", "b7", lines[1])["moved"]
+    assert _row(ledger, a["id"])["line"] == lines[1]
+
+
+@LANGS
+def test_an_undo_too_late_for_anki_miner_asks_for_no_second_card(ledger, lang):
+    # why: taken back a moment before the batch went: the card is made, and that is the end of it
+    word, _old, other = CASES[lang]
+    line = _line(lang, _library(lang), other)[0]
+    a = _press("card/make", lang, word, line)
+    _look(ledger, lang)
+    assert _undo(lang, word, line)["undone"]
+    _make_the_job(ledger, _row(ledger, a["id"]), note=950)
+    _look(ledger, lang, _with_card(lang, 950, word))
+    assert [(r["state"], r["new_note"]) for r in _asks(ledger)] == [(swap.MADE, 950)]
+
+
+@LANGS
+def test_a_press_as_connect_finds_the_word_already_has_a_card_is_kept(ledger, lang, monkeypatch):
+    # why: the ask's own line is on a card made meanwhile, so it is closed as done: never over a newer press
+    word, old, _other = CASES[lang]
+    item = _library(lang)
+    first, second = _line(lang, item, old)[0], _third(lang, item)[0]
+    a = _press("card/make", lang, word, first)
+    _connects_card(ledger, lang, item)
+    real, pressed = swap._resolve_line_id, []
+
+    def resolve(steps, *rest, **k):
+        got = real(steps, *rest, **k)
+        if isinstance(steps, Steps) and not pressed:
+            pressed.append(1)
+            swap.move_ask(ledger, lang, word, second, page_line=second)
+        return got
+    monkeypatch.setattr(swap, "_resolve_line_id", resolve)
+    row = _row(ledger, a["id"])
+    assert swap._carded_since(_steps(lang), ledger, lang, row, Anki(), {"made": 0}) is None and pressed
+    assert (_row(ledger, a["id"])["state"], _row(ledger, a["id"])["line_id"]) == (swap.ASKED, second)
+
+
 def test_an_ask_with_no_line_of_its_own_never_moves_the_one_the_learner_chose(ledger, monkeypatch):
     # why: the JLPT page's ⛏ asks for a card from any line (no line id): the chosen sentence stays
     word, _old, other = CASES["ja"]

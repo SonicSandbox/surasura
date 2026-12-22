@@ -6,7 +6,9 @@ the new cards (`swap.asked_first` → `reposition._asked_first` → `plan(asked=
 end, Japanese and Chinese:
 
 - **one ask:** the card the route asked is the very next new card once Connect has made it; every other new card keeps
-  the place it had before the press;
+  the place it had before the press. **Changed on purpose** (PRESTUDY-ORDER, 3.0.30): D3 held this for every press.
+  With several rounds pre-studied in an evening, the pressed cards filled the day's limit and the rounds' other words
+  looked skipped. So once the word's episode is pre-studied, its card takes its place in that round, pressed or not;
 - **two asks:** they come in the order they were pressed, whatever order Connect made them in;
 - **an ask undone:** its Undo deletes the card (Tidy's guarantee) and Swap's record says undone: the other ask is still
   first and nothing else moves;
@@ -155,6 +157,17 @@ def test_add_now_on_the_journey_is_made_by_connect_and_is_the_next_new_card_junb
     assert order[0] == word
     assert order[1:] == _without(plain, word)
     assert _shown(_deck(lang, extra), lang)[0] == word, "what Anki shows next"
+
+    # D3 narrowed (PRESTUDY-ORDER): the episode pre-studied, the pressed card follows its round, no longer the queue's
+    # first. The round's other word (on the list) comes before it: the pressed one has no list row in this scene
+    before = {"ja": "冒険", "zh": "发展"}[lang]
+    asked = _order(_deck(lang, extra), lang)                    # (the run above settled the scene's parked card)
+    from app.services import prestudied
+    prestudied.door_route({"id": item, "on": True, "why": "end", "lang": lang})
+    prestudied.door_seen({"id": item, "keys": [[word, ""], [before, ""]], "lang": lang})
+    order = _order(_deck(lang, extra), lang)
+    assert order.index(word) == order.index(before) + 1
+    assert _without(order, word, before) == _without(asked, word, before), "nothing else moves"
 
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])

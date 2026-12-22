@@ -243,7 +243,7 @@ def restore_point(language):
     try:
         data = json.loads(read_text(path, language, errors="strict"))
         words = data.get("words") if isinstance(data, dict) else data
-        then = len(anki_sync._known_keys(words if isinstance(words, list) else []))
+        then = anki_sync.known_figure(language, words if isinstance(words, list) else []).total     # (as the total now)
     except (OSError, ValueError, UnicodeDecodeError):
         then = None
     return RestorePoint(str(name), backup_time(name), anki_sync.count_known(language), then)

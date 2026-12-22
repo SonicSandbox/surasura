@@ -662,9 +662,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(inTurn) { runCatching { halfwayStore.save(all) } }
     }
 
-    /** A round whose pack is gone or was made again can't go on: what the tutor and the learner wrote in it is kept. */
-    private suspend fun sortHalfway() {
-        val (stay, gone) = withContext(Dispatchers.IO) { runCatching { Halfway.sort(halfway, packs.all()) }.getOrNull() } ?: return
+    /** A round whose pack is gone, made again or of a day gone by can't go on: what the tutor and the learner wrote in it is kept. */
+    private suspend fun sortHalfway(day: java.time.LocalDate) {
+        val (stay, gone) = withContext(Dispatchers.IO) { runCatching { Halfway.sort(halfway, packs.all(), day.toString(), todayId) }.getOrNull() } ?: return
         if (gone.isEmpty()) return
         val kept = withContext(Dispatchers.IO) {
             runCatching { gone.forEach { h -> Keep.left(h, now(), "phone-" + UUID.randomUUID())?.let { results.add(it, now()) } } }.isSuccess
@@ -984,7 +984,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         pack = today
         todayId = today?.id
-        sortHalfway()
+        sortHalfway(day)
         pickedFor = day
     }
 

@@ -18,9 +18,14 @@ data class Halfway(val packId: String, val roundId: String, val language: String
     fun isOf(packId: String, roundId: String) = this.packId == packId && this.roundId == roundId
 
     companion object {
-        /** Those whose round is still in one of [packs], and those whose pack is gone or was made again. */
-        fun sort(all: List<Halfway>, packs: List<Pack>): Pair<List<Halfway>, List<Halfway>> =
-            all.partition { h -> packs.any { p -> p.id == h.packId && p.rounds.any { it.roundId == h.roundId } } }
+        /**
+         * Those that can go on, and those that can't: their pack is gone, was made again, or is of a day before [day] and
+         * not the one on Today ([home]).
+         */
+        fun sort(all: List<Halfway>, packs: List<Pack>, day: String, home: String?): Pair<List<Halfway>, List<Halfway>> =
+            all.partition { h -> packs.any { p ->
+                p.id == h.packId && p.rounds.any { it.roundId == h.roundId } && (p.id == home || p.date == null || p.date >= day)
+            } }
     }
 }
 

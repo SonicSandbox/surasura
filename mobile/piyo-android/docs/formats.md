@@ -172,9 +172,9 @@ harmless.
 
 - **One play counts.** A pack round's first finished play is kept. Playing it again is practice only and adds no
   results. A round left before its end waits on the phone and goes on
-  where it was; its results come once it is finished.
+  where it was, until its day is over; its results come once it is finished.
 - **Practice entries.** A replay that used the online tutor, or a round left before its end whose pack was
-  then made again or removed, is kept as a round with
+  then made again or whose day is over, is kept as a round with
   `"practice": true`, no `results` and no `spoken`, holding only `ai` and `chat`. There can be many for one pack
   round. They never count as the round's play; the PC checks what they hold.
 - **One result per attempt**: `surasura_save_round`'s own fields `word`, `ok` and `attempt`, `pattern`, `rule` or

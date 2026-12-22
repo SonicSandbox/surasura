@@ -105,10 +105,20 @@ class HalfwayTest {
         assertNull(DayPath.of(pack, listOf(replay), listOf(half(played(), practice = true)))[0].begun)
     }
 
+    /** Once the day has turned no screen leads to it, unless its pack is still the one on Today. */
+    @Test
+    fun aRoundOfADayGoneByCannotGoOn() {
+        val left = listOf(half(played()))
+        assertEquals(left, Halfway.sort(left, listOf(pack), "2026-12-23", home = pack.id).first)
+        assertEquals(left, Halfway.sort(left, listOf(pack), "2026-12-23", home = "2026-12-23-day").second)
+        assertEquals(left, Halfway.sort(left, listOf(pack), "2026-12-21", home = "2026-12-21-day").first)
+        assertEquals(left, Halfway.sort(left, listOf(pack.copy(date = null)), "2026-12-23", home = "2026-12-23-day").first)
+    }
+
     /** Its pack made again or gone: the round can't go on, but what the tutor and the learner wrote is kept. */
     @Test
     fun aRoundWhosePackIsGoneKeepsOnlyItsNotes() {
-        val (stay, gone) = Halfway.sort(listOf(half(played()), half(played(), ai = listOf(note)).copy(roundId = "old")), listOf(pack))
+        val (stay, gone) = Halfway.sort(listOf(half(played()), half(played(), ai = listOf(note)).copy(roundId = "old")), listOf(pack), "2026-12-22", pack.id)
         assertEquals(listOf("c"), stay.map { it.roundId })
         val kept = Keep.left(gone.single(), "2026-12-22T11:00:00", "phone-x")
         assertNotNull(kept)

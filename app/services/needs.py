@@ -598,7 +598,7 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
     seen, answered, hidden = frozenset(seen or ()), frozenset(answered or ()), frozenset(hidden or ())
     rows = tuple(view.rows) if view is not None and view.mode == "store" else ()
     by_id = {e.id: (r, e) for r in rows for e in r.episodes}
-    order = list(dict.fromkeys(_group(r) for r in rows))
+    order = dict.fromkeys(_group(r) for r in rows)
     roots = [r if isinstance(r, Root) else Root(*r) for r in offline_roots or ()]
 
     def offline(rel):
@@ -623,8 +623,8 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
             if beside is None:
                 beside = {e.id: (r, e) for r in _beside_rows(view) for e in getattr(r, "episodes", None) or ()}
             hit = beside.get(job["item"])
-            if hit is not None and _group(hit[0]) not in order:
-                order.append(_group(hit[0]))
+            if hit is not None:
+                order.setdefault(_group(hit[0]))
         if hit is None:
             unplaced.append(job)
             continue

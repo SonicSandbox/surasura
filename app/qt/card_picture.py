@@ -46,6 +46,19 @@ def _ink(name, alpha=None):
     return c
 
 
+def paint_runs(p, fm, text, tones, x, y, ink):
+    """`text` drawn from `x` in one line, each run of characters in its pitch's colour (`tones`: a pattern or None a
+    character; None: `ink`)."""
+    start = 0
+    for end in range(1, len(text) + 1):
+        if end < len(text) and tones[end] == tones[start]:
+            continue
+        p.setPen(QColor(theme.PITCH_TEXT[tones[start]]) if tones[start] else ink)
+        p.drawText(QRectF(x + fm.horizontalAdvance(text[:start]), y, fm.horizontalAdvance(text[start:end]) + 1,
+                          fm.height()), Qt.AlignmentFlag.AlignLeft, scrub.shown(text[start:end]))
+        start = end
+
+
 class CardPicture(QWidget):
     """The card itself, painted. `show_card(card, chips, language)`: the card (`card_look.place` / `sample`), the
     chips pressed in (keys of `CS.CHIPS`)."""
@@ -54,6 +67,7 @@ class CardPicture(QWidget):
         super().__init__(parent)
         self.card, self.chips, self.language = None, frozenset(), "ja"
         self.fills = True                    # False (no 順 Junban): nothing fills, so no empty slots
+        self.every = False                   # *every word* under Pitch: each word of the sentence in its pitch's colour
         self._slots = []                     # the dashed slots drawn last: [QRectF], for their tip
         self._height = 0
         self.setMouseTracking(True)
@@ -181,8 +195,20 @@ class CardPicture(QWidget):
         p.setBrush(style.qcolor(theme.FIXED["card-panel"]))
         p.drawRoundedRect(rect, PANEL, PANEL)
 
+    def _tones(self, card):
+        """Each character of the sentence's pitch pattern (None: plain), while *every word* is chosen and the card's
+        furigana holds the colours, or would: an empty field gets them only with its readings."""
+        text = "".join(t for t, _r, _w in card["sentence"])
+        tones = [None] * len(text)
+        held = self._state("furigana") if "pitch" in self.chips and self.every else None
+        if held == "full" or held == "empty" and "furigana" in self.chips:
+            for start, end, kind in card.get("pitches") or ():
+                tones[start:end] = [card.get("pitch") if kind == "kifuku" else kind] * (end - start)
+        return tones
+
     def _sentence(self, p, card, x, y, inner):
-        """The sentence's parts, wrapped by part (a part is never split), rubies above while Readings is on."""
+        """The sentence's parts, wrapped by part (a part is never split), rubies above while Readings is on; each word
+        in its pitch's colour while *every word* is chosen (`_tones`: the lines break where they did)."""
         f, lang = sc._f(), self.language
         body, ruby = _font(lang, SENTENCE_PX), _font(lang, RUBY_PX)
         fm, rm = QFontMetricsF(body), QFontMetricsF(ruby)
@@ -190,20 +216,23 @@ class CardPicture(QWidget):
         line_h = fm.height() + (rm.height() if readings else 0)
         pad = PAD * f * 0.6
         room = inner - 2 * pad
-        pieces = []
+        pieces, tones, at = [], self._tones(card), 0
         for text, reading, is_word in card["sentence"]:
-            shown = scrub.shown(text)
+            shown, tone = scrub.shown(text), tones[at:at + len(text)]
+            at += len(text)
+            if shown != text:                                             # (picture mode: another text, no colours)
+                tone = [None] * len(shown)
             if not reading and fm.horizontalAdvance(shown) > room:      # a long piece with no reading (a Chinese
-                pieces += [(c, "", is_word) for c in shown]               # line, a sentence without furigana): by
-            else:                                                         # its characters, so it wraps
-                pieces.append((shown, reading, is_word))
+                pieces += [(c, "", is_word, [k]) for c, k in zip(shown, tone)]    # line, a sentence without furigana):
+            else:                                                         # by its characters, so it wraps
+                pieces.append((shown, reading, is_word, tone))
         lines, cur, cur_w = [], [], 0.0
-        for shown, reading, is_word in pieces:
+        for shown, reading, is_word, tone in pieces:
             pw = fm.horizontalAdvance(shown)
             if cur and cur_w + pw > room:
                 lines.append((cur, cur_w))
                 cur, cur_w = [], 0.0
-            cur.append((shown, scrub.shown(reading) if readings else "", is_word, pw))
+            cur.append((shown, scrub.shown(reading) if readings else "", is_word, pw, tone))
             cur_w += pw
         if cur:
             lines.append((cur, cur_w))
@@ -211,12 +240,11 @@ class CardPicture(QWidget):
         if p is not None:
             self._panel(p, QRectF(x, y, inner, h))
             word_ink = card.get("pitch") if "pitch" in self.chips else None
-            word_ink = QColor(theme.PITCH[word_ink]) if word_ink in theme.PITCH and word_ink != "atamadaka" \
-                else sc._c("accent")
+            word_ink = QColor(theme.PITCH_TEXT[word_ink]) if word_ink in theme.PITCH_TEXT else sc._c("accent")
             ly = y + pad
             for parts, lw in lines:
                 lx = x + (inner - lw) / 2
-                for shown, reading, is_word, pw in parts:
+                for shown, reading, is_word, pw, tone in parts:
                     base = ly + (rm.height() if readings else 0)
                     if reading:
                         p.setFont(ruby)
@@ -224,9 +252,13 @@ class CardPicture(QWidget):
                         p.drawText(QRectF(lx - pw, ly, pw * 3, rm.height()), Qt.AlignmentFlag.AlignCenter,
                                    scrub.shown(reading))
                     p.setFont(body)
-                    p.setPen(word_ink if is_word else _ink("ink"))
-                    p.drawText(QRectF(lx, base, pw + 1, fm.height()), Qt.AlignmentFlag.AlignLeft,
-                               scrub.shown(shown))
+                    if is_word or len(set(tone)) < 2:
+                        kind = tone[0] if tone else None
+                        p.setPen(word_ink if is_word else QColor(theme.PITCH_TEXT[kind]) if kind else _ink("ink"))
+                        p.drawText(QRectF(lx, base, pw + 1, fm.height()), Qt.AlignmentFlag.AlignLeft,
+                                   scrub.shown(shown))
+                    else:                               # a part holding several words: each run in its own colour
+                        paint_runs(p, fm, shown, tone, lx, base, _ink("ink"))
                     lx += pw
                 ly += line_h
         return y + h
@@ -351,8 +383,9 @@ class CardLook(QWidget):
     def show_cards(self, cards, chips=None, language=None):
         """`cards`: his (newest first) or [the sample]; the first shown."""
         cards = list(cards or ())
-        if cards != self.cards:
-            self.cards, self.at = cards, 0
+        if cards != self.cards:                 # (the same cards, their colours made: the one on screen stays)
+            same = [c.get("note_id") for c in cards] == [c.get("note_id") for c in self.cards]
+            self.cards, self.at = cards, self.at if same else 0
         if language is not None:
             self.language = language
         if chips is not None:

@@ -65,6 +65,7 @@ def test_settings_defaults_shape():
         "junban_backfill_cards": "all",
         "junban_backfill_replace": False,
         "junban_backfill_fills": ["patterns"],
+        "junban_sentence_pitch": "word",
         "junban_backfill_fields": {},
         # Patterns_Chinese_Spec S3: each note type's language, set in the Fields window.
         "junban_backfill_note_languages": {},
@@ -91,8 +92,10 @@ def test_nothing_that_overwrites_a_note_field_is_on_by_default():
     assert junban.SETTINGS_DEFAULTS["junban_write_frequency"] is False
     assert junban.SETTINGS_DEFAULTS["junban_write_freqsort"] is False, \
         "FreqSort is the browser's sort key — it can never default to being overwritten"
-    assert not [key for key in junban.SETTINGS_DEFAULTS if key.startswith("junban_sentence")], \
-        "the example sentence is Backfill's now"
+    assert junban.SETTINGS_DEFAULTS["junban_sentence_pitch"] == "word", \
+        "colours go into a filled field (only ever added): chosen by the learner, never by an update"
+    assert not [key for key in junban.SETTINGS_DEFAULTS if key.startswith("junban_sentence")
+                and key != "junban_sentence_pitch"], "the example sentence is Backfill's now"
 
 
 def test_nothing_happens_to_the_cards_not_on_the_list_by_default():

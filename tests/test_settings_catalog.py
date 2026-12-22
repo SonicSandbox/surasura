@@ -1256,7 +1256,7 @@ IN_SIGHT = {
     "line": ("connect_sentence_dial",),
     "length": ("sentence_length", "max_chars"),
     "spoil": ("spoilers", "keep_watched"),
-    "card": ("card_adds", "junban_backfill_replace", "junban_auto_backfill"),     # CARD-BUILD: *front* is under the card
+    "card": ("card_adds", "junban_sentence_pitch", "junban_backfill_replace", "junban_auto_backfill"),     # CARD-BUILD: *front* is under the card
     # S10: Ahead's three starts are its picture; the line, Pre-studied's switch and the cap they write sit in the fold
     "ahead": ("connect_enabled", "connect_needs_miner", "new_cards_a_day", "connect_open_anki"),
     "flags": ("loop_swap_flag", "loop_ignore_flag", "known_from_anki"),

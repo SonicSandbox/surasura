@@ -1188,8 +1188,8 @@ def prestudied_rounds(language):
     """PRESTUDY-ORDER: the words of each pre-studied episode, the first marked first -> [frozenset of words, …]: the
     words the learner has gone through there (`Store.prestudy_rows`; one new in its list since, not looked at yet, is
     not pre-studied). An episode marked by its end card and one marked by a press count alike: the store can't tell a
-    round read to its end from an end card landed on, and marks made while Surasura was closed all arrive in one
-    second. Un-marked: its round is gone. [] without a store, or when it can't be read just now (as before the
+    round read to its end from an end card landed on. Marks made while Surasura was closed arrive in the order made (the
+    page's queue), each with a later stamp (`library_store._now`), so the rounds keep it. Un-marked: its round is gone. [] without a store, or when it can't be read just now (as before the
     block; the next run reads it again)."""
     from modules.junban import pins
     try:

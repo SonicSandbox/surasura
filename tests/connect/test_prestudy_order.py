@@ -185,6 +185,44 @@ def test_a_press_goes_first_until_its_round_is_marked_then_joins_it(ledger, lang
     assert _reordered(fake, lang) == before
 
 
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_undo_puts_back_the_order_from_before_the_rounds_and_leaves_a_studied_card(ledger, lang):  # noqa: F811
+    """The re-sort writes Anki: *Undo* gives every new card its number from before it, and never touches a card of the
+    round studied in between."""
+    case, second, _never = _library(lang)
+    fake = _deck(lang)
+    before = {c["cardId"]: c["due"] for c in fake.cards.values()}
+    order = fake.queue_order()
+    _prestudied(lang, case, FIRST[lang])
+    _prestudied(lang, second, SECOND[lang])
+    studied, *rest = _reordered(fake, lang)
+    assert [studied] + rest != order
+    fake.card_of(studied).update(type=2, queue=2, due=140)
+    with _patched(fake):
+        report = reposition.restore(_settings_for(lang))
+    assert report["ok"], report["problems"]
+    assert fake.queue_order() == [w for w in order if w != studied]
+    card = fake.card_of(studied)
+    assert card["due"] == 140
+    assert all(c["due"] == before[c["cardId"]] for c in fake.cards.values() if c is not card)
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_word_new_in_the_episode_since_joins_its_round_once_looked_at(ledger, lang):  # noqa: F811
+    """A Generate found one more word in a pre-studied episode: not gone through yet, its card keeps the list's place.
+    Stepped onto, it takes its place in the round."""
+    case, _second, _never = _library(lang)
+    fake = _deck(lang)
+    late, reading, _line = FIRST[lang][-1]
+    _prestudied(lang, case, FIRST[lang][:-1])
+    with c.store(lang) as s:
+        assert s.record_prestudy(add={case: [(late, reading)]}) == 1
+    rest = _words(NEVER[lang]) + _words(SECOND[lang])
+    assert _reordered(fake, lang) == _words(FIRST[lang])[:-1] + rest + [late]
+    assert prestudied.door_seen({"id": case, "keys": [[late, reading]], "lang": lang})["was_waiting"] == 1
+    assert _reordered(fake, lang) == _words(FIRST[lang]) + rest
+
+
 def test_the_window_coming_back_after_a_mark_re_sorts_though_no_card_changed(ledger):  # noqa: F811
     """A round whose cards were all made before the mark gives Connect nothing to make, so no re-sort of its own: the
     window's focus must see that something moved (`auto.moment`), or the round waits for the next Generate."""

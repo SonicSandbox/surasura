@@ -93,6 +93,25 @@ def test_a_word_of_an_earlier_round_is_learned_by_then(tmp_path, monkeypatch):
     assert stats["ready_first"] == {"pulled": 0, "kept": 0, "helps": {}}
 
 
+def test_a_word_of_two_rounds_comes_with_the_first(tmp_path, monkeypatch):
+    """財布 is met in both episodes: learned with the one pre-studied first, never held back to the later one."""
+    _rounds(monkeypatch, ["財布", "手紙"], ["財布", "散歩"])
+    assert _words(_planned(_deck(tmp_path))) == ["手紙", "財布", "散歩", "冒険", "眼鏡"]
+
+
+def test_a_pressed_card_of_an_episode_taken_out_stays_first_though_pre_studied(tmp_path, monkeypatch):
+    """*Take its new cards out* on a pre-studied episode, 手紙 and 眼鏡 no longer on the list: such cards go to the back,
+    but never one asked for by name (as without the block). Not taken out, a pressed card keeps its round's place."""
+    _rounds(monkeypatch, ["手紙", "眼鏡", "財布"])
+    fake = _deck(tmp_path, listed=["冒険", "散歩", "財布"])
+    out, other = fake.card_of("手紙")["cardId"], fake.card_of("眼鏡")["cardId"]
+    monkeypatch.setattr(reposition, "_asked_first", lambda language, cards: [out])
+    assert _words(_planned(fake)) == ["財布", "眼鏡", "手紙", "冒険", "散歩"]
+    monkeypatch.setattr(connect, "PINS", True)
+    monkeypatch.setattr(pins, "out_cards", lambda *a, **k: {out: [1], other: [1]})
+    assert _words(_planned(fake)) == ["手紙", "財布", "冒険", "散歩", "眼鏡"]
+
+
 def test_a_chain_is_never_dragged_into_the_block(tmp_path, monkeypatch):
     """財布 needs 眼鏡, whose own card needs 散歩: never two cards in front (the rule's "no chains"). 財布 keeps its place
     and says so."""

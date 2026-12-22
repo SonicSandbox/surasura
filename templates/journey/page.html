@@ -121,6 +121,7 @@ body:not(.zh) .rd { margin-top:12px; }
 .acts { display:inline-flex; border:1px solid var(--line-hi); border-radius:9px; overflow:hidden; margin-bottom:22px; }
 .acts .btn { border:0; border-radius:0; height:36px; background:var(--surface); }
 .acts .btn + .btn { border-left:1px solid var(--line-hi); }
+.acts .btn.dim { color:var(--ink-dim); opacity:.45; }
 .acts .btn.lit.known { color:var(--ok); } .acts .btn.lit.ignore { color:var(--warn); }
 .wait::after { content:""; width:10px; height:10px; border-radius:50%; border:1.5px solid var(--ink-faint); border-top-color:var(--accent); display:inline-block; animation:spin 1.6s linear infinite; }
 .queued::after { content:"⧗"; font-size:11px; color:var(--warn); }
@@ -925,7 +926,7 @@ async function readState() {                              // true when an answer
     const nu = a.helps.words && typeof a.helps.words === "object" ? a.helps.words : {};
     if (JSON.stringify(nu) !== JSON.stringify(HELPS)) { HELPS = nu; drawWord(); }
   }
-  if (Array.isArray(a.swaps)) for (const w of setAsks(a.swaps, seq)) drawPart("lines", w);   // only the lines whose asks changed
+  if (Array.isArray(a.swaps)) for (const w of setAsks(a.swaps, seq)) drawAsk(w);   // only the lines whose asks changed
   return stateKey() !== was;
 }
 function stateKey() {                                     // what a state answer can change, as one string
@@ -1134,9 +1135,10 @@ function setAsks(list, seq) {                          // the record's asks -> t
   return words;
 }
 function putAsk(key, x) { ASKS.set(key, x); if (x.state === "made") MADE_W.add(x.word); drawPart("lines", x.word); ASK_WAIT = ASK_POLL_MS; watchAsks(); }
+function drawAsk(word) { drawPart("lines", word); drawPick(word); }   // the marks, and ⇄ (dim on the card's own line)
 async function readSwaps() {                           // the asks alone (a press's read-back; the wait's look)
   const seq = ASK_SEQ, a = await doorCall("state", { since: sinceMs(), only: ["swaps"] }, 6000);
-  if (a && a.ok && Array.isArray(a.swaps)) for (const w of setAsks(a.swaps, seq)) drawPart("lines", w);
+  if (a && a.ok && Array.isArray(a.swaps)) for (const w of setAsks(a.swaps, seq)) drawAsk(w);
 }
 let ASK_T = 0;
 /* one timer, only while an ask waits and the page is seen with Surasura answering: hidden or closed, it stops, and
@@ -1281,6 +1283,11 @@ function hl(text, w) {
   return esc(text);
 }
 const PLAYABLE = /\.(mp3|m4a|m4b|aac|ogg|oga|opus|wav|flac|mp4|m4v|webm)$/i;   // play.PLAYABLE's list
+/* The word's card holds this line: made from it here (its ask), else as the render read it — the row's ★ and ⇄'s dim, one rule */
+function onCard(w, k, lid) {
+  const ask = ASKS.size ? ASKS.get(askKey(w[0], lid)) : null;
+  return !!ask && ask.state === "made" || k === cardLine(w) && !MADE_W.has(w[0]);
+}
 function lineHtml(id, w, k, p, sel, meet, pick) {   // line k of the word's, shown p-th; `meet`: the first-meeting one (unmarked: its class only); `pick`: Surasura's pick
   const ln = w[9][k], src = srcOf(id, ln[1]);
   const label = src ? src[0] : "", kind = src ? src[1] : "", play = src ? src[3] : "";
@@ -1288,11 +1295,11 @@ function lineHtml(id, w, k, p, sel, meet, pick) {   // line k of the word's, sho
   const lid = lineId(ln, src), lit = FLAGGED.has(lid), fw = shownWait(FWAIT.get(lid));
   const flag = !OUTSIDE && built("line/flag") ? `<button class="fl ${lit ? "lit" : ""} ${fw}" data-flag="${k}" aria-label="Flag this sentence" data-tip="${lit ? "Flagged for Send report" : "Flag this sentence for Send report"}${fw === "queued" ? "\n" + waitWord() : ""}">⚑</button>` : "";
   // an ask made from this line: its card's now (the render's card line, older, gives way); one waiting: its own tag
-  const ask = ASKS.size ? ASKS.get(askKey(w[0], lid)) : null, made = ask && ask.state === "made";
+  const ask = ASKS.size ? ASKS.get(askKey(w[0], lid)) : null;
   // the line its card holds (or will take): one icon in the row's mark column (s3), the words in its hover (STORE-SWEEP 4, Sonic
   // 12-10: an icon, never text, where it does the job) — the word's green Anki ★ for the card that is made, a dashed ☆
   // for the card that will be made (Surasura's pick; Sonic 12-11, PROVISIONAL)
-  const carded = made || k === cardLine(w) && !MADE_W.has(w[0]), picked = !carded && pick;   // (`pick`: never an asked word's)
+  const carded = onCard(w, k, lid), picked = !carded && pick;   // (`pick`: never an asked word's)
   // the ask's mark too (JOURNEY-ICONS, Sonic 12-10): an icon in the same place, never a text tag
   const cm = carded ? `<span class="li anki cm" role="img" aria-label="On your card" data-tip="${CARD_TIP}"></span>`
     : picked ? `<span class="li anki cm pick" role="img" aria-label="Surasura's pick" data-tip="${PICK_TIP}"></span>` : ask ? askTag(ask) : "";
@@ -1341,9 +1348,9 @@ function shownLines(id, w) {
   for (let k = 0; k < all && ks.length < n; k++) if (!(hid && k === m)) ks.push(k);
   return { ks, meet: off ? -1 : m, hid };
 }
-function lineK() {                                      // the chosen line (S.line: its place among those shown), as the word's own number
-  const id = curWordId(), w = id != null && wordNow(id), ks = w ? shownLines(id, w).ks : [];
-  return ks[S.line] ?? ks[0] ?? 0;
+function lineK(id = curWordId()) {                      // the chosen line (S.line: its place among those shown; another card's in List: CHOSEN), as the word's own number
+  const w = id != null && wordNow(id), ks = w ? shownLines(id, w).ks : [];
+  return ks[id === curWordId() ? S.line : Math.min(CHOSEN.get(id) ?? 0, ks.length - 1)] ?? ks[0] ?? 0;
 }
 /* A chosen line is its word's own (JOURNEY-FIX, PROVISIONAL): CHOSEN keeps each word's (its place among the lines
    shown, this page only, never saved), so a word left and come back to keeps the line you chose, and in List each card
@@ -1359,11 +1366,21 @@ function readingPart(w) {
   const play = (w[6] & 8) && built("word/audio") && D.routes != null ? `<button class="ib" data-act="word" aria-label="Play the word" data-tip="▶ the word, from its card${kt("word")}"><svg class="i" viewBox="0 0 16 16"><path d="M3 6v4h2.5L9 13V3L5.5 6z"/><path d="M11 5.5a3.5 3.5 0 0 1 0 5"/></svg></button>` : "";
   return `<div class="rd" data-r="reading">${readingHtml(w)}${play}</div>`;
 }
-function actsPart(w) {
+/* BOOK-LINE: why the chosen line can't be this word's card, known here before the door says it ("" when it can): no
+   library file holds it, or it is the card's own line. The button dims and says why; the door still answers a press. */
+function pickOff(id, w) {
+  const k = lineK(id), ln = w[9][k];
+  if (!ln) return "";
+  const src = srcOf(id, ln[1]);
+  if (lineItem(src) == null) return "This sentence's file isn't in your library: pick another one";
+  return onCard(w, k, lineId(ln, src)) ? "Its card has this sentence: pick another one" : "";
+}
+function actsPart(id, w) {
   const m = MARK.get(w[0]) || "", mw = shownWait(MWAIT.get(w[0]));
   const b = (a, label, tipOn, tipOff) => `<button class="btn ${m === a ? "lit " + a + " " + mw : ""}" data-act="${a}" data-tip="${m === a ? tipOn : tipOff}${kt(a)}${m === a && mw === "queued" ? "\n" + waitWord() : ""}">${label} <span class="kc">${esc(keyOf(a))}</span></button>`;
   const route = (w[6] & 8) ? "swap/queue" : "card/make";
-  const pick = SWAP_SHOWN && built(route) ? `<button class="btn" data-act="pick" data-tip="${(w[6] & 8) ? "⇄ Make its card from the chosen sentence instead" : "Add now: make its card from the chosen sentence"}${kt("pick")}">⇄ <span class="kc">${esc(keyOf("pick"))}</span></button>` : "";
+  const off = pickOff(id, w);
+  const pick = SWAP_SHOWN && built(route) ? `<button class="btn${off ? " dim" : ""}" data-act="pick" data-tip="${off ? "⇄ " + off : (w[6] & 8) ? "⇄ Make its card from the chosen sentence instead" : "Add now: make its card from the chosen sentence"}${kt("pick")}">⇄ <span class="kc">${esc(keyOf("pick"))}</span></button>` : "";
   const look = lookOn() ? `<a class="ib" href="https://nadeshiko.co/en/search/${encodeURIComponent(w[0])}${lookQuery()}" target="_blank" rel="noopener noreferrer" aria-label="Look the word up" data-tip="⌕ Look it up in your browser${kt("lookup")}">⌕</a>` : "";
   return `<div class="actw" data-r="acts" data-w="${esc(w[0])}"><div class="acts">${b("known", "✓ Known", "Known: press again to clear it", "Known: off your list")}${b("ignore", "⊘ Ignore", "Ignored: press again to clear it", "Ignore: never study it")}${pick}</div>${look}</div>`;
 }
@@ -1387,7 +1404,7 @@ function wordHtml(id, w, list) {
   const s = seq(S.ep) || [];
   const head = list ? "" : `<div class="meta">Word ${S.wi + 1} of ${s.length} <span class="ml" data-tip="${esc(epTitle(S.ep))}">${kindIcon(EPS[S.ep][5], gemOf(S.ep))} ${esc(epTitle(S.ep))}</span>${navHtml()}</div>`;
   return `${head}<div class="wrow"><span class="w jp" lang="${LANG}">${esc(w[1] || w[0])}</span>${newHtml(S.ep, id)}${marksHtml(w[6])}<span class="ah" data-tip="Its count in this episode and the next two">×${w[7]}</span>${ankiHtml(w[6])}${helpsHtml(w)}</div>
-${readingPart(w)}${actsPart(w)}
+${readingPart(w)}${actsPart(id, w)}
 ${linesPart(id, w, list)}`;
 }
 /* FIX-PRESTUDY (the bug): the ● was drawn only on the rail's row, and the step onto the word cleared it in the same draw —
@@ -1403,7 +1420,7 @@ function drawPart(part, word) {
     const card = el.closest(".lc"), id = card ? (seq(S.ep) || [])[Number(card.dataset.k)] : curWordId();
     const w = id != null && wordNow(id);
     if (!w || (word != null && w[0] !== word)) continue;
-    const html = part === "reading" ? readingPart(w) : part === "acts" ? actsPart(w) : linesPart(id, w, !!card);
+    const html = part === "reading" ? readingPart(w) : part === "acts" ? actsPart(id, w) : linesPart(id, w, !!card);
     // compared as nodes: `esc` writes ' as &#39;, which outerHTML never gives back, so a string compare redrew a part
     // with an apostrophe in it at every press
     PART_T.innerHTML = html;
@@ -1413,6 +1430,20 @@ function drawPart(part, word) {
 }
 const PART_T = document.createElement("template");
 const drawActs = (word) => drawPart("acts", word);
+/* ⇄ alone, in place (its dim and its hover, as `actsPart` writes them): ✓ and ⊘ beside it keep their nodes, so a line
+   chosen or an ask read back never drops the focus or the hover */
+function drawPick(word) {
+  for (const el of $("stage").querySelectorAll('[data-r="acts"]')) {
+    const card = el.closest(".lc"), id = card ? (seq(S.ep) || [])[Number(card.dataset.k)] : curWordId();
+    const w = id != null && wordNow(id), b = el.querySelector('[data-act="pick"]');
+    if (!w || !b || w[0] !== word) continue;
+    PART_T.innerHTML = actsPart(id, w);
+    const nu = PART_T.content.querySelector('[data-act="pick"]');
+    if (!nu) continue;
+    setCls(b, "dim", nu.classList.contains("dim"));
+    if (b.dataset.tip !== nu.dataset.tip) b.dataset.tip = nu.dataset.tip;
+  }
+}
 function meaningHtml(id, w) {
   if (!S.open.meaning) return "";
   const mean = blobNow("meanings"), yours = blobNow("yours");
@@ -2032,12 +2063,13 @@ function redrawMarks() {                               // marks read back: each 
 function wordBox() {                                   // the shown word's part of the stage: in List, its card
   return S.list ? $("stage").querySelector(`.lc[data-k="${S.wi}"]`) : $("stage");
 }
-function selLine(k) {                                   // the chosen line: two lines' class, nothing else
+function selLine(k) {                                   // the chosen line: two lines' class, and its ⇄
   const id = curWordId(), w = id != null && wordNow(id), box = wordBox();
   if (!w || !box) return;
   S.line = Math.max(0, Math.min(shownLines(id, w).ks.length - 1, k));
   CHOSEN.set(id, S.line);
   for (const el of box.querySelectorAll(".lines > .ln")) setCls(el, "sel", Number(el.dataset.li) === S.line);
+  drawPick(w[0]);                                       // (⇄ dims on a line that can't be its card: `pickOff`)
   $("stage").__h = null;
 }
 async function pickLine(k) {                            // ⇄ for a carded word (Swap) · Add now for one without (Connect)

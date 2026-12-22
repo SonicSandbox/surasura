@@ -873,6 +873,7 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
     wanted = None
     if swap and swap.get("line"):
         wanted = lambda o: sentences.same_line(line_of(o.cue), [swap["line"]])                # noqa: E731
+        chosen_line = sentences.norm_line(swap["line"])
     candidates = []
     for key, uses in by_key.items():
         if swap:
@@ -982,7 +983,10 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
         elif reason is None and not other:
             reason = "only-line"
         own_line = bool(wanted) and any(wanted(o) for o in other)     # a Swap onto the line the learner chose
-        usable = ([o for o in other if wanted(o)] or other) if wanted else other
+        # the chosen line itself before one that only holds it or sits inside it (「冒険！」 inside 「冒険の準備は…」,
+        # with fewer new words, took its place: BOOK-LINE)
+        usable = ([o for o in other if sentences.norm_line(line_of(o.cue)) == chosen_line]
+                  or [o for o in other if wanted(o)] or other) if wanted else other
         # CARDS-1213 + ONE-LINE: one card per line — in this pick, and a line another card was cut from (`used`)
         free = [o for o in usable if o.cue not in taken and not spent(o.cue)]
         if reason is None and usable and not free:

@@ -340,8 +340,9 @@ def _parse_line_id(text):
 # BOOK-PLAY ⇄ (3.0.22): a book's line is its part's item and its text — a time names no line in a book whose audiobook
 # is split in files (each file's times start at 0) —, so its ask carries `b<item>` as its line id and the text as its
 # line (`make_card`'s `line`); Swap's look finds it again by both (`book_line`), and Connect's job on the part makes its
-# card with the narrator's clip as every lined-up book's card (`lineup.split`).
-BOOK_UNLINED, BOOK_UNSAID = "book unlined", "book unsaid"
+# card as every card of a book: the narrator's clip where its line-up says the line (`lineup.split`), else the book's
+# sentence card, its sound Card sound's (BOOK-LINE).
+BOOK_GONE = "book line gone"
 
 
 def book_line_id(item_id):
@@ -354,33 +355,45 @@ def _parse_book_id(text):
 
 
 def book_line(steps, language, item_id, text):
-    """BOOK-PLAY ⇄: the line `text` of the library's item `item_id` as a book's line -> (item id, text) when the item
-    is a part of a book (or a text: `library.waits_for` "books") whose paired audiobook's line-up is usable now and says
-    the line (`lineup.reach` / `said`, Kyou-PB's own gate: the line-up's cues read once a process, by their files'
-    stamps; its own timed subtitle first, as Connect's pick: `runner.own_lineup`); BOOK_UNLINED when no audiobook is
-    paired with its book or its line-up isn't usable now; BOOK_UNSAID when
-    the line-up doesn't say that line; None when the item isn't a book's (a subtitle's line: its time finds it) or is
-    gone. One store read (the item, then the audiobook records: `library.paired_parts`); a busy store raises
-    `runner.Wait`, as the line's every store read does."""
-    from app.connect import library, lineup, runner
-    with steps._open(language) as store:
-        item = store.item(item_id)
-        if item is None or library.waits_for(item) != "books":
-            return None
-        part = library.paired_parts(store).get(item_id)
-    if part is None:
-        return BOOK_UNLINED
+    """BOOK-PLAY ⇄: the line `text` of the library's item `item_id` as a book's line -> (item id, the line as the
+    book's file writes it) when the item is a part of a book or a text (`library.waits_for` "books") and its text holds
+    the line; BOOK_GONE when it doesn't now; None when the item isn't a book's (a subtitle's line: its time finds it)
+    or is gone. Never a look at its audiobook (BOOK-LINE): none, one not lined up yet or one that doesn't say the line
+    makes a card all the same, as Connect's own job on the part does — what its sound is cut from is the job's
+    question. One store read, then the part's own text; a busy store, or the part's file held open by another program,
+    raises `runner.Wait`, as the line's every store read does."""
+    from app.connect import library, runner
+    with runner._held():
+        with steps._open(language) as store:
+            item = store.item(item_id)
+            if item is None or library.waits_for(item) != "books":
+                return None
+        path = steps.subtitle(language, {"id": 0, "item_id": item_id})
     try:
-        own = runner.own_lineup(language, library.paired_audiobook(part[1], part[2], part[0]),
-                                lambda: steps._settings(language).get("connect_trust_timing") is True) \
-            if runner.one_file(part[2]) else None
-    except Exception as e:                      # (its own subtitle unreadable now: the line-up as written, as before)
-        log.info("Swap: a book's own subtitle couldn't be looked at (%r)", e)
-        own = None
-    found = lineup.reach(part[2], own=own)
-    if not isinstance(found, lineup.Reach):
-        return BOOK_UNLINED
-    return (item_id, text) if lineup.said(found, text) else BOOK_UNSAID
+        line = _written(path, language, text) if path and os.path.isfile(path) else None
+    except OSError as e:                        # (its file held open just now: no line gone, never another line)
+        log.info("Swap: a book's file couldn't be read just now (%r)", e)
+        raise runner.Wait(runner.LIBRARY_BUSY) from None
+    return (item_id, line) if line else BOOK_GONE
+
+
+def _written(path, language, text):
+    """The line `text`, as the page shows it, in the book's or text's file as the file writes it — spaces and line
+    breaks aside, in the learner's Chinese script too (the pick compares an ask with the file's own writing) -> the
+    line, or None when the file doesn't hold it (the pick's own test last: `sentences.norm_line`)."""
+    from app import analyzer, settings_manager, zh_script
+    body = analyzer.extract_text(str(path), language) or ""
+    script = zh_script.effective(language, settings_manager.load_settings().get("zh_script"))
+    keep = [i for i, ch in enumerate(body) if not ch.isspace()]
+    want = "".join(str(text or "").split())
+    for shown in dict.fromkeys((body, zh_script.convert(body, script))):    # (length-preserving: one place in both)
+        at = "".join([shown[i] for i in keep]).find(want) if want else -1
+        if at >= 0:
+            return re.sub(r"\s*\n\s*", "" if language == "ja" else " ", body[keep[at]:keep[at + len(want) - 1] + 1])
+        line = sentences.norm_line(text)
+        if len(line) >= 2 and line in sentences.norm_line(shown):
+            return text
+    return None
 
 
 # --------------------------------------------------------------------------- #
@@ -558,7 +571,7 @@ def _chosen(language, keys, avoid, files, bad, reachable, used=None):
 
 def _resolve_line_id(steps, language, text, word=None, line=None):
     """The learner's picked line -> (item id, its text), or None when it no longer exists (the item gone, its subtitle
-    gone or re-timed past it; a book's line its audiobook's line-up no longer says). `word`: the word it was picked
+    gone or re-timed past it; a line no longer in the book's text). `word`: the word it was picked
     for (`line_cue`); `line`: a book's line's text (its id `b<item>`: `book_line`)."""
     book = _parse_book_id(text)
     if book is not None:

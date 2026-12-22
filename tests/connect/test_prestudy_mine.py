@@ -53,10 +53,11 @@ def rounds(monkeypatch, tmp_path):
     path = str(tmp_path / "ledger.sqlite")
     monkeypatch.setattr(L, "path", lambda: path)
 
-    def run(lang, lines, new, listed, items, waiting=()):
+    def run(lang, lines, new, listed, items, waiting=(), order="priority", reorder=True):
         analyzer.SANITIZE_JA = lang == "ja"
         verbs._COUNTED.clear()
-        monkeypatch.setattr(verbs, "settings", lambda: {"target_language": lang})
+        monkeypatch.setattr(verbs, "settings", lambda: {"target_language": lang, "study_order": order,
+                                                        "junban_auto_reorder": reorder})
         monkeypatch.setattr(verbs, "_known_test", lambda *a: (lambda key: key[0] not in {w for w, _r in new}))
         monkeypatch.setattr(anki_sync, "load_backlog",
                             lambda _l: {"notes": {str(n): {"word": w, "keys": [w]} for n, w in enumerate(waiting, 1)}})
@@ -89,6 +90,37 @@ def test_a_neighbour_carded_in_an_earlier_round_and_placed_above_counts_as_learn
     # why: the round before gave 灯笼 its card; it waits in Anki, not known yet, and comes before 夜市
     steps = rounds("zh", ZH, [DENGLONG, YESHI], [DENGLONG, YESHI], [1, 2])
     assert sorted(steps.anki.words()) == sorted(["灯笼", "夜市"])
+
+
+@pytest.mark.parametrize("lang, listed, order, reorder, made", [
+    ("ja", [SHISHI, DAIZA], "content", True, ["台座", "四肢"]),     # Junban brings 四肢 right before it
+    ("ja", [DAIZA, SHISHI], "content", True, ["台座", "四肢"]),
+    ("ja", [DAIZA, SHISHI], "content", False, ["四肢"]),            # no re-order: 台座's card, made first, would show first
+    ("ja", [SHISHI, DAIZA], "content", False, ["台座", "四肢"]),
+    ("zh", [DENGLONG, YESHI], "content", True, ["灯笼"]),           # placed by its first episode: 夜市 may show first
+    ("zh", [DENGLONG, YESHI], "content", False, ["夜市", "灯笼"]),
+    ("zh", [YESHI, DENGLONG], "priority", True, ["灯笼"]),
+])
+def test_a_neighbours_card_counts_only_where_anki_shows_it_first(rounds, lang, listed, order, reorder, made):
+    # why: "above on the list" is not "shown first" in every order; a card shown before its neighbour's isn't i+1
+    lines = {2: JA[2]} if lang == "ja" else {2: ["这个灯笼很漂亮。"] + ZH[2]}
+    steps = rounds(lang, lines, listed, listed, [2], order=order, reorder=reorder)
+    assert sorted(steps.anki.words()) == sorted(made)
+    assert set(_left(lang, [2], rounds.path)) == {w for w, _r in listed} - set(made)
+
+
+def test_a_card_made_and_put_away_before_the_last_sync_is_not_on_its_way(rounds, monkeypatch, tmp_path):
+    # why: with no new card waiting, every card Connect ever made counted as waiting, one suspended long ago too
+    made_at, synced = 1_700_000_000_000, "2026-12-01T10:00:00"
+    with Ledger(rounds.path) as ledger:
+        job = ledger.queue("ja", 9, "test", None)
+        with ledger.transaction():
+            ledger.record_outcomes(job, 1, [{"word": w, "reading": "", "outcome": "made", "note_id": n} for w, n in (
+                ("四肢", made_at), ("亀裂", 1_900_000_000_000))])
+    monkeypatch.setattr(anki_sync, "load_backlog", lambda _l: {"notes": {}, "synced_at": synced})
+    assert verbs.coming_words("ja") == {"亀裂"}, "made since the sync alone"
+    monkeypatch.setattr(anki_sync, "load_backlog", lambda _l: {})
+    assert verbs.coming_words("ja") == {"亀裂", "四肢"}, "never synced: nothing says otherwise"
 
 
 @pytest.mark.parametrize("lang, lines, listed", [
@@ -128,10 +160,10 @@ class _Store:
         return {"id": item_id, "in_learning_order": 1}
 
 
-def _look(ledger, lang, listed, stamp, learned=(), coming=()):
+def _look(ledger, lang, listed, stamp, learned=(), coming=(), first=True):
     """Connect's look over the left-out words, the list best first."""
     return level.relook(_Store(), lang, ledger, {k: n for n, k in enumerate(listed)}, stamp,
-                        lambda: ((lambda key: key in learned), (lambda key: key[0] in coming)))
+                        lambda: ((lambda key: key in learned), (lambda key: key[0] in coming), first))
 
 
 def _needs(ledger, lang, item):
@@ -153,6 +185,7 @@ def test_a_waiting_word_is_queued_again_once_its_blocker_has_its_card_above_it_a
     with Ledger(rounds.path) as ledger:
         assert _look(ledger, "ja", [SHISHI, DAIZA], "s1") == []
         assert _look(ledger, "ja", [DAIZA, SHISHI], "s2", coming={"四肢"}) == [], "四肢 comes after 台座"
+        assert _look(ledger, "ja", [SHISHI, DAIZA], "s2b", coming={"四肢"}, first=False) == [], "shown in another order"
         assert _look(ledger, "ja", [SHISHI, DAIZA], "s3", coming={"四肢"}) == [2]
         (job,) = [ledger.job_by_id(j["id"]) for j in ledger.jobs("ja") if j["kind"] == L.LEVEL]
         assert job["words"] == [DAIZA]
@@ -342,6 +375,15 @@ def test_a_books_sentence_anki_miner_cant_cut_is_nothing_to_wait_for(tmp_path, l
         assert row["other_new"] > 0 and row["needs"] == needs
 
 
+def test_a_row_edited_by_hand_never_stops_the_other_words_look(rounds):
+    # why: one unreadable row made every look fail, so no word was ever looked at again
+    with _past_look(rounds, 5) as ledger:
+        job = ledger.queue("ja", 3, "test", None)
+        ledger.set_state(job, "done", picked={"words": [], "left": [
+            {"word": "亀裂", "reading": "キレツ", "why": L.LEFT_NOT_I1, "needs": [[[*SHISHI, ""]]]}]})
+        assert _look(ledger, "ja", [DAIZA, KIRETSU], "s1", learned={SHISHI}) == [3]
+
+
 def _past_look(rounds, needs):
     """A ledger whose episode 2 has 台座 waiting for `needs`, as its pick wrote it."""
     ledger = Ledger(rounds.path)
@@ -358,9 +400,11 @@ def _past_look(rounds, needs):
     ([[[*SHISHI, ""]]], {}, False),                                                     # never on it, still new
     ([[[*SHISHI, ""]]], {"coming": {"四肢"}}, False),                                   # a card, but no place before it
     (["taken"], {}, True), ([], {"learned": {SHISHI}}, False),
+    ([[[*KIRETSU, "above"]], "taken"], {"coming": {"亀裂"}}, True),                       # either way is enough
     ([[[*SHISHI, ""]]], {"learned": {SHISHI, DAIZA}}, False),                           # learned itself: no card
     ([[[*SHISHI, ""]]], {"learned": {SHISHI}, "coming": {"台座"}}, False),              # its card is there already
-], ids=["one-of-two", "both", "left-the-list", "off-list-new", "off-list-card", "line-free", "nothing", "known", "carded"])
+], ids=["one-of-two", "both", "left-the-list", "off-list-new", "off-list-card", "line-free", "nothing", "either",
+        "known", "carded"])
 def test_what_ends_a_words_wait(rounds, needs, state, again):
     # why: each way a wait can end, and each that must not: a look too many is a pick for nothing, one too few a word lost
     with _past_look(rounds, needs) as ledger:

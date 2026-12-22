@@ -2314,8 +2314,9 @@ def not_i1(word):
 
 def _gate(words):
     """PRESTUDY-MINE -> (the words sent, those that wait): a word goes when its card is i+1 (`not_i1`) and every word
-    of this pick it counts on (`leans`: learned from its own card first) goes too — one turned down, moved or waiting
-    since the pick takes back the words that lean on it."""
+    of this pick it counts on (`leans`: learned from its own card first) goes too — one turned down in an earlier job,
+    moved or waiting takes back the words that lean on it. (One Anki Miner turns down for the first time in this very
+    batch doesn't: its answer comes with their cards.)"""
     go = [w for w in words if not not_i1(w)]
     while True:
         sent = {(w["word"], w["reading"]) for w in go}
@@ -2328,8 +2329,8 @@ def _gate(words):
 
 
 def _needs(word):
-    """What a waiting word waits for, as its pick said it (`pick`'s `needs`, kept in its `left` entry for `level.relook`);
-    {} for one whose pick didn't say (an older Surasura's): it gets the one look those get."""
+    """What a waiting word waits for, as its pick said it (`pick`'s `needs`, kept in its `left` entry for
+    `level.relook`); {} for one whose pick didn't say (an older Surasura's): it gets the one look those get."""
     return {"needs": word["needs"]} if "needs" in word else {}
 
 

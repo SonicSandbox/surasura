@@ -809,12 +809,13 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
 
     Learned by the time the card comes (PRESTUDY-MINE; PROVISIONAL): a line's other new word is none when its own card
     comes before this one — it stands above this word in the study order (`places`, the whole list's; `listed` without
-    it) and its card waits in Anki (`coming`: card keys) or is made in this very pick; with `unlock` (Junban orders: it
-    brings a card's unlocking word right before it, `reposition._ready_first_pass`) one below it too, when that word's
-    own card needs nothing placed after this word (no chains, no loops: Junban's rule). Each word says the words of this
-    pick it counts on (`leans`: the runner's gate takes it back when one of them is not sent after all), and one that may
-    wait (not i+1, or leaning) or is left out for its lines (`line-taken`) says `needs`: the ways its wait can end, any
-    one of them enough (`level.relook`) — a line's new words, all of them ([[word, reading, "above" | "below" | "" off
+    it) and its card waits in Anki (`coming`: card keys; None: the order can't promise it, nothing counts) or is made in
+    this very pick; with `unlock` (Junban orders: it brings a card's unlocking word right before it,
+    `reposition._ready_first_pass`) one below it too, when that word's own card needs nothing placed after this word (no
+    chains, no loops: Junban's rule). Each word says the words of this pick it counts on (`leans`: the runner's gate
+    takes it back when one of them is not sent after all), and one that may wait (not i+1, or leaning) or is left out
+    for its lines (`line-taken`) says `needs`: the ways its wait can end, any one of them enough (`level.relook`) — a
+    line's new words, all of them ([[word, reading, "above" | "below" | "" off
     the list], …]), or the line (a text) of the card that holds one of its lines. [] : nothing here can end it."""
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
@@ -907,7 +908,7 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
         """Does the card cut from line `at` hold its whole sentence within the cap (rule 4)?"""
         return not card(at)[2] and card(at)[3] <= CAP_MS
 
-    places, coming, ready = (listed if places is None else places), coming or frozenset(), {}
+    places, ready = (listed if places is None else places), {}
     off = len(places) + 1
 
     def crowd(o):
@@ -915,7 +916,7 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
         return set().union(*(new_in.get(c, ()) for c in span(o.cue))) - {o.key}
 
     def has_card(key):
-        return key in ready or card_waits(key, coming, language)
+        return coming is not None and (key in ready or card_waits(key, coming, language))
 
     def blocking(o, has=has_card):
         """Those of `crowd(o)` you won't have learned when its card comes (`ready`: this pick's i+1 cards so far)."""
@@ -1204,10 +1205,11 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
         if books:
             unit = unit_card(best.cue) if units is not None else None
             words[-1].update(named=unit.named if unit is not None else None, room=room(best.cue, key))
-    for w in words if unlock else ():       # Junban brings a card's unlocking word right before it, one step deep
+    for w in words if unlock else ():       # Junban brings a card's unlocking word (a listed one) right before it
         key = (w["word"], w["reading"])
         mine, blocked = places.get(key, off), below.get(key)
-        if blocked and all(k in ready and all(places.get(x, off) < mine for x in ready[k]) for k in blocked):
+        if blocked and all(k in ready and k in places and all(places.get(x, off) < mine for x in ready[k])
+                           for k in blocked):
             w["leans"], w["other_new"] = w["leans"] + [list(k) for k in sorted(blocked)], 0
     return {"words": words, "not_offered": not_offered}
 

@@ -1284,12 +1284,16 @@ def _ignored(lang, script):
 
 def coming_words(lang):
     """PRESTUDY-MINE: the card keys of the words whose card waits in Anki to be learned — the last sync's backlog (new,
-    not suspended) and what Connect made since it: a word above another in the study order is learned before it."""
+    not suspended) and what Connect made since it (a note's id is its time)."""
     from app import anki_sync
     from app.connect import ledger
     saved = anki_sync.load_backlog(lang)
     notes = saved.get("notes") if isinstance(saved.get("notes"), dict) else {}
     newest = max((int(n) for n in notes if str(n).isdigit()), default=0)
+    try:
+        newest = max(newest, int(datetime.datetime.fromisoformat(saved.get("synced_at")).timestamp() * 1000))
+    except (TypeError, ValueError, OSError, OverflowError):
+        pass                            # never synced
     return anki_sync.backlog_keys(lang, saved) | ledger.made_since(lang, newest)
 
 
@@ -1309,9 +1313,9 @@ def relook_stamp(loaded, lang, signature, ledger):
 
 
 def relook_facts(loaded, lang):
-    """PRESTUDY-MINE -> (learned(key), has_card(key)) for `level.relook`, by the pick's own rules (`_known_test` and the
-    learning rule's `readable`; `pick.card_waits`) — or None while the last Generate's known words aren't today's file's
-    (no tokenizer is loaded for a look)."""
+    """PRESTUDY-MINE -> (learned(key), has_card(key), whether one above comes first) for `level.relook`, by the pick's
+    own rules (`_known_test` and the learning rule's `readable`; `pick.card_waits`; `_card_order`) — or None while the last
+    Generate's known words aren't today's file's (no tokenizer is loaded for a look)."""
     from app import analyzer, zh_script
     from app.connect import pick as picking
     script = zh_script.effective(lang, loaded.get("zh_script", "asis"))
@@ -1321,16 +1325,24 @@ def relook_facts(loaded, lang):
     analyzer.SANITIZE_JA = (lang == "ja")
     known_word, coming = _is_known(lang, script, cached), coming_words(lang)
     readable = analyzer.LearningView(known=known_word).readable if lang == "ja" else (lambda key: False)
-    return (lambda key: known_word(key) or readable(key)), (lambda key: picking.card_waits(key, coming, lang))
+    return ((lambda key: known_word(key) or readable(key)), (lambda key: picking.card_waits(key, coming, lang)),
+            _card_order(loaded, lang)[0])
 
 
-def _unlocks(loaded, lang):
-    """Does Junban bring a card's unlocking word right before it here (`reposition.first_applies`)? False without it."""
+def _card_order(loaded, lang):
+    """PRESTUDY-MINE -> (is a word above another on the list, its card made, shown before it in Anki?, does Junban
+    bring a card's unlocking word right before it: `reposition.first_applies`). *As I'll meet it* places a card by the
+    episode its word is first met in, not by the list, so there only the unlocking word makes it sure (Japanese).
+    Without Junban's re-order Anki shows what was made first."""
+    from app import settings_manager
     try:
         from modules.junban import reposition
-        return bool(reposition.first_applies(loaded, lang))
-    except Exception:
-        return False
+    except ImportError:
+        return True, False
+    if loaded.get("junban_auto_reorder") is not True:
+        return True, False
+    unlock = bool(reposition.first_applies(loaded, lang))
+    return unlock or settings_manager.study_order(loaded) == "priority", unlock
 
 
 def _job_id(args):
@@ -1665,7 +1677,8 @@ def pick(args):
     asked = {tuple(key) for key in only or ()}
     used = kept["used"] | {line for line, key in kept["mine"].items() if key not in asked}
     if "coming" not in kept:
-        kept["coming"] = (coming_words(lang), _unlocks(loaded, lang))
+        first, unlock = _card_order(loaded, lang)
+        kept["coming"] = (coming_words(lang) if first else None, unlock)
     coming, unlock = kept["coming"] if swap is None else (None, False)     # (a swap is the learner's own press)
     units = None
     if book and setup is not None:      # CARD-SENT: what a book's card will really hold, as this Anki Miner cuts it

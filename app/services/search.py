@@ -28,6 +28,7 @@ import unicodedata
 from collections import namedtuple
 
 from app.services import view_rows
+from app.services import window_idle
 from app.services.automation import Worker
 
 LIMIT = 6                                   # hits shown a group (A2 #81)
@@ -258,7 +259,7 @@ class Searcher:
         self.opener = opener
         self.view = view
         self.limit = limit
-        self._worker = Worker("library-search")
+        self._worker = Worker("library-search", tier=window_idle.T1)
         self._lock = threading.Lock()
         self._asked = 0                             # the latest query's number: an older one still queued is dropped
         self.runs = 0                               # searches run (tests)

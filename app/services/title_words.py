@@ -25,6 +25,7 @@ import threading
 import zlib
 from collections import namedtuple
 
+from app.services import window_idle
 from app.services.automation import Worker
 
 TIER_LABELS = {"now": "Current", "soon": "Soon", "goal": "Goal"}     # (library_store.TIER_LABELS: 3.0's names)
@@ -234,7 +235,7 @@ class TitleWords:
         self._closed = False
         self._counts = {}                            # (plan key, its files) -> {lemma: uses}: a title's, once a plan
         self._places = (None, {})                    # (the view, `places(view)`): once a view
-        self.worker = Worker(f"window-title-words-{language}")
+        self.worker = Worker(f"window-title-words-{language}", tier=window_idle.T1)
         self.reads = {"standing": 0, "firsts": 0}    # (tests, the register's counts)
         # Michi-CK2: ({word: Standing}) -> None, told the studied cards' words each read Anki answered (the ✓ chip's
         # counter, `card_chip.Chips.studied`; a kana card's sentence on its Standing, Kyou-KN): the one read of Anki's

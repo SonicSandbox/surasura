@@ -763,22 +763,18 @@ def any_said(language, wanted, runs=()):
             return True
         if not keys and not runs:
             return False
-        files = store.files()
-        return bool(keys and store.holding(files, keys=keys, most=1)) or any(
-            _stands(store, files, tuple(run)) for run in runs)
+        if len(keys) + len(runs) >= token_index.HOLDING_SET_AT:
+            return True                     # (many: this look would be as long as the pass's own)
+        held = store.holding(store.files(), keys=keys, runs=runs, most=RUN_LOOK + 1)
+        if not held or keys or len(held) > RUN_LOOK or any(len(run) == 1 for run in runs):
+            return bool(held)
+        starts = {}
+        for n, run in enumerate(runs):
+            starts.setdefault(run[0], []).append((n, tuple(run)))
+        return any(True for path in held for text, tokens in store.file_tokens(path)
+                   for _found in _phrases_in(tokens, starts, text))
     finally:
         store.close()
-
-
-def _stands(store, files, run):
-    """Does the run of lemmas stand in a sentence of `files`, as `collect` finds one (`_phrases_in`)? True, unread, for a
-    single word a file holds and for a run whose words more than RUN_LOOK files hold."""
-    held = store.holding(files, runs=[run], most=RUN_LOOK + 1)
-    if len(run) == 1 or len(held) > RUN_LOOK:
-        return bool(held)
-    starts = {run[0]: [("", run)]}
-    return any(True for path in held for text, tokens in store.file_tokens(path)
-               for _found in _phrases_in(tokens, starts, text))
 
 
 def files_holding(language, files, wanted, runs=(), most=None):

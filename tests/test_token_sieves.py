@@ -147,6 +147,10 @@ def test_a_sieve_follows_every_way_a_files_counts_change(tmp_path, language):
         assert len(sieve(first)) == 1 and sieve(first) != before
         _checked(store, 5)
 
+        _swap_text(first, paths[4])                                         # changed, by a caller that names no identity
+        _read(tmp_path, store, paths, build_signature=None)
+        _checked(store, 5)
+
         before = sieve(second)
         _read(tmp_path, store, paths, build_signature="two")                # another tokenizer identity
         assert len(sieve(second)) == 1 and sieve(second)[0][1] != before[0][1]
@@ -262,13 +266,14 @@ def test_the_back_fill_stops_between_batches_keeps_them_and_goes_on(tmp_path, mo
     store = _open(tmp_path)
     try:
         looks = []
-        assert store.backfill_sieves(stop=lambda: looks.append(1) or len(looks) > 2) == 4
+        assert store.backfill_sieves(stop=lambda: looks.append(1) or len(looks) > 1) == 4
         store.close()
         store = _open(tmp_path)
         assert store.conn.execute("SELECT COUNT(*) FROM sieves").fetchone()[0] == 4 and store.sieves_missing()
         for key in _words(store)[::5]:
             assert store.holding(paths, keys=[key]) == _reference(store, paths, keys=[key])
-        assert store.backfill_sieves() == len(paths) - 4
+        assert store.backfill_sieves(stop=lambda: True) == 2                # never none: a wait can't hold it for good
+        assert store.backfill_sieves() == len(paths) - 6
         _checked(store, 5)
     finally:
         store.close()
@@ -289,6 +294,13 @@ def test_a_file_whose_counts_cant_be_a_sieve_is_always_looked_at_and_closes_the_
         assert store.conn.execute("SELECT COUNT(*) FROM sieves WHERE bits IS NULL").fetchone()[0] == len(odd)
         for run in (["普通"], ['言"う'], ["う"], ["a"], ["p"], ["存在しない語彙"]):
             assert store.holding(paths, runs=[run]) == _reference(store, paths, runs=[run]), run
+        # a bar in a lemma: which part of the key is the lemma can't be told, so it is asked of every file
+        store.conn.execute("UPDATE files SET size=size+1, counts=? WHERE path=?",
+                           (ti._encode_counts({"棒|線|ボウ": 1}), ti._norm(paths[0])))
+        store.conn.commit()
+        assert store.backfill_sieves() == 1
+        for case in (dict(runs=[["棒|線"]]), dict(keys=[("棒|線", "ボウ")]), dict(keys=[("棒", "線|ボウ")])):
+            assert store.holding(paths, **case) == _reference(store, paths, **case) == paths[:1], case
     finally:
         store.close()
 
@@ -381,6 +393,7 @@ def test_the_indexer_fills_a_store_from_before_and_yields_to_a_waiting_generate(
     asked = tmp_path / "yield"
     asked.touch()
     monkeypatch.setenv(indexer.YIELD_ENV, str(asked))
+    monkeypatch.setattr(ti, "BACKFILL_BATCH", 2)
     _as_the_window(tmp_path, indexer.main)
     assert needed() is True and "skipped" not in capsys.readouterr().out
     asked.unlink()

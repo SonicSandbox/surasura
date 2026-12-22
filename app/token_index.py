@@ -1503,8 +1503,9 @@ class Store:
     def backfill_sieves(self, stop=None):
         """Make the sieves the store lacks (a store from before them) from each file's kept counts — no file read, no
         tokenizer. The indexer's, never a Generate's: BACKFILL_BATCH files read and worked out, then written in one
-        short transaction, each only while its file's row still has that stamp; `stop()` is asked before each batch
-        (a Generate waits: `indexer.yielding`), and what is written stays, so the next run goes on from there. Every
+        short transaction, each only while its file's row still has that stamp; `stop()` is asked between two batches
+        (a Generate waits: `indexer.yielding`): what is written stays and the next run goes on from there, one batch at
+        least, so a Generate that waits for long (a quiet machine) never keeps it from ending. Every
         file looked at gets its row (`_sieve` None: `bits` NULL), so `sieves_missing` turns false. Returns how many
         files it looked at."""
         sig = self._build_sig()
@@ -1512,7 +1513,7 @@ class Store:
         keys = [r[0] for r in self.conn.execute(_MISSING_SIEVES + " ORDER BY f.rowid", (build,))]
         done = 0
         for i in range(0, len(keys), BACKFILL_BATCH):
-            if stop is not None and stop():
+            if done and stop is not None and stop():
                 break
             part = keys[i:i + BACKFILL_BATCH]
             found = [(path, mtime, size, total, build, _sieve_of(blob)) for path, mtime, size, total, blob in

@@ -1675,7 +1675,7 @@ def pick(args):
     # word a line it took (the word asked there may say its own line again)
     if "used" not in kept:
         from app.connect import ledger as ledger_mod
-        kept["used"], kept["mine"] = ledger_mod.used_lines(lang), {}
+        kept["used"], kept["mine"] = ledger_mod.used_lines(lang, own=swap and (swap["word"], swap["reading"])), {}
     asked = {tuple(key) for key in only or ()}
     used = kept["used"] | {line for line, key in kept["mine"].items() if key not in asked}
     if "coming" not in kept:

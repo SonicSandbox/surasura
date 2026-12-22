@@ -276,6 +276,8 @@ LEFT_WHY = {"not_found": "Anki Miner couldn't find it in its line",
 LEFT_OTHER = "Anki Miner made no card for it"      # any other answer it gave
 # Kantan-SD (the sentence dial's Best, PROVISIONAL words): a word of this episode cut from another episode's line
 LEFT_ELSEWHERE = "its card comes from a better sentence elsewhere"
+# ASK-MOVE-2 (PROVISIONAL words): a word the learner chose a sentence for on the journey: its own ask makes its card
+LEFT_CHOSEN = "its card comes from the sentence you chose"
 # SPOILER-SAFE (*Spoilers*, PROVISIONAL words; D1 counts them on the episode): a word of an episode past what you've
 # watched with no line in anything you have — its card waits until you watch it
 LEFT_WAITS = "no sentence yet from what you've watched: its card comes after you watch this"
@@ -549,7 +551,7 @@ def note_lines(ledger_path, ids, language="ja", strict=False):
         conn.close()
 
 
-def used_lines(language, db_path=None):
+def used_lines(language, db_path=None, own=None):
     """ONE-LINE (Sonic, 2026-12-17: a line that gave a card is never another word's sentence, in any job): the lines
     the cards Connect made in `language` hold now, each `sentences.norm_line`d -> a frozenset, built once a job (one
     query over the language's made outcomes; each pick then tests a line in O(1)). A note's line is its newest made
@@ -558,7 +560,8 @@ def used_lines(language, db_path=None):
     a done Tidy's, a finished *Undo this batch*'s — the gone notes `deleted._newer_cards` reads, and the batch undos.
     A card deleted in Anki that no look has seen yet still holds its line. Read only; an empty set when there's no
     ledger or it can't be read now (the pick's own per-job rule still holds). `Ledger.used_lines`: the same on an
-    open ledger."""
+    open ledger. `own` ((word, reading)): a swap's word — its own cards hold no line against it (ASK-MOVE-2: a line it
+    was swapped away from, picked again; the swap's `avoid` keeps the others out)."""
     db_path = db_path or path()
     if not os.path.isfile(db_path):
         return frozenset()
@@ -570,7 +573,7 @@ def used_lines(language, db_path=None):
         return frozenset()
     try:
         conn.execute("PRAGMA query_only=1")
-        return _used_lines(conn, language)
+        return _used_lines(conn, language, own)
     except sqlite3.Error:
         return frozenset()
     finally:
@@ -591,7 +594,7 @@ def _note(value):
         return str(value)
 
 
-def _used_lines(conn, language):
+def _used_lines(conn, language, own=None):
     """`used_lines` on an open connection; raises its sqlite3.Error."""
     from app.connect import sentences
     if not _has(conn, "outcomes"):
@@ -609,10 +612,10 @@ def _used_lines(conn, language):
             except (TypeError, ValueError):
                 continue            # (a record that can't be read frees nothing)
     line = {}
-    for note, sentence in conn.execute(
-            "SELECT o.note_id, o.sentence FROM outcomes o JOIN jobs j ON j.id = o.job_id WHERE j.language = ? AND "
+    for note, sentence, word in conn.execute(
+            "SELECT o.note_id, o.sentence, o.word FROM outcomes o JOIN jobs j ON j.id = o.job_id WHERE j.language = ? AND "
             "o.outcome = 'made' AND o.note_id IS NOT NULL ORDER BY o.job_id, o.rowid", (language,)):
-        line[note] = sentence               # (the note's newest made outcome last)
+        line[note] = None if own and word == own[0] else sentence       # (the note's newest made outcome last)
     out = set()
     for note, sentence in line.items():
         if _note(note) in gone or not isinstance(sentence, str) or not sentence:

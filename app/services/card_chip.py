@@ -457,7 +457,8 @@ class Chips:
             from app.connect import ledger
             for item_id in made_owed:
                 words = tuple((w["word"], w["why"]) for w in left.get(item_id) or ()
-                              if w["why"] not in (ledger.LEFT_ELSEWHERE, ledger.LEFT_WHY["duplicate"]))
+                              if w["why"] not in (ledger.LEFT_ELSEWHERE, ledger.LEFT_CHOSEN,
+                                                ledger.LEFT_WHY["duplicate"]))
                 if words:
                     self._no_card[item_id] = words
                 else:

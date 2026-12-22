@@ -1943,6 +1943,7 @@ async function search(text, ask) {                     // resolves with the page
   F = { q, raw, ids, n, js: findLines(raw), kw: [], kn: 0, ls: [], more: new Set(), wait: false, off: "", known: null, moved: false };
   RESI = 0;
   drawFound();
+  $("res").classList.remove("hide");
   if (ask !== false) F.known = askFound(F);
 }
 const NEED_OPEN = "✓ Words you know and the rest of your library: with Surasura open.";
@@ -1998,8 +1999,7 @@ function drawFound() {
   else if (f.off) h += `<div class="rf">${esc(f.off)}</div>`;
   RESI = Math.max(0, had == null ? 0 : RES.findIndex((r) => r.key === had));
   setHtml(box, h);
-  markFound();
-  box.classList.remove("hide");
+  markFound();                                         // (never opened here: a late answer mustn't cover a page gone back to)
 }
 function markFound(show) {
   for (const r of $("res").querySelectorAll(".ri")) { const on = Number(r.dataset.ri) === RESI; setCls(r, "on", on); if (on && show) r.scrollIntoView({ block: "nearest" }); }

@@ -1618,7 +1618,7 @@
       budget(ok, "Focus", r, ["doc", "top"]);
       ok("Focus keeps every press on screen: ↑ ↓, the picker, Known, Ignore", !!$('#stage [data-act="next"]') && !!$('#stage [data-act="prev"]') && !!$('#stage [data-act="known"]'));
       key("Escape"); await settle();
-      ok("Esc leaves Focus (and never closes the page)", !document.body.classList.contains("focus"));
+      ok("Esc leaves Focus (and never closes the page)", !document.body.classList.contains("focus"), `results ${!$("#res").classList.contains("hide")} · layer ${$("#layer").innerHTML.slice(0, 90)} · box "${$("#q").value}" · picker ${J.rail().isOpen && J.rail().isOpen()}`);
     }
     if (group("search")) {
       await goWord(E, 0);
@@ -1742,7 +1742,12 @@
       ok("typing on asks once, for the last text", asked("find/words").length === n0 + 1 && asked("find/words").pop()[2].q === ln.slice(0, 3), asked("find/words").length - n0);
       await J.search(w[0]); await J.search(cut);
       await until(() => heads().includes("✓ Words you know")); const shown = $("#res").innerHTML; await wait(700);
-      ok("a late answer for an older search changes nothing", J.FOUND().F.raw === cut && ($("#res").innerHTML === shown || J.FOUND().F.ls.length > 0), J.FOUND().F.raw);
+      ok("a late answer for an older search changes nothing", J.FOUND().F.raw === cut.normalize("NFKC") && ($("#res").innerHTML === shown || J.FOUND().F.ls.length > 0), J.FOUND().F.raw);
+      door(() => 150); await J.search(w[0]);
+      $("#stage").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); await wait(600);
+      ok("a press on the page puts the results aside, and a late answer never opens them again", $("#res").classList.contains("hide") && J.FOUND().F.kw.length === 1);
+      qe.blur(); qe.focus(); await settle();
+      ok("…the box pressed again shows them, the answer in", !$("#res").classList.contains("hide") && heads().includes("✓ Words you know"));
       door();
       const n1 = asked("find/words").length;
       type(w[0], { isComposing: true }); await wait(250);

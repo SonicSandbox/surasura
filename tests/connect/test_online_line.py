@@ -124,6 +124,7 @@ def test_a_line_the_captions_break_is_timed_whole_and_never_by_its_twin(tmp_path
     # whole sentence's at the time pressed, not its first saying's, nor its neighbours'
     times = [(1000 + 2000 * i, 2900 + 2000 * i) for i in range(4)]
     blocks = [(a + late, b + late, t) for late in (0, 60000) for (a, b), t in zip(times, HEARD[lang][2])]
+    blocks.reverse()        # (a file may keep its cues in any order)
     assert _heard_at(tmp_path, lang, blocks, 63000) == (63000, 66900)
     assert _heard_at(tmp_path, lang, blocks, 3000) == (3000, 6900)
     assert _heard_at(tmp_path, lang, blocks, 5000) == (3000, 6900), "the transcript's second is a whole one"
@@ -143,6 +144,7 @@ def test_the_same_sentence_heard_in_another_spelling_is_its_time_another_sentenc
 @pytest.mark.parametrize("lang, line, heard", [
     ("ja", "来週の土曜日は学校に行きます", "えっと来週の土曜日は、あの、学校に、まあ、行きます"),
     ("ja", "本当にそう思っている", "本当に、うん、そう思ってる"),
+    ("ja", "思っている", "思ってる"), ("zh", "我的朋友", "我朋友"),
     ("ja", "もう一回言ってください", "もう1回言ってください"),
     ("ja", "うん、もう一回言ってください", "うん、もう1回言ってください、先生お願いします"),
     ("ja", "全部で百円ぐらいです", "全部で100円ぐらいです"),
@@ -165,6 +167,7 @@ def test_a_filler_the_page_left_out_or_another_spelling_is_the_same_sentence(tmp
     ("ja", "はい、来週の土曜日は学校に行きます", "いいえ、来週の土曜日は学校に行きます"),            # the page's own answer
     ("ja", "来週の土曜日は大きい学校にも行きますから", "来週の土曜日は大きい学校行きますから"),      # two sounds together
     ("ja", "もう三回も言いましたよね", "もう四回も言いましたよね"),
+    ("ja", "手だよね", "目だよね"), ("ja", "だよね", "だね"), ("zh", "我也去", "我去"),
     ("zh", "我们今天晚上先点一碗牛肉面", "我们今天晚上先点两碗牛肉面"),
     ("zh", "我们今天晚上点一碗牛肉面", "我们今天晚上不点一碗牛肉面")])
 def test_one_word_missing_put_in_or_changed_is_another_sentence(tmp_path, lang, line, heard):

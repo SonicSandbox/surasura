@@ -259,9 +259,10 @@ def heard_srt(language, rel, job_id):
 
 SOON_MS, LATE_MS = 2000, 10000          # a line starts this much before / after its transcript's second: that one is whole,
 #                                         and its line may hold the sentence further in (Anki Miner cuts its own lines)
-SAME = 0.85                             # the same sentence written otherwise: this share of the line's sounds heard there, in
-GAP = 1                                 # order, never more than GAP of them together missing or put in — and none of a word of
-#                                         its own: 手 heard 目, 一碗 heard 两碗 is another sentence (PROVISIONAL)
+SAME = 0.85                             # the same sentence written otherwise: this share of the line's sounds heard there (or
+GAP = 1                                 # all but GAP of a short one's: 思ってる), in order, never more than GAP of them together
+#                                         missing or put in — and none of a word of its own: 手 heard 目, 一碗 heard 两碗 is
+#                                         another sentence (PROVISIONAL)
 _CONTENT = frozenset(("名詞", "代名詞", "動詞", "形容詞", "形状詞", "副詞"))
 _JA_FILLERS = frozenset(("まあ", "彼の"))     # by lemma, beside UniDic's interjections: まあ, and あの where it reads "that"
 _ZH_FILLERS = frozenset(("那个", *"嗯呃额啊哦噢喔唔哎唉诶欸"))     # said in thinking or in answer: a page leaves them out
@@ -301,14 +302,14 @@ def _one_script(text, language):
 
 def heard_at(read, language, line, at_ms, tokenizer):
     """ONLINE-LINE: when an online title's video says the line pressed -> (start, end) in ms, or None: it says something
-    else there. `read`: the captions that came down with it (`cues.read`), which may cut the line into
-    other cues; `at_ms`: its transcript's second. The cues there whose text is the line's; none (Anki Miner heard the
-    video itself: another spelling, a filler the page left out), those that sound most like it (`_sounds`: SAME, GAP), no
-    word of content missing, put in or changed."""
+    else there. `read`: the captions that came down with it (`cues.read`), which may cut the line into other cues;
+    `at_ms`: its transcript's second. The cues there whose text is the line's; none (Anki Miner heard the video itself:
+    another spelling, a filler the page left out), those that sound most like it (`_sounds`: SAME, GAP), no word of
+    content missing, put in or changed."""
     import difflib
     from app.connect import sentences
     line = _one_script(" ".join(str(line or "").split()), language)
-    near = [(c.start, c.end, _one_script(c.text, language)) for c in read if (c.text or "").strip() and c.end > c.start]
+    near = sorted((c.start, c.end, _one_script(c.text, language)) for c in read if (c.text or "").strip() and c.end > c.start)
     first = sorted((n for n, c in enumerate(near) if (c[0] >= at_ms - SOON_MS or c[1] > at_ms) and c[0] <= at_ms + LATE_MS),
                    key=lambda n: abs(near[n][0] - at_ms))
 
@@ -355,7 +356,7 @@ def heard_at(read, language, line, at_ms, tokenizer):
                 added.append(held[a.b + a.size:b.b] if b.size else [])
             there = {word for _sound, word, _content in held}
             same = len(said) - sum(map(len, missing))
-            if same < SAME * len(said) or max(map(len, missing + added)) > GAP \
+            if same < min(SAME * len(said), len(said) - GAP if len(said) > 3 else len(said)) or max(map(len, missing + added)) > GAP \
                     or any(content and word not in there for part in missing for _sound, word, content in part) \
                     or any(content and word not in words for part in added for _sound, word, content in part):
                 continue

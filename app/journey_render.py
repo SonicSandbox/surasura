@@ -937,30 +937,22 @@ def _with_aside(counted, items):
 _NOTHING_NEW = namedtuple("_Status", "kind")("nothing")    # Connect's *Nothing new to mine* (`feed.NOTHING`), as a status
 
 
-def nothing_new(language, path=None):
-    """The items Connect mined with nothing new to make (`status.nothing`, Kura-NT) as a set — the rail draws them as
-    the window does; empty with no Connect, no ledger or one that can't be read."""
+def connect_stones(language, path=None):
+    """What Connect says of the stones, in one read (`status.stones`) -> ({items mined with nothing new to make},
+    {item: n}: those never mined themselves that hold `n` cards made one by one — ⇄, *Add now*): the rail draws them as
+    the window does. Both empty with no Connect, no ledger or one that can't be read."""
     try:
         from app.connect import status
-        return set(status.nothing(language, path))
+        nothing, pressed = status.stones(language, path)
+        return set(nothing), dict(pressed)
     except Exception:
-        return set()
-
-
-def pressed(language, path=None):
-    """MINED-BY-PRESS: {item: n} — the episodes never mined themselves that hold `n` cards made one by one (⇄, *Add now*:
-    `status.stones`): their stones are the window's, a rock; {} as `nothing_new` is empty."""
-    try:
-        from app.connect import status
-        return dict(status.stones(language, path)[1])
-    except Exception:
-        return {}
+        return set(), {}
 
 
 def _stone_state(watched, cards, nothing=False):
     """The episode's stone — the seam J-STONES fills: `stone_plan.state_of` once it is public (one rule, never a copy),
     `stone_plan.tip_state` until then (cut · raw · nothing · rock). `nothing`: Connect mined it with nothing new to make
-    (`nothing_new`), the status the window's rows hand the same rule."""
+    (`connect_stones`), the status the window's rows hand the same rule."""
     from app.services import stone_plan
     ep = _Ep(bool(watched), cards, _NOTHING_NEW if nothing else None, False, False, True)
     state_of = getattr(stone_plan, "state_of", None)
@@ -1413,8 +1405,8 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
     number of its line the card holds, #808), `known` the learner's known terms, `pitch` a `Pitch`, `sources` a `Sources`,
     `plan` the plan file (the count ahead), `own` a callable [(word, reading)] -> {key: (title, text)} (Yours),
     `memo` a `WordMemo` (the meanings and pitch looked up last time; None: everything looked up), `nothing` the
-    items Connect mined with nothing new to make (`nothing_new`) and `pressed` those never mined that hold cards made one
-    by one (`pressed`, {id: n}): their stones, `silent` the shown lines no audio is
+    items Connect mined with nothing new to make and `pressed` those never mined that hold cards made one by one, {id: n}
+    (`connect_stones`): their stones, `silent` the shown lines no audio is
     heard from, {(Src, Context)} (`silent_lines`: each such line's 5th field is 1, the page's mark); `swapped` the words
     whose card a swap rewrote in place, {(Word, Reading)} (`swap.in_place_words`: on a card though in no backlog)."""
     settings = settings or {}
@@ -1859,10 +1851,11 @@ def render(language, rows=None, priority=None, stats=None, *, settings=None, fac
         return own_dicts.lookup(keys, memo=own_memo)
     memo = WordMemo(os.path.join(gen.RESULTS_DIR, WORD_MEMO), *memo_keys(language), names_key())
     sources = Sources(language, source_map, None, media, timer, books)
+    nothing, pressed = connect_stones(language)
     out = build(language, rows, stats, priority, facts, settings, backlog=backlog, cards=cards, swapped=swapped,
                 known=sorted(known) if known is not None else _known_terms(language, script, store, settings),
                 ranks=ranks, pitch=Pitch(language, tagger, own=own_memo), sources=sources,
-                plan=plan, own=own, stamp=stamp, memo=memo, nothing=nothing_new(language), pressed=pressed(language),
+                plan=plan, own=own, stamp=stamp, memo=memo, nothing=nothing, pressed=pressed,
                 silent=silent_lines(gen.RESULTS_DIR, settings))
     out.head["dirs"] = dirs
     helps = helper_words(language, plan_run(gen.RESULTS_DIR))   # s2: 順's helper words made from this plan

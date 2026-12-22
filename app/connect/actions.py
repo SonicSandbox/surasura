@@ -11,7 +11,8 @@
   is back in *Needs you*.
 - `make_cards(language, gap_id)` (P4.1 WF; IK D-1 lean (a), P2.1-3): *Make their cards* on a *Needs you* gap — the
   gap's episodes queued as Connect's ordinary jobs (kind `mine`, by `user`), never an ask: a word Connect ever made,
-  a deleted card's included, is never made again (`library.made_words_for`, N15 / G1.3-4); the gap marked noticed.
+  a deleted card's included, is never made again (`library.made_words_for`, N15 / G1.3-4); one mined since, or with a job
+  of its own open, is passed by; the gap marked noticed.
 
 - `stop(language, job_id)` (laptop round 8 #47): *Stop* on the episode Connect is making cards for: the press
   recorded at once (`Ledger.ask_stop`) and Connect woken (`kick.wake`). Connect stops the job at its next safe

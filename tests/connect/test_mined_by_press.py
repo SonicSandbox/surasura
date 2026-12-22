@@ -3,15 +3,17 @@
 A press is a job of its own (kind `swap`), and once done it read as the whole episode's: `has_work` / `mined` took any
 finished job for it. So an episode a card was pressed from entered the top 20 later and got no cards of its own, and its
 row said ✓ with no *Mine now* — a learner's words skipped, silently. Held here: every reader asks the one rule
-(`ledger.MINED`, `stone_plan.in_anki`), an episode an older Surasura let pass comes right at the next look, once, and no
-word gets a second card. A real store, inbox, ledger, runner, status, feed and rows; real words; no Anki.
+(`ledger.MINED`, `stone_plan.in_anki`), the episodes an older Surasura let pass are asked about once, on one *Needs you*
+card (never a pile of cards made by themselves after an update), and no word gets a second card. A real store, inbox, ledger, runner, status, feed and rows; real words; no Anki.
 """
+import types
+
 import pytest
 
 from app.connect import actions, feed, inbox, library, runner, status, swap
 from app.connect import ledger as book
 from app.connect.ledger import DONE, LEVEL, MINE, SWAP, Ledger, stamp
-from app.services import stone_plan, view_rows
+from app.services import needs, stone_plan, view_rows
 from tests import connect_helpers as c
 from tests.cli_helpers import same_token_store_as_the_children  # noqa: F401  (autouse)
 from tests.connect import test_press_power as pp
@@ -52,7 +54,12 @@ def _look(lang):
 def _forget_the_look(lang):
     """As an older Surasura leaves it: it never looked for the episodes it held back."""
     with Ledger() as led, led.transaction():
-        led.conn.execute("DELETE FROM meta WHERE key = ?", (inbox.HELD_BACK + lang,))
+        led.conn.execute("DELETE FROM meta WHERE key = ?", (book.HELD_BACK + lang,))
+
+
+def _gaps(lang):
+    with Ledger() as led:
+        return [g["items"] for g in led.gaps(lang)]
 
 
 def _own(lang, item):
@@ -75,41 +82,63 @@ def test_an_episode_a_card_was_pressed_from_is_mined_when_it_enters_the_top_20(l
     assert _look(lang)["queued"] == [], "once: never queued again while it waits"
 
 
+def _let_pass(lang, item):
+    """The older look: the item's entry into the top 20 read and thrown away, no job made."""
+    with c.store(lang) as s:
+        library.place(s, item, "now", source="user")
+        s.advance_reader(library.READER, library.log_seq(s))
+    _forget_the_look(lang)
+
+
 @pytest.mark.parametrize("lang", ["ja", "zh"])
 @pytest.mark.parametrize("dropped_before", [False, True])
-def test_an_episode_an_older_surasura_let_pass_comes_right_at_the_next_look_once(lang, dropped_before):
-    # why: its entry into the top 20 was read and thrown away; the log keeps no copy of a read event
+def test_an_episode_an_older_surasura_let_pass_is_asked_about_once_and_made_on_the_yes(lang, dropped_before):
+    # why: its entry was read and thrown away; the log keeps no copy of a read event. Never queued by itself: up to
+    # twenty episodes' cards at once, and one high in the study order goes past the cap (`Steps.slides_in`)
     item = _library(lang)
     with Ledger() as led:
         if dropped_before:                              # queued, left the line before its mining, pressed, back again
             led.queue(lang, item, "user", 1, store_id="s1")
             led.drop(lang, item, book.LEFT_TOP)
         press = _press(led, item, lang)
-    with c.store(lang) as s:
-        library.place(s, item, "now", source="user")
-        s.advance_reader(library.READER, library.log_seq(s))        # (read, no job made: the older look)
-    _forget_the_look(lang)
-    assert _look(lang)["queued"] == [item]
+    _let_pass(lang, item)
+    got = _look(lang)
+    assert (got["queued"], got["missed"], _gaps(lang)) == ([], [item], [[item]])
+    entry = [e for e in needs.entries(None, connect=needs.read_connect(lang)) if e.kind == needs.GAP]
+    assert [e.title for e in entry] == ["1 episode in the top 20 has only the cards you picked one by one"]
+    _look(lang)
+    assert _gaps(lang) == [[item]], "asked once"
+    with Ledger() as led:
+        gap = led.gaps(lang)[0]["id"]
+    assert actions.make_cards(lang, gap, store_id="s1") == 1
+    assert _own(lang, item)[-1] == (MINE, "queued")
     with Ledger() as led:
         jobs = {j["id"]: (j["kind"], j["state"]) for j in led.jobs(lang)}
         assert jobs[press] == (SWAP, DONE), "the ledger's rows stand as they were"
-        own = led.job(lang, item)["id"]
-        led.set_state(own, "undone")
-    assert _look(lang)["queued"] == [], "and only once: one you undid since is never made again by itself"
 
 
-@pytest.mark.parametrize("state, reason", [("failed", "stopped"), ("undone", "you undid this batch"), (DONE, None),
-                                           ("dropped", "left: ask undone")])
-def test_an_episode_with_an_end_of_its_own_is_never_queued_by_the_first_look(state, reason):
+@pytest.mark.parametrize("ends", [[("failed", "stopped")], [("undone", "you undid this batch")], [(DONE, None)],
+                                  [("dropped", "left: ask undone")], [(DONE, None), ("dropped", book.LEFT_TOP)],
+                                  [("failed", "stopped"), ("dropped", book.LEFT_TOP)]])
+def test_an_episode_with_an_end_of_its_own_is_never_named_by_the_first_look(ends):
     item = _library("ja")
     with Ledger() as led:
-        led.set_state(led.queue("ja", item, "user", 1, store_id="s1"), state, reason=reason)
+        for state, reason in ends:
+            job = led.queue("ja", item, "user", 1, store_id="s1") or led.ask("ja", item, stamp(), store_id="s1")[1]
+            led.set_state(job, state, reason=reason)
         _press(led, item)
-    with c.store() as s:
-        library.place(s, item, "now", source="user")
-        s.advance_reader(library.READER, library.log_seq(s))
-    _forget_the_look("ja")
-    assert _look("ja")["queued"] == []
+    _let_pass("ja", item)
+    assert _look("ja")["queued"] == [] and _gaps("ja") == []
+
+
+def test_one_whose_best_sentence_waits_is_named_all_the_same():
+    # why: that job holds the item's one open job; passed by, the look's mark would lose the episode for good
+    item = _library("ja")
+    with Ledger() as led:
+        led.queue_level("ja", item, [WORD["ja"]], source=book.BEST_SOURCE, store_id="s1")
+    _let_pass("ja", item)
+    _look("ja")
+    assert _gaps("ja") == [[item]]
 
 
 def test_the_first_look_leaves_an_episode_past_the_top_20_and_one_with_its_receipt_alone():
@@ -117,31 +146,30 @@ def test_the_first_look_leaves_an_episode_past_the_top_20_and_one_with_its_recei
     with Ledger() as led:
         _press(led, item)
     _forget_the_look("ja")
-    assert _look("ja")["queued"] == [], "past the line: its entry will queue it"
+    _look("ja")
+    assert _gaps("ja") == [], "past the line: its entry will queue it"
     with c.store() as s:
-        library.place(s, item, "now", source="user")
         s.receipt(item, "2026-12-20T00:00:00Z")
-        s.advance_reader(library.READER, library.log_seq(s))
-    _forget_the_look("ja")
-    assert _look("ja")["queued"] == [], "mined, its ledger lost since: the receipt says so"
+    _let_pass("ja", item)
+    _look("ja")
+    assert _gaps("ja") == [], "mined, its ledger lost since: the receipt says so"
 
 
 def test_a_first_run_still_waiting_for_its_yes_holds_them_and_looks_again(monkeypatch):
     item = _library("ja")
     with Ledger() as led:
         _press(led, item)
-    with c.store() as s:
-        library.place(s, item, "now", source="user")
-        s.advance_reader(library.READER, library.log_seq(s))
-    _forget_the_look("ja")
+    _let_pass("ja", item)
     monkeypatch.setattr(inbox, "first_run_waits", lambda *_a: True)
-    assert _look("ja")["queued"] == []
+    _look("ja")
+    assert _gaps("ja") == [], "setup's own line asks about them already"
     monkeypatch.setattr(inbox, "first_run_waits", lambda *_a: False)
-    assert _look("ja")["queued"] == [item]
+    _look("ja")
+    assert _gaps("ja") == [[item]]
 
 
-def test_after_a_gap_its_card_names_them_and_nothing_queues_them(monkeypatch):
-    # why: *Leave them* on that card must hold
+def test_a_gaps_card_that_names_them_is_the_only_one(monkeypatch):
+    # why: *Leave them* on that card must hold, whether it came with this look or years before
     monkeypatch.setattr(inbox, "_waits_for_books", lambda *_a: False)       # (the sample's last file is a text)
     item = _library("ja")
     with Ledger() as led:
@@ -152,8 +180,12 @@ def test_after_a_gap_its_card_names_them_and_nothing_queues_them(monkeypatch):
             s.conn.execute("DELETE FROM placement_log")
     _forget_the_look("ja")
     got = _look("ja")
-    assert got["reconciled"] and item in got["missed"] and got["queued"] == []
-    assert _look("ja")["queued"] == []
+    assert got["reconciled"] and item in got["missed"] and got["queued"] == [] and len(_gaps("ja")) == 1
+    title = [e.title for e in needs.entries(None, connect=needs.read_connect("ja")) if e.kind == needs.GAP][0]
+    assert title.startswith("Surasura lost track of your moves"), "it did: that card keeps its words"
+    _forget_the_look("ja")
+    _look("ja")
+    assert len(_gaps("ja")) == 1
 
 
 @pytest.mark.parametrize("lang, own, word", [("ja", 1, "努力"), ("zh", 1, "明天")])
@@ -259,10 +291,22 @@ def test_a_press_in_the_top_20_with_no_job_coming_reads_mine_and_an_ask_shows_at
     assert _episode(1, 1, asked, in_top=True).status.kind == "asked"
 
 
-def test_the_journeys_stone_is_the_windows(ledger, tmp_path):
-    from app import journey_render
+def test_the_journeys_stone_is_the_windows(ledger, tmp_path, monkeypatch):
+    from app import journey_render as jr
     _press(ledger, 1)
     path = str(tmp_path / "ledger.sqlite")
-    assert journey_render.pressed("ja", path) == {1: 1} and journey_render.pressed("zh", path) == {}
-    assert journey_render.nothing_new("ja", path) == set()
-    assert journey_render.pressed("ja", str(tmp_path / "none.sqlite")) == {}
+    assert jr.connect_stones("ja", path) == (set(), {1: 1}) and jr.connect_stones("zh", path) == (set(), {})
+    assert jr.connect_stones("ja", str(tmp_path / "none.sqlite")) == (set(), {})
+
+    def stones(cards, pressed, mined_at=None):
+        items = {i: {"id": i, "rel_path": f"薬屋のひとりごと/薬屋のひとりごと {i:02d}.srt", "tier": "now", "work_id": 3,
+                     "parent_folder": "薬屋のひとりごと", "watched": 0, "availability": "available", "ord": i,
+                     "source_type": "file", "mined_at": mined_at} for i in (1, 2)}
+        facts = jr.StoreFacts(items, {3: {"id": 3, "title": "薬屋のひとりごと", "media_type": "anime"}}, [1, 2], cards, {},
+                              {}, "e1")
+        head = jr.build("ja", [], [], facts=facts, pitch=types.SimpleNamespace(of=lambda *_a, **_k: None), pressed=pressed).head
+        return [(e[9], bool(e[10] & 4)) for e in head["eps"]]
+    assert stones({1: 1, 2: 3}, {1: 1}) == [("rock", True), ("raw", True)], "no mined stone; its one card still counts"
+    assert stones({1: 2, 2: 3}, {1: 1})[0][0] == "raw", "a card of its own beside the pressed one"
+    assert stones({1: 1}, {1: 1}, mined_at="2026-12-20T00:00:00Z")[0][0] == "raw", "the store's receipt: mined"
+    assert stones({1: 1}, None)[0][0] == "raw", "no word from Connect: as before"

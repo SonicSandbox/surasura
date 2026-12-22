@@ -305,6 +305,8 @@ STRINGS = {
     "drive": "Drive {d}", "folder": "The folder {p}",
     "gap_title": "Surasura lost track of your moves {span}: {n} {noun} in the top 20 {have} no cards",
     "gap_span": "from {a} to {b}", "gap_until": "until {b}",
+    # MINED-BY-PRESS (PROVISIONAL): the one gap that is no lost track — episodes an older Surasura took for mined
+    "gap_pressed": "{n} {noun} in the top 20 {have} only the cards you picked one by one",
     "first_title": "Make cards for your first {n} episodes?", "first_title_one": "Make cards for your first episode?",
     "first_say": "Your shows came in from your folders without cards: Surasura asks before it makes any.",
     "first_say_later": "No cards are made until you press Make cards. Mine now makes one episode's.",
@@ -1341,8 +1343,8 @@ def _gap_entry(gap, seen):
     since, until = gap.get("since"), gap.get("until") or ""
     span = STRINGS["gap_span"].format(a=since[:10], b=until[:10]) if since else STRINGS["gap_until"].format(b=until[:10])
     n = len(items)
-    title = STRINGS["gap_title"].format(span=span, n=n, noun="episode" if n == 1 else "episodes",
-                                        have="has" if n == 1 else "have")
+    title = STRINGS["gap_pressed" if gap.get("pressed") else "gap_title"].format(
+        span=span, n=n, noun="episode" if n == 1 else "episodes", have="has" if n == 1 else "have")
     key = f"gap:{gap.get('id')}"
     return Entry(key=key, kind=GAP, title=title, lines=(), actions=("make_cards", "leave_them"),
                  unseen=key not in seen, say="", data={"gap_id": gap.get("id"), "item_ids": tuple(items)})
@@ -2292,6 +2294,7 @@ def spoiler_offer(language):
 def _gaps(language, path):
     import pathlib
     import sqlite3
+    from app.connect.ledger import HELD_BACK
     if not os.path.exists(path):
         return []
     conn = sqlite3.connect(pathlib.Path(path).as_uri() + "?mode=ro", uri=True, timeout=2.0)
@@ -2300,13 +2303,15 @@ def _gaps(language, path):
             return []
         cur = conn.execute("SELECT id, since, until, items, noticed FROM gaps WHERE language = ? ORDER BY id",
                            (language,))
-        out = []
-        for gid, since, until, items, noticed in cur.fetchall():
+        rows, out = cur.fetchall(), []
+        held = conn.execute("SELECT value FROM meta WHERE key = ?", (HELD_BACK + language,)).fetchone()
+        for gid, since, until, items, noticed in rows:
             try:
                 items = json.loads(items)
             except (TypeError, ValueError):
                 items = []
-            out.append({"id": gid, "since": since, "until": until, "items": items, "noticed": noticed})
+            out.append({"id": gid, "since": since, "until": until, "items": items, "noticed": noticed,
+                        "pressed": held is not None and held[0] == str(gid)})
         return out
     finally:
         conn.close()

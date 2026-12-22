@@ -124,6 +124,7 @@ ITS_JOB = "ORDER BY (state IN ({}) AND kind != '{}') DESC, id DESC LIMIT 1".form
 NOT_ITS_OWN = (LEVEL, SWAP)
 MINED = "state = '{}' AND kind NOT IN ({})".format(DONE, ", ".join(f"'{k}'" for k in NOT_ITS_OWN))
 LEFT_TOP = "left the top 20"            # a job's reason once its episode left the line before its mining (`drop`)
+HELD_BACK = "held_back:"                # meta, `held_back:<lang>`: the gap that asks about those an older Surasura let pass
 _SCHEMA_SQL = (
     "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
     """CREATE TABLE IF NOT EXISTS jobs (
@@ -784,19 +785,23 @@ class Ledger:
 
     def held_back(self, language, item_ids):
         """MINED-BY-PRESS: the items among `item_ids` (the top 20) whose entry an older Surasura let pass because one card
-        was made from them (its press read as their mining) -> [item id], in their order: a job that isn't their own, none
-        open or done of their own, and no other ever — but one dropped when they left the line, which they are in again.
-        One you undid, stopped short, or that failed is a job of their own: never named."""
-        rows = {}
+        was made from them (its press read as their mining) -> [item id], in their order: a job that isn't their own, and
+        none of their own ever — but ones dropped when they left the line, which they are in again. One queued, mined,
+        undone, stopped short or failed has a job of its own: never named."""
+        own = {}
         for item_id, state, reason, kind in self.conn.execute(
                 "SELECT item_id, state, reason, kind FROM jobs WHERE language = ? AND item_id IN (SELECT item_id FROM jobs "
-                "WHERE language = ? AND kind IN (?, ?)) ORDER BY id", (language, language) + NOT_ITS_OWN):
-            own = rows.setdefault(item_id, [])
-            if kind not in NOT_ITS_OWN:
-                own.append((state, reason))
-            elif kind == LEVEL and state in OPEN:
-                own.append((state, reason))             # (holds the item's one open job: looked at once it ended)
-        return [i for i in item_ids if i in rows and (not rows[i] or rows[i][-1] == (DROPPED, LEFT_TOP))]
+                "WHERE language = ? AND kind IN (?, ?))", (language, language) + NOT_ITS_OWN):
+            own[item_id] = own.get(item_id, False) or (kind not in NOT_ITS_OWN and (state, reason) != (DROPPED, LEFT_TOP))
+        return [i for i in item_ids if own.get(i) is False]
+
+    def held_back_gap(self, language):
+        """The gap whose card asks about them (0: there were none), or None: not looked for yet (`inbox._held_back`)."""
+        row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (HELD_BACK + language,)).fetchone()
+        return None if row is None else int(row[0])
+
+    def record_held_back(self, language, gap_id):
+        self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (HELD_BACK + language, str(gap_id)))
 
     def mined_from_log(self, language):
         """Kantan-B2b: has Connect ever finished an episode from the placement log in this language, with cards (a

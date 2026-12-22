@@ -44,8 +44,8 @@
   with no episode numbers keeps Current's order; a part that had a job once (dropped, done) is never queued by it
   again; the cap holds them as any. Kept below the top 20 while in Current; one placed out of it is dropped.
 - **One card is no mining** (MINED-BY-PRESS): a card pressed for from an episode (⇄, *Add now*) never counts as its own
-  mining (`ledger.MINED`), so entering the top 20 queues it all the same. The ones an older Surasura let pass are queued
-  once, at the first look (`_held_back`); after a gap its card names them instead.
+  mining (`ledger.MINED`), so entering the top 20 queues it all the same. The ones an older Surasura let pass are asked
+  about once, on a gap's card (`_held_back`).
 """
 from app.connect import library
 from app.connect.ledger import ASKED, LEFT_TOP, LEVEL, NOT_STARTED, SHOW, SWAP, Ledger, stamp_key
@@ -137,24 +137,22 @@ def first_run_waits(language, ledger):
     return not ledger.mined_from_log(language)
 
 
-HELD_BACK = "held_back:"        # meta, `held_back:<lang>`: the episodes an older Surasura held back were looked for
-
-
-def _held_back(store, language, ledger, line, queued, gap=False):
+def _held_back(store, language, ledger, line):
     """MINED-BY-PRESS, once a language (inside the caller's transaction): an older Surasura read one pressed card as its
     whole episode mined, so that episode, entering the top 20, got no job — and its entry is read and gone. Those in the
-    line now with no receipt (`Ledger.held_back`) are queued as any, soonest first (into `queued`); nothing already in
-    the ledger is written over. A first run still waiting for its yes: nothing yet, looked at again. `gap`: none queued
-    (the gap's card names them)."""
-    if ledger.conn.execute("SELECT 1 FROM meta WHERE key = ?", (HELD_BACK + language,)).fetchone():
-        return
+    line now with no receipt (`Ledger.held_back`) go on one gap card, *Make their cards* -> [their ids]. Never queued by
+    themselves: up to twenty episodes' cards at once after an update, and one high in the study order goes past the cap
+    (`Steps.slides_in`). One a gap's card named before isn't asked about again (*Leave them* holds). A first run still
+    waiting for its yes: nothing yet, looked at again."""
+    if ledger.held_back_gap(language) is not None:
+        return []
     found = [i for i in ledger.held_back(language, line) if library.mined_at(store, i) is None]
     if found and first_run_waits(language, ledger):
-        return
-    for item_id in () if gap else found:
-        if ledger.queue(language, item_id, "user", None, store_id=library.store_id(store)) is not None:
-            queued.append(item_id)
-    ledger.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (HELD_BACK + language, "1"))
+        return []
+    named = {i for gap in ledger.gaps(language) for i in gap["items"]} if found else ()
+    found = [i for i in found if i not in named]
+    ledger.record_held_back(language, ledger.add_gap(language, found) if found else 0)
+    return found
 
 
 def first_run_held(job):
@@ -193,7 +191,6 @@ def consume(store, language, ledger=None):
                 waiting = ledger.gaps(language, unnoticed=True)
                 if missed and not (waiting and waiting[-1]["items"] == missed):   # a re-read after a kill: once
                     ledger.add_gap(language, missed)
-                _held_back(store, language, ledger, line, queued, gap=True)
             else:
                 latest = {}         # item -> (event id, kind, by), its last event in this read
                 named = set()       # Michi-EO: every item an event names (a show's part placed out of Current)
@@ -222,7 +219,7 @@ def consume(store, language, ledger=None):
                     if job.get("kind") == SHOW and item_id in named and item_id not in latest \
                             and item_id not in in_line and _drop(ledger, language, item_id, None, store):
                         dropped.append(item_id)
-                _held_back(store, language, ledger, line, queued)
+            missed = missed + _held_back(store, language, ledger, line)
             _asks(store, language, ledger, found, queued, dropped, asked, shows)
             if rows or gap or ledger.last_read(language) is None:   # an idle look writes nothing (charter S19)
                 ledger.mark_read(language)

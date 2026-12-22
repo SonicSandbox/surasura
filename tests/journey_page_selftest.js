@@ -193,6 +193,7 @@
     const epsWith = (n) => { const o = []; for (let i = 0; i < N; i++) { const e = page.ep(i); if (!e.watched && e.new >= n && e.id != null) o.push(i); } return o; };
     const visible = (el) => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
     const goWord = async (i, wi) => { J.go(i, wi || 0); await J.loadEp(i); J.drawWord(); await settle(); };
+    const readEnd = async (i) => { await goWord(i, J.seq(i).length - 1); await new Promise((res) => setTimeout(res, J.D14_MS + 60)); J.step(1); await settle(); };   // its last word read, then ↓ (J-PLACE)
     const big = epsWith(3);
     const E = big[0];
 
@@ -361,8 +362,7 @@
       ok("again never un-marks it (FIX-PRESTUDY: un-marking is ⋯'s alone)", page.ep(P).pre.on);
       J.prestudied(P, "unmark"); await settle();
       ok("⋯'s Un-mark takes it off at once", !page.ep(P).pre.on && page.ep(P).pre.by === "off");
-      const nw = J.seq(P).length;
-      await goWord(P, nw);
+      await readEnd(P);
       ok("an un-mark from ⋯ sticks: reaching its end card leaves it un-marked", !page.ep(P).pre.on);
       key(keyName("pre")); await settle();
       ok("on the end card, R marks it again (the chip follows)", page.ep(P).pre.on && $(`#stage [data-prechip="${P}"]`).classList.contains("on"));
@@ -373,8 +373,9 @@
       ok("the end card's ⋯ → Un-mark pre-studied un-marks it (the chip follows)", !page.ep(P).pre.on && !$(`#stage [data-prechip="${P}"]`).classList.contains("on"));
       const F = big.find((i) => !page.ep(i).pre.on && !PREBY[page.ep(i).id] && i !== P && i !== E);
       if (F != null) {
-        await goWord(F, J.seq(F).length);
-        await settle();
+        await goWord(F, J.seq(F).length); await settle();
+        ok("an end card shown any other way than reading on to it marks nothing (J-PLACE)", !page.ep(F).pre.on);
+        await readEnd(F);
         ok("reaching an episode's end card marks it pre-studied by itself (why: end); the chip lit", page.ep(F).pre.on && page.ep(F).pre.by === "end" && $(`#stage [data-prechip="${F}"]`).classList.contains("on"));
         ok("pre-studied is not watched: its words stay in your order", !page.ep(F).watched && J.seq(F).length > 0);
         $(`#stage [data-prechip="${F}"]`).click(); await settle();
@@ -594,7 +595,7 @@
           if (rt === "episode/prestudied" || rt === "episode/seen") sent++;     // the queue's head goes first: its words, then the mark
           return busy && (rt === "episode/prestudied" || rt === "episode/seen") ? { ok: false, kind: "busy", error: "Surasura's library is busy: try again in a moment." } : null;
         };
-        await goWord(B, J.seq(B).length); await settle(6);
+        await readEnd(B); await settle(6);
         ok("busy: the end card's mark waits ⧗ in the queue (drawn as marked)", queued().length === 1 && page.ep(B).pre.on && page.ep(B).pre.wait === "queued", JSON.stringify(page.ep(B).pre));
         const n0 = sent;
         ok("…a retry is set while the library is busy (no focus, no press needed)", landNow(J.BUSY_RETRY_MS));

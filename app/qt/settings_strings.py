@@ -703,6 +703,13 @@ ROWS = {
                              "Rounds stay on this PC to redo. Off: nothing is kept.",
                              "Keep each practice round on this PC, to redo and build on.",    # FRICTION-SETTINGS C9
                              "practice rounds keep save again history context ai"),
+    "piyo_phone": ("Piyo on your phone",                         # app/piyo_phone (PROVISIONAL)
+                   "Your phone fetches practice packs and sends its rounds here.",
+                   "Let Piyo's Android app reach this PC on your Wi-Fi.",
+                   "piyo phone android mobile app link sync wifi qr pack"),
+    "piyo_phone_link": ("Linked phones", "Phone and PC need the same Wi-Fi.",
+                        "Show a code to scan with your phone, and unlink phones.",
+                        "piyo phone android link qr code scan unlink pair"),
     "jimaku": ("jimaku", "Subtitles for anime. Its key will come from hato", "jimaku's key, through hato",
                "jimaku key api subtitles"),
     "anilist": ("AniList", "Adds your AniList shows to New arrivals; fetches subtitles, never video.",
@@ -1431,3 +1438,29 @@ OPTIONS.update({
     "journey_focus_desk": {"keep": "Keep the meaning column", "hide": "Hide it"},
     "sentences_per_word": {**{n: str(n) for n in range(1, 11)}, 0: "All"},
 })
+
+# Piyo on the phone (app/qt/phone_card.py and its row; PROVISIONAL)
+PHONE_LINK = "Link a phone…"
+PHONE_LINK_TIP = "Show a code to scan with your phone"
+PHONE_LINK_TIP_OFF = "Surasura can't be reached from a phone right now"
+PHONE_NONE = "None yet"
+PHONE_ONE = "1 linked"
+PHONE_MANY = "{n} linked"
+PHONE_STARTING = "Starting…"
+PHONE_TAKEN = "Port {port} is in use by another program"
+PHONE_FAILED = "Couldn't start: {why}"
+PHONE_NO_NETWORK = "This PC isn't on a local network. Join your Wi-Fi, then try again."
+PHONE_TITLE = "Link a phone"
+PHONE_STEPS = ("On your phone, scan the code with the camera and open it in Piyo.\n"
+               "If Windows asks about its firewall, allow private networks.")
+PHONE_QR_NAME = "QR code to link a phone"
+PHONE_TEXT_NAME = "The link as text"
+PHONE_TEXT_TIP = "Can't scan? Type this in Piyo's Link screen"
+PHONE_LEFT = "New code in {minutes}:{seconds:02d}"
+PHONE_LINKED = "{name}, linked {day}"
+PHONE_NOW_LINKED = "{name} is linked"
+PHONE_UNLINK = "Unlink"
+PHONE_UNLINK_TIP = "Stop {name} from reaching this PC. Its rounds here stay."
+PHONE_UNLINK_FAILED = "{name} is unlinked until Surasura closes: {why}"
+PHONE_DONE = "Done"
+PHONE_DONE_TIP = "Close. The code stops working."

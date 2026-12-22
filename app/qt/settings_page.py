@@ -2971,7 +2971,7 @@ def _warm():
 def _look_for(wanted, settings=None):
     """(A worker.) -> (the catalog's ctx: the modules found + "koe_revealed" + the tools found, "hato_found" and
     "miner_found" (row 13); the doors' modules {name: found})."""
-    found = set(catalog.installed_modules()) | _tools_found(settings) | _ukai_on() | lists_found()
+    found = set(catalog.installed_modules()) | _tools_found(settings) | _ukai_on() | _phone_on() | lists_found()
     if "modules.koe" in found:
         try:
             import importlib
@@ -3002,6 +3002,13 @@ def _ukai_on():
     none."""
     from app import door
     return {"ukai_on"} if door.ukai_on() else set()
+
+
+def _phone_on():
+    """(A worker.) Piyo on the phone's rows show only in a Surasura that has it (`piyo_phone.available`) ->
+    {"piyo_phone_on"} or none."""
+    from app import piyo_phone
+    return {"piyo_phone_on"} if piyo_phone.available() else set()
 
 
 def _tools_found(settings):

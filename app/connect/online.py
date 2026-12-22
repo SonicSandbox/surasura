@@ -259,8 +259,9 @@ def heard_srt(language, rel, job_id):
 
 SOON_MS, LATE_MS = 2000, 10000          # a line starts this much before / after its transcript's second: that one is whole,
 #                                         and its line may hold the sentence further in (Anki Miner cuts its own lines)
-SAME = 0.75                             # this share of the line's sounds heard there, in order: the same sentence written
-SURE = 0.9                              # otherwise (PROVISIONAL); a set phrase, not placed inside the line, needs SURE
+SAME = 0.85                             # the same sentence written otherwise: this share of the line's sounds heard there, in
+GAP = 1                                 # order, never more than GAP of them together missing or put in: いい heard 悪い is
+#                                         another sentence (PROVISIONAL)
 
 
 def _sounds(text, language, tokenizer):
@@ -304,12 +305,12 @@ def heard_at(read, language, line, at_ms, word, tokenizer):
     """ONLINE-LINE: when an online title's video says the line pressed -> (start, end) in ms, or None: it says something
     else there, or never `word`. `read`: the captions that came down with it (`cues.read`), which may cut the line into
     other cues; `at_ms`: its transcript's second. The cues there whose text is the line's; none (Anki Miner heard the
-    video itself: another spelling), those that sound most like it (`_sounds`), SAME of it and the word itself said."""
+    video itself: another spelling), those that sound most like it (`_sounds`: SAME, GAP), the word itself said."""
     import difflib
     from app.connect import sentences
     line = _one_script(" ".join(str(line or "").split()), language)
-    near = [(c.start, c.end, _one_script(c.text, language)) for c in read if (c.text or "").strip()]
-    first = sorted((n for n, c in enumerate(near) if at_ms - SOON_MS <= c[0] <= at_ms + LATE_MS),
+    near = [(c.start, c.end, _one_script(c.text, language)) for c in read if (c.text or "").strip() and c.end > c.start]
+    first = sorted((n for n, c in enumerate(near) if (c[0] >= at_ms - SOON_MS or c[1] > at_ms) and c[0] <= at_ms + LATE_MS),
                    key=lambda n: abs(near[n][0] - at_ms))
 
     def runs(n, says, size):
@@ -330,10 +331,14 @@ def heard_at(read, language, line, at_ms, word, tokenizer):
         if n not in texts:
             texts[n] = sentences.norm_line(near[n][2])
         return texts[n]
+    found = []
     for n in first if want else ():
         for last, held in runs(n, text_of, len(want) + len(text_of(n))):
             if 0 <= held.find(want) < len(text_of(n)):      # (it starts in the first of them)
-                return when(n, last)
+                found.append((len(held) > 2 * len(want), when(n, last)))    # (うん。 its own cue's before one inside another)
+                break
+    if found:
+        return min(found, key=lambda f: f[0])[1]            # (the nearest first: `first`'s order)
     said, places = _sounds(line, language, tokenizer)
     where = _word_in(line, word, language, tokenizer)
     own = {k for k, place in enumerate(places) if where and where[0] <= place < where[1]}
@@ -345,9 +350,11 @@ def heard_at(read, language, line, at_ms, word, tokenizer):
         return sounds[n]
     for n in first if said else ():
         for last, held in runs(n, sounds_of, len(said)):
-            same = {k for b in difflib.SequenceMatcher(None, said, held, autojunk=False).get_matching_blocks()
-                    for k in range(b.a, b.a + b.size)}
-            if len(same) < (SAME if own else SURE) * len(said) or len(own & same) < SAME * len(own):
+            blocks = difflib.SequenceMatcher(None, said, held, autojunk=False).get_matching_blocks()
+            same = {k for b in blocks for k in range(b.a, b.a + b.size)}
+            gaps = [blocks[0].a] + [gap for a, b in zip(blocks, blocks[1:])
+                                    for gap in (b.a - a.a - a.size, (b.b - a.b - a.size) * bool(b.size))]
+            if len(same) < SAME * len(said) or max(gaps) > GAP or len(own & same) < SAME * len(own):
                 continue
             rank = (len(same) / (len(said) + len(held)), -abs(near[n][0] - at_ms))
             if best is None or rank > best[0]:

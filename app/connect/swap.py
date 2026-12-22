@@ -679,7 +679,7 @@ def _move(ledger, row, line_id, line, page_line, at=None):
     anything reaches Anki Miner; past that (`after`) the card is made, then swapped to it (`_finish`). The line it has
     already, or none (an ask for any line): nothing moves."""
     def key(at):                            # (a book's lines share one id, an online title's in one second too: its
-        return at["line_id"], at["line"] if line is not None else None      # text, kept with those alone, tells them apart)
+        return at["line_id"], at.get("line") if line is not None else None      # text, kept with those alone, tells them apart)
     out = {"id": row["id"], "state": row["state"], "why": None, "new": False, "moved": False, "after": False}
     if line_id is None or at is not None and at < (row["pressed_at"] or 0):     # (two pages at one moment: the newest press)
         return out

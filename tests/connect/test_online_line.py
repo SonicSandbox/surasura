@@ -107,7 +107,7 @@ def _srt(blocks):
 # (other spellings, the other script, joined to the next words); what it may hear instead
 HEARD = {"ja": ("ペンを借りてもいいですか", "借りる", ["すみません", "ペンを", "借りてもいいですか", "はいどうぞ"],
                 ["ペンお借りても良いですか", "ぺんをかりてもいいですか", "ペンを借りてもいいですか。はいどうぞ"],
-                ["ペンを貸してもいいですか", "明日は学校へ行きます"]),
+                ["ペンを貸してもいいですか", "ペンを借りても悪いですか", "明日は学校へ行きます"]),
          "zh": ("我们先点一碗牛肉面", "牛肉面", ["今天很热", "我们先点", "一碗牛肉面", "谢谢"],
                 ["我們先點一碗牛肉麵", "我们先点一碗牛肉面吧，谢谢"], ["我们先点一碗炒米粉", "今天晚上有点冷"])}
 
@@ -138,6 +138,15 @@ def test_the_same_sentence_heard_in_another_spelling_is_its_time_another_sentenc
     for text, want in [(t, (4000, 6900)) for t in same] + [(t, None) for t in other]:
         blocks = [(1000, 3900, parts[0]), (4000, 6900, text), (7000, 9900, parts[3])]
         assert _heard_at(tmp_path, lang, blocks, 4000) == want, text
+
+
+def test_a_short_line_is_its_own_cue_and_a_long_cue_begun_before_it_still_says_it(tmp_path):
+    # why: うん。 stands inside other sentences; Anki Miner may cut one long line that starts well before the transcript's
+    at = lambda blocks, ms, line: online.heard_at(cues.read(_captions(tmp_path, blocks), "ja"), "ja", line, ms, "うん",    # noqa: E731
+                                                  analyzer.JapaneseTokenizer())
+    assert at([(3000, 5000, "そうか、うん、それなら行こうよ"), (5200, 6000, "うん")], 4000, "うん。") == (5200, 6000)
+    assert at([(1000, 9000, "それなら明日一緒に行こうよ、うん、そうしよう")], 5000, "うん、そうしよう。") == (1000, 9000)
+    assert at([(4000, 4000, "うん")], 4000, "うん。") is None
 
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])
@@ -363,6 +372,34 @@ def test_a_video_goes_once_nothing_that_can_run_needs_it(whole, opened, ledger, 
     assert left[-1] == [], "gone before the run's end sweeps it"
 
 
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_sentence_chosen_on_a_title_is_kept_with_its_text(ledger, opened, lang):       # noqa: F811
+    # why: the sentence lit on the page goes through the same look-up as a press; kept without its text it would be read
+    # as a subtitle's line when Connect sends the word, and be gone
+    item, said = _title(lang)
+    line, second = next((t, s) for t, s in said if CASES[lang][2] in t)
+    assert _press(opened, lang, "line/choose", item, line, second).get("ok")
+    word = CASES[lang][0]
+    assert swap.take_chosen(ledger, lang, [(word, "")]) == {(word, ""): item}
+    [row] = swap._rows(ledger, "state = ?", (swap.ASKED,))
+    assert (row["line_id"], row["line"]) == (f"{item}:{second * 1000}", line)
+    assert swap._resolve_line_id(runner.Steps(_settings()), lang, row["line_id"], word, row["line"]) == (item, line)
+
+
+def test_a_line_that_cant_be_written_for_anki_miner_is_a_plain_refusal(whole, opened, ledger, monkeypatch):    # noqa: F811
+    # why: a full disk there must read as Connect's own trouble, never as an error of Surasura's
+    srt, line, second, _at = _around("ja", _said("ja"), [CASES["ja"][2]])
+    item, _said_, run = whole("ja", "youtube", "manual", srt)
+    assert _press(opened, "ja", "card/make", item, line, second).get("ok")
+
+    def full(*_a):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(online, "line_alone", full)
+    steps, summary = run()
+    said = str(summary)
+    assert steps.sent == [] and "couldn't be written for Anki Miner" in said and "stopped on an error" not in said
+
+
 def test_two_lines_of_one_second_are_two_lines(ledger):     # noqa: F811
     # why: a transcript keeps whole seconds, so two short lines share an id: a press on the second changed nothing
     ask = lambda line: swap.make_card("ja", "はい", line_id="5:3000", by=swap.BY_ADD_NOW, ledger=ledger, wake=False,  # noqa: E731
@@ -371,6 +408,9 @@ def test_two_lines_of_one_second_are_two_lines(ledger):     # noqa: F811
     moved = swap.move_ask(ledger, "ja", "はい", "5:3000", "はい、どうぞ", "p1", None, swap.BY_ADD_NOW)
     assert moved["moved"] and swap._rows(ledger, "id = ?", (first["id"],))[0]["line"] == "はい、どうぞ"
     assert not swap.move_ask(ledger, "ja", "はい", "5:3000", "はい、どうぞ", "p1", None, swap.BY_ADD_NOW)["moved"]
+    swap._set(ledger, first["id"], state=swap.QUEUED)       # its job made, then Undo on the page, then pressed again
+    assert swap.take_back(ledger, "ja", "はい", "p1")
+    assert swap.move_ask(ledger, "ja", "はい", "5:3000", "はい、どうぞ", "p1", None, swap.BY_ADD_NOW)["id"] == first["id"]
 
 
 def test_one_fetch_serves_the_titles_own_job_and_the_press_beside_it(steps, fake_miner, ledger):      # noqa: F811

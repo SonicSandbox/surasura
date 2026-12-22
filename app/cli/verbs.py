@@ -1617,8 +1617,11 @@ def pick(args):
         heard = online.heard_at(read, lang, swap["line"], swap["at"], swap["word"], tokenizer)
         unheard = heard is None
         if heard is not None:
-            subtitle = online.line_alone(subtitle, swap["line"], heard, os.path.join(run_dir, "line"))
-            read = cues.read(subtitle, lang)
+            try:
+                subtitle = online.line_alone(subtitle, swap["line"], heard, os.path.join(run_dir, "line"))
+                read = cues.read(subtitle, lang)
+            except OSError as e:
+                raise CliError("bad-data", f"The line picked couldn't be written for Anki Miner: {e}") from None
             tokens = cues.tokens(read, lang, script, tokenizer)
             out["subtitle"] = os.path.abspath(subtitle)
     chosen = {"words": [], "not_offered": [{

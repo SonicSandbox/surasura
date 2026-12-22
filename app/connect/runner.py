@@ -2618,7 +2618,7 @@ def _online_pass_over(steps, ledger, lang, parked):
     """ONLINE-LINE: a language's pass ended: a video kept for a job it never came to (battery, a Generate first) goes;
     one a job waits with stays for the next look (`_looks_again`)."""
     for (language, item), (_got, _source, first) in list((getattr(steps, "_fetched_item", None) or {}).items()):
-        try:
+        try:                                # vet: ok — a title a turn, the one or two whose video is still here
             if language == lang and not any(j["item_id"] == item and _waits_with_video(steps, ledger, j, parked)
                                             for j in ledger.open_jobs(lang)):
                 _drop_online(steps, {"id": first, "item_id": item, "language": lang})

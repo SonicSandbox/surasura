@@ -1089,7 +1089,7 @@ def test_fresh_u_a_run_that_never_got_its_turn_leaves_no_next_in_line_behind(tmp
             return _Proc([{"type": "progress", "phase": "waiting", "stage": "waiting"}], [], command)
         no_subs.find(store, "ja", {no_subs.SETTING: True}, popen=started)
         assert seen == [[no_subs.QUEUED, no_subs.MAKING]]
-        assert no_subs.note(rels[0], "ja") is None and no_subs.note(rels[1], "ja") == no_subs.MAKING
+        assert no_subs.note(rels[0], "ja") == no_subs.FAILED and no_subs.note(rels[1], "ja") == no_subs.MAKING
     finally:
         store.__exit__(None, None, None)
 
@@ -1175,7 +1175,7 @@ def test_fresh_u_a_video_made_from_its_audio_while_it_waited_keeps_saying_so_whe
         no_subs.find(store, "ja", {no_subs.SETTING: True}, popen=started)
         side.join(20)
         assert said == [[no_subs.LOOKING, no_subs.MAKING, no_subs.NO_SPEECH]]
-        assert no_subs.note(rels[1], "ja") == no_subs.MAKING and no_subs.note(rels[0], "ja") is None
+        assert no_subs.note(rels[1], "ja") == no_subs.MAKING and no_subs.note(rels[0], "ja") == no_subs.FAILED
         assert no_subs.note(rels[2], "ja") == no_subs.NO_SPEECH, "never offered for Make again"
     finally:
         for r in runs:

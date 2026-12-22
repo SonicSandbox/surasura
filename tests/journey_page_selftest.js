@@ -16,7 +16,7 @@
   const setItem = Storage.prototype.setItem;
   Storage.prototype.setItem = function (k, v) { STORE.push([performance.now(), k]); return setItem.call(this, k, v); };
   try { new PerformanceObserver((l) => { for (const e of l.getEntries()) LONG.push([e.startTime, e.duration]); }).observe({ type: "longtask", buffered: true }); } catch (e) {}
-  const ROUTES = ["words/mark", "words/undo", "episode/prestudied", "episode/undo", "line/flag", "settings/set", "swap/queue", "card/make", "clip/cut", "word/audio", "episode/seen"];
+  const ROUTES = ["words/mark", "words/undo", "episode/prestudied", "episode/undo", "line/flag", "settings/set", "swap/queue", "card/make", "clip/cut", "word/audio", "episode/seen", "find/words", "find/lines"];
   const PREBY = {};
   let undoN = 0;
   window.__J_FAKE_DOOR = async (route, body) => {
@@ -42,6 +42,8 @@
       }
       case "episode/undo": return { ok: true, done: true };
       case "episode/seen": return { ok: true, seen: body.keys.length, was_waiting: 0 };   // (PRESTUDY-NEW: words gone through)
+      case "find/words": return { ok: true, words: [], total: 0 };
+      case "find/lines": return { ok: true, key: [body.q || body.w, ""], w: body.q || body.w, known: false, lines: [] };
       case "line/flag": return { ok: true, flagged: body.on };
       case "settings/set": return { ok: true, saved: true };
       case "swap/queue": return { ok: true, queued: true };
@@ -165,8 +167,8 @@
        way to `offline` (SPEC §3.5); a route not yet built drops the group that is only that route */
     const OFFLINE = MODE !== "on";
     const CONTRACT = Q.get("rail") === "contract";      // another rail plugged in: the page's own groups + `contract`
-    const SKIP = new Set(CONTRACT ? ["word", "marks", "pre", "busy", "pn", "picker", "door", "queue", "player", "flag", "asks", "settings", "msize", "meet", "carry", "list", "choose", "focus", "search", "lookup", "notyet", "a11y", "offline", "layout"]
-      : OFFLINE ? ["marks", "pre", "busy", "flag", "asks", "door", "queue", "settings", "msize", "meet", "carry", "choose", "contract"] : ["offline", "contract"]);
+    const SKIP = new Set(CONTRACT ? ["word", "marks", "pre", "busy", "pn", "picker", "door", "queue", "player", "flag", "asks", "settings", "msize", "meet", "carry", "list", "choose", "focus", "search", "find", "lookup", "notyet", "a11y", "offline", "layout"]
+      : OFFLINE ? ["marks", "pre", "busy", "flag", "asks", "door", "queue", "settings", "msize", "meet", "carry", "choose", "find", "contract"] : ["offline", "contract"]);
     if (NOTYET.has("episode/prestudied")) { SKIP.add("pre"); SKIP.add("busy"); }
     if (NOTYET.has("line/flag")) SKIP.add("flag");
     if (NOTYET.has("swap/queue") || NOTYET.has("card/make")) SKIP.add("asks");
@@ -1674,6 +1676,141 @@
       const rk = await press(() => J.search(qtxt));
       budget(ok, "a search keystroke", rk, ["top"]);
       $("#res").classList.add("hide"); qb.value = ""; qb.blur();
+    }
+
+    if (group("search") && OFFLINE) {                  // J-FIND: with Surasura closed the page still finds what it holds, and says the rest
+      await goWord(E, 0);
+      const w = J.wordNow(J.seq(E)[0]);
+      await J.search(w[0]); await settle();
+      ok("Surasura closed: the page finds its own words and sentences, and says what needs Surasura open", $$(".res .ri b").length > 0 && $$(".res .rs").length > 0 && /with Surasura open/.test($(".res .rf") && $(".res .rf").textContent) && !CALLS.some((c) => c[1].startsWith("find/")), $("#res").textContent.slice(-80));
+      await J.search("ゟゟ龘"); await settle();
+      ok("…and a text it doesn't hold is said as this page's, never as nowhere", /Nothing with/.test($("#res").textContent) && /on this page/.test($("#res").textContent));
+      await J.search("");
+    }
+
+    /* ---- J-FIND: the three groups, a known word's sheet, a newer search over an older answer, the ↩ ---- */
+    if (group("find")) {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms)), qe = $("#q");
+      const until = async (f, ms) => { for (let k = 0; k < (ms || 3000) / 10 && !f(); k++) await wait(10); return f(); };
+      const type = (t, o) => { qe.value = t; qe.dispatchEvent(new InputEvent("input", Object.assign({ bubbles: true }, o || {}))); };
+      const onQ = (k, o) => qe.dispatchEvent(new KeyboardEvent("keydown", Object.assign({ key: k, bubbles: true }, o || {})));
+      const asked = (r) => CALLS.filter((c) => c[1] === r), at = () => [J.S.ep, J.S.wi].join(), heads = () => $$(".res .rg").map((e) => e.textContent);
+      const KW = H.lang === "ja" ? { w: "食べる", r: "たべる", key: ["食べる", "タベル"] } : { w: "风景", r: "", key: ["风景", ""] };
+      const KL = H.lang === "ja" ? [{ t: "彼女は毎朝パンを食べた。", a: 7, b: 10, s: "夜明けの旅団 · Ep 1" }, { t: "パンを食べながら本を読む。", a: 3, b: 5, s: "夜明けの旅団 · Ep 2" }] : [{ t: "他打开窗户看外面的风景。", a: 9, b: 11, s: "旅行 · Ep 1" }];
+      const door = (delay) => { window.__J_DOOR_HOOK = async (route, body) => {
+        if (route === "find/words") { if (delay) await wait(delay(body.q)); return { ok: true, words: [Object.assign({}, KW, { w: KW.w })], total: 1 }; }
+        if (route === "find/lines") return { ok: true, key: KW.key, w: body.w || body.q, known: true, lines: KL };
+        return null; }; };
+      door();
+      await goWord(E, 1); await J.buildSearch();
+      const w = J.wordNow(J.seq(E)[0]), ln = w[9][0][0], home = at();
+      // a text only in a sentence, never a word's own key: before, "no word matches"
+      const cut = (() => { for (let n = 6; n <= ln.length; n++) for (let a = 0; a + n <= ln.length; a++) { const t = ln.slice(a, a + n); if (!J.SIDX.some((c) => c.some((x) => x.includes(t.toLowerCase())))) return t; } return ln; })();
+      await J.search(cut);
+      ok("a text from a sentence on the page finds that sentence", $$(".res .rs").some((r) => r.textContent.includes(cut.slice(0, 4))) && $(".res .rs mark") && $(".res .rs mark").textContent === cut, cut);
+      if (H.lang === "ja") { const k = cut.replace(/[\u3041-\u3096]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60)); ok("…in either kana", J.findLines(k).some((x) => x.t.includes(cut)), k); }
+      await until(() => $$(".res .rg").length > 1);
+      await J.search(w[0]);
+      ok("your journey's words come first, by themselves, before Surasura answers", heads()[0] === "In your journey" && $(".res .ri b") !== null);
+      await until(() => heads().includes("✓ Words you know"));
+      ok("the groups: your journey · ✓ words you know · sentences", heads().join("|") === "In your journey|✓ Words you know|Sentences", heads().join("|"));
+      await until(() => $("#res").textContent.includes(KL[0].t.slice(0, 5)));
+      ok("…then the library's sentences, after the page's own", $$(".res .rs").length >= 2 || J.FOUND().F.ls.length === KL.length, $$(".res .rs").length);
+      const more = $$(".res .ri").find((r) => /^\+\d+ more$/.test(r.textContent));
+      if (more) { const n0 = $$(".res .ri").length; more.click(); await settle(); ok("+N more opens its group in place", $$(".res .ri").length > n0 && !$("#res").classList.contains("hide")); }
+      // a known word: a sheet over the page, the place untouched, back in the results after
+      const known = $$(".res .ri").find((r) => r.querySelector("b") && r.querySelector("b").textContent === KW.w);
+      known.click(); await until(() => $$("#find-sheet .fl1").length);
+      ok("a known word opens its sentences, the word lit in each", $$("#find-sheet .fl1").length === KL.length && $("#find-sheet mark").textContent === KL[0].t.slice(KL[0].a, KL[0].b) && /✓ Known/.test($("#find-sheet h3").textContent));
+      ok("…the place in the journey undisturbed", at() === home && !J.S.back);
+      key("Escape"); await settle();
+      ok("…and Esc is back in the search, its results still there", !$("#find-sheet") && qe === document.activeElement && !$("#res").classList.contains("hide") && at() === home);
+      window.__J_DOOR_HOOK = async (route) => route === "find/words" ? { ok: true, words: [KW], total: 1 } : route === "find/lines" ? { ok: true, key: KW.key, w: KW.w, known: true, lines: [] } : null;
+      await J.search("ゟゟ"); await until(() => J.FOUND().RES.length);
+      ok("a known word alone is found though the page holds nothing", heads().join() === "✓ Words you know");
+      onQ("Enter"); await until(() => $("#find-sheet .fe") && !/⧗/.test($("#find-sheet .fe").textContent));
+      ok("a known word with no sentence says so, with a way on", /No sentence in your library/.test($("#find-sheet").textContent) && !!$('#find-sheet [data-find="close"]'));
+      $('#find-sheet [data-find="close"]').click(); await settle();
+      window.__J_DOOR_HOOK = async (route) => route.startsWith("find/") ? { ok: false, offline: true, why: "closed" } : null;
+      await J.search(w[0]); await until(() => $(".res .rf"));
+      ok("Surasura closed since: the page's own results stay, and it says what needs it open", $$(".res .ri").length > 0 && /with Surasura open/.test($(".res .rf").textContent));
+      // typing: one search once it rests; an older answer never over a newer search
+      door((q) => q === w[0] ? 400 : 0);
+      const n0 = asked("find/words").length;
+      for (const c of [ln.slice(0, 1), ln.slice(0, 2), ln.slice(0, 3)]) { type(c); await wait(20); }
+      await until(() => asked("find/words").length > n0); await wait(200);
+      ok("typing on asks once, for the last text", asked("find/words").length === n0 + 1 && asked("find/words").pop()[2].q === ln.slice(0, 3), asked("find/words").length - n0);
+      await J.search(w[0]); await J.search(cut);
+      await until(() => heads().includes("✓ Words you know")); const shown = $("#res").innerHTML; await wait(700);
+      ok("a late answer for an older search changes nothing", J.FOUND().F.raw === cut && ($("#res").innerHTML === shown || J.FOUND().F.ls.length > 0), J.FOUND().F.raw);
+      door();
+      const n1 = asked("find/words").length;
+      type(w[0], { isComposing: true }); await wait(250);
+      ok("a composition still open: the page looks, Surasura isn't asked", J.FOUND().F.raw === w[0].normalize("NFKC") && asked("find/words").length === n1);
+      qe.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: w[0] })); await until(() => asked("find/words").length > n1);
+      ok("…and is once it is done", asked("find/words").length === n1 + 1);
+      await wait(300);
+      // Enter pressed before the typing rests takes what is typed now, never the search before it
+      const w2 = J.wordNow(J.seq(E)[2]);
+      await J.search(cut); type(w2[1] || w2[0]); onQ("Enter"); await until(() => J.S.back); await settle();
+      ok("Enter at once goes to the word just typed", J.curWordId() != null && [w2[1] || w2[0]].includes(J.wordNow(J.curWordId())[1] || J.wordNow(J.curWordId())[0]) || $$(".res .ri").length === 0, at());
+      if (J.S.back) { key("Backspace"); await settle(); }
+      // the ↩: several jumps, one way back
+      const chip = () => !$("#back").classList.contains("hide");
+      const far = big[big.length - 1], mid = big[Math.floor(big.length / 2)];
+      await goWord(E, 1); J.S.back = null; J.drawWord(); await settle();
+      ok("no ↩ before a jump", !chip());
+      await J.loadEp(far); await J.jumpTo(J.seq(far)[0]); await settle();
+      ok("a jump shows ↩ with the word you were on", chip() && $("#back").textContent.includes(J.wordNow(J.seq(E)[1]) ? (J.wordNow(J.seq(E)[1])[1] || J.wordNow(J.seq(E)[1])[0]) : ""), $("#back").textContent);
+      await J.loadEp(mid); await J.jumpTo(J.seq(mid)[0]); J.go(far, 1); await J.loadEp(far); await settle();
+      ok("…kept through a second jump and an episode pressed after it", chip() && J.S.back.ep === page.ep(E).id);
+      ok("…and in the view, so a reload keeps it", (await wait(350), (JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.startsWith("surasura_journey_view_")))).back || {}).ep === page.ep(E).id));
+      key("Backspace"); await J.loadEp(E); await settle(8);
+      ok("⌫ is back where you were, and the ↩ is gone", at() === [E, 1].join() && !chip() && !J.S.back, at());
+      await J.loadEp(far); await J.jumpTo(J.seq(far)[0]); await settle();
+      $('#back [data-find="back"]').click(); await J.loadEp(E); await settle(8);
+      ok("the ↩ pressed does the same", at() === [E, 1].join() && !chip());
+      await J.jumpTo(J.seq(E)[2]); await settle(); const c1 = chip(); J.step(-1); await settle();
+      ok("a jump inside the episode shows it too; walking back there takes it away", c1 && !chip());
+      await J.jumpTo(J.seq(E)[2]); await settle(); $('#back [data-find="stay"]').click(); await settle();
+      ok("✕ stays here: the ↩ goes, the place doesn't", !chip() && at() === [E, 2].join());
+      { // a filter on: back to the word itself, its filter and its view, never the same number in another list
+        let fi = 0, fe = -1, fk = -1;
+        for (const [f, bit] of [[1, 1], [2, 2], [3, 4]]) for (const i of big.slice(0, 60)) {
+          if (fi) break;
+          await J.loadEp(i);
+          const all = []; for (let k = 0; k < page.ep(i).new; k++) all.push(H.eps[i][8] + k);
+          const hit = all.filter((id) => J.wordNow(id)[6] & bit), k = hit.findIndex((id, n) => all.indexOf(id) !== n);
+          if (k >= 0 && hit.length < all.length) { fi = f; fe = i; fk = k; }
+        }
+        if (fi) {
+          await goWord(fe, 0); J.setFilter(fi); J.go(fe, fk); await settle();
+          const id = J.curWordId(), shown = J.wordNow(id);
+          await J.loadEp(far); const out = J.CHUNKS && (await J.loadEp(far), H.eps[far][8]); await J.jumpTo(out); J.toggleList(); await settle();
+          key("Backspace"); await J.loadEp(fe); await settle(8);
+          ok("with a filter on, ⌫ is back on the same word, its filter and its view with it", J.curWordId() === id && J.S.filter === fi && !J.S.list, `filter ${fi} word ${id} → ${J.curWordId()} filter ${J.S.filter}`);
+          // the same place after a reload: found by its text
+          await J.jumpTo(out); const kept = JSON.parse(JSON.stringify(J.backView())); J.S.back = null; J.restoreBack(kept);
+          await J.goBack(); await settle(4);
+          ok("…and after a reload, by the word's text", J.curWordId() != null && J.wordNow(J.curWordId())[0] === shown[0] && J.S.filter === fi);
+          J.setFilter(0); await settle();
+        } else ok("a filter's episode in the fixture (the ↩ over a filter)", false, "none");
+        const e0 = (page.ep(E).pre || {}).on;
+        await J.goPlace({ ep: page.ep(E).id, i: -1, id: null, w: "ゟ", t: "", wi: 99999, end: false, filter: 0, list: false }); await settle();
+        ok("a place whose word is gone lands on a word, never the end card (it would mark the episode pre-studied)", J.curWordId() != null && (page.ep(E).pre || {}).on === e0);
+        J.S.back = null;
+      }
+      // a sentence's row: its word, that sentence chosen
+      await goWord(E, 1);
+      const L = J.findLines(cut)[0]; await J.search(cut); $(".res .rs").click(); await until(() => J.curWordId() === L.id);
+      ok("a sentence goes to its word with that sentence chosen", J.curWordId() === L.id && $("#stage .ln.sel .tx") && $("#stage .ln.sel .tx").textContent === L.t, L.t);
+      if (J.S.back) { key("Backspace"); await settle(8); }
+      // List: the jump shows the word's card, and the ↩ its own
+      await goWord(E, 0); J.toggleList(); await settle();
+      await J.loadEp(far); const fs = J.seq(far), last = fs[fs.length - 1]; await J.jumpTo(last); await settle(8);
+      ok("List: a jump lands on the word's card", (() => { const e = $(`#stage .lc[data-k="${fs.length - 1}"]`); return e && e.getBoundingClientRect().top < innerHeight; })());
+      key("Backspace"); await J.loadEp(E); await settle(8); J.toggleList(); await settle();
+      window.__J_DOOR_HOOK = null; await J.search(""); qe.value = ""; qe.blur(); J.S.back = null; J.drawWord(); await settle();
     }
 
     /* ---- ⌕ honours its Settings switch and category (test_word_search_button.py, ported; D15 kept it) ---- */

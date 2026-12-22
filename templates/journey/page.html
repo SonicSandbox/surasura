@@ -238,6 +238,19 @@ button.st { cursor:pointer; border-radius:50%; } button.st:hover { background:va
 .res .ri.on { background:var(--accent-wash); box-shadow:inset 2px 0 0 var(--accent); }
 .res .ri b { font:600 15px var(--f-ja); } .res .ri span { color:var(--ink-dim); font:12px var(--f-ja); } .res .ri .e { margin-left:auto; }
 .res .none { padding:10px; color:var(--ink-dim); }
+/* J-FIND: the results' groups (your journey · words you know · sentences), a sentence's row, and the ↩ to where you were */
+.res .rg { padding:8px 8px 2px; font:700 10.5px var(--f-ui); letter-spacing:.06em; color:var(--ink-faint); }
+.res .rf { padding:8px; color:var(--ink-dim); font-size:12px; } .res .rg ~ .rf { border-top:1px solid var(--line); margin-top:4px; }
+.res .ri .mk { font-weight:700; } .res .ri .mk.known, .fnd .ok { color:var(--ok); }
+.res .rs .rt { flex:1; min-width:0; color:var(--ink); font-size:13.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.res .rs .e { flex:none; max-width:36%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.res mark, .fnd mark { background:none; color:var(--accent); font-weight:700; }
+.fnd h3 .w { font:700 24px var(--f-ja); } .fnd h3 .r { color:var(--ink-dim); font:400 14px var(--f-ja); } .fnd h3 .ok { font-size:12px; }
+.fnd .fl1 { padding:9px 0; border-top:1px solid var(--line); font:16px/1.6 var(--f-ja); } .fnd .fl1 span { display:block; color:var(--ink-faint); font:12px var(--f-ja); }
+.fnd .fe { padding:9px 0; color:var(--ink-dim); } .fnd .ff { display:flex; gap:8px; justify-content:flex-end; margin-top:10px; }
+.back { display:inline-flex; flex:0 1 auto; min-width:0; } .back .btn { min-width:0; max-width:190px; } .back .nt { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+@media (max-width:1000px) { .back .nt, .back .kc { display:none; } }
+@media (max-width:760px) { .res { width:min(420px, calc(100vw - 24px)); } .back .ib { display:none; } }
 .flagp { position:fixed; z-index:45; width:330px; background:var(--overlay); border:1px solid var(--line-hi); border-radius:12px; box-shadow:var(--sh-pop); padding:12px 14px; }
 .flagp .chips { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0; } .flagp .chips button { border:1px solid var(--line-hi); border-radius:99px; background:none; padding:3px 12px; min-height:32px; cursor:pointer; font-size:12px; color:var(--ink-dim); }
 .flagp .chips button.on { color:var(--ink); border-color:var(--warn); background:var(--raised); }
@@ -266,6 +279,7 @@ body.focus .scope { opacity:.35; } body.focus .scope:hover { opacity:1; }
   <header class="hd" data-r="top"><div class="hd1">
     <div class="brand"><b>Sura<i>sura</i></b><span id="lname">Journey</span></div>
     <div class="sw"><label class="sbox"><svg class="i" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg><input id="q" autocomplete="off" spellcheck="false" placeholder="Search your journey" aria-label="Search your journey"><span class="kc">/</span></label><div id="res" class="res hide" role="listbox"></div></div>
+    <span class="back hide" id="back"></span>
     <span class="sp"></span>
     <span class="chip" id="door" data-tip="Waiting to hear from Surasura"><i></i>Surasura</span>
     <button class="ib" id="b-list" aria-label="List view" data-tip="List view: the episode's words as cards"><svg class="i" viewBox="0 0 16 16"><path d="M3 4h10M3 8h10M3 12h10"/></svg></button>
@@ -569,12 +583,12 @@ const blobNow = (name) => BLOBS[name + "!"] || null;
 
 /* the search index: word / spelling / readings / the forms it was met in (the Forms column) of every word, built a
    chunk at a time; each key folded as the query is (`fold`: the old page's rule, J-FIX 2) */
-const SIDX = [], SMETA = [];                           // chunk -> each word's search keys · [shown, reading, ep]
+const SIDX = [], SMETA = [];                           // chunk -> each word's search keys · [shown, reading, ep, word]
 const fold = (s) => kana(String(s || "").normalize("NFKC")).toLowerCase();   // full / half width as one, katakana as hiragana
 function indexChunk(c, d) {
   if (SIDX[c]) return;
   SIDX[c] = d.w.map((w) => fold([w[0], w[1], w[2], w[3], ...(Array.isArray(w[4]) ? w[4] : [])].join("\u0001")));
-  SMETA[c] = d.w.map((w) => [w[1] || w[0], kana(w[3] || w[2]), w[5]]);
+  SMETA[c] = d.w.map((w) => [w[1] || w[0], kana(w[3] || w[2]), w[5], w[0]]);
 }
 const smeta = (id) => { const c = chunkOfWord(id); return SMETA[c] ? SMETA[c][id - CH[c][0]] : null; };
 
@@ -591,7 +605,7 @@ const S = { ep: 0, wi: 0, list: false, focus: false, filter: 0, order: STUDY, op
 let VIEW_OK = false;
 function saveView() {
   if (!VIEW_OK) return;
-  try { localStorage.setItem(VIEW_KEY, JSON.stringify({ id: epId(S.ep), name: EPS[S.ep] && EPS[S.ep][1], wi: S.wi, list: S.list, focus: S.focus, filter: S.filter, order: S.order, so: STUDY, st: String(HEAD.stamp), open: S.open, seen: STEPPED.size ? [String(HEAD.stamp), [...STEPPED]] : undefined })); } catch (e) {}   // seen: the steps, this render's only
+  try { localStorage.setItem(VIEW_KEY, JSON.stringify({ id: epId(S.ep), name: EPS[S.ep] && EPS[S.ep][1], wi: S.wi, list: S.list, focus: S.focus, filter: S.filter, order: S.order, so: STUDY, st: String(HEAD.stamp), open: S.open, seen: STEPPED.size ? [String(HEAD.stamp), [...STEPPED]] : undefined, back: backView() })); } catch (e) {}   // seen: the steps, this render's only
 }
 let saveTimer = 0;
 const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(saveView, 300); };
@@ -1464,7 +1478,7 @@ function kanjiTip(c) {
 }
 const RC = {};                                          // render counts (the redraw rule's self-checks read them)
 function drawWord() {
-  syncLine();
+  syncLine(); drawBack();
   if (S.list) { drawList(); return; }
   RC.drawWord = (RC.drawWord || 0) + 1;
   const st = $("stage"), i = S.ep;
@@ -1609,7 +1623,7 @@ function listAt(k) {                                  // List: card k is the wor
   const st = $("stage"), old = st.querySelector(".lc.cur"), el = st.querySelector(`.lc[data-k="${k}"]`);
   if (old) old.classList.remove("cur");
   if (el) el.classList.add("cur");
-  S.wi = k; syncLine(); rail.update("where"); saveSoon();
+  S.wi = k; syncLine(); drawBack(); rail.update("where"); saveSoon();
 }
 function listScrolled() {
   if (!S.list) return;
@@ -1626,7 +1640,7 @@ function listScrolled() {
 function go(i, wi) {
   if (i == null || i < 0 || i >= EPS.length) return;
   const changed = i !== S.ep;
-  if (changed) S.back = { ep: S.ep, wi: S.wi };
+  if (changed && !(S.back && S.back.jump)) S.back = { ep: S.ep, wi: S.wi };   // (the ↩'s place stays until you are back: J-FIND)
   S.ep = i; S.wi = wi == null ? 0 : wi; S.pitchShown = false;
   if (S.wi < 0) { const s = seq(i); S.wi = s ? s.length : 0; }
   drawWord();
@@ -1733,7 +1747,7 @@ function toast(text, undo) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.add("hide"), 6000);
 }
-function closeLayer() { $("layer").innerHTML = ""; }
+function closeLayer() { const f = $("find-sheet"); $("layer").innerHTML = ""; if (f) $("q").focus(); }   // (a searched word's sheet: back to its results)
 const layerOpen = () => !!$("layer").firstChild;
 function sheet(id, html) {
   $("layer").innerHTML = `<div class="scrim" data-close="1"><div class="sheet" id="${id}" role="dialog" aria-modal="true">${html}</div></div>`;
@@ -1761,7 +1775,7 @@ function drawSetRow(k) {                                // the settings sheet: o
 }
 function openKeys(arm) {
   const rows = ACTIONS.filter(([a]) => (a !== "pick" || SWAP_SHOWN) && (a !== "lookup" || lookOn())).map(([a, t]) => `<div class="krow"><span class="kn">${esc(t)}</span><button class="kc ${arm === a ? "arm" : ""}" data-bind="${a}" aria-label="Move ${esc(t)}" data-tip="Click, then press the new key">${esc(arm === a ? "…" : (keyOf(a) || "not set"))}</button></div>`).join("");
-  sheet("keys-sheet", `<h3>Keys</h3><h5>Left hand</h5>${rows}<h5>Right hand</h5><ul><li>↓ / Space next word · ↑ the word before · ← → lines · Enter ▶ the line</li><li>PgUp / PgDn (‹ ›) episodes · / search · ⌫ back after a jump · Esc close</li><li>Shift is left free for Yomitan.</li></ul><div class="counts">Preset: <span class="seg"><button data-preset="qwerty">QWERTY</button><button data-preset="dvorak">Dvorak</button></span></div>`);
+  sheet("keys-sheet", `<h3>Keys</h3><h5>Left hand</h5>${rows}<h5>Right hand</h5><ul><li>↓ / Space next word · ↑ the word before · ← → lines · Enter ▶ the line</li><li>PgUp / PgDn (‹ ›) episodes · / search · ⌫ ↩ back to where you were · Esc close</li><li>Shift is left free for Yomitan.</li></ul><div class="counts">Preset: <span class="seg"><button data-preset="qwerty">QWERTY</button><button data-preset="dvorak">Dvorak</button></span></div>`);
 }
 let ARM = null;
 function bindKey(action, key) {                        // a moved key trades places with the action that had it
@@ -1853,36 +1867,238 @@ async function playWord() {
   try { player.src = `http://127.0.0.1:${DOOR.port}${a.url}`; playEnd = null; await player.play(); } catch (e) {}
 }
 
-/* ---- search (/): every word, by spelling or reading ---- */
+/* ---- search (/), J-FIND: three small groups — the words in your journey (every one, by spelling, reading or a form it
+   was met in), ✓ the words you know, the sentences that hold the text. The page finds what it holds by itself (the
+   journey's words, the sentences it shows); the words you know and the rest of your library's sentences are Surasura's,
+   asked through the door (`find/words`, `find/lines`: `word_find`) once the typing rests. Every search has its own `F`:
+   an answer for an older one is dropped. */
 let searchReady = null;
+const SLN = [];                                        // chunk -> its shown sentences, each once: {t: joined, at, w, k, s, lab}
 function buildSearch() {
-  if (!searchReady) searchReady = (async () => { for (let c = 0; c < CH.length; c++) if (!SIDX[c]) { const d = await loadChunk(c); indexChunk(c, d); } })();
+  if (!searchReady) searchReady = (async () => { for (let c = 0; c < CH.length; c++) if (!SIDX[c] || !SLN[c]) { const d = await loadChunk(c); indexChunk(c, d); indexLines(c, d); } })();
   return searchReady;
 }
-let RES = [], RESI = 0;
-async function search(q) {
-  q = fold(q).trim();
-  const box = $("res");
-  if (!q) { RES = []; box.classList.add("hide"); return; }      // (Enter then jumps nowhere)
-  await buildSearch();
-  RES = [];
-  for (let c = 0; c < SIDX.length && RES.length < 40; c++) {
+function indexLines(c, d) {
+  if (SLN[c]) return;
+  const seen = new Set(), t = [], at = [], w = [], k = [], s = [];
+  let n = 0;
+  d.w.forEach((x, j) => (x[9] || []).forEach((ln, i) => {
+    if (seen.has(ln[0])) return;
+    seen.add(ln[0]); t.push(ln[0]); at.push(n); w.push(j); k.push(i); s.push(ln[1]); n += ln[0].length + 1;
+  }));
+  SLN[c] = { t: t.join("\n"), at: Int32Array.from(at), w: Int32Array.from(w), k: Uint8Array.from(k), s: Int32Array.from(s), lab: d.src.map((x) => x ? x[0] : "") };
+}
+const FIND_WAIT = 120, LINES_WAIT = 200;               // the typing's rest before a search; then before the library's sentences
+const CAP = { w: 6, k: 4, s: 5 }, FIND_MOST = 40;      // rows a group shows (then "+N more"); the most it can
+let F = null, RES = [], RESI = 0, FT = 0, FN = 0;      // the search shown · its rows · the chosen one · the typing's timer · the newest
+function findWords(q) {                                // [ids, how many]: exact, then starting with it, then holding it
+  const by = [[], [], []];
+  let n = 0;
+  for (let c = 0; c < SIDX.length; c++) {
     const a = SIDX[c]; if (!a) continue;
-    for (let j = 0; j < a.length && RES.length < 40; j++) if (a[j].includes(q)) RES.push(CH[c][0] + j);
+    for (let j = 0; j < a.length; j++) {
+      if (!a[j].includes(q)) continue;
+      n++;
+      if (by[0].length >= FIND_MOST) continue;
+      const x = "\u0001" + a[j] + "\u0001", r = x.includes("\u0001" + q + "\u0001") ? 0 : x.includes("\u0001" + q) ? 1 : 2;
+      if (by[r].length < FIND_MOST) by[r].push(CH[c][0] + j);
+    }
   }
+  return [by.flat().slice(0, FIND_MOST), n];
+}
+function lineRe(q) {                                   // the text as typed, in either kana, case or width
+  const one = (c) => {
+    const o = c.codePointAt(0), v = new Set([c, c.toLowerCase(), c.toUpperCase()]);
+    if (LANG === "ja" && o >= 0x3041 && o <= 0x3096) v.add(String.fromCharCode(o + 0x60));
+    if (LANG === "ja" && o >= 0x30a1 && o <= 0x30f6) v.add(String.fromCharCode(o - 0x60));
+    for (const x of [...v]) if (/^[!-~]$/.test(x)) v.add(String.fromCharCode(x.charCodeAt(0) + 0xfee0));
+    return "(?:" + [...v].map((x) => x.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&")).join("|") + ")";
+  };
+  return new RegExp([...q.normalize("NFKC")].map(one).join(""), "gu");
+}
+function findLines(q) {                                // the sentences the page shows that hold it: [{id, k, t, a, b, s}]
+  const re = lineRe(q), most = Number(SET.sentences) || Infinity, seen = new Set(), out = [];
+  for (let c = 0; c < SLN.length && out.length < FIND_MOST; c++) {
+    const x = SLN[c]; if (!x) continue;
+    re.lastIndex = 0;
+    for (let m; out.length < FIND_MOST && (m = re.exec(x.t));) {
+      let lo = 0, hi = x.at.length - 1;
+      while (lo < hi) { const y = (lo + hi + 1) >> 1; if (x.at[y] <= m.index) lo = y; else hi = y - 1; }
+      const end = lo + 1 < x.at.length ? x.at[lo + 1] - 1 : x.t.length, t = x.t.slice(x.at[lo], end);
+      re.lastIndex = end + 1;                          // one hit a sentence
+      if (x.k[lo] >= most || seen.has(t)) continue;    // (a line Sentences per word leaves out is not on the page)
+      seen.add(t);
+      out.push({ id: CH[c][0] + x.w[lo], k: x.k[lo], t, a: m.index - x.at[lo], b: m.index - x.at[lo] + m[0].length, s: x.lab[x.s[lo]] || "" });
+    }
+  }
+  return out;
+}
+async function search(text, ask) {                     // resolves with the page's own results drawn; the door's come after
+  const raw = String(text || "").normalize("NFKC").trim(), q = fold(raw).trim(), me = ++FN;
+  clearTimeout(FT);
+  if (!q) { F = null; RES = []; $("res").classList.add("hide"); return; }      // (Enter then jumps nowhere)
+  await buildSearch();
+  if (me !== FN) return;                               // typed on since: the newer search draws
+  const [ids, n] = findWords(q);
+  F = { q, raw, ids, n, js: findLines(raw), kw: [], kn: 0, ls: [], more: new Set(), wait: false, off: "", known: null, moved: false };
   RESI = 0;
-  box.innerHTML = RES.length ? RES.map((id, j) => { const m = smeta(id); return `<div class="ri ${j === 0 ? "on" : ""}" data-ri="${j}"><b>${esc(m[0])}</b><span>${esc(m[1])}</span><span class="e">${esc(epTitle(m[2]))}</span></div>`; }).join("") : `<div class="none">No word in your journey matches.</div>`;
+  drawFound();
+  if (ask !== false) F.known = askFound(F);
+}
+const NEED_OPEN = "✓ Words you know and the rest of your library: with Surasura open.";
+async function askFound(f) {                           // Surasura's half; `f` no longer the search shown: dropped
+  if (!built("find/words") || f.raw.length > 64) return;
+  if (D.state === "off" || D.state === "unopened") { f.off = NEED_OPEN; drawFound(); return; }   // (a hello at each focus asks again)
+  const slow = setTimeout(() => { if (F === f) { f.wait = true; drawFound(); } }, SLOW_MS);
+  const a = await doorCall("find/words", { q: f.raw });
+  clearTimeout(slow);
+  if (F !== f) return;
+  f.wait = false;
+  if (!a || !a.ok) { f.off = !a || a.offline ? NEED_OPEN : a.kind === "not_yet" ? "" : a.error || ""; drawFound(); return; }
+  const mine = new Set(f.ids.map((id) => smeta(id)[3]));   // a word both in your journey and known: its journey row, once
+  f.kw = a.words.filter((w) => !mine.has(w.key[0]) && !mine.has(w.w)); f.kn = f.kw.length ? f.kw.length + Math.max(0, a.total - a.words.length) : 0;
+  drawFound();
+  askLines(f);
+}
+async function askLines(f) {                           // the library's sentences: the heavier read, only once the typing stays put
+  if (!built("find/lines") || f.raw.length < 2 && !/[㐀-鿿々]/.test(f.raw)) return;   // (one kana is no word to look up)
+  await new Promise((r) => setTimeout(r, LINES_WAIT));
+  if (F !== f) return;
+  f.wait = true; drawFound();
+  const a = await doorCall("find/lines", { q: f.raw }, 30000);
+  if (F !== f) return;
+  f.wait = false;
+  if (a && a.ok) { const seen = new Set(f.js.map((x) => x.t)); f.key = a.key; f.isKnown = a.known; f.ls = a.lines.filter((x) => !seen.has(x.t)); }
+  drawFound();
+}
+const lit = (x) => esc(x.t.slice(0, x.a)) + (x.b > x.a ? `<mark>${esc(x.t.slice(x.a, x.b))}</mark>` : "") + esc(x.t.slice(x.b));
+function litRow(x) { const from = x.a > 14 ? x.a - 10 : 0; return (from ? "…" : "") + lit({ t: x.t.slice(from), a: x.a - from, b: x.b - from }); }   // the hit in sight on one line
+function drawFound() {
+  const f = F, box = $("res"), had = f.moved && RES[RESI] ? RES[RESI].key : null;
+  RES = [];
+  let h = "";
+  const add = (r, cls, html, tip) => { h += `<div class="ri ${cls}" data-ri="${RES.length}" role="option"${tip ? ` data-tip="${esc(tip)}"` : ""}>${html}</div>`; RES.push(r); };
+  const group = (g, head, rows, n, one) => {
+    if (!rows.length) return;
+    h += `<div class="rg">${head}</div>`;
+    const cap = f.more.has(g) || rows.length === CAP[g] + 1 ? rows.length : CAP[g];
+    rows.slice(0, cap).forEach(one);
+    if (rows.length > cap) add({ t: "more", g, key: "+" + g }, "", `<span>+${n - cap} more</span>`);
+    else if (n > rows.length) h += `<div class="rf">+${n - rows.length} more: type a little more</div>`;
+  };
+  group("w", "In your journey", f.ids, f.n, (id) => {
+    const m = smeta(id), mark = MARK.get(m[3]);
+    add({ t: "w", id, key: "w" + id }, "", `<b>${esc(m[0])}</b><span>${esc(m[1])}</span>${mark ? `<span class="mk ${mark}">${mark === "known" ? "✓" : "⊘"}</span>` : ""}<span class="e">${esc(epTitle(m[2]))}</span>`);
+  });
+  group("k", "✓ Words you know", f.kw, f.kn, (w) => add({ t: "k", w: w.w, r: w.r, wk: w.key, known: true, key: "k" + w.key.join("\u0001") }, "", `<b>${esc(w.w)}</b><span>${esc(w.r)}</span><span class="e mk known">✓</span>`, "Its sentences"));
+  const ls = [...f.js.map((x) => ({ x, r: { t: "s", id: x.id, k: x.k, key: "s" + x.t } })), ...f.ls.map((x) => ({ x, r: { t: "k", w: f.raw, r: "", wk: f.key, known: f.isKnown, key: "s" + x.t } }))];
+  group("s", "Sentences", ls, ls.length, ({ x, r }) => add(r, "rs", `<span class="rt jp">${litRow(x)}</span><span class="e">${esc(x.s)}</span>`, x.t + "\n" + (r.t === "s" ? "• Click: go to it" : "• Click: more like it")));
+  if (!RES.length && !f.wait) h += `<div class="none">Nothing with 「${esc(f.raw)}」${f.off ? " on this page" : ""}.</div>`;
+  if (f.wait) h += `<div class="rf">⧗ Looking in your library…</div>`;
+  else if (f.off) h += `<div class="rf">${esc(f.off)}</div>`;
+  RESI = Math.max(0, had == null ? 0 : RES.findIndex((r) => r.key === had));
+  setHtml(box, h);
+  markFound();
   box.classList.remove("hide");
 }
-async function jumpTo(id) {
+function markFound(show) {
+  for (const r of $("res").querySelectorAll(".ri")) { const on = Number(r.dataset.ri) === RESI; setCls(r, "on", on); if (on && show) r.scrollIntoView({ block: "nearest" }); }
+}
+function moveFound(d) { if (F) F.moved = true; RESI = Math.max(0, Math.min(RES.length - 1, RESI + d)); markFound(true); }
+async function enterFound() {                          // Enter: the chosen row of what is typed now, never of the search before it
+  const v = $("q").value;
+  if (!F || fold(v).trim() !== F.q || !RES.length) await search(v);
+  if (F && !RES.length && F.known) await F.known;      // nothing on the page: the words you know, a moment later
+  if ($("q").value === v && RES[RESI]) openFound(RES[RESI]);
+}
+function openFound(r) {
+  if (!r) return;
+  if (r.t === "more") { F.more.add(r.g); F.moved = false; const at = RESI; drawFound(); RESI = Math.min(at, RES.length - 1); F.moved = true; markFound(true); return; }
+  if (r.t === "w" || r.t === "s") jumpTo(r.id, r.k);
+  else openWord(r);
+}
+/* a word you know, or a library sentence's: its sentences in a sheet over the page — your place, the search and its
+   results stay as they are, and closing it (Esc) is back in the search */
+let WN = 0;
+async function openWord(r) {
+  const me = ++WN, mine = () => me === WN && $("find-sheet");
+  const draw = (lines, said) => {
+    const look = lookOn() ? `<a class="ib" href="https://nadeshiko.co/en/search/${encodeURIComponent(r.w)}${lookQuery()}" target="_blank" rel="noopener noreferrer" aria-label="Look the word up" data-tip="⌕ Look it up in your browser">⌕</a>` : "";
+    return `<h3><span class="w jp">${esc(r.w)}</span><span class="r">${esc(r.r || "")}</span>${r.known ? `<span class="ok">✓ Known</span>` : ""}</h3>` +
+      lines.map((x) => `<div class="fl1 jp">${lit(x)}<span>${esc(x.s)}</span></div>`).join("") + (said ? `<div class="fe">${esc(said)}</div>` : "") +
+      `<div class="ff">${look}<button class="btn" data-find="close" data-tip="Back to your search (Esc)">↩ Back to search</button></div>`;
+  };
+  $("q").blur();
+  sheet("find-sheet", draw([], "⧗ Its sentences…"));
+  $("find-sheet").classList.add("fnd");
+  const a = await doorCall("find/lines", { key: r.wk, w: r.w }, 30000);
+  if (!mine()) return;
+  let lines = a && a.ok ? a.lines : [], said = "";
+  if (!lines.length) {                                 // none answered: the ones the page holds
+    lines = findLines(r.w);
+    said = !a || a.offline ? "Its other sentences: with Surasura open." : !a.ok ? a.error || "" : lines.length ? "" : "No sentence in your library yet.";
+  }
+  $("find-sheet").innerHTML = draw(lines, said);
+}
+
+/* ---- a place in the journey (J-FIND): one way to keep where you are and to go there again — the episode by its item,
+   the word itself, the filter and the view, never a number in a filtered list. `id` (the word's) holds while this page
+   is open; after a reload or a new Generate the word is found by its text. A word no longer there lands on its nearest
+   neighbour, never on the end card: drawing that marks the episode pre-studied. */
+function placeNow() {
+  const id = curWordId(), w = id != null ? wordNow(id) : null;
+  return { ep: epId(S.ep), i: S.ep, id, w: w ? w[0] : "", t: w ? w[1] || w[0] : "", wi: S.wi, end: id == null, filter: S.filter, list: S.list };
+}
+const placeEp = (p) => p.id != null || p.ep == null ? p.i : ID_IX.has(p.ep) ? ID_IX.get(p.ep) : -1;   // the episode's row now (-1: no longer in the journey)
+function placeWord(p, s) { return p.end ? s.length : p.id != null ? s.indexOf(p.id) : s.findIndex((id) => { const w = wordNow(id); return w && w[0] === p.w; }); }
+let JN = 0;                                            // the newest jump: one still loading gives way
+async function goPlace(p) {                            // true once there
+  const i = placeEp(p), me = ++JN;
+  if (!EPS[i]) return false;
+  if ((p.filter || p.id == null) && !epReady(i)) { await loadEp(i); if (me !== JN) return false; }   // its words are needed to find it
+  if (S.filter !== p.filter) { S.filter = p.filter; resetSeq(); rail.update("filter"); }
+  if (S.list !== p.list) showList(p.list);
+  const s = seq(i) || [], k = placeWord(p, s);
+  go(i, k >= 0 ? k : Math.max(0, Math.min(p.wi, s.length - 1)));
+  seeCard();
+  return true;
+}
+function seeCard() { if (S.list) { const el = $("stage").querySelector(`.lc[data-k="${S.wi}"]`); if (el) el.scrollIntoView({ block: "start" }); } }   // List: the word's card, not the episode's top
+
+/* ---- the ↩ (J-FIND): the place you were at before a search took you away. Kept through every jump after it, a reload
+   and a new Generate; gone once you are back there (by it, ⌫, or on foot), or by its ✕ */
+async function jumpTo(id, line) {
   const m = smeta(id); if (!m) return;
-  const i = m[2], back = { ep: S.ep, wi: S.wi };
+  const i = m[2], me = ++JN;
   await loadEp(i);
-  $("res").classList.add("hide"); $("q").value = ""; $("q").blur();
-  S.filter = 0; resetSeq();
-  const s = seq(i) || [];
+  if (me !== JN) return;                               // a newer jump
+  const back = S.back && S.back.jump ? S.back : Object.assign(placeNow(), { jump: true });
+  F = null; RES = []; FN++; $("res").classList.add("hide"); $("q").value = ""; $("q").blur();
+  let s = seq(i) || [];
+  if (S.filter && s.indexOf(id) < 0) { S.filter = 0; resetSeq(); s = seq(i) || []; rail.update("filter"); }   // only a filter that hides it goes
   go(i, Math.max(0, s.indexOf(id)));
-  S.back = back;                                       // ⌫ goes back to where you were
+  S.back = back;
+  if (line != null) { const w = wordNow(id), p = w ? shownLines(id, w).ks.indexOf(line) : -1; if (p >= 0) selLine(p); }
+  seeCard(); drawBack(); saveSoon();
+}
+async function goBack() {
+  const b = S.back;
+  if (!b) return;
+  if (b.jump) { if (!await goPlace(b)) { if (S.back === b && !EPS[placeEp(b)]) { S.back = null; drawBack(); } return; } }
+  else go(b.ep, b.wi);
+  S.back = null; drawBack(); saveSoon();
+}
+function drawBack() {
+  let b = S.back;
+  if (b && b.jump && placeEp(b) === S.ep && epReady(S.ep) && placeWord(b, seq(S.ep) || []) === S.wi) b = S.back = null;   // back there on foot
+  const on = !!(b && b.jump && EPS[placeEp(b)]), i = on ? placeEp(b) : -1;
+  setHtml($("back"), on ? `<button class="btn" data-find="back" aria-label="Back to where you were" data-tip="${esc(`Back to where you were (⌫)\n${b.t ? b.t + " · " : ""}${epTitle(i)}`)}">↩ <span class="nt jp">${esc(b.t || epPart(i))}</span> <span class="kc">⌫</span></button><button class="ib" data-find="stay" aria-label="Stay here" data-tip="Stay here">✕</button>` : "");
+  setCls($("back"), "hide", !on);
+}
+function backView() { const b = S.back; return b && b.jump ? Object.assign({}, b, { id: null, i: null }) : undefined; }   // (the view's: a place, no learning fact)
+function restoreBack(b) {
+  if (!b || typeof b !== "object" || !ID_IX.has(b.ep)) return;
+  S.back = { jump: true, ep: b.ep, i: -1, id: null, w: String(b.w || ""), t: String(b.t || ""), wi: Number(b.wi) || 0, end: !!b.end, filter: FILTERS[b.filter] ? b.filter : 0, list: !!b.list };
 }
 
 /* ---- the page's API for the rail (SPEC §1.1b) ---- */
@@ -1959,18 +2175,26 @@ document.addEventListener("click", (e) => {
   if ((el = c("[data-preset]"))) { setSetting("keys", el.dataset.preset); openKeys(); return; }
   if ((el = c("[data-order]"))) { closeLayer(); setOrder(el.dataset.order); return; }
   if ((el = c("[data-filter]"))) { closeLayer(); setFilter(Number(el.dataset.filter)); return; }
-  if ((el = c("[data-ri]"))) { jumpTo(RES[Number(el.dataset.ri)]); return; }
+  if ((el = c("[data-ri]"))) { openFound(RES[Number(el.dataset.ri)]); return; }
+  if ((el = c("[data-find]"))) { const a = el.dataset.find; if (a === "back") goBack(); else if (a === "stay") { S.back = null; drawBack(); saveSoon(); } else closeLayer(); return; }
 });
 $("b-set").onclick = openSettings;
 $("b-keys").onclick = () => openKeys();
 $("b-focus").onclick = () => toggleFocus();
 $("b-list").onclick = () => toggleList();
-$("q").addEventListener("input", (e) => search(e.target.value));
-$("q").addEventListener("focus", () => buildSearch());
+$("q").addEventListener("input", (e) => {              // once the typing rests; a composition still open asks Surasura nothing
+  const v = e.target.value, open = e.isComposing;
+  FN++; clearTimeout(FT);
+  if (!v.trim()) search(""); else FT = setTimeout(() => search(v, !open), FIND_WAIT);
+});
+$("q").addEventListener("compositionend", (e) => { clearTimeout(FT); FT = setTimeout(() => search(e.target.value), FIND_WAIT); });
+$("q").addEventListener("focus", () => { buildSearch(); if (F && RES.length) $("res").classList.remove("hide"); });
+document.addEventListener("pointerdown", (e) => { if (F && !layerOpen() && !(e.target.closest && e.target.closest(".sw"))) $("res").classList.add("hide"); });   // a press on the page: the results step aside, the word typed stays
 $("stage").addEventListener("scroll", () => { if (S.list) requestAnimationFrame(listScrolled); }, { passive: true });
 function toggleMeaning() { S.open.meaning = !S.open.meaning; drawDesk(); saveSoon(); }
 function toggleFocus(on) { S.focus = on == null ? !S.focus : on; document.body.classList.toggle("focus", S.focus); $("b-focus").classList.toggle("on", S.focus); saveSoon(); }
-function toggleList() { S.list = !S.list; $("b-list").classList.toggle("on", S.list); $("b-list").dataset.tip = S.list ? "Word view: one word at a time" : "List view: the episode's words as cards"; drawWord(); saveSoon(); }
+function showList(on) { S.list = on; $("b-list").classList.toggle("on", S.list); $("b-list").dataset.tip = S.list ? "Word view: one word at a time" : "List view: the episode's words as cards"; }
+function toggleList() { showList(!S.list); drawWord(); saveSoon(); }
 document.addEventListener("keydown", (e) => {
   if (e.isComposing || e.keyCode === 229) return;     // the IME's own Enter / Esc: never the page's (J-FIX 2)
   if (e.ctrlKey && !e.metaKey && !e.altKey && e.key in MSZ_KEYS && onMeaningCard()) { e.preventDefault(); meaningSize(MSZ_KEYS[e.key]); return; }
@@ -1979,9 +2203,9 @@ document.addEventListener("keydown", (e) => {
   if (ARM) { e.preventDefault(); if (e.key !== "Escape" && e.key.length === 1 && !e.shiftKey) { const a = ARM; ARM = null; bindKey(a, e.key.toLowerCase()); openKeys(); } else { ARM = null; openKeys(); } return; }
   if (inField) {
     if (e.target.id === "q") {
-      if (e.key === "Escape") { e.target.value = ""; $("res").classList.add("hide"); e.target.blur(); }
-      else if (e.key === "Enter" && RES.length) jumpTo(RES[RESI]);
-      else if (e.key === "ArrowDown" || e.key === "ArrowUp") { RESI = Math.max(0, Math.min(RES.length - 1, RESI + (e.key === "ArrowDown" ? 1 : -1))); for (const r of document.querySelectorAll(".res .ri")) r.classList.toggle("on", Number(r.dataset.ri) === RESI); e.preventDefault(); }
+      if (e.key === "Escape") { e.target.value = ""; search(""); e.target.blur(); }
+      else if (e.key === "Enter") enterFound();
+      else if (e.key === "ArrowDown" || e.key === "ArrowUp") { moveFound(e.key === "ArrowDown" ? 1 : -1); e.preventDefault(); }
     }
     return;
   }
@@ -2001,7 +2225,7 @@ document.addEventListener("keydown", (e) => {
     case "PageUp": e.preventDefault(); epStep(-1); break;
     case "/": e.preventDefault(); $("q").focus(); break;
     case "?": openKeys(); break;
-    case "Backspace": if (S.back) { const b = S.back; S.back = null; go(b.ep, b.wi); S.back = null; } break;
+    case "Backspace": goBack(); break;
   }
 });
 function listMove(d) {
@@ -2091,6 +2315,7 @@ function restoreView() {
   if (v) { S.wi = fresh ? 0 : v.wi || 0; S.filter = v.filter || 0; S.open = v.open || {}; S.list = !!v.list; S.focus = !!v.focus; }
   const seen = v && Array.isArray(v.seen) && v.seen[0] === String(HEAD.stamp) && Array.isArray(v.seen[1]) ? v.seen[1] : [];   // a newer render: dropped
   for (const k of seen) if (typeof k === "string") STEPPED.add(k);
+  restoreBack(v && v.back);
 }
 /* ▶'s banner (SCOPE): the title, where it stands, and 🃏 (the door's `study/cards`: Send when not in, then first in
    NOW), shown once hello lists its route. Words PROVISIONAL */
@@ -2193,7 +2418,7 @@ function afterFirstWord() {
 window.__J = { S, page, rail: () => rail, TIMES, D, HS, MARK, MWAIT, PRE, PN, PNWAIT, STEPPED, SHOWN_NEW, isNew, newCount, FLAGGED, ASKS, setAsks, readSwaps, ASK_POLL_MS, BUSY_RETRY_MS, QUEUE: () => QUEUE, SET, SET_WAIT, SETTINGS, KEYS: () => KEYS, ACTIONS, PRESETS,
   RC, go, step, walk, walkNext, epStep, markWord, pickLine, selLine, srcOf, shownLines, drawPart, drawDesk, redrawMarks, prestudied, setSetting, setFilter, setOrder, toggleFocus, toggleList, search, jumpTo, hello, readState, flushQueue, drawWord,
   openSettings, openKeys, openFlag, flagLine, closeLayer, doAction, curWordId, wordNow, seq, loadEp, epReady, blob, blobNow, kanjiTip, lineId, lineItem, stoneSvg, setDoor, mediaUrl,
-  CHUNKS, SIDX, buildSearch, tipText, nextEp, listScrolled, D14_MS, get SWAP_SHOWN() { return SWAP_SHOWN; }, get OUTSIDE() { return OUTSIDE; }, MSIZES, msize, meaningSize, toggleMeaning };
+  CHUNKS, SIDX, SLN, buildSearch, findLines, goBack, placeNow, goPlace, restoreBack, backView, FOUND: () => ({ F, RES, RESI }), tipText, nextEp, listScrolled, D14_MS, get SWAP_SHOWN() { return SWAP_SHOWN; }, get OUTSIDE() { return OUTSIDE; }, MSIZES, msize, meaningSize, toggleMeaning };
 start();
 </script>
 </body>

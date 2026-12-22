@@ -67,6 +67,7 @@ import threading
 import time
 
 from app import no_subs, settings_manager, sources, tracks
+from app.services import window_idle
 from app.services.automation import Worker
 
 
@@ -216,16 +217,19 @@ class SourceLooks:
         self._make_watch = watch
         self._kind = kind
         self._quiet = sources.SETTLE_S + AGAIN_S if quiet is None else quiet   # a watch's look, after its last report
-        self._worker = Worker(f"window-sources-{language}")
-        self._tracks = Worker(f"window-tracks-{language}")   # Michi-ST: the waiting videos' tracks (`_ask_tracks`)
+        self._worker = Worker(f"window-sources-{language}", tier=window_idle.T2)
+        self._tracks = Worker(f"window-tracks-{language}", tier=window_idle.T2)   # Michi-ST: the waiting videos' tracks (`_ask_tracks`)
         self._tracking = False                        # a fill queued or running
         self._tracks_again = False                    # asked meanwhile: one more after it
-        self._hato = Worker(f"window-hato-{language}")       # Minato-SM: hato's runs (`_ask_hato`), never the tracks'
+        self._hato = Worker(f"window-hato-{language}", tier=window_idle.T2)       # Minato-SM: hato's runs (`_ask_hato`), never the tracks'
         # Kura-NA: the asks that read the store alone (`skippable`, `skip_refused`, `folders`) — never in line behind a
         # look, which may hang on a share that doesn't answer (its own store handle: one per thread)
-        self._asks = Worker(f"window-sources-asks-{language}")
+        self._asks = Worker(f"window-sources-asks-{language}", tier=window_idle.T2)
         self._finding = False                         # a hato run queued or running
         self._find_again = False                      # asked meanwhile: one more after it
+        self._find_later = False                      # SUBS-ASK: a run is owed: a fill's end hands over, or one that
+        #                                               couldn't be (another library's, an Undo's stop: the next tick's)
+        self._owed = False                            # SUBS-ASK: a scan took videos in (or may have): a fill is owed
         self._lock = threading.Lock()
         self._closing = threading.Event()             # the window closes: a look under way stops between files
         self._last = None                             # when the cadence's last look began (`sources.due`'s `last`)
@@ -248,6 +252,7 @@ class SourceLooks:
         self._moved = 0                               # row 55 IK-1: files a look moved, since the last summary
         self._reset_told = False                      # a fresh library a kill left unfinished: said once a run (LF-11)
         self.looks = 0                                # looks run (tests)
+        no_subs.open_round(language)                  # SUBS-ASK: what an earlier run didn't finish is looked for
 
     # --- the window's side (its thread; each returns at once) ---------------------------------------------------- #
     def asked(self, focused=False, refreshed=False, shown=True, now=None):
@@ -255,6 +260,10 @@ class SourceLooks:
         `sources.due` says so; a look of the folders a watch reported while it was behind, on its focus. -> True when a
         look was queued."""
         now = self._clock() if now is None else now
+        if no_subs.overdue(self.language):            # SUBS-ASK: a finder stuck is never waited for (on the asks'
+            self._asks.put(self._settle, True)        # ... worker: the stuck one may hold any other)
+        elif self._find_later:
+            self._ask_hato()
         with self._lock:
             if self._closing.is_set():
                 return False
@@ -449,6 +458,7 @@ class SourceLooks:
         left never paints over the one open)."""
         self._closing.set()
         self.on_result = self.on_progress = self.on_ended = _nothing
+        no_subs.drop_round(self.language)
         with self._lock:
             watches, self._watches = list(self._watches.values()), {}
         self._wake.set()
@@ -521,7 +531,7 @@ class SourceLooks:
     def _look(self, full, roots):
         """(The worker.) Each source being read (`roots`: those alone) looked at once, then the window told — its
         summary, and whatever happened, that the look ended (`on_ended`: a press waiting on it ends with it)."""
-        told, why = False, None
+        told, why, asked = False, None, False
         try:
             store = self._store()
             if store is None:
@@ -545,6 +555,7 @@ class SourceLooks:
                 from app import library_store as ls
                 totals["unfinished_reset"] = ls.unfinished_reset(store.user_files_dir, told=True)
             told = self._publish(store, totals)
+            asked = True
             self._ask_tracks()
         except Exception as e:                        # a look that failed waits for the next: never the window's fault
             print(f"Sources: the look stopped: {e!r}")
@@ -560,6 +571,44 @@ class SourceLooks:
                 again, self._again = self._again, None
                 if again is not None and not self._closing.is_set():
                     self._queue(*again)
+                if not asked:
+                    self._owed = False                # (no fill comes of this look: what waits is asked about)
+            if not asked:
+                self._settle_soon()
+
+    def _settle_soon(self):
+        if not self._closing.is_set():
+            self._asks.put(self._settle)
+
+    def _settle(self, stuck=False):
+        """SUBS-ASK: the finders' round ended (`no_subs.settle`) when nothing is left of it — no look, no fill, no hato
+        run queued or running, no scan whose fill is owed: from then *Needs you* asks for what is still missing.
+        `stuck`: ended whatever still runs. The videos are listed before the check: one taken in after is a later
+        round's."""
+        try:
+            store = None if self._closing.is_set() or not stuck and self._finders_left() else self._store()
+            if store is None:
+                return
+            number = None if stuck else no_subs.round_number(self.language)
+            rels = [rel for _i, rel, _r in store.waiting_tracks()]
+            if self._closing.is_set() or not stuck and self._finders_left():
+                return
+            no_subs.settle(store, self.language, rels, number, stuck)
+        except Exception as e:                        # the next round's end, or `overdue`, says it
+            print(f"Sources: the look for subtitles wasn't ended: {e!r}")
+
+    def _finders_left(self):
+        with self._lock:
+            return self._owed or self._running or self._tracking or self._finding or self._find_later
+
+    def looked_for_again(self):
+        """SUBS-ASK: the yes to hato was just given: the waiting videos say they are looked for at once, and nothing asks
+        about them until this round ends."""
+        def again():
+            store = self._store()
+            if store is not None:
+                no_subs.look_again(store, self.language)
+        return self._asks.put(again) if not self._closing.is_set() else False
 
     def _ask_tracks(self):
         """Michi-ST: the waiting videos' subtitle tracks filled (`tracks.fill`) on their own worker, one fill at a time."""
@@ -570,6 +619,7 @@ class SourceLooks:
                 self._tracks_again = True
                 return
             self._tracking = True
+            self._owed = False
         if not self._tracks.put(self._fill_tracks):
             with self._lock:
                 self._tracking = False
@@ -598,10 +648,14 @@ class SourceLooks:
             with self._lock:
                 self._tracking = False
                 again, self._tracks_again = self._tracks_again, False
+                self._owed = self._owed or again      # SUBS-ASK: no moment between a finder's end and the next one's
+                self._find_later = self._find_later or hato       # ... start looks like the round's end
             if again:
                 self._ask_tracks()
             if hato:
                 self._ask_hato()                      # (after the flag: a fill asked meanwhile holds hato back)
+            elif not again:
+                self._settle_soon()                   # SUBS-ASK: a fill that failed: hato isn't asked, nothing waits
 
     def _ask_hato(self):
         """Minato-SM: hato's run for the videos still waiting (`no_subs.find`) on a worker of its own, one at a time —
@@ -612,6 +666,7 @@ class SourceLooks:
         with self._lock:
             if self._closing.is_set():
                 return
+            self._find_later = False
             if self._finding:
                 self._find_again = True
                 return
@@ -632,6 +687,8 @@ class SourceLooks:
                 self._finds_held.clear()          # (FINISHED-VIDEOS E8: a hold stops the run under way, not this one)
                 found = no_subs.find(store, self.language, settings, away=away,
                                      stop=lambda: self._closing.is_set() or self._finds_held.is_set())
+                # SUBS-ASK: another library's run, or an Undo's stop: asked again at the window's next tick
+                self._find_later = bool(found.get("busy")) or self._finds_held.is_set()
                 if found.get("asked") or found.get("failed"):
                     print(f"Sources: hato looked for subtitles: { {k: v for k, v in found.items() if k != 'roots'} }")
                 for root in (found.get("roots") or {}) if not self._closing.is_set() else ():
@@ -642,8 +699,11 @@ class SourceLooks:
             with self._lock:
                 self._finding = False
                 again, self._find_again = self._find_again, False
+                self._find_later = self._find_later or again
             if again:
                 self._ask_hato()
+            else:
+                self._settle()                        # SUBS-ASK: the round's end, unless a folder's look comes of it
 
     def _fill_first(self):
         """(hato's worker.) A fill is queued or running (its end asks hato again), or the window closes."""
@@ -652,6 +712,10 @@ class SourceLooks:
 
     def _scan(self, store, row, full=False, first=False, progress=None, stop=None, book=None):
         path = row["path"]
+        with self._lock:
+            self._owed = True                         # SUBS-ASK: first, so the round opened next can't end under it
+        if not self._closing.is_set():
+            no_subs.open_round(self.language)         # ... before the first video is taken in
         with self._lock:
             kept = self._meant.get(row["id"])
             if kept is not None and self._clock() - kept[1] > MEANT_S:
@@ -752,6 +816,17 @@ class SourceLooks:
         if answer["waiting"] and not answer["stopped"]:
             self._ask_tracks()                           # FINISHED-VIDEOS: its waiting videos' fill, then hato, now
             #                                              (any add's: the same single-flight asker a look ends with)
+        else:
+            self._scanned(0)
+
+    def _scanned(self, waiting):
+        """SUBS-ASK: a press's scan ended: the videos it took in go to the finders now, or none is owed anything."""
+        if waiting:
+            self._ask_tracks()
+            return
+        with self._lock:
+            self._owed = False
+        self._settle_soon()
 
     def _take_back(self, store, change):
         """FINISHED-VIDEOS E8 / F9 / F11: a finished folder's read taken back by its own look, before it answers (its
@@ -847,6 +922,7 @@ class SourceLooks:
         then(answer)
         if store is not None:
             self._publish(store, {})
+        self._scanned((answer["result"] or {}).get("waiting"))
 
     def _fresh(self, then, folders, progress, stop, scanned):
         answer = {"done": False, "refused": None, "failed": None, "backup": None, "known": None,
@@ -914,6 +990,7 @@ class SourceLooks:
                     print(f"Sources: the fresh library's read wasn't shown: {e!r}")
         self._watch_again(store)
         self._publish(store, totals)
+        self._scanned(totals["waiting"])
 
     def _change_folders(self, store, folders):
         """*Change folders…*'s changes, in the store after the reset's commit: every folder added, then every skip (it
@@ -984,6 +1061,7 @@ class SourceLooks:
                 print(f"Sources: the look after a Put back stopped: {e!r}")
         self._watch_again(store)
         self._publish(store, totals)
+        self._scanned(totals["waiting"])
 
     def _watch_again(self, store):
         """After Sort again or Put back (done or not): the watches followed again (`_drop_watches` closed them)."""

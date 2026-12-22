@@ -97,6 +97,15 @@ def _by_word(chosen):
     ("そうだね", False, False),                      # a sentence-final particle
     ("明日また来よう", False, False),                # volitional
     ("早く座れ", False, False),                      # imperative
+    ("ツェダカの鍛冶職人を引き抜け", False, False),  # read as 引き抜ける's 連用形, spelled as an order: it ends…
+    ("早く中身を見せ", False, False),
+    ("いい子になれ", False, False),
+    ("俺に続け", False, False),
+    ("大人たちにそう言われ", True, True),            # …れ is an order only in the classical language: runs on
+    ("朝ごはんを食べ", True, True),                  # no order is spelled so
+    ("街の人々を守り続け", True, True),              # 続ける after a stem: its order is 続けろ
+    ("人は歳をとるにつれ", True, True),
+    ("弟も含め", True, True),
     ("ほら", False, False),                          # an interjection
     ("田中さん", False, False),                      # a name
     ("それで➡", True, True),                         # an arrow

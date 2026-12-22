@@ -4470,8 +4470,8 @@ class ShellWindow(QMainWindow):
         words = tip = ""
         if key is not None:
             words, tip = strings.BAR_ANKI[key], strings.BAR_ANKI_TIP[key]
-            if key == "synced" and state.added:
-                tip = strings.BAR_ANKI_TIP["synced-added"].format(n=state.added)
+            if key == "synced" and getattr(state, "moved", None):
+                tip = strings.BAR_ANKI_TIP["synced-moved"].format(moved=strings.moved_words(state.moved))
             elif key == "failed":
                 tip = tip.format(message=state.message or "")
         # W3.1a: the emerald, lit while Anki answers, dark when closed / failed / off — the words say which, in its

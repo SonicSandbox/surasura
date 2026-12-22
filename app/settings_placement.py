@@ -128,7 +128,8 @@ PLACED = {
     "enable_junban": "neither", "junban_auto_actions": "neither", "junban_auto_backfill": "neither",
     "junban_auto_reorder": "neither", "junban_backfill_cards": "neither", "junban_backfill_deck": "neither",
     "junban_backfill_fields": "neither", "junban_backfill_fills": "neither", "junban_backfill_note_languages": "neither",
-    "junban_backfill_replace": "neither", "junban_chunk_size": "neither", "junban_deck": "neither",
+    "junban_backfill_replace": "neither", "junban_sentence_pitch": "neither",
+    "junban_chunk_size": "neither", "junban_deck": "neither",
     "junban_frequency_field": "neither", "junban_later_flag": "neither", "junban_later_suspend": "neither",
     "junban_own_tag": "neither", "junban_order_all": "neither",      # P1.4-1: Junban reads them, no run does
     "junban_later_tag": "neither", "junban_only_markers": "neither", "junban_order": "neither",

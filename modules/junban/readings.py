@@ -202,9 +202,18 @@ def phrase_category(word, reading, tagger):
     accent, kana, why = _first_word(nodes, word, reading)
     if why or not accent:
         return ""
-    first, morae = int(accent.split(",")[0]), len(_MORA.findall(hiragana(kana)))
-    if first == 0:
+    return pattern(int(accent.split(",")[0]), morae(kana))
+
+
+def morae(kana):
+    """The morae of a kana reading: a small ゃゅょ joins the kana before it; ー, っ and ん count."""
+    return len(_MORA.findall(hiragana(kana)))
+
+
+def pattern(accent, count):
+    """An accent's pattern in a word of `count` morae: heiban, atamadaka, nakadaka or odaka."""
+    if accent == 0:
         return "heiban"
-    if first == 1:
+    if accent == 1:
         return "atamadaka"
-    return "odaka" if first >= morae else "nakadaka"
+    return "odaka" if accent >= count else "nakadaka"

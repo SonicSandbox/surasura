@@ -165,7 +165,7 @@ def details(preview):
             continue
         reasons = backfill.skipped(counts)
         if len(by_fill) > 1:
-            done = counts.get("fill", 0) + counts.get("replace", 0)
+            done = sum(counts.get(action, 0) for action in backfill.WRITES)
             skipped = S.BF_DETAILS_SKIPPED.format(n=f"{sum(n for _l, n in reasons):,}") if reasons else ""
             lines.append((fill.label, S.BF_DETAILS_FILL.format(n=f"{done:,}") + skipped, ""))
         if counts.get("replace"):
@@ -199,11 +199,11 @@ def preview_rows(result, cap=MAX_PREVIEW_ROWS):
     """`_show_preview`'s rows: the ones that write first, each `(word, fill label, result, what goes in, writes)`, at
     most `cap` — and how many more there are (inv defect 2: the table is the confirmation, so it says so). -> (rows,
     more)."""
-    rows = sorted(result.get("rows") or [], key=lambda r: (r[3] not in ("fill", "replace"), r[3], r[1]))
+    rows = sorted(result.get("rows") or [], key=lambda r: (r[3] not in backfill.WRITES, r[3], r[1]))
     labels = {fill.key: fill.label for fill in backfill.FILLS}
     shown = []
     for _note_id, word, _field, action, value, fill_key in rows[:cap]:
-        writing = action in ("fill", "replace")
+        writing = action in backfill.WRITES
         shown.append((word, labels.get(fill_key, fill_key), backfill.reason(action),
                       lines_of(value) if writing else "", writing))
     return shown, max(0, len(rows) - cap)

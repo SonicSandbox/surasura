@@ -123,3 +123,17 @@ def test_an_odd_one_word_row_is_counted_never_copied(root, tmp_path, row):
     files = _zip(tmp_path, root)
     assert json.loads(files["anki-miner/3b-77/3b-77-1/result-1.json"])["words"] == "1 left out"
     assert SENTENCE not in b"".join(files.values()).decode("utf-8", "replace")
+
+
+def test_what_the_ai_voice_was_heard_to_say_and_its_cards_words_never_go_in_the_ledger(root, tmp_path):
+    # why (VOICE-CHECK): Card sound keeps why a card is silent, with what was heard of its sentence, for the window
+    # alone; its counts still go
+    from app.connect import card_sound as cs
+    with book.Ledger() as led:
+        cs._note_why(led, "ja", {"ai_report": {"unheard": [7], "heard": {7: SENTENCE}}})
+        cs._put_meta(led, cs.SHOWN + "ja", [{"note": 7, "word": "約束", "why": cs.MISREAD, "heard": SENTENCE}])
+        cs._put_meta(led, cs.COUNT + "ja", {"cards": 1, "ai": 1})
+    raw = next(b for n, b in _zip(tmp_path, root).items() if n.endswith("connect/ledger.json"))
+    meta = json.loads(raw)["meta"]
+    assert cs.COUNT + "ja" in meta and not [k for k in meta if k.startswith(cs.WHYS)]
+    assert SENTENCE not in raw.decode("utf-8") and "約束" not in raw.decode("utf-8")

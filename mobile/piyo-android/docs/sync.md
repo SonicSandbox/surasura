@@ -125,7 +125,8 @@ Sync runs only when the learner presses it, never during a round, and never in t
 ## What Piyo keeps
 
 `link.json` in the app's own storage, never in a backup: the address, the port, the pin, the token and the PC's name. Unlinking
-deletes it. The pairing code is never kept.
+deletes it. The pairing code is never kept: only a hash of the last link (`seen_link`, in no backup either), since
+Android hands the app the same link again when it starts afresh. One that was used, or is older than its code, isn't asked about.
 
 ## Optional, later
 

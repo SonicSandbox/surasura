@@ -3,4 +3,5 @@
 <full-backup-content>
     <exclude domain="file" path="tutor/" />
     <exclude domain="file" path="link.json" />
+    <exclude domain="file" path="seen_link" />
 </full-backup-content>

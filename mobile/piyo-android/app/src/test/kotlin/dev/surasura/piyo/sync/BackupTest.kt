@@ -10,7 +10,7 @@ class BackupTest {
     fun theLinkAndTheKeyAreInNoBackupOrTransfer() {
         for ((file, blocks) in mapOf("backup_rules" to 1, "data_extraction_rules" to 2)) {
             val rules = File("src/main/res/xml/$file.xml").readText()
-            for (path in listOf("tutor/", "link.json"))
+            for (path in listOf("tutor/", "link.json", "seen_link"))
                 assertEquals("$file $path", blocks, Regex("<exclude domain=\"file\" path=\"$path\" />").findAll(rules).count())
         }
     }

@@ -87,7 +87,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) openFrom(intent)
+        if (savedInstanceState == null) openFrom(intent, starting = true)
         setContent {
             PiyoTheme {
                 val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -155,7 +155,7 @@ class MainActivity : ComponentActivity() {
                     }
                     if (model.linking) {
                         BackHandler { model.linking = false }
-                        LinkTyping(model::offerLink) { model.linking = false }
+                        LinkTyping({ model.offerLink(it) }) { model.linking = false }
                     }
                     model.offered?.let {
                         BackHandler { model.refuseLink() }
@@ -315,10 +315,10 @@ class MainActivity : ComponentActivity() {
     }
 
     /** A pack handed over by "Open with" or a share. */
-    private fun openFrom(intent: Intent?) {
+    private fun openFrom(intent: Intent?, starting: Boolean = false) {
         // A piyo-link: string from the camera's QR reader: the app asks before linking.
         if (intent?.action == Intent.ACTION_VIEW && intent.data?.scheme == "piyo-link") {
-            intent.dataString?.let(model::offerLink)
+            intent.dataString?.let { model.offerLink(it, starting) }
             return
         }
         val uri: Uri? = when (intent?.action) {

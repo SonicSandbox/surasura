@@ -43,6 +43,7 @@ import dev.surasura.piyo.sync.Live
 import dev.surasura.piyo.sync.LiveTurn
 import dev.surasura.piyo.sync.LiveVoices
 import dev.surasura.piyo.sync.LinkStore
+import dev.surasura.piyo.sync.SeenLink
 import dev.surasura.piyo.sync.Linked
 import dev.surasura.piyo.sync.Prepare
 import dev.surasura.piyo.sync.SyncClient
@@ -115,6 +116,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var delayed: Job? = null
 
     private val links = LinkStore(File(files, "link.json"))
+    private val seenLink = SeenLink(File(files, "seen_link"))
     /** The PC this phone is linked to, if any (docs/sync.md). */
     var linked by mutableStateOf<Linked?>(null)
         private set
@@ -396,13 +398,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** A link string, scanned (the camera opens piyo-link:) or typed: asks before linking. */
-    fun offerLink(text: String) {
+    /** A link string, scanned (the camera opens piyo-link:) or typed: asks before linking. [starting]: the
+     *  app was started with it, which Android does again with an old one: a spent link is then left alone. */
+    fun offerLink(text: String, starting: Boolean = false) {
         val info = LinkInfo.parse(text)
         if (info == null) {
             problem = R.string.link_problem to getApplication<Application>().getString(R.string.link_bad)
             return
         }
+        if (seenLink.spent(info, System.currentTimeMillis()) && starting) return
         linking = false
         offered = info
     }
@@ -421,7 +425,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val link = withContext(Dispatchers.IO) {
                     val paired = SyncClient(info.host, info.port, info.pin).pair(info.code, android.os.Build.MODEL ?: "Android")
-                    Linked(info.host, info.port, info.pin, paired.token, paired.pc).also(links::save)
+                    Linked(info.host, info.port, info.pin, paired.token, paired.pc).also(links::save).also { seenLink.used(info) }
                 }
                 linked = link
                 syncing = false

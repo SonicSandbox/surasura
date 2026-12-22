@@ -10,6 +10,15 @@ sealed interface Cheer {
 
 object Cheers {
     val MILESTONES = setOf(3, 5, 8, 12, 20)
+    /** From here on a streak's moment is the big one. */
+    const val BIG = 5
+
+    /** How long a streak's moment is on the screen; the line read after the answer waits for it. */
+    fun wowMs(count: Int): Long = if (count >= BIG) 2100 else 1500
+
+    /** How much higher each right answer in a row sounds, in semitones: up the scale, then it stays. */
+    fun note(streak: Int): Int = SCALE[(streak - 1).coerceIn(0, SCALE.lastIndex)]
+    private val SCALE = listOf(0, 2, 4, 5, 7, 9, 11, 12)
 
     /** The cheer for the answer that led to [view]. */
     fun after(view: RoundPlay.View): Cheer = when {

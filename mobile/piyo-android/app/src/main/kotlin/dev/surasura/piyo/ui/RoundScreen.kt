@@ -102,7 +102,9 @@ private fun RoundBody(now: AppViewModel.Playing, language: String, view: RoundPl
     val onClose = actions.onClose
     val onPlay = actions.onPlay
     val motion = motionOn()
-    Column(Modifier.fillMaxSize().background(PiyoTokens.bg).imePadding()) {
+    val cheering = LocalCheering.current
+    Box(Modifier.fillMaxSize().background(PiyoTokens.bg).imePadding()) {
+    Column(Modifier.fillMaxSize()) {
         Bar {
             val close = stringResource(R.string.close_round)
             Box(
@@ -115,6 +117,8 @@ private fun RoundBody(now: AppViewModel.Playing, language: String, view: RoundPl
             ) { Text("✕", color = PiyoTokens.ink, fontSize = 18.sp) }
             Spacer(Modifier.size(8.dp))
             Text(round.title, color = PiyoTokens.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1)
+            if (!view.finished) StreakFlame(view.streak)
+            Spacer(Modifier.size(12.dp))
             val bonus = now.bonus
             if (bonus != null) BonusStars(bonus.won, bonus.words)
             else Text(
@@ -122,6 +126,7 @@ private fun RoundBody(now: AppViewModel.Playing, language: String, view: RoundPl
                 color = PiyoTokens.inkDim, fontSize = 14.sp,
             )
         }
+        if (!view.finished) RoundLine(view.index + if (view.step == RoundPlay.Step.SHOWN && !view.awaitingMark) 1 else 0, round.items.size)
         if (view.finished && now.bonus != null) return@Column BonusEnd(now.bonus, actions.onAgain, onClose)
         if (view.finished) {
             RoundEnd(view, round.items.size, round.kind == "scene", kept, LocalCheering.current.badges, onClose)
@@ -204,6 +209,8 @@ private fun RoundBody(now: AppViewModel.Playing, language: String, view: RoundPl
             }
         }
     }
+    if (!view.finished) StreakWow(cheering.cheer, cheering.count)
+    }
 }
 
 /** The answer's badge (a spring pop), and on a retry the word to try again. */
@@ -213,7 +220,7 @@ private fun Verdict(play: RoundPlay.View) {
     val cheering = LocalCheering.current
     val cheer = cheering.cheer ?: if (play.step == RoundPlay.Step.SHOWN && play.rightInTheEnd) Cheer.Right else Cheer.Miss
     Row(verticalAlignment = Alignment.CenterVertically) {
-        CheerBadge(cheer, cheering.count)
+        CheerBadge(cheer, cheering.count, if (cheer == Cheer.Miss) 0 else play.streak)
         if (play.step == RoundPlay.Step.RETRY) {
             Spacer(Modifier.size(12.dp))
             Text(stringResource(R.string.try_again), color = PiyoTokens.warn, fontSize = 15.sp)
@@ -221,11 +228,11 @@ private fun Verdict(play: RoundPlay.View) {
     }
 }
 
-/** Shakes once on a miss. */
+/** Shakes once on a miss, swells once on a right answer. */
 @Composable
-private fun Modifier.onMiss(): Modifier {
+private fun Modifier.onAnswer(): Modifier {
     val cheering = LocalCheering.current
-    return shake(cheering.count, cheering.cheer == Cheer.Miss)
+    return shake(cheering.count, cheering.cheer == Cheer.Miss).swell(cheering.count, cheering.cheer != null && cheering.cheer != Cheer.Miss)
 }
 
 @Composable
@@ -262,7 +269,7 @@ private fun Translation(item: Item, play: RoundPlay.View) {
 private fun ChoiceItem(item: Item.Choice, play: RoundPlay.View, onChoose: (Int) -> Unit, onPlay: (String?) -> Unit) {
     val missed = play.chosen.filter { it != item.answer }.toSet()
     val greyed = if (play.step == RoundPlay.Step.RETRY) SecondHint.greyed(item, play.chosen) else null
-    Slab(Modifier.onMiss()) {
+    Slab(Modifier.onAnswer()) {
         Text(item.prompt, color = PiyoTokens.ink, fontSize = 22.sp, lineHeight = 34.sp)
         if (item.promptAudio != null) PiyoButton(stringResource(R.string.replay), { onPlay(item.promptAudio) })
     }
@@ -307,7 +314,7 @@ private fun TypedItem(item: Item, play: RoundPlay.View, language: String, onType
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     when (item) {
-        is Item.Cloze -> Slab {
+        is Item.Cloze -> Slab(Modifier.onAnswer()) {
             if (item.line == Item.BLANK) Text(stringResource(R.string.bonus_recall), color = PiyoTokens.inkDim, fontSize = 16.sp)
             Text(
                 buildAnnotatedString {
@@ -320,7 +327,7 @@ private fun TypedItem(item: Item, play: RoundPlay.View, language: String, onType
             )
             if (shown && item.audio != null) PiyoButton(stringResource(R.string.replay), { onPlay(item.audio) })
         }
-        is Item.Dictation -> Slab {
+        is Item.Dictation -> Slab(Modifier.onAnswer()) {
             PiyoButton(stringResource(R.string.replay), { onPlay(item.audio) }, Modifier.fillMaxWidth())
             if (shown) {
                 Text(item.text, color = PiyoTokens.ink, fontSize = 22.sp, lineHeight = 34.sp)
@@ -339,7 +346,7 @@ private fun TypedItem(item: Item, play: RoundPlay.View, language: String, onType
         val check = { if (Answer.normalise(text).isNotEmpty()) onType(text) }
         Box(
             Modifier
-                .onMiss()
+                .onAnswer()
                 .fillMaxWidth()
                 .background(PiyoTokens.cut, BUTTON_SHAPE)
                 .border(1.dp, PiyoTokens.lineHi, BUTTON_SHAPE)
@@ -494,6 +501,6 @@ private fun RoundEnd(play: RoundPlay.View, items: Int, scene: Boolean, kept: Boo
                 PiyoButton(stringResource(R.string.back_home), onClose, Modifier.fillMaxWidth(), main = true)
             }
         }
-        if (Badge.Perfect in badges) Confetti()
+        if (Badge.Perfect in badges || Badge.SharpEars in badges) Confetti()
     }
 }

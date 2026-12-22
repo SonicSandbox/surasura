@@ -22,6 +22,8 @@ make sound_right 0.6 0.32 "$(note 0 659.25 9)+$(note 0.09 987.77 7)"
 make sound_miss 0.4 0.22 "$(note 0 220 10)"
 # streak: three quick rising notes (C6, E6, G6)
 make sound_streak 0.7 0.26 "$(note 0 1046.5 9)+$(note 0.07 1318.5 9)+$(note 0.14 1568 7)"
+# wow: five or more in a row, a quick run up to a bright ringing chord (G4 C5 E5 G5, then C6 E6 G6)
+make sound_wow 1.9 0.17 "$(note 0 392 9)+$(note 0.07 523.25 9)+$(note 0.14 659.25 9)+$(note 0.21 783.99 9)+$(note 0.32 1046.5 2.6)+$(note 0.34 1318.5 2.6)+$(note 0.36 1568 2.4)+0.5*$(note 0.5 2093 4)"
 # round end: an arpeggio up to C6 with a longer tail
 make sound_round_end 1.4 0.26 "$(note 0 523.25 5)+$(note 0.1 659.25 5)+$(note 0.2 783.99 4.5)+$(note 0.3 1046.5 3.5)"
 

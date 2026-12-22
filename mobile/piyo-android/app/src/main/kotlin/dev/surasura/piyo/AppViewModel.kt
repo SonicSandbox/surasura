@@ -984,7 +984,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val cheered = Cheers.after(shown)
         cheer = cheered
         cheers++
-        if (won) sounds.play(Effect.Bell, minOf(2 * (now.bonus?.won ?: 0), 12)) else sounds.play(cheered)
+        if (won && cheered !is Cheer.Streak) sounds.play(Effect.Bell, minOf(2 * (now.bonus?.won ?: 0), 12)) else sounds.play(cheered, Cheers.note(shown.streak))
         if (now.play.step == RoundPlay.Step.SHOWN) {
             val example = when (val item = now.play.item) {
                 is Item.Choice -> item.exampleAudio
@@ -995,7 +995,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // The line plays once the cheer has rung out.
             delayed?.cancel()
             delayed = viewModelScope.launch {
-                if (sounds.audible) delay(CHEER_MS)
+                if (cheered is Cheer.Streak) delay(Cheers.wowMs(cheered.count)) else if (sounds.audible) delay(CHEER_MS)
                 if (playing === now && now.play.index == shown.index) playAudio(example)
             }
         }

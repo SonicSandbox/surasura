@@ -103,6 +103,16 @@
     <string name="back_home">Back home</string>
     <!-- Cheers and badges: a symbol and a few words each. -->
     <string name="cheer_streak">🔥 %1$d in a row</string>
+    <string name="streak_flame">🔥 %1$d</string>
+    <string name="wow_in_a_row">in a row!</string>
+    <string name="wow_nice">Nice!</string>
+    <string name="wow_on_fire">You\'re on fire!</string>
+    <string name="wow_amazing">Amazing!</string>
+    <string name="wow_unstoppable">Unstoppable!</string>
+    <string name="praise_nice">✓ Nice!</string>
+    <string name="praise_spot_on">✓ Spot on!</string>
+    <string name="praise_perfect">✓ Perfect!</string>
+    <string name="praise_got_it">✓ You got it!</string>
     <string name="badges_earned">Earned</string>
     <string name="badge_perfect">★ Perfect round</string>
     <string name="badge_sharp_ears">♪ Sharp ears</string>

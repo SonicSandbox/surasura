@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import dev.surasura.piyo.R
 import dev.surasura.piyo.play.Badge
 import dev.surasura.piyo.play.Cheer
+import dev.surasura.piyo.play.Cheers
 import kotlinx.coroutines.delay
 
 /** Set to draw every screen as it stands at rest, or in motion, whatever the phone says. */
@@ -78,6 +79,10 @@ fun Buzz(cheer: Cheer?, count: Int) {
             else -> HapticFeedbackConstants.LONG_PRESS
         }
         view.performHapticFeedback(effect)
+        if (cheer is Cheer.Streak) repeat(if (cheer.count >= Cheers.BIG) 4 else 2) {
+            delay(110)
+            view.performHapticFeedback(effect)
+        }
     }
 }
 
@@ -93,12 +98,25 @@ fun Modifier.shake(count: Int, on: Boolean): Modifier {
     return graphicsLayer { translationX = x.value }
 }
 
+/** Swells once each time [count] changes while [on]: a right answer. */
+@Composable
+fun Modifier.swell(count: Int, on: Boolean): Modifier {
+    val by = remember { Animatable(1f) }
+    val motion = motionOn()
+    LaunchedEffect(count) {
+        if (!on || !motion || count == 0) return@LaunchedEffect
+        by.animateTo(1.045f, tween(90))
+        by.animateTo(1f, spring(0.35f, Spring.StiffnessMediumLow))
+    }
+    return graphicsLayer { scaleX = by.value; scaleY = by.value }
+}
+
 /** The answer's badge: pops in with a spring. Right in `ok`, a miss in `warn`, a streak on the iris; always a word. */
 @Composable
-fun CheerBadge(cheer: Cheer, count: Int) {
+fun CheerBadge(cheer: Cheer, count: Int, /** Right first time: with praise, and sparks that grow with the run. */ streak: Int = 0) {
     val motion = motionOn()
     val (text, ring) = when (cheer) {
-        Cheer.Right -> stringResource(R.string.right) to SolidColor(PiyoTokens.ok)
+        Cheer.Right -> stringResource(if (streak > 0) PRAISE[count % PRAISE.size] else R.string.right) to SolidColor(PiyoTokens.ok)
         Cheer.Miss -> stringResource(R.string.not_quite) to SolidColor(PiyoTokens.warn)
         is Cheer.Streak -> stringResource(R.string.cheer_streak, cheer.count) to PiyoTokens.iris
     }
@@ -107,21 +125,25 @@ fun CheerBadge(cheer: Cheer, count: Int) {
         Cheer.Right -> PiyoTokens.ok
         is Cheer.Streak -> PiyoTokens.ink
     }
-    val scale = remember(count) { Animatable(if (motion) 0.6f else 1f) }
+    val scale = remember(count) { Animatable(if (motion) 0.4f else 1f) }
     LaunchedEffect(count) {
         if (motion) scale.animateTo(1f, spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessMediumLow))
     }
-    Box(
-        Modifier
-            .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
-            .clip(PILL)
-            .background(PiyoTokens.raised)
-            .border(1.5.dp, ring, PILL)
-            .padding(horizontal = 14.dp, vertical = 7.dp),
-    ) {
-        Text(text, color = colour, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+    Box(Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value }) {
+        Box(
+            Modifier
+                .clip(PILL)
+                .background(PiyoTokens.raised)
+                .border(2.dp, ring, PILL)
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+        ) {
+            Text(text, color = colour, fontSize = if (cheer == Cheer.Miss) 18.sp else 22.sp, fontWeight = FontWeight.Bold)
+        }
+        if (streak > 0) Burst(count, Modifier.matchParentSize(), count = 14 + 3 * streak.coerceAtMost(8), reach = 2.6f)
     }
 }
+
+private val PRAISE = listOf(R.string.right, R.string.praise_nice, R.string.praise_spot_on, R.string.praise_perfect, R.string.praise_got_it)
 
 /** A finished round's badge, coming in after [delayMs]. */
 @Composable

@@ -52,11 +52,11 @@ object Bonus {
         return listOf(BonusTask(item, pack, star.word, kind))
     }
 
-    /** From easy to hard: tell the word by ear, by its meaning, then write it. Nothing shows it before it is asked for. */
+    /** From easy to hard: tell the word by its line, by its meaning, then write it. Nothing shows it before it is asked for. */
     fun ladder(pack: Pack, word: String, asked: Set<String>, random: Random, decides: Boolean): List<BonusTask> {
         val dictation = dictation(pack, word)
         val write = cloze(pack, word)?.let { "cloze" to it } ?: dictation?.let { "dictation" to it } ?: return emptyList()
-        val items = listOfNotNull(hear(pack, word, asked, random) ?: dictation.takeIf { it != write.second }, mean(pack, word, asked, random), write.second)
+        val items = listOfNotNull(line(pack, word, asked, random) ?: dictation.takeIf { it != write.second }, mean(pack, word, asked, random), write.second)
         return items.mapIndexed { i, item -> BonusTask(item, pack, word, write.first.takeIf { decides && i == items.lastIndex }) }
     }
 
@@ -104,11 +104,11 @@ object Bonus {
             it.copy(line = Item.BLANK, accepted = listOfNotNull(word, Sky.kana(it)), translation = null, labels = NONE)
         }
 
-    /** Its line read aloud, the word left out: which one was it? */
-    private fun hear(pack: Pack, word: String, asked: Set<String>, random: Random): Item.Choice? {
+    /** Its line with the word left out, to be read aloud once it is answered: read before, it would say the word. */
+    private fun line(pack: Pack, word: String, asked: Set<String>, random: Random): Item.Choice? {
         val line = dictation(pack, word)?.takeIf { word in it.text } ?: return null
         val wrong = others(pack, word, asked, random) { it } ?: return null
-        return choice(word, line.text.replace(word, BLANK), line.audio, word, wrong, line.audio, null, line.translation, random)
+        return choice(word, line.text.replace(word, BLANK), null, word, wrong, line.audio, null, line.translation, random)
     }
 
     /** Which word means this? */

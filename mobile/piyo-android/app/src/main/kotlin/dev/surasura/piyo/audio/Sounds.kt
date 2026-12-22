@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.SoundPool
 import dev.surasura.piyo.R
 import dev.surasura.piyo.play.Cheer
+import dev.surasura.piyo.play.Cheers
 import java.io.File
 import kotlin.math.pow
 
@@ -43,6 +44,7 @@ class Sounds(context: Context, private val offFile: File, private val voice: () 
     private val right = pool.load(context, R.raw.sound_right, 1)
     private val miss = pool.load(context, R.raw.sound_miss, 1)
     private val streak = pool.load(context, R.raw.sound_streak, 1)
+    private val wow = pool.load(context, R.raw.sound_wow, 1)
     private val roundEnd = pool.load(context, R.raw.sound_round_end, 1)
 
     private val effects = Effect.entries.associateWith { pool.load(context, it.sound, 1) }
@@ -57,13 +59,12 @@ class Sounds(context: Context, private val offFile: File, private val voice: () 
     /** Whether a sound would play now. */
     val audible: Boolean get() = audible(enabled)
 
-    fun play(cheer: Cheer) = play(
-        when (cheer) {
-            Cheer.Right -> right
-            Cheer.Miss -> miss
-            is Cheer.Streak -> streak
-        },
-    )
+    /** An answer's sound; [note]: a right one, so many semitones up. */
+    fun play(cheer: Cheer, note: Int = 0) = when (cheer) {
+        Cheer.Right -> play(right, note)
+        Cheer.Miss -> play(miss)
+        is Cheer.Streak -> play(if (cheer.count >= Cheers.BIG) wow else streak)
+    }
 
     fun roundEnd() = play(roundEnd)
 
@@ -72,8 +73,8 @@ class Sounds(context: Context, private val offFile: File, private val voice: () 
         if (mayPlay(enabled, voice())) pool.play(effects.getValue(effect), 1f, 1f, 0, 0, rate(note))
     }
 
-    private fun play(id: Int) {
-        if (audible) pool.play(id, 1f, 1f, 1, 0, 1f)
+    private fun play(id: Int, note: Int = 0) {
+        if (audible) pool.play(id, 1f, 1f, 1, 0, rate(note))
     }
 
     fun release() = pool.release()

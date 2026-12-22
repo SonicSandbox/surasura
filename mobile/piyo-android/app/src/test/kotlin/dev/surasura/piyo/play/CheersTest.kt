@@ -30,6 +30,13 @@ class CheersTest {
     }
 
     @Test
+    fun aRunSoundsHigherWithEachAnswerWithinWhatThePhoneCanPlay() {
+        val notes = (0..30).map(Cheers::note)
+        assertEquals(notes.sorted(), notes)
+        assertEquals(0 to 12, notes[1] to notes.last())
+    }
+
+    @Test
     fun aSecondMissIsStillAMissNeverAStreak() {
         val (play, cheers) = play("quiz", listOf(1, 1))
         assertEquals(listOf(Cheer.Miss, Cheer.Miss), cheers)

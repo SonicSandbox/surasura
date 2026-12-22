@@ -55,7 +55,9 @@ class BonusTest {
                     assertEquals(3, at.size)
                     assertTrue("$seed $at", at.zipWithNext().all { (a, b) -> b - a > Bonus.GAP })
                     val (hear, mean, write) = at.map { offer.tasks[it] }
-                    assertEquals("audio/d.mp3", (hear.item as Item.Choice).promptAudio)
+                    // its line is read once it is answered: read before, it would say the word left out
+                    assertNull((hear.item as Item.Choice).promptAudio)
+                    assertEquals("audio/d.mp3", hear.item.exampleAudio)
                     assertEquals("about it", (mean.item as Item.Choice).prompt)
                     assertEquals("cloze", write.kind)
                     for (choice in listOf(hear.item, mean.item)) {

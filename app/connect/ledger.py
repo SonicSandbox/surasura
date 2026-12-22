@@ -1006,15 +1006,15 @@ class Ledger:
     def resort_paid(self, language):
         self.conn.execute("DELETE FROM meta WHERE key = ?", (f"resort_due:{language}",))
 
-    def drop(self, language, item_id, reason, swaps=True):
+    def drop(self, language, item_id, reason, swaps=True, job_id=None):
         """The item's job, if it hasn't started (an item that left the top 20 before mining) -> dropped or not. Once
         mining has started, it finishes (02 §2). `swaps` False: a press's one-word job of the item stays (PRESS-POWER:
-        it names its line, not the top 20)."""
+        it names its line, not the top 20). `job_id`: that one job alone, never the item's other open one."""
         marks = ",".join("?" * (len(BEFORE_MINING) - 1))
         cur = self.conn.execute(f"UPDATE jobs SET state = 'dropped', reason = ?, resume = NULL, updated_at = ? "
                                 f"WHERE language = ? AND item_id = ? AND (state = 'queued' OR (state = 'waiting' AND "
-                                f"(resume IS NULL OR resume IN ({marks})))) AND (? OR kind != ?)",
-                                (reason, _now(), language, item_id) + BEFORE_MINING[1:] + (bool(swaps), SWAP))
+                                f"(resume IS NULL OR resume IN ({marks})))) AND (? OR kind != ?) AND (? IS NULL OR id = ?)",
+                                (reason, _now(), language, item_id) + BEFORE_MINING[1:] + (bool(swaps), SWAP, job_id, job_id))
         if cur.rowcount > 0:                # its troubles went with it (03 §4: fixed by itself, IK P2.5 #3)
             # Kura-AB5 (11-20 report: the card went and came back as the parts left the top 20): a book's question
             # another waiting part still holds stays — `runner._book_orphans` lets it go once none does
@@ -1023,7 +1023,7 @@ class Ledger:
                 "n.fixed_at IS NULL AND EXISTS (SELECT 1 FROM jobs j WHERE j.language = n.language AND "
                 "j.state = 'waiting' AND "
                 "j.item_id != n.item_id AND j.reason = n.say)", (language, item_id, BOOK_AUDIO_NEED))]
-            if not swaps:                   # the press that stays keeps its own question
+            if not swaps or job_id is not None:         # the job that stays keeps its own question
                 held += [r[0] for r in self.conn.execute("SELECT reason FROM jobs WHERE language = ? AND item_id = ? AND "
                                                          "state = 'waiting' AND reason IS NOT NULL", (language, item_id))]
             for row in self.fix(language, item_id=item_id, keep=held):
@@ -1133,7 +1133,7 @@ class Ledger:
         if row is None:
             return None
         if row[0] == ASKED:
-            self.drop(row[1], row[2], "left: ask undone")
+            self.drop(row[1], row[2], "left: ask undone", job_id=job_id)    # (a press beside it stays)
             return "dropped"
         self.conn.execute("UPDATE jobs SET asked_at = NULL, updated_at = ? WHERE id = ?", (_now(), job_id))
         return "cleared"

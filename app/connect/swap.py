@@ -612,7 +612,8 @@ def _take_line(ledger, swap_id):
 
 def take_next(ledger, job):
     """Connect, before a swap's job starts and before its batch: the learner picked another line for the word meanwhile
-    -> True: the job let go (`MOVED_ON`; its episode's troubles with it) and the ask on the new line, in one write.
+    -> True: the job let go (`MOVED_ON`; its own troubles with it, never the episode's own job beside it) and the ask on
+    the new line, in one write.
     False: nothing newer, or its card is being made (`_finish` swaps it after)."""
     from app.connect import ledger as ledger_mod
     ensure(ledger)
@@ -620,7 +621,8 @@ def take_next(ledger, job):
         rows = _rows(ledger, "job_id = ? AND state = ? AND next_line IS NOT NULL", (job["id"], QUEUED))
         if not rows or _making(ledger, job["id"]):
             return False
-        if not ledger.drop(job["language"], job["item_id"], MOVED_ON):      # (a step it stood in when Connect ended)
+        if not ledger.drop(job["language"], job["item_id"], MOVED_ON, job_id=job["id"]):    # (a step it stood in when
+            #                                                                                 Connect ended)
             ledger.set_state(job["id"], ledger_mod.DROPPED, reason=MOVED_ON)
         return _take_line(ledger, rows[-1]["id"])
 

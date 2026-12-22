@@ -622,10 +622,11 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
                 gone.setdefault(_group(r), []).append((r, e))
     # no video: Connect's jobs waiting on their video, by show; Finished's and New arrivals' titles too (UX-FLOW 12: an
     # episode asked for there — Connect drops every other job of theirs — has no other place that asks)
-    novideo, unplaced, beside = {}, [], None
+    novideo, unplaced, beside, waits = {}, [], None, set()
     for job in (connect or {}).get("jobs") or ():
-        if not _waits_on_video(job.get("reason")) or job.get("item") is None:
-            continue
+        if not _waits_on_video(job.get("reason")) or job.get("item") is None or job["item"] in waits:
+            continue                        # (its own job and a press's wait on one video: one episode, PRESS-POWER)
+        waits.add(job["item"])
         hit = by_id.get(job["item"])
         if hit is None:
             if beside is None:

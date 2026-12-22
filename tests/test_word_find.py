@@ -164,9 +164,9 @@ def test_the_picker_is_asked_by_the_reading_the_library_uses(opened, monkeypatch
     asked = []
     monkeypatch.setattr(sentences, "choose", lambda language, keys, **kw: asked.append(keys[0]) or {})
     _library("ja", known=[])
-    for body in ({"q": "引き抜い"}, {"key": ["引き抜く", ""], "w": "引き抜く"}, {"q": "せかい"}):
+    for body in ({"q": "引き抜い"}, {"key": ["引き抜く", ""], "w": "引き抜く"}, {"q": "かのじょ"}):
         _post(opened, "find/lines", lang="ja", **body)
-    assert asked[:2] == [("引き抜く", "ヒキヌク")] * 2 and asked[2][0] == "世界", asked
+    assert asked[:2] == [("引き抜く", "ヒキヌク")] * 2 and asked[2] == ("彼女", "カノジョ"), asked
 
 
 def test_the_lines_are_the_one_pickers(opened, monkeypatch):

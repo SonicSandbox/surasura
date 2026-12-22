@@ -316,7 +316,7 @@ def test_every_line_pressed_in_a_real_subtitle_gives_the_card_the_pages_sentence
     tokens = cues.tokens(read, lang)
     kept = pick.Lines(read, tokens, lang).kept
     pressed = _press_every_line(read, tokens, lang)
-    assert len(pressed) >= 10
+    assert len(pressed) >= 8
     for page, row, _cue in pressed:
         [sent] = runfile.word_requests([row], ["word-from-line"])
         n = next(i for i, c in enumerate(kept) if abs(cues.seconds(read[c].start) - sent["line_start"]) < 0.001
@@ -324,7 +324,8 @@ def test_every_line_pressed_in_a_real_subtitle_gives_the_card_the_pages_sentence
         before, after = sent["line_expansion"]
         held = kept[n - before:n + after + 1]
         assert set(held) == {t.cue for t in tokens if t.sentence is page or t.cue == kept[n]}, (page, held)
-        assert sentences.norm_line(page) in sentences.norm_line("".join(read[c].text for c in held)), page
+        card = "".join(read[c].text for c in held).replace("→", "")     # (a caption's own arrow, which the page leaves out)
+        assert sentences.norm_line(page) in sentences.norm_line(card), page
 
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])

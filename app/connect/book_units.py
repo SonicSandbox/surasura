@@ -130,6 +130,7 @@ class Units:
 
     def __init__(self, paragraphs, language, cuts=True):
         self.language, self.cuts = language, cuts
+        self._read = {}                     # a unit -> `_unit`'s reading of it (a long speech is asked for each sentence)
         self.texts = [s for p in paragraphs for s in split(p, _OPEN[language], _CLOSE[language])]
         folded = [_fold(text, _readings(text, language))[0] for text in self.texts]
         self._joined, self._starts, at = "\0".join(folded), [], 0
@@ -145,23 +146,28 @@ class Units:
         if at < 0:
             return None
         k = bisect.bisect_right(self._starts, at) - 1
-        text = self.texts[k]
-        places, at = _fold(text, _readings(text, self.language))[1], at - self._starts[k]
+        text, at = self.texts[k], at - self._starts[k]
+        places, starts, ends = self._unit(k)
         lo, hi = places[at], places[at + len(want) - 1] + 1
         named = text[lo:hi]
-        if (lo, hi) == (0, len(text)) or (self.cuts and text.find(named) == lo and self._whole(text, lo, hi)):
+        if (lo, hi) == (0, len(text)) or (self.cuts and text.find(named) == lo and lo in starts and hi in ends):
             return Card(named, 0, 0, len(named))
         return Card(named, letters(text[:lo]), letters(text[hi:]), len(text))
 
-    def _whole(self, text, lo, hi):
-        """Is `text[lo:hi]` whole sentences of its unit, brackets aside — the only piece Anki Miner cuts out?"""
+    def _unit(self, k):
+        """Unit `k` read once -> (each folded letter's place in it, the places its sentences start at, ... end at),
+        brackets aside: whole sentences are the only piece Anki Miner cuts out."""
+        if k in self._read:
+            return self._read[k]
+        text = self.texts[k]
         opens, closes, starts, ends, at = _OPEN[self.language], _CLOSE[self.language], set(), set(), 0
         for sentence in split(text):
             start = text.index(sentence, at)
             at = start + len(sentence)
             starts |= {start, at - len(sentence.lstrip(opens))}
             ends |= {at, start + len(sentence.rstrip(closes))}
-        return lo in starts and hi in ends
+        self._read[k] = (_fold(text, _readings(text, self.language))[1], starts, ends)
+        return self._read[k]
 
     def fits(self, lines):
         """Are these the units of the text `lines` come from (half of a sample found, or more)?"""

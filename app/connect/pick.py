@@ -216,7 +216,7 @@ class Lines:
         forward, into its main clause (ですから, ましたから end; a reason is never pulled in from before). It ends at
         。？！…, a closing bracket or ＞, a sentence-final particle, a plain / polite / imperative / volitional form,
         a noun or a name, an interjection, a 連用形 or 仮定形 spelled as an order too (`_also_order`: 引き抜け), and at
-        けど けれど し もん もの って か の. のに runs on (PROVISIONAL): UniDic reads it as の + に."""
+        けど けれど し もん もの って か の. 守り続け (`_goes_on`) runs on. のに runs on (PROVISIONAL): UniDic reads it as の + に."""
         text = (self.cues[at].text or "").rstrip()
         if not text or finished(text) or text[-1] in _CLOSERS:
             return False

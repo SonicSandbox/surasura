@@ -1460,7 +1460,7 @@ def _finish(ledger, language, row, out, state_of=None, anki=None):
                        (language, row["word"], ASKED, WAITS, row["id"])):
             if pressed(r) and r["line_id"] != row.get("line_id"):
                 if _same_word(r, row) and row.get("kind") != IN_PLACE:      # its line is still to come: this card's ⇄ now
-                    _set(ledger, r["id"], old_note=note, by=BY_JOURNEY, avoid=None)
+                    _set(ledger, r["id"], state=ASKED, why=None, old_note=note, by=BY_JOURNEY, avoid=None)
                 continue
             if row.get("kind") == IN_PLACE and r.get("old_note") != row.get("old_note"):
                 continue                    # an in-place card is its own old card's: never another card's swap

@@ -35,7 +35,7 @@ ACTIONABLE = ("permission", "grant", "missing", "update", "stopped answering")
 _BACKUP_RE = re.compile(r"KnownWord\.(\d{8}-\d{6})(?:-\d+)?\.json$")
 
 Probe = namedtuple("Probe", "report decks preselected counts models sentences", defaults=((),))
-Known = namedtuple("Known", "total last_sync last_added backup backlog")
+Known = namedtuple("Known", "total last_sync moved backup backlog")     # `moved`: `anki_sync.moved_since_sync`
 RestorePoint = namedtuple("RestorePoint", "name when now then")
 
 
@@ -183,7 +183,8 @@ def read_scope(url, decks, suspended, chosen=(), language="ja"):
 def known_view(language):
     """(A worker.) The known-words total, the last sync, whether a backup can be put back, the backlog -> Known."""
     state = anki_sync.load_state(language)
-    return Known(anki_sync.count_known(language), state.get("last_sync"), int(state.get("last_added") or 0),
+    total = anki_sync.count_known(language)
+    return Known(total, state.get("last_sync"), anki_sync.moved_since_sync(language, total, state),
                  state.get("last_backup") or None, anki_sync.count_backlog(language))
 
 
@@ -216,7 +217,7 @@ def result_view(result):
                             "ignored": result.dropped_ignored}
     if result.mode == "restore":
         return "restored", {"total": result.total_known}
-    return "synced", {"added": result.added, "scanned": result.scanned, "full": result.mode == "full"}
+    return "synced", {"moved": result.moved, "scanned": result.scanned, "full": result.mode == "full"}
 
 
 def backup_time(name):

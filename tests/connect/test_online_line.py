@@ -527,3 +527,60 @@ def test_a_second_word_pressed_on_the_title_keeps_its_video_for_its_turn(steps, 
     swap._set(ledger, asked["id"], state=swap.DROPPED)
     runner._drop_online(steps, job, ledger)
     assert not os.path.exists(got[0])
+
+
+# --------------------------------------------------------------------------- #
+# Beside the other changes of the same days
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_sentence_clicked_after_a_press_still_says_why_the_card_waits(ledger, opened, lang):     # noqa: F811
+    # why: the ask moves to the sentence clicked, and its reason went with the old line: the mark promised a card within
+    # 2 minutes while the title's download was still switched off
+    item, said = _title(lang)
+    first, other = [(t, s) for t, s in said if CASES[lang][0][:1] in t][:2]
+    assert _press(opened, lang, "card/make", item, *first).get("ok")
+    [before] = door_routes.swaps_state(lang, None, None)
+    assert online.NOT_TICKED in before["why"]
+    got = _press(opened, lang, "line/choose", item, *other)
+    assert got.get("ok") and got["moved"]
+    [row] = swap._rows(ledger, "1 = 1")
+    assert (row["state"], row["line"]) == (swap.ASKED, other[0])
+    [after] = door_routes.swaps_state(lang, None, None)
+    assert after["why"] == before["why"]
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_titles_line_swapped_onto_a_made_card_counts_at_its_next_review(ledger, opened, lang, tmp_path,  # noqa: F811
+                                                                          monkeypatch):
+    # why: the card's new sentence was never studied: read as known at once, every word of it would leave the journey
+    from tests.connect import test_known_again_journey as again
+    from tests.connect.test_known_again_journey import NOTE, Journey, _sentence_known
+    from tests.test_known_swap_again import _keys
+    item, said = _title(lang)
+    monkeypatch.setattr(again, "_library", lambda _lang: item)      # (the journey's one item: the title)
+    j = Journey(ledger, lang, tmp_path, monkeypatch)
+    line, second = next((t, s) for t, s in said if j.new in t)
+    got = _press(opened, lang, "swap/queue", item, line, second)
+    assert got.get("ok"), got
+    j.id = got["id"]
+    swap.look(runner.Steps(_settings()), ledger, lang, anki=j.anki, files=5)
+    [row] = swap._rows(ledger, "id = ?", (j.id,))
+    assert (row["old_note"], row["kind"], row["state"], row["item_id"], row["line"]) == (
+        NOTE, swap.IN_PLACE, swap.QUEUED, item, line)
+    j.write()
+    j.sync()
+    assert j.known() == _keys(j.word), "the word stays known; its new sentence waits for a review"
+    j.made()
+    j.sync()
+    assert j.known() == _keys(j.word)
+    j.review()
+    j.sync()
+    assert _sentence_known(j) and j.word in j.known()
+
+
+def test_a_title_that_waits_is_never_asked_about_as_a_missing_video_file():
+    # why: *Needs you* offers to find a file, or to show its folder: an online title has neither
+    said = [v for k, v in vars(online).items() if k.isupper() and isinstance(v, str) and " " in v]
+    assert online.NOT_TICKED in said and online.BILIBILI_NO_LOGIN in said
+    assert needs.video_waits({"jobs": [{"item": n, "reason": why} for n, why in enumerate(said)]}) == set()
+    assert needs.video_waits({"jobs": [{"item": 1, "reason": runner.NO_VIDEO}]}) == {1}

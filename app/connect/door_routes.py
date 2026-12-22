@@ -145,7 +145,7 @@ def _choose(body):
     from app.connect import ledger as ledger_mod, sentences, swap
     lang, word, page_line = _named(body)
     settings = settings_manager.load_settings()
-    line_id, picked, _steps = _found(lang, word, page_line, body, settings)
+    line_id, picked, steps = _found(lang, word, page_line, body, settings)
     at = _at(body)
     try:
         with ledger_mod.Ledger() as ledger:
@@ -161,6 +161,8 @@ def _choose(body):
     except (ledger_mod.TooNew, OSError, sqlite3.Error) as e:
         raise door.RouteError(NOT_KEPT.format(e), "refused")
     if got["moved"]:
+        if open_ is not None and len(picked) > 2:       # (its reason went with the line before)
+            _why_it_waits(steps, lang, picked[0], open_)
         _start_connect(settings)
     return got
 

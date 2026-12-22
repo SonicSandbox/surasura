@@ -839,7 +839,7 @@ async function flushQueue() {
       QUEUE = QUEUE.filter((q) => !out.has(q));
       if (!seen) sent = true;                         // words gone through change nothing drawn: no redraw for them
       if (a && a.ok) { answered(first.route, first.body, a); if (a.stale && a.stale.length) refused = true; } else refused = true;
-      if (ASK_ROUTES.includes(first.route)) {          // a sentence's press kept while Surasura was closed: what came of it
+      if (ASK_ROUTES.includes(first.route)) {          // a sentence's press kept while Surasura was closed: what came of it   // vet: ok — three routes
         asked = true; ASK_SEQ++;
         if (a && !a.ok && a.kind !== "stale") toast(`${first.body.word}: ${a.error || "Surasura couldn't take that."}`);
       }
@@ -2405,7 +2405,7 @@ async function start() {
     else if (q.route === "episode/prestudied") { const i = ID_IX.get(q.body.id); if (i != null) PRE.set(i, { on: q.body.on, by: q.body.on ? q.body.why : "off", wait: "queued" }); }
     else if (q.route === "line/flag") { if (q.body.on) FLAGGED.add(q.body.line_id); else FLAGGED.delete(q.body.line_id); FWAIT.set(q.body.line_id, "queued"); }
     else if (q.route === "settings/set") { const s = SETTINGS.find((x) => x.key === q.body.key); if (s) { SET[s.k] = q.body.value; SET_WAIT[s.k] = "queued"; } }
-    else if (ASK_ROUTES.includes(q.route)) ASKS.set(askKey(q.body.word, q.body.line_id), { state: q.route === "line/choose" ? "chosen" : "pending", why: "", word: q.body.word, queued: true, was: [] });
+    else if (ASK_ROUTES.includes(q.route)) ASKS.set(askKey(q.body.word, q.body.line_id), { state: q.route === "line/choose" ? "chosen" : "pending", why: "", word: q.body.word, queued: true, was: [] });   // vet: ok — three routes
     else if (q.route === "episode/seen") for (const k of q.body.keys) STEPPED.add(q.body.id + "\u0001" + pnStr(k));   // steps still waiting: no dot again
   }
   KEYS = keymap(); applyLook();

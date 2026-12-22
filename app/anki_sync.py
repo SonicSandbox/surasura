@@ -1031,9 +1031,9 @@ def _swaps_in_place(language):
 def _unstudied_swaps(url, language, counted, studied=None):
     """A card swapped in place counts again at its next review after the swap (KNOWN-AGAIN, PROVISIONAL): until then
     neither its word nor its new sentence is read as known from it. -> (the notes of `counted` still waiting for that
-    review, {note: (word key, card, ms)} of those reviewed since). `studied` ({note: ms}): the swaps an earlier sync saw
-    reviewed, never asked about again. One request, one more for the cards of those that name none (the journey's);
-    Anki unable to say: they wait."""
+    review, {note: (word key, card or None, ms)} of those reviewed since). `studied` ({note: ms}): the swaps an earlier
+    sync saw reviewed, never asked about again. One request, one more for the cards of those that name none (the
+    journey's); Anki unable to say: they wait."""
     ask = {n: s for n, s in _swaps_in_place(language).items() if n in counted and (studied or {}).get(n) != s[2]}
     if not ask:
         return set(), {}
@@ -1072,7 +1072,8 @@ def _studied(value):
 
 def _let_go(held, swaps):
     """`held` (`turned_since`'s) without the words whose swapped card was reviewed since (`_unstudied_swaps`): the Still
-    learning the swap set is over; one set after the swap is the learner's own and stands."""
+    learning from before the swap (its flag's, or the learner's before a ⇄: as a new card's study ends it) is over; one
+    set after the swap stands."""
     over = {key for key, _card, ms in swaps.values() if key in held and held[key] < ms + 1000}
     return {k: ms for k, ms in held.items() if k not in over}
 

@@ -450,6 +450,8 @@ STRINGS = {
     "subs_queued": "Next in line…",                                         # Mado-FU2 (PROVISIONAL): hato waits its turn
     "subs_not_found": "Not on jimaku yet · looks again {date}",
     "subs_not_found_zh": "Not found online yet · looks again {date}",       # Zh-H: assrt.net / OpenSubtitles
+    "subs_failed": "hato couldn't look · tries again in an hour",           # SUBS-ASK-2 (PROVISIONAL)
+    "subs_looking_some": "Looking for {k} of {n}…",                         # ... only some of a row's are looked for
     "subs_no_speech": "No speech found", "subs_unreadable": "Its audio couldn't be read",
     "tip_subs_making": "Anki Miner is listening to its {word} and writing its subtitle on this computer: it lights up "
                        "when it's done",
@@ -460,13 +462,16 @@ STRINGS = {
                           "one from its audio meanwhile",
     "tip_subs_not_found_zh": "hato found no subtitle for it on assrt.net or OpenSubtitles yet, and looks again on "
                              "{date}. Needs you can make one from its audio meanwhile",
+    "tip_subs_failed": "hato's search for its subtitle stopped before it got an answer: no internet, or the site didn't "
+                       "answer. It tries again by itself. Needs you can make one from its audio meanwhile",
     "tip_subs_no_speech": "Anki Miner heard no speech in its {word}, so no subtitle was made. A subtitle file put "
                           "beside it is still read by itself",
     "tip_subs_unreadable": "Anki Miner couldn't open its {word}'s audio, so no subtitle was made. A subtitle file put "
                            "beside it is still read by itself",
     "arr_subs_making": "making subtitles from the audio…", "arr_subs_looking": "looking for subtitles…",
     "arr_subs_checking": "looking for subtitles…", "arr_subs_looking_n": "looking for subtitles… {done}/{n}",
-    "arr_subs_queued": "next in line…",
+    "arr_subs_queued": "next in line…", "arr_subs_looking_some": "looking for {k} of {n}…",
+    "arr_subs_failed": "hato couldn't look · tries again in an hour",
     "arr_subs_not_found": "not on jimaku yet · looks again {date}", "arr_subs_no_speech": "no speech found",
     "arr_subs_not_found_zh": "not found online yet · looks again {date}",
     "arr_subs_unreadable": "its audio couldn't be read",
@@ -1146,13 +1151,13 @@ def status_of(eps, word, line_n, elsewhere=None, level=None, left=None):
         own = "_own" if any(e.in_top for e in ready) else ""
         st = Status("mine", STRINGS["mine"], STRINGS["tip_mine" + own if line_n is not None else "tip_mine_off"].format(
             line=line_n), "ink")
-    elif no_subs and len(no_subs) == len(unmined) and all(getattr(e, "tracks", None) == "pictures" for e in no_subs):
-        label = STRINGS["pictures"] if len(no_subs) == 1 else STRINGS["pictures_n"].format(n=len(no_subs))
-        return Status("no_subs", label, STRINGS["tip_pictures"].format(word=word), "faint"), None   # Michi-ST
     elif no_subs and len(no_subs) == len(unmined) and subs_said(no_subs) is not None:     # Michi-NS
         kind, date = subs_said(no_subs)
         return Status("no_subs", subs_words(no_subs), STRINGS["tip_" + SUBS_KEYS[kind]].format(word=word, date=date),
                       "dim" if kind in (no_subs_mod.MAKING,) + no_subs_mod.FINDING else "faint"), None
+    elif no_subs and len(no_subs) == len(unmined) and all_pictures(no_subs):
+        label = STRINGS["pictures"] if len(no_subs) == 1 else STRINGS["pictures_n"].format(n=len(no_subs))
+        return Status("no_subs", label, STRINGS["tip_pictures"].format(word=word), "faint"), None   # Michi-ST
     elif no_subs and len(no_subs) == len(unmined):                  # SRC W1b: only videos waiting for subtitles
         label = STRINGS["no_subs"] if len(no_subs) == 1 else STRINGS["no_subs_n"].format(n=len(no_subs))
         tip = STRINGS["tip_no_subs"].format(word=word)
@@ -2054,8 +2059,9 @@ def _fin_waiting(row):
     if not waits:
         return row
     said = subs_words(waits)                         # SUBS-ASK: *Looking for subtitles… 3/12*, as Current's rows
-    return row._replace(line=f"{row.line} · " + (said or (STRINGS["no_subs"] if len(waits) == 1 else
-                                                          STRINGS["no_subs_n"].format(n=len(waits)))))
+    plain = "pictures" if all_pictures(waits) else "no_subs"
+    return row._replace(line=f"{row.line} · " + (said or (STRINGS[plain] if len(waits) == 1 else
+                                                          STRINGS[plain + "_n"].format(n=len(waits)))))
 
 
 def _finished_elsewhere(elsewhere, fin_items):
@@ -2432,7 +2438,7 @@ no_subs_mod = no_subs          # (`status_of` names its waiting episodes `no_sub
 NOT_FOUND_ZH = "not-found-zh"  # Zh-H: what `subs_said` calls a Chinese NOT_FOUND (its note's third part), never stored
 SUBS_KEYS = {no_subs.MAKING: "subs_making", no_subs.LOOKING: "subs_looking", no_subs.QUEUED: "subs_queued",
              no_subs.CHECKING: "subs_checking", no_subs.NOT_FOUND: "subs_not_found",
-             no_subs.NO_SPEECH: "subs_no_speech", no_subs.UNREADABLE: "subs_unreadable",
+             no_subs.FAILED: "subs_failed", no_subs.NO_SPEECH: "subs_no_speech", no_subs.UNREADABLE: "subs_unreadable",
              NOT_FOUND_ZH: "subs_not_found_zh"}
 
 
@@ -2459,7 +2465,8 @@ def subs_said(eps):
 
 def subs_words(eps, arrival=False):
     """What `subs_said` says, in the row's words (`arrival`: the tray's, lower case), or None: while hato answers for
-    some of several, how many it is done with (*Looking for subtitles… 3/12*)."""
+    some of several, how many it is done with (*Looking for subtitles… 3/12*); only some of them looked for
+    (SUBS-ASK-2: the card asks about the rest), how many (*Looking for 2 of 4…*)."""
     said = subs_said(eps)
     if said is None:
         return None
@@ -2468,12 +2475,20 @@ def subs_words(eps, arrival=False):
     if kind in no_subs.FINDING:
         notes = [n for n in (getattr(e, "subs", None) for e in eps) if (n[0] if isinstance(n, tuple) else n)
                  in no_subs.FINDING]
+        if len(notes) < len(eps):
+            return STRINGS[head + "subs_looking_some"].format(k=len(notes), n=len(eps))
         done = sum(1 for n in notes if isinstance(n, tuple) and n[1])
         if done and len(notes) > 1:
             return STRINGS[head + "subs_looking_n"].format(done=done, n=len(notes))
     elif kind == no_subs.MAKING and len(eps) > 1 and not arrival:
         name = "subs_making_n"
     return STRINGS[head + name].format(date=date)
+
+
+def all_pictures(eps):
+    """Michi-ST: are the only subtitles of every one of these waiting videos drawn as pictures inside it? Said once
+    nothing is said of a search or a make (`subs_said`), the same in Current, New arrivals and Finished (SUBS-ASK-2)."""
+    return bool(eps) and all(getattr(e, "tracks", None) == "pictures" for e in eps)
 
 
 def _day(iso):
@@ -2512,11 +2527,10 @@ def _arrival(piece, works, cards, estimates, guessed):
         parts += ((STRINGS["arr_no_media_one" if no_media == 1 else "arr_no_media"].format(n=no_media), "warn"),)
     waiting = sum(1 for e in eps if e.waiting)                      # SRC W1b: K5's videos with no subtitle yet
     heard = sum(1 for e in eps if _heard(e))                        # Hon (H-7): an audiobook waits for Anki Miner
-    pictures = sum(1 for e in eps if e.waiting and getattr(e, "tracks", None) == "pictures")      # Michi-ST
     said = subs_words([e for e in eps if e.waiting and not _heard(e)], True) if waiting > heard else None    # Michi-NS
     if said is not None:
         parts += ((said, "dim"),)
-    elif waiting > heard and pictures == waiting - heard:
+    elif all_pictures([e for e in eps if e.waiting and not _heard(e)]):
         parts += ((STRINGS["arr_pictures"], "dim"),)
     elif waiting > heard:
         parts += ((STRINGS["arr_no_subs"], "dim"),)

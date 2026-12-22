@@ -230,6 +230,10 @@ class SourceLooks:
         self._find_later = False                      # SUBS-ASK: a run is owed: a fill's end hands over, or one that
         #                                               couldn't be (another library's, an Undo's stop: the next tick's)
         self._owed = False                            # SUBS-ASK: a scan took videos in (or may have): a fill is owed
+        self._adds = 0                                # SUBS-ASK-2 (`reading`): + Adds waiting for the worker
+        self._unsaid = False                          # ... a folder's look began, the window not told of it yet
+        self._stuck = False                           # ... a look with no sign of life: never waited for
+        self._looked = set()                          # ... root ids a look ended for this run, whatever came of it
         self._lock = threading.Lock()
         self._closing = threading.Event()             # the window closes: a look under way stops between files
         self._last = None                             # when the cadence's last look began (`sources.due`'s `last`)
@@ -303,8 +307,15 @@ class SourceLooks:
         (`_audiobooks_read`): what became of the folder's audiobooks, for the window's words. `placement`
         (FINISHED-VIDEOS: `library_store.FINISHED_PLACEMENT`, Finished's *Add what you finished before…*): written with
         the root (`Store.add_source`), so every item its looks take in lands in Finished. -> False once closed."""
-        return self._worker.put(self._add, path, then or _nothing, first, book, placement) \
-            if not self._closing.is_set() else False
+        if self._closing.is_set():
+            return False
+        with self._lock:
+            self._adds += 1
+        asked = self._worker.put(self._add, path, then or _nothing, first, book, placement)
+        if not asked:
+            with self._lock:
+                self._adds -= 1
+        return asked
 
     def stop_adding(self, path, on=True):
         """FINISHED-VIDEOS: Finished's *Stop adding* while a folder's first look (`add(placement=...)`) runs: the look
@@ -393,6 +404,12 @@ class SourceLooks:
         """A look is queued or running (Settings says *Stop reading* waits for the file it is on)."""
         with self._lock:
             return self._running
+
+    def reading(self):
+        """SUBS-ASK-2: may a folder's look still settle what *Needs you* would ask (a copy put back, a video found, an
+        audiobook's book)? One began, or waits behind it, and the window isn't told of its end yet; never one stuck."""
+        with self._lock:
+            return not self._stuck and (self._unsaid or self._adds > 0 or self._again is not None)
 
     def listing(self):
         """The sources as they stand, to `on_result` (Settings' row as it opens): one read on the worker."""
@@ -561,6 +578,7 @@ class SourceLooks:
             print(f"Sources: the look stopped: {e!r}")
             why = str(e) or type(e).__name__
         finally:
+            self._unsaid = False
             if not self._closing.is_set():
                 try:
                     self.on_ended(told, why)
@@ -585,6 +603,9 @@ class SourceLooks:
         run queued or running, no scan whose fill is owed: from then *Needs you* asks for what is still missing.
         `stuck`: ended whatever still runs. The videos are listed before the check: one taken in after is a later
         round's."""
+        if stuck:                                     # SUBS-ASK-2: a folder's look that hangs holds no card either
+            self._stuck = True
+            self.on_ended(False, "a folder doesn't answer")
         try:
             store = None if self._closing.is_set() or not stuck and self._finders_left() else self._store()
             if store is None:
@@ -712,6 +733,7 @@ class SourceLooks:
 
     def _scan(self, store, row, full=False, first=False, progress=None, stop=None, book=None):
         path = row["path"]
+        self._unsaid = True
         with self._lock:
             self._owed = True                         # SUBS-ASK: first, so the round opened next can't end under it
         if not self._closing.is_set():
@@ -729,6 +751,8 @@ class SourceLooks:
         except Exception as e:                        # one folder's fault never stops the others
             print(f"Sources: {path} wasn't looked at: {e!r}")
             return None
+        finally:
+            self._looked.add(row["id"])
         if book is not None and not result.get("busy") and not result.get("stopped") and result.get("reachable"):
             said = _audiobooks_read(store, book["folder"], book)
             if any(said.values()):                        # an audiobook there now: the book's word is spent
@@ -756,6 +780,8 @@ class SourceLooks:
                   "language": self.language, "audiobooks": None, "placement": placement,
                   "waiting": 0, "change": None, "stopped": False, "taken_back": False}
         store = None
+        with self._lock:
+            self._adds -= 1
         try:
             store = self._store()
             if store is None:
@@ -1137,6 +1163,7 @@ class SourceLooks:
 
     def _publish(self, store, totals):
         """The summary to `on_result`. -> True when it was told."""
+        self._unsaid = self._stuck = False            # (before the window is told: it asks `reading` then)
         if store is None:
             store = self._store()
             if store is None:
@@ -1149,7 +1176,8 @@ class SourceLooks:
         summary = dict(totals, language=self.language)
         summary["moved"], self._moved = self._moved, 0
         summary["sources"] = [dict(r, reachable=self._reachable.get(r["id"]),
-                                   gone=self._reachable.get(r["id"]) is False and self._gone.get(r["id"], False))
+                                   gone=self._reachable.get(r["id"]) is False and self._gone.get(r["id"], False),
+                                   looked=r["id"] in self._looked)
                               for r in rows]
         lost = [r["id"] for r in summary["sources"] if r["gone"]]
         for r in summary["sources"]:

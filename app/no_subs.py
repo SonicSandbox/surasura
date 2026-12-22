@@ -38,7 +38,7 @@ is off, not installed, paused or failed answers at once and the round ends witho
 STUCK_S, `overdue`) is not waited for.
 
 What a row says (`note`): CHECKING, MAKING, NO_SPEECH, UNREADABLE, QUEUED (handed to hato, its search not started: Mado-FU2),
-LOOKING, NOT_FOUND (with hato's date), MADE (a row filled from the audio) — kept in `state_path(language)` (local data, beside Connect's ledger), read again only when that file
+LOOKING, NOT_FOUND (with hato's date), FAILED (hato's run failed as a whole: until it is asked again), MADE (a row filled from the audio) — kept in `state_path(language)` (local data, beside Connect's ledger), read again only when that file
 changed (S19); the rows whose words changed are drawn again (`Store.refeed`), only those.
 
 Standard library only; no Qt, no Tk. Every call blocks: run it on a worker. Never Anki: `transcribe` and `setup` write
@@ -85,9 +85,10 @@ JOB_KIND = "transcribe"             # the job registry's kind (`services.jobs.RE
 
 MAKING, NO_SPEECH, UNREADABLE, LOOKING, NOT_FOUND, MADE = ("making", "no-speech", "unreadable", "looking",
                                                            "not-found", "made")
+FAILED = "hato-failed"              # SUBS-ASK-2 (PROVISIONAL): hato's run failed as a whole; its mark: until when
 QUEUED = "queued"                   # Mado-FU2 (Sonic 2026-11-13): handed to hato, waiting its turn — *Next in line…*
 CHECKING = "checking"               # SUBS-ASK: a finder still has its turn (worked out by `note`, never in the file)
-WAITING_NOTES = (MAKING, NO_SPEECH, UNREADABLE, QUEUED, LOOKING, NOT_FOUND)     # said on a waiting row
+WAITING_NOTES = (MAKING, NO_SPEECH, UNREADABLE, QUEUED, LOOKING, NOT_FOUND, FAILED)     # said on a waiting row
 DONE_NOTES = (NO_SPEECH, UNREADABLE)  # a video made no subtitle from: not offered again until it changes
 
 STUCK_S = 15 * 60.0                 # PROVISIONAL: a round with no sign of life this long is ended (> HATO_SILENT_S)
@@ -279,8 +280,13 @@ def _entry(value):
 
 
 def _live(v):
-    """Is a kept note still true? A MAKING or LOOKING only while the process that wrote it is this one."""
-    return isinstance(v, list) and bool(v) and (v[0] not in TRANSIENT or (len(v) > 2 and v[2] == os.getpid()))
+    """Is a kept note still true? A MAKING or LOOKING only while the process that wrote it is this one, a FAILED until
+    hato is asked again."""
+    if not isinstance(v, list) or not v:
+        return False
+    if v[0] == FAILED:
+        return len(v) > 1 and isinstance(v[1], (int, float)) and v[1] > time.time()
+    return v[0] not in TRANSIENT or (len(v) > 2 and v[2] == os.getpid())
 
 
 TRANSIENT = (MAKING, QUEUED, LOOKING)
@@ -962,6 +968,7 @@ def _find(store, language, cli, stop, now, away, popen):
     run_dir = os.path.join(os.path.dirname(state_path(language)), f"no-subs-hato-{language}")
     os.makedirs(run_dir, exist_ok=True)
     handed = {v.rel: QUEUED for videos in by_root.values() for v in videos}
+    left = set(handed)                                  # SUBS-ASK-2: not answered about yet in this run
     try:
         _change(store, language, notes=handed, unless=(MAKING,))    # Mado-FU2: *Next in line* until its search starts
         for root, videos in by_root.items():
@@ -979,8 +986,11 @@ def _find(store, language, cli, stop, now, away, popen):
                 if stop():
                     return out                  # the window closing says nothing of hato: no wait
                 if not ok:
-                    _change(store, language, offline_until=(time.time() if now is None else now) + OFFLINE_S)
+                    until = (time.time() if now is None else now) + OFFLINE_S
+                    _change(store, language, notes=dict.fromkeys(left, (FAILED, until)), offline_until=until,
+                            unless=(MAKING, MADE) + DONE_NOTES)
                     return out
+                left.difference_update(v.rel for v in batch)
     finally:
         try:
             _change(store, language, drop_if=dict.fromkeys(handed, QUEUED))   # a batch never run: no *Next in line*

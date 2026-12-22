@@ -562,6 +562,25 @@ def _waits_on_video(reason):
     return no_video(reason)
 
 
+def video_waits(connect):
+    """The items Connect's record says wait on their video -> {item id}."""
+    return {j["item"] for j in (connect or {}).get("jobs") or ()
+            if j.get("item") is not None and _waits_on_video(j.get("reason"))}
+
+
+def less_found(connect, store):
+    """(A worker.) SUBS-ASK-2: `connect` without the waits whose video is on this computer by now, as the item's record
+    names it (a folder's look wrote it) — Connect's reason is from its last start, and it goes on by itself at the next."""
+    from app.connect import library, runner
+    found = set()
+    for item in video_waits(connect):                   # vet: ok — the few episodes on *No video*, one indexed read each
+        named = (library.pairing_of(store, item) or {}).get("video_path")
+        if isinstance(named, str) and runner._on_disk(named):
+            found.add(item)
+    return dict(connect, jobs=[j for j in connect["jobs"] if j.get("item") not in found or
+                               not _waits_on_video(j.get("reason"))]) if found else connect
+
+
 def item_key(item_id):
     """The answer key of one file (*Keep its words*)."""
     return f"item:{item_id}"
@@ -572,7 +591,7 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
             mine_line=20, offers=frozenset(), cards_on=False, miner_found=True, gone_folders=(), settled=False,
             hidden=frozenset(), emptied=None, settings_folders=(), backlog=None, miner_update=None, no_subs=None,
             generate_log=None, strays=None, asking=frozenset(), waiting=None, ai_waiting=None, sound=None,
-            voice_running=None, auto_move=None, cap=None):
+            voice_running=None, auto_move=None, cap=None, wait=False, standing=frozenset()):
     """The page's entries in order (see the module's doc). `view`: the reader's `View` (None: no library); `failures`:
     `status` Entries (text, at, seen); `connect`: one language's Connect record (`read_connect`; None: Connect off);
     `seen` / `answered`: `read_seen` / `read_answered`; `offline_roots`: `find_offline`'s Roots; `asks`: `asks_of`'s
@@ -602,7 +621,10 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
     (AUDIO-FILL): Card sound's count (`card_sound.counted`) — ONE card while cards can get real sound now, until *Not
     now* (more of them ask again); `auto_move` (AUTO-SAY): Automatic's last move (`library_store.read_auto_move`,
     handed in only while Automatic is on) — ONE card a move, until *OK*; `cap`: Connect's *Keep up to* for this
-    language (`settings_values.cap_of`), which its line names while Connect is on."""
+    language (`settings_values.cap_of`), which its line names while Connect is on; `wait` (SUBS-ASK-2, the one gate of
+    every card a folder's look may settle by itself): a look is still to come or under way (`shell.folders_looked`) —
+    a file gone (its copy put back), a video missing (found) and an audiobook alone (its book read) aren't asked about
+    yet, but for the cards already on the page (`standing`, their keys): those stay."""
     seen, answered, hidden = frozenset(seen or ()), frozenset(answered or ()), frozenset(hidden or ())
     rows = tuple(view.rows) if view is not None and view.mode == "store" else ()
     by_id = {e.id: (r, e) for r in rows for e in r.episodes}
@@ -653,7 +675,8 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
         if group in novideo:
             shows.append(_video_entry(group, novideo[group], seen, mine_line,
                                       asked=not any(e.id in by_id for _r, e in novideo[group])))
-    shows = [e for e in shows if e.key not in hidden]
+    shows = [e for e in shows if e.key not in hidden and (not wait or e.key in standing)]
+    big = [e for e in big if not wait or e.key in standing]
     out = []
     if emptied:
         out.append(_emptied_entry(emptied, seen))   # A5K-2 leads the page (hidden: off below, as every card)
@@ -727,7 +750,8 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
             _audiobook_find_entry(ask, seen) if ask.get("kind") == AUDIOBOOK_FIND else \
             _transcript_entry(ask, seen) if ask.get("kind") == AUDIOBOOK_TRANSCRIPT else \
             _lineup_entry(ask, seen) if ask.get("kind") == AUDIOBOOK_LINEUP else _ask_entry(ask, by_id, seen)
-        if entry is not None:
+        if entry is not None and not (wait and entry.kind == AUDIOBOOK_FIND and ask.get("said_no") is None and
+                                      entry.key not in standing):         # (after a *No* it answers you: at once)
             out.append(entry)
     for root in roots:
         entry = _offline_entry(root, by_id, seen)

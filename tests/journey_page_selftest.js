@@ -16,7 +16,7 @@
   const setItem = Storage.prototype.setItem;
   Storage.prototype.setItem = function (k, v) { STORE.push([performance.now(), k]); return setItem.call(this, k, v); };
   try { new PerformanceObserver((l) => { for (const e of l.getEntries()) LONG.push([e.startTime, e.duration]); }).observe({ type: "longtask", buffered: true }); } catch (e) {}
-  const ROUTES = ["words/mark", "words/undo", "episode/prestudied", "episode/undo", "line/flag", "settings/set", "swap/queue", "card/make", "clip/cut", "word/audio", "episode/seen"];
+  const ROUTES = ["words/mark", "words/undo", "episode/prestudied", "episode/undo", "line/flag", "settings/set", "swap/queue", "card/make", "line/choose", "clip/cut", "word/audio", "episode/seen"];
   const PREBY = {};
   let undoN = 0;
   window.__J_FAKE_DOOR = async (route, body) => {
@@ -31,7 +31,7 @@
     const h = window.__J.page.head;                   // the page's own parse: at 20,000 the head is megabytes
     switch (route) {
       case "hello": return { ok: true, version: 1, lang: h.lang, library: h.library, render_stamp: h.minor >= 1 ? Number(h.stamp) : Math.floor(Number(h.stamp) / 1e6), routes: ROUTES.filter((r) => !NOTYET.has(r)) };
-      case "state": return { ok: true, at: Date.now(), swaps: [] };   // (Swap's record: nothing asked, as a real app before any ⇄)
+      case "state": return { ok: true, at: Date.now(), swaps: [], chosen: [] };   // (Swap's record: nothing asked or chosen, as a real app before any ⇄)
       case "words/mark": return { ok: true, done: body.marks.length, undo_id: "s." + (++undoN), stale: [] };
       case "words/undo": return { ok: true, done: 1 };
       case "episode/prestudied": {                    // the store's rule: "end" writes only where it was never touched
@@ -46,6 +46,7 @@
       case "settings/set": return { ok: true, saved: true };
       case "swap/queue": return { ok: true, queued: true };
       case "card/make": return { ok: true, asked: true };
+      case "line/choose": return { ok: true, chosen: true, moved: false, after: false };
       case "clip/cut": return body.ahead ? { ok: true, ahead: body.line_ids.length } : { ok: true, url: "/clip/" + "0123456789abcdef".repeat(2) + ".mp3" };
       default: return { ok: false, kind: "not_yet" };
     }
@@ -165,13 +166,23 @@
        way to `offline` (SPEC §3.5); a route not yet built drops the group that is only that route */
     const OFFLINE = MODE !== "on";
     const CONTRACT = Q.get("rail") === "contract";      // another rail plugged in: the page's own groups + `contract`
-    const SKIP = new Set(CONTRACT ? ["word", "marks", "pre", "busy", "pn", "picker", "door", "queue", "player", "flag", "asks", "settings", "msize", "meet", "carry", "list", "choose", "focus", "search", "lookup", "notyet", "a11y", "offline", "layout"]
-      : OFFLINE ? ["marks", "pre", "busy", "flag", "asks", "door", "queue", "settings", "msize", "meet", "carry", "choose", "contract"] : ["offline", "contract"]);
+    const SKIP = new Set(CONTRACT ? ["word", "marks", "pre", "busy", "pn", "picker", "door", "queue", "player", "flag", "asks", "choice", "settings", "msize", "meet", "carry", "list", "choose", "focus", "search", "lookup", "notyet", "a11y", "offline", "layout"]
+      : OFFLINE ? ["marks", "pre", "busy", "flag", "asks", "choice", "door", "queue", "settings", "msize", "meet", "carry", "choose", "contract"] : ["offline", "contract"]);
     if (NOTYET.has("episode/prestudied")) { SKIP.add("pre"); SKIP.add("busy"); }
     if (NOTYET.has("line/flag")) SKIP.add("flag");
-    if (NOTYET.has("swap/queue") || NOTYET.has("card/make")) SKIP.add("asks");
+    if (NOTYET.has("swap/queue") || NOTYET.has("card/make")) { SKIP.add("asks"); SKIP.add("choice"); }
     const group = (g) => { const on = only.size ? only.has(g) : !SKIP.has(g); if (on) GROUPS.push([performance.now(), g]); return on; };
     const groupAt = (t) => { let g = "start"; for (const [t0, name] of GROUPS) if (t0 <= t) g = name; return g; };
+    // ⇄ on the first word from here on that has a sentence its card could take (none known, none on its card)
+    const freeLine = async () => {
+      for (const i of [J.S.ep, ...big.slice(0, 40)]) {
+        await J.loadEp(i);
+        for (let wi = i === J.S.ep ? J.S.wi : 0; wi < J.seq(i).length; wi++) {
+          const id = J.seq(i)[wi], w = J.wordNow(id), k = w[9].findIndex((_, k) => !J.pickOff(id, w, k));
+          if (k >= 0) { await J.go(i, wi); await settle(); return J.pickLine(k); }
+        }
+      }
+    };
     const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)];
     // a line's marks as words: each icon's hover at the sentence's end (STORE-SWEEP 4's ★ / ☆; JOURNEY-ICONS: the ask's
     // too, Sonic 12-10: an icon, never a text tag; the first meeting has none, Sonic 12-11)
@@ -634,8 +645,8 @@
       if (pq != null) { J.prestudied(pq, "press"); await settle(); ok("a pre-studied press waits too (⧗ on its stone's tip)", page.ep(pq).pre.wait === "queued"); }
       const swapBefore = CALLS.length;
       if ($('#stage [data-act="pick"]')) {                // hidden when its route answers not_yet (the notyet run)
-        J.pickLine(0); await settle();
-        ok("⇄ / Add now with Surasura closed: not queued, the control says Surasura is closed", CALLS.length === swapBefore && /Surasura is closed/.test($("#toast").textContent) && !J.QUEUE().some((q) => q.route === "swap/queue" || q.route === "card/make"));
+        await freeLine(); await settle();
+        ok("⇄ / Add now with Surasura closed: kept in the queue, nothing sent, the toast says when it goes", CALLS.length === swapBefore && /kept, its card is asked when you next open/.test($("#toast").textContent) && J.QUEUE().filter((q) => q.route === "swap/queue" || q.route === "card/make").length === 1);
       }
       window.__J_DOOR_MODE = "on";
       const before = CALLS.length;
@@ -643,6 +654,7 @@
       const sent = CALLS.slice(before).map((c) => c[1]);
       ok("at the next open the queue goes, in press order (hello, state, then the writes)", sent[0] === "hello" && sent[1] === "state" && sent.includes("words/mark") && sent.indexOf("words/mark") < sent.indexOf("settings/set") && J.QUEUE().length === 0, sent.join(","));
       ok("…and nothing waits any more (⧗ gone)", !J.MWAIT.has(wq) && (pq == null || !page.ep(pq).pre.wait));
+      if ($('#stage [data-act="pick"]')) ok("…the kept ⇄ went with them, sent once", sent.filter((x) => x === "swap/queue" || x === "card/make").length === 1, sent.join(","));
       J.setSetting("theme", "night"); await settle();
       J.markWord("known", J.seq(E).find((id) => J.wordNow(id)[0] === wq)); await settle();
     }
@@ -860,9 +872,177 @@
       J.closeLayer();
       J.setSetting("sentences", sentences); await settle();
       const before = CALLS.length;
-      J.pickLine(0); await settle();
-      ok("⇄ / Add now: never queued, the control says Surasura is closed", CALLS.length === before && /Surasura is closed/.test($("#toast").textContent) && !J.QUEUE().some((q) => q.route === "swap/queue" || q.route === "card/make"));
+      await freeLine(); await settle();
+      ok("⇄ / Add now: kept in the queue, the toast says when it goes", CALLS.length === before && (byHand ? /kept on this page until you open it from Surasura/ : /kept, its card is asked when you next open/).test($("#toast").textContent) && J.QUEUE().filter((q) => q.route === "swap/queue" || q.route === "card/make").length === 1);
       ok("nothing was sent but hello: every write waits in the queue", CALLS.every(([, rt]) => rt === "hello"), [...new Set(CALLS.map((c) => c[1]))].join(","));
+    }
+
+    /* ---- ASK-MOVE-2: a sentence clicked is the word's choice; a press with Surasura closed is kept ---- */
+    if (group("choice")) {
+      let f = null, c = null;                          // a word with no card, one with: each with two lines a file holds
+      for (const i of big.slice(0, 40)) {
+        await J.loadEp(i);
+        (J.seq(i) || []).forEach((id, wi) => {
+          const w = J.wordNow(id), ks = J.shownLines(id, w).ks;
+          if (J.MARK.get(w[0]) || ks.length < 2 || ks.slice(0, 2).some((k) => J.lineItem(J.srcOf(id, w[9][k][1])) == null)) return;
+          if (!f && !(w[6] & 8)) f = { i, wi }; if (!c && w[6] & 8 && w[10] === ks[0]) c = { i, wi };
+        });
+        if (f && c) break;
+      }
+      ok("choice: a word with no card and one with, two lines each, were found", f && c);
+      // (as a mouse: down where it goes up; `dx`: dragged over the text)
+      const mouse = async (p, dx) => { const el = $(`#stage .ln[data-li="${p}"] .tx`), at = (t, x) => el.dispatchEvent(new MouseEvent(t, { bubbles: true, detail: 1, clientX: x, clientY: 200 })); at("mousedown", 200); at("click", 200 + dx); await settle(6); };
+      const click = async (p) => { $(`#stage .ln[data-li="${p}"] .tx`).click(); await settle(6); };
+      const star = (p) => { const el = $(`#stage .ln[data-li="${p}"] .cm`); return !el ? "" : el.classList.contains("ask") ? "lit" : el.classList.contains("pick") ? "plain" : "card"; };
+      const stars = () => $$("#stage .lines > .ln").map((_, p) => star(p) || "-").join("");
+      const tipOf = (p) => ($(`#stage .ln[data-li="${p}"] .cm`) || { dataset: {} }).dataset.tip || "";
+      const asksOnly = (n) => CALLS.slice(n).filter(([, rt]) => ["line/choose", "swap/queue", "card/make"].includes(rt));
+      const said = () => $("#toast").textContent;
+      if (f && c) {
+        await goWord(f.i, f.wi);
+        const id = J.curWordId(), w = J.wordNow(id), ks = J.shownLines(id, w).ks, lid = (p) => J.lineId(w[9][ks[p]], J.srcOf(id, w[9][ks[p]][1])), tag = "a:" + w[0];
+        const rest = "-".repeat(ks.length - 2), queued = () => J.QUEUE().filter((q) => q.tag === tag);
+        // the door as it is: a choice kept, an ask moved
+        let rec = [], cho = [];
+        const door = (rt, b) => {
+          if (rt === "state") return { ok: true, at: Date.now(), swaps: rec, chosen: cho };
+          if (rt === "line/choose") { const moved = rec.length > 0; if (moved) rec = [Object.assign({}, rec[0], { line: b.line_id })]; else cho = [{ word: b.word, line: b.line_id }]; return { ok: true, chosen: true, moved, after: false }; }
+          if (rt === "card/make" || rt === "swap/queue") { if (b.undo) { rec = []; return { ok: true, undone: true }; } const moved = rec.length > 0; rec = [{ id: 1, word: b.word, line: b.line_id, state: "pending", why: "Card asked: Connect makes it within 2 minutes." }]; cho = []; return { ok: true, asked: true, queued: true, already: false, moved, after: false }; }
+          return null;
+        };
+        window.__J_DOOR_HOOK = door;
+        await J.readSwaps(); J.CHOSEN.delete(id); J.selLine(0); await settle();
+        ok("no choice yet: Surasura's pick, the plain ☆ on the first line", stars() === "plain-" + rest, stars());
+        key("ArrowRight"); await settle();
+        ok("→ only looks: the highlight moves, the ☆ stays, nothing sent", J.S.line === 1 && stars() === "plain-" + rest && !cho.length, stars());
+        let n = CALLS.length; $("#toast").textContent = "";
+        $('#stage .ln[data-li="1"] .tx').click();
+        ok("a click on a sentence: the lit ☆ on it in the same frame, off the first", stars() === "-lit" + rest, stars());
+        await settle(6);
+        ok("…sent once as a choice, no card asked, no toast", asksOnly(n).length === 1 && asksOnly(n)[0][1] === "line/choose" && asksOnly(n)[0][2].line_id === lid(1) && !rec.length && !said(), JSON.stringify([asksOnly(n).map((x) => x[1]), said()]));
+        ok("…its hover says what it is", /^☆ Your sentence/.test(tipOf(1)), tipOf(1));
+        n = CALLS.length; await mouse(0, 60);
+        ok("text dragged over in another sentence: it is highlighted, nothing chosen, its text not drawn again", J.S.line === 0 && !asksOnly(n).length && stars() === "-lit" + rest, stars());
+        await mouse(0, 1); await mouse(1, 0);
+        ok("…a plain mouse click chooses", asksOnly(n).length === 2 && stars() === "-lit" + rest, stars());
+        n = CALLS.length; await click(1);
+        ok("the same sentence again: nothing sent", !asksOnly(n).length);
+        await J.readSwaps(); await settle();
+        ok("…read back from Surasura: still there", stars() === "-lit" + rest, stars());
+        J.ASKS.clear(); J.CHOSEN.delete(id); await J.hello(); J.go(f.i, f.wi); await settle(6);
+        ok("a reload: the choice is read back, the highlight starts on it", stars() === "-lit" + rest && J.S.line === 1, stars() + J.S.line);
+        window.__J_DOOR_HOOK = (rt, b) => (rt === "state" ? { ok: true, at: 1, swaps: rec } : door(rt, b)); await J.readSwaps(); await settle();
+        ok("…a read without the choices leaves them as they were", stars() === "-lit" + rest, stars());
+        window.__J_DOOR_HOOK = door;
+        // ⇄ on the chosen sentence asks its card; a click then moves the ask
+        n = CALLS.length; key("Enter"); await settle(8);
+        ok("⇄ on the chosen sentence asks its card", asksOnly(n).length === 1 && asksOnly(n)[0][1] === "card/make" && /Card asked/.test(tipOf(1)), JSON.stringify([asksOnly(n).map((x) => x[1]), tipOf(1)]));
+        $("#toast button").click(); await settle(10);
+        ok("…its Undo: no card asked, the sentence still chosen", !rec.length && cho.length === 1 && cho[0].line === lid(1) && stars() === "-lit" + rest && /Your sentence/.test(tipOf(1)), JSON.stringify([rec, cho, stars()]));
+        key("Enter"); await settle(8); $("#toast").textContent = ""; n = CALLS.length; await click(0);
+        ok("a card asked: a click on another sentence moves the ask there, no toast", rec.length === 1 && rec[0].line === lid(0) && stars() === "lit-" + rest && asksOnly(n)[0][1] === "line/choose" && !said(), JSON.stringify([rec, stars(), said()]));
+        // Known / Ignored: no card is made, so no ☆ and ⇄ says why
+        rec = []; cho = [{ word: w[0], line: lid(1) }]; await J.readSwaps(); await settle();
+        for (const [m, why] of [["known", /know this word/], ["ignore", /Ignore list/]]) {
+          J.S.list = false; J.markWord(m, id); await settle(6); await J.go(f.i, f.wi); await settle();
+          ok(`${m}: no ☆ on any line, ⇄ dims and says why`, stars() === "--" + rest && $('#stage [data-act="pick"]').classList.contains("dim") && why.test($('#stage [data-act="pick"]').dataset.tip), stars() + $('#stage [data-act="pick"]').dataset.tip);
+          n = CALLS.length; await click(0); ok(`${m}: a click only highlights`, J.S.line === 0 && !asksOnly(n).length);
+          J.markWord(m, id); await settle(6); await J.go(f.i, f.wi); await settle();
+          ok(`${m} taken off: the choice's ☆ is back`, stars() === "-lit" + rest, stars());
+        }
+        // a refusal says the word, and the ☆ goes back
+        window.__J_DOOR_HOOK = (rt, b) => (rt === "line/choose" ? { ok: false, kind: "gone", error: "Surasura can't find that line." } : door(rt, b));
+        await click(0);
+        ok("a choice refused: the ☆ back where it was, the toast names the word", stars() === "-lit" + rest && said().startsWith(`${w[0]}: Surasura can't find`), stars() + said());
+        // Surasura closed: kept, one press a word, the newest
+        window.__J_DOOR_HOOK = null; window.__J_DOOR_MODE = "off"; J.setDoor("off"); $("#toast").textContent = "";
+        await click(0);
+        ok("closed: a click is kept, its ☆ at once, its hover says it waits, no ⧗, no toast", queued().length === 1 && queued()[0].route === "line/choose" && stars() === "lit-" + rest && /waiting for Surasura/i.test(tipOf(0)) && !/⧗/.test($('#stage [data-r="lines"]').textContent) && !said(), JSON.stringify([queued().length, stars(), tipOf(0), said()]));
+        key("Enter"); await settle();
+        ok("closed: ⇄ takes the click's place, and says it is kept", queued().length === 1 && queued()[0].route === "card/make" && /kept, its card is asked/.test(said()), said());
+        await click(1);
+        ok("closed: a click on another sentence is the one the kept ⇄ asks for", queued().length === 1 && queued()[0].route === "card/make" && queued()[0].body.line_id === lid(1) && stars() === "-lit" + rest, JSON.stringify(queued().map((q) => [q.route, q.body.line_id])));
+        J.pickLine(ks[0]); await settle(); $("#toast button").click(); await settle();
+        ok("closed: Undo of a kept ⇄: the press before it waits again, its ☆ back", queued().length === 1 && queued()[0].body.line_id === lid(1) && stars() === "-lit" + rest, JSON.stringify([queued().map((q) => q.body.line_id), stars()]));
+        // the next open: sent with its own time, read back
+        rec = []; cho = []; window.__J_DOOR_HOOK = door; window.__J_DOOR_MODE = "on"; n = CALLS.length; const at = queued()[0].body.at;
+        await J.hello(); await settle(8);
+        ok("the next open: the press goes, with the time it was made, and nothing waits", asksOnly(n).length === 1 && asksOnly(n)[0][2].at === at && !queued().length && rec.length === 1 && rec[0].line === lid(1), JSON.stringify(asksOnly(n).map((x) => x[2])));
+        ok("…its mark is the record's now", stars() === "-lit" + rest && /within 2 minutes/.test(tipOf(1)), tipOf(1));
+        // refused at the open: said with the word; older than a newer press: dropped without a word
+        for (const [kind, error, want] of [["gone", "Surasura can't find that line.", (t) => t.startsWith(`${w[0]}: Surasura can't find`)], ["stale", "older", (t) => !t]]) {
+          window.__J_DOOR_HOOK = null; window.__J_DOOR_MODE = "off"; J.setDoor("off"); rec = []; cho = []; J.ASKS.clear(); J.drawWord();
+          await click(1); $("#toast").textContent = ""; window.__J_DOOR_MODE = "on";
+          window.__J_DOOR_HOOK = (rt, b) => (rt === "line/choose" ? { ok: false, kind, error } : door(rt, b));
+          await J.hello(); await settle(8);
+          ok(`refused at the open (${kind}): ${kind === "stale" ? "dropped without a word" : "the toast names the word"}, Surasura's pick again`, want(said()) && !queued().length && stars() === "plain-" + rest, JSON.stringify([said(), stars(), queued().length]));
+        }
+        // a reply lost on the way, and a busy library: kept too
+        window.__J_DOOR_HOOK = (rt, b) => (rt === "card/make" ? { ok: false, kind: "busy", error: "busy" } : door(rt, b));
+        await J.pickLine(ks[0]); await settle();
+        ok("the library busy: the press is kept and sent again by itself", queued().length === 1 && /sent again by itself/.test(said()), said());
+        window.__J_DOOR_HOOK = door; await J.flushQueue(); await settle(6);
+        ok("…and goes", !queued().length && rec.length === 1 && rec[0].line === lid(0));
+        rec = []; cho = []; await J.readSwaps(); window.__J_DOOR_HOOK = (rt, b) => (rt === "card/make" ? { ok: false, offline: true, why: "closed" } : door(rt, b));
+        await J.pickLine(ks[0]); await settle();
+        ok("a reply lost on the way: kept, never dropped", queued().length === 1 && J.D.state === "off");
+        window.__J_DOOR_HOOK = door; await J.hello(); await settle(8);
+        // a press waiting goes out while another sentence is clicked and the library is busy for it: that one still waits, and shows it
+        window.__J_DOOR_HOOK = null; window.__J_DOOR_MODE = "off"; J.setDoor("off"); rec = []; cho = []; J.ASKS.clear(); J.drawWord();
+        await J.pickLine(ks[0]); await settle(); window.__J_DOOR_MODE = "on";
+        let let_go; const held = new Promise((r) => { let_go = r; });
+        window.__J_DOOR_HOOK = (rt, b) => (rt === "card/make" ? held.then(() => door(rt, b)) : rt === "line/choose" ? { ok: false, kind: "busy", error: "busy" } : door(rt, b));
+        const opened = J.hello(); await settle(8); await click(1); let_go(); await opened; await settle(8);
+        ok("a sentence clicked while the press before it is on its way, the library busy: it waits, its ☆ lit", queued().length === 1 && queued()[0].body.line_id === lid(1) && stars() === "-lit" + rest && /waiting for Surasura/i.test(tipOf(1)), JSON.stringify([queued().map((q) => q.body.line_id), stars(), tipOf(1)]));
+        window.__J_DOOR_HOOK = door; await J.flushQueue(); await settle(8);
+        ok("…and goes: the ask is on it", !queued().length && rec.length === 1 && rec[0].line === lid(1), JSON.stringify(rec));
+        // ⇄, then another sentence clicked, then the toast's Undo: the ask goes, wherever it is
+        rec = []; cho = []; await J.readSwaps(); await J.pickLine(ks[0]); await settle(); await click(1); n = CALLS.length;
+        $("#toast button").click(); await settle(10);
+        ok("⇄, another sentence clicked, Undo: the ask is taken back from where it is now", !rec.length && asksOnly(n).length === 1 && asksOnly(n)[0][2].undo === true && asksOnly(n)[0][2].line_id === lid(1) && stars() === "plain-" + rest, JSON.stringify([asksOnly(n).map((x) => x[2]), stars()]));
+        window.__J_DOOR_HOOK = null; window.__J_DOOR_MODE = "off"; J.setDoor("off");
+        await J.pickLine(ks[0]); await settle(); await click(1); $("#toast button").click(); await settle();
+        ok("…closed: nothing waits, Surasura's pick again", !queued().length && stars() === "plain-" + rest, JSON.stringify([queued().length, stars()]));
+        J.markWord("known", id); await settle(); await J.go(f.i, f.wi); await settle(); await J.pickLine(ks[0]); await settle();
+        ok("closed: ⇄ on a word you know is never kept, the toast says why", !queued().length && /you know this word/.test(said()), said());
+        J.markWord("known", id); await settle(); await J.go(f.i, f.wi); await settle();
+        window.__J_DOOR_HOOK = door; window.__J_DOOR_MODE = "on"; await J.hello(); await settle(8);
+        // the sentence its card takes isn't on the page any more (a new list): said under the lines, never no mark at all
+        const awayTxt = () => ($("#stage [data-away]") || { textContent: "" }).textContent;
+        cho = [{ word: w[0], line: "999999:1" }]; await J.readSwaps(); await settle();
+        ok("a chosen sentence no longer listed: said under the lines, no ☆ on another", stars() === "--" + rest && /^☆ Your sentence · .*isn't listed/.test(awayTxt()), stars() + awayTxt());
+        await click(0);
+        ok("…another one clicked: its ☆ there, the words gone", stars() === "lit-" + rest && !awayTxt(), stars() + awayTxt());
+        // made since the render: one answer to *has it a card* — the head's ★, the rail's, ⇄'s words, no ☆
+        rec = [{ id: 1, word: w[0], line: lid(0), state: "made", why: "" }]; await J.readSwaps(); await settle();
+        ok("…its ★ in the rail's list too", J.page.words(f.i)[f.wi].marks & 8);
+        J.drawWord(); await settle();
+        ok("made since the render: ★ by the word, on its line, and no ☆", J.hasCard(w) && $$("#stage .wrow .anki").length === 1 && stars() === "card-" + rest, stars());
+        await click(1);
+        ok("…a click on another line only highlights, ⇄ would swap", stars() === "card-" + rest && J.S.line === 1 && /instead/.test($('#stage [data-act="pick"]').dataset.tip), stars());
+        rec = []; cho = []; await J.readSwaps(); await settle();
+        ok("…undone: the ★ goes", !$("#stage .wrow .anki") && stars() === "plain-" + rest, stars());
+        // a click while its card is being made: kept, and said (it is swapped after)
+        rec = [{ id: 1, word: w[0], line: lid(0), state: "running", why: "" }]; await J.readSwaps(); await settle(); $("#toast").textContent = "";
+        window.__J_DOOR_HOOK = (rt, b) => (rt === "line/choose" ? { ok: true, chosen: true, moved: true, after: true } : rt === "state" ? { ok: true, at: 1, swaps: [{ id: 1, word: w[0], line: lid(1), state: "running", why: "" }], chosen: [] } : door(rt, b));
+        await click(1);
+        ok("a sentence clicked while its card is being made: the toast says it replaces it right after", /is being made\. This sentence replaces it/.test(said()) && /^-/.test(stars()), said());
+        window.__J_DOOR_HOOK = door; rec = []; cho = []; await J.readSwaps(); await settle();
+        // a line no library file holds: said, no ☆
+        const noFile = await (async () => { for (const i of big.slice(0, 40)) { await J.loadEp(i); const s = J.seq(i) || []; for (let wi = 0; wi < s.length; wi++) { const x = J.wordNow(s[wi]), ks2 = J.shownLines(s[wi], x).ks, p = ks2.findIndex((k) => J.lineItem(J.srcOf(s[wi], x[9][k][1])) == null); if (!(x[6] & 8) && !J.MARK.get(x[0]) && p >= 0) return { i, wi, p }; } } return null; })();
+        if (noFile) {
+          await goWord(noFile.i, noFile.wi); $("#toast").textContent = ""; n = CALLS.length; await click(noFile.p);
+          ok("a sentence whose file isn't in the library: a click says so, nothing chosen", /file isn't in your library/.test(said()) && !asksOnly(n).length && !$("#stage .cm.ask"), said());
+        }
+        // a word with its card
+        await goWord(c.i, c.wi); n = CALLS.length; await click(1);
+        ok("a word with a card: a click only highlights, nothing sent, no ☆", !asksOnly(n).length && J.S.line === 1 && /^card-/.test(stars()), stars());
+        // the click's redraw: the word's lines and ⇄, nothing else
+        await goWord(f.i, f.wi); J.selLine(0); await settle();
+        const r1 = await press(() => $('#stage .ln[data-li="1"] .tx').click());
+        budget(ok, "a sentence chosen", r1, ["word", "lines", "acts"]);
+        J.CHOSEN.delete(id); rec = []; cho = []; await J.readSwaps(); window.__J_DOOR_HOOK = null; J.setAsks([], null, []); await settle();
+      }
     }
 
     /* ---- ⚑ flag a sentence → Send report (SPEC §4) ---- */
@@ -953,7 +1133,7 @@
         ok("…its toast starts with the word, no possessive after it", (t => (t.startsWith(`${w[0]}: asked`) || t.startsWith(`⇄ ${w[0]}: queued`)) && !/['’]s\b/.test(t))($("#toast").textContent), $("#toast").textContent);
         const pressed = CALLS.slice(n0).filter(([, rt]) => rt === "swap/queue" || rt === "card/make");
         ok("…one ask sent, with the line's own key", pressed.length === 1 && pressed[0][2].line_id === lid, JSON.stringify(pressed.map((c) => c[2].line_id)));
-        ok("…then read back from Surasura (`state`'s swaps alone): its hover says what it waits for", JSON.stringify(tag(0)) === JSON.stringify(["Card asked", "☆ Card asked\nConnect makes it within 2 minutes.", "li anki cm pick ask"]) && bare(0) && CALLS.slice(n0).some(([, rt, b]) => rt === "state" && JSON.stringify(b.only) === '["swaps"]'), JSON.stringify(tag(0)));
+        ok("…then read back from Surasura (`state`'s swaps alone): its hover says what it waits for", JSON.stringify(tag(0)) === JSON.stringify(["Card asked", "☆ Card asked\nConnect makes it within 2 minutes.", "li anki cm pick ask"]) && bare(0) && CALLS.slice(n0).some(([, rt, b]) => rt === "state" && JSON.stringify(b.only) === '["swaps","chosen"]'), JSON.stringify(tag(0)));
         ok("…only that line: the word's other lines show no ask", ks.slice(1).every((_, p) => !tag(p + 1)), JSON.stringify(ks.slice(1).map((_, p) => tag(p + 1))));
         const n1 = CALLS.length;
         await J.pickLine(k); await settle();
@@ -982,7 +1162,7 @@
         rec = [{ state: "running", why: "Connect is making its card now." }];
         ok("(a look is set while it waits)", landNow(J.ASK_POLL_MS));
         await settle(6);
-        ok("while it waits the page looks again (`swaps` alone, on its timer)", CALLS.slice(n2).some(([, rt, b]) => rt === "state" && JSON.stringify(b.only) === '["swaps"]'), CALLS.slice(n2).map((c) => c[1]).join());
+        ok("while it waits the page looks again (`swaps` alone, on its timer)", CALLS.slice(n2).some(([, rt, b]) => rt === "state" && JSON.stringify(b.only) === '["swaps","chosen"]'), CALLS.slice(n2).map((c) => c[1]).join());
         ok("…nothing changed at the next look: it looks again later (twice the wait), never faster", landNow(J.ASK_POLL_MS) && (await settle(6), landNow(2 * J.ASK_POLL_MS)));
         await settle(6);
         ok("…running: Making its card, its spinner, its hover", tag(0) && tag(0)[0] === "Making its card" && /\bwait\b/.test(tag(0)[2]) && tag(0)[1] === "Making its card\nConnect is making its card now." && bare(0), JSON.stringify(tag(0)));
@@ -997,7 +1177,7 @@
         let r = await press(() => J.readSwaps());
         // (a part replaced is written on its parent, the word: the rest of the word pane must be the same nodes)
         // (BOOK-LINE: ⇄ dims on the line its card holds now — its class and its hover, in place)
-        budget(ok, "an ask's state read back (made)", r, ["word", "lines", "acts"], { acts: 2 });
+        budget(ok, "an ask's state read back (made)", r, ["word", "lines", "acts", "rail-words"], { acts: 2 });   // (the ★ by the word and on its row of the rail)
         ok("…⇄ dims, its hover why: the card has this sentence", $('#stage [data-act="pick"]').classList.contains("dim") && /has this sentence/.test($('#stage [data-act="pick"]').dataset.tip), $('#stage [data-act="pick"]').dataset.tip);
         ok("…only the word's lines redrawn (the rest of the word pane is the same nodes)", !lines0.isConnected && rest0.every((el) => el && el.isConnected));
         ok("made: the line is its card's (On your card), no ask tag", !tag(0) && /On your card/.test(oc(0)) && ks.slice(1).every((_, p) => !/On your card/.test(oc(p + 1))), JSON.stringify(ks.map((_, p) => oc(p))));
@@ -1578,12 +1758,13 @@
       ok("no hover draws the accent bar (the chosen item's mark is its own)", hovers.length >= 4 && hovers.every((r) => !/border-left|box-shadow|accent/.test(r.style.cssText)), hovers.map((r) => r.selectorText + " {" + r.style.cssText + "}").join(" | "));
       // #808: "On your card" is the line the card holds. Surasura's pick (☆) is the card that will be made, ★ the one
       // that is (Sonic 12-11): a word with a card never shows ☆; one without shows it on the first line shown
+      J.setAsks([], null, []);                         // (a line clicked in an earlier group is a choice: ☆ lit, no pick)
       const kinds = {};
       for (const i of big.slice(0, 60)) {
         await J.loadEp(i);
         (J.seq(i) || []).forEach((id, wi) => {
           const w = J.wordNow(id), ks = J.shownLines(id, w).ks, carded = (w[6] & 8) === 8;
-          const kind = !carded ? "none" : w[10] === 1 ? "second" : w[10] === 0 ? "first" : w[10] == null ? "pick" : null;
+          const kind = !carded ? (J.MARK.get(w[0]) ? null : "none") : w[10] === 1 ? "second" : w[10] === 0 ? "first" : w[10] == null ? "pick" : null;
           if (kind && !kinds[kind] && ks[0] === 0 && (kind !== "second" || ks[1] === 1)) kinds[kind] = { i, wi };
           // the marks' column (s3) wants three rows or more on the card-less word: the first such, else the first one
           if (kind === "none" && kinds.none && !kinds.none.rows && ks[0] === 0 && ks.length >= 3) kinds.none = { i, wi, rows: ks.length };

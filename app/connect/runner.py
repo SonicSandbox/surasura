@@ -2048,12 +2048,13 @@ def _pick(steps, ledger, lang, job, record=True):
         skipped = ledger.skipped_words(lang, got["anki_miner"])       # Michi-RM3: *Skip this word*, any part
         declined |= skipped
     words = [w for w in got.get("words") or [] if (w.get("word"), w.get("reading")) not in declined]
+    words, asked = _chosen_lines(ledger, lang, job, words)
     seen = _VideosOnce(steps)       # DSA-CONNECT (G6): each other episode's video looked up once in this step
     with _reads_once(steps):        # DSA-CONNECT 2: and its pairing and row read once, in one open
         words, best = _best(seen, ledger, lang, job, words, got.get("file")) if book is None else (words, [])
         words, sources = _borrow(seen, lang, job, words)
     # SPOILER-FALLBACK: a word the other episode gave no line has only its own, past what you've watched: it waits
-    best += [{"word": w["word"], "reading": w["reading"], "waits": True} for w in words if w.get(UNWATCHED)]
+    best += asked + [{"word": w["word"], "reading": w["reading"], "waits": True} for w in words if w.get(UNWATCHED)]
     words = [w for w in words if not w.get(UNWATCHED)]
     # CONNECT-IPLUS1: every card i+1 — a word whose line (wherever Best cut it) still holds another new word is never
     # sent: it waits for an easier sentence, said in *left out* (PROVISIONAL). A Swap is the learner's press on one
@@ -2120,6 +2121,41 @@ def _pick(steps, ledger, lang, job, record=True):
         return None
     ledger.set_state(jid, "fit-check", picked=picked)
     return picked
+
+
+def _chosen_lines(ledger, lang, job, words):
+    """ASK-MOVE-2: the words of a pick the learner chose a sentence for on the journey (`swap.take_chosen`): each is an
+    ask of its own from exactly that sentence, made after this job, so it leaves this one -> (the words kept, [{word,
+    reading, item_id, text, why}] moved, as `_best`'s). A ledger busy now: the job waits, never a card from another line."""
+    if job.get("kind") == SWAP or not words:
+        return words, []
+    from app.connect import swap
+    from app.connect.ledger import LEFT_CHOSEN
+    try:
+        swap.ensure(ledger)
+        out = swap.take_chosen(ledger, lang, [(w["word"], w["reading"]) for w in words])
+    except sqlite3.OperationalError:
+        raise Wait(LIBRARY_BUSY) from None
+    return ([w for w in words if (w["word"], w["reading"]) not in out],
+            [{"word": word, "reading": reading, "item_id": item, "text": "", "why": LEFT_CHOSEN}
+             for (word, reading), item in out.items()])
+
+
+def _chosen_since_pick(ledger, lang, job, picked, todo):
+    """ASK-MOVE-2: a sentence chosen (or asked for) since this job's pick — its timing check, or the batch before, can take
+    minutes — is the one its card is made from: the word, never sent yet, leaves the job as at the pick (`_chosen_lines`) ->
+    the words still to send."""
+    open_ = [w for w in todo if _outcome(ledger, job["id"], w) in (None, "not_attempted")]
+    _kept, asked = _chosen_lines(ledger, lang, job, open_)
+    if not asked:
+        return todo
+    gone = {(w["word"], w["reading"]) for w in asked}
+    picked["words"][:] = [w for w in picked["words"] if (w["word"], w["reading"]) not in gone]    # (`_mine`'s own list)
+    _own_lines(picked, lambda w: False)     # (an episode only they were cut from leaves its `sources`)
+    picked.setdefault("elsewhere", []).extend(asked)
+    picked.setdefault("left", []).extend({k: w[k] for k in ("word", "reading", "why")} for w in asked)
+    ledger.set_state(job["id"], ledger.job_by_id(job["id"])["state"], picked=picked)
+    return [w for w in todo if (w["word"], w["reading"]) not in gone]
 
 
 STORE_READS = "store reads"     # DSA-CONNECT 2: the pick context's (made words, plan), the job's own pick's
@@ -2872,6 +2908,7 @@ def _mine(steps, ledger, lang, job, record=True):
         batches = _read_back(steps, ledger, lang, job, picked)
         todo = [w for w in words if _outcome(ledger, jid, w) in UNSETTLED]
         todo = _carded_since_pick(steps, ledger, lang, job, todo)     # SWAP-KEEP dup-b: never a second card
+        todo = _chosen_since_pick(ledger, lang, job, picked, todo)    # ASK-MOVE-2: never another line than the one chosen
         if not todo:
             break
         if picked.get("online") and not _on_disk(picked.get("video") or ""):

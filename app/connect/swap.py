@@ -198,7 +198,8 @@ def new_cards(ledger, language, note_ids):
 def asked_first(language, db_path=None):
     """The new notes of the made *Add now* asks (journey v3 D3: `BY_ADD_NOW`, the journey's pick for a word with no
     card), in the order they were asked (the swaps' `id`), each once -> [note id]: Junban's order puts their cards
-    first (`modules/junban`, `plan(asked=)`). An undone ask is none. Read-only as `ledger.listed_of` (never made, no
+    first (`modules/junban`, `plan(asked=)`) — but one of a pre-studied episode, which takes its place in that round
+    (PRESTUDY-ORDER: a press chooses the sentence, not the place). An undone ask is none. Read-only as `ledger.listed_of` (never made, no
     schema written, no write lock); [] with no ledger, one from a newer Surasura (never read, as `TooNew` says) or
     before any swap was asked; raises sqlite3.Error when it can't be read just now (busy, locked)."""
     import sqlite3

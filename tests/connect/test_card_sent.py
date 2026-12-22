@@ -350,3 +350,17 @@ def test_every_line_pressed_in_a_book_gives_the_card_the_pages_sentence_with_a_v
         card = units.card(row["line_text"])
         assert (card.before, card.after) == (0, 0), "Anki Miner cuts its unit to it"
         assert lineup.split([row], state) == ({}, [row]), "the narrator's cue holds more than the sentence: not used"
+
+
+@pytest.mark.parametrize("own, state, why", [(True, "waits", "line own"), (False, "queued", None)])
+def test_a_press_takes_a_line_the_word_once_left_but_never_its_cards_own(ledger, monkeypatch, own, state, why):
+    # why: a line an earlier swap left is the learner's to pick again; the card's own line would change nothing
+    from app.connect import swap
+    ms, text = _pressed_ms("ja")
+    look = _ask(ledger, monkeypatch, "ja", ms)
+    monkeypatch.setattr(swap, "_old_lines", lambda *a, **k: [text] if own else [])
+    monkeypatch.setattr(swap, "_avoid", lambda *a, **k: [text])
+    row = look()
+    assert (row["state"], row["why"]) == (state, why)
+    if not own:
+        assert swap.spec_of(row["job_id"], "ja")["avoid"] == [], "the pick isn't told to avoid it either"

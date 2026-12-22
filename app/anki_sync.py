@@ -1014,56 +1014,51 @@ def _turned(entry):
 
 
 def _swaps_in_place(language):
-    """{note: (its word's key, its card, when it was made, ms)} for the cards Swap wrote a new sentence on (*Same card,
-    new sentence*; the queue's newest made entry per note, one undone left out). {} when the queue can't be read."""
+    """{note: (its word's key, its card or None, when it was written, ms)} for the cards Swap wrote a new sentence on
+    (*Same card, new sentence*), whoever asked it: a flag, or ⇄ on the journey page. Swap's own record says
+    (`swap.in_place_cards`; the swap queue holds only the flags'). {} when it can't be read."""
     try:
-        from app.connect import swap_queue
-        swaps = swap_queue.load(language)
+        from app.connect import ledger
+        if not os.path.exists(ledger.path()):
+            return {}
+        from app.connect import swap
+        return {n: (_norm(word), card, ms) for n, (word, card, ms) in swap.in_place_cards(language).items()}
     except Exception as e:
         print(f"Anki sync: the swaps couldn't be read ({e}).")
         return {}
-    out = {}
-    for s in swaps:
-        made = s.get("made")
-        if s.get("state") != "made" or not isinstance(made, dict):
-            continue
-        try:
-            note, card = int(s.get("note")), int(s.get("card"))
-            if int(made.get("note")) != note:
-                continue                        # a new card beside the old one: it counts as any studied card
-            ms = int(datetime.fromisoformat(str(made.get("at"))).timestamp()) * 1000
-        except (TypeError, ValueError, OverflowError, OSError):
-            continue
-        if note not in out or ms > out[note][2]:
-            out[note] = (_norm(s.get("word")), card, ms)
-    return out
 
 
 def _unstudied_swaps(url, language, counted, studied=None):
     """A card swapped in place counts again at its next review after the swap (KNOWN-AGAIN, PROVISIONAL): until then
     neither its word nor its new sentence is read as known from it. -> (the notes of `counted` still waiting for that
-    review, {note: (word key, card, ms)} of those reviewed since). `studied` ({note: ms}): the swaps an earlier sync saw
-    reviewed, never asked about again. One request; Anki unable to say: they wait."""
+    review, {note: (word key, card or None, ms)} of those reviewed since). `studied` ({note: ms}): the swaps an earlier
+    sync saw reviewed, never asked about again. One request, one more for the cards of those that name none (the
+    journey's); Anki unable to say: they wait."""
     ask = {n: s for n, s in _swaps_in_place(language).items() if n in counted and (studied or {}).get(n) != s[2]}
     if not ask:
         return set(), {}
+    cards = {n: [s[1]] for n, s in ask.items() if s[1] is not None}
     try:
-        log = anki_connect.invoke("getReviewsOfCards", url, cards=sorted(s[1] for s in ask.values()))
+        unnamed = sorted(set(ask) - set(cards))
+        for info in anki_connect.notes_info(url, unnamed) if unnamed else ():
+            cards[_note_id(info)] = anki_connect._int_ids(info.get("cards") or ())
+        log = anki_connect.invoke("getReviewsOfCards", url, cards=sorted({c for of in cards.values() for c in of}))
     except AnkiError as e:
         print(f"Anki sync: the swapped cards' reviews couldn't be read ({e}).")
         log = None
     log = log if isinstance(log, dict) else {}
 
-    def since(card, ms):                        # (an answer: ease 0 is a day set by hand or a reset, no review; `ms` is
-        lines = log.get(str(card))              # kept to the second, so the swap's own second is before it)
-        for r in lines if isinstance(lines, list) else ():
-            try:
-                if int(r["id"]) >= ms + 1000 and int(r.get("ease") or 0) > 0:
-                    return True
-            except (KeyError, TypeError, ValueError):
-                continue
+    def since(note, ms):                        # (an answer: ease 0 is a day set by hand or a reset, no review; `ms` is
+        for card in cards.get(note, ()):        # kept to the second, so the swap's own second is before it)
+            lines = log.get(str(card))
+            for r in lines if isinstance(lines, list) else ():
+                try:
+                    if int(r["id"]) >= ms + 1000 and int(r.get("ease") or 0) > 0:
+                        return True
+                except (KeyError, TypeError, ValueError):
+                    continue
         return False
-    done = {n: s for n, s in ask.items() if since(s[1], s[2])}
+    done = {n: s for n, s in ask.items() if since(n, s[2])}
     return set(ask) - set(done), done
 
 
@@ -1077,7 +1072,8 @@ def _studied(value):
 
 def _let_go(held, swaps):
     """`held` (`turned_since`'s) without the words whose swapped card was reviewed since (`_unstudied_swaps`): the Still
-    learning the swap set is over; one set after the swap is the learner's own and stands."""
+    learning from before the swap (its flag's, or the learner's before a ⇄: as a new card's study ends it) is over; one
+    set after the swap stands."""
     over = {key for key, _card, ms in swaps.values() if key in held and held[key] < ms + 1000}
     return {k: ms for k, ms in held.items() if k not in over}
 

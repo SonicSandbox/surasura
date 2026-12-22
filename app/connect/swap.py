@@ -304,27 +304,58 @@ def in_place_words(language, db_path=None):
     them as carded. Every MADE swap of kind IN_PLACE in `language`, whoever asked it; an undone one is none. Read-only
     as `journey_asks`; set() with no ledger, one from a newer Surasura, or none made; raises sqlite3.Error when it
     can't be read just now."""
+    return {(str(w), str(r or "")) for w, r in _read_in_place(
+        language, "SELECT word, reading FROM swaps WHERE language = ? AND kind = ? AND state = ?", (MADE,), db_path)}
+
+
+def in_place_cards(language, db_path=None):
+    """KNOWN-AGAIN: the cards a swap wrote a new sentence on, whoever asked it (the loop's flag or the journey's ⇄) ->
+    {note: (its word as the card writes it, its card or None, when it was written, ms)}, the newest write per note. From
+    the write itself, not from *made* (the look after it): the card holds the new sentence from then on. One undone, or
+    a write Anki didn't keep, is none. A journey ⇄ names no card (`make_card`). Read as `in_place_words`."""
+    from app.connect import sentence_audio
+    out = {}
+    for word, card_word, note, card, value in _read_in_place(
+            language, "SELECT s.word, s.card_word, s.old_note, s.old_card, m.value FROM swaps s JOIN meta m ON m.key = "
+            "? || s.wrote WHERE s.language = ? AND s.kind = ? AND s.state != ? AND s.old_note IS NOT NULL ORDER BY s.id",
+            (UNDONE,), db_path, (sentence_audio.RECORD,)):
+        try:
+            rec = json.loads(value)
+            if rec.get("state") == sentence_audio.UNDONE:
+                continue
+            at = datetime.datetime.strptime(rec["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+        except (ValueError, TypeError, KeyError, AttributeError):
+            continue
+        ms = int(at.timestamp()) * 1000
+        if note not in out or ms > out[note][2]:
+            out[note] = (card_word or word, card, ms)
+    return out
+
+
+def _read_in_place(language, sql, after, db_path=None, first=()):
+    """The rows of `sql` (its values: `first`, the language, IN_PLACE, `after`), read-only as `in_place_words` says."""
     import sqlite3
     from pathlib import Path
     from app.connect import ledger as ledger_mod
     db_path = db_path or ledger_mod.path()
     if not os.path.exists(db_path):
-        return set()
+        return []
     conn = sqlite3.connect(Path(os.path.abspath(db_path)).as_uri() + "?mode=rw", uri=True, timeout=2.0)
     try:
         conn.execute("PRAGMA query_only=ON")
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'swaps'").fetchone():
-            return set()
+            return []
         schema = conn.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone()
         if schema and str(schema[0]).isdigit() and int(schema[0]) > ledger_mod.SCHEMA:
-            return set()
-        if "kind" not in {r[1] for r in conn.execute("PRAGMA table_info(swaps)")}:
-            return set()                    # (before FS-1 every swap made a new card)
-        rows = conn.execute("SELECT word, reading FROM swaps WHERE language = ? AND kind = ? AND state = ?",
-                            (language, IN_PLACE, MADE)).fetchall()
+            return []
+        have = {r[1] for r in conn.execute("PRAGMA table_info(swaps)")}
+        if "kind" not in have:
+            return []                       # (before FS-1 every swap made a new card)
+        if "card_word" not in have:         # (a ledger from before SWAP-FIX, Connect not started since)
+            sql = sql.replace("s.card_word", "NULL")
+        return conn.execute(sql, (*first, language, IN_PLACE, *after)).fetchall()
     finally:
         conn.close()
-    return {(str(w), str(r or "")) for w, r in rows}
 
 
 def _rows(ledger, where, params=()):

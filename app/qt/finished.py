@@ -729,7 +729,11 @@ class FinishedActions(QObject):
         folder already in the library (its data folder) is never an import dated *Earlier* (L1 N5): it is finished
         from where it stands, as its row's drag would (`_finish_mine`, FRICTION-WINDOW L9)."""
         paths = [os.path.normpath(p) for p in paths if p]
-        if not paths or self.import_job is not None or self.reading or self._refused():
+        if not paths or self._refused():
+            return None
+        if self.import_job is not None:                  # SUBS-ASK-2: said, never a drop that does nothing
+            more = f" +{len(paths) - 1}" if len(paths) > 1 else ""
+            self._say(strings.FIN_IMPORT_BUSY.format(name=(os.path.basename(paths[0]) or paths[0]) + more))
             return None
         from app.library_store import library_rel
         data = path_utils.get_data_path(self.language)
@@ -813,7 +817,9 @@ class FinishedActions(QObject):
             return asked
         self.reading[os.path.normpath(folder)] = looks
         self._show_importing(True)                       # *Stop adding* while its look runs
-        if looks.busy() if hasattr(looks, "busy") else False:
+        if len(self.reading) > 1:                        # SUBS-ASK-2: taken, and said: its turn comes after
+            self._say(strings.FIN_IMPORT_NEXT.format(name=name))
+        elif looks.busy() if hasattr(looks, "busy") else False:
             self._say(strings.FIN_IMPORT_READING.format(name=name))
         return asked
 
@@ -873,7 +879,7 @@ class FinishedActions(QObject):
             qpress.end(stopping, self.win)
         if job is self.import_job:
             self.import_job = None
-            self._show_importing(False)
+            self._show_importing(bool(self.reading))     # (a folder's look still runs: *Stop adding* stays its)
         outcome = job.outcome
         if outcome in ("imported", "pending"):      # (pending: Stop pressed as the store saved it — the writer's)
             self._landing = job                     # its toast once the writer answers (`_land`)
@@ -951,7 +957,8 @@ class FinishedActions(QObject):
         return [os.path.normpath(u.toLocalFile()) for u in mime.urls() if u.isLocalFile() and u.toLocalFile()]
 
     def files_wanted(self, event):
-        return bool(self._files(event)) and self.import_job is None and not self.reading
+        return bool(self._files(event))                  # (SUBS-ASK-2: a folder being read: the next one waits its
+        #                                                  turn on the looks' worker; an import running: said)
 
     def files_dropped(self, event):
         reading = len(self.reading)

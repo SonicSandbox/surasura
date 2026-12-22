@@ -232,6 +232,7 @@ def _not_its_own(swap, sentences, ledger, old_note, text):
     """Refuses the line the word's card already has (SAME)."""
     from app import door
     lines = swap._old_lines(ledger, {"old_note": old_note}) if old_note is not None else None
+    lines = swap._line_now(ledger, old_note, lines)     # (a line the card left is the learner's to pick again)
     if lines and sentences.same_line(text, lines):
         raise door.RouteError(SAME, "refused")
 

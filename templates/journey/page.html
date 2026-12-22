@@ -1064,7 +1064,8 @@ function prestudied(i, why, told) {                    // `told`: the press that
     else { PRE.set(i, preBack(i, before)); if (r.kind !== "stale") toast(r.refused); }
     rail.update("pre", i); drawPreBits(i);                    // each writes only what differs from the press's drawing
     const undo = () => undoPre(i, why === "end" ? Object.assign(before, { by: "off" }) : before, r);   // (taken back: its end card leaves it, as after ⋯)
-    if (told && !r.refused) told(undo); else if (!r.refused) toast(`${on ? "✧ Pre-studied" : "Un-marked"}: ${epTitle(i)}`, undo);
+    if (r.refused || on && r.answer && !r.answer.on) return;   // (un-marked once by his press: the store keeps it so, and nothing is said)
+    if (told) told(undo); else toast(`${on ? "✧ Pre-studied" : "Un-marked"}: ${epTitle(i)}`, undo);
   }, () => { const p = PRE.get(i); if (p && p.wait === "send") { p.wait = "wait"; rail.update("pre", i); drawPreBits(i); } });
   if (on && built("episode/seen")) seenAll(i);          // after the mark, in the same queue: its words, gone through
   return true;

@@ -178,6 +178,16 @@ def test_an_episode_read_to_its_end_is_marked_at_once_says_so_and_undo_sticks(p)
     assert got["one"] >= 0 and got["filtered"] == [True, True], got
 
 
+def test_an_episode_he_un_marked_stays_so_after_a_reload_and_nothing_says_otherwise(p):
+    # un-marked from the menu, the page reopened, read to its end again: the store keeps his press, so no toast claims it
+    a = p.js("""const [a] = await __run(1, 2); J.prestudied(a, "press"); await __w(60); J.prestudied(a, "unmark"); await __w(60); J.go(a, 0); await __w(450); return a;""")
+    p.open()
+    got = p.js("""const a = %d, r = {}; await __read(a); await __w(80); r.end = [__at().end, __on(a), __toast()]; __k("ArrowUp"); __k(J.KEYS().known); await __w(80);
+      r.known = [__at().end, __on(a), __toast()]; return r;""" % a)
+    assert got["end"] == [True, False, ""], got
+    assert got["known"][:2] == [True, False] and "Known" in got["known"][2] and "Pre-studied" not in got["known"][2], got
+
+
 def test_a_quick_last_word_counts_once_its_end_card_stays_a_second(p):
     got = p.js("""const [a, b] = await __run(2, 2), r = {};
       J.go(a, J.seq(a).length - 1); await __w(100); __k("ArrowDown"); await __w(100); r.soon = __on(a); await __w(J.D14_MS); r.after = [__on(a), /Pre-studied/.test(__toast())];
@@ -235,7 +245,7 @@ def test_list_marks_an_episode_he_scrolled_or_stepped_to_the_end_of_never_one_a_
       J.go(one, -1); await __w(50); __k("ArrowUp"); st.dispatchEvent(new WheelEvent("wheel", { deltaY: -100 })); await stay(); r.up = [J.S.ep === one, __on(one)];
       __k("ArrowDown"); await stay(); r.keys = __on(one);
       J.setFilter(0); J.go(none, 0); await __w(50); J.setFilter(3); if (J.seq(none).length) { J.setFilter(1); if (J.seq(none).length) J.setFilter(2); }
-      await stay(); __k("ArrowUp"); J.go(none, 0); await stay(); r.none = [J.seq(none).length, __on(none)];
+      await stay(); __k("ArrowUp"); J.go(none, 0); st.dispatchEvent(new WheelEvent("wheel", { deltaY: 100 })); await stay(); r.none = [J.seq(none).length, __on(none)];
       // the end card seen by ↑, then List
       J.setFilter(0); J.toggleList(); J.go(c, -1); await __w(30); r.end = __at().end; J.toggleList(); await stay(); r.toggled = [J.S.ep === c, __on(c)];
       // a little back up, the end card still in sight: no reading on; down again is

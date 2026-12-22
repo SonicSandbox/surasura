@@ -490,6 +490,25 @@ def test_a_swaps_new_card_still_there_keeps_the_word_still_learning(anki, langua
     assert word not in _known(language)
 
 
+@pytest.mark.parametrize("in_place", [False, True])
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_swap_undone_once_made_counts_the_word_from_its_old_card_again(anki, language, in_place):
+    # why: Swap's Undo puts the old card back in reviews, its flag off: a studied card with no mark, as before the flag
+    word = _swapped_for_a_new_card(anki, language)
+    if in_place:
+        swaps = swap_queue.load(language)
+        swaps[-1]["made"]["note"] = swaps[-1]["note"]                  # the same card, its new sentence
+        swap_queue._save(language, swaps)
+    del anki.cards[2]
+    anki.set(1, suspended=False, flag=0)
+    if in_place:
+        _sync(language)
+        assert word not in _known(language), "made, the card itself still there: the review after the swap decides"
+    assert swap_queue.undone(language, swap_queue.load(language)[-1]["id"])
+    _sync(language)
+    assert word in _known(language) and word not in word_marks.learning(language)
+
+
 def test_a_still_learning_set_by_hand_after_the_swaps_new_card_was_studied_stays(anki):
     # why: the new card's study counted the word; a Still learning set after that is the learner's, not the swap's
     word = _swapped_for_a_new_card(anki, "ja")

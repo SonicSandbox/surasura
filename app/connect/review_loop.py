@@ -36,7 +36,7 @@ word (`known_signal._words_of`, the word only), and:
   per swap taken back (its card's record then carries `back`): a word an older reader left Still learning is put back
   at the next sync, and a Still learning set by hand after that stands. The clear is no move of the phone's: kept out
   of the sync's changes, Undo never re-marks it. A deleted card keeps its entry (the learner still wants the word).
-- A swap made as a **new card the learner deleted** since, the old card back in reviews with no mark: the same clear,
+- A swap made as a **new card the learner deleted** since, or **undone** once made, the old card back in reviews with no mark: the same clear,
   once (`_old_card_alone`, KNOWN-AGAIN-JOURNEY) — a studied card with no mark counts.
 - **Only Swap flags put on after the update count** (SWAP-GREEN b): the first read with green alone, per Anki
   profile, and again whenever the Swap flag changes, reads the cards already carrying the flag **unsuspended** as an
@@ -225,7 +225,7 @@ def read(language, url, decks, fields, settings, known=None):
             words = [t for t in words if t[1] in move_of]
             back = _taken_back(language, url, seen[SWAP] - found[SWAP],     # every Anki read before any write
                                move_flags(settings)[SWAP])
-            alone = _old_card_alone(language, url, state.get("cards") or {}, flag, known)
+            alone = _old_card_alone(language, url, flag, known)
         except anki_connect.AnkiError as e:     # Anki closed or busy mid-read: the Known words stand, the rest waits
             out["loop_error"] = str(e)
             return out
@@ -329,11 +329,12 @@ def _back_words(language, back):
         or (e.get("state") == swap_queue.WAITING and e.get("card") in back))]
 
 
-def _old_card_alone(language, url, cards, flag, known):
-    """KNOWN-AGAIN-JOURNEY: the words whose newest swap made a new card the learner has deleted since, the old card back
-    in reviews with no mark (not suspended, no Swap flag `flag`) -> [(word, its old card)]. A studied card with no mark
-    counts, so the swap's own Still learning is over, as one taken back; one set after the swap was made is the
-    learner's. Asks Anki only while a word is still learning from such a swap. [] when a file can't be read."""
+def _old_card_alone(language, url, flag, known):
+    """KNOWN-AGAIN-JOURNEY: the words whose newest swap made a new card the learner has deleted since, or was undone once
+    made, the old card back in reviews with no mark (not suspended, no Swap flag `flag`) -> [(word, its old card)]. A
+    studied card with no mark counts, so the swap's own Still learning is over, as one taken back; one set after the
+    swap was made is the learner's. Asks Anki only while a word is still learning from such a swap. [] when a file can't
+    be read."""
     from app import anki_connect, anki_sync
     newest = {}
     try:
@@ -345,17 +346,18 @@ def _old_card_alone(language, url, cards, flag, known):
     made = {}
     for w, e in newest.items():
         since = held.get(anki_sync._norm(w))
-        if not w or since is None or e.get("state") != swap_queue.MADE or not _swap_record(cards, w, e.get("card")):
+        if not w or since is None:
             continue
         try:
             new, at = int(e["made"]["note"]), datetime.datetime.fromisoformat(e["made"]["at"]).timestamp() * 1000
         except (KeyError, TypeError, ValueError, OSError):
             continue
-        if new != e.get("note") and since < at + 1000:  # (`at` is kept to the second)
-            made[w] = (e["card"], new)
+        if since < at + 1000:                           # (`at` is kept to the second)
+            made[w] = (e.get("card"), None if e.get("state") == swap_queue.UNDONE else new)
     if not made:
         return []
-    there = set(anki_connect.find_notes(url, "nid:" + ",".join(str(n) for n in sorted({n for _c, n in made.values()}))))
+    asked = sorted({n for _c, n in made.values() if n is not None})
+    there = set(anki_connect.find_notes(url, "nid:" + ",".join(str(n) for n in asked))) if asked else set()
     left = {c: w for w, (c, n) in made.items() if n not in there}
     infos = known_signal._chunked(anki_connect.cards_info, url, sorted(left)) if left else ()
     return [(left[c["cardId"]], c["cardId"]) for c in infos if isinstance(c, dict) and c.get("cardId") in left

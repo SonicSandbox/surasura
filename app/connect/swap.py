@@ -200,7 +200,9 @@ def asked_first(language, db_path=None):
     card), in the order they were asked (the swaps' `id`), each once -> [note id]: Junban's order puts their cards
     first (`modules/junban`, `plan(asked=)`). An undone ask is none. Read-only as `ledger.listed_of` (never made, no
     schema written, no write lock); [] with no ledger, one from a newer Surasura (never read, as `TooNew` says) or
-    before any swap was asked; raises sqlite3.Error when it can't be read just now (busy, locked)."""
+    before any swap was asked; raises sqlite3.Error when it can't be read just now (busy, locked).
+    PRESS-POWER: an ask whose job made its card counts from that moment, its job still open: the job's own re-order
+    (`runner._order`) runs before `_finish` marks the ask made, and would place every card asked but the last one's."""
     import sqlite3
     from pathlib import Path
     from app.connect import ledger as ledger_mod
@@ -215,11 +217,14 @@ def asked_first(language, db_path=None):
         schema = conn.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone()
         if schema and str(schema[0]).isdigit() and int(schema[0]) > ledger_mod.SCHEMA:
             return []
-        rows = conn.execute("SELECT new_note FROM swaps WHERE language = ? AND by = ? AND state = ? AND new_note IS "
-                            "NOT NULL ORDER BY id", (language, BY_ADD_NOW, MADE)).fetchall()
+        rows = conn.execute(
+            "SELECT CASE s.state WHEN ? THEN s.new_note ELSE (SELECT o.note_id FROM outcomes o WHERE o.job_id = s.job_id "
+            "AND o.outcome = 'made' AND o.word = s.word ORDER BY o.rowid DESC LIMIT 1) END FROM swaps s WHERE "
+            "s.language = ? AND s.by = ? AND s.state IN (?, ?) ORDER BY s.id",
+            (MADE, language, BY_ADD_NOW, MADE, QUEUED)).fetchall()
     finally:
         conn.close()
-    return list(dict.fromkeys(int(n) for (n,) in rows))
+    return list(dict.fromkeys(int(n) for (n,) in rows if n is not None))
 
 
 MADE_READ = 50                  # `journey_asks`: the newest made asks read back at most (a page's render is newer

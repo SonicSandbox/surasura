@@ -947,8 +947,9 @@ def _language(steps, ledger, lang, prepared, parked, out):
     held = ON_BATTERY           # ... or a Generate first on a gentle PC (Haya-LD): the rest wait with its reason
     try:
         wait = _blocked(steps, lang, None)
-        if wait is not None and wait.reason in (ON_BATTERY, GENERATE_FIRST) and any(
-                j.get("asked_at") for j in _open_jobs(ledger, lang, parked)):
+        if wait is not None and wait.reason in (ON_BATTERY, GENERATE_FIRST) and (_swap_due(ledger, lang) or any(
+                j.get("asked_at") for j in _open_jobs(ledger, lang, parked))):
+            # PRESS-POWER: a journey press (⇄, *Add now*) is no job yet — `_swap_look`, past this gate, makes it one
             only_asked, held = True, wait.reason
             wait = _blocked(steps, lang, None, asked=True)
         if wait is None:
@@ -976,6 +977,8 @@ def _language(steps, ledger, lang, prepared, parked, out):
     while True:
         if look and _consume(steps, ledger, lang):
             outside = True
+        if look and _swap_due(ledger, lang):        # PRESS-POWER: pressed while a job ran: it goes next, not after all
+            _swap_look(steps, ledger, lang, store_now)
         jobs = _open_jobs(ledger, lang, parked, tried)
         if not jobs:
             # B-6: the episodes are through — the Generate after mining and F11's re-order are no episode's turn (a job
@@ -1029,6 +1032,9 @@ def _language(steps, ledger, lang, prepared, parked, out):
                 needs = ledger.needs(lang, listed=False)
                 keep |= {n["say"] for n in needs     # a line Ukai didn't record: stays till a *Mine*
                          if n["kind"] == BROWSER_LINE and n["item_id"] == job["item_id"]}
+                if ended.get("kind") == SWAP:       # PRESS-POWER: the episode's own job still waits on its question
+                    keep |= {j["reason"] for j in ledger.open_jobs(lang)
+                             if j["item_id"] == job["item_id"] and j.get("reason")}
                 keep |= {n["say"] for n in needs     # MEDIA-EXPECTED: the cards this job couldn't make whole
                          if n["kind"] == NO_MEDIA_NEED and n["job_id"] == job["id"]}
                 _fixed(ledger, lang, item_id=job["item_id"], keep=keep)
@@ -5862,8 +5868,9 @@ class Steps:
                     "line": LINE_UP_FAILED.format(title=ab["title"], why=why)}
         if lineup.other_running(key):
             raise _lining(LINING_UP_AFTER, key)
-        if self.on_battery() and not asked:
-            raise Wait(LINING_UP_BATTERY)       # hours of listening: never on battery unless you asked for it
+        if self.on_battery() and (not asked or job.get("kind") == SWAP):
+            raise Wait(LINING_UP_BATTERY)       # hours of listening: never on battery unless you asked for it — a
+            #                                     press for one card (PRESS-POWER) is no ask for that
         found = self._miner_profile(lang, job)
         if found is None:
             return None

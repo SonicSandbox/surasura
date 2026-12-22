@@ -89,6 +89,19 @@ class BonusTest {
         assertEquals("{}", (offer.tasks[0].item as Item.Cloze).line)
     }
 
+    /** Another word that fits the sentence is right there, but not when only the meaning is given. */
+    @Test
+    fun fromTheMeaningOnlyTheWordItselfIsRight() {
+        val fits = Item.Cloze("上出来", "それは{}だ。", listOf("上出来", "まし"), listOf(listOf("上出来", "じょうでき")), null, "very good", null, none)
+        val pack = Pack("2026-12-22-day", "ja", null, "", listOf(Round("c", "cloze", "c", null, null, listOf(fits))), date = "2026-12-22")
+        val task = Bonus.offer(pack, listOf(Star("上出来", null, null, listOf("cloze"), true, 0f, 0f)))!!.tasks.single()
+        assertEquals(Bonus.RECALL, task.kind)
+        fun first(typed: String) = BonusPlay("", listOf(task), carry = false).let { it.play.type(typed); it.play.results.first().ok }
+        assertFalse(first("まし"))
+        assertTrue(first("上出来"))
+        assertTrue(first("じょうでき"))
+    }
+
     /** A blank that asks for another form can't be asked for from the word's meaning. */
     @Test
     fun aBentWordIsChosenInstead() {

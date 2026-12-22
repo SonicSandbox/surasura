@@ -70,7 +70,10 @@ object Bonus {
 
     /** The word from its meaning alone; only where the blank asks for the word as it is learned. */
     private fun recall(pack: Pack, word: String): Item.Cloze? =
-        cloze(pack, word)?.takeIf { it.hint != null && it.answer == word }?.copy(line = Item.BLANK, translation = null, labels = NONE)
+        cloze(pack, word)?.takeIf { it.hint != null && it.answer == word }?.let {
+            // only the word itself: another that fits the sentence is no answer to what this one means
+            it.copy(line = Item.BLANK, accepted = listOfNotNull(word, Sky.kana(it)), translation = null, labels = NONE)
+        }
 
     /** The word among two others of its day, in the dictation's line when it stands there as it is, else in the fill-in's. */
     private fun choose(pack: Pack, word: String): Item.Choice? {
@@ -107,6 +110,14 @@ data class Carry(val left: List<Pair<Pack, String>>, val done: Int, val yesterda
         const val DAYS = 3L
         const val MOST = 10
 
+        /** The words of [pack] answered in its rounds and never right first time there: the ones that come back. */
+        fun missed(pack: Pack, kept: List<PhoneRound>): List<String> {
+            val answered = kept.filter { !it.practice && it.packId == pack.id }.flatMap { p -> p.results.map { it.word } }.toSet()
+            return Sky.kinds(pack, kept).filter { (word, kinds) ->
+                kinds.isEmpty() && word in answered && (Bonus.cloze(pack, word) ?: Bonus.dictation(pack, word)) != null
+            }.keys.toList()
+        }
+
         /**
          * Words answered on one of the last days and never right first time in its rounds (a bonus round the same
          * evening doesn't count: the night between is the point). Right first time here a word is done with. A word
@@ -118,10 +129,7 @@ data class Carry(val left: List<Pair<Pack, String>>, val done: Int, val yesterda
             val earlier = packs.filter { p -> p.date != null && p.date < day.toString() && p.date >= day.minusDays(DAYS).toString() }
                 .sortedByDescending { it.date }
             val left = earlier.flatMap { pack ->
-                val answered = kept.filter { !it.practice && it.packId == pack.id }.flatMap { p -> p.results.map { it.word } }.toSet()
-                Sky.kinds(pack, kept).filter { (word, kinds) ->
-                    kinds.isEmpty() && word in answered && extra.back.none { it.of == pack.id && it.word == word && it.ok }
-                }.keys.map { pack to it }
+                missed(pack, kept).filter { word -> extra.back.none { it.of == pack.id && it.word == word && it.ok } }.map { pack to it }
             }.distinctBy { it.second }.filter { (_, word) -> word !in new && asked.none { it.word == word } }
                 .take((MOST - asked.size).coerceAtLeast(0))
             if (left.isEmpty() && asked.isEmpty()) return null

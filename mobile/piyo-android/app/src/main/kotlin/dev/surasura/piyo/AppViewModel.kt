@@ -217,6 +217,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val extraStore = ExtraStore(File(files, "extra.json"))
     /** The bonus round that waits under the sky, once the day's own rounds are done and until every star is full. */
     val offer: Offer? by derivedStateOf { pack?.takeIf { stones.none { s -> s.state != Stone.State.DONE } }?.let { Bonus.offer(it, stars) } }
+    /** How many of today's words come back tomorrow, said once the day is done; those lit in a bonus round do too. */
+    val comingBack: Int by derivedStateOf {
+        pack?.takeIf { it.date == pickedFor?.toString() && stones.none { s -> s.state != Stone.State.DONE } }?.let { Carry.missed(it, keptHere).size } ?: 0
+    }
     private var allPacks by mutableStateOf<List<Pack>>(emptyList())
     /** Words of the last days to ask again, beside today's own pack only. */
     val carry: Carry? by derivedStateOf {

@@ -244,7 +244,7 @@ class MainActivity : ComponentActivity() {
             onSettings = { model.go(Place.Settings) },
             onToday = model::backToToday,
         ))
-        Place.Sky -> SkyScreen(model.pack?.date, model.stars, model.stones, model::start, model::back, model.offer, model::startBonus)
+        Place.Sky -> SkyScreen(model.pack?.date, model.stars, model.stones, model::start, model::back, model.offer, model::startBonus, model.comingBack)
         Place.Settings -> SettingsScreen(SettingsState(
             tutorOn = model.tutorReady,
             soundOn = model.soundOn,

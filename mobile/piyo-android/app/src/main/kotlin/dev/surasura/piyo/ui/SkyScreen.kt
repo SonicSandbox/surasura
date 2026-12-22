@@ -72,7 +72,8 @@ import kotlin.random.Random
 /** The day's new words as a constellation: a star lights when its word was right first time, brighter for each kind of round. */
 @Composable
 fun SkyScreen(day: String?, stars: List<Star>, stones: List<Stone>, onRound: (String) -> Unit, onBack: () -> Unit,
-              /** The bonus round that waits under the sky once the day's own are done. */ offer: Offer? = null, onBonus: () -> Unit = {}) {
+              /** The bonus round that waits under the sky once the day's own are done. */ offer: Offer? = null, onBonus: () -> Unit = {},
+              /** How many of the words come back tomorrow. */ comingBack: Int = 0) {
     val feel = LocalFeel.current
     val lit = stars.count { it.lit }
     var picked by remember(day, stars.size) { mutableStateOf<Int?>(null) }
@@ -84,6 +85,7 @@ fun SkyScreen(day: String?, stars: List<Star>, stones: List<Stone>, onRound: (St
             Text(pluralStringResource(R.plurals.sky_lit, stars.size, countUp(lit), stars.size), color = PiyoTokens.ink, fontSize = 32.sp,
                 lineHeight = 38.sp, fontWeight = FontWeight.Bold)
             Text(stringResource(if (stars.all { it.level == Star.FULL }) R.string.sky_full else if (lit == stars.size) R.string.sky_all else R.string.sky_help), color = PiyoTokens.inkDim, fontSize = 15.sp, lineHeight = 21.sp)
+            if (comingBack > 0) Text(pluralStringResource(R.plurals.sky_back_tomorrow, comingBack, comingBack), color = PiyoTokens.warn, fontSize = 15.sp, lineHeight = 21.sp)
         }
         SkyField(stars, picked, { i ->
             picked = i

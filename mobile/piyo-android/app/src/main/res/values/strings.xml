@@ -234,6 +234,10 @@
     <string name="sky_bonus">Bonus rounds</string>
     <string name="sky_bonus_in">Bonus: %1$s</string>
     <string name="sky_full">Every star is at its brightest!</string>
+    <plurals name="sky_back_tomorrow">
+        <item quantity="one">%d word the rounds missed comes back tomorrow.</item>
+        <item quantity="other">%d words the rounds missed come back tomorrow.</item>
+    </plurals>
     <string name="kind_recall">From its meaning</string>
     <string name="kind_choose">Choose</string>
 

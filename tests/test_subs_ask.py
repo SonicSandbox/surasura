@@ -194,6 +194,8 @@ def test_a_window_that_closes_settles_nothing_and_an_old_looks_answer_never_ends
 def test_the_rows_count_hatos_answers_and_a_looked_for_video_wins_a_mix():
     st, _m = view_rows.status_of([_shim((no_subs.LOOKING, True, False), id=1), _shim(no_subs.LOOKING, id=2),
                                   _shim((no_subs.NOT_FOUND, "2026-11-03"), id=3)], "video", None)
+    assert st.label == "Looking for 2 of 3…" and st.tone == "dim"      # (SUBS-ASK-2: only some of them)
+    st, _m = view_rows.status_of([_shim((no_subs.LOOKING, True, False), id=1), _shim(no_subs.LOOKING, id=2)], "video", None)
     assert st.label == "Looking for subtitles… 1/2" and st.tone == "dim"
     st, _m = view_rows.status_of([_shim(no_subs.CHECKING)], "video", None)
     assert st.label == "Looking for subtitles…" and "{" not in st.tip

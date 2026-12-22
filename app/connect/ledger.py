@@ -657,10 +657,12 @@ def timing_pick(ledger_path, language, item_id):
 
 
 def rooms(ledger_path, note_ids):
-    """CARD-SOUND-WHOLE: {note id: its pick's `room`} of the cards of `note_ids` Connect made from a book: how many letters
-    around the card's sentence a clip may say before it says another word that was new (`lineup.crowded`), as the job that
-    made it, or last gave it a sentence, kept it; none for a card picked before `room` was kept. Read only; raises
-    `sqlite3.Error` when the ledger can't be read now; {} when there is none."""
+    """CARD-SOUND-WHOLE: {note id: {"room", "sides", "line_text"}} of the cards of `note_ids` Connect made from a book: its
+    pick's `room` — how many letters around the card's sentence a clip may say before it says another word that was new
+    (`lineup.crowded`) —, and (PLAY-PLACE) its `sides`, the letters beside its line in the book (`lineup.place`; None for
+    a pick before they were kept), with that line; as the job that made it, or last gave it a sentence, kept them; none for
+    a card picked before `room` was kept. Read only; raises `sqlite3.Error` when the ledger can't be read now; {} when
+    there is none."""
     if not ledger_path or not os.path.isfile(ledger_path) or not note_ids:
         return {}
     from pathlib import Path
@@ -691,7 +693,10 @@ def rooms(ledger_path, note_ids):
                     continue
                 note = words.get((w.get("word"), w.get("reading")))
                 if note is not None:
-                    out[note] = room
+                    sides = w.get("sides")
+                    if not (isinstance(sides, list) and len(sides) == 2 and all(isinstance(s, str) for s in sides)):
+                        sides = None
+                    out[note] = {"room": room, "sides": sides, "line_text": w.get("line_text")}
     finally:
         conn.close()
     return out

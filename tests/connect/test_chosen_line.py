@@ -8,7 +8,7 @@ import sqlite3
 import pytest
 
 from app import door
-from app.connect import fit_check, ledger as ledger_mod, runner, swap
+from app.connect import fit_check, ledger as ledger_mod, level, runner, status, swap
 from app.services import journey_door
 from tests import cli_helpers as h
 from tests.connect.fake_steps import FakeSteps
@@ -62,6 +62,8 @@ def test_a_word_connect_sends_is_made_from_the_chosen_line_by_its_own_ask(ledger
     _look(ledger, lang)
     row = _asks(ledger)[0]
     assert (row["state"], row["line"], row["by"]) == (swap.QUEUED, text, swap.BY_CHOSEN)
+    spec = swap.spec_of(row["job_id"], lang)            # CARD-DRILL: its card's text is that line alone, as a pressed one's
+    assert (spec["line"], spec["pressed"]) == (text, True)
     assert runner._chosen_lines(ledger, lang, {"kind": "swap"}, [other]) == ([other], [])   # its own job keeps its word
 
 
@@ -231,6 +233,26 @@ def test_a_sentence_chosen_after_the_pick_is_never_sent_from_the_picks_own_line(
 
 
 @LANGS
+def test_a_word_that_leans_on_one_chosen_after_the_pick_waits_with_it(ledger, lang, tmp_path):
+    # why: 書く's line also says 本, whose card was coming first; 本 leaves for its chosen sentence, whose card may never come
+    word, item, _first, (second, _text) = _lines(ledger, lang)
+    steps, needs = FakeSteps(str(tmp_path)), [[[word, "", "above"]]]
+    job_id = ledger.queue(lang, item, "user", None, store_id="s1")
+    names = (word, "本", "書く", "家")
+    leans = {"本": [[word, ""]], "書く": [["本", ""]]}              # (a word that leans on one that leans)
+    words = [{"word": w, "reading": "", "line_start": n + 1.0, "line_end": n + 2.0, "line_text": w, "other_new": 0,
+              "leans": leans.get(w, []), "needs": needs} for n, w in enumerate(names)]
+    ledger.set_state(job_id, "mining", picked={
+        "video": "ep.mkv", "subtitle": "ep.ass", "profile": "p1", "words": words,
+        "pairing": fit_check.version(steps.pairing(lang, ledger.job_by_id(job_id)))})
+    swap.choose(ledger, lang, word, second)
+    runner._mine(steps, ledger, lang, ledger.job_by_id(job_id))
+    assert [w for e in steps.log if e[0] == "mine" for w in e[3]] == ["家"]
+    assert {w["word"]: (w["why"], w.get("needs")) for w in ledger.picked(job_id)["left"]} == {
+        word: (ledger_mod.LEFT_CHOSEN, None), "本": (ledger_mod.LEFT_NOT_I1, needs), "書く": (ledger_mod.LEFT_NOT_I1, needs)}
+
+
+@LANGS
 @pytest.mark.parametrize("same", [False, True])
 def test_a_sentence_chosen_while_its_card_was_being_made_goes_on_that_card(ledger, lang, same):
     # why: the page showed no ask, so the choice waited for a word Connect never sends again: lit, never on the card
@@ -305,3 +327,54 @@ def test_an_ask_a_later_click_moved_is_never_moved_back_by_an_older_press(ledger
     _press("line/choose", lang, word, second, at=3000)
     assert _refused("card/make", lang, word, first, at=2000).kind == journey_door.STALE
     assert [r["line_id"] for r in _asks(ledger)] == [second]
+
+
+@LANGS
+def test_an_episode_whose_only_word_left_for_its_chosen_sentence_is_mined_all_the_same(ledger, lang, tmp_path):
+    # why: a press's card is no mining of its episode; this one was mined, its one word made by its own ask
+    word, item, _first, (second, _text) = _lines(ledger, lang)
+    steps = FakeSteps(str(tmp_path), {"words": {str(item): [[word, ""]]}})
+    job_id = ledger.queue(lang, item, "user", None, store_id="s1")
+    swap.choose(ledger, lang, word, second)
+    assert runner._pick(steps, ledger, lang, ledger.job_by_id(job_id)) is None
+    _look(ledger, lang)
+    row, = _asks(ledger)
+    ledger.end_batch(row["job_id"], 1, "done", [{"word": word, "reading": "", "outcome": "made", "note_id": 901,
+                                                 "sentence": row["line"]}])
+    ledger.set_state(row["job_id"], "done")
+    assert ledger.mined(lang, item) and ledger.held_back(lang, [item]) == []
+    assert status._pressed(ledger.conn, lang) == [] and status._nothing(ledger.conn, lang) == []
+
+
+class _Store:
+    def journey_pending(self):
+        return False
+
+    def meta(self):
+        return {"store_id": "store-1"}
+
+    def item(self, item_id):
+        return {"id": item_id, "in_learning_order": 1}
+
+
+@LANGS
+@pytest.mark.parametrize("asked_before", [False, True])
+def test_a_waiting_word_looked_at_again_is_made_by_its_chosen_sentences_ask_alone(ledger, lang, tmp_path, asked_before):
+    # why: the look over the left-out words would send it from the pick's own line, beside the ask: a second card
+    word, item, _first, (second, _text) = _lines(ledger, lang)
+    job_id = ledger.queue(lang, item, "user", None, store_id="s1")
+    ledger.set_state(job_id, "done", picked={"words": [], "left": [
+        {"word": word, "reading": "", "why": ledger_mod.LEFT_NOT_I1}]})
+    swap.choose(ledger, lang, word, second)
+    if asked_before:
+        swap.take_chosen(ledger, lang, [(word, "")])
+
+    def look(stamp):
+        return level.relook(_Store(), lang, ledger, {(word, ""): 0}, stamp, lambda: (
+            (lambda key: False), (lambda key: False), True))
+    assert look("s1") == [item]
+    again, = [j for j in map(ledger.job_by_id, [j["id"] for j in ledger.jobs(lang)]) if j["kind"] == ledger_mod.LEVEL]
+    steps = FakeSteps(str(tmp_path), {"words": {str(item): [[word, ""]]}})
+    assert runner._pick(steps, ledger, lang, again) is None
+    assert [(r["line_id"], r["by"]) for r in _asks(ledger)] == [(second, swap.BY_CHOSEN)]
+    assert look("s2") == [] and ledger.waiting_words(lang, ledger_mod.LEFT_LOOKS, needs=True) == {}

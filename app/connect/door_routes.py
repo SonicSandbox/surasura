@@ -156,7 +156,7 @@ def _choose(body):
                 _not_its_own(swap, sentences, ledger, open_["old_note"], picked[1])
             elif swap.has_card(ledger, lang, word):
                 raise door.RouteError(HAS_CARD.format(word), "carded")
-            line = picked[1] if swap._parse_book_id(line_id) is not None else None
+            line = _own_text(swap, line_id, picked)
             got = swap.choose(ledger, lang, word, line_id, line, page_line, at)
     except (ledger_mod.TooNew, OSError, sqlite3.Error) as e:
         raise door.RouteError(NOT_KEPT.format(e), "refused")
@@ -232,8 +232,22 @@ def _take(body, journey):
     book = swap._parse_book_id(line_id) is not None
     # (the ledger closed: the video look may list folders; a book's card has no video: nothing said of one)
     got["video"] = None if book else _video_here(steps, lang, picked[0])
+    if len(picked) > 2:
+        _why_it_waits(steps, lang, picked[0], got)
     _start_connect(settings)        # new or open: a press again is the retry of a start that didn't happen
     return got
+
+
+def _why_it_waits(steps, lang, item, got):
+    """ONLINE-LINE: an online title's ask says at once why its video can't come down just now (its tick, its sign-in, a
+    hold: `online.not_now`), where the mark would say *within 2 minutes*; Connect's look takes it over. Never raises."""
+    from app.connect import ledger as ledger_mod, online, swap
+    try:
+        web = steps.online(lang, {"id": 0, "item_id": item})
+        with ledger_mod.Ledger() as ledger:
+            swap.say_why(ledger, got["id"], online.not_now(web, steps._settings(lang)))
+    except Exception:
+        log.info("Door: why an online title's card waits couldn't be kept", exc_info=True)
 
 
 def _found(lang, word, line_id, body, settings):
@@ -251,9 +265,13 @@ def _found(lang, word, line_id, body, settings):
     if picked is not None:
         line_id = swap.book_line_id(item)               # a book's line: its item and text (BOOK-PLAY ⇄)
     else:
-        if not timed:
-            line_id = _line_id(steps, lang, item, text, settings)
-        picked = _line(steps, lang, line_id, word)
+        picked = _online_line(steps, lang, item, text) if pressed else None
+        if picked is not None:                          # an online title's line: its item, its second and its text
+            line_id = swap.line_id(item, picked[2] / 1000.0)
+        else:
+            if not timed:
+                line_id = _line_id(steps, lang, item, text, settings)
+            picked = _line(steps, lang, line_id, word)
     if picked is None:
         raise door.RouteError(GONE, "gone")
     return line_id, picked, steps
@@ -271,6 +289,11 @@ def _start_connect(settings):
         log.info("Door: Connect wasn't started for the ask (its next start reads it)", exc_info=True)
 
 
+def _own_text(swap, line_id, picked):
+    """The line's text kept beside its id: a book's line and an online title's are found again by it; else None."""
+    return picked[1] if swap._parse_book_id(line_id) is not None or len(picked) > 2 else None
+
+
 def _asked(lang, word, line_id, picked, journey, page_line=None, at=None):
     """The ask recorded through Swap's one maker -> `make_card`'s answer, or the word's ask still open, moved to the line
     pressed (`swap.move_ask`; `new` False). `page_line`: the line's key as the page sent it, kept on the ask for its
@@ -281,7 +304,7 @@ def _asked(lang, word, line_id, picked, journey, page_line=None, at=None):
         with ledger_mod.Ledger() as ledger:
             swap.ensure(ledger)
             _not_older(swap, ledger, lang, word, at)
-            line = picked[1] if swap._parse_book_id(line_id) is not None else None
+            line = _own_text(swap, line_id, picked)
             open_ = swap.open_ask_of(ledger, lang, word)
             if open_ is not None:
                 _not_its_own(swap, sentences, ledger, open_["old_note"], picked[1])
@@ -334,6 +357,33 @@ def _book_line(steps, lang, item, text):
     if got == swap.BOOK_GONE:
         raise door.RouteError(GONE, "gone")
     return got
+
+
+def _online_line(steps, lang, item, text):
+    """ONLINE-LINE: the line pressed as an online title's (`swap.online_line`: its transcript's) -> (item id, the line,
+    its start ms), or None: not one, or a transcript kept without its times. GONE when it doesn't say it now. Refused in
+    the title's own words when Connect can never fetch its video: bilibili.tv, or no link kept. A tick off, a sign-in
+    missing or a hold is Connect's job's to say: the press is kept, its mark says which."""
+    from app import door
+    from app.connect import online, runner, swap
+    from app.path_utils import SIDECAR_SUFFIX
+    try:
+        web = steps.online(lang, {"id": 0, "item_id": item})
+        found = swap.online_line(steps, lang, item, text) if web is not None else None
+        timed = web is not None and os.path.isfile(os.path.splitext(
+            steps.subtitle(lang, {"id": 0, "item_id": item}) or "")[0] + SIDECAR_SUFFIX)
+    except runner.Wait as e:
+        raise door.RouteError(BUSY if e.reason == runner.LIBRARY_BUSY else e.reason, "busy") from None
+    except Exception:
+        log.info("Door: a transcript's line pressed couldn't be looked up", exc_info=True)
+        return None
+    if web is not None and web["site"] not in online.BROWSER_SITES:
+        never = online.BILIBILI if web["site"] == "bilibili" else None if web.get("url") else online.NO_LINK
+        if never:
+            raise door.RouteError(never, "refused")
+    if found is None and timed:
+        raise door.RouteError(GONE, "gone")             # (no sidecar: the time path says it has no time)
+    return found
 
 
 def _line_id(steps, lang, item, text, settings):
@@ -450,6 +500,8 @@ def swaps_state(lang, since_ns, app):
             why = ASK_AFTER
         elif r["job_reason"] and r["job_state"] in ledger_mod.OPEN and not r["next"]:   # (the line before's wait: not its)
             why = ASK_WAITING.format(r["job_reason"])
+        elif r["state"] == swap.ASKED and r["why"]:     # ONLINE-LINE: known at the press (`_why_it_waits`)
+            why = ASK_WAITING.format(r["why"])
         else:
             if running is None:
                 running = _connect_running()

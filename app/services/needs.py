@@ -464,6 +464,7 @@ STRINGS = {
                  "line gone": "the sentence you picked isn't in its file now",
                  "line taken": "another card already has the sentence you picked",
                  "line own": "its card already has the sentence you picked",
+                 "line unheard": "its video says something else where the sentence you picked is",    # (ONLINE-LINE)
                  "line failed": "no card could be made from the sentence you picked"},
     "swap_why_other": "no other sentence found yet",
     "why_found": "→ …\\{name} ✓ found", "why_found_own": "→ …\\{name} ✓ found in its own folder ({k} more in your "

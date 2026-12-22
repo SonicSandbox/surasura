@@ -31,6 +31,7 @@ _BLOCKS = frozenset(("p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li", "bloc
 _WRAP = re.compile(r"[ \t]*\n[ \t]*")
 _ENDS = frozenset("。｡！？!?‼⁉⁇⁈")
 _RUN = _ENDS | frozenset("…‥．")
+_LEADS = "…‥． \u3000"                # what a sentence may be led in by that Anki Miner gives to the one before it
 _OPEN = {"ja": "「｢『（〔［｛〈《【([{｟〝", "zh": "「｢『（〔［｛〈《【([{｟〝“‘"}
 _CLOSE = {"ja": "」｣』）〕］｝〉》】)]}｠〟", "zh": "」｣』）〕］｝〉》】)]}｠〟”’"}
 
@@ -140,7 +141,16 @@ class Units:
 
     def card(self, line):
         """The `Card` made of the sentence `line`; None when no unit holds it (Anki Miner then cuts the card from
-        wherever the word comes first)."""
+        wherever the word comes first). One led in by dots (……職人を呼べ。) is named without them where only that is cut
+        whole: Anki Miner ends the sentence before at its marks, these dots included."""
+        got, bare = self._card(line), line.lstrip(_LEADS)
+        if bare != line and (got is None or got.before or got.after):
+            cut = self._card(bare)
+            if cut is not None and not (cut.before or cut.after):
+                return cut
+        return got
+
+    def _card(self, line):
         want = _fold(line)[0]
         at = self._joined.find(want) if want else -1
         if at < 0:

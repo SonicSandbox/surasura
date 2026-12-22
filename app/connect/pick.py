@@ -132,6 +132,8 @@ REASONS = {
     # CARD-SENT: the line pressed on the journey isn't one this pick can cut (its file changed since, or it isn't read as
     # saying the word now) — never another line in its place
     "line-gone": "the line you chose can't be found in its file now",
+    # ...or a book's line Anki Miner splits another way, so that its card would be cut from the word's first place
+    "line-uncut": "Anki Miner can't cut a card from the line you chose",
     # PRESTUDY-NEW (3.0.27; words PROVISIONAL): new in a pre-studied episode's list since its mark, not looked at yet
     # (*Mine only episodes I've pre-studied* is on) — held, never a refusal: it is mined once he steps onto it
     "waiting": "new since you pre-studied its episode: waiting until you step onto it in the journey",
@@ -1063,6 +1065,8 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
             uses = [o for o in uses if wanted(o)]
             if reason is None and not uses:
                 reason = "line-gone"
+            elif reason is None and units is not None and all(unit_card(o.cue) is None for o in uses):
+                reason = "line-uncut"
         heard = [o for o in uses if not cues[o.cue].sung and (mode != "i1" or others(o) == 0)]
         usable = [o for o in heard if timed(o)]
         old = never.get(key)

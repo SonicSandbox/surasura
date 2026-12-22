@@ -184,6 +184,39 @@ def test_a_pressed_line_the_file_no_longer_has_makes_no_card_from_another(tmp_pa
     assert free["words"][0]["line_text"] == line, "Swap's own choice may still take another"
 
 
+LED = {"ja": ("待て。……職人を呼べ。", "……職人を呼べ。"), "zh": ("等等。……工匠来了。", "……工匠来了。")}
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+@pytest.mark.parametrize("quoted", [False, True])
+def test_a_sentence_led_in_by_dots_is_named_without_them_as_anki_miner_splits_it(tmp_path, lang, quoted):
+    # why: Anki Miner ends the sentence before at its dots, so no unit held this one and its card came from elsewhere
+    speech, line = LED[lang]
+    epub, _text = _book(tmp_path, f"<p>{QUOTES[lang].format(speech) if quoted else speech}</p>")
+    card = book_units.of(epub, lang).card(line)
+    assert card is not None and card.named == line.lstrip("…") and (card.before, card.after) == (0, 0)
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_pressed_book_line_anki_miner_has_no_unit_for_is_refused_never_cut_from_the_words_first_place(tmp_path, lang):
+    # why: sent all the same, its card would hold the first sentence of the book that says the word
+    from app.connect import sentences
+    word, chosen, _after, _new, easy = CASES[lang]
+    line = chosen.format("")
+    epub, text = _book(tmp_path, f"<p>{easy.format('')}</p><p>{line}</p>")
+    units = book_units.of(epub, lang)
+    read, tokens = cues.reading(text, lang)
+    at = next(i for i, cue in enumerate(read) if sentences.norm_line(cue.text) == sentences.norm_line(line))
+    key = next(t for t in tokens if t.cue == at and word.endswith(t.lemma))
+    swap = {"word": key.lemma, "reading": key.reading, "avoid": [], "line": read[at].text, "pressed": True}
+    ask = lambda: pick.pick(read, tokens, lang, lambda k: False, mode="unknown", swap=swap, units=units)      # noqa: E731
+    assert [w["line_text"] for w in ask()["words"]] == [read[at].text]
+    real = units.card
+    units.card = lambda said: None if said == read[at].text else real(said)
+    got = ask()
+    assert got["words"] == [] and [w["reason"] for w in got["not_offered"]] == ["line-uncut"]
+
+
 @pytest.mark.parametrize("lang, word, short, long", [("ja", "職人", "職人だ！", "あの職人だ、間違いない。"),
                                                      ("zh", "工匠", "工匠！", "那位工匠来了。")])
 def test_a_pressed_line_whose_sound_is_unsure_never_gives_way_to_a_shorter_line_inside_it(tmp_path, lang, word, short, long):
@@ -381,3 +414,75 @@ def test_a_press_takes_a_line_the_word_once_left_but_never_its_cards_own(ledger,
     assert (row["state"], row["why"]) == (state, why)
     if not own:
         assert swap.spec_of(row["job_id"], "ja")["avoid"] == [], "the pick isn't told to avoid it either"
+
+
+def _two_chapters(path, lang):
+    """A real EPUB of two long chapters: the same speech in both, the second's with the book's own inner space."""
+    from ebooklib import epub
+    from tests.test_audiobook_items import _lines, _settle
+    _word, chosen, after, _new, _easy = CASES[lang]
+    book = epub.EpubBook()
+    book.set_identifier("card-sent")
+    book.set_title("ギルドの職人" if lang == "ja" else "公会的工匠")
+    book.set_language(lang)
+    filler = "".join(f"<p>{line}</p>" for line in _lines(lang)) * 8
+    docs = []
+    for n, gap in ((1, ""), (2, " ")):
+        doc = epub.EpubHtml(title=f"第{n}章", file_name=f"c{n}.xhtml", lang=lang)
+        doc.content = f"<html><body><p>{QUOTES[lang].format(chosen.format(gap) + after)}</p>{filler}</body></html>"
+        book.add_item(doc)
+        docs.append(doc)
+    book.toc = docs
+    book.add_item(epub.EpubNcx())
+    book.add_item(epub.EpubNav())
+    book.spine = docs
+    path.parent.mkdir(parents=True, exist_ok=True)
+    epub.write_epub(str(path), book)
+    _settle(str(path))
+    return str(path)
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_line_pressed_in_a_book_with_no_audiobook_reaches_anki_miner_as_its_own_part_writes_it(
+        ledger, fake_miner, tmp_path, monkeypatch, lang):
+    # why: the whole way — the press, Connect's look, the runner's own pick, the run file Anki Miner reads. The units are
+    # the pressed chapter's: the other chapter writes the same sentence without the space, and that spelling cuts nothing
+    import pathlib
+    from app.connect import add_audio, runner, sentences, swap
+    from app.connect import pick as picking
+    from tests import cli_helpers as h
+    from tests.connect import test_kantan_sl_swap as sl
+    from tests.connect.test_book_card import APP, _export
+    from tests.test_sources_scan import _drive, _empty, _look
+    store, _data_dir = _empty(lang)
+    source = pathlib.Path(_drive("driveA"))
+    epub = _two_chapters(source / "Books" / "guild.epub", lang)
+    with store:
+        _look(store, lang, store.add_source(str(source)), first=True)
+        parts = add_audio.book_items(store, epub)
+    assert len(parts) == 2, "each chapter is its own part"
+    fake_miner.plan(app=APP[lang] if lang == "zh" else "3.14.0", features=["word-from-line", "reading"], export=_export(lang))
+    loaded = h.write_settings(target_language=lang, connect_enabled=True, connect_anki_miner_path=fake_miner.path)
+    sl._lists(lang)
+    monkeypatch.setattr(picking, "carded", lambda *a, **k: (set(), "backlog"))
+    monkeypatch.setattr(runner.Steps, "_plan_now", lambda self, lang: None)         # (no list: a press needs none)
+    steps = runner.Steps(loaded)
+    word, chosen, after, _new, _easy = CASES[lang]
+    second = max(parts)
+    read, tokens = cues.reading(steps.subtitle(lang, {"id": 0, "item_id": second}), lang)
+    said = next(t for t in tokens if sentences.norm_line(read[t.cue].text) == sentences.norm_line(chosen.format(""))
+                and t.lemma in word)
+    got = swap.make_card(lang, said.lemma, line_id=swap.book_line_id(second), line=read[said.cue].text, ledger=ledger,
+                         wake=False, by=swap.BY_ADD_NOW)
+    swap.look(steps, ledger, lang, anki=sl.Anki(), files=5)
+    [row] = swap._rows(ledger, "id = ?", (got["id"],))
+    assert row["state"] == swap.QUEUED, row
+    job = ledger.job_by_id(row["job_id"])
+    asked, real = [], book_units.of
+    monkeypatch.setattr(book_units, "of", lambda path, language, hrefs=None, app=None: asked.append(hrefs) or
+                        real(path, language, hrefs, app))
+    out = steps.pick(lang, job, None, reading=steps.reading(lang, job)[0])
+    assert [len(hrefs or ()) for hrefs in asked] == [1] and "c2" in asked[0][0], "the pressed part's own document"
+    [sent] = runfile.word_requests(out["words"], ["reading"], book=True)
+    assert sent["line_text"].strip("「“") == chosen.format(" "), "as that chapter writes it: the piece Anki Miner cuts to"
+    assert sentences.norm_line(sent["line_text"]) == sentences.norm_line(said.sentence) and after not in sent["line_text"]

@@ -961,7 +961,13 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
         chosen_line = sentences.norm_line(swap["line"])
         if swap.get("pressed"):             # CARD-SENT: that line itself, never one that only holds it or sits inside it
             wanted = lambda o: sentences.norm_line(line_of(o.cue)) == chosen_line             # noqa: E731
-        if swap.get("pressed") and not books:
+        if swap.get("cues") is not None:    # ONLINE-LINE: the captions' cues that say it, its card those (cap: `shown_with`)
+            wanted = lambda o: o.cue in swap["cues"]                                          # noqa: E731
+            at = [lines.place[c] for c in swap["cues"] if c in lines.place]
+            whole = bool(at) and _spread(cues, lines.kept, min(at), max(at)) <= CAP_MS
+            pressed.update({c: [lines.place[c] - min(at), max(at) - lines.place[c]] for c in swap["cues"]
+                            if whole and c in lines.place})
+        if swap.get("pressed") and not books and not (swap.get("cues") and pressed):
             pressed.update({o.cue: shown_with(o) for o in found if o.key[0] == swap["word"] and wanted(o)})
     candidates = []
     for key, uses in by_key.items():

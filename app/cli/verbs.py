@@ -1609,6 +1609,9 @@ def pick(args):
     if book and setup is not None:      # CARD-SENT: what a book's card will really hold, as this Anki Miner cuts it
         from app.connect import book_units
         units = book_units.of(book, lang, getattr(args, "part", None), setup[0].get("app"))
+    if swap is not None and swap.get("pressed") and swap.get("at") is not None and getattr(args, "own_captions", False):
+        from app.connect import swap as swap_mod        # ONLINE-LINE: the pressed line's cues in the video's captions
+        swap["cues"] = swap_mod.said_in(read, lang, swap["line"], swap["at"])
     chosen = picking.pick(read, tokens, lang, is_known, mode=mode, listed=listed, carded=keys, carded_source=source,
                           allowed=allowed, units=units,
                           readable=view.readable if lang == "ja" else None,

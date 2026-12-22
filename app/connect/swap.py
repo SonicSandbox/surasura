@@ -51,6 +51,7 @@ half-way). An ask with no queue entry (`ref` None) has the ledger's record only.
 Qt-free; Anki only through the adapter handed in (tests hand a fake).
 """
 import base64
+import bisect
 import datetime
 import json
 import logging
@@ -732,7 +733,73 @@ def _resolve_line_id(steps, language, text, word=None, line=None):
             return None
         return got if isinstance(got, tuple) else None
     got = line_cue(steps, language, text, word)
+    if got is None and line and _parse_line_id(text):      # an online title's line, kept with the page's sentence
+        from app.connect import runner
+        try:
+            found = online_line(steps, language, _parse_line_id(text)[0], line)
+            return found and found[:2]
+        except runner.Wait:
+            raise
+        except Exception:
+            log.info("Swap: a picked transcript line couldn't be read", exc_info=True)
+            return None
     return (got[0], got[1].text) if got else None
+
+
+def online_line(steps, language, item_id, text):
+    """ONLINE-LINE: the sentence `text` as an online title's line (a YouTube or bilibili transcript: `online.is_online`)
+    -> (item id, `text`, its start in ms: the transcript keeps whole seconds), None when the item isn't one, or its
+    transcript doesn't say it now. The page's own reader of its times (`cues.timeline`). Connect's job finds it again in
+    the captions that come down with the video (`said_in`). A busy store raises `runner.Wait`."""
+    from app import cues, settings_manager, zh_script
+    from app.connect import online
+    with steps._open(language) as store:
+        item = store.item(item_id)
+    if not text or not online.is_online(item):
+        return None
+    path = steps.subtitle(language, {"id": 0, "item_id": item_id})
+    if not path or not os.path.isfile(path):
+        return None
+    script = zh_script.effective(language, settings_manager.load_settings().get("zh_script"))
+    found = cues.timeline(path, language, script).line(text)
+    return None if found is None else (item_id, text, found[0])
+
+
+def said_in(read, language, text, at_ms):
+    """ONLINE-LINE: the cues of an online title's own captions (`read`: they came down with its video) that say the line
+    pressed -> their indexes, in order. The page's sentence joins the transcript's lines, so it may run over several
+    cues: its place nearest its time. Captions written otherwise there (Anki Miner heard the video itself, or a line
+    shown again): the cues from its time on, as long as the sentence. [] when nothing is said there."""
+    from app import settings_manager, zh_script
+    script = zh_script.effective(language, settings_manager.load_settings().get("zh_script"))
+    want = sentences.norm_line(zh_script.convert(str(text or ""), script))
+    said = [(c.index, c.start, c.end, sentences.norm_line(zh_script.convert(c.text or "", script))) for c in read]
+    said = [c for c in said if c[3]]
+    if not want or not said:
+        return []
+    starts, at = [], 0
+    for c in said:
+        starts.append(at)
+        at += len(c[3])
+    body, places, at = "".join(c[3] for c in said), [], -1
+    while (at := body.find(want, at + 1)) >= 0:
+        first, last = bisect.bisect_right(starts, at) - 1, bisect.bisect_right(starts, at + len(want) - 1) - 1
+        places.append((abs(said[first][1] - at_ms), first, last))
+    if places and min(places)[0] <= SAID_NEAR_MS:
+        _off, first, last = min(places)
+        return [c[0] for c in said[first:last + 1]]
+    out, held = [], 0
+    for index, start, end, line in said:
+        if end <= at_ms or start > at_ms + SAID_NEAR_MS and not out:
+            continue
+        if held >= len(want):
+            break
+        out.append(index)
+        held += len(line)
+    return out
+
+
+SAID_NEAR_MS = 2000         # the transcript's whole second, and captions re-timed a little since
 
 
 def _read_now(steps, language, text):
@@ -2311,6 +2378,7 @@ def spec_of(job_id, language):
     return {"word": word, "reading": reading or "", "avoid": json.loads(avoid) if avoid else [], "line": line,
             # CARD-SENT: a line pressed on the journey: its card holds the sentence the page showed, no line more
             "pressed": bool(line) and pressed({"by": by, "line_id": line_id_, "page_line": page_line}),
+            **({"at": _parse_line_id(line_id_)[1]} if _parse_line_id(line_id_) else {}),    # ONLINE-LINE (`said_in`)
             "known": swaps_known(by)}       # SWAP-FIX: the pick sends a known word only where Swap kept its ask
 
 

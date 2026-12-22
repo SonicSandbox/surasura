@@ -12,6 +12,8 @@ import os
 import shutil
 import sqlite3
 import sys
+import threading
+import time
 
 import pytest
 
@@ -148,6 +150,7 @@ def test_a_file_left_open_fails_and_names_it_and_its_test(stand_in, tmp_path_fac
     path = os.path.join(root, "results", "left_open.db")
     left = sqlite3.connect(path)                        # a store a test never closed
     left.execute("CREATE TABLE words (word TEXT)")
+    monkeypatch.setattr(cases, "LET_GO_S", 0.3)
     try:
         with pytest.raises(AssertionError) as failed:
             _ask(tmp_path_factory, monkeypatch, language)
@@ -190,6 +193,25 @@ def test_a_handle_nothing_uses_any_more_is_let_go_not_blamed(stand_in, tmp_path_
     dropped.append(dropped)
     del dropped
     assert _ask(tmp_path_factory, monkeypatch, language) == root and len(stand_in) == 1
+
+
+def test_a_store_the_app_is_still_closing_is_waited_for(stand_in, tmp_path_factory, monkeypatch, language):
+    # why: a store write starts the app's helper and its reads ahead, which end by themselves a moment after the test
+    # (test_p33_steps, one run in two): never a leak of the test's
+    root = _ask(tmp_path_factory, monkeypatch, language)
+    path, opened = os.path.join(root, "results", "read_ahead.db"), threading.Event()
+
+    def read_ahead():
+        conn = sqlite3.connect(path)
+        conn.execute("CREATE TABLE words (word TEXT)")
+        opened.set()
+        time.sleep(0.5)
+        conn.close()
+    reader = threading.Thread(target=read_ahead)
+    reader.start()
+    assert opened.wait(10)
+    assert _ask(tmp_path_factory, monkeypatch, language) == root and not os.path.exists(path)
+    reader.join(10)
 
 
 def test_what_the_app_remembers_by_path_goes_with_the_library(stand_in, tmp_path_factory, monkeypatch, language):

@@ -22,6 +22,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -245,6 +246,9 @@ NOT_IN_KEY = {"PYTEST_CURRENT_TEST", "SURASURA_TEST_ROOT", "APPDATA", "LOCALAPPD
 MEMO_MAX = 5000                 # a longer table is the app's data (a dictionary), never a memo of paths
 
 
+LET_GO_S = 15                   # what the app started and is still ending is waited for; a leak never ends
+
+
 def _key_env(extra_env):
     env = {k: v for k, v in dict(os.environ, **(extra_env or {})).items() if k not in NOT_IN_KEY}
     # tests/connect names a home of each test's own that isn't there: an absent home reads the same wherever it isn't
@@ -310,12 +314,15 @@ def _remove_used(root, user):
     def refused(_function, path, error):
         raise AssertionError(f"{user} left {path} open ({error[1]}): the library can't be put back for the next test")
     _let_go(root, user)
-    try:
-        if os.path.isdir(root):
+    deadline = time.monotonic() + LET_GO_S
+    while os.path.isdir(root):
+        try:
             shutil.rmtree(root, onerror=refused)
-    except AssertionError:          # a handle of an object nothing uses any more, waiting for the collector?
-        gc.collect()
-        shutil.rmtree(root, onerror=refused)
+        except AssertionError:      # held by an object nothing uses any more, or by the app's helper about to end?
+            if time.monotonic() >= deadline:
+                raise
+            gc.collect()
+            time.sleep(0.1)
     _forget(root)
 
 

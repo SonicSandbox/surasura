@@ -267,3 +267,33 @@ def test_what_is_missing_when_a_day_is_made_again_is_that_day_s_reason(made, mon
     assert not p.retry(job, "2026-11-23") and p.retry(job, "2026-11-22")
     assert p.view(job)["days"] == [{"date": "2026-11-22", "state": "failed", "why": "Install the voice first."}]
     assert not p.running() and len(p.asked()) == 1
+
+
+def test_a_day_made_again_keeps_its_old_pack_until_the_new_one_is_whole(made, monkeypatch):
+    monkeypatch.setattr(days, "read_dates", lambda dates, _s, now=None: [
+        {"date": d, "new": ["飲む"], "reviews": []} for d in dates])
+    p = made("write(GOOD); end()")
+    _finish(p, p.start(1, ""))
+    first = _in("2026-11-22-day")[0]["rounds"][0]["round_id"]
+    broken = made("end('Anki is closed', error=True)")
+    assert _finish(broken, broken.start_dates(["2026-11-22"]))[0]["state"] == "failed"
+    assert _in("2026-11-22-day")[0]["rounds"][0]["round_id"] == first
+    again = made("write(GOOD); end()")
+    assert _finish(again, again.start_dates(["2026-11-22"]))[0]["state"] == "done"
+    assert _in("2026-11-22-day")[0]["rounds"][0]["round_id"] != first
+
+
+def test_a_pack_being_read_is_replaced_once_it_is_let_go(made, monkeypatch):
+    """Windows refuses to replace an open file, and a phone fetches packs while others are made."""
+    p = made("write(GOOD); end()")
+    _finish(p, p.start(1, ""))
+    real, left = os.replace, [2]
+
+    def held(a, b):
+        if str(b).endswith(".piyo") and left[0]:
+            left[0] -= 1
+            raise PermissionError(13, "in use", b)
+        return real(a, b)
+    monkeypatch.setattr(prepare, "HELD_LOOK_S", 0.01)
+    monkeypatch.setattr(prepare.os, "replace", held)
+    assert _finish(p, p.start(1, ""))[0]["state"] == "done" and left == [0]

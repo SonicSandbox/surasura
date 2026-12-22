@@ -177,9 +177,10 @@ def _round_of(play):
         if data is not None:
             return round_id, dict(data, round_id=round_id)
     # A round is kept once it is played: its pack says what it was, and it takes the pack's id, so another play of it
-    # finds it. Its pack gone: a round of the play's own.
+    # finds it. Its pack gone, or made again since: a round of the play's own, with the words its results name.
     made = packs.round_of(play["pack"], given) if given else None
-    round_id, words = given if made else play["own_id"], _words_of(made)
+    round_id = given if made else play["own_id"]
+    words = _words_of(made or {"kind": play["kind"], "items": play["results"]})
     kind = "chat" if play["kind"] == "scene" else play["kind"] if play["kind"] in pr.SKILLS else "quiz"
     source = "reviews" if kind == "review" else "list" if words else "known"
     return round_id, {"round_id": round_id, "language": language, "started": play["started"],

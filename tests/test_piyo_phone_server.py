@@ -289,6 +289,12 @@ class _Prepare:
         self.asked.append((days, start))
         return None if self.busy else "ab12"
 
+    def start_dates(self, dates):
+        if not dates:
+            raise ValueError("Choose the days.")
+        self.asked.append(dates)
+        return None if self.busy else "ef56"
+
     def start_now(self, spec):
         self.asked.append(spec)
         return "cd34"
@@ -310,6 +316,9 @@ def test_a_phone_has_packs_made_and_follows_them(pc, link, token):
     assert ask("POST", "/v0/prepare", {"days": 3, "start": "2026-11-22"}) == (202, {"job": "ab12"})
     assert ask("POST", "/v0/prepare", {"now": {"kind": "reading"}}) == (202, {"job": "cd34"})
     assert prepare.asked == [(3, "2026-11-22"), {"kind": "reading"}]
+    assert ask("POST", "/v0/prepare", {"dates": ["2026-11-24", "2026-11-26"]}) == (202, {"job": "ef56"})
+    assert prepare.asked[-1] == ["2026-11-24", "2026-11-26"]
+    assert ask("POST", "/v0/prepare", {"dates": []}) == (400, {"error": "Choose the days."})
     prepare.busy = True
     assert ask("POST", "/v0/prepare", {"days": 1, "start": ""})[0] == 409
     assert ask("GET", "/v0/prepare/ab12") == (200, {"days": []}) and ask("GET", "/v0/prepare/ff")[0] == 404
@@ -364,3 +373,11 @@ def test_a_live_round_and_the_tutor_are_asked_and_a_refusal_reaches_the_phone_in
     assert ask("POST", "/v0/tutor", {"user": "なぜ"}) == (200, {"text": "なぜ", "checked": True})
     assert _call(pc, link, "POST", "/v0/tutor", None, {"user": "x"})[0] == 401
     assert not any("ab" in line.split(": ", 1)[1] or "雨" in line for line in pc.said)
+
+
+def test_the_phone_hears_how_its_days_stand(pc, link, token, monkeypatch):
+    from app.piyo_phone import days
+    asked = []
+    monkeypatch.setattr(days, "standing", lambda settings: asked.append(settings) or {"checked": True, "days": []})
+    assert _call(pc, link, "GET", "/v0/days", token) == (200, {"checked": True, "days": []}) and asked == [{}]
+    assert _call(pc, link, "GET", "/v0/days")[0] == 401 and len(asked) == 1

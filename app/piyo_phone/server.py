@@ -181,7 +181,7 @@ class _Handler(BaseHTTPRequestHandler):
     server_version, sys_version = "Surasura", ""
 
     def do_GET(self):
-        self._serve({"/v0/packs": self._packs, "/v0/pack": self._newest,
+        self._serve({"/v0/packs": self._packs, "/v0/pack": self._newest, "/v0/days": self._days,
                      **({"/v0/prepare/preview": self._preview} if self.server.owner.prepare else {})})
 
     def do_POST(self):
@@ -262,6 +262,10 @@ class _Handler(BaseHTTPRequestHandler):
         from app.piyo_phone import days, packs
         self._json(200, packs.fetchable(days.anki_day(datetime.now())))
 
+    def _days(self):
+        from app.piyo_phone import days
+        self._json(200, days.standing(self.server.owner.settings()))
+
     def _newest(self):
         from app.piyo_phone import packs
         listed = packs.listing()
@@ -292,7 +296,8 @@ class _Handler(BaseHTTPRequestHandler):
     def _prepare(self):
         body, prepare = self._body(PAIR_MOST), self.server.owner.prepare
         try:
-            job = prepare.start_now(body["now"]) if "now" in body else prepare.start(body.get("days"), body.get("start"))
+            job = prepare.start_now(body["now"]) if "now" in body else prepare.start_dates(body["dates"]) \
+                if "dates" in body else prepare.start(body.get("days"), body.get("start"))
         except ValueError as e:
             raise Refused(400, str(e)) from None
         if job is None:

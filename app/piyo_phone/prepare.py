@@ -29,6 +29,7 @@ from app.services import window_idle
 MAKING, JOB, RETRIES = "making", "job.json", 2
 DAY_S = 45 * 60                     # a day's writing, at most
 BUSY_WAIT_S, BUSY_LOOK_S = 1800, 5  # the voice held by another run (card audio)
+HELD_WAIT_S, HELD_LOOK_S = 60, 0.5  # a pack a phone is fetching, before the new one can take its place
 MINUTES_A_DAY = 5                   # about how long a day takes, as the phone shows it
 WHY_CHARS = 200
 UNDERWAY = ("waiting", "writing", "voices")
@@ -82,6 +83,15 @@ class Prepare:
         self._ready()
         plan = days.read(count, start, self._settings(), now=self._now())
         return self._begin([dict(d, id=f"{d['date']}-day") for d in plan])
+
+    def start_dates(self, dates):
+        """The packs of the days `dates` made again from the queue as it is now -> as `start`. Each day's old pack stays
+        until its new one is whole."""
+        if self.running():
+            return None
+        self._ready()
+        return self._begin([dict(d, id=f"{d['date']}-day") for d in days.read_dates(dates, self._settings(),
+                                                                                    now=self._now())])
 
     def start_now(self, spec):
         """One round right away, as a job of one day -> as `start`."""
@@ -323,4 +333,12 @@ def _zip(day, rounds, learner, here, now):
         z.writestr("pack.json", body)
         for name, path in files.items():
             z.write(path, name, zipfile.ZIP_STORED)
-    os.replace(whole, os.path.join(packs.folder(days.LANGUAGE), day["id"] + packs.SUFFIX))
+    until = time.monotonic() + HELD_WAIT_S
+    while True:
+        try:
+            os.replace(whole, os.path.join(packs.folder(days.LANGUAGE), day["id"] + packs.SUFFIX))
+            return
+        except PermissionError:                         # (Windows: no open file is replaced)
+            if time.monotonic() > until:
+                raise Failed("The old pack was in use, so it couldn't be replaced. Try again.") from None
+            time.sleep(HELD_LOOK_S)

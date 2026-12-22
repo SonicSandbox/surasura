@@ -334,3 +334,17 @@ def test_a_pack_that_is_gone_or_says_nothing_never_loses_a_played_round(rounds):
     from tests.test_piyo_phone_packs import _pack
     _pack("2026-11-20-day.piyo", rounds=rounds)
     assert _receive(_played("20261120-070001-00000001"))["received"] and len(_rounds()) == 1
+
+
+def test_a_round_whose_pack_was_made_again_keeps_the_words_its_results_name():
+    from tests.test_piyo_phone_packs import _pack
+    _pack("2026-11-20-day.piyo", rounds=[{"round_id": "20261120-090000-00000009", "kind": "cloze", "items": []}])
+    assert _receive(_played("20261120-070001-00000001"))["problems"] == []
+    data = pr.load("ja", _rounds()[0][:-5])
+    assert [w["word"] for w in data["words"]] == ["打ち切る", "樽"] and data["round"]["source"] == "list"
+
+
+def test_questions_are_never_taken_for_words_when_the_pack_is_gone():
+    play = _played("20261120-070001-00000001")
+    _receive(dict(play, kind="reading", results=[{"word": "Q1", "ok": True, "attempt": 1}]))
+    assert pr.load("ja", _rounds()[0][:-5])["words"] == []

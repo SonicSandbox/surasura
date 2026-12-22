@@ -49,6 +49,25 @@ def fetchable(today):
     return [line for line in listing() if line.get("date", oldest) >= oldest]
 
 
+def dated(today):
+    """The packs of the days from `today` (a date) on, one a day (the newest), the soonest first -> [(day, line, path)]."""
+    found = {}
+    for line, path in _packs():
+        if line.get("date", "") >= today.isoformat():
+            found.setdefault(line["date"], (line["date"], line, path))
+    return [found[day] for day in sorted(found)]
+
+
+def words_of(path):
+    """The new words the pack at `path` was made for, each once. Every one is in its cloze and in its dictation rounds
+    (`rules.asked`); a word only one of the two has came from Claude Code."""
+    of = {kind: list(dict.fromkeys(item["word"].strip() for r in _rounds(path) if r.get("kind") == kind
+                                   for item in (r["items"] if isinstance(r.get("items"), list) else ())
+                                   if isinstance(item, dict) and isinstance(item.get("word"), str)))
+          for kind in ("cloze", "dictation")}
+    return [w for w in of["cloze"] if w in of["dictation"]] if all(of.values()) else of["cloze"] or of["dictation"]
+
+
 def reviews_from(day, but=()):
     """The ids of the reviews in the packs dated `day` (YYYY-MM-DD) or later, but not on the dates `but`."""
     found = set()

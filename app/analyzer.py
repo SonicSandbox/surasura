@@ -6947,6 +6947,7 @@ def settings_signature(settings, language):
         "open_video", "open_video_program", "open_book", "open_book_program",   # what ▶ opens a file with: never a run
         "finish_cards",                 # When you finish something: its cards' choice (D14), never a run
         "practice_keep_rounds",         # A6: the practice server keeps its rounds, never a run
+        "piyo_phone",                   # Piyo on the phone: its listener, never a run
         "ukai_auto_record", "ukai_youtube_add",     # 鵜 Ukai's options, Surasura's say (UKAI-YT-AUTO): never a run
         "ukai_badge", "ukai_auto_record_at", "ukai_youtube_add_at", "ukai_badge_at",   # UKAI-SYNC-2WAY: never a run
         "ukai_short_watch_minutes",     # Y4: an auto-added YouTube video's short watch (UKAI-YT-AUTO), never a run

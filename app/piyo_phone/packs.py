@@ -1,0 +1,96 @@
+"""The packs a phone can fetch: `User Files/<lang>/practice/packs/*.piyo` (piyo-pack/0,
+`mobile/piyo-android/docs/formats.md`), put there by hand until Surasura makes them. A pack is named by the id inside
+it, never by a path the phone sends, and only one this list holds is handed out. Reads only: nothing is written here.
+
+`tests/test_piyo_phone_packs.py`.
+"""
+import hashlib
+import json
+import logging
+import os
+import re
+import zipfile
+import zlib
+from datetime import date
+
+from app import practice_rounds
+
+FORMAT = "piyo-pack/0"
+FOLDER = "packs"
+SUFFIX = ".piyo"
+LANGUAGES = ("ja", "zh")
+JSON_MOST = 2 * 1024 * 1024         # the phone's own caps (formats.md)
+PACK_MOST = 300 * 1024 * 1024
+PACK_ID = re.compile(r"[A-Za-z0-9_-]{1,80}\Z")
+
+log = logging.getLogger(__name__)
+_READ = {}                          # path -> ((mtime, size), its line in the list, or None for a broken one)
+
+
+def folder(language):
+    return os.path.join(practice_rounds.folder(language), FOLDER)
+
+
+def listing():
+    """Every pack there is, the newest file first -> [{"id"[, "date"], "size", "sha256"}]."""
+    return [line for line, _path in _packs()]
+
+
+def path_of(pack_id):
+    """The file of the pack listed as `pack_id`, else None."""
+    return next((path for line, path in _packs() if line["id"] == pack_id), None)
+
+
+def _packs():
+    found = []
+    for language in LANGUAGES:
+        try:
+            entries = [e for e in os.scandir(folder(language)) if e.name.lower().endswith(SUFFIX) and e.is_file()]
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                stat = os.stat(entry.path)
+                found.append((stat.st_mtime_ns, stat.st_size, entry.path))
+            except OSError:
+                continue
+    out, seen = [], set()
+    for mtime, size, path in sorted(found, reverse=True):
+        kept = _READ.get(path)
+        if kept is None or kept[0] != (mtime, size):    # (the fingerprint of a large pack isn't worked out twice)
+            kept = _READ[path] = ((mtime, size), _read(path, size))
+        line = kept[1]
+        if line is not None and line["id"] not in seen:
+            seen.add(line["id"])
+            out.append((line, path))
+    return out
+
+
+def _read(path, size):
+    """One pack's line in the list, or None when it isn't a pack (logged, never raised)."""
+    try:
+        if size > PACK_MOST:
+            raise ValueError("it is too large")
+        with zipfile.ZipFile(path) as z, z.open("pack.json") as f:
+            body = f.read(JSON_MOST + 1)
+        if len(body) > JSON_MOST:
+            raise ValueError("its pack.json is too large")
+        data = json.loads(body.decode("utf-8"))
+        if not isinstance(data, dict) or data.get("format") != FORMAT or data.get("language") not in LANGUAGES:
+            raise ValueError(f"it isn't a {FORMAT} pack")
+        if not isinstance(data.get("id"), str) or not PACK_ID.match(data["id"]):
+            raise ValueError("its id isn't one")
+        digest = hashlib.sha256()
+        with open(path, "rb") as f:
+            for part in iter(lambda: f.read(1024 * 1024), b""):
+                digest.update(part)
+    except (OSError, ValueError, KeyError, RuntimeError, NotImplementedError, EOFError, zipfile.BadZipFile,
+            zlib.error) as e:
+        log.warning("the pack %s was passed over: %s", os.path.basename(path), e)
+        return None
+    line = {"id": data["id"], "size": size, "sha256": digest.hexdigest()}
+    try:
+        line["date"] = date.fromisoformat(data["date"]).isoformat()
+    except (KeyError, TypeError, ValueError):           # no day, or one that isn't: a pack for any day
+        pass
+    return line

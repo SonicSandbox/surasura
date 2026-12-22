@@ -1051,6 +1051,8 @@
         slowAsk = 60; const n3 = CALLS.length;
         const p1 = J.pickLine(k), p2 = J.pickLine(k2), p3 = J.pickLine(k);
         ok("three presses in a row: one mark, on the last", marked() === "0", marked());
+        await J.readSwaps();                             // a look answered while they are on their way: the record is behind
+        ok("…a look answered meanwhile adds no second mark", marked() === "0" && [...J.ASKS.values()].filter((x) => x.word === w[0]).length === 1, JSON.stringify([marked(), [...J.ASKS.keys()].length]));
         await p1; await settle(2);
         ok("…never moved by an earlier press's answer", marked() === "0", marked());
         await Promise.all([p2, p3]); slowAsk = 0; await settle(6);
@@ -1641,7 +1643,7 @@
         const shownIds = $$("#stage .lines > .ln").map((el) => { const k = w[9].findIndex((ln) => ln[0] === el.querySelector(".tx").textContent); return k >= 0 ? J.lineId(w[9][k], J.srcOf(id, w[9][k][1])) : null; });
         J.setAsks(shownIds.slice(0, 3).map((line, p) => ({ word: w[0], line, state: ["pending", "running", "waits"][p], why: "" })).filter((x) => x.line)); J.drawWord(); await settle();
         const wide = colAt();
-        ok("the marks (⧗ · the spinner · ! in a ring) in one column at the rows' right edge, top-aligned with the first line", colOk(wide) && $$("#stage .lines > .ln > .lm .ak").length >= 2, JSON.stringify(wide));   // never passed with no icon drawn
+        ok("the marks (☆ lit · the spinner · ! in a ring) in one column at the rows' right edge, top-aligned with the first line", colOk(wide) && $$("#stage .lines > .ln > .lm :is(.ak, .ask)").length >= 2, JSON.stringify(wide));   // never passed with no icon drawn
         const stg = document.getElementById("stage"), was = stg.style.cssText; stg.style.flex = "none"; stg.style.width = "460px"; await settle();
         // a short row and a long one whatever the fixture's sentences (zh 2k's all fit one line, ja 20k's all wrap): the
         // first row cut to its word, the last one's text four times over, measured at once (layout is synchronous); the

@@ -1,0 +1,83 @@
+package dev.surasura.piyo.sync
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DaysTest {
+    private val today = "2026-12-22"
+
+    private fun here(date: String, vararg words: String) = LocalDay(date, "$date-day", words.toList())
+    private fun check(date: String, stay: List<String>, moved: List<String> = emptyList(), new: List<String> = emptyList()) =
+        DayCheck(date, "$date-day", stay, moved, new)
+
+    @Test
+    fun aDaysStateSaysHowManyWordsMovedOrCameIn() {
+        val rows = Days.rows(listOf(here("2026-12-23", "a", "b"), here("2026-12-24", "c", "d"), here("2026-12-25", "e"), here("2026-12-21", "z")),
+            DaysAnswer(true, days = listOf(check("2026-12-23", listOf("a", "b")), check("2026-12-24", listOf("c"), listOf("d"), listOf("x")),
+                check("2026-12-25", listOf("e"), new = listOf("f", "g", "h")))), today)
+        assertEquals(listOf("2026-12-23", "2026-12-24", "2026-12-25"), rows.map { it.date })          // a day gone isn't listed
+        assertEquals(listOf(DayState.Matches, DayState.Moved(1, 2), DayState.Added(3)), rows.map { it.state })
+        assertEquals(listOf("2026-12-24", "2026-12-25"), Days.changed(rows).map { it.date })
+    }
+
+    @Test
+    fun withoutAnAnswerFromAnkiNothingIsCalledChanged() {
+        for (answer in listOf(null, DaysAnswer(false, "Open Anki on the PC, then try again.", listOf(DayCheck("2026-12-23", "2026-12-23-day"))))) {
+            val rows = Days.rows(listOf(here("2026-12-23", "a")), answer, today)
+            assertEquals(listOf(DayState.NotChecked), rows.map { it.state })
+            assertTrue(Days.changed(rows).isEmpty())
+        }
+    }
+
+    /** The PC made the day again, or a new one: the phone has it after the next Sync. */
+    @Test
+    fun aPackOnlyThePcHasWaitsForSync() {
+        val rows = Days.rows(listOf(here("2026-12-23", "a")),
+            DaysAnswer(true, days = listOf(check("2026-12-23", listOf("b")), check("2026-12-24", listOf("c")))), today)
+        assertEquals(listOf(DayState.OnPc, DayState.OnPc), rows.map { it.state })
+        assertEquals(listOf(listOf("b"), listOf("c")), rows.map { it.words })
+    }
+
+    @Test
+    fun oneDayAloneWarnsWhenOthersChangedToo() {
+        val rows = Days.rows(emptyList(), DaysAnswer(true, days = listOf(check("2026-12-23", listOf("a")),
+            check("2026-12-24", emptyList(), listOf("b")), check("2026-12-25", emptyList(), listOf("c")))), today)
+        assertEquals(listOf("2026-12-24", "2026-12-25"), Days.togetherWith("2026-12-24", rows))
+        assertEquals(listOf("2026-12-23"), Days.togetherWith("2026-12-23", rows))                 // it matches: nothing moves
+        assertEquals(listOf("2026-12-24"), Days.togetherWith("2026-12-24", rows.take(2)))
+    }
+
+    @Test
+    fun moreThanThreeDaysIsFarAhead() {
+        assertFalse(Days.far(3))
+        assertTrue(Days.far(4))
+    }
+
+    @Test
+    fun theAnswerIsReadAndAnOddOneIsNone() {
+        val answer = PrepareReplies.days("""{"checked": true, "later": 1, "days": [{"date": "2026-12-23", "pack": "p", "stay": ["a"], "moved": [], "new": ["b"]}]}""")!!
+        assertEquals(DayCheck("2026-12-23", "p", listOf("a"), emptyList(), listOf("b")), answer.days.single())
+        assertNull(PrepareReplies.days("[]"))
+    }
+
+    /** Its old pack is still there, so only the asking tells a failed redo from a day that was made after all. */
+    @Test
+    fun aRedoThatFailedIsShownThoughItsOldPackIsThere() {
+        val job = JobView(listOf(JobDay("2026-12-24", "failed", why = "Anki"), JobDay("2026-12-25", "failed", why = "Anki")))
+        val shown = Prepare.shown(job, listOf("2026-12-24", "2026-12-25"), today, again = setOf("2026-12-24"))!!
+        assertEquals(listOf("failed", "done"), shown.days.map { it.state })
+        assertEquals("Anki", shown.days[0].why)
+    }
+
+    @Test
+    fun aDayIsFetchedOnceWhenItGetsReady() {
+        val before = JobView(listOf(JobDay("2026-12-24", "voices"), JobDay("2026-12-25", "waiting")))
+        val now = JobView(listOf(JobDay("2026-12-24", "done", "p"), JobDay("2026-12-25", "writing")))
+        assertEquals(listOf("2026-12-24"), Prepare.gotReady(before, now))
+        assertEquals(emptyList<String>(), Prepare.gotReady(now, now))
+        assertEquals(emptyList<String>(), Prepare.gotReady(null, now))                // seen for the first time: Sync has it
+    }
+}

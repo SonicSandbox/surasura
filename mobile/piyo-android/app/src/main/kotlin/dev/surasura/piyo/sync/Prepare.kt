@@ -31,10 +31,11 @@ object Prepare {
 
     /**
      * The job as the screen shows it: a failed day that has a pack after all ([done]) is done, and one before [today]
-     * is left out. Null when nothing is left to show.
+     * is left out. A day asked for [again] has its old pack, which says nothing: it stays failed. Null when nothing is
+     * left to show.
      */
-    fun shown(job: JobView?, done: Collection<String>, today: String): JobView? = job?.days
-        ?.map { if (it.state == "failed" && it.date in done) it.copy(state = "done", why = null) else it }
+    fun shown(job: JobView?, done: Collection<String>, today: String, again: Set<String> = emptySet()): JobView? = job?.days
+        ?.map { if (it.state == "failed" && it.date in done && it.date !in again) it.copy(state = "done", why = null) else it }
         ?.filterNot { it.state == "failed" && it.date < today }
         ?.takeIf { it.isNotEmpty() }?.let(::JobView)
 
@@ -60,6 +61,11 @@ object Prepare {
         }
     }
 
+    /** The days that were being made at the last look and are ready now: their packs can be fetched. */
+    fun gotReady(before: JobView?, now: JobView?): List<String> = now?.days.orEmpty().filter { day ->
+        day.state == "done" && before?.days?.any { it.date == day.date && it.state in PrepareReplies.UNDERWAY } == true
+    }.map { it.date }
+
     /** The job was running and now isn't: its days are made, so the screen reads the days done again. */
     fun justEnded(before: JobView?, now: JobView?): Boolean = before?.running == true && now != null && !now.running
 
@@ -81,6 +87,8 @@ object PrepareReplies {
     private val json = Json { ignoreUnknownKeys = true }
 
     fun preview(body: String): Preview? = runCatching { json.decodeFromString(Preview.serializer(), body) }.getOrNull()
+
+    fun days(body: String): DaysAnswer? = runCatching { json.decodeFromString(DaysAnswer.serializer(), body) }.getOrNull()
 
     /** A job's days; a state this app doesn't know counts as failed. */
     fun job(body: String): JobView? = runCatching { json.decodeFromString(JobView.serializer(), body) }.getOrNull()

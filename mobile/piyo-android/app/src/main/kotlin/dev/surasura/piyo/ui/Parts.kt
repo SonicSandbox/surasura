@@ -1,8 +1,10 @@
 package dev.surasura.piyo.ui
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -95,13 +98,17 @@ fun PiyoButton(
     main: Boolean = false,
     ring: Color? = null,
     textAlign: TextAlign = TextAlign.Center,
+    /** A second, quieter line under [text]. */
+    detail: String? = null,
 ) {
+    val touch = remember { MutableInteractionSource() }
     Column(
         modifier
+            .gives(touch)
             .clip(BUTTON_SHAPE)
             .background(if (enabled) PiyoTokens.raised else PiyoTokens.cut)
             .border(1.dp, ring ?: PiyoTokens.lineHi, BUTTON_SHAPE)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+            .clickable(touch, LocalIndication.current, enabled = enabled, role = Role.Button, onClick = onClick),
     ) {
         Text(
             text,
@@ -110,8 +117,13 @@ fun PiyoButton(
             fontWeight = if (main) FontWeight.SemiBold else FontWeight.Normal,
             textAlign = textAlign,
             lineHeight = 24.sp,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = if (detail == null) 14.dp else 10.dp,
+                bottom = if (detail == null) 14.dp else 0.dp),
         )
+        detail?.let {
+            Text(it, color = PiyoTokens.inkDim, fontSize = 14.sp, textAlign = textAlign,
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp))
+        }
         if (main && enabled) Box(Modifier.fillMaxWidth().height(2.dp).background(PiyoTokens.iris))
     }
 }

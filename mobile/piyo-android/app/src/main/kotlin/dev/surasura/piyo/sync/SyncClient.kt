@@ -169,6 +169,16 @@ class SyncClient(
             }
         }
 
+    /** How the days that have a pack stand against Anki's queue (`/v0/days`); null from a PC too old to say (404). */
+    fun days(token: String): DaysAnswer? =
+        request("GET", "/v0/days", token, null, DAYS_WAIT) { status, bytes ->
+            when (status) {
+                200 -> PrepareReplies.days(bytes.decodeToString()) ?: throw SyncProblem("The PC's answer couldn't be read.")
+                404 -> null
+                else -> throw unexpected(status)
+            }
+        }
+
     /** What [days] days of packs from [start] would hold (`/v0/prepare/preview`). */
     fun preview(token: String, days: Int, start: String): Preview =
         request("GET", "/v0/prepare/preview?days=$days&start=$start", token, null) { status, bytes ->
@@ -180,9 +190,15 @@ class SyncClient(
         }
 
     /** Starts preparing [days] days of packs from [start]. -> the job's id; a [SyncProblem] while another job runs. */
-    fun prepare(token: String, days: Int, start: String): String {
-        val body = """{"days": $days, "start": "$start"}""".toByteArray()
-        return request("POST", "/v0/prepare", token, body) { status, bytes ->
+    fun prepare(token: String, days: Int, start: String): String =
+        prepare(token, """{"days": $days, "start": "$start"}""")
+
+    /** Starts making the packs of [dates] again, from the queue as it is now. -> as [prepare]. */
+    fun prepareDates(token: String, dates: List<String>): String =
+        prepare(token, dates.joinToString(", ", """{"dates": [""", "]}") { "\"$it\"" })
+
+    private fun prepare(token: String, body: String): String {
+        return request("POST", "/v0/prepare", token, body.toByteArray(), DAYS_WAIT) { status, bytes ->
             when (status) {
                 202 -> Regex("\"job\"\\s*:\\s*\"([0-9a-f]+)\"").find(bytes.decodeToString())?.groupValues?.get(1)
                     ?: throw SyncProblem("The PC's answer couldn't be read.")
@@ -387,6 +403,8 @@ class SyncClient(
     companion object {
         const val MOST_PACK = 300L * 1024 * 1024
         const val MOST_ANSWER = 1024 * 1024
+        /** Reading a long queue in Anki can take the PC a while. */
+        const val DAYS_WAIT = 60_000
         /** The PC gives a tutor run 60 s; the phone waits a little longer for its answer. */
         const val TUTOR_WAIT = 65_000
         /** The PC gives a live turn 3 minutes; the phone waits a little longer. */

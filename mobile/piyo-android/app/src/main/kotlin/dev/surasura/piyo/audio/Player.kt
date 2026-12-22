@@ -9,6 +9,9 @@ class Player {
     private var queued: List<File> = emptyList()
     private var onPlay: (File?) -> Unit = {}
 
+    /** A line is being read, or about to be. */
+    val speaking: Boolean get() = player != null
+
     fun play(file: File) = playAll(listOf(file))
 
     /** Plays [files] one after another; [onPlay] hears each file as it starts, and null once nothing plays. */

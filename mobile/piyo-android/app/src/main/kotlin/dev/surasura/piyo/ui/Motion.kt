@@ -14,9 +14,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,10 +43,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -54,9 +53,13 @@ import dev.surasura.piyo.play.Badge
 import dev.surasura.piyo.play.Cheer
 import kotlinx.coroutines.delay
 
-/** Motion is short (under half a second) and off when the phone's animations are off. */
+/** Set to draw every screen as it stands at rest, or in motion, whatever the phone says. */
+val LocalMotion = staticCompositionLocalOf<Boolean?> { null }
+
+/** Off when the phone's animations are off: then everything is at once where it would have ended. */
 @Composable
 fun motionOn(): Boolean {
+    LocalMotion.current?.let { return it }
     val resolver = LocalContext.current.contentResolver
     return remember { Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f }
 }
@@ -149,27 +152,13 @@ fun EarnedBadge(badge: Badge, delayMs: Long) {
     }
 }
 
-/** Piyo, hopping a few times when it appears (the launcher's chick). */
+/** Piyo, hopping a few times when it appears. */
 @Composable
 fun HoppingChick(size: Dp, hops: Int = 3) {
-    val motion = motionOn()
-    val y = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        if (!motion) return@LaunchedEffect
-        repeat(hops) {
-            y.animateTo(-28f, tween(170, easing = FastOutSlowInEasing))
-            y.animateTo(0f, spring(dampingRatio = 0.4f, stiffness = Spring.StiffnessMedium))
-        }
-    }
-    val name = stringResource(R.string.app_name)
-    Image(
-        painterResource(R.drawable.ic_launcher_foreground),
-        contentDescription = null,
-        modifier = Modifier
-            .size(size)
-            .graphicsLayer { translationY = y.value }
-            .semantics { contentDescription = name },
-    )
+    val chick = rememberChick()
+    val feel = LocalFeel.current
+    LaunchedEffect(Unit) { chick.hop(hops) }
+    Chick(chick, size, Modifier.clickable(remember { MutableInteractionSource() }, null) { chick.tapped(feel) })
 }
 
 /** A number counting up to [to] when it appears. */

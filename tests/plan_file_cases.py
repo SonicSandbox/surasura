@@ -232,6 +232,89 @@ def generate(root, case, extra_env=None, extra_args=(), argv=None):
     return out
 
 
+# --------------------------------------------------------------------------------------------------------------- #
+# A library made once: a Generate per key, a clean copy of it for each test (TEST-LIB)
+# --------------------------------------------------------------------------------------------------------------- #
+
+_LIBRARIES = {}                 # key -> {"root", "clean", "user": the test that has it}: this pytest process's own
+# In a test's environment and no part of what its Generate writes: the test's own name, the root's three (child_env
+# sets them), and the fake Anki Miner's two files (tests/connect: no Generate starts Anki Miner).
+NOT_IN_KEY = {"PYTEST_CURRENT_TEST", "SURASURA_TEST_ROOT", "APPDATA", "LOCALAPPDATA",
+              "FAKE_ANKI_MINER_PLAN", "FAKE_ANKI_MINER_LOG"}
+MEMO_MAX = 5000                 # a longer table is the app's data (a dictionary), never a memo of paths
+
+
+def _key_env(extra_env):
+    env = {k: v for k, v in dict(os.environ, **(extra_env or {})).items() if k not in NOT_IN_KEY}
+    # tests/connect names a home of each test's own that isn't there: an absent home reads the same wherever it isn't
+    if not os.path.isdir(env.get("ANKI_MINER_HOME", "")):
+        env["ANKI_MINER_HOME"] = "(absent)"
+    return env
+
+
+def kept_library(factory, monkeypatch, case, settings, argv, extra_env=None):
+    """`case`'s library as a Generate left it, for this test alone -> its root, this test's data root from here on.
+
+    The Generate runs once per key — the case, `settings` (settings.json's contents), `argv` (the analyzer's
+    arguments) and the environment — and a clean copy is kept beside it for the rest of this pytest process. Each
+    later ask puts the clean copy back **at the same path**: a run's signature holds the library's folder, so a copy
+    anywhere else reads as out of date. File times are kept. The library a test had is removed first, and what the app
+    remembers of it in this process with it; one that can't be removed is an error, never handed out again.
+
+    For the Generate that sets a test up. A Generate in the middle of a test, or one the test is about, is `generate`.
+    `factory`: pytest's `tmp_path_factory`."""
+    settings = json.dumps(settings, ensure_ascii=False)
+    key = json.dumps([case, settings, list(argv), sorted(_key_env(extra_env).items())])
+    folder = os.path.join(str(factory.getbasetemp()), "kept-" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:12])
+    root, clean = os.path.join(folder, "lib"), os.path.join(folder, "clean")
+    env = child_env(root)
+    for name in ("SURASURA_TEST_ROOT", "APPDATA", "LOCALAPPDATA"):
+        monkeypatch.setenv(name, env[name])
+    kept = _LIBRARIES.get(key)
+    _remove_used(root, kept["user"] if kept else "the Generate that failed here")
+    if kept is None:
+        from app.path_utils import ensure_data_setup
+        shutil.rmtree(clean, ignore_errors=True)
+        build(root, case)
+        with open(os.path.join(root, "settings.json"), "w", encoding="utf-8") as f:
+            f.write(settings)
+        ensure_data_setup(ALL_CASES[case][0])       # what every window's open makes sure of (the word lists' files)
+        generate(root, case, extra_env=extra_env, argv=argv)
+        shutil.copytree(root, clean)
+        kept = _LIBRARIES[key] = {"root": root, "clean": clean}
+    else:
+        shutil.copytree(clean, root)
+    kept["user"] = os.environ.get("PYTEST_CURRENT_TEST", "?").rpartition(" ")[0]
+    return root
+
+
+def _remove_used(root, user):
+    """The library `user` had, gone from the disk and from what the app remembers by path."""
+    def refused(_function, path, error):
+        raise AssertionError(f"{user} left {path} open ({error[1]}): the library can't be put back for the next test")
+    if os.path.isdir(root):
+        shutil.rmtree(root, onerror=refused)
+    _forget(root)
+
+
+def _forget(root):
+    """Drop what the app's modules keep under a key naming `root` (the files backed up this session, the stores looked
+    at in full, a store's own bumps): each test's library was a new path to them before it was kept."""
+    here = os.path.normcase(root)
+
+    def names_it(key):
+        if isinstance(key, (tuple, frozenset)):
+            return any(names_it(part) for part in key)
+        return isinstance(key, str) and here in os.path.normcase(key)
+    for name, module in list(sys.modules.items()):
+        if module is None or not name.startswith(("app.", "modules.")):
+            continue
+        for held in list(vars(module).values()):
+            if isinstance(held, (dict, set)) and len(held) <= MEMO_MAX:
+                for key in [k for k in list(held) if names_it(k)]:
+                    held.pop(key, None) if isinstance(held, dict) else held.discard(key)
+
+
 def _root_spellings(root):
     root = os.path.abspath(root)
     forms = {root, root.replace("\\", "/"), json.dumps(root)[1:-1], json.dumps(root.replace("\\", "/"))[1:-1]}

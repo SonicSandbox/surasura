@@ -17,6 +17,9 @@ import threading
 import time
 from collections import namedtuple
 
+from app.connect import power
+from app.services import window_idle
+
 MODEL = "claude-sonnet-5-6"
 TOOLS = ("mcp__surasura__surasura_practice_start", "mcp__surasura__surasura_check_text",
          "mcp__surasura__surasura_words")
@@ -99,9 +102,9 @@ class Run:
             raise FileNotFoundError(MISSING)
         if self.stopped:
             return Answer(session, "", True, False, True)
-        proc = subprocess.Popen(program + arguments(folder, session), cwd=folder, env=environment(),
-                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                creationflags=NO_WINDOW)
+        proc = power.popen_below_normal(program + arguments(folder, session), cwd=folder, env=environment(),
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                        creationflags=NO_WINDOW)
         _bind(proc)
         said, errors, over = {"session": session}, [], threading.Event()
 
@@ -124,10 +127,13 @@ class Run:
                         said["result"] = event
                         break
             over.set()
-        listener, complaints = (threading.Thread(target=work, daemon=True) for work in (
-            listen, lambda: errors.extend(proc.stderr)))
-        for thread in (threading.Thread(target=ask, daemon=True), listener, complaints):
-            thread.start()
+
+        def complain():
+            errors.extend(proc.stderr)
+        complaints = window_idle.thread(complain, name="piyo-phone-claude", tier=window_idle.T2)
+        complaints.start()
+        window_idle.thread(ask, name="piyo-phone-claude", tier=window_idle.T2).start()
+        window_idle.thread(listen, name="piyo-phone-claude", tier=window_idle.T2).start()
         until, ended = time.monotonic() + seconds, False
         while not over.wait(0.1):
             if self.stopped or time.monotonic() > until:

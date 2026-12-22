@@ -112,6 +112,20 @@ def test_the_phones_are_listed_and_unlinked(phone, settings):
     assert phone.state()["phones"] == [] and link.phone_of(token) is None
 
 
+def test_the_last_phone_unlinked_ends_what_it_asked_for(phone, settings, monkeypatch):
+    settings["piyo_phone"] = True
+    phone.follow()
+    stopped, link = [], phone.link()
+    monkeypatch.setattr(phone._prepare, "stop", lambda: stopped.append("packs"))
+    for name in ("Pixel 9", "Tablet"):
+        link.take(link.code()["code"], name)
+    first, second = phone.state()["phones"]
+    phone.unlink(first["id"])
+    assert not stopped                                              # (it may be the other one's)
+    phone.unlink(second["id"])
+    assert stopped == ["packs"]
+
+
 def test_closed_at_quit_it_never_starts_again(phone, settings):
     settings["piyo_phone"] = True
     phone.follow()

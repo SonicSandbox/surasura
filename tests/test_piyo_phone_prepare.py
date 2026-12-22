@@ -227,6 +227,31 @@ def test_what_is_missing_is_said_before_anything_starts(made, monkeypatch):
     assert not p.asked()
 
 
+def test_a_switch_turned_off_while_the_words_are_read_starts_nothing(made, monkeypatch):
+    """Anki may take a while to answer: the stop that comes with the switch finds no job yet."""
+    p, now, read = made("write(GOOD); end()"), dict(ON), days.read
+    p._settings = lambda: now
+
+    def slow(*args, **more):
+        now.clear()
+        p.stop()
+        return read(*args, **more)
+    monkeypatch.setattr(days, "read", slow)
+    with pytest.raises(ValueError, match="Turn on"):
+        p.start(1, "")
+    assert not p.running() and not p.asked()
+
+
+def test_a_day_made_again_starts_nothing_once_the_switch_is_off(made, monkeypatch):
+    p, now = made("end('no')"), dict(ON)
+    p._settings = lambda: now
+    job = p.start(1, "")
+    _finish(p, job)
+    monkeypatch.setattr(p, "_ready", now.clear)                             # (turned off just after it was looked at)
+    assert p.retry(job, "2026-11-22")
+    assert "Turn on" in p.view(job)["days"][0]["why"] and not p.running() and len(p.asked()) == 1
+
+
 def test_a_day_with_a_round_left_out_isn_t_done(made, monkeypatch):
     monkeypatch.setattr(rules, "asked", ASKED)
     p = made("write(GOOD); end()")

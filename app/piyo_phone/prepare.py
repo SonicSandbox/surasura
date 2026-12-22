@@ -24,6 +24,7 @@ from datetime import datetime
 from app import piyo_phone
 from app import practice_rounds
 from app.piyo_phone import check, claude_run, days, packs, rules, voices
+from app.services import window_idle
 
 MAKING, JOB, RETRIES = "making", "job.json", 2
 DAY_S = 45 * 60                     # a day's writing, at most
@@ -110,6 +111,7 @@ class Prepare:
             day = next((d for d in data["days"] if d["date"] == date), None) if job == data.get("job") else None
             if self.running() or self._closed or day is None or day["state"] != "failed":
                 return False
+            why = why or (None if piyo_phone.makes_packs(self._settings()) else OFF)        # (turned off since)
             if why:
                 self._set(day, why=why[:WHY_CHARS])
             else:
@@ -160,6 +162,8 @@ class Prepare:
         with self._lock:
             if self.running() or self._closed:
                 return None
+            if not piyo_phone.makes_packs(self._settings()):        # (turned off while Anki was read: nothing to stop then)
+                raise ValueError(OFF)
             for day in plan:                            # (another job's half-made day has other words)
                 shutil.rmtree(os.path.join(_folder(), day["id"]), ignore_errors=True)
             self._data = {"job": secrets.token_hex(6), "days": plan}
@@ -172,8 +176,8 @@ class Prepare:
             day["state"] = "waiting"
         self._save()
         self._run = claude_run.Run(program=self._program)
-        self._thread = threading.Thread(target=self._work, args=(these, self._run), name="piyo-phone-packs",
-                                        daemon=True)
+        self._thread = window_idle.thread(self._work, args=(these, self._run), name="piyo-phone-packs",
+                                          tier=window_idle.T2)
         self._thread.start()
 
     def _save(self):

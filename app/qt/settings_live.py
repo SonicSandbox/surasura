@@ -245,6 +245,15 @@ def sound_count_line(got):
     return S.SOUND_COUNT_NONE
 
 
+def sound_count_tip(got):
+    """The count's hover: the silent cards and why each is (`card_sound._whys`), under when they were counted."""
+    voice = (got or {}).get("voice")
+    lines = [(S.SOUND_WHY_VOICE_OFF if w["why"] == "ai" and not voice else S.SOUND_WHY[w["why"]]).format(
+        word=w.get("word") or "?", heard=w.get("heard") or "…") for w in (got or {}).get("why") or ()
+        if w.get("why") in S.SOUND_WHY]
+    return "\n".join([S.SOUND_COUNT_TIP] + lines)
+
+
 def sound_words(got):
     """*Add sound*'s answer in plain words, where no toast can show it (a page with no window)."""
     n = int(got.get("real") or 0)
@@ -1954,6 +1963,7 @@ class Live(QObject):
         if count is None or sip.isdeleted(count) or language != self.page.language:
             return False
         line = sound_count_line(got)
+        count.setToolTip(sound_count_tip(got))
         if count.text() != line or count.isVisible() != bool(line):
             with self.page._keeping(self.page._last):
                 count.setText(line)

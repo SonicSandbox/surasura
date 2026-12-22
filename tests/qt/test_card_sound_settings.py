@@ -164,6 +164,18 @@ def test_add_sounds_line_says_cards_wait_for_the_ai_voice_only_while_it_is_on(go
     assert sound_count_line(got) == line
 
 
+def test_the_counts_hover_names_each_silent_card_and_why():
+    # why (VOICE-CHECK; words PROVISIONAL): a card the voice misread, or a swap left silent, said nothing anywhere
+    from app.qt.settings_live import sound_count_tip
+    why = [{"word": "みすぼらしい", "why": "misread", "heard": "見素晴らしく見えた"}, {"word": "追いやる", "why": "ai", "heard": ""},
+           {"word": "下雨", "why": "silent"}, {"word": "雨", "why": "a later version's"}]
+    on = sound_count_tip({"voice": True, "why": why}).split("\n")
+    assert on[0] == S.SOUND_COUNT_TIP and len(on) == 4
+    assert "みすぼらしい" in on[1] and "見素晴らしく見えた" in on[1] and "waits" in on[2] and "下雨" in on[3]
+    assert "off" in sound_count_tip({"voice": False, "why": why}).split("\n")[2]
+    assert sound_count_tip(None) == sound_count_tip({"voice": True}) == S.SOUND_COUNT_TIP
+
+
 def test_read_sound_adds_the_voice_and_its_days_to_connects_count(world, monkeypatch):
     # why: the line's two new facts are read beside the count, on the same worker — never from a stale page
     from app.qt import settings_live as live

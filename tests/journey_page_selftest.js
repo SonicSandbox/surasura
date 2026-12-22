@@ -1726,7 +1726,7 @@
       key("Escape"); await settle();
       ok("…and Esc is back in the search, its results still there", !$("#find-sheet") && qe === document.activeElement && !$("#res").classList.contains("hide") && at() === home);
       window.__J_DOOR_HOOK = async (route) => route === "find/words" ? { ok: true, words: [KW], total: 1 } : route === "find/lines" ? { ok: true, key: KW.key, w: KW.w, known: true, lines: [] } : null;
-      await J.search("ゟゟ"); await until(() => J.FOUND().RES.length);
+      qe.value = "ゟゟ"; await J.search("ゟゟ"); await until(() => J.FOUND().RES.length);
       ok("a known word alone is found though the page holds nothing", heads().join() === "✓ Words you know");
       onQ("Enter"); await until(() => $("#find-sheet .fe") && !/⧗/.test($("#find-sheet .fe").textContent));
       ok("a known word with no sentence says so, with a way on", /No sentence in your library/.test($("#find-sheet").textContent) && !!$('#find-sheet [data-find="close"]'));

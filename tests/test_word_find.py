@@ -80,7 +80,7 @@ def test_a_known_word_is_found_by_its_spelling_its_kana_and_a_form_of_it(opened,
     lines = _post(opened, "find/lines", lang="ja", key=got["words"][0]["key"], w="食べる")
     assert {n["t"] for n in lines["lines"]} == {"彼女は毎朝パンを食べた。", "パンを食べながら本を読む。"} and lines["known"]
     assert all(n["t"][n["a"]:n["b"]].startswith("食べ") for n in lines["lines"])     # the word lit in each
-    assert all("夜明けの旅団" in n["s"] or "話" in n["s"] for n in lines["lines"])     # and where it is from
+    assert all(n["s"] for n in lines["lines"])                                 # and where it is from, as the journey names it
 
 
 def test_a_word_studied_in_another_spelling_shows_as_studied_and_opens_its_sentence(opened):

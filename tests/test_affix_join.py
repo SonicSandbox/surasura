@@ -348,6 +348,15 @@ def test_a_known_compound_marks_only_the_pieces_its_reading_says(tmp_path, sanit
     assert "修業" in lemmas
 
 
+def test_a_known_katakana_abbreviation_makes_none_of_its_pieces_known(tmp_path, sanitized):
+    # ボイトレ (ボイストレーニング) is no ボーイ 'boy' + トレ: a card for it teaches neither. テレビゲーム, written out, still
+    # makes テレビ and ゲーム known (the shipped parts table, ABBR).
+    tuples, lemmas = _known(tmp_path, "ボイトレ", "テレビゲーム")
+    assert ("ボイトレ", "ボイトレ") in tuples
+    assert not {"ボーイ", "トレ"} & lemmas and not {"ボーイ", "トレ"} & {lemma for lemma, _reading in tuples}
+    assert {"テレビ", "ゲーム"} <= lemmas
+
+
 def test_a_known_compound_leaves_out_only_a_piece_none_of_its_places_says(tmp_path, sanitized):
     # Only an unsaid piece is left out: 上層部's 上層 is bound (the lists rank it no higher alone) but said, so a known
     # 上層部 makes 上層 known; 一一月 (じゅういちがつ) doesn't say its first 一 but says its second (いち): 一 is known.

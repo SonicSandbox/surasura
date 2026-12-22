@@ -121,3 +121,11 @@ def test_the_episodes_job_dropped_leaves_the_presss_question_open(ledger):
     with ledger.transaction():
         assert inbox._drop(ledger, "ja", 1, "left_mine_line") is True
     assert [n["say"] for n in ledger.needs("ja", listed=False)] == [REFUSED]
+
+
+def test_a_mine_now_undone_leaves_the_press_beside_it(ledger):
+    # why: the undo is of the episode's ask alone; the press named its own line
+    own, press = _two(ledger, reason="not timed", kind=ASKED)
+    with ledger.transaction():
+        assert ledger.unask(own) == "dropped"
+    assert [ledger.job_by_id(i)["state"] for i in (own, press)] == ["dropped", "queued"]

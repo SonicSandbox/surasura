@@ -1,10 +1,12 @@
 """*How should your card look?* — Card look's chapter (the Settings revamp, S8; r7, DESIGN-LANGUAGE § 2.2).
 
 `attach(page)` fills the chapter's picture (`card_picture.CardLook`: his newest card Surasura made, else the sample)
-and draws its three rows (`settings_page.CONTROLS`; each row keeps its kind, so Reset this chapter, Undo, export and
+and draws its rows (`settings_page.CONTROLS`; each row keeps its kind, so Reset this chapter, Undo, export and
 search go on as for any row):
 - *Surasura adds* (`card_adds`): the chips (`FillChips`: a glyph and a name, a short vein under each one in). While
   *Every field* is chosen, Readings and Pitch wear the lock: they never write over what a card holds (`backfill.MAKING`).
+- *Pitch* (`junban_sentence_pitch`; PITCH-BUILD): *the word · every word*, under the chips while Pitch is in; the card's
+  sentence takes its colours as it is pressed (his own card's are made on the read's worker: `card_look.read`).
 - *into* (`junban_backfill_replace`) and *when* (`junban_auto_backfill`): two tiles each, with a small drawing.
   *Every field* is press-only (Backfill forces it too, `backfill.py`): choosing it writes *When I press* with it, and
   *By itself* while it is on writes *Empty fields* with it — one write, one Undo.
@@ -19,7 +21,7 @@ and goes back if Anki Miner didn't take it. A profile with no type lights Audio,
 (`anki_miner_setup.shown_type`; a run then makes the audio card, `fields.DEFAULT_CARD`): nothing written for it.
 
 *Fill cards…* (S9) is the module's (`modules/junban/qt_fill_place.py`, lazy-imported: no module, no button): placed
-under *when* and shown while *When I press* is, it opens the cards Backfill would fill in the three rows' place (the page
+under *when* and shown while *When I press* is, it opens the cards Backfill would fill in the rows' place (the page
 holds them hidden, `page.hold_rows`), and the card above shows the lit row's card with what the fill writes in it.
 """
 from PyQt6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt
@@ -39,9 +41,10 @@ from app.services import anki_miner_setup, card_look
 
 PICTURE = "card_picture"
 REPLACE, AUTO = "junban_backfill_replace", "junban_auto_backfill"
+SENTENCE_PITCH = "junban_sentence_pitch"
 CARD_TYPE = "card_type"
-WATCHED = {catalog.FILLS_KEY, catalog.MARKS_KEY, REPLACE, AUTO, "enable_junban"}
-OPTION_ROWS = (catalog.CARD_ADDS, REPLACE, AUTO)     # the rows the fill list stands in for while it is open (S9)
+WATCHED = {catalog.FILLS_KEY, catalog.MARKS_KEY, REPLACE, AUTO, SENTENCE_PITCH, "enable_junban"}
+OPTION_ROWS = (catalog.CARD_ADDS, SENTENCE_PITCH, REPLACE, AUTO)     # the rows the fill list stands in for while it is open (S9)
 STALE = WATCHED | {"junban_backfill_deck", "junban_backfill_cards", "junban_backfill_fields",
                    "junban_backfill_note_languages", "junban_url", "anki_connect_url"}     # a preview made before one of these is stale
 MAKING = ("furigana", "pitch")           # `backfill.MAKING`, when the module is absent
@@ -236,9 +239,10 @@ class CardChapter:
         page.after_first_build(self.read)
 
     # --- the card ------------------------------------------------------------------------------------------- #
-    def read(self):
+    def read(self, cards_only=False):
         settings, language = self.page._settings(), self.page.language
-        self._read_type(settings, language)
+        if not cards_only:
+            self._read_type(settings, language)
         kept = card_look.kept(settings, language)
         if kept:
             self._got(kept, language)
@@ -374,6 +378,7 @@ class CardChapter:
         else:                                  # no 順: the card as it is, every part it holds
             chips = list(CS.CHIPS)
         self.look.picture.fills = fills
+        self.look.picture.every = catalog.value_of(settings, SENTENCE_PITCH) == "sentence"
         self.look.show_cards(self.cards, chips, language)
 
     def _browse(self, card):
@@ -391,6 +396,19 @@ class CardChapter:
         self.chips.changed.connect(lambda v: self.look.set_chips(v))
         self._lock(settings)
         return self.chips
+
+    def pitch_control(self, row, value, settings):
+        """*the word · every word*: the card's sentence follows as it is pressed (a value the file holds that is
+        neither: *the word*, as Backfill reads it)."""
+        choice = sc.Choice([(v, CS.OPTIONS[row.id][v], CS.OPTION_TIPS[row.id][v]) for v in row.options],
+                           value if value in row.options else row.options[0], tooltip=CS.ROWS[row.id][2],
+                           name=CS.ROWS[row.id][0])
+        choice.changed.connect(self._every)
+        return choice
+
+    def _every(self, value):
+        self.look.picture.every = value == "sentence"
+        self.look.set_chips(self.look.chips)
 
     def tiles_control(self, row, value, settings):
         options = [(v, CS.OPTIONS[row.id][v], CS.OPTION_LINES[row.id][v], CS.OPTION_TIPS[row.id][v])
@@ -456,6 +474,7 @@ class CardChapter:
         settings = self.page._settings()
         chips = catalog.value(catalog.ROW[catalog.CARD_ADDS], settings, self.page.language)
         self.look.picture.fills = True
+        self.look.picture.every = catalog.value_of(settings, SENTENCE_PITCH) == "sentence"
         self.look.show_cards([card], chips, self.page.language)
 
     def _take(self, row, value):
@@ -503,6 +522,8 @@ class CardChapter:
         self._why(settings)
         self._show()
         self._show_place()
+        if {SENTENCE_PITCH, catalog.FILLS_KEY} & keys and not self.look.card().get("sample"):
+            self.read(cards_only=True)              # his cards' colours, made the first time they show
 
     def _why(self, settings):
         slab = self.page.slabs.get("card")
@@ -532,6 +553,11 @@ def _chips(row, value, settings, page):
     return chapter.chips_control(row, value, settings) if chapter is not None else None
 
 
+def _pitch(row, value, settings, page):
+    chapter = _chapter(page)
+    return chapter.pitch_control(row, value, settings) if chapter is not None else None
+
+
 def _tiles(row, value, settings, page):
     chapter = _chapter(page)
     return chapter.tiles_control(row, value, settings) if chapter is not None else None
@@ -540,6 +566,6 @@ def _tiles(row, value, settings, page):
 def attach(page):
     """Card look filled into `page` -> its `CardChapter`."""
     page.card_chapter = chapter = CardChapter(page)
-    settings_page.CONTROLS.update({catalog.CARD_ADDS: _chips, REPLACE: _tiles, AUTO: _tiles})
+    settings_page.CONTROLS.update({catalog.CARD_ADDS: _chips, SENTENCE_PITCH: _pitch, REPLACE: _tiles, AUTO: _tiles})
     chapter._why(page._settings())
     return chapter

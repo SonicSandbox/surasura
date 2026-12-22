@@ -30,6 +30,7 @@ from modules.junban import qt_fill_place as F  # noqa: E402
 from modules.junban import qt_strings as S  # noqa: E402
 from modules.junban.tests.test_backfill import FIELD, FIRST_NOTE, URL, _fake, _lapis, _Session  # noqa: E402
 from modules.junban.tests.test_reposition import _patched  # noqa: E402
+from modules.junban.tests import test_reading_fills as R, test_sentence_pitch_fills as P  # noqa: E402
 
 SETTINGS = {"target_language": "ja", "junban_url": URL, "junban_chunk_size": 150, "enable_junban": True,
             "junban_backfill_fills": ["patterns"], "junban_backfill_replace": False, "junban_auto_backfill": False}
@@ -314,3 +315,55 @@ def test_a_fill_refused_until_an_unfinished_fill_is_restored_offers_restore(plac
     _wait_report(place, fake, place.go.click)
     assert fake.note_writes == []
     assert not place.restore.isHidden() and "Restore first" in place.said.text()
+
+
+# --- every word's pitch colour (PITCH-BUILD) ------------------------------------------------------------------------ #
+def _to_colour():
+    """店, its sentence's readings plain: *every word* only adds colours. 試合, no readings yet: readings and colours."""
+    fake = R._fake(R._note(0, "店", "みせ", P.SHOP, furigana=P.SHOP_READ, pitch="2", studied=True),
+                   R._note(1, "試合", "しあい", P.MATCH, pitch="0", studied=True))
+    settings = dict(SETTINGS, junban_backfill_fills=["furigana", "pitch"], junban_sentence_pitch="sentence")
+    with _patched(fake):
+        return backfill.preview(settings, R._Session())
+
+
+def test_a_line_that_only_gains_colours_is_its_own_kind_and_counts_as_replacing_nothing():
+    result = _to_colour()
+    listed = F.listing(result)
+    assert [(card.word, [line[0] for line in card.lines]) for card in listed.cards] == [
+        ("店", [F.COLOUR]), ("試合", ["furigana"])]
+    assert listed.replace == 0 and listed.stay == 0
+    _key, before, after = listed.cards[0].lines[0]
+    assert before == P.SHOP_READ and F.text(before) == F.text(after)            # the same words …
+    assert not any(F.coloured(before)[1])                                       # … told apart by their colours
+    line, tones = F.coloured(after)
+    assert line[tones.index("odaka"):].startswith("店（みせ）") and "nakadaka" not in tones[:2]
+
+
+def test_the_list_paints_a_colour_line_unstruck_then_in_its_colours(place, monkeypatch):
+    from PyQt6.QtGui import QPainter
+    from app import theme
+    result = _to_colour()
+    drawn, real = [], QPainter.drawText
+
+    def spy(p, *args):
+        drawn.append((args[-1], p.pen().color().name(), p.font().strikeOut()))
+        return real(p, *args)
+    monkeypatch.setattr(QPainter, "drawText", spy)
+    place.saved.update(junban_backfill_fills=["furigana", "pitch"], junban_sentence_pitch="sentence")
+    place._previewed((result, F.listing(result)), "ja")
+    QApplication.processEvents()
+    place.list.grab()
+    assert not any(struck for _t, _c, struck in drawn) and not place.replacing.isVisibleTo(place)
+    assert any(t.startswith("店") and c == theme.PITCH_TEXT["odaka"] for t, c, _s in drawn)
+    assert any("店" in t and c not in theme.PITCH_TEXT.values() for t, c, _s in drawn)      # as it is now
+
+
+def test_choosing_every_word_while_the_list_is_read_asks_again(place):
+    """The list was read for *the word*; *every word* chosen meanwhile: other writes, so it never opens."""
+    place.saved["junban_backfill_fills"] = ["pitch"]
+    key = place._key()
+    place.saved["junban_sentence_pitch"] = "sentence"
+    result = _to_colour()
+    place._previewed((result, F.listing(result)), "ja", key)
+    assert not place.is_open and place.said.text() == S.FP_PREVIEW_STALE

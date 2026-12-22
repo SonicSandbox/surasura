@@ -9,7 +9,8 @@ What a wrong answer would cost:
 - *Every field* and *By itself* saved together (a fill by itself writing over his own text unseen);
 - Readings or Pitch shown as replaceable under *Every field* (Backfill never writes over them);
 - the page crashing, or the rows showing, without 順 Junban;
-- a red (atamadaka) word drawn small, under 4.5:1 on the card.
+- a red (atamadaka) word drawn small, under 4.5:1 on the card;
+- *every word* chosen and the card looking the same, or its choice standing there with Pitch pressed out.
 """
 import pytest
 
@@ -217,7 +218,7 @@ def test_a_real_tooltip_event_over_an_empty_slot_shows_its_tip_and_elsewhere_hid
     assert len(shown) == 1 and len(hidden) == 1
 
 
-def test_an_atamadaka_word_is_red_only_drawn_large_and_its_sentence_word_keeps_the_accent(qapp, monkeypatch):
+def test_an_atamadaka_word_is_red_drawn_large_and_a_lighter_red_that_reads_in_its_sentence(qapp, monkeypatch):
     card = dict(card_look.sample("ja"), pitch="atamadaka")
     picture = card_picture.CardPicture()
     picture.show_card(card, ["pitch", "furigana"], "ja")
@@ -225,6 +226,7 @@ def test_an_atamadaka_word_is_red_only_drawn_large_and_its_sentence_word_keeps_t
     drawn = _drawn(qapp, picture, monkeypatch)
     in_red = [(t, px) for t, colour, px in drawn if colour == red]
     assert in_red and all(px >= card_picture.WORD_PX for _t, px in in_red)
+    assert [t for t, colour, _px in drawn if colour == theme.PITCH_TEXT["atamadaka"]] == ["峠"]
     assert any(t == "とうげ" for t, _c, _px in drawn)                         # Readings on: the rubies drawn
 
 
@@ -305,7 +307,7 @@ def test_fill_cards_shows_under_when_i_press_only(chapter_page):
 
 
 def test_the_list_stands_in_the_options_place_and_back_brings_them_again(chapter_page):
-    page, _store = chapter_page()
+    page, _store = chapter_page(dict(CARDS_ON, junban_backfill_fills=["patterns", "sentence", "pitch"]))
     place = _opened(page)
     assert place.is_open and place.isVisibleTo(page)
     for row_id in ch.OPTION_ROWS:
@@ -520,7 +522,8 @@ def test_front_is_a_small_switch_under_the_card_with_its_one_line_and_the_rows_s
     assert switch.height() <= round(34 * sp.sc._f())                                   # small: one line, never tiles
     assert "card_type" not in catalog.ROW                                              # no row of its own beside it
     beside = [r.id for r in catalog.rows("card") if not r.adv and r.id not in catalog.PICTURES]
-    assert beside == [catalog.CARD_ADDS, "junban_backfill_replace", "junban_auto_backfill"]
+    assert beside == [catalog.CARD_ADDS, ch.SENTENCE_PITCH, "junban_backfill_replace", "junban_auto_backfill"]
+    assert not page.row(ch.SENTENCE_PITCH).isVisibleTo(page)                          # (Pitch's own: its chip is out)
 
 
 def test_front_shows_with_the_card_while_junban_is_off(chapter_page, card_types):
@@ -571,3 +574,76 @@ def test_no_anki_miner_at_the_press_is_said_in_words_never_a_code(chapter_page, 
     assert _settle(lambda: card_types["writes"] and chapter.type_pending is None)
     assert "can't find Anki Miner" in page.last_toast[0] and "missing" not in page.last_toast[0]
     assert chapter.type_tiles.value() == "audio"
+
+
+# --- *Pitch*: the word · every word (PITCH-BUILD) ------------------------------------------------------------------- #
+PITCH_IN = dict(CARDS_ON, junban_backfill_fills=["furigana", "pitch"])
+
+
+def test_every_word_shows_under_pitch_only_and_goes_with_the_chip_junban_and_a_chinese_library(chapter_page):
+    page, store = chapter_page(PITCH_IN)
+    row = page.row(ch.SENTENCE_PITCH)
+    assert row.isVisibleTo(page) and row.controls[0].value() == "word"
+    page.card_chapter.chips._pick("pitch")                                    # pressed out: its choice goes with it
+    _land(store)
+    assert not row.isVisibleTo(page)
+    page.card_chapter.chips._pick("pitch")
+    _land(store)
+    assert row.isVisibleTo(page)
+    page.set_language("zh")
+    assert not row.isVisibleTo(page)
+    off, _store = chapter_page(dict(PITCH_IN, enable_junban=False))
+    assert not off.row(ch.SENTENCE_PITCH).isVisibleTo(off)
+
+
+def test_every_word_colours_the_cards_sentence_as_it_is_pressed_and_writes_its_one_key(chapter_page, qapp, monkeypatch):
+    page, store = chapter_page(PITCH_IN)
+    picture = page.card_chapter.look.picture
+    green, orange = theme.PITCH_TEXT["odaka"], theme.PITCH_TEXT["nakadaka"]
+    before, height = _drawn(qapp, picture, monkeypatch), picture._height
+    assert [t for t, c, _px in before if c in (green, orange)] == ["峠", "峠"]     # the word and itself in its line
+    calls = len(store.calls)
+    page.row(ch.SENTENCE_PITCH).controls[0]._choose(1)
+    after = _drawn(qapp, picture, monkeypatch)                                 # (before the write landed)
+    assert {"次", "町"} <= {t for t, c, _px in after if c == green}
+    assert "けない" in {t for t, c, _px in after if c == orange}                    # its auxiliaries with it, 。 plain
+    assert ("に" in {t for t, c, _px in after if c == theme.CARD["ink"]}) and picture._height == height
+    _land(store)
+    assert store.calls[calls:] == [({"junban_sentence_pitch": "sentence"}, None)] and picture.every
+    page.card_chapter.chips._pick("pitch")                                     # Pitch out: no colour at all
+    _land(store)
+    assert not [t for t, c, _px in _drawn(qapp, picture, monkeypatch) if c in (green, orange)]
+
+
+def test_a_hand_edited_value_shows_the_word_as_backfill_reads_it(chapter_page):
+    page, _store = chapter_page(dict(PITCH_IN, junban_sentence_pitch="all"))
+    assert page.row(ch.SENTENCE_PITCH).controls[0].value() == "word"
+    assert page.card_chapter.look.picture.every is False
+
+
+def test_his_own_cards_are_asked_for_their_colours_once_chosen_and_the_one_on_screen_stays(chapter_page, monkeypatch):
+    page, store = chapter_page(PITCH_IN)
+    chapter = page.card_chapter
+    plain = [dict(card_look.sample("ja"), sample=False, note_id=n, pitches=[]) for n in (9, 8)]
+    chapter._got(plain)
+    chapter.look.on.click()                                                    # his second card
+    made = [dict(card, pitches=card_look.SAMPLES["ja"]["pitches"]) for card in plain]
+    monkeypatch.setattr(card_look, "kept", lambda settings, language:
+                        None if settings.get("junban_sentence_pitch") == "sentence" else plain)
+    monkeypatch.setattr(card_look, "read", lambda settings, language: made)
+    page.row(ch.SENTENCE_PITCH).controls[0]._choose(1)
+    _land(store)
+    assert _settle(lambda: chapter.cards == made)
+    assert chapter.look.card() == made[1] and chapter.look.count.text() == "2 of 2"
+
+
+def test_colours_on_a_card_with_an_empty_furigana_field_need_the_readings_chip(qapp):
+    """Backfill colours a filled field; an empty one only as it writes its readings."""
+    card = dict(card_look.sample("ja"), sample=False, note_id=4, has=["furigana"], readings=False,
+                sentence=[("峠を越える。", "", False)], pitches=[(0, 1, "odaka")])
+    picture = card_picture.CardPicture()
+    picture.every = True
+    picture.show_card(card, ["pitch"], "ja")
+    assert not any(picture._tones(card))
+    picture.show_card(card, ["pitch", "furigana"], "ja")
+    assert picture._tones(card)[0] == "odaka"

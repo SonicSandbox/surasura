@@ -1614,7 +1614,7 @@ def pick(args):
         # ONLINE-LINE: a pressed line of an online title is its card's whole text, over the time its video says it; said
         # otherwise there: no card, never the video's words in its place
         from app.connect import online
-        heard = online.heard_at(read, lang, swap["line"], swap["at"], swap["word"], tokenizer)
+        heard = online.heard_at(read, lang, swap["line"], swap["at"], tokenizer)
         unheard = heard is None
         if heard is not None:
             try:

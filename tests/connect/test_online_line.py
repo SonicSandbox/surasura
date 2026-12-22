@@ -106,7 +106,7 @@ def _srt(blocks):
 # The picked line, its word, the captions around it that break it over two cues; the line as a speech model may write it
 # (other spellings, the other script, joined to the next words); what it may hear instead
 HEARD = {"ja": ("ペンを借りてもいいですか", "借りる", ["すみません", "ペンを", "借りてもいいですか", "はいどうぞ"],
-                ["ペンお借りても良いですか", "ぺんをかりてもいいですか", "ペンを借りてもいいですか。はいどうぞ"],
+                ["ペンお借りても良いですか", "ペン借りてもいいですか", "ぺんをかりてもいいですか", "ペンを借りてもいいですか。はいどうぞ"],
                 ["ペンを貸してもいいですか", "ペンを借りても悪いですか", "明日は学校へ行きます"]),
          "zh": ("我们先点一碗牛肉面", "牛肉面", ["今天很热", "我们先点", "一碗牛肉面", "谢谢"],
                 ["我們先點一碗牛肉麵", "我们先点一碗牛肉面吧，谢谢"], ["我们先点一碗炒米粉", "今天晚上有点冷"])}
@@ -115,7 +115,7 @@ HEARD = {"ja": ("ペンを借りてもいいですか", "借りる", ["すみま
 def _heard_at(tmp_path, lang, blocks, at, line=None):
     read = cues.read(_captions(tmp_path, blocks), lang)
     tokenizer = analyzer.ChineseTokenizer() if lang == "zh" else analyzer.JapaneseTokenizer()
-    return online.heard_at(read, lang, line or HEARD[lang][0], at, HEARD[lang][1], tokenizer)
+    return online.heard_at(read, lang, line or HEARD[lang][0], at, tokenizer)
 
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])
@@ -140,9 +140,52 @@ def test_the_same_sentence_heard_in_another_spelling_is_its_time_another_sentenc
         assert _heard_at(tmp_path, lang, blocks, 4000) == want, text
 
 
+@pytest.mark.parametrize("lang, line, heard", [
+    ("ja", "来週の土曜日は学校に行きます", "えっと来週の土曜日は、あの、学校に、まあ、行きます"),
+    ("ja", "本当にそう思っている", "本当に、うん、そう思ってる"),
+    ("ja", "もう一回言ってください", "もう1回言ってください"),
+    ("ja", "うん、もう一回言ってください", "うん、もう1回言ってください、先生お願いします"),
+    ("ja", "全部で百円ぐらいです", "全部で100円ぐらいです"),
+    ("zh", "这个大概要一百块钱吧", "這個大概要100塊錢吧"),
+    ("zh", "嗯我们今天晚上去吃牛肉面", "我們今天晚上去吃牛肉麵"),
+    ("ja", "駅まで二十分ぐらいです", "駅まで20分ぐらいです"),
+    ("ja", "毎日youtubeを見たりします", "毎日YouTube見たりします"),
+    ("zh", "我想吃一碗牛肉面", "嗯，我那个想吃，呃，1碗牛肉麵"),
+    ("zh", "他说的很好我很喜欢明天再去听一次", "她说得很好我很喜欢明天再去听一次")])
+def test_a_filler_the_page_left_out_or_another_spelling_is_the_same_sentence(tmp_path, lang, line, heard):
+    # why: a page leaves えっと and 那个 out and Anki Miner writes them down; refusing those lost a quarter of such lines
+    blocks = [(1000, 3900, HEARD[lang][2][0]), (4000, 6900, heard), (7000, 9900, HEARD[lang][2][3])]
+    assert _heard_at(tmp_path, lang, blocks, 4000, line) == (4000, 6900)
+
+
+@pytest.mark.parametrize("lang, line, heard", [
+    ("ja", "昨日からずっと左の手がとても痛いです", "昨日からずっと左の目がとても痛いです"),          # one sound changed
+    ("ja", "昨日からずっと手がとても痛いです", "昨日からずっと手が胃がとても痛いです"),              # a word put in
+    ("ja", "昨日からずっと手と胃がとても痛いです", "昨日からずっと手とがとても痛いです"),            # a word gone
+    ("ja", "はい、来週の土曜日は学校に行きます", "いいえ、来週の土曜日は学校に行きます"),            # the page's own answer
+    ("ja", "来週の土曜日は大きい学校にも行きますから", "来週の土曜日は大きい学校行きますから"),      # two sounds together
+    ("ja", "もう三回も言いましたよね", "もう四回も言いましたよね"),
+    ("zh", "我们今天晚上先点一碗牛肉面", "我们今天晚上先点两碗牛肉面"),
+    ("zh", "我们今天晚上点一碗牛肉面", "我们今天晚上不点一碗牛肉面")])
+def test_one_word_missing_put_in_or_changed_is_another_sentence(tmp_path, lang, line, heard):
+    # why: one sound in a long line is a small part of it, yet the card would say 手 over a voice that says 目
+    assert _heard_at(tmp_path, lang, [(4000, 6900, heard)], 4000, line) is None
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+@pytest.mark.parametrize("spelled", [False, True])
+def test_the_clip_starts_where_the_line_does_though_its_neighbour_is_nearer(tmp_path, lang, spelled):
+    # why: a transcript's second may fall in the cue before; the neighbour's words must not open the card's sound. Said
+    # twice close by, the saying nearest the time pressed is the one
+    line, _word, parts, same, _other = HEARD[lang]
+    text = same[0] if spelled else line
+    assert _heard_at(tmp_path, lang, [(3000, 3900, parts[0]), (4000, 6900, text)], 3200) == (4000, 6900)
+    assert _heard_at(tmp_path, lang, [(2500, 4400, text), (4500, 4900, parts[3]), (5000, 7400, text)], 4000) == (5000, 7400)
+
+
 def test_a_short_line_is_its_own_cue_and_a_long_cue_begun_before_it_still_says_it(tmp_path):
     # why: うん。 stands inside other sentences; Anki Miner may cut one long line that starts well before the transcript's
-    at = lambda blocks, ms, line: online.heard_at(cues.read(_captions(tmp_path, blocks), "ja"), "ja", line, ms, "うん",    # noqa: E731
+    at = lambda blocks, ms, line: online.heard_at(cues.read(_captions(tmp_path, blocks), "ja"), "ja", line, ms,    # noqa: E731
                                                   analyzer.JapaneseTokenizer())
     assert at([(3000, 5000, "そうか、うん、それなら行こうよ"), (5200, 6000, "うん")], 4000, "うん。") == (5200, 6000)
     assert at([(1000, 9000, "それなら明日一緒に行こうよ、うん、そうしよう")], 5000, "うん、そうしよう。") == (1000, 9000)
@@ -372,6 +415,22 @@ def test_a_video_goes_once_nothing_that_can_run_needs_it(whole, opened, ledger, 
     assert left[-1] == [], "gone before the run's end sweeps it"
 
 
+def test_a_video_kept_for_a_job_the_pass_never_came_to_goes_at_its_end(whole, opened, ledger, tmp_path, monkeypatch):  # noqa: F811
+    # why: a Generate goes in between the press's job and the title's own: its video waited on the disk through it
+    from app.cli import verbs
+    srt, line, second, _at = _around("ja", _said("ja"), [CASES["ja"][2]])
+    item, _said_, run = whole("ja", "youtube", "manual", srt)
+    ledger.queue("ja", item, "inbox", None, store_id="store-1")
+    assert _press(opened, "ja", "card/make", item, line, second).get("ok")
+    monkeypatch.setattr(runner, "_generate_waits", lambda steps: True)
+    left, steps = [], Whole(str(tmp_path), {"line": {"ja": [item]}, "queue": {"ja": []}}, verbs.settings())
+    steps.sweep_online = lambda: (left.append(os.listdir(online.folder()) if os.path.isdir(online.folder()) else []),
+                                  steps.real.sweep_online())
+    run(steps=steps)
+    assert [s[2] for s in steps.sent] == [[line]] and run.fetches() == 1
+    assert left[-1] == [], "gone at the pass's end, before the run's end sweeps it"
+
+
 @pytest.mark.parametrize("lang", ["ja", "zh"])
 def test_a_sentence_chosen_on_a_title_is_kept_with_its_text(ledger, opened, lang):       # noqa: F811
     # why: the sentence lit on the page goes through the same look-up as a press; kept without its text it would be read
@@ -436,6 +495,21 @@ def test_a_video_is_never_kept_for_a_job_parked_until_the_next_start(steps, fake
     got = steps.download("ja", ledger.job_by_id(press), dict(WEB))
     runner._drop_online(steps, ledger.job_by_id(press), ledger, {own: None})
     assert not os.path.exists(got[0])
+
+
+def test_a_job_that_had_its_turn_keeps_the_video_only_when_it_waits_with_it(steps, fake_miner, ledger):     # noqa: F811
+    # why: the title's own job, stopped at the card cap before any download, kept the video for the rest of the pass
+    own = ledger.queue("ja", JOB["item_id"], "inbox", None)
+    ledger.set_state(own, "waiting", reason=runner.NO_VIDEO)
+    press = ledger.queue_swap("ja", JOB["item_id"], "借りる", "", 1.0)
+    got = steps.download("ja", ledger.job_by_id(press), dict(WEB))
+    ledger.set_state(press, "done")
+    steps.download("ja", ledger.job_by_id(own), dict(WEB))
+    runner._drop_online(steps, ledger.job_by_id(press), ledger, {}, {own})
+    assert os.path.isfile(got[0]), "it waits with the video in hand: its next look needs it"
+    steps._fetched.pop(str(own))
+    runner._drop_online(steps, ledger.job_by_id(press), ledger, {}, {own})
+    assert not os.path.exists(got[0]), "it never had it: it downloads its own when it can run"
 
 
 def test_a_second_word_pressed_on_the_title_keeps_its_video_for_its_turn(steps, fake_miner, ledger):      # noqa: F811

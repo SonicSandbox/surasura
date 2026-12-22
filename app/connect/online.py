@@ -260,39 +260,37 @@ def heard_srt(language, rel, job_id):
 SOON_MS, LATE_MS = 2000, 10000          # a line starts this much before / after its transcript's second: that one is whole,
 #                                         and its line may hold the sentence further in (Anki Miner cuts its own lines)
 SAME = 0.85                             # the same sentence written otherwise: this share of the line's sounds heard there, in
-GAP = 1                                 # order, never more than GAP of them together missing or put in: いい heard 悪い is
-#                                         another sentence (PROVISIONAL)
+GAP = 1                                 # order, never more than GAP of them together missing or put in — and none of a word of
+#                                         its own: 手 heard 目, 一碗 heard 两碗 is another sentence (PROVISIONAL)
+_CONTENT = frozenset(("名詞", "代名詞", "動詞", "形容詞", "形状詞", "副詞"))
+_JA_FILLERS = frozenset(("まあ", "彼の"))     # by lemma, beside UniDic's interjections: まあ, and あの where it reads "that"
+_ZH_FILLERS = frozenset(("那个", *"嗯呃额啊哦噢喔唔哎唉诶欸"))     # said in thinking or in answer: a page leaves them out
+_ZH_SMALL = frozenset("的得地了着过吗呢吧嘛呀啦儿他她它")          # written one for the other, or dropped, in the same sentence
 
 
-def _sounds(text, language, tokenizer):
-    """`text` as it sounds -> (its sounds, a character each; the place in `text` each belongs to): Japanese by its kana as
-    said (を is オ, 東京 トーキョー), Chinese by its characters in one script; no marks, no spaces."""
+def _number(digits, language):
+    """A number's digits as a person writes them out (1回 is 一回, 20 is 二十): another spelling. Over four, one by one."""
+    if len(digits) > 4 or digits.startswith(("0", "０")):
+        return "".join("〇一二三四五六七八九"[int(d)] for d in digits)
+    return "".join(("" if d == "1" and unit and (unit == "十" or language == "ja") else "〇一二三四五六七八九"[int(d)]) + unit
+                   for d, unit in zip(str(int(digits)), ("千", "百", "十", "")[-len(digits):]) if d != "0")
+
+
+def _sounds(text, language, tokenizer, line=None):
+    """`text` as it sounds -> [(a sound, its word, whether that word is one of content)], a character each: Japanese by its
+    kana as said (を is オ, 東京 トーキョー), Chinese by its characters; no marks, no spaces. `line`: the words of the line
+    it is held against: a filler or an interjection that line hasn't (えっと, うん; 嗯, 那个) is left out."""
     from app.connect import sentences
-    pieces = [(ch, ch) for ch in text] if language == "zh" else \
-        [(node.surface, getattr(node.feature, "pron", None) or node.surface) for node in tokenizer.tagger(text)]
-    said, places, at = "", [], 0
-    for surface, sound in pieces:
-        at = max(text.find(surface, at), at)
-        sound = sentences.norm_line(sound)
-        said += sound
-        places += [at] * len(sound)
-        at += len(surface)
-    return said, places
-
-
-def _word_in(text, word, language, tokenizer):
-    """Where `word` stands in the line `text` -> (its first character, the one after its last), or None: a set phrase, or
-    not read there."""
-    from app import cues
-    at = 0
-    for _sentence, (lemma, _reading, surface, orth), _node in cues._read(tokenizer, text, language):
-        found = text.find(_one_script(surface, language), at)
-        if found < 0:
-            continue
-        at = found + len(surface)
-        if _one_script(word, language) in {_one_script(name, language) for name in (lemma, orth, surface)}:
-            return found, at
-    return None
+    text = re.sub(r"\d+", lambda m: _number(m.group(), language), text)
+    if language == "zh":
+        pieces = [(p, p, p in _ZH_FILLERS, p not in _ZH_SMALL) for p in re.findall("那个|.", text)]
+    else:
+        pieces = [(getattr(f, "pron", None) or node.surface, f.lemma or node.surface,
+                   f.pos1 == "感動詞" or f.lemma in _JA_FILLERS,
+                   f.pos1 in _CONTENT and f.lemma != "居る")         # (思っている is 思ってる)
+                  for node in tokenizer.tagger(text) for f in (node.feature,)]
+    return [(sound, word, content and not filler) for said, word, filler, content in pieces
+            if line is None or not filler or word in line for sound in sentences.norm_line(said).casefold()]
 
 
 def _one_script(text, language):
@@ -301,11 +299,12 @@ def _one_script(text, language):
     return zh_script.convert(str(text or ""), "s") if language == "zh" else str(text or "")
 
 
-def heard_at(read, language, line, at_ms, word, tokenizer):
+def heard_at(read, language, line, at_ms, tokenizer):
     """ONLINE-LINE: when an online title's video says the line pressed -> (start, end) in ms, or None: it says something
-    else there, or never `word`. `read`: the captions that came down with it (`cues.read`), which may cut the line into
+    else there. `read`: the captions that came down with it (`cues.read`), which may cut the line into
     other cues; `at_ms`: its transcript's second. The cues there whose text is the line's; none (Anki Miner heard the
-    video itself: another spelling), those that sound most like it (`_sounds`: SAME, GAP), the word itself said."""
+    video itself: another spelling, a filler the page left out), those that sound most like it (`_sounds`: SAME, GAP), no
+    word of content missing, put in or changed."""
     import difflib
     from app.connect import sentences
     line = _one_script(" ".join(str(line or "").split()), language)
@@ -316,9 +315,9 @@ def heard_at(read, language, line, at_ms, word, tokenizer):
     def runs(n, says, size):
         """The cues from `n` on, one more at a time, until they say half as much again as the line -> (the last, what
         they say)."""
-        held = ""
+        held = says(n)[:0]
         for last in range(n, len(near)):
-            held += says(last)
+            held = held + says(last)
             yield last, held
             if len(held) > 1.5 * size:
                 return
@@ -339,24 +338,28 @@ def heard_at(read, language, line, at_ms, word, tokenizer):
                 break
     if found:
         return min(found, key=lambda f: f[0])[1]            # (the nearest first: `first`'s order)
-    said, places = _sounds(line, language, tokenizer)
-    where = _word_in(line, word, language, tokenizer)
-    own = {k for k, place in enumerate(places) if where and where[0] <= place < where[1]}
+    said = _sounds(line, language, tokenizer)
+    words, heard = {word for _sound, word, _content in said}, "".join(sound for sound, _word, _content in said)
     sounds, best = {}, None
 
     def sounds_of(n):
         if n not in sounds:
-            sounds[n] = _sounds(near[n][2], language, tokenizer)[0]
+            sounds[n] = _sounds(near[n][2], language, tokenizer, words)
         return sounds[n]
     for n in first if said else ():
         for last, held in runs(n, sounds_of, len(said)):
-            blocks = difflib.SequenceMatcher(None, said, held, autojunk=False).get_matching_blocks()
-            same = {k for b in blocks for k in range(b.a, b.a + b.size)}
-            gaps = [blocks[0].a] + [gap for a, b in zip(blocks, blocks[1:])
-                                    for gap in (b.a - a.a - a.size, (b.b - a.b - a.size) * bool(b.size))]
-            if len(same) < SAME * len(said) or max(gaps) > GAP or len(own & same) < SAME * len(own):
+            blocks = difflib.SequenceMatcher(None, heard, "".join(h[0] for h in held), autojunk=False).get_matching_blocks()
+            missing, added = [said[:blocks[0].a]], []           # (what is before and after it there is its neighbours')
+            for a, b in zip(blocks, blocks[1:]):
+                missing.append(said[a.a + a.size:b.a])
+                added.append(held[a.b + a.size:b.b] if b.size else [])
+            there = {word for _sound, word, _content in held}
+            same = len(said) - sum(map(len, missing))
+            if same < SAME * len(said) or max(map(len, missing + added)) > GAP \
+                    or any(content and word not in there for part in missing for _sound, word, content in part) \
+                    or any(content and word not in words for part in added for _sound, word, content in part):
                 continue
-            rank = (len(same) / (len(said) + len(held)), -abs(near[n][0] - at_ms))
+            rank = (same / (len(said) + len(held)), -abs(near[n][0] - at_ms))
             if best is None or rank > best[0]:
                 best = rank, when(n, last)
     return best and best[1]

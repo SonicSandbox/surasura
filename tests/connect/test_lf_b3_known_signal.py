@@ -34,12 +34,18 @@ def test_every_sync_reads_the_signal_last_and_counts_its_words(monkeypatch):
     monkeypatch.setattr(anki_sync, "sync", lambda *a, **k: (calls.append("sync"), Result(added=2, total=10))[1])
     monkeypatch.setattr(anki_sync, "sync_backlog", lambda *a, **k: calls.append("backlog"))
     monkeypatch.setattr(anki_sync, "sync_young", lambda *a, **k: calls.append("young"))
-    monkeypatch.setattr(anki_sync, "read_known_signal",
-                        lambda *a, **k: (calls.append("signal"), {"marked": ["一緒に", "やがる"], "offered": 0})[1])
+
+    def read_signal(language, *_a, known=None, **_k):       # it writes the marked words known, as the real one does
+        calls.append("signal")
+        os.makedirs(os.path.dirname(known.path), exist_ok=True)
+        known.write({"words": [{"dictForm": w, "knownStatus": "KNOWN", "hasCard": 1} for w in ("一緒に", "やがる")]})
+        return {"marked": ["一緒に", "やがる"], "offered": 0}
+    monkeypatch.setattr(anki_sync, "read_known_signal", read_signal)
     result, signal = anki_sync.sync_all("ja", "http://127.0.0.1:8765", ["Deck"], [], {"connect_enabled": True})
     assert calls == ["sync", "backlog", "young", "signal"]
     assert signal["marked"] == ["一緒に", "やがる"]
-    assert (result.added, result.total_known) == (4, 12), "the signal's words are this sync's new known words"
+    assert (result.added, result.total_known) == (4, 2), \
+        "the signal's words are this sync's new known words; the total is the file's own count, never a sum"
 
 
 def test_a_sync_with_no_signal_keeps_its_own_counts(monkeypatch):

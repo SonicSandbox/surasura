@@ -159,6 +159,28 @@ def test_a_file_left_open_fails_and_names_it_and_its_test(stand_in, tmp_path_fac
     assert len(stand_in) == 1, "closed since: the clean copy again"
 
 
+def test_a_store_written_to_and_closed_lets_the_library_go(stand_in, tmp_path_factory, monkeypatch, language):
+    # why: the app keeps a store's write-lock file open for the process's life (`library_store._WriteLock`), so every
+    # library a test wrote to and closed was refused to the next test on Windows; elsewhere the lock would stay on a
+    # file that is gone. One a test still holds is a leak, and still fails
+    from app import library_store
+    root = _ask(tmp_path_factory, monkeypatch, language)
+    db = os.path.join(root, "index", f"library_{language}.db")
+    lock = library_store._write_lock_for(db)
+    lock.acquire()                                      # one write of the store's
+    lock.release()
+    assert _ask(tmp_path_factory, monkeypatch, language) == root and lock.file.fd is None
+    lock = library_store._write_lock_for(db)
+    lock.acquire()                                      # a write that never ended
+    try:
+        with pytest.raises(AssertionError, match="still holds the write lock"):
+            _ask(tmp_path_factory, monkeypatch, language)
+    finally:
+        lock.release()
+    _ask(tmp_path_factory, monkeypatch, language)
+    assert len(stand_in) == 1
+
+
 def test_what_the_app_remembers_by_path_goes_with_the_library(stand_in, tmp_path_factory, monkeypatch, language):
     # why: "backed up once a session" and a store's own bumps are kept by path; with one path for every test, the
     # second would get no backup, and would take the first's changes for its own

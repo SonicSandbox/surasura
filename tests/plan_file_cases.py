@@ -299,9 +299,22 @@ def _remove_used(root, user):
     """The library `user` had, gone from the disk and from what the app remembers by path."""
     def refused(_function, path, error):
         raise AssertionError(f"{user} left {path} open ({error[1]}): the library can't be put back for the next test")
+    _let_go(root, user)
     if os.path.isdir(root):
         shutil.rmtree(root, onerror=refused)
     _forget(root)
+
+
+def _let_go(root, user):
+    """Close the write-lock files of `root`'s stores, which the app keeps open for the process's life
+    (`library_store._WriteLock`), as it does itself for a scratch store (`_drop_scratch`)."""
+    from app import library_store
+    here = os.path.normcase(root)
+    with library_store._WRITE_LOCKS_GUARD:
+        for key in [k for k in library_store._WRITE_LOCKS if here in k]:
+            if library_store._WRITE_LOCKS[key].depth:
+                raise AssertionError(f"{user} still holds the write lock of {key}: a write of its never ended")
+            library_store._WRITE_LOCKS.pop(key).file.close()
 
 
 def _forget(root):

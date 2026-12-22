@@ -313,7 +313,8 @@ def _known_keys(words):
 
 def count_known(language, path=None):
     """The known WORDS of KnownWord.json (or the one at `path`): every figure's one count (the footer, Settings › Known
-    words, Stats, the Anki window, Your words) — `known_figure`'s total. 0 when the file is missing or unreadable."""
+    words, Stats, the Anki window, Your words; a sync's end: `SyncResult.total_known`) — `known_figure`'s total, the
+    one owner: never `len` of the known keys, which counts sentence rows. 0 when the file is missing or unreadable."""
     try:
         _data, words = _read_known_file(language, path)
     except _KnownFileError:
@@ -494,8 +495,9 @@ def figure_record(rows, language, per_sentence=False):
     analyzer read it as, its `created`[, marked a sentence (`SENTENCE`)[, its (lemma, reading)s]])] in the file's order
     -> {"words": the words only sentence rows make known, "first": [[a sentence row's `created`, how many of them it
     was first to make known], …] (Stats' months: each such word from the first sentence that holds it; the file is
-    append-only, so its order is the order they came), "twins": the word rows that are one word with an earlier one
-    (`twins`)}. A sentence row whose read gives nothing but itself is one word (an "Also read" line holding a word).
+    append-only, so its order is the order they came), "only": those words themselves, a list beside each of "first"
+    (`taught`: one that has become a word row since is counted there), "twins": the word rows that are one word with an
+    earlier one (`twins`)}. A sentence row whose read gives nothing but itself is one word (an "Also read" line holding a word).
     `per_sentence`: also "own", {a sentence row's key: [the words only it makes known]} (CONNECT-IPLUS1: what a
     sentence taught that no word row and no other sentence holds)."""
     covered, sentences, word_rows = set(), [], []
@@ -510,9 +512,9 @@ def figure_record(rows, language, per_sentence=False):
             covered.add(key)
             covered.update(_norm(lemma) for lemma in lemmas or ())
             word_rows.append((key, row[4] if len(row) > 4 else ()))
-    only, first, holders = set(), [], {}
+    only, first, listed, holders = set(), [], [], {}
     for created, key, lemmas in sentences:
-        added = 0
+        added = []
         words = {_norm(lemma) for lemma in lemmas or ()} - {""}
         own = words - {key} or words      # (a sentence's words, never itself — unless it is one word)
         for word in own:
@@ -524,10 +526,11 @@ def figure_record(rows, language, per_sentence=False):
             if word in only:
                 continue
             only.add(word)
-            added += 1
+            added.append(word)
         if added:
-            first.append([created if isinstance(created, (str, int, float)) else None, added])
-    record = {"words": len(only), "first": first, "twins": twins(word_rows, language)}
+            first.append([created if isinstance(created, (str, int, float)) else None, len(added)])
+            listed.append(added)
+    record = {"words": len(only), "first": first, "only": listed, "twins": twins(word_rows, language)}
     if per_sentence:
         mine = {}
         for word, keys in holders.items():
@@ -537,12 +540,32 @@ def figure_record(rows, language, per_sentence=False):
     return record
 
 
+def taught(record, word_keys):
+    """[(a sentence row's `created`, how many words it was first to make known), …] of the figure's record — less those
+    that are word rows (`word_keys`) by now: a record waiting to be read again never counts a word twice (a synced card
+    of a word an earlier sentence taught: up, then down again). A record from before "only": as it stands."""
+    first = record.get("first") if isinstance(record, dict) else None
+    if not isinstance(first, list):
+        return []
+    only = record.get("only")
+    listed = isinstance(only, list) and len(only) == len(first) and all(isinstance(o, list) for o in only)
+    out = []
+    for i, row in enumerate(first):
+        if not isinstance(row, (list, tuple)) or len(row) != 2 or not isinstance(row[1], int):
+            continue
+        n = sum(1 for word in only[i] if isinstance(word, str) and word not in word_keys) if listed else row[1]
+        if n > 0:
+            out.append((row[0], n))
+    return out
+
+
 def known_figure(language, words, path=None):
     """The known-words figure of KnownWord.json's `words` (parsed; the file at `path`, else the language's own):
     Figure(total, words: the word rows' words (twins once), sentence_words, sentences: sentence rows, fresh, folded:
     the word rows that are an earlier one's twin). The sentence words and twins are the record's (`figure_record`)
     from the last read of this language's own file — fresh while the file is the one it read, else as near as the last
-    read (the indexer reads it again after a sync); none for another file."""
+    read (the indexer reads it again after a sync: until then the last read's, `taught`, never the word rows
+    alone); none for another file, or before the first read."""
     word_keys, sentence_keys = figure_keys(words, language)
     record = None
     own = _known_path(language)
@@ -556,10 +579,7 @@ def known_figure(language, words, path=None):
     if record is not None and isinstance(record[0], dict):
         folded = _folded(record[0], word_keys)
         if sentence_keys:
-            try:
-                extra = max(0, int(record[0].get("words") or 0))
-            except (TypeError, ValueError):
-                extra = 0
+            extra = sum(n for _created, n in taught(record[0], word_keys))
     words_n = len(word_keys) - len(folded)
     return Figure(words_n + extra, words_n, extra, len(sentence_keys), fresh, folded)
 
@@ -1367,7 +1387,7 @@ def _sync(language, url, decks, fields, include_suspended, full, settings=None, 
         passed = {"at": now, "withdrew": withdrew, "backup": os.path.basename(first) if first else None}
         if withdrew:
             result.withdraw_undo = now
-    result.total_known = len(file.keys())
+    result.total_known = known_figure(language, words).total     # (never the rows: the bar shows it as it is)
     # Before the state: its known_sig signs the sentences too. Unreadable in a delta: the next sync reads in full.
     kept = _keep_sentences(language, notes, fields, full=full)
     _save_state(language, {
@@ -1614,7 +1634,7 @@ def sync_all(language, url, decks, fields, settings, include_suspended=False, fu
     (laptop round 7 #43). The words the signal marks are words this sync made known: they join its `added` and
     `total_known`, so whoever acts on a sync that added words (the window's automatic Generate) acts on them too. A
     sync that failed reads neither the new cards nor the signal (`signal` None): KnownWord.json or Anki can't be
-    trusted this time.
+    trusted this time. The total is the figure of the file as it stands at the end (`known_figure`), whoever wrote it.
     `progress(what, done, total)`: the command line's progress lines. Never raises (each part keeps its own rule)."""
     if progress is not None:
         progress("reading Anki", 0, 3)
@@ -1639,17 +1659,16 @@ def sync_all(language, url, decks, fields, settings, include_suspended=False, fu
         result.read = []                    # read: the notes aren't kept past the sync
     signal = read_known_signal(language, url, decks, fields, settings, known=known)
     marked = len((signal or {}).get("marked") or ())
-    if marked and result is not None:
-        result.added += marked
-        result.total_known += marked
     if result is not None:
+        result.added += marked
         result.loop = (signal or {}).get("loop") or None
-        if result.loop and result.loop.get("unknown"):      # Ignore / Swap took known words out (the move rule)
+        # Known from Anki's words, and those Ignore / Swap took out (the move rule): counted from the file, where a
+        # marked word a sentence had already made known is no new one
+        if marked or (result.loop and result.loop.get("unknown")):
             try:
-                known.read()
-                result.total_known = len(known.keys())
+                result.total_known = known_figure(language, known.read()[1] or []).total
             except _KnownFileError:
-                result.total_known = 0
+                pass                        # (unreadable just now: the sync's own count stands)
     return result, signal
 
 

@@ -21,6 +21,7 @@ import threading
 from collections import namedtuple
 
 from app import word_selection
+from app.services import window_idle
 from app.services.automation import Worker
 
 WINDOW_H = 2.0                  # *Next 2 hours*
@@ -121,7 +122,7 @@ class Density:
         self.latest = None                       # the last Ranked worked out (None: no *N new* to count from)
         self.walks = 0                           # titles walked (tests: a move walks none)
         self.reads = 0                           # length statements (tests)
-        self.worker = Worker(f"window-density-{language}")
+        self.worker = Worker(f"window-density-{language}", tier=window_idle.T1)
 
     def ask(self, view, done):
         """(Any thread.) The view's ranking -> `done(Ranked or None)` on the worker; asks that pile up are answered

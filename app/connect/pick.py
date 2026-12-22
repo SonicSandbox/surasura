@@ -75,6 +75,7 @@ from app.unicode_ranges import KANA_LETTERS
 
 MODES = ("list", "unknown", "i1")
 SIDE = 2                # line_expansion: at most this many lines each side
+WAYS = 8                # the most lines a waiting word says it waits on (`needs`), those with the fewest new words
 ROOM = 30               # a book's sentences looked at each side of a word's own for `room`
 GAP_MS = 2000           # ...across gaps up to this long
 CAP_MS = 8000           # ...and never past this, first start to last end (Sonic: "8 second cap is wonderful")
@@ -735,10 +736,18 @@ def occurrences(cues, tokens, language, is_known, skip_single=True, phrase_set=N
     return found, new_in
 
 
+def card_waits(key, coming, language):
+    """PRESTUDY-MINE: does the word's card wait in Anki to be learned (`coming`: card keys, `verbs.coming_words`)?"""
+    if not coming:
+        return False
+    from app import anki_match
+    return key[0] in coming or (language == "ja" and anki_match.fold_kana(key[0]) in coming)
+
+
 def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None, carded_source="anki",
          ignore_names=False, send_grammar=True, skip_single=True, phrase_set=None, readable=None, unsure=(),
          sentence_length=None, view=None, young=None, never=None, swap=None, ranked=None, allowed=None, waiting=None,
-         used=None, units=None):
+         used=None, units=None, coming=None, places=None, unlock=False):
     """The words of one subtitle to make cards from, and why the rest of its new words aren't sent:
     {"words": [...], "not_offered": [...]} (row 1.3.3's shapes). `is_known((lemma, reading))`: known or ignored, by the
     analyzer's rule; `readable(key)`: a word read through known words (`analyzer.LearningView`), no new word in a line.
@@ -798,7 +807,18 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
     `units` (CARD-SENT, a book's or a text's: `book_units.Units`): what each sentence's card will really hold — Anki
     Miner's whole unit where it can't cut it to the sentence —, so its new words and its length are counted over that;
     a sentence no unit holds is never i+1 (its card would be cut from another place). Each word then carries `named`,
-    the sentence as its unit writes it (sent in place of `line_text` when they differ), and `room`."""
+    the sentence as its unit writes it (sent in place of `line_text` when they differ), and `room`.
+
+    Learned by the time the card comes (PRESTUDY-MINE; PROVISIONAL): a line's other new word is none when its own card
+    comes before this one — it stands above this word in the study order (`places`, the whole list's; `listed` without
+    it) and its card waits in Anki (`coming`: card keys; None: the order can't promise it, nothing counts) or is made in
+    this very pick; with `unlock` (Junban orders: it brings a card's unlocking word right before it,
+    `reposition._ready_first_pass`) one below it too, when that word's own card needs nothing placed after this word (no
+    chains, no loops: Junban's rule). Each word says the words of this pick it counts on (`leans`: the runner's gate
+    takes it back when one of them is not sent after all), and one that may wait (not i+1, or leaning) or is left out
+    for its lines (`line-taken`) says `needs`: the ways its wait can end, any one of them enough (`level.relook`) — a
+    line's new words, all of them ([[word, reading, "above" | "below" | "" off
+    the list], …]), or the line (a text) of the card that holds one of its lines. [] : nothing here can end it."""
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
     found, new_in = occurrences(cues, tokens, language, is_known, skip_single, phrase_set, readable, ignore_names,
@@ -806,6 +826,7 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
     on_list = listed is not None                   # Michi-CK2: each word says whether it is on the list (None: no list)
     listed = listed or {}
     carded = carded or set()
+    from app import anki_match
     # The homograph guard: every way a word of the episode can be named — as written, its dictionary form as written
     # (Anki Miner's card front, which it matches first) and its spelling. Word named a second time where any of them
     # is Word would cut a second card from that occurrence (帰る's Word 返る, the card front of 返って on another line)
@@ -889,9 +910,46 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
         """Does the card cut from line `at` hold its whole sentence within the cap (rule 4)?"""
         return not card(at)[2] and card(at)[3] <= CAP_MS
 
+    places, ready = (listed if places is None else places), {}
+    off = len(places) + 1
+
+    def crowd(o):
+        """The other new words a card cut from `o` holds, against what you know now."""
+        return set().union(*(new_in.get(c, ()) for c in span(o.cue))) - {o.key}
+
+    def has_card(key):
+        return coming is not None and (key in ready or card_waits(key, coming, language))
+
+    def blocking(o, has=has_card):
+        """Those of `crowd(o)` you won't have learned when its card comes (`ready`: this pick's i+1 cards so far)."""
+        mine = places.get(o.key, off)
+        return {k for k in crowd(o) if not (places.get(k, off) < mine and has(k))}
+
+    def lost(o):
+        """CARD-SENT: a book's sentence no unit holds: its card would hold another place's."""
+        return units is not None and unit_card(o.cue) is None
+
     def others(o):
-        lost = units is not None and unit_card(o.cue) is None       # CARD-SENT: its card would hold another place's
-        return len(set().union(*(new_in.get(c, ()) for c in span(o.cue))) - {o.key}) + int(lost)
+        return len(blocking(o)) + int(lost(o))
+
+    def ways(key, uses):
+        """PRESTUDY-MINE: what can make a card of `key` from one of `uses` later (`needs`), the shortest wait first:
+        this pick's own cards don't count (one may be turned down yet, and a line that is clear without it is a way open
+        now: []); a line that needs all another needs is left out, and one past *Never longer than* is no way."""
+        def place(k):
+            return "" if k not in places else "above" if places[k] < places.get(key, off) else "below"
+
+        held, sets = set(), []
+        for o in uses:
+            if o.cue in taken or spent(o.cue):
+                held.add(norm(taken.get(o.cue, o.cue)))
+            elif not lost(o) and not length(o.cue)[0]:
+                sets.append(frozenset(blocking(o, lambda k: card_waits(k, coming, language))))
+        kept = []
+        for need in sorted(set(sets), key=lambda need: (len(need), sorted(need))):      # vet: ok (`kept` holds WAYS)
+            if len(kept) < WAYS and not any(one <= need for one in kept):
+                kept.append(need)
+        return sorted(held) + [[[*k, place(k)] for k in sorted(need)] for need in kept]
 
     spans = [(float(lo) + UNSURE_EDGE_S, float(hi) - UNSURE_EDGE_S) for lo, hi in unsure or ()]
 
@@ -1043,8 +1101,8 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
         """ONE-LINE: is line `at` one a card Connect made already holds (`used`)?"""
         return bool(used) and norm(at) in used
 
-    words, not_offered, taken = [], [], set()
-    from app import anki_match
+    # taken: {a line a card of this pick holds: the line that card is cut from}; below: {a word: what blocks its card}
+    words, not_offered, taken, below = [], [], {}, {}
     for key in candidates:
         uses = by_key[key]
         first = uses[0]
@@ -1086,6 +1144,7 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
                   or [o for o in other if wanted(o)] or other) if wanted else other
         # CARDS-1213 + ONE-LINE: one card per line — in this pick, and a line another card was cut from (`used`)
         free = [o for o in usable if o.cue not in taken and not spent(o.cue)]
+        said_in = usable                # PRESTUDY-MINE: every line it could have its card from (`ways`)
         if reason is None and usable and not free:
             reason = "line-taken"
         usable = free
@@ -1093,24 +1152,32 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
             reason = "too-long"     # LONGSENT-FIX B2: no sentence here within *Never longer than*: it waits
         if reason is not None:
             not_offered.append({"word": key[0], "reading": key[1], "orth": first.orth, "reason": reason,
-                                "why": REASONS[reason]})
+                                "why": REASONS[reason],
+                                **({"needs": ways(key, said_in)} if reason == "line-taken" else {})})
             continue
         # a book's sentence within *Never longer than* (LONGSENT-FIX: the learner's own cap goes before every rule
-        # below; one past it only on a Swap's own chosen line, B2); a line no other word took; a card with no other
-        # new word — counted over what it holds, the line and its expansion, against what you know now (CONNECT-IPLUS1:
-        # a rule over the score, which counts the line alone and a co-word placed above in the list as known); the
+        # below; one past it only on a Swap's own chosen line, B2); a card with no other new word — counted over what it
+        # holds, the line and its expansion, against what you'll know when it comes (CONNECT-IPLUS1: a rule over the
+        # score, which counts the line alone; only such a card is ever made: PRESTUDY-MINE put it before the next one,
+        # which cost the word its card); a card that shows no line another card was cut from; the
         # score's line (`ranked`) — of its lines, the best that fits the 8 s cap uncut,
         # else its first (SPEC §§ 11-12); the word on its own (not inside a rare compound, Kantan-MA); audio the
         # subtitle gives no reason to doubt; a card that fits the cap uncut (else the shortest); written out
         texts, at = scored(key)
         best = min(usable, key=lambda o: (length(o.cue)[0],
-                                          not taken.isdisjoint(span(o.cue)) or any(map(spent, span(o.cue))),
                                           others(o) > 0,
+                                          any(c in taken or spent(c) for c in span(o.cue)),
                                           chosen(o, texts, at), o.inside, doubts(o.cue),
                                           not fits(o.cue),
                                           length(o.cue), 0 if fits(o.cue) else card(o.cue)[3],
                                           -_written_out(o.surface, key[0]), others(o), -fresh(o), o.cue))
-        taken.update(span(best.cue))
+        blocked = blocking(best)
+        learned = crowd(best) - blocked
+        leans = sorted(k for k in learned if k in ready)
+        needs = ways(key, said_in) if others(best) or leans else None
+        if not others(best):
+            ready[key] = learned
+        taken.update(dict.fromkeys(span(best.cue), best.cue))
         cue = cues[best.cue]
         sent = [best.front]
         if (language == "ja" and not best.phrase and key[0] != best.front and key[0] not in spelled):
@@ -1126,17 +1193,28 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
             "predicted_class": (predicted_class(best.token, best.phrase, best.neighbours) if language == "ja"
                                 else None),
             "other_new": others(best),
+            "leans": [list(k) for k in leans],
             "young": round(fresh(best), 4),     # Kantan-SD: the line's young words, weighed (the runner's Best: its own line)
             # Michi-CK2 (Sonic's lean A, 2026-11-18): on the list (at your level) or an i+1 word below it — the ✓
             # chip's hover counts each kind honestly (`card_chip`, from the job's `picked`)
             "listed": (key in listed) if on_list else None,
             "first_spelling": first_spelling(uses, best),
         })
+        if needs is not None:
+            words[-1]["needs"] = needs
+        if blocked and not lost(best):
+            below[key] = blocked
         if books:
             unit = unit_card(best.cue) if units is not None else None
             words[-1].update(named=unit.named if unit is not None else None, room=room(best.cue, key))
             if swap and swap.get("pressed"):
                 words[-1]["pressed"] = True     # CARD-DRILL: its card's text is that line alone (`lineup.split`)
+    for w in words if unlock else ():       # Junban brings a card's unlocking word (a listed one) right before it
+        key = (w["word"], w["reading"])
+        mine, blocked = places.get(key, off), below.get(key)
+        if blocked and all(k in ready and k in places and all(places.get(x, off) < mine for x in ready[k])
+                           for k in blocked):
+            w["leans"], w["other_new"] = w["leans"] + [list(k) for k in sorted(blocked)], 0
     return {"words": words, "not_offered": not_offered}
 
 

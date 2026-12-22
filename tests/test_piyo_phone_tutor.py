@@ -84,14 +84,40 @@ def test_what_isnt_a_question_and_what_cant_be_answered(asks, monkeypatch):
     assert _refused(asks("time.sleep(30)")) == 504
 
 
-def test_one_question_at_a_time_and_a_stop_ends_it(asks):
-    found, got = asks("time.sleep(30)"), []
-    first = threading.Thread(target=lambda: got.append(_refused(found)))
-    first.start()
+def _asking(found, got, asked=ASKED):
+    thread = threading.Thread(target=lambda: got.append(_refused(found, asked)))
+    thread.start()
     while found._run is None or not found._one.locked():
         time.sleep(0.01)
     time.sleep(0.5)
-    assert _refused(found) == 503
-    found.close()
+    return thread
+
+
+def test_a_new_question_ends_the_one_nobody_waits_for_and_a_stop_ends_any(asks):
+    found, got = asks("""
+        if "食べる" in asked:
+            time.sleep(30)
+        end("ok")
+        """), []
+    first = _asking(found, got)
+    asked = time.monotonic()
+    assert found.ask(dict(ASKED, user="Next?")) == {"text": "ok", "checked": True}
+    assert time.monotonic() - asked < 10
     first.join(10)
-    assert got and _refused(found) == 503
+    second = _asking(found, got)
+    found.close()
+    second.join(10)
+    assert got == [504, 504] and _refused(found) == 503
+
+
+def test_a_question_asked_as_the_switch_goes_off_never_starts(asks, monkeypatch):
+    now = dict(ON)
+    found = asks('end("ok")', now)
+    turned = tutor.claude_run.Run
+
+    def off(**more):
+        now.clear()
+        found.stop()                                # (the stop that comes with the switch finds nothing yet)
+        return turned(**more)
+    monkeypatch.setattr(tutor.claude_run, "Run", off)
+    assert _refused(found) == 503

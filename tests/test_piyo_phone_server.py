@@ -337,8 +337,8 @@ def test_a_live_round_and_the_tutor_are_asked_and_a_refusal_reaches_the_phone_in
                 raise Refused(503, 'Say "it" so')
             return {"session": "ab", "messages": []}
 
-        def say(self, session, text):
-            return {"session": session, "messages": [{"text": text, "audio": None}]} if session == "ab" else None
+        def say(self, session, text, id=None):
+            return {"session": session, "messages": [{"text": text + (id or ""), "audio": None}]} if session == "ab" else None
 
         def end(self, session):
             return {"session": session, "messages": [], "ended": True} if session == "ab" else None
@@ -356,6 +356,7 @@ def test_a_live_round_and_the_tutor_are_asked_and_a_refusal_reaches_the_phone_in
     assert ask("POST", "/v0/live", {"kind": "chat"}) == (200, {"session": "ab", "messages": []})
     assert ask("POST", "/v0/live", {"kind": "x"}) == (503, {"error": "Say it so"})
     assert ask("POST", "/v0/live/ab", {"text": "雨だ"})[1]["messages"] == [{"text": "雨だ", "audio": None}]
+    assert ask("POST", "/v0/live/ab", {"text": "雨だ", "id": "m1"})[1]["messages"][0]["text"] == "雨だm1"
     assert ask("POST", "/v0/live/ab/end", b"") == ask("POST", "/v0/live/ab/end", b"{}")
     assert ask("POST", "/v0/live/ff", {"text": "x"})[0] == ask("POST", "/v0/live/ff/end", b"")[0] == 404
     assert ask("GET", "/v0/live/audio/l1.mp3") == (200, b"mp3")

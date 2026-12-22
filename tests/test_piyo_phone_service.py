@@ -116,14 +116,15 @@ def test_the_last_phone_unlinked_ends_what_it_asked_for(phone, settings, monkeyp
     settings["piyo_phone"] = True
     phone.follow()
     stopped, link = [], phone.link()
-    monkeypatch.setattr(phone._prepare, "stop", lambda: stopped.append("packs"))
+    for what in ("prepare", "live", "tutor"):
+        monkeypatch.setattr(getattr(phone, "_" + what), "stop", lambda what=what: stopped.append(what))
     for name in ("Pixel 9", "Tablet"):
         link.take(link.code()["code"], name)
     first, second = phone.state()["phones"]
     phone.unlink(first["id"])
     assert not stopped                                              # (it may be the other one's)
     phone.unlink(second["id"])
-    assert stopped == ["packs"]
+    assert sorted(stopped) == ["live", "prepare", "tutor"]
 
 
 def test_closed_at_quit_it_never_starts_again(phone, settings):

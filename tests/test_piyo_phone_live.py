@@ -18,6 +18,7 @@ from tests.test_piyo_phone_prepare import FakeVoice
 ON = {"piyo_phone": True, "piyo_phone_claude": True, "target_language": "ja"}
 ASKED = {"kind": "chat", "source": "known", "words": 2, "role": "friend"}
 WORDS = [{"word": "傘", "reading": "カサ", "lines": []}]
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HEAD = '''
 import json, os, sys, time
 asked = sys.stdin.buffer.read().decode("utf-8")
@@ -63,7 +64,7 @@ def played(tmp_path, monkeypatch):
 
     def make(*bodies, **settings):
         round_id = pr.new_id()
-        script.write_text(f"LOG, ID, WORDS = {str(log)!r}, {round_id!r}, {WORDS!r}\n" + HEAD + "".join(map(textwrap.dedent, bodies)),
+        script.write_text(f"LOG, ID, WORDS, ROOT = {str(log)!r}, {round_id!r}, {WORDS!r}, {ROOT!r}\n" + HEAD + "".join(map(textwrap.dedent, bodies)),
                           encoding="utf-8")
         clock = Clock()
         clock.now = datetime.now()
@@ -83,6 +84,13 @@ def _closed(found, seconds=20):
     while any(not r.closed for r in found._rounds.values()) and time.monotonic() < until:
         time.sleep(0.02)
     assert all(r.closed for r in found._rounds.values())
+
+
+def _until(test, seconds=15):
+    end = time.monotonic() + seconds
+    while not test():
+        assert time.monotonic() < end, "it never came"
+        time.sleep(0.02)
 
 
 def _saved(found):
@@ -244,6 +252,91 @@ def test_a_voice_that_is_taken_or_slow_leaves_the_text(played, monkeypatch):
     asked = time.monotonic()
     assert found.say(first["session"], "うん")["messages"] == [{"text": "うん、傘ある？", "audio": None}]
     assert time.monotonic() - asked < 16
+
+
+def test_a_voice_that_stands_still_holds_a_reply_only_a_while(played, monkeypatch):
+    found, gone, answered = played(PLAIN), [], threading.Event()
+    session = found.start(ASKED)["session"]
+    monkeypatch.setattr(live, "VOICE_S", 1.0)
+
+    class Stuck(FakeVoice):
+        def __enter__(self):
+            answered.wait(60)
+            return self
+
+        def __exit__(self, *_exc):
+            gone.append(1)
+    monkeypatch.setattr(voices, "Voice", Stuck)
+    before = len(FakeVoice.said)
+    assert found.say(session, "うん")["messages"] == [{"text": "うん、傘ある？", "audio": None}]
+    assert not gone                                                 # (the voice still stood there)
+    answered.set()
+    _until(lambda: gone)
+    assert len(FakeVoice.said) == before                            # (nobody waits for it any more: the voice is let go)
+
+
+def test_a_message_sent_again_gets_the_answer_it_missed(played):
+    """The phone lost the network while Claude answered: the same message, by its id, is no second one."""
+    found = played(PLAIN)
+    session = found.start(ASKED)["session"]
+    first = found.say(session, "うん", "m1")
+    assert found.say(session, "うん", "m1") == first and len(found.asked()) == 2
+    assert found.say(session, "うん", "m2")["messages"] and len(found.asked()) == 3     # (said twice on purpose)
+    assert found.say(session, "うん")["messages"] and len(found.asked()) == 4
+    assert next(iter(found._rounds[session].kept.values())).said == 3
+
+
+def test_a_message_sent_again_while_it_is_answered_waits_for_that_answer(played):
+    found, got = played("""
+        if resumed:
+            time.sleep(2)
+        """, PLAIN), []
+    session = found.start(ASKED)["session"]
+    turn = threading.Thread(target=lambda: got.append(found.say(session, "うん", "m1")))
+    turn.start()
+    _until(lambda: len(found.asked()) == 2)
+    assert found.say(session, "うん", "m1")["messages"]
+    turn.join(10)
+    assert got[0]["messages"] and len(found.asked()) == 2
+
+
+def test_a_message_that_failed_is_asked_again(played):
+    found = played("""
+        if resumed and not os.path.exists(LOG + "2"):
+            open(LOG + "2", "w").close(); end("broken", True)
+        """, PLAIN)
+    session = found.start(ASKED)["session"]
+    with pytest.raises(Refused):
+        found.say(session, "うん", "m1")
+    assert found.say(session, "うん", "m1")["messages"] and len(found.asked()) == 3
+
+
+def test_a_round_closed_after_midnight_is_no_practice_that_day(played):
+    """Silent since 23:50, closed at 00:05: Claude's last save, and what it saved in it, belong to the day before."""
+    found = played("""
+        if closing:
+            sys.path.insert(0, ROOT)
+            from app import practice_rounds as pr
+            pr.save("ja", ID, notes=["late"], results=[{"word": "傘", "ok": True}], done=True, summary="ok")
+            used("save_round", {"round_id": ID}, {"saved": True})
+            end("Saved.")
+        """, PLAIN)
+    session = found.start(ASKED)["session"]
+    found.say(session, "うん")
+    last = datetime.now().replace(microsecond=0) - timedelta(days=1)
+    path = pr._path("ja", found.id)
+    data = _saved(found)
+    data["started"] = data["saved"] = (last - timedelta(minutes=5)).isoformat()
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    found._rounds[session].heard = last
+    found._close_soon(found._rounds[session])
+    _closed(found)
+    data = _saved(found)
+    assert data["session"]["summary"] == "ok"                       # (its last turn did save)
+    assert {data["ended"], data["saved"], data["notes"][0]["at"], data["results"][0]["at"]} == {last.isoformat()}
+    now = pr.progress("ja")
+    assert now["last_practised"] == last.date().isoformat() and now["days_in_a_row"] == 1
 
 
 def test_what_cannot_be_played_is_refused_before_claude_is_asked(played):

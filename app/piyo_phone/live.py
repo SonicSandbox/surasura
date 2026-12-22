@@ -11,6 +11,7 @@ line aloud, and answers for what a run may forget:
 
 `tests/test_piyo_phone_live.py`.
 """
+import json
 import logging
 import os
 import re
@@ -23,10 +24,12 @@ from datetime import datetime
 from app import piyo_phone
 from app import practice_rounds as pr
 from app.piyo_phone import Refused, claude_run, packs, rules, voices
+from app.services import window_idle
 
 LANGUAGE = "ja"
 TOOLS = ("practice_start", "save_round", "check_text", "reviews", "words", "rounds")
 TURN_S = 180                        # a turn and its voices: the phone waits 185
+VOICE_S = 40                        # a voice this long without a new line (started cold: about 30): the text goes alone
 LINE_S = 10                         # no line is begun this close to the end of that
 CLOSE_S = 180                       # the closing turn
 SILENCE_S = 15 * 60
@@ -59,6 +62,7 @@ class _Round:
         self.turn = threading.Lock()            # one turn at a time, the closing one too
         self.began = self.last = self.heard = now       # last: anything at all; heard: the learner's last word
         self.kept = {}                          # round id -> _Kept, in the order they began
+        self.asked = self.told = None           # the id of the learner's last message; (that id, its answer)
         self.closing = self.hurry = self.closed = False     # asked to close; without asking Claude; done
 
     @property
@@ -106,20 +110,21 @@ class Live:
             for known in [r for r in self._rounds.values() if r.closed][:-REMEMBERED]:
                 del self._rounds[known.id]
             if self._watch is None or not self._watch.is_alive():
-                self._watch = threading.Thread(target=self._look, name="piyo-phone-live", daemon=True)
+                self._watch = window_idle.thread(self._look, name="piyo-phone-live", tier=window_idle.T2)
                 self._watch.start()
         if old is not None:
             self._close_soon(old)
         return self._play(new, prompt)
 
-    def say(self, session, text):
-        """The learner's message -> the phone's answer, or None for a round Surasura doesn't know."""
+    def say(self, session, text, id=None):
+        """The learner's message -> the phone's answer, or None for a round Surasura doesn't know. The same `id` again is
+        the same message, sent by a phone that never got the answer: it gets that one, and Claude isn't asked twice."""
         round_ = self._rounds.get(session)
         if round_ is None:
             return None
         if not isinstance(text, str) or not text.strip() or len(text) > TEXT_CHARS:
             raise Refused(400, f"A message has 1 to {TEXT_CHARS} characters.")
-        return self._play(round_, text.strip(), said=True)
+        return self._play(round_, text.strip(), said=True, id=id if isinstance(id, str) and id else None)
 
     def end(self, session):
         """The learner is done: answered at once; a turn under way is let finish, then the round is closed."""
@@ -141,35 +146,47 @@ class Live:
         return None
 
     # --- a turn --------------------------------------------------------------------------------------------------- #
-    def _play(self, round_, text, said=False):
-        if not round_.turn.acquire(blocking=False):
+    def _play(self, round_, text, said=False, id=None):
+        again = id is not None and id == round_.asked
+        if not round_.turn.acquire(timeout=TURN_S if again and not round_.closing else 0):
+            if again and round_.told and round_.told[0] == id:
+                return round_.told[1]
             if round_.closing:
                 return _answer(round_, ended=True)
             raise Refused(409, ANSWERING)
         try:
-            if round_.closing:
-                return _answer(round_, ended=True)
-            until, first = time.monotonic() + TURN_S, not said
-            if said:
-                round_.last = round_.heard = self._now()
-                for kept in list(round_.kept.values())[-1:]:
-                    kept.said += 1
-            answer = self._ask(round_, text, TURN_S)
-            round_.last = self._now()
-            self._keep(round_, answer.calls)
-            if round_.closing or answer.ended:          # (too long: closed with what was saved)
-                self._close_soon(round_, hurry=answer.ended)
-                return _answer(round_, ended=True)
-            if answer.failed or not answer.whole.strip():
-                if first or answer.limit:
-                    self._close_soon(round_, hurry=True)
-                if answer.limit and not first:          # (said in the round, which can't go on)
-                    return _answer(round_, [{"text": answer.text, "audio": None}], ended=True)
-                raise Refused(503 if answer.limit or answer.text == claude_run.MISSING else 502,
-                              answer.text if answer.failed and answer.text else NO_ANSWER)
-            return _answer(round_, self._lines(round_, answer.whole, text if said else None, until))
+            if again and round_.told and round_.told[0] == id:
+                return round_.told[1]
+            answer = self._turn(round_, text, said, id, again)
+            round_.told = (id, answer)
+            return answer
         finally:
             round_.turn.release()
+
+    def _turn(self, round_, text, said, id, again):
+        """(Under the round's `turn`.) The turn played -> the phone's answer."""
+        if round_.closing:
+            return _answer(round_, ended=True)
+        until, first = time.monotonic() + TURN_S, not said
+        if said:
+            round_.asked = id
+            round_.last = round_.heard = self._now()
+            for kept in list(round_.kept.values())[-1:]:
+                kept.said += not again
+        answer = self._ask(round_, text, TURN_S)
+        round_.last = self._now()
+        self._keep(round_, answer.calls)
+        if round_.closing or answer.ended:          # (too long: closed with what was saved)
+            self._close_soon(round_, hurry=answer.ended)
+            return _answer(round_, ended=True)
+        if answer.failed or not answer.whole.strip():
+            if first or answer.limit:
+                self._close_soon(round_, hurry=True)
+            if answer.limit and not first:          # (said in the round, which can't go on)
+                return _answer(round_, [{"text": answer.text, "audio": None}], ended=True)
+            raise Refused(503 if answer.limit or answer.text == claude_run.MISSING else 502,
+                          answer.text if answer.failed and answer.text else NO_ANSWER)
+        return _answer(round_, self._lines(round_, answer.whole, text if said else None, until))
 
     def _ask(self, round_, text, seconds):
         try:
@@ -193,8 +210,8 @@ class Live:
 
     def _read(self, round_, texts, until):
         """{text: the name of its mp3} of those read before `until` (monotonic). On a thread of its own: a voice being
-        started, or one slow line, never holds the answer."""
-        found, over = {}, threading.Event()
+        started, or one slow line, holds the answer VOICE_S at most; the voice then reads no more of it."""
+        found, over, late, moved = {}, threading.Event(), threading.Event(), [time.monotonic()]
 
         def work():
             try:
@@ -202,22 +219,24 @@ class Live:
                 with voices.Voice(self._settings()) as voice:
                     for text in texts:
                         wait = voice.rest()
-                        if round_.closing or time.monotonic() + wait + LINE_S > until:
+                        if round_.closing or late.is_set() or time.monotonic() + wait + LINE_S > until:
                             break
+                        moved[0] = time.monotonic() + wait
                         time.sleep(wait)
                         if voices.usable(text):         # (why it can't be read)
                             continue
                         name = "l" + secrets.token_hex(6)
                         voices.to_mp3(voice.speak(text), os.path.join(round_.audio, f"{name}.mp3"))
-                        found[text] = name
+                        found[text], moved[0] = name, time.monotonic()
             except Exception as e:                      # taken by another run, or none here: the lines are still shown
                 log.info("a live line wasn't read aloud: %s", e)
             finally:
                 over.set()
         if texts and until - time.monotonic() > LINE_S:
-            threading.Thread(target=work, name="piyo-phone-voice", daemon=True).start()
-            while not over.wait(0.1) and not round_.closing and time.monotonic() < until:
+            window_idle.thread(work, name="piyo-phone-voice", tier=window_idle.T2).start()
+            while not over.wait(0.1) and not round_.closing and time.monotonic() < min(until, moved[0] + VOICE_S):
                 pass
+            late.set()
         return dict(found)
 
     # --- the practice rounds in it -------------------------------------------------------------------------------- #
@@ -281,9 +300,7 @@ class Live:
                             break
                         last = kept.until or round_.heard
                         last = max(last, started or last).replace(microsecond=0)
-                        ended = pr._when(data.get("ended"))
-                        if ended is None or ended > last:
-                            data["ended"] = last.isoformat(timespec="seconds")
+                        if _no_later(data, last):
                             anki_sync._atomic_write_json(path, data)
                             pr._write_session_file(LANGUAGE, data)
                     break
@@ -301,12 +318,12 @@ class Live:
             round_.closing = True
             if self._current is round_:
                 self._current = None
-        threading.Thread(target=self._close, args=(round_,), name="piyo-phone-live-end", daemon=True).start()
+        window_idle.thread(self._close, args=(round_,), name="piyo-phone-live-end", tier=window_idle.T2).start()
 
     def _close(self, round_, wait=-1):
         if not round_.turn.acquire(timeout=wait):
             log.warning("a live round is still being answered: closed when it is")
-            threading.Thread(target=self._close, args=(round_,), name="piyo-phone-live-end", daemon=True).start()
+            window_idle.thread(self._close, args=(round_,), name="piyo-phone-live-end", tier=window_idle.T2).start()
             return
         try:
             if round_.closed:
@@ -382,6 +399,18 @@ def _data(round_id):
         return pr._read(pr._path(LANGUAGE, round_id), LANGUAGE)
     except (OSError, ValueError):
         return None
+
+
+def _no_later(data, last):
+    """The round ended at `last`, and nothing in it later (Claude sums a round up long after a silence, maybe the next
+    day: a day nobody practised) -> whether that changed it."""
+    at, before = last.isoformat(timespec="seconds"), json.dumps(data, sort_keys=True)
+    for held, key in [(data, "ended"), (data, "saved")] + [
+            (x, "at") for k in ("lines", "notes", "results") for x in data.get(k) or [] if isinstance(x, dict)]:
+        when = pr._when(held.get(key))
+        if when is not None and when > last or key == "ended" and when is None:
+            held[key] = at
+    return json.dumps(data, sort_keys=True) != before
 
 
 def _untouched(data, began):

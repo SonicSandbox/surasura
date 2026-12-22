@@ -22,6 +22,7 @@ VERDICTS = ("also_right", "close", "wrong")
 LANGUAGES = {"ja": "Japanese", "zh": "Chinese"}
 SECONDS = 60                        # the phone waits 65
 FIELD_CHARS = 20_000
+GO_S = 5                            # what the question before gets to end
 BUSY = "Claude Code is answering another question."
 SLOW = "Claude Code took too long."
 NO_ANSWER = "Claude Code gave no answer."
@@ -37,6 +38,7 @@ class Tutor:
     def __init__(self, settings, program=None):
         self._settings, self._program = settings, program
         self._one, self._run, self._closed = threading.Lock(), None, False
+        self._guard = threading.Lock()          # which run is the one now, and whether any may start
 
     def ask(self, asked):
         """-> the answer in the helper's shape. Refused when there is none."""
@@ -50,23 +52,29 @@ class Tutor:
         if helper not in HELPERS or language not in LANGUAGES or model not in claude_run.MODELS or not all(
                 isinstance(p, str) and len(p) <= FIELD_CHARS for p in parts) or not parts[2].strip():
             raise Refused(400, "That isn't a question for the tutor.")
-        if not self._one.acquire(blocking=False):
-            raise Refused(503, BUSY)
-        try:
+        run = claude_run.Run(program=self._program)
+        with self._guard:                       # (the switch looked at again: a stop finds this run, or it never starts)
             if self._closed:
                 raise Refused(503, "Surasura is closing.")
-            return self._answer(helper, language, model, parts)
+            if not piyo_phone.uses_claude(self._settings()):
+                raise Refused(503, piyo_phone.OFF)
+            before, self._run = self._run, run
+        if before is not None:                  # (the phone asks one thing at a time: nobody waits for that one now)
+            before.stop()
+        if not self._one.acquire(timeout=GO_S):
+            raise Refused(503, BUSY)
+        try:
+            return self._answer(run, helper, language, model, parts)
         finally:
             self._one.release()
 
-    def _answer(self, helper, language, model, parts):
+    def _answer(self, run, helper, language, model, parts):
         system = "\n\n".join(parts[:2] + [rules.TUTOR.format(language=LANGUAGES[language], code=language)])
         tools = ("check_text", "words") if helper == "judge" else ("check_text",)
         folder = os.path.join(packs.folder("ja"), "making", "tutor")      # (always the same: Claude Code notes each folder)
-        self._run = claude_run.Run(program=self._program)
         try:
             os.makedirs(folder, exist_ok=True)
-            answer = self._run.turn(parts[2], folder, None, SECONDS, claude_run.Profile(
+            answer = run.turn(parts[2], folder, None, SECONDS, claude_run.Profile(
                 tools, system=system, kept=False, model=model))
         except OSError as e:
             raise Refused(503, claude_run.MISSING if str(e) == claude_run.MISSING else NO_ANSWER) from None
@@ -86,12 +94,14 @@ class Tutor:
 
     def stop(self):
         """The question under way ended."""
-        run = self._run
+        with self._guard:
+            run = self._run
         if run is not None:
             run.stop()
 
     def close(self):
-        self._closed = True
+        with self._guard:
+            self._closed = True
         self.stop()
 
 

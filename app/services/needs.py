@@ -453,7 +453,12 @@ STRINGS = {
                  "tried": "the episodes tried made no card from it",
                  # #817 (PROVISIONAL): Anki Miner's own answer in the episodes tried (`ledger.LEFT_WHY`'s words)
                  "no_definition": "Anki Miner's dictionary has no entry for it",
-                 "not_found": "Anki Miner couldn't find it in its line"},
+                 "not_found": "Anki Miner couldn't find it in its line",
+                 # CARD-SENT (PROVISIONAL): the sentence picked in the journey is the card's, or no card is made
+                 "line gone": "the sentence you picked isn't in its file now",
+                 "line taken": "another card already has the sentence you picked",
+                 "line own": "its card already has the sentence you picked",
+                 "line failed": "no card could be made from the sentence you picked"},
     "swap_why_other": "no other sentence found yet",
     "why_found": "→ …\\{name} ✓ found", "why_found_own": "→ …\\{name} ✓ found in its own folder ({k} more in your "
                                                          "video folders)",

@@ -1605,8 +1605,12 @@ def pick(args):
         kept["used"], kept["mine"] = ledger_mod.used_lines(lang), {}
     asked = {tuple(key) for key in only or ()}
     used = kept["used"] | {line for line, key in kept["mine"].items() if key not in asked}
+    units = None
+    if book and setup is not None:      # CARD-SENT: what a book's card will really hold, as this Anki Miner cuts it
+        from app.connect import book_units
+        units = book_units.of(book, lang, getattr(args, "part", None), setup[0].get("app"))
     chosen = picking.pick(read, tokens, lang, is_known, mode=mode, listed=listed, carded=keys, carded_source=source,
-                          allowed=allowed,
+                          allowed=allowed, units=units,
                           readable=view.readable if lang == "ja" else None,
                           ignore_names=bool((loaded.get("logic") or {}).get("ignore_names", False)),
                           send_grammar=bool(loaded.get("connect_send_grammar", True)),

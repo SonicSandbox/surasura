@@ -502,7 +502,7 @@ def make_card(language, word, reading=None, old_note=None, old_card=None, line_i
                 "updated_at, line, page_line, pressed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (language, str(word), str(reading or ""), _int(old_note), _int(old_card), line_id,
                  None if ref is None else str(ref), by, DROPPED if why else ASKED, why, now, now, line, page_line,
-                 at or _now_ms()))
+                 None if line_id is None else at or _now_ms()))     # (an ask that names no line is no press on one)
             swap_id = cur.lastrowid
     finally:
         if own:
@@ -576,10 +576,28 @@ def choose(ledger, language, word, line_id, line=None, page_line=None, at=None):
     return {"chosen": True, "moved": bool(got and got["moved"]), "after": bool(got and got["after"])}
 
 
-def chosen(ledger, language):
-    """The kept choices (`choose`) -> [{"word", "line" (the key the page sent)}]."""
-    return [{"word": w, "line": page_line or line_id} for w, page_line, line_id in ledger.conn.execute(
-        "SELECT word, page_line, line_id FROM chosen_lines WHERE language = ? ORDER BY at", (language,))]
+def chosen(language, db_path=None):
+    """The kept choices (`choose`) -> [{"word", "line" (the key the page sent)}]. Read-only as `journey_asks`: [] with no
+    ledger, one from a newer Surasura or before any line was chosen; raises sqlite3.Error when it can't be read just now."""
+    import sqlite3
+    from pathlib import Path
+    from app.connect import ledger as ledger_mod
+    db_path = db_path or ledger_mod.path()
+    if not os.path.exists(db_path):
+        return []
+    conn = sqlite3.connect(Path(os.path.abspath(db_path)).as_uri() + "?mode=rw", uri=True, timeout=2.0)
+    try:
+        conn.execute("PRAGMA query_only=ON")
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chosen_lines'").fetchone():
+            return []
+        schema = conn.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone()
+        if schema and str(schema[0]).isdigit() and int(schema[0]) > ledger_mod.SCHEMA:
+            return []
+        rows = conn.execute("SELECT word, COALESCE(page_line, line_id) FROM chosen_lines WHERE language = ? ORDER BY at",
+                            (language,)).fetchall()
+    finally:
+        conn.close()
+    return [{"word": word, "line": line} for word, line in rows]
 
 
 def take_chosen(ledger, language, words):

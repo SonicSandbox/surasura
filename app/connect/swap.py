@@ -79,6 +79,9 @@ GREEN = 3                       # Anki's flag numbers: 3 green (Swap's move by d
 VERB = "Swap"
 NO_LINE = "no other line"       # (before NEEDS-FIX every wait's why; now each its own: `sentences.why_none`, TRIED)
 TRIED = sentences.TRIED         # NEEDS-FIX: the episodes tried, none made a card (TRIES of them, or every one left)
+# CARD-SENT: a line pressed on the journey is the card's or no card's (`pressed`): why there is none — it isn't in its
+# file now · another word's card holds it · the word's card holds it already · Connect tried it, no card came
+LINE_GONE, LINE_TAKEN, LINE_OWN, LINE_FAILED = "line gone", "line taken", "line own", "line failed"
 # #817 (PROVISIONAL words): Anki Miner's own answer for the word in the episodes tried, said in TRIED's place — its
 # dictionary has no entry for it, or it couldn't find it in its line (`ledger.LEFT_WHY`'s words on the card)
 NO_DEFINITION, NOT_FOUND = "no_definition", "not_found"
@@ -317,6 +320,12 @@ def _update(conn, swap_id, **values):
     values["updated_at"] = _now()
     conn.execute(f"UPDATE swaps SET {', '.join(f'{k} = ?' for k in values)} WHERE id = ?",
                  list(values.values()) + [swap_id])
+
+
+def pressed(row):
+    """Did the learner press this ask's line on the journey (⇄, *Add now*; a review's ask moved there)? Its card holds
+    that sentence, or none is made and the page says why (CARD-SENT) — never another line in its place."""
+    return bool(row.get("line_id")) and (row.get("by") in (BY_JOURNEY, BY_ADD_NOW) or bool(row.get("page_line")))
 
 
 def _same_word(a, b):
@@ -575,6 +584,16 @@ def _resolve_line_id(steps, language, text, word=None, line=None):
         return got if isinstance(got, tuple) else None
     got = line_cue(steps, language, text, word)
     return (got[0], got[1].text) if got else None
+
+
+def _read_now(steps, language, text):
+    """Raises when the file of the line id `text` can't be read just now (the library busy, the file held open): its
+    line isn't gone then, and the ask stays for the next look."""
+    got = _parse_line_id(text)
+    path = steps.subtitle(language, {"id": 0, "item_id": got[0] if got else _parse_book_id(text)})
+    if path and os.path.isfile(path):
+        with open(path, "rb"):
+            pass
 
 
 def line_cue(steps, language, text, word=None):
@@ -960,9 +979,20 @@ def _start(steps, ledger, language, row, store_id, anki, out, count=None, state_
     asked_at = time.time()                  # (before the picker reads the list: a Generate meanwhile is newer, `_due`)
     picked = _resolve_line_id(steps, language, row["line_id"], row["word"], row.get("line")) \
         if row.get("line_id") else None
-    if picked is not None and (sentences.same_line(picked[1], avoid) or picked[0] in tried):
+    refused = None
+    if pressed(row):                        # CARD-SENT: the line pressed, or no card and why
+        if picked is None:
+            _read_now(steps, language, row["line_id"])      # (raises while it can't be read: the next look)
+            refused = LINE_GONE
+        elif sentences.same_line(picked[1], own):
+            refused = LINE_OWN
+        elif tried.count(picked[0]) >= TRIES:
+            refused = _line_why(ledger, language, row, picked[0])
+        else:                               # (a line an earlier swap of the word left: the press wants it again)
+            avoid = [x for x in avoid if not sentences.same_line(picked[1], [x])]
+    elif picked is not None and (sentences.same_line(picked[1], avoid) or picked[0] in tried):
         picked = None                       # never the old card's line, even picked
-    if picked is None:
+    if picked is None and refused is None:
         def reachable(item):
             job = {"id": 0, "item_id": item, "kind": ledger_mod.SWAP}
             try:
@@ -970,11 +1000,11 @@ def _start(steps, ledger, language, row, store_id, anki, out, count=None, state_
             except Exception:
                 return False
         picked = choose_line(language, row["word"], avoid, reachable, skip_items=tried, reading=row.get("reading"))
-    if picked is None:                      # (why, said per word on Needs you: the picker's own answer, NEEDS-FIX)
-        why = sentences.why_none(language, (row["word"], row.get("reading") or ""), avoid, tried)
+    if picked is None or refused:           # (why, said per word on Needs you: the picker's own answer, NEEDS-FIX)
+        why = refused or sentences.why_none(language, (row["word"], row.get("reading") or ""), avoid, tried)
         if why == TRIED:
             why = _tried_why(ledger, language, row, tried)
-        _set(ledger, row["id"], state=WAITS, why=why, avoid=json.dumps(avoid, ensure_ascii=False),
+        _set(ledger, row["id"], state=WAITS, why=why, avoid=json.dumps(own if refused else avoid, ensure_ascii=False),
              tried_at=asked_at, tried_files=count if count is not None else _file_count(language))
         out["waits"] += 1
         return
@@ -1428,6 +1458,10 @@ def _finish(ledger, language, row, out, state_of=None, anki=None):
         twins = [row]
         for r in _rows(ledger, "language = ? AND word = ? AND state IN (?, ?) AND id != ?",
                        (language, row["word"], ASKED, WAITS, row["id"])):
+            if pressed(r) and r["line_id"] != row.get("line_id"):
+                if _same_word(r, row) and row.get("kind") != IN_PLACE:      # its line is still to come: this card's ⇄ now
+                    _set(ledger, r["id"], old_note=note, by=BY_JOURNEY, avoid=None)
+                continue
             if row.get("kind") == IN_PLACE and r.get("old_note") != row.get("old_note"):
                 continue                    # an in-place card is its own old card's: never another card's swap
             lines = json.loads(r["avoid"]) if r.get("avoid") else _old_lines(ledger, r, anki)
@@ -1450,8 +1484,11 @@ def _finish(ledger, language, row, out, state_of=None, anki=None):
     # no card cut from that episode (its lines were the old card's, sung, unsure; the job failed or was dropped):
     # another episode next look — after TRIES of them, the ask waits
     tried = (json.loads(row["tried"]) if row.get("tried") else []) + [row["item_id"]]
-    state = WAITS if len(tried) >= TRIES else ASKED
-    _set(ledger, row["id"], state=state, why=_tried_why(ledger, language, row, tried) if state == WAITS else None,
+    # (a line pressed: that line again at a later look, TRIES in all, and why it has no card said from the first)
+    state = WAITS if len(tried) >= TRIES or pressed(row) else ASKED
+    why = _line_why(ledger, language, row, row["item_id"]) if pressed(row) else \
+        _tried_why(ledger, language, row, tried) if state == WAITS else None
+    _set(ledger, row["id"], state=state, why=why,
          tried=json.dumps(tried),
          job_id=None, tried_at=time.time() if state == WAITS else None)
     out["waits"] += int(state == WAITS)
@@ -1470,6 +1507,22 @@ def _tried_why(ledger, language, row, tried):
     if NO_DEFINITION in said or any(w == word for w, _r in ledger.uncardable(language)):
         return NO_DEFINITION
     return NOT_FOUND if NOT_FOUND in said else TRIED
+
+
+def _line_why(ledger, language, row, item_id):
+    """CARD-SENT: why Connect made no card from the line pressed (its job on `item_id`): Anki Miner's answer
+    (`_tried_why`), else the newest pick's own (`pick.REASONS`: the line gone, or another word's card's), else
+    LINE_FAILED."""
+    from app.connect import pick
+    why = _tried_why(ledger, language, row, [item_id])
+    if why != TRIED:
+        return why
+    got = ledger.conn.execute("SELECT id FROM jobs WHERE language = ? AND item_id = ? AND kind = 'swap' ORDER BY id DESC "
+                              "LIMIT 1", (language, item_id)).fetchone()
+    said = {w.get("why") for w in ((ledger.picked(got[0]) or {}) if got else {}).get("left") or ()
+            if w.get("word") == row["word"]}
+    return next((ours for reason, ours in (("line-gone", LINE_GONE), ("line-taken", LINE_TAKEN), ("only-line", LINE_OWN))
+                 if pick.REASONS[reason] in said), LINE_FAILED)
 
 
 def _tag_waiting(ledger, language, anki, flag=None):
@@ -2035,16 +2088,18 @@ def spec_of(job_id, language):
         if (conn.execute("SELECT kind FROM jobs WHERE id = ? AND language = ?", (job_id, language)).fetchone()
                 or (None,))[0] != ledger_mod.SWAP:
             return None
-        row = conn.execute("SELECT word, reading, avoid, line, by FROM swaps WHERE job_id = ? AND language = ? "
-                           "ORDER BY id DESC LIMIT 1", (job_id, language)).fetchone()
+        have = {r[1] for r in conn.execute("PRAGMA table_info(swaps)")}     # each ALTER of `ensure` is its own
+        page = "page_line" if "page_line" in have else "NULL"
+        row = conn.execute(f"SELECT word, reading, avoid, line, by, line_id, {page} FROM swaps WHERE job_id = ? AND "
+                           "language = ? ORDER BY id DESC LIMIT 1", (job_id, language)).fetchone()
     finally:
         conn.close()
     if row is None:
         return {"word": "", "reading": "", "avoid": [], "line": None}     # a swap job with no record: nothing to send
-    word, reading, avoid, line, by = row
+    word, reading, avoid, line, by, line_id_, page_line = row
     return {"word": word, "reading": reading or "", "avoid": json.loads(avoid) if avoid else [], "line": line,
             # CARD-SENT: a line pressed on the journey: its card holds the sentence the page showed, no line more
-            "pressed": bool(line) and by in (BY_JOURNEY, BY_ADD_NOW),
+            "pressed": bool(line) and pressed({"by": by, "line_id": line_id_, "page_line": page_line}),
             "known": swaps_known(by)}       # SWAP-FIX: the pick sends a known word only where Swap kept its ask
 
 

@@ -158,7 +158,8 @@ def test_a_pressed_lines_card_holds_the_sentence_the_page_showed_and_no_line_mor
     assert got["line_expansion"] == [0, 0] and got["line_text"] == line
     [sent] = runfile.word_requests([got], ["word-from-line"])
     assert sent["line_expansion"] == [0, 0], "said, never left out: Anki Miner would then add its own"
-    assert _line(tmp_path, lang, [line, after], word, pressed=False)[0]["line_expansion"] == [0, 1], "Connect's own: as before"
+    own = _line(tmp_path, lang, [line, after], word, pressed=False)[0]["line_expansion"]
+    assert own == ([0, 0] if lang == "ja" else [0, 1]), "Connect's own pick: an order ends its line (引き抜け); zh as before"
 
 
 def test_a_pressed_sentence_the_page_shows_over_two_lines_keeps_both(tmp_path):
@@ -168,22 +169,183 @@ def test_a_pressed_sentence_the_page_shows_over_two_lines_keeps_both(tmp_path):
     assert got["line_expansion"] == [0, 1]
 
 
-def test_only_a_line_pressed_on_the_journey_is_marked_pressed(tmp_path, monkeypatch):
-    # why: Swap's own choice (a flag in Anki) has no page sentence to keep to
-    from app.connect import ledger as ledger_mod, swap
-    (tmp_path / "ledger.sqlite").write_bytes(b"")
-    monkeypatch.setattr(ledger_mod, "path", lambda: str(tmp_path / "ledger.sqlite"))
-    for by, line, want in ((swap.BY_JOURNEY, "旗だ。", True), (swap.BY_ADD_NOW, "旗だ。", True),
-                           (swap.BY_SWAP, "旗だ。", False), (swap.BY_JOURNEY, None, False)):
-        row = lambda sql, *a: _Rows(by, line) if "FROM swaps" in sql else _Rows(ledger_mod.SWAP)     # noqa: E731
-        monkeypatch.setattr("sqlite3.connect", lambda *a, **k: type("C", (), {
-            "execute": lambda self, sql, *a: row(sql), "close": lambda self: None})())
-        assert swap.spec_of(1, "ja")["pressed"] is want
+@pytest.mark.parametrize("lang, word, line, after, new", PRESSED)
+def test_a_pressed_line_the_file_no_longer_has_makes_no_card_from_another(tmp_path, lang, word, line, after, new):
+    # why: the word said elsewhere in the episode took the card, and the learner found a sentence they never picked
+    path = tmp_path / "episode.srt"
+    path.write_text(f"1\n00:00:01,000 --> 00:00:03,000\n{line}\n\n", encoding="utf-8")
+    read = cues.read(str(path), lang)
+    tokens = cues.tokens(read, lang)
+    key = next(t for t in tokens if word.endswith(t.lemma))
+    swap = {"word": key.lemma, "reading": key.reading, "avoid": [], "line": after, "pressed": True}
+    got = pick.pick(read, tokens, lang, lambda k: False, mode="unknown", swap=swap)
+    assert got["words"] == [] and [w["reason"] for w in got["not_offered"]] == ["line-gone"]
+    free = pick.pick(read, tokens, lang, lambda k: False, mode="unknown", swap=dict(swap, pressed=False))
+    assert free["words"][0]["line_text"] == line, "Swap's own choice may still take another"
 
 
-class _Rows:
-    def __init__(self, *values):
-        self.values = values
+def test_only_a_line_pressed_on_the_journey_is_pressed():
+    # why: Swap's own choice (a flag in Anki) has no page sentence to keep to; its row names a line all the same
+    from app.connect import swap
+    for by, line_id, page, want in ((swap.BY_JOURNEY, "7:1000", None, True), (swap.BY_ADD_NOW, "b7", None, True),
+                                    (swap.BY_SWAP, "7:1000", None, False), (swap.BY_JOURNEY, None, None, False),
+                                    (swap.BY_SWAP, "7:1000", "7:1000", True)):
+        assert swap.pressed({"by": by, "line_id": line_id, "page_line": page}) is want
 
-    def fetchone(self):
-        return ("旗", "ハタ", None, self.values[1], self.values[0]) if len(self.values) == 2 else self.values
+
+# --------------------------------------------------------------------------- #
+# The ask, at Connect's look: the line pressed or none, and why
+# --------------------------------------------------------------------------- #
+@pytest.fixture
+def ledger(monkeypatch):
+    from app.connect import kick
+    from app.connect.ledger import Ledger
+    monkeypatch.setattr(kick, "wake", lambda: False)
+    led = Ledger()
+    yield led
+    led.close()
+
+
+def _ask(ledger, monkeypatch, lang, start_ms, by=None):
+    """A press on the line at `start_ms` of the language's real subtitle, then Connect's look -> (the look, its row)."""
+    from app.connect import swap
+    from tests.connect import test_kantan_sl_swap as sl
+    sl._lists(lang)
+    monkeypatch.setattr(swap, "choose_line", lambda *a, **k: pytest.fail("the picker was asked for a pressed line"))
+    steps = sl.Steps(subtitle=sl.JA if lang == "ja" else sl.ZH)
+    got = swap.make_card(lang, sl.CASES[lang][0], line_id=f"3:{start_ms}", ledger=ledger, wake=False,
+                         by=by or swap.BY_ADD_NOW)
+
+    def look(steps=steps, files=5):
+        swap.look(steps, ledger, lang, anki=sl.Anki(), files=files)
+        return swap._rows(ledger, "id = ?", (got["id"],))[0]
+    return look
+
+
+def _pressed_ms(lang):
+    from tests.connect import test_kantan_sl_swap as sl
+    cue = next(q for q in cues.read(sl.JA if lang == "ja" else sl.ZH, lang) if sl.CASES[lang][2] in (q.text or ""))
+    return int(round(cues.seconds(cue.start) * 1000)), cue.text
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_pressed_line_gone_at_the_job_is_refused_and_the_page_says_why(ledger, monkeypatch, lang):
+    # why: Connect's look took the picker's line in its place and said nothing
+    from app.connect import door_routes, swap
+    from app.services import needs
+    row = _ask(ledger, monkeypatch, lang, 999999)()
+    assert (row["state"], row["why"], row["job_id"]) == (swap.WAITS, swap.LINE_GONE, None) and ledger.jobs(lang) == []
+    [shown] = door_routes.swaps_state(lang, None, None)
+    assert shown["state"] == "waits" and needs.STRINGS["swap_why"][swap.LINE_GONE] in shown["why"]
+    for why in (swap.LINE_TAKEN, swap.LINE_OWN, swap.LINE_FAILED):
+        assert needs._swap_wait_why(why) != needs.STRINGS["swap_why_other"]
+
+
+def test_a_library_that_cant_be_read_just_now_is_no_line_gone(ledger, monkeypatch):
+    # why: a busy store at the look would tell the learner their sentence is gone
+    from app.connect import runner, swap
+    from tests.connect import test_kantan_sl_swap as sl
+    look = _ask(ledger, monkeypatch, "ja", _pressed_ms("ja")[0])
+
+    class Busy(sl.Steps):
+        def subtitle(self, language, job):
+            raise runner.Wait(runner.LIBRARY_BUSY)
+    assert look(Busy())["state"] == swap.ASKED
+    assert look()["state"] == swap.QUEUED, "the next look reads it"
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_pressed_line_that_made_no_card_waits_says_why_and_is_tried_again_itself(ledger, monkeypatch, lang):
+    # why: after a job with no card the next look went to another episode's line
+    from app.connect import swap
+    ms, text = _pressed_ms(lang)
+    look = _ask(ledger, monkeypatch, lang, ms)
+    for n, (reason, why) in enumerate((("line-taken", swap.LINE_TAKEN), ("sung", swap.LINE_FAILED),
+                                       ("line-gone", swap.LINE_GONE)), 1):
+        row = look()
+        assert (row["state"], row["item_id"], row["line"]) == (swap.QUEUED, 3, text), n
+        assert swap.spec_of(row["job_id"], lang)["pressed"] is True
+        ledger.set_state(row["job_id"], "done", picked={"words": [], "left": [
+            {"word": row["word"], "reading": row["reading"], "why": pick.REASONS[reason]}]})
+        row = look()
+        assert (row["state"], row["why"]) == (swap.WAITS, why)
+        swap._set(ledger, row["id"], tried_at=0)            # RETRY_S went by
+    assert look()["state"] == swap.WAITS and len(ledger.jobs(lang)) == swap.TRIES, "never a loop"
+
+
+def test_another_ask_of_the_word_never_settles_a_press_on_another_line(ledger, monkeypatch):
+    # why: a green flag's new card counted as the press's too, on a line the learner hadn't picked
+    from app.connect import swap
+    from tests.connect import test_kantan_sl_swap as sl
+    ms, text = _pressed_ms("ja")
+    look = _ask(ledger, monkeypatch, "ja", ms)
+    word = sl.CASES["ja"][0]
+    flag = swap.make_card("ja", word, line_id="4:5", ledger=ledger, wake=False, by=swap.BY_SWAP)
+    job = ledger.queue_swap("ja", 4, word, "", "2026-12-22T00:00:00Z")
+    swap._set(ledger, flag["id"], state=swap.QUEUED, job_id=job, item_id=4, line="別の行だ", avoid="[]", kind=swap.NEW_CARD)
+    ledger.end_batch(job, 1, "done", [{"word": word, "reading": "", "outcome": "made", "note_id": 960,
+                                       "sentence": "別の行だ"}], deck="Mining")
+    ledger.set_state(job, "done")
+    row = look()
+    assert (row["state"], row["line"], row["old_note"]) == (swap.QUEUED, text, 960), "its own line, for that card"
+
+
+# --------------------------------------------------------------------------- #
+# End to end: the sentence the page showed is the card's Sentence, through the pick and the run file
+# --------------------------------------------------------------------------- #
+def _press_every_line(read, tokens, lang, units=None, most=60):
+    """A press on each line of a text, as the page asks it -> [(the page's sentence, the picked row, its cue)]."""
+    out, seen = [], set()
+    for t in tokens:
+        if t.cue in seen or not t.lemma or len(out) >= most:
+            continue
+        swap = {"word": t.lemma, "reading": t.reading, "avoid": [], "line": read[t.cue].text, "pressed": True, "known": True}
+        got = pick.pick(read, tokens, lang, lambda k: False, mode="unknown", swap=swap, units=units)["words"]
+        if got:
+            seen.add(t.cue)
+            out.append((t.sentence, got[0], t.cue))
+    return out
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_every_line_pressed_in_a_real_subtitle_gives_the_card_the_pages_sentence(lang):
+    # why: Sonic's rule — the sentence picked in the journey is the sentence on the card
+    from app.connect import sentences
+    from tests.connect import test_kantan_sl_swap as sl
+    read = cues.read(sl.JA if lang == "ja" else sl.ZH, lang)
+    tokens = cues.tokens(read, lang)
+    kept = pick.Lines(read, tokens, lang).kept
+    pressed = _press_every_line(read, tokens, lang)
+    assert len(pressed) >= 10
+    for page, row, _cue in pressed:
+        [sent] = runfile.word_requests([row], ["word-from-line"])
+        n = next(i for i, c in enumerate(kept) if abs(cues.seconds(read[c].start) - sent["line_start"]) < 0.001
+                 and read[c].text == row["line_text"])      # (two speakers at once: `runfile` tells them apart by text)
+        before, after = sent["line_expansion"]
+        held = kept[n - before:n + after + 1]
+        assert set(held) == {t.cue for t in tokens if t.sentence is page or t.cue == kept[n]}, (page, held)
+        assert sentences.norm_line(page) in sentences.norm_line("".join(read[c].text for c in held)), page
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_every_line_pressed_in_a_book_gives_the_card_the_pages_sentence_with_a_voice_or_without(tmp_path, lang):
+    # why: the same rule in a book's speech, where Anki Miner's own unit holds more than the sentence pressed
+    from app.connect import sentences
+    word, chosen, after, new, easy = CASES[lang]
+    speech = chosen.format("") + after
+    epub, text = _book(tmp_path, f"<p>{QUOTES[lang].format(chosen.format(' ') + after)}</p><p>{easy.format('')}</p>")
+    units = book_units.of(epub, lang, app="3.14.0")
+    read, tokens = cues.reading(text, lang)
+    srt, audio = tmp_path / "book.srt", tmp_path / "book.m4b"
+    srt.write_text(f"1\n00:00:01,000 --> 00:00:06,000\n{speech}\n\n", encoding="utf-8")
+    audio.write_bytes(b"\0")
+    state = {"status": lineup.DONE, "grade": "A",
+             "files": [{"status": "synced", "audio_file": str(audio), "subtitle_file": str(srt)}]}
+    pressed = _press_every_line(read, tokens, lang, units)
+    assert len(pressed) >= 3
+    for page, row, _cue in pressed:
+        [sent] = runfile.word_requests([row], ["reading"], book=True)
+        assert sentences.norm_line(sent["line_text"]) == sentences.norm_line(page)
+        card = units.card(row["line_text"])
+        assert (card.before, card.after) == (0, 0), "Anki Miner cuts its unit to it"
+        assert lineup.split([row], state) == ({}, [row]), "the narrator's cue holds more than the sentence: not used"

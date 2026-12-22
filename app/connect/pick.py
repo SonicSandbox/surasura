@@ -63,6 +63,7 @@ costs nothing (no media is cut for a word his parse doesn't hold), and a later A
 Pure: the caller hands in the cues, their words, what the learner knows and which words have cards. Nothing written.
 """
 import bisect
+import functools
 import os
 import re
 import unicodedata
@@ -100,7 +101,8 @@ _RUNS_ON_MARKS = frozenset("➡➨→⇒➔►―—、，,")        # an arrow,
 _CLOSERS = frozenset("＞>")                          # a narration's closing ＞ ends it, as 》 does
 _QUOTES = dict(zip("「｢『（〔［｛〈《【([{｟〝", "」｣』）〕］｝〉》】)]}｠〟"))   # Anki Miner's bracket pairs (its splitter's)
 _QUOTE_ENDS = frozenset(_QUOTES.values())
-_RUN_ON_TAILS = ("とはいえ", "とはいっても", "ものの", "どころか", "かどで", "ながらも")
+_RUN_ON_TAILS = ("とはいえ", "とはいっても", "ものの", "どころか", "かどで", "ながらも",
+                 "につれ", "含め")          # (never an order there, though つれ and 含め are spelled as one: `_also_order`)
 _EITHER_WAY = ("せよ", "しろ")        # にせよ / にしろ: concessive after a case particle に (何にしろ, あるにせよ), runs on;
                                       # after the copula's に (勝手にしろ, 静かにせよ) it is an order, and ends
 _RUN_ON_PARTICLES = frozenset(("格助詞", "接続助詞", "係助詞", "副助詞", "準体助詞"))     # に を や は ばっかり …
@@ -127,6 +129,9 @@ REASONS = {
     # Tsu-U (based on Mattias's Tsubasa-sync #2): said only where a cut in the recording leaves the timing unsure
     "unsure": "said only near a cut in the recording, where its line's timing is unsure",
     "only-line": "said only in the line its card already has",
+    # CARD-SENT: the line pressed on the journey isn't one this pick can cut (its file changed since, or it isn't read as
+    # saying the word now) — never another line in its place
+    "line-gone": "the line you chose can't be found in its file now",
     # PRESTUDY-NEW (3.0.27; words PROVISIONAL): new in a pre-studied episode's list since its mark, not looked at yet
     # (*Mine only episodes I've pre-studied* is on) — held, never a refusal: it is mined once he steps onto it
     "waiting": "new since you pre-studied its episode: waiting until you step onto it in the journey",
@@ -210,8 +215,8 @@ class Lines:
         next line opens on the noun it names (`_names_next`: 竜がいるという / 言い伝えが…); a plain から / ので only
         forward, into its main clause (ですから, ましたから end; a reason is never pulled in from before). It ends at
         。？！…, a closing bracket or ＞, a sentence-final particle, a plain / polite / imperative / volitional form,
-        a noun or a name, an interjection, and at けど けれど し もん もの って か
-        の. のに runs on (PROVISIONAL): UniDic reads it as の + に."""
+        a noun or a name, an interjection, a 連用形 or 仮定形 spelled as an order too (`_also_order`: 引き抜け), and at
+        けど けれど し もん もの って か の. のに runs on (PROVISIONAL): UniDic reads it as の + に."""
         text = (self.cues[at].text or "").rstrip()
         if not text or finished(text) or text[-1] in _CLOSERS:
             return False
@@ -238,10 +243,18 @@ class Lines:
         if f.pos1 == "助動詞" and surface == "ず":
             return True
         if f.pos1 in CONJUGATED:
-            return (f.cForm or "").startswith(("連用形", "仮定形"))
+            return (f.cForm or "").startswith(("連用形", "仮定形")) and (
+                self._goes_on(pieces, surface) or not _also_order(surface))
         if f.pos1 == "副詞":
             return bool(before)
         return f.pos1 == "名詞" and f.kanaBase in _NOUN_LINKS
+
+    @staticmethod
+    def _goes_on(pieces, surface):
+        """Is a line's last word the 〜続け of 守り続け: 続ける after a verb's stem, whose order is 続けろ (俺に続け is 続く's)?"""
+        f = pieces[-2][1] if len(pieces) > 1 else None
+        return (surface in ("続け", "つづけ") and f is not None and f.pos1 in CONJUGATED
+                and (f.cForm or "").startswith("連用形"))
 
     def _names_next(self, at):
         """Does the line after Japanese line `at` (past `at`'s own copies) open on what a という at `at`'s end names:
@@ -262,6 +275,17 @@ class Lines:
             return (f.pos1 in _NAMED or (f.pos1 == "形容詞" and (f.cForm or "").startswith("連体形"))
                     or (f.pos1 == "代名詞" and pieces[1:2] and pieces[1][0] == "の") or f.pos2 == "準体助詞")
         return False
+
+
+@functools.lru_cache(maxsize=4096)
+def _also_order(surface):
+    """Is a word's spelling an order's too (引き抜け, 待て, 見せ; Sonic's rule 2026-12-22)? The tagger reads such a word at a
+    line's end as a form that goes on (引き抜ける's 連用形), and a line said as an order ends there. Any 命令形 of today's
+    language its dictionary writes so, the word alone; a classical one never (れ, り's, would end every 言われ)."""
+    if not _TAGGER:
+        _TAGGER.append(analyzer.Tagger())
+    alone = [path[0].feature for path in _TAGGER[0]._tagger.nbestToNodeList(surface, 40) if len(path) == 1]
+    return any((f.cForm or "").startswith("命令形") and not (f.cType or "").startswith("文語") for f in alone)
 
 
 def _spread(cues, kept, lo, hi):
@@ -741,8 +765,8 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
     from again — a word with no other line is not sent (`only-line`).
 
     `swap` (Kantan-SL, Swap's simple version: `app/connect/swap.py`): {"word", "reading" ("" for any), "avoid": [line
-    texts], "line": a line text or None, "pressed": its card holds the page's sentence alone (CARD-SENT), "known": send
-    it though known (`swap.swaps_known`)} — only that word is sent,
+    texts], "line": a line text or None, "pressed": the learner's own press — that line or none (`line-gone`), its card
+    the page's sentence alone (CARD-SENT) —, "known": send it though known (`swap.swaps_known`)} — only that word is sent,
     whatever the mode, the list or its old card (it has one: that's the card being swapped), never a known one unless
     `known`; its `avoid` lines join `never` for it (the picker's one rule,
     `sentences.same_line`); from `line` when the episode says it there (the learner's pick), else as any word.
@@ -1042,6 +1066,8 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
             reason = "unsure"
         elif reason is None and not other:
             reason = "only-line"
+        elif reason is None and wanted and swap.get("pressed") and not any(wanted(o) for o in other):
+            reason = "line-gone"
         own_line = bool(wanted) and any(wanted(o) for o in other)     # a Swap onto the line the learner chose
         usable = ([o for o in other if wanted(o)] or other) if wanted else other
         # CARDS-1213 + ONE-LINE: one card per line — in this pick, and a line another card was cut from (`used`)

@@ -52,7 +52,7 @@ def lib(request, tmp_path_factory, monkeypatch):
     from app import run_args
     from app.path_utils import get_data_path, get_user_files_path
     settings = _settings(language)
-    root = cases.kept_library(tmp_path_factory, monkeypatch, f"rp2-{language}", settings,
+    root = cases.kept_library(tmp_path_factory, f"rp2-{language}", monkeypatch, settings,
                               run_args.analyzer_args(settings, language, headless=True)[1:])
     store = library_store.open_store(language, get_data_path(language), get_user_files_path(language))
     assert store is not None, "the Generate left no library store"

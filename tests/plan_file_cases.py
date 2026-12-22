@@ -236,7 +236,7 @@ def generate(root, case, extra_env=None, extra_args=(), argv=None):
 # A library made once: a Generate per key, a clean copy of it for each test (TEST-LIB)
 # --------------------------------------------------------------------------------------------------------------- #
 
-_LIBRARIES = {}                 # key -> {"root", "clean", "user": the test that has it}: this pytest process's own
+_KEPT_FOR = {}                  # a kept library's root -> the test that had it last: this pytest process's own
 # In a test's environment and no part of what its Generate writes: the test's own name, the root's three (child_env
 # sets them), and the fake Anki Miner's two files (tests/connect: no Generate starts Anki Miner).
 NOT_IN_KEY = {"PYTEST_CURRENT_TEST", "SURASURA_TEST_ROOT", "APPDATA", "LOCALAPPDATA",
@@ -252,39 +252,46 @@ def _key_env(extra_env):
     return env
 
 
-def kept_library(factory, monkeypatch, case, settings, argv, extra_env=None):
-    """`case`'s library as a Generate left it, for this test alone -> its root, this test's data root from here on.
+def kept_library(factory, case, monkeypatch=None, settings=None, argv=None, extra_env=None, extra_args=()):
+    """`case`'s library as a Generate left it, for this test alone -> its root. `factory`: pytest's `tmp_path_factory`.
 
-    The Generate runs once per key — the case, `settings` (settings.json's contents), `argv` (the analyzer's
-    arguments) and the environment — and a clean copy is kept beside it for the rest of this pytest process. Each
-    later ask puts the clean copy back **at the same path**: a run's signature holds the library's folder, so a copy
-    anywhere else reads as out of date. File times are kept. The library a test had is removed first, and what the app
-    remembers of it in this process with it; one that can't be removed is an error, never handed out again.
+    For the Generate that sets a test up; one in the middle of a test, or one the test is about, is `generate`. It runs
+    once per key: the case, `settings` (settings.json's contents; None: no file), the analyzer's arguments (`argv`,
+    `extra_args`: `generate`'s) and the environment (`_key_env`, `extra_env`). `monkeypatch`: the root becomes this
+    test's own data root too, its folders made sure of before the Generate as every window's open does."""
+    def make(root):
+        build(root, case)
+        if settings is not None:
+            with open(os.path.join(root, "settings.json"), "w", encoding="utf-8") as f:
+                json.dump(settings, f, ensure_ascii=False)
+        if monkeypatch is not None:
+            from app.path_utils import ensure_data_setup
+            ensure_data_setup(ALL_CASES[case][0])
+        generate(root, case, extra_env=extra_env, extra_args=extra_args, argv=argv)
+    key = [case, settings, argv, list(extra_args), sorted(_key_env(extra_env).items()), monkeypatch is not None]
+    return kept_tree(factory, json.dumps(key, ensure_ascii=False), make, monkeypatch)
 
-    For the Generate that sets a test up. A Generate in the middle of a test, or one the test is about, is `generate`.
-    `factory`: pytest's `tmp_path_factory`."""
-    settings = json.dumps(settings, ensure_ascii=False)
-    key = json.dumps([case, settings, list(argv), sorted(_key_env(extra_env).items())])
+
+def kept_tree(factory, key, make, monkeypatch=None):
+    """The folder `make(root)` leaves, made once per `key` in this pytest process, a clean copy for each ask -> root.
+
+    The clean copy goes back **at the same path**, file times kept: a run's signature holds the library's folder, so a
+    copy anywhere else reads as out of date. The folder the last test had is removed first, and what the app remembers
+    of it in this process with it; one that can't be removed is an error, never handed out again."""
     folder = os.path.join(str(factory.getbasetemp()), "kept-" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:12])
     root, clean = os.path.join(folder, "lib"), os.path.join(folder, "clean")
-    env = child_env(root)
-    for name in ("SURASURA_TEST_ROOT", "APPDATA", "LOCALAPPDATA"):
-        monkeypatch.setenv(name, env[name])
-    kept = _LIBRARIES.get(key)
-    _remove_used(root, kept["user"] if kept else "the Generate that failed here")
-    if kept is None:
-        from app.path_utils import ensure_data_setup
-        shutil.rmtree(clean, ignore_errors=True)
-        build(root, case)
-        with open(os.path.join(root, "settings.json"), "w", encoding="utf-8") as f:
-            f.write(settings)
-        ensure_data_setup(ALL_CASES[case][0])       # what every window's open makes sure of (the word lists' files)
-        generate(root, case, extra_env=extra_env, argv=argv)
-        shutil.copytree(root, clean)
-        kept = _LIBRARIES[key] = {"root": root, "clean": clean}
-    else:
+    if monkeypatch is not None:
+        env = child_env(root)
+        for name in ("SURASURA_TEST_ROOT", "APPDATA", "LOCALAPPDATA"):
+            monkeypatch.setenv(name, env[name])
+    _remove_used(root, _KEPT_FOR.get(root, "a Generate that failed"))
+    if root in _KEPT_FOR:
         shutil.copytree(clean, root)
-    kept["user"] = os.environ.get("PYTEST_CURRENT_TEST", "?").rpartition(" ")[0]
+    else:
+        shutil.rmtree(clean, ignore_errors=True)        # (a copy cut short)
+        make(root)
+        shutil.copytree(root, clean)
+    _KEPT_FOR[root] = os.environ.get("PYTEST_CURRENT_TEST", "?").rpartition(" ")[0]
     return root
 
 

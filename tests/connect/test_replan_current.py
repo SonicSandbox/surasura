@@ -62,7 +62,7 @@ def _library(tmp_path_factory, monkeypatch, case, language):
     # conftest gives each test
     _settings_file(os.environ["SURASURA_TEST_ROOT"], language)
     argv = run_args.analyzer_args(_loaded(language), language, headless=True)[1:]
-    root = cases.kept_library(tmp_path_factory, monkeypatch, case, _settings(language), argv)
+    root = cases.kept_library(tmp_path_factory, case, monkeypatch, _settings(language), argv)
     store = library_store.open_store(language, get_data_path(language), get_user_files_path(language))
     assert store is not None, "the Generate left no library store"
     return root, store

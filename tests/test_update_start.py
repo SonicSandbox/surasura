@@ -28,7 +28,7 @@ def generated(tmp_path_factory, monkeypatch, request):
     language = request.param
     settings = {"target_language": language, "anki_connect_url": "http://127.0.0.1:9"}
     from app import run_args
-    cases.kept_library(tmp_path_factory, monkeypatch, f"rp2-{language}", settings,
+    cases.kept_library(tmp_path_factory, f"rp2-{language}", monkeypatch, settings,
                        run_args.analyzer_args(settings, language, headless=True)[1:])
     return language
 

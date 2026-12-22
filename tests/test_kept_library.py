@@ -27,16 +27,16 @@ def language(request):
 
 @pytest.fixture
 def stand_in(monkeypatch):
-    """Each Generate asked for, without the analyzer: [(root, argv, extra_env)]. Its libraries are this test's alone."""
+    """Each Generate asked for, without the analyzer: [root]. The libraries kept are this test's alone."""
     ran = []
 
     def generate(root, case, extra_env=None, extra_args=(), argv=None):
-        ran.append((root, list(argv), extra_env))
+        ran.append(root)
         os.makedirs(os.path.join(root, "results"), exist_ok=True)
         with open(os.path.join(root, "results", "priority_learning_list.csv"), "w", encoding="utf-8") as f:
             f.write("Word\n眼鏡\n")
     monkeypatch.setattr(cases, "generate", generate)
-    monkeypatch.setattr(cases, "_LIBRARIES", {})
+    monkeypatch.setattr(cases, "_KEPT_FOR", {})
     return ran
 
 
@@ -47,7 +47,7 @@ def _argv(language, settings):
 
 def _ask(factory, monkeypatch, language, argv=None, extra_env=None, **over):
     settings = dict({"target_language": language, "anki_connect_url": "http://127.0.0.1:9"}, **over)
-    return cases.kept_library(factory, monkeypatch, f"rp2-{language}", settings,
+    return cases.kept_library(factory, f"rp2-{language}", monkeypatch, settings,
                               _argv(language, settings) if argv is None else argv, extra_env=extra_env)
 
 
@@ -98,7 +98,7 @@ def test_other_settings_arguments_environment_or_case_generate_anew(stand_in, tm
              _ask(tmp_path_factory, monkeypatch, language, argv=argv, connect_enabled=True),
              _ask(tmp_path_factory, monkeypatch, language, argv=argv + ["--max-contexts=5"]),
              _ask(tmp_path_factory, monkeypatch, language, extra_env={"SURASURA_SENTENCE_TABLE": "1"}),
-             cases.kept_library(tmp_path_factory, monkeypatch, f"samples-{language}", settings, argv)]
+             cases.kept_library(tmp_path_factory, f"samples-{language}", monkeypatch, settings, argv)]
     assert len(stand_in) == 5 and len(set(roots)) == 5
     monkeypatch.setenv("SURASURA_TEST_DAY", "2026-01-01")   # set by the test itself: a Generate reads it too
     _ask(tmp_path_factory, monkeypatch, language)
@@ -115,6 +115,17 @@ def test_an_anki_miner_home_that_isnt_there_is_one_key_and_a_real_one_another(st
     (tmp_path / "two").mkdir()                          # its dictionaries would be read by the journey's page
     _ask(tmp_path_factory, monkeypatch, language)
     assert len(stand_in) == 2
+
+
+def test_without_monkeypatch_the_tests_own_data_root_stays(stand_in, tmp_path_factory, monkeypatch, language):
+    # why: a test that only starts children under the library keeps its own process at the root conftest gave it; its
+    # library has no settings.json, as its Generate alone made it
+    own = os.environ["SURASURA_TEST_ROOT"]
+    root = cases.kept_library(tmp_path_factory, f"rp2-{language}")
+    assert os.environ["SURASURA_TEST_ROOT"] == own != root
+    assert not os.path.exists(os.path.join(root, "settings.json"))
+    assert cases.kept_library(tmp_path_factory, f"rp2-{language}", extra_args=["--only-i-plus-one"]) != root
+    assert cases.kept_library(tmp_path_factory, f"rp2-{language}") == root and len(stand_in) == 2
 
 
 def test_a_generate_that_failed_is_run_again_never_kept(stand_in, tmp_path_factory, monkeypatch, language):

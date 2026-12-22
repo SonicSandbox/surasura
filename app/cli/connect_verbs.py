@@ -21,6 +21,7 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
 import sys
 import time
 
@@ -426,7 +427,7 @@ def connect(args):
     if settings_manager.paused(loaded, "miner"):          # Mado-PZ: paused until the learner's click resumes it
         return {"skipped": PAUSED}
     from app import locks
-    from app.connect import inbox, kick, library
+    from app.connect import inbox, kick, ledger_aside, library
     from app.path_utils import get_user_files_path
     languages = [lang for lang in LANGUAGES if os.path.isdir(get_user_files_path(lang))]
     if not languages:
@@ -436,6 +437,9 @@ def connect(args):
         Ledger().close()                    # a ledger a newer Surasura wrote: refused, said so (both paths)
     except TooNew as e:
         raise CliError("needs-you", str(e), ask="Update Surasura") from None
+    except sqlite3.DatabaseError as e:
+        if not ledger_aside.damaged(e):
+            raise                           # (damaged: set aside below, under Connect's lock)
     if not args.consume_only:
         return _loop(loaded, languages, getattr(args, "looks", None))
     out = {lang: {"queued": [], "dropped": [], "reconciled": False, "read": 0, "missed": []} for lang in languages}
@@ -449,6 +453,8 @@ def connect(args):
             break                                               # another Connect took over: it reads the rest
         rounds += 1
         with held:
+            if rounds == 1:
+                ledger_aside.heal(languages)
             try:                            # SORT-BAR: and "mining now" while it writes the inbox's jobs
                 mining = locks.take(kick.MINING, "Connect reading its inbox", wait=1.0)
             except locks.Busy:
@@ -496,7 +502,7 @@ def _loop(loaded, languages, looks=None):
     it runs (`batch_gc`); a kick that came while it held the lock is read by the next one, started before this exits —
     and a run stopped for a newer build in the program folder starts that build's Connect (Haya-CL)."""
     from app import batch_gc, locks
-    from app.connect import kick, runner
+    from app.connect import kick, ledger_aside, runner
     from app.connect.ledger import TooNew
     try:
         held = locks.take(kick.LOCK, "Connect", wait=1.0)
@@ -506,7 +512,13 @@ def _loop(loaded, languages, looks=None):
     try:
         try:
             with held:
-                summary = batch_gc.without_cycle_collection(runner.run)(loaded, languages, looks=looks)
+                ledger_aside.heal(languages)        # LEDGER-ASIDE: a damaged ledger never stops a start
+                try:
+                    summary = batch_gc.without_cycle_collection(runner.run)(loaded, languages, looks=looks)
+                except sqlite3.DatabaseError as e:  # damaged under the run: once more, on the new one
+                    if not ledger_aside.damaged(e) or ledger_aside.heal(languages, full=True) is None:
+                        raise
+                    summary = batch_gc.without_cycle_collection(runner.run)(loaded, languages, looks=looks)
         except TooNew as e:
             raise CliError("needs-you", str(e), ask="Update Surasura") from None
         if summary.get("stopped") == runner.REPLACED:

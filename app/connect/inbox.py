@@ -48,7 +48,7 @@
   about once, on a gap's card (`_held_back`).
 """
 from app.connect import library
-from app.connect.ledger import ASKED, LEFT_TOP, LEVEL, NOT_STARTED, SHOW, SWAP, Ledger, stamp_key
+from app.connect.ledger import ASKED, JOBS_LOST, LEFT_TOP, LEVEL, NOT_STARTED, SHOW, SWAP, Ledger, stamp_key
 
 ENTERS = ("entered_mine_line",)
 LEAVES = ("left_mine_line", "removed", "finished")
@@ -137,6 +137,14 @@ def first_run_waits(language, ledger):
     return not ledger.mined_from_log(language)
 
 
+def _missed(store, ledger, language, line):
+    """The top 20's episodes with no receipt and no job: a gap's card names them. None while setup's own line asks about
+    them (Kantan-B2), and never a book Connect can't mine yet (alpha 4 M1)."""
+    missed = [i for i in line if library.mined_at(store, i) is None and not ledger.has_work(language, i)
+              and not _waits_for_books(store, i)]
+    return [] if missed and first_run_waits(language, ledger) else missed
+
+
 def _held_back(store, language, ledger, line):
     """MINED-BY-PRESS, once a language (inside the caller's transaction): an older Surasura read one pressed card as its
     whole episode mined, so that episode, entering the top 20, got no job — and its entry is read and gone. Those in the
@@ -184,10 +192,7 @@ def consume(store, language, ledger=None):
                     if job["item_id"] not in in_line and _drop(ledger, language, job["item_id"],
                                                                  gone.get(job["item_id"])):
                         dropped.append(job["item_id"])
-                missed = [i for i in line if library.mined_at(store, i) is None and not ledger.has_work(language, i)
-                          and not _waits_for_books(store, i)]       # alpha 4 M1: never in the gap's card
-                if missed and first_run_waits(language, ledger):
-                    missed = []                 # Kantan-B2: setup's own line asks about them already
+                missed = _missed(store, ledger, language, line)
                 waiting = ledger.gaps(language, unnoticed=True)
                 if missed and not (waiting and waiting[-1]["items"] == missed):   # a re-read after a kill: once
                     ledger.add_gap(language, missed)
@@ -219,6 +224,12 @@ def consume(store, language, ledger=None):
                     if job.get("kind") == SHOW and item_id in named and item_id not in latest \
                             and item_id not in in_line and _drop(ledger, language, item_id, None, store):
                         dropped.append(item_id)
+            if ledger.jobs_lost(language):      # LEDGER-ASIDE: what stood in line went with the damaged ledger: asked about,
+                if not gap:                     # never queued from a guess (the events just read are queued above)
+                    missed = _missed(store, ledger, language, line)
+                    if missed:
+                        ledger.add_gap(language, missed)
+                ledger.conn.execute("DELETE FROM meta WHERE key = ?", (JOBS_LOST + language,))
             missed = missed + _held_back(store, language, ledger, line)
             _asks(store, language, ledger, found, queued, dropped, asked, shows)
             if rows or gap or ledger.last_read(language) is None:   # an idle look writes nothing (charter S19)

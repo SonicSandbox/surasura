@@ -1255,8 +1255,46 @@ def _carded_since(steps, ledger, language, row, anki, out):
     return dict(row, old_note=note, by=BY_JOURNEY, avoid=None, tried=None)             # episodes refused as twins: again)
 
 
+def _made_before(ledger, language, row, anki, out):
+    """LEDGER-ASIDE: an ask from before a damaged ledger was set aside may have its card already, with no record of it
+    (the ledger broke as the card was made) — and Anki takes a swap's second card. A card of Connect's for the word, made
+    since the ask (a note's id is when it was made), is the ask's: the swap is done with it. -> True when it isn't to be
+    started now (done, or Anki can't be read: the next look). No Anki call for any other ask."""
+    from app.connect import deleted, runfile
+    from app.connect.ledger import ASIDE_AT, stamp_key
+    aside = _meta(ledger, ASIDE_AT)
+    if not aside or stamp_key(row["at"]) > stamp_key(aside):
+        return False
+    if anki is None:
+        return True
+    asked = datetime.datetime.strptime(row["at"][:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=datetime.timezone.utc)
+    since = int(asked.timestamp() * 1000)
+    try:
+        from app import settings_manager
+        read = tidy.card_word_of(settings_manager.load_settings(), language)
+        new = sorted(n for n in anki.find_notes(f'"tag:{runfile.TAG_PREFIX}*"') if n >= since and n != row.get("old_note"))
+        infos = [n for n in anki.notes(new) or () if isinstance(n, dict) and n.get("noteId")] if new else []
+    except Exception:
+        log.info("Swap: Anki couldn't be looked in for swap %s's card", row["id"], exc_info=True)
+        return True
+    words = [w for w in (row["word"], row.get("card_word")) if w]
+    note = next((int(n["noteId"]) for n in infos for now in [read(n)] if now and any(
+        now == w or deleted._same_word(now, w, None, row.get("reading"), language) for w in words)), None)
+    if note is None:
+        return False
+    with ledger.transaction():
+        if _moved_since(ledger, row):
+            return True
+        _update(ledger.conn, row["id"], state=MADE, why=None, new_note=note, kind=NEW_CARD, job_id=None)
+    _queue_made(language, row["ref"], note)
+    out["made"] += 1
+    return True
+
+
 def _start(steps, ledger, language, row, store_id, anki, out, count=None, state_of=None):
     from app.connect import ledger as ledger_mod
+    if _made_before(ledger, language, row, anki, out):
+        return
     if not row.get("old_note") and row.get("by") in (BY_ADD_NOW, BY_JOURNEY, BY_CHOSEN):
         row = _carded_since(steps, ledger, language, row, anki, out)
         if row is None:

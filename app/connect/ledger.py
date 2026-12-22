@@ -276,14 +276,21 @@ LEFT_WHY = {"not_found": "Anki Miner couldn't find it in its line",
 LEFT_OTHER = "Anki Miner made no card for it"      # any other answer it gave
 # Kantan-SD (the sentence dial's Best, PROVISIONAL words): a word of this episode cut from another episode's line
 LEFT_ELSEWHERE = "its card comes from a better sentence elsewhere"
+# ASK-MOVE-2 (PROVISIONAL words): a word the learner chose a sentence for on the journey: its own ask makes its card
+LEFT_CHOSEN = "its card comes from the sentence you chose"
 # SPOILER-SAFE (*Spoilers*, PROVISIONAL words; D1 counts them on the episode): a word of an episode past what you've
 # watched with no line in anything you have — its card waits until you watch it
 LEFT_WAITS = "no sentence yet from what you've watched: its card comes after you watch this"
 # CONNECT-IPLUS1 (every card i+1, Sonic's rule 2026-12-20; PROVISIONAL words and the wait itself): a word whose every
 # line here holds another new word — no card from it; it stays new and on the list, and a later episode's pick makes
 # its card from an i+1 line (Best: the score's first anywhere, this one's too once its other words are known), and so
-# does this episode's *Mine the new words* (`level.new_words`: no outcome row, never declined); no automatic look
+# does this episode's *Mine the new words* (`level.new_words`: no outcome row, never declined);
+# and, once what blocks it is learned, by itself (`level.relook`)
 LEFT_NOT_I1 = "no easy sentence yet: each of its lines holds another new word"
+# PRESTUDY-MINE: the whys a word waits with until something moves, looked at again by itself then (`level.relook`); the
+# second is `pick.REASONS`' line-taken (the pick imports the analyzer: named here too)
+LEFT_LINE_TAKEN = "said here only in lines another word's card already has"
+LEFT_LOOKS = (LEFT_NOT_I1, LEFT_LINE_TAKEN)
 # SPOILER-SAFE (Sonic, 12-09; PROVISIONAL words): a waiting word that left the list (learned, ignored, its watched
 # episode no longer counting) — never a card, so it no longer waits (`Ledger.unwait_gone`)
 LEFT_OFF_LIST = "no longer on your list"
@@ -295,7 +302,9 @@ BEST_SOURCE = "best-sentence"                   # `level.BEST` (level imports th
 
 
 def left_of(language, item_ids, db_path=None):
-    """{item_id: [{"word", "why"}]} — the words of each item's newest pick that have no card from it, and why: the
+    """{item_id: [{"word", "why"}]} — the words of each item's newest pick that have no card from it, and why (the
+    newest pick of the whole episode, then each later level job's — a top-up's, a look's — for the words it names alone:
+    PRESTUDY-MINE, one word looked at again hid every other; a press's pick is never the episode's): the
     pick's `left` (left out before Anki Miner, or turned down by it in an earlier job), then every word Anki Miner
     turned down for the item in any of its jobs (NOTHING-WHY: the press counts them, `refusals`): its newest answer
     decides — a refusal (`LEFT_WHY`) names it, a later `made` (a refused card *Try again* made), `has-card` or
@@ -322,17 +331,23 @@ def left_of(language, item_ids, db_path=None):
         named, ids = {i: {} for i in out}, list(out)
         for k in range(0, len(ids), 500):
             chunk, marks = ids[k:k + 500], ",".join("?" * min(500, len(ids) - k))
-            for item_id, raw in conn.execute(     # only the newest pick of each item is read
-                    f"SELECT item_id, picked FROM jobs WHERE id IN (SELECT MAX(id) FROM jobs WHERE language = ? "
-                    f"AND picked IS NOT NULL AND kind != ? AND item_id IN ({marks}) GROUP BY item_id)",
-                    [language, SWAP] + chunk):          # (a press's pick names its one word, never the episode's)
+            for item_id, raw, asked in conn.execute(        # only from each item's newest pick of the whole episode on
+                    f"SELECT j.item_id, j.picked, j.words FROM jobs j JOIN (SELECT item_id, MAX(CASE WHEN kind != "
+                    f"? THEN id END) AS whole FROM jobs WHERE language = ? AND picked IS NOT NULL AND kind != ? AND "
+                    f"item_id IN ({marks}) GROUP BY item_id) n ON n.item_id = j.item_id WHERE j.language = ? AND "
+                    f"j.picked IS NOT NULL AND j.kind != ? AND j.id >= COALESCE(n.whole, 0) ORDER BY j.id",
+                    [LEVEL, language, SWAP] + chunk + [language, SWAP]):
                 try:
-                    left = (json.loads(raw) or {}).get("left") or ()
-                except (ValueError, AttributeError):
-                    left = ()
+                    picked = json.loads(raw) or {}
+                    left = picked.get("left") or ()
+                    sent = [str(w["word"]) for w in picked.get("words") or () if isinstance(w, dict) and w.get("word")]
+                except (ValueError, AttributeError, TypeError):
+                    left, sent = (), []
+                for word in sent + [w for w, _r in _words(asked) or ()]:
+                    named[item_id].pop(word, None)
                 for w in left if isinstance(left, list) else ():
                     if isinstance(w, dict) and w.get("word") and w.get("why"):
-                        named[item_id].setdefault(str(w["word"]), str(w["why"]))
+                        named[item_id][str(w["word"])] = str(w["why"])
             decided = set()                 # (item, word) its newest answer read: it decides (`refusals`)
             for item_id, word, outcome in conn.execute(     # every job's answers, the newest first
                     f"SELECT j.item_id, o.word, o.outcome FROM outcomes o JOIN jobs j ON j.id = o.job_id WHERE "
@@ -362,25 +377,29 @@ def held_back_of(conn, language, item_ids):
     return [i for i in item_ids if own.get(i) is False]
 
 
-def waiting_of(conn, language):
+def waiting_of(conn, language, whys=(LEFT_WAITS,), needs=False):
     """SPOILER-SAFE (D1): {item_id: [(word, reading), …]} — the words of each item that wait for a sentence from what
     you've watched (a pick's `left` with why `LEFT_WAITS`), in the order first named; items with none left out.
     The newest pick that names a word decides it (its `words`, sent to Anki Miner; its `left`, any reason; its
     `elsewhere`): a later pick that never named it — a top-up's, for the episode's newly listed words — leaves it
     waiting, so no waiting word is lost (the lead's s2 ruling). One read of the language's picks of the items that ever
-    waited (none under Allowed), in job order; `conn`: the ledger's own or a read-only one (the status record's)."""
+    waited (none under Allowed), in job order; `conn`: the ledger's own or a read-only one (the status record's).
+    PRESTUDY-MINE: `whys`: the reasons read (`LEFT_LOOKS`); `needs`: {item_id: {key: what it waits for, None when its
+    pick didn't say (an older Surasura's)}} — and a level job that named a word its own pick then didn't (it has its
+    card, is known, isn't said there any more) ended that word's wait. A press's own answer (⇄, *Add now*: a line that
+    can't be cut) ends none: only the word it sends."""
     out = {}
     try:
         rows = conn.execute(
-            "SELECT item_id, picked FROM jobs WHERE language = ? AND picked IS NOT NULL AND item_id IN (SELECT "
-            "item_id FROM jobs WHERE language = ? AND picked LIKE ?) ORDER BY id",
-            (language, language, f"%{LEFT_WAITS}%")).fetchall()
+            "SELECT item_id, picked, words, kind FROM jobs WHERE language = ? AND picked IS NOT NULL AND item_id IN "
+            f"(SELECT item_id FROM jobs WHERE language = ? AND ({' OR '.join(['picked LIKE ?'] * len(whys))})) ORDER BY id",
+            (language, language, *(f"%{why}%" for why in whys))).fetchall()
     except sqlite3.OperationalError as e:
         if "no such column" in str(e):
             return out                  # a ledger older than `picked`: nothing ever waited in it
         raise
     state = {}                          # {item_id: {(word, reading): waits?}}, insertion = first named
-    for item_id, raw in rows:
+    for item_id, raw, asked, kind in rows:
         try:
             picked = json.loads(raw) or {}
         except ValueError:
@@ -388,17 +407,39 @@ def waiting_of(conn, language):
         if not isinstance(picked, dict):
             continue
         words = state.setdefault(item_id, {})
-        for part in ("words", "elsewhere", "left"):         # `left` last: a waiting word is `left`'s alone
+        if needs and kind != SWAP:
+            words.update(dict.fromkeys(words.keys() & set(_words(asked) or ()), False))
+        parts = ("words",) if kind == SWAP else ("words", "elsewhere", "left")
+        for part in parts:                                  # `left` last: a waiting word is `left`'s alone
             named = picked.get(part)
             for w in named if isinstance(named, list) else ():
                 if isinstance(w, dict) and w.get("word"):
                     key = (str(w["word"]), str(w.get("reading") or ""))
-                    words[key] = part == "left" and w.get("why") == LEFT_WAITS
+                    words[key] = (w.get("needs") if needs else True) if (
+                        part == "left" and w.get("why") in whys) else False
     for item_id, words in state.items():
-        keys = [k for k, waits in words.items() if waits]
+        keys = [k for k, waits in words.items() if waits is not False]
         if keys:
-            out[item_id] = keys
+            out[item_id] = {k: words[k] for k in keys} if needs else keys
     return out
+
+
+def made_since(language, note_id):
+    """PRESTUDY-MINE: the words Connect made cards for after note `note_id` (the last sync's newest waiting card): made
+    in this run, not in the backlog yet. Read-only; empty with no ledger or one that can't be read now."""
+    if not os.path.exists(path()):
+        return set()
+    from pathlib import Path
+    try:
+        conn = sqlite3.connect(Path(os.path.abspath(path())).as_uri() + "?mode=ro", uri=True, timeout=2.0)
+        try:
+            return {w for (w,) in conn.execute(
+                "SELECT o.word FROM outcomes o JOIN jobs j ON j.id = o.job_id WHERE j.language = ? AND o.outcome = "
+                "'made' AND o.note_id > ?", (language, int(note_id)))}
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return set()
 
 
 def listed_of(language, item_ids, db_path=None):
@@ -510,7 +551,7 @@ def note_lines(ledger_path, ids, language="ja", strict=False):
         conn.close()
 
 
-def used_lines(language, db_path=None):
+def used_lines(language, db_path=None, own=None):
     """ONE-LINE (Sonic, 2026-12-17: a line that gave a card is never another word's sentence, in any job): the lines
     the cards Connect made in `language` hold now, each `sentences.norm_line`d -> a frozenset, built once a job (one
     query over the language's made outcomes; each pick then tests a line in O(1)). A note's line is its newest made
@@ -519,7 +560,8 @@ def used_lines(language, db_path=None):
     a done Tidy's, a finished *Undo this batch*'s — the gone notes `deleted._newer_cards` reads, and the batch undos.
     A card deleted in Anki that no look has seen yet still holds its line. Read only; an empty set when there's no
     ledger or it can't be read now (the pick's own per-job rule still holds). `Ledger.used_lines`: the same on an
-    open ledger."""
+    open ledger. `own` ((word, reading)): a swap's word — its own cards hold no line against it (ASK-MOVE-2: a line it
+    was swapped away from, picked again; the swap's `avoid` keeps the others out)."""
     db_path = db_path or path()
     if not os.path.isfile(db_path):
         return frozenset()
@@ -531,7 +573,7 @@ def used_lines(language, db_path=None):
         return frozenset()
     try:
         conn.execute("PRAGMA query_only=1")
-        return _used_lines(conn, language)
+        return _used_lines(conn, language, own)
     except sqlite3.Error:
         return frozenset()
     finally:
@@ -552,7 +594,7 @@ def _note(value):
         return str(value)
 
 
-def _used_lines(conn, language):
+def _used_lines(conn, language, own=None):
     """`used_lines` on an open connection; raises its sqlite3.Error."""
     from app.connect import sentences
     if not _has(conn, "outcomes"):
@@ -570,10 +612,10 @@ def _used_lines(conn, language):
             except (TypeError, ValueError):
                 continue            # (a record that can't be read frees nothing)
     line = {}
-    for note, sentence in conn.execute(
-            "SELECT o.note_id, o.sentence FROM outcomes o JOIN jobs j ON j.id = o.job_id WHERE j.language = ? AND "
+    for note, sentence, word in conn.execute(
+            "SELECT o.note_id, o.sentence, o.word FROM outcomes o JOIN jobs j ON j.id = o.job_id WHERE j.language = ? AND "
             "o.outcome = 'made' AND o.note_id IS NOT NULL ORDER BY o.job_id, o.rowid", (language,)):
-        line[note] = sentence               # (the note's newest made outcome last)
+        line[note] = None if own and word == own[0] else sentence       # (the note's newest made outcome last)
     out = set()
     for note, sentence in line.items():
         if _note(note) in gone or not isinstance(sentence, str) or not sentence:
@@ -983,15 +1025,35 @@ class Ledger:
                                  store_id, asked_at))
         return cur.lastrowid
 
-    def waiting_words(self, language):
+    def waiting_words(self, language, whys=(LEFT_WAITS,), needs=False):
         """SPOILER-SAFE: `waiting_of` for the items no open job of their own holds (it picks them again itself)."""
-        found = waiting_of(self.conn, language)
+        found = waiting_of(self.conn, language, whys, needs)
         if found:
             marks = ",".join("?" * len(OPEN))
             for (item_id,) in self.conn.execute(f"SELECT DISTINCT item_id FROM jobs WHERE language = ? AND state IN "
                                                 f"({marks}) AND kind != ?", (language,) + OPEN + (SWAP,)):
                 found.pop(item_id, None)
         return found
+
+    def relooked(self, language):
+        """PRESTUDY-MINE: what the last look over the left-out words read (`verbs.relook_stamp`), or None."""
+        row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (f"relooked:{language}",)).fetchone()
+        return row[0] if row else None
+
+    def record_relook(self, language, stamp):
+        self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (f"relooked:{language}", stamp))
+
+    def look_moves(self, language):
+        """PRESTUDY-MINE: numbers that move when a card is made, when one goes (`_used_lines`'s three records: its line
+        is free) and when a job ends — but a look's own (`BEST_SOURCE`), or a look that made nothing would ask for the
+        next one. Counts alone: no pick is read."""
+        out = [self.conn.execute("SELECT MAX(rowid) FROM outcomes").fetchone()[0], self.conn.execute(
+            f"SELECT COUNT(*) FROM jobs WHERE language = ? AND state NOT IN ({','.join('?' * len(OPEN))}) AND "
+            "source IS NOT ?", (language,) + OPEN + (BEST_SOURCE,)).fetchone()[0]]
+        for table, where in (("deleted", "1"), ("tidies", "state = 'done'"), ("undos", "finished_at IS NOT NULL")):
+            out.append(self.conn.execute(f"SELECT COUNT(*) FROM {table} WHERE language = ? AND {where}",
+                                         (language,)).fetchone()[0] if _has(self.conn, table) else 0)
+        return out
 
     def unwait_gone(self, language, item_id, keys):
         """SPOILER-SAFE (Sonic, 12-09): the item's waiting `keys` that left the list stop waiting — each pick's `left`

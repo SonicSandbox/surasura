@@ -554,6 +554,8 @@ SHARED_READERS = {
                                                          "not a card's word",
     ("the known test", "app/sentence_corpus.py", "collect._is_known"):
         "a word key known or readable by the list's view (`LearningView.readable`) — the list's test, not a card's",
+    ("the known test", "app/cli/verbs.py", "_is_known"): "`_known_test`'s own last step, the same rule over known words "
+        "already read: Connect's look at the waiting words asks it with no tokenizer loaded (`relook_facts`)",
     ("the known test", "app/cli/verbs.py", "_known_test"): "a word key (lemma, reading) known by the analyzer's rule "
                                                            "(the YouTube preview's) — the list's test, not a card's",
     # --- the review check: a look in the same request as the cards it guards (one answer), judged by the owner

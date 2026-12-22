@@ -2048,21 +2048,22 @@ def _pick(steps, ledger, lang, job, record=True):
         skipped = ledger.skipped_words(lang, got["anki_miner"])       # Michi-RM3: *Skip this word*, any part
         declined |= skipped
     words = [w for w in got.get("words") or [] if (w.get("word"), w.get("reading")) not in declined]
+    words, asked = _chosen_lines(ledger, lang, job, words)
     seen = _VideosOnce(steps)       # DSA-CONNECT (G6): each other episode's video looked up once in this step
     with _reads_once(steps):        # DSA-CONNECT 2: and its pairing and row read once, in one open
         words, best = _best(seen, ledger, lang, job, words, got.get("file")) if book is None else (words, [])
         words, sources = _borrow(seen, lang, job, words)
     # SPOILER-FALLBACK: a word the other episode gave no line has only its own, past what you've watched: it waits
-    best += [{"word": w["word"], "reading": w["reading"], "waits": True} for w in words if w.get(UNWATCHED)]
+    best += asked + [{"word": w["word"], "reading": w["reading"], "waits": True} for w in words if w.get(UNWATCHED)]
     words = [w for w in words if not w.get(UNWATCHED)]
     # CONNECT-IPLUS1: every card i+1 — a word whose line (wherever Best cut it) still holds another new word is never
     # sent: it waits for an easier sentence, said in *left out* (PROVISIONAL). A Swap is the learner's press on one
     # card, its line the learner's or Swap's own choice (`swap.choose_line`: an i+1 line when it finds one): never refused here
     if job.get("kind") != SWAP:
         from app.connect.ledger import LEFT_NOT_I1
-        best += [{"word": w["word"], "reading": w["reading"], "waits": True, "why": LEFT_NOT_I1}
-                 for w in words if not_i1(w)]
-        words = [w for w in words if not not_i1(w)]
+        words, held_back = _gate(words)
+        best += [{"word": w["word"], "reading": w["reading"], "waits": True, "why": LEFT_NOT_I1, **_needs(w)}
+                 for w in held_back]
     if any(w.get("waits") for w in best):
         # (s6: picked again after a batch — a word this job made already has its card: it waits for nothing)
         made = {(o["word"], o["reading"]) for o in ledger.outcomes(jid) if o["outcome"] == "made"}
@@ -2120,6 +2121,51 @@ def _pick(steps, ledger, lang, job, record=True):
         return None
     ledger.set_state(jid, "fit-check", picked=picked)
     return picked
+
+
+def _chosen_lines(ledger, lang, job, words):
+    """ASK-MOVE-2: the words of a pick the learner chose a sentence for on the journey (`swap.take_chosen`): each is an
+    ask of its own from exactly that sentence, made after this job, so it leaves this one -> (the words kept, [{word,
+    reading, item_id, text, why}] moved, as `_best`'s). A ledger busy now: the job waits, never a card from another line."""
+    if job.get("kind") == SWAP or not words:
+        return words, []
+    from app.connect import swap
+    from app.connect.ledger import LEFT_CHOSEN
+    try:
+        swap.ensure(ledger)
+        out = swap.take_chosen(ledger, lang, [(w["word"], w["reading"]) for w in words])
+    except sqlite3.OperationalError:
+        raise Wait(LIBRARY_BUSY) from None
+    return ([w for w in words if (w["word"], w["reading"]) not in out],
+            [{"word": word, "reading": reading, "item_id": item, "text": "", "why": LEFT_CHOSEN}
+             for (word, reading), item in out.items()])
+
+
+def _chosen_since_pick(ledger, lang, job, picked, todo):
+    """ASK-MOVE-2: a sentence chosen (or asked for) since this job's pick — its timing check, or the batch before, can take
+    minutes — is the one its card is made from: the word, never sent yet, leaves the job as at the pick (`_chosen_lines`),
+    and the words that lean on its card wait with it (PRESTUDY-MINE's `_gate`) -> the words still to send."""
+    from app.connect.ledger import LEFT_NOT_I1
+    open_ = [w for w in todo if _outcome(ledger, job["id"], w) in (None, "not_attempted")]
+    _kept, asked = _chosen_lines(ledger, lang, job, open_)
+    if not asked:
+        return todo
+    gone, back = {(w["word"], w["reading"]) for w in asked}, []
+    while True:
+        lost = [w for w in open_ if (w["word"], w["reading"]) not in gone and any(tuple(k) in gone for k in
+                                                                                  w.get("leans") or ())]
+        if not lost:
+            break
+        back += lost
+        gone |= {(w["word"], w["reading"]) for w in lost}
+    picked["words"][:] = [w for w in picked["words"] if (w["word"], w["reading"]) not in gone]    # (`_mine`'s own list)
+    _own_lines(picked, lambda w: False)     # (an episode only they were cut from leaves its `sources`)
+    picked.setdefault("elsewhere", []).extend(asked)
+    picked.setdefault("left", []).extend(
+        [{k: w[k] for k in ("word", "reading", "why")} for w in asked]
+        + [{"word": w["word"], "reading": w["reading"], "why": LEFT_NOT_I1, **_needs(w)} for w in back])
+    ledger.set_state(job["id"], ledger.job_by_id(job["id"])["state"], picked=picked)
+    return [w for w in todo if (w["word"], w["reading"]) not in gone]
 
 
 STORE_READS = "store reads"     # DSA-CONNECT 2: the pick context's (made words, plan), the job's own pick's
@@ -2312,6 +2358,28 @@ def not_i1(word):
         return False
 
 
+def _gate(words):
+    """PRESTUDY-MINE -> (the words sent, those that wait): a word goes when its card is i+1 (`not_i1`) and every word
+    of this pick it counts on (`leans`: learned from its own card first) goes too — one turned down in an earlier job,
+    moved or waiting takes back the words that lean on it. (One Anki Miner turns down for the first time in this very
+    batch doesn't: its answer comes with their cards.)"""
+    go = [w for w in words if not not_i1(w)]
+    while True:
+        sent = {(w["word"], w["reading"]) for w in go}
+        kept = [w for w in go if all(tuple(k) in sent for k in w.get("leans") or ())]
+        if len(kept) == len(go):
+            break
+        go = kept
+    ids = {id(w) for w in go}
+    return go, [w for w in words if id(w) not in ids]
+
+
+def _needs(word):
+    """What a waiting word waits for, as its pick said it (`pick`'s `needs`, kept in its `left` entry for
+    `level.relook`); {} for one whose pick didn't say (an older Surasura's): it gets the one look those get."""
+    return {"needs": word["needs"]} if "needs" in word else {}
+
+
 def _front(word):
     """The form a picked word's card is named by (its first name sent: `pick.card_front`), its word without one."""
     return (word.get("sent") or [word["word"]])[0]
@@ -2333,7 +2401,8 @@ def _own_lines(picked, which, unwatched=lambda w: False):
         if unwatched(w):
             picked.setdefault("left", []).append({"word": w["word"], "reading": w["reading"], "why": LEFT_WAITS})
         elif not_i1(w["own"]):      # CONNECT-IPLUS1: its own line holds another new word: it waits, never goes back
-            picked.setdefault("left", []).append({"word": w["word"], "reading": w["reading"], "why": LEFT_NOT_I1})
+            picked.setdefault("left", []).append({"word": w["word"], "reading": w["reading"], "why": LEFT_NOT_I1,
+                                                  **_needs(w["own"])})
         else:
             kept.append(w["own"])
     words[:] = kept
@@ -2470,9 +2539,10 @@ def _left_out(got, declined, outcomes, skipped, elsewhere=()):
             out.append({"word": key[0], "reading": key[1], "why": LEFT_WHY.get(outcome, LEFT_OTHER)})
     for w in got.get("not_offered") or ():
         if isinstance(w, dict) and w.get("reason") not in CARDED_REASONS and w.get("why"):
-            out.append({"word": w.get("word"), "reading": w.get("reading"), "why": w["why"]})
+            out.append({"word": w.get("word"), "reading": w.get("reading"), "why": w["why"], **_needs(w)})
     out.extend({"word": w["word"], "reading": w["reading"],
-                "why": w.get("why") or (LEFT_WAITS if w.get("waits") else LEFT_ELSEWHERE)} for w in elsewhere)
+                "why": w.get("why") or (LEFT_WAITS if w.get("waits") else LEFT_ELSEWHERE),
+                **_needs(w)} for w in elsewhere)
     return out
 
 
@@ -2872,6 +2942,7 @@ def _mine(steps, ledger, lang, job, record=True):
         batches = _read_back(steps, ledger, lang, job, picked)
         todo = [w for w in words if _outcome(ledger, jid, w) in UNSETTLED]
         todo = _carded_since_pick(steps, ledger, lang, job, todo)     # SWAP-KEEP dup-b: never a second card
+        todo = _chosen_since_pick(ledger, lang, job, picked, todo)    # ASK-MOVE-2: never another line than the one chosen
         if not todo:
             break
         if picked.get("online") and not _on_disk(picked.get("video") or ""):

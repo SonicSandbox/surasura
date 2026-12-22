@@ -333,6 +333,32 @@ def test_a_reload_in_list_opens_at_the_word_he_was_on(tmp_path):
     assert got["list"] and got["wi"] == 6 and got["top"] is not None and -1 <= got["top"] < got["h"] - 40, got
 
 
+@needs_edge
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_sentence_and_an_ask_kept_while_surasura_is_closed_are_still_there_after_a_reload(tmp_path, lang):
+    # ASK-MOVE-2: the page's queue is all that holds them until Surasura is open: lit again, waiting, on their own lines
+    from journey_page_edge import Edge
+    path = os.path.join(str(tmp_path), "kept.html")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(fx.assemble(fx.build(lang, 40)))
+    url = "file:///" + path.replace("\\", "/")
+    find = """const J = window.__J, two = []; for (let i = 0; i < J.page.count() && two.length < 2; i++) { if (J.page.ep(i).watched) continue; await J.loadEp(i);
+      (J.seq(i) || []).forEach((id, wi) => { const w = J.wordNow(id); if (two.length < 2 && !two.some((t) => t.w === w[0]) && !(w[6] & 8) && [0, 1].every((k) => w[9][k] && J.lineItem(J.srcOf(id, w[9][k][1])) != null)) two.push({ i, wi, w: w[0] }); }); }
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const look = async (t) => { await J.go(t.i, t.wi); await wait(60); return [...document.querySelectorAll("#stage .cm.ask")].map((c) => c.closest(".ln").dataset.li + " " + c.dataset.tip); };"""
+    with Edge() as e:
+        assert e.open(url, seconds=30), e.errors()
+        before = e.evaluate("(async () => {" + find + """ await J.go(two[0].i, two[0].wi); await wait(60);
+          document.querySelector('#stage .ln[data-li="1"] .tx').click(); await wait(60);
+          await J.go(two[1].i, two[1].wi); await wait(60); await J.pickLine(1); await wait(60); return [await look(two[0]), await look(two[1])]; })()""")
+        assert e.open(url, seconds=30), e.errors()
+        after = e.evaluate("(async () => {" + find + """ return [await look(two[0]), await look(two[1])]; })()""")
+        routes = e.evaluate("window.__J.QUEUE().map((q) => q.route)")
+        assert not e.errors(), e.errors()
+    assert after == before and routes == ["line/choose", "card/make"], (before, after, routes)
+    assert after[0][0].startswith("1 ☆ Your sentence") and after[1][0].startswith("1 ☆ Card asked"), after
+
+
 FINISH = """(async () => { const J = window.__J, H = J.page.head; let E = -1;
   for (let i = 0; i < J.page.count() && E < 0; i++) { const e = J.page.ep(i); if (!e.watched && e.new >= 3) E = i; }
   H.eps[E][6] = 95.6; H.eps[E][13] = %s; H.eps[E][12] = %s;

@@ -134,6 +134,60 @@ def unwait(store, language, ledger, listed, let_in):
     return queued
 
 
+def relook(store, language, ledger, listed, stamp, facts):
+    """PRESTUDY-MINE: the words left out for a reason that can end by itself (`ledger.LEFT_LOOKS`), looked at again once
+    it has — one `level` job an episode naming them (`BEST`, as `unwait`), whose pick judges them as any pick does, so a
+    card is still only ever i+1 and one a line. What each waits for is in its pick's `needs`, any one of them enough:
+    - a line's other new words, [word, reading, place] each — all of them learned (on the list or off it), gone from the
+      list, or placed above it with a card waiting (the pick's own rule, where the order promises it);
+    - a line (a text) another card was cut from — no card's any more;
+    - none said (left out by an older Surasura): looked at once; that pick says what it waits for from then on.
+    Never a word learned since, off the list or with a card waiting; never a watched episode, one out of the learning
+    order, one with an open job, or a list older than the order (`unwait`'s rules).
+
+    **Cost:** a look where nothing moved is one read of the ledger's meta: `stamp` (`verbs.relook_stamp`) is the list,
+    the known words, the last sync, the cards made and gone and the jobs ended, and only another one than the last
+    look's reads the picks. No subtitle is read here. A look that made no card moves nothing, so none repeats itself.
+    `facts()` ->
+    (learned(key), has_card(key), whether a card above comes first), asked only when a word waits; None: the known
+    words aren't read yet (the next Generate reads them), so this look decides nothing. `listed`: {key: its place}.
+    -> [item ids queued]."""
+    from app.connect.ledger import LEFT_LOOKS
+    if ledger.relooked(language) == stamp or store.journey_pending():
+        return []
+    found, waiting = {}, ledger.waiting_words(language, LEFT_LOOKS, needs=True)
+    if waiting:
+        now = facts()
+        if now is None:
+            return []
+        (learned, has_card, first), used = now, ledger.used_lines(language)
+
+        def met(key, word, reading, place):
+            other = (word, reading)
+            if other not in listed:
+                return bool(place) or learned(other)
+            return learned(other) or (first and listed[other] < listed[key] and has_card(other))
+
+        def again(key, needs):
+            try:
+                return needs is None or any(need not in used if isinstance(need, str) else all(
+                    met(key, *other) for other in need) for need in needs)
+            except TypeError:               # a record edited by hand: that word waits, never the others with it
+                return False
+
+        for item_id, words in waiting.items():
+            keys = [key for key, needs in words.items()
+                    if key in listed and not learned(key) and not has_card(key) and again(key, needs)]
+            if keys and wants(store.item(item_id)):
+                found[item_id] = keys
+    store_id = library.store_id(store) if found else None
+    with ledger.transaction():
+        queued = [item_id for item_id, keys in found.items() if ledger.queue_level(
+            language, item_id, keys, source=BEST, store_id=store_id) is not None]
+        ledger.record_relook(language, stamp)
+    return queued
+
+
 def _by_lemma(keys):
     """{lemma: {(word, reading), …}} of the list's keys (an episode's `file_words` are lemmas)."""
     out = {}

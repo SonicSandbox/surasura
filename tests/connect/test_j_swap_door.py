@@ -21,6 +21,7 @@ store are real; Anki is Tidy's fake.
 import contextlib
 import os
 import sqlite3
+import time
 
 import pytest
 
@@ -77,7 +78,7 @@ def _connects_card(ledger, lang, item, note=900):
 
 def _press(route, lang, word, line_id):
     return journey_door.routes(journey_door.App())[route]({"lang": lang, "word": word, "line_id": line_id,
-                                                           "at": 1})
+                                                           "at": int(time.time() * 1000)})
 
 
 def _refused(route, lang, word, line_id):

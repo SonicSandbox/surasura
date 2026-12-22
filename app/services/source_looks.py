@@ -67,6 +67,7 @@ import threading
 import time
 
 from app import no_subs, settings_manager, sources, tracks
+from app.services import window_idle
 from app.services.automation import Worker
 
 
@@ -216,14 +217,14 @@ class SourceLooks:
         self._make_watch = watch
         self._kind = kind
         self._quiet = sources.SETTLE_S + AGAIN_S if quiet is None else quiet   # a watch's look, after its last report
-        self._worker = Worker(f"window-sources-{language}")
-        self._tracks = Worker(f"window-tracks-{language}")   # Michi-ST: the waiting videos' tracks (`_ask_tracks`)
+        self._worker = Worker(f"window-sources-{language}", tier=window_idle.T2)
+        self._tracks = Worker(f"window-tracks-{language}", tier=window_idle.T2)   # Michi-ST: the waiting videos' tracks (`_ask_tracks`)
         self._tracking = False                        # a fill queued or running
         self._tracks_again = False                    # asked meanwhile: one more after it
-        self._hato = Worker(f"window-hato-{language}")       # Minato-SM: hato's runs (`_ask_hato`), never the tracks'
+        self._hato = Worker(f"window-hato-{language}", tier=window_idle.T2)       # Minato-SM: hato's runs (`_ask_hato`), never the tracks'
         # Kura-NA: the asks that read the store alone (`skippable`, `skip_refused`, `folders`) — never in line behind a
         # look, which may hang on a share that doesn't answer (its own store handle: one per thread)
-        self._asks = Worker(f"window-sources-asks-{language}")
+        self._asks = Worker(f"window-sources-asks-{language}", tier=window_idle.T2)
         self._finding = False                         # a hato run queued or running
         self._find_again = False                      # asked meanwhile: one more after it
         self._find_later = False                      # SUBS-ASK: a run that couldn't be (another's, an Undo's stop)

@@ -989,8 +989,9 @@ class PeekHost(QObject):
         finding: two clicks on a worker pool could race for the lock, a ✓ then its clear landing Known) — and
         `then(result or the error's words)` on the window's thread."""
         if self._writes is None:
+            from app.services import window_idle
             from app.services.automation import Worker
-            self._writes = Worker("word-card-marks")
+            self._writes = Worker("word-card-marks", tier=window_idle.T1)
         relay = self.relay
 
         def job():

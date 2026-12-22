@@ -1135,7 +1135,7 @@ function setAsks(list, seq) {                          // the record's asks -> t
   return words;
 }
 function putAsk(key, x) { ASKS.set(key, x); if (x.state === "made") MADE_W.add(x.word); drawPart("lines", x.word); ASK_WAIT = ASK_POLL_MS; watchAsks(); }
-function drawAsk(word) { drawPart("lines", word); drawPart("acts", word); }   // the marks, and ⇄ (dim on the card's own line)
+function drawAsk(word) { drawPart("lines", word); drawPick(word); }   // the marks, and ⇄ (dim on the card's own line)
 async function readSwaps() {                           // the asks alone (a press's read-back; the wait's look)
   const seq = ASK_SEQ, a = await doorCall("state", { since: sinceMs(), only: ["swaps"] }, 6000);
   if (a && a.ok && Array.isArray(a.swaps)) for (const w of setAsks(a.swaps, seq)) drawAsk(w);
@@ -1430,6 +1430,20 @@ function drawPart(part, word) {
 }
 const PART_T = document.createElement("template");
 const drawActs = (word) => drawPart("acts", word);
+/* ⇄ alone, in place (its dim and its hover, as `actsPart` writes them): ✓ and ⊘ beside it keep their nodes, so a line
+   chosen or an ask read back never drops the focus or the hover */
+function drawPick(word) {
+  for (const el of $("stage").querySelectorAll('[data-r="acts"]')) {
+    const card = el.closest(".lc"), id = card ? (seq(S.ep) || [])[Number(card.dataset.k)] : curWordId();
+    const w = id != null && wordNow(id), b = el.querySelector('[data-act="pick"]');
+    if (!w || !b || w[0] !== word) continue;
+    PART_T.innerHTML = actsPart(id, w);
+    const nu = PART_T.content.querySelector('[data-act="pick"]');
+    if (!nu) continue;
+    setCls(b, "dim", nu.classList.contains("dim"));
+    if (b.dataset.tip !== nu.dataset.tip) b.dataset.tip = nu.dataset.tip;
+  }
+}
 function meaningHtml(id, w) {
   if (!S.open.meaning) return "";
   const mean = blobNow("meanings"), yours = blobNow("yours");
@@ -2055,7 +2069,7 @@ function selLine(k) {                                   // the chosen line: two 
   S.line = Math.max(0, Math.min(shownLines(id, w).ks.length - 1, k));
   CHOSEN.set(id, S.line);
   for (const el of box.querySelectorAll(".lines > .ln")) setCls(el, "sel", Number(el.dataset.li) === S.line);
-  drawPart("acts", w[0]);                               // (⇄ dims on a line that can't be its card: `pickOff`)
+  drawPick(w[0]);                                       // (⇄ dims on a line that can't be its card: `pickOff`)
   $("stage").__h = null;
 }
 async function pickLine(k) {                            // ⇄ for a carded word (Swap) · Add now for one without (Connect)

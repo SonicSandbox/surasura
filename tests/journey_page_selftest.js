@@ -995,7 +995,9 @@
         const rest0 = ["reading", "acts"].map((part) => $(`#stage [data-r="${part}"]`)), lines0 = $('#stage [data-r="lines"]');
         let r = await press(() => J.readSwaps());
         // (a part replaced is written on its parent, the word: the rest of the word pane must be the same nodes)
-        budget(ok, "an ask's state read back (made)", r, ["word", "lines"]);
+        // (BOOK-LINE: ⇄ dims on the line its card holds now — its class and its hover, in place)
+        budget(ok, "an ask's state read back (made)", r, ["word", "lines", "acts"], { acts: 2 });
+        ok("…⇄ dims, its hover why: the card has this sentence", $('#stage [data-act="pick"]').classList.contains("dim") && /has this sentence/.test($('#stage [data-act="pick"]').dataset.tip), $('#stage [data-act="pick"]').dataset.tip);
         ok("…only the word's lines redrawn (the rest of the word pane is the same nodes)", !lines0.isConnected && rest0.every((el) => el && el.isConnected));
         ok("made: the line is its card's (On your card), no ask tag", !tag(0) && /On your card/.test(oc(0)) && ks.slice(1).every((_, p) => !/On your card/.test(oc(p + 1))), JSON.stringify(ks.map((_, p) => oc(p))));
         rec = [{ state: "waits", why: "No card yet: your library says it in one sentence only, the one on its card." }];

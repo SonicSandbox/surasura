@@ -91,8 +91,10 @@ _DIM = r"""(() => {
 # The page's next look at the record (its own read-back) -> ⇄ dim · its hover · the ★ on the chosen line
 _READ = r"""(async () => {
   const J = window.__J;
+  const known = document.querySelector('#stage [data-act="known"]');
   await J.readSwaps();
   const b = document.querySelector('[data-act="pick"]');
+  if (!known.isConnected) return "✓ was drawn again: its focus and hover are lost";
   return [b.classList.contains("dim"), b.dataset.tip, !!document.querySelector("#stage .ln.sel .cm:not(.pick)")];
 })()"""
 

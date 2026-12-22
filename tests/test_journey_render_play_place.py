@@ -78,6 +78,10 @@ def test_a_short_line_the_narrator_skipped_has_no_play_though_its_words_are_said
     shown = quote.format(line)
     book = _part(lang, tmp_path, [before, shown, after], [rain, shown, bell], [before, after])
     assert _played(lang, book, shown) is None
+    long = quote.format(line.rstrip("。") + more)
+    _write(book["text"], [before, long, after])
+    _srt(book["srts"][0], [rain, long, bell])
+    assert _played(lang, book, long) == (1, 1), "a longer line: by its words, as before"
 
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])
@@ -108,11 +112,16 @@ def test_a_line_whose_neighbours_arent_known_plays_nothing_when_short_and_as_bef
     shown, bare = quote.format(line), line.rstrip("。")
     book = _part(lang, tmp_path, [before, bare + more, after], [rain, bare, bell], [before, bare + more, after])
     assert _played(lang, book, bare) is None, "only the start of another sentence there"
+    tail = more.rstrip("。") + line
+    _write(book["text"], [before, tail, after])
+    _srt(book["srts"][1], [before, tail, after])
+    assert _played(lang, book, line) is None, "only its end"
     _write(book["text"], [before, shown, after])
     _srt(book["srts"][1], [before, shown, after])
     memo, read = {}, analyzer.extract_text
     with patch.object(analyzer, "extract_text", side_effect=PermissionError("held open")):
-        assert _played(lang, book, shown, memo) is None and _played(lang, book, before, memo) == (2, 0)
+        assert _played(lang, book, shown, memo) is None
+        assert _played(lang, book, before, memo) == (2, 0) and _played(lang, book, shown, memo) is None
     with patch.object(analyzer, "extract_text", side_effect=read) as again:
         assert _played(lang, book, shown, memo) == (2, 1) and again.call_count == 1
 

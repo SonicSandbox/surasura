@@ -1134,7 +1134,7 @@ def test_a_word_no_file_ever_said_opens_no_file_and_never_holds_up_the_others(tm
         patch.setattr(token_index, "HOLDING_FIRST", 1)
         assert sc.files_holding("ja", files, {adventure, nobody}, runs=[("静か", nobody[0])], most=1) == files[:1]
         assert len(opened) == 2, "8 files, read 1, 2, 4 … at a time: 冒険 has its file, so the third read isn't made"
-    assert sc.any_said("ja", {adventure, nobody}) and sc.any_said("ja", (), [("静か", "冒険")])
+    assert sc.any_said("ja", {adventure, nobody}) and sc.any_said("ja", (), [("冒険",)])
     assert not sc.any_said("ja", {nobody}, [("静か", nobody[0])]) and not sc.any_said("ja", ())
     store = token_index.open_store("ja")
     try:
@@ -1180,3 +1180,21 @@ def test_a_chinese_word_nobody_says_opens_no_file(tmp_path):
         assert store.said([market, ("图书馆", market[1])], [("夜市", "小吃"), ("夜市", "图书馆")]) == ([market], [("夜市", "小吃")])
     finally:
         store.close()
+
+
+def test_a_run_whose_words_never_stand_together_is_answered_without_listing_the_library(tmp_path, monkeypatch):
+    """静かに歩 (PICK-SLOW): each word is said, no sentence has them in a row. The few files holding them all are read
+    first: [] with the library never listed. Over RUN_LOOK such files, the pass answers, the same."""
+    from app.connect import sentences
+    _library(("第01話.txt", ["静かな夜だ。", "この冒険は長かった。"]), ("第02話.txt", ["彼は冒険が好きだ。", "静かな海だ。"]),
+             ("第03話.txt", ["猫が窓の外を見ている。"]))
+    sc.build("ja", str(tmp_path / "corpus.zip"), progress=lambda message: None)
+    listed = []
+    real = sc.library_files
+    monkeypatch.setattr(sc, "library_files", lambda language: listed.append(1) or real(language))
+    apart, night = ("静かな冒険", ""), ("静かな夜", "")
+    runs = {apart: ("静か", "だ", "冒険"), night: tuple(t[0] for _t, ts in _tokenized(["静かな夜"]) for t in ts)}
+    assert sentences.choose("ja", [apart], runs=runs) == {apart: []} and listed == []
+    assert [c.text for c in sentences.choose("ja", [apart, night], runs=runs)[night]] == ["静かな夜だ。"] and listed == [1]
+    monkeypatch.setattr(sc, "RUN_LOOK", 1)
+    assert sentences.choose("ja", [apart], runs=runs) == {apart: []} and listed == [1, 1]

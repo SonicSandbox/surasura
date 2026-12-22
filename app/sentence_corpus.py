@@ -35,6 +35,7 @@ PER_FILE = 2
 # top side only: no line is too short (SPEC § 4.6, `length_range`).
 LENGTH_LEEWAY = 5
 PROGRESS_EVERY = 100
+RUN_LOOK = 30               # `any_said` reads the sentences of a run's files when they are this few
 TERMS_PER_BANK = 10000       # what the installed dictionaries use; Yomitan reads any number of banks
 MAX_SPELLINGS = 3
 
@@ -750,14 +751,34 @@ def library_files(language):
 
 
 def any_said(language, wanted, runs=()):
-    """May any file of the library hold one of `wanted` ((lemma, reading)) or of `runs`? False: `files_holding` would
-    find none, whatever files it is handed — asked before the library is listed (`TokenStore.said`)."""
+    """May any file of the library hold a sentence for one of `wanted` ((lemma, reading)) or of `runs`? False: a pass
+    over whatever files (`files_holding`, then `collect`) would find none — asked before the library is listed. A word
+    no file ever said (`TokenStore.said`), or none holds now; a run whose words no one sentence has together, when the
+    files holding them all are few (RUN_LOOK) — more: True, unread, as the pass reads its first files anyway."""
     from app import token_index
     store = token_index.open_store(language)
     try:
-        return any(store.said(wanted, runs))
+        keys, runs = store.said(wanted, runs)
+        if store.counted(keys):
+            return True
+        if not keys and not runs:
+            return False
+        files = store.files()
+        return bool(keys and store.holding(files, keys=keys, most=1)) or any(
+            _stands(store, files, tuple(run)) for run in runs)
     finally:
         store.close()
+
+
+def _stands(store, files, run):
+    """Does the run of lemmas stand in a sentence of `files`, as `collect` finds one (`_phrases_in`)? True, unread, for a
+    single word a file holds and for a run whose words more than RUN_LOOK files hold."""
+    held = store.holding(files, runs=[run], most=RUN_LOOK + 1)
+    if len(run) == 1 or len(held) > RUN_LOOK:
+        return bool(held)
+    starts = {run[0]: [("", run)]}
+    return any(True for path in held for text, tokens in store.file_tokens(path)
+               for _found in _phrases_in(tokens, starts, text))
 
 
 def files_holding(language, files, wanted, runs=(), most=None):

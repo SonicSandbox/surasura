@@ -559,3 +559,114 @@ def test_a_squeezed_bar_or_channel_paints_nothing_and_never_divides_by_zero(qapp
     chan.set_channel(0.7, True, 71, "雨音の町", None)
     chan.resize(8, chan.height())
     chan.grab()
+
+
+# --- STATS-LAG: the section's background reads never hold the window's thread ------------------------------------- #
+def _open_jlpt(main):
+    main.show_tab("stats")
+    page = main.stats_page
+    assert wait_until(lambda: page.figures is not None and page.figures.get("jlpt"), 15)
+    page.open_section("jlpt")
+    section = page.sections["jlpt"]
+    assert wait_until(lambda: section.detail is not None and section.grid.cells, 10)
+    _settle(page)
+    return section
+
+
+@pytest.mark.parametrize("window_process", [True, False])
+def test_the_sections_reads_run_with_the_collector_paused_in_the_windows_process(main, library, monkeypatch,
+                                                                                 window_process):
+    # Why: the panel's first read, begun by a pointer left on the grid, set off a full collection that held Python's
+    # lock through the level switch beside it (43 ms on two cores, 9 frames dropped): the window's process reads with
+    # the collector paused, as its library does; a test's or a tool's window leaves the collector alone
+    import gc
+    from app.connect import sentences
+    from app.qt import stats_jlpt
+    from app.services import library_reader
+    section = _open_jlpt(main)
+    monkeypatch.setattr(library_reader, "_THAWED", [False])
+    monkeypatch.setattr(library_reader, "_PAUSES", [0])
+    monkeypatch.setattr(main.services, "library", type("Library", (), {"freeze_gc": window_process})())
+    seen, frozen = {}, []
+    real_look, real_detail = jlpt_words.look, stats_jlpt._detail
+    monkeypatch.setattr(gc, "freeze", lambda: frozen.append(True))      # (this process's own cycles stay collectable)
+    monkeypatch.setattr(jlpt_words, "look", lambda *a: seen.setdefault("look", gc.isenabled()) and None
+                        or real_look(*a))
+    monkeypatch.setattr(stats_jlpt, "_detail", lambda *a: seen.setdefault("detail", gc.isenabled()) and None
+                        or real_detail(*a))
+    cell = section.grid.cells[0]
+    section.grid.rested.emit(cell)
+    assert wait_until(lambda: cell.key in section.looks, 10), "the panel's word is read all the same"
+    before, asked = section.detail, []
+    monkeypatch.setattr(sentences, "known_since", lambda language: asked.append(language) or set())
+    section.load()
+    assert wait_until(lambda: section.detail is not before, 10)
+    assert asked == ["ja"], "the marks the picker asks at every word are read with the section, never at a rest"
+    assert seen == {"look": not window_process, "detail": not window_process}
+    assert len(frozen) == (2 if window_process else 0), "what each read kept is out of the collector's sight"
+    assert gc.isenabled() and library_reader._PAUSES[0] == 0, "the collector on again after"
+
+
+def test_a_read_the_section_moved_on_from_is_never_made(main, library, monkeypatch):
+    # Why: a pointer resting along a row, or two reads of the page landing together, queued every read behind the
+    # last one's: each took its turns at Python's lock while the learner picked another level
+    from app.qt import bridge, stats_jlpt
+    section = _open_jlpt(main)
+    queued, looked, read = [], [], []
+    monkeypatch.setattr(bridge, "run_in_worker", lambda fn, *args, then=None, failed=None: queued.append(
+        lambda: then(fn(*args))))
+    monkeypatch.setattr(jlpt_words, "look", lambda _language, key, *_a: looked.append(key)
+                        or jlpt_words.Look("meaning of " + key[0], []))
+    monkeypatch.setattr(jlpt, "read", lambda *a, **k: read.append(a))
+    first, second = section.grid.cells[:2]
+    section.grid.rested.emit(first)
+    section.grid.rested.emit(second)                      # (the pool busy: neither has begun)
+    while queued:
+        queued.pop(0)()
+    assert looked == [second.key] and section.panel.look.meaning == "meaning of " + second.key[0]
+    assert first.key not in section.looks, "never read, so never kept"
+    section.grid.rested.emit(first)                       # back on it: read then, as any word
+    while queued:
+        queued.pop(0)()
+    assert looked == [second.key, first.key] and section.panel.look.meaning == "meaning of " + first.key[0]
+    section.load()
+    section.load()
+    while queued:
+        queued.pop(0)()
+    assert len(read) == 1, "two reads asked together: the newest alone reads"
+
+
+def test_the_last_generates_map_and_file_names_are_read_once_a_generate(tmp_path, monkeypatch):
+    # Why: each open of the section, and each read of the page under it, parsed the whole library map again (3 MB at
+    # 2,000 files, in one call that holds Python's lock) and named every file's show again
+    import json
+    import os
+    from app import anki_match, word_list
+    results = tmp_path / "results"
+    results.mkdir()
+    path = results / "library_frequency.json"
+
+    def generate(place, language="ja"):
+        words = {"買う|カウ": [3, 0, 0, 3, place, 9, "買う"], "カメラ|カメラ": [2, 0, 0, 2, 0, 4, "カメラ"]}
+        path.write_text(json.dumps({"settings": {"language": language}, "words": words}, ensure_ascii=False),
+                        encoding="utf-8")
+        clear = jlpt.ClearLines()
+        clear.file("", f"HighPriority/夜市の味/{place:02d}.srt", place, 4, [0, 1], [1])
+        clear.write(str(results / jlpt.CLEAR_FILE))
+        os.utime(path, ns=(place * 10 ** 9, place * 10 ** 9))
+        os.utime(results / jlpt.CLEAR_FILE, ns=(place * 10 ** 9, place * 10 ** 9))
+    monkeypatch.setattr(word_list, "library_path", lambda: str(path))
+    monkeypatch.setattr(jlpt, "_FIRST", {}, raising=False)
+    monkeypatch.setattr(jlpt_words, "_SHOWS", {}, raising=False)
+    parsed, real = [], anki_match._library_words
+    monkeypatch.setattr(anki_match, "_library_words", lambda *a: parsed.append(a) or real(*a))
+    assert jlpt.first_files("ja") == {} and jlpt_words.place_shows(str(results)) == {}, "before a Generate"
+    generate(7)
+    for _ in range(3):
+        assert jlpt.first_files("ja") == {("買う", "カウ"): 7, ("カメラ", "カメラ"): 0}
+        assert jlpt_words.place_shows(str(results)) == {7: "夜市の味"}
+    assert len(parsed) == 2, "once before the Generate (nothing kept), once after it"
+    generate(8)
+    assert jlpt.first_files("ja")[("買う", "カウ")] == 8 and jlpt_words.place_shows(str(results)) == {8: "夜市の味"}
+    generate(9, "zh")
+    assert jlpt.first_files("ja") == {}, "another language's map holds none of its words"

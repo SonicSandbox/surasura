@@ -136,12 +136,15 @@ def look(language, key, spelling, with_lines=True, settings=None):
     return Look(found, got)
 
 
-def warm():
+def warm(language):
     """(A worker: the section's read, `stats_jlpt._detail`.) The modules the panel's read needs, imported before the
     first rest: an import holds the interpreter's lock through each module it loads, so one made at a rest held the
-    window's thread past a frame (STATS-BUILD s4, lib2k on two cores). Imported once a process: then nothing."""
+    window's thread past a frame (STATS-BUILD s4, lib2k on two cores). Imported once a process: then nothing. And the
+    words marked since the last Generate, which the picker asks at every word and keeps until a file moves: the whole
+    KnownWord.json parsed in one call that holds the lock too (STATS-LAG)."""
     from app import journey_render, own_dicts, static_html_generator  # noqa: F401
-    from app.connect import sentences  # noqa: F401
+    from app.connect import sentences
+    sentences.known_since(language)
 
 
 def ask_card(language, lemma, reading, settings):
@@ -188,11 +191,22 @@ def show_of(row):
     return os.path.splitext(parts[-1])[0]
 
 
+_SHOWS = {}                 # "last" -> (the clear lines' file's stamp, `place_shows`' answer)
+
+
 def place_shows(results_dir):
     """(A worker.) {study place: its show} for the last Japanese Generate's counted files (`jlpt.clear_places`: the
-    clear lines' head only), {} before one."""
-    from app import jlpt
-    return {place: show_of(row) for place, row in jlpt.clear_places(results_dir).items()}
+    clear lines' head only), {} before one. Each file's name is read once a Generate (kept by the file's stamp, never
+    an empty answer): read it, never change it."""
+    from app import jlpt, word_list
+    stamp = word_list._stamp(os.path.join(results_dir, jlpt.CLEAR_FILE))
+    held = _SHOWS.get("last")
+    if held is not None and held[0] == stamp:
+        return held[1]
+    out = {place: show_of(row) for place, row in jlpt.clear_places(results_dir).items()}
+    if out:
+        _SHOWS["last"] = (stamp, out)
+    return out
 
 
 def groups(cells, shows, first=GROUPS):

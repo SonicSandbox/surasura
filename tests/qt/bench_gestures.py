@@ -14,7 +14,8 @@ count budgets). A timed run goes through `locks/with-lock.sh timed --book <N>m â
 - `settings-search`: a six-letter word typed into Settings' search key by key (150 ms apart), then taken back;
 - `stats-open` / `stats-scroll` / `stats-switch`: each Stats section opened from the board, scrolled to its end by
   the wheel and back, then the rail's next section picked with one open; `jlpt-hover`: the pointer across JLPT's
-  word grid at 60 Hz;
+  word grid at 60 Hz; `jlpt-level`: each level picked in turn; `jlpt-rest`: the pointer at rest on five of its words
+  (the panel beside the grid reads each);
 - `current-scroll` / `finished-scroll`: each list turned by the wheel to its end and back.
 
 **The conditions:** `--scales` (each its own child at true scale, `QT_SCALE_FACTOR` over this desktop's own); `--laptop`
@@ -62,7 +63,7 @@ APP_DIRS = (os.sep + "app" + os.sep, os.sep + "modules" + os.sep)
 MOMENTS_OF = {"tabs": ("tab-current", "tab-finished", "tab-stats", "tab-needs", "tab-settings"),
               "settings-scroll": ("settings-scroll",), "settings-search": ("settings-search-key", "settings-search-back"),
               "stats": ("stats-open", "stats-scroll", "stats-switch", "jlpt-hover", "jlpt-level", "jlpt-more",
-                        "jlpt-hover-big", "jlpt-scroll-big", "jlpt-grammar", "jlpt-words"),
+                        "jlpt-hover-big", "jlpt-scroll-big", "jlpt-rest", "jlpt-grammar", "jlpt-words"),
               "current-scroll": ("current-scroll",), "finished-scroll": ("finished-scroll",)}
 MOMENTS = ("idle", "idle-late") + tuple(m for g in GESTURES for m in MOMENTS_OF[g])   # every name a budget may hold
 BUDGET_SCALE = 150                              # the budgets' condition: 150 %, --laptop, no job (gesture_budgets.json)
@@ -535,6 +536,23 @@ def main_child(a):
         meter.end()
         yield 200
 
+    def jlpt_rest(page):
+        """The pointer at rest on five words, 700 ms each: the rest timer, the panel's one read on a worker, its paint."""
+        from app.qt import stats_jlpt
+        grid = next((g for g in page.findChildren(stats_jlpt.WordGrid) if g.isVisible()), None)
+        items = getattr(grid, "items", None)
+        if not items:
+            result["skipped"].append("jlpt-rest: no word shown")
+            return
+        page.scroll.ensureWidgetVisible(grid, 0, 0)
+        yield 200
+        for k in range(5):
+            spot = items[min(len(items) - 1, k * 7)][0].center()
+            meter.begin("jlpt-rest")
+            move(grid, spot.x(), spot.y())
+            yield 700
+            meter.end()
+
     def jlpt_redraws(page):
         jl = page.sections.get("jlpt")
         levels = [lv[0] for lv in (getattr(jl, "levels", None) or ()) if lv] if jl is not None else []
@@ -557,6 +575,7 @@ def main_child(a):
                 meter.end()
             yield from jlpt_hover(page, "jlpt-hover-big")
             yield from scroll_through(page.scroll, "jlpt-scroll-big")
+        yield from jlpt_rest(page)
         if hasattr(jl, "set_view"):
             for view in ("grammar", "words"):
                 meter.begin(f"jlpt-{view}")

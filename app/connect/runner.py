@@ -79,7 +79,7 @@ from types import SimpleNamespace
 from app import locks, path_utils, youtube_hold
 from app.connect import anki_miner, browser, fit_check, inbox, level, stopping
 from app.connect.lineup import SPEECH_ASK, SPEECH_FAILED     # Stage B: the speech model's question
-from app.connect.ledger import (ASKED, BEFORE_MINING, FINISHED, IN_FLIGHT, LEVEL, OPEN, PREPARE_KINDS, SHOW,
+from app.connect.ledger import (ASKED, BEFORE_MINING, FINISHED, IN_FLIGHT, LEFT_TOP, LEVEL, OPEN, PREPARE_KINDS, SHOW,
                                 STOPPED_REASON, SWAP, Ledger)
 
 log = logging.getLogger("surasura-cli")
@@ -1510,7 +1510,7 @@ def _job(steps, ledger, lang, job, store_now, line, out, only_marked=False):
     current = getattr(steps, "in_current", None) if job.get("kind") == SHOW and not job.get("asked_at") else None
     if droppable and item_id not in line and not inbox.keeps(job, current=current(lang, item_id) if current else None):
         # an ask, a level raise beyond the line (P4.1), a show's earlier part while in Current (Michi-EO)
-        ledger.set_state(jid, "dropped", reason="left the top 20")
+        ledger.set_state(jid, "dropped", reason=LEFT_TOP)
         out["dropped"].append(item_id)
         return
     if (droppable and job.get("kind") != ASKED and not job.get("asked_at")

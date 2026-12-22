@@ -949,6 +949,7 @@ NOT_SHOWN.update({
     "journey_settle_s": "settings.json only (S2): how long the journey waits for a quiet moment before Anki syncs",
     "journey_settle_battery_s": "settings.json only (S2): the same wait on battery",
     "junban_chunk_size": "settings.json only (S2): how many cards Junban moves at once",
+    "junban_sentence_pitch": "settings.json only until its row is built: *the word · every word*, under the Pitch chip",
 })
 
 

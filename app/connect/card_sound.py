@@ -75,6 +75,7 @@ class Anki(sa.AnkiConnectNotes):
         WRITER_WAIT_S at most, never for an update waiting to install."""
         from app import anki_connect, locks
         until = time.monotonic() + WRITER_WAIT_S
+        said = False
         while True:
             try:
                 return super().writer(verb)
@@ -82,7 +83,9 @@ class Anki(sa.AnkiConnectNotes):
                 if self.stop is None or (e.holder or {}).get("verb") == "an update" or time.monotonic() >= until \
                         or self.stop():
                     raise
-                log.info("Card sound waits: %s", anki_connect.busy_message(e))
+                if not said:
+                    log.info("Card sound waits: %s", anki_connect.busy_message(e))
+                said = True
 
     def find(self, query):
         from app import anki_connect
@@ -930,12 +933,16 @@ def auto(settings, language, ledger, steps=None, should_stop=None, ai_hold=None,
                        marks=fields.marks(mapping), ledger_path=ledger_path)
         kinds = done.pop("kinds", None) or {}
         _note_why(ledger, language, done)
-        if swapped and "ai_report" in done:         # (run through: one with sound now, or gone, leaves the list)
-            silent = set(candidates(anki, mapping.deck, (mapping.fields or {}).get("audio")))
+        report = done.get("ai_report") or {}
+        unheard = {int(n) for n in report.get("unheard") or ()}
+        if swapped and "ai_report" in done:         # (run through: the list keeps those still waiting for the voice, or
+            silent = set(candidates(anki, mapping.deck, (mapping.fields or {}).get("audio")))   # stopped before their
+            refused = set() if report.get("stopped") else unheard       # turn; one refused, or whose line can't be cut,
+            left = {n for n, why in done["not_cut"].items() if why == STOPPED} | {      # is never tried at every pass)
+                n for n, kind in kinds.items() if kind == AI and n not in refused}
             _put_meta(ledger, SWAPPED + language,
-                      [n for n in _meta_json(ledger, SWAPPED + language, []) if n in silent or n not in swapped])
+                      [n for n in _meta_json(ledger, SWAPPED + language, []) if n in silent & left or n not in swapped])
         _recount_quietly(anki, ledger, language, mapping, steps or runner.Steps(settings), ledger_path, known=kinds)
-        unheard = {int(n) for n in ((done.get("ai_report") or {}).get("unheard") or ())}
         if unheard:
             _put_meta(ledger, TRIED + language, {"day": _today(), "notes": sorted(tried | unheard)})
         looked = set(new) - {n for n, why in (done.get("not_cut") or {}).items() if why == STOPPED}

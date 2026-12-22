@@ -168,6 +168,27 @@ def test_an_ask_from_before_the_damage_looks_for_its_card_first(tmp_path, monkey
         assert swap._rows(ledger, "1 = 1")[0]["state"] == state
 
 
+@pytest.mark.parametrize("old, notes, state, why", [
+    (900, {1_798_000_000_000: "気配"}, "made", None),       # beside its old card: a swap's own card
+    (None, {1_798_000_000_000: "気配"}, "made", swap.CARDED),       # it may be its episode's own card: Undo refuses
+    (1_798_000_000_000, {1_798_000_000_000: "気配"}, "asked", None)])       # the card it replaces is never its new one
+def test_undo_can_only_delete_a_card_that_is_surely_the_swaps(monkeypatch, old, notes, state, why):
+    monkeypatch.setattr(swap.tidy, "card_word_of", lambda settings, language: lambda info: info["word"])
+    with Ledger() as ledger:
+        swap.ensure(ledger)
+        ledger.conn.execute("INSERT INTO swaps (language, word, old_note, by, state, at, updated_at) VALUES ('ja', '気配', ?, "
+                            "'journey', 'asked', '2026-12-20T10:00:00Z', '2026-12-20T10:00:00Z')", (old,))
+    _smash("jobs")
+    ledger_aside.heal(["ja"])
+    with Ledger() as ledger:
+        swap._made_before(ledger, "ja", swap._rows(ledger, "1 = 1")[0], _Anki(notes), {"made": 0})
+        row = swap._rows(ledger, "1 = 1")[0]
+        assert (row["state"], row["kind_why"]) == (state, why)
+        if why:
+            with pytest.raises(swap.tidy.Refused):
+                swap.undo(None, ledger, "ja", row["id"])
+
+
 @pytest.mark.parametrize("lang", ["ja", "zh"])
 def test_the_jobs_lost_what_stood_in_line_is_asked_about_never_queued(lang):
     c.library(lang)
@@ -460,9 +481,11 @@ def test_a_flags_ask_read_again_from_the_queue_looks_for_the_card_it_may_have_ma
     ledger_aside.heal(["ja"])
     monkeypatch.setattr(swap, "choose_line", lambda *a, **k: pytest.fail("no second card's line is looked for"))
     with Ledger() as ledger:
-        swap.look(None, ledger, "ja", store_id="s1", anki=_Anki({1_798_000_000_000: "気配"}), files=5)
+        ledger.conn.execute("UPDATE meta SET value = '\"2026-12-21T00:00:00Z\"' WHERE key = 'aside_at'")
+        made = 1_797_800_000_000                            # (2026-12-20, after the flag, before the damage)
+        swap.look(None, ledger, "ja", store_id="s1", anki=_Anki({made: "気配"}), files=5)
         row = swap._rows(ledger, "1 = 1")[0]
-        assert (row["state"], row["new_note"], row["ref"]) == ("made", 1_798_000_000_000, entry["id"])
+        assert (row["state"], row["new_note"], row["ref"]) == ("made", made, entry["id"])
         assert ledger.jobs("ja") == []
     assert [e["state"] for e in swap_queue.load("ja")] == ["made"]
 

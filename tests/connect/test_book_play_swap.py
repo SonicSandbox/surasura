@@ -278,6 +278,30 @@ def test_a_book_ask_looked_at_while_the_store_is_busy_waits_for_the_next_look(tm
     assert (row["state"], row["item_id"], row["line"]) == (swap.QUEUED, item, line), row
 
 
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_book_file_held_open_just_now_is_busy_never_a_line_gone_or_another_line(tmp_path, ledger, language, opened,
+                                                                                  monkeypatch):
+    # why: review — the press now reads the book's own file; one held by another program (a scan, a sync) was answered
+    # *it has no time in its file*, and at Swap's look the ask went to the picker for another line
+    from app import analyzer
+    book, item = _ready(language, tmp_path)
+    line, real = book["lines"][5], analyzer.extract_text
+    body = {"word": _word(line), "line_id": "p1a2b3c4d", "item": item, "line": line, "at": 1}
+
+    def held(*args, **kwargs):
+        raise PermissionError(13, "The process cannot access the file")
+    monkeypatch.setattr(analyzer, "extract_text", held)
+    got = _post(opened, "swap/queue", language, body)
+    assert (got.get("kind"), got.get("error")) == ("busy", door_routes.BUSY), got
+    assert not _asked(ledger)
+    monkeypatch.setattr(analyzer, "extract_text", real)
+    assert _post(opened, "swap/queue", language, body).get("queued") is True
+    monkeypatch.setattr(analyzer, "extract_text", held)
+    monkeypatch.setattr(swap, "choose_line", lambda *a, **k: pytest.fail("the picker was asked"))
+    swap.look(runner.Steps(_settings()), ledger, language, anki=Anki(), files=5)
+    assert [r["state"] for r in _asked(ledger)] == [swap.ASKED]
+
+
 def test_send_report_shows_a_book_asks_line_as_its_new_sentence_only_once_picked():
     # why: review (state 1) — a book line's ask holds its text from the ask on; Send report's *new* sentence is the
     # picked line's, as for every swap (a waiting ask shows none), never a card not made

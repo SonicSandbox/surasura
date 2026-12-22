@@ -359,8 +359,8 @@ def book_line(steps, language, item_id, text):
     the line; BOOK_GONE when it doesn't now; None when the item isn't a book's (a subtitle's line: its time finds it)
     or is gone. Never a look at its audiobook (BOOK-LINE): none, one not lined up yet or one that doesn't say the line
     makes a card all the same, as Connect's own job on the part does — what its sound is cut from is the job's
-    question. One store read, then the part's own text; a busy store raises `runner.Wait`, as the line's every store
-    read does."""
+    question. One store read, then the part's own text; a busy store, or the part's file held open by another program,
+    raises `runner.Wait`, as the line's every store read does."""
     from app.connect import library, runner
     with runner._held():
         with steps._open(language) as store:
@@ -368,7 +368,11 @@ def book_line(steps, language, item_id, text):
             if item is None or library.waits_for(item) != "books":
                 return None
         path = steps.subtitle(language, {"id": 0, "item_id": item_id})
-    line = _written(path, language, text) if path and os.path.isfile(path) else None
+    try:
+        line = _written(path, language, text) if path and os.path.isfile(path) else None
+    except OSError as e:                        # (its file held open just now: no line gone, never another line)
+        log.info("Swap: a book's file couldn't be read just now (%r)", e)
+        raise runner.Wait(runner.LIBRARY_BUSY) from None
     return (item_id, line) if line else BOOK_GONE
 
 

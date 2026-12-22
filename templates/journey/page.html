@@ -1348,9 +1348,9 @@ function shownLines(id, w) {
   for (let k = 0; k < all && ks.length < n; k++) if (!(hid && k === m)) ks.push(k);
   return { ks, meet: off ? -1 : m, hid };
 }
-function lineK() {                                      // the chosen line (S.line: its place among those shown), as the word's own number
-  const id = curWordId(), w = id != null && wordNow(id), ks = w ? shownLines(id, w).ks : [];
-  return ks[S.line] ?? ks[0] ?? 0;
+function lineK(id = curWordId()) {                      // the chosen line (S.line: its place among those shown; another card's in List: CHOSEN), as the word's own number
+  const w = id != null && wordNow(id), ks = w ? shownLines(id, w).ks : [];
+  return ks[id === curWordId() ? S.line : Math.min(CHOSEN.get(id) ?? 0, ks.length - 1)] ?? ks[0] ?? 0;
 }
 /* A chosen line is its word's own (JOURNEY-FIX, PROVISIONAL): CHOSEN keeps each word's (its place among the lines
    shown, this page only, never saved), so a word left and come back to keeps the line you chose, and in List each card
@@ -1368,18 +1368,18 @@ function readingPart(w) {
 }
 /* BOOK-LINE: why the chosen line can't be this word's card, known here before the door says it ("" when it can): no
    library file holds it, or it is the card's own line. The button dims and says why; the door still answers a press. */
-function pickOff(w) {
-  const id = curWordId(), now = id != null && wordNow(id), k = lineK(), ln = now && now[0] === w[0] && now[9][k];
+function pickOff(id, w) {
+  const k = lineK(id), ln = w[9][k];
   if (!ln) return "";
   const src = srcOf(id, ln[1]);
   if (lineItem(src) == null) return "This sentence's file isn't in your library: pick another one";
   return onCard(w, k, lineId(ln, src)) ? "Its card has this sentence: pick another one" : "";
 }
-function actsPart(w) {
+function actsPart(id, w) {
   const m = MARK.get(w[0]) || "", mw = shownWait(MWAIT.get(w[0]));
   const b = (a, label, tipOn, tipOff) => `<button class="btn ${m === a ? "lit " + a + " " + mw : ""}" data-act="${a}" data-tip="${m === a ? tipOn : tipOff}${kt(a)}${m === a && mw === "queued" ? "\n" + waitWord() : ""}">${label} <span class="kc">${esc(keyOf(a))}</span></button>`;
   const route = (w[6] & 8) ? "swap/queue" : "card/make";
-  const off = pickOff(w);
+  const off = pickOff(id, w);
   const pick = SWAP_SHOWN && built(route) ? `<button class="btn${off ? " dim" : ""}" data-act="pick" data-tip="${off ? "⇄ " + off : (w[6] & 8) ? "⇄ Make its card from the chosen sentence instead" : "Add now: make its card from the chosen sentence"}${kt("pick")}">⇄ <span class="kc">${esc(keyOf("pick"))}</span></button>` : "";
   const look = lookOn() ? `<a class="ib" href="https://nadeshiko.co/en/search/${encodeURIComponent(w[0])}${lookQuery()}" target="_blank" rel="noopener noreferrer" aria-label="Look the word up" data-tip="⌕ Look it up in your browser${kt("lookup")}">⌕</a>` : "";
   return `<div class="actw" data-r="acts" data-w="${esc(w[0])}"><div class="acts">${b("known", "✓ Known", "Known: press again to clear it", "Known: off your list")}${b("ignore", "⊘ Ignore", "Ignored: press again to clear it", "Ignore: never study it")}${pick}</div>${look}</div>`;
@@ -1404,7 +1404,7 @@ function wordHtml(id, w, list) {
   const s = seq(S.ep) || [];
   const head = list ? "" : `<div class="meta">Word ${S.wi + 1} of ${s.length} <span class="ml" data-tip="${esc(epTitle(S.ep))}">${kindIcon(EPS[S.ep][5], gemOf(S.ep))} ${esc(epTitle(S.ep))}</span>${navHtml()}</div>`;
   return `${head}<div class="wrow"><span class="w jp" lang="${LANG}">${esc(w[1] || w[0])}</span>${newHtml(S.ep, id)}${marksHtml(w[6])}<span class="ah" data-tip="Its count in this episode and the next two">×${w[7]}</span>${ankiHtml(w[6])}${helpsHtml(w)}</div>
-${readingPart(w)}${actsPart(w)}
+${readingPart(w)}${actsPart(id, w)}
 ${linesPart(id, w, list)}`;
 }
 /* FIX-PRESTUDY (the bug): the ● was drawn only on the rail's row, and the step onto the word cleared it in the same draw —
@@ -1420,7 +1420,7 @@ function drawPart(part, word) {
     const card = el.closest(".lc"), id = card ? (seq(S.ep) || [])[Number(card.dataset.k)] : curWordId();
     const w = id != null && wordNow(id);
     if (!w || (word != null && w[0] !== word)) continue;
-    const html = part === "reading" ? readingPart(w) : part === "acts" ? actsPart(w) : linesPart(id, w, !!card);
+    const html = part === "reading" ? readingPart(w) : part === "acts" ? actsPart(id, w) : linesPart(id, w, !!card);
     // compared as nodes: `esc` writes ' as &#39;, which outerHTML never gives back, so a string compare redrew a part
     // with an apostrophe in it at every press
     PART_T.innerHTML = html;

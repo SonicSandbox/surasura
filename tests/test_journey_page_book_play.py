@@ -49,7 +49,7 @@ _GO = r"""(async (target) => {
       J.go(i, wi);
       const p = J.shownLines(id, w).ks.indexOf(k);
       J.selLine(p);
-      return { id, k, p, word: w[0] };
+      return { id, k, p, wi, word: w[0] };
     }
   }
   return null;
@@ -95,6 +95,14 @@ _READ = r"""(async () => {
   const b = document.querySelector('[data-act="pick"]');
   return [b.classList.contains("dim"), b.dataset.tip, !!document.querySelector("#stage .ln.sel .cm:not(.pick)")];
 })()"""
+
+# List, the word before the shown one made the shown one -> the first card's ⇄ dim, as it was in the word view
+_LIST = r"""((wi) => {
+  const J = window.__J;
+  J.S.wi = wi ? 0 : 1; J.toggleList();
+  const b = document.querySelector(`#stage .lc[data-k="${wi}"] [data-act="pick"]`);
+  return b && b.classList.contains("dim");
+})(%d)"""
 
 # ⇄ pressed (the actions' button, as a click) -> the toast it ends with
 _PICK = r"""(async () => {
@@ -170,6 +178,7 @@ def test_a_learner_plays_a_book_line_from_its_chapter_then_asks_its_card_from_it
         row = swap._rows(ledger, "line = ?", (unsaid,))[0]
         swap._set(ledger, row["id"], state=swap.MADE, new_note=1, item_id=jr_item(language, book))
         made = e.evaluate(_READ)
+        listed = e.evaluate(_LIST % gone["wi"])
         errs = e.errors()
     assert not errs, errs
     # a line of a file the library doesn't hold can't be a card: ⇄ says so before the press, and is back after
@@ -177,6 +186,7 @@ def test_a_learner_plays_a_book_line_from_its_chapter_then_asks_its_card_from_it
     # its card made from the line while the page is open: the same look as a card's own line has after a Generate
     assert waiting[0] is False and waiting[2] is False, waiting
     assert made[0] is True and "has this sentence" in made[1] and made[2] is True, made
+    assert listed is True, "in List the word's card says it too, another word the shown one"
     chapter = gen.pathlib.Path(book["files"][1]).as_uri()
     assert played["src"] == chapter, (played, chapter)
     start, _end = _cue(book["srts"][1], said)

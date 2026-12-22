@@ -120,6 +120,8 @@ class LoopAnki:
                     hit = card["flag"] == int(value)
                 elif key == "edited":
                     hit = False                     # no card was edited
+                elif key == "nid":
+                    hit = card["note"] in {int(n) for n in value.split(",")}
                 else:
                     raise AssertionError(f"a term this stand-in doesn't know: {term}")
                 ok = ok and (hit != neg)
@@ -170,6 +172,12 @@ def _ignored(language):
 
 def _waiting(language):
     return [(s["word"], s["card"]) for s in swap_queue.waiting(language)]
+
+
+def _in_place(on):
+    path = get_settings_path()
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"connect_enabled": True, "swap_in_place": on, "swap_in_place_chosen": True}, f)
 
 
 def _baseline(language):
@@ -259,7 +267,9 @@ def test_a_word_the_plain_sync_counted_known_is_moved_when_its_card_is_flagged(a
     assert (word in _ignored(language)) == (flag == RED)
     assert (_waiting(language) == [(word, 1)]) == (flag == GREEN)
     _sync(language, full=True)                                         # a full read of every studied card
-    assert _known(language) == {other}
+    # red: never known again from that card; green: its swap waits on the studied card, rewritten in place, so the
+    # word is known again (the user, 2026-12-21: 離れ — no new word)
+    assert _known(language) == ({other} if flag == RED else {word, other})
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])
@@ -444,7 +454,7 @@ def test_a_word_left_still_learning_by_an_earlier_taken_back_swap_is_known_again
     assert word in _known("ja") and word not in word_marks.learning("ja")
 
 
-def test_a_taken_back_word_flagged_green_again_stays_still_learning_with_its_new_swap(anki):
+def test_a_taken_back_word_flagged_green_again_is_known_while_its_new_swap_waits(anki):
     word, *_ = WORDS["ja"]
     anki.add(1, word)
     _sync("ja")
@@ -454,8 +464,8 @@ def test_a_taken_back_word_flagged_green_again_stays_still_learning_with_its_new
     _sync("ja")
     anki.set(1, suspended=True, flag=GREEN)                            # wanted after all
     _sync("ja")
-    _sync("ja")                                                        # and at the next sync too (its newest swap
-    assert word not in _known("ja") and word in word_marks.learning("ja") and _waiting("ja") == [(word, 1)]  # waits)
+    _sync("ja")                                                        # (2026-12-21: its swap waits on the
+    assert word in _known("ja") and _waiting("ja") == [(word, 1)]      # studied card: known, as 離れ)
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])
@@ -478,7 +488,9 @@ def test_a_still_learning_set_by_hand_after_a_taken_back_swap_stays(anki, langua
 
 def test_a_hand_mark_after_an_earlier_readers_left_mark_is_put_back_stays(anki, monkeypatch):
     # why: a word an older reader left marked is put back once — at a sync that reads nothing new from Anki, so the
-    # record is written for the stamp alone; a mark the learner sets after that stays
+    # record is written for the stamp alone; a mark the learner sets after that stays. (*A new card*: in *Same card,
+    # new sentence* the waiting swap's studied card counts the word known anyway)
+    _in_place(False)
     word, *_ = WORDS["ja"]
     anki.add(1, word)
     _sync("ja")
@@ -539,9 +551,214 @@ def test_a_made_swap_keeps_its_word_still_learning_until_its_new_card(anki):
     _sync("ja")
     entry, = swap_queue.waiting("ja")
     swap_queue.made("ja", entry["id"], 2001)
+    anki.add(2, word, new=True, note=2001)                             # the new card, not studied yet
     anki.set(1, suspended=False, flag=0)
     _sync("ja")
     assert word not in _known("ja") and word in word_marks.learning("ja")
+
+
+def _swapped_beside(anki, language, word):
+    """`word`'s card (card 1, note 1001) known, flagged green, and Swap's new card made beside it (note 2001), then
+    deleted in Anki, the old card back in the deck with no flag (the learner kept the old one)."""
+    anki.add(1, word)
+    _sync(language)
+    anki.set(1, suspended=True, flag=GREEN)
+    _sync(language)
+    entry, = swap_queue.waiting(language)
+    swap_queue.made(language, entry["id"], 2001)
+    anki.add(2, word, new=True, note=2001)
+    _sync(language)
+    del anki.cards[2]                                                  # the new card deleted
+    anki.set(1, suspended=False, flag=0)
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_word_whose_new_swap_card_was_deleted_is_known_again_from_its_old_card(anki, language):
+    # why (the user, 2026-12-21: 振る舞う, ミスる): the new card is gone and the old one, studied, is what they review;
+    # held Still learning, the word waited for a card that never comes
+    word, *_ = WORDS[language]
+    _swapped_beside(anki, language, word)
+    assert word not in _known(language)
+    _sync(language)
+    assert word in _known(language) and word not in word_marks.learning(language)
+
+
+def test_a_word_whose_new_and_old_swap_cards_are_both_gone_stays_still_learning(anki):
+    word, *_ = WORDS["ja"]
+    _swapped_beside(anki, "ja", word)
+    del anki.cards[1]
+    _sync("ja")
+    assert word not in _known("ja") and word in word_marks.learning("ja")
+
+
+def test_replace_reads_a_word_whose_new_swap_card_was_deleted_known(anki):
+    word, *_ = WORDS["ja"]
+    _swapped_beside(anki, "ja", word)
+    _replace("ja")
+    assert word in _known("ja") and word not in word_marks.learning("ja")
+
+
+def _swapped_in_place(anki, language, word):
+    """`word`'s card (card 1, note 1001) known, flagged green, and Swap's new sentence written on that same card (the
+    in-place Swap: its note keeps its id), the card back in the deck with no flag."""
+    anki.add(1, word)
+    _sync(language)
+    anki.set(1, suspended=True, flag=GREEN)
+    _sync(language)
+    assert word not in _known(language)
+    entry, = swap_queue.waiting(language)
+    swap_queue.made(language, entry["id"], 1001)                       # the same note: rewritten in place
+    anki.set(1, suspended=False, flag=0)
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_word_swapped_in_place_is_known_again_at_the_next_sync(anki, language):
+    # why (the user, 2026-12-21: 拍子): an in-place swap keeps the studied card and its schedule (its next review may be
+    # months away), so it is no new card; held Still learning, the word kept its episode from ever being ready
+    word, *_ = WORDS[language]
+    _swapped_in_place(anki, language, word)
+    _sync(language)                                                    # a delta: the card wasn't edited since
+    assert word in _known(language) and word not in word_marks.learning(language)
+    _sync(language, full=True)
+    assert word in _known(language)
+
+
+def test_still_learning_set_by_hand_after_an_in_place_swap_holds(anki):
+    # why: the swap's own mark ends when the swap is made; one the learner set later is theirs
+    word, *_ = WORDS["ja"]
+    _swapped_in_place(anki, "ja", word)
+    _sync("ja")
+    assert word in _known("ja")
+    time.sleep(1.1)                                                    # (the swap's time is kept to the second)
+    assert word_marks.apply("ja", [(word, "learning")]).done
+    _sync("ja")
+    _sync("ja", full=True)
+    assert word not in _known("ja") and word in word_marks.learning("ja")
+
+
+def test_an_unreadable_swap_queue_keeps_an_in_place_swapped_word_still_learning(anki):
+    word, *_ = WORDS["ja"]
+    _swapped_in_place(anki, "ja", word)
+    with open(swap_queue.path("ja"), "w", encoding="utf-8") as f:
+        f.write("{not json")
+    _sync("ja")
+    assert word not in _known("ja")
+
+
+# --- a swap waiting on its studied card: the word stays known (the user, 2026-12-21: 離れ, 石像) ------------------- #
+def _waits_on_studied(anki, language, word, suspended=True):
+    """`word`'s studied card (card 1, note 1001) known, then flagged green — a swap queued, waiting for Swap."""
+    anki.add(1, word)
+    _sync(language)
+    assert word in _known(language)
+    anki.set(1, suspended=suspended, flag=GREEN)
+    _sync(language)
+    assert _waiting(language) == [(word, 1)]
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+@pytest.mark.parametrize("suspended", [True, False])
+def test_a_studied_card_waiting_for_its_swap_keeps_its_word_known(anki, language, suspended):
+    # why (the user, 2026-12-21: 離れ): in *Same card, new sentence* the swap rewrites the studied card in place, its
+    # schedule kept (its next review may be months away), so the word is no new word while the swap waits — held Still
+    # learning, its episode is never ready, and with no other line in the library the swap may wait for good
+    word, other, *_ = WORDS[language]
+    anki.add(2, other)
+    _waits_on_studied(anki, language, word, suspended)
+    _sync(language)
+    assert word in _known(language) and word not in word_marks.learning(language)
+    assert _waiting(language) == [(word, 1)]                           # the swap still waits
+    _sync(language, full=True)
+    assert _known(language) == {word, other}
+    assert [anki_sync._is_known(w) for w in _entries(language) if w["dictForm"] == word].count(True) == 1
+
+
+def test_a_new_card_waiting_for_its_swap_stays_unknown(anki):
+    word, *_ = WORDS["ja"]
+    anki.add(1, word, new=True)
+    _sync("ja")
+    anki.set(1, suspended=True, flag=GREEN)
+    _sync("ja")
+    _sync("ja", full=True)
+    assert word not in _known("ja") and _waiting("ja") == [(word, 1)]
+
+
+def test_still_learning_set_by_hand_while_the_swap_waits_stands(anki):
+    word, *_ = WORDS["ja"]
+    _waits_on_studied(anki, "ja", word)
+    _sync("ja")
+    assert word in _known("ja")
+    time.sleep(0.01)
+    assert word_marks.apply("ja", [(word, "learning")]).done
+    _sync("ja")
+    _sync("ja", full=True)
+    assert word not in _known("ja") and word in word_marks.learning("ja")
+
+
+def test_a_swap_waiting_in_a_new_card_mode_keeps_its_word_still_learning(anki):
+    # why: *A new card* makes the word a new card, and Swap drops a known word's ask there (`swap.swaps_known`)
+    _in_place(False)
+    word, *_ = WORDS["ja"]
+    _waits_on_studied(anki, "ja", word)
+    _sync("ja")
+    _sync("ja", full=True)
+    assert word not in _known("ja") and word in word_marks.learning("ja") and _waiting("ja") == [(word, 1)]
+
+
+def test_a_waiting_swaps_card_deleted_leaves_its_word_still_learning(anki):
+    word, *_ = WORDS["ja"]
+    _waits_on_studied(anki, "ja", word)
+    del anki.cards[1]
+    _sync("ja")
+    _sync("ja", full=True)
+    assert word not in _known("ja") and _waiting("ja") == [(word, 1)]
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_new_swap_card_copied_onto_the_old_one_and_deleted_is_known_with_the_old_card_still_flagged(anki, language):
+    # why (the user, 2026-12-21): Still learning only while the word's card is a new card — the learner may copy the
+    # new card's sentence onto the old card (to keep its reviews) and delete the new one, leaving the old card
+    # suspended and green; it is studied, so the word is known
+    word, *_ = WORDS[language]
+    anki.add(1, word)
+    _sync(language)
+    anki.set(1, suspended=True, flag=GREEN)
+    _sync(language)
+    entry, = swap_queue.waiting(language)
+    swap_queue.made(language, entry["id"], 2001)
+    anki.add(2, word, new=True, note=2001)
+    _sync(language)
+    assert word not in _known(language)                                # a new card: Still learning
+    del anki.cards[2]                                                  # copied onto the old card, then deleted
+    _sync(language)
+    assert word in _known(language) and word not in word_marks.learning(language)
+    _sync(language, full=True)
+    assert word in _known(language)
+
+
+def test_a_made_swaps_new_card_still_there_keeps_its_word_still_learning_with_the_old_card_flagged(anki):
+    word, *_ = WORDS["ja"]
+    anki.add(1, word)
+    _sync("ja")
+    anki.set(1, suspended=True, flag=GREEN)
+    _sync("ja")
+    entry, = swap_queue.waiting("ja")
+    swap_queue.made("ja", entry["id"], 2001)
+    anki.add(2, word, new=True, note=2001)
+    _sync("ja")
+    _sync("ja", full=True)
+    assert word not in _known("ja") and word in word_marks.learning("ja")
+
+
+def test_replace_reads_a_word_waiting_for_its_swap_known(anki):
+    word, *_ = WORDS["ja"]
+    _waits_on_studied(anki, "ja", word)
+    dry = _replace("ja", dry_run=True)
+    assert dry.total_after == 1
+    _replace("ja")
+    assert word in _known("ja") and word not in word_marks.learning("ja")
+    _sync("ja")
+    assert word in _known("ja")
 
 
 # --- Anki closed, empty states, the record ----------------------------------------------------------------------- #
@@ -741,6 +958,16 @@ def _replace(language, dry_run=False):
     result = anki_sync.replace(language, URL, [DECK], [], include_suspended=False, dry_run=dry_run)
     assert not result.error, result.error
     return result
+
+
+def test_replace_reads_a_word_swapped_in_place_known(anki):
+    # why: the start-over holds Still learning as the sync does, so it lets an in-place swap's word go the same way
+    word, *_ = WORDS["ja"]
+    _swapped_in_place(anki, "ja", word)
+    _replace("ja")
+    assert word in _known("ja") and word not in word_marks.learning("ja")
+    _sync("ja")
+    assert word in _known("ja")
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])

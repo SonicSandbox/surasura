@@ -61,6 +61,17 @@ class Journey:
         assert (row["by"], row["ref"], row["kind"], row["state"]) == (swap.BY_JOURNEY, None, swap.IN_PLACE, swap.QUEUED)
         return row
 
+    def choose(self):
+        """A sentence clicked while Connect was making the card (ASK-MOVE-2): no ⇄, kept, then taken by the card."""
+        line_id, _text = _line(self.language, self.item, self.new)
+        swap.ensure(self.ledger)
+        swap.choose(self.ledger, self.language, self.word, line_id)
+        swap.look(Steps(subtitle=JA if self.language == "ja" else ZH), self.ledger, self.language, anki=self.anki,
+                  files=5)
+        row, = swap._rows(self.ledger, "1 = 1")
+        assert (row["old_note"], row["kind"], row["state"]) == (NOTE, swap.IN_PLACE, swap.QUEUED)
+        self.id = row["id"]
+
     def write(self):
         """The job's own batch (`runner.Steps.swap_in_place`), Anki Miner's `render` answered."""
         row = _row(self.ledger, self.id)
@@ -119,6 +130,22 @@ def test_a_line_pressed_on_the_journey_counts_at_the_next_review_never_at_the_pr
     asked = len(j.fake.asked_reviews())
     j.sync()
     assert _sentence_known(j) and len(j.fake.asked_reviews()) == asked, "never asked about once it counts"
+
+
+@BOTH
+def test_a_sentence_chosen_while_its_card_was_made_counts_at_the_next_review_too(journey):
+    # Why: the card made meanwhile is rewritten with the chosen sentence, as by a ⇄: one never studied yet.
+    j = journey
+    j.choose()
+    j.write()
+    j.sync()
+    assert j.known() == _keys(j.word)
+    j.made()
+    j.sync()
+    assert j.known() == _keys(j.word)
+    j.review()
+    j.sync()
+    assert _sentence_known(j) and j.word in j.known()
 
 
 @BOTH

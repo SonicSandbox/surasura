@@ -307,6 +307,7 @@ STRINGS = {
     "gap_span": "from {a} to {b}", "gap_until": "until {b}",
     # MINED-BY-PRESS (PROVISIONAL): the one gap that is no lost track — episodes an older Surasura took for mined
     "gap_pressed": "{n} {noun} in the top 20 {have} only the cards you picked one by one",
+    "gap_uncarded": "{n} {noun} in the top 20 {have} no cards of {own} own",     # (one holds none: its press moved away)
     "first_title": "Make cards for your first {n} episodes?", "first_title_one": "Make cards for your first episode?",
     "first_say": "Your shows came in from your folders without cards: Surasura asks before it makes any.",
     "first_say_later": "No cards are made until you press Make cards. Mine now makes one episode's.",
@@ -793,7 +794,7 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
                                **({"need_ids": tuple(ids)} if len(ids) > 1 else {}),
                                **_episode_of(by_id, n.get("item")), **_update_version(kind)}))
     for gap in reversed((connect or {}).get("gaps") or ()):
-        entry = _gap_entry(gap, seen)
+        entry = _gap_entry(gap, seen, [i for i, _n in connect.get("pressed") or ()])
         if entry.key not in answered and (gap.get("items") or not gap.get("pressed")):
             out.append(entry)
     out = [e for e in out if e.kind == BULK or e.key not in hidden]
@@ -1432,13 +1433,15 @@ def _settings_folder_entry(path, seen):
                  say=STRINGS["settings_folder_say"], data={"path": path})
 
 
-def _gap_entry(gap, seen):
+def _gap_entry(gap, seen, carded=()):
+    """`carded`: the items that hold a card picked one by one (Connect's `pressed`)."""
     items = list(dict.fromkeys(gap.get("items") or ()))
     since, until = gap.get("since"), gap.get("until") or ""
     span = STRINGS["gap_span"].format(a=since[:10], b=until[:10]) if since else STRINGS["gap_until"].format(b=until[:10])
     n = len(items)
-    title = STRINGS["gap_pressed" if gap.get("pressed") else "gap_title"].format(
-        span=span, n=n, noun="episode" if n == 1 else "episodes", have="has" if n == 1 else "have")
+    words = "gap_title" if not gap.get("pressed") else "gap_pressed" if set(items) <= set(carded) else "gap_uncarded"
+    title = STRINGS[words].format(span=span, n=n, noun="episode" if n == 1 else "episodes",
+                                  have="has" if n == 1 else "have", own="its" if n == 1 else "their")
     key = f"gap:{gap.get('id')}"
     return Entry(key=key, kind=GAP, title=title, lines=(), actions=("make_cards", "leave_them"),
                  unseen=key not in seen, say="", data={"gap_id": gap.get("id"), "item_ids": tuple(items)})

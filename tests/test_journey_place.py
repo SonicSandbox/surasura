@@ -38,7 +38,7 @@ DOOR = r"""
     await new Promise((r) => setTimeout(r, 5));
     const h = window.__J.page.head;
     switch (route) {
-      case "hello": return { ok: true, version: 1, library: h.library, routes: ["words/mark", "words/undo", "episode/prestudied", "episode/undo", "episode/seen"] };
+      case "hello": return { ok: true, version: 1, library: h.library, routes: ["words/mark", "words/undo", "episode/prestudied", "episode/undo", "episode/seen", "line/choose"] };
       case "state": { const pre = {}; for (const k in st.pre) if (st.pre[k].at) pre[k] = st.pre[k]; return { ok: true, at: Date.now(), marks: st.marks, prestudied: pre, swaps: [] }; }
       case "words/mark": { const m = b.marks[0]; st.undo.push(["m", m.word, st.marks[m.word] || ""]); if (m.mark) st.marks[m.word] = m.mark; else delete st.marks[m.word]; save(); return { ok: true, done: 1, undo_id: st.undo.length, stale: [] }; }
       case "episode/prestudied": {
@@ -52,6 +52,7 @@ DOOR = r"""
         if (was) at[k] = was; else delete at[k];
         save(); return { ok: true, done: true };
       }
+      case "line/choose": return { ok: true, chosen: true, moved: false, after: false };
       case "episode/seen": return { ok: true, seen: b.keys.length };
       default: return { ok: false, kind: "not_yet" };
     }
@@ -218,6 +219,23 @@ def test_a_word_shown_again_starts_its_second_again(p):
       J.go(a, last); await __w(80); J.go(z, 0); await __w(J.D14_MS + 60); J.go(a, last); await __w(30); __k("ArrowDown"); await __w(60); r.on = __on(a);
       __k("ArrowUp"); J.toggleList(); await __w(J.D14_MS); J.toggleList(); await __w(30); __k("ArrowDown"); await __w(60); r.list = __on(a); return r;""")
     assert got["found"] == [True, True] and got["on"] is False and got["list"] is False, got
+
+
+@pytest.mark.parametrize("listed", [False, True])
+def test_a_click_that_chooses_a_sentence_is_no_step_and_marks_nothing(p, listed):
+    # on the last word its second is up, in List the page brought the end card on screen: a click there only picks a sentence
+    got = p.js("""const [c] = await __run(1, 3), n = J.seq(c).length, LISTED = """ + str(listed).lower() + """;
+      const sent = () => __CALLS.filter((x) => x[0] === "line/choose").length;
+      J.go(c, LISTED ? -1 : n - 1); if (LISTED) J.toggleList(); await __w(J.D14_MS + 200);
+      const top = $("#stage").scrollTop, box = $("#stage").getBoundingClientRect(), r = { before: __on(c), at: __at().wi };
+      for (const el of [...document.querySelectorAll("#stage .ln[data-li]")].reverse()) {
+        const b = el.getBoundingClientRect(); if (b.top < box.top || b.bottom > box.bottom) continue;
+        el.querySelector(".tx").click(); await __w(60); if (sent()) break; }
+      await __w(J.D14_MS + 250);
+      return Object.assign(r, { sent: sent(), ep: J.S.ep === c, now: __at().wi, on: __on(c), moved: $("#stage").scrollTop - top, n }); """)
+    assert got["sent"] == 1 and got["ep"] and not got["before"] and got["on"] is False, got
+    if not listed:
+        assert got["now"] == got["at"] == got["n"] - 1, got
 
 
 def test_a_refused_known_on_the_last_word_marks_neither(p):

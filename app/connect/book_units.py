@@ -32,6 +32,7 @@ _BLOCKS = frozenset(("p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li", "bloc
                      "figure", "figcaption", "dt", "dd", "pre", "tr", "caption"))
 _WRAP = re.compile(r"[ \t]*\n[ \t]*")
 _TAGS = re.compile(r"<[^>]+>")
+_RUBY = re.compile(r"\[[^\]]*\]")                           # a furigana field's readings: 職人[しょくにん]
 _WRAPPED = re.compile(r"(?:\s*<(?:span|div)\b[^>]*>)*")      # what Anki Miner puts around a whole sentence, never its bold
 _ENDS = frozenset("。｡！？!?‼⁉⁇⁈")
 _RUN = _ENDS | frozenset("…‥．")
@@ -196,7 +197,8 @@ def led_in(value, led, line):
     than the line (changed by hand, a longer cue)."""
     from app.connect import lineup
     text = html.unescape(_TAGS.sub("", value or ""))
-    if not led or text.lstrip().startswith(led.strip()) or not letters(line) or lineup.clean(text) != lineup.clean(line):
+    if not led or text.lstrip().startswith(led.strip()) or not letters(line) or \
+            lineup.clean(line) not in (lineup.clean(text), lineup.clean(_RUBY.sub("", text))):
         return None
     at = _WRAPPED.match(value).end()
     return value[:at] + led + value[at:]

@@ -95,9 +95,9 @@ def test_the_made_card_gets_its_dots_back_once(monkeypatch, lang):
 
 
 def test_the_furigana_field_says_the_same_sentence(monkeypatch):
-    anki = Anki({11: {"Sentence": "<b>職人</b>を呼べ。", "SentenceFurigana": "職人を 呼べ。"}})
+    anki = Anki({11: {"Sentence": "<b>職人</b>を呼べ。", "SentenceFurigana": " 職人[しょくにん]を 呼[よ]べ。"}})
     _steps(monkeypatch, anki).lead_lines("ja", {"id": 7}, [(11, "……", "……職人を呼べ。")])
-    assert anki.held[11] == {"Sentence": "……<b>職人</b>を呼べ。", "SentenceFurigana": "……職人を 呼べ。"}
+    assert anki.held[11] == {"Sentence": "……<b>職人</b>を呼べ。", "SentenceFurigana": "…… 職人[しょくにん]を 呼[よ]べ。"}
 
 
 @pytest.mark.parametrize("said", ["職人を呼んでくれ。", "待て。……職人を呼べ。", ""])

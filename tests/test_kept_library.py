@@ -39,6 +39,9 @@ def stand_in(monkeypatch):
             f.write("Word\n眼鏡\n")
     monkeypatch.setattr(cases, "generate", generate)
     monkeypatch.setattr(cases, "_KEPT_FOR", {})
+    # part of the key, so a folder of these tests' own: a real library kept for the same settings (test_update_start's)
+    # would else be built over, and its next test handed this one-file stand-in
+    monkeypatch.setenv("KEPT_STAND_IN", "1")
     return ran
 
 

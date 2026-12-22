@@ -553,7 +553,7 @@ def taught(record, word_keys):
     for i, row in enumerate(first):
         if not isinstance(row, (list, tuple)) or len(row) != 2 or not isinstance(row[1], int):
             continue
-        n = sum(1 for word in only[i] if word not in word_keys) if listed else row[1]
+        n = sum(1 for word in only[i] if isinstance(word, str) and word not in word_keys) if listed else row[1]
         if n > 0:
             out.append((row[0], n))
     return out
@@ -564,8 +564,8 @@ def known_figure(language, words, path=None):
     Figure(total, words: the word rows' words (twins once), sentence_words, sentences: sentence rows, fresh, folded:
     the word rows that are an earlier one's twin). The sentence words and twins are the record's (`figure_record`)
     from the last read of this language's own file — fresh while the file is the one it read, else as near as the last
-    read (the indexer reads it again after a sync: until then the last true count, `taught`, never the word rows
-    alone); none for another file."""
+    read (the indexer reads it again after a sync: until then the last read's, `taught`, never the word rows
+    alone); none for another file, or before the first read."""
     word_keys, sentence_keys = figure_keys(words, language)
     record = None
     own = _known_path(language)

@@ -239,6 +239,8 @@ def test_a_record_from_before_its_words_were_kept_still_counts_and_stats_agrees(
     assert anki_sync.taught(new, {"友達", "駅"}) == [("2026-12-01T10:00:00", 1), ("2026-12-02T10:00:00", 1)]
     for broken in ({}, None, {"first": 5}, {"first": [["x"], [1, "y"], None]}, dict(old, only=[["友達"]]), dict(old, only=7)):
         assert isinstance(anki_sync.taught(broken, {"友達"}), list)
+    odd = dict(old, only=[[["友達"], "会う"], [None, "本"]])     # (a member that is no word: never a sync stopped)
+    assert [n for _created, n in anki_sync.taught(odd, {"友達"})] == [1, 1]
     rows = [{"dictForm": "友達", "knownStatus": "KNOWN", "created": "2026-12-03T10:00:00"},
             {"dictForm": "私は昨日駅で友達に会いました。", "knownStatus": "KNOWN", "created": "2026-12-01T10:00:00"}]
     assert stats.known_over_time(rows, "ja", new)["total"] == 1 + 2

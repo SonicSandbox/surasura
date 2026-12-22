@@ -4052,7 +4052,7 @@ def known_figure_record(language, known_path):
     through `read_meta_text`'s `mode=ro` connection (writes nothing, makes nothing; no tokenizer — surasura-cli's
     reading verbs count through it and open every store read only), an older schema's too (before the store is built
     again). A store that can't give it now (busy, set aside as damaged): the last one this process read, not fresh —
-    never a count without its sentence words for a moment. None: no store, or one from before the row."""
+    never a count without its sentence words for a moment. None: no row there, and none read by this process."""
     store = store_path_for(language)
     found = _figure_row(read_meta_text(language, "known_figure", any_schema=True), lambda: known_signature(known_path))
     if found is None:

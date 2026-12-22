@@ -92,6 +92,7 @@ svg.i { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.
 body.focus .rail, body.focus.focus-hide .desk { opacity:0; pointer-events:none; }
 body.focus .stage { transform:translateX(-148px); }
 body.focus .hd { opacity:.35; } body.focus .hd:hover { opacity:1; }
+.room { pointer-events:none; }   /* `hold`'s empty room at a box's end */
 .sk { color:var(--ink-faint); font-size:12px; letter-spacing:.08em; text-transform:uppercase; padding:8px 0; overflow-wrap:anywhere; }
 /* the word */
 /* the word pane's heading is one line: a long name cuts with … in its own box, its full name on hover (JOURNEY-NAMES) */
@@ -296,6 +297,32 @@ requestAnimationFrame(() => { TIMES.firstFrame = window.__jFrame || performance.
 const $ = (id) => document.getElementById(id);
 /* A write only when it changes something (the redraw rule: a press writes only what it changed). */
 function setHtml(el, html) { if (el && el.__h !== html) { el.innerHTML = html; el.__h = html; } }
+/* A press keeps its own place on screen (J-VIEW). What a fold changes is under the pressed row, so only a box with less
+   left to scroll moves it: the browser pulls the whole box down. `find` names the pressed part (a redraw makes it anew);
+   what is missing stands as empty room at the box's end, taken away as he scrolls up or goes to another word. */
+function hold(box, find, draw) {
+  const el = box && box.scrollTop > 0 ? find() : null, top = el ? el.getBoundingClientRect().top - box.getBoundingClientRect().top : 0;
+  draw();
+  if (el) requestAnimationFrame(() => {                 // before the paint: never seen moving
+    const now = find(); if (!now) return;
+    const by = now.getBoundingClientRect().top - box.getBoundingClientRect().top - top;
+    if (Math.abs(by) >= .5) { const to = box.scrollTop + by; setRoom(box, to); box.scrollTop = to; }
+  });
+}
+const ROOM = new WeakMap();
+function setRoom(box, to) {                             // the room `box` needs at its end to stand scrolled to `to` (0: none)
+  let r = ROOM.get(box);
+  if (!r && !(to > 0)) return;
+  if (!r) {
+    ROOM.set(box, r = document.createElement("div")); r.className = "room";
+    box.addEventListener("scroll", () => { if (r.isConnected) setRoom(box, box.scrollTop); }, { passive: true });
+  }
+  if (!(to > 0)) { r.remove(); return; }
+  if (!r.isConnected) box.appendChild(r);
+  const end = r.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientTop + box.scrollTop + parseFloat(getComputedStyle(box).paddingBottom);
+  const h = Math.max(0, Math.ceil(to + box.clientHeight - end));
+  if (h) r.style.height = h + "px"; else r.remove();
+}
 function setText(el, t) { if (el && el.textContent !== t) el.textContent = t; }
 function setCls(el, c, on) { if (el && el.classList.contains(c) !== !!on) el.classList.toggle(c, !!on); }
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -1194,7 +1221,7 @@ function msize() { const v = Number(SET.meaning_size); return MSIZES.includes(v)
 function meaningSize(d) {
   const v = msize(), i = MSIZES.indexOf(v);
   const to = d === 0 ? 100 : MSIZES[Math.max(0, Math.min(MSIZES.length - 1, i + d))];
-  if (to !== v) setSetting("meaning_size", to);
+  if (to !== v) hold($("desk"), () => $("msz"), () => setSetting("meaning_size", to));
 }
 function drawMsz() {
   const v = msize(), lo = $("b-mszdn"), hi = $("b-mszup");
@@ -1444,8 +1471,10 @@ function wantMeanings() {
   for (const b of need) if (!WANT.has(b)) { WANT.add(b); blob(b).then(() => drawDesk()); }
 }
 /* the meaning pane: its frame stays; only its two slots change, and only when their content does */
+let DESK_ID = null;
 function drawDesk() {
   const id = curWordId(), w = id != null ? wordNow(id) : null;
+  if (id !== DESK_ID) { DESK_ID = id; setRoom($("desk"), 0); }
   if (S.open.meaning && VIEW_OK) wantMeanings();
   setCls($("desk"), "idle", !w);
   setText($("k-meaning"), keyOf("meaning"));
@@ -1486,16 +1515,32 @@ function resetSeqEp(i) { SEQ.delete(i); }
 function emptyHtml() {
   return `<div class="empty"><h2>Nothing in your journey yet</h2><p>Add a show, a book or a video in Surasura and press Generate: its words show here, episode by episode.</p></div>`;
 }
+/* One measure a screen (J-VIEW): the end card, the rail's bar and the % beside it are the score Settings picked, and the
+   end card names it. The snapshots keep the words' figures only, so under Known sentences today's stands alone (never
+   the words' start beside it) and the words' are in its hover, named. +N: words not known then that are known now. */
+const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+const dayOf = (d) => /^\d{4}-\d\d-\d\d/.test(d || "") ? `${MONTHS[+d.slice(5, 7) - 1]} ${+d.slice(8, 10)}` : "";   // (as the window's day_label)
+const gbHtml = (now, was, big) => `<span class="gb" style="${big ? "width:120px;height:6px" : ""}"><i class="n" style="width:${Math.max(0, Math.min(100, now))}%"></i>${was == null ? "" : `<i class="a" style="width:${Math.max(0, Math.min(100, was))}%"></i>`}</span>`;
+function todayHtml(i, big, tip) {                       // no start kept for this measure: today's figure alone
+  const now = epPct(i);
+  if (now == null) return "";
+  return !big ? gbHtml(now, null) : `<div class="gline" data-tip="${esc(epScoreTip(i) + (tip ? "\n" + tip : ""))}">${gbHtml(now, null, true)} <span><span class="pc ${pcClass(now)}">${fmtPct(now)}</span> of its ${SCORE} known</span></div>`;
+}
 function growthHtml(i, big) {
   const g = EPS[i][12], now = EPS[i][6];
-  if (!g || g[0] == null) return "";
+  if (SCORE === "sentences") {
+    const was = g && g[0] != null && now != null ? `${fmtPct(g[0])} → ${fmtPct(now)} of its words known${dayOf(g[2]) ? " since " + dayOf(g[2]) : ""}` : "";
+    return todayHtml(i, big, was);
+  }
+  if (!g || g[0] == null) return big ? todayHtml(i, true) : "";
   const watched = isWatched(i), to = watched && g[4] != null ? g[4] : now;
   if (to == null) return "";
   const gain = g[1] != null && (watched ? g[5] : g[7]) != null ? g[1] - (watched ? g[5] : g[7]) : null;
-  const since = g[3] ? "since snapshots began" : "since you added it";
-  const bar = `<span class="gb" style="${big ? "width:120px;height:6px" : ""}"><i class="n" style="width:${Math.max(0, Math.min(100, to))}%"></i><i class="a" style="width:${Math.max(0, Math.min(100, g[0]))}%"></i></span>`;
+  const day = dayOf(g[2]), since = !g[3] ? " since you added it" : day ? " since " + day : "";
+  const bar = gbHtml(to, g[0], big);
   if (!big) return bar;
-  return `<div class="gline" data-tip="When you added it: ${fmtPct(g[0])} known${g[1] != null ? ", " + g[1] + " words not known" : ""}">${bar} <span>${fmtPct(g[0])}</span> → <span class="pc ${pcClass(to, true)}">${fmtPct(to)}</span>${gain != null && gain > 0 ? ` · <span class="up">+${gain} words</span> <span>${since}</span>` : ""}</div>`;
+  const then = `${!g[3] ? "When you added it" : day ? "On " + day : "At first"}: ${fmtPct(g[0])} of its words known${g[1] != null ? `, ${g[1]} not known` : ""}`;
+  return `<div class="gline" data-tip="${esc(then + (gain > 0 ? `\n+${gain}: words you didn't know then and know now` : ""))}">${bar} <span>${fmtPct(g[0])} → <span class="pc ${pcClass(to, true)}">${fmtPct(to)}</span> of its words known</span>${gain != null && gain > 0 ? ` <span>· <span class="up">✓ +${gain}</span>${since}</span>` : ""}</div>`;
 }
 function stoneBtn(i, ring) {
   if (BARE) return "";
@@ -1514,7 +1559,7 @@ function stoneTip(i) {
   if (fresh) lines.push(`● ${fresh} new word${fresh === 1 ? "" : "s"} since you pre-studied it`);   // (words PROVISIONAL: Sonic's Q8)
   if (p.wait === "queued") lines.push(waitWord());
   if (canPre(i)) lines.push(!p.on ? `• Click to mark it pre-studied${i === S.ep ? kt("pre") : ""}` : fresh ? `• Click: ⛏ Mine these ${fresh}${i === S.ep ? kt("pre") : ""}` : "• Un-mark: ⋯ on its end card");
-  else if (isWatched(i)) { const g = EPS[i][12]; lines.push(`${v[0].toUpperCase() + v.slice(1)}${g && g[6] ? " on " + g[6] : ""}`); if (g && g[0] != null && g[4] != null) lines.push(`${fmtPct(g[0])} → ${fmtPct(g[4])}${g[1] != null && g[5] != null ? ` · +${g[1] - g[5]} words learned` : ""}`); }
+  else if (isWatched(i)) { const g = EPS[i][12]; lines.push(`${v[0].toUpperCase() + v.slice(1)}${g && g[6] ? " on " + g[6] : ""}`); if (g && g[0] != null && g[4] != null) lines.push(`${fmtPct(g[0])} → ${fmtPct(g[4])} of its words known${g[1] != null && g[5] != null ? ` · +${g[1] - g[5]} words learned` : ""}`); }
   return lines.join("\n");
 }
 /* One element swapped for its new source only when the source differs from what was written: an element with an SVG
@@ -1580,7 +1625,7 @@ let LIST_EP = -1, listObs = null;
 const D14_MS = 1000;
 function drawList() {
   const st = $("stage"), i = S.ep;
-  if (!epReady(i)) { setHtml(st, `<div class="sk">Opening ${esc(epTitle(i))}…</div>`); loadEp(i).then(() => { resetSeqEp(i); drawList(); }); return; }
+  if (!epReady(i)) { setHtml(st, `<div class="sk">Opening ${esc(epTitle(i))}…</div>`); loadEp(i).then(() => { resetSeqEp(i); drawList(); toWord(); }); return; }
   const s = seq(i) || [];
   RC.drawList = (RC.drawList || 0) + 1;
   let h = `<div class="lv"><div class="meta"><span class="ml" data-tip="${esc(epTitle(i))}">${kindIcon(EPS[i][5], gemOf(i))} ${esc(epTitle(i))}</span> · ${s.length} words</div>`;
@@ -1611,8 +1656,18 @@ function listAt(k) {                                  // List: card k is the wor
   if (el) el.classList.add("cur");
   S.wi = k; syncLine(); rail.update("where"); saveSoon();
 }
+/* the word he went to, seen: List at its card (its first at the very top, its end at the end card), the word view at the
+   word. That scroll is the page's own, so it never makes another card the word (near List's end the card can't reach
+   the top: `listScrolled`) */
+let OWN_TOP = -1, OWN_WI = -1;
+function toWord() {
+  const st = $("stage"), el = S.list && S.wi > 0 ? st.querySelector(`.lc[data-k="${S.wi}"]`) || st.querySelector(".lend") : null;
+  if (el) st.scrollTop += el.getBoundingClientRect().top - st.getBoundingClientRect().top; else st.scrollTop = 0;   // (this box alone: scrollIntoView moved a low window's whole page too)
+  OWN_TOP = st.scrollTop; OWN_WI = S.wi;
+}
 function listScrolled() {
-  if (!S.list) return;
+  if (!S.list || $("stage").scrollTop === OWN_TOP && S.wi === OWN_WI) return;
+  OWN_TOP = -1;
   const st = $("stage"), top = st.getBoundingClientRect().top + 8;
   for (const el of st.querySelectorAll(".lc")) {
     if (el.getBoundingClientRect().bottom > top + 40) {
@@ -1631,7 +1686,7 @@ function go(i, wi) {
   if (S.wi < 0) { const s = seq(i); S.wi = s ? s.length : 0; }
   drawWord();
   rail.update("where");
-  if (S.list) $("stage").scrollTop = 0;
+  if (S.list) toWord();
   else loadEp(i).then(() => { if (S.ep === i && !S.list) stepOn(i, curWordId()); });   // the word shown: a step onto it (List: a press on its card)
   saveSoon();
   idle(() => { const n = nextEp(i, 1, false); if (n >= 0) loadEp(n); });
@@ -1900,7 +1955,7 @@ const page = {
     return s.map((id) => { const w = wordNow(id); return { id, word: w[1] || w[0], marks: w[6], ahead: w[7], mark: MARK.get(w[0]) || "", wait: shownWait(MWAIT.get(w[0])), fresh: isNew(i, id) }; });
   },
   stone: (i, ring) => stoneBtn(i, ring), mine: (i) => mineBtn(i), swap: swapEl,
-  stoneTip, growth: (i) => growthHtml(i), kindIcon, marksHtml, pcClass, fmtPct, esc, sparkle,
+  stoneTip, growth: (i) => growthHtml(i), hold, kindIcon, marksHtml, pcClass, fmtPct, esc, sparkle,
   finishedStone: (f) => `<span class="st" data-tip="${esc(f[1])}\nFinished${f[5] ? "\n✧ Pre-studied parts" : ""}">${stoneSvg("fin", f[3], !!f[5])}</span>`,
   canPre, epStep, keyOf,
   go: (i, wi) => go(i, wi),
@@ -1950,8 +2005,8 @@ document.addEventListener("click", (e) => {
   }
   if ((el = c("[data-unflag]"))) { closeLayer(); flagLine(flagFor ?? curWordId(), Number(el.dataset.unflag), [], "", false); return; }
   if ((el = c("[data-li]"))) { selLine(Number(el.dataset.li)); return; }
-  if ((el = c("[data-mtab]"))) { S.open.mtab = el.dataset.mtab; drawDesk(); return; }
-  if ((el = c("[data-open]"))) { S.open[el.dataset.open] = !S.open[el.dataset.open]; drawDesk(); saveSoon(); return; }
+  if ((el = c("[data-mtab]"))) { const t = S.open.mtab = el.dataset.mtab; hold($("desk"), () => $("meaning").querySelector(`[data-mtab="${t}"]`), drawDesk); return; }
+  if ((el = c("[data-open]"))) { const k = el.dataset.open; S.open[k] = !S.open[k]; hold($("desk"), () => $("more").querySelector(`[data-open="${k}"]`), drawDesk); saveSoon(); return; }
   if ((el = c("[data-help]"))) { openHelp(el.dataset.help); return; }
   if ((el = c("[data-shelp]"))) { const s = SETTINGS.find((x) => x.k === el.dataset.shelp); $("shelp").innerHTML = `<h5>${esc(s.name)}</h5><ul>${s.help.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`; return; }
   if ((el = c(".srow [data-val]"))) { setSetting(el.closest(".srow").dataset.set, JSON.parse(el.dataset.val)); return; }
@@ -1968,9 +2023,9 @@ $("b-list").onclick = () => toggleList();
 $("q").addEventListener("input", (e) => search(e.target.value));
 $("q").addEventListener("focus", () => buildSearch());
 $("stage").addEventListener("scroll", () => { if (S.list) requestAnimationFrame(listScrolled); }, { passive: true });
-function toggleMeaning() { S.open.meaning = !S.open.meaning; drawDesk(); saveSoon(); }
+function toggleMeaning() { S.open.meaning = !S.open.meaning; hold($("desk"), () => $("b-meaning"), drawDesk); saveSoon(); }
 function toggleFocus(on) { S.focus = on == null ? !S.focus : on; document.body.classList.toggle("focus", S.focus); $("b-focus").classList.toggle("on", S.focus); saveSoon(); }
-function toggleList() { S.list = !S.list; $("b-list").classList.toggle("on", S.list); $("b-list").dataset.tip = S.list ? "Word view: one word at a time" : "List view: the episode's words as cards"; drawWord(); saveSoon(); }
+function toggleList() { S.list = !S.list; $("b-list").classList.toggle("on", S.list); $("b-list").dataset.tip = S.list ? "Word view: one word at a time" : "List view: the episode's words as cards"; drawWord(); toWord(); saveSoon(); }
 document.addEventListener("keydown", (e) => {
   if (e.isComposing || e.keyCode === 229) return;     // the IME's own Enter / Esc: never the page's (J-FIX 2)
   if (e.ctrlKey && !e.metaKey && !e.altKey && e.key in MSZ_KEYS && onMeaningCard()) { e.preventDefault(); meaningSize(MSZ_KEYS[e.key]); return; }
@@ -2008,8 +2063,7 @@ function listMove(d) {
   const s = seq(S.ep) || [], k = S.wi + d;
   if (k < 0 || k > s.length) { epStep(d); return; }
   S.wi = k; syncLine();
-  const el = k === s.length ? $("stage").querySelector(".lend") : $("stage").querySelector(`.lc[data-k="${k}"]`);
-  if (el) el.scrollIntoView({ block: "start" });
+  toWord();
 }
 function doAction(a) {
   if (a === "known" || a === "ignore") { if (S.list) { markWord(a); listMove(1); } else markWord(a); }

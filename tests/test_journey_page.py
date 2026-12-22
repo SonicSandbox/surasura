@@ -286,6 +286,85 @@ def test_a_long_name_cuts_in_its_own_box_at_every_width_and_scale(tmp_path, lang
     assert not misses, "\n".join(misses[:40]) + f"\n({len(misses)} in all)"
 
 
+# J-VIEW: the screens the anchor check runs at, as CSS px at each Windows scale, and one so low that every box scrolls
+ANCHOR_SIZES = [(1366, 768, 1.0), (911, 512, 1.5), (683, 384, 2.0), (1280, 420, 1.0)]
+
+
+@needs_edge
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_pressed_fold_or_choice_stays_where_it_is_even_at_the_end_of_its_box(tmp_path, lang):
+    # A fold closed near the end of its box left less to scroll, and the browser pulled everything (the pressed row with
+    # it) down: 33-64 px. Its place is held now (`hold`), whatever is pressed; List opens at the word he is on, and the
+    # word view at the word's top. journey_page_anchor.js says what it presses
+    from journey_page_edge import Edge
+    path = os.path.join(str(tmp_path), f"anchor-{lang}.html")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(fx.assemble(fx.build(lang, 200, meaning_size=200), extra_js=_read(os.path.join(HERE, "journey_page_anchor.js"))))
+    misses, ends = [], 0
+    with Edge() as e:
+        for width, height, scale in ANCHOR_SIZES:
+            e.call("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=scale, mobile=False)
+            assert e.open("file:///" + path.replace("\\", "/"), seconds=30), e.errors()
+            got = e.evaluate("window.__anchor()")
+            misses += [f"{width}x{height} @{int(scale * 100)} %: {m}" for m in got["miss"]]
+            ends += got["ends"]
+            assert not e.errors(), e.errors()
+    assert not misses, "\n".join(misses)
+    assert ends >= 8                                    # presses made at a box's very end (else nothing was tried there)
+
+
+FINISH = """(async () => { const J = window.__J, H = J.page.head; let E = -1;
+  for (let i = 0; i < J.page.count() && E < 0; i++) { const e = J.page.ep(i); if (!e.watched && e.new >= 3) E = i; }
+  H.eps[E][6] = 95.6; H.eps[E][13] = %s; H.eps[E][12] = %s;
+  J.go(E, 0); await J.loadEp(E); J.go(E, J.seq(E).length); J.rail().update("all");
+  const g = document.querySelector("#stage .end .gline"), a = g && g.querySelector(".gb .a");
+  return { rail: document.querySelector("#rail .rs-head .pc").textContent, line: g ? g.textContent.trim() : null, tip: g ? g.dataset.tip : "",
+    bar: g ? g.querySelector(".gb .n").style.width : null, start: a ? a.style.width : null,
+    railbar: (document.querySelector("#rail .rs-gb .gb .n") || { style: { width: null } }).style.width }; })()"""
+GROWN = '[94.2, 61, "2026-10-02", %d, null, null, null, 57]'
+FINISH_CASES = {
+    # the score, [sentences %, one word away], the snapshot -> the rail's %, the finish line
+    "sentences-no-start": ("sentences", "[74.1, 31]", GROWN % 1, "74%", "74% of its sentences known"),
+    "sentences-no-snapshot": ("sentences", "[74.1, 31]", "null", "74%", "74% of its sentences known"),
+    "sentences-not-counted": ("sentences", "null", GROWN % 1, "", None),
+    "words-from-a-day": ("words", "[74.1, 31]", GROWN % 1, "96%", "94% → 96% of its words known · ✓ +4 since Oct 2"),
+    "words-from-its-add": ("words", "[74.1, 31]", GROWN % 0, "96%", "94% → 96% of its words known · ✓ +4 since you added it"),
+    "words-no-start": ("words", "[74.1, 31]", "null", "96%", "96% of its words known"),
+}
+
+
+@needs_edge
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_the_finish_card_and_the_rail_say_one_measure(tmp_path, lang):
+    # The rail said 74 % (its sentences) and the finish card 94 -> 96 % (its words): two measures, neither named, and
+    # "since snapshots began" is no learner's phrase. One screen, one measure, named; a start never recorded for it is
+    # never borrowed from the other: today's figure stands alone (the store keeps the words' start only)
+    from journey_page_edge import Edge
+    misses = []
+    with Edge() as e:
+        for score in ("sentences", "words"):
+            path = os.path.join(str(tmp_path), f"finish-{lang}-{score}.html")
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(fx.assemble(fx.build(lang, 40, known_score=score)))
+            for name, (of, ks, grown, rail, line) in FINISH_CASES.items():
+                if of != score:
+                    continue
+                assert e.open("file:///" + path.replace("\\", "/"), seconds=30), e.errors()
+                got = e.evaluate(FINISH % (ks, grown))
+                if (got["rail"], got["line"]) != (rail, line):
+                    misses.append((name, got))
+                if line and got["bar"] != ("74.1%" if score == "sentences" else "95.6%"):
+                    misses.append((name, "bar", got))
+                if line and (got["start"] is not None) != ("→" in line):       # a start drawn only where one was kept
+                    misses.append((name, "start", got))
+                if score == "sentences" and got["railbar"] != (got["bar"] if line else None):
+                    misses.append((name, "the rail's bar", got))
+                if name == "sentences-no-start" and "94% → 96% of its words known" not in got["tip"]:
+                    misses.append((name, "the words' figures, named, in the hover", got))
+            assert not e.errors(), e.errors()
+    assert not misses, misses
+
+
 PITCH_EPS = 6         # the fixture's first episodes: every word with a pitch on them (yōon, っ, long readings)
 PITCH_SIZES = [(1366, 768, 1.0), (1280, 720, 1.5), (390, 844, 3.0)]
 PITCH_HIDDEN_THEN_F = """(() => { const J = window.__J; J.setSetting('pitch', 'hidden');

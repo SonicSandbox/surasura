@@ -245,7 +245,7 @@ window.JourneyRail = function (page, box) {
     if ((el = c("[data-show]"))) {
       const s = Number(el.dataset.show);
       if (P.shows.has(s)) P.shows.delete(s); else P.shows.add(s);
-      relist(); return;
+      page.hold(P.scroll, () => P.rows.get("s" + s), relist); return;
     }
     if ((el = c("[data-ep]"))) { closePicker(); page.go(Number(el.dataset.ep), 0); }
   }

@@ -926,7 +926,7 @@ async function readState() {                              // true when an answer
     const nu = a.helps.words && typeof a.helps.words === "object" ? a.helps.words : {};
     if (JSON.stringify(nu) !== JSON.stringify(HELPS)) { HELPS = nu; drawWord(); }
   }
-  if (Array.isArray(a.swaps)) for (const w of setAsks(a.swaps, seq)) drawPart("lines", w);   // only the lines whose asks changed
+  if (Array.isArray(a.swaps)) for (const w of setAsks(a.swaps, seq)) drawAsk(w);   // only the lines whose asks changed
   return stateKey() !== was;
 }
 function stateKey() {                                     // what a state answer can change, as one string
@@ -1135,9 +1135,10 @@ function setAsks(list, seq) {                          // the record's asks -> t
   return words;
 }
 function putAsk(key, x) { ASKS.set(key, x); if (x.state === "made") MADE_W.add(x.word); drawPart("lines", x.word); ASK_WAIT = ASK_POLL_MS; watchAsks(); }
+function drawAsk(word) { drawPart("lines", word); drawPart("acts", word); }   // the marks, and ⇄ (dim on the card's own line)
 async function readSwaps() {                           // the asks alone (a press's read-back; the wait's look)
   const seq = ASK_SEQ, a = await doorCall("state", { since: sinceMs(), only: ["swaps"] }, 6000);
-  if (a && a.ok && Array.isArray(a.swaps)) for (const w of setAsks(a.swaps, seq)) drawPart("lines", w);
+  if (a && a.ok && Array.isArray(a.swaps)) for (const w of setAsks(a.swaps, seq)) drawAsk(w);
 }
 let ASK_T = 0;
 /* one timer, only while an ask waits and the page is seen with Surasura answering: hidden or closed, it stops, and
@@ -1282,6 +1283,11 @@ function hl(text, w) {
   return esc(text);
 }
 const PLAYABLE = /\.(mp3|m4a|m4b|aac|ogg|oga|opus|wav|flac|mp4|m4v|webm)$/i;   // play.PLAYABLE's list
+/* The word's card holds this line: made from it here (its ask), else as the render read it — the row's ★ and ⇄'s dim, one rule */
+function onCard(w, k, lid) {
+  const ask = ASKS.size ? ASKS.get(askKey(w[0], lid)) : null;
+  return !!ask && ask.state === "made" || k === cardLine(w) && !MADE_W.has(w[0]);
+}
 function lineHtml(id, w, k, p, sel, meet, pick) {   // line k of the word's, shown p-th; `meet`: the first-meeting one (unmarked: its class only); `pick`: Surasura's pick
   const ln = w[9][k], src = srcOf(id, ln[1]);
   const label = src ? src[0] : "", kind = src ? src[1] : "", play = src ? src[3] : "";
@@ -1289,11 +1295,11 @@ function lineHtml(id, w, k, p, sel, meet, pick) {   // line k of the word's, sho
   const lid = lineId(ln, src), lit = FLAGGED.has(lid), fw = shownWait(FWAIT.get(lid));
   const flag = !OUTSIDE && built("line/flag") ? `<button class="fl ${lit ? "lit" : ""} ${fw}" data-flag="${k}" aria-label="Flag this sentence" data-tip="${lit ? "Flagged for Send report" : "Flag this sentence for Send report"}${fw === "queued" ? "\n" + waitWord() : ""}">⚑</button>` : "";
   // an ask made from this line: its card's now (the render's card line, older, gives way); one waiting: its own tag
-  const ask = ASKS.size ? ASKS.get(askKey(w[0], lid)) : null, made = ask && ask.state === "made";
+  const ask = ASKS.size ? ASKS.get(askKey(w[0], lid)) : null;
   // the line its card holds (or will take): one icon in the row's mark column (s3), the words in its hover (STORE-SWEEP 4, Sonic
   // 12-10: an icon, never text, where it does the job) — the word's green Anki ★ for the card that is made, a dashed ☆
   // for the card that will be made (Surasura's pick; Sonic 12-11, PROVISIONAL)
-  const carded = made || k === cardLine(w) && !MADE_W.has(w[0]), picked = !carded && pick;   // (`pick`: never an asked word's)
+  const carded = onCard(w, k, lid), picked = !carded && pick;   // (`pick`: never an asked word's)
   // the ask's mark too (JOURNEY-ICONS, Sonic 12-10): an icon in the same place, never a text tag
   const cm = carded ? `<span class="li anki cm" role="img" aria-label="On your card" data-tip="${CARD_TIP}"></span>`
     : picked ? `<span class="li anki cm pick" role="img" aria-label="Surasura's pick" data-tip="${PICK_TIP}"></span>` : ask ? askTag(ask) : "";
@@ -1365,15 +1371,16 @@ function readingPart(w) {
 function pickOff(w) {
   const id = curWordId(), now = id != null && wordNow(id), k = lineK(), ln = now && now[0] === w[0] && now[9][k];
   if (!ln) return "";
-  if (lineItem(srcOf(id, ln[1])) == null) return "This sentence's file isn't in your library: pick another one";
-  return (w[6] & 8) && k === cardLine(w) && !MADE_W.has(w[0]) ? "Its card has this sentence: pick another one" : "";
+  const src = srcOf(id, ln[1]);
+  if (lineItem(src) == null) return "This sentence's file isn't in your library: pick another one";
+  return onCard(w, k, lineId(ln, src)) ? "Its card has this sentence: pick another one" : "";
 }
 function actsPart(w) {
   const m = MARK.get(w[0]) || "", mw = shownWait(MWAIT.get(w[0]));
   const b = (a, label, tipOn, tipOff) => `<button class="btn ${m === a ? "lit " + a + " " + mw : ""}" data-act="${a}" data-tip="${m === a ? tipOn : tipOff}${kt(a)}${m === a && mw === "queued" ? "\n" + waitWord() : ""}">${label} <span class="kc">${esc(keyOf(a))}</span></button>`;
   const route = (w[6] & 8) ? "swap/queue" : "card/make";
   const off = pickOff(w);
-  const pick = SWAP_SHOWN && built(route) ? `<button class="btn${off ? " dim" : ""}" data-act="pick" data-tip="${off ? "⇄ " + off : (w[6] & 8) ? "⇄ Make its card from the chosen sentence instead" : "Add now: make its card from the chosen sentence, first in your order"}${kt("pick")}">⇄ <span class="kc">${esc(keyOf("pick"))}</span></button>` : "";
+  const pick = SWAP_SHOWN && built(route) ? `<button class="btn${off ? " dim" : ""}" data-act="pick" data-tip="${off ? "⇄ " + off : (w[6] & 8) ? "⇄ Make its card from the chosen sentence instead" : "Add now: make its card from the chosen sentence"}${kt("pick")}">⇄ <span class="kc">${esc(keyOf("pick"))}</span></button>` : "";
   const look = lookOn() ? `<a class="ib" href="https://nadeshiko.co/en/search/${encodeURIComponent(w[0])}${lookQuery()}" target="_blank" rel="noopener noreferrer" aria-label="Look the word up" data-tip="⌕ Look it up in your browser${kt("lookup")}">⌕</a>` : "";
   return `<div class="actw" data-r="acts" data-w="${esc(w[0])}"><div class="acts">${b("known", "✓ Known", "Known: press again to clear it", "Known: off your list")}${b("ignore", "⊘ Ignore", "Ignored: press again to clear it", "Ignore: never study it")}${pick}</div>${look}</div>`;
 }
@@ -2042,7 +2049,7 @@ function redrawMarks() {                               // marks read back: each 
 function wordBox() {                                   // the shown word's part of the stage: in List, its card
   return S.list ? $("stage").querySelector(`.lc[data-k="${S.wi}"]`) : $("stage");
 }
-function selLine(k) {                                   // the chosen line: two lines' class, nothing else
+function selLine(k) {                                   // the chosen line: two lines' class, and its ⇄
   const id = curWordId(), w = id != null && wordNow(id), box = wordBox();
   if (!w || !box) return;
   S.line = Math.max(0, Math.min(shownLines(id, w).ks.length - 1, k));
@@ -2072,7 +2079,7 @@ async function pickLine(k) {                            // ⇄ for a carded word
   // (JOURNEY-ICONS, Sonic 12-10: the word first, never an English "'s" after it — it read as a stray "t"; PROVISIONAL)
   if (a && a.ok && again) toast(`${w[0]}: asking Connect again to make its card.` + far);
   else if (a && a.ok && a.already) toast(`${w[0]}: already asked — its card comes from the line asked first.` + far);
-  else if (a && a.ok) toast((route === "swap/queue" || a.swapped ? (a.same ? `⇄ ${w[0]}: queued, its card gets this line.` : `⇄ ${w[0]}: queued, Swap makes its new card from this line.`) : `${w[0]}: asked, Connect makes its card from this line, first in your order.`) + far);
+  else if (a && a.ok) toast((route === "swap/queue" || a.swapped ? (a.same ? `⇄ ${w[0]}: queued, its card gets this line.` : `⇄ ${w[0]}: queued, Swap makes its new card from this line.`) : `${w[0]}: asked, Connect makes its card from this line.`) + far);
   else if (a && a.kind === "not_yet") { D.routes = (D.routes || []).filter((r) => r !== route); drawPart("acts"); }
   else toast(a && a.error || "Surasura is closed: this needs Surasura open (nothing kept).");
   if (a && (a.ok || !a.offline && a.kind !== "not_yet") && live()) readSwaps();   // the record's answer (a lost reply too)

@@ -78,7 +78,6 @@ _ASKED = r"""(() => {
   return true;
 })()"""
 
-# ⇄ pressed (the actions' button, as a click) -> the toast it ends with
 # ⇄ as it stands · its line's file no longer the library's · its hover then · put back
 _DIM = r"""(() => {
   const J = window.__J, b = () => document.querySelector('[data-act="pick"]'), out = [];
@@ -89,6 +88,15 @@ _DIM = r"""(() => {
   return out;
 })()"""
 
+# The page's next look at the record (its own read-back) -> ⇄ dim · its hover · the ★ on the chosen line
+_READ = r"""(async () => {
+  const J = window.__J;
+  await J.readSwaps();
+  const b = document.querySelector('[data-act="pick"]');
+  return [b.classList.contains("dim"), b.dataset.tip, !!document.querySelector("#stage .ln.sel .cm:not(.pick)")];
+})()"""
+
+# ⇄ pressed (the actions' button, as a click) -> the toast it ends with
 _PICK = r"""(async () => {
   const t = document.getElementById("toast");
   t.classList.add("hide"); t.textContent = "";
@@ -158,10 +166,17 @@ def test_a_learner_plays_a_book_line_from_its_chapter_then_asks_its_card_from_it
         no_play = e.evaluate(_PLAY % (gone["p"], "false"))
         unheard = e.evaluate(_PICK)
         dims = e.evaluate(_DIM)
+        waiting = e.evaluate(_READ)
+        row = swap._rows(ledger, "line = ?", (unsaid,))[0]
+        swap._set(ledger, row["id"], state=swap.MADE, new_note=1, item_id=jr_item(language, book))
+        made = e.evaluate(_READ)
         errs = e.errors()
     assert not errs, errs
     # a line of a file the library doesn't hold can't be a card: ⇄ says so before the press, and is back after
     assert dims[0] is False and dims[1] is True and "library" in dims[2] and dims[3] is False, dims
+    # its card made from the line while the page is open: the same look as a card's own line has after a Generate
+    assert waiting[0] is False and waiting[2] is False, waiting
+    assert made[0] is True and "has this sentence" in made[1] and made[2] is True, made
     chapter = gen.pathlib.Path(book["files"][1]).as_uri()
     assert played["src"] == chapter, (played, chapter)
     start, _end = _cue(book["srts"][1], said)

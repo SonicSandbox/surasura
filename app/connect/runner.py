@@ -1714,10 +1714,17 @@ def _line_up(steps, ledger, lang, job, book):
     """Michi-AB Stage B: a book's part whose EPUB Hon paired with its audiobook, lined up first (`steps.line_up`) -> the
     line-up its words are cut from ({key, grade, files}), or None (no audiobook, nothing to line up, given up: mined as
     the book). Raises Wait while it lines up (LINING_UP…, looked at again), and for the speech model's one question
-    (SPEECH_NEED: recorded once for the language, the book held by it). AB-Q4's plain line recorded once a book."""
+    (SPEECH_NEED: recorded once for the language, the book held by it). AB-Q4's plain line recorded once a book.
+    BOOK-LINE: a swap's one card (⇄, *Add now*) never waits here nor asks: the line-up as it stands (`steps.lined_up`,
+    read only), else the book's card now — once the book is lined up, Card sound gives it the narrator (PROVISIONAL)."""
     line_up = getattr(steps, "line_up", None)
     if line_up is None or not book or not book[1]:
         return None
+    if job.get("kind") == SWAP:
+        from app.connect import anki_miner
+        look = getattr(steps, "lined_up", None)
+        got = look(lang, book[1]) if look is not None and anki_miner.mines_now("audio") else None
+        return (got or {}).get("lineup") or None
     try:
         got = line_up(lang, job, book[1])
     except Wait as w:

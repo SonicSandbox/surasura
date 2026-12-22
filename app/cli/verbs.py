@@ -1686,7 +1686,24 @@ def pick(args):
     if book and setup is not None:      # CARD-SENT: what a book's card will really hold, as this Anki Miner cuts it
         from app.connect import book_units
         units = book_units.of(book, lang, getattr(args, "part", None), setup[0].get("app"))
-    chosen = picking.pick(read, tokens, lang, is_known, mode=mode, listed=listed, carded=keys, carded_source=source,
+    unheard = False
+    if swap is not None and swap.get("pressed") and swap.get("at") is not None and getattr(args, "own_captions", False):
+        # ONLINE-LINE: a pressed line of an online title is its card's whole text, over the time its video says it; said
+        # otherwise there: no card, never the video's words in its place
+        from app.connect import online
+        heard = online.heard_at(read, lang, swap["line"], swap["at"], tokenizer)
+        unheard = heard is None
+        if heard is not None:
+            try:
+                subtitle = online.line_alone(subtitle, swap["line"], heard, os.path.join(run_dir, "line"))
+                read = cues.read(subtitle, lang)
+            except OSError as e:
+                raise CliError("bad-data", f"The line picked couldn't be written for Anki Miner: {e}") from None
+            tokens = cues.tokens(read, lang, script, tokenizer)
+            out["subtitle"] = os.path.abspath(subtitle)
+    chosen = {"words": [], "not_offered": [{
+        "word": swap["word"], "reading": swap["reading"], "orth": swap["word"], "reason": "line-unheard",
+        "why": picking.REASONS["line-unheard"]}]} if unheard else picking.pick(read, tokens, lang, is_known, mode=mode, listed=listed, carded=keys, carded_source=source,
                           allowed=allowed, units=units,
                           readable=view.readable if lang == "ja" else None,
                           ignore_names=bool((loaded.get("logic") or {}).get("ignore_names", False)),

@@ -49,6 +49,30 @@ def test_a_hato_run_that_fails_is_said_on_every_row_it_left_until_it_is_asked_ag
         store.__exit__(None, None, None)
 
 
+def test_a_video_answered_before_the_run_failed_keeps_its_answer(tmp_path, monkeypatch):
+    """Why: *Not on jimaku yet · looks again 3 Nov* is true; *hato couldn't look* over it isn't."""
+    store, _data, _src, _root, _videos = _library("ja", names=("05", "06"))
+    cli = str(tmp_path / "hato-cli.exe")
+    open(cli, "wb").close()
+    _hato(["find"], cli, version="1.5.3")
+    monkeypatch.setattr(no_subs, "BATCH", 1)
+    runs = []
+
+    def run(_store, _language, _cli, _folder, batch, _dir, _stop, _now, out, _popen):
+        runs.append([v.rel for v in batch])
+        if len(runs) == 1:
+            no_subs._change(store, "ja", notes={batch[0].rel: (no_subs.NOT_FOUND, "2030-11-03")})
+        return len(runs) == 1
+    monkeypatch.setattr(no_subs, "_hato_run", run)
+    try:
+        no_subs.find(store, "ja", {no_subs.SETTING: True})
+        ((first,), (second,)) = runs
+        assert no_subs.note(first, "ja") == (no_subs.NOT_FOUND, "2030-11-03")
+        assert no_subs.note(second, "ja") == no_subs.FAILED
+    finally:
+        store.__exit__(None, None, None)
+
+
 def test_the_words_of_a_failed_run_and_of_a_row_only_partly_looked_for():
     failed = [_ep(no_subs.FAILED), _ep(no_subs.FAILED)]
     assert view_rows.subs_words(failed) == WORDS["subs_failed"]

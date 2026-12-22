@@ -248,6 +248,32 @@ def test_a_card_already_here_stays_while_a_later_look_runs(start, monkeypatch):
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
+def test_a_card_held_while_a_later_folder_is_read_is_asked_as_it_ends(start, language):
+    """Why: nothing else on the page moves at a look's end; a question held for it would wait for an unrelated change."""
+    make, held = start
+    held.all.set()
+
+    def prepare(store, _data_dir):
+        _show(language, _drive("shows"))
+        with store:
+            _look(store, language, store.add_source(_drive("shows")), first=True)
+        return ls.open_store(language, store.data_dir, store.user_files_dir)
+    store, win, shown = make(language, prepare)
+    assert win.looks.idle(20) and wait_until(win.folders_looked, 10)
+    held.all.clear()
+    audio, empty = _drive("a-audio"), _drive("b-empty")
+    _audio_folder(os.path.join(audio, BOOK[language]), BOOK[language], _fit(language))
+    os.makedirs(empty, exist_ok=True)
+    assert win.looks.add(audio) and win.looks.add(empty)
+    held.let_go("a-audio")
+    assert wait_until(lambda: store.audiobooks() and "b-empty" in held.begun, 20)
+    _asked_again(win)
+    assert shown == [], [e.title for e in shown]
+    held.all.set()
+    assert wait_until(lambda: [e.kind for e in _cards(win)] == [service.AUDIOBOOK_FIND], 10)
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
 def test_a_second_folder_dropped_on_finished_while_the_first_is_read_is_read_after_it(start, language):
     """UX-FLOW 17: it was refused with no word."""
     make, held = start

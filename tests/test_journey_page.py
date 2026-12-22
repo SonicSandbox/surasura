@@ -324,11 +324,12 @@ FINISH = """(async () => { const J = window.__J, H = J.page.head; let E = -1;
 GROWN = '[94.2, 61, "2026-10-02", %d, null, null, null, 57]'
 FINISH_CASES = {
     # the score, [sentences %, one word away], the snapshot -> the rail's %, the finish line
-    "sentences-no-start": ("sentences", "[74.1, 31]", GROWN % 1, "74%", "74% of its sentences known"),
+    "sentences-words-kept": ("sentences", "[74.1, 31]", GROWN % 1, "74%", "74% of its sentences known · ✓ +4 words learned since Oct 2"),
+    "sentences-from-its-add": ("sentences", "[74.1, 31]", GROWN % 0, "74%", "74% of its sentences known · ✓ +4 words learned since you added it"),
     "sentences-no-snapshot": ("sentences", "[74.1, 31]", "null", "74%", "74% of its sentences known"),
     "sentences-not-counted": ("sentences", "null", GROWN % 1, "", None),
-    "words-from-a-day": ("words", "[74.1, 31]", GROWN % 1, "96%", "94% → 96% of its words known · ✓ +4 since Oct 2"),
-    "words-from-its-add": ("words", "[74.1, 31]", GROWN % 0, "96%", "94% → 96% of its words known · ✓ +4 since you added it"),
+    "words-from-a-day": ("words", "[74.1, 31]", GROWN % 1, "96%", "94% → 96% of its words known · ✓ +4 words learned since Oct 2"),
+    "words-from-its-add": ("words", "[74.1, 31]", GROWN % 0, "96%", "94% → 96% of its words known · ✓ +4 words learned since you added it"),
     "words-no-start": ("words", "[74.1, 31]", "null", "96%", "96% of its words known"),
 }
 
@@ -359,10 +360,31 @@ def test_the_finish_card_and_the_rail_say_one_measure(tmp_path, lang):
                     misses.append((name, "start", got))
                 if score == "sentences" and got["railbar"] != (got["bar"] if line else None):
                     misses.append((name, "the rail's bar", got))
-                if name == "sentences-no-start" and "94% → 96% of its words known" not in got["tip"]:
+                if name == "sentences-words-kept" and "94% → 96% of its words known" not in got["tip"]:
                     misses.append((name, "the words' figures, named, in the hover", got))
             assert not e.errors(), e.errors()
     assert not misses, misses
+
+
+@needs_edge
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_n_new_is_what_is_left_in_every_place_that_says_it(tmp_path, lang):
+    # Three words marked Known or Ignored, and the rail and the picker still said 14 new beside the end card's 11 still
+    # to learn: one fact, one count (`tally`) in every place, live with a mark, its Undo and the marks read back, never
+    # back up when a chunk is let go or a filter is on. journey_page_left.js counts it again from the words given here
+    from journey_page_edge import Edge
+    parts = fx.build(lang, 200)
+    every = [w[0] for c in parts["chunks"] for w in c["w"]]
+    words = [every[e[8]:e[8] + e[7]] for e in parts["head"]["eps"]]
+    path = os.path.join(str(tmp_path), f"left-{lang}.html")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(fx.assemble(parts, extra_js=_read(os.path.join(HERE, "journey_page_left.js"))))
+    with Edge() as e:
+        assert e.open("file:///" + path.replace("\\", "/"), seconds=30), e.errors()
+        got = e.evaluate(f"window.__left({json.dumps(words, ensure_ascii=False)})")
+        assert not e.errors(), e.errors()
+    assert not got["miss"], "\n".join(got["miss"])
+    assert got["n"] >= 30                               # figures read (else nothing was looked at)
 
 
 PITCH_EPS = 6         # the fixture's first episodes: every word with a pitch on them (yōon, っ, long readings)

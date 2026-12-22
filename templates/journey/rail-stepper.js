@@ -22,8 +22,8 @@ window.JourneyRail = function (page, box) {
 
   function navTip(j, dir) {
     if (j < 0) return dir > 0 ? "No episode after this one" : "No episode before this one";
-    const e = page.ep(j);
-    return `${dir > 0 ? "Next episode" : "Episode before"}: ${e.part}${e.new ? ` · ${e.new} new` : " · nothing new"} (${dir > 0 ? "PgDn" : "PgUp"})`;
+    const e = page.ep(j), left = page.left(j);
+    return `${dir > 0 ? "Next episode" : "Episode before"}: ${e.part}${left ? ` · ${left} new` : " · nothing new"} (${dir > 0 ? "PgDn" : "PgUp"})`;
   }
   function topHtml(w) {
     if (w.ep < 0) return `<span class="rs-empty">No episodes yet</span>`;
@@ -49,7 +49,7 @@ window.JourneyRail = function (page, box) {
     if (w.ep < 0) return "";
     const e = page.ep(w.ep);
     return `<div class="rs-head">${page.kindIcon(e.kind, e.gem)}<span class="ht" data-tip="${esc(e.title)}">${esc(e.part)}</span>` +
-      `<span class="pc ${page.pcClass(e.pct)}">${page.fmtPct(e.pct)}</span><span class="nn">· <b>${e.new}</b> new</span>${page.mine ? page.mine(w.ep) : ""}${page.stone(w.ep, true)}</div>` +
+      `<span class="pc ${page.pcClass(e.pct)}">${page.fmtPct(e.pct)}</span><span class="nn">· <b>${page.left(w.ep)}</b> new</span>${page.mine ? page.mine(w.ep) : ""}${page.stone(w.ep, true)}</div>` +
       `<div class="rs-gb">${page.growth(w.ep)}</div>`;
   }
   /* a row is its class (where you are, its mark, waiting) and its inside (the word): a mark is one class write, and
@@ -101,7 +101,23 @@ window.JourneyRail = function (page, box) {
     if (b) { b.classList.add("cur"); requestAnimationFrame(() => b.scrollIntoView({ block: "nearest" })); }
     drawnWi = w.wi;
   }
+  /* *N new* is what is left (`page.left`): a mark, its Undo or marks read back write the figures that changed, in place */
+  function counts() {
+    if (drawnEp < 0) return;
+    const say = (b, n) => { if (b && b.textContent !== String(n)) { b.textContent = n; return true; } };
+    if (say(headEl.querySelector(".nn b"), page.left(drawnEp))) headEl.__h = null;
+    for (const [rs, dir] of [["prev", -1], ["next", 1]]) {
+      const b = topEl.querySelector(`[data-rs="${rs}"]`), tip = navTip(nextOf(drawnEp, dir), dir);
+      if (b && b.dataset.tip !== tip) { b.dataset.tip = tip; topEl.__h = null; }
+    }
+    SHOW_INFO.clear();
+    if (P.open) for (const [key, el] of P.rows) {
+      if (key[0] === "e") say(el.querySelector(".r > b"), page.left(Number(key.slice(1))));
+      else if (key[0] === "s") say(el.querySelector("[data-n]"), showInfo(Number(key.slice(1))).nw);
+    }
+  }
   function word(id) {                                   // one word's row (its mark changed)
+    counts();
     const el = wordsEl.querySelector(`.rw[data-id="${id}"]`);
     if (!el) return;
     const rows = page.words(drawnEp), k = Number(el.dataset.k);
@@ -110,6 +126,7 @@ window.JourneyRail = function (page, box) {
   function marks() {                                    // marks read back from Surasura: only rows that changed
     const rows = page.words(drawnEp);
     if (rows && rowsKey) patchAll(rows, drawnWi);
+    counts();
   }
   function pre(i) {                                     // a stone's mark: that stone, its row, its show's mark
     if (i === drawnEp) {
@@ -138,7 +155,7 @@ window.JourneyRail = function (page, box) {
     const eps = showEps(s);
     let left = 0, nw = 0, tier = 3;
     const pres = [];
-    for (const i of eps) { const e = page.ep(i); if (!e.watched) { left++; nw += e.new; tier = Math.min(tier, e.tier); } if (e.pre.on) pres.push(e.part); }
+    for (const i of eps) { const e = page.ep(i); if (!e.watched) { left++; nw += page.left(i); tier = Math.min(tier, e.tier); } if (e.pre.on) pres.push(e.part); }
     if (tier === 3) tier = page.ep(eps[0]).tier;
     v = { left, nw, tier, pres, n: eps.length };
     SHOW_INFO.set(s, v);
@@ -147,11 +164,11 @@ window.JourneyRail = function (page, box) {
   function showRight(s) {
     const v = showInfo(s);
     const mark = v.pres.length ? `<span class="mk3" data-tip="${esc("✧ Pre-studied: " + v.pres.slice(0, 6).join(" · ") + (v.pres.length > 6 ? ` +${v.pres.length - 6}` : ""))}">${page.sparkle()}</span>` : `<span class="mk3"></span>`;
-    return `<span class="r">${v.left ? `${v.left} of ${v.n} left · ${v.nw} new` : "all done"}${mark}</span>`;
+    return `<span class="r">${v.left ? `<span>${v.left} of ${v.n} left · <span data-n>${v.nw}</span> new</span>` : "all done"}${mark}</span>`;
   }
   function epRight(i) {
     const e = page.ep(i);
-    const said = e.ready ? `<span class="rdy">ready</span>` : `<span class="pc ${page.pcClass(e.pct)}">${page.fmtPct(e.pct)}</span>${e.watched ? "· ✓" : `· <b>${e.new}</b> new`}`;
+    const said = e.ready ? `<span class="rdy">ready</span>` : `<span class="pc ${page.pcClass(e.pct)}">${page.fmtPct(e.pct)}</span>${e.watched ? "· ✓" : `· <b>${page.left(i)}</b> new`}`;
     return `<span class="r">${page.growth(i)}${said}${page.stone(i, i === page.where().ep)}</span>`;
   }
   function buildList() {                                // the rows, as keys: groups, shows, the open shows' episodes
@@ -232,6 +249,8 @@ window.JourneyRail = function (page, box) {
     windowRows();
     P.scroll.addEventListener("scroll", () => { if (!P.raf) P.raf = requestAnimationFrame(() => { P.raf = 0; if (P.open) windowRows(); }); }, { passive: true });
     el.addEventListener("click", onPickClick);
+    const reading = page.readAll();                     // episodes not read yet, with marks about: their counts as they come
+    if (reading) reading.then(counts);
   }
   function closePicker() {
     if (!P.open) return;

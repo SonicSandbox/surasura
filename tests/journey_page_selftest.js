@@ -284,12 +284,12 @@
       let r = await press(() => key(keyName("known")));
       SPEED.knownNext = r.dt;
       ok("Known (Q): marked, the next word drawn in the same turn, ≤ 16 ms", J.MARK.get(w0) === "known" && J.S.wi === 1 && r.dt <= 16, r.dt.toFixed(2) + " ms");
-      budget(ok, "Known → next", r, ["word", "meaning", "more", "desk", "rail-words", "toast"], { "rail-words": 4 });
+      budget(ok, "Known → next", r, ["word", "meaning", "more", "desk", "rail-head", "rail-words", "toast"], { "rail-head": 2, "rail-words": 4 });
       ok("the door got words/mark {word, mark: known, was: '', at}", CALLS.some(([, rt, b]) => rt === "words/mark" && b.marks && b.marks[0].word === w0 && b.marks[0].mark === "known" && b.marks[0].was === "" && b.at));
       ok("Known rows look different in the rail (struck through)", $(`.rw[data-id="${id0}"]`) && $(`.rw[data-id="${id0}"]`).classList.contains("known"));
       r = await press(() => $("#toast button").click());
       ok("Undo in the toast goes back to the word's mark (cleared), through words/undo", !J.MARK.has(w0) && CALLS.some(([, rt]) => rt === "words/undo"));
-      budget(ok, "Undo a mark", r, ["word", "rail-words", "toast"], { "rail-words": 1 });
+      budget(ok, "Undo a mark", r, ["word", "rail-head", "rail-words", "toast"], { "rail-head": 2, "rail-words": 1 });
       await goWord(E, 0);
       key(keyName("ignore")); await settle();
       ok("Ignore (W): marked ignore, next word", J.MARK.get(w0) === "ignore" && J.S.wi === 1);

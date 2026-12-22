@@ -563,7 +563,7 @@ function loadChunk(c) {
 function trimChunks(keep) {                           // the heap stays small: only a few chunks kept whole
   if (CHUNKS.size <= 6) return;
   for (const c of CHUNKS.keys()) {
-    if (c === keep || c === chunkOfWord(EPS[S.ep] ? EPS[S.ep][8] : 0)) continue;
+    if (c === keep || epChunks(S.ep).includes(c)) continue;      // (all of the open episode's: a long one has more than one)
     CHUNKS.delete(c);
     if (CHUNKS.size <= 6) break;
   }
@@ -597,12 +597,13 @@ const blobNow = (name) => BLOBS[name + "!"] || null;
 
 /* the search index: word / spelling / readings / the forms it was met in (the Forms column) of every word, built a
    chunk at a time; each key folded as the query is (`fold`: the old page's rule, J-FIX 2) */
-const SIDX = [], SMETA = [];                           // chunk -> each word's search keys · [shown, reading, ep]
+const SIDX = [], SMETA = [], WORDS = [];               // chunk -> each word's search keys · [shown, reading, ep] · its key in MARK (`tally`)
 const fold = (s) => kana(String(s || "").normalize("NFKC")).toLowerCase();   // full / half width as one, katakana as hiragana
 function indexChunk(c, d) {
   if (SIDX[c]) return;
   SIDX[c] = d.w.map((w) => fold([w[0], w[1], w[2], w[3], ...(Array.isArray(w[4]) ? w[4] : [])].join("\u0001")));
   SMETA[c] = d.w.map((w) => [w[1] || w[0], kana(w[3] || w[2]), w[5]]);
+  WORDS[c] = d.w.map((w) => w[0]);
 }
 const smeta = (id) => { const c = chunkOfWord(id); return SMETA[c] ? SMETA[c][id - CH[c][0]] : null; };
 
@@ -675,6 +676,19 @@ function startEp() {
   for (let i = 0; i < EPS.length; i++) if (!isWatched(i) && EPS[i][7] > 0) return i;
   return EPS.length ? 0 : -1;
 }
+
+/* An episode's words by their mark now, a filter on or not: {known, ignore, left}. *N new* and *still to learn* are
+   `left`, everywhere (J-VIEW, UX-FLOW row 2). Counted from WORDS, kept once a chunk was read: a chunk let go
+   (`trimChunks`) never brings a marked word back. A chunk not read yet counts as unmarked (`readAll` for the picker). */
+function tally(i) {
+  const e = EPS[i], n = { known: 0, ignore: 0, left: e[7] };
+  if (MARK.size) for (const c of epChunks(i)) {
+    const ws = WORDS[c], w0 = CH[c][0];
+    if (ws) for (let id = Math.max(e[8], w0), end = Math.min(e[8] + e[7], w0 + ws.length); id < end; id++) { const m = MARK.get(ws[id - w0]); if (m) { n[m]++; n.left--; } }
+  }
+  return n;
+}
+const readAll = () => MARK.size && CH.some((_, c) => !WORDS[c]) ? buildSearch() : null;   // every episode's words read, or null: nothing to wait for
 
 /* ---- the door (SPEC §3): loopback only, the token handed over in the address once ---- */
 const DOOR = (function () {
@@ -1456,7 +1470,11 @@ function drawPart(part, word) {
   }
 }
 const PART_T = document.createElement("template");
-const drawActs = (word) => drawPart("acts", word);
+const drawActs = (word) => { drawPart("acts", word); drawLeft(); };
+const leftHtml = (i) => { const n = tally(i); return `✓ ${n.known} known · ⊘ ${n.ignore} ignored · ${n.left} still to learn`; };
+function drawLeft() {                                  // the end card's counts, where one is shown (List's too), as its marks change
+  for (const el of $("stage").querySelectorAll("[data-left]")) { const t = leftHtml(Number(el.dataset.left)); if (el.textContent !== t) { el.textContent = t; $("stage").__h = null; } }
+}
 /* ⇄ alone, in place (its dim and its hover, as `actsPart` writes them): ✓ and ⊘ beside it keep their nodes, so a line
    chosen or an ask read back never drops the focus or the hover */
 function drawPick(word) {
@@ -1548,30 +1566,34 @@ function emptyHtml() {
 }
 /* One measure a screen (J-VIEW): the end card, the rail's bar and the % beside it are the score Settings picked, and the
    end card names it. The snapshots keep the words' figures only, so under Known sentences today's stands alone (never
-   the words' start beside it) and the words' are in its hover, named. +N: words not known then that are known now. */
+   the words' start beside it) and the words' are in its hover, named. Under both, the words learned beside it. */
 const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
 const dayOf = (d) => /^\d{4}-\d\d-\d\d/.test(d || "") ? `${MONTHS[+d.slice(5, 7) - 1]} ${+d.slice(8, 10)}` : "";   // (as the window's day_label)
 const gbHtml = (now, was, big) => `<span class="gb" style="${big ? "width:120px;height:6px" : ""}"><i class="n" style="width:${Math.max(0, Math.min(100, now))}%"></i>${was == null ? "" : `<i class="a" style="width:${Math.max(0, Math.min(100, was))}%"></i>`}</span>`;
-function todayHtml(i, big, tip) {                       // no start kept for this measure: today's figure alone
-  const now = epPct(i);
-  if (now == null) return "";
-  return !big ? gbHtml(now, null) : `<div class="gline" data-tip="${esc(epScoreTip(i) + (tip ? "\n" + tip : ""))}">${gbHtml(now, null, true)} <span><span class="pc ${pcClass(now)}">${fmtPct(now)}</span> of its ${SCORE} known</span></div>`;
+/* ✓ +N words learned: not known at its snapshot that are known now (Sonic's C, PROVISIONAL) */
+function learnedOf(i) {
+  const g = EPS[i][12], left = g && (isWatched(i) ? g[5] : g[7]), n = g && g[1] != null && left != null ? g[1] - left : 0;
+  return n > 0 ? n : 0;
+}
+const sinceOf = (g) => !g[3] ? " since you added it" : dayOf(g[2]) ? " since " + dayOf(g[2]) : "";
+function glineHtml(i, bar, line, tip) {
+  const n = learnedOf(i), many = n === 1 ? "" : "s";
+  return `<div class="gline" data-tip="${esc(tip + (n ? `\n✓ +${n}: word${many} you didn't know then and know now` : ""))}">${bar} <span>${line} of its ${SCORE} known</span>${n ? ` <span>· <span class="up">✓ +${n} word${many} learned</span>${sinceOf(EPS[i][12])}</span>` : ""}</div>`;
 }
 function growthHtml(i, big) {
-  const g = EPS[i][12], now = EPS[i][6];
-  if (SCORE === "sentences") {
-    const was = g && g[0] != null && now != null ? `${fmtPct(g[0])} → ${fmtPct(now)} of its words known${dayOf(g[2]) ? " since " + dayOf(g[2]) : ""}` : "";
-    return todayHtml(i, big, was);
+  const g = EPS[i][12], grown = g && g[0] != null, now = epPct(i);
+  if (SCORE === "sentences" || !grown) {                 // no start kept for this measure: today's figure alone
+    if (now == null || !big && SCORE !== "sentences") return "";
+    if (!big) return gbHtml(now, null);
+    const was = grown && EPS[i][6] != null ? `\n${fmtPct(g[0])} → ${fmtPct(EPS[i][6])} of its words known${sinceOf(g)}` : "";
+    return glineHtml(i, gbHtml(now, null, true), `<span class="pc ${pcClass(now)}">${fmtPct(now)}</span>`, epScoreTip(i) + was);
   }
-  if (!g || g[0] == null) return big ? todayHtml(i, true) : "";
-  const watched = isWatched(i), to = watched && g[4] != null ? g[4] : now;
+  const to = isWatched(i) && g[4] != null ? g[4] : now;
   if (to == null) return "";
-  const gain = g[1] != null && (watched ? g[5] : g[7]) != null ? g[1] - (watched ? g[5] : g[7]) : null;
-  const day = dayOf(g[2]), since = !g[3] ? " since you added it" : day ? " since " + day : "";
   const bar = gbHtml(to, g[0], big);
   if (!big) return bar;
-  const then = `${!g[3] ? "When you added it" : day ? "On " + day : "At first"}: ${fmtPct(g[0])} of its words known${g[1] != null ? `, ${g[1]} not known` : ""}`;
-  return `<div class="gline" data-tip="${esc(then + (gain > 0 ? `\n+${gain}: words you didn't know then and know now` : ""))}">${bar} <span>${fmtPct(g[0])} → <span class="pc ${pcClass(to, true)}">${fmtPct(to)}</span> of its words known</span>${gain != null && gain > 0 ? ` <span>· <span class="up">✓ +${gain}</span>${since}</span>` : ""}</div>`;
+  const then = `${!g[3] ? "When you added it" : dayOf(g[2]) ? "On " + dayOf(g[2]) : "At first"}: ${fmtPct(g[0])} of its words known${g[1] != null ? `, ${g[1]} not known` : ""}`;
+  return glineHtml(i, bar, `${fmtPct(g[0])} → <span class="pc ${pcClass(to, true)}">${fmtPct(to)}</span>`, then);
 }
 function stoneBtn(i, ring) {
   if (BARE) return "";
@@ -1634,13 +1656,11 @@ function endNav(i, last) {                              // the end card's way ba
 }
 function endHtml(i) {
   const s = seq(i) || [];
-  let known = 0, ign = 0;
-  for (const id of s) { const w = wordNow(id); const m = w && MARK.get(w[0]); if (m === "known") known++; else if (m === "ignore") ign++; }
   const n = nextEp(i, 1, false), filt = S.filter && !s.length;
-  const up = n >= 0 ? `<div class="upn"><span class="k2">Up next</span>${kindIcon(EPS[n][5], gemOf(n))} <span class="jp" data-tip="${esc(epTitle(n))}">${esc(epTitle(n))}</span> ${stoneSvgWrap(n)} ${growthHtml(n)} <span class="pc ${pcClass(epPct(n))}" data-tip="${esc(epScoreTip(n))}">${fmtPct(epPct(n))}</span> <span>· <b>${EPS[n][7]}</b> new</span></div>` : "";
+  const up = n >= 0 ? `<div class="upn"><span class="k2">Up next</span>${kindIcon(EPS[n][5], gemOf(n))} <span class="jp" data-tip="${esc(epTitle(n))}">${esc(epTitle(n))}</span> ${stoneSvgWrap(n)} ${growthHtml(n)} <span class="pc ${pcClass(epPct(n))}" data-tip="${esc(epScoreTip(n))}">${fmtPct(epPct(n))}</span> <span>· <b>${tally(n).left}</b> new</span></div>` : "";
   return `<div class="end"><div class="k">End of the ${EPS[i][5] && KIND_VERB[EPS[i][5]] === "read" ? "chapter" : "episode"}</div><h2>${kindIcon(EPS[i][5], gemOf(i))}<span>${esc(epTitle(i))}</span></h2>${preChip(i)}
 ${filt ? `<p class="counts">None of its words in ${esc(FILTERS[S.filter][0])}: they show with the filter off (${esc(keyOf("filter"))}).</p>` : growthHtml(i, true)}
-<div class="counts">✓ ${known} known · ⊘ ${ign} ignored · ${s.length - known - ign} still to learn</div>
+<div class="counts" data-left="${i}">${leftHtml(i)}</div>
 ${n >= 0 ? `<div class="next"><button class="btn go" data-act="next" data-tip="${esc(epTitle(n))}\nNext episode (↓)">Next: <span class="nt">${esc(epTitle(n))}</span> ↓</button></div>` : `<p class="counts">That was the last episode with new words.</p>`}${endNav(i, s.length > 0)}${up}</div>`;
 }
 const stoneSvgWrap = (i) => BARE ? "" : `<span class="st">${stoneSvg(EPS[i][9], gemOf(i), preOf(i).on, false, isReady(i))}</span>`;
@@ -1720,7 +1740,7 @@ function go(i, wi) {
   if (S.list) toWord();
   else loadEp(i).then(() => { if (S.ep === i && !S.list) stepOn(i, curWordId()); });   // the word shown: a step onto it (List: a press on its card)
   saveSoon();
-  idle(() => { const n = nextEp(i, 1, false); if (n >= 0) loadEp(n); });
+  idle(() => { const n = nextEp(i, 1, false); if (n >= 0 && !epReady(n)) loadEp(n).then(() => rail.update("marks")); });   // (its *N new* in ›'s hover)
 }
 let FSTEP = 0;                                         // the newest walk press: an older one, still loading, gives way
 function step(d) {                                     // ↑ / ↓: the words as on screen, inside the episode (OPEN 67 b)
@@ -1977,6 +1997,7 @@ const page = {
   count: () => EPS.length,
   ep: (i) => { const e = EPS[i]; return { i, id: e[0], name: e[1], title: e[2], part: epPart(i), show: e[3], tier: e[4], kind: e[5], pct: epPct(i), new: e[7], state: e[9], watched: isWatched(i), missing: (e[10] & 2) === 2, cards: (e[10] & 4) === 4, ready: isReady(i), pre: preOf(i), gem: gemOf(i) }; },
   shows: () => SHOWS, finished: () => HEAD.finished || [], tiers: TIER,
+  left: (i) => tally(i).left, readAll,                  // *N new*: what is left of e.new (the words listed)
   readyList: () => (HEAD.ready_list || []).filter(([i]) => i >= 0 && i < EPS.length && !isWatched(i)),   // Ready to watch: [[episode, new words]], watched here dropped
   where: () => { const s = seq(S.ep); return { ep: S.ep, wi: S.wi, end: !!s && S.wi >= s.length }; },
   filter: () => ({ index: S.filter, name: FILTERS[S.filter][0], order: S.order }),
@@ -2111,7 +2132,7 @@ function doAction(a) {
 }
 function redrawMarks() {                               // marks read back: each shown word's buttons, the rail's rows
   const s = seq(S.ep);
-  if (!S.list && s && S.wi >= s.length) drawWord(); else drawPart("acts");
+  if (!S.list && s && S.wi >= s.length) drawWord(); else drawActs();
   rail.update("marks");
 }
 function wordBox() {                                   // the shown word's part of the stage: in List, its card
@@ -2269,7 +2290,7 @@ function afterFirstWord() {
   VIEW_OK = true;
   setDoor(D.state);
   hello();                                             // §3.4: nothing is asked before the first word is drawn
-  idle(() => { const n = nextEp(S.ep, 1, false); if (n >= 0) loadEp(n); });
+  idle(() => { const n = nextEp(S.ep, 1, false); if (n >= 0) loadEp(n).then(() => rail.update("marks")); });
   idle(() => (S.open.meaning ? wantMeanings() : blob("meanings")));   // shown from the start (a view kept): its dictionaries now
   idle(() => blob("kanji").then(() => drawDesk()));
   window.addEventListener("focus", () => { if (D.state !== "unopened") hello(); });

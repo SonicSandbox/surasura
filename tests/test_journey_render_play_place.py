@@ -119,12 +119,14 @@ def test_a_line_whose_neighbours_arent_known_plays_nothing_when_short_and_as_bef
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])
 def test_a_book_written_with_straight_quotes_plays_its_short_lines_too(tmp_path, lang):
-    """The tokenizer leaves a straight quote off the front of a sentence: "X。" is the sentence X。", and what follows a
-    closing one starts a sentence. A web novel's every speech is written so."""
+    """The tokenizer leaves a straight quote off the front of a sentence, the opening one of a speech and the closing one
+    of the speech before. A web novel's every speech is written so."""
     word, line, more, before, after, rain, bell, quote = TEXT[lang]
     speech = f'"{line}"{more}'
     book = _part(lang, tmp_path, [before, speech, after], [rain, f'"{line}"', bell], [before, speech, after])
-    assert _played(lang, book, line + '"') == (2, 1) and _played(lang, book, more) == (2, 1)
+    shown = [c.text for c in cues.reading(book["text"], lang)[0]]
+    assert shown[1:3] == [line, more], "as the page has them"
+    assert _played(lang, book, line) == (2, 1) and _played(lang, book, more) == (2, 1)
 
 
 def test_a_parts_text_is_read_once_and_again_only_when_it_changes(tmp_path):

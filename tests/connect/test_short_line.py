@@ -191,6 +191,7 @@ def test_card_sound_and_add_audio_give_a_card_its_own_places_sound_by_the_letter
     assert cue_of(rain, line, bell, before, speech, after, of=dict(kept, sides=None)) == 1, "an older card: as before"
     assert cue_of(rain, before, speech, after, sentence=bell) is None
     assert cue_of(bell, rain, before, speech, after, sentence=bell) == 0, "its sentence rewritten: by its own words"
+    assert cue_of(word, rain, before, speech, after, sentence=word) == 0, "a short one too"
 
 
 @pytest.mark.parametrize("sides", [None, 7, ["あ"], ["あ", 7], ["あ", "い", "う"]])

@@ -10,13 +10,15 @@ Real sentences of tests/Test Resources/<lang>/; the fake AnkiConnect of tests/te
 """
 import json
 import os
-from datetime import datetime
+import time
 from unittest import mock
 
 import pytest
 
 from app import anki_sync
-from app.connect import swap_queue
+from app.connect import sentence_audio, swap, swap_queue
+from app.connect import ledger as ledger_mod
+from app.connect.ledger import Ledger
 from app.services import word_marks
 from tests.test_anki_sync import URL, _ok
 from tests.test_known_follow import FIELDS, MarkedCollection, _row, _rows, _sync
@@ -45,19 +47,42 @@ class ReviewedCollection(MarkedCollection):
             return _ok({str(c): self.log.get(int(c), []) for c in payload["params"]["cards"]})
         return super()._answer(payload)
 
+    no_cards = False                            # (True: an answer that names no card)
+
+    def _info(self, n):
+        return dict(super()._info(n), **({} if self.no_cards else {"cards": [n["noteId"] + CARD]}))
+
     def asked_reviews(self):
         return [r["params"]["cards"] for r in self.requests if r["action"] == "getReviewsOfCards"]
 
 
-def _swap(fake, language, note, line, mark=True):
-    """Swap made in place, as Connect leaves it: the new sentence on the same card, its flag off, the queue's record
-    made -> the time it was made (ms)."""
+def _swap(fake, language, note, line, later=0):
+    """Swap made in place, as Connect leaves it: the new sentence on the same card, its flag off, the ledger's row, the
+    field writer's record and the queue's entry made -> the time it was written (ms; `later`: that many seconds on).
+    The real press, look and write: tests/connect/test_known_again_journey.py."""
     word = CARDS[language][0]
     fake.edit(note, [("Expression", word), ("Sentence", line)])
     fake.note(note).update(flag=0, suspended=False)
+    at = int(time.time()) + later
+    _record(language, note, swap.IN_PLACE, note, at)
+    return at * 1000
+
+
+def _record(language, note, kind, new_note, at=None):
+    """A flag's swap of `note`'s card on record as made: the queue's entry and the ledger's row."""
+    word = CARDS[language][0]
     entry = swap_queue.add(language, word, note + CARD, note, "1")
-    made = swap_queue.made(language, entry["id"], note)
-    return int(datetime.fromisoformat(made["made"]["at"]).timestamp() * 1000)
+    with Ledger() as ledger:
+        got = swap.make_card(language, word, old_note=note, old_card=note + CARD, ref=entry["id"], ledger=ledger,
+                             wake=False, state_of=lambda *_a: None)
+        wrote = None
+        if at is not None:
+            wrote = sentence_audio.new_id(ledger)
+            sentence_audio._write_record(ledger, wrote, {
+                "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at)), "state": sentence_audio.DONE}, new=True)
+        swap._set(ledger, got["id"], state=swap.MADE, kind=kind, new_note=new_note, wrote=wrote)
+    swap_queue.made(language, entry["id"], new_note)
+    return got["id"]
 
 
 def _keys(*terms):
@@ -163,8 +188,7 @@ def test_a_swap_made_twice_waits_for_a_review_after_the_second(language):
     assert _known(language) == _keys(word, new)
     fake.note(note)["flag"] = 3
     _sync(fake, language)
-    with mock.patch.object(swap_queue, "_now", lambda: datetime.fromtimestamp(made / 1000 + 100).isoformat()):
-        _swap(fake, language, note, old)
+    _swap(fake, language, note, old, later=100)
     _sync(fake, language)
     assert _known(language) == set()
     fake.review(note, made + 200_000)
@@ -197,8 +221,7 @@ def test_a_line_changed_twice_from_the_journey_waits_again(language):
     fake.review(note, made + 1_500)
     _sync(fake, language)
     assert _known(language) == _keys(word, new)
-    with mock.patch.object(swap_queue, "_now", lambda: datetime.fromtimestamp(made / 1000 + 100).isoformat()):
-        _swap(fake, language, note, third)
+    _swap(fake, language, note, third, later=100)
     _sync(fake, language)
     assert _known(language) == _keys(word)
 
@@ -208,8 +231,7 @@ def test_a_swap_that_made_a_new_card_never_brings_the_word_back_from_the_old_one
     word = CARDS[language][0]
     fake, note = _studied(language, "learning")
     fake.note(note)["flag"] = 0
-    entry = swap_queue.add(language, word, note + CARD, note, "1")
-    swap_queue.made(language, entry["id"], note + 77)
+    _record(language, note, swap.NEW_CARD, note + 77)
     fake.review(note, 4_000_000_000_000)
     _sync(fake, language)
     assert word not in _known(language) and fake.asked_reviews() == []
@@ -220,7 +242,8 @@ def test_a_swap_undone_leaves_the_card_as_it_was(language):
     word, old, new = CARDS[language]
     fake, note = _studied(language, "withdrawn")
     _swap(fake, language, note, new)
-    swap_queue.undone(language, swap_queue.load(language)[-1]["id"])
+    with Ledger() as ledger:
+        swap._set(ledger, swap._rows(ledger, "1 = 1")[-1]["id"], state=swap.UNDONE)
     fake.edit(note, [("Expression", word), ("Sentence", old)])
     _sync(fake, language)
     assert _known(language) == _keys(word, old) and fake.asked_reviews() == []
@@ -317,11 +340,45 @@ def test_replace_keeps_the_same_rule(language):
     assert replace() >= _keys(word, new)
 
 
-def test_an_unreadable_swap_queue_stops_no_sync(tmp_path):
+@pytest.mark.parametrize("held", [b"{", None])
+def test_a_record_of_the_swaps_that_cant_be_read_or_isnt_there_stops_no_sync(held):
     word, old, _new = CARDS["ja"]
-    os.makedirs(os.path.dirname(swap_queue.path("ja")), exist_ok=True)
-    with open(swap_queue.path("ja"), "w", encoding="utf-8") as f:
-        f.write("{")
+    if held is not None:
+        os.makedirs(os.path.dirname(ledger_mod.path()), exist_ok=True)
+        with open(ledger_mod.path(), "wb") as f:
+            f.write(held)
     fake = ReviewedCollection()
     fake.card(word, old)
     assert _sync(fake).error is None and _known("ja") == {word, old}
+    assert (held is not None) == os.path.exists(ledger_mod.path()), "the sync makes no ledger of its own"
+
+
+@BOTH
+def test_only_the_newest_write_on_a_card_is_read_and_one_anki_didnt_keep_is_none(language):
+    # Why: the card holds the sentence of its newest write that stands, whichever row asked it.
+    word, _old, new = CARDS[language]
+    fake, note = _studied(language, "withdrawn")
+    first = _swap(fake, language, note, new)
+    _record(language, note, swap.IN_PLACE, note, first // 1000 + 50)
+    assert swap.in_place_cards(language) == {note: (word, note + CARD, first + 50_000)}
+    with Ledger() as ledger:
+        row = swap._rows(ledger, "1 = 1")[-1]
+        record = sentence_audio.record(ledger, row["wrote"])
+        sentence_audio._write_record(ledger, row["wrote"], dict(record, state=sentence_audio.UNDONE))
+    assert swap.in_place_cards(language) == {note: (word, note + CARD, first)}
+    assert swap.in_place_cards("zh" if language == "ja" else "ja") == {}, "another language's cards are its own"
+    with Ledger() as ledger:
+        swap._set(ledger, 1, card_word=word + "（別）")
+    assert swap.in_place_cards(language)[note][0] == word + "（別）", "the word as the card writes it"
+
+
+def test_a_ledger_from_before_a_columns_day_is_read():
+    word, _old, new = CARDS["ja"]
+    fake, note = _studied("ja", "withdrawn")
+    made = _swap(fake, "ja", note, new)
+    with Ledger() as ledger:
+        ledger.conn.execute("ALTER TABLE swaps DROP COLUMN card_word")
+    assert swap.in_place_cards("ja") == {note: (word, note + CARD, made)}
+    with Ledger() as ledger:
+        ledger.conn.execute("ALTER TABLE swaps DROP COLUMN kind")
+    assert swap.in_place_cards("ja") == {} and swap.in_place_words("ja") == set()

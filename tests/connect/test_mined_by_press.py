@@ -141,6 +141,21 @@ def test_one_whose_best_sentence_waits_is_named_all_the_same():
     assert _gaps("ja") == [[item]]
 
 
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_its_card_never_says_an_episode_has_cards_it_has_none_of(lang):
+    # why: a press waiting at the older look, its line moved to another episode since: let pass all the same, with no card
+    item = _library(lang)
+    with Ledger() as led:
+        press = _press(led, item, lang, state="waiting")
+    _let_pass(lang, item)
+    with Ledger() as led:
+        led.set_state(press, "dropped")
+    _look(lang)
+    assert _gaps(lang) == [[item]], "asked about: nothing else would mine it"
+    entry, = [e for e in needs.entries(None, connect=needs.read_connect(lang)) if e.kind == needs.GAP]
+    assert entry.title == "1 episode in the top 20 has no cards of its own"
+
+
 def test_its_card_counts_what_is_left_and_goes_once_none_is(monkeypatch):
     # why: *Mine now* on one of them, and the card went on saying two
     first, second = _library("ja", line=20), None

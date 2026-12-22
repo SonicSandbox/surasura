@@ -134,6 +134,30 @@ def unwait(store, language, ledger, listed, let_in):
     return queued
 
 
+def relook(store, language, ledger, listed, coming=frozenset()):
+    """PRESTUDY-MINE: the words that waited for an easier sentence (`ledger.LEFT_NOT_I1`) looked at again once nothing
+    they waited for holds them (the pick's `needs`: [word, reading, place]) — it left the list (learned, ignored), or,
+    placed above the word, it has its card now (`coming`) — one `level` job an episode naming them (`BEST`, as
+    `unwait`): its pick judges them again, so a card is still only ever i+1. One blocked by a word off the list keeps
+    waiting for a later episode's line or *Mine the new words*: the list can't say when that word is learned. A pick
+    that finds it blocked again names today's blockers, so no look repeats itself. Never a watched episode, one out
+    of the learning order, or a list older than the order (`unwait`'s rules). -> [item ids queued]."""
+    from app.connect.ledger import LEFT_NOT_I1
+    queued = []
+    with ledger.transaction():
+        waiting = ledger.waiting_words(language, LEFT_NOT_I1, needs=True)
+        if not waiting or store.journey_pending():
+            return queued
+        store_id = library.store_id(store)
+        for item_id, words in waiting.items():
+            keys = [key for key, needs in words.items() if key in listed and needs and all(
+                place and ((w, r) not in listed or (place == "above" and w in coming)) for w, r, place in needs)]
+            if keys and wants(store.item(item_id)) and ledger.queue_level(
+                    language, item_id, keys, source=BEST, store_id=store_id) is not None:
+                queued.append(item_id)
+    return queued
+
+
 def _by_lemma(keys):
     """{lemma: {(word, reading), …}} of the list's keys (an episode's `file_words` are lemmas)."""
     out = {}

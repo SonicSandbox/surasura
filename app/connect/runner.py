@@ -2031,9 +2031,9 @@ def _pick(steps, ledger, lang, job, record=True):
     # card, its line the learner's or Swap's own choice (`swap.choose_line`: an i+1 line when it finds one): never refused here
     if job.get("kind") != SWAP:
         from app.connect.ledger import LEFT_NOT_I1
-        best += [{"word": w["word"], "reading": w["reading"], "waits": True, "why": LEFT_NOT_I1}
-                 for w in words if not_i1(w)]
-        words = [w for w in words if not not_i1(w)]
+        words, held_back = _gate(words)
+        best += [{"word": w["word"], "reading": w["reading"], "waits": True, "why": LEFT_NOT_I1, "needs": _needs(w)}
+                 for w in held_back]
     if any(w.get("waits") for w in best):
         # (s6: picked again after a batch — a word this job made already has its card: it waits for nothing)
         made = {(o["word"], o["reading"]) for o in ledger.outcomes(jid) if o["outcome"] == "made"}
@@ -2283,6 +2283,26 @@ def not_i1(word):
         return False
 
 
+def _gate(words):
+    """PRESTUDY-MINE -> (the words sent, those that wait): a word goes when its card is i+1 (`not_i1`) and every word
+    of this pick it counts on (`leans`: learned from its own card first) goes too — one turned down, moved or waiting
+    since the pick takes back the words that lean on it."""
+    go = [w for w in words if not not_i1(w)]
+    while True:
+        sent = {(w["word"], w["reading"]) for w in go}
+        kept = [w for w in go if all(tuple(k) in sent for k in w.get("leans") or ())]
+        if len(kept) == len(go):
+            break
+        go = kept
+    ids = {id(w) for w in go}
+    return go, [w for w in words if id(w) not in ids]
+
+
+def _needs(word):
+    """What a waiting word waits for (its `left` entry, read by `level.relook`): [[word, reading, place]]."""
+    return list(word.get("blocked") or ()) + [[*k, "above"] for k in word.get("leans") or ()]
+
+
 def _front(word):
     """The form a picked word's card is named by (its first name sent: `pick.card_front`), its word without one."""
     return (word.get("sent") or [word["word"]])[0]
@@ -2304,7 +2324,8 @@ def _own_lines(picked, which, unwatched=lambda w: False):
         if unwatched(w):
             picked.setdefault("left", []).append({"word": w["word"], "reading": w["reading"], "why": LEFT_WAITS})
         elif not_i1(w["own"]):      # CONNECT-IPLUS1: its own line holds another new word: it waits, never goes back
-            picked.setdefault("left", []).append({"word": w["word"], "reading": w["reading"], "why": LEFT_NOT_I1})
+            picked.setdefault("left", []).append({"word": w["word"], "reading": w["reading"], "why": LEFT_NOT_I1,
+                                                  "needs": _needs(w["own"])})
         else:
             kept.append(w["own"])
     words[:] = kept
@@ -2443,7 +2464,8 @@ def _left_out(got, declined, outcomes, skipped, elsewhere=()):
         if isinstance(w, dict) and w.get("reason") not in CARDED_REASONS and w.get("why"):
             out.append({"word": w.get("word"), "reading": w.get("reading"), "why": w["why"]})
     out.extend({"word": w["word"], "reading": w["reading"],
-                "why": w.get("why") or (LEFT_WAITS if w.get("waits") else LEFT_ELSEWHERE)} for w in elsewhere)
+                "why": w.get("why") or (LEFT_WAITS if w.get("waits") else LEFT_ELSEWHERE),
+                **({"needs": w["needs"]} if w.get("needs") else {})} for w in elsewhere)
     return out
 
 

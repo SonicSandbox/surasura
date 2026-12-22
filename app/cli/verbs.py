@@ -1274,6 +1274,26 @@ def _ignored(lang, script):
     return ignore | analyzer.load_ignored_entries(folder, script, lang)
 
 
+def coming_words(lang):
+    """PRESTUDY-MINE: the card keys of the words whose card waits in Anki to be learned — the last sync's backlog (new,
+    not suspended) and what Connect made since it: a word above another in the study order is learned before it."""
+    from app import anki_sync
+    from app.connect import ledger
+    saved = anki_sync.load_backlog(lang)
+    notes = saved.get("notes") if isinstance(saved.get("notes"), dict) else {}
+    newest = max((int(n) for n in notes if str(n).isdigit()), default=0)
+    return anki_sync.backlog_keys(lang, saved) | ledger.made_since(lang, newest)
+
+
+def _unlocks(loaded, lang):
+    """Does Junban bring a card's unlocking word right before it here (`reposition.first_applies`)? False without it."""
+    try:
+        from modules.junban import reposition
+        return bool(reposition.first_applies(loaded, lang))
+    except Exception:
+        return False
+
+
 def _job_id(args):
     from app.connect import runfile
     job = args.job or datetime.datetime.now().strftime("pick-%Y%m%d-%H%M%S")
@@ -1535,6 +1555,7 @@ def pick(args):
     if only:
         from app.connect import level
         level_job = {"kind": "level", "source": level.BEST, "words": [tuple(key) for key in only]}
+    order = listed                  # PRESTUDY-MINE: the whole list's places, also for a job naming a few of its words
     if level_job is not None:
         # P2.2, a level raise (HC-N38): the job names the newly listed words; only they go to Anki Miner, by the list
         from app.connect import level
@@ -1604,6 +1625,9 @@ def pick(args):
         kept["used"], kept["mine"] = ledger_mod.used_lines(lang), {}
     asked = {tuple(key) for key in only or ()}
     used = kept["used"] | {line for line, key in kept["mine"].items() if key not in asked}
+    if "coming" not in kept:
+        kept["coming"] = (coming_words(lang), _unlocks(loaded, lang))
+    coming, unlock = kept["coming"] if swap is None else (None, False)     # (a swap is the learner's own press)
     chosen = picking.pick(read, tokens, lang, is_known, mode=mode, listed=listed, carded=keys, carded_source=source,
                           allowed=allowed,
                           readable=view.readable if lang == "ja" else None,
@@ -1621,6 +1645,7 @@ def pick(args):
                           young=young, never=getattr(args, "never", None), swap=swap,
                           # PRESTUDY-NEW: the words waiting for a look, held (never on the command line: Connect's)
                           waiting=getattr(args, "waiting", None), used=used,
+                          coming=coming, order=order, unlock=unlock,
                           # the sentence choice (level >= 1): the score's lines of the words in this file, which the
                           # cut takes first (None at level 0: the cut's own rule)
                           ranked=lambda asked: sentences.lines_in(lang, asked, args.file, young=young))

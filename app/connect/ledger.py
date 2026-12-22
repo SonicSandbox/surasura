@@ -336,19 +336,20 @@ def left_of(language, item_ids, db_path=None):
     return out
 
 
-def waiting_of(conn, language):
+def waiting_of(conn, language, why=LEFT_WAITS, needs=False):
     """SPOILER-SAFE (D1): {item_id: [(word, reading), …]} — the words of each item that wait for a sentence from what
     you've watched (a pick's `left` with why `LEFT_WAITS`), in the order first named; items with none left out.
     The newest pick that names a word decides it (its `words`, sent to Anki Miner; its `left`, any reason; its
     `elsewhere`): a later pick that never named it — a top-up's, for the episode's newly listed words — leaves it
     waiting, so no waiting word is lost (the lead's s2 ruling). One read of the language's picks of the items that ever
-    waited (none under Allowed), in job order; `conn`: the ledger's own or a read-only one (the status record's)."""
+    waited (none under Allowed), in job order; `conn`: the ledger's own or a read-only one (the status record's).
+    PRESTUDY-MINE: `why` another reason a word waits for (`LEFT_NOT_I1`); `needs`: {item_id: {key: what it waits for}}."""
     out = {}
     try:
         rows = conn.execute(
             "SELECT item_id, picked FROM jobs WHERE language = ? AND picked IS NOT NULL AND item_id IN (SELECT "
             "item_id FROM jobs WHERE language = ? AND picked LIKE ?) ORDER BY id",
-            (language, language, f"%{LEFT_WAITS}%")).fetchall()
+            (language, language, f"%{why}%")).fetchall()
     except sqlite3.OperationalError as e:
         if "no such column" in str(e):
             return out                  # a ledger older than `picked`: nothing ever waited in it
@@ -367,12 +368,31 @@ def waiting_of(conn, language):
             for w in named if isinstance(named, list) else ():
                 if isinstance(w, dict) and w.get("word"):
                     key = (str(w["word"]), str(w.get("reading") or ""))
-                    words[key] = part == "left" and w.get("why") == LEFT_WAITS
+                    words[key] = (w.get("needs") or [] if needs else True) if (
+                        part == "left" and w.get("why") == why) else False
     for item_id, words in state.items():
-        keys = [k for k, waits in words.items() if waits]
+        keys = [k for k, waits in words.items() if waits is not False]
         if keys:
-            out[item_id] = keys
+            out[item_id] = {k: words[k] for k in keys} if needs else keys
     return out
+
+
+def made_since(language, note_id):
+    """PRESTUDY-MINE: the words Connect made cards for after note `note_id` (the last sync's newest waiting card): made
+    in this run, not in the backlog yet. Read-only; empty with no ledger or one that can't be read now."""
+    if not os.path.exists(path()):
+        return set()
+    from pathlib import Path
+    try:
+        conn = sqlite3.connect(Path(os.path.abspath(path())).as_uri() + "?mode=ro", uri=True, timeout=2.0)
+        try:
+            return {w for (w,) in conn.execute(
+                "SELECT o.word FROM outcomes o JOIN jobs j ON j.id = o.job_id WHERE j.language = ? AND o.outcome = 'made' "
+                "AND o.note_id > ?", (language, int(note_id)))}
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return set()
 
 
 def listed_of(language, item_ids, db_path=None):
@@ -881,9 +901,9 @@ class Ledger:
                                  store_id, asked_at))
         return cur.lastrowid
 
-    def waiting_words(self, language):
+    def waiting_words(self, language, why=LEFT_WAITS, needs=False):
         """SPOILER-SAFE: `waiting_of` for the items no open job holds (an open job picks them again itself)."""
-        found = waiting_of(self.conn, language)
+        found = waiting_of(self.conn, language, why, needs)
         if found:
             marks = ",".join("?" * len(OPEN))
             for (item_id,) in self.conn.execute(f"SELECT DISTINCT item_id FROM jobs WHERE language = ? AND state IN "

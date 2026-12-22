@@ -573,6 +573,9 @@ def _level(store, lang, loaded):
             own = book.Ledger()
             try:
                 got["unwaited"] = level.unwait(store, lang, own, listed, let_in)
+                # PRESTUDY-MINE: the words that waited for an easier sentence, once their other word is learned
+                from app.cli import verbs
+                got["relooked"] = level.relook(store, lang, own, listed, verbs.coming_words(lang))
             finally:
                 own.close()
         except Exception as e:  # (the safe set unread: nothing let in — they wait for the next look)

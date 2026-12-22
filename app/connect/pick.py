@@ -709,7 +709,7 @@ def occurrences(cues, tokens, language, is_known, skip_single=True, phrase_set=N
 def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None, carded_source="anki",
          ignore_names=False, send_grammar=True, skip_single=True, phrase_set=None, readable=None, unsure=(),
          sentence_length=None, view=None, young=None, never=None, swap=None, ranked=None, allowed=None, waiting=None,
-         used=None):
+         used=None, coming=None, order=None, unlock=False):
     """The words of one subtitle to make cards from, and why the rest of its new words aren't sent:
     {"words": [...], "not_offered": [...]} (row 1.3.3's shapes). `is_known((lemma, reading))`: known or ignored, by the
     analyzer's rule; `readable(key)`: a word read through known words (`analyzer.LearningView`), no new word in a line.
@@ -763,7 +763,15 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
     swaps included): `used` (a set of `sentences.norm_line` texts, `ledger.used_lines`: the lines Connect's cards hold
     now, plus the job's own earlier picks) is taken too — a line said here that another card was cut from is never
     this word's sentence; and *Every new word* (`unknown`) keeps the rule as every other mode does (it was a
-    preference there)."""
+    preference there).
+
+    Learned by the time the card comes (PRESTUDY-MINE; PROVISIONAL): a line's other new word is none when its own card
+    comes before this one — it stands above this word in the study order (`order`, the whole list's places; `listed`
+    without it) and its card waits in Anki (`coming`: card keys) or is made in this very pick; with `unlock` (Junban
+    orders: it brings a card's unlocking word right before it, `reposition._ready_first_pass`) one below it too, when
+    that word's own card needs nothing placed after this word (no chains, no loops: Junban's rule). Each word says what
+    still blocks it (`blocked`: [word, reading, "above" | "below" | "" off the list]) and the words of this pick it
+    counts on (`leans`: the runner's gate takes it back when one of them is not sent after all)."""
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
     found, new_in = occurrences(cues, tokens, language, is_known, skip_single, phrase_set, readable, ignore_names,
@@ -771,6 +779,7 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
     on_list = listed is not None                   # Michi-CK2: each word says whether it is on the list (None: no list)
     listed = listed or {}
     carded = carded or set()
+    from app import anki_match
     # The homograph guard: every way a word of the episode can be named — as written, its dictionary form as written
     # (Anki Miner's card front, which it matches first) and its spelling. Word named a second time where any of them
     # is Word would cut a second card from that occurrence (帰る's Word 返る, the card front of 返って on another line)
@@ -803,8 +812,24 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
         """Does the card cut from line `at` hold its whole sentence within the cap (rule 4)?"""
         return not card(at)[2] and card(at)[3] <= CAP_MS
 
+    places, coming, ready = (order if order is not None else listed), coming or frozenset(), {}
+    off = len(places) + 1
+
+    def crowd(o):
+        """The other new words a card cut from `o` holds, against what you know now."""
+        return set().union(*(new_in.get(c, ()) for c in span(o.cue))) - {o.key}
+
+    def has_card(key):
+        return key in ready or (bool(coming) and (key[0] in coming or (
+            language == "ja" and anki_match.fold_kana(key[0]) in coming)))
+
+    def blocking(o):
+        """Those of `crowd(o)` you won't have learned when its card comes (`ready`: this pick's i+1 cards so far)."""
+        mine = places.get(o.key, off)
+        return {k for k in crowd(o) if not (places.get(k, off) < mine and has_card(k))}
+
     def others(o):
-        return len(set().union(*(new_in.get(c, ()) for c in span(o.cue))) - {o.key})
+        return len(blocking(o))
 
     spans = [(float(lo) + UNSURE_EDGE_S, float(hi) - UNSURE_EDGE_S) for lo, hi in unsure or ()]
 
@@ -952,7 +977,6 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
         return bool(used) and norm(at) in used
 
     words, not_offered, taken = [], [], set()
-    from app import anki_match
     for key in candidates:
         uses = by_key[key]
         first = uses[0]
@@ -1010,6 +1034,11 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
                                           length(o.cue), 0 if fits(o.cue) else card(o.cue)[3],
                                           -_written_out(o.surface, key[0]), others(o), -fresh(o), o.cue))
         taken.update(span(best.cue))
+        blocked = blocking(best)
+        learned = crowd(best) - blocked
+        leans = sorted(k for k in learned if k in ready)
+        if not blocked:
+            ready[key] = learned
         cue = cues[best.cue]
         sent = [best.front]
         if (language == "ja" and not best.phrase and key[0] != best.front and key[0] not in spelled):
@@ -1024,13 +1053,22 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
             "line_skip": list(card(best.cue)[4]),
             "predicted_class": (predicted_class(best.token, best.phrase, best.neighbours) if language == "ja"
                                 else None),
-            "other_new": others(best),
+            "other_new": len(blocked),
+            "blocked": [[*k, "" if k not in places else "above" if places[k] < places.get(key, off) else "below"]
+                        for k in sorted(blocked)],
+            "leans": [list(k) for k in leans],
             "young": round(fresh(best), 4),     # Kantan-SD: the line's young words, weighed (the runner's Best: its own line)
             # Michi-CK2 (Sonic's lean A, 2026-11-18): on the list (at your level) or an i+1 word below it — the ✓
             # chip's hover counts each kind honestly (`card_chip`, from the job's `picked`)
             "listed": (key in listed) if on_list else None,
             "first_spelling": first_spelling(uses, best),
         })
+    for w in words if unlock else ():       # Junban brings a card's unlocking word right before it, one step deep
+        mine = places.get((w["word"], w["reading"]), off)
+        needs = [(b[0], b[1]) for b in w["blocked"]]
+        if needs and all(k in ready and all(places.get(x, off) < mine for x in ready[k]) for k in needs):
+            w["leans"] += [list(k) for k in needs]
+            w["blocked"], w["other_new"] = [], 0
     return {"words": words, "not_offered": not_offered}
 
 

@@ -270,8 +270,13 @@ LEFT_WAITS = "no sentence yet from what you've watched: its card comes after you
 # CONNECT-IPLUS1 (every card i+1, Sonic's rule 2026-12-20; PROVISIONAL words and the wait itself): a word whose every
 # line here holds another new word — no card from it; it stays new and on the list, and a later episode's pick makes
 # its card from an i+1 line (Best: the score's first anywhere, this one's too once its other words are known), and so
-# does this episode's *Mine the new words* (`level.new_words`: no outcome row, never declined); no automatic look
+# does this episode's *Mine the new words* (`level.new_words`: no outcome row, never declined);
+# and, once what blocks it is learned, by itself (`level.relook`)
 LEFT_NOT_I1 = "no easy sentence yet: each of its lines holds another new word"
+# PRESTUDY-MINE: the whys a word waits with until something moves, looked at again by itself then (`level.relook`); the
+# second is `pick.REASONS`' line-taken (the pick imports the analyzer: named here too)
+LEFT_LINE_TAKEN = "said here only in lines another word's card already has"
+LEFT_LOOKS = (LEFT_NOT_I1, LEFT_LINE_TAKEN)
 # SPOILER-SAFE (Sonic, 12-09; PROVISIONAL words): a waiting word that left the list (learned, ignored, its watched
 # episode no longer counting) — never a card, so it no longer waits (`Ledger.unwait_gone`)
 LEFT_OFF_LIST = "no longer on your list"
@@ -283,7 +288,9 @@ BEST_SOURCE = "best-sentence"                   # `level.BEST` (level imports th
 
 
 def left_of(language, item_ids, db_path=None):
-    """{item_id: [{"word", "why"}]} — the words of each item's newest pick that have no card from it, and why: the
+    """{item_id: [{"word", "why"}]} — the words of each item's newest pick that have no card from it, and why (the newest
+    pick of the whole episode, then each later job's that names a few of its words — a top-up's, a look's, a swap's —
+    for those words alone: PRESTUDY-MINE, one word looked at again hid every other): the
     pick's `left` (left out before Anki Miner, or turned down by it in an earlier job), then every word Anki Miner
     turned down for the item in any of its jobs (NOTHING-WHY: the press counts them, `refusals`): its newest answer
     decides — a refusal (`LEFT_WHY`) names it, a later `made` (a refused card *Try again* made), `has-card` or
@@ -310,16 +317,22 @@ def left_of(language, item_ids, db_path=None):
         named, ids = {i: {} for i in out}, list(out)
         for k in range(0, len(ids), 500):
             chunk, marks = ids[k:k + 500], ",".join("?" * min(500, len(ids) - k))
-            for item_id, raw in conn.execute(     # only the newest pick of each item is read
-                    f"SELECT item_id, picked FROM jobs WHERE id IN (SELECT MAX(id) FROM jobs WHERE language = ? "
-                    f"AND picked IS NOT NULL AND item_id IN ({marks}) GROUP BY item_id)", [language] + chunk):
+            for item_id, raw, asked in conn.execute(    # only from each item's newest pick of the whole episode on
+                    f"SELECT j.item_id, j.picked, j.words FROM jobs j JOIN (SELECT item_id, MAX(CASE WHEN kind NOT IN "
+                    f"(?, ?) THEN id END) AS whole FROM jobs WHERE language = ? AND picked IS NOT NULL AND item_id IN "
+                    f"({marks}) GROUP BY item_id) n ON n.item_id = j.item_id WHERE j.language = ? AND j.picked IS NOT "
+                    f"NULL AND j.id >= COALESCE(n.whole, 0) ORDER BY j.id", [LEVEL, SWAP, language] + chunk + [language]):
                 try:
-                    left = (json.loads(raw) or {}).get("left") or ()
-                except (ValueError, AttributeError):
-                    left = ()
+                    picked = json.loads(raw) or {}
+                    left = picked.get("left") or ()
+                    sent = [str(w["word"]) for w in picked.get("words") or () if isinstance(w, dict) and w.get("word")]
+                except (ValueError, AttributeError, TypeError):
+                    left, sent = (), []
+                for word in sent + [w for w, _r in _words(asked) or ()]:
+                    named[item_id].pop(word, None)
                 for w in left if isinstance(left, list) else ():
                     if isinstance(w, dict) and w.get("word") and w.get("why"):
-                        named[item_id].setdefault(str(w["word"]), str(w["why"]))
+                        named[item_id][str(w["word"])] = str(w["why"])
             decided = set()                 # (item, word) its newest answer read: it decides (`refusals`)
             for item_id, word, outcome in conn.execute(     # every job's answers, the newest first
                     f"SELECT j.item_id, o.word, o.outcome FROM outcomes o JOIN jobs j ON j.id = o.job_id WHERE "
@@ -336,26 +349,28 @@ def left_of(language, item_ids, db_path=None):
     return out
 
 
-def waiting_of(conn, language, why=LEFT_WAITS, needs=False):
+def waiting_of(conn, language, whys=(LEFT_WAITS,), needs=False):
     """SPOILER-SAFE (D1): {item_id: [(word, reading), …]} — the words of each item that wait for a sentence from what
     you've watched (a pick's `left` with why `LEFT_WAITS`), in the order first named; items with none left out.
     The newest pick that names a word decides it (its `words`, sent to Anki Miner; its `left`, any reason; its
     `elsewhere`): a later pick that never named it — a top-up's, for the episode's newly listed words — leaves it
     waiting, so no waiting word is lost (the lead's s2 ruling). One read of the language's picks of the items that ever
     waited (none under Allowed), in job order; `conn`: the ledger's own or a read-only one (the status record's).
-    PRESTUDY-MINE: `why` another reason a word waits for (`LEFT_NOT_I1`); `needs`: {item_id: {key: what it waits for}}."""
+    PRESTUDY-MINE: `whys`: the reasons read (`LEFT_LOOKS`); `needs`: {item_id: {key: what it waits for, None when its
+    pick didn't say (an older Surasura's)}} — and a level job that named a word its own pick then didn't (it has its
+    card, is known, isn't said there any more) ended that word's wait."""
     out = {}
     try:
         rows = conn.execute(
-            "SELECT item_id, picked FROM jobs WHERE language = ? AND picked IS NOT NULL AND item_id IN (SELECT "
-            "item_id FROM jobs WHERE language = ? AND picked LIKE ?) ORDER BY id",
-            (language, language, f"%{why}%")).fetchall()
+            "SELECT item_id, picked, words FROM jobs WHERE language = ? AND picked IS NOT NULL AND item_id IN (SELECT "
+            f"item_id FROM jobs WHERE language = ? AND ({' OR '.join(['picked LIKE ?'] * len(whys))})) ORDER BY id",
+            (language, language, *(f"%{why}%" for why in whys))).fetchall()
     except sqlite3.OperationalError as e:
         if "no such column" in str(e):
             return out                  # a ledger older than `picked`: nothing ever waited in it
         raise
     state = {}                          # {item_id: {(word, reading): waits?}}, insertion = first named
-    for item_id, raw in rows:
+    for item_id, raw, asked in rows:
         try:
             picked = json.loads(raw) or {}
         except ValueError:
@@ -363,13 +378,15 @@ def waiting_of(conn, language, why=LEFT_WAITS, needs=False):
         if not isinstance(picked, dict):
             continue
         words = state.setdefault(item_id, {})
+        if needs:
+            words.update(dict.fromkeys(words.keys() & set(_words(asked) or ()), False))
         for part in ("words", "elsewhere", "left"):         # `left` last: a waiting word is `left`'s alone
             named = picked.get(part)
             for w in named if isinstance(named, list) else ():
                 if isinstance(w, dict) and w.get("word"):
                     key = (str(w["word"]), str(w.get("reading") or ""))
-                    words[key] = (w.get("needs") or [] if needs else True) if (
-                        part == "left" and w.get("why") == why) else False
+                    words[key] = (w.get("needs") if needs else True) if (
+                        part == "left" and w.get("why") in whys) else False
     for item_id, words in state.items():
         keys = [k for k, waits in words.items() if waits is not False]
         if keys:
@@ -901,15 +918,27 @@ class Ledger:
                                  store_id, asked_at))
         return cur.lastrowid
 
-    def waiting_words(self, language, why=LEFT_WAITS, needs=False):
+    def waiting_words(self, language, whys=(LEFT_WAITS,), needs=False):
         """SPOILER-SAFE: `waiting_of` for the items no open job holds (an open job picks them again itself)."""
-        found = waiting_of(self.conn, language, why, needs)
+        found = waiting_of(self.conn, language, whys, needs)
         if found:
             marks = ",".join("?" * len(OPEN))
             for (item_id,) in self.conn.execute(f"SELECT DISTINCT item_id FROM jobs WHERE language = ? AND state IN "
                                                 f"({marks})", (language,) + OPEN):
                 found.pop(item_id, None)
         return found
+
+    def relooked(self, language):
+        """PRESTUDY-MINE: what the last look over the left-out words read (`verbs.relook_stamp`), or None."""
+        row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (f"relooked:{language}",)).fetchone()
+        return row[0] if row else None
+
+    def record_relook(self, language, stamp):
+        self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (f"relooked:{language}", stamp))
+
+    def last_outcome(self):
+        """The newest outcome's row: it moves with every card made (one step down the index, no scan)."""
+        return self.conn.execute("SELECT MAX(rowid) FROM outcomes").fetchone()[0]
 
     def unwait_gone(self, language, item_id, keys):
         """SPOILER-SAFE (Sonic, 12-09): the item's waiting `keys` that left the list stop waiting — each pick's `left`

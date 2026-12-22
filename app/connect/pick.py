@@ -706,6 +706,14 @@ def occurrences(cues, tokens, language, is_known, skip_single=True, phrase_set=N
     return found, new_in
 
 
+def card_waits(key, coming, language):
+    """PRESTUDY-MINE: does the word's card wait in Anki to be learned (`coming`: card keys, `verbs.coming_words`)?"""
+    if not coming:
+        return False
+    from app import anki_match
+    return key[0] in coming or (language == "ja" and anki_match.fold_kana(key[0]) in coming)
+
+
 def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None, carded_source="anki",
          ignore_names=False, send_grammar=True, skip_single=True, phrase_set=None, readable=None, unsure=(),
          sentence_length=None, view=None, young=None, never=None, swap=None, ranked=None, allowed=None, waiting=None,
@@ -820,8 +828,7 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
         return set().union(*(new_in.get(c, ()) for c in span(o.cue))) - {o.key}
 
     def has_card(key):
-        return key in ready or (bool(coming) and (key[0] in coming or (
-            language == "ja" and anki_match.fold_kana(key[0]) in coming)))
+        return key in ready or card_waits(key, coming, language)
 
     def blocking(o):
         """Those of `crowd(o)` you won't have learned when its card comes (`ready`: this pick's i+1 cards so far)."""
@@ -976,7 +983,7 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
         """ONE-LINE: is line `at` one a card Connect made already holds (`used`)?"""
         return bool(used) and norm(at) in used
 
-    words, not_offered, taken = [], [], set()
+    words, not_offered, taken = [], [], {}      # taken: {a line a card of this pick holds: the line that card is cut from}
     for key in candidates:
         uses = by_key[key]
         first = uses[0]
@@ -1009,14 +1016,18 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
         usable = ([o for o in other if wanted(o)] or other) if wanted else other
         # CARDS-1213 + ONE-LINE: one card per line — in this pick, and a line another card was cut from (`used`)
         free = [o for o in usable if o.cue not in taken and not spent(o.cue)]
+        held = ()
         if reason is None and usable and not free:
             reason = "line-taken"
+            # PRESTUDY-MINE (E9): the cards' own lines that hold its lines, as `ledger.used_lines` keeps them: one no
+            # card is cut from any more (that card gone, or never made) frees its line (`level.relook`)
+            held = sorted({norm(taken.get(o.cue, o.cue)) for o in usable})
         usable = free
         if reason is None and not own_line and all(length(o.cue)[0] for o in usable):
             reason = "too-long"     # LONGSENT-FIX B2: no sentence here within *Never longer than*: it waits
         if reason is not None:
             not_offered.append({"word": key[0], "reading": key[1], "orth": first.orth, "reason": reason,
-                                "why": REASONS[reason]})
+                                "why": REASONS[reason], **({"needs": held} if held else {})})
             continue
         # a book's sentence within *Never longer than* (LONGSENT-FIX: the learner's own cap goes before every rule
         # below; one past it only on a Swap's own chosen line, B2); a line no other word took; a card with no other
@@ -1027,13 +1038,13 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
         # subtitle gives no reason to doubt; a card that fits the cap uncut (else the shortest); written out
         texts, at = scored(key)
         best = min(usable, key=lambda o: (length(o.cue)[0],
-                                          not taken.isdisjoint(span(o.cue)) or any(map(spent, span(o.cue))),
+                                          any(c in taken or spent(c) for c in span(o.cue)),
                                           others(o) > 0,
                                           chosen(o, texts, at), o.inside, doubts(o.cue),
                                           not fits(o.cue),
                                           length(o.cue), 0 if fits(o.cue) else card(o.cue)[3],
                                           -_written_out(o.surface, key[0]), others(o), -fresh(o), o.cue))
-        taken.update(span(best.cue))
+        taken.update(dict.fromkeys(span(best.cue), best.cue))
         blocked = blocking(best)
         learned = crowd(best) - blocked
         leans = sorted(k for k in learned if k in ready)

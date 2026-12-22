@@ -1257,6 +1257,14 @@ def _known_test(lang, tokenizer, script):
         except (ValueError, UnicodeDecodeError) as e:
             raise CliError("bad-data", "Your known words (KnownWord.json) can't be read; nothing was changed.",
                            detail=str(e), need="known-words-unreadable") from None
+    return _is_known(lang, script, cached)
+
+
+def _is_known(lang, script, cached):
+    """`_known_test`'s rule over the known words already read (`cached`: (tuples, lemmas))."""
+    from app import analyzer
+    from app.path_utils import get_user_files_path
+    folder = get_user_files_path(lang)
     tuples, lemmas = cached
     ignore = _ignored(lang, script) | analyzer.load_simple_list(os.path.join(folder, "GraduatedList.txt"), script, lang)
     return lambda key: key in tuples or key[0] in lemmas or key[0] in ignore
@@ -1283,6 +1291,37 @@ def coming_words(lang):
     notes = saved.get("notes") if isinstance(saved.get("notes"), dict) else {}
     newest = max((int(n) for n in notes if str(n).isdigit()), default=0)
     return anki_sync.backlog_keys(lang, saved) | ledger.made_since(lang, newest)
+
+
+def relook_stamp(loaded, lang, signature, ledger):
+    """PRESTUDY-MINE: what `level.relook` decides on, as one text: the list (its run `signature`), the known words, the
+    last sync's waiting cards and the newest card made. Four file times and one ledger read; no file is opened."""
+    from app import anki_sync, token_index, zh_script
+    from app.path_utils import get_user_files_path
+    script = zh_script.effective(lang, loaded.get("zh_script", "asis"))
+    try:
+        st = os.stat(anki_sync._backlog_path(lang))
+        backlog = [st.st_mtime_ns, st.st_size]
+    except OSError:
+        backlog = None
+    known_words = token_index.known_signature(os.path.join(get_user_files_path(lang), "KnownWord.json"), script)
+    return json.dumps([signature, known_words, backlog, ledger.last_outcome()], ensure_ascii=False, default=str)
+
+
+def relook_facts(loaded, lang):
+    """PRESTUDY-MINE -> (learned(key), has_card(key)) for `level.relook`, by the pick's own rules (`_known_test` and the
+    learning rule's `readable`; `pick.card_waits`) — or None while the last Generate's known words aren't today's file's
+    (no tokenizer is loaded for a look)."""
+    from app import analyzer, zh_script
+    from app.connect import pick as picking
+    script = zh_script.effective(lang, loaded.get("zh_script", "asis"))
+    cached = _cached_known(lang, script)
+    if cached is None:
+        return None
+    analyzer.SANITIZE_JA = (lang == "ja")
+    known_word, coming = _is_known(lang, script, cached), coming_words(lang)
+    readable = analyzer.LearningView(known=known_word).readable if lang == "ja" else (lambda key: False)
+    return (lambda key: known_word(key) or readable(key)), (lambda key: picking.card_waits(key, coming, lang))
 
 
 def _unlocks(loaded, lang):

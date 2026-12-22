@@ -573,20 +573,27 @@ def _level(store, lang, loaded):
             own = book.Ledger()
             try:
                 got["unwaited"] = level.unwait(store, lang, own, listed, let_in)
-                # PRESTUDY-MINE: the words that waited for an easier sentence, once their other word is learned
-                from app.cli import verbs
-                got["relooked"] = level.relook(store, lang, own, listed, verbs.coming_words(lang))
             finally:
                 own.close()
         except Exception as e:  # (the safe set unread: nothing let in — they wait for the next look)
             got["unwaited_error"] = f"{type(e).__name__}: {e}"
+        # PRESTUDY-MINE: the words left out until something moved (their line's other word learned, a line free again)
+        try:
+            from app.cli import verbs
+            from app.connect import ledger as book
+            with book.Ledger() as own:
+                got["relooked"] = level.relook(store, lang, own, listed,
+                                               verbs.relook_stamp(loaded, lang, signature, own),
+                                               lambda: verbs.relook_facts(loaded, lang))
+        except Exception as e:  # (looked at again at the next look: nothing was recorded)
+            got["relooked_error"] = f"{type(e).__name__}: {e}"
         return got
     except Exception as e:      # a busy ledger, a store that can't be read: this look is skipped, never the run
         return {"error": f"{type(e).__name__}: {e}"}
 
 
 def _read_list(lang):
-    """(the run signature, the list's keys {(Word, Reading)}, `file_words.json`) of the last Generate, read under
+    """(the run signature, the list {(Word, Reading): its place}, `file_words.json`) of the last Generate, read under
     `results` (a Generate writing them is waited for 5 s, then left to the next look) — or None."""
     from app.cli import verbs
     try:
@@ -611,7 +618,10 @@ def _read_list(lang):
         return None
     if not isinstance(file_words, dict):
         file_words = {}
-    return signature, {(row.get("Word", ""), row.get("Reading", "")) for row in rows}, file_words
+    listed = {}                                     # {key: its place}, as the pick reads it (`verbs._listed`)
+    for row in rows:
+        listed.setdefault((row.get("Word", ""), row.get("Reading", "")), len(listed))
+    return signature, listed, file_words
 
 
 def _pending(lang):

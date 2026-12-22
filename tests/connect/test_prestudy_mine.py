@@ -10,14 +10,15 @@ Real sentences through the cue reader, the tokenizer, `verbs.pick`, the runner a
 Anki is a stand-in. What a wrong answer costs: half a round with no card and no word said, or a card with a second
 word the learner hasn't met.
 """
+import json
 import os
 from types import SimpleNamespace
 
 import pytest
 
-from app import analyzer, anki_sync
-from app.cli import verbs
-from app.connect import ledger as L, level, pick, runner
+from app import analyzer, anki_sync, path_utils
+from app.cli import connect_verbs, verbs
+from app.connect import ledger as L, level, pick, runner, sentences
 from app.connect.ledger import Ledger
 from tests.connect.fake_steps import FakeSteps
 
@@ -127,13 +128,157 @@ class _Store:
         return {"id": item_id, "in_learning_order": 1}
 
 
-def test_a_waiting_word_is_queued_again_once_its_blocker_is_learned_and_only_once(rounds):
-    # why: nothing looked again (the wait had no end); a look whose list still holds the blocker queues nothing
-    rounds("ja", {2: JA[2][:1]}, [SHISHI, DAIZA], [DAIZA, SHISHI], [2])
+def _look(ledger, lang, listed, stamp, learned=(), coming=()):
+    """Connect's look over the left-out words, the list best first."""
+    return level.relook(_Store(), lang, ledger, {k: n for n, k in enumerate(listed)}, stamp,
+                        lambda: ((lambda key: key in learned), (lambda key: key[0] in coming)))
+
+
+def _needs(ledger, lang, item):
+    return ledger.waiting_words(lang, L.LEFT_LOOKS, needs=True).get(item)
+
+
+def _forget_needs(ledger):
+    """The picks as an older Surasura wrote them: why, never what for."""
+    for job, raw in ledger.conn.execute("SELECT id, picked FROM jobs WHERE picked IS NOT NULL").fetchall():
+        picked = json.loads(raw)
+        for w in picked.get("left") or ():
+            w.pop("needs", None)
+        ledger.conn.execute("UPDATE jobs SET picked = ? WHERE id = ?", (json.dumps(picked, ensure_ascii=False), job))
+
+
+def test_a_waiting_word_is_queued_again_once_its_blocker_has_its_card_above_it_and_only_once(rounds):
+    # why: nothing looked again (the wait had no end); a look where 四肢 is still new queues nothing
+    rounds("ja", {2: JA[2][:1]}, [SHISHI, DAIZA], [DAIZA], [2])
     with Ledger(rounds.path) as ledger:
-        listed = {DAIZA, SHISHI}
-        assert level.relook(_Store(), "ja", ledger, listed) == []
-        assert level.relook(_Store(), "ja", ledger, {DAIZA}) == [2], "四肢 left the list: learned"
+        assert _look(ledger, "ja", [SHISHI, DAIZA], "s1") == []
+        assert _look(ledger, "ja", [DAIZA, SHISHI], "s2", coming={"四肢"}) == [], "四肢 comes after 台座"
+        assert _look(ledger, "ja", [SHISHI, DAIZA], "s3", coming={"四肢"}) == [2]
         (job,) = [ledger.job_by_id(j["id"]) for j in ledger.jobs("ja") if j["kind"] == L.LEVEL]
         assert job["words"] == [DAIZA]
-        assert level.relook(_Store(), "ja", ledger, {DAIZA}) == [], "its job is open"
+        assert _look(ledger, "ja", [SHISHI, DAIZA], "s4", coming={"四肢"}) == [], "its job is open"
+
+
+@pytest.mark.parametrize("lang, lines, blocker, word", [
+    ("ja", {2: JA[2][:1]}, SHISHI, DAIZA), ("zh", ZH, DENGLONG, YESHI)])
+def test_a_blocker_off_the_list_ends_the_wait_once_it_is_learned_and_the_card_is_made(rounds, lang, lines, blocker,
+                                                                                     word):
+    # why: a word the list never offers (below the cut-off) is learned from reading alone; the list can't say so
+    lines = {2: lines[2]}
+    assert rounds(lang, lines, [blocker, word], [word], [2]).anki.words() == []
+    with Ledger(rounds.path) as ledger:
+        assert _needs(ledger, lang, 2) == {word: [[*blocker, ""]]}
+        assert _look(ledger, lang, [word], "s1") == [], "still new"
+        assert _look(ledger, lang, [word], "s2", learned={blocker}) == [2]
+    assert rounds(lang, lines, [word], [word], [2]).anki.words() == [word[0]]
+    assert _left(lang, [2], rounds.path) == {}
+
+
+def test_words_left_out_by_an_older_surasura_are_looked_at_once_and_then_say_what_they_wait_for(rounds):
+    # why: the words waiting today carry no blocker; each gets one look, never one at every pass, and the round isn't
+    # mined again: the job names the waiting words alone
+    lines, new, listed = {2: ["壁に亀裂がある。"] + JA[2][:1]}, [KIRETSU, SHISHI, DAIZA], [KIRETSU, DAIZA]
+    assert rounds("ja", lines, new, listed, [2]).anki.words() == ["亀裂"]
+    with Ledger(rounds.path) as ledger:
+        _forget_needs(ledger)
+        assert _needs(ledger, "ja", 2) == {DAIZA: None}
+        assert _look(ledger, "ja", listed, "s1") == [2]
+        assert [j["words"] for j in map(ledger.job_by_id, [j["id"] for j in ledger.jobs("ja")])
+                if j["kind"] == L.LEVEL] == [[DAIZA]]
+    assert rounds("ja", lines, new, listed, [2]).anki.words() == []
+    with Ledger(rounds.path) as ledger:
+        assert _needs(ledger, "ja", 2) == {DAIZA: [[*SHISHI, ""]]}, "a word off the list: said now"
+        assert _look(ledger, "ja", listed, "s2") == []
+
+
+def test_a_word_whose_line_another_word_took_is_looked_at_again_and_ends_with_its_card(rounds):
+    # why: 四肢 took the only line, then waited itself: no card holds that line, yet 台座 said "taken" for ever
+    lines, both = {2: JA[2][:1]}, [SHISHI, DAIZA]
+    rounds("ja", lines, both, both, [2])
+    assert _left("ja", [2], rounds.path) == {"四肢": L.LEFT_NOT_I1, "台座": pick.REASONS["line-taken"]}
+    with Ledger(rounds.path) as ledger:
+        assert _needs(ledger, "ja", 2)[DAIZA] == [sentences.norm_line(JA[2][0])]
+        assert _look(ledger, "ja", both, "s1") == [2], "no card is cut from that line"
+    rounds("ja", lines, both, both, [2])
+    with Ledger(rounds.path) as ledger:
+        assert _needs(ledger, "ja", 2)[DAIZA] == [[*SHISHI, "above"]], "its line is its own now: 四肢 is what it waits for"
+        assert _look(ledger, "ja", both, "s2") == []
+        assert _look(ledger, "ja", both, "s3", learned={SHISHI}) == [2]
+    assert rounds("ja", lines, [DAIZA], both, [2]).anki.words() == ["台座"]
+
+
+def test_a_line_a_card_still_holds_stays_taken_until_that_card_is_gone(rounds):
+    # why: one card a line stands; only a deleted card (or one undone, tidied) gives its line back
+    line = JA[2][0]
+    with Ledger(rounds.path) as ledger:
+        job = ledger.queue("ja", 9, "test", None)
+        with ledger.transaction():
+            ledger.record_outcomes(job, 1, [{"word": "固定", "reading": "コテイ", "sentence": line, "outcome": "made",
+                                             "note_id": 5, "line_start": 1.0, "line_end": 2.0}])
+        ledger.set_state(job, "done")
+    rounds("ja", {2: [line]}, [DAIZA], [DAIZA], [2])
+    assert _left("ja", [2], rounds.path) == {"台座": pick.REASONS["line-taken"]}
+    with Ledger(rounds.path) as ledger:
+        assert _look(ledger, "ja", [DAIZA], "s1") == []
+        ledger.conn.execute("UPDATE outcomes SET outcome = 'undone' WHERE note_id = 5")
+        assert _look(ledger, "ja", [DAIZA], "s2") == [2]
+
+
+def test_a_look_at_one_word_leaves_the_episodes_other_reasons_said(rounds):
+    # why: the episode's *not made* list read its newest pick alone: a look naming 台座 hid 亀裂, still waiting there
+    lines = {2: JA[2][:1] + ["暗い洞窟の壁に亀裂がある。"]}
+    new, listed = [SHISHI, DAIZA, KIRETSU, ("洞窟", "ドウクツ")], [DAIZA, KIRETSU]
+    rounds("ja", lines, new, listed, [2])
+    assert _left("ja", [2], rounds.path) == {"台座": L.LEFT_NOT_I1, "亀裂": L.LEFT_NOT_I1}
+    with Ledger(rounds.path) as ledger:
+        assert _look(ledger, "ja", listed, "s1", learned={SHISHI}) == [2]
+    assert rounds("ja", lines, new[1:], listed, [2]).anki.words() == ["台座"]
+    assert _left("ja", [2], rounds.path) == {"亀裂": L.LEFT_NOT_I1}
+
+
+def test_a_look_that_finds_nothing_to_make_ends_the_wait(rounds):
+    # why: 台座 got a card of the learner's own meanwhile: its look names it nowhere, and it is not asked again
+    lines = {2: JA[2][:1]}
+    rounds("ja", lines, [SHISHI, DAIZA], [DAIZA], [2])
+    with Ledger(rounds.path) as ledger:
+        assert _look(ledger, "ja", [DAIZA], "s1", learned={SHISHI}) == [2]
+    rounds("ja", lines, [], [DAIZA], [2])                       # both known by the time the job runs
+    with Ledger(rounds.path) as ledger:
+        assert _needs(ledger, "ja", 2) is None
+        assert _look(ledger, "ja", [DAIZA], "s2", learned={SHISHI}) == []
+
+
+def test_a_look_where_nothing_moved_reads_no_pick_and_one_that_cant_tell_decides_nothing(rounds, monkeypatch):
+    # why: Connect looks every 2 minutes; the picks of every episode are read only when something they wait on moved
+    rounds("ja", {2: JA[2][:1]}, [SHISHI, DAIZA], [DAIZA], [2])
+    with Ledger(rounds.path) as ledger:
+        assert level.relook(_Store(), "ja", ledger, {DAIZA: 0}, "s1", lambda: None) == []
+        assert ledger.relooked("ja") is None, "the known words weren't read: looked at again"
+        assert _look(ledger, "ja", [DAIZA], "s1") == []
+        monkeypatch.setattr(ledger, "waiting_words", lambda *a, **k: pytest.fail("the picks were read"))
+        assert _look(ledger, "ja", [DAIZA], "s1", learned={SHISHI}) == []
+
+
+@pytest.mark.parametrize("lang, blocker, word", [("ja", SHISHI, DAIZA), ("zh", DENGLONG, YESHI)])
+def test_connects_look_reads_the_known_words_and_moves_only_with_them(rounds, monkeypatch, tmp_path, lang, blocker,
+                                                                     word):
+    # why: the wiring: Connect's own look, the known words as the last Generate read them, their file its trigger
+    user = tmp_path / "user"
+    user.mkdir()
+    monkeypatch.setattr(path_utils, "get_user_files_path", lambda *_a, **_k: str(user))
+    monkeypatch.setattr(anki_sync, "_backlog_path", lambda _l: str(user / "backlog.json"))
+    monkeypatch.setattr(connect_verbs, "_read_list", lambda _l: ("run-1", {word: 0}, {}))
+    rounds(lang, {2: (JA if lang == "ja" else ZH)[2][:1]}, [blocker, word], [word], [2])
+    known = {"now": (set(), set())}
+    monkeypatch.setattr(verbs, "_cached_known", lambda *_a: known["now"])
+    loaded = {"target_language": lang}
+    assert connect_verbs._level(_Store(), lang, loaded).get("relooked") == []
+    known["now"] = ({blocker}, set())
+    assert connect_verbs._level(_Store(), lang, loaded).get("relooked") == [], "its file is the same: not read again"
+    (user / "KnownWord.json").write_text(json.dumps([blocker[0]], ensure_ascii=False), encoding="utf-8")
+    assert connect_verbs._level(_Store(), lang, loaded).get("relooked") == [2]
+
+
+def test_the_ledgers_name_for_a_taken_line_is_the_picks():
+    # why: two modules write it, the look reads it by its words
+    assert L.LEFT_LINE_TAKEN == pick.REASONS["line-taken"]

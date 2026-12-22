@@ -2032,7 +2032,7 @@ def _pick(steps, ledger, lang, job, record=True):
     if job.get("kind") != SWAP:
         from app.connect.ledger import LEFT_NOT_I1
         words, held_back = _gate(words)
-        best += [{"word": w["word"], "reading": w["reading"], "waits": True, "why": LEFT_NOT_I1, "needs": _needs(w)}
+        best += [{"word": w["word"], "reading": w["reading"], "waits": True, "why": LEFT_NOT_I1, **_needs(w)}
                  for w in held_back]
     if any(w.get("waits") for w in best):
         # (s6: picked again after a batch — a word this job made already has its card: it waits for nothing)
@@ -2299,8 +2299,10 @@ def _gate(words):
 
 
 def _needs(word):
-    """What a waiting word waits for (its `left` entry, read by `level.relook`): [[word, reading, place]]."""
-    return list(word.get("blocked") or ()) + [[*k, "above"] for k in word.get("leans") or ()]
+    """What a waiting word waits for (its `left` entry, read by `level.relook`) -> {"needs": [[word, reading, place]]};
+    {} for one whose pick didn't say (an older Surasura's): it gets the one look those get."""
+    needs = list(word.get("blocked") or ()) + [[*k, "above"] for k in word.get("leans") or ()]
+    return {"needs": needs} if needs else {}
 
 
 def _front(word):
@@ -2325,7 +2327,7 @@ def _own_lines(picked, which, unwatched=lambda w: False):
             picked.setdefault("left", []).append({"word": w["word"], "reading": w["reading"], "why": LEFT_WAITS})
         elif not_i1(w["own"]):      # CONNECT-IPLUS1: its own line holds another new word: it waits, never goes back
             picked.setdefault("left", []).append({"word": w["word"], "reading": w["reading"], "why": LEFT_NOT_I1,
-                                                  "needs": _needs(w["own"])})
+                                                  **_needs(w["own"])})
         else:
             kept.append(w["own"])
     words[:] = kept
@@ -2462,11 +2464,16 @@ def _left_out(got, declined, outcomes, skipped, elsewhere=()):
             out.append({"word": key[0], "reading": key[1], "why": LEFT_WHY.get(outcome, LEFT_OTHER)})
     for w in got.get("not_offered") or ():
         if isinstance(w, dict) and w.get("reason") not in CARDED_REASONS and w.get("why"):
-            out.append({"word": w.get("word"), "reading": w.get("reading"), "why": w["why"]})
+            out.append({"word": w.get("word"), "reading": w.get("reading"), "why": w["why"], **_waits_for(w)})
     out.extend({"word": w["word"], "reading": w["reading"],
                 "why": w.get("why") or (LEFT_WAITS if w.get("waits") else LEFT_ELSEWHERE),
-                **({"needs": w["needs"]} if w.get("needs") else {})} for w in elsewhere)
+                **_waits_for(w)} for w in elsewhere)
     return out
+
+
+def _waits_for(word):
+    """PRESTUDY-MINE: a left-out word's `needs`, kept beside its why (`level.relook`); one that says none: nothing."""
+    return {"needs": word["needs"]} if "needs" in word else {}
 
 
 def _online(steps, lang, job):

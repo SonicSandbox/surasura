@@ -1,8 +1,15 @@
-"""A test's Python child: no browser or viewer opens from it (open_guard.py). Found first on the child's PYTHONPATH,
-which the test harness gives every Python child of Surasura's code; this folder holds nothing else, so it shadows no
-module. A sitecustomize further along the path (a test's own hook) still runs, after the guard."""
+"""A test's Python child: it runs on the SQLite the program ships (shipped_sqlite.py), and no browser or viewer opens from
+it (open_guard.py). Found first on the child's PYTHONPATH, which the test harness gives every Python child of Surasura's
+code and leaves in its own environment for the others; this folder holds nothing else, so it shadows no module. A
+sitecustomize further along the path (a test's own hook) still runs, after both."""
 import os
 import sys
+
+try:
+    import shipped_sqlite
+    shipped_sqlite.load()
+except Exception as e:          # never on with Python's own SQLite: the child stops, and its test says why
+    sys.exit(f"tests/open_guard_site: the SQLite the program ships couldn't be loaded ({e!r})")
 
 try:
     import open_guard

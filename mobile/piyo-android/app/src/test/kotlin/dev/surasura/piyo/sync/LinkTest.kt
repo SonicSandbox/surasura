@@ -13,24 +13,24 @@ import java.security.cert.X509Certificate
 class LinkTest {
     @Test
     fun aLinkStringIsReadWhetherScannedOrTyped() {
-        val scanned = LinkInfo.parse("piyo-link:192.168.50.138:47652/K7Q2X6MFAB/QA3CFZD2JE6BT7QW")
-        assertEquals(LinkInfo("192.168.50.138", 47652, "K7Q2X6MFAB", "QA3CFZD2JE6BT7QW"), scanned)
-        assertEquals(scanned, LinkInfo.parse("  piyo-link:192.168.50.138:47652 / k7q2-x6mf-ab / qa3c-fzd2-je6b-t7qw \n"))
-        assertEquals(scanned, LinkInfo.parse("192.168.50.138:47652/K7Q2X6MFAB/QA3CFZD2JE6BT7QW"))
+        val scanned = LinkInfo.parse("piyo-link:192.168.20.100:47652/K7Q2X6MFAB/QA3CFZD2JE6BT7QW")
+        assertEquals(LinkInfo("192.168.20.100", 47652, "K7Q2X6MFAB", "QA3CFZD2JE6BT7QW"), scanned)
+        assertEquals(scanned, LinkInfo.parse("  piyo-link:192.168.20.100:47652 / k7q2-x6mf-ab / qa3c-fzd2-je6b-t7qw \n"))
+        assertEquals(scanned, LinkInfo.parse("192.168.20.100:47652/K7Q2X6MFAB/QA3CFZD2JE6BT7QW"))
     }
 
     @Test
     fun aBrokenLinkStringIsRefused() {
         for (bad in listOf(
             "",
-            "piyo-link:192.168.50.138:47652/K7Q2X6MFA/QA3CFZD2JE6BT7QW",      // code too short
-            "piyo-link:192.168.50.138:47652/K7Q2X6MFAB/QA3CFZD2JE6BT7Q",      // pin too short
-            "piyo-link:192.168.50.138:47652/K7Q2X6MFA1/QA3CFZD2JE6BT7QW",     // 1 isn't base32
-            "piyo-link:192.168.50.138:0/K7Q2X6MFAB/QA3CFZD2JE6BT7QW",
-            "piyo-link:192.168.50.138:70000/K7Q2X6MFAB/QA3CFZD2JE6BT7QW",
+            "piyo-link:192.168.20.100:47652/K7Q2X6MFA/QA3CFZD2JE6BT7QW",      // code too short
+            "piyo-link:192.168.20.100:47652/K7Q2X6MFAB/QA3CFZD2JE6BT7Q",      // pin too short
+            "piyo-link:192.168.20.100:47652/K7Q2X6MFA1/QA3CFZD2JE6BT7QW",     // 1 isn't base32
+            "piyo-link:192.168.20.100:0/K7Q2X6MFAB/QA3CFZD2JE6BT7QW",
+            "piyo-link:192.168.20.100:70000/K7Q2X6MFAB/QA3CFZD2JE6BT7QW",
             "piyo-link:8.8.8.8:47652/K7Q2X6MFAB/QA3CFZD2JE6BT7QW",            // not on the local network
             "piyo-link:surasura.local:47652/K7Q2X6MFAB/QA3CFZD2JE6BT7QW",     // a name, not an address
-            "https://192.168.50.138:47652/K7Q2X6MFAB/QA3CFZD2JE6BT7QW",
+            "https://192.168.20.100:47652/K7Q2X6MFAB/QA3CFZD2JE6BT7QW",
         )) assertNull(bad, LinkInfo.parse(bad))
     }
 

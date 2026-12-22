@@ -14,7 +14,7 @@ class LinkStoreTest {
     fun aLinkIsKeptAndForgotten() {
         val store = LinkStore(File(tmp.root, "link.json"))
         assertNull(store.load())
-        val link = Linked("192.168.50.138", 47652, "QA3CFZD2JE6BT7QW", "token", "PC")
+        val link = Linked("192.168.20.100", 47652, "QA3CFZD2JE6BT7QW", "token", "PC")
         store.save(link)
         assertEquals(link, LinkStore(File(tmp.root, "link.json")).load())
         store.forget()

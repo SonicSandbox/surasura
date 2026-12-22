@@ -9,12 +9,12 @@ always works.
 Surasura shows it as a QR code, and as text under it for typing:
 
 ```
-piyo-link:192.168.50.138:47652/K7Q2X6MFAB/QA3CFZD2JE6BT7QW
+piyo-link:192.168.20.100:47652/K7Q2X6MFAB/QA3CFZD2JE6BT7QW
 ```
 
 | Part | Meaning |
 | --- | --- |
-| `192.168.50.138:47652` | The PC's address on the local network, and its port. An IPv4 literal: never a name. |
+| `192.168.20.100:47652` | The PC's address on the local network, and its port. An IPv4 literal: never a name. |
 | `K7Q2X6MFAB` | The pairing code: 10 base32 characters (50 bits), used once, valid for 10 minutes. |
 | `QA3CFZD2JE6BT7QW` | The pin: the first 16 base32 characters (80 bits) of the SHA-256 of Surasura's certificate (DER). |
 
@@ -22,7 +22,7 @@ Base32 is RFC 4648's alphabet (`A–Z`, `2–7`), without padding. When the stri
 ignored, so `k7q2-x6mf-ab` is the same code.
 
 - **The phone's camera** opens the `piyo-link:` link in Piyo. Piyo never links on its own: it asks first ("Link to
-  the PC at 192.168.50.138?"), because any page or app can open a link.
+  the PC at 192.168.20.100?"), because any page or app can open a link.
 - **Typing it** works the same: the whole string, in Piyo's Link screen.
 - **Only local addresses.** Piyo refuses an address outside `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`
   (and loopback, `127.0.0.1`, for testing over USB).

@@ -256,8 +256,8 @@ class TestBacklogOnGenerate(_DashboardHarness):
 
 
 class TestAfterASync(_DashboardHarness):
-    def _result(self, added=0, mode="delta", error=None):
-        return SimpleNamespace(added=added, mode=mode, error=error, total_known=0, scanned=3)
+    def _result(self, added=0, moved=0, mode="delta", error=None):
+        return SimpleNamespace(added=added, moved=moved, mode=mode, error=error, total_known=0, scanned=3)
 
     def test_new_words_refresh_the_commonness_preview_at_once(self):
         self.MasterDashboardApp._on_anki_sync_result(self.app, self._result(added=12), auto=False)
@@ -280,7 +280,7 @@ class TestAfterASync(_DashboardHarness):
             self.app._maybe_launch_indexer.assert_called_once_with(force=True)
 
     def test_a_quiet_auto_sync_says_so_on_the_status_bar(self):
-        self.MasterDashboardApp._on_anki_sync_result(self.app, self._result(added=3), auto=True)
+        self.MasterDashboardApp._on_anki_sync_result(self.app, self._result(added=6, moved=3), auto=True)
         self.app.status_var.set.assert_called_with("✓ Anki: +3 known words")
 
 
@@ -650,7 +650,7 @@ class TestAutoGenerate(_DashboardHarness):
     # language was open by then: Japanese words in, the alarm set, a switch to Chinese — and the alarm
     # ran a quiet CHINESE Generate, which cleared the flag. The Japanese words were never generated,
     # and Japanese stayed blue.
-    _RESULT = SimpleNamespace(added=5, mode="delta", error=None, total_known=0, scanned=3)
+    _RESULT = SimpleNamespace(added=5, moved=2, mode="delta", error=None, total_known=0, scanned=3)
 
     def test_japanese_words_wait_while_chinese_is_open_and_run_back_on_japanese(self):
         """The alarm going off on Chinese starts nothing and keeps the words; back on Japanese, the
@@ -713,7 +713,7 @@ class TestAutoGenerate(_DashboardHarness):
         """Generate re-reads the store itself; running the indexer beside it would only race it."""
         self.app._auto_generate_pending = False
         self.app._maybe_auto_generate.return_value = True
-        result = SimpleNamespace(added=5, mode="delta", error=None, total_known=0, scanned=3)
+        result = SimpleNamespace(added=5, moved=2, mode="delta", error=None, total_known=0, scanned=3)
         self.MasterDashboardApp._on_anki_sync_result(self.app, result, auto=True)
         self.assertTrue(self.app._auto_generate_pending)
         self.app._maybe_launch_indexer.assert_not_called()

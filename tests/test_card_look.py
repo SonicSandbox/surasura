@@ -215,3 +215,60 @@ def test_no_card_yet_is_not_kept_so_a_card_made_later_shows_at_the_next_open(tmp
     monkeypatch.setattr(anki_connect, "notes_info", lambda url, ids, timeout=None: answers.pop(0))
     assert card_look.read({}, "ja", ledger_path=str(tmp_path / "none.db")) == []
     assert [c["word"] for c in card_look.read({}, "ja", ledger_path=str(tmp_path / "none.db"))] == ["猫"]
+
+
+# --- the sentence's pitch colours (PITCH-BUILD) --------------------------------------------------------------------- #
+SPAN = '<span class="ajt__word_info" pitch="{0}" style="color: {1};">{2}</span>'
+AJT_LINE = (SPAN.format("トウゲ:odaka", "green", " 峠[とうげ]") + "を" + SPAN.format("x", "#5f5f5f", " 越[こ]えない")
+            + "と、" + SPAN.format("ツギ:odaka", "green", " 次[つぎ]") + "の 町[まち]。")
+EVERY = {"enable_junban": True, "junban_backfill_fills": ["furigana", "pitch"], "junban_sentence_pitch": "sentence"}
+
+
+def _colours(card):
+    line = "".join(t for t, _r, _w in card["sentence"])
+    return [(line[a:b], kind) for a, b, kind in card["pitches"]]
+
+
+def test_a_cards_own_colours_are_placed_in_its_sentence_and_ajts_grey_is_plain():
+    card = card_look.place(_note({"Expression": "峠", "ExpressionReading": "とうげ", "Sentence": "<b>峠</b>を越えないと、次の町。",
+                                  "SentenceFurigana": AJT_LINE}), {}, "ja")
+    assert _colours(card) == [("峠", "odaka"), ("次", "odaka")]
+    assert ("峠", "とうげ", True) in card["sentence"] and ("越", "こ", False) in card["sentence"]      # as without colours
+
+
+def test_a_furigana_field_of_another_line_than_the_sentence_places_no_colour():
+    """A field with no reading (an all-kana line) shows the Sentence field: colours of another line go nowhere."""
+    note = _note({"Expression": "こと", "Sentence": "そんな<b>こと</b>はない。",
+                  "SentenceFurigana": SPAN.format("ナイ:atamadaka", "red", "ない") + "ことはそんな。"})
+    card = card_look.place(note, {}, "ja")
+    assert card["pitches"] == [] and "".join(t for t, _r, _w in card["sentence"]) == "そんなことはない。"
+
+
+def test_the_samples_colours_are_the_ones_backfills_own_rule_gives_its_line():
+    fugashi = pytest.importorskip("fugashi")
+    sentence_pitch = pytest.importorskip("modules.junban.sentence_pitch")
+    card = card_look.sample("ja")
+    line = "".join(f"<b>{t}</b>" if w else t for t, _r, w in card["sentence"])
+    made = sentence_pitch.colour(line, fugashi.Tagger(), {}, ("odaka", 3))
+    assert card_look._pitches(made, [("".join(t for t, _r, _w in card["sentence"]), "", False)]) == card["pitches"] != []
+
+
+def test_his_cards_get_the_colours_backfill_would_add_once_every_word_is_chosen_with_anki_asked_once(tmp_path,
+                                                                                                    monkeypatch):
+    """On *the word* nothing is made; chosen, the cards kept are coloured (no second request) and kept so. A note type
+    with no furigana field can't hold them: none shown."""
+    pytest.importorskip("modules.junban.sentence_pitch")
+    monkeypatch.setenv("ANKI_MINER_HOME", str(tmp_path / "miner"))            # never this PC's Kanjium copy
+    plain = _note({"Expression": "峠", "ExpressionReading": "とうげ", "Sentence": "<b>峠</b>を越えないと。",
+                   "SentenceFurigana": "<b>峠[とうげ]</b>を 越[こ]えないと。", "PitchPosition": "3"}, note_id=7)
+    bare = _note({"Expression": "峠", "Sentence": "<b>峠</b>を越えないと。"}, note_id=6)
+    asked = []
+    monkeypatch.setattr(anki_connect, "notes_info", lambda url, ids, timeout=None: asked.append(ids) or [plain, bare])
+    path = _ledger(tmp_path, [("ja", 7, "made"), ("ja", 6, "made")])
+    word = dict(EVERY, junban_sentence_pitch="word")
+    assert _colours(card_look.read(word, "ja", ledger_path=path)[0]) == []
+    assert card_look.kept(word, "ja") and card_look.kept(EVERY, "ja") is None
+    assert card_look.kept(dict(EVERY, junban_backfill_fills=["furigana"]), "ja")              # the chip out: nothing to make
+    first, second = card_look.read(EVERY, "ja", ledger_path=path)
+    assert _colours(first) == [("峠", "odaka"), ("越えない", "heiban")] and _colours(second) == []
+    assert card_look.kept(EVERY, "ja") == [first, second] and len(asked) == 1

@@ -140,6 +140,8 @@ class SyncResult:
     skipped_by_model: dict = field(default_factory=dict)   # {model_name: notes skipped (no usable field)}
     fields_by_model: dict = field(default_factory=dict)    # {model_name: [resolved field names]} ([] = unresolved)
     total_known: int = 0           # count_known() after the operation
+    before: "int | None" = None    # sync: the same count before it (`moved`); None: not a sync that finished
+    signed: "str | None" = field(default=None, repr=False, compare=False)   # sync: KnownWord.json's signature at its end
     # sync: rows follow their card (`_follow`): rows withdrawn this time, rows put back; `withdraw_undo`: the one-time
     # pass's stamp when it withdrew rows (the window's toast, with its Undo: `undo_withdrawn`), else None
     withdrawn: int = 0
@@ -161,6 +163,13 @@ class SyncResult:
     # sync_all: the review loop's payoff (`review_loop.read`: {"sync", "known", "swap", "ignored"}), None when your
     # phone sent nothing this time — the window's *From your phone* toast, with its Undo
     loop: "dict | None" = field(default=None, compare=False)
+
+    @property
+    def moved(self):
+        """How far the sync moved the known-words count (`known_figure`'s, the one every screen shows): up, down or 0;
+        None for one that failed, a Replace or a Restore. The number a sync says: `added` counts the rows it wrote, a
+        card's sentence among them."""
+        return None if self.before is None or self.error else self.total_known - self.before
 
 
 class _KnownFileError(Exception):
@@ -610,7 +619,8 @@ def _read_state(language, quarantine):
 
 def load_state(language):
     """The saved sync state, or {} when missing or corrupt. Keys: version, url, decks, fields, reading,
-    include_suspended, note_ids, known_sig, last_sync (ISO), last_added, last_backup."""
+    include_suspended, note_ids, known_sig, last_sync (ISO), last_added (rows, never a figure shown:
+    `moved_since_sync`), last_backup."""
     return _read_state(language, quarantine=False)
 
 
@@ -659,6 +669,37 @@ def follow_known_write(language, before_sig):
             _save_state(language, state)
     except Exception as e:
         print(f"Warning: the sync's state didn't follow the known words' write ({e}).")
+
+
+def moved_since_sync(language, total=None, state=None):
+    """How far the last sync moved the known-words count, for whoever says it after the sync's own end (the bar's hover,
+    the Anki window's *Last synced*): the count now (`total`, else read) less the count before that sync, so the words
+    of a new sentence are in it once they are read. None when something else wrote KnownWord.json since (a word marked
+    by hand is no sync's), or the state is from before this was kept."""
+    state = load_state(language) if state is None else state
+    before = state.get("moved_from")
+    if not isinstance(before, int) or state.get("moved_sig") != known_signature(_known_path(language)):
+        return None
+    return (count_known(language) if total is None else total) - before
+
+
+def _sign_moved(language, signed):
+    """The rest of one sync (Known from Anki, the review loop) wrote KnownWord.json after `_sync` signed it (`signed`):
+    its number covers that write too (`moved_since_sync`). With a state it can't write, no number is said later."""
+    with _LOCK:
+        held, refused = hold_known_words(language, "Anki known-words sync")
+        if refused is not None:
+            return
+        try:
+            state = _read_state(language, quarantine=False)
+            if state.get("moved_sig") == signed:
+                state["moved_sig"] = known_signature(_known_path(language))
+                _save_state(language, state)
+        except OSError as e:
+            print(f"Anki sync: the last sync's number wasn't kept ({e}).")
+        finally:
+            if held is not None:
+                held.release()
 
 
 def _save_state(language, state):
@@ -972,12 +1013,88 @@ def _turned(entry):
     return isinstance(entry, dict) and isinstance(entry.get(TURNED), dict) and not _is_known(entry)
 
 
-def held_learning(path, language, words, newest=None):
+def _swaps_in_place(language):
+    """{note: (its word's key, its card, when it was made, ms)} for the cards Swap wrote a new sentence on (*Same card,
+    new sentence*; the queue's newest made entry per note, one undone left out). {} when the queue can't be read."""
+    try:
+        from app.connect import swap_queue
+        swaps = swap_queue.load(language)
+    except Exception as e:
+        print(f"Anki sync: the swaps couldn't be read ({e}).")
+        return {}
+    out = {}
+    for s in swaps:
+        made = s.get("made")
+        if s.get("state") != "made" or not isinstance(made, dict):
+            continue
+        try:
+            note, card = int(s.get("note")), int(s.get("card"))
+            if int(made.get("note")) != note:
+                continue                        # a new card beside the old one: it counts as any studied card
+            ms = int(datetime.fromisoformat(str(made.get("at"))).timestamp()) * 1000
+        except (TypeError, ValueError, OverflowError, OSError):
+            continue
+        if note not in out or ms > out[note][2]:
+            out[note] = (_norm(s.get("word")), card, ms)
+    return out
+
+
+def _unstudied_swaps(url, language, counted, studied=None):
+    """A card swapped in place counts again at its next review after the swap (KNOWN-AGAIN, PROVISIONAL): until then
+    neither its word nor its new sentence is read as known from it. -> (the notes of `counted` still waiting for that
+    review, {note: (word key, card, ms)} of those reviewed since). `studied` ({note: ms}): the swaps an earlier sync saw
+    reviewed, never asked about again. One request; Anki unable to say: they wait."""
+    ask = {n: s for n, s in _swaps_in_place(language).items() if n in counted and (studied or {}).get(n) != s[2]}
+    if not ask:
+        return set(), {}
+    try:
+        log = anki_connect.invoke("getReviewsOfCards", url, cards=sorted(s[1] for s in ask.values()))
+    except AnkiError as e:
+        print(f"Anki sync: the swapped cards' reviews couldn't be read ({e}).")
+        log = None
+    log = log if isinstance(log, dict) else {}
+
+    def since(card, ms):                        # (an answer: ease 0 is a day set by hand or a reset, no review; `ms` is
+        lines = log.get(str(card))              # kept to the second, so the swap's own second is before it)
+        for r in lines if isinstance(lines, list) else ():
+            try:
+                if int(r["id"]) >= ms + 1000 and int(r.get("ease") or 0) > 0:
+                    return True
+            except (KeyError, TypeError, ValueError):
+                continue
+        return False
+    done = {n: s for n, s in ask.items() if since(s[1], s[2])}
+    return set(ask) - set(done), done
+
+
+def _studied(value):
+    """The state's `swaps_studied` ({note id: ms}) as {int: int}; {} when missing or not that shape."""
+    try:
+        return {int(n): int(ms) for n, ms in value.items()} if isinstance(value, dict) else {}
+    except (TypeError, ValueError):
+        return {}
+
+
+def _let_go(held, swaps):
+    """`held` (`turned_since`'s) without the words whose swapped card was reviewed since (`_unstudied_swaps`): the Still
+    learning the swap set is over; one set after the swap is the learner's own and stands."""
+    over = {key for key, _card, ms in swaps.values() if key in held and held[key] < ms + 1000}
+    return {k: ms for k, ms in held.items() if k not in over}
+
+
+def _note_id(note):
+    try:
+        return int(note.get("noteId"))
+    except (TypeError, ValueError):
+        return None
+
+
+def held_learning(path, language, words, newest=None, swaps=None):
     """Anki's Replace keeps Still learning (Kyou-LR, WL ⑦): the start-over never reads a word known again from a note
     made before the learner took it back (`turned_since` over the KnownWord.json at `path`), and the entries Still
     learning turned are carried over as they are, so the mark holds at every later sync. `newest`: the newest note
-    naming each word (`_terms_from_notes`). -> (the entries of `words` to write, those turned entries). A file missing
-    or unreadable holds none."""
+    naming each word (`_terms_from_notes`); `swaps`: the swapped cards reviewed since (`_let_go`). -> (the entries of
+    `words` to write, those turned entries). A file missing or unreadable holds none."""
     try:
         data = json.loads(read_text(path, language, errors="strict"))
     except (OSError, ValueError, UnicodeDecodeError):
@@ -986,7 +1103,7 @@ def held_learning(path, language, words, newest=None):
     if not isinstance(current, list):
         return words, []
     current = [e for e in current if isinstance(e, dict)]
-    held = turned_since(current)
+    held = _let_go(turned_since(current), swaps or {})
     if not held:
         return words, []
     newest = newest or {}
@@ -1091,7 +1208,7 @@ WITHDRAWN = "withdrawn"
 WITHDRAWN_STATUS = "WITHDRAWN"
 # The state's part of it: what each counted card holds; the pass made; the cards no longer counted that Anki said
 # carry no mark of his (deleted, out of the decks, Surasura's or Anki's suspension): never asked again
-_FOLLOW_STATE = ("note_terms", "withdraw_pass", "unmarked", "sentence_pass")
+_FOLLOW_STATE = ("note_terms", "withdraw_pass", "unmarked", "sentence_pass", "swaps_studied")
 WITHDRAW_KEPT = "withdrawKept"
 PASS_ROW = "pass"               # in a row's `withdrawn`: the one-time pass withdrew it (its Undo's rows)
 SUSPENDED, SWAPPED, EDITED, DELETED = "suspended", "swap", "edited", "deleted"
@@ -1167,17 +1284,20 @@ def _marked_in_anki(url, decks, settings, ids):
     return out
 
 
-def _follow(words, note_terms, reread, may_edit, newest, held, now, ask, withdraw=True, unmarked=()):
+def _follow(words, note_terms, reread, may_edit, newest, held, now, ask, withdraw=True, unmarked=(), waiting=()):
     """Rows follow their card: `words` (KnownWord.json's) -> (the words to write, rows withdrawn, rows put back, the
     keys put back, the notes no longer counted Anki said carry no mark). `note_terms` {counted note: the keys it
     holds}; `reread`: the notes read this time (an EDITED row's card was read again, `may_edit`: under the fields and
     reading its rows were read with); `newest` {key: the newest note naming it}; `held`: Still learning's
     (`turned_since`): a word held back is put back only from a note made after the mark. `ask(note ids)` -> {note id:
     why} for notes no longer counted (`_marked_in_anki`), None when Anki couldn't say; a note in `unmarked` is never
-    asked again. `withdraw` False (a read that missed a counted card): rows are only put back."""
-    live = set()
-    for keys in note_terms.values():
+    asked again. `withdraw` False (a read that missed a counted card): rows are only put back. `waiting`: the notes
+    swapped in place, not reviewed since (`_unstudied_swaps`): they keep the rows they hold and put none back."""
+    live, counts = set(), set()
+    for n, keys in note_terms.items():
         live.update(keys)
+        if n not in waiting:
+            counts.update(keys)
     back, maybe = {}, {}
     for i, e in enumerate(words):
         if not isinstance(e, dict):
@@ -1186,7 +1306,7 @@ def _follow(words, note_terms, reread, may_edit, newest, held, now, ask, withdra
         if not key:
             continue
         if _withdrawn(e):                       # a counted card holds it again (Still learning's mark still holds)
-            if key in live and not (key in held and _made_before(newest.get(key), held[key])):
+            if key in counts and not (key in held and _made_before(newest.get(key), held[key])):
                 back[i] = key
             continue
         if (key in live or not _is_known(e) or e.get("source") != SOURCE or e.get("knownBy")
@@ -1304,13 +1424,20 @@ def _sync(language, url, decks, fields, include_suspended, full, settings=None, 
     # (the first sync since: every studied note once).
     # (the sentence mark's pass, `_stamp`, reads every studied note once: what each holds as a word or a sentence)
     before = {} if full or not state.get("sentence_pass") else _note_terms(state.get("note_terms"))
-    todo = [n for n in note_ids if n not in seen or n in edited or n not in before]
+    counted = set(note_ids)
+    # A card swapped in place counts from its next review (read again then); a full sync asks about every one again.
+    studied = {} if full else _studied(state.get("swaps_studied"))
+    waiting, reviewed = _unstudied_swaps(url, language, counted, studied)
+    todo = [n for n in note_ids if n not in seen or n in edited or n not in before or n in reviewed]
     notes = anki_connect.notes_info(url, todo)
     result.scanned = len(notes)
     result.read = notes
     newest, named, sentences = {}, {}, set()
-    terms = _terms_from_notes(notes, fields, language, result, newest, named, sentences)
-    counted = set(note_ids)
+    terms = _terms_from_notes([n for n in notes if _note_id(n) not in waiting] if waiting else notes, fields, language,
+                              result, newest, named, sentences)
+    if waiting:                                 # what they hold, for the rows an edit took out: no word of theirs counts
+        _terms_from_notes([n for n in notes if _note_id(n) in waiting], fields, language, result, named=named)
+    reviewed = {n: s for n, s in reviewed.items() if n in named}        # (one Anki didn't answer: at the next sync)
     note_terms = {n: before[n] for n in note_ids if n in before and n not in named}
     note_terms.update({n: keys for n, keys in named.items() if n in counted})
     complete = len(note_terms) == len(counted)
@@ -1326,8 +1453,8 @@ def _sync(language, url, decks, fields, include_suspended, full, settings=None, 
 
     known = file.keys()
     now = _now_iso()
-    held_back = turned_since(words or [], known)
-    words = list(words or [])
+    held_back = _let_go(turned_since(words or [], known), reviewed)
+    were = words = list(words or [])
     withdrew = back = stamped = 0
     put_back, first, unsafe = set(), None, False
     stamping = not state.get("sentence_pass") and counted <= set(named)    # (every counted card read now)
@@ -1343,7 +1470,7 @@ def _sync(language, url, decks, fields, include_suspended, full, settings=None, 
                 print(f"Anki sync: rows weren't checked against their cards ({e}).")
                 return None
         followed, withdrew, back, put_back, unmarked = _follow(words, note_terms, set(named), may_edit, newest,
-                                                               held_back, now, ask, complete, unmarked)
+                                                               held_back, now, ask, complete, unmarked, waiting)
         if stamping:
             followed, stamped = _stamp(followed, sentences)
         if (withdrew and not state.get("withdraw_pass")) or stamped:
@@ -1377,6 +1504,7 @@ def _sync(language, url, decks, fields, include_suspended, full, settings=None, 
         else:
             data = dict(data)      # every other top-level key (e.g. databaseFile) kept untouched
             data["words"] = words + new_entries
+        result.before = known_figure(language, were).total      # (read with the same record as the total after)
         file.write(data)
         words = data if isinstance(data, list) else data["words"]
 
@@ -1388,14 +1516,21 @@ def _sync(language, url, decks, fields, include_suspended, full, settings=None, 
         if withdrew:
             result.withdraw_undo = now
     result.total_known = known_figure(language, words).total     # (never the rows: the bar shows it as it is)
+    if result.before is None:                   # nothing written: nothing moved
+        result.before = result.total_known
     # Before the state: its known_sig signs the sentences too. Unreadable in a delta: the next sync reads in full.
     kept = _keep_sentences(language, notes, fields, full=full)
+    result.signed = known_signature(known_path)
+    studied = {n: ms for n, ms in studied.items() if n in counted and n not in waiting}
+    studied.update({n: s[2] for n, s in reviewed.items()})
     _save_state(language, {
         "url": url, "decks": decks, "fields": fields, "include_suspended": include_suspended,
         "reading": READING_VERSION if kept else None,
         "note_ids": sorted(note_ids),                       # N, not a union (spec gotcha 8)
-        "known_sig": known_signature(known_path),           # AFTER our own write (gotcha 7)
+        "known_sig": result.signed,                         # AFTER our own write (gotcha 7)
         "last_sync": now, "last_added": result.added,
+        "moved_from": result.before, "moved_sig": result.signed,        # (`moved_since_sync`)
+        "swaps_studied": {str(n): ms for n, ms in sorted(studied.items())},
         "last_backup": state.get("last_backup"),
         "note_terms": {str(n): keys for n, keys in sorted(note_terms.items())},
         "withdraw_pass": passed,
@@ -1657,18 +1792,23 @@ def sync_all(language, url, decks, fields, settings, include_suspended=False, fu
         print(f"Anki sync: the young cards' read failed ({e})")
     if isinstance(getattr(result, "read", None), list):
         result.read = []                    # read: the notes aren't kept past the sync
+    ours = known_signature(_known_path(language))       # (a word marked by hand while Anki was read: not this sync's)
     signal = read_known_signal(language, url, decks, fields, settings, known=known)
     marked = len((signal or {}).get("marked") or ())
     if result is not None:
         result.added += marked
         result.loop = (signal or {}).get("loop") or None
-        # Known from Anki's words, and those Ignore / Swap took out (the move rule): counted from the file, where a
-        # marked word a sentence had already made known is no new one
-        if marked or (result.loop and result.loop.get("unknown")):
+        # Known from Anki's words, those Ignore / Swap took out (the move rule) and a swap taken back's: counted from
+        # the file, where a marked word a sentence had already made known is no new one
+        signed = getattr(result, "signed", None)
+        wrote = signed is not None and signed != known_signature(_known_path(language))
+        if wrote or marked or (result.loop and result.loop.get("unknown")):
             try:
                 result.total_known = known_figure(language, known.read()[1] or []).total
             except _KnownFileError:
                 pass                        # (unreadable just now: the sync's own count stands)
+        if wrote and ours == signed:
+            _sign_moved(language, signed)
     return result, signal
 
 
@@ -1985,7 +2125,9 @@ def replace(language, url, decks, fields, include_suspended=False, dry_run=False
             return result
         result.scanned = len(notes)
         newest, sentences = {}, set()
-        terms = _terms_from_notes(notes, fields, language, result, newest, sentences=sentences)
+        waiting, reviewed = _unstudied_swaps(url, language, set(note_ids))
+        terms = _terms_from_notes([n for n in notes if _note_id(n) not in waiting] if waiting else notes, fields,
+                                  language, result, newest, sentences=sentences)
         now = _now_iso()
         words = [_entry(t, nid, language, now, _norm(t) in sentences) for t, nid in terms]
         result.added = len(words)
@@ -2002,7 +2144,7 @@ def replace(language, url, decks, fields, include_suspended=False, dry_run=False
             result.error = refusal
             return result
         if dry_run:
-            _count_replacement(result, known_path, language, words, newest)
+            _count_replacement(result, known_path, language, words, newest, reviewed)
             return result
 
         held, refused = _hold_known(language, mode)
@@ -2010,16 +2152,16 @@ def replace(language, url, decks, fields, include_suspended=False, dry_run=False
             return refused
         try:
             return _replace_held(language, result, known_path, words, url, decks, fields, include_suspended,
-                                 note_ids, now, expect, newest, notes)
+                                 note_ids, now, expect, newest, notes, reviewed)
         finally:
             if held is not None:
                 held.release()
 
 
-def _count_replacement(result, path, language, words, newest=None):
+def _count_replacement(result, path, language, words, newest=None, swaps=None):
     """`result`'s numbers for a replace of `path` with `words`: the totals now and after, the words kept. -> the words
     to write."""
-    words, learning = held_learning(path, language, words, newest)
+    words, learning = held_learning(path, language, words, newest, swaps)
     result.added = len(words)
     final, result.kept_graduated, result.dropped_ignored = replaced_words(path, language, words + learning)
     result.total_known = count_known(language)
@@ -2028,14 +2170,14 @@ def _count_replacement(result, path, language, words, newest=None):
 
 
 def _replace_held(language, result, known_path, words, url, decks, fields, include_suspended, note_ids, now,
-                  expect=None, newest=None, notes=()):
+                  expect=None, newest=None, notes=(), swaps=None):
     """`replace`'s write, holding KnownWord.json's lock: the numbers checked against the confirmed ones, the backup,
     then the write."""
     refusal = known_file_refusal(language)                # changed since the dry run: still never written over
     if refusal is not None:
         result.error = refusal
         return result
-    words = _count_replacement(result, known_path, language, words, newest)
+    words = _count_replacement(result, known_path, language, words, newest, swaps)
     if expect is not None and tuple(confirmed(result)) != tuple(expect):
         result.mode, result.changed = "dry-run", True       # nothing written: the window asks again
         return result

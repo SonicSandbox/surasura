@@ -619,7 +619,7 @@ def _line(conn, lang, rec, open_jobs, items, is_running, need_says=()):
         first = sorted(open_jobs, key=lambda j: (items.get(j["item_id"], {}).get("place", (9, 0.0)), j["id"]))[0]
         if first.get("reason"):
             return (NEEDS_YOU_LINE if first["reason"] in need_says else first["reason"]), "waiting"
-        n = len(open_jobs)
+        n = len({j["item_id"] for j in open_jobs})      # (an episode's own job and a press's beside it: one)
         noun = "episode waits" if n == 1 else "episodes wait"
         # Connect running: it comes to them at its next look (`runner.LOOK_EVERY_S`; the strip's `feed.NEXT_LOOK`),
         # else at its next start (alpha 3 intent keeper #8: the two lines never disagree) — and between two of one

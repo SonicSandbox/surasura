@@ -110,6 +110,14 @@ def naming(progress):
             return False
     return isinstance(progress, dict) and progress.get("step") == "naming"
 
+# One open job per item (N4): a re-read of the same events can never queue it twice. A swap's one-word job isn't counted
+# (PRESS-POWER): a press goes ahead of its episode's own job while that one waits (`queue_swap`). Made once the columns
+# are in (`_swap_beside`): a SCHEMA 1 ledger has no `kind` before
+ONE_OPEN_JOB = "CREATE UNIQUE INDEX IF NOT EXISTS one_open_job ON jobs (language, item_id) WHERE state IN ({}) "\
+               "AND kind != '{}'".format(", ".join(f"'{s}'" for s in OPEN), SWAP)
+# The item's job (PRESS-POWER): its own open one before any press's (a swap's, newer, open beside it or over), else the
+# latest
+ITS_JOB = "ORDER BY (state IN ({}) AND kind != '{}') DESC, id DESC LIMIT 1".format(", ".join(f"'{s}'" for s in OPEN), SWAP)
 _SCHEMA_SQL = (
     "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
     """CREATE TABLE IF NOT EXISTS jobs (
@@ -124,9 +132,6 @@ _SCHEMA_SQL = (
       updated_at TEXT NOT NULL,
       kind TEXT NOT NULL DEFAULT 'mine',
       words TEXT)""",
-    # One open job per item (N4): a re-read of the same events can never queue it twice
-    "CREATE UNIQUE INDEX IF NOT EXISTS one_open_job ON jobs (language, item_id) WHERE state IN ({})".format(
-        ", ".join(f"'{s}'" for s in OPEN)),
     # A gap in the placement log (✅ P2.1-3): the top-20 episodes with no cards when Connect lost track, from its last
     # read (`since`) to the gap's read (`until`) — never mined; named once (2.x: the start-up notice; 3.0: Needs you)
     """CREATE TABLE IF NOT EXISTS gaps (
@@ -574,7 +579,7 @@ def timing_pick(ledger_path, language, item_id):
         return None
     try:
         conn.execute("PRAGMA query_only=1")
-        row = conn.execute("SELECT picked FROM jobs WHERE language = ? AND item_id = ? ORDER BY id DESC LIMIT 1",
+        row = conn.execute(f"SELECT picked FROM jobs WHERE language = ? AND item_id = ? {ITS_JOB}",
                            (language, item_id)).fetchone()
     except sqlite3.Error:
         return None
@@ -640,12 +645,23 @@ class Ledger:
                     self.conn.execute(f"ALTER TABLE jobs ADD COLUMN {name} {decl}")
             for sql in _REASON_AT_SQL:
                 self.conn.execute(sql)
+            self._swap_beside()
             self._needs_v4()
             self.conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', ?)", (str(SCHEMA),))
             # this ledger's own name in its jobs' tags: a ledger made again never reuses a lost one's tags
             self.conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('uid', ?)", (uuid.uuid4().hex[:8],))
             self.conn.execute("UPDATE meta SET value = ? WHERE key = 'schema' AND CAST(value AS INTEGER) < ?",
                               (str(SCHEMA), SCHEMA))
+
+    def _swap_beside(self):
+        """PRESS-POWER (inside the opening transaction, the columns in): `one_open_job` made — again, without swap jobs, in
+        a ledger whose index still counts them. No SCHEMA bump: an older Surasura keeps the index it finds, and reads two
+        open jobs."""
+        row = self.conn.execute("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'one_open_job'"
+                                ).fetchone()
+        if row is not None and "kind" not in (row[0] or ""):
+            self.conn.execute("DROP INDEX one_open_job")
+        self.conn.execute(ONE_OPEN_JOB)
 
     def _needs_v4(self):
         """SCHEMA 4's *Needs you* (inside the opening transaction): its columns, and one open entry per language +
@@ -688,9 +704,8 @@ class Ledger:
         return _Transaction(self.conn)
 
     def job(self, language, item_id):
-        """The item's latest job as a dict, or None."""
-        cur = self.conn.execute("SELECT * FROM jobs WHERE language = ? AND item_id = ? ORDER BY id DESC LIMIT 1",
-                                (language, item_id))
+        """The item's latest job as a dict, or None — its own open one before any press's (`ITS_JOB`)."""
+        cur = self.conn.execute(f"SELECT * FROM jobs WHERE language = ? AND item_id = ? {ITS_JOB}", (language, item_id))
         row = cur.fetchone()
         return None if row is None else self._tagged(dict(zip([d[0] for d in cur.description], row)))
 
@@ -737,11 +752,14 @@ class Ledger:
 
     def queue_swap(self, language, item_id, word, reading, asked_at, store_id=None):
         """Kantan-SL: a `queued` job of kind `swap` for the item, naming one word ((word, reading); reading "" when the
-        old card doesn't say) -> its id, or None while the item has an open job (one open job per item, N4: the swap
-        is tried again at the next look)."""
+        old card doesn't say) -> its id, or None while the item has another swap's job, one under way, or an asked one
+        about to go (the swap is tried again at the next look). PRESS-POWER: never behind the episode's own job while
+        that one only waits (the charger, the cap, its pre-study mark …) or stands in line unasked — a press goes first,
+        and that job picks after it, the word made."""
         marks = ",".join("?" * len(OPEN))
-        if self.conn.execute(f"SELECT 1 FROM jobs WHERE language = ? AND item_id = ? AND state IN ({marks}) LIMIT 1",
-                             (language, item_id) + OPEN).fetchone():
+        if self.conn.execute(f"SELECT 1 FROM jobs WHERE language = ? AND item_id = ? AND state IN ({marks}) AND "
+                             "(kind = ? OR state NOT IN ('queued', 'waiting') OR (state = 'queued' AND asked_at IS NOT "
+                             "NULL)) LIMIT 1", (language, item_id) + OPEN + (SWAP,)).fetchone():
             return None
         now = _now()
         cur = self.conn.execute("INSERT INTO jobs (language, item_id, state, source, event_id, created_at, updated_at, "
@@ -864,7 +882,8 @@ class Ledger:
             return None
         marks = ",".join("?" * len(OPEN))
         row = self.conn.execute(f"SELECT id, kind, state, words, source FROM jobs WHERE language = ? AND item_id = ? "
-                                f"AND state IN ({marks}) ORDER BY id DESC LIMIT 1", (language, item_id) + OPEN).fetchone()
+                                f"AND state IN ({marks}) ORDER BY kind = ?, id DESC LIMIT 1",  # (the episode's own first)
+                                (language, item_id) + OPEN + (SWAP,)).fetchone()
         now = _now()
         if row is not None:
             job_id, kind, state, had, was = row
@@ -990,14 +1009,15 @@ class Ledger:
     def resort_paid(self, language):
         self.conn.execute("DELETE FROM meta WHERE key = ?", (f"resort_due:{language}",))
 
-    def drop(self, language, item_id, reason):
+    def drop(self, language, item_id, reason, swaps=True, job_id=None):
         """The item's job, if it hasn't started (an item that left the top 20 before mining) -> dropped or not. Once
-        mining has started, it finishes (02 §2)."""
+        mining has started, it finishes (02 §2). `swaps` False: a press's one-word job of the item stays (PRESS-POWER:
+        it names its line, not the top 20). `job_id`: that one job alone, never the item's other open one."""
         marks = ",".join("?" * (len(BEFORE_MINING) - 1))
         cur = self.conn.execute(f"UPDATE jobs SET state = 'dropped', reason = ?, resume = NULL, updated_at = ? "
                                 f"WHERE language = ? AND item_id = ? AND (state = 'queued' OR (state = 'waiting' AND "
-                                f"(resume IS NULL OR resume IN ({marks}))))",
-                                (reason, _now(), language, item_id) + BEFORE_MINING[1:])
+                                f"(resume IS NULL OR resume IN ({marks})))) AND (? OR kind != ?) AND (? IS NULL OR id = ?)",
+                                (reason, _now(), language, item_id) + BEFORE_MINING[1:] + (bool(swaps), SWAP, job_id, job_id))
         if cur.rowcount > 0:                # its troubles went with it (03 §4: fixed by itself, IK P2.5 #3)
             # Kura-AB5 (11-20 report: the card went and came back as the parts left the top 20): a book's question
             # another waiting part still holds stays — `runner._book_orphans` lets it go once none does
@@ -1006,6 +1026,9 @@ class Ledger:
                 "n.fixed_at IS NULL AND EXISTS (SELECT 1 FROM jobs j WHERE j.language = n.language AND "
                 "j.state = 'waiting' AND "
                 "j.item_id != n.item_id AND j.reason = n.say)", (language, item_id, BOOK_AUDIO_NEED))]
+            if not swaps or job_id is not None:         # the job that stays keeps its own question
+                held += [r[0] for r in self.conn.execute("SELECT reason FROM jobs WHERE language = ? AND item_id = ? AND "
+                                                         "state = 'waiting' AND reason IS NOT NULL", (language, item_id))]
             for row in self.fix(language, item_id=item_id, keep=held):
                 _log.info("Connect: fixed by itself (%s, %s): %s", language, row["kind"], row["say"])
         return cur.rowcount > 0
@@ -1030,7 +1053,8 @@ class Ledger:
             return None
         marks = ",".join("?" * len(OPEN))
         row = self.conn.execute(f"SELECT id FROM jobs WHERE language = ? AND item_id = ? AND state IN ({marks}) "
-                                "ORDER BY id DESC LIMIT 1", (language, item_id) + OPEN).fetchone()
+                                "ORDER BY kind = ?, id DESC LIMIT 1",       # (the episode's own before a swap's)
+                                (language, item_id) + OPEN + (SWAP,)).fetchone()
         now = _now()
         if row is not None and self.conn.execute("SELECT kind FROM jobs WHERE id = ?", (row[0],)).fetchone()[0] == SWAP:
             return None                 # Kantan-SL: a swap's one word is under way: the ask is read again after it
@@ -1112,7 +1136,7 @@ class Ledger:
         if row is None:
             return None
         if row[0] == ASKED:
-            self.drop(row[1], row[2], "left: ask undone")
+            self.drop(row[1], row[2], "left: ask undone", job_id=job_id)    # (a press beside it stays)
             return "dropped"
         self.conn.execute("UPDATE jobs SET asked_at = NULL, updated_at = ? WHERE id = ?", (_now(), job_id))
         return "cleared"

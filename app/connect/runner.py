@@ -947,8 +947,9 @@ def _language(steps, ledger, lang, prepared, parked, out):
     held = ON_BATTERY           # ... or a Generate first on a gentle PC (Haya-LD): the rest wait with its reason
     try:
         wait = _blocked(steps, lang, None)
-        if wait is not None and wait.reason in (ON_BATTERY, GENERATE_FIRST) and any(
-                j.get("asked_at") for j in _open_jobs(ledger, lang, parked)):
+        if wait is not None and wait.reason in (ON_BATTERY, GENERATE_FIRST) and (_swap_due(ledger, lang) or any(
+                j.get("asked_at") for j in _open_jobs(ledger, lang, parked))):
+            # PRESS-POWER: a journey press (⇄, *Add now*) is no job yet — `_swap_look`, past this gate, makes it one
             only_asked, held = True, wait.reason
             wait = _blocked(steps, lang, None, asked=True)
         if wait is None:
@@ -976,6 +977,8 @@ def _language(steps, ledger, lang, prepared, parked, out):
     while True:
         if look and _consume(steps, ledger, lang):
             outside = True
+        if look and _swap_due(ledger, lang):        # PRESS-POWER: pressed while a job ran: it goes next, not after all
+            _swap_look(steps, ledger, lang, store_now)
         jobs = _open_jobs(ledger, lang, parked, tried)
         if not jobs:
             # B-6: the episodes are through — the Generate after mining and F11's re-order are no episode's turn (a job
@@ -1021,7 +1024,8 @@ def _language(steps, ledger, lang, prepared, parked, out):
                     _swap_update_gone(ledger, lang)
             if ended.get("state") in ENDED:     # its troubles went, but a step it ended without (Backfill…) stands
                 keep = _skipped_says(ended)
-                if ended.get("kind") == LEVEL:  # Mattias #5: a level raise says nothing of a failed part's words
+                if ended.get("kind") in (LEVEL, SWAP):  # Mattias #5: a level raise says nothing of a failed part's words
+                    #                             (nor does a press's one word, PRESS-POWER)
                     keep |= _failed_says(ledger, lang, job["item_id"])
                 elif ended.get("state") in ("done", "undone"):  # Michi-RM2: the part went through: its records go
                     _forget_alone(ledger, lang, job["item_id"])     # (never skipped: reopened; nor dropped: unmined)
@@ -1029,6 +1033,8 @@ def _language(steps, ledger, lang, prepared, parked, out):
                 needs = ledger.needs(lang, listed=False)
                 keep |= {n["say"] for n in needs     # a line Ukai didn't record: stays till a *Mine*
                          if n["kind"] == BROWSER_LINE and n["item_id"] == job["item_id"]}
+                keep |= {j["reason"] for j in ledger.open_jobs(lang)     # PRESS-POWER: the episode's other job (its
+                         if j["item_id"] == job["item_id"] and j.get("reason")}     # own, a press's) still asks
                 keep |= {n["say"] for n in needs     # MEDIA-EXPECTED: the cards this job couldn't make whole
                          if n["kind"] == NO_MEDIA_NEED and n["job_id"] == job["id"]}
                 _fixed(ledger, lang, item_id=job["item_id"], keep=keep)
@@ -2907,6 +2913,7 @@ def _mine(steps, ledger, lang, job, record=True):
         began = _clock()
         try:
             got = _mine_batch(steps, ledger, lang, job, picked, todo, attempt)
+            _beside_suspended(steps, ledger, lang, job, picked, todo, attempt, got)
             # Haya-LD: each batch's length in the log (a startup's timeline had Connect's start and nothing after)
             log.info("Connect: job %s batch %s: %d words in %.1f s, %d made", jid, attempt, len(todo),
                      _clock() - began, sum(o.get("outcome") == "made" for o in got.get("outcomes") or ()))
@@ -3277,6 +3284,37 @@ def _browser_clips(steps, ledger, lang, job, picked, record=True):
         raise _Finished("skipped")
     ledger.set_state(jid, "mining", picked=picked)
     return picked
+
+
+def _beside_suspended(steps, ledger, lang, job, picked, todo, attempt, got):
+    """PRESS-POWER: a word Anki Miner refused as a `duplicate` only because of a card the learner put away (suspended, no
+    flag: a bad sentence, `swap.put_away`) gets its new card beside that one, which stays as it is — `got`'s outcome for
+    it turned `made`. Never beside a card in reviews, nor on the put-away card's own line (`Steps.suspended_twin`).
+    A word cut from another episode, or from a clip of Ukai's, stays refused. A wait (you review, Anki closed) leaves
+    the word unsettled: the batch is recorded, then it waits (`then`)."""
+    twin = getattr(steps, "suspended_twin", None)
+    if twin is None or got.get("stopped") or got.get("paused") or picked.get("clips"):
+        return
+    rows = {(o["word"], o["reading"]): o for o in got["outcomes"]}
+    refused = [w for w in todo if _row(got, w) == "duplicate" and w.get("from") is None]
+    for n, word in enumerate(refused):
+        row, old = rows[(word["word"], word["reading"])], None
+        try:
+            old = twin(lang, word, row)
+            done = steps.swap_new_card(lang, job, _part_read(steps, lang, job, picked), [word], f"{attempt}-s{n + 1}",
+                                       ledger, {"old_note": old}) if old is not None else None
+        except Wait as w:
+            for later in refused[n:]:           # this one and those not looked at yet: `duplicate` would settle them
+                rows[(later["word"], later["reading"])]["outcome"] = "not_attempted"
+            if old is not None:                 # its card may be in Anki, the answer lost: found by the job's tag first
+                row["outcome"] = "uncertain"
+            got["then"] = got.get("then") or w
+            return
+        except (Needs, Skip):
+            return                              # an Anki Miner with no `render`: refused, as before
+        if done is not None and not done.get("doubt"):
+            got["outcomes"] = _merge(got["outcomes"], done["outcomes"], ("duplicate",))
+            log.info("Connect: job %s: a new card beside note %s, which you suspended", job["id"], old)
 
 
 def _mine_batch(steps, ledger, lang, job, picked, todo, attempt):
@@ -5890,8 +5928,9 @@ class Steps:
                     "line": LINE_UP_FAILED.format(title=ab["title"], why=why)}
         if lineup.other_running(key):
             raise _lining(LINING_UP_AFTER, key)
-        if self.on_battery() and not asked:
-            raise Wait(LINING_UP_BATTERY)       # hours of listening: never on battery unless you asked for it
+        if self.on_battery() and (not asked or job.get("kind") == SWAP):
+            raise Wait(LINING_UP_BATTERY)       # hours of listening: never on battery unless you asked for it — a
+            #                                     press for one card (PRESS-POWER) is no ask for that
         found = self._miner_profile(lang, job)
         if found is None:
             return None
@@ -6363,6 +6402,32 @@ class Steps:
         outcome = dict(_unsure(word), outcome="made", note_id=int(said), mined_form=word["word"])
         return {"outcomes": [outcome], "app": None, "doubt": False, "deck": getattr(mapping, "deck", None),
                 "in_place": True}
+
+    def suspended_twin(self, lang, word, row):
+        """PRESS-POWER: the note that made Anki Miner call `word` a duplicate (`row`: its outcome, the names it was sent
+        by), when every note holding it is one the learner put away (`swap.put_away`) -> the newest one's id; None when
+        any of them is in reviews, flagged or Surasura's own suspend, when one holds this very line, or none is found."""
+        from app import anki_connect
+        from app.connect import sentences, swap
+        mapping = getattr(self, "_mapping", None)
+        names = sorted({n for n in (word["word"], word.get("orth"), row.get("mined_form"), *(row.get("statuses") or ()))
+                        if n})
+        if mapping is None or not mapping.word:
+            return None
+        esc = anki_connect.escape_query
+        anki = swap.AnkiSwap(self.url)
+        try:
+            ids = anki.find_notes(f'"note:{esc(mapping.note_type)}" (' + " OR ".join(
+                f'"{esc(mapping.word)}:{esc(n)}"' for n in names) + ")")
+            infos = [n for n in (anki.notes(ids) if ids else ()) or () if isinstance(n, dict) and n.get("noteId")]
+            if not infos or len(infos) < len(ids) or not all(swap.put_away(anki, info, self.loaded) for info in infos):
+                return None
+        except anki_connect.AnkiError as e:
+            raise _anki_wait(self.url, "mining", e) from None
+        lines = [s for s in map(swap._sentence_of, infos) if s]
+        if lines and sentences.same_line(word.get("line_text") or "", lines):
+            return None
+        return max(int(info["noteId"]) for info in infos)
 
     def swap_new_card(self, lang, job, picked, words, attempt, ledger, row):
         """AM-FIX: a simple swap's new card whose old card is of the note type Connect's cards are made in — Anki Miner's

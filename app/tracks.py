@@ -404,7 +404,9 @@ def _chunk(store, language, miner, run_dir, todo, cache, out, stop):
         log.warning("Anki Miner's look inside the videos couldn't be read (asked again later)")
         out["failed"] += len(todo)
         return
+    from app import no_subs
     for v, source in zip(todo, sources):
+        no_subs.beat(language)                      # SUBS-ASK: a sign of life for the finders' round
         out["asked"] += 1
         if not isinstance(source, dict) or source.get("error"):
             if isinstance(source, dict) and source.get("error") == "VIDEO_UNREADABLE":

@@ -115,7 +115,7 @@ def _drop(ledger, language, item_id, event=None, store=None):
     current = in_current(store, item_id) if store is not None and job is not None and job.get("kind") == SHOW else None
     if job is not None and job["state"] in NOT_STARTED and keeps(job, event, current):
         return False
-    return ledger.drop(language, item_id, "left the top 20")
+    return ledger.drop(language, item_id, "left the top 20", swaps=event == "removed")
 
 
 def first_run_waits(language, ledger):

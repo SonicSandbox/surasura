@@ -462,3 +462,31 @@ def test_undo_is_refused_once_its_card_is_being_made_after_a_move_or_for_a_revie
     with pytest.raises(door.RouteError):
         _undo(lang, word, first)
     assert _row(ledger, flag["id"])["state"] == swap.ASKED
+
+
+@LANGS
+@pytest.mark.parametrize("press_state", ["queued", "picking"])
+def test_a_press_moved_or_taken_back_leaves_the_episodes_own_waiting_job_and_its_question(ledger, lang, press_state):
+    # why: a press goes ahead of its episode's own waiting job (two open jobs of one item): letting the press's job go
+    # dropped the episode's too, and none of its cards were ever made
+    word, _old, other = CASES[lang]
+    item = _library(lang)
+    first, (second, text) = _line(lang, item, other)[0], _third(lang, item)
+    own = ledger.queue(lang, item, "user", None, store_id="s1")
+    ledger.set_state(own, "waiting", reason="not timed")
+    ledger.need(lang, "not-timed", "not timed", item_id=item, job_id=own)
+    a = _press("card/make", lang, word, first)
+    _look(ledger, lang)
+    press = _row(ledger, a["id"])["job_id"]
+    assert press is not None, "the press goes beside the episode's waiting job"
+    ledger.set_state(press, press_state)
+    _press("card/make", lang, word, second)
+    _look(ledger, lang)
+    row = _row(ledger, a["id"])
+    assert [ledger.job_by_id(i)["state"] for i in (own, press)] == ["waiting", "dropped"]
+    assert (row["state"], row["line"]) == (swap.QUEUED, text) and row["job_id"] not in (own, press)
+    assert _undo(lang, word, second)["undone"]
+    _look(ledger, lang)
+    assert ledger.job_by_id(row["job_id"])["state"] == "dropped"
+    assert [j["id"] for j in ledger.open_jobs(lang)] == [own]
+    assert [n["say"] for n in ledger.needs(lang, listed=False)] == ["not timed"]

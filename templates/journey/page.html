@@ -1139,7 +1139,7 @@ function setAsks(list, seq) {                          // the record's asks -> t
   watchAsks();
   return words;
 }
-function putAsk(key, x) { ASKS.set(key, x); if (x.state === "made") MADE_W.add(x.word); drawPart("lines", x.word); ASK_WAIT = ASK_POLL_MS; watchAsks(); }
+function putAsk(key, x) { ASKS.set(key, x); if (x.state === "made") MADE_W.add(x.word); drawAsk(x.word); ASK_WAIT = ASK_POLL_MS; watchAsks(); }
 function drawAsk(word) { drawPart("lines", word); drawPick(word); }   // the marks, and ⇄ (dim on the card's own line)
 async function readSwaps() {                           // the asks alone (a press's read-back; the wait's look)
   const seq = ASK_SEQ, a = await doorCall("state", { since: sinceMs(), only: ["swaps"] }, 6000);
@@ -2110,11 +2110,11 @@ function undoAsk(route, id, word, key, mine, body, moved) {
   return async () => {
     const now = ASKS.get(key);
     if (!now || now.state === "made" || now.send) return;
-    now.send = true; ASKS.delete(key); drawPart("lines", word);
+    now.send = true; ASKS.delete(key); drawAsk(word);
     const a = await doorCall(route, Object.assign({}, body, { undo: true }));
     now.send = false;
     if (a && a.ok) { ASK_SEQ++; toast(`${word}: no card asked.`); }
-    else { if (!openAsks(word).length) { ASKS.set(key, now); drawPart("lines", word); } toast(a && a.error || "Surasura is closed: this needs Surasura open (nothing kept)."); }
+    else { if (!openAsks(word).length) { ASKS.set(key, now); drawAsk(word); } toast(a && a.error || "Surasura is closed: this needs Surasura open (nothing kept)."); }
     if (live()) readSwaps();
   };
 }
@@ -2127,7 +2127,7 @@ async function sendAsk(route, id, word, key, mine, body, again) {
     let was = mine.was;
     while (was.length && was[0][1].refused) was = was[0][1].was;
     ASKS.delete(key); for (const [k, x] of was) ASKS.set(k, x);
-    drawPart("lines", word);
+    drawAsk(word);
   }
   if (ASKS.get(key) !== mine && a && a.ok) return;       // moved on already: the newest press says the rest
   // moved: the word's ask is this line's now · after: its card is being made, then swapped to this line (PROVISIONAL words)

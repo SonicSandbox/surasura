@@ -1198,3 +1198,8 @@ def test_a_run_whose_words_never_stand_together_is_answered_without_listing_the_
     assert [c.text for c in sentences.choose("ja", [apart, night], runs=runs)[night]] == ["静かな夜だ。"] and listed == [1]
     monkeypatch.setattr(sc, "RUN_LOOK", 1)
     assert sentences.choose("ja", [apart], runs=runs) == {apart: []} and listed == [1, 1]
+    # a word the library counts is answered by the counts' own sum: no file looked at before the library is listed
+    from app import token_index
+    monkeypatch.setattr(token_index.Store, "files", lambda self: pytest.fail("a look for a word that is counted"))
+    cat = next((l, r) for _t, ts in _tokenized(["猫が窓の外を見ている。"]) for l, r, _s, _o in ts if l == "猫")
+    assert sc.any_said("ja", {cat}, [runs[apart]])

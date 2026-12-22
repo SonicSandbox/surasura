@@ -164,6 +164,14 @@ def test_a_sieve_follows_every_way_a_files_counts_change(tmp_path, language):
         assert sieve(moved)[0][0] != sieve(second)[0][0] == sieve(third)[0][0]
         _checked(store, 5)
 
+        there = os.path.join(str(tmp_path / "data" / language), os.path.basename(moved))
+        os.rename(moved, there)                                             # moved alone: its row follows, never re-read
+        made, paths[1] = sieve(moved), there
+        store.reconcile(paths + [second], None, build_signature="two", workers=1, data_dir=str(tmp_path / "data"))
+        assert sieve(there) == made and sieve(moved) == []
+        _checked(store, 5)
+        moved = there
+
         _read(tmp_path, store, paths[2:], aside=[first], kept=[moved], build_signature="two")     # set aside, kept
         assert sieve(second) == []                                          # (in no list: removed)
         _checked(store, 5)
@@ -286,7 +294,7 @@ def test_a_file_whose_counts_cant_be_a_sieve_is_always_looked_at_and_closes_the_
     store = _open(tmp_path)
     try:
         odd = [b"not zlib", None, zlib.compress(b'{"abc": 1, "p|q": {"a|b": 1}}'),
-               ti._encode_counts({'言"う|イウ': 1, "普通|フツウ": 3}), zlib.compress(b"[1, 2]"), zlib.compress(b"{")]
+               ti._encode_counts({'言"う|イウ': 1, "普通|フツウ": 3}), zlib.compress(b"[1, 2]"), zlib.compress('{"p|q": {"a|b": 1}}'.encode())]
         for path, blob in zip(paths, odd):
             store.conn.execute("UPDATE files SET counts=? WHERE path=?", (blob, ti._norm(path)))
         store.conn.commit()

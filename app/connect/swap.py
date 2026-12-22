@@ -1261,13 +1261,18 @@ def _made_before(ledger, language, row, anki, out):
     since the ask (a note's id is when it was made), is the ask's: the swap is done with it. -> True when it isn't to be
     started now (done, or Anki can't be read: the next look). No Anki call for any other ask."""
     from app.connect import deleted, runfile
-    from app.connect.ledger import ASIDE_AT, stamp_key
+    from app.connect.ledger import ASIDE_AT
     aside = _meta(ledger, ASIDE_AT)
-    if not aside or stamp_key(row["at"]) > stamp_key(aside):
+    if not aside:
+        return False
+    asked = _utc(row["at"])
+    if row.get("ref"):                  # its record lost, a flag's ask is read from the queue again, as new
+        asked = min([asked] + [_utc(e["queued"]) for e in [(_entries(language) or {}).get(str(row["ref"]))]
+                               if e and e.get("queued")])
+    if asked > _utc(aside):
         return False
     if anki is None:
         return True
-    asked = datetime.datetime.strptime(row["at"][:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=datetime.timezone.utc)
     since = int(asked.timestamp() * 1000)
     try:
         from app import settings_manager
@@ -1282,13 +1287,21 @@ def _made_before(ledger, language, row, anki, out):
         now == w or deleted._same_word(now, w, None, row.get("reading"), language) for w in words)), None)
     if note is None:
         return False
+    # (no old card on record: it may be its episode's own card, never this ask's Undo to delete, as `_carded_since`)
+    own = {} if row.get("old_note") else {"kind_why": CARDED, "tagged": 1}
     with ledger.transaction():
         if _moved_since(ledger, row):
             return True
-        _update(ledger.conn, row["id"], state=MADE, why=None, new_note=note, kind=NEW_CARD, job_id=None)
+        _update(ledger.conn, row["id"], state=MADE, why=None, new_note=note, kind=NEW_CARD, job_id=None, **own)
     _queue_made(language, row["ref"], note)
     out["made"] += 1
     return True
+
+
+def _utc(text):
+    """The ledger's stamp (UTC, `Z`) or the swap queue's (this PC's own time), to the second."""
+    at = datetime.datetime.fromisoformat(text[:19])
+    return at.replace(tzinfo=datetime.timezone.utc) if text.endswith("Z") else at.astimezone(datetime.timezone.utc)
 
 
 def _start(steps, ledger, language, row, store_id, anki, out, count=None, state_of=None):

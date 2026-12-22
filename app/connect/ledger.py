@@ -717,13 +717,32 @@ def cut_from(picked):
     return out
 
 
+def _put_in(db_path):
+    """LEDGER-ASIDE: a kill between a damaged ledger's move to the trash and the new one's: finished before any open, so
+    no empty ledger takes its place."""
+    from app.connect import ledger_aside
+    try:
+        ledger_aside.finish(db_path)
+    except OSError as e:
+        raise sqlite3.OperationalError(f"Connect's new ledger can't be put in its place now: {e}") from e
+
+
 class Ledger:
     """One connection to the ledger; `with Ledger() as ledger:` closes it."""
 
     def __init__(self, db_path=None):
         db_path = db_path or path()
         os.makedirs(os.path.dirname(db_path), exist_ok=True)
+        if not os.path.exists(db_path) and os.path.exists(db_path + ".new"):
+            _put_in(db_path)
         self.conn = sqlite3.connect(db_path, timeout=5.0, isolation_level=None)
+        try:
+            self._set_up()
+        except BaseException:           # (a damaged one: left open, it couldn't be set aside)
+            self.conn.close()
+            raise
+
+    def _set_up(self):
         self.conn.execute("PRAGMA busy_timeout=5000")
         for wait in (0.05, 0.1, 0.2, 0.4, 0.8, 1.6, None):
             try:            # two Connects opening a new ledger at once: switching it to WAL skips the busy handler
@@ -731,15 +750,10 @@ class Ledger:
                 break
             except sqlite3.OperationalError as e:
                 if wait is None or "locked" not in str(e):
-                    self.conn.close()
                     raise
                 time.sleep(wait)
         self._uid = None
-        try:
-            self._refuse_newer()
-        except BaseException:
-            self.conn.close()
-            raise
+        self._refuse_newer()
         with self.transaction():
             for sql in _SCHEMA_SQL + _RUNNER_SQL:
                 self.conn.execute(sql)

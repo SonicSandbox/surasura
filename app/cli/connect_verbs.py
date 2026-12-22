@@ -433,6 +433,7 @@ def connect(args):
     if not languages:
         raise CliError("not-set-up", "Surasura isn't set up yet. Open Surasura once to set it up.")
     from app.connect.ledger import Ledger, TooNew
+    written = ledger_aside.last_write()
     try:
         Ledger().close()                    # a ledger a newer Surasura wrote: refused, said so (both paths)
     except TooNew as e:
@@ -441,7 +442,7 @@ def connect(args):
         if not ledger_aside.damaged(e):
             raise                           # (damaged: set aside below, under Connect's lock)
     if not args.consume_only:
-        return _loop(loaded, languages, getattr(args, "looks", None))
+        return _loop(loaded, languages, getattr(args, "looks", None), written)
     out = {lang: {"queued": [], "dropped": [], "reconciled": False, "read": 0, "missed": []} for lang in languages}
     rounds = 0
     while rounds < ROUNDS:
@@ -454,7 +455,10 @@ def connect(args):
         rounds += 1
         with held:
             if rounds == 1:
-                ledger_aside.heal(languages)
+                try:
+                    ledger_aside.heal(languages, written=written)
+                except TooNew as e:
+                    raise CliError("needs-you", str(e), ask="Update Surasura") from None
             try:                            # SORT-BAR: and "mining now" while it writes the inbox's jobs
                 mining = locks.take(kick.MINING, "Connect reading its inbox", wait=1.0)
             except locks.Busy:
@@ -497,7 +501,7 @@ def _woken_since(summary):
     return kick.wake_stamp() != summary["wake_seen"]
 
 
-def _loop(loaded, languages, looks=None):
+def _loop(loaded, languages, looks=None, written=None):
     """P2.4: Connect's loop under its one lock (a second Connect answers `skipped`), the cycle collector paused while
     it runs (`batch_gc`); a kick that came while it held the lock is read by the next one, started before this exits —
     and a run stopped for a newer build in the program folder starts that build's Connect (Haya-CL)."""
@@ -512,7 +516,7 @@ def _loop(loaded, languages, looks=None):
     try:
         try:
             with held:
-                ledger_aside.heal(languages)        # LEDGER-ASIDE: a damaged ledger never stops a start
+                ledger_aside.heal(languages, written=written)       # LEDGER-ASIDE: a damaged ledger never stops a start
                 try:
                     summary = batch_gc.without_cycle_collection(runner.run)(loaded, languages, looks=looks)
                 except sqlite3.DatabaseError as e:  # damaged under the run: once more, on the new one

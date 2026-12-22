@@ -14,6 +14,7 @@ lists each word's sources from a set, so its bytes follow the hash seed. Every f
 signature is the same each time. Paths are the root's, so the root is written as <ROOT> before hashing; the run
 signature (results/run_signature.txt) hashes the root itself and is proven apart (`test_plan_file.py`).
 """
+import gc
 import hashlib
 import json
 import os
@@ -295,12 +296,25 @@ def kept_tree(factory, key, make, monkeypatch=None):
     return root
 
 
+def close_numbers(numbers):
+    """A window's numbers (`moves.Numbers`) a test made, closed: its worker's store handle, and this thread's own. Until
+    then the kept library it read can't be removed."""
+    numbers.close()
+    if numbers.worker._thread is not None:
+        numbers.worker._thread.join(30)
+    numbers.opener.close()
+
+
 def _remove_used(root, user):
     """The library `user` had, gone from the disk and from what the app remembers by path."""
     def refused(_function, path, error):
         raise AssertionError(f"{user} left {path} open ({error[1]}): the library can't be put back for the next test")
     _let_go(root, user)
-    if os.path.isdir(root):
+    try:
+        if os.path.isdir(root):
+            shutil.rmtree(root, onerror=refused)
+    except AssertionError:          # a handle of an object nothing uses any more, waiting for the collector?
+        gc.collect()
         shutil.rmtree(root, onerror=refused)
     _forget(root)
 

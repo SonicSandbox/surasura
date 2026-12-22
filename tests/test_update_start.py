@@ -22,6 +22,9 @@ from app.services import moves as M
 from tests import plan_file_cases as cases
 
 
+_OPENED = []            # the numbers this test opened: closed as its library is given back (`generated`)
+
+
 @pytest.fixture(params=["ja", "zh"])
 def generated(tmp_path_factory, monkeypatch, request):
     """A generated library (`cases.kept_library`), this test's data root -> its language."""
@@ -30,7 +33,9 @@ def generated(tmp_path_factory, monkeypatch, request):
     from app import run_args
     cases.kept_library(tmp_path_factory, f"rp2-{language}", monkeypatch, settings,
                        run_args.analyzer_args(settings, language, headless=True)[1:])
-    return language
+    yield language
+    while _OPENED:
+        cases.close_numbers(_OPENED.pop())
 
 
 def _numbers(language):
@@ -38,6 +43,7 @@ def _numbers(language):
     from app import settings_manager
     numbers = M.Numbers(M.store_opener(language), language,
                         check=M.plan_check(language, settings_manager.load_settings()))
+    _OPENED.append(numbers)
     return numbers
 
 

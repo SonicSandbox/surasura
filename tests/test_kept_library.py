@@ -181,6 +181,17 @@ def test_a_store_written_to_and_closed_lets_the_library_go(stand_in, tmp_path_fa
     assert len(stand_in) == 1
 
 
+def test_a_handle_nothing_uses_any_more_is_let_go_not_blamed(stand_in, tmp_path_factory, monkeypatch, language):
+    # why: a window's reader dropped unclosed at a test's end is held by its own cycle until Python's collector comes by
+    # (`moves.Numbers` over a store: test_finish_replan): no leak of the test's, yet Windows refused the folder
+    root = _ask(tmp_path_factory, monkeypatch, language)
+    dropped = [sqlite3.connect(os.path.join(root, "results", "reader.db"))]
+    dropped[0].execute("CREATE TABLE words (word TEXT)")
+    dropped.append(dropped)
+    del dropped
+    assert _ask(tmp_path_factory, monkeypatch, language) == root and len(stand_in) == 1
+
+
 def test_what_the_app_remembers_by_path_goes_with_the_library(stand_in, tmp_path_factory, monkeypatch, language):
     # why: "backed up once a session" and a store's own bumps are kept by path; with one path for every test, the
     # second would get no backup, and would take the first's changes for its own

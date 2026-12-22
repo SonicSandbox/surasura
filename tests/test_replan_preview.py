@@ -79,9 +79,10 @@ def _settings(language, **over):
 
 
 def _settings_file(root, language=None, **over):
-    # the language stays the library's (`_language`)
+    # the language stays the library's (`_language`): read before the file is opened to write, which empties it
+    settings = _settings(language or _language(root), **over)
     with open(os.path.join(root, "settings.json"), "w", encoding="utf-8") as f:
-        json.dump(_settings(language or _language(root), **over), f, ensure_ascii=False)
+        json.dump(settings, f, ensure_ascii=False)
 
 
 def _generate(root):

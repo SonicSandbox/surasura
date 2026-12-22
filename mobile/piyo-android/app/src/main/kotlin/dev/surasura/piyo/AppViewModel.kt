@@ -363,15 +363,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** The bonus round under the sky; it leads back there. */
-    fun startBonus() {
-        val tasks = offer?.tasks ?: return
+    fun startBonus() = startBonus(null, emptyList())
+
+    /** Mixed anew each time it starts. */
+    private fun startBonus(only: Set<String>?, before: List<String>) {
+        if (offer == null) return
+        val tasks = pack?.let { Bonus.offer(it, stars, only = only, before = before) }?.tasks ?: return
         beginExtra(BonusPlay(getApplication<Application>().getString(R.string.bonus_title), tasks, carry = false, now = ::now))
     }
 
     /** Once more with the words still missed: straight from the end of a bonus round into the next. */
     fun bonusAgain() {
+        val last = playing?.bonus ?: return
         leaveRound()
-        startBonus()
+        startBonus(last.missedWords, last.asked)
     }
 
     /** The words of the last days. */

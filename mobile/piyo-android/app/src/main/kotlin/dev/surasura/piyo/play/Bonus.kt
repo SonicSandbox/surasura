@@ -31,13 +31,16 @@ object Bonus {
     /** How many other questions stand between two about the same word: an answer just seen is no answer. */
     const val GAP = 2
 
-    /** The next bonus round for [stars], the weakest words; null when every star is full or nothing is left to ask. */
-    fun offer(pack: Pack, stars: List<Star>, random: Random = Random.Default): Offer? {
-        val weak = stars.filter { it.level < Star.FULL }.shuffled(random).sortedBy { it.level }
+    /**
+     * The next bonus round for [stars], the weakest words; null when every star is full or nothing is left to ask.
+     * Straight after another round: [only] the words it missed, and [before] the words it asked, in order.
+     */
+    fun offer(pack: Pack, stars: List<Star>, random: Random = Random.Default, only: Set<String>? = null, before: List<String> = emptyList()): Offer? {
+        val weak = stars.filter { it.level < Star.FULL && (only == null || it.word in only) }.shuffled(random).sortedBy { it.level }
             .filter { tasks(pack, it, emptySet(), random).isNotEmpty() }.take(WORDS)
         if (weak.isEmpty()) return null
         val asked = weak.map { it.word }.toSet()
-        return Offer(mixed(weak.map { tasks(pack, it, asked, random) }, asked, emptyList(), random), weak.size, weak.count { !it.lit })
+        return Offer(mixed(weak.map { tasks(pack, it, asked, random) }, asked, before, random), weak.size, weak.count { !it.lit })
     }
 
     private fun tasks(pack: Pack, star: Star, asked: Set<String>, random: Random): List<BonusTask> {
@@ -203,6 +206,9 @@ class BonusPlay(title: String, tasks: List<BonusTask>, val carry: Boolean, priva
     val task: BonusTask get() = _tasks[play.index]
     val words: Int = tasks.filter { it.kind != null }.map { it.word }.distinct().size
     /** Words right first time so far. */
+    /** The words asked so far, in order, and those decided but never right first time. */
+    val asked: List<String> get() = _tasks.take(play.index + 1).map { it.word }
+    val missedWords: Set<String> get() = decided.map { it.task.word }.toSet() - decided.filter { it.right }.map { it.task.word }.toSet()
     val won: Int get() = decided.filter { it.right }.map { it.task.word }.distinct().size
 
     /** Once an item is answered: what it decided, if anything. */

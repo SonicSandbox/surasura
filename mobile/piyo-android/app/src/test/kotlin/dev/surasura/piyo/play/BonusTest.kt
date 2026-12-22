@@ -186,6 +186,23 @@ class BonusTest {
         assertEquals(missed, bonus.task.word)
     }
 
+    /** Straight on from a round: only what it missed, never the word whose answer was just shown, and mixed anew. */
+    @Test
+    fun tryingAgainAsksOnlyWhatWasMissedAndNotAtOnce() {
+        val pack = pack(words = words + listOf("約束", "秘密", "将来"))
+        val stars = DayWords.of(pack).map { Star(it, null, null, if (it == "樽") emptyList() else listOf("cloze"), true, 0f, 0f) }
+        val bonus = BonusPlay("", Bonus.offer(pack, stars)!!.tasks, carry = false)
+        while (!bonus.play.finished) bonus.next(bonus.task.word != "樽")
+        assertEquals(setOf("樽"), bonus.missedWords)
+        assertEquals("樽", bonus.asked.last())
+        val rounds = (1..20).map { Bonus.offer(pack, stars, Random(it), bonus.missedWords, bonus.asked)!!.tasks }
+        for (again in rounds) {
+            assertEquals(setOf("樽"), again.filter { !it.filler }.map { it.word }.toSet())
+            assertTrue(again.take(Bonus.GAP).all { it.filler })
+        }
+        assertTrue(rounds.map { r -> r.map { it.word } }.distinct().size > 1)
+    }
+
     @Test
     fun missedTwiceItWaitsForAnotherRound() {
         val bonus = BonusPlay("", Bonus.offer(pack(), listOf(Star("樽", null, null, listOf("dictation"), true, 0f, 0f)))!!.tasks, carry = false)

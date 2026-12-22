@@ -1323,7 +1323,7 @@ def _made_before(ledger, language, row, anki, out):
         log.info("Swap: Anki couldn't be looked in for swap %s's card", row["id"], exc_info=True)
         return True
     words = [w for w in (row["word"], row.get("card_word")) if w]
-    note = next((int(n["noteId"]) for n in infos for now in [read(n)] if now and any(
+    note = next((int(n["noteId"]) for n in infos for now in [read(n)] if now and any(     # vet: ok — one or two words
         now == w or deleted._same_word(now, w, None, row.get("reading"), language) for w in words)), None)
     if note is None:
         return False

@@ -575,6 +575,7 @@ def test_an_ask_made_after_the_damaged_ledgers_last_write_is_kept_a_look_moves_n
     _run(_steps(tmp_path))
     _header()
     os.utime(path(), (1_790_000_000, 1_790_000_000))
+    ledger_aside.READ_AT.clear()                            # (the next start is a process of its own)
     ledger_aside.wrong()                                    # (a look leaves an empty -wal of its own time)
     assert ledger_aside.last_write() == 1_790_000_000
     ledger_aside.heal(["ja"], written=ledger_aside.last_write())

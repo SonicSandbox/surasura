@@ -224,7 +224,7 @@ def _build(new, tables, seen, languages, written):
     _remove(part)                       # (a build a kill cut short)
     core = all(t in tables for t in CORE)
     history = core and all(t in tables for t in HISTORY)
-    carry = [t for t in tables if (core or t in ALONE) and (history or t not in HISTORY)]
+    carry = {t: None for t in tables if (core or t in ALONE) and (history or t not in HISTORY)}
     with book.Ledger(part) as ledger:
         for made in (swap, shelf, tidy, deleted):
             made.ensure(ledger)

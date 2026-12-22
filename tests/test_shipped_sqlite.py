@@ -90,11 +90,12 @@ def test_a_run_where_something_loaded_pythons_own_first_stops_before_any_test(sh
     if pythons_own == shipped:
         pytest.skip("this Python carries the shipped version itself")
     (tmp_path / "early_sqlite.py").write_text("import sqlite3\n", encoding="utf-8")
+    # --collect-only: with the check broken, a run of this file would start itself again and again.
     out = subprocess.run([sys.executable, "-m", "pytest", "-p", "early_sqlite", "-p", "no:cacheprovider",
-                          "tests/test_shipped_sqlite.py"], env=_env(PYTHONPATH=str(tmp_path)), cwd=PROJECT,
+                          "--collect-only", "tests/test_shipped_sqlite.py"], env=_env(PYTHONPATH=str(tmp_path)), cwd=PROJECT,
                          capture_output=True, text=True, encoding="utf-8", timeout=120)
     assert out.returncode == 4, out.stdout[-2000:]
-    assert f"already runs SQLite {pythons_own}, not {shipped}" in out.stderr and "passed" not in out.stdout
+    assert f"already runs SQLite {pythons_own}, not {shipped}" in out.stderr and "collected" not in out.stdout
 
 
 def test_a_file_that_is_missing_or_not_the_recorded_one_is_refused(tmp_path):

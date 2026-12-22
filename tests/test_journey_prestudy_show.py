@@ -25,7 +25,7 @@ FAKE = """window.__asks = 0; window.__made = false; window.__J_FAKE_DOOR = async
   if (window.__busy) return { ok: false, kind: "busy", error: "busy" };
   await new Promise((r) => setTimeout(r, 150));
   if (!window.__made) return { ok: true, cards: {}, queue: null, other: {}, left: {}, waits: [], again: [], off: !!window.__off,
-    wait: window.__pre ? "Making its cards" : "Waiting until you pre-study it", coming: true, open: !window.__off };
+    wait: window.__pre ? "Making its cards" : "Waiting until you pre-study it", coming: true, open: !!window.__pre && !window.__off };   // (no timer of its own until marked: only the mark asks again)
   return { ok: true, cards: { [body.words[0]]: 3 }, queue: { limit: 25, ahead: 50 }, other: {},
     left: { [body.words[1]]: "no easy sentence yet: each of its lines holds <another> new word" },
     waits: window.__dead ? [] : [body.words[1]], again: window.__dead ? [] : [body.words[1]], wait: "x", coming: false, open: false, off: false };

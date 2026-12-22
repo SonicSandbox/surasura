@@ -82,6 +82,7 @@ class AnkiWindow(windows.SecondaryWindow):
         self._automation_seq = None
         self._deck_key = self._add_key = self._field_key = None       # what each part shows now (S19)
         self.job = None                   # the window's job under way, and the line it shows while it runs
+        self._synced = None               # the last *Sync now*'s line and its cards checked (`_show_known`)
         self._job_line = None
         self._job_state = None
         self.deck_paints = self.add_paints = self.field_paints = 0
@@ -616,7 +617,14 @@ class AnkiWindow(windows.SecondaryWindow):
         if when is not None and not self.status.text():
             unit, n = when
             ago = strings.ANKI_AGO["day" if unit == "days" and n == 1 else unit].format(n=n)
-            self.say(strings.ANKI_LAST.format(ago=ago, n=known.last_added))
+            line, moved = strings.ANKI_LAST.format(ago=ago), strings.moved_words(known.moved)
+            self.say(f"{line} · {moved}" if moved else line)
+        elif self._synced is not None and self.status.text() == self._synced[0] and known.moved is not None:
+            # its new sentences' words read a moment after it: the line under the count keeps saying how far it moved
+            line = strings.ANKI_SYNCED.format(moved=strings.moved_words(known.moved), scanned=self._synced[1])
+            if line != self._synced[0]:
+                self._synced = (line, self._synced[1])
+                self.say(line)
 
     def _automation_state(self, state):
         """The automatic sync wrote this language's known words: the numbers read again (the Tk `refresh_known`). A
@@ -700,7 +708,7 @@ class AnkiWindow(windows.SecondaryWindow):
         if kind == "restored":
             return strings.ANKI_RESTORED.format(**n)
         if kind == "synced":
-            return strings.ANKI_SYNCED.format(**n)
+            return strings.ANKI_SYNCED.format(moved=strings.moved_words(n["moved"]), scanned=n["scanned"])
         return ""
 
     def _closed_line(self, label, result):
@@ -717,8 +725,10 @@ class AnkiWindow(windows.SecondaryWindow):
         self.job = None
         line = line if line is not None else self._result_line(result)
         self.say(line)
-        if result is not None and not result.error and result.mode in ("delta", "full") and result.added > 0:
-            self._set_label(self.delta, strings.ANKI_DELTA.format(n=result.added))
+        moved = None if result is None or result.mode not in ("delta", "full") else result.moved
+        self._synced = None if moved is None else (line, result.scanned)
+        if moved:
+            self._set_label(self.delta, strings.ANKI_DELTA[1 if moved > 0 else -1].format(n=abs(moved)))
             self._flash.start(FLASH_MS)
         if result is not None and result.total_known:
             self._set_label(self.total, f"{result.total_known:,}")

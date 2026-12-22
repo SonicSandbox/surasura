@@ -69,13 +69,14 @@ WHY_JUNBAN_GENERATE = "Generate ended, and Re-order after Generate is on"
 WHY_BACKLOG = "Generate reads Anki's new cards"
 LANGUAGES = {"ja": "Japanese", "zh": "Chinese"}
 
-State = namedtuple("State", "sync language added known message junban seq shows payoff withdrawn",
-                   defaults=(None, None, None))
+State = namedtuple("State", "sync language added known message junban seq shows payoff withdrawn moved",
+                   defaults=(None, None, None, None))
 #   shows (Michi-C): the shows behind the backlog's last offer, as a short digest — a new one asks *Needs you* again
 #   payoff (Kyou-LR): the review loop's last sync that moved something — (language, sync id, known, swap, ignored) —
 #   the window's *From your phone* toast, once, with its Undo (`Automation.undo_payoff`)
 #   withdrawn (KNOWN-COUNT): the one-time pass that withdrew the rows of cards you suspended, swapped or edited —
 #   (language, its stamp, rows) — the window's toast, once, with its Undo (`Automation.undo_withdrawn`)
+#   moved (SYNC-PLUS-N): how far the last sync moved `known` (`anki_sync.moved_since_sync`), None: no number to say
 # What `level` reads (IK-28): only a write of one of these reads the token store again for the bar's level chip — and
 # what the band previews behind Automatic's band read besides (BRIDGE-2): Ignore names' names, the phrase rows.
 LEVEL_KEYS = ("logic.selection", "logic.names_recurring", "logic.names_kanji", "logic.names_work_terms", "zh_script",
@@ -372,11 +373,12 @@ class AutoSync:
             if loop:                                # your phone's moves: the toast's line, once (its sync id)
                 o.publish(payoff=(language, loop.get("sync"), loop.get("known", 0), loop.get("swap", 0),
                                   loop.get("ignored", 0)))
-            o.publish(sync=SYNCED, added=result.added, known=result.total_known, message=None)
+            o.publish(sync=SYNCED, added=result.added, known=result.total_known, message=None,
+                      moved=getattr(result, "moved", None))
             if language != o.language:          # switched as it was said: the open language's count, read after it
                 o.worker.put(o._read_known)
         else:
-            o.publish(sync=SYNCED, added=result.added, message=None)     # its count is another language's (D31)
+            o.publish(sync=SYNCED, added=result.added, message=None, moved=None)     # its count is another language's (D31)
         if not closed and result is not None and not result.error and getattr(result, "withdraw_undo", None):
             # the one-time pass, whichever language it read (it is made once): its toast, with its Undo
             o.publish(withdrawn=(language, result.withdraw_undo, result.withdrawn))
@@ -941,10 +943,11 @@ class Automation:
         try:
             from app import anki_sync
             known = anki_sync.count_known(language)
+            moved = anki_sync.moved_since_sync(language, known)
         except Exception as e:
             print(f"Automation: the known words couldn't be counted: {e}")
             return
-        self.publish(language=language, known=known)
+        self.publish(language=language, known=known, moved=moved)
 
     def _ended(self, run, outcome):
         """A Generate ended (the controller's `on_end`): the known-words count read again (its read of the known words

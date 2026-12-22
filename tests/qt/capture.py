@@ -362,7 +362,7 @@ def run_integrated(scale, out_dir):
     until(lambda: page.view_model is not None and not page.view_model.loading)
     status.refresh_soon()
     controller.push(state=G.STALE)                                # the ▾'s mark
-    automation.push(sync=A.SYNCED, added=3, known=12345)          # the emerald lit, the known corner
+    automation.push(sync=A.SYNCED, added=3, moved=3, known=12345)          # the emerald lit, the known corner
     win._show_level(("rare", False))
     dpr = win.devicePixelRatioF()
     sheet = until(lambda: stones.get(dpr, style.current()[1]) is not None, 20)

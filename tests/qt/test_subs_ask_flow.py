@@ -156,3 +156,19 @@ def test_real_window_without_the_yes_to_hato_it_asks_once_the_look_inside_the_vi
     go.set()
     assert wait_until(lambda: _cards(win), 20), "hato off: the card never came"
     assert len(_cards(win)[0].data["item_ids"]) == 2 and hato.commands == []
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_real_window_the_yes_to_hato_starts_it_at_that_press(flow, monkeypatch, language):
+    """Why: the yes is saved a moment after the press; a quick look read the file before it, said *hato looks for these
+    now* and never started it: the card came back without its hato button, for up to an hour."""
+    make, hato, go = flow
+    store, win, _shown = make(language, yes=False)
+    go.set()                                                   # (the look inside has nothing to do: the quickest look)
+    src, _show, _videos = _finished_folder(language, n=2, subtitled=())
+    _pick_folder(win, monkeypatch, src)
+    assert wait_until(lambda: _cards(win), 20)
+    (press,) = [a for a in _cards(win)[0].actions if a.startswith("find_with_hato")]
+    win.needs_you.act(press, _cards(win)[0])
+    assert wait_until(lambda: hato.commands, 10), "hato was never started"
+    assert wait_until(lambda: not _cards(win), 10), "asked while hato looks"

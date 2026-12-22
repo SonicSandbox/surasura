@@ -454,8 +454,7 @@ STRINGS = {
     "tip_subs_making": "Anki Miner is listening to its {word} and writing its subtitle on this computer: it lights up "
                        "when it's done",
     "tip_subs_looking": "hato is looking for its subtitle online, by its show's title",
-    "tip_subs_checking": "Looking inside its {word} for a subtitle, then online with hato if you use it. "
-                         "Needs you asks only about what is still missing",
+    "tip_subs_checking": "Looking inside its {word} for a subtitle, then online with hato if you use it",
     "tip_subs_queued": "hato looks for its subtitle once its search before this one ends",
     "tip_subs_not_found": "hato found no subtitle for it on jimaku yet, and looks again on {date}. Needs you can make "
                           "one from its audio meanwhile",

@@ -973,10 +973,11 @@ def subs_key(item_id):
 
 
 def own_keys(entry):
-    """The keys an answer or a look at `entry` is kept under: the card's, and each video's (`subs_key`) or swap's."""
+    """The keys an answer or a look at `entry` is kept under: the card's, and each video's (`subs_key`; those of the
+    card's a finder or a make has in hand just now too: empty-handed, they never bring it back) or swap's."""
     data = entry.data or {}
     if entry.kind == NO_SUBS:
-        return (entry.key,) + tuple(subs_key(i) for i in data.get("item_ids") or ())
+        return (entry.key,) + tuple(subs_key(i) for i in data.get("held_ids") or ())
     return (entry.key,) + (tuple(data.get("rows") or ()) if entry.kind == SWAPPED else ())
 
 
@@ -1047,7 +1048,7 @@ def _no_subs_entry(view, offer, seen, hidden=frozenset()):
                  actions=(f"find_with_hato{zh}",) if offer.get("hato") else (),
                  unseen=key not in seen and not all(subs_key(i) in seen for i in ids), say=say,
                  data={"shows": {f"subs:{g}": tuple(e.id for e in eps) for g, (_r, eps) in shows.items()},
-                       "item_ids": tuple(ids)})
+                       "item_ids": tuple(ids), "held_ids": tuple(sorted(held))})
 
 
 def _gone_entry(group, hits, seen):
@@ -2203,8 +2204,8 @@ def keep_to_library(language, library):
     """(IK-10; a worker's call, before the gather's reads.) The seen file's answers are one library's — `library`, its
     store id (`LibraryReader.store_id`). A file naming none takes it as its own, every answer kept (an older file, the
     first gather). One naming another library (a reinstall, *Start fresh*: a new store id, its item ids from 1 again)
-    lets go of that library's *Stop asking* and *Not now* and of every answer keyed by a file's id (`item:`, which
-    names another file now); a line's or a step's answer stays. `library` None (not read yet): nothing judged. Nothing
+    lets go of that library's *Stop asking* and *Not now* and of every answer keyed by a file's id (`item:`, `subs_key`:
+    it names another file now); a line's or a step's answer stays. `library` None (not read yet): nothing judged. Nothing
     moved, nothing written (S19). -> how many answers went."""
     if not library:
         return 0
@@ -2220,7 +2221,7 @@ def keep_to_library(language, library):
             gone = len(data["stopped"]) + len(data["later"])
             data["stopped"], data["later"] = [], {}
             for f in ("seen", "answered"):
-                kept = [k for k in data[f] if not k.startswith("item:")]
+                kept = [k for k in data[f] if not k.startswith(("item:", f"{NO_SUBS}-item:"))]
                 gone += len(data[f]) - len(kept)
                 data[f] = kept
         data["library"] = library

@@ -186,8 +186,9 @@ def test_a_window_that_closes_settles_nothing_and_an_old_looks_answer_never_ends
     assert not no_subs.settle(store, "ja", rels(), old), "closed: nothing ended"
     assert not os.path.exists(no_subs.state_path("ja")) or \
         not json.load(open(no_subs.state_path("ja"), encoding="utf-8")).get("settled")
-    new = no_subs.open_round("ja")                   # the library opened again
-    assert new != old and not no_subs.settle(store, "ja", rels(), old) and no_subs.round_number("ja") == new
+    for _ in range(old + 1):                         # the library opened again: its rounds never carry the old number
+        new = no_subs.open_round("ja")
+        assert new != old and not no_subs.settle(store, "ja", rels(), old) and no_subs.round_number("ja") == new
 
 
 def test_the_rows_count_hatos_answers_and_a_looked_for_video_wins_a_mix():
@@ -230,6 +231,29 @@ def test_an_answered_card_stays_away_when_a_video_gets_its_subtitle_and_asks_onl
     assert _card(new, hidden=service.read_hidden("ja")).data["item_ids"] == (9,)
     service.ask_again("ja", service.own_keys(card))  # the toast's Undo
     assert _card(two, hidden=service.read_hidden("ja")).data["item_ids"] == (1, 2)
+
+
+@pytest.mark.parametrize("busy", [no_subs.MAKING, (no_subs.LOOKING, False, True)])
+def test_an_answer_holds_for_the_cards_videos_a_finder_or_a_make_has_in_hand(busy):
+    """*Stop asking* pressed while hato looks again for one of the card's videos (or one is being made): it comes back
+    empty-handed, and the card stays away, as the toast said."""
+    card = _card(_view(_row(1, "Frieren", [_ep(None, id=1), _ep(busy, id=2)])))
+    assert card.data["item_ids"] == (1,)
+    service.stop_asking("ja", service.own_keys(card))
+    after = _view(_row(1, "Frieren", [_ep(None, id=1), _ep(None, id=2)]))
+    assert _card(after, hidden=service.read_hidden("ja")) is None
+    service.ask_again("ja", service.own_keys(card))
+    assert _card(after, hidden=service.read_hidden("ja")).data["item_ids"] == (1, 2)
+
+
+def test_a_fresh_librarys_first_card_counts_as_new():
+    """Its ids start from 1 again: what was seen or answered of the old library's videos is not theirs."""
+    view = _view(_row(1, "Frieren", [_ep(None, id=1), _ep(None, id=2)]))
+    service.mark_seen("ja", service.own_keys(_card(view)) + (service.subs_key(3),))
+    service.keep_to_library("ja", "old")             # (tied to its library once something is answered)
+    assert service.keep_to_library("ja", "new")
+    fresh = _view(_row(1, "Mushishi", [_ep(None, id=1), _ep(None, id=2), _ep(None, id=3)]))
+    assert _card(fresh, seen=service.read_seen("ja")).unseen
 
 
 def test_a_finished_titles_missing_video_asks_too():

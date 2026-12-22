@@ -2610,6 +2610,7 @@ class NeedsYou(QObject):
         def run():
             from app import tools_entry
             from app.services.settings import thaw
+            settings.flush(10.0)                    # SUBS-ASK: hato's run reads the yes from the file
             try:
                 tools_entry.refresh(thaw(read_settings() or {}))
             except Exception as e:

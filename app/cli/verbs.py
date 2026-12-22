@@ -1299,7 +1299,8 @@ def coming_words(lang):
 
 def relook_stamp(loaded, lang, signature, ledger):
     """PRESTUDY-MINE: what `level.relook` decides on, as one text: the list (its run `signature`), the known words, the
-    last sync's waiting cards and the newest card made. Four file times and one ledger read; no file is opened."""
+    last sync's waiting cards, the cards made and gone and the jobs ended (`Ledger.look_moves`). File times and counts
+    alone: no file is opened."""
     from app import anki_sync, token_index, zh_script
     from app.path_utils import get_user_files_path
     script = zh_script.effective(lang, loaded.get("zh_script", "asis"))
@@ -1309,7 +1310,7 @@ def relook_stamp(loaded, lang, signature, ledger):
     except OSError:
         backlog = None
     known_words = token_index.known_signature(os.path.join(get_user_files_path(lang), "KnownWord.json"), script)
-    return json.dumps([signature, known_words, backlog, ledger.last_outcome()], ensure_ascii=False, default=str)
+    return json.dumps([signature, known_words, backlog, ledger.look_moves(lang)], ensure_ascii=False, default=str)
 
 
 def relook_facts(loaded, lang):

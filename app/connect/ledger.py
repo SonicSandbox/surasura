@@ -958,9 +958,17 @@ class Ledger:
     def record_relook(self, language, stamp):
         self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (f"relooked:{language}", stamp))
 
-    def last_outcome(self):
-        """The newest outcome's row: it moves with every card made (one step down the index, no scan)."""
-        return self.conn.execute("SELECT MAX(rowid) FROM outcomes").fetchone()[0]
+    def look_moves(self, language):
+        """PRESTUDY-MINE: numbers that move when a card is made, when one goes (`_used_lines`'s three records: its line
+        is free) and when a job ends — but a look's own (`BEST_SOURCE`), or a look that made nothing would ask for the
+        next one. Counts alone: no pick is read."""
+        out = [self.conn.execute("SELECT MAX(rowid) FROM outcomes").fetchone()[0], self.conn.execute(
+            f"SELECT COUNT(*) FROM jobs WHERE language = ? AND state NOT IN ({','.join('?' * len(OPEN))}) AND "
+            "source IS NOT ?", (language,) + OPEN + (BEST_SOURCE,)).fetchone()[0]]
+        for table, where in (("deleted", "1"), ("tidies", "state = 'done'"), ("undos", "finished_at IS NOT NULL")):
+            out.append(self.conn.execute(f"SELECT COUNT(*) FROM {table} WHERE language = ? AND {where}",
+                                         (language,)).fetchone()[0] if _has(self.conn, table) else 0)
+        return out
 
     def unwait_gone(self, language, item_id, keys):
         """SPOILER-SAFE (Sonic, 12-09): the item's waiting `keys` that left the list stop waiting — each pick's `left`

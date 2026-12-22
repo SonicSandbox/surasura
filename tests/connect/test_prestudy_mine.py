@@ -325,6 +325,28 @@ def test_connects_look_reads_the_known_words_and_moves_only_with_them(rounds, mo
     assert connect_verbs._level(_Store(), lang, loaded).get("relooked") == [2]
 
 
+def test_a_card_that_goes_and_a_job_that_ends_ask_for_a_look_and_a_looks_own_job_never_does(rounds, monkeypatch):
+    # why: a deleted card frees its line though nothing was made, and a press beside the wait may end without a card: the
+    # word was then looked at only after the next card; a look that asked for the next one would never stop
+    from app.connect import deleted
+    with Ledger(rounds.path) as ledger:
+        seen = [ledger.look_moves("ja")]
+        moved = lambda: seen.append(ledger.look_moves("ja")) or seen[-1] != seen[-2]        # noqa: E731
+        job = ledger.queue("ja", 2, "test", None)
+        assert not moved(), "still open"
+        ledger.set_state(job, "done")
+        assert moved()
+        look = ledger.queue_level("ja", 2, [DAIZA], source=level.BEST)
+        ledger.set_state(look, "done")
+        assert not moved()
+        ledger.conn.execute(deleted._SQL)
+        assert not moved()
+        cols = [(r[1], r[2]) for r in ledger.conn.execute("PRAGMA table_info(deleted)")]
+        ledger.conn.execute(f"INSERT INTO deleted ({', '.join(c for c, _t in cols)}) VALUES ({', '.join('?' * len(cols))})",
+                            ["ja" if c == "language" else 5 if t == "INTEGER" else "x" for c, t in cols])
+        assert moved()
+
+
 def test_the_ledgers_name_for_a_taken_line_is_the_picks():
     # why: two modules write it, the look reads it by its words
     assert L.LEFT_LINE_TAKEN == pick.REASONS["line-taken"]

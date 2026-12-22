@@ -146,8 +146,9 @@ def relook(store, language, ledger, listed, stamp, facts):
     order, one with an open job, or a list older than the order (`unwait`'s rules).
 
     **Cost:** a look where nothing moved is one read of the ledger's meta: `stamp` (`verbs.relook_stamp`) is the list,
-    the known words, the last sync and the newest card made, and only another one than the last look's reads the picks.
-    No subtitle is read here. A look that made no card moves nothing, so none repeats itself. `facts()` ->
+    the known words, the last sync, the cards made and gone and the jobs ended, and only another one than the last
+    look's reads the picks. No subtitle is read here. A look that made no card moves nothing, so none repeats itself.
+    `facts()` ->
     (learned(key), has_card(key), whether a card above comes first), asked only when a word waits; None: the known
     words aren't read yet (the next Generate reads them), so this look decides nothing. `listed`: {key: its place}.
     -> [item ids queued]."""

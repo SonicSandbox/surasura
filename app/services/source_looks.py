@@ -62,6 +62,7 @@ on which thread, and what the window is told. Qt-free; the shell (`app/qt/shell.
   Settings' *Skip a folder…* (`Store.skip_refused`, Q7); *Read again* (`read_again`) drops the skip
   (`Store.read_folder_again`) and looks at its source folder at once.
 """
+import functools
 import os
 import threading
 import time
@@ -198,6 +199,22 @@ def _where(root, origin):
     return {"root": root, "folder": folder, "rel": rel}
 
 
+def _reads(press):
+    """(The worker.) SUBS-ASK-2: a press that reads folders holds what they may settle (`reading`) from its start to the
+    summary it tells — or, when it tells none (no store, a failure), to its end, said as a look's that couldn't run."""
+    @functools.wraps(press)
+    def run(self, *args, **kw):
+        self._alive()
+        try:
+            return press(self, *args, **kw)
+        finally:
+            with self._lock:
+                untold, self._since = self._since is not None, None
+            if untold:
+                self.on_ended(False, None)
+    return run
+
+
 class SourceLooks:
     """`opener`: the window's store opener (its writer's); `rules()`: the placing rules a later look's arrivals obey
     (settings.json's `placing_rules`, read at each look); `on_result(summary)` / `on_progress(path, found, shows)`:
@@ -230,6 +247,13 @@ class SourceLooks:
         self._find_later = False                      # SUBS-ASK: a run is owed: a fill's end hands over, or one that
         #                                               couldn't be (another library's, an Undo's stop: the next tick's)
         self._owed = False                            # SUBS-ASK: a scan took videos in (or may have): a fill is owed
+        # SUBS-ASK-2, what `reading` answers from: written by the worker, read by the window — each under the lock
+        self._adds = 0                                # + Adds waiting for the worker
+        self._since = None                            # the last sign of life of the read under way (None: none is,
+        #                                               or the window was told of its end)
+        self._told = True                             # the look running (`_running`) told the window all it will
+        self._looked = set()                          # root ids a look ended for this run, whatever came of it (the
+        #                                               worker's alone, as `_reachable`: no lock)
         self._lock = threading.Lock()
         self._closing = threading.Event()             # the window closes: a look under way stops between files
         self._last = None                             # when the cadence's last look began (`sources.due`'s `last`)
@@ -260,6 +284,10 @@ class SourceLooks:
         `sources.due` says so; a look of the folders a watch reported while it was behind, on its focus. -> True when a
         look was queued."""
         now = self._clock() if now is None else now
+        with self._lock:
+            hung = self._hung()
+        if hung:                                     # SUBS-ASK-2: nothing waits for its end: a press, a card
+            self.on_ended(False, "a folder doesn't answer")
         if no_subs.overdue(self.language):            # SUBS-ASK: a finder stuck is never waited for (on the asks'
             self._asks.put(self._settle, True)        # ... worker: the stuck one may hold any other)
         elif self._find_later:
@@ -303,8 +331,15 @@ class SourceLooks:
         (`_audiobooks_read`): what became of the folder's audiobooks, for the window's words. `placement`
         (FINISHED-VIDEOS: `library_store.FINISHED_PLACEMENT`, Finished's *Add what you finished before…*): written with
         the root (`Store.add_source`), so every item its looks take in lands in Finished. -> False once closed."""
-        return self._worker.put(self._add, path, then or _nothing, first, book, placement) \
-            if not self._closing.is_set() else False
+        if self._closing.is_set():
+            return False
+        with self._lock:
+            self._adds += 1
+        asked = self._worker.put(self._add, path, then or _nothing, first, book, placement)
+        if not asked:
+            with self._lock:
+                self._adds -= 1
+        return asked
 
     def stop_adding(self, path, on=True):
         """FINISHED-VIDEOS: Finished's *Stop adding* while a folder's first look (`add(placement=...)`) runs: the look
@@ -393,6 +428,22 @@ class SourceLooks:
         """A look is queued or running (Settings says *Stop reading* waits for the file it is on)."""
         with self._lock:
             return self._running
+
+    def reading(self):
+        """SUBS-ASK-2: may a folder's look still settle what *Needs you* would ask (a copy put back, a video found, an
+        audiobook's book)? One is under way or waits its turn, and the window isn't told of its end yet; never one that
+        hangs."""
+        with self._lock:
+            return not self._hung() and (self._since is not None or self._adds > 0 or self._again is not None or
+                                         self._running and not self._told)
+
+    def _hung(self):
+        """(Under the lock.) The read under way gave no sign of life (a folder begun, a file passed) for `STUCK_S`."""
+        return self._since is not None and self._clock() - self._since > no_subs.STUCK_S
+
+    def _alive(self):
+        with self._lock:
+            self._since = self._clock()
 
     def listing(self):
         """The sources as they stand, to `on_result` (Settings' row as it opens): one read on the worker."""
@@ -488,7 +539,7 @@ class SourceLooks:
                 was_full, was = held
                 self._again = (was_full or full, None if was is None or roots is None else was | set(roots))
             return False
-        self._running = True
+        self._running, self._told = True, False
         if not self._worker.put(self._look, full, roots):
             self._running = False
             return False
@@ -554,6 +605,8 @@ class SourceLooks:
                 self._reset_told = True
                 from app import library_store as ls
                 totals["unfinished_reset"] = ls.unfinished_reset(store.user_files_dir, told=True)
+            with self._lock:
+                self._told = True                     # (first: the window asks `reading` as it is told)
             told = self._publish(store, totals)
             asked = True
             self._ask_tracks()
@@ -561,6 +614,8 @@ class SourceLooks:
             print(f"Sources: the look stopped: {e!r}")
             why = str(e) or type(e).__name__
         finally:
+            with self._lock:
+                self._told, self._since = True, None
             if not self._closing.is_set():
                 try:
                     self.on_ended(told, why)
@@ -712,6 +767,7 @@ class SourceLooks:
 
     def _scan(self, store, row, full=False, first=False, progress=None, stop=None, book=None):
         path = row["path"]
+        self._alive()
         with self._lock:
             self._owed = True                         # SUBS-ASK: first, so the round opened next can't end under it
         if not self._closing.is_set():
@@ -722,13 +778,18 @@ class SourceLooks:
                 self._meant.pop(row["id"], None)          # (never a later audiobook's, an hour on)
                 kept = None
         book = book or (kept[0] if kept is not None else None)
+
+        def halt():                                       # (asked between files: a sign of life too)
+            self._alive()
+            return self._closing.is_set() or row["id"] in self._stopping or (stop is not None and bool(stop()))
         try:
             result = sources.scan(store, self.language, row["id"], first=first, full=full, rules=self._rules_now(),
-                                  progress=progress, stop=lambda: self._closing.is_set() or row["id"] in self._stopping
-                                  or (stop is not None and bool(stop())), book=book)
+                                  progress=progress, stop=halt, book=book)
         except Exception as e:                        # one folder's fault never stops the others
             print(f"Sources: {path} wasn't looked at: {e!r}")
             return None
+        finally:
+            self._looked.add(row["id"])
         if book is not None and not result.get("busy") and not result.get("stopped") and result.get("reachable"):
             said = _audiobooks_read(store, book["folder"], book)
             if any(said.values()):                        # an audiobook there now: the book's word is spent
@@ -751,11 +812,14 @@ class SourceLooks:
             return None
         return settings_manager.placing_rules(rules)
 
+    @_reads
     def _add(self, path, then, first, book=None, placement=None):
         answer = {"path": path, "root": None, "refused": None, "result": None, "arrivals": 0,
                   "language": self.language, "audiobooks": None, "placement": placement,
                   "waiting": 0, "change": None, "stopped": False, "taken_back": False}
         store = None
+        with self._lock:
+            self._adds -= 1
         try:
             store = self._store()
             if store is None:
@@ -866,6 +930,7 @@ class SourceLooks:
         if store is not None:
             self._publish(store, {})
 
+    @_reads
     def _find(self, root_id, path, then):
         answer = {"old": root_id, "path": path, "root": None, "refused": None, "failed": None, "result": None,
                   "state": None, "joined": 0, "stop": False, "language": self.language}
@@ -924,6 +989,7 @@ class SourceLooks:
             self._publish(store, {})
         self._scanned((answer["result"] or {}).get("waiting"))
 
+    @_reads
     def _fresh(self, then, folders, progress, stop, scanned):
         answer = {"done": False, "refused": None, "failed": None, "backup": None, "known": None,
                   "language": self.language, "folders": None}
@@ -1016,6 +1082,7 @@ class SourceLooks:
                     out["refused"].append((item, str(e) or repr(e)))
         return out
 
+    @_reads
     def _put_back(self, folder, then):
         answer = {"done": False, "refused": None, "failed": None, "backup": None, "put_back": folder,
                   "language": self.language}
@@ -1149,7 +1216,8 @@ class SourceLooks:
         summary = dict(totals, language=self.language)
         summary["moved"], self._moved = self._moved, 0
         summary["sources"] = [dict(r, reachable=self._reachable.get(r["id"]),
-                                   gone=self._reachable.get(r["id"]) is False and self._gone.get(r["id"], False))
+                                   gone=self._reachable.get(r["id"]) is False and self._gone.get(r["id"], False),
+                                   looked=r["id"] in self._looked)
                               for r in rows]
         lost = [r["id"] for r in summary["sources"] if r["gone"]]
         for r in summary["sources"]:
@@ -1167,6 +1235,8 @@ class SourceLooks:
             summary["skipped"] = store.skipped_folders()          # K6: Settings' *Skipped folders*
         except Exception as e:
             print(f"Sources: the skipped folders couldn't be read: {e!r}")
+        with self._lock:
+            self._since = None                        # (first: the window asks `reading` as it is told)
         self.on_result(summary)
         return True
 

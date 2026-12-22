@@ -30,14 +30,32 @@ object Answer {
         val mine = normalise(typed)
         if (mine.isEmpty()) return false
         if (accepted.any { normalise(it) == mine }) return true
-        if (parts.isEmpty()) return false
-        var reached = setOf(0)                  // the places in what was typed the parts so far can end at
-        for (part in parts) {
+        return parts.isNotEmpty() && mine.length in ends(mine, 0, parts)
+    }
+
+    /** The places in [mine] where [parts] in a row can end, begun at [start]: each part in any of its forms. */
+    private fun ends(mine: String, start: Int, parts: List<List<String>>): Set<Int> =
+        parts.fold(setOf(start)) { reached, part ->
             val forms = part.map(::normalise).filter { it.isNotEmpty() }
-            reached = reached.flatMap { at -> forms.filter { mine.startsWith(it, at) }.map { at + it.length } }.toSet()
-            if (reached.isEmpty()) return false
+            reached.flatMap { at -> forms.filter { mine.startsWith(it, at) }.map { at + it.length } }.toSet()
         }
-        return mine.length in reached
+
+    /**
+     * Whether [word] stands somewhere in what was [typed] for a line of [parts], in any mix of its forms. The word is
+     * found in the line as the parts in a row that write it; false when the line writes it in another form.
+     */
+    fun holds(typed: String, word: String, parts: List<List<String>>): Boolean {
+        val mine = normalise(typed)
+        val wanted = normalise(word)
+        if (wanted.isEmpty()) return false
+        val written = parts.map { normalise(it.firstOrNull().orEmpty()) }
+        for (from in parts.indices) for (to in from + 1..parts.size) {
+            if (written.subList(from, to).joinToString("") != wanted) continue
+            val own = parts.subList(from, to)
+            // a single kana is found in nearly any line
+            if (mine.indices.any { at -> ends(mine, at, own).any { it - at > 1 || it - at == 1 && mine[at] !in 'ぁ'..'ヿ' } }) return true
+        }
+        return false
     }
 
     private fun isPunctuation(cp: Int): Boolean = when (Character.getType(cp).toByte()) {

@@ -33,18 +33,29 @@ object Sky {
     /** [halfway]: rounds left before their end light their stars as far as they came. */
     fun of(pack: Pack, kept: List<PhoneRound>, halfway: List<Halfway> = emptyList()): List<Star> {
         val words = DayWords.of(pack)
-        val plays = kept.filter { !it.practice && it.packId == pack.id }
-        val begun = halfway.filter { !it.practice && it.packId == pack.id }
-        val done = plays.map { it.fromRound }.toSet()
-        val kinds = words.associateWith { word ->
-            (plays.filter { p -> p.results.any { it.word == word && it.ok && it.attempt == 1 } }.map { it.kind } +
-                begun.filter { h -> h.play.results.any { it.word == word && it.ok && it.attempt == 1 } }.map { it.kind }).distinct()
-        }
+        val done = kept.filter { !it.practice && it.packId == pack.id }.map { it.fromRound }.toSet()
+        val kinds = kinds(pack, kept, halfway)
         val items = pack.rounds.flatMap { it.items }.filterIsInstance<Item.Cloze>().associateBy { it.word }
         return words.zip(places(words.size, pack.id.hashCode())) { word, (x, y) ->
             val item = items[word]
             Star(word, item?.takeIf { it.answer == word }?.let(::kana), item?.hint, kinds.getValue(word),
                 kinds.getValue(word).isNotEmpty() || pack.rounds.none { r -> r.roundId !in done && r.items.any { it.word == word } }, x, y)
+        }
+    }
+
+    /**
+     * The kinds of round each of the day's words was right first time in. A dictation asks for a whole line: the word
+     * was right when it stands in what was typed, also with a slip elsewhere.
+     */
+    fun kinds(pack: Pack, kept: List<PhoneRound>, halfway: List<Halfway> = emptyList()): Map<String, List<String>> {
+        val lines = pack.rounds.flatMap { it.items }.filterIsInstance<Item.Dictation>().associateBy { it.word }
+        fun right(kind: String, word: String, ok: Boolean, attempt: Int, typed: String?) = attempt == 1 &&
+            (ok || kind == "dictation" && typed != null && lines[word]?.let { Answer.holds(typed, word, it.parts) } == true)
+        val plays = kept.filter { !it.practice && it.packId == pack.id }
+        val begun = halfway.filter { !it.practice && it.packId == pack.id }
+        return DayWords.of(pack).associateWith { word ->
+            (plays.filter { p -> p.results.any { it.word == word && right(p.kind, word, it.ok, it.attempt, it.note) } }.map { it.kind } +
+                begun.filter { h -> h.play.results.any { it.word == word && right(h.kind, word, it.ok, it.attempt, it.missed) } }.map { it.kind }).distinct()
         }
     }
 

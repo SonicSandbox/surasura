@@ -304,3 +304,18 @@ def test_the_bar_never_shows_the_rows_after_a_sync_and_the_words_after_a_mark(la
     assert shown == [words, words + 1, words + 1], f"never the {rows} rows"
     assert _one(language, auto) == words + 1
     auto.close()
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_replace_says_how_many_words_come_from_anki_never_its_sentences(language):
+    # Why: "812 from Anki" counted KnownWord.json's rows: each card's word and its sentence, a sentence as a word.
+    first, _later, _marked = CARDS[language]
+    anki = _collection(first)
+    with mock.patch("urllib.request.urlopen", anki):
+        dry = anki_sync.replace(language, URL, ["TheBank"], FIELDS, dry_run=True)
+        done = anki_sync.replace(language, URL, ["TheBank"], FIELDS, expect=anki_sync.confirmed(dry))
+    assert dry.error is None and done.error is None and not done.changed
+    assert dry.added == 2 * len(first), "two rows a card: its word and its sentence"
+    assert dry.from_anki == dry.total_after == len(first)
+    assert done.from_anki == done.total_known == anki_sync.count_known(language)
+    assert anki_window.result_view(done)[1]["anki"] == len(first)

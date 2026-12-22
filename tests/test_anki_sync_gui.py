@@ -351,7 +351,7 @@ class TestAnkiSyncWindow(unittest.TestCase):
 
     # ------------------------------------------------------------ replace
     def test_replace_asks_with_the_real_numbers_and_does_nothing_on_cancel(self):
-        dry = _result(mode="dry-run", added=812, total_known=4318)
+        dry = _result(mode="dry-run", added=950, from_anki=812, total_known=4318)
         with patch.object(self.gui, "ask", return_value=False) as ask, \
              patch.object(self.win, "_start") as start:
             self.win._confirm_replace(dry)
@@ -361,7 +361,7 @@ class TestAnkiSyncWindow(unittest.TestCase):
         start.assert_not_called()
 
     def test_replace_runs_only_after_a_yes(self):
-        dry = _result(mode="dry-run", added=812, total_known=4318)
+        dry = _result(mode="dry-run", added=950, from_anki=812, total_known=4318)
         self.win.decks = ["TheBank"]
         with patch.object(self.gui, "ask", return_value=True), \
              patch.object(self.win, "_start") as start, \
@@ -376,7 +376,7 @@ class TestAnkiSyncWindow(unittest.TestCase):
         that __DONE__ was still queued; after "Replace" it arrived and marked the window idle
         mid-replace. A second Replace then backed up the already-replaced list, and "Restore
         previous" pointed at that copy instead of the user's original."""
-        dry = _result(mode="dry-run", added=812, total_known=4318)
+        dry = _result(mode="dry-run", added=950, from_anki=812, total_known=4318)
         self.win.decks = ["TheBank"]
         with patch.object(self.gui, "ask", return_value=True), \
              patch.object(self.gui.threading, "Thread"):          # the jobs never actually run

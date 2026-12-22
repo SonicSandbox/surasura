@@ -141,6 +141,16 @@ def test_one_whose_best_sentence_waits_is_named_all_the_same():
     assert _gaps("ja") == [[item]]
 
 
+def test_a_card_pressed_after_the_first_look_brings_no_card_in_needs_you():
+    # why: an episode in the top 20 since before Connect was on, a card pressed from it today: nothing was held back
+    item = _library("ja", line=20)
+    _look("ja")
+    with Ledger() as led:
+        _press(led, item)
+    _look("ja")
+    assert _gaps("ja") == []
+
+
 def test_the_first_look_leaves_an_episode_past_the_top_20_and_one_with_its_receipt_alone():
     item = _library("ja")
     with Ledger() as led:
@@ -237,6 +247,31 @@ def test_a_press_never_hides_what_its_episodes_own_mining_came_to(ledger):
     assert rec["nothing"] == [2]
 
 
+def test_a_press_leaves_the_words_its_episodes_own_pick_left_out_named(ledger, tmp_path):
+    left = {"word": "約束", "reading": "やくそく", "why": book.LEFT_WAITS}
+    ledger.set_state(ledger.queue("ja", 1, "user", 1), DONE, picked={"left": [left]})
+    ledger.set_state(_press(ledger, 1), DONE, picked={"words": [{"word": "努力", "reading": "どりょく"}]})
+    got = book.left_of("ja", [1], db_path=str(tmp_path / "ledger.sqlite"))
+    assert [w["word"] for w in got[1]] == ["約束"]
+
+
+def test_skip_this_word_goes_on_beside_an_open_press(tmp_path):
+    from tests.connect.test_rm3_skip_refused import _need, _refused_part
+    _steps, path = _refused_part(tmp_path)
+    with Ledger(path) as led:
+        assert led.queue_swap("ja", led.jobs("ja")[0]["item_id"], *WORD["ja"], stamp(), store_id="s1") is not None
+    [need] = _need(path)
+    assert actions.skip_refused("ja", need["id"], path=path) == actions.SKIPPED_ON
+
+
+def test_make_cards_after_not_now_brings_a_pressed_episode_back(ledger):
+    own = ledger.queue("ja", 1, "user", 1)
+    ledger.set_aside_first_run("ja")
+    assert ledger.job_by_id(own)["state"] == "skipped"
+    _press(ledger, 1, state="waiting")
+    assert ledger.back_from_aside("ja") == 1
+
+
 def test_an_episode_set_aside_for_want_of_anki_miner_goes_on_though_pressed_since(ledger):
     own = ledger.queue("ja", 1, "user", 1)
     ledger.set_state(own, "skipped", reason=runner.MINER_ABSENT)
@@ -289,6 +324,33 @@ def test_a_press_in_the_top_20_with_no_job_coming_reads_mine_and_an_ask_shows_at
     assert _episode(1, 1, own, in_top=True).status.kind == "mine", "never *Waiting*: nothing will mine it by itself"
     asked = feed.with_asks(got, [1]).items
     assert _episode(1, 1, asked, in_top=True).status.kind == "asked"
+
+
+def test_an_undone_press_counts_for_nothing(ledger, tmp_path):
+    # why: a card made by hand is then the episode's only one: its mining
+    ledger.set_state(_press(ledger, 1), "undone")
+    got = _feed(ledger)
+    assert 1 not in got.items and _episode(1, 1, got.items).status.kind == "in_anki"
+
+
+def test_a_pressed_episodes_own_job_keeps_its_own_news(ledger):
+    _press(ledger, 2)
+    ledger.set_state(ledger.queue("ja", 2, "user", 2), "mining")
+    rec = {"running": True, "languages": {"ja": status._language(ledger.conn, "ja", True, False)}}
+    items = feed.build(rec, "ja").items
+    assert (items[2].kind, items[2].pressed) == (feed.MINING, 1)
+    eps = [_episode(1, 0, items), _episode(2, 1, items, in_top=True)]
+    assert view_rows._row_status(eps, "video", 20, items)[0].kind == "mining", "the show's row says what its part does"
+
+
+def test_the_chips_and_the_first_cards_question_read_a_pressed_episode_as_not_mined(ledger):
+    _press(ledger, 1)
+    items = _feed(ledger).items
+    eps = [_episode(1, 1, items, in_top=True), _episode(2, 3, items, in_top=True)]
+    assert [chip.mined for chip in view_rows._chips(eps, 0, None)[0]] == [False, True]
+    row = types.SimpleNamespace(episodes=eps[:1])
+    assert not needs._line_has_cards([row], 20)
+    assert needs._line_has_cards([types.SimpleNamespace(episodes=eps)], 20)
 
 
 def test_the_journeys_stone_is_the_windows(ledger, tmp_path, monkeypatch):

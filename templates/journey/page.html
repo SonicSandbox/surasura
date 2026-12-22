@@ -307,8 +307,7 @@ function hold(box, find, draw) {
   if (el) requestAnimationFrame(() => {                 // before the paint: never seen moving
     const now = find(); if (!now) return;
     const by = now.getBoundingClientRect().top - box.getBoundingClientRect().top - top;
-    const to = box.scrollTop + by;
-    if (Math.abs(by) >= .5) { setRoom(box, to); box.scrollTop = to; } else if (ROOM.has(box)) setRoom(box, box.scrollTop);   // (what came back needs no room)
+    if (Math.abs(by) >= .5) { const to = box.scrollTop + by; setRoom(box, to); box.scrollTop = to; } else if (ROOM.has(box) && ROOM.get(box).isConnected) setRoom(box, box.scrollTop);   // (what came back needs no room)
   });
 }
 const ROOM = new WeakMap();

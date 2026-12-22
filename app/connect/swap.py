@@ -83,6 +83,7 @@ TRIED = sentences.TRIED         # NEEDS-FIX: the episodes tried, none made a car
 # CARD-SENT: a line pressed on the journey is the card's or no card's (`pressed`): why there is none — it isn't in its
 # file now · another word's card holds it · the word's card holds it already · Connect tried it, no card came
 LINE_GONE, LINE_TAKEN, LINE_OWN, LINE_FAILED = "line gone", "line taken", "line own", "line failed"
+LINE_UNHEARD = "line unheard"   # ONLINE-LINE: an online title's video says something else there
 # #817 (PROVISIONAL words): Anki Miner's own answer for the word in the episodes tried, said in TRIED's place — its
 # dictionary has no entry for it, or it couldn't find it in its line (`ledger.LEFT_WHY`'s words on the card)
 NO_DEFINITION, NOT_FOUND = "no_definition", "not_found"
@@ -393,6 +394,15 @@ def _same_word(a, b):
 def line_id(item_id, start_s):
     """A line's id, as the journey's door and the swap queue carry it: `<item id>:<start ms>` (PROVISIONAL)."""
     return f"{int(item_id)}:{int(round(float(start_s) * 1000))}"
+
+
+def say_why(ledger, swap_id, why):
+    """ONLINE-LINE: why an ask can't go yet, known at the press (None: nothing known) — kept while it is only ASKED: once
+    Connect has a job for it, the job's own reason is the one said (`door_routes.swaps_state`)."""
+    with ledger.transaction():
+        if ledger.conn.execute("SELECT 1 FROM swaps WHERE id = ? AND state = ? AND why IS NOT ?",
+                               (swap_id, ASKED, why)).fetchone():
+            _update(ledger.conn, swap_id, why=why)
 
 
 def _parse_line_id(text):
@@ -710,8 +720,8 @@ def _move(ledger, row, line_id, line, page_line, at=None):
     the line is kept beside it (`next_line`) and Connect, the one writer of its jobs, takes it (`take_next`) before
     anything reaches Anki Miner; past that (`after`) the card is made, then swapped to it (`_finish`). The line it has
     already, or none (an ask for any line): nothing moves."""
-    def key(at):                            # (a book's lines share one id: its text tells them apart)
-        return at["line_id"], at["line"] if _parse_book_id(at["line_id"]) is not None else None
+    def key(at):                            # (a book's lines share one id, an online title's in one second too: its
+        return at["line_id"], at.get("line") if line is not None else None      # text, kept with those alone, tells them apart)
     out = {"id": row["id"], "state": row["state"], "why": None, "new": False, "moved": False, "after": False}
     if line_id is None or at is not None and at < (row["pressed_at"] or 0):     # (two pages at one moment: the newest press)
         return out
@@ -891,7 +901,37 @@ def _resolve_line_id(steps, language, text, word=None, line=None):
             return None
         return got if isinstance(got, tuple) else None
     got = line_cue(steps, language, text, word)
+    if got is None and line and _parse_line_id(text):      # an online title's line, kept with the page's sentence
+        from app.connect import runner
+        try:
+            found = online_line(steps, language, _parse_line_id(text)[0], line)
+            return found and found[:2]
+        except runner.Wait:
+            raise
+        except Exception:
+            log.info("Swap: a picked transcript line couldn't be read", exc_info=True)
+            return None
     return (got[0], got[1].text) if got else None
+
+
+def online_line(steps, language, item_id, text):
+    """ONLINE-LINE: the sentence `text` as an online title's line (a YouTube or bilibili transcript: `online.is_online`)
+    -> (item id, `text`, its start in ms: the transcript keeps whole seconds), None when the item isn't one (Netflix and
+    Disney+ keep the time path: their lines are the file's own cues), or its transcript doesn't say it now. The page's own
+    reader of its times (`cues.timeline`). Connect's job finds where the video says it (`online.heard_at`). A busy store
+    raises `runner.Wait`."""
+    from app import cues, settings_manager, zh_script
+    from app.connect import online
+    with steps._open(language) as store:
+        item = store.item(item_id)
+    if not text or not online.is_online(item) or item["source_type"] in online.BROWSER_SITES:
+        return None
+    path = steps.subtitle(language, {"id": 0, "item_id": item_id})
+    if not path or not os.path.isfile(path):
+        return None
+    script = zh_script.effective(language, settings_manager.load_settings().get("zh_script"))
+    found = cues.timeline(path, language, script).line(text)
+    return None if found is None else (item_id, text, found[0])
 
 
 def _read_now(steps, language, text):
@@ -1905,7 +1945,8 @@ def _line_why(ledger, language, row, item_id):
                               "LIMIT 1", (language, item_id)).fetchone()
     said = {w.get("why") for w in ((ledger.picked(got[0]) or {}) if got else {}).get("left") or ()
             if w.get("word") == row["word"]}
-    return next((ours for reason, ours in (("line-gone", LINE_GONE), ("line-taken", LINE_TAKEN), ("only-line", LINE_OWN))
+    return next((ours for reason, ours in (("line-gone", LINE_GONE), ("line-taken", LINE_TAKEN), ("only-line", LINE_OWN),
+                                               ("line-unheard", LINE_UNHEARD))
                  if pick.REASONS[reason] in said), LINE_FAILED)
 
 
@@ -2484,6 +2525,7 @@ def spec_of(job_id, language):
     return {"word": word, "reading": reading or "", "avoid": json.loads(avoid) if avoid else [], "line": line,
             # CARD-SENT: a line pressed on the journey: its card holds the sentence the page showed, no line more
             "pressed": bool(line) and pressed({"by": by, "line_id": line_id_, "page_line": page_line}),
+            **({"at": _parse_line_id(line_id_)[1]} if _parse_line_id(line_id_) else {}),    # ONLINE-LINE (`online.heard_at`)
             "known": swaps_known(by)}       # SWAP-FIX: the pick sends a known word only where Swap kept its ask
 
 

@@ -477,6 +477,7 @@ def run(loaded, languages, steps=None, ledger=None, sleep=None, cancel=None, loo
                 try:
                     outside |= _language(steps, ledger, lang, prepared, parked, out)
                 finally:
+                    _online_pass_over(steps, ledger, lang, parked)
                     _working(ledger, lang, False)   # the pass ended: what is left waits for the next look (A2)
                 battery |= ON_BATTERY in out["waiting"].values()
                 generate |= GENERATE_FIRST in out["waiting"].values()
@@ -1072,9 +1073,9 @@ def _language(steps, ledger, lang, prepared, parked, out):
                 _wait(ledger, job, Wait(say, look=False, resume=_resume_of(ledger.job_by_id(job["id"]))), out,
                       parked)
         finally:
-            if not _looks_again(ledger, job, parked):
-                _drop_online(steps, job)    # Michi-YT: its downloaded video goes however the job ended (a re-mine
-            #                                 downloads it again) — kept only for a wait this run looks at again
+            if not _waits_with_video(steps, ledger, job, parked):
+                _drop_online(steps, job, ledger, parked, tried, only_asked)     # Michi-YT: its downloaded video goes
+            #   however the job ended (a re-mine downloads it again) — kept only for a wait this run looks at again
         if _stop(steps):
             break
     return outside
@@ -1564,7 +1565,7 @@ def _job(steps, ledger, lang, job, store_now, line, out, only_marked=False):
                             out["dropped"].append(item_id)
                             return
                         _mine(steps, ledger, lang, job, record=record)
-                        _drop_online(steps, job)    # Michi-YT: its clips and pictures are made: the video goes now
+                        _drop_online(steps, job, ledger)    # Michi-YT: its clips and pictures are made: the video goes now
                         _drop_browser(steps, job)   # Netflix / Disney+: Ukai's clips too (`connect.browser`)
                         step = "filling"
                     break
@@ -2607,14 +2608,57 @@ def _looks_again(ledger, job, parked):
     return now.get("state") == "waiting" and job["id"] not in parked and now.get("reason") != STOPPED_BY_YOU
 
 
-def _drop_online(steps, job):
-    """Michi-YT: the job's downloaded video gone (none: nothing done) — never a reason for the job to fail."""
+def _waits_with_video(steps, ledger, job, parked):
+    """ONLINE-LINE: `_looks_again`, for a job whose own video came down in this run: one that waits before any download
+    (the cap, a hold) needs none of its title's kept."""
+    fetched = getattr(steps, "_fetched", None)
+    return (fetched is None or str(job["id"]) in fetched) and _looks_again(ledger, job, parked)
+
+
+def _wanted_online(steps, ledger, job, parked=(), tried=(), only_asked=False):
+    """ONLINE-LINE: does something else of the same title need its video in this run — a line of it pressed and not a job
+    yet, or another open job of the item (its own beside a press's, PRESS-POWER) this pass still comes to, or that waits
+    with it? One parked, stopped, held on battery or `tried` and waiting without it lets it go: it downloads it again."""
+    from app.connect import swap
+    try:
+        lang, item = job["language"], job["item_id"]
+        for j in _open_jobs(ledger, lang, parked):
+            if j["item_id"] == item and j["id"] != job["id"] and (
+                    _waits_with_video(steps, ledger, j, parked) if j["id"] in tried else
+                    not only_asked or j.get("asked_at")):
+                return True
+        swap.ensure(ledger)
+        return any((swap._parse_line_id(r["line_id"]) or (None,))[0] == item for r in swap._rows(
+            ledger, "language = ? AND state = ?", (lang, swap.ASKED)))
+    except Exception:
+        log.info("Connect couldn't look for a title's other jobs: its video goes", exc_info=True)
+        return False
+
+
+def _drop_online(steps, job, ledger=None, parked=(), tried=(), only_asked=False):
+    """Michi-YT: the job's downloaded video gone (none: nothing done) — never a reason for the job to fail. Kept while
+    another job of the title needs it in this run (`_wanted_online`: one fetch a title)."""
+    if ledger is not None and getattr(steps, "_fetched_item", None) and _wanted_online(
+            steps, ledger, job, parked, tried, only_asked):
+        return
     drop = getattr(steps, "drop_online", None)
     if drop is not None:
         try:
             drop(job)
         except Exception:
             log.exception("Connect couldn't remove job %s's downloaded video", job.get("id"))
+
+
+def _online_pass_over(steps, ledger, lang, parked):
+    """ONLINE-LINE: a language's pass ended: a video kept for a job it never came to (battery, a Generate first) goes;
+    one a job waits with stays for the next look (`_looks_again`)."""
+    for (language, item), (_got, _source, first) in list((getattr(steps, "_fetched_item", None) or {}).items()):
+        try:                                # vet: ok — a title a turn, the one or two whose video is still here
+            if language == lang and not any(j["item_id"] == item and _waits_with_video(steps, ledger, j, parked)
+                                            for j in ledger.open_jobs(lang)):
+                _drop_online(steps, {"id": first, "item_id": item, "language": lang})
+        except sqlite3.Error:
+            log.info("Connect couldn't look for a title's jobs: its video goes at the run's end", exc_info=True)
 
 
 def _drop_browser(steps, job):
@@ -4463,6 +4507,11 @@ class Steps:
         kept = getattr(self, "_fetched", {}).get(str(job["id"]))
         if kept and all(_on_disk(p) for p in kept):
             return kept
+        # ONLINE-LINE: one fetch a title — the video another job of it brought down in this run (`_drop_online`)
+        got, source, first = getattr(self, "_fetched_item", {}).get((lang, job["item_id"])) or ((), None, None)
+        if got and all(_on_disk(p) for p in got):
+            self._keep_fetched(lang, job, got, source, first)
+            return got
         if web.get("site") in online.BROWSER_SITES:     # never fetched (DRM): its words picked from its own cues
             with _held():
                 with self._open(lang) as store:
@@ -4558,9 +4607,16 @@ class Steps:
         if heard:
             got = (got[0], heard) if os.path.isfile(heard) else got     # (gone with a drop meanwhile: its captions)
             source = online.HEARD_TEXT if got[1] == heard else online.CAPTIONS
-        self._fetched = dict(getattr(self, "_fetched", {}), **{str(job["id"]): got})
-        self.fetched_with = dict(getattr(self, "fetched_with", {}), **{str(job["id"]): source})
+        self._keep_fetched(lang, job, got, source)
         return got
+
+    def _keep_fetched(self, lang, job, got, source, first=None):
+        """The video `got` kept for the job, and for the title's other jobs of this run (ONLINE-LINE). `first`: the job
+        that fetched it (its folder: `drop_online`), this one by default."""
+        jid = str(job["id"])
+        self._fetched = dict(getattr(self, "_fetched", {}), **{jid: got})
+        self._fetched_item = {**getattr(self, "_fetched_item", {}), (lang, job["item_id"]): (got, source, first or job["id"])}
+        self.fetched_with = dict(getattr(self, "fetched_with", {}), **{jid: source})
 
     def _download_bilibili(self, lang, job, web, on_progress, own):
         """BILIBILI s2 (Plan B, the lead 2026-12-08): a bilibili.com title's video and its subtitle, by the YouTube
@@ -4606,8 +4662,7 @@ class Steps:
                 self._online_trouble = {**getattr(self, "_online_trouble", {}), key: t.say}
                 raise Needs(online.KIND, t.say, standing=True) from None
             raise own(t.say) from None
-        self._fetched = dict(getattr(self, "_fetched", {}), **{str(job["id"]): got})
-        self.fetched_with = dict(getattr(self, "fetched_with", {}), **{str(job["id"]): online.SITE_CAPTIONS})
+        self._keep_fetched(lang, job, got, online.SITE_CAPTIONS)
         return got
 
     def _subtitle_source(self, lang, web, miner, profile, job_id):
@@ -4641,11 +4696,16 @@ class Steps:
         """Michi-YT: the job's downloaded video gone (`online.drop`), and forgotten."""
         from app.connect import online
         getattr(self, "_fetched", {}).pop(str(job["id"]), None)
+        shared = getattr(self, "_fetched_item", {}).pop((job.get("language"), job["item_id"]), None)
+        if shared is not None:              # ONLINE-LINE: every job of the title had it, in the folder of the one that fetched it
+            self._fetched = {k: got for k, got in self._fetched.items() if got != shared[0]}
+            if str(shared[2]) != str(job["id"]):
+                online.drop(shared[2])
         online.drop(job["id"])
 
     def sweep_online(self):
         from app.connect import online
-        self._fetched = {}
+        self._fetched, self._fetched_item = {}, {}
         online.sweep()
 
     def audio(self, lang, job):
@@ -5645,6 +5705,7 @@ class Steps:
         ns = SimpleNamespace(lang=lang, file=subtitle, video=video, reading=reading, words=None, job=str(job["id"]),
                              part=part,
                              waiting=waiting,       # PRESTUDY-NEW: held while *Mine only … pre-studied* holds the job
+                             own_captions=given is not None and str(job["id"]) in getattr(self, "_fetched", {}),   # ONLINE-LINE
                              wait=WAIT_S, made=made, listed=got.listed if got is not None else None,
                              held=self._anki_miner_held(lang),
                              unsure=self.unsure(job, subtitle) if reading is None else [],   # Tsu-U

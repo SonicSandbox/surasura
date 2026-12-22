@@ -55,7 +55,8 @@ def test_a_word_whose_card_you_suspended_gets_a_new_card_and_that_one_stays_as_i
 
 
 @pytest.mark.parametrize("state", [dict(queue=2), dict(queue=0), dict(queue=-2), dict(flags=1), dict(flags=3),
-                                   dict(tag="surasura::shelf"), dict(tag="Surasura::out::Toshokan"), dict(tag="leech")],
+                                   dict(tag="surasura::shelf"), dict(tag="Surasura::out::Toshokan"), dict(tag="leech"),
+                                   dict(tag="surasura::swapped")],
                          ids=str)
 def test_never_beside_a_card_in_reviews_a_flagged_one_or_surasuras_own_suspend(ledger, tmp_path, monkeypatch,  # noqa: F811
                                                                               state):
@@ -154,3 +155,14 @@ def test_a_journey_swap_on_a_card_you_suspended_makes_a_new_one(ledger, monkeypa
     row = swap._rows(ledger, "id = ?", (got["id"],))[0]
     assert (row["kind"], row["kind_why"]) == kind
     assert anki.cards_[9000]["queue"] == -1
+
+
+def test_the_new_cards_news_says_nothing_of_a_card_leaving_or_coming_back(monkeypatch):
+    # why: *the old card left your reviews … puts the old one back*: it was suspended before the press and stays so
+    from app.services import needs
+    made = {"id": 1, "word": CASES["ja"][0], "at": "t", "kind": swap.NEW_CARD, "by": swap.BY_JOURNEY,
+            "kind_why": swap.PUT_AWAY}
+    entry, = needs._swap_entries({"swaps": {"made": [made]}}, set())
+    assert entry.say == needs.STRINGS["swapped_why_put_away"]
+    assert entry.actions[0] == "undo_swap_deleted", "its toast says only that the new card is gone"
+    assert "suspended" in entry.say and "left your reviews" not in entry.say and "back" not in entry.say

@@ -1102,9 +1102,11 @@ def _kind_of(ledger, row, anki, settings=None):
 def put_away(anki, info, settings=None):
     """PRESS-POWER: did the learner put the note's card away — every card of it suspended with no flag (Sonic's table,
     2026-12-20: a bad sentence, so a new card may come)? Never one Surasura suspended or a leech (the known sync's own
-    tags, `known_signal._never`: it may come back by itself), nor a flagged one (the review loop's Ignore, Swap)."""
+    tags, `known_signal._never`, and a made swap's `SWAP_TAG`: it may come back by itself or by an Undo), nor a
+    flagged one (the review loop's Ignore, Swap)."""
     from app.connect import known_signal
     never = {t[len("-tag:"):].lower() for t in known_signal._never(settings) if t.startswith("-tag:")}
+    never.add(SWAP_TAG)
     if any(tag.lower() == t or tag.lower().startswith(t + "::") for tag in info.get("tags") or () for t in never):
         return False
     cards = [c for c in (anki.cards([int(c) for c in info.get("cards") or ()]) if info.get("cards") else ()) or ()

@@ -1755,10 +1755,11 @@ def _line_up(steps, ledger, lang, job, book):
     return got.get("lineup") or None
 
 
-def _queue_sound(ledger, lang, ids):
-    """AUDIO-FILL: a part's new cards noted for Card sound's automatic pass (`card_sound.queue_new`; never raises)."""
+def _queue_sound(ledger, lang, ids, rewritten=()):
+    """AUDIO-FILL: a part's new cards noted for Card sound's automatic pass (`card_sound.queue_new`; never raises);
+    `rewritten`: those a swap rewrote in place (VOICE-CHECK: one it left silent gets the voice before its day)."""
     from app.connect import card_sound
-    card_sound.queue_new(ledger, lang, ids)
+    card_sound.queue_new(ledger, lang, ids, rewritten)
 
 
 def _card_sound(steps, ledger, lang, parked, tried=()):
@@ -3823,7 +3824,7 @@ def _fill(steps, ledger, lang, job):
     if not ids:
         ledger.set_state(jid, "ordering")
         return
-    _queue_sound(ledger, lang, ids)                   # AUDIO-FILL: Card sound's automatic pass looks at them
+    _queue_sound(ledger, lang, ids, _rewritten(ledger, job))     # AUDIO-FILL: Card sound's automatic pass looks at them
     if _circle_paused(steps, "junban"):     # Kantan-G: 順 paused — its cards made, Backfill and the re-order wait
         raise Wait(JUNBAN_PAUSED, look=False, resume="filling")
     wait = _blocked(steps, lang, "filling", asked=bool(job.get("asked_at")))
@@ -5545,7 +5546,12 @@ class Steps:
             raise Needs("no-subtitle", "An episode's subtitle isn't in Surasura's library any more.")
         if not borrow:
             self._pick_context = {}
+        part = None
+        if reading is not None and str(reading).lower().endswith(".epub"):     # CARD-SENT: a part's own documents
+            from app.connect import reading as reading_file
+            part = (reading_file.chapter(self.pairing(lang, job)) or {}).get("hrefs")
         ns = SimpleNamespace(lang=lang, file=subtitle, video=video, reading=reading, words=None, job=str(job["id"]),
+                             part=part,
                              waiting=waiting,       # PRESTUDY-NEW: held while *Mine only … pre-studied* holds the job
                              wait=WAIT_S, made=made, listed=got.listed if got is not None else None,
                              held=self._anki_miner_held(lang),

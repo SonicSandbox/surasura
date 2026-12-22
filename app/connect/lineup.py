@@ -875,6 +875,15 @@ def said(found, line_text):
                for t in found.heads.get(want[i:i + MIN_CHARS], ()))
 
 
+def crowded(cue, word):
+    """CARD-SENT: would the card cut from `cue` hold another new word? A cue can't be cut, so its card holds all it
+    says: more letters around the word's sentence than pick's `room` ([before, after]) allows reach a sentence with a
+    new word. A cue that is the sentence or a piece of it never; a word picked before `room` was kept is not judged."""
+    room, want = word.get("room"), clean(word.get("line_text"))
+    at = cue.text.find(want) if want and room else -1
+    return at >= 0 and (at > room[0] or len(cue.text) - at - len(want) > room[1])
+
+
 def split(words, state, cap=0):
     """A book's picked words cut from its line-up -> ({(audio, subtitle): [word, …]}, [the rest]): each word placed
     (`place`, its spelling as the line writes it) goes as its file's audio episode, its `line_start` the cue's start;
@@ -882,14 +891,15 @@ def split(words, state, cap=0):
     learner's max_chars; 0 none; LONGSENT-FIX, Sonic's C2 12-11): a word whose own sentence (`line_text`) is within
     it but whose cue runs past it (the cue is Anki Miner's whole unit, a 「…」 speech of several sentences) goes as
     the book too — Anki Miner cuts that card to the sentence (#148), with no sentence audio. A sentence past the cap
-    itself keeps its clip (no shorter card as the book: the pick's own fallback)."""
+    itself keeps its clip (no shorter card as the book: the pick's own fallback). A cue that holds another new word
+    beside the word's sentence (`crowded`) is not used: that word goes as the book too (CARD-SENT)."""
     groups, rest = {}, []
     found = Book(cues(state)) if usable(state) else []       # (indexed once for every word)
     for word in words:
         cue = place(word.get("line_text"), word.get("surface") or word.get("orth") or word.get("word"), found,
                     word.get("unit_index")) if found else None
-        if cue is None or (cap and cue.size is not None and word.get("line_text") and
-                           cue.size > cap >= len(word["line_text"])):
+        if cue is None or crowded(cue, word) or (cap and cue.size is not None and word.get("line_text") and
+                                                 cue.size > cap >= len(word["line_text"])):
             rest.append(word)
             continue
         groups.setdefault((cue.audio, cue.subtitle), []).append(

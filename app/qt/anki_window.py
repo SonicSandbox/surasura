@@ -855,7 +855,7 @@ def replace_body(dry):
     """The Replace confirmation's body: now → after, what Anki brings, the Graduates' words kept and the words ignored
     in Migaku no longer ignored, each line only when there are any (IK-44)."""
     lines = [strings.ANKI_REPLACE_HEAD.format(now=dry.total_known, after=dry.total_after),
-             strings.ANKI_REPLACE_ANKI.format(n=dry.added)]
+             strings.ANKI_REPLACE_ANKI.format(n=dry.from_anki)]
     for n, words in ((dry.kept_graduated, strings.ANKI_REPLACE_GRADUATED),
                      (dry.dropped_ignored, strings.ANKI_REPLACE_IGNORED)):
         if n:

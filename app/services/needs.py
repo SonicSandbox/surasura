@@ -1095,6 +1095,8 @@ def _no_subs_entry(view, offer, seen, hidden=frozenset()):
     zh = "_zh" if getattr(view, "language", "ja") == "zh" else ""      # Zh-H: the Chinese card's own sites and yes
     say = STRINGS[f"no_subs_say_both{zh}" if make and offer.get("hato") else "no_subs_say_make" if make else
                   f"no_subs_say_hato{zh}"]
+    if any(_subs_kind(e)[0] == no_subs.FAILED for _r, e in hits):       # KNOWN-SMALL: hato's run failed: the row's words
+        say = f"{view_rows.STRINGS['subs_failed']}. {say}"
     title = STRINGS["no_subs_title_one"] if len(ids) == 1 else STRINGS["no_subs_title"].format(n=len(ids))
     return Entry(key=key, kind=NO_SUBS, title=title, lines=lines,
                  actions=(f"find_with_hato{zh}",) if offer.get("hato") else (),

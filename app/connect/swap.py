@@ -656,9 +656,7 @@ def take_chosen(ledger, language, words):
     with ledger.transaction():
         kept = {r[0]: r[1:] for r in ledger.conn.execute(
             "SELECT word, line_id, page_line, line, at FROM chosen_lines WHERE language = ?", (language,))}
-        asked = {word: r["line_id"] for r in _rows(
-            ledger, "language = ? AND state IN (?, ?, ?) AND line_id IS NOT NULL AND old_note IS NULL",
-            (language, ASKED, QUEUED, WAITS)) if r["state"] != WAITS or pressed(r) for word in (r["word"], r["card_word"])}
+        asked = {word: r["line_id"] for r in _open_asks(ledger, language) for word in (r["word"], r["card_word"])}
         for word, reading in words:
             line_id = asked.get(word)
             if line_id is None and word in kept:
@@ -675,6 +673,19 @@ def take_chosen(ledger, language, words):
                 out[(word, reading)] = _parse_book_id(line_id) if _parse_book_id(line_id) is not None else (
                     _parse_line_id(line_id) or (None,))[0]
     return out
+
+
+def asked_words(ledger, language):
+    """The words every job leaves to their own ask now (`take_chosen`'s rule) -> {word}: once taken back, `level.relook`
+    has their episode's own job make their card."""
+    ensure(ledger)
+    return {word for r in _open_asks(ledger, language) for word in (r["word"], r["card_word"])}
+
+
+def _open_asks(ledger, language):
+    """The asks from a line that hold their word from every job (no old card named: a new word's)."""
+    return [r for r in _rows(ledger, "language = ? AND state IN (?, ?, ?) AND line_id IS NOT NULL AND old_note IS NULL",
+                             (language, ASKED, QUEUED, WAITS)) if r["state"] != WAITS or pressed(r)]
 
 
 def has_card(ledger, language, word):

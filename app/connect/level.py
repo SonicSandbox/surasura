@@ -141,6 +141,7 @@ def relook(store, language, ledger, listed, stamp, facts):
     - a line's other new words, [word, reading, place] each — all of them learned (on the list or off it), gone from the
       list, or placed above it with a card waiting (the pick's own rule, where the order promises it);
     - a line (a text) another card was cut from — no card's any more;
+    - the ask its card was left to (`NEEDS_NO_ASK`) — taken back;
     - none said (left out by an older Surasura): looked at once; that pick says what it waits for from then on.
     Never a word learned since, off the list or with a card waiting; never a watched episode, one out of the learning
     order, one with an open job, or a list older than the order (`unwait`'s rules).
@@ -152,7 +153,8 @@ def relook(store, language, ledger, listed, stamp, facts):
     (learned(key), has_card(key), whether a card above comes first), asked only when a word waits; None: the known
     words aren't read yet (the next Generate reads them), so this look decides nothing. `listed`: {key: its place}.
     -> [item ids queued]."""
-    from app.connect.ledger import LEFT_LOOKS
+    from app.connect import swap
+    from app.connect.ledger import LEFT_LOOKS, NEEDS_NO_ASK
     if ledger.relooked(language) == stamp or store.journey_pending():
         return []
     found, waiting = {}, ledger.waiting_words(language, LEFT_LOOKS, needs=True)
@@ -160,7 +162,7 @@ def relook(store, language, ledger, listed, stamp, facts):
         now = facts()
         if now is None:
             return []
-        (learned, has_card, first), used = now, ledger.used_lines(language)
+        (learned, has_card, first), used, asked = now, ledger.used_lines(language), swap.asked_words(ledger, language)
 
         def met(key, word, reading, place):
             other = (word, reading)
@@ -170,8 +172,9 @@ def relook(store, language, ledger, listed, stamp, facts):
 
         def again(key, needs):
             try:
-                return needs is None or any(need not in used if isinstance(need, str) else all(
-                    met(key, *other) for other in need) for need in needs)
+                return needs is None or any(
+                    key[0] not in asked if need == NEEDS_NO_ASK else need not in used if isinstance(need, str) else all(
+                        met(key, *other) for other in need) for need in needs)
             except TypeError:               # a record edited by hand: that word waits, never the others with it
                 return False
 

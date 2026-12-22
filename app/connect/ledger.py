@@ -278,6 +278,7 @@ LEFT_OTHER = "Anki Miner made no card for it"      # any other answer it gave
 LEFT_ELSEWHERE = "its card comes from a better sentence elsewhere"
 # ASK-MOVE-2 (PROVISIONAL words): a word the learner chose a sentence for on the journey: its own ask makes its card
 LEFT_CHOSEN = "its card comes from the sentence you chose"
+NEEDS_NO_ASK = "no ask"         # ... and what its wait needs: that ask gone (taken back), so its own job makes its card again
 # SPOILER-SAFE (*Spoilers*, PROVISIONAL words; D1 counts them on the episode): a word of an episode past what you've
 # watched with no line in anything you have — its card waits until you watch it
 LEFT_WAITS = "no sentence yet from what you've watched: its card comes after you watch this"
@@ -290,7 +291,7 @@ LEFT_NOT_I1 = "no easy sentence yet: each of its lines holds another new word"
 # PRESTUDY-MINE: the whys a word waits with until something moves, looked at again by itself then (`level.relook`); the
 # second is `pick.REASONS`' line-taken (the pick imports the analyzer: named here too)
 LEFT_LINE_TAKEN = "said here only in lines another word's card already has"
-LEFT_LOOKS = (LEFT_NOT_I1, LEFT_LINE_TAKEN)
+LEFT_LOOKS = (LEFT_NOT_I1, LEFT_LINE_TAKEN, LEFT_CHOSEN)
 # SPOILER-SAFE (Sonic, 12-09; PROVISIONAL words): a waiting word that left the list (learned, ignored, its watched
 # episode no longer counting) — never a card, so it no longer waits (`Ledger.unwait_gone`)
 LEFT_OFF_LIST = "no longer on your list"
@@ -387,13 +388,14 @@ def waiting_of(conn, language, whys=(LEFT_WAITS,), needs=False):
     PRESTUDY-MINE: `whys`: the reasons read (`LEFT_LOOKS`); `needs`: {item_id: {key: what it waits for, None when its
     pick didn't say (an older Surasura's)}} — and a level job that named a word its own pick then didn't (it has its
     card, is known, isn't said there any more) ended that word's wait. A press's own answer (⇄, *Add now*: a line that
-    can't be cut) ends none: only the word it sends."""
+    can't be cut) ends none: only the word it sends, never one let go (its ask taken back before anything was sent)."""
     out = {}
     try:
         rows = conn.execute(
-            "SELECT item_id, picked, words, kind FROM jobs WHERE language = ? AND picked IS NOT NULL AND item_id IN "
+            "SELECT item_id, picked, words, kind FROM jobs WHERE language = ? AND picked IS NOT NULL AND NOT (kind = ? "
+            "AND state = ?) AND item_id IN "
             f"(SELECT item_id FROM jobs WHERE language = ? AND ({' OR '.join(['picked LIKE ?'] * len(whys))})) ORDER BY id",
-            (language, language, *(f"%{why}%" for why in whys))).fetchall()
+            (language, SWAP, DROPPED, language, *(f"%{why}%" for why in whys))).fetchall()
     except sqlite3.OperationalError as e:
         if "no such column" in str(e):
             return out                  # a ledger older than `picked`: nothing ever waited in it
@@ -1045,12 +1047,13 @@ class Ledger:
 
     def look_moves(self, language):
         """PRESTUDY-MINE: numbers that move when a card is made, when one goes (`_used_lines`'s three records: its line
-        is free) and when a job ends — but a look's own (`BEST_SOURCE`), or a look that made nothing would ask for the
-        next one. Counts alone: no pick is read."""
+        is free), when an ask is taken back and when a job ends — but a look's own (`BEST_SOURCE`), or a look that made
+        nothing would ask for the next one. Counts alone: no pick is read."""
         out = [self.conn.execute("SELECT MAX(rowid) FROM outcomes").fetchone()[0], self.conn.execute(
             f"SELECT COUNT(*) FROM jobs WHERE language = ? AND state NOT IN ({','.join('?' * len(OPEN))}) AND "
             "source IS NOT ?", (language,) + OPEN + (BEST_SOURCE,)).fetchone()[0]]
-        for table, where in (("deleted", "1"), ("tidies", "state = 'done'"), ("undos", "finished_at IS NOT NULL")):
+        for table, where in (("deleted", "1"), ("tidies", "state = 'done'"), ("undos", "finished_at IS NOT NULL"),
+                             ("swaps", "state = 'dropped'")):
             out.append(self.conn.execute(f"SELECT COUNT(*) FROM {table} WHERE language = ? AND {where}",
                                          (language,)).fetchone()[0] if _has(self.conn, table) else 0)
         return out

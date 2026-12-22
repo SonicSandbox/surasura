@@ -498,8 +498,12 @@ def episode_cards(body, app):
       queue   {"limit", "ahead"}: that deck's limit, and the new cards before the first of these; None: not known
       other   {word: why}: its card is from another episode · left {word: why}: Connect made none, its own reason
               (`level.left_rows`, the ⋯'s *Not made from this episode*)
+      waits   the words of `left` whose card comes all the same, no press · again: those of them Connect looks at again
+              by itself (`_still_to_come`); the rest of `left` stays without one
       wait    why any other word has none yet: the episode's own wait (`feed`, what its row in the window says)
-      open    its cards are still to come: the page asks again"""
+      coming  those words wait for a card (in line, or paused), not left without one
+      open    its cards are still to come: the page asks again
+      off     *Cards made for you* is off: nothing waits"""
     from app import door
     lang, item, words = body.get("lang"), body.get("id"), body.get("words")
     if (lang not in LANGS or not isinstance(item, int) or isinstance(item, bool) or not 0 < item < 2 ** 63
@@ -518,10 +522,22 @@ def episode_cards(body, app):
     finally:
         store.close()
     days, queue = _new_days(lang, {w: notes for w, notes in made.items() if notes})
-    wait, still = _cards_wait(lang, item, row)
-    return {"cards": days, "queue": queue, "wait": wait, "open": still,
-            "other": {r["word"]: r["why"] for r in rows if r["carded"]},
-            "left": {r["word"]: r["why"] for r in rows if not r["carded"]}}
+    left = {r["word"]: r["why"] for r in rows if not r["carded"]}
+    out = _cards_wait(lang, item, row)
+    waits, again = _still_to_come(left, row)
+    return {"cards": days, "queue": queue, **out, "left": left, "waits": waits, "again": again,
+            "other": {r["word"]: r["why"] for r in rows if r["carded"]}}
+
+
+def _still_to_come(left, row):
+    """(the words of `left` {word: why} whose card still comes by itself, those of them Connect looks at again): once what
+    they wait for has moved (`level.relook`, never for a watched episode or one out of the order) or the episode is
+    watched (`level.unwait`); a word left to its chosen or a better sentence is that one's job's."""
+    from app.connect import ledger, level
+    elsewhere = (ledger.LEFT_CHOSEN, ledger.LEFT_ELSEWHERE)
+    looks = [word for word, why in left.items() if why == ledger.LEFT_WAITS or (
+        why in ledger.LEFT_LOOKS and why not in elsewhere and level.wants(row))]
+    return looks + [word for word, why in left.items() if why in elsewhere], looks
 
 
 def _new_days(lang, made):
@@ -548,19 +564,24 @@ def _new_days(lang, made):
 
 
 def _cards_wait(lang, item, row):
-    """(why its words with no card and no reason of their own have none, are its cards still to come) — in the words
-    its row in the window has (`feed`)."""
+    """{"wait", "coming", "open", "off"} of `episode_cards`: why its words with no card and no reason of their own have
+    none, in the words its row in the window has (`feed`), and whether their cards are still to come."""
+    def said(wait, coming, still=False, off=False):
+        return {"wait": wait, "coming": coming, "open": still, "off": off}
     from app import settings_manager
     from app.connect import feed as feeds, runner
     feed = feeds.Provider(lang, settings_manager.load_settings).feed()
     if not feed.on or feed.line == feeds.UNREADABLE:
-        return feed.line, False
+        return said(feed.line, True, off=feed.line == feeds.OFF_CONNECT)
     got = feed.items.get(item)
     if got is None or got.kind in (feeds.NOTHING, feeds.WAITS):
-        return (CARDS_REST if row.get("mined_at") or got is not None else CARDS_NOT_IN_LINE), False
+        if row.get("mined_at") or got is not None:
+            return said(CARDS_REST, False)
+        return said(CARDS_NOT_IN_LINE, True)
     if got.tip == runner.NOT_PRESTUDIED and row.get("prestudied_at"):
-        return feeds.NEXT_LOOK, True            # marked a moment ago: Connect hasn't looked since
-    return got.tip, got.kind not in (feeds.FAILED, feeds.SKIPPED)
+        return said(feeds.NEXT_LOOK, True, True)    # marked a moment ago: Connect hasn't looked since
+    still = got.kind not in (feeds.FAILED, feeds.SKIPPED)
+    return said(got.tip, still, still)
 
 
 def clip_route(body, app):

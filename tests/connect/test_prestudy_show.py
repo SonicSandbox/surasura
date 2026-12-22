@@ -66,6 +66,24 @@ def test_each_word_of_the_episode_is_a_card_with_its_day_or_has_its_reason(lang)
     assert list(got["other"]) == [words[2]] and got["other"][words[2]].startswith("its card is from ")
     assert got["left"] == {words[3]: L.LEFT_NOT_I1}
     assert got["wait"] == door_routes.CARDS_REST and got["open"] is False      # the last word: mined, nothing said of it
+    assert got["coming"] is False and got["off"] is False
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_word_says_it_waits_only_while_its_card_really_comes_by_itself(lang):
+    # why: "waiting" on a word that never gets a card leaves the learner as blind as saying nothing
+    from app.connect import level
+    item, words = _episode(lang)
+    whys = [L.LEFT_NOT_I1, L.LEFT_LINE_TAKEN, L.LEFT_CHOSEN, L.LEFT_ELSEWHERE, L.LEFT_WAITS, L.LEFT_WHY["no_definition"]]
+    names = [f"{words[4]}{n}" for n in range(len(whys))]
+    left = dict(zip(names, whys))
+    waits, again = door_routes._still_to_come(left, {"in_learning_order": 1})
+    assert set(waits) == set(names[:5]) and set(again) == {names[0], names[1], names[4]}
+    gone = {"in_learning_order": 0}                             # out of the order: `level.relook` never looks at it
+    assert not level.wants(gone)
+    assert door_routes._still_to_come(left, gone) == ([names[4], names[2], names[3]], [names[4]])
+    got = _ask(lang, item, words)
+    assert got["waits"] == got["again"] == [words[3]]           # the round's own left-out word: looked at again
 
 
 def test_the_days_are_the_limits_own_and_a_limit_of_none_promises_nothing():
@@ -98,7 +116,8 @@ def test_yesterdays_order_or_none_says_no_day(monkeypatch):
 def test_an_episode_still_to_be_made_says_what_it_waits_for(monkeypatch):
     from app.connect import runner
     item, words = _episode("ja", mined=False)
-    assert _ask("ja", item, words)["wait"] == door_routes.CARDS_NOT_IN_LINE
+    got = _ask("ja", item, words)
+    assert got["wait"] == door_routes.CARDS_NOT_IN_LINE and got["coming"] is True and got["open"] is False
     with Ledger() as ledger, ledger.transaction():
         job = ledger.queue("ja", item, "user", None, store_id="s1")
         ledger.conn.execute("UPDATE jobs SET reason = ? WHERE id = ?", (runner.NOT_PRESTUDIED, job))
@@ -114,7 +133,7 @@ def test_cards_off_says_so_and_bad_asks_are_refused():
     with c.store() as s:
         item = s.ids("now")[0]
     got = _ask("ja", item, WORDS["ja"])
-    assert got["wait"] == feed.OFF_CONNECT and got["open"] is False
+    assert got["wait"] == feed.OFF_CONNECT and got["open"] is False and got["off"] is True
     for body in ({"id": True}, {"id": item, "words": "台座"}, {"id": item, "words": [1]}, {"id": 0, "words": []}):
         with pytest.raises(door.RouteError):
             door_routes.episode_cards({"lang": "ja", **body}, None)

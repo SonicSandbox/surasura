@@ -9,13 +9,14 @@ import dev.surasura.piyo.pack.Item
 object SecondHint {
     private const val GAP = "＿"
 
-    /** The shape of the answer, from its kana-only form when there is one, else its shortest form. */
+    /**
+     * The shape of the word asked for, in kana when a reading is known: from its own [parts], else the first of the
+     * [accepted] forms that is kana, else the first of all. The later ones may be other words that also fit the blank.
+     */
     fun shape(accepted: List<String>, parts: List<List<String>>): String {
-        val fromParts = if (parts.isEmpty()) emptyList() else listOf(parts.joinToString("") { forms ->
-            forms.firstOrNull { isKana(Answer.normalise(it)) } ?: forms.first()
-        })
-        val candidates = (accepted + fromParts).map(Answer::normalise).filter { it.isNotEmpty() }
-        val form = candidates.filter(::isKana).minByOrNull(::length) ?: candidates.minByOrNull(::length) ?: return ""
+        val own = parts.joinToString("") { forms -> forms.firstOrNull { isKana(Answer.normalise(it)) } ?: forms.first() }
+        val candidates = (listOf(own) + accepted).map(Answer::normalise).filter { it.isNotEmpty() }
+        val form = candidates.firstOrNull(::isKana) ?: candidates.firstOrNull() ?: return ""
         val n = length(form)
         if (n == 1) return "$GAP (1)"
         val first = String(Character.toChars(form.codePointAt(0)))

@@ -22,6 +22,16 @@ class SecondHintTest {
         assertEquals("あ＿＿＿ (4)", SecondHint.shape(emptyList(), listOf(listOf("歩いて", "あるいて"))))
     }
 
+    /** Other words may fit the blank too: the hint is for the word asked for, not for a shorter one. */
+    @Test
+    fun aSynonymThatAlsoFitsNeverGivesTheShape() {
+        val accepted = listOf("上出来", "じょうでき", "まし")
+        assertEquals("じ＿＿＿＿ (5)", SecondHint.shape(accepted, listOf(listOf("上出来", "じょうでき"))))
+        assertEquals("じ＿＿＿＿ (5)", SecondHint.shape(accepted, emptyList()))
+        assertEquals("じ＿＿＿＿ (5)", SecondHint.shape(accepted, listOf(listOf("上出来"))))
+        assertEquals("上＿＿ (3)", SecondHint.shape(listOf("上出来", "最高"), emptyList()))
+    }
+
     /** No kana-only form: the shortest form's first character, and never a one-character answer itself. */
     @Test
     fun kanjiOnlyAnswerShowsOnlyItsShape() {

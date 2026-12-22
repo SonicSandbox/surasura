@@ -1,0 +1,196 @@
+"""SUBS-ASK: nothing asks about a video with no subtitle while a finder (the look inside it, hato, its folder's next look)
+still has its turn for it; then one card asks for what is still missing — and never silent for ever: a finder that is
+off, not installed, paused, crashed or stuck counts as done.
+
+What a wrong answer would cost: a learner answers for episodes hato finds a minute later, or — silent for ever — never
+learns that the rest have no subtitle. The real store, looks and `no_subs.find`; hato's process stood in for. ja + zh.
+"""
+import json
+import os
+
+import pytest
+
+from app import library_store as ls, no_subs, settings_manager
+from app.services import needs as service, source_looks, view_rows
+from tests.test_library_store_support import LANGUAGES, names
+from tests.test_no_subs import _Proc, _ep, _hato, _items, _library, _row, _shim, _view
+from tests.test_sources_scan import _drive, _empty, _fresh_module_state, _video  # noqa: F401
+
+WAIT_S = 30.0
+
+
+@pytest.fixture
+def looks_of(monkeypatch, tmp_path):
+    """`make(language, popen=, yes=, verbs=, fill=)` -> (looks, store, rels()): two waiting videos in a read folder."""
+    made = []
+
+    def make(language, popen=None, yes=True, verbs=("find",), fill=None):
+        store, data_dir = _empty(language)
+        src = _drive("driveA")
+        show = names(language)[90]
+        for n in (1, 2):
+            _video(os.path.join(src, show, f"{show} - {n:02d}.mkv"), body=b"\x1a\x45\xdf\xa3 %d" % n)
+        with store:
+            store.add_source(src)
+        cli = str(tmp_path / "hato-cli.exe")
+        open(cli, "wb").close()
+        if verbs:
+            _hato(list(verbs), cli, version="1.5.3")
+        settings_manager.save_keys({no_subs.setting(language): yes})
+        monkeypatch.setattr(no_subs, "hato_says_zh", lambda *_a, **_k: True)
+        monkeypatch.setattr(source_looks.tracks, "fill", fill or (lambda *a, **k: {}))
+        find = getattr(make, "find", None) or no_subs.find
+        make.find = find
+        monkeypatch.setattr(source_looks.no_subs, "find", lambda *a, **k: find(*a, **dict(k, popen=popen)))
+        looks = source_looks.SourceLooks(ls.StoreOpener(language, data_dir, store.user_files_dir), language,
+                                         kind=lambda _p: "network")
+        made.append(looks)
+
+        def rels():
+            with ls.open_store(language, data_dir, store.user_files_dir) as s:
+                return [rel for _i, rel, _r in s.waiting_tracks()]
+        return looks, rels
+    yield make
+    for looks in made:
+        looks.close()
+
+
+def _notes(rels):
+    return [no_subs.note(r, waiting=True) for r in rels]
+
+
+def _asks(rels):
+    """Does *Needs you* ask about these videos now (its own rule, over what their rows say)?"""
+    view = _view(_row(1, "x", [_ep(n, id=i, rel=r) for i, (r, n) in enumerate(zip(rels, _notes(rels)))]))
+    return len(service.no_subs_waiting(view)) == len(rels) > 0
+
+
+def _raises(*_a, **_k):
+    raise OSError("not a program")
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+@pytest.mark.parametrize("how", ["off", "not installed", "too old", "crashed at its start", "no network", "paused",
+                                 "the look inside failed"])
+def test_a_finder_that_cannot_answer_counts_as_done_and_the_card_asks(looks_of, language, how):
+    def fill(*_a, **_k):
+        raise RuntimeError("Anki Miner's answer couldn't be read")
+    calls = []
+    looks, rels = looks_of(language, yes=how != "off",
+                           verbs={"not installed": (), "too old": ("pairings",)}.get(how, ("find",)),
+                           popen=_raises if how == "crashed at its start" else
+                           (lambda c, **_k: _Proc([{"type": "run", "videos": 0}], calls, c)),
+                           fill=fill if how == "the look inside failed" else None)
+    if how == "paused":
+        settings_manager.save_keys({"paused": ["arrivals"]})
+    looks.asked(refreshed=True)
+    assert looks.idle(WAIT_S) and looks.idle(WAIT_S)
+    assert _asks(rels()), (how, _notes(rels()))
+    assert no_subs.round_number(language) is None
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_restart_in_the_middle_goes_on_looking_and_a_quiet_look_later_moves_nothing(looks_of, monkeypatch, language):
+    """The window closes while hato looks: the next start says *Looking* before its looks open and after, asks nothing,
+    and once its own round ended the card asks. A later look with nothing new says and writes nothing."""
+    first, rels = looks_of(language, popen=lambda c, **_k: _Proc([], [], c))
+    with ls.open_store(language, first.opener.data_dir, first.opener.user_files_dir) as s:
+        no_subs.settle(s, language, [], no_subs.round_number(language))              # (a round ended here once: the file knows rounds)
+    first._scan(first._store(), first._store().sources(counts=False)[0], full=True)
+    waiting = rels()
+    assert _notes(waiting) == [no_subs.CHECKING] * 2 and not _asks(waiting)
+    first.close()                                    # quit in the middle
+    no_subs._ROUNDS.clear(), no_subs._ROUNDED.clear(), no_subs._NOTES.clear()     # another process
+    monkeypatch.setattr(no_subs, "_BORN", no_subs.time.monotonic())
+    assert _notes(waiting) == [no_subs.CHECKING] * 2, "the start, before the looks open"
+    looks = source_looks.SourceLooks(first.opener, language, kind=lambda _p: "network")
+    try:
+        assert _notes(waiting) == [no_subs.CHECKING] * 2
+        looks.asked(refreshed=True)
+        assert looks.idle(WAIT_S) and looks.idle(WAIT_S)
+        assert _asks(waiting)
+        stamp = os.stat(no_subs.state_path(language)).st_mtime_ns
+        looks.asked(refreshed=True)
+        assert looks.idle(WAIT_S) and looks.idle(WAIT_S)
+        assert _asks(waiting) and os.stat(no_subs.state_path(language)).st_mtime_ns == stamp
+    finally:
+        looks.close()
+
+
+def test_a_start_whose_looks_never_open_asks_after_a_while(looks_of, monkeypatch):
+    looks, _rels = looks_of("ja")
+    with ls.open_store("ja", looks.opener.data_dir, looks.opener.user_files_dir) as s:
+        no_subs.settle(s, "ja", [], no_subs.round_number("ja"))
+    no_subs._ROUNDS.clear(), no_subs._ROUNDED.clear()
+    assert no_subs.note("Library/a/1.mkv", waiting=True) == no_subs.CHECKING
+    monkeypatch.setattr(no_subs, "_BORN", no_subs.time.monotonic() - no_subs.STARTING_S - 1)
+    assert no_subs.note("Library/a/1.mkv", waiting=True) is None
+
+
+def test_a_stuck_finder_is_not_waited_for(looks_of, monkeypatch):
+    """The look inside a video hangs: the window's own tick ends the round once nothing gave a sign of life."""
+    import threading
+    started, go = threading.Event(), threading.Event()
+    looks, rels = looks_of("ja", fill=lambda *a, **k: started.set() or go.wait(WAIT_S) and {})
+    try:
+        looks.asked(refreshed=True)
+        assert started.wait(WAIT_S)
+        waiting = rels()
+        looks.asked()
+        assert looks._asks.idle(WAIT_S) and not _asks(waiting), "alive: waited for"
+        monkeypatch.setattr(no_subs, "STUCK_S", -1.0)
+        looks.asked()
+        assert looks._asks.idle(WAIT_S) and _asks(waiting)
+    finally:
+        go.set()
+
+
+def test_the_rows_count_hatos_answers_and_a_looked_for_video_wins_a_mix():
+    st, _m = view_rows.status_of([_shim((no_subs.LOOKING, True, False), id=1), _shim(no_subs.LOOKING, id=2),
+                                  _shim((no_subs.NOT_FOUND, "2026-11-03"), id=3)], "video", None)
+    assert st.label == "Looking for subtitles… 1/2" and st.tone == "dim"
+    st, _m = view_rows.status_of([_shim(no_subs.CHECKING)], "video", None)
+    assert st.label == "Looking for subtitles…" and "{" not in st.tip
+
+
+def _card(view, seen=frozenset(), hidden=frozenset()):
+    return next((e for e in service.entries(view, no_subs={"make": True}, seen=seen, hidden=hidden)
+                 if e.kind == service.NO_SUBS), None)
+
+
+def test_a_new_video_looked_for_never_makes_the_card_there_count_again_and_the_rest_joins_it_once():
+    old = [_ep(None, id=1), _ep(None, id=2)]
+    card = _card(_view(_row(1, "Frieren", old)))
+    seen = frozenset(service.own_keys(card))
+    held = _card(_view(_row(1, "Frieren", old + [_ep(no_subs.CHECKING, id=3)])), seen)
+    assert held.key == card.key and held.data["item_ids"] == (1, 2) and not held.unseen
+    again = _card(_view(_row(1, "Frieren", [old[0], _ep((no_subs.LOOKING, False, True), id=2)])), seen)
+    assert again.key == card.key and again.data["item_ids"] == (1,) and not again.unseen, "hato asks again: no news"
+    more = _card(_view(_row(1, "Frieren", old + [_ep(None, id=3)])), seen)
+    assert more.unseen and more.data["item_ids"] == (1, 2, 3)
+
+
+@pytest.mark.parametrize("write", [service.put_off, service.stop_asking])
+def test_an_answered_card_stays_away_when_a_video_gets_its_subtitle_and_asks_only_for_a_new_one(write):
+    """UX-FLOW row 11: the answer is each video's own, never the whole set's."""
+    three = _view(_row(1, "Frieren", [_ep(None, id=1), _ep(None, id=2), _ep(None, id=3)]))
+    card = _card(three)
+    write("ja", service.own_keys(card))
+    two = _view(_row(1, "Frieren", [_ep(None, id=1), _ep(None, id=2), _ep(None, waiting=False, id=3)]))
+    assert _card(two, hidden=service.read_hidden("ja")) is None
+    service.prune("ja", two)                         # the found one's answer goes with its trouble, the others stay
+    assert service.read_hidden("ja") >= {service.subs_key(1), service.subs_key(2)}
+    assert service.subs_key(3) not in service.read_hidden("ja")
+    new = _view(_row(1, "Frieren", [_ep(None, id=1), _ep(None, id=2), _ep(None, id=9)]))
+    assert _card(new, hidden=service.read_hidden("ja")).data["item_ids"] == (9,)
+    service.ask_again("ja", service.own_keys(card))  # the toast's Undo
+    assert _card(two, hidden=service.read_hidden("ja")).data["item_ids"] == (1, 2)
+
+
+def test_a_finished_titles_missing_video_asks_too():
+    """UX-FLOW row 12: Connect's asked-for job of a Finished episode waits on its video: *Needs you* asks where it is."""
+    fin = _row(7, "葬送のフリーレン", [_ep(None, id=70, waiting=False, text=False)])
+    view = _view()._replace(finished=(view_rows.Month("Earlier", (fin,)),))
+    connect = {"jobs": [{"item": 70, "reason": service._no_video_reason(), "state": "waiting"}]}
+    (card,) = [e for e in service.entries(view, connect=connect) if e.kind == service.NO_VIDEO]
+    assert card.data["item_ids"] == (70,) and "top" not in card.say

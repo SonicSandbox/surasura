@@ -336,8 +336,8 @@ FP_REPLACE_TIP = "Every field is chosen: these cards have text of their own that
 FP_STAY = "{n:,} stay as they are"
 FP_STAY_TIP = "Words you know, fields already filled, words too rare to say anything about."
 FP_LIST_NAME = "The cards Surasura fills"
-FP_LIST_TIP = ("One row a card: what's there now → what Surasura writes. Struck: replaced. An empty slot: filled. Not struck: "
-               "it stays, and gains its pitch colours. Click a row to see its card.")
+FP_LIST_TIP = ("One row a card: what's there now (struck, or an empty slot) → what Surasura writes. No arrow: your text "
+               "stays, and gains these colours. Click a row to see its card.")
 FP_EMPTY_TIP = "Empty now."
 FP_BACK = "‹  Back"
 FP_BACK_TIP = "Back to the options. A fill not yet writing is called off."

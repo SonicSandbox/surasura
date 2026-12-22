@@ -26,7 +26,7 @@ holds them hidden, `page.hold_rows`), and the card above shows the lit row's car
 """
 from PyQt6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from app import scrub, theme
 from app.qt import applog, bridge, press
@@ -68,6 +68,9 @@ class FillChips(sc.Tablets):
         self.locked = frozenset()
         options = [(key, CS.OPTIONS[catalog.CARD_ADDS][key], CS.CHIPS[key][2]) for key in keys]
         super().__init__(options, multi=True, value=value, tooltip=tooltip, name=name, parent=parent)
+        # as tall as its slot: a slot laid from the left gives its line's height alone, and a second line of chips
+        # (Pitch, Marks, in a narrower window) was cut off
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
         self.setMouseTracking(True)
 
     def set_locked(self, keys):
@@ -220,6 +223,7 @@ class CardChapter:
         self.type_line = None                 # CARD-BUILD: its line under the card: *front*, the switch, its ?
         self.card_type = None                 # 66 a: the profile's card type as last read or written ("" none)
         self.card_default = True              # CARD-BUILD: a run under a profile with no type makes the audio card
+        self.cards_turn = 0                   # one more each read of his cards: an older read's answer is dropped
         self.type_turn = 0                    # 66 a: one more each press: a read started before it is dropped
         self.type_pending = None              # 66 a: the type a press is writing, until it answers
         self.look = card_picture.CardLook()
@@ -243,11 +247,13 @@ class CardChapter:
         settings, language = self.page._settings(), self.page.language
         if not cards_only:
             self._read_type(settings, language)
-        kept = card_look.kept(settings, language)
+        self.cards_turn += 1
+        turn, kept = self.cards_turn, card_look.kept(settings, language)
         if kept:
             self._got(kept, language)
             return
-        bridge.run_in_worker(card_look.read, settings, language, then=lambda cards: self._got(cards, language),
+        bridge.run_in_worker(card_look.read, settings, language,
+                             then=lambda cards: self._got(cards, language) if turn == self.cards_turn else None,
                              failed=lambda info: applog.log("settings", f"the card not read: {info[0]!r}"))
 
     def _got(self, cards, language=None):
@@ -378,7 +384,7 @@ class CardChapter:
         else:                                  # no 順: the card as it is, every part it holds
             chips = list(CS.CHIPS)
         self.look.picture.fills = fills
-        self.look.picture.every = catalog.value_of(settings, SENTENCE_PITCH) == "sentence"
+        self.look.picture.every = fills and catalog.value_of(settings, SENTENCE_PITCH) == "sentence"
         self.look.show_cards(self.cards, chips, language)
 
     def _browse(self, card):

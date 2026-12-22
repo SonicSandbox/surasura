@@ -647,3 +647,31 @@ def test_colours_on_a_card_with_an_empty_furigana_field_need_the_readings_chip(q
     assert not any(picture._tones(card))
     picture.show_card(card, ["pitch", "furigana"], "ja")
     assert picture._tones(card)[0] == "odaka"
+
+
+def test_an_older_read_of_his_cards_never_lands_over_a_newer_ones(chapter_page, monkeypatch):
+    """*every word* pressed while the page's first read runs: that read answers last, its cards without colours."""
+    page, store = chapter_page(PITCH_IN)
+    chapter, reads = page.card_chapter, []
+    monkeypatch.setattr(card_look, "kept", lambda settings, language: None)
+    monkeypatch.setattr(ch.bridge, "run_in_worker", lambda fn, *a, then=None, failed=None: reads.append(then))
+    plain = [dict(card_look.sample("ja"), sample=False, note_id=9, pitches=[])]
+    made = [dict(plain[0], pitches=card_look.SAMPLES["ja"]["pitches"])]
+    chapter.read(cards_only=True)
+    chapter.read(cards_only=True)
+    reads[1](made)
+    reads[0](plain)
+    assert chapter.cards == made
+
+
+@pytest.mark.parametrize("width", [700, 1000, 1100, 1200, 1500])
+def test_every_chip_is_in_sight_at_every_width(chapter_page, width):
+    """The chips wrapped to two lines beside the card stood one line tall: Pitch and Marks were cut off."""
+    page, _store = chapter_page(PITCH_IN)
+    page.resize(width, 2600)
+    for _ in range(5):
+        QApplication.processEvents()
+    chips = page.card_chapter.chips
+    last = chips._parts()[-1][3]
+    assert chips.height() >= int(last.bottom()) and chips.width() >= int(last.right()), (chips.size(), last)
+    assert chips.height() <= chips.heightForWidth(chips.width()) + 2             # and no taller than its lines

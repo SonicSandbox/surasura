@@ -238,10 +238,13 @@ class FillList(QWidget):
                 p.setPen(dim)
                 p.drawText(QRectF((ROW_PAD + WORD_W) * f, y, GLYPH_W * f, LINE_H * f), Qt.AlignmentFlag.AlignCenter,
                            GLYPHS.get(key, "·"))
+                if key == COLOUR:                            # his text stays: once, across the row, in its colours
+                    p.fillRect(QRectF(x_was, band.top() + 4 * f, 2 * f, LINE_H * f - 8 * f), accent)
+                    _paint_line(p, QFontMetricsF(body), after, x_was + 7 * f, y, max(1.0, w - x_was - 10 * f),
+                                LINE_H * f, ink)
+                    continue
                 was = text(before)
-                if key == COLOUR:                            # his text stays: as it is now, then in its colours
-                    _paint_line(p, QFontMetricsF(body), before, x_was, y, WAS_W * f - 6 * f, LINE_H * f, dim)
-                elif was:                                    # his own text, struck: Every field writes over it
+                if was:                                      # his own text, struck: Every field writes over it
                     p.setFont(struck)
                     p.setPen(dim)
                     fm = QFontMetricsF(struck)

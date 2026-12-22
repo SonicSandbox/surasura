@@ -340,7 +340,7 @@ def test_a_line_that_only_gains_colours_is_its_own_kind_and_counts_as_replacing_
     assert line[tones.index("odaka"):].startswith("店（みせ）") and "nakadaka" not in tones[:2]
 
 
-def test_the_list_paints_a_colour_line_unstruck_then_in_its_colours(place, monkeypatch):
+def test_the_list_paints_a_colour_line_once_in_its_colours_with_no_arrow_and_nothing_struck(place, monkeypatch):
     from PyQt6.QtGui import QPainter
     from app import theme
     result = _to_colour()
@@ -353,10 +353,11 @@ def test_the_list_paints_a_colour_line_unstruck_then_in_its_colours(place, monke
     place.saved.update(junban_backfill_fills=["furigana", "pitch"], junban_sentence_pitch="sentence")
     place._previewed((result, F.listing(result)), "ja")
     QApplication.processEvents()
+    drawn.clear()                                            # (one paint, the grab's own)
     place.list.grab()
     assert not any(struck for _t, _c, struck in drawn) and not place.replacing.isVisibleTo(place)
     assert any(t.startswith("店") and c == theme.PITCH_TEXT["odaka"] for t, c, _s in drawn)
-    assert any("店" in t and c not in theme.PITCH_TEXT.values() for t, c, _s in drawn)      # as it is now
+    assert sum(t.count("すごく") for t, _c, _s in drawn) == 1 == sum(t == "→" for t, _c, _s in drawn)    # (試合's arrow)
 
 
 def test_choosing_every_word_while_the_list_is_read_asks_again(place):

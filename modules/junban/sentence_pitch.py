@@ -176,7 +176,7 @@ STYLES = {"heiban": "color: #3366CC;", "atamadaka": "color: red;", "nakadaka": "
 GREY = "#5f5f5f"                # AJT's "more than one accent": the layout draws it as plain text
 _CATEGORIES = {"平板": "heiban", "頭高": "atamadaka", "中高": "nakadaka", "尾高": "odaka", "起伏": "kifuku"}
 _PIECES = re.compile(r"<[^<>]*>|&#?\w+;|\[[^\[\]<>]*\]|.", re.S)
-_COLOUR = re.compile(r"""(?<![\w-])color\s*[:=]\s*["']?\s*([^;"'\s>]+)|\bpt-[hanok]\b""", re.I)
+_COLOUR = re.compile(r"""(?<![\w-])color\s*[:=][\s"']*([^;"'\s>]+)|\bpt-[hanok]\b""", re.I)
 _ADDED = re.compile(r'<span class="ajt__word_info"(?: pitch="[^"<>]*")? style="color: [#\w]+;">([^<]+)</span>')
 _HOLDERS = frozenset(("span", "font", "b", "strong", "i", "em", "u", "div", "p"))      # tags a colour can sit on
 _BOLD = re.compile(r"<(/?)b\b[^>]*>", re.I)

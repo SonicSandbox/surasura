@@ -2143,17 +2143,27 @@ def _chosen_lines(ledger, lang, job, words):
 
 def _chosen_since_pick(ledger, lang, job, picked, todo):
     """ASK-MOVE-2: a sentence chosen (or asked for) since this job's pick — its timing check, or the batch before, can take
-    minutes — is the one its card is made from: the word, never sent yet, leaves the job as at the pick (`_chosen_lines`) ->
-    the words still to send."""
+    minutes — is the one its card is made from: the word, never sent yet, leaves the job as at the pick (`_chosen_lines`),
+    and the words that lean on its card wait with it (PRESTUDY-MINE's `_gate`) -> the words still to send."""
+    from app.connect.ledger import LEFT_NOT_I1
     open_ = [w for w in todo if _outcome(ledger, job["id"], w) in (None, "not_attempted")]
     _kept, asked = _chosen_lines(ledger, lang, job, open_)
     if not asked:
         return todo
-    gone = {(w["word"], w["reading"]) for w in asked}
+    gone, back = {(w["word"], w["reading"]) for w in asked}, []
+    while True:
+        lost = [w for w in open_ if (w["word"], w["reading"]) not in gone and any(tuple(k) in gone for k in
+                                                                                  w.get("leans") or ())]
+        if not lost:
+            break
+        back += lost
+        gone |= {(w["word"], w["reading"]) for w in lost}
     picked["words"][:] = [w for w in picked["words"] if (w["word"], w["reading"]) not in gone]    # (`_mine`'s own list)
     _own_lines(picked, lambda w: False)     # (an episode only they were cut from leaves its `sources`)
     picked.setdefault("elsewhere", []).extend(asked)
-    picked.setdefault("left", []).extend({k: w[k] for k in ("word", "reading", "why")} for w in asked)
+    picked.setdefault("left", []).extend(
+        [{k: w[k] for k in ("word", "reading", "why")} for w in asked]
+        + [{"word": w["word"], "reading": w["reading"], "why": LEFT_NOT_I1, **_needs(w)} for w in back])
     ledger.set_state(job["id"], ledger.job_by_id(job["id"])["state"], picked=picked)
     return [w for w in todo if (w["word"], w["reading"]) not in gone]
 

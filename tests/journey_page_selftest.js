@@ -1053,6 +1053,12 @@
         ok("…never moved by an earlier press's answer", marked() === "0", marked());
         await Promise.all([p2, p3]); slowAsk = 0; await settle(6);
         ok("…the record ends on the last line pressed", rec[0].line === lid && marked() === "0" && CALLS.slice(n3).filter(isAsk).pop()[2].line_id === lid, JSON.stringify([rec, marked(), CALLS.slice(n3).filter(isAsk).map((c) => c[2].line_id)]));
+        // …and the last refused, the one before it never sent: back on the line Surasura has, never on the unsent one
+        J.setAsks([]); rec = []; slowAsk = 60; let sentAsks = 0; const n5 = CALLS.length;
+        window.__J_DOOR_HOOK = (rt, body) => (rt !== "state" && isAsk([0, rt]) && ++sentAsks > 1 ? { ok: false, kind: "refused", error: "no" } : moves(rt, body));
+        await Promise.all([J.pickLine(k), J.pickLine(k2), J.pickLine(k)]); slowAsk = 0; await settle(6);
+        ok("three presses, the last refused: the mark is on the line asked, none left on the one never sent", marked() === "0" && CALLS.slice(n5).filter(isAsk).length === 2 && [...J.ASKS.values()].every((x) => !x.send), JSON.stringify([marked(), [...J.ASKS.values()].map((x) => [x.state, !!x.send])]));
+        window.__J_DOOR_HOOK = moves;
         // Undo in the toast: a moved ask goes back to the line before, a new one is taken back
         await J.pickLine(k2); await settle(6);
         $("#toast button").click(); await settle(8);

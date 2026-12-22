@@ -276,6 +276,21 @@ def test_a_card_pressed_for_never_keeps_the_receipt_of_an_undone_mining(ledger, 
         assert store.conn.execute("SELECT word FROM made_words").fetchall() == [("努力",)], "the pressed card's word stays"
 
 
+def test_undoing_one_press_beside_another_leaves_the_episodes_receipt(ledger, tmp_path):
+    # why: its own mining found nothing new to make; its receipt is that mining's, not the press's to clear
+    store = FakeStore(str(tmp_path / "store.sqlite"))
+    ledger.set_state(ledger.queue("ja", 7, "user", None, store_id="s1"), "done", reason="nothing new")
+    anki, presses = FakeAnki(), []
+    for word, reading, note in (("努力", "どりょく", 90), ("約束", "やくそく", 91)):
+        store.conn.execute("INSERT INTO made_words VALUES (7, ?, ?, 'x', 'b')", (word, f"[{note}]"))
+        presses.append(ledger.queue_swap("ja", 7, word, reading, "2026-10-08T09:00:00Z", store_id="s1"))
+        ledger.record_outcomes(presses[-1], 1, [{"word": word, "reading": reading, "outcome": "made", "note_id": note}])
+        ledger.set_state(presses[-1], "done")
+        anki.add(note, TAG + ledger.tag_id(presses[-1]), word, _done_at(ledger, presses[-1]) - 60)
+    assert undo.run(anki, ledger, presses[0], open_store=lambda: store)["deleted"] == [90]
+    assert store.receipts == []
+
+
 def test_the_receipt_is_cleared_when_nothing_of_the_item_is_left(ledger, tmp_path):
     store = FakeStore(str(tmp_path / "store.sqlite"))
     store.conn.execute("INSERT INTO made_words VALUES (7, '上層部', '[101]', 'x', 'b')")

@@ -6,6 +6,8 @@ import os
 import sys
 
 try:
+    if "_sqlite3" in sys.modules:          # (a .pth file of the Python's runs before this)
+        raise RuntimeError("something imported sqlite3 first")
     import shipped_sqlite
     shipped_sqlite.load()
 except Exception as e:          # never on with Python's own SQLite: the child stops, and its test says why

@@ -116,6 +116,20 @@ def test_a_child_that_cant_load_it_stops_instead_of_going_on_with_pythons_own(tm
     assert "the SQLite the program ships couldn't be loaded" in out.stderr
 
 
+
+def test_a_child_whose_python_imported_sqlite3_at_its_start_stops_too(tmp_path):
+    # A .pth file runs before sitecustomize: a package's that imports sqlite3 would leave the child on Python's own.
+    site = subprocess.run([sys.executable, "-c", "import site; print(site.getusersitepackages())"], capture_output=True,
+                          text=True, timeout=60, env=dict(os.environ, PYTHONUSERBASE=str(tmp_path))).stdout.strip()
+    os.makedirs(site)
+    with open(os.path.join(site, "early.pth"), "w", encoding="utf-8") as f:
+        f.write("import sqlite3\n")
+    out = subprocess.run([sys.executable, "-c", "print('went on')"], env=dict(os.environ, PYTHONUSERBASE=str(tmp_path)),
+                         capture_output=True, text=True, timeout=60)
+    assert out.returncode != 0 and "went on" not in out.stdout
+    assert "something imported sqlite3 first" in out.stderr
+
+
 def test_the_runner_says_the_version_first_and_starts_nothing_when_it_cant(shipped, monkeypatch, capsys):
     monkeypatch.setenv("PYTHONUSERBASE", os.environ.get("PYTHONUSERBASE", ""))       # (main() sets it: put back after)
     monkeypatch.setattr(run_tests, "run_shard", lambda *a: pytest.fail("a run was started"))

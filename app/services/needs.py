@@ -1468,11 +1468,12 @@ def _sound_entry(record, seen, answered=frozenset()):
 def _line_has_cards(rows, line):
     """Whether a file in the mine line (`Episode.in_top`) has cards in Anki, walking Current only down to the line's
     `line`-th file."""
+    from app.services import stone_plan
     top = 0
     for row in rows:
         for e in row.episodes:
             if e.in_top:
-                if e.cards:
+                if stone_plan.in_anki(e):           # (one card you pressed for is no first mining: MINED-BY-PRESS)
                     return True
                 top += 1
                 if top >= line:

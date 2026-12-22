@@ -235,7 +235,8 @@ def skip_refused(language, need_id, path=None):
         marks = ",".join("?" * len(book.OPEN))
         answer = SKIPPED_OWES
         if not owed and ledger.conn.execute(f"SELECT 1 FROM jobs WHERE language = ? AND item_id = ? AND state IN "
-                                            f"({marks})", (language, item_id) + book.OPEN).fetchone() is None:
+                                            f"({marks}) AND kind != ?",     # (a press's makes its one word, no more)
+                                            (language, item_id) + book.OPEN + (book.SWAP,)).fetchone() is None:
             ledger.set_state(job_id, "waiting", reason=None, resume="filling")   # this part goes on to its fill
             answer = SKIPPED_ON
         # (a word it still owes that Anki never refused alone — a run that timed out —: the part stays failed, its
@@ -316,7 +317,7 @@ def first_run_back(language, path=None):
 def make_cards(language, gap_id, path=None, store_id=None):
     """*Make their cards* -> how many of the gap's episodes were queued (0: none left to queue — each has an open job
     or was mined); False (nothing written) when there's no ledger, no such gap of this language, or the library's
-    identity can't be read. Each episode with no open job and never mined (`ledger.mined`) gets an ordinary `mine` job
+    identity can't be read. Each episode with no open job of its own and never mined (`has_work`) gets an ordinary `mine` job
     stamped with the library's identity (`store_id`: read from the library, read-only, unless given — a job without
     one is never mined into this library, `runner._job`); the gap marked noticed."""
     path = path or book.path()
@@ -331,9 +332,6 @@ def make_cards(language, gap_id, path=None, store_id=None):
         if row is None:
             return False
         for item_id in dict.fromkeys(json.loads(row[0] or "[]")):
-            job = ledger.job(language, item_id)
-            if (job is not None and job.get("state") in book.OPEN) or ledger.mined(language, item_id):
-                continue
             if ledger.queue(language, item_id, "user", None, store_id) is not None:
                 queued += 1
         ledger.mark_noticed([gap_id])

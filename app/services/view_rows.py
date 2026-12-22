@@ -308,6 +308,10 @@ Episode = namedtuple("Episode", Episode._fields + ("pn_new",),
 Row = namedtuple("Row", Row._fields[:Row._fields.index("string")] + ("left", "string"),
                  defaults=tuple(Row._field_defaults.values())[:-1] + (None, None))
 Episode = namedtuple("Episode", Episode._fields + ("left",), defaults=tuple(Episode._field_defaults.values()) + (None,))
+# MINED-BY-PRESS: its every card was made one by one (⇄, *Add now*), it was never mined itself (`stone_plan.not_mined`):
+# it reads as not mined everywhere (`stone_plan.in_anki`), its `cards` still their count
+Episode = namedtuple("Episode", Episode._fields + ("by_press",),
+                     defaults=tuple(Episode._field_defaults.values()) + (False,))
 Arrival = namedtuple("Arrival", Arrival._fields + ("audio",), defaults=tuple(Arrival._field_defaults.values()) + ("",))
 
 
@@ -1046,18 +1050,23 @@ def spoken(status):
 BY_YOU = connect_feed.Item(kind="by_you", words="", tip="", job=None, made=0, total=0)
 
 
+def _is_by_you(said):
+    return said is not None and said.kind == BY_YOU.kind
+
+
 def _by_you(feed_items, top_ids, items, unread, memo):
     """`feed_items` with BY_YOU on each of `top_ids` not mined that has no Connect item and no unread entry (Michi-EO)
     -> the same dict while nothing is so; the dict made last time while the same feed and the same files are (`memo`,
     the row cache's: its rows are the same objects then, S19)."""
-    own = frozenset(i for i in top_ids if i not in feed_items and i not in unread
+    own = frozenset(i for i in top_ids if i not in unread
+                    and (i not in feed_items or feed_items[i].kind == connect_feed.PRESSED)
                     and not (items.get(i) or {}).get("mined_at"))
     if not own:
         return feed_items
     if memo is not None and memo.get("of") is feed_items and memo.get("own") == own:
         return memo["items"]
     out = dict(feed_items)
-    out.update((i, BY_YOU) for i in own)
+    out.update((i, feed_items[i]._replace(kind=BY_YOU.kind) if i in feed_items else BY_YOU) for i in own)
     if memo is not None:
         memo.update({"of": feed_items, "own": own, "items": out})
     return out
@@ -1176,7 +1185,7 @@ def status_of(eps, word, line_n, elsewhere=None, level=None, left=None):
 def _ep_status(ep, word, line_n, connect, said):
     """An episode's (status, mark): `status_of` over it alone, then what Connect's feed says of it (`said`, its item)
     while there is a feed (`connect`) — `_episode`'s, and `topped`'s for a file that moved in or out of the top."""
-    st, mark = status_of([_Shim(ep, bool(ep.cards), said is BY_YOU)], word, line_n, getattr(ep, "elsewhere", None),
+    st, mark = status_of([_Shim(ep, stone_plan.in_anki(ep), _is_by_you(said))], word, line_n, getattr(ep, "elsewhere", None),
                          getattr(ep, "level", None), getattr(ep, "left", None))
     if connect is not None:                          # --- P4.1 L2: what Connect says of it (row 4.1.10)
         st = _connected(st, said, word, online=getattr(ep, "online", None))
@@ -1186,7 +1195,7 @@ def _ep_status(ep, word, line_n, connect, said):
 def _row_status(eps, word, line_n, connect, elsewhere=None, level=None, left=None):
     """A row's (status, mark) from its episodes: `status_of` over them all, then Connect's word (`_row_connected`) —
     `_row`'s, and `topped`'s. `elsewhere`: the row's (Michi-CK2, its words each once)."""
-    st, mark = status_of([_Shim(e, bool(e.cards), connect is not None and connect.get(e.id) is BY_YOU) for e in eps],
+    st, mark = status_of([_Shim(e, stone_plan.in_anki(e), connect is not None and _is_by_you(connect.get(e.id))) for e in eps],
                          word, line_n, elsewhere, level, left)
     if connect is not None:                          # --- P4.1 L2
         st = _row_connected(st, eps, connect, word)
@@ -1411,13 +1420,14 @@ def _episode(item, work, media, numbers, cards, mining, in_top, line_n, connect=
     c = cards.get(item["id"], 0)
     # in Anki only while its cards are there (Sonic, 2026-10-07): the receipt `mined_at` outlives a card the learner
     # deleted, so it never shows ✓, a mined chip or "the cards keep their pictures and audio" on its own
-    mined = c > 0
+    said = connect.get(item["id"]) if connect is not None else None
+    by_press = stone_plan.not_mined(c, getattr(said, "pressed", None), item.get("mined_at"))
+    mined = c > 0 and not by_press
     word = MEDIA_WORD.get(media, "video")
     verb = VERB[word]
     # its video is online (try a9.1, Sonic: "the play button for a youtube video should be the video"): ▶ opens its
     # page in the browser (`play.online_link`, on the click's worker) — always shown, never looked for on disk
     online = item.get("source_type") in ONLINE_TYPES       # (Netflix and Disney+: 鵜 Ukai's, #474)
-    said = connect.get(item["id"]) if connect is not None else None
     # row 55 (Sonic: "if it doesn't find the media, there shouldn't be a play button"): ▶ only where ▶'s own lookup
     # (`play.Looks`, its answers `playable`) found the file — never asked where it can't be, nor where Connect says
     # *No video* of what ▶ would open as a video (the two never disagree; Connect's lookup is a video's: IK-3); with
@@ -1443,6 +1453,7 @@ def _episode(item, work, media, numbers, cards, mining, in_top, line_n, connect=
                  left=elsewhere.get(("left", item["id"])) if elsewhere and mined else None,     # RR-FIX (C)
                  prestudied=item.get("prestudied_at"),                                    # J-STONES
                  ks=tuple(ks) if ks else None,                                            # COMPREHENSION-1
+                 by_press=by_press,                                                       # MINED-BY-PRESS
                  pn_new=pn.get(item["id"]) if pn else None)                               # PRESTUDY-NEW
     asked = item.get("mine_asked")                    # asked again after it was mined: it mines again (Sonic's "unless asked")
     deleted = bool(item.get("mined_at")) and not mined and not (asked and str(asked) > str(item["mined_at"]))
@@ -1495,7 +1506,7 @@ def _connected(st, item, word, online=None):
     with the job's own reason as its tip (C7). R47: a *Mining* job that can be stopped carries its job (`stop`: the
     pill's *Stop*), one stopping says *Stopping…*. `online` (Michi-YT): an online title's episode is never *No video*
     — Connect downloads it; a *No video* a Connect from before left is a wait for its next start."""
-    if item is BY_YOU:                      # Michi-EO: no job, none coming — `status_of` said so (*Mine*)
+    if _is_by_you(item) or item is not None and item.kind == connect_feed.PRESSED:      # Michi-EO: no job, none coming — `status_of` said so (*Mine*)
         return st
     if item is not None and item.kind == connect_feed.WAITS:
         return _waits(st, item.waits or 0)
@@ -1644,7 +1655,7 @@ def _row_connected(st, eps, connect, word):
             return _nothing(len(gone))
     for e in eps:
         item = connect.get(e.id)
-        if (e.cards or e.deleted) and getattr(item, "kind", None) != connect_feed.FAILED:
+        if (stone_plan.in_anki(e) or e.deleted) and getattr(item, "kind", None) != connect_feed.FAILED:
             continue                        # (a part Anki Miner failed on is no episode in Anki)
         if item is not None:
             new = _connected(st, item, word, online=getattr(e, "online", None))
@@ -1677,7 +1688,7 @@ class _Shim:
                  "rel_path", "tracks", "subs", "own")
 
     def __init__(self, ep, mined, own=False):
-        self.label, self.cards, self.mined, self.deleted = ep.label, ep.cards, mined, ep.deleted
+        self.label, self.cards, self.mined, self.deleted = ep.label, ep.cards if mined else 0, mined, ep.deleted
         self.missing, self.removed, self.in_top, self.mining = ep.missing, ep.removed, ep.in_top, ep.mining
         self.waiting = getattr(ep, "waiting", False)
         self.text = getattr(ep, "text", False)          # alpha 4 M1
@@ -1774,7 +1785,7 @@ def _chips(eps, next_index, audio):
     if len(eps) <= 1:
         return (), 0
     return tuple(Chip(text=str(e.number) if e.number is not None else "🎧" if _heard(e)
-                      else "•", watched=e.watched, next=(i == next_index), mined=bool(e.cards),
+                      else "•", watched=e.watched, next=(i == next_index), mined=stone_plan.in_anki(e),
                       tip=audio if _heard(e) and audio else
                       e.label + (f" · {e.cards} cards in Anki" if e.cards else ""))
                  for i, e in enumerate(eps[:CHIPS_SHOWN])), max(0, len(eps) - CHIPS_SHOWN)

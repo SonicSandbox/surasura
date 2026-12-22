@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The online tutor's key and usage stay on this phone: never in a backup. -->
+<!-- The online tutor's key and usage, and the link to the PC, stay on this phone: never in a backup. -->
 <full-backup-content>
     <exclude domain="file" path="tutor/" />
+    <exclude domain="file" path="link.json" />
 </full-backup-content>

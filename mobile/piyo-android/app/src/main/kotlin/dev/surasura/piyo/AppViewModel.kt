@@ -35,6 +35,7 @@ import dev.surasura.piyo.sync.Linked
 import dev.surasura.piyo.sync.Prepare
 import dev.surasura.piyo.sync.SyncClient
 import dev.surasura.piyo.sync.SyncProblem
+import dev.surasura.piyo.sync.Unsent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -193,6 +194,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** The PC was asked for the last reply and couldn't answer. */
     var chatPcFailed by mutableStateOf(false)
         private set
+    /** Why the PC couldn't, in its own words. */
+    var chatPcWhy by mutableStateOf<String?>(null)
+        private set
     /** Bumps on every chat change, so the screen redraws. */
     var chatLines by mutableStateOf<List<ChatLineJson>>(emptyList())
         private set
@@ -252,7 +256,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!HomeDay.mayStart(syncing, busy)) return
         val current = pack ?: return
         stopHelp()
-        playing = Playing(RoundPlay(round), now(), round.roundId in played)
+        playing = Playing(RoundPlay(round, ::now), now(), round.roundId in played)
         kept = null
         cheer = null
         badges = emptyList()
@@ -394,11 +398,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val client = SyncClient(link.host, link.port, link.pin)
                     val kept = runCatching { results.load() }.getOrNull()
                     var sent = 0
+                    var left: String? = null
                     val file = File(files, "results/results.piyoresults")
                     if (kept != null && kept.rounds.isNotEmpty() && file.isFile) {
                         val received = client.sendResults(link.token, file.readBytes())
                         val mine = kept.rounds.map { it.id }
-                        if (received.containsAll(mine)) {
+                        left = received.missing(mine)
+                        if (left == null) {
                             val before = runCatching { sharedCount.readText().trim().toInt() }.getOrDefault(0)
                             sharedCount.writeText(mine.size.toString())
                             sent = (mine.size - before).coerceAtLeast(0)
@@ -410,7 +416,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     // newest pack only, as before.
                     val wanted = if (listed != null) PackSync.toFetch(listed, packs::sha256, playing = null)
                         else listOfNotNull(client.latestPack(link.token)?.takeIf { it.id != pack?.id })
-                    sent to PackSync.fetchEach(wanted) { info ->
+                    Triple(sent, left, PackSync.fetchEach(wanted) { info ->
                         try {
                             client.fetchPack(link.token, info, incoming)
                             // a pack built by hand is opened as before; a day's pack waits for its day
@@ -421,17 +427,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         } finally {
                             incoming.delete()
                         }
-                    }
+                    })
                 }
-                val got = done.second.got
+                val got = done.third.got
                 if (got.isNotEmpty()) {
                     playing = null
                     choosePack()
                 }
                 refreshResults()
-                done.second.problem?.let { throw it }        // what came before it is already on Home
+                done.second?.let { problem = R.string.sync_problem to it }
+                val lost = done.third.problem
+                if (lost != null && lost !is PackProblem) throw lost        // what came before it is already on Home
                 synced = Synced(done.first, got.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.title ?: it.id })
                 open?.let(::openComing)
+                lost?.let { throw it }
             } catch (e: SyncProblem) {
                 if (e.unlinked) unlink()
                 problem = R.string.sync_problem to (e.message ?: "")
@@ -605,6 +614,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         chatLines = session.lines
         chatProblem = null
         chatPcFailed = false
+        chatPcWhy = null
         chatComing = ""
         val asked = Prompts.chat(current, now.play.round, session.lines, session.last)
         chatting = viewModelScope.launch {
@@ -621,6 +631,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             break
                         }
                         if (answer != PcAnswer.Unreachable || i == ways.lastIndex) chatPcFailed = true
+                        chatPcWhy = (answer as? PcAnswer.Failed)?.why
                     } else {
                         val client = tutorClient() ?: break
                         client.stream(asked, 400).collect {
@@ -690,7 +701,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         val answer = fromPc(helper, asked)
                         if (answer != PcAnswer.Unreachable && pc(now, item, asked, answer)) break
                         val failed = answer != PcAnswer.Unreachable || i == ways.lastIndex
-                        help = help?.copy(via = null, pcFailed = failed)
+                        help = help?.copy(via = null, pcFailed = failed, pcWhy = (answer as? PcAnswer.Failed)?.why)
                     } else {
                         val client = tutorClient() ?: break
                         key(client, now, item, asked)
@@ -716,7 +727,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val language = pack?.language ?: "ja"
         return withContext(Dispatchers.IO) {
             runCatching { SyncClient(link.host, link.port, link.pin).tutor(link.token, helper, language, tutor.model.id, asked) }
-                .getOrDefault(PcAnswer.Failed)
+                .getOrDefault(PcAnswer.Failed())
         }
     }
 
@@ -968,7 +979,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val ok = runCatching {
                 withContext(Dispatchers.IO) { SyncClient(link.host, link.port, link.pin).retry(link.token, id, date) }
             }.getOrDefault(false)
-            if (ok) poll() else prepareProblem = "The PC is busy. Try again in a moment."
+            if (ok) {
+                prepareProblem = null
+                poll()
+            } else prepareProblem = "The PC is busy. Try again in a moment."
         }
     }
 
@@ -1017,6 +1031,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var liveEnded by mutableStateOf(false)
     /** Back was pressed in an open round: "Finish this round?". */
     var liveAsking by mutableStateOf(false)
+    /** The learner's message the PC didn't answer. */
+    var liveUnsent by mutableStateOf<Unsent?>(null)
+        private set
     private var liveSession: String? = null
     private var liveVoices = mapOf<String, File>()
     private var liveJobId: String? = null
@@ -1036,6 +1053,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun closeLive() {
         liveOpen = false
         livePolling?.cancel()
+        if (liveJob?.running == false) {        // it failed and was read: the next time starts at the form
+            liveJob = null
+            liveJobId = null
+        }
     }
 
     fun pickLiveKind(kind: String) {
@@ -1084,6 +1105,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         liveSession = null
         liveLines = emptyList()
         liveVoices = emptyMap()
+        liveUnsent = null
         liveEnded = false
         liveDir = liveCache.open()
         liveTalk = viewModelScope.launch { liveTurn { it.liveStart(link.token, kind, source, words, role, model) } }
@@ -1095,8 +1117,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val session = liveSession ?: return
         val line = text.trim()
         if (liveWaiting || liveEnded || line.isEmpty()) return
-        liveLines = liveLines + ChatLineJson(ChatSession.LEARNER, line)
-        liveTalk = viewModelScope.launch { liveTurn { it.liveSay(link.token, session, line) } }
+        val message = Unsent.of(line, liveUnsent) { UUID.randomUUID().toString() }
+        if (message != liveUnsent) liveLines = liveLines + ChatLineJson(ChatSession.LEARNER, line)
+        liveUnsent = null
+        liveTalk = viewModelScope.launch { liveTurn(message) { it.liveSay(link.token, session, line, message.id) } }
     }
 
     fun hasLiveVoice(text: String): Boolean = text in liveVoices
@@ -1128,6 +1152,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         liveSession = null
         liveLines = emptyList()
         liveVoices = emptyMap()
+        liveUnsent = null
         liveProblem = null
         val ended = liveEnded
         liveEnded = false
@@ -1142,7 +1167,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** One turn with the PC: its lines are shown, their voices fetched and played in order. */
-    private suspend fun liveTurn(call: (SyncClient) -> LiveTurn) {
+    private suspend fun liveTurn(said: Unsent? = null, call: (SyncClient) -> LiveTurn) {
         val link = linked ?: return
         val dir = liveDir ?: return
         liveWaiting = true
@@ -1162,7 +1187,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (voices.isNotEmpty()) playVoices(voices)
             if (turn.ended) liveEnded = true
         } catch (e: SyncProblem) {
+            if (liveDir !== dir) return                     // the round was left: its problem is nobody's now
             if (e.unlinked) unlink()
+            if (liveSession == null) {                      // it never began: back to the form, which says why
+                leaveLive(end = false)
+                openLive()
+                if (e.unlinked) problem = R.string.sync_problem to e.message.orEmpty()
+            } else {
+                liveUnsent = said
+            }
             liveProblem = e.message
         } finally {
             if (liveDir === dir) liveWaiting = false         // not when a new round has begun since

@@ -64,10 +64,21 @@ class LiveTest {
     }
 
     @Test
+    fun aMessageGoesWithItsIdAndTheSameOneAgainKeepsIt() {
+        val pc = Stub("""{"session": "abc123", "messages": []}""")
+        pc.use { pc.client().liveSay("token", "abc123", "うん", "m1") }
+        assertTrue(pc.asked.contains("\"id\":\"m1\""))
+        val first = Unsent("うん", "m1")
+        assertEquals(first, Unsent.of("うん", first) { "m2" })
+        assertEquals(Unsent("ううん", "m2"), Unsent.of("ううん", first) { "m2" })
+        assertEquals(Unsent("うん", "m2"), Unsent.of("うん", null) { "m2" })
+    }
+
+    @Test
     fun liveTurnTimeoutSaysThePcIsQuiet() {
         val pc = Stub(null)
         val problem = pc.use {
-            runCatching { pc.client(wait = 500).liveSay("token", "abc123", "うん") }.exceptionOrNull()
+            runCatching { pc.client(wait = 500).liveSay("token", "abc123", "うん", "m1") }.exceptionOrNull()
         }
         assertTrue(problem is SyncProblem)
         assertTrue(problem!!.message!!.contains("didn't answer in time"))

@@ -64,6 +64,10 @@ class ChatState(
     val onPc: Boolean = false,
     /** The PC was asked for the last reply and couldn't answer. */
     val pcFailed: Boolean = false,
+    /** Why it couldn't, in the PC's words. */
+    val pcWhy: String? = null,
+    /** A message that got no answer, put back in the field to send again. */
+    val unsent: String? = null,
     /** The PC answers first, so its mark shows until another way answers. */
     val pcFirst: Boolean = false,
     val onSend: (String) -> Unit,
@@ -85,6 +89,7 @@ class ChatState(
 @Composable
 fun ChatScreen(state: ChatState) {
     var text by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(state.unsent) { state.unsent?.let { if (text.isBlank()) text = it } }
     val list = rememberLazyListState()
     val count = state.lines.size + (if (state.coming != null) 1 else 0)
     LaunchedEffect(count, state.coming) { if (count > 0 && state.playing == null) list.animateScrollToItem(count - 1) }
@@ -118,7 +123,7 @@ fun ChatScreen(state: ChatState) {
                     else ChatLine(ChatLineJson(ChatSession.CHARACTER, coming.ifEmpty { "…" }), state, playable = false)
                 }
             }
-            if (state.pcFailed) item { Text(stringResource(R.string.tutor_pc_failed), color = PiyoTokens.warn, fontSize = 14.sp) }
+            if (state.pcFailed) item { PcFailed(state.pcWhy) }
             state.problem?.let { item { Text(stringResource(it.text), color = PiyoTokens.warn, fontSize = 14.sp) } }
             state.note?.let { item { Text(it, color = PiyoTokens.inkDim, fontSize = 14.sp, lineHeight = 20.sp) } }
         }

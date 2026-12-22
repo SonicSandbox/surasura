@@ -3,6 +3,7 @@ package dev.surasura.piyo.sync
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import dev.surasura.piyo.pack.PackProblem
 import dev.surasura.piyo.tutor.Ask
 import dev.surasura.piyo.tutor.PcAnswer
 import dev.surasura.piyo.tutor.PcReplies
@@ -39,17 +40,20 @@ object PackSync {
     /** What a fetch brought, and what stopped it (null: it got everything). */
     class Fetched<T>(val got: List<T>, val problem: Exception?)
 
-    /** Fetches [infos] one by one until one fails: those that came before it are kept. */
+    /** Fetches [infos] one by one until the PC is lost: those that came are kept. A pack that doesn't read is passed over. */
     fun <T> fetchEach(infos: List<PackInfo>, fetch: (PackInfo) -> T): Fetched<T> {
         val got = mutableListOf<T>()
+        var unread: PackProblem? = null
         for (info in infos) {
             try {
                 got += fetch(info)
+            } catch (e: PackProblem) {
+                unread = unread ?: e
             } catch (e: Exception) {
                 return Fetched(got, e)
             }
         }
-        return Fetched(got, null)
+        return Fetched(got, unread)
     }
 }
 
@@ -57,14 +61,21 @@ object PackSync {
 private data class PairRequest(val code: String, val phone: String)
 
 @Serializable
-private data class Received(val received: List<String>)
+data class Received(val received: List<String>, val problems: List<String> = emptyList()) {
+    /** What to say of [mine], the rounds sent, that the PC didn't take; null when it has them all. */
+    fun missing(mine: List<String>): String? {
+        val left = mine.count { it !in received }
+        if (left == 0) return null
+        return (listOf("The PC didn't take $left of the rounds. They stay on the phone.") + problems).joinToString("\n")
+    }
+}
 
 @Serializable
 private data class LiveStart(val kind: String, val source: String, val words: Int, val role: String? = null,
                              val model: String? = null)
 
 @Serializable
-private data class LiveSay(val text: String)
+private data class LiveSay(val text: String, val id: String)
 
 @Serializable
 private data class NowSpec(val kind: String, val source: String, val words: Int)
@@ -107,11 +118,11 @@ class SyncClient(
         }
     }
 
-    /** Sends the whole results file. -> the ids of every round the PC has. */
-    fun sendResults(token: String, file: ByteArray): Set<String> =
+    /** Sends the whole results file. -> the ids of every round the PC has, and why it didn't take the others. */
+    fun sendResults(token: String, file: ByteArray): Received =
         request("POST", "/v0/results", token, file) { status, bytes ->
             if (status != 200) throw unexpected(status)
-            decode(Received.serializer(), bytes).received.toSet()
+            decode(Received.serializer(), bytes)
         }
 
     /**
@@ -140,9 +151,9 @@ class SyncClient(
             val bytes = stream?.use { it.readCapped(MOST_ANSWER) } ?: ByteArray(0)
             PcReplies.read(helper, status, bytes.decodeToString())
         } catch (e: IOException) {
-            PcAnswer.Failed
+            PcAnswer.Failed()
         } catch (e: SyncProblem) {
-            PcAnswer.Failed
+            PcAnswer.Failed()
         } finally {
             c.disconnect()
         }
@@ -201,9 +212,12 @@ class SyncClient(
         return liveTurn("/v0/live", token, body, gone = "This PC can't practise live yet.")
     }
 
-    /** What the learner typed in the live round [session]. -> the PC's reply. */
-    fun liveSay(token: String, session: String, text: String): LiveTurn {
-        val body = json.encodeToString(LiveSay.serializer(), LiveSay(text)).toByteArray()
+    /**
+     * What the learner typed in the live round [session]. -> the PC's reply. The same [id] again is the same message
+     * sent again: the PC answers with the reply that was missed.
+     */
+    fun liveSay(token: String, session: String, text: String, id: String): LiveTurn {
+        val body = json.encodeToString(LiveSay.serializer(), LiveSay(text, id)).toByteArray()
         return liveTurn("/v0/live/${safe(session)}", token, body, gone = null)
     }
 
@@ -258,8 +272,7 @@ class SyncClient(
         return name
     }
 
-    private fun errorOf(bytes: ByteArray): String? =
-        Regex("\"error\"\\s*:\\s*\"([^\"]{1,200})\"").find(bytes.decodeToString())?.groupValues?.get(1)
+    private fun errorOf(bytes: ByteArray): String? = PcReplies.error(bytes.decodeToString())
 
     /** The PC's newest pack, or null when it has none. */
     fun latestPack(token: String): PackInfo? =

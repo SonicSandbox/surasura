@@ -44,6 +44,14 @@ object Live {
     fun hasRole(kind: String): Boolean = kind == "chat"
 }
 
+/** The message the PC never answered: put back in the field, and sent again as the same one ([id]). */
+data class Unsent(val text: String, val id: String) {
+    companion object {
+        /** What sending [text] is: [last] again when the learner left it as it was, else a new message. */
+        fun of(text: String, last: Unsent?, newId: () -> String): Unsent = last?.takeIf { it.text == text } ?: Unsent(text, newId())
+    }
+}
+
 /** The fetched voices of live rounds under [root], a folder for each round, so closing one never touches the next. */
 class LiveVoices(private val root: File) {
     private var rounds = 0

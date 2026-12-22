@@ -35,10 +35,15 @@ class RouteTest {
 
     @Test
     fun anythingElseFromThePcHasFailed() {
-        assertEquals(PcAnswer.Failed, PcReplies.read("judge", 503, """{"why":"busy"}"""))
-        assertEquals(PcAnswer.Failed, PcReplies.read("judge", 200, """{"verdict":"maybe","line":"x"}"""))
-        assertEquals(PcAnswer.Failed, PcReplies.read("why", 200, """{"text":"  "}"""))
-        assertEquals(PcAnswer.Failed, PcReplies.read("hint", 200, "not json"))
-        assertEquals(PcAnswer.Failed, PcReplies.read("why", 504, ""))
+        assertEquals(PcAnswer.Failed(), PcReplies.read("judge", 503, """{"why":"busy"}"""))
+        assertEquals(PcAnswer.Failed(), PcReplies.read("judge", 200, """{"verdict":"maybe","line":"x"}"""))
+        assertEquals(PcAnswer.Failed(), PcReplies.read("why", 200, """{"text":"  "}"""))
+        assertEquals(PcAnswer.Failed(), PcReplies.read("hint", 200, "not json"))
+        assertEquals(PcAnswer.Failed(), PcReplies.read("why", 504, ""))
+    }
+
+    @Test
+    fun aRefusalKeepsThePcsWords() {
+        assertEquals(PcAnswer.Failed("Say \"it\" so"), PcReplies.read("why", 503, """{"error": "Say \"it\" so"}"""))
     }
 }

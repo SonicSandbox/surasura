@@ -26,6 +26,8 @@ data class Help(
     val via: String? = null,
     /** The PC was asked and couldn't answer; the key answers below. */
     val pcFailed: Boolean = false,
+    /** Why it couldn't, in the PC's words. */
+    val pcWhy: String? = null,
 )
 
 object FreeJudge {
@@ -43,6 +45,13 @@ fun AiMark(model: TutorModel, pc: Boolean = false) {
     else Text(stringResource(R.string.ai_mark, model.shown), color = PiyoTokens.warn, fontSize = 12.sp)
 }
 
+/** The PC couldn't answer, and [why] when it said. */
+@Composable
+fun PcFailed(why: String?) {
+    Text(listOfNotNull(stringResource(R.string.tutor_pc_failed), why).joinToString("\n"), color = PiyoTokens.warn,
+        fontSize = 14.sp, lineHeight = 20.sp)
+}
+
 @Composable
 fun HelpCard(help: Help, model: TutorModel) {
     Well {
@@ -54,7 +63,7 @@ fun HelpCard(help: Help, model: TutorModel) {
             }), color = PiyoTokens.accent, fontSize = 13.sp)
             AiMark(model, pc = help.via == "pc")
         }
-        if (help.pcFailed) Text(stringResource(R.string.tutor_pc_failed), color = PiyoTokens.warn, fontSize = 14.sp)
+        if (help.pcFailed) PcFailed(help.pcWhy)
         help.verdict?.let {
             Text(stringResource(when (it) {
                 "also_right" -> R.string.verdict_also_right

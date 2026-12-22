@@ -111,4 +111,10 @@ class PrepareTest {
     fun aBadDateIsIgnored() {
         assertEquals(LocalDate.parse("2026-12-22"), Prepare.nextStart(listOf("someday"), today, includeToday = false))
     }
+
+    @Test
+    fun aDayWithOnlyReviewsCanBePrepared() {
+        assertEquals(true, Preview(listOf(PreviewDay("2026-12-26", 0, 4))).anything)
+        assertEquals(false, Preview(listOf(PreviewDay("2026-12-26", 0, 0))).anything)
+    }
 }

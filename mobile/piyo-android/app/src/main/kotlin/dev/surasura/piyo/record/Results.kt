@@ -82,13 +82,16 @@ data class ResultJson(
     val by: String? = null,
     /** What was typed, for an answer the tutor or the learner judged. */
     val answer: String? = null,
+    /** When it was answered, in the phone's own time like the round's [PhoneRound.ended]. */
+    val at: String? = null,
 ) {
     companion object {
         const val NOTE_CHARS = 200
 
         fun of(result: AttemptResult) = ResultJson(result.word, result.ok, result.attempt, result.labels.pattern,
             result.labels.rule, result.labels.review, result.missed?.trim()?.take(NOTE_CHARS)?.ifEmpty { null },
-            result.by.takeIf { it != AttemptResult.MATCH }, result.answer?.trim()?.take(NOTE_CHARS)?.ifEmpty { null })
+            result.by.takeIf { it != AttemptResult.MATCH }, result.answer?.trim()?.take(NOTE_CHARS)?.ifEmpty { null },
+            result.at)
     }
 }
 

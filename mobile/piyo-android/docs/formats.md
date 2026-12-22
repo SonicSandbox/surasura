@@ -175,11 +175,12 @@ harmless.
 - **Practice entries.** A replay, or a round left before its end, that used the online tutor is kept as a round with
   `"practice": true`, no `results` and no `spoken`, holding only `ai` and `chat`. There can be many for one pack
   round. They never count as the round's play; the PC checks what they hold.
-- **One result per attempt**, in `surasura_save_round`'s own fields and nothing else: `word`, `ok`, `attempt`, and
+- **One result per attempt**, in `surasura_save_round`'s own fields and nothing else: `word`, `ok`, `attempt`, `at` (when it was answered, in the
+  phone's time like `ended`; files from before it have none, and the round's `ended` stands for it), and
   `pattern`, `rule` or `review` when the item has one, and on a miss `note`: what the learner typed, or the choice
   they picked (at most 200 characters). A result the accepted forms didn't decide also has `by`: `tutor` (the tutor
   judged it; for a cloze or dictation answer it found also right, the result is `ok` with the typed text as
-  `answer`) or `self` (the learner marked a free answer against the example), and `answer`, what was typed. The PC
+  `answer`; when both tries were that same answer, only the first is kept) or `self` (the learner marked a free answer against the example), and `answer`, what was typed. The PC
   takes `tutor` results as attempts and keeps `self` results as notes: they count for the day's minutes, never for
   accuracy.
 - **A scene round has no results**: nothing in it is right or wrong. It has `spoken` instead, one entry per line

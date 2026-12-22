@@ -45,7 +45,8 @@ The code works once. A wrong code is `403`; after 5 wrong codes the code is spen
 
 **`POST /v0/results`**: the whole results file (`piyo-results/0`, see formats.md) as the body.
 → `200 {"received": ["phone-…", …]}`: the ids of every round the PC now has. Sending the same file again is
-harmless: the PC keeps each round once, by its `id`.
+harmless: the PC keeps each round once, by its `id`. When it didn't take some of them, the answer also has
+`"problems": ["…"]` (at most 5, in words): Piyo shows them, and those rounds go again with the next Sync.
 
 **`GET /v0/packs`** (added in version 0; an older PC answers `404`) → `200 [{"id": "2026-12-22-day", "date":
 "2026-12-22", "size": 380928, "sha256": "<hex>"}, …]`: every pack the PC has, `date` when it was prepared for a day.
@@ -76,17 +77,19 @@ learner has turned on "Through my PC when linked".
 `{"helper": "why"|"judge"|"hint"|"chat", "language": "ja"|"zh", "model": "claude-sonnet-5-6", "system": "…",
 "context": "…", "user": "…"}` (the same prompt the phone would send on its own key)
 → `200 {"text": "…", "checked": true}` for `why` and `chat`, `{"verdict": "also_right"|"close"|"wrong", "line": "…",
-"checked": true}` for `judge`, `{"hint": "…", "checked": true}` for `hint`. `503` when the PC is answering another
-question or has no Claude Code, `504` past 60 s, `502` when its answer couldn't be read, `400` for a bad body.
+"checked": true}` for `judge`, `{"hint": "…", "checked": true}` for `hint`. `503` when the PC can't ask now
+or has no Claude Code, `504` past 60 s or when a newer question took its place (a new one ends the one before it), `502` when its answer couldn't be read, `400` for a bad body.
 Piyo waits 3 s for the connection and 65 s for the answer; on no connection it uses the learner's key without a
-word, on anything else it says "Your PC couldn't answer." and then uses the key.
+word, on anything else it says "Your PC couldn't answer.", with the answer's `error` when it has one, and then uses the key.
 
 **`POST /v0/live`** (added in version 0; a PC without it answers `404`): a round played live, run by the learner's
 own Claude Code on the PC with Piyo's tools, as at the PC. `{"kind": "chat"|"quiz"|"produce"|"recognize"|"cloze"|
 "write"|"workout"|"review"|"reading", "source": "known", "words": 5, "role"?: "friend", "model"?:
 "claude-opus-5-6"}` (the model chosen under Tutor; without one the PC uses Sonnet) → `200 {"session": "<hex>",
 "messages": [{"text": "…", "audio": "<name>"|null}]}`.
-- `POST /v0/live/<session>` `{"text": "…"}` → the same shape, the reply to what the learner typed.
+- `POST /v0/live/<session>` `{"text": "…", "id"?: "<any>"}` → the same shape, the reply to what the learner typed. The
+  same `id` again is the same message sent again (the phone lost the first answer): the PC gives the answer it
+  already has, or waits for it, and asks nothing twice. Without an `id` every message is a new one.
 - `POST /v0/live/<session>/end` → `200 {"session", "messages": [], "ended": true}`.
 - `GET /v0/live/audio/<name>.mp3` → the line's voice (`audio/mpeg`), for a message that has one.
 - One session at a time: a new one ends the old. A session ends, and the PC saves its round, on `end`, after 15
@@ -101,7 +104,7 @@ link again.
 
 1. Sends the results file, if it has any rounds. The rounds the PC answers with count as shared.
 2. Asks for every pack (`/v0/packs`) and downloads each one the phone doesn't have with that SHA-256, checking its
-   size and SHA-256 and reading it as if picked by hand (a bad pack leaves the others in place). Home then shows the
+   size and SHA-256 and reading it as if picked by hand (a bad pack is passed over and said at the end). Home then shows the
    pack for Anki's day and the later ones under Coming. Packs over a week old whose rounds are all played are
    removed then (never a result). An older PC without `/v0/packs`: the newest pack (`/v0/pack`), opened as before.
 3. Says what happened: results sent, a new pack, or nothing new.
@@ -110,7 +113,7 @@ Sync runs only when the learner presses it, never during a round, and never in t
 
 ## What Piyo keeps
 
-`link.json` in the app's own storage: the address, the port, the pin, the token and the PC's name. Unlinking
+`link.json` in the app's own storage, never in a backup: the address, the port, the pin, the token and the PC's name. Unlinking
 deletes it. The pairing code is never kept.
 
 ## Optional, later

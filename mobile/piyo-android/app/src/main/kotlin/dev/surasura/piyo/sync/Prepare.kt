@@ -10,7 +10,10 @@ import java.time.LocalDate
 data class PreviewDay(val date: String, val new: Int, val reviews: Int)
 
 @Serializable
-data class Preview(val days: List<PreviewDay>, val minutes: Int = 0)
+data class Preview(val days: List<PreviewDay>, val minutes: Int = 0) {
+    /** Some day has new words or reviews to make a pack of. */
+    val anything: Boolean get() = days.any { it.new > 0 || it.reviews > 0 }
+}
 
 /** One day of a pack job on the PC: waiting, writing, voices, done (with its pack) or failed (with why). */
 @Serializable

@@ -137,4 +137,37 @@ class RoundPlayTest {
         assertTrue(play.rightInTheEnd)
         assertEquals(AttemptResult("飲む", true, 2, play.results.last().labels, by = "tutor", answer = "のんだ"), play.results.last())
     }
+
+    @Test
+    fun theSameAnswerRefusedTwiceWasRightTheFirstTime() {
+        val play = RoundPlay(pack.rounds[1])
+        play.type("のんだ")
+        play.type("のんだ")
+        play.judgedRight()
+        assertEquals(listOf(AttemptResult("飲む", true, 1, play.results[0].labels, by = "tutor", answer = "のんだ")), play.results)
+        assertTrue(play.rightInTheEnd)
+        assertEquals(1, play.firstTry)
+        assertEquals(1, play.rightAtLast)
+    }
+
+    @Test
+    fun aRefusedAnswerAfterAnotherLeavesTheFirstMiss() {
+        val play = RoundPlay(pack.rounds[1])
+        play.type("たべる")
+        play.type("のんだ")
+        play.judgedRight()
+        assertEquals(listOf(false, true), play.results.map { it.ok })
+        assertEquals(0, play.firstTry)
+    }
+
+    @Test
+    fun eachResultHasTheTimeItWasAnswered() {
+        val times = ArrayDeque(listOf("2026-12-20T23:58:00", "2026-12-21T00:01:00"))
+        val play = RoundPlay(pack.rounds[1]) { times.removeFirst() }
+        play.type("たべる")
+        play.type("のんだ")
+        play.judgedRight()
+        assertEquals(listOf("2026-12-20T23:58:00", "2026-12-21T00:01:00"), play.results.map { it.at })
+        assertEquals("2026-12-21T00:01:00", dev.surasura.piyo.record.ResultJson.of(play.results.last()).at)
+    }
 }

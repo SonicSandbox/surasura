@@ -7,10 +7,11 @@ import dev.surasura.piyo.pack.Round
 /**
  * One attempt, as `surasura_save_round` takes it; [missed] is what the learner answered, on a miss only. [by] says
  * who judged it: `match` (the accepted forms), `tutor` or `self` (the learner, against an example); [answer] is
- * what was typed, for an answer judged by the tutor or the learner.
+ * what was typed, for an answer judged by the tutor or the learner; [at] is when it was answered.
  */
 data class AttemptResult(val word: String, val ok: Boolean, val attempt: Int, val labels: Labels,
-                         val missed: String? = null, val by: String = MATCH, val answer: String? = null) {
+                         val missed: String? = null, val by: String = MATCH, val answer: String? = null,
+                         val at: String? = null) {
     companion object {
         const val MATCH = "match"
         const val TUTOR = "tutor"
@@ -28,9 +29,9 @@ data class Spoken(val word: String, val tries: Int)
 
 /**
  * A round being played, one item at a time: two tries an item (a miss shows the hint and asks again), then the
- * answer. Every attempt is kept as a result. Pure: no Android, no clock; the screen drives it.
+ * answer. Every attempt is kept as a result, with the time [now] gives. Pure: no Android; the screen drives it.
  */
-class RoundPlay(val round: Round) {
+class RoundPlay(val round: Round, private val now: () -> String? = { null }) {
     enum class Step { ASKING, RETRY, SHOWN }
 
     var index = 0
@@ -105,7 +106,7 @@ class RoundPlay(val round: Round) {
     private fun judge(ok: Boolean, answered: String) {
         check(step != Step.SHOWN && !finished) { "this item is already answered" }
         val tried = attempt
-        _results += AttemptResult(item.word, ok, tried, item.labels, if (ok) null else answered)
+        _results += AttemptResult(item.word, ok, tried, item.labels, if (ok) null else answered, at = now())
         if (!ok && step == Step.ASKING) {
             step = Step.RETRY
         } else {
@@ -133,18 +134,27 @@ class RoundPlay(val round: Round) {
     fun markFree(ok: Boolean, by: String) {
         check(awaitingMark) { "no free answer is waiting" }
         awaitingMark = false
-        _results += AttemptResult(item.word, ok, 1, item.labels, by = by, answer = lastTyped)
+        _results += AttemptResult(item.word, ok, 1, item.labels, by = by, answer = lastTyped, at = now())
         rightInTheEnd = ok
         streak = if (ok) streak + 1 else 0
         bestStreak = maxOf(bestStreak, streak)
         if (ok) rightAtLast++
     }
 
-    /** The tutor found the typed answer, which the accepted forms missed, also right: it counts as right. */
+    /**
+     * The tutor found the typed answer, which the accepted forms missed, also right: it counts as right, and as right
+     * the first time when the first try was the same answer (the second was only asked for because of the miss).
+     */
     fun judgedRight() {
         check(item is Item.Cloze || item is Item.Dictation) { "only a typed answer is judged" }
         val last = _results.lastOrNull()?.takeIf { it.word == item.word && !it.ok } ?: return
         _results[_results.lastIndex] = last.copy(ok = true, missed = null, by = AttemptResult.TUTOR, answer = last.missed)
+        val first = _results.getOrNull(_results.lastIndex - 1)
+        if (last.attempt == 2 && first?.attempt == 1 && first.word == last.word && !first.ok &&
+            Answer.matches(last.missed.orEmpty(), listOf(first.missed.orEmpty()))) {
+            _results.removeAt(_results.lastIndex)
+            _results[_results.lastIndex] = first.copy(ok = true, missed = null, by = AttemptResult.TUTOR, answer = first.missed)
+        }
         if (step == Step.SHOWN && !rightInTheEnd) {
             rightInTheEnd = true
             rightAtLast++

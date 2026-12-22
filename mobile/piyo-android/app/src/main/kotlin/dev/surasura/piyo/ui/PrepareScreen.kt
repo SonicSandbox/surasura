@@ -93,7 +93,7 @@ fun PrepareScreen(state: PrepareState) {
                     Text(pluralStringResource(R.plurals.prepare_minutes, preview.minutes, preview.minutes), color = PiyoTokens.inkDim, fontSize = 14.sp)
                     PiyoButton(pluralStringResource(if (state.done.isEmpty()) R.plurals.prepare_go else R.plurals.prepare_more,
                         state.days, state.days), state.onPrepare,
-                        Modifier.fillMaxWidth(), enabled = preview.days.any { it.new > 0 }, main = true)
+                        Modifier.fillMaxWidth(), enabled = preview.anything, main = true)
                 }
             }
             state.problem?.let { Text(it, color = PiyoTokens.warn, fontSize = 14.sp, lineHeight = 20.sp) }

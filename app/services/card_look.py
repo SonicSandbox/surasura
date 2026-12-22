@@ -15,6 +15,8 @@ one Anki note; `sample(language)` is the shipped card shown with no Anki, no car
 - **Placing fields:** each part of the card from the note's own field names (Lapis, Anki Miner's, the common
   ones; case aside); Backfill's four fills where Backfill would write them (`backfill.mapped_field`, with the
   learner's own field map) when the module is here. A part the note type doesn't have is left out of the drawing.
+- **The sentence's pitch colours** (`pitches`: where each stands in the sentence): the furigana field's own spans, and
+  — with *every word* chosen under Pitch — those Backfill would add (`_coloured`, its own rule, on `read`'s worker).
 """
 import html
 import os
@@ -38,6 +40,7 @@ FIELDS = {
     "meaning": ("maindefinition", "glossary", "meaning", "definition", "english", "back"),
     "hint": ("miscinfo",),
     "pitch": ("pitchposition", "pitchpositions"),
+    "categories": ("pitchcategories",),
     "patterns": ("patterns", "パターン", "pattern"),
     "examples": ("examplesentences", "例文", "examplesentence", "example sentences", "example sentence"),
 }
@@ -51,6 +54,8 @@ SAMPLES = {
            "sentence": [("今日中", "きょうじゅう", False), ("に", "", False), ("峠", "とうげ", True), ("を", "", False),
                         ("越", "こ", False), ("えないと、", "", False), ("次", "つぎ", False), ("の", "", False),
                         ("町", "まち", False), ("に", "", False), ("着", "つ", False), ("けない。", "", False)],
+           # where Backfill's own rule colours that line, shipped data alone (tests/test_card_look.py holds it to it)
+           "pitches": [(4, 5, "odaka"), (6, 10, "heiban"), (12, 13, "odaka"), (14, 15, "odaka"), (16, 20, "nakadaka")],
            "meaning": "(mountain) pass; highest point on a mountain road",
            "hint": "山をこえる道の、いちばん高いところ。",
            "patterns": ["〜を 23%　〜に 8%", "〜付近 · この〜", "峠を越す · 峠にさしかかる"],
@@ -73,9 +78,11 @@ def sample(language):
 
 
 def kept(settings, language):
-    """The cards read already this session, or None."""
+    """The cards read already this session, or None — also while *every word* is chosen and their sentences' colours
+    aren't made yet (`read` makes them, with nothing asked of Anki)."""
     with _LOCK:
-        return _KEPT.get((language, anki_connect.address(settings)))
+        cards = _KEPT.get((language, anki_connect.address(settings)))
+    return None if cards and _plain(cards, settings, language) else cards
 
 
 def forget():
@@ -91,8 +98,9 @@ def read(settings, language, ledger_path=None):
         return None
     url = anki_connect.address(settings)
     with _LOCK:
-        if (language, url) in _KEPT:
-            return _KEPT[(language, url)]
+        cards = _KEPT.get((language, url))
+    if cards is not None:
+        return _keep(_coloured(cards), language, url) if _plain(cards, settings, language) else cards
     try:
         ids = made_notes(language, ledger_path)
         notes = anki_connect.notes_info(url, ids, timeout=TIMEOUT) if ids else []
@@ -101,10 +109,50 @@ def read(settings, language, ledger_path=None):
     except anki_connect.AnkiError:
         return None
     cards = [card for card in (_placed(note, settings, language) for note in notes) if card is not None][:LAST]
+    if _plain(cards, settings, language):
+        cards = _coloured(cards)
+    return _keep(cards, language, url)
+
+
+def _keep(cards, language, url):
     if cards:                   # (none yet: asked again at the next open, so a card made since shows)
         with _LOCK:
             _KEPT[(language, url)] = cards
     return cards
+
+
+def _plain(cards, settings, language):
+    """Whether `cards` still want the colours Backfill would add to their sentences: *every word* chosen under Pitch
+    (Backfill's own reading of the settings), Japanese, not made yet."""
+    if language != "ja" or all(card["coloured"] for card in cards):
+        return False
+    try:
+        from modules.junban import backfill
+    except ImportError:
+        return False
+    return backfill._colours(settings)
+
+
+def _coloured(cards):
+    """(A worker.) `cards` with their sentences' colours as Backfill's fill would leave them (`sentence_pitch.colour`,
+    with the learner's Kanjium copy where there is one); a card whose note type has no field for them is left as it is."""
+    from app import own_dicts
+    from modules.junban import sentence_pitch
+    try:
+        import fugashi
+        tagger, copy = fugashi.Tagger(), own_dicts.kanjium()
+    except Exception:                   # no dictionary here: the cards as they are, asked no more
+        return [dict(card, coloured=True) for card in cards]
+    out = []
+    for card in cards:
+        raw = card["raw"]
+        card = dict(card, coloured=True)
+        if "furigana" in card["has"]:
+            own = sentence_pitch.own_accent(raw["categories"], raw["pitch"], card["reading"] or card["word"])
+            card["pitches"] = _pitches(sentence_pitch.colour(raw["furigana"] or raw["sentence"], tagger, copy, own),
+                                       card["sentence"])
+        out.append(card)
+    return out
 
 
 def _placed(note, settings, language):
@@ -215,13 +263,54 @@ def _has_field(note, part, mapped):
     return _field(note, part, mapped) is not None
 
 
+# A word's pitch colour in SentenceFurigana: the add-on AJT Japanese's span, Backfill's too (`sentence_pitch.STYLES`)
+_PITCH_SPAN = re.compile(r'<span\b[^<>]*\bajt__word_info\b[^<>]*\bstyle="color:\s*([#\w]+);?"[^<>]*>([^<]*)</span>', re.I)
+_PITCH_OF = {"#3366cc": "heiban", "red": "atamadaka", "#eb8500": "nakadaka", "green": "odaka", "purple": "kifuku"}
+_KINDS = tuple(_PITCH_OF.values())
+_OPENS, _CLOSE = "".join(chr(0xE000 + i) for i in range(len(_KINDS))), chr(0xE00F)      # (private-use characters)
+
+
+def marked(value):
+    """`value` with each pitch-coloured span as marks around its text, which `unmarked` reads once the markup is gone."""
+    def marks(m):
+        kind = _PITCH_OF.get(m.group(1).lower())
+        return f"{_OPENS[_KINDS.index(kind)]}{m.group(2)}{_CLOSE}" if kind else m.group(2)
+    return _PITCH_SPAN.sub(marks, str(value or ""))
+
+
+def unmarked(text):
+    """`text` without `marked`'s marks -> (the text, [(start, end, pattern)] in it)."""
+    out, runs, start, kind = [], [], 0, None
+    for ch in text:
+        if ch in _OPENS:
+            start, kind = len(out), _KINDS[_OPENS.index(ch)]
+        elif ch == _CLOSE:
+            if kind and len(out) > start:
+                runs.append((start, len(out), kind))
+            kind = None
+        else:
+            out.append(ch)
+    return "".join(out), runs
+
+
+def _pitches(furigana, parts):
+    """The colours the furigana field holds, by their place in the card's sentence `parts` ([] when the two aren't the
+    same line)."""
+    text, runs = unmarked("".join(t for t, _r in _ruby_parts(text_of(marked(furigana)).replace("\n", ""))))
+    return runs if text == "".join(t for t, _r, _w in parts) else []
+
+
 def sentence_parts(sentence_html, furigana, word):
     """The card's sentence as [(text, reading, is the word)]: readings from the furigana field when it has them (Anki's
     漢字[かんじ]), the word from `<b>` in the sentence, else its first plain match."""
     bold = re.search(r"<b>(.*?)</b>", str(sentence_html or ""), re.S)
     target = text_of(bold.group(1)) if bold else (word or "")
     source = text_of(furigana) if furigana and "[" in str(furigana) else text_of(sentence_html)
-    source = source.replace("\n", "")
+    return _mark_word(_ruby_parts(source.replace("\n", "")), target)
+
+
+def _ruby_parts(source):
+    """A line in Anki's furigana -> [(text, its reading or "")]."""
     parts, at = [], 0
     for m in _RUBY.finditer(source):
         if m.start() > at:
@@ -230,8 +319,7 @@ def sentence_parts(sentence_html, furigana, word):
         at = m.end()
     if at < len(source):
         parts.append((source[at:], ""))
-    parts = [(text, ruby) for text, ruby in parts if text]
-    return _mark_word(parts, target)
+    return [(text, ruby) for text, ruby in parts if text]
 
 
 def _mark_word(parts, target):
@@ -315,12 +403,16 @@ def place(note, settings, language):
     reading = text_of(_field(note, "reading", mapped) or "").split("\n")[0]
     furigana = _field(note, "furigana", mapped)
     sentence = _field(note, "sentence", mapped)
+    parts = sentence_parts(sentence, furigana, word) if sentence or furigana else []
     meaning = _meaning(_field(note, "meaning", mapped), word, reading)
     tags = [str(t).lower() for t in note.get("tags") or ()]
     return {
         "note_id": note.get("noteId"), "model": str(note.get("modelName") or ""), "language": language,
         "word": word, "reading": reading,
-        "sentence": sentence_parts(sentence, furigana, word) if sentence or furigana else [],
+        "sentence": parts,
+        "pitches": _pitches(furigana, parts) if language == "ja" and furigana else [], "coloured": False,
+        "raw": {"sentence": sentence or "", "furigana": furigana or "", "pitch": _field(note, "pitch", mapped) or "",
+                "categories": _field(note, "categories", mapped) or ""},         # (what `_coloured` reads)
         "readings": bool(furigana and "[" in str(furigana)),
         "meaning": meaning,
         "hint": text_of(_field(note, "hint", mapped) or ""),

@@ -623,7 +623,7 @@ class BackfillGui(tk.Toplevel):
                 continue
             reasons = backfill.skipped(counts)
             if len(by_fill) > 1:
-                done = counts.get("fill", 0) + counts.get("replace", 0)
+                done = sum(counts.get(action, 0) for action in backfill.WRITES)
                 lines.append((fill.label, f"{done:,} to fill"
                               + (f" · {sum(n for _l, n in reasons):,} skipped" if reasons else ""), ""))
             if counts.get("replace"):
@@ -935,10 +935,10 @@ class BackfillGui(tk.Toplevel):
         self._show_targets()
         self._clear_rows()
         rows = sorted(result.get("rows") or [],
-                      key=lambda r: (r[3] not in ("fill", "replace"), r[3], r[1]))
+                      key=lambda r: (r[3] not in backfill.WRITES, r[3], r[1]))
         labels = {fill.key: fill.label for fill in backfill.FILLS}
         for _note_id, word, _field, action, value, fill_key in rows[:MAX_PREVIEW_ROWS]:
-            writing = action in ("fill", "replace")
+            writing = action in backfill.WRITES
             self.tree.insert("", "end", values=(word, labels.get(fill_key, fill_key), backfill.reason(action),
                                                 _lines_of(value) if writing else ""),
                              tags=() if writing else ("skip",))

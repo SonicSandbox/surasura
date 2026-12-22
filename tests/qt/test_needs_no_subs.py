@@ -168,7 +168,7 @@ def test_find_them_with_hato_keeps_its_own_librarys_yes_with_its_own_words(world
     monkeypatch.setattr(service, "no_subs_offer", lambda view, settings: {"make": False, "hato": True})
     real = service._no_subs_entry
     monkeypatch.setattr(service, "_no_subs_entry",
-                        lambda view, offer, seen: real(view._replace(language=language), offer, seen))
+                        lambda view, *a: real(view._replace(language=language), *a))
     seed, win, writer, ny = world()
     entry = entry_of(ny, service.NO_SUBS)
     ny.language = "zh" if language == "ja" else "ja"         # a switch under way: the page is the other library's
@@ -191,7 +191,7 @@ def test_find_them_with_hato_while_new_arrivals_is_paused_says_its_look_waits_an
     monkeypatch.setattr(service, "no_subs_offer", lambda view, settings: {"make": False, "hato": True})
     real = service._no_subs_entry
     monkeypatch.setattr(service, "_no_subs_entry",
-                        lambda view, offer, seen: real(view._replace(language=language), offer, seen))
+                        lambda view, *a: real(view._replace(language=language), *a))
     seed, win, writer, ny = world()
     win.services.paused = frozenset({"arrivals"})
     said = []

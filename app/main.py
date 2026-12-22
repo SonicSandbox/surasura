@@ -1077,7 +1077,8 @@ class MasterDashboardApp:
                 return bool(store.needs_reconcile(files, **more)
                             or store.get_meta("build_sig") != token_index.build_signature(lang, script=script)
                             or store.get_cached_known(token_index.known_signature(known_file, script)) is None
-                            or store.lengths_missing())     # HOURS-REAL: a store from before, its back-fill
+                            or store.lengths_missing()      # HOURS-REAL: a store from before, its back-fill
+                            or store.sieves_missing())      # PICK-SLOW: likewise
             finally:
                 store.close()
         except Exception:
@@ -4393,8 +4394,9 @@ class MasterDashboardApp:
                 print(f"Anki sync: {result.error}")
             return
         if result.added > 0 or result.mode in ("replace", "restore"):
-            if auto:
-                message = f"✓ Anki: +{result.added:,} known word{'s' if result.added != 1 else ''}"
+            if auto and result.moved:           # (how far the count moved, never the rows written)
+                message = (f"✓ Anki: {'+' if result.moved > 0 else '−'}{abs(result.moved):,} known "
+                           f"word{'s' if abs(result.moved) != 1 else ''}")
                 self.status_var.set(message)
                 self.root.after(6000, lambda: self.status_var.get() == message and self.status_var.set("Ready"))
             # The known words changed, so the list is out of date. With "Generate when Anki adds known

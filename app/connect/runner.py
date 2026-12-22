@@ -79,7 +79,7 @@ from types import SimpleNamespace
 from app import locks, path_utils, youtube_hold
 from app.connect import anki_miner, browser, fit_check, inbox, level, stopping
 from app.connect.lineup import SPEECH_ASK, SPEECH_FAILED     # Stage B: the speech model's question
-from app.connect.ledger import (ASKED, BEFORE_MINING, FINISHED, IN_FLIGHT, LEVEL, OPEN, PREPARE_KINDS, SHOW,
+from app.connect.ledger import (ASKED, BEFORE_MINING, FINISHED, IN_FLIGHT, LEFT_TOP, LEVEL, OPEN, PREPARE_KINDS, SHOW,
                                 STOPPED_REASON, SWAP, Ledger)
 
 log = logging.getLogger("surasura-cli")
@@ -477,6 +477,7 @@ def run(loaded, languages, steps=None, ledger=None, sleep=None, cancel=None, loo
                 try:
                     outside |= _language(steps, ledger, lang, prepared, parked, out)
                 finally:
+                    _online_pass_over(steps, ledger, lang, parked)
                     _working(ledger, lang, False)   # the pass ended: what is left waits for the next look (A2)
                 battery |= ON_BATTERY in out["waiting"].values()
                 generate |= GENERATE_FIRST in out["waiting"].values()
@@ -692,12 +693,28 @@ def _window_open(steps):
         return True
 
 
+def _ledger_whole(ledger):
+    """LEDGER-ASIDE, inside an `except`: SQLite's damage error and the ledger itself damaged (not the library's store) →
+    the error raised on: the run ends here, and `connect_verbs` sets the file aside. Anything else: nothing."""
+    import sys
+    from app.connect import ledger_aside
+    if ledger_aside.damaged(sys.exc_info()[1]) and ledger_aside.wrong(_file_of(ledger), full=True):
+        raise
+
+
+def _file_of(ledger):
+    return ledger.conn.execute("PRAGMA database_list").fetchone()[2]
+
+
 def _consume(steps, ledger, lang):
     """The inbox and the level raise's look, and the jobs skipped for want of Anki Miner queued again once it's there
     (intent keeper P2.4-A #11) -> True when it failed (a busy or read-only store, a ledger error: looked at again;
     adversary P2.4-A #5)."""
+    from app.connect import ledger_aside
     try:
+        began = time.time()
         steps.consume(lang, ledger)
+        ledger_aside.READ_AT[lang] = began
         if ledger.skipped_for(lang, MINER_ABSENT) and steps.miner_found():
             line = steps.mine_line(lang)
             with ledger.transaction():
@@ -705,6 +722,7 @@ def _consume(steps, ledger, lang):
         _books_aside(steps, ledger, lang, ledger.jobs(lang, states=OPEN))
         _close_browser_folders(ledger)
     except Exception:
+        _ledger_whole(ledger)
         log.exception("Connect couldn't read its inbox (%s); it looks again", lang)
         return True
     return False
@@ -947,8 +965,9 @@ def _language(steps, ledger, lang, prepared, parked, out):
     held = ON_BATTERY           # ... or a Generate first on a gentle PC (Haya-LD): the rest wait with its reason
     try:
         wait = _blocked(steps, lang, None)
-        if wait is not None and wait.reason in (ON_BATTERY, GENERATE_FIRST) and any(
-                j.get("asked_at") for j in _open_jobs(ledger, lang, parked)):
+        if wait is not None and wait.reason in (ON_BATTERY, GENERATE_FIRST) and (_swap_due(ledger, lang) or any(
+                j.get("asked_at") for j in _open_jobs(ledger, lang, parked))):
+            # PRESS-POWER: a journey press (⇄, *Add now*) is no job yet — `_swap_look`, past this gate, makes it one
             only_asked, held = True, wait.reason
             wait = _blocked(steps, lang, None, asked=True)
         if wait is None:
@@ -976,6 +995,8 @@ def _language(steps, ledger, lang, prepared, parked, out):
     while True:
         if look and _consume(steps, ledger, lang):
             outside = True
+        if look and _swap_due(ledger, lang):        # PRESS-POWER: pressed while a job ran: it goes next, not after all
+            _swap_look(steps, ledger, lang, store_now)
         jobs = _open_jobs(ledger, lang, parked, tried)
         if not jobs:
             # B-6: the episodes are through — the Generate after mining and F11's re-order are no episode's turn (a job
@@ -1021,7 +1042,8 @@ def _language(steps, ledger, lang, prepared, parked, out):
                     _swap_update_gone(ledger, lang)
             if ended.get("state") in ENDED:     # its troubles went, but a step it ended without (Backfill…) stands
                 keep = _skipped_says(ended)
-                if ended.get("kind") == LEVEL:  # Mattias #5: a level raise says nothing of a failed part's words
+                if ended.get("kind") in (LEVEL, SWAP):  # Mattias #5: a level raise says nothing of a failed part's words
+                    #                             (nor does a press's one word, PRESS-POWER)
                     keep |= _failed_says(ledger, lang, job["item_id"])
                 elif ended.get("state") in ("done", "undone"):  # Michi-RM2: the part went through: its records go
                     _forget_alone(ledger, lang, job["item_id"])     # (never skipped: reopened; nor dropped: unmined)
@@ -1029,6 +1051,8 @@ def _language(steps, ledger, lang, prepared, parked, out):
                 needs = ledger.needs(lang, listed=False)
                 keep |= {n["say"] for n in needs     # a line Ukai didn't record: stays till a *Mine*
                          if n["kind"] == BROWSER_LINE and n["item_id"] == job["item_id"]}
+                keep |= {j["reason"] for j in ledger.open_jobs(lang)     # PRESS-POWER: the episode's other job (its
+                         if j["item_id"] == job["item_id"] and j.get("reason")}     # own, a press's) still asks
                 keep |= {n["say"] for n in needs     # MEDIA-EXPECTED: the cards this job couldn't make whole
                          if n["kind"] == NO_MEDIA_NEED and n["job_id"] == job["id"]}
                 _fixed(ledger, lang, item_id=job["item_id"], keep=keep)
@@ -1054,6 +1078,7 @@ def _language(steps, ledger, lang, prepared, parked, out):
             if n.whole:                     # the language's trouble: every episode waits on it, named once
                 return _waiting_all(ledger, lang, parked, out, n.say, False, tried) or outside
         except Exception as e:              # R15: a fault of one job never ends the run nor hides it
+            _ledger_whole(ledger)           # (but a damaged ledger does: no card is made that it can't record)
             log.exception("Connect's job %s stopped on an error", job["id"])
             say = f"Surasura stopped on an error while making an episode's cards ({type(e).__name__}): {e}"
             if _crashed(steps, ledger, lang, job, e, store_now):
@@ -1066,9 +1091,9 @@ def _language(steps, ledger, lang, prepared, parked, out):
                 _wait(ledger, job, Wait(say, look=False, resume=_resume_of(ledger.job_by_id(job["id"]))), out,
                       parked)
         finally:
-            if not _looks_again(ledger, job, parked):
-                _drop_online(steps, job)    # Michi-YT: its downloaded video goes however the job ended (a re-mine
-            #                                 downloads it again) — kept only for a wait this run looks at again
+            if not _waits_with_video(steps, ledger, job, parked):
+                _drop_online(steps, job, ledger, parked, tried, only_asked)     # Michi-YT: its downloaded video goes
+            #   however the job ended (a re-mine downloads it again) — kept only for a wait this run looks at again
         if _stop(steps):
             break
     return outside
@@ -1091,7 +1116,17 @@ def _swap_look(steps, ledger, lang, store_now):
         from app.connect import swap
         swap.look(steps, ledger, lang, store_id=store_now)
     except Exception:
+        _ledger_whole(ledger)
         log.warning("Connect's swap look didn't go this time (%s)", lang, exc_info=True)
+
+
+def _swap_moved(ledger, job):
+    """ASK-MOVE: a swap's job whose word the learner gave another line, nothing sent to Anki Miner yet -> True: the job
+    is let go (`swap.take_next`) and the look after it asks again from that line."""
+    if job.get("kind") != SWAP:
+        return False
+    from app.connect import swap
+    return swap.take_next(ledger, job)
 
 
 def _spoiler_offer(steps, ledger, lang):
@@ -1470,6 +1505,9 @@ def _job(steps, ledger, lang, job, store_now, line, out, only_marked=False):
     """One job from where it stands to `done` (or a finished state). Raises Wait / Needs. `only_marked`: *Mine only
     episodes I've pre-studied* on for this pass (`_prestudied_switch`)."""
     jid, item_id = job["id"], job["item_id"]
+    if _swap_moved(ledger, job):            # ASK-MOVE: the learner picked another line for its word since
+        out["dropped"].append(item_id)
+        return
     step = _resume_of(job)
     droppable = step in BEFORE_MINING and not _started(ledger, jid)
     foreign = bool(job.get("store_id") and store_now and job["store_id"] != store_now)
@@ -1492,7 +1530,7 @@ def _job(steps, ledger, lang, job, store_now, line, out, only_marked=False):
     current = getattr(steps, "in_current", None) if job.get("kind") == SHOW and not job.get("asked_at") else None
     if droppable and item_id not in line and not inbox.keeps(job, current=current(lang, item_id) if current else None):
         # an ask, a level raise beyond the line (P4.1), a show's earlier part while in Current (Michi-EO)
-        ledger.set_state(jid, "dropped", reason="left the top 20")
+        ledger.set_state(jid, "dropped", reason=LEFT_TOP)
         out["dropped"].append(item_id)
         return
     if (droppable and job.get("kind") != ASKED and not job.get("asked_at")
@@ -1542,8 +1580,11 @@ def _job(steps, ledger, lang, job, store_now, line, out, only_marked=False):
                         step = "mining"
                     if step == "mining":
                         _stop_here(steps, ledger, lang, job, step, record)
+                        if _swap_moved(ledger, job):        # (the timing check can take minutes: pressed meanwhile)
+                            out["dropped"].append(item_id)
+                            return
                         _mine(steps, ledger, lang, job, record=record)
-                        _drop_online(steps, job)    # Michi-YT: its clips and pictures are made: the video goes now
+                        _drop_online(steps, job, ledger)    # Michi-YT: its clips and pictures are made: the video goes now
                         _drop_browser(steps, job)   # Netflix / Disney+: Ukai's clips too (`connect.browser`)
                         step = "filling"
                     break
@@ -1699,10 +1740,17 @@ def _line_up(steps, ledger, lang, job, book):
     """Michi-AB Stage B: a book's part whose EPUB Hon paired with its audiobook, lined up first (`steps.line_up`) -> the
     line-up its words are cut from ({key, grade, files}), or None (no audiobook, nothing to line up, given up: mined as
     the book). Raises Wait while it lines up (LINING_UP…, looked at again), and for the speech model's one question
-    (SPEECH_NEED: recorded once for the language, the book held by it). AB-Q4's plain line recorded once a book."""
+    (SPEECH_NEED: recorded once for the language, the book held by it). AB-Q4's plain line recorded once a book.
+    BOOK-LINE: a swap's one card (⇄, *Add now*) never waits here nor asks: the line-up as it stands (`steps.lined_up`,
+    read only), else the book's card now — once the book is lined up, Card sound gives it the narrator (PROVISIONAL)."""
     line_up = getattr(steps, "line_up", None)
     if line_up is None or not book or not book[1]:
         return None
+    if job.get("kind") == SWAP:
+        from app.connect import anki_miner
+        look = getattr(steps, "lined_up", None)
+        got = look(lang, book[1]) if look is not None and anki_miner.mines_now("audio") else None
+        return (got or {}).get("lineup") or None
     try:
         got = line_up(lang, job, book[1])
     except Wait as w:
@@ -1733,10 +1781,11 @@ def _line_up(steps, ledger, lang, job, book):
     return got.get("lineup") or None
 
 
-def _queue_sound(ledger, lang, ids):
-    """AUDIO-FILL: a part's new cards noted for Card sound's automatic pass (`card_sound.queue_new`; never raises)."""
+def _queue_sound(ledger, lang, ids, rewritten=()):
+    """AUDIO-FILL: a part's new cards noted for Card sound's automatic pass (`card_sound.queue_new`; never raises);
+    `rewritten`: those a swap rewrote in place (VOICE-CHECK: one it left silent gets the voice before its day)."""
     from app.connect import card_sound
-    card_sound.queue_new(ledger, lang, ids)
+    card_sound.queue_new(ledger, lang, ids, rewritten)
 
 
 def _card_sound(steps, ledger, lang, parked, tried=()):
@@ -2019,21 +2068,22 @@ def _pick(steps, ledger, lang, job, record=True):
         skipped = ledger.skipped_words(lang, got["anki_miner"])       # Michi-RM3: *Skip this word*, any part
         declined |= skipped
     words = [w for w in got.get("words") or [] if (w.get("word"), w.get("reading")) not in declined]
+    words, asked = _chosen_lines(ledger, lang, job, words)
     seen = _VideosOnce(steps)       # DSA-CONNECT (G6): each other episode's video looked up once in this step
     with _reads_once(steps):        # DSA-CONNECT 2: and its pairing and row read once, in one open
         words, best = _best(seen, ledger, lang, job, words, got.get("file")) if book is None else (words, [])
         words, sources = _borrow(seen, lang, job, words)
     # SPOILER-FALLBACK: a word the other episode gave no line has only its own, past what you've watched: it waits
-    best += [{"word": w["word"], "reading": w["reading"], "waits": True} for w in words if w.get(UNWATCHED)]
+    best += asked + [{"word": w["word"], "reading": w["reading"], "waits": True} for w in words if w.get(UNWATCHED)]
     words = [w for w in words if not w.get(UNWATCHED)]
     # CONNECT-IPLUS1: every card i+1 — a word whose line (wherever Best cut it) still holds another new word is never
     # sent: it waits for an easier sentence, said in *left out* (PROVISIONAL). A Swap is the learner's press on one
     # card, its line the learner's or Swap's own choice (`swap.choose_line`: an i+1 line when it finds one): never refused here
     if job.get("kind") != SWAP:
         from app.connect.ledger import LEFT_NOT_I1
-        best += [{"word": w["word"], "reading": w["reading"], "waits": True, "why": LEFT_NOT_I1}
-                 for w in words if not_i1(w)]
-        words = [w for w in words if not not_i1(w)]
+        words, held_back = _gate(words)
+        best += [{"word": w["word"], "reading": w["reading"], "waits": True, "why": LEFT_NOT_I1, **_needs(w)}
+                 for w in held_back]
     if any(w.get("waits") for w in best):
         # (s6: picked again after a batch — a word this job made already has its card: it waits for nothing)
         made = {(o["word"], o["reading"]) for o in ledger.outcomes(jid) if o["outcome"] == "made"}
@@ -2091,6 +2141,52 @@ def _pick(steps, ledger, lang, job, record=True):
         return None
     ledger.set_state(jid, "fit-check", picked=picked)
     return picked
+
+
+def _chosen_lines(ledger, lang, job, words):
+    """ASK-MOVE-2: the words of a pick the learner chose a sentence for on the journey (`swap.take_chosen`): each is an
+    ask of its own from exactly that sentence, made after this job, so it leaves this one -> (the words kept, [{word,
+    reading, item_id, text, why}] moved, as `_best`'s). A ledger busy now: the job waits, never a card from another line."""
+    if job.get("kind") == SWAP or not words:
+        return words, []
+    from app.connect import swap
+    from app.connect.ledger import LEFT_CHOSEN, NEEDS_NO_ASK
+    try:
+        swap.ensure(ledger)
+        out = swap.take_chosen(ledger, lang, [(w["word"], w["reading"]) for w in words])
+    except sqlite3.OperationalError:
+        raise Wait(LIBRARY_BUSY) from None
+    return ([w for w in words if (w["word"], w["reading"]) not in out],
+            [{"word": word, "reading": reading, "item_id": item, "text": "", "why": LEFT_CHOSEN,
+              "needs": [NEEDS_NO_ASK]}
+             for (word, reading), item in out.items()])
+
+
+def _chosen_since_pick(ledger, lang, job, picked, todo):
+    """ASK-MOVE-2: a sentence chosen (or asked for) since this job's pick — its timing check, or the batch before, can take
+    minutes — is the one its card is made from: the word, never sent yet, leaves the job as at the pick (`_chosen_lines`),
+    and the words that lean on its card wait with it (PRESTUDY-MINE's `_gate`) -> the words still to send."""
+    from app.connect.ledger import LEFT_NOT_I1
+    open_ = [w for w in todo if _outcome(ledger, job["id"], w) in (None, "not_attempted")]
+    _kept, asked = _chosen_lines(ledger, lang, job, open_)
+    if not asked:
+        return todo
+    gone, back = {(w["word"], w["reading"]) for w in asked}, []
+    while True:
+        lost = [w for w in open_ if (w["word"], w["reading"]) not in gone and any(tuple(k) in gone for k in
+                                                                                  w.get("leans") or ())]
+        if not lost:
+            break
+        back += lost
+        gone |= {(w["word"], w["reading"]) for w in lost}
+    picked["words"][:] = [w for w in picked["words"] if (w["word"], w["reading"]) not in gone]    # (`_mine`'s own list)
+    _own_lines(picked, lambda w: False)     # (an episode only they were cut from leaves its `sources`)
+    picked.setdefault("elsewhere", []).extend(asked)
+    picked.setdefault("left", []).extend(
+        [{k: w[k] for k in ("word", "reading", "why", "needs")} for w in asked]
+        + [{"word": w["word"], "reading": w["reading"], "why": LEFT_NOT_I1, **_needs(w)} for w in back])
+    ledger.set_state(job["id"], ledger.job_by_id(job["id"])["state"], picked=picked)
+    return [w for w in todo if (w["word"], w["reading"]) not in gone]
 
 
 STORE_READS = "store reads"     # DSA-CONNECT 2: the pick context's (made words, plan), the job's own pick's
@@ -2283,6 +2379,28 @@ def not_i1(word):
         return False
 
 
+def _gate(words):
+    """PRESTUDY-MINE -> (the words sent, those that wait): a word goes when its card is i+1 (`not_i1`) and every word
+    of this pick it counts on (`leans`: learned from its own card first) goes too — one turned down in an earlier job,
+    moved or waiting takes back the words that lean on it. (One Anki Miner turns down for the first time in this very
+    batch doesn't: its answer comes with their cards.)"""
+    go = [w for w in words if not not_i1(w)]
+    while True:
+        sent = {(w["word"], w["reading"]) for w in go}
+        kept = [w for w in go if all(tuple(k) in sent for k in w.get("leans") or ())]
+        if len(kept) == len(go):
+            break
+        go = kept
+    ids = {id(w) for w in go}
+    return go, [w for w in words if id(w) not in ids]
+
+
+def _needs(word):
+    """What a waiting word waits for, as its pick said it (`pick`'s `needs`, kept in its `left` entry for
+    `level.relook`); {} for one whose pick didn't say (an older Surasura's): it gets the one look those get."""
+    return {"needs": word["needs"]} if "needs" in word else {}
+
+
 def _front(word):
     """The form a picked word's card is named by (its first name sent: `pick.card_front`), its word without one."""
     return (word.get("sent") or [word["word"]])[0]
@@ -2304,7 +2422,8 @@ def _own_lines(picked, which, unwatched=lambda w: False):
         if unwatched(w):
             picked.setdefault("left", []).append({"word": w["word"], "reading": w["reading"], "why": LEFT_WAITS})
         elif not_i1(w["own"]):      # CONNECT-IPLUS1: its own line holds another new word: it waits, never goes back
-            picked.setdefault("left", []).append({"word": w["word"], "reading": w["reading"], "why": LEFT_NOT_I1})
+            picked.setdefault("left", []).append({"word": w["word"], "reading": w["reading"], "why": LEFT_NOT_I1,
+                                                  **_needs(w["own"])})
         else:
             kept.append(w["own"])
     words[:] = kept
@@ -2441,9 +2560,10 @@ def _left_out(got, declined, outcomes, skipped, elsewhere=()):
             out.append({"word": key[0], "reading": key[1], "why": LEFT_WHY.get(outcome, LEFT_OTHER)})
     for w in got.get("not_offered") or ():
         if isinstance(w, dict) and w.get("reason") not in CARDED_REASONS and w.get("why"):
-            out.append({"word": w.get("word"), "reading": w.get("reading"), "why": w["why"]})
+            out.append({"word": w.get("word"), "reading": w.get("reading"), "why": w["why"], **_needs(w)})
     out.extend({"word": w["word"], "reading": w["reading"],
-                "why": w.get("why") or (LEFT_WAITS if w.get("waits") else LEFT_ELSEWHERE)} for w in elsewhere)
+                "why": w.get("why") or (LEFT_WAITS if w.get("waits") else LEFT_ELSEWHERE),
+                **_needs(w)} for w in elsewhere)
     return out
 
 
@@ -2507,14 +2627,57 @@ def _looks_again(ledger, job, parked):
     return now.get("state") == "waiting" and job["id"] not in parked and now.get("reason") != STOPPED_BY_YOU
 
 
-def _drop_online(steps, job):
-    """Michi-YT: the job's downloaded video gone (none: nothing done) — never a reason for the job to fail."""
+def _waits_with_video(steps, ledger, job, parked):
+    """ONLINE-LINE: `_looks_again`, for a job whose own video came down in this run: one that waits before any download
+    (the cap, a hold) needs none of its title's kept."""
+    fetched = getattr(steps, "_fetched", None)
+    return (fetched is None or str(job["id"]) in fetched) and _looks_again(ledger, job, parked)
+
+
+def _wanted_online(steps, ledger, job, parked=(), tried=(), only_asked=False):
+    """ONLINE-LINE: does something else of the same title need its video in this run — a line of it pressed and not a job
+    yet, or another open job of the item (its own beside a press's, PRESS-POWER) this pass still comes to, or that waits
+    with it? One parked, stopped, held on battery or `tried` and waiting without it lets it go: it downloads it again."""
+    from app.connect import swap
+    try:
+        lang, item = job["language"], job["item_id"]
+        for j in _open_jobs(ledger, lang, parked):
+            if j["item_id"] == item and j["id"] != job["id"] and (
+                    _waits_with_video(steps, ledger, j, parked) if j["id"] in tried else
+                    not only_asked or j.get("asked_at")):
+                return True
+        swap.ensure(ledger)
+        return any((swap._parse_line_id(r["line_id"]) or (None,))[0] == item for r in swap._rows(
+            ledger, "language = ? AND state = ?", (lang, swap.ASKED)))
+    except Exception:
+        log.info("Connect couldn't look for a title's other jobs: its video goes", exc_info=True)
+        return False
+
+
+def _drop_online(steps, job, ledger=None, parked=(), tried=(), only_asked=False):
+    """Michi-YT: the job's downloaded video gone (none: nothing done) — never a reason for the job to fail. Kept while
+    another job of the title needs it in this run (`_wanted_online`: one fetch a title)."""
+    if ledger is not None and getattr(steps, "_fetched_item", None) and _wanted_online(
+            steps, ledger, job, parked, tried, only_asked):
+        return
     drop = getattr(steps, "drop_online", None)
     if drop is not None:
         try:
             drop(job)
         except Exception:
             log.exception("Connect couldn't remove job %s's downloaded video", job.get("id"))
+
+
+def _online_pass_over(steps, ledger, lang, parked):
+    """ONLINE-LINE: a language's pass ended: a video kept for a job it never came to (battery, a Generate first) goes;
+    one a job waits with stays for the next look (`_looks_again`)."""
+    for (language, item), (_got, _source, first) in list((getattr(steps, "_fetched_item", None) or {}).items()):
+        try:                                # vet: ok — a title a turn, the one or two whose video is still here
+            if language == lang and not any(j["item_id"] == item and _waits_with_video(steps, ledger, j, parked)
+                                            for j in ledger.open_jobs(lang)):
+                _drop_online(steps, {"id": first, "item_id": item, "language": lang})
+        except sqlite3.Error:
+            log.info("Connect couldn't look for a title's jobs: its video goes at the run's end", exc_info=True)
 
 
 def _drop_browser(steps, job):
@@ -2843,6 +3006,7 @@ def _mine(steps, ledger, lang, job, record=True):
         batches = _read_back(steps, ledger, lang, job, picked)
         todo = [w for w in words if _outcome(ledger, jid, w) in UNSETTLED]
         todo = _carded_since_pick(steps, ledger, lang, job, todo)     # SWAP-KEEP dup-b: never a second card
+        todo = _chosen_since_pick(ledger, lang, job, picked, todo)    # ASK-MOVE-2: never another line than the one chosen
         if not todo:
             break
         if picked.get("online") and not _on_disk(picked.get("video") or ""):
@@ -2884,6 +3048,7 @@ def _mine(steps, ledger, lang, job, record=True):
         began = _clock()
         try:
             got = _mine_batch(steps, ledger, lang, job, picked, todo, attempt)
+            _beside_suspended(steps, ledger, lang, job, picked, todo, attempt, got)
             # Haya-LD: each batch's length in the log (a startup's timeline had Connect's start and nothing after)
             log.info("Connect: job %s batch %s: %d words in %.1f s, %d made", jid, attempt, len(todo),
                      _clock() - began, sum(o.get("outcome") == "made" for o in got.get("outcomes") or ()))
@@ -3254,6 +3419,37 @@ def _browser_clips(steps, ledger, lang, job, picked, record=True):
         raise _Finished("skipped")
     ledger.set_state(jid, "mining", picked=picked)
     return picked
+
+
+def _beside_suspended(steps, ledger, lang, job, picked, todo, attempt, got):
+    """PRESS-POWER: a word Anki Miner refused as a `duplicate` only because of a card the learner put away (suspended, no
+    flag: a bad sentence, `swap.put_away`) gets its new card beside that one, which stays as it is — `got`'s outcome for
+    it turned `made`. Never beside a card in reviews, nor on the put-away card's own line (`Steps.suspended_twin`).
+    A word cut from another episode, or from a clip of Ukai's, stays refused. A wait (you review, Anki closed) leaves
+    the word unsettled: the batch is recorded, then it waits (`then`)."""
+    twin = getattr(steps, "suspended_twin", None)
+    if twin is None or got.get("stopped") or got.get("paused") or picked.get("clips"):
+        return
+    rows = {(o["word"], o["reading"]): o for o in got["outcomes"]}
+    refused = [w for w in todo if _row(got, w) == "duplicate" and w.get("from") is None]
+    for n, word in enumerate(refused):
+        row, old = rows[(word["word"], word["reading"])], None
+        try:
+            old = twin(lang, word, row)
+            done = steps.swap_new_card(lang, job, _part_read(steps, lang, job, picked), [word], f"{attempt}-s{n + 1}",
+                                       ledger, {"old_note": old}) if old is not None else None
+        except Wait as w:
+            for later in refused[n:]:           # this one and those not looked at yet: `duplicate` would settle them
+                rows[(later["word"], later["reading"])]["outcome"] = "not_attempted"
+            if old is not None:                 # its card may be in Anki, the answer lost: found by the job's tag first
+                row["outcome"] = "uncertain"
+            got["then"] = got.get("then") or w
+            return
+        except (Needs, Skip):
+            return                              # an Anki Miner with no `render`: refused, as before
+        if done is not None and not done.get("doubt"):
+            got["outcomes"] = _merge(got["outcomes"], done["outcomes"], ("duplicate",))
+            log.info("Connect: job %s: a new card beside note %s, which you suspended", job["id"], old)
 
 
 def _mine_batch(steps, ledger, lang, job, picked, todo, attempt):
@@ -3783,7 +3979,7 @@ def _fill(steps, ledger, lang, job):
     if not ids:
         ledger.set_state(jid, "ordering")
         return
-    _queue_sound(ledger, lang, ids)                   # AUDIO-FILL: Card sound's automatic pass looks at them
+    _queue_sound(ledger, lang, ids, _rewritten(ledger, job))     # AUDIO-FILL: Card sound's automatic pass looks at them
     if _circle_paused(steps, "junban"):     # Kantan-G: 順 paused — its cards made, Backfill and the re-order wait
         raise Wait(JUNBAN_PAUSED, look=False, resume="filling")
     wait = _blocked(steps, lang, "filling", asked=bool(job.get("asked_at")))
@@ -4330,6 +4526,11 @@ class Steps:
         kept = getattr(self, "_fetched", {}).get(str(job["id"]))
         if kept and all(_on_disk(p) for p in kept):
             return kept
+        # ONLINE-LINE: one fetch a title — the video another job of it brought down in this run (`_drop_online`)
+        got, source, first = getattr(self, "_fetched_item", {}).get((lang, job["item_id"])) or ((), None, None)
+        if got and all(_on_disk(p) for p in got):
+            self._keep_fetched(lang, job, got, source, first)
+            return got
         if web.get("site") in online.BROWSER_SITES:     # never fetched (DRM): its words picked from its own cues
             with _held():
                 with self._open(lang) as store:
@@ -4425,9 +4626,16 @@ class Steps:
         if heard:
             got = (got[0], heard) if os.path.isfile(heard) else got     # (gone with a drop meanwhile: its captions)
             source = online.HEARD_TEXT if got[1] == heard else online.CAPTIONS
-        self._fetched = dict(getattr(self, "_fetched", {}), **{str(job["id"]): got})
-        self.fetched_with = dict(getattr(self, "fetched_with", {}), **{str(job["id"]): source})
+        self._keep_fetched(lang, job, got, source)
         return got
+
+    def _keep_fetched(self, lang, job, got, source, first=None):
+        """The video `got` kept for the job, and for the title's other jobs of this run (ONLINE-LINE). `first`: the job
+        that fetched it (its folder: `drop_online`), this one by default."""
+        jid = str(job["id"])
+        self._fetched = dict(getattr(self, "_fetched", {}), **{jid: got})
+        self._fetched_item = {**getattr(self, "_fetched_item", {}), (lang, job["item_id"]): (got, source, first or job["id"])}
+        self.fetched_with = dict(getattr(self, "fetched_with", {}), **{jid: source})
 
     def _download_bilibili(self, lang, job, web, on_progress, own):
         """BILIBILI s2 (Plan B, the lead 2026-12-08): a bilibili.com title's video and its subtitle, by the YouTube
@@ -4473,8 +4681,7 @@ class Steps:
                 self._online_trouble = {**getattr(self, "_online_trouble", {}), key: t.say}
                 raise Needs(online.KIND, t.say, standing=True) from None
             raise own(t.say) from None
-        self._fetched = dict(getattr(self, "_fetched", {}), **{str(job["id"]): got})
-        self.fetched_with = dict(getattr(self, "fetched_with", {}), **{str(job["id"]): online.SITE_CAPTIONS})
+        self._keep_fetched(lang, job, got, online.SITE_CAPTIONS)
         return got
 
     def _subtitle_source(self, lang, web, miner, profile, job_id):
@@ -4508,11 +4715,16 @@ class Steps:
         """Michi-YT: the job's downloaded video gone (`online.drop`), and forgotten."""
         from app.connect import online
         getattr(self, "_fetched", {}).pop(str(job["id"]), None)
+        shared = getattr(self, "_fetched_item", {}).pop((job.get("language"), job["item_id"]), None)
+        if shared is not None:              # ONLINE-LINE: every job of the title had it, in the folder of the one that fetched it
+            self._fetched = {k: got for k, got in self._fetched.items() if got != shared[0]}
+            if str(shared[2]) != str(job["id"]):
+                online.drop(shared[2])
         online.drop(job["id"])
 
     def sweep_online(self):
         from app.connect import online
-        self._fetched = {}
+        self._fetched, self._fetched_item = {}, {}
         online.sweep()
 
     def audio(self, lang, job):
@@ -5505,8 +5717,14 @@ class Steps:
             raise Needs("no-subtitle", "An episode's subtitle isn't in Surasura's library any more.")
         if not borrow:
             self._pick_context = {}
+        part = None
+        if reading is not None and str(reading).lower().endswith(".epub"):     # CARD-SENT: a part's own documents
+            from app.connect import reading as reading_file
+            part = (reading_file.chapter(self.pairing(lang, job)) or {}).get("hrefs")
         ns = SimpleNamespace(lang=lang, file=subtitle, video=video, reading=reading, words=None, job=str(job["id"]),
+                             part=part,
                              waiting=waiting,       # PRESTUDY-NEW: held while *Mine only … pre-studied* holds the job
+                             own_captions=given is not None and str(job["id"]) in getattr(self, "_fetched", {}),   # ONLINE-LINE
                              wait=WAIT_S, made=made, listed=got.listed if got is not None else None,
                              held=self._anki_miner_held(lang),
                              unsure=self.unsure(job, subtitle) if reading is None else [],   # Tsu-U
@@ -5862,8 +6080,9 @@ class Steps:
                     "line": LINE_UP_FAILED.format(title=ab["title"], why=why)}
         if lineup.other_running(key):
             raise _lining(LINING_UP_AFTER, key)
-        if self.on_battery() and not asked:
-            raise Wait(LINING_UP_BATTERY)       # hours of listening: never on battery unless you asked for it
+        if self.on_battery() and (not asked or job.get("kind") == SWAP):
+            raise Wait(LINING_UP_BATTERY)       # hours of listening: never on battery unless you asked for it — a
+            #                                     press for one card (PRESS-POWER) is no ask for that
         found = self._miner_profile(lang, job)
         if found is None:
             return None
@@ -6153,12 +6372,10 @@ class Steps:
             from app.connect import lineup
             # LONGSENT-FIX (C2): a word whose sentence is within *Never longer than* but whose spoken unit runs past
             # it goes as the book (Anki Miner cuts it to the sentence; no sentence audio)
-            groups, rest = lineup.split(words, lined, cap=verbs._sentence_length(self._settings(lang))[2])
             # RR-48HWFH: each file's words with a copy of its subtitle holding only their lines (Anki Miner parses the
             # whole subtitle it is handed: a one-file audiobook's is the whole book's), one folder a file
-            lines = os.path.join(self.run_dir(job), "lines")
-            groups = {(video, lineup.lines_only(srt, ws, os.path.join(lines, str(n)))): ws
-                      for n, ((video, srt), ws) in enumerate(groups.items(), 1)}
+            groups, rest = lineup.cut(words, lined, os.path.join(self.run_dir(job), "lines"),
+                                      cap=verbs._sentence_length(self._settings(lang))[2])
         runs = [dict(picked, video=video, subtitle=srt, reading=None, offset=0.0, _words=ws)
                 for (video, srt), ws in groups.items()]
         if rest:
@@ -6255,14 +6472,14 @@ class Steps:
         lined = picked.get("lineup") if picked.get("reading") else None
         if lined:
             # SWAP-BOOK: a book lined up with its audiobook — its word placed there is cut from the audio, as `mine`
-            # cuts it (`lineup.split`, its file's lines alone); not placed, it renders on the book's line
+            # cuts it (`lineup.cut`, its file's lines alone); not placed, it renders on the book's line
             from app.cli import verbs
             from app.connect import lineup
-            groups, _rest = lineup.split(words, lined, cap=verbs._sentence_length(self._settings(lang))[2])
+            groups, _rest = lineup.cut(words, lined, os.path.join(run_dir, "lines"),
+                                       cap=verbs._sentence_length(self._settings(lang))[2])
             if groups:
                 (audio, srt), words = next(iter(groups.items()))
-                picked = dict(picked, reading=None, video=audio, offset=0.0,
-                              subtitle=lineup.lines_only(srt, words, os.path.join(run_dir, "lines", "1")))
+                picked = dict(picked, reading=None, video=audio, offset=0.0, subtitle=srt)
         try:
             got = anki_miner.render_line(miner, lang, _tag(job), picked.get("video"), picked.get("subtitle"), words,
                                          mapping, self.loaded.get("connect_anki_miner_profile") or "Surasura", run_dir,
@@ -6335,6 +6552,32 @@ class Steps:
         outcome = dict(_unsure(word), outcome="made", note_id=int(said), mined_form=word["word"])
         return {"outcomes": [outcome], "app": None, "doubt": False, "deck": getattr(mapping, "deck", None),
                 "in_place": True}
+
+    def suspended_twin(self, lang, word, row):
+        """PRESS-POWER: the note that made Anki Miner call `word` a duplicate (`row`: its outcome, the names it was sent
+        by), when every note holding it is one the learner put away (`swap.put_away`) -> the newest one's id; None when
+        any of them is in reviews, flagged or Surasura's own suspend, when one holds this very line, or none is found."""
+        from app import anki_connect
+        from app.connect import sentences, swap
+        mapping = getattr(self, "_mapping", None)
+        names = sorted({n for n in (word["word"], word.get("orth"), row.get("mined_form"), *(row.get("statuses") or ()))
+                        if n})
+        if mapping is None or not mapping.word:
+            return None
+        esc = anki_connect.escape_query
+        anki = swap.AnkiSwap(self.url)
+        try:
+            ids = anki.find_notes(f'"note:{esc(mapping.note_type)}" (' + " OR ".join(
+                f'"{esc(mapping.word)}:{esc(n)}"' for n in names) + ")")
+            infos = [n for n in (anki.notes(ids) if ids else ()) or () if isinstance(n, dict) and n.get("noteId")]
+            if not infos or len(infos) < len(ids) or not all(swap.put_away(anki, info, self.loaded) for info in infos):
+                return None
+        except anki_connect.AnkiError as e:
+            raise _anki_wait(self.url, "mining", e) from None
+        lines = [s for s in map(swap._sentence_of, infos) if s]
+        if lines and sentences.same_line(word.get("line_text") or "", lines):
+            return None
+        return max(int(info["noteId"]) for info in infos)
 
     def swap_new_card(self, lang, job, picked, words, attempt, ledger, row):
         """AM-FIX: a simple swap's new card whose old card is of the note type Connect's cards are made in — Anki Miner's

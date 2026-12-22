@@ -52,6 +52,9 @@ Item = namedtuple("Item", Item._fields + ("waits",), defaults=tuple(Item._field_
 # one (an open row's pill ends at the ▶ before it: the whole line is ~316 px at 100 %, its room ~184)
 Item = namedtuple("Item", Item._fields + ("listening", "listening_pill"),
                   defaults=tuple(Item._field_defaults.values()) + (None, None))
+# `pressed` (MINED-BY-PRESS): how many cards were made one by one from an episode never mined itself (`status._pressed`),
+# else None — on whatever item it has, or on one of kind PRESSED (its only news)
+Item = namedtuple("Item", Item._fields + ("pressed",), defaults=tuple(Item._field_defaults.values()) + (None,))
 # The words (PROVISIONAL): the minutes counted from the runner's saved start (`status._progress`'s `listening_at`),
 # only on the hover and the bottom line. The pill (Sonic, 12-10: just the swap icon): ⇄ the app's swap mark
 # (`loop_swap_flag`) — no ear, no minutes, never 🎧 (an audiobook's, `rows.HEADPHONES`); a plain job's pill one word
@@ -85,8 +88,11 @@ TOPPED = "top-up-press"     # a NOTHING item's `source`: a *Mine the new words* 
 # from what you've watched (`status`'s `waits`) — its row says how many (`view_rows`); the strip and *Needs you* pass it
 # by: Connect makes them by itself once their episode's lines are let in (`level.unwait`)
 WAITS = "waits"
+# MINED-BY-PRESS: an item with no other news that holds cards made one by one (⇄, *Add now*) and was never mined itself:
+# its row and stone read as not mined (`stone_plan.not_mined`); the strip and *Needs you* pass it by
+PRESSED = "pressed"
 KINDS = (MINING, WAITING, ANKI, ANKI_WAIT, NO_VIDEO, NOT_TIMED, HELD, SKIPPED, BATTERY, ASKED, LINING_UP, FAILED,
-         NOTHING, WAITS)
+         NOTHING, WAITS, PRESSED)
 # A7N-3 (Sonic 2026-10-30): Connect's needs that are faults, nothing to decide — its own Generate failed. Red, never
 # amber: ス says it as a Generate you start does (the window, `shell._connect_fault`); its card stays on *Needs you*,
 # and an episode it holds is a plain wait (never HELD)
@@ -108,6 +114,7 @@ WORDS = {
     FAILED: "Anki Miner stopped before its cards were made",
     NOTHING: "Nothing new to mine",
     WAITS: "Its words wait for a sentence from what you've watched",
+    PRESSED: "Not mined yet",
 }
 # *Mine anyway* on a pairing hato placed by its name only (`verdict: untimed`, 09-hato-layer v2 §1.2; hato's
 # wrong-episode finding): the warning W3.2's *Needs you* entry carries (row 4.1.9)
@@ -146,10 +153,11 @@ def build(record, language, now=None):
     need_says = {n.get("say") for n in rec.get("needs") or () if n.get("say") and n.get("kind") not in FAULT_KINDS}
     skipped = set(rec.get("skipped") or ())
     items, mining = {}, set()
-    for job in rec.get("jobs") or ():
+    for job in sorted(rec.get("jobs") or (), key=lambda j: j.get("state") not in book.IN_FLIGHT):
         item_id = job.get("item")
         if item_id is None or item_id in items:
-            continue                        # one stone an item: its first open job (the record's order)
+            continue                        # one stone an item: the job under way (PRESS-POWER: a press's goes before
+            #                                 the episode's own), else its first open one (the record's order)
         reason = job.get("reason") or ""
         if job.get("state") in book.IN_FLIGHT and running:
             kind = MINING
@@ -209,6 +217,9 @@ def build(record, language, now=None):
         if item_id is None or item_id in items:
             continue
         items[item_id] = Item(kind=WAITS, words=WORDS[WAITS], tip=WORDS[WAITS], job=None, made=0, total=0, waits=n)
+    for item_id, n in rec.get("pressed") or ():  # MINED-BY-PRESS: on the item's own news, else its only one
+        items[item_id] = (items.get(item_id) or Item(kind=PRESSED, words=WORDS[PRESSED], tip=WORDS[PRESSED], job=None,
+                                                     made=0, total=0))._replace(pressed=n)
     return Feed(on=True, mining=frozenset(mining), items=items, line=rec.get("line"), state=rec.get("state"),
                 unseen=rec.get("unseen") or 0, updating=bool(rec.get("updating")),
                 miner=miner_of((record or {}).get("stamp")))
@@ -265,12 +276,13 @@ def with_asks(feed, asked):
         return feed
     from app.connect import runner
     new = [i for i in dict.fromkeys(asked or ()) if i is not None
-           and (i not in feed.items or feed.items[i].tip == runner.STOPPED_BY_YOU)]   # *Mine now* on a stopped one
+           and (i not in feed.items or feed.items[i].kind == PRESSED or feed.items[i].tip == runner.STOPPED_BY_YOU)]   # *Mine now* on a stopped one
     if not new:
         return feed
     items = dict(feed.items)
     for item_id in new:
-        items[item_id] = Item(kind=ASKED, words=WORDS[ASKED], tip=WORDS[ASKED], job=None, made=0, total=0)
+        items[item_id] = Item(kind=ASKED, words=WORDS[ASKED], tip=WORDS[ASKED], job=None, made=0, total=0,
+                              pressed=getattr(feed.items.get(item_id), "pressed", None))
     return feed._replace(items=items)
 
 

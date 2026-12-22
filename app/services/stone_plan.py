@@ -114,18 +114,30 @@ def tiers(a, b):
     return out
 
 
+def not_mined(cards, pressed, mined_at=None):
+    """MINED-BY-PRESS: does an episode's every card (`cards` of them) come from a press (⇄, *Add now*) or one Best sentence,
+    never its own mining? `pressed`: how many were made so (`feed.Item.pressed`, `status.stones`), None or 0 when it was
+    mined; `mined_at`: the store's receipt. Then it isn't mined: it waits, or is *Mine*, as one with no card."""
+    return not mined_at and 0 < cards <= (pressed or 0)
+
+
+def in_anki(ep):
+    """Is the file mined, its cards in Anki? The one test every row, stone, count and button asks (`Episode.by_press`)."""
+    return ep.cards > 0 and not getattr(ep, "by_press", False)
+
+
 def nothing_new(ep):
     """Kura-NT: was the file mined with nothing new to make (its status *Nothing new to mine*)?"""
     return not ep.cards > 0 and getattr(getattr(ep, "status", None), "kind", None) == "nothing"
 
 
 def _looks_mined(ep):
-    return ep.cards > 0 or (NOTHING_LOOKS_MINED and nothing_new(ep))
+    return in_anki(ep) or (NOTHING_LOOKS_MINED and nothing_new(ep))
 
 
 def tip_state(ep):
     """A stone's state as its tip says it (`app/qt/strings.ROWS_STONE_STATE`'s key): cut · raw · nothing · rock."""
-    return "cut" if ep.watched else "raw" if ep.cards > 0 else "nothing" if nothing_new(ep) else "rock"
+    return "cut" if ep.watched else "raw" if in_anki(ep) else "nothing" if nothing_new(ep) else "rock"
 
 
 def state_of(ep):
@@ -167,17 +179,17 @@ def plan(episodes, next_index=None, media=None, key="", mix=False):
     n = len(eps)
     gem = gem_of(media, mix)
     watched = sum(1 for e in eps if e.watched)
-    in_anki = sum(1 for e in eps if e.cards > 0)
+    carded = sum(1 for e in eps if in_anki(e))
     first = next((i for i, e in enumerate(eps) if not e.watched), None)
     at = first if next_index is None else max(0, min(n - 1, next_index))
     nxt = at if at is not None and n and not eps[at].watched else None
     if n == 0:
         return Plan(gem, (), 0, 0, 0, None, (0, 0), False)
     if n == 1:
-        return Plan(gem, (_stone(eps[0], 0, key, nxt == 0),), 1, watched, in_anki, nxt, (0, 1), True)
+        return Plan(gem, (_stone(eps[0], 0, key, nxt == 0),), 1, watched, carded, nxt, (0, 1), True)
     if first is None and n % BLOCK == 0:                 # finished, its last twelve whole: its tiers only
         items = tuple(Tier(s, t, variant(key, "t", s), _pre(eps[s:s + t])) for s, t in tiers(0, n))
-        return Plan(gem, items, n, watched, in_anki, None, (n, n), False)
+        return Plan(gem, items, n, watched, carded, None, (n, n), False)
     if at is None:
         at = n - 1
     s0 = at // BLOCK * BLOCK
@@ -192,7 +204,7 @@ def plan(episodes, next_index=None, media=None, key="", mix=False):
         cut_points = 0 if not c else 3 if fc > 2 / 3 else 2 if fc > 1 / 3 else 1
         step = 0 if not m else 3 if m == len(rest) else 1 if m * 2 <= len(rest) else 2
         items.append(Ore(s1, len(rest), m, c, cut_points, step, variant(key, "o", s1), _pre(rest)))
-    return Plan(gem, tuple(items), n, watched, in_anki, nxt, (s0, s1), False)
+    return Plan(gem, tuple(items), n, watched, carded, nxt, (s0, s1), False)
 
 
 def plan_of(row):

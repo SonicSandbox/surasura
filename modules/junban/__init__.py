@@ -149,6 +149,9 @@ SETTINGS_DEFAULTS = {
     "junban_backfill_cards": "all",        # "all" (but new cards whose word you know) | "new"
     "junban_backfill_replace": False,      # overwrite a filled field (saved first; Restore)
     "junban_backfill_fills": ["patterns"],     # the fills ticked — a container: copy, never mutate
+    # アクセント: "word" (the card's own word) or "sentence" (every word of its sentence in its pitch colour — spans
+    # added to the sentence's furigana field, `sentence_pitch`; goes with アクセント in the fills ticked)
+    "junban_sentence_pitch": "word",
     # {fill: {note type: field}}; a note type missing here maps by name (Patterns / パターン), and
     # "" means "don't fill it". A container again: assign a fresh dict (spec §13 #12).
     "junban_backfill_fields": {},

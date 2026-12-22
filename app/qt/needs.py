@@ -802,6 +802,28 @@ def _default_asks(opener):
                 pass
 
 
+def _default_found(opener, connect, view):
+    """SUBS-ASK-2, what a folder's look settled that neither Connect's record nor the view says yet -> (the record less
+    the waits whose video it found: `service.less_found`; the gone files that are back: `service.back_here`), through a
+    store handle of this worker's own; as they are when it can't be asked."""
+    gone = view.mode == "store" and any(e.missing for r in view.rows for e in r.episodes)
+    if not (gone or service.video_waits(connect)) or opener is None or not hasattr(opener, "handle"):
+        return connect, frozenset()
+    try:
+        store = opener.handle()
+        return (connect, frozenset()) if store is None else (
+            service.less_found(connect, store), service.back_here(view, store))
+    except Exception:
+        return connect, frozenset()
+    finally:
+        close = getattr(opener, "close", None)
+        if close is not None:
+            try:
+                close()
+            except Exception:
+                pass
+
+
 def _default_books(opener, item_id):
     """a5-2 *Find its book…*: the library's books, likeliest first for `item_id`'s audiobook (`Store.library_books`),
     through a store handle of this worker's own (closed after)."""
@@ -1011,6 +1033,7 @@ class NeedsYou(QObject):
         self._miner = None                       # Michi-U: the Anki Miner the last gather knew of (the feed's `miner`)
         self.gathers = 0                         # entries worked out (tests: N9)
         self.gone_folders = None                 # T6: the looks' gone rows (None: no look has said yet)
+        self._waited = False                     # SUBS-ASK-2: the last gather held what a folder's look may settle
         self._gone_judged = False                # ... and whether every folder was looked at (else no key is pruned)
         self._stopping = set()                   # T6: the gone folders whose *Stop reading it* was given (one each)
         self._asked = 0
@@ -1030,6 +1053,7 @@ class NeedsYou(QObject):
         # what the entries are read from, each on a worker (tests replace them)
         self.read_connect = service.read_connect
         self.read_asks = lambda: _default_asks(opener)
+        self.read_found = lambda connect, view: _default_found(opener, connect, view)
         self.read_books = lambda item_id: _default_books(opener, item_id)      # a5-2 (Hon)
         self.read_audiobooks = lambda item_id: _default_audiobooks(opener, item_id)   # Kura-AB2
         # Kura-AB5: a book's every part (a list row's whole-book Remove) and the book a new version may replace (New
@@ -1165,9 +1189,10 @@ class NeedsYou(QObject):
         miner, self._miner = self._miner, self._miner_now()
         if old is not None and old.mode == view.mode and old.loading == view.loading and miner == self._miner and \
                 getattr(old, "mine_line", None) == getattr(view, "mine_line", None):    # (ONB-4: a line moved)
-            if _same(old.rows, view.rows):
+            beside = _waits_moved(old, view)         # SUBS-ASK: the no-subtitles card reads the other tabs' rows too
+            if not beside and _same(old.rows, view.rows):
                 return                               # another tab's change: these entries can't have moved
-            if not self._running and _reads_same(old.rows, view.rows) and self._in_order(view.rows):
+            if not beside and not self._running and _reads_same(old.rows, view.rows) and self._in_order(view.rows):
                 return                               # C1: a reorder (a move's four views) — nothing they read moved
         self.refresh()
 
@@ -1240,11 +1265,16 @@ class NeedsYou(QObject):
         `standing.not_back` keeps the offline line's: no look is no evidence the folder is back)."""
         rows = tuple(dict(r, language=language or self.language) for r in rows or ())
         judged = bool(judged)
-        if rows == self.gone_folders and judged == self._gone_judged:
+        looked = self._waited and self._looked()
+        if rows == self.gone_folders and judged == self._gone_judged and not looked:
             return
         self.gone_folders, self._gone_judged = rows, judged
         self._stopping &= {r["id"] for r in rows}
         self.refresh()
+
+    def _looked(self):
+        looked = getattr(self.win, "folders_looked", None)
+        return looked is None or looked()
 
     def reveal_gone(self):
         """T6 (finding 4): the first gone folder's card scrolled into view — 届's press opens the page at it."""
@@ -1311,6 +1341,9 @@ class NeedsYou(QObject):
         emptied = self._emptied()
         gone_judged = gone_folders if self._gone_judged else None     # never pruned by a summary that judged none
         asking = frozenset(self._dw_asking)
+        wait = self._waited = not self._looked()                 # SUBS-ASK-2: a folder's look may settle it by itself
+        standing = frozenset(e.key for e in self.entries)        # ... (a card already here stays)
+        read_found = self.read_found
         waiting = self.backlog
         ai_waiting = self._ai_gathered = self.ai_waiting
         log_path = getattr(getattr(self.win.services, "controller", None), "log_path", None)
@@ -1338,13 +1371,15 @@ class NeedsYou(QObject):
             self.more_open = service.MORE_CARDS in offers and service.MORE_CARDS not in answered   # ONB-4 (a bool)
             move = _auto_move(lang, data_dir) if _auto_on(settings) else None   # AUTO-SAY: only while Automatic is on
             self._auto_at = (move or {}).get("at")
-            out = service.entries(view, failures, connect, service.read_seen(lang), roots, asks,
+            connect_now, back = read_found(connect, view)
+            out = service.entries(view, failures, connect_now, service.read_seen(lang), roots, asks,
                                   answered, offers=offers,
                                   cards_on=settings_manager.connect_on(settings),    # B2-8: the one rule
                                   miner_found=bool(find_miner(settings)),     # row 13: D1's line waits for it
                                   gone_folders=gone_folders or (),
                                   hidden=service.read_hidden(lang),           # alpha 4 D2: Not now, Stop asking
                                   settled=gone_judged is not None,            # K1: every folder had its look
+                                  wait=wait, standing=standing, back=back,
                                   emptied=emptied,                            # A5K-2: the folder emptied
                                   settings_folders=_settings_folders(settings, lang),     # a6: imported, not here
                                   backlog=service.backlog_offer(lang, settings),   # Michi-C: the backlog's shows
@@ -2341,10 +2376,10 @@ class NeedsYou(QObject):
         return tuple((entry.data or {}).get("keys") or ()) + (entry.key,)
 
     def _do_later(self, entry, _line):
-        self._hide((entry.key,), service.put_off, strings.NEEDS_LATER_ONE, later=True)
+        self._hide(service.own_keys(entry), service.put_off, strings.NEEDS_LATER_ONE, later=True)
 
     def _do_stop_asking(self, entry, _line):
-        self._hide((entry.key,), service.stop_asking, strings.NEEDS_STOPPED_ONE)
+        self._hide(service.own_keys(entry), service.stop_asking, strings.NEEDS_STOPPED_ONE)
 
     def _do_keep_old(self, entry, _line):
         """A5K-2 *Keep my old library*: the card off for good (*Stop asking*'s write, its toast with Undo)."""
@@ -2609,6 +2644,7 @@ class NeedsYou(QObject):
         def run():
             from app import tools_entry
             from app.services.settings import thaw
+            settings.flush(10.0)                    # SUBS-ASK: hato's run reads the yes from the file
             try:
                 tools_entry.refresh(thaw(read_settings() or {}))
             except Exception as e:
@@ -2621,6 +2657,8 @@ class NeedsYou(QObject):
                                                       circle=strings.PAUSED_CIRCLE["arrivals"]))
             else:
                 self._say(strings.NEEDS_HATO_ON)
+                if hasattr(looks, "looked_for_again"):
+                    looks.looked_for_again()        # SUBS-ASK: its rows say so now, the card waits for its answer
             if looks is not None and hasattr(looks, "asked"):
                 looks.asked(refreshed=True)
             self.refresh()
@@ -3151,6 +3189,8 @@ class NeedsYou(QObject):
         from app.connect import swap
         lang, read_settings = self.language, self.read_settings
         swap_id = (entry.data or {}).get("id")
+        if (entry.data or {}).get("why") == "swapped_why_put_away":     # PRESS-POWER: nothing comes back to reviews
+            undone = strings.NEEDS_SWAP_ROW_UNDONE.format(word=entry.data.get("word") or "")
 
         def done(got):
             got = got or {}
@@ -3420,7 +3460,18 @@ def _reads_same(a, b):
 
 
 def _read(e):
-    return e.id, e.label, e.number, e.rel_path, e.missing
+    return e.id, e.label, e.number, e.rel_path, e.missing, getattr(e, "waiting", False), getattr(e, "subs", None)
+
+
+def _waits_moved(old, view):
+    """Did a waiting video of New arrivals or Finished come, go or say something else? The sections kept whole by the
+    reader's cache are the same objects: nothing of theirs is read; else only the rows that are new or gone."""
+    if getattr(old, "arrivals", None) is getattr(view, "arrivals", None) and \
+            getattr(old, "finished", None) is getattr(view, "finished", None):
+        return False
+    a, b = service._beside_rows(old), service._beside_rows(view)
+    was, now = {id(r) for r in a}, {id(r) for r in b}
+    return service.waits_read(r for r in a if id(r) not in now) != service.waits_read(r for r in b if id(r) not in was)
 
 
 def make_area(parent):

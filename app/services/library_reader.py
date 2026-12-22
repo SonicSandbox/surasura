@@ -995,7 +995,7 @@ class LibraryReader:
                 self.watch = None
                 return
             from app.services.automation import Worker
-            self._syncer = Worker(f"library-sync-{self.language}")
+            self._syncer = Worker(f"library-sync-{self.language}", tier=window_idle.T2)
             jobs_full, folders, slow = True, (), False
         else:
             jobs = self._lookout.jobs()

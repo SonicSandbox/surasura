@@ -101,6 +101,7 @@ READ_ACTIONS = frozenset({
     "guiReviewActive", "getActiveProfile", "getProfiles",
     "guiCurrentCard",                       # OPEN 40: the card under review, for the one review check's idle rule
     "modelTemplates",                       # Piyo's translations: which field a card's front shows (card_translations)
+    "getReviewsOfCards",                    # KNOWN-AGAIN: a swapped card's answers since its swap (Anki's review log)
     "getDecks",                             # Michi-DK: which deck each of Connect's cards is in (connect/decks.py)
     "reloadCollection", "guiDeckBrowser",
     "guiBrowse", "guiSelectCard",           # 順's *Try it* / *Show them in Anki*: Anki's browser opened (sorted by

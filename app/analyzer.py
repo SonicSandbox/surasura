@@ -328,7 +328,12 @@ ENSURE_AUDIO_EXAMPLE = False
 # 74: a known sentence's speaker label (Host:はい / Learner:はい — a Latin name and a colon at its start) is no word of
 #     it: the sentence's words are read without it (`_unlabelled`, KNOWN-COUNT), so "Host" and "Learner" are no longer
 #     known through every line they open. The known cache reads again (`token_index.KNOWN_READING`).
-ENGINE_REVISION = 74
+# 75: a katakana word JMdict marks as an abbreviation is never taken apart (ABBR; the reference data's parts table
+#     marks every part of one as it marks a part a reading doesn't say, 57: scripts/build_reference_data.py said_parts):
+#     a rare テンプレ is one word to learn, never テン + プレ, and counts for neither; ボイトレ is never read through ボーイ
+#     and トレ; a known one makes no piece known. 203 of the table's 45,662 spellings. No tokenizing changed: no
+#     SCHEMA_VERSION; the known cache reads again (`token_index.KNOWN_READING` 2).
+ENGINE_REVISION = 75
 COVERAGE_SENTENCES_REV = 66    # the revision from which Coverage % counts sentences (a plan before it counted words)
 
 # Load Logic Settings from settings.json
@@ -1087,7 +1092,7 @@ def _mark(table, flags):
     _MARKED = (table, flags, was)
 
 
-_UNSAID = 2                     # reference_data's flag for a part the compound's reading doesn't say (KOTOBA-R5)
+_UNSAID = 2                     # reference_data's flag for a part the compound doesn't say (KOTOBA-R5, ABBR)
 
 
 def compound_parts():
@@ -1097,8 +1102,9 @@ def compound_parts():
     Japanese run sanitizes) — and each part as a run keys that part. `free`: the lists rank the part no
     rarer than the compound (a word of its own a learner meets anyway); a bound part (理 in 理不尽) is not; and
     None for a part the compound's reading doesn't say as that word (毒棘 どくきょく holds no 棘 とげ, 雀牌 じゃんぱい no
-    雀 すずめ): no use of that word — never given back to, credited or read through (LearningView), never a known
-    compound's piece (load_known_words). Where spellings share a word, the one spelled as its lemma speaks for it,
+    雀 すずめ), and for every part of a katakana word JMdict marks as an abbreviation (テンプレ is no テン + プレ): no use
+    of that word — never given back to, credited or read through (LearningView), never a known compound's piece
+    (load_known_words). Where spellings share a word, the one spelled as its lemma speaks for it,
     else the first. No tagger call; reference_data's parts table is decoded here, the first time it is asked for.
     {} when either table can't be read."""
     table = compound_joins()

@@ -26,6 +26,7 @@ pytest.importorskip("modules.junban")
 
 from app import plan_engine, replan_preview  # noqa: E402
 from modules.junban.tests.test_reposition import _patched  # noqa: E402
+from tests import plan_file_cases as cases  # noqa: E402
 from tests.test_replan_preview import _generate, _host, _language, lib  # noqa: E402,F401
 from tests.test_replan_preview_watched import _acting, _job, _suspended  # noqa: E402
 
@@ -78,6 +79,7 @@ def test_a_stone_with_unstudied_cards_moves_its_words_on_and_its_cards_back_at_o
         fresh = M.Numbers(M.store_opener(_language()), _language(), check=M.plan_check(_language(), host._settings()))
         fresh._load()
         assert fresh.why() is None, "a window opened after the mark follows the order (never faded)"
+        cases.close_numbers(fresh)
 
         # its next episode is the one the Generate finds: the run the stone asked for, on the marked library
         _generate(root)

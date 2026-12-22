@@ -103,6 +103,12 @@ body.focus .hd { opacity:.35; } body.focus .hd:hover { opacity:1; }
 .hp { font:600 12px var(--f-ui); color:var(--ink-dim); border:1px solid var(--line-hi); border-radius:99px; padding:2px 9px; white-space:nowrap; }
 .mk { font:600 15px var(--f-ui); } .mk.p { color:var(--m-p); } .mk.l { color:var(--m-l); } .mk.r { color:var(--m-r); }
 .ah { color:var(--ink-dim); font:500 17px var(--f-ui); }
+/* how often a word comes up (J-WORTH): the figure in ×N's place, its bars before it, *one title* after it */
+.ah.wo { display:inline-flex; align-items:center; gap:7px; white-space:nowrap; }
+.wb { display:inline-flex; align-items:flex-end; gap:2px; height:14px; } .wb i { width:3px; border-radius:1px; background:var(--line-hi); }
+.wb i:nth-child(1) { height:4px; } .wb i:nth-child(2) { height:6.5px; } .wb i:nth-child(3) { height:9px; } .wb i:nth-child(4) { height:11.5px; } .wb i:nth-child(5) { height:14px; }
+.wb i.on { background:var(--accent); }
+.ah .one { font:600 12px var(--f-ui); border:1px solid var(--line-hi); border-radius:99px; padding:1px 8px; }
 .anki { display:inline-grid; place-items:center; width:20px; height:20px; border:1.5px solid var(--ok); border-radius:4px; color:var(--ok); font:700 11px var(--f-ui); }
 .rd { display:flex; align-items:flex-end; gap:12px; margin:2px 0 14px; min-height:34px; }
 .kana { font:400 19px var(--f-ja); color:var(--ink-meta); position:relative; display:inline-block; }
@@ -339,6 +345,8 @@ const SETTINGS = [
     help: ["The sentences, three steps."] },
   { k: "meaning_size", key: "meaning_size", name: "Meaning size", def: 100, opts: [90, 100, 115, 130, 150, 175, 200].map((n) => [n, n + " %"]),
     help: ["The meanings and the kanji hover, in % of their usual size: only they grow.", "A− / A+ on the Meaning card change it too, or Ctrl + / − / 0 with the pointer on the card."] },
+  { k: "worth", key: "journey_word_worth", name: "How often it comes up", def: "ahead", opts: [["ahead", "×N ahead"], ["ppm", "Per million"], ["hours", "Every N hours"]],
+    help: ["×N ahead: its count in this episode and the next two.", "Per million: its uses in a million words of your library.", "Every N hours: how long your shows and books run between two meetings.", "The bars are your level's steps: five is Common, one is Very Rare."] },
   { k: "theme", key: "theme", name: "The page's theme", def: "night", opts: [["night", "Night"], ["light", "Light"]],
     help: ["For this page only: Surasura's window keeps its own."] },
   { k: "keys", key: "journey_keys", name: "Keys", def: "qwerty", opts: [["qwerty", "QWERTY"], ["dvorak", "Dvorak"]],
@@ -913,13 +921,14 @@ async function readState() {                              // true when an answer
     for (const [l, on] of keep) if (on) FLAGGED.add(l); else FLAGGED.delete(l);
   }
   if (a.settings && typeof a.settings === "object") {
+    const worth = SET.worth;
     if (a.settings.known_score === "words" || a.settings.known_score === "sentences") SCORE = a.settings.known_score;
     if (a.settings.study_order === "content" || a.settings.study_order === "priority") {   // Settings' study order changed: the view follows
       const o = studyView(a.settings.study_order);
       if (o !== STUDY) { STUDY = o; if (S.order !== o) { S.order = o; resetSeq(); rail.update("filter"); go(startEp(), 0); } else saveSoon(); }   // at its start, as an open on it
     }
     for (const s of SETTINGS) if (a.settings[s.key] != null && !SET_WAIT[s.k] && (typeof s.def !== "boolean" || typeof a.settings[s.key] === "boolean")) SET[s.k] = a.settings[s.key];   // a switch only a switch
-    applyLook();
+    applyLook(); if (SET.worth !== worth) drawWorth();
   }
   if (a.helps && typeof a.helps === "object") {         // 順's last re-order: its words ({} when made from another plan)
     const nu = a.helps.words && typeof a.helps.words === "object" ? a.helps.words : {};
@@ -1168,6 +1177,7 @@ const SET_DRAW = {
   theme: () => applyLook(), word_size: () => applyLook(), sentence_size: () => applyLook(), meaning_size: () => applyLook(), where_from: () => applyLook(), focus_desk: () => applyLook(),
   pitch: () => drawPart("reading"), sentences: () => linesAgain(), first_meeting: () => linesAgain(), meanings: () => drawDesk(),
   keys: () => { drawPart("acts"); drawDesk(); },
+  worth: () => drawWorth(),
 };
 function linesAgain() {                                // fewer lines shown: the chosen one stays among them
   const id = curWordId(), w = id != null && wordNow(id);
@@ -1265,6 +1275,38 @@ function marksHtml(m) {
     (m & 4 ? `<span class="mk r" data-tip="文 A reading word: more in books than in speech">文</span>` : "");
 }
 const ankiHtml = (m) => m & 8 ? `<span class="anki" data-tip="It has a card in Anki">★</span>` : "";
+/* How often a word comes up (J-WORTH; PROVISIONAL): the figure beside it, on the word, its List card and its rail row.
+   The render's "worth" blob holds the counts and the library's totals (`journey_render.worth_table`); here only the
+   division, so a change of the setting is a look. No blob (a page from before it, a ▶ page), no count or no hours: ×N.
+   WORTH_LOOK is how it is drawn: "meter" (bars + figure) · "plain" (the figure) · "name" (the level's name + figure) */
+const WORTH_LOOK = "meter";
+const WORTH_NAMES = ["Very Rare", "Rare", "Uncommon", "Occasional", "Common"];   // word_selection.BAND_LABELS, by bars - 1
+const perMillion = (p) => p >= 10 ? Math.round(p).toLocaleString("en") : p >= 1 ? String(Math.round(p * 10) / 10) : "under 1";
+function everyH(h) {                                    // two figures are all a count can say: 34 h · 390 h · 20 min
+  if (h < 1) return `${Math.max(5, Math.round(h * 12) * 5)} min`;
+  return h < 9.5 ? `${Math.round(h * 2) / 2} h` : h < 100 ? `${Math.round(h)} h` : `${(Math.round(h / 10) * 10).toLocaleString("en")} h`;
+}
+function worthOf(id) {
+  const b = SET.worth === "ahead" ? null : blobNow("worth"), n = b && b.n ? b.n[id] : 0;
+  if (!n || !b.tokens || SET.worth === "hours" && !b.hours) return null;
+  const ppm = n / b.tokens * 1e6, t = b.t ? b.t[id] : 0, many = `${perMillion(ppm)} per million`, every = b.hours ? `every ${everyH(b.hours / n)}` : "";
+  const by = SET.worth === "ppm" ? [many, every] : [every, many];
+  return { text: by[0], short: SET.worth === "ppm" ? perMillion(ppm).replace("under ", "<") : every.slice(6), other: by[1], n, t, titles: b.titles,
+    bars: 1 + (b.bands || []).filter((f) => ppm >= f).length, one: t === 1 && b.titles >= b.alone };
+}
+function worthHtml(id, w) {
+  const x = worthOf(id), ahead = `×${w[7]}`;
+  if (!x) return `<span class="ah" data-r="worth" data-tip="Its count in this episode and the next two">${ahead}</span>`;
+  const show = x.one && EPS[w[5]] ? showOf(w[5])[1] : "", name = WORTH_NAMES[x.bars - 1];
+  const tip = [`${name}: ${x.text}`, x.other, `Met ${x.n.toLocaleString("en")}× in your library${x.t ? `, in ${x.t.toLocaleString("en")} of ${x.titles.toLocaleString("en")} titles` : ""}`,
+    show ? `Only in ${show}: rare anywhere else` : "", `${ahead} in this episode and the next two`].filter(Boolean).join("\n");
+  const bars = WORTH_LOOK === "meter" ? `<span class="wb" aria-hidden="true">${[1, 2, 3, 4, 5].map((k) => `<i${k <= x.bars ? ' class="on"' : ""}></i>`).join("")}</span>` : "";
+  return `<span class="ah wo" data-r="worth" data-tip="${esc(tip)}">${bars}<span>${WORTH_LOOK === "name" ? name + " · " : ""}${x.text}</span>${x.one ? '<span class="one">one title</span>' : ""}</span>`;
+}
+function drawWorth() {                                  // the figure alone, wherever it shows; its blob first when it isn't in yet
+  if (SET.worth !== "ahead" && !blobNow("worth") && (HEAD.blobs || []).includes("worth")) { blob("worth").then(() => drawWorth()); return; }
+  drawPart("worth"); rail.update("marks");
+}
 /* 順's unlocking word (§17; JOURNEY-STUDY-ORDER s2): a word 順 brings forward in Anki, to just before the card whose
    sentence needs it — the head's helps at the render, the door's state answer after it (the app checks the plan);
    none with no 順 (PROVISIONAL words) */
@@ -1386,7 +1428,7 @@ function linesPart(id, w, list) {
 function wordHtml(id, w, list) {
   const s = seq(S.ep) || [];
   const head = list ? "" : `<div class="meta">Word ${S.wi + 1} of ${s.length} <span class="ml" data-tip="${esc(epTitle(S.ep))}">${kindIcon(EPS[S.ep][5], gemOf(S.ep))} ${esc(epTitle(S.ep))}</span>${navHtml()}</div>`;
-  return `${head}<div class="wrow"><span class="w jp" lang="${LANG}">${esc(w[1] || w[0])}</span>${newHtml(S.ep, id)}${marksHtml(w[6])}<span class="ah" data-tip="Its count in this episode and the next two">×${w[7]}</span>${ankiHtml(w[6])}${helpsHtml(w)}</div>
+  return `${head}<div class="wrow"><span class="w jp" lang="${LANG}">${esc(w[1] || w[0])}</span>${newHtml(S.ep, id)}${marksHtml(w[6])}${worthHtml(id, w)}${ankiHtml(w[6])}${helpsHtml(w)}</div>
 ${readingPart(w)}${actsPart(w)}
 ${linesPart(id, w, list)}`;
 }
@@ -1403,7 +1445,7 @@ function drawPart(part, word) {
     const card = el.closest(".lc"), id = card ? (seq(S.ep) || [])[Number(card.dataset.k)] : curWordId();
     const w = id != null && wordNow(id);
     if (!w || (word != null && w[0] !== word)) continue;
-    const html = part === "reading" ? readingPart(w) : part === "acts" ? actsPart(w) : linesPart(id, w, !!card);
+    const html = part === "reading" ? readingPart(w) : part === "acts" ? actsPart(w) : part === "worth" ? worthHtml(id, w) : linesPart(id, w, !!card);
     // compared as nodes: `esc` writes ' as &#39;, which outerHTML never gives back, so a string compare redrew a part
     // with an apostrophe in it at every press
     PART_T.innerHTML = html;
@@ -1897,7 +1939,7 @@ const page = {
   words: (i) => {                                     // this episode's words in view, or null until its chunk is in
     const s = epReady(i) ? seq(i) : null;
     if (!s) { loadEp(i).then(() => rail.update("words", i)); return null; }
-    return s.map((id) => { const w = wordNow(id); return { id, word: w[1] || w[0], marks: w[6], ahead: w[7], mark: MARK.get(w[0]) || "", wait: shownWait(MWAIT.get(w[0])), fresh: isNew(i, id) }; });
+    return s.map((id) => { const w = wordNow(id); return { id, word: w[1] || w[0], marks: w[6], ahead: w[7], worth: (worthOf(id) || {}).short, mark: MARK.get(w[0]) || "", wait: shownWait(MWAIT.get(w[0])), fresh: isNew(i, id) }; });
   },
   stone: (i, ring) => stoneBtn(i, ring), mine: (i) => mineBtn(i), swap: swapEl,
   stoneTip, growth: (i) => growthHtml(i), kindIcon, marksHtml, pcClass, fmtPct, esc, sparkle,
@@ -2170,6 +2212,7 @@ async function start() {
     else if (q.route === "episode/seen") for (const k of q.body.keys) STEPPED.add(q.body.id + "\u0001" + pnStr(k));   // steps still waiting: no dot again
   }
   KEYS = keymap(); applyLook();
+  if (SET.worth !== "ahead") await blob("worth").catch(() => null);   // its figure with the first word, never ×N first
   rail.update("all");
   TIMES.shell = performance.now();
   if (S.ep >= 0) { await loadEp(S.ep); if (S.filter) await loadEp(S.ep); }
@@ -2193,7 +2236,7 @@ function afterFirstWord() {
 window.__J = { S, page, rail: () => rail, TIMES, D, HS, MARK, MWAIT, PRE, PN, PNWAIT, STEPPED, SHOWN_NEW, isNew, newCount, FLAGGED, ASKS, setAsks, readSwaps, ASK_POLL_MS, BUSY_RETRY_MS, QUEUE: () => QUEUE, SET, SET_WAIT, SETTINGS, KEYS: () => KEYS, ACTIONS, PRESETS,
   RC, go, step, walk, walkNext, epStep, markWord, pickLine, selLine, srcOf, shownLines, drawPart, drawDesk, redrawMarks, prestudied, setSetting, setFilter, setOrder, toggleFocus, toggleList, search, jumpTo, hello, readState, flushQueue, drawWord,
   openSettings, openKeys, openFlag, flagLine, closeLayer, doAction, curWordId, wordNow, seq, loadEp, epReady, blob, blobNow, kanjiTip, lineId, lineItem, stoneSvg, setDoor, mediaUrl,
-  CHUNKS, SIDX, buildSearch, tipText, nextEp, listScrolled, D14_MS, get SWAP_SHOWN() { return SWAP_SHOWN; }, get OUTSIDE() { return OUTSIDE; }, MSIZES, msize, meaningSize, toggleMeaning };
+  CHUNKS, SIDX, buildSearch, tipText, nextEp, listScrolled, D14_MS, get SWAP_SHOWN() { return SWAP_SHOWN; }, get OUTSIDE() { return OUTSIDE; }, MSIZES, msize, meaningSize, toggleMeaning, worthOf, worthHtml, drawWorth };
 start();
 </script>
 </body>

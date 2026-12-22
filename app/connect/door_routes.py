@@ -19,9 +19,9 @@ only). Each answer says whether the line's episode has its video on this compute
 kept all the same, Connect's job for it waits on *No video*, and Needs you's *Find video* asks where it is.
 
 A book's line (BOOK-PLAY ⇄, 3.0.22) is found by its item and text, never a time (an audiobook split in files starts
-each file at 0): a lined-up book's line its audiobook says is asked as `b<item>` with its text (`swap.book_line`), and
-Connect's job on the part makes its card with the narrator's clip; a book with no usable line-up, or a line its
-audiobook doesn't say, is refused in its own words (NO_BOOK_LINEUP, NOT_SAID).
+each file at 0): asked as `b<item>` with its text (`swap.book_line`), and Connect's job on the part makes its card as
+it makes every card of a book — with the narrator's clip where its audiobook is lined up and says the line, else the
+book's sentence card, its sound Card sound's. An audiobook is never needed for a press (BOOK-LINE).
 
 Both refuse in plain words, nothing recorded, when: Connect is off (no one would make it), the line has no time in
 any file (the page's key with no item, a file that is neither a subtitle nor a book), the line isn't in its file now, it is the old card's own line, the word is Known or Ignored now (Swap's own rule). *Add now* on a word Connect has a
@@ -56,9 +56,6 @@ KNOWN = "「{}」 is known now: no card is made."
 IGNORED = "「{}」 is on your Ignore list: no card is made."
 NOT_READ = "Surasura couldn't read that."
 NOT_SAVED = "Surasura couldn't keep that ask ({}). Nothing was made."
-# BOOK-PLAY ⇄ (PROVISIONAL words): a book's line makes a card with the narrator's clip, so only from a lined-up audiobook
-NO_BOOK_LINEUP = "Surasura makes a card from a book's line once the book's audiobook is lined up with it."
-NOT_SAID = "The book's audiobook doesn't say that line, so its card would have no voice: pick another line."
 
 
 def swap_route(body, app):
@@ -127,6 +124,27 @@ def _take_back(body):
 
 
 def _ask(body, journey):
+    """`_take`, a refusal logged with the word and the line's file (BOOK-LINE: a report then says which book)."""
+    from app import door
+    try:
+        return _take(body, journey)
+    except door.RouteError as e:
+        log.info("Door: %s refused (%s: %s): %r from %s", "swap/queue" if journey else "card/make", e.kind, e,
+                 str(body.get("word"))[:WORD_MAX], _file_of(body.get("lang"), body.get("item")))
+        raise
+
+
+def _file_of(lang, item):
+    """An item's file in the library, for a log line -> its path there, or what is known of it. Never raises."""
+    try:
+        from app.connect import runner
+        with runner.Steps({})._open(lang) as store:
+            return repr((store.item(item) or {})["rel_path"])
+    except Exception:
+        return f"item {str(item)[:LINE_MAX]!r} (not found, or the library is busy)"
+
+
+def _take(body, journey):
     from app import door, settings_manager
     from app.connect import runner, swap
     lang, word, line_id = body.get("lang"), body.get("word"), body.get("line_id")
@@ -220,10 +238,9 @@ def _not_its_own(swap, sentences, ledger, old_note, text):
 
 def _book_line(steps, lang, item, text):
     """BOOK-PLAY ⇄: the line pressed as a book's line, found by its item and text (`swap.book_line`: never by a time,
-    which names no line in an audiobook split in files) -> (item id, text) for a lined-up book's line its audiobook
-    says, None when the item isn't a book's (a subtitle's line: the time path finds it). Refused in plain words: a book
-    with no usable line-up (NO_BOOK_LINEUP), a line its audiobook doesn't say (NOT_SAID); the store busy just now is
-    BUSY, as every line's read."""
+    which names no line in an audiobook split in files) -> (item id, the line as the book writes it), None when the item
+    isn't a book's (a subtitle's line: the time path finds it). A line no longer in the book's text is GONE; the store
+    busy just now is BUSY, as every line's read."""
     from app import door
     from app.connect import runner, swap
     try:
@@ -234,10 +251,8 @@ def _book_line(steps, lang, item, text):
             raise door.RouteError(BUSY, "busy") from None
         log.info("Door: a book's line pressed couldn't be looked up", exc_info=True)
         return None                                     # (the time path then answers, as for any line)
-    if got == swap.BOOK_UNLINED:
-        raise door.RouteError(NO_BOOK_LINEUP, "refused")
-    if got == swap.BOOK_UNSAID:
-        raise door.RouteError(NOT_SAID, "refused")
+    if got == swap.BOOK_GONE:
+        raise door.RouteError(GONE, "gone")
     return got
 
 

@@ -55,7 +55,7 @@ def paint_runs(p, fm, text, tones, x, y, ink):
             continue
         p.setPen(QColor(theme.PITCH_TEXT[tones[start]]) if tones[start] else ink)
         p.drawText(QRectF(x + fm.horizontalAdvance(text[:start]), y, fm.horizontalAdvance(text[start:end]) + 1,
-                          fm.height()), Qt.AlignmentFlag.AlignLeft, text[start:end])
+                          fm.height()), Qt.AlignmentFlag.AlignLeft, scrub.shown(text[start:end]))
         start = end
 
 

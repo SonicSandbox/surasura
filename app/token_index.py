@@ -53,8 +53,10 @@ re-key: one leaving row and one new path with the same name, size and modified t
 """
 
 import os
+import functools
 import json
 import hashlib
+import re
 import zlib
 import sqlite3
 import sys
@@ -467,6 +469,20 @@ CREATE TABLE IF NOT EXISTS grammar (    -- YARDSTICK: one file's JLPT grammar po
     hits BLOB                  -- zlib'd uint32s: the points, their offsets, their lines (`_grammar_blob`)
 );                             -- (a rowid table: its rows are big — a WITHOUT ROWID one read them 7x slower by path)
 """
+# Which words a file may hold (PICK-SLOW): a Bloom filter of its counted lemmas, so a look for the files holding some
+# words (`Store.holding`) opens only the few it can't rule out. Derived from the file's `counts` alone and read only
+# while its whole stamp is the file's row's — path, mtime, size, tokens (`total`) and `build`, the tokenizer identity
+# that counted it (`_sieve_build`: a build from before this table re-reads files without writing here). No matching row
+# (a store from before, until the indexer's back-fill), or no `bits`: the file's counts are looked at, so a missing row
+# is only slower. Added at a store's next open like `lengths`: no version. The key holds the whole stamp, so
+# `sieves_missing` reads two indexes and no row; the rows are read whole, in their own order (a rowid table).
+_SIEVES_TABLE = """
+CREATE TABLE IF NOT EXISTS sieves (
+    path TEXT, mtime REAL, size INTEGER, total INTEGER, build INTEGER,     -- the file's row it was made from
+    bits BLOB,                 -- SIEVE_BITS bits a lemma (`_sieve`); NULL: never ruled out
+    PRIMARY KEY (path, mtime, size, total, build)
+);
+"""
 # `lengths.spoken` of a row the back-fill couldn't read (a source offline, a file held): the level counts it as missing
 # (today's number), `lengths_missing` doesn't (the index check never loops on it) and each indexer run reads it again.
 _UNREAD = 2
@@ -526,7 +542,7 @@ CREATE TABLE IF NOT EXISTS bound (      -- maintained rollup of the files' `boun
     PRIMARY KEY (lemma, reading)
 );
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
-""" + _SONGS_TABLE + _LENGTHS_TABLE + _GRAMMAR_TABLE
+""" + _SONGS_TABLE + _LENGTHS_TABLE + _GRAMMAR_TABLE + _SIEVES_TABLE
 
 
 def _statements(script):
@@ -544,7 +560,7 @@ def _statements(script):
 
 _HEAD_INDEX = "CREATE INDEX IF NOT EXISTS files_head ON files(path, mtime, size, total, counted, aside)"
 _REBUILD = ([f"DROP TABLE IF EXISTS {t}" for t in ("files", "types", "aggregate", "bound", "meta", "songs",
-                                                     "lengths", "grammar")]
+                                                     "lengths", "grammar", "sieves")]
             + _statements(_SCHEMA))
 
 
@@ -637,7 +653,11 @@ def _add_counted(conn):
         return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lengths'").fetchone() is None
     def no_grammar():               # (the files' JLPT grammar, YARDSTICK: a store made before it)
         return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='grammar'").fetchone() is None
-    if not missing() and not no_head() and not no_songs() and not no_lengths() and not no_grammar():
+
+    def no_sieves():                # (which words a file may hold, PICK-SLOW: a store made before them)
+        return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sieves'").fetchone() is None
+    if not missing() and not no_head() and not no_songs() and not no_lengths() and not no_grammar() \
+            and not no_sieves():
         return
     conn.execute("BEGIN IMMEDIATE")
     try:
@@ -651,6 +671,8 @@ def _add_counted(conn):
             conn.execute(_LENGTHS_TABLE.strip())
         if no_grammar():
             conn.execute(_GRAMMAR_TABLE.strip())
+        if no_sieves():
+            conn.execute(_SIEVES_TABLE.strip())
         conn.commit()
     except sqlite3.OperationalError as e:
         conn.rollback()
@@ -1331,6 +1353,9 @@ READINGS_CHUNK = 500               # lemmas per query of `Store.readings` (SQLit
 HOLDING_FIRST = 8                  # paths in `Store.holding`'s first query, doubled each query up to HOLDING_CHUNK
 HOLDING_CHUNK = 500                # paths per query of `Store.holding`, at most
 HOLDING_SET_AT = 40                # words asked at once from which `Store.holding` reads a file's counts into a set
+HOLDING_SIEVED_AT = 120            # paths `Store.holding` looks at before it asks the sieves which of the rest it can skip,
+                                   # HOLDING_CHUNK or more (a common word's `most` is met by then: never asked; the
+                                   # whole store's sieves cost about what 500 files' counts do at 20,000)
 
 
 class Store:
@@ -1466,6 +1491,90 @@ class Store:
             raise
         return len(found)
 
+    def _build_sig(self):
+        """The tokenizer identity the store's files were counted under, as `reconcile` keeps it (None: never said)."""
+        row = self.conn.execute("SELECT value FROM meta WHERE key='build_sig'").fetchone()
+        return row[0] if row else None
+
+    def sieves_missing(self):
+        """Does any row (counted, kept or set aside) lack a sieve for its stamp — the indexer's back-fill has work."""
+        return self.conn.execute(_MISSING_SIEVES + " LIMIT 1", (_sieve_build(self._build_sig()),)).fetchone() is not None
+
+    def backfill_sieves(self, stop=None):
+        """Make the sieves the store lacks (a store from before them) from each file's kept counts — no file read, no
+        tokenizer. The indexer's, never a Generate's: BACKFILL_BATCH files read and worked out, then written in one
+        short transaction, each only while its file's row still has that stamp; `stop()` is asked between two batches
+        (a Generate waits: `indexer.yielding`): what is written stays and the next run goes on from there, one batch at
+        least, so a Generate that waits for long (a quiet machine) never keeps it from ending. Every
+        file looked at gets its row (`_sieve` None: `bits` NULL), so `sieves_missing` turns false. Returns how many
+        files it looked at."""
+        sig = self._build_sig()
+        build = _sieve_build(sig)
+        keys = [r[0] for r in self.conn.execute(_MISSING_SIEVES + " ORDER BY f.rowid", (build,))]
+        done = 0
+        for i in range(0, len(keys), BACKFILL_BATCH):
+            if done and stop is not None and stop():
+                break
+            part = keys[i:i + BACKFILL_BATCH]
+            found = [(path, mtime, size, total, build, _sieve_of(blob)) for path, mtime, size, total, blob in
+                     self.conn.execute("SELECT path, mtime, size, total, counts FROM files WHERE path IN (%s)"
+                                       % ",".join("?" * len(part)), part)]
+            cur = self.conn.cursor()
+            cur.execute("BEGIN IMMEDIATE")
+            try:
+                if self._build_sig() != sig:        # counted anew under another identity meanwhile: that run's to write
+                    self.conn.rollback()
+                    break
+                held = {r[0]: r[1:] for r in cur.execute("SELECT path, mtime, size, total FROM files WHERE path IN (%s)"
+                                                         % ",".join("?" * len(part)), part)}
+                _write_sieves(cur, [row for row in found if held.get(row[0]) == row[1:4]])
+                self.conn.commit()
+            except Exception:
+                self.conn.rollback()
+                raise
+            done += len(part)
+        return done
+
+    def _may_hold(self, looks):
+        """What the sieves say of `looks` (lists of lemmas; None: can't be asked): {file key: the looks it may hold, a
+        bit each}. A file it doesn't name has no sieve for its row as it is now: it may hold any. {} when they can't be
+        read (a store no writer has opened since they came)."""
+        asked = [(1 << n, [_sieve_hashes(lemma) for lemma in look]) for n, look in enumerate(looks) if look is not None]
+        always = sum(1 << n for n, look in enumerate(looks) if look is None)
+        out = {}
+        try:
+            build = _sieve_build(self._build_sig())
+            stamps = {r[0]: r[1:] for r in self.conn.execute("SELECT path, mtime, size, total FROM files")}
+            for path, mtime, size, total, made, bits in self.conn.execute(
+                    "SELECT path, mtime, size, total, build, bits FROM sieves"):
+                if made != build or bits is None or stamps.get(path) != (mtime, size, total):
+                    continue
+                may, m = always, len(bits) * 8
+                for bit, words in asked:
+                    for h, g in words:
+                        for i in _SIEVE_ROUNDS:
+                            at = (h + i * g) % m
+                            if not bits[at >> 3] >> (at & 7) & 1:
+                                break
+                        else:
+                            continue
+                        break
+                    else:
+                        may |= bit
+                out[path] = may
+        except sqlite3.OperationalError:
+            return {}
+        return out
+
+    def counted(self, keys):
+        """Does a counted file hold one of `keys` ((lemma, reading))? The rollup's own rows: no file looked at."""
+        return any(self.conn.execute("SELECT 1 FROM aggregate WHERE lemma = ? AND reading IS ? LIMIT 1", key).fetchone()
+                   for key in keys)
+
+    def files(self):
+        """Every file's key — counted, kept and set aside — from the covering index alone."""
+        return [r[0] for r in self.conn.execute("SELECT path FROM files INDEXED BY files_head")]
+
     def counted_files(self):
         """The counted files' keys (normcase absolute paths), in the table's order."""
         return [r[0] for r in self.conn.execute("SELECT path FROM files WHERE counted = 1 ORDER BY rowid")]
@@ -1490,6 +1599,25 @@ class Store:
         except (zlib.error, ValueError):          # a damaged blob: the file as unread, as `counts_of` reads it
             return None
 
+    def said(self, keys=(), runs=()):
+        """(the `keys`, the `runs`) that some file may hold: a word no file ever said isn't in the vocabulary (`types`
+        holds every word a file counts, and only grows), so a look over the files' counts for it (`holding`) would open
+        every one and find nothing. A few lookups by the vocabulary's own index; order and duplicates kept."""
+        met = {}
+
+        def known(lemma, reading=None, whole=False):
+            at = (lemma, reading, whole)
+            if at not in met:
+                try:
+                    met[at] = "|" in lemma + (reading or "") or self.conn.execute(     # (a bar: `holding` decides)
+                        "SELECT 1 FROM types WHERE lemma = ?" + (" AND reading IS ?" if whole else "") + " LIMIT 1",
+                        (lemma, reading) if whole else (lemma,)).fetchone() is not None
+                except UnicodeEncodeError:                  # half a character: no text SQLite takes
+                    met[at] = True
+            return met[at]
+        return ([(lemma, reading) for lemma, reading in keys if known(lemma, reading, True)],
+                [run for run in runs if run and all(known(lemma) for lemma in run)])
+
     def holding(self, paths, keys=(), runs=(), most=None):
         """The `paths` (in their order) whose counted words hold one of `keys` ((lemma, reading)) or every lemma of one
         of `runs` (a several-word target) — a byte search of each file's counts blob, never its sentences: the cheap
@@ -1501,12 +1629,16 @@ class Store:
         HOLDING_SET_AT keys and runs or more asked, a file's counts are read once into its keys and lemmas (a look a
         word, not a search of the blob a word: that was 145 s for 1,000 words over 20,000 files) — the same answer as
         the byte search, which stays for few words, for a blob or word JSON writes with an escape (a backslash: then a
-        quote in it isn't a key's own) and for a blob not in the writer's shape."""
+        quote in it isn't a key's own) and for a blob not in the writer's shape.
+        PICK-SLOW: with few words asked, once HOLDING_SIEVED_AT paths are looked at and some are still open, the files
+        left are the ones the sieves can't rule out (`_may_hold`): a word in few files or none, or words never in one
+        file together, opened every file (20k: 2.3-2.9 s, 10 s cold)."""
+        keys, runs = list(keys), [run for run in runs if run]
         wanted = [[json.dumps(make_key(lemma, reading), ensure_ascii=False).encode("utf-8")] for lemma, reading in keys]
         looks = [[(True, make_key(lemma, reading))] for lemma, reading in keys]
         wanted += [[json.dumps(lemma, ensure_ascii=False)[:-1].encode("utf-8") + b"|" for lemma in run]
-                   for run in runs if run]
-        looks += [[(False, lemma) for lemma in run] for run in runs if run]
+                   for run in runs]
+        looks += [[(False, lemma) for lemma in run] for run in runs]
         plain = [all(b"\\" not in p for p in parts) and all(whole or "|" not in s for whole, s in look)
                  for parts, look in zip(wanted, looks)]
         by_set = len(wanted) >= HOLDING_SET_AT
@@ -1523,7 +1655,20 @@ class Store:
         found = [0] * len(wanted)
         open_ = len(wanted) if most is None or most > 0 else 0     # (keys and runs still under `most`)
         out, at, size = [], 0, HOLDING_FIRST
+        sieved = by_set                                 # (many words: nearly every file may hold one of them)
         while at < len(paths):
+            if not sieved and at >= HOLDING_SIEVED_AT and (most is None or open_ > 0) and len(paths) - at >= HOLDING_CHUNK:
+                sieved = True
+                may = self._may_hold([None if any("|" in lemma for lemma in look) else look     # (a bar: parts unclear)
+                                      for look in ([lemma] for lemma, _reading in keys)] + [
+                                     None if any("|" in lemma for lemma in run) else run for run in runs])
+                if may:
+                    still = sum(1 << n for n in range(len(wanted)) if most is None or found[n] < most)
+                    paths = [p for p in paths[at:]
+                             if (may[p] if p in may else may.get(_norm(p), still)) & still]
+                    at = 0
+                    if not paths:
+                        return out
             batch = paths[at:at + size]
             at, size = at + len(batch), min(size * 2, HOLDING_CHUNK)    # (a `most` caller stopping early reads few)
             normed = [_norm(p) for p in batch]
@@ -2617,9 +2762,8 @@ class Store:
             # (None: gone, or vanished between listing and stat — its row stays as it is)
             found = _signatures(listed.values())
             signatures = {key: found[realpath] for key, realpath in listed.items()}
-            wipe, stored = False, None
+            wipe, stored = False, cur.execute("SELECT value FROM meta WHERE key='build_sig'").fetchone()
             if build_signature is not None:
-                stored = cur.execute("SELECT value FROM meta WHERE key='build_sig'").fetchone()
                 wipe = stored is not None and stored[0] != build_signature   # tokenizer identity changed -> full rebuild
 
             # The file moved (9a): a listed file the store lacks takes the row of a leaving one (or of a kept row no list
@@ -2643,6 +2787,8 @@ class Store:
                                                                      if len(keys) == 1) if len(olds.get(same, ())) == 1]
                 for old, key in pairs:
                     cur.execute("UPDATE files SET path=? WHERE path=?", (key, old))
+                    cur.execute("DELETE FROM sieves WHERE path=?", (key,))
+                    cur.execute("UPDATE sieves SET path=? WHERE path=?", (key, old))
                     existing[key] = existing.pop(old)
                     if existing[key]["counted"]:
                         changed = True              # the phrase table and matches follow the new path
@@ -2683,6 +2829,7 @@ class Store:
                 # (`types` stays: an id is never given to another token, so a reader holding ids or types read before
                 # the wipe never reads a wrong token; a new tokenizer's tokens are added beside the old ones)
                 cur.execute("DELETE FROM files")
+                cur.execute("DELETE FROM sieves")
                 cur.execute("DELETE FROM aggregate")
                 cur.execute("DELETE FROM bound")
                 existing, leaving, changed = {}, {}, True
@@ -2703,8 +2850,11 @@ class Store:
                 if row["counted"] != KEPT:
                     changed = True
                 cur.execute("DELETE FROM files WHERE path=?", (key,))
+                cur.execute("DELETE FROM sieves WHERE path=?", (key,))
 
             interner = None
+            build = _sieve_build(build_signature if build_signature is not None else stored[0] if stored else None)
+            sieves = []         # written BACKFILL_BATCH together: read whole, they shouldn't lie among the files' blobs
 
             def write(key, mtime, size, result, row, flag):
                 nonlocal changed, interner
@@ -2736,6 +2886,10 @@ class Store:
                      _encode_texts(sentences), _encode_ids(sentences, interner)),
                 )
                 _write_length(cur, key, mtime, size, result.get("length"), sentences)
+                sieves.append((key, mtime, size, total, build, _sieve(counts)))
+                if len(sieves) >= BACKFILL_BATCH:
+                    _write_sieves(cur, sieves)
+                    sieves.clear()
 
             # Adds / changes — reuse unchanged (fast path), tokenize only the delta; a flag that moved moves the counts.
             todo, by_hand = [], []
@@ -2800,6 +2954,7 @@ class Store:
                 if flag != COUNTED or signatures[key] is None:
                     _keep_batched(texts, keep_read, key, (text, facts, mtime, size))
             texts.put(keep_read)
+            _write_sieves(cur, sieves)
 
             self._apply(cur, delta)
             cur.execute("DELETE FROM aggregate WHERE count <= 0")  # prune emptied words
@@ -4324,6 +4479,59 @@ def _write_length(cur, key, mtime, size, length, sentences):
     cur.execute("INSERT OR REPLACE INTO lengths(path, mtime, size, seconds, chars, spoken) SELECT ?, ?, ?, NULL, ?, ? "
                 "WHERE NOT EXISTS (SELECT 1 FROM lengths WHERE path = ? AND mtime = ? AND size = ?)",
                 (key, mtime, size, chars, spoken, key, mtime, size))
+
+
+# The rows with no sieve for their stamp and the build they were counted under (`Store.sieves_missing`,
+# `backfill_sieves`): two covering indexes, no row of either table.
+_MISSING_SIEVES = ("SELECT f.path FROM files f WHERE NOT EXISTS (SELECT 1 FROM sieves s WHERE s.path = f.path "
+                   "AND s.mtime = f.mtime AND s.size = f.size AND s.total IS f.total AND s.build = ?)")
+SIEVE_BITS = 10                 # bits a lemma, _SIEVE_ROUNDS of them set: about 1 file in 100 not ruled out by chance
+_SIEVE_ROUNDS = range(5)
+_ESCAPED = re.compile(r'["\\\x00-\x1f]')       # what JSON writes with a backslash
+_SIEVE_FORMAT = 1               # raise it when `_sieve` or `_sieve_hashes` changes: every row is then missing
+
+
+def _sieve_build(build_sig):
+    """The number a sieve keeps for the tokenizer identity (`build_signature`) its file was counted under."""
+    return zlib.crc32(f"{_SIEVE_FORMAT}|{build_sig or ''}".encode("utf-8", "surrogatepass"))
+
+
+@functools.lru_cache(maxsize=65536)
+def _sieve_hashes(lemma):
+    """A lemma's two hashes, the same in every process: its bits are (h + i * g) % the sieve's length."""
+    n = int.from_bytes(hashlib.blake2b(lemma.encode("utf-8", "surrogatepass"), digest_size=8).digest(), "little")
+    return n & 0xFFFFFFFF, n >> 32 | 1
+
+
+def _sieve(counts):
+    """A file's sieve: the lemmas of its `counts` ({"lemma|reading": n}). None — the file is never ruled out — when
+    `Store.holding`'s byte search could find a word elsewhere: not the writer's shape, or a key JSON writes escaped."""
+    if not all("|" in key and type(n) is int for key, n in counts.items()) or _ESCAPED.search("".join(counts)):
+        return None
+    lemmas = {key.partition("|")[0] for key in counts}
+    bits = bytearray((len(lemmas) * SIEVE_BITS + 7) // 8 or 1)
+    m = len(bits) * 8
+    for lemma in lemmas:
+        h, g = _sieve_hashes(lemma)
+        for i in _SIEVE_ROUNDS:
+            at = (h + i * g) % m
+            bits[at >> 3] |= 1 << (at & 7)
+    return bytes(bits)
+
+
+def _sieve_of(blob):
+    """`_sieve` of a file's counts blob, or None when it can't be read as the writer's own."""
+    try:
+        counts = json.loads(zlib.decompress(blob)) if blob else None
+        return _sieve(counts) if isinstance(counts, dict) else None
+    except (zlib.error, ValueError, RecursionError):
+        return None
+
+
+def _write_sieves(cur, rows):
+    """Write (path, mtime, size, total, build, bits) rows, each in place of any its file had."""
+    cur.executemany("DELETE FROM sieves WHERE path=?", [(row[0],) for row in rows])
+    cur.executemany("INSERT INTO sieves(path, mtime, size, total, build, bits) VALUES(?,?,?,?,?,?)", rows)
 
 
 def _keep_batched(texts, held, key, value):

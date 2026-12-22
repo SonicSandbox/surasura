@@ -1107,3 +1107,99 @@ def test_the_first_look_keeps_only_the_files_holding_the_words_and_their_pass_fi
     every = sc.best_for("ja", {adventure}, files=files)
     some = sc.best_for("ja", {adventure}, files=sc.files_holding("ja", files, {adventure}))
     assert [text for _o, text, _s, _f in every[adventure]] == [text for _o, text, _s, _f in some[adventure]]
+
+
+def test_a_word_no_file_ever_said_opens_no_file_and_never_holds_up_the_others(tmp_path):
+    """A run or a word nobody says (PICK-SLOW): every file's counts were opened to find nothing — the whole library,
+    and with it every other word's `most` never ended the look. Asked of the store's vocabulary first, no file is
+    opened for it, and a word that is said is found as before, in its first files alone."""
+    from app import token_index
+    _library(("第01話.txt", ["この冒険は長かった。", "猫が窓の外を見ている。"]), ("第02話.txt", ["静かな夜だ。", "彼は冒険が好きだ。"]),
+             *((f"第{n:02}話.txt", ["冒険の始まりだ。"]) for n in range(3, 9)))
+    sc.build("ja", str(tmp_path / "corpus.zip"), progress=lambda message: None)
+    files = sc.library_files("ja")
+    adventure = next((l, r) for _t, tokens in _tokenized(["冒険だ。"]) for l, r, _s, _o in tokens if l == "冒険")
+    nobody = ("引き籠もり", "ヒキコモリ")
+    opened = []
+    real = token_index.Store.holding
+
+    def holding(self, paths, **kw):
+        self.conn.set_trace_callback(lambda sql: opened.append(sql) if "counts FROM files" in sql else None)
+        return real(self, paths, **kw)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(token_index.Store, "holding", holding)
+        assert sc.files_holding("ja", files, {nobody}, runs=[("静か", nobody[0]), ()], most=30) == []
+        assert sc.files_holding("ja", files, {(adventure[0], "ベツ")}) == []             # the lemma said, read otherwise
+        assert opened == []
+        patch.setattr(token_index, "HOLDING_FIRST", 1)
+        assert sc.files_holding("ja", files, {adventure, nobody}, runs=[("静か", nobody[0])], most=1) == files[:1]
+        assert len(opened) == 2, "8 files, read 1, 2, 4 … at a time: 冒険 has its file, so the third read isn't made"
+    assert sc.any_said("ja", {adventure, nobody}) and sc.any_said("ja", (), [("冒険",)])
+    assert not sc.any_said("ja", {nobody}, [("静か", nobody[0])]) and not sc.any_said("ja", ())
+    store = token_index.open_store("ja")
+    try:
+        # never left out on a doubt: a bar in a word (its key's parts can't be told), half a character
+        assert store.said([("冒|険", "ボウ"), ("冒", "険|ボウ")], [("\ud867", "冒険")]) == (
+            [("冒|険", "ボウ"), ("冒", "険|ボウ")], [("\ud867", "冒険")])
+        # every word any file counts is in the vocabulary: none is ever left out (what `said` rests on)
+        counted = {token_index.split_key(k) for f in files for k in store.file_counts(f)}
+        assert counted and len(store.said(counted)[0]) == len(counted)
+    finally:
+        store.close()
+
+
+def test_the_picker_answers_a_run_nobody_says_without_listing_the_library(tmp_path, monkeypatch):
+    """`sentences.choose` lists the library (every file looked at) before it searches: a word or a run no file ever
+    said is [] before that; one that is said, and an episode being mined, are searched as before."""
+    from app.connect import sentences
+    _library(("第01話.txt", ["この冒険は長かった。", "猫が窓の外を見ている。"]), ("第02話.txt", ["静かな夜に、彼は冒険の話をしてくれた。"]))
+    sc.build("ja", str(tmp_path / "corpus.zip"), progress=lambda message: None)
+    here = next(f for f in sc.library_files("ja") if "02" in os.path.basename(f))
+    listed = []
+    real = sc.library_files
+    monkeypatch.setattr(sc, "library_files", lambda language: listed.append(1) or real(language))
+    run, word = ("静かに引き籠もり", ""), ("引き籠もり", "ヒキコモリ")
+    assert sentences.choose("ja", [run, word], runs={run: ("静か", "に", "引き籠もり")}) == {run: [], word: []}
+    assert listed == []
+    night = ("静かな夜", "")
+    lemmas = tuple(t[0] for _t, tokens in _tokenized(["静かな夜"]) for t in tokens)
+    got = sentences.choose("ja", [night, word], runs={night: lemmas})
+    assert [c.text for c in got[night]] == ["静かな夜に、彼は冒険の話をしてくれた。"] and got[word] == [] and listed == [1]
+    assert sentences.choose("ja", [word], here=here) == {word: []}
+
+
+def test_a_chinese_word_nobody_says_opens_no_file(tmp_path):
+    """Chinese: the store's keys carry no reading; a word said is kept, one nobody says is left out."""
+    from app import token_index
+    path = tmp_path / "第01集.txt"
+    path.write_text("晚上我们去夜市吃小吃。\n夜市里人很多，很热闹。\n", encoding="utf-8")
+    store = token_index.open_store("zh", path=str(tmp_path / "zh.db"))
+    try:
+        store.reconcile([str(path)], token_index.make_tokenizer("zh"))
+        market = next(token_index.split_key(k) for k in store.file_counts(str(path)) if k.startswith("夜市|"))
+        assert store.said([market, ("图书馆", market[1])], [("夜市", "小吃"), ("夜市", "图书馆")]) == ([market], [("夜市", "小吃")])
+    finally:
+        store.close()
+
+
+def test_a_run_whose_words_never_stand_together_is_answered_without_listing_the_library(tmp_path, monkeypatch):
+    """静かに歩 (PICK-SLOW): each word is said, no sentence has them in a row. The few files holding them all are read
+    first: [] with the library never listed. Over RUN_LOOK such files, the pass answers, the same."""
+    from app.connect import sentences
+    _library(("第01話.txt", ["静かな夜だ。", "この冒険は長かった。"]), ("第02話.txt", ["彼は冒険が好きだ。", "静かな海だ。"]),
+             ("第03話.txt", ["猫が窓の外を見ている。"]))
+    sc.build("ja", str(tmp_path / "corpus.zip"), progress=lambda message: None)
+    listed = []
+    real = sc.library_files
+    monkeypatch.setattr(sc, "library_files", lambda language: listed.append(1) or real(language))
+    apart, night = ("静かな冒険", ""), ("静かな夜", "")
+    runs = {apart: ("静か", "だ", "冒険"), night: tuple(t[0] for _t, ts in _tokenized(["静かな夜"]) for t in ts)}
+    assert sentences.choose("ja", [apart], runs=runs) == {apart: []} and listed == []
+    assert [c.text for c in sentences.choose("ja", [apart, night], runs=runs)[night]] == ["静かな夜だ。"] and listed == [1]
+    monkeypatch.setattr(sc, "RUN_LOOK", 1)
+    assert sentences.choose("ja", [apart], runs=runs) == {apart: []} and listed == [1, 1]
+    # a word the library counts is answered by the counts' own sum: no file looked at before the library is listed
+    from app import token_index
+    monkeypatch.setattr(token_index.Store, "files", lambda self: pytest.fail("a look for a word that is counted"))
+    cat = next((l, r) for _t, ts in _tokenized(["猫が窓の外を見ている。"]) for l, r, _s, _o in ts if l == "猫")
+    assert sc.any_said("ja", {cat}, [runs[apart]])

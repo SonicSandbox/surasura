@@ -169,7 +169,7 @@ def test_a_press_on_a_marked_part_mines_its_new_words_and_only_its_menu_un_marks
         e.evaluate(SETTLE)
         assert e.evaluate("window.__J.page.ep(0).pre.on"), "a second press never un-marks"
         assert [c for c in _calls(e, "episode/prestudied") if c["id"] == 1] == []
-        assert "⋯ to un-mark" in e.evaluate("document.querySelector('#toast span').textContent")
+        assert "⋯ on its end card" in e.evaluate("document.querySelector('#toast span').textContent")
         # the end card's ⋯ → Un-mark: the one way off, its Undo on the toast
         e.evaluate("window.__J.go(0, -1), true")
         e.evaluate(SETTLE)

@@ -1224,6 +1224,8 @@ def test_homographs_with_no_reading_and_no_telling_row_fall_back_to_the_library_
     # do, a guess could give the card the other word's sentence: the word is no row, as before this change — the
     # library search (here: it finds nothing).
     _homographs(placed)
+    from tests.connect_helpers import said_in_store
+    said_in_store("ja", _sd_write("ja", "第03話.txt", ["今日。"]), "今日", "", "ケフ")
     asked = _searched(monkeypatch)
     key = ("今日", "")
     got = sentences.choose("ja", [key], dial=sentences.BEST, young={}, never={key: {old}} if old else None)

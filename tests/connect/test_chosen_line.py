@@ -229,7 +229,8 @@ def test_a_sentence_chosen_after_the_pick_is_never_sent_from_the_picks_own_line(
     assert [(r["line_id"], r["by"]) for r in _asks(ledger)] == [(second, swap.BY_CHOSEN)]
     picked = ledger.picked(job_id)
     assert [w["word"] for w in picked["words"]] == ["本"]
-    assert picked["left"] == [{"word": word, "reading": "", "why": ledger_mod.LEFT_CHOSEN}]
+    assert picked["left"] == [{"word": word, "reading": "", "why": ledger_mod.LEFT_CHOSEN,
+                               "needs": [ledger_mod.NEEDS_NO_ASK]}]
 
 
 @LANGS
@@ -249,7 +250,7 @@ def test_a_word_that_leans_on_one_chosen_after_the_pick_waits_with_it(ledger, la
     runner._mine(steps, ledger, lang, ledger.job_by_id(job_id))
     assert [w for e in steps.log if e[0] == "mine" for w in e[3]] == ["家"]
     assert {w["word"]: (w["why"], w.get("needs")) for w in ledger.picked(job_id)["left"]} == {
-        word: (ledger_mod.LEFT_CHOSEN, None), "本": (ledger_mod.LEFT_NOT_I1, needs), "書く": (ledger_mod.LEFT_NOT_I1, needs)}
+        word: (ledger_mod.LEFT_CHOSEN, [ledger_mod.NEEDS_NO_ASK]), "本": (ledger_mod.LEFT_NOT_I1, needs), "書く": (ledger_mod.LEFT_NOT_I1, needs)}
 
 
 @LANGS
@@ -377,4 +378,35 @@ def test_a_waiting_word_looked_at_again_is_made_by_its_chosen_sentences_ask_alon
     steps = FakeSteps(str(tmp_path), {"words": {str(item): [[word, ""]]}})
     assert runner._pick(steps, ledger, lang, again) is None
     assert [(r["line_id"], r["by"]) for r in _asks(ledger)] == [(second, swap.BY_CHOSEN)]
-    assert look("s2") == [] and ledger.waiting_words(lang, ledger_mod.LEFT_LOOKS, needs=True) == {}
+    assert look("s2") == [] and ledger.waiting_words(lang, (ledger_mod.LEFT_NOT_I1,), needs=True) == {}
+
+
+@LANGS
+@pytest.mark.parametrize("picked", [False, True], ids=["asked", "its job picked"])
+def test_a_word_whose_ask_is_taken_back_gets_its_card_from_its_episodes_own_job(ledger, lang, tmp_path, picked):
+    # why: the round was mined while the ask was open, so it left the word to it; Undo then left the word with no card,
+    # no ask, and "its card comes from the sentence you chose"
+    word, item, first, _second = _lines(ledger, lang)
+    ask = _press("card/make", lang, word, first)
+    job_id = ledger.queue(lang, item, "user", None, store_id="s1")
+    steps = FakeSteps(str(tmp_path), {"words": {str(item): [[word, ""]]}})
+    assert runner._pick(steps, ledger, lang, ledger.job_by_id(job_id)) is None
+    assert [w["why"] for w in ledger.picked(job_id)["left"]] == [ledger_mod.LEFT_CHOSEN]
+
+    def look():
+        return level.relook(_Store(), lang, ledger, {(word, ""): 0}, str(ledger.look_moves(lang)), lambda: (
+            (lambda key: False), (lambda key: False), True))
+    assert look() == [], "its own ask makes it"
+    if picked:                          # its job stood at its timing check: nothing was sent, so its pick ends no wait
+        _look(ledger, lang)
+        own = _asks(ledger)[0]["job_id"]
+        ledger.set_state(own, "fit-check", picked={"words": [{"word": word, "reading": ""}]})
+    assert journey_door.routes(journey_door.App())["card/make"](
+        {"lang": lang, "word": word, "line_id": first, "undo": True}) == {"undone": True}
+    if picked:
+        assert swap.take_next(ledger, ledger.job_by_id(own))
+    assert _row(ledger, ask["id"])["state"] == swap.DROPPED
+    assert look() == [item], "taken back: nothing else would make its card"
+    again, = [j for j in map(ledger.job_by_id, [j["id"] for j in ledger.jobs(lang)]) if j["kind"] == ledger_mod.LEVEL]
+    assert again["words"] == [(word, "")]
+    assert [w["word"] for w in runner._pick(steps, ledger, lang, again)["words"]] == [word]

@@ -1077,7 +1077,8 @@ class MasterDashboardApp:
                 return bool(store.needs_reconcile(files, **more)
                             or store.get_meta("build_sig") != token_index.build_signature(lang, script=script)
                             or store.get_cached_known(token_index.known_signature(known_file, script)) is None
-                            or store.lengths_missing())     # HOURS-REAL: a store from before, its back-fill
+                            or store.lengths_missing()      # HOURS-REAL: a store from before, its back-fill
+                            or store.sieves_missing())      # PICK-SLOW: likewise
             finally:
                 store.close()
         except Exception:

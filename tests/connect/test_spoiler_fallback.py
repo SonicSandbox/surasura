@@ -574,6 +574,8 @@ def test_a_word_the_score_leaves_out_is_looked_for_only_in_what_you_have_watched
     _place(w, "ep07", 7, safe=False, nxt=True, ctx=0.9)
     _place(w, "ep03", 3, safe=True)
     watched = os.path.normcase(os.path.abspath(w.path("ep03")))
+    from tests.connect_helpers import said_in_store
+    said_in_store(language, w.path("ep07"), *key)       # said, so the library is searched (here in the unwatched one)
     monkeypatch.setattr(sentences, "_scored", lambda language_, keys, *a, **k: {("他", "ほか"): []})   # the row left out
     monkeypatch.setattr(analyzer, "resolve_sentence_files", lambda language_, **k: (
         [w.path("ep07"), w.path("ep03")], []))

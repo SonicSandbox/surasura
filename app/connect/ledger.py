@@ -124,6 +124,9 @@ ITS_JOB = "ORDER BY (state IN ({}) AND kind != '{}') DESC, id DESC LIMIT 1".form
 NOT_ITS_OWN = (LEVEL, SWAP)
 MINED = "state = '{}' AND kind NOT IN ({})".format(DONE, ", ".join(f"'{k}'" for k in NOT_ITS_OWN))
 LEFT_TOP = "left the top 20"            # a job's reason once its episode left the line before its mining (`drop`)
+# LEDGER-ASIDE (`ledger_aside`): a new ledger's marks — `jobs_lost:<lang>`: the damaged one's jobs couldn't be read, so the
+# next look at the inbox names the top 20's episodes with no cards; `aside_at`: when the damaged one was set aside
+JOBS_LOST, ASIDE_AT = "jobs_lost:", "aside_at"
 HELD_BACK = "held_back:"                # meta, `held_back:<lang>`: the gap that asks about those an older Surasura let pass
 _SCHEMA_SQL = (
     "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
@@ -278,6 +281,7 @@ LEFT_OTHER = "Anki Miner made no card for it"      # any other answer it gave
 LEFT_ELSEWHERE = "its card comes from a better sentence elsewhere"
 # ASK-MOVE-2 (PROVISIONAL words): a word the learner chose a sentence for on the journey: its own ask makes its card
 LEFT_CHOSEN = "its card comes from the sentence you chose"
+NEEDS_NO_ASK = "no ask"         # ... and what its wait needs: that ask gone (taken back), so its own job makes its card again
 # SPOILER-SAFE (*Spoilers*, PROVISIONAL words; D1 counts them on the episode): a word of an episode past what you've
 # watched with no line in anything you have — its card waits until you watch it
 LEFT_WAITS = "no sentence yet from what you've watched: its card comes after you watch this"
@@ -290,7 +294,7 @@ LEFT_NOT_I1 = "no easy sentence yet: each of its lines holds another new word"
 # PRESTUDY-MINE: the whys a word waits with until something moves, looked at again by itself then (`level.relook`); the
 # second is `pick.REASONS`' line-taken (the pick imports the analyzer: named here too)
 LEFT_LINE_TAKEN = "said here only in lines another word's card already has"
-LEFT_LOOKS = (LEFT_NOT_I1, LEFT_LINE_TAKEN)
+LEFT_LOOKS = (LEFT_NOT_I1, LEFT_LINE_TAKEN, LEFT_CHOSEN)
 # SPOILER-SAFE (Sonic, 12-09; PROVISIONAL words): a waiting word that left the list (learned, ignored, its watched
 # episode no longer counting) — never a card, so it no longer waits (`Ledger.unwait_gone`)
 LEFT_OFF_LIST = "no longer on your list"
@@ -387,13 +391,14 @@ def waiting_of(conn, language, whys=(LEFT_WAITS,), needs=False):
     PRESTUDY-MINE: `whys`: the reasons read (`LEFT_LOOKS`); `needs`: {item_id: {key: what it waits for, None when its
     pick didn't say (an older Surasura's)}} — and a level job that named a word its own pick then didn't (it has its
     card, is known, isn't said there any more) ended that word's wait. A press's own answer (⇄, *Add now*: a line that
-    can't be cut) ends none: only the word it sends."""
+    can't be cut) ends none: only the word it sends, never one let go (its ask taken back before anything was sent)."""
     out = {}
     try:
         rows = conn.execute(
-            "SELECT item_id, picked, words, kind FROM jobs WHERE language = ? AND picked IS NOT NULL AND item_id IN "
+            "SELECT item_id, picked, words, kind FROM jobs WHERE language = ? AND picked IS NOT NULL AND NOT (kind = ? "
+            "AND state = ?) AND item_id IN "
             f"(SELECT item_id FROM jobs WHERE language = ? AND ({' OR '.join(['picked LIKE ?'] * len(whys))})) ORDER BY id",
-            (language, language, *(f"%{why}%" for why in whys))).fetchall()
+            (language, SWAP, DROPPED, language, *(f"%{why}%" for why in whys))).fetchall()
     except sqlite3.OperationalError as e:
         if "no such column" in str(e):
             return out                  # a ledger older than `picked`: nothing ever waited in it
@@ -657,10 +662,12 @@ def timing_pick(ledger_path, language, item_id):
 
 
 def rooms(ledger_path, note_ids):
-    """CARD-SOUND-WHOLE: {note id: its pick's `room`} of the cards of `note_ids` Connect made from a book: how many letters
-    around the card's sentence a clip may say before it says another word that was new (`lineup.crowded`), as the job that
-    made it, or last gave it a sentence, kept it; none for a card picked before `room` was kept. Read only; raises
-    `sqlite3.Error` when the ledger can't be read now; {} when there is none."""
+    """CARD-SOUND-WHOLE: {note id: {"room", "sides", "line_text"}} of the cards of `note_ids` Connect made from a book: its
+    pick's `room` — how many letters around the card's sentence a clip may say before it says another word that was new
+    (`lineup.crowded`) —, and (PLAY-PLACE) its `sides`, the letters beside its line in the book (`lineup.place`; None for
+    a pick before they were kept), with that line; as the job that made it, or last gave it a sentence, kept them; none for
+    a card picked before `room` was kept. Read only; raises `sqlite3.Error` when the ledger can't be read now; {} when
+    there is none."""
     if not ledger_path or not os.path.isfile(ledger_path) or not note_ids:
         return {}
     from pathlib import Path
@@ -691,7 +698,10 @@ def rooms(ledger_path, note_ids):
                     continue
                 note = words.get((w.get("word"), w.get("reading")))
                 if note is not None:
-                    out[note] = room
+                    sides = w.get("sides")
+                    if not (isinstance(sides, list) and len(sides) == 2 and all(isinstance(s, str) for s in sides)):
+                        sides = None
+                    out[note] = {"room": room, "sides": sides, "line_text": w.get("line_text")}
     finally:
         conn.close()
     return out
@@ -714,13 +724,32 @@ def cut_from(picked):
     return out
 
 
+def _put_in(db_path):
+    """LEDGER-ASIDE: a kill between a damaged ledger's move to the trash and the new one's: finished before any open, so
+    no empty ledger takes its place."""
+    from app.connect import ledger_aside
+    try:
+        ledger_aside.finish(db_path)
+    except OSError as e:
+        raise sqlite3.OperationalError(f"Connect's new ledger can't be put in its place now: {e}") from e
+
+
 class Ledger:
     """One connection to the ledger; `with Ledger() as ledger:` closes it."""
 
     def __init__(self, db_path=None):
         db_path = db_path or path()
         os.makedirs(os.path.dirname(db_path), exist_ok=True)
+        if not os.path.exists(db_path) and os.path.exists(db_path + ".new"):
+            _put_in(db_path)
         self.conn = sqlite3.connect(db_path, timeout=5.0, isolation_level=None)
+        try:
+            self._set_up()
+        except BaseException:           # (a damaged one: left open, it couldn't be set aside)
+            self.conn.close()
+            raise
+
+    def _set_up(self):
         self.conn.execute("PRAGMA busy_timeout=5000")
         for wait in (0.05, 0.1, 0.2, 0.4, 0.8, 1.6, None):
             try:            # two Connects opening a new ledger at once: switching it to WAL skips the busy handler
@@ -728,15 +757,10 @@ class Ledger:
                 break
             except sqlite3.OperationalError as e:
                 if wait is None or "locked" not in str(e):
-                    self.conn.close()
                     raise
                 time.sleep(wait)
         self._uid = None
-        try:
-            self._refuse_newer()
-        except BaseException:
-            self.conn.close()
-            raise
+        self._refuse_newer()
         with self.transaction():
             for sql in _SCHEMA_SQL + _RUNNER_SQL:
                 self.conn.execute(sql)
@@ -939,6 +963,10 @@ class Ledger:
                     f"({MINED})))", (_now(), job_id, language, item_id) + OPEN + (SWAP,)).rowcount
         return n
 
+    def jobs_lost(self, language):
+        """LEDGER-ASIDE: were the jobs lost with a damaged ledger, nothing asked about it yet (`inbox.consume`)?"""
+        return self.conn.execute("SELECT 1 FROM meta WHERE key = ?", (JOBS_LOST + language,)).fetchone() is not None
+
     def last_read(self, language):
         """When Connect last read the language's placement log, or None."""
         row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (f"last_read:{language}",)).fetchone()
@@ -1045,12 +1073,13 @@ class Ledger:
 
     def look_moves(self, language):
         """PRESTUDY-MINE: numbers that move when a card is made, when one goes (`_used_lines`'s three records: its line
-        is free) and when a job ends — but a look's own (`BEST_SOURCE`), or a look that made nothing would ask for the
-        next one. Counts alone: no pick is read."""
+        is free), when an ask is taken back and when a job ends — but a look's own (`BEST_SOURCE`), or a look that made
+        nothing would ask for the next one. Counts alone: no pick is read."""
         out = [self.conn.execute("SELECT MAX(rowid) FROM outcomes").fetchone()[0], self.conn.execute(
             f"SELECT COUNT(*) FROM jobs WHERE language = ? AND state NOT IN ({','.join('?' * len(OPEN))}) AND "
             "source IS NOT ?", (language,) + OPEN + (BEST_SOURCE,)).fetchone()[0]]
-        for table, where in (("deleted", "1"), ("tidies", "state = 'done'"), ("undos", "finished_at IS NOT NULL")):
+        for table, where in (("deleted", "1"), ("tidies", "state = 'done'"), ("undos", "finished_at IS NOT NULL"),
+                             ("swaps", "state = 'dropped'")):
             out.append(self.conn.execute(f"SELECT COUNT(*) FROM {table} WHERE language = ? AND {where}",
                                          (language,)).fetchone()[0] if _has(self.conn, table) else 0)
         return out

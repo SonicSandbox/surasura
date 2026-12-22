@@ -536,7 +536,7 @@ def test_card_sound_never_gives_a_sentences_card_the_whole_speech_with_another_n
             ledger.end_batch(job, 1, "done", [{"word": picked["word"], "reading": picked["reading"], "outcome": "made",
                                                "note_id": 500, "sentence": line}], deck="D")
         room = rooms(path, [500, 501])
-        assert room == {500: picked["room"]}
+        assert room == {500: {k: picked[k] for k in ("room", "sides", "line_text")}}
         assert add_audio.place(line, word, [cue], room.get(500)) == want
     assert add_audio.place(line, word, [cue]) == cue, "a card with no room kept isn't judged"
     assert rooms(str(tmp_path / "none.sqlite"), [500]) == {}
@@ -615,7 +615,7 @@ def test_a_pressed_audiobook_line_that_no_cue_can_be_written_for_goes_as_the_boo
 
 
 @pytest.mark.parametrize("picked, want", [
-    ('{"words": [{"word": "職人", "reading": "ショクニン", "room": [0, 7]}]}', {900: [0, 7]}),
+    ('{"words": [{"word": "職人", "reading": "ショクニン", "room": [0, 7]}]}', {900: {"room": [0, 7], "sides": None, "line_text": None}}),
     ('{"words": [{"word": "職人", "reading": "ショクニン", "room": 7}]}', {}), ('{"words": 5}', {}), ("[1]", {}), ("{", {}),
     (None, {}), ("no column", {})])
 def test_a_pick_that_cant_be_read_or_an_older_ledger_judges_no_card(tmp_path, picked, want):

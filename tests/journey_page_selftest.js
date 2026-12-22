@@ -178,11 +178,11 @@
     const J_MARK = (el) => el ? [...el.querySelectorAll(".oc")].map((t) => t.textContent).concat([...el.querySelectorAll(".lm .li")].map((c) => c.dataset.tip)).filter(Boolean).join(" · ") : "";
     // each line icon's look (its drawn glyph, its spinner, its colour, its border, a drawn picture): no two the same
     const DRAWN = {
-      asked: (c, b, a) => b === "none" && a === "none" && [...c.querySelectorAll("svg path")].map((p) => p.getAttribute("d")).join() === "M4.5 2.5h7L4.5 13.5h7z", making: (c, b, a) => b === "none" && a === '""' && (getComputedStyle(c, "::after").animationName !== "none" || matchMedia("(prefers-reduced-motion: reduce)").matches),
+      asked: (c, b) => b === '"☆"' && getComputedStyle(c).borderTopStyle === "dashed" && !c.querySelector("svg"), making: (c, b, a) => b === "none" && a === '""' && (getComputedStyle(c, "::after").animationName !== "none" || matchMedia("(prefers-reduced-motion: reduce)").matches),
       nocard: (c, b) => b === '"!"' && getComputedStyle(c).borderTopStyle === "solid" && getComputedStyle(c).borderRadius === "50%",
       card: (c, b) => b === '"★"' && getComputedStyle(c).borderTopStyle === "solid", pick: (c, b) => b === '"☆"' && getComputedStyle(c).borderTopStyle === "dashed" };
     const drawn = (kind, c) => !!c && DRAWN[kind](c, getComputedStyle(c, "::before").content, getComputedStyle(c, "::after").content);
-    const LOOKS = {}, lookOf = (c) => { const s = getComputedStyle(c); return [getComputedStyle(c, "::before").content, getComputedStyle(c, "::after").content, s.color, s.borderStyle, [...c.querySelectorAll("svg *")].map((e) => e.tagName + (e.getAttribute("d") || "")).join()].join("|"); };
+    const LOOKS = {}, lookOf = (c) => { const s = getComputedStyle(c); return [getComputedStyle(c, "::before").content, getComputedStyle(c, "::after").content, s.color, s.borderStyle, s.backgroundColor, [...c.querySelectorAll("svg *")].map((e) => e.tagName + (e.getAttribute("d") || "")).join()].join("|"); };
     const headCount = () => { const h = $$("#stage .sh").find((el) => /Sentences/.test(el.textContent)), m = h && /Sentences · (\d+)/.exec(h.textContent); return m ? Number(m[1]) : null; };   // the word's header, "Sentences · N"
     const key = (k, o) => document.dispatchEvent(new KeyboardEvent("keydown", Object.assign({ key: k, bubbles: true }, o || {})));
     const page = J.page, N = page.count();
@@ -254,7 +254,7 @@
       await goWord(E, n - 1);
       key("ArrowDown"); await settle();
       ok("↓ on the last word → the end card, centred", !!$("#stage .end") && Math.abs(gbr.call($("#stage .end")).left + gbr.call($("#stage .end")).width / 2 - (gbr.call($("#stage")).left + gbr.call($("#stage")).width / 2)) < 30);
-      ok("the end card: the growth line carries the bar and the numbers when the render has them; no second %", !page.ep(E).watched && (H.eps[E][12] ? !!$("#stage .end .gline .gb") : !$("#stage .end .gline")));
+      ok("the end card: one line with its bar, its figure the rail's own; a start (→) only where the render has one", !page.ep(E).watched && !!$("#stage .end .gline .gb") && $("#stage .end .gline .pc").textContent === page.fmtPct(page.ep(E).pct) && /→/.test($("#stage .end .gline").textContent) === !!H.eps[E][12]);
       ok("the end card has a way back without a keyboard: ↑ Back to its last word, ☰ Episodes, Next", !!$('#stage .end [data-act="prev"]') && !!$('#stage .end [data-act="picker"]') && !!$('#stage .end [data-act="next"]'));
       $('#stage .end [data-act="prev"]').click(); await settle();
       ok("…and ↑ Back lands on its last word", J.S.wi === n - 1 && !!$("#stage .w"));
@@ -284,12 +284,12 @@
       let r = await press(() => key(keyName("known")));
       SPEED.knownNext = r.dt;
       ok("Known (Q): marked, the next word drawn in the same turn, ≤ 16 ms", J.MARK.get(w0) === "known" && J.S.wi === 1 && r.dt <= 16, r.dt.toFixed(2) + " ms");
-      budget(ok, "Known → next", r, ["word", "meaning", "more", "desk", "rail-words", "toast"], { "rail-words": 4 });
+      budget(ok, "Known → next", r, ["word", "meaning", "more", "desk", "rail-top", "rail-head", "rail-words", "toast"], { "rail-top": 2, "rail-head": 2, "rail-words": 4 });
       ok("the door got words/mark {word, mark: known, was: '', at}", CALLS.some(([, rt, b]) => rt === "words/mark" && b.marks && b.marks[0].word === w0 && b.marks[0].mark === "known" && b.marks[0].was === "" && b.at));
       ok("Known rows look different in the rail (struck through)", $(`.rw[data-id="${id0}"]`) && $(`.rw[data-id="${id0}"]`).classList.contains("known"));
       r = await press(() => $("#toast button").click());
       ok("Undo in the toast goes back to the word's mark (cleared), through words/undo", !J.MARK.has(w0) && CALLS.some(([, rt]) => rt === "words/undo"));
-      budget(ok, "Undo a mark", r, ["word", "rail-words", "toast"], { "rail-words": 1 });
+      budget(ok, "Undo a mark", r, ["word", "rail-top", "rail-head", "rail-words", "toast"], { "rail-top": 2, "rail-head": 2, "rail-words": 1 });
       await goWord(E, 0);
       key(keyName("ignore")); await settle();
       ok("Ignore (W): marked ignore, next word", J.MARK.get(w0) === "ignore" && J.S.wi === 1);
@@ -933,8 +933,8 @@
         const ks = J.shownLines(id, w).ks, k = ks[0], ln = w[9][k], lid = J.lineId(ln, J.srcOf(id, ln[1]));
         // the ask's mark is an icon in the row's mark column (JOURNEY-ICONS, Sonic 12-10): its name its accessible name, its
         // words only in its hover, none in the line's text
-        const tag = (p) => { const el = $(`#stage .ln[data-li="${p}"] .lm .ak`); return el ? [el.getAttribute("aria-label"), el.dataset.tip, el.className] : null; };
-        const bare = (p) => { const el = $(`#stage .ln[data-li="${p}"]`), a = el && el.querySelector(".lm .ak"); return !!a && a.getAttribute("role") === "img" && !a.textContent && !/Card asked|Making its card|No card yet/.test(el.textContent); };
+        const tag = (p) => { const el = $(`#stage .ln[data-li="${p}"] .lm :is(.ak, .ask)`); return el ? [el.getAttribute("aria-label"), el.dataset.tip, el.className] : null; };
+        const bare = (p) => { const el = $(`#stage .ln[data-li="${p}"]`), a = el && el.querySelector(".lm :is(.ak, .ask)"); return !!a && a.getAttribute("role") === "img" && !a.textContent && !/Card asked|Making its card|No card yet/.test(el.textContent); };
         const oc = (p) => { const el = $(`#stage .ln[data-li="${p}"]`); return el ? J_MARK(el) : ""; };
         let rec = [];
         const swaps = (body) => ({ ok: true, at: Date.now(), swaps: rec.map((x) => Object.assign({ id: 1, word: w[0], line: lid }, x)) });
@@ -945,14 +945,14 @@
         const n0 = CALLS.length;
         const done = J.pickLine(k);                      // not awaited: the mark is drawn before the door answers
         const now = tag(0);
-        ok("⇄ / Add now: the asked line shows ⧗ Card asked at once, before the door answers", now && now[0] === "Card asked" && now[1] === "⧗ Card asked\nSending it to Surasura…" && bare(0), JSON.stringify(now));
-        if (now) LOOKS.asked = lookOf($('#stage .ln[data-li="0"] .lm .ak'));
-        ok("…drawn as ⧗, never words", drawn("asked", $('#stage .ln[data-li="0"] .lm .ak')));
+        ok("⇄ / Add now: the asked line shows the lit ☆, Card asked, at once, before the door answers", now && now[0] === "Card asked" && now[1] === "☆ Card asked\nSending it to Surasura…" && bare(0), JSON.stringify(now));
+        if (now) LOOKS.asked = lookOf($('#stage .ln[data-li="0"] .lm .ask'));
+        ok("…drawn as the dashed ☆ of a card to be made (never ⧗, never words)", drawn("asked", $('#stage .ln[data-li="0"] .lm .ask')) && getComputedStyle($('#stage .ln[data-li="0"] .lm .ask')).borderStyle === "dashed");
         await done; await new Promise((res) => setTimeout(res, 120)); window.__J_DOOR_DELAY = 0; await settle(6);   // (its read-back too)
         ok("…its toast starts with the word, no possessive after it", (t => (t.startsWith(`${w[0]}: asked`) || t.startsWith(`⇄ ${w[0]}: queued`)) && !/['’]s\b/.test(t))($("#toast").textContent), $("#toast").textContent);
         const pressed = CALLS.slice(n0).filter(([, rt]) => rt === "swap/queue" || rt === "card/make");
         ok("…one ask sent, with the line's own key", pressed.length === 1 && pressed[0][2].line_id === lid, JSON.stringify(pressed.map((c) => c[2].line_id)));
-        ok("…then read back from Surasura (`state`'s swaps alone): its hover says what it waits for", JSON.stringify(tag(0)) === JSON.stringify(["Card asked", "⧗ Card asked\nConnect makes it within 2 minutes.", "li ak pending"]) && bare(0) && CALLS.slice(n0).some(([, rt, b]) => rt === "state" && JSON.stringify(b.only) === '["swaps"]'), JSON.stringify(tag(0)));
+        ok("…then read back from Surasura (`state`'s swaps alone): its hover says what it waits for", JSON.stringify(tag(0)) === JSON.stringify(["Card asked", "☆ Card asked\nConnect makes it within 2 minutes.", "li anki cm pick ask"]) && bare(0) && CALLS.slice(n0).some(([, rt, b]) => rt === "state" && JSON.stringify(b.only) === '["swaps"]'), JSON.stringify(tag(0)));
         ok("…only that line: the word's other lines show no ask", ks.slice(1).every((_, p) => !tag(p + 1)), JSON.stringify(ks.slice(1).map((_, p) => tag(p + 1))));
         const n1 = CALLS.length;
         await J.pickLine(k); await settle();
@@ -995,7 +995,9 @@
         const rest0 = ["reading", "acts"].map((part) => $(`#stage [data-r="${part}"]`)), lines0 = $('#stage [data-r="lines"]');
         let r = await press(() => J.readSwaps());
         // (a part replaced is written on its parent, the word: the rest of the word pane must be the same nodes)
-        budget(ok, "an ask's state read back (made)", r, ["word", "lines"]);
+        // (BOOK-LINE: ⇄ dims on the line its card holds now — its class and its hover, in place)
+        budget(ok, "an ask's state read back (made)", r, ["word", "lines", "acts"], { acts: 2 });
+        ok("…⇄ dims, its hover why: the card has this sentence", $('#stage [data-act="pick"]').classList.contains("dim") && /has this sentence/.test($('#stage [data-act="pick"]').dataset.tip), $('#stage [data-act="pick"]').dataset.tip);
         ok("…only the word's lines redrawn (the rest of the word pane is the same nodes)", !lines0.isConnected && rest0.every((el) => el && el.isConnected));
         ok("made: the line is its card's (On your card), no ask tag", !tag(0) && /On your card/.test(oc(0)) && ks.slice(1).every((_, p) => !/On your card/.test(oc(p + 1))), JSON.stringify(ks.map((_, p) => oc(p))));
         rec = [{ state: "waits", why: "No card yet: your library says it in one sentence only, the one on its card." }];
@@ -1025,16 +1027,78 @@
         await stale; await settle();
         ok("a read sent before the press, answered after it, leaves the press's mark", tag(0) && /Card asked/.test(tag(0)[0]), JSON.stringify(tag(0)));
         J.setAsks([]); await settle();
-        // already: the word's card was asked before (from another line): that ask stands; this line gets no mark
-        window.__J_DOOR_HOOK = (rt, body) => (rt === "state" ? swaps(body) : rt === "swap/queue" || rt === "card/make" ? { ok: true, queued: true, asked: true, already: true } : null);
-        rec = [{ state: "pending", why: "Card asked: Connect makes it within 2 minutes.", line: "p00000000" }];
+        /* ASK-MOVE: one word, one chosen sentence — a press on another line moves the mark there, and the newest is kept */
+        const k2 = ks[1], lid2 = J.lineId(w[9][k2], J.srcOf(id, w[9][k2][1])), WHY = "Card asked: Connect makes it within 2 minutes.";
+        const isAsk = ([, rt]) => rt === "swap/queue" || rt === "card/make", marked = () => ks.map((_, p) => (tag(p) ? p : -1)).filter((p) => p >= 0).join();
+        // the door as it is: the record holds the last line it was sent
+        let slowAsk = 0;
+        const moves = async (rt, body) => {
+          if (rt === "state") return swaps(body);
+          if (rt !== "swap/queue" && rt !== "card/make") return null;
+          if (slowAsk) await new Promise((res) => setTimeout(res, slowAsk));
+          const moved = rec.length > 0 && rec[0].line !== body.line_id;
+          rec = [{ state: "pending", why: WHY, line: body.line_id }];
+          return { ok: true, queued: true, asked: true, already: false, moved, after: false };
+        };
+        window.__J_DOOR_HOOK = moves; rec = [];
         await J.pickLine(k); await settle(6);
-        ok("already asked from another line: the toast says so (no possessive after the word), the line pressed keeps no mark", $("#toast").textContent.startsWith(`${w[0]}: already asked`) && !/['’]s\b/.test($("#toast").textContent) && !tag(0), JSON.stringify([$("#toast").textContent, tag(0)]));
+        const old = J.readSwaps();                       // a read that knows the first line only, answered after the press below
+        const go2 = J.pickLine(k2);
+        ok("a press on another line: the mark is on it at once, off the first (before the door answers)", marked() === "1", marked());
+        await go2; await old; await settle(6);
+        ok("…and stays there once the record is read back, an older read never puts it back", marked() === "1" && /this sentence now/.test($("#toast").textContent), JSON.stringify([marked(), $("#toast").textContent]));
+        // two fast presses: the first still on its way — the marks follow the finger, the door is told in press order
+        slowAsk = 60; const n3 = CALLS.length;
+        const p1 = J.pickLine(k), p2 = J.pickLine(k2), p3 = J.pickLine(k);
+        ok("three presses in a row: one mark, on the last", marked() === "0", marked());
+        await J.readSwaps();                             // a look answered while they are on their way: the record is behind
+        ok("…a look answered meanwhile adds no second mark", marked() === "0" && [...J.ASKS.values()].filter((x) => x.word === w[0]).length === 1, JSON.stringify([marked(), [...J.ASKS.keys()].length]));
+        await p1; await settle(2);
+        ok("…never moved by an earlier press's answer", marked() === "0", marked());
+        await Promise.all([p2, p3]); slowAsk = 0; await settle(6);
+        ok("…the record ends on the last line pressed", rec[0].line === lid && marked() === "0" && CALLS.slice(n3).filter(isAsk).pop()[2].line_id === lid, JSON.stringify([rec, marked(), CALLS.slice(n3).filter(isAsk).map((c) => c[2].line_id)]));
+        // …and the last refused, the one before it never sent: back on the line Surasura has, never on the unsent one
+        J.setAsks([]); rec = []; slowAsk = 60; let sentAsks = 0; const n5 = CALLS.length;
+        window.__J_DOOR_HOOK = (rt, body) => (rt !== "state" && isAsk([0, rt]) && ++sentAsks > 1 ? { ok: false, kind: "refused", error: "no" } : moves(rt, body));
+        await Promise.all([J.pickLine(k), J.pickLine(k2), J.pickLine(k)]); slowAsk = 0; await settle(6);
+        ok("three presses, the last refused: the mark is on the line asked, none left on the one never sent", marked() === "0" && CALLS.slice(n5).filter(isAsk).length === 2 && [...J.ASKS.values()].every((x) => !x.send), JSON.stringify([marked(), [...J.ASKS.values()].map((x) => [x.state, !!x.send])]));
+        window.__J_DOOR_HOOK = moves;
+        // Undo in the toast: a moved ask goes back to the line before, a new one is taken back
+        await J.pickLine(k2); await settle(6);
+        $("#toast button").click(); await settle(8);
+        ok("Undo of a move: the ask is the line before's again", marked() === "0" && rec[0].line === lid, JSON.stringify([marked(), rec]));
+        rec = []; J.setAsks([]); await settle();
+        await J.pickLine(k2); await settle(6);
+        window.__J_DOOR_HOOK = async (rt, body) => (body && body.undo ? (rec = [], { ok: true, undone: true }) : moves(rt, body));
+        const n4 = CALLS.length; $("#toast button").click();
+        ok("Undo of an ask: its mark goes at once", marked() === "", marked());
+        await settle(8);
+        ok("…the door is told to take that line's ask back", marked() === "" && CALLS.slice(n4).some((c) => isAsk(c) && c[2].undo === true && c[2].line_id === lid2) && /no card asked/.test($("#toast").textContent), $("#toast").textContent);
+        window.__J_DOOR_HOOK = moves; await J.pickLine(k); await settle(6);
+        // refused (the card's own line): the mark goes back to the line that is asked
+        window.__J_DOOR_HOOK = (rt, body) => (rt === "state" ? swaps(body) : rt === "swap/queue" || rt === "card/make" ? { ok: false, kind: "refused", error: "That's the line your card already has: pick another one." } : null);
+        const no = J.pickLine(k2), during = marked();
+        await no;
+        ok("a move refused: the mark back on the line asked, the toast says why", during === "1" && marked() === "0" && /already has/.test($("#toast").textContent), JSON.stringify([during, marked()]));
+        await settle(6);
+        // its card being made from the first: said, and the mark is the new line's
+        window.__J_DOOR_HOOK = (rt, body) => (rt === "state" ? swaps(body) : rt === "swap/queue" || rt === "card/make" ? (rec = [{ state: "pending", why: "Card asked: its card is being made from the sentence before. This one replaces it right after.", line: body.line_id }], { ok: true, queued: true, asked: true, moved: true, after: true }) : null);
+        await J.pickLine(k2); await settle(6);
+        ok("its card being made: the toast says what happens next, the mark is the new line's", /being made\. This sentence replaces it/.test($("#toast").textContent) && marked() === "1" && /being made/.test(tag(1)[1]), JSON.stringify([$("#toast").textContent, tag(1)]));
+        // another window moved it: this one follows at its next look
+        window.__J_DOOR_HOOK = moves; rec = [{ state: "pending", why: WHY, line: lid }];
+        await J.readSwaps(); await settle();
+        ok("moved in another window: the mark follows at the next look", marked() === "0", marked());
+        rec = [{ state: "pending", why: WHY, line: lid }]; J.setAsks([]); await settle();
         // the press's redraw: the asked line's part (and the toast), nothing else
         window.__J_DOOR_HOOK = (rt, body) => (rt === "state" ? swaps(body) : null);
         rec = [{ state: "pending", why: "Card asked: Connect makes it at its next start." }];
         r = await press(() => J.pickLine(k));
         budget(ok, "⇄ / Add now: the line's ask", r, ["word", "lines", "toast"]);
+        // a reload: no line chosen here, so the cursor starts on the line its card was asked from (⇄ never moves it unasked)
+        await J.go(E, 0); J.CHOSEN.delete(id); rec = [{ state: "pending", why: WHY, line: lid2 }];
+        await J.readSwaps(); await goWord(f.i, f.wi); await settle();
+        ok("a reload: the chosen line is the one asked, not the first", J.S.line === 1 && marked() === "1", JSON.stringify([J.S.line, marked()]));
         window.__J_DOOR_HOOK = null; J.setAsks([]); await settle();
       } else ok("asks: a word with ⇄ and two lines shown was found", false, "none in the first 40 episodes");
     }
@@ -1336,7 +1400,7 @@
       ok("carried: the page shows them Ignored", mine.every((w) => J.MARK.get(w) === "ignore") && J.MARK.get(known) !== "ignore");
       const tl = $("#toast");
       ok("carried: one line, how many, with Undo (PROVISIONAL)", !tl.classList.contains("hide") && /\b3 words from your old journey page/.test(tl.textContent) && /Ignore list/.test(tl.textContent) && tl.querySelector("button"), tl.textContent);
-      budget(ok, "the old ignores carried: only the three rows whose mark changed, and the toast", r, ["rail-words", "toast"], { "rail-words": 3 });
+      budget(ok, "the old ignores carried: only the three rows whose mark changed, the counts of what is left, and the toast", r, ["rail-words", "rail-head", "rail-top", "toast"], { "rail-words": 3, "rail-head": 2, "rail-top": 2 });   // (J-VIEW: the head's N new; ‹ ›'s hover, a word of the next one)
       n0 = CALLS.length;
       await J.hello(); await settle();
       ok("never again: a later hello sends nothing", !marksSent(n0).length);
@@ -1579,7 +1643,7 @@
         const shownIds = $$("#stage .lines > .ln").map((el) => { const k = w[9].findIndex((ln) => ln[0] === el.querySelector(".tx").textContent); return k >= 0 ? J.lineId(w[9][k], J.srcOf(id, w[9][k][1])) : null; });
         J.setAsks(shownIds.slice(0, 3).map((line, p) => ({ word: w[0], line, state: ["pending", "running", "waits"][p], why: "" })).filter((x) => x.line)); J.drawWord(); await settle();
         const wide = colAt();
-        ok("the marks (⧗ · the spinner · ! in a ring) in one column at the rows' right edge, top-aligned with the first line", colOk(wide) && $$("#stage .lines > .ln > .lm .ak").length >= 2, JSON.stringify(wide));   // never passed with no icon drawn
+        ok("the marks (☆ lit · the spinner · ! in a ring) in one column at the rows' right edge, top-aligned with the first line", colOk(wide) && $$("#stage .lines > .ln > .lm :is(.ak, .ask)").length >= 2, JSON.stringify(wide));   // never passed with no icon drawn
         const stg = document.getElementById("stage"), was = stg.style.cssText; stg.style.flex = "none"; stg.style.width = "460px"; await settle();
         // a short row and a long one whatever the fixture's sentences (zh 2k's all fit one line, ja 20k's all wrap): the
         // first row cut to its word, the last one's text four times over, measured at once (layout is synchronous); the

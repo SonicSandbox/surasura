@@ -16,9 +16,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import analyzer, anki_sync, path_utils
+from app import analyzer, anki_sync, cues, path_utils
 from app.cli import connect_verbs, verbs
-from app.connect import ledger as L, level, pick, runner, sentences
+from app.connect import book_units, ledger as L, level, pick, runner, sentences
 from app.connect.ledger import Ledger
 from tests.connect.fake_steps import FakeSteps
 
@@ -167,7 +167,7 @@ def test_a_blocker_off_the_list_ends_the_wait_once_it_is_learned_and_the_card_is
     lines = {2: lines[2]}
     assert rounds(lang, lines, [blocker, word], [word], [2]).anki.words() == []
     with Ledger(rounds.path) as ledger:
-        assert _needs(ledger, lang, 2) == {word: [[*blocker, ""]]}
+        assert _needs(ledger, lang, 2) == {word: [[[*blocker, ""]]]}
         assert _look(ledger, lang, [word], "s1") == [], "still new"
         assert _look(ledger, lang, [word], "s2", learned={blocker}) == [2]
     assert rounds(lang, lines, [word], [word], [2]).anki.words() == [word[0]]
@@ -185,9 +185,9 @@ def test_words_left_out_by_an_older_surasura_are_looked_at_once_and_then_say_wha
         assert _look(ledger, "ja", listed, "s1") == [2]
         assert [j["words"] for j in map(ledger.job_by_id, [j["id"] for j in ledger.jobs("ja")])
                 if j["kind"] == L.LEVEL] == [[DAIZA]]
-    assert rounds("ja", lines, new, listed, [2]).anki.words() == []
+    assert rounds("ja", lines, new, listed, [2]).anki.words() == ["亀裂"], "no card but the one it had"
     with Ledger(rounds.path) as ledger:
-        assert _needs(ledger, "ja", 2) == {DAIZA: [[*SHISHI, ""]]}, "a word off the list: said now"
+        assert _needs(ledger, "ja", 2) == {DAIZA: [[[*SHISHI, ""]]]}, "a word off the list: said now"
         assert _look(ledger, "ja", listed, "s2") == []
 
 
@@ -201,7 +201,7 @@ def test_a_word_whose_line_another_word_took_is_looked_at_again_and_ends_with_it
         assert _look(ledger, "ja", both, "s1") == [2], "no card is cut from that line"
     rounds("ja", lines, both, both, [2])
     with Ledger(rounds.path) as ledger:
-        assert _needs(ledger, "ja", 2)[DAIZA] == [[*SHISHI, "above"]], "its line is its own now: 四肢 is what it waits for"
+        assert _needs(ledger, "ja", 2)[DAIZA] == [[[*SHISHI, "above"]]], "its line is its own now: 四肢 is what it waits for"
         assert _look(ledger, "ja", both, "s2") == []
         assert _look(ledger, "ja", both, "s3", learned={SHISHI}) == [2]
     assert rounds("ja", lines, [DAIZA], both, [2]).anki.words() == ["台座"]
@@ -282,3 +282,86 @@ def test_connects_look_reads_the_known_words_and_moves_only_with_them(rounds, mo
 def test_the_ledgers_name_for_a_taken_line_is_the_picks():
     # why: two modules write it, the look reads it by its words
     assert L.LEFT_LINE_TAKEN == pick.REASONS["line-taken"]
+
+
+def test_a_word_said_in_two_lines_is_looked_at_again_when_either_of_them_is_clear(rounds):
+    # why: only the best line's blocker was kept: 亀裂 learned made 台座's other line easy, and 四肢 was still waited for
+    lines = {2: ["彼女の四肢は台座に固定されていた。", "台座の壁に亀裂がある。"]}
+    new = [SHISHI, DAIZA, KIRETSU]
+    assert rounds("ja", lines, new, [DAIZA], [2]).anki.words() == []
+    with Ledger(rounds.path) as ledger:
+        assert sorted(_needs(ledger, "ja", 2)[DAIZA]) == sorted([[[*SHISHI, ""]], [[*KIRETSU, ""]]])
+        assert _look(ledger, "ja", [DAIZA], "s1") == []
+        assert _look(ledger, "ja", [DAIZA], "s2", learned={KIRETSU}) == [2]
+    assert rounds("ja", lines, new[:2], [DAIZA], [2]).anki.words() == ["台座"]
+
+
+def test_a_press_whose_line_cant_be_cut_ends_no_wait(rounds):
+    # why: ⇄ on a waiting word, its line gone from the file: the press's answer took the word out of the wait for good
+    rounds("ja", {2: JA[2][:1]}, [SHISHI, DAIZA], [DAIZA], [2])
+    with Ledger(rounds.path) as ledger:
+        job = ledger.queue_swap("ja", 2, *DAIZA, "2026-12-22T08:00:00+00:00")
+        ledger.set_state(job, "done", picked={"words": [], "left": [
+            {"word": "台座", "reading": "ダイザ", "why": pick.REASONS["line-gone"]}]})
+        assert _needs(ledger, "ja", 2) == {DAIZA: [[[*SHISHI, ""]]]}
+        assert _left("ja", [2], rounds.path) == {"台座": L.LEFT_NOT_I1}, "nor does it speak for the episode"
+        assert _look(ledger, "ja", [DAIZA], "s1", learned={SHISHI}) == [2]
+
+
+def _cut(path, lang, new, listed, **more):
+    """`pick.pick` over a real file, every word known but `new`, the list best first -> {word: its picked row}."""
+    if path.suffix == ".txt":
+        read, tokens = cues.reading(str(path), lang)
+    else:
+        read = cues.read(str(path), lang)
+        tokens = cues.tokens(read, lang)
+    return {w["word"]: w for w in pick.pick(read, tokens, lang, lambda key: key not in new, mode="list",
+                                            listed={k: n for n, k in enumerate(listed)}, **more)["words"]}
+
+
+def test_an_easy_line_beside_another_cards_line_is_taken_before_one_that_holds_a_new_word(tmp_path):
+    # why: 洞窟's easy line shares 剣を抜いて、 with 台座's card; the pick went for the line with 四肢, which is never sent
+    path, cave = tmp_path / "episode.srt", ("洞窟", "ドウクツ")
+    path.write_text("".join(f"{n}\n00:00:{at:02d},000 --> 00:00:{at + 3:02d},000\n{text}\n\n" for n, (at, text) in
+                            enumerate([(1, "台座の前で、"), (4, "彼は剣を抜いて、"), (7, "洞窟の奥へ走っていった。"),
+                                       (30, "洞窟の中で四肢が動かない。")], 1)), encoding="utf-8")
+    got = _cut(path, "ja", {DAIZA, cave, SHISHI}, [DAIZA, cave])
+    assert got["台座"]["line_expansion"] == [0, 1] and got["洞窟"]["line_expansion"][0] == 1, "both hold the middle line"
+    assert (got["洞窟"]["line_text"], got["洞窟"]["other_new"]) == ("洞窟の奥へ走っていった。", 0)
+
+
+@pytest.mark.parametrize("lang, text, first, word", [("ja", JA[2][0], SHISHI, DAIZA), ("zh", ZH[2][0], DENGLONG, YESHI)])
+def test_a_books_sentence_anki_miner_cant_cut_is_nothing_to_wait_for(tmp_path, lang, text, first, word):
+    # why: its card would hold another place's sentence whatever is learned: looked at again at every sync, for nothing
+    path = tmp_path / "book.txt"
+    path.write_text(text + "\n", encoding="utf-8")
+    for cuts, needs in ((True, [[[*first, "above"]]]), (False, [])):
+        units = SimpleNamespace(fits=lambda _lines: True,
+                                card=lambda line: book_units.Card(line, 0, 0, len(line)) if cuts else None)
+        row = _cut(path, lang, {first, word}, [first, word], units=units, unlock=True, waiting={first})[word[0]]
+        assert row["other_new"] > 0 and row["needs"] == needs
+
+
+def _past_look(rounds, needs):
+    """A ledger whose episode 2 has 台座 waiting for `needs`, as its pick wrote it."""
+    ledger = Ledger(rounds.path)
+    job = ledger.queue("ja", 2, "test", None)
+    ledger.set_state(job, "done", picked={"words": [], "left": [
+        {"word": "台座", "reading": "ダイザ", "why": L.LEFT_NOT_I1, "needs": needs}]})
+    return ledger
+
+
+@pytest.mark.parametrize("needs, state, again", [
+    ([[[*SHISHI, "above"], [*KIRETSU, ""]]], {"learned": {SHISHI}}, False),             # one of the two is still new
+    ([[[*SHISHI, "above"], [*KIRETSU, ""]]], {"learned": {SHISHI, KIRETSU}}, True),
+    ([[[*SHISHI, "above"]]], {}, True),                                                 # was on the list, left it
+    ([[[*SHISHI, ""]]], {}, False),                                                     # never on it, still new
+    ([[[*SHISHI, ""]]], {"coming": {"四肢"}}, False),                                   # a card, but no place before it
+    (["taken"], {}, True), ([], {"learned": {SHISHI}}, False),
+    ([[[*SHISHI, ""]]], {"learned": {SHISHI, DAIZA}}, False),                           # learned itself: no card
+    ([[[*SHISHI, ""]]], {"learned": {SHISHI}, "coming": {"台座"}}, False),              # its card is there already
+], ids=["one-of-two", "both", "left-the-list", "off-list-new", "off-list-card", "line-free", "nothing", "known", "carded"])
+def test_what_ends_a_words_wait(rounds, needs, state, again):
+    # why: each way a wait can end, and each that must not: a look too many is a pick for nothing, one too few a word lost
+    with _past_look(rounds, needs) as ledger:
+        assert _look(ledger, "ja", [DAIZA], "s1", **state) == ([2] if again else [])

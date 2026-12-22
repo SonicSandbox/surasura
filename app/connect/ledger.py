@@ -289,8 +289,8 @@ BEST_SOURCE = "best-sentence"                   # `level.BEST` (level imports th
 
 def left_of(language, item_ids, db_path=None):
     """{item_id: [{"word", "why"}]} — the words of each item's newest pick that have no card from it, and why (the newest
-    pick of the whole episode, then each later job's that names a few of its words — a top-up's, a look's, a swap's —
-    for those words alone: PRESTUDY-MINE, one word looked at again hid every other): the
+    pick of the whole episode, then each later level job's — a top-up's, a look's — for the words it names alone:
+    PRESTUDY-MINE, one word looked at again hid every other; a press's pick is never the episode's): the
     pick's `left` (left out before Anki Miner, or turned down by it in an earlier job), then every word Anki Miner
     turned down for the item in any of its jobs (NOTHING-WHY: the press counts them, `refusals`): its newest answer
     decides — a refusal (`LEFT_WHY`) names it, a later `made` (a refused card *Try again* made), `has-card` or
@@ -318,10 +318,11 @@ def left_of(language, item_ids, db_path=None):
         for k in range(0, len(ids), 500):
             chunk, marks = ids[k:k + 500], ",".join("?" * min(500, len(ids) - k))
             for item_id, raw, asked in conn.execute(    # only from each item's newest pick of the whole episode on
-                    f"SELECT j.item_id, j.picked, j.words FROM jobs j JOIN (SELECT item_id, MAX(CASE WHEN kind NOT IN "
-                    f"(?, ?) THEN id END) AS whole FROM jobs WHERE language = ? AND picked IS NOT NULL AND item_id IN "
-                    f"({marks}) GROUP BY item_id) n ON n.item_id = j.item_id WHERE j.language = ? AND j.picked IS NOT "
-                    f"NULL AND j.id >= COALESCE(n.whole, 0) ORDER BY j.id", [LEVEL, SWAP, language] + chunk + [language]):
+                    f"SELECT j.item_id, j.picked, j.words FROM jobs j JOIN (SELECT item_id, MAX(CASE WHEN kind != ? "
+                    f"THEN id END) AS whole FROM jobs WHERE language = ? AND picked IS NOT NULL AND kind != ? AND item_id "
+                    f"IN ({marks}) GROUP BY item_id) n ON n.item_id = j.item_id WHERE j.language = ? AND j.picked IS NOT "
+                    f"NULL AND j.kind != ? AND j.id >= COALESCE(n.whole, 0) ORDER BY j.id",
+                    [LEVEL, language, SWAP] + chunk + [language, SWAP]):
                 try:
                     picked = json.loads(raw) or {}
                     left = picked.get("left") or ()
@@ -358,11 +359,12 @@ def waiting_of(conn, language, whys=(LEFT_WAITS,), needs=False):
     waited (none under Allowed), in job order; `conn`: the ledger's own or a read-only one (the status record's).
     PRESTUDY-MINE: `whys`: the reasons read (`LEFT_LOOKS`); `needs`: {item_id: {key: what it waits for, None when its
     pick didn't say (an older Surasura's)}} — and a level job that named a word its own pick then didn't (it has its
-    card, is known, isn't said there any more) ended that word's wait."""
+    card, is known, isn't said there any more) ended that word's wait. A press's own answer (⇄, *Add now*: a line that
+    can't be cut) ends none: only the word it sends."""
     out = {}
     try:
         rows = conn.execute(
-            "SELECT item_id, picked, words FROM jobs WHERE language = ? AND picked IS NOT NULL AND item_id IN (SELECT "
+            "SELECT item_id, picked, words, kind FROM jobs WHERE language = ? AND picked IS NOT NULL AND item_id IN (SELECT "
             f"item_id FROM jobs WHERE language = ? AND ({' OR '.join(['picked LIKE ?'] * len(whys))})) ORDER BY id",
             (language, language, *(f"%{why}%" for why in whys))).fetchall()
     except sqlite3.OperationalError as e:
@@ -370,7 +372,7 @@ def waiting_of(conn, language, whys=(LEFT_WAITS,), needs=False):
             return out                  # a ledger older than `picked`: nothing ever waited in it
         raise
     state = {}                          # {item_id: {(word, reading): waits?}}, insertion = first named
-    for item_id, raw, asked in rows:
+    for item_id, raw, asked, kind in rows:
         try:
             picked = json.loads(raw) or {}
         except ValueError:
@@ -378,9 +380,9 @@ def waiting_of(conn, language, whys=(LEFT_WAITS,), needs=False):
         if not isinstance(picked, dict):
             continue
         words = state.setdefault(item_id, {})
-        if needs:
+        if needs and kind != SWAP:
             words.update(dict.fromkeys(words.keys() & set(_words(asked) or ()), False))
-        for part in ("words", "elsewhere", "left"):         # `left` last: a waiting word is `left`'s alone
+        for part in ("words", "elsewhere", "left")[:1 if kind == SWAP else None]:        # `left` last: a waiting word is `left`'s alone
             named = picked.get(part)
             for w in named if isinstance(named, list) else ():
                 if isinstance(w, dict) and w.get("word"):

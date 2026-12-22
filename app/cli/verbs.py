@@ -1594,7 +1594,7 @@ def pick(args):
     if only:
         from app.connect import level
         level_job = {"kind": "level", "source": level.BEST, "words": [tuple(key) for key in only]}
-    order = listed                  # PRESTUDY-MINE: the whole list's places, also for a job naming a few of its words
+    places = listed                 # PRESTUDY-MINE: the whole list's places, also for a job naming a few of its words
     if level_job is not None:
         # P2.2, a level raise (HC-N38): the job names the newly listed words; only they go to Anki Miner, by the list
         from app.connect import level
@@ -1667,8 +1667,12 @@ def pick(args):
     if "coming" not in kept:
         kept["coming"] = (coming_words(lang), _unlocks(loaded, lang))
     coming, unlock = kept["coming"] if swap is None else (None, False)     # (a swap is the learner's own press)
+    units = None
+    if book and setup is not None:      # CARD-SENT: what a book's card will really hold, as this Anki Miner cuts it
+        from app.connect import book_units
+        units = book_units.of(book, lang, getattr(args, "part", None), setup[0].get("app"))
     chosen = picking.pick(read, tokens, lang, is_known, mode=mode, listed=listed, carded=keys, carded_source=source,
-                          allowed=allowed,
+                          allowed=allowed, units=units,
                           readable=view.readable if lang == "ja" else None,
                           ignore_names=bool((loaded.get("logic") or {}).get("ignore_names", False)),
                           send_grammar=bool(loaded.get("connect_send_grammar", True)),
@@ -1684,7 +1688,7 @@ def pick(args):
                           young=young, never=getattr(args, "never", None), swap=swap,
                           # PRESTUDY-NEW: the words waiting for a look, held (never on the command line: Connect's)
                           waiting=getattr(args, "waiting", None), used=used,
-                          coming=coming, order=order, unlock=unlock,
+                          coming=coming, places=places, unlock=unlock,
                           # the sentence choice (level >= 1): the score's lines of the words in this file, which the
                           # cut takes first (None at level 0: the cut's own rule)
                           ranked=lambda asked: sentences.lines_in(lang, asked, args.file, young=young))

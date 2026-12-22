@@ -137,10 +137,10 @@ def unwait(store, language, ledger, listed, let_in):
 def relook(store, language, ledger, listed, stamp, facts):
     """PRESTUDY-MINE: the words left out for a reason that can end by itself (`ledger.LEFT_LOOKS`), looked at again once
     it has — one `level` job an episode naming them (`BEST`, as `unwait`), whose pick judges them as any pick does, so a
-    card is still only ever i+1 and one a line. What each waits for is in its pick's `needs`:
-    - `LEFT_NOT_I1`: [word, reading, place], its line's other new words — all of them learned (on the list or off it),
-      gone from the list, or placed above it with a card waiting (the pick's own rule);
-    - `LEFT_LINE_TAKEN`: the lines other cards were cut from — one of them no card's any more;
+    card is still only ever i+1 and one a line. What each waits for is in its pick's `needs`, any one of them enough:
+    - a line's other new words, [word, reading, place] each — all of them learned (on the list or off it), gone from the
+      list, or placed above it with a card waiting (the pick's own rule);
+    - a line (a text) another card was cut from — no card's any more;
     - none said (left out by an older Surasura): looked at once; that pick says what it waits for from then on.
     Never a word learned since, off the list or with a card waiting; never a watched episode, one out of the learning
     order, one with an open job, or a list older than the order (`unwait`'s rules).
@@ -160,18 +160,15 @@ def relook(store, language, ledger, listed, stamp, facts):
             return []
         (learned, has_card), used = now, ledger.used_lines(language)
 
-        def over(key, need):
-            if isinstance(need, str):
-                return need not in used
-            other, place = (need[0], need[1]), need[2]
+        def met(key, word, reading, place):
+            other = (word, reading)
             if other not in listed:
                 return bool(place) or learned(other)
             return learned(other) or (listed[other] < listed[key] and has_card(other))
 
         def again(key, needs):
-            if needs is None:
-                return True
-            return bool(needs) and (any if isinstance(needs[0], str) else all)(over(key, need) for need in needs)
+            return needs is None or any(need not in used if isinstance(need, str) else all(
+                met(key, *other) for other in need) for need in needs)
 
         for item_id, words in waiting.items():
             keys = [key for key, needs in words.items()

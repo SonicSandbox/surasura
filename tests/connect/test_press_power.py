@@ -115,8 +115,8 @@ def test_an_older_ledgers_one_open_job_lets_a_press_beside_the_episodes_job(tmp_
         with pytest.raises(sqlite3.IntegrityError):         # the episode's own job is still the only one of its kind
             book.conn.execute("INSERT INTO jobs (language, item_id, state, created_at, updated_at) VALUES "
                               "('ja', 1, 'queued', '', '')")
-        with book.transaction():
-            assert book.ask("ja", 1, stamp()) == ("moved", own), "*Mine now* still reaches the episode's own job"
+        with book.transaction():        # (its own time: two `stamp()`s within a clock's tick are one ask)
+            assert book.ask("ja", 1, "2026-12-22T09:00:00.000001Z") == ("moved", own), "*Mine now* still reaches the episode's own job"
 
 
 @pytest.mark.parametrize("kind, waits", [(SWAP, True), ("asked", False)])

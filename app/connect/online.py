@@ -257,6 +257,135 @@ def heard_srt(language, rel, job_id):
     return out
 
 
+SOON_MS, LATE_MS = 2000, 10000          # a line starts this much before / after its transcript's second: that one is whole,
+#                                         and its line may hold the sentence further in (Anki Miner cuts its own lines)
+SAME = 0.75                             # this share of the line's sounds heard there, in order: the same sentence written
+SURE = 0.9                              # otherwise (PROVISIONAL); a set phrase, not placed inside the line, needs SURE
+
+
+def _sounds(text, language, tokenizer):
+    """`text` as it sounds -> (its sounds, a character each; the place in `text` each belongs to): Japanese by its kana as
+    said (を is オ, 東京 トーキョー), Chinese by its characters in one script; no marks, no spaces."""
+    from app.connect import sentences
+    pieces = [(ch, ch) for ch in text] if language == "zh" else \
+        [(node.surface, getattr(node.feature, "pron", None) or node.surface) for node in tokenizer.tagger(text)]
+    said, places, at = "", [], 0
+    for surface, sound in pieces:
+        at = max(text.find(surface, at), at)
+        sound = sentences.norm_line(sound)
+        said += sound
+        places += [at] * len(sound)
+        at += len(surface)
+    return said, places
+
+
+def _word_in(text, word, language, tokenizer):
+    """Where `word` stands in the line `text` -> (its first character, the one after its last), or None: a set phrase, or
+    not read there."""
+    from app import cues
+    at = 0
+    for _sentence, (lemma, _reading, surface, orth), _node in cues._read(tokenizer, text, language):
+        found = text.find(_one_script(surface, language), at)
+        if found < 0:
+            continue
+        at = found + len(surface)
+        if _one_script(word, language) in {_one_script(name, language) for name in (lemma, orth, surface)}:
+            return found, at
+    return None
+
+
+def _one_script(text, language):
+    """Chinese in Simplified, to compare: Anki Miner may hear a title in the other script than its page's."""
+    from app import zh_script
+    return zh_script.convert(str(text or ""), "s") if language == "zh" else str(text or "")
+
+
+def heard_at(read, language, line, at_ms, word, tokenizer):
+    """ONLINE-LINE: when an online title's video says the line pressed -> (start, end) in ms, or None: it says something
+    else there, or never `word`. `read`: the captions that came down with it (`cues.read`), which may cut the line into
+    other cues; `at_ms`: its transcript's second. The cues there whose text is the line's; none (Anki Miner heard the
+    video itself: another spelling), those that sound most like it (`_sounds`), SAME of it and the word itself said."""
+    import difflib
+    from app.connect import sentences
+    line = _one_script(" ".join(str(line or "").split()), language)
+    near = [(c.start, c.end, _one_script(c.text, language)) for c in read if (c.text or "").strip()]
+    first = sorted((n for n, c in enumerate(near) if at_ms - SOON_MS <= c[0] <= at_ms + LATE_MS),
+                   key=lambda n: abs(near[n][0] - at_ms))
+
+    def runs(n, says, size):
+        """The cues from `n` on, one more at a time, until they say half as much again as the line -> (the last, what
+        they say)."""
+        held = ""
+        for last in range(n, len(near)):
+            held += says(last)
+            yield last, held
+            if len(held) > 1.5 * size:
+                return
+
+    def when(n, last):
+        return near[n][0], max(end for _start, end, _text in near[n:last + 1])
+    want, texts = sentences.norm_line(line), {}
+
+    def text_of(n):
+        if n not in texts:
+            texts[n] = sentences.norm_line(near[n][2])
+        return texts[n]
+    for n in first if want else ():
+        for last, held in runs(n, text_of, len(want) + len(text_of(n))):
+            if 0 <= held.find(want) < len(text_of(n)):      # (it starts in the first of them)
+                return when(n, last)
+    said, places = _sounds(line, language, tokenizer)
+    where = _word_in(line, word, language, tokenizer)
+    own = {k for k, place in enumerate(places) if where and where[0] <= place < where[1]}
+    sounds, best = {}, None
+
+    def sounds_of(n):
+        if n not in sounds:
+            sounds[n] = _sounds(near[n][2], language, tokenizer)[0]
+        return sounds[n]
+    for n in first if said else ():
+        for last, held in runs(n, sounds_of, len(said)):
+            same = {k for b in difflib.SequenceMatcher(None, said, held, autojunk=False).get_matching_blocks()
+                    for k in range(b.a, b.a + b.size)}
+            if len(same) < (SAME if own else SURE) * len(said) or len(own & same) < SAME * len(own):
+                continue
+            rank = (len(same) / (len(said) + len(held)), -abs(near[n][0] - at_ms))
+            if best is None or rank > best[0]:
+                best = rank, when(n, last)
+    return best and best[1]
+
+
+def line_alone(subtitle, line, at, folder):
+    """ONLINE-LINE: the subtitle Anki Miner is handed for a pressed line -> a file in `folder`, named as `subtitle`,
+    that says `line` alone from `at[0]` to `at[1]` (`heard_at`): the card's text is the line picked (as
+    `lineup.lines_only`, CARD-DRILL). Raises OSError."""
+    os.makedirs(folder, exist_ok=True)
+    out = os.path.join(folder, os.path.splitext(os.path.basename(subtitle))[0] + ".srt")
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
+        f.write(f"1\n{_stamp(at[0])} --> {_stamp(at[1])}\n{' '.join(str(line).split())}\n")
+    return out
+
+
+def not_now(web, settings):
+    """ONLINE-LINE: why a title's video can't be downloaded just now, known without asking its site — its tick, its
+    sign-in, a hold after a refusal — in the words Connect's own job says (`Steps.download`), or None."""
+    if web.get("site") == BILIBILI_COM:
+        if settings.get("bilibili_risk_acknowledged") is not True:
+            return BILIBILI_NOT_TICKED
+        if not str(settings.get("bilibili_cookies") or "").strip():
+            return BILIBILI_NO_LOGIN
+        until = youtube_hold.held(site=youtube_hold.BILIBILI)
+        return youtube_hold.words(until, site=youtube_hold.BILIBILI) if until else None
+    if settings.get("youtube_risk_acknowledged") is not True:
+        return NOT_TICKED
+    until = youtube_hold.held()
+    if until:
+        return youtube_hold.words(until)
+    video = _video_of(web.get("url"))
+    waits = youtube_hold.backed_off(video) if video else None
+    return youtube_hold.video_words(waits) if waits else None
+
+
 def _site_of(url):
     """The downloader's name for a link's site (`downloader.site_of`), or None when the module is absent."""
     try:

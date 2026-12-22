@@ -14,11 +14,13 @@ import os
 
 import pytest
 
-from app import analyzer, cues, library_store
-from app.connect import door_routes, online, pick, runner, swap
+from app import analyzer, cues, library_store, youtube_hold
+from app.connect import anki_miner, clips, door_routes, online, pick, runner, swap
+from app.services import needs
 from modules.youtube_downloader import downloader
 from tests import cli_helpers as h
 from tests import connect_helpers as c
+from tests.connect.fake_steps import FakeSteps
 from tests.connect.test_kantan_sl_swap import CASES, JA, ZH, Anki, _lists, ledger  # noqa: F401  (`ledger`: the fixture)
 from tests.connect.test_online_video import JOB, WEB, steps  # noqa: F401  (`steps`: the fixture)
 from tests.connect.test_swap_time import _post, _settings, opened  # noqa: F401  (`opened`: the fixture)
@@ -93,41 +95,282 @@ def test_a_bilibili_tv_line_is_refused_in_its_own_words(ledger, opened):     # n
 def _captions(tmp_path, blocks):
     path = str(tmp_path / "captions.srt")
     with open(path, "w", encoding="utf-8") as f:
-        f.write("".join(f"{n}\n{online._stamp(a)} --> {online._stamp(b)}\n{t}\n\n" for n, (a, b, t) in
-                        enumerate(blocks, 1)))
+        f.write(_srt(blocks))
     return path
 
 
-SPLIT = {"ja": ("ペンを借りてもいいですか", ["すみません", "ペンを", "借りてもいいですか", "はいどうぞ"], ("借りる", "カリル"), 1),
-         "zh": ("我们先点一碗牛肉面", ["今天很热", "我们先点", "一碗牛肉面", "谢谢"], ("牛肉面", ""), 1)}
+def _srt(blocks):
+    return "".join(f"{n}\n{online._stamp(a)} --> {online._stamp(b)}\n{t}\n\n" for n, (a, b, t) in enumerate(blocks, 1))
 
 
-@pytest.mark.parametrize("lang", ["ja", "zh"])
-def test_the_card_is_the_pressed_sentence_where_the_captions_break_it_and_never_its_twin(tmp_path, lang):
-    # why: the captions that come with the video break the sentence over cues, and it is said twice: the card holds the
-    # whole sentence at the time pressed, not its first saying
-    line, parts, key, _n = SPLIT[lang]
-    times = [(1000 + 2000 * i, 2900 + 2000 * i) for i in range(4)]
-    blocks = [(a, b, t) for (a, b), t in zip(times, parts)] + [(a + 60000, b + 60000, t) for (a, b), t in zip(times, parts)]
+# The picked line, its word, the captions around it that break it over two cues; the line as a speech model may write it
+# (other spellings, the other script, joined to the next words); what it may hear instead
+HEARD = {"ja": ("ペンを借りてもいいですか", "借りる", ["すみません", "ペンを", "借りてもいいですか", "はいどうぞ"],
+                ["ペンお借りても良いですか", "ぺんをかりてもいいですか", "ペンを借りてもいいですか。はいどうぞ"],
+                ["ペンを貸してもいいですか", "明日は学校へ行きます"]),
+         "zh": ("我们先点一碗牛肉面", "牛肉面", ["今天很热", "我们先点", "一碗牛肉面", "谢谢"],
+                ["我們先點一碗牛肉麵", "我们先点一碗牛肉面吧，谢谢"], ["我们先点一碗炒米粉", "今天晚上有点冷"])}
+
+
+def _heard_at(tmp_path, lang, blocks, at, line=None):
     read = cues.read(_captions(tmp_path, blocks), lang)
-    assert swap.said_in(read, lang, line, 63000) == [5, 6] and swap.said_in(read, lang, line, 3000) == [1, 2]
-    spec = {"word": key[0], "reading": "", "avoid": [], "line": line, "pressed": True, "known": True, "at": 63000,
-            "cues": swap.said_in(read, lang, line, 63000)}
-    got = pick.pick(read, cues.tokens(read, lang), lang, lambda k: False, mode="unknown", swap=spec)
-    assert len(got["words"]) == 1, got
-    word = got["words"][0]
-    start = word["line_start"] * 1000 - 2000 * word["line_expansion"][0]
-    assert start == 63000 and sum(word["line_expansion"]) == 1
+    tokenizer = analyzer.ChineseTokenizer() if lang == "zh" else analyzer.JapaneseTokenizer()
+    return online.heard_at(read, lang, line or HEARD[lang][0], at, HEARD[lang][1], tokenizer)
 
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])
-def test_captions_worded_otherwise_are_found_by_their_time_and_none_there_is_none(tmp_path, lang):
-    # why: Anki Miner hears a machine-captioned video itself: its words differ from the transcript's the page showed
-    line, parts, _key, _n = SPLIT[lang]
-    heard = {"ja": ["すいません", "ペンお借りてもいいですか", "はい"], "zh": ["今天热", "我们先点一碗牛肉麵吧", "谢谢"]}[lang]
-    read = cues.read(_captions(tmp_path, [(1000 + 3000 * i, 3900 + 3000 * i, t) for i, t in enumerate(heard)]), lang)
-    assert swap.said_in(read, lang, line, 4000) == [1]
-    assert swap.said_in(read, lang, line, 90000) == []
+def test_a_line_the_captions_break_is_timed_whole_and_never_by_its_twin(tmp_path, lang):
+    # why: the captions that come with the video break the sentence over cues, and it is said twice: its sound is the
+    # whole sentence's at the time pressed, not its first saying's, nor its neighbours'
+    times = [(1000 + 2000 * i, 2900 + 2000 * i) for i in range(4)]
+    blocks = [(a + late, b + late, t) for late in (0, 60000) for (a, b), t in zip(times, HEARD[lang][2])]
+    assert _heard_at(tmp_path, lang, blocks, 63000) == (63000, 66900)
+    assert _heard_at(tmp_path, lang, blocks, 3000) == (3000, 6900)
+    assert _heard_at(tmp_path, lang, blocks, 5000) == (3000, 6900), "the transcript's second is a whole one"
+    assert _heard_at(tmp_path, lang, blocks, 30000) is None, "nothing near its time: another saying is another line"
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_the_same_sentence_heard_in_another_spelling_is_its_time_another_sentence_is_none(tmp_path, lang):
+    # why: Anki Miner hears a machine-captioned video itself and writes it its own way; a sentence that differs by the
+    # very word picked, or another one, must never give the picked line its sound
+    line, _word, parts, same, other = HEARD[lang]
+    for text, want in [(t, (4000, 6900)) for t in same] + [(t, None) for t in other]:
+        blocks = [(1000, 3900, parts[0]), (4000, 6900, text), (7000, 9900, parts[3])]
+        assert _heard_at(tmp_path, lang, blocks, 4000) == want, text
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_the_subtitle_for_the_card_says_the_picked_line_alone(tmp_path, lang):
+    line = HEARD[lang][0]
+    out = online.line_alone(str(tmp_path / "dQw4w9WgXcQ.ja.srt"), line[:4] + "\n" + line[4:], (4000, 6900), str(tmp_path / "line"))
+    [cue] = cues.read(out, lang)
+    assert (cue.start, cue.end, cue.text) == (4000, 6900, line[:4] + " " + line[4:])
+    assert os.path.basename(out) == "dQw4w9WgXcQ.ja.srt" and os.path.dirname(out) == str(tmp_path / "line")
+
+
+# --------------------------------------------------------------------------- #
+# The whole way: the press, Connect's run, its fetch, its pick, what Anki Miner is handed
+# --------------------------------------------------------------------------- #
+class Whole(FakeSteps):
+    """The runner's fake (Anki, mining, filling) with everything of an online title real: `Steps`' own look-up, download
+    (the fake Anki Miner's `fetch`; bilibili's written here), pick, and the video's end. `sent`: what each batch was
+    handed -> (its item, its lines [(start, end, text)], its words' lines, whether the video was there)."""
+
+    REAL = ("_open", "_settings", "subtitle", "online", "download", "drop_online", "sweep_online")
+
+    def __init__(self, folder, plan, settings):
+        super().__init__(folder, plan)
+        self.real, self.sent = runner.Steps(settings), []
+        for name in self.REAL:
+            setattr(self, name, getattr(self.real, name))
+
+    _fetched = property(lambda self: getattr(self.real, "_fetched", {}))
+    _fetched_item = property(lambda self: getattr(self.real, "_fetched_item", {}))
+    fetched_with = property(lambda self: getattr(self.real, "fetched_with", {}))
+
+    def pick(self, lang, job, video, subtitle=None):
+        self.log.append(("pick", job["item_id"]))
+        return self.real.pick(lang, job, video, subtitle=subtitle)
+
+    def mine(self, lang, job, picked, words, attempt):
+        lines = [(q.start, q.end, q.text) for q in cues.read(picked["subtitle"], lang)]
+        self.plan["profile_at_mine"] = picked["profile"]
+        self.sent.append((job["item_id"], lines, [w["line_text"] for w in words], os.path.isfile(picked["video"])))
+        return super().mine(lang, job, picked, words, attempt)
+
+
+@pytest.fixture
+def whole(ledger, opened, fake_miner, tmp_path, monkeypatch):      # noqa: F811
+    """(lang, site, kind, the caption file's text) -> (its item, its lines, `run(…)`: one run of Connect)."""
+    from tests.connect.test_book_card import _export
+    monkeypatch.setattr(pick, "carded", lambda *a, **k: (set(), "backlog"))
+    monkeypatch.setattr(runner.Steps, "_plan_now", lambda self, lang: None)         # (no list: a press needs none)
+    monkeypatch.setattr(anki_miner, "POLL_S", 0.05)
+
+    def make(lang, site, kind, srt, **settings):
+        item, said = _title(lang, site, kind)
+        fake_miner.plan(app="3.14.0", features=["fetch", "word-from-line"], export=_export(lang),
+                        fetch={"subtitle": srt, "heard": srt})
+        loaded = h.write_settings(target_language=lang, connect_enabled=True, connect_anki_miner_path=fake_miner.path,
+                                  **{"youtube_risk_acknowledged": True, "bilibili_risk_acknowledged": True,
+                                     "bilibili_cookies": "firefox", **settings})
+        fetched = []
+
+        def bilibili(language, job_id, url, login, ffmpeg, **_kw):
+            fetched.append(url)
+            out = os.path.join(online.place(job_id), "fetch-1")
+            os.makedirs(out, exist_ok=True)
+            for name, text in (("BV1xx411c7mD.mp4", "a video"), ("BV1xx411c7mD.srt", srt)):
+                with open(os.path.join(out, name), "w", encoding="utf-8") as f:
+                    f.write(text)
+            return os.path.join(out, "BV1xx411c7mD.mp4"), os.path.join(out, "BV1xx411c7mD.srt")
+        monkeypatch.setattr(online, "fetch_bilibili", bilibili)
+        monkeypatch.setattr(clips, "_binaries", lambda miner: (str(tmp_path / "ffmpeg.exe"),) * 2)
+
+        def run(looks=1, plan=None, steps=None, ledger=ledger):
+            steps = steps or Whole(str(tmp_path), {"line": {lang: [item]}, "queue": {lang: []}, **(plan or {})}, loaded)
+            summary = runner.run({}, [lang], steps=steps, ledger=ledger, sleep=lambda s: None, looks=looks)
+            return steps, summary
+        run.fetches = lambda: len(fetched) + fake_miner.commands().count("fetch")
+        return item, said, run
+    return make
+
+
+def _around(lang, said, text):
+    """The title's captions as they come down with it: a cue a line, `text` (a list: its cues) in the picked line's place
+    -> (the SubRip, the picked line, its second, (its start, its end) there)."""
+    at = next(n for n, (t, _s) in enumerate(said) if CASES[lang][2] in t)
+    second, blocks = said[at][1], []
+    for t, s in said[:at]:
+        blocks.append((s * 1000, s * 1000 + 700, t))
+    step = 1800 // len(text)
+    mine = [(second * 1000 + 100 + n * step, second * 1000 + 50 + (n + 1) * step, t) for n, t in enumerate(text)]
+    for t, s in said[at + 1:]:
+        blocks.append((max(s, second + 3) * 1000, max(s, second + 3) * 1000 + 700, t))
+    line = said[at][0].split("。 ")[-1]         # (the page's sentence: 「分かりました。」 before it in its cue is another)
+    return _srt(blocks[:at] + mine + blocks[at:]), line, second, (mine[0][0], mine[-1][1])
+
+
+def _said(lang):
+    return [(q.text, q.start // 1000) for q in cues.read(JA if lang == "ja" else ZH, lang) if q.counted]
+
+
+@pytest.mark.parametrize("lang, broken", [("ja", ["ペンを", "借りてもいいですか"]), ("zh", ["我们先点", "一碗牛肉面"])])
+@pytest.mark.parametrize("site", ["youtube", "bilibili.com"])
+def test_a_pressed_lines_card_is_that_line_from_the_press_to_what_anki_miner_is_handed(whole, opened, ledger, lang,  # noqa: F811
+                                                                                       broken, site):
+    # why: the whole way, a person's captions: the press over the door, Connect's run, one fetch, its pick; the card's
+    # text is the line on the page over the time the video says it; the video gone once its card is made
+    srt, line, second, at = _around(lang, _said(lang), broken)
+    item, _said_, run = whole(lang, site, "manual", srt)
+    assert _press(opened, lang, "card/make", item, line, second).get("ok")
+    steps, summary = run()
+    [(sent_item, lines, texts, there)] = steps.sent
+    assert (sent_item, lines, texts, there) == (item, [(*at, line)], [line], True), summary
+    [row] = swap._rows(ledger, "1 = 1")
+    assert ledger.job_by_id(row["job_id"])["state"] == "done" and run.fetches() == 1
+    assert not os.path.isdir(online.folder()) or os.listdir(online.folder()) == []
+
+
+@pytest.mark.parametrize("lang, heard, gives", [
+    ("ja", "ペンお借りても良いですか", True), ("zh", "我們先點一碗牛肉麵", True),
+    ("ja", "ペンを貸してもいいですか", False), ("zh", "我们先点一碗炒米粉", False)])
+def test_a_machine_captioned_title_gives_the_picked_line_or_no_card_and_why(whole, opened, ledger, lang, heard,  # noqa: F811
+                                                                            gives):
+    # why: Anki Miner's own hearing of the video never replaces the sentence picked: the same one spelled otherwise lends
+    # it its time, another one gives no card, and the page says why
+    srt, line, second, at = _around(lang, _said(lang), [heard])
+    item, _said_, run = whole(lang, "youtube", "native auto", srt)
+    word = CASES[lang][0]
+    assert _press(opened, lang, "swap/queue", item, line, second).get("ok")
+    steps, _summary = run()
+    [mark] = door_routes.swaps_state(lang, None, None) if not gives else [None]
+    if gives:
+        assert [(s[1], s[2]) for s in steps.sent] == [([(*at, line)], [line])]
+    else:
+        assert steps.sent == [] and mark["state"] == "waits" and mark["word"] == word
+        assert mark["why"] == door_routes.ASK_NONE.format(needs.STRINGS["swap_why"][swap.LINE_UNHEARD])
+    assert run.fetches() == 1
+
+
+@pytest.mark.parametrize("site, settings, why", [
+    ("youtube", {"youtube_risk_acknowledged": False}, online.NOT_TICKED),
+    ("bilibili.com", {"bilibili_risk_acknowledged": False}, online.BILIBILI_NOT_TICKED),
+    ("bilibili.com", {"bilibili_cookies": ""}, online.BILIBILI_NO_LOGIN)])
+def test_a_tick_off_or_no_sign_in_keeps_the_press_and_says_which(whole, opened, ledger, site, settings, why):   # noqa: F811
+    # why: the mark said *within 2 minutes* for a card that waits on the learner; now it says what it waits on, from the
+    # press on and from Connect's own job after, and nothing is downloaded
+    srt, line, second, _at = _around("zh", _said("zh"), ["我们先点一碗牛肉面"])
+    item, _said_, run = whole("zh", site, "manual", srt, **settings)
+    assert _press(opened, "zh", "card/make", item, line, second).get("ok")
+    said = {"state": "pending", "why": door_routes.ASK_WAITING.format(why)}
+    [mark] = door_routes.swaps_state("zh", None, None)
+    assert {k: mark[k] for k in said} == said
+    steps, _summary = run()
+    [mark] = door_routes.swaps_state("zh", None, None)
+    assert mark["state"] == "pending" and why in mark["why"], mark
+    assert steps.sent == [] and run.fetches() == 0
+    h.write_settings(target_language="zh", connect_enabled=True, connect_anki_miner_path=steps.real.loaded[
+        "connect_anki_miner_path"], youtube_risk_acknowledged=True, bilibili_risk_acknowledged=True, bilibili_cookies="firefox")
+    steps, _summary = run()
+    assert [s[2] for s in steps.sent] == [[line]], "ticked: the press kept makes its card"
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_hold_keeps_the_press_and_says_until_when(whole, opened, ledger, lang):      # noqa: F811
+    # why: YouTube's hold after a refusal: nothing asked of it, the mark says when, and a press once it is over clears it
+    srt, line, second, _at = _around(lang, _said(lang), [CASES[lang][2]])
+    item, _said_, run = whole(lang, "youtube", "manual", srt)
+    until = youtube_hold.hold(said="Sign in to confirm you're not a bot")
+    assert _press(opened, lang, "swap/queue", item, line, second).get("ok")
+    [mark] = door_routes.swaps_state(lang, None, None)
+    assert mark["why"] == door_routes.ASK_WAITING.format(youtube_hold.words(until))
+    steps, _summary = run()
+    [mark] = door_routes.swaps_state(lang, None, None)
+    assert youtube_hold.words(until) in mark["why"] and steps.sent == [] and run.fetches() == 0
+
+
+def test_why_a_press_waits_is_cleared_by_a_press_once_it_is_over_and_never_said_of_a_job(ledger):       # noqa: F811
+    # why: a reason kept past its time would tell the learner to tick a box they have ticked
+    asked = swap.make_card("ja", "借りる", line_id="5:3000", by=swap.BY_ADD_NOW, ledger=ledger, wake=False,
+                           state_of=lambda w, r: None, line="本を借りる")
+    why = lambda: door_routes.swaps_state("ja", None, None)[0]["why"]       # noqa: E731
+    swap.say_why(ledger, asked["id"], online.NOT_TICKED)
+    assert why() == door_routes.ASK_WAITING.format(online.NOT_TICKED)
+    swap.say_why(ledger, asked["id"], None)
+    assert online.NOT_TICKED not in why()
+    swap._set(ledger, asked["id"], state=swap.QUEUED)
+    swap.say_why(ledger, asked["id"], online.NOT_TICKED)
+    assert swap._rows(ledger, "id = ?", (asked["id"],))[0]["why"] is None
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_two_words_pressed_on_a_title_are_two_cards_and_one_fetch(whole, opened, ledger, lang):      # noqa: F811
+    srt, line, second, _at = _around(lang, _said(lang), [CASES[lang][2]])
+    item, said, run = whole(lang, "youtube", "manual", srt)
+    other, word = {"ja": ("この小説を", "小説"), "zh": ("台北", "夜市")}[lang]
+    first, at = next((t, s) for t, s in said if other in t)
+    assert _press(opened, lang, "card/make", item, line, second).get("ok")
+    assert _post(opened, "card/make", lang, {"word": word, "line_id": f"{item}:{at * 1000}", "item": item, "line": first,
+                                             "at": 2}).get("ok")
+    steps, _summary = run()
+    assert sorted(s[2] for s in steps.sent) == sorted([[line], [first]]) and all(s[3] for s in steps.sent)
+    assert run.fetches() == 1 and os.listdir(online.folder()) == []
+
+
+def test_a_video_goes_once_nothing_that_can_run_needs_it(whole, opened, ledger, tmp_path):       # noqa: F811
+    # why: the title's own job waits at the card cap: it was kept on the disk until Connect's run ended, days maybe
+    srt, line, second, _at = _around("ja", _said("ja"), [CASES["ja"][2]])
+    item, _said_, run = whole("ja", "youtube", "manual", srt)
+    own = ledger.queue("ja", item, "inbox", None, store_id="store-1")
+    assert _press(opened, "ja", "card/make", item, line, second).get("ok")
+    left = []
+
+    class Capped(Whole):
+        def cap(self, lang=None):
+            return 5
+
+        def waiting_count(self, lang):
+            return 9
+    from app.cli import verbs
+    steps = Capped(str(tmp_path), {"line": {"ja": [item]}, "queue": {"ja": []}},
+                   verbs.settings())
+    steps.sweep_online = lambda: (left.append(os.listdir(online.folder()) if os.path.isdir(online.folder()) else []),
+                                  steps.real.sweep_online())
+    run(steps=steps)
+    assert [s[2] for s in steps.sent] == [[line]] and ledger.job_by_id(own)["state"] == "waiting"
+    assert left[-1] == [], "gone before the run's end sweeps it"
+
+
+def test_two_lines_of_one_second_are_two_lines(ledger):     # noqa: F811
+    # why: a transcript keeps whole seconds, so two short lines share an id: a press on the second changed nothing
+    ask = lambda line: swap.make_card("ja", "はい", line_id="5:3000", by=swap.BY_ADD_NOW, ledger=ledger, wake=False,  # noqa: E731
+                                      state_of=lambda w, r: None, line=line, open_ask=True)
+    first = ask("はい、そうです")
+    moved = swap.move_ask(ledger, "ja", "はい", "5:3000", "はい、どうぞ", "p1", None, swap.BY_ADD_NOW)
+    assert moved["moved"] and swap._rows(ledger, "id = ?", (first["id"],))[0]["line"] == "はい、どうぞ"
+    assert not swap.move_ask(ledger, "ja", "はい", "5:3000", "はい、どうぞ", "p1", None, swap.BY_ADD_NOW)["moved"]
 
 
 def test_one_fetch_serves_the_titles_own_job_and_the_press_beside_it(steps, fake_miner, ledger):      # noqa: F811

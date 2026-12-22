@@ -477,6 +477,7 @@ def run(loaded, languages, steps=None, ledger=None, sleep=None, cancel=None, loo
                 try:
                     outside |= _language(steps, ledger, lang, prepared, parked, out)
                 finally:
+                    _online_pass_over(steps, ledger, lang, parked)
                     _working(ledger, lang, False)   # the pass ended: what is left waits for the next look (A2)
                 battery |= ON_BATTERY in out["waiting"].values()
                 generate |= GENERATE_FIRST in out["waiting"].values()
@@ -1072,9 +1073,9 @@ def _language(steps, ledger, lang, prepared, parked, out):
                 _wait(ledger, job, Wait(say, look=False, resume=_resume_of(ledger.job_by_id(job["id"]))), out,
                       parked)
         finally:
-            if not _looks_again(ledger, job, parked):
-                _drop_online(steps, job, ledger, parked)    # Michi-YT: its downloaded video goes however the job ended (a re-mine
-            #                                 downloads it again) — kept only for a wait this run looks at again
+            if not _waits_with_video(steps, ledger, job, parked):
+                _drop_online(steps, job, ledger, parked, tried, only_asked)     # Michi-YT: its downloaded video goes
+            #   however the job ended (a re-mine downloads it again) — kept only for a wait this run looks at again
         if _stop(steps):
             break
     return outside
@@ -2572,27 +2573,38 @@ def _looks_again(ledger, job, parked):
     return now.get("state") == "waiting" and job["id"] not in parked and now.get("reason") != STOPPED_BY_YOU
 
 
-def _wanted_online(ledger, job, parked=()):
-    """ONLINE-LINE: does something else of the same title need its video in this run — another open job of the item (its
-    own beside a press's, PRESS-POWER) not parked for the next start, or a line of it pressed and not a job yet?"""
+def _waits_with_video(steps, ledger, job, parked):
+    """ONLINE-LINE: `_looks_again`, for a job whose own video came down in this run: one that waits before any download
+    (the cap, a hold) needs none of its title's kept."""
+    fetched = getattr(steps, "_fetched", None)
+    return (fetched is None or str(job["id"]) in fetched) and _looks_again(ledger, job, parked)
+
+
+def _wanted_online(steps, ledger, job, parked=(), tried=(), only_asked=False):
+    """ONLINE-LINE: does something else of the same title need its video in this run — a line of it pressed and not a job
+    yet, or another open job of the item (its own beside a press's, PRESS-POWER) this pass still comes to, or that waits
+    with it? One parked, stopped, held on battery or `tried` and waiting without it lets it go: it downloads it again."""
     from app.connect import swap
     try:
-        item = job["item_id"]
-        if any(j["item_id"] == item and j["id"] != job["id"] and j["id"] not in parked and
-               j.get("reason") != STOPPED_BY_YOU for j in ledger.open_jobs(job["language"])):
-            return True
+        lang, item = job["language"], job["item_id"]
+        for j in _open_jobs(ledger, lang, parked):
+            if j["item_id"] == item and j["id"] != job["id"] and (
+                    _waits_with_video(steps, ledger, j, parked) if j["id"] in tried else
+                    not only_asked or j.get("asked_at")):
+                return True
         swap.ensure(ledger)
         return any((swap._parse_line_id(r["line_id"]) or (None,))[0] == item for r in swap._rows(
-            ledger, "language = ? AND state = ?", (job["language"], swap.ASKED)))
+            ledger, "language = ? AND state = ?", (lang, swap.ASKED)))
     except Exception:
         log.info("Connect couldn't look for a title's other jobs: its video goes", exc_info=True)
         return False
 
 
-def _drop_online(steps, job, ledger=None, parked=()):
+def _drop_online(steps, job, ledger=None, parked=(), tried=(), only_asked=False):
     """Michi-YT: the job's downloaded video gone (none: nothing done) — never a reason for the job to fail. Kept while
-    another job of the title needs it in this run (`_wanted_online`: one fetch a title); the run's end sweeps it."""
-    if ledger is not None and getattr(steps, "_fetched", None) and _wanted_online(ledger, job, parked):
+    another job of the title needs it in this run (`_wanted_online`: one fetch a title)."""
+    if ledger is not None and getattr(steps, "_fetched_item", None) and _wanted_online(
+            steps, ledger, job, parked, tried, only_asked):
         return
     drop = getattr(steps, "drop_online", None)
     if drop is not None:
@@ -2600,6 +2612,18 @@ def _drop_online(steps, job, ledger=None, parked=()):
             drop(job)
         except Exception:
             log.exception("Connect couldn't remove job %s's downloaded video", job.get("id"))
+
+
+def _online_pass_over(steps, ledger, lang, parked):
+    """ONLINE-LINE: a language's pass ended: a video kept for a job it never came to (battery, a Generate first) goes;
+    one a job waits with stays for the next look (`_looks_again`)."""
+    for (language, item), (_got, _source, first) in list((getattr(steps, "_fetched_item", None) or {}).items()):
+        try:
+            if language == lang and not any(j["item_id"] == item and _waits_with_video(steps, ledger, j, parked)
+                                            for j in ledger.open_jobs(lang)):
+                _drop_online(steps, {"id": first, "item_id": item, "language": lang})
+        except sqlite3.Error:
+            log.info("Connect couldn't look for a title's jobs: its video goes at the run's end", exc_info=True)
 
 
 def _drop_browser(steps, job):
@@ -4637,9 +4661,11 @@ class Steps:
         """Michi-YT: the job's downloaded video gone (`online.drop`), and forgotten."""
         from app.connect import online
         getattr(self, "_fetched", {}).pop(str(job["id"]), None)
-        shared = getattr(self, "_fetched_item", {})
-        for key in [k for k in shared if k[1] == job.get("item_id")]:
-            online.drop(shared.pop(key)[2])     # ONLINE-LINE: the folder of the title's job that fetched it
+        shared = getattr(self, "_fetched_item", {}).pop((job.get("language"), job["item_id"]), None)
+        if shared is not None:              # ONLINE-LINE: every job of the title had it, in the folder of the one that fetched it
+            self._fetched = {k: got for k, got in self._fetched.items() if got != shared[0]}
+            if str(shared[2]) != str(job["id"]):
+                online.drop(shared[2])
         online.drop(job["id"])
 
     def sweep_online(self):
@@ -5644,7 +5670,7 @@ class Steps:
         ns = SimpleNamespace(lang=lang, file=subtitle, video=video, reading=reading, words=None, job=str(job["id"]),
                              part=part,
                              waiting=waiting,       # PRESTUDY-NEW: held while *Mine only … pre-studied* holds the job
-                             own_captions=given is not None,     # ONLINE-LINE: picked from the video's own captions
+                             own_captions=given is not None and str(job["id"]) in getattr(self, "_fetched", {}),   # ONLINE-LINE
                              wait=WAIT_S, made=made, listed=got.listed if got is not None else None,
                              held=self._anki_miner_held(lang),
                              unsure=self.unsure(job, subtitle) if reading is None else [],   # Tsu-U

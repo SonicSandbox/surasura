@@ -232,8 +232,22 @@ def _take(body, journey):
     book = swap._parse_book_id(line_id) is not None
     # (the ledger closed: the video look may list folders; a book's card has no video: nothing said of one)
     got["video"] = None if book else _video_here(steps, lang, picked[0])
+    if len(picked) > 2:
+        _why_it_waits(steps, lang, picked[0], got)
     _start_connect(settings)        # new or open: a press again is the retry of a start that didn't happen
     return got
+
+
+def _why_it_waits(steps, lang, item, got):
+    """ONLINE-LINE: an online title's ask says at once why its video can't come down just now (its tick, its sign-in, a
+    hold: `online.not_now`), where the mark would say *within 2 minutes*; Connect's look takes it over. Never raises."""
+    from app.connect import ledger as ledger_mod, online, swap
+    try:
+        web = steps.online(lang, {"id": 0, "item_id": item})
+        with ledger_mod.Ledger() as ledger:
+            swap.say_why(ledger, got["id"], online.not_now(web, steps._settings(lang)))
+    except Exception:
+        log.info("Door: why an online title's card waits couldn't be kept", exc_info=True)
 
 
 def _found(lang, word, line_id, body, settings):
@@ -486,6 +500,8 @@ def swaps_state(lang, since_ns, app):
             why = ASK_AFTER
         elif r["job_reason"] and r["job_state"] in ledger_mod.OPEN and not r["next"]:   # (the line before's wait: not its)
             why = ASK_WAITING.format(r["job_reason"])
+        elif r["state"] == swap.ASKED and r["why"]:     # ONLINE-LINE: known at the press (`_why_it_waits`)
+            why = ASK_WAITING.format(r["why"])
         else:
             if running is None:
                 running = _connect_running()

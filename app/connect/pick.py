@@ -134,6 +134,8 @@ REASONS = {
     "line-gone": "the line you chose can't be found in its file now",
     # ...or a book's line Anki Miner splits another way, so that its card would be cut from the word's first place
     "line-uncut": "Anki Miner can't cut a card from the line you chose",
+    # ONLINE-LINE: ...or an online title's line, and its video says something else there (`online.heard_at`)
+    "line-unheard": "its video says something else where the line you chose is",
     # PRESTUDY-NEW (3.0.27; words PROVISIONAL): new in a pre-studied episode's list since its mark, not looked at yet
     # (*Mine only episodes I've pre-studied* is on) — held, never a refusal: it is mined once he steps onto it
     "waiting": "new since you pre-studied its episode: waiting until you step onto it in the journey",
@@ -961,13 +963,7 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
         chosen_line = sentences.norm_line(swap["line"])
         if swap.get("pressed"):             # CARD-SENT: that line itself, never one that only holds it or sits inside it
             wanted = lambda o: sentences.norm_line(line_of(o.cue)) == chosen_line             # noqa: E731
-        if swap.get("cues") is not None:    # ONLINE-LINE: the captions' cues that say it, its card those (cap: `shown_with`)
-            wanted = lambda o: o.cue in swap["cues"]                                          # noqa: E731
-            at = [lines.place[c] for c in swap["cues"] if c in lines.place]
-            whole = bool(at) and _spread(cues, lines.kept, min(at), max(at)) <= CAP_MS
-            pressed.update({c: [lines.place[c] - min(at), max(at) - lines.place[c]] for c in swap["cues"]
-                            if whole and c in lines.place})
-        if swap.get("pressed") and not books and not (swap.get("cues") and pressed):
+        if swap.get("pressed") and not books:
             pressed.update({o.cue: shown_with(o) for o in found if o.key[0] == swap["word"] and wanted(o)})
     candidates = []
     for key, uses in by_key.items():

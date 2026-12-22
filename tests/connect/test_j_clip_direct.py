@@ -557,6 +557,23 @@ def test_a_press_whose_tool_hangs_still_plays_through_media_within_its_time(epis
     assert len(_media_calls(fake_miner)) == 1
 
 
+class _Timed(threading.Event):
+    """A claim's event that keeps how long each wait on it was asked to last: the press's own time, whatever a loaded
+    machine adds before a thread runs again (FLAKES.md: 6.48 s measured of a 4 s press)."""
+
+    def __init__(self):
+        super().__init__()
+        self.asked = []
+
+    def wait(self, timeout=None):
+        self.asked.append(timeout)
+        return super().wait(timeout)
+
+    def within_the_press(self):
+        assert self.asked and None not in self.asked and sum(self.asked) <= clips.PRESS_S * len(self.asked) + 1e-9
+        assert len(self.asked) == 1, self.asked                         # waited for once, never again past its time
+
+
 def test_media_gets_only_what_is_left_of_the_press_and_too_little_says_so_without_starting_it(
         episode, fake_miner, monkeypatch):
     ep = episode("ja")
@@ -576,11 +593,12 @@ def test_media_gets_only_what_is_left_of_the_press_and_too_little_says_so_withou
     # a press that waited on another's cut until less than MEDIA_MIN_S was left: said at once, Anki Miner not started
     cue = ep["lines"][1]
     key = clips._key("ja", ep["video"], cue)
-    held = clips._cutting[key] = [threading.Event(), None]
+    held = clips._cutting[key] = [_Timed(), None]
     threading.Timer(clips.PRESS_S - 0.3, clips._release, (held, key)).start()      # let go uncut, late
-    refused, took = _press(ep, cue, 8)
+    refused, _took = _press(ep, cue, 30)
     assert isinstance(refused, clips.Refused) and refused.message == clips.TOO_SLOW, refused
-    assert took < clips.PRESS_S + 0.5 and len(asked) == 1
+    held[0].within_the_press()
+    assert len(asked) == 1
 
 
 def test_an_export_cut_short_by_a_press_time_is_asked_again_at_the_next_press(episode, monkeypatch):
@@ -606,13 +624,13 @@ def test_a_press_waiting_on_a_cut_that_never_ends_says_so_within_its_time(episod
     _limits(monkeypatch, press=1.0)
     cue = ep["lines"][2]
     key = clips._key(lang, ep["video"], cue)
-    clips._cutting[key] = [threading.Event(), None]                     # a cut of that line that never answers
+    held = clips._cutting[key] = [_Timed(), None]                       # a cut of that line that never answers
     try:
-        refused, took = _press(ep, cue, 5)
+        refused, _took = _press(ep, cue, 30)
     finally:
         clips._cutting.pop(key, None)
     assert isinstance(refused, clips.Refused) and refused.message == clips.TOO_SLOW, refused
-    assert took < clips.PRESS_S + 0.5
+    held[0].within_the_press()
 
 
 class _Seen(threading.Event):

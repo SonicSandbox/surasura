@@ -418,6 +418,22 @@ def test_a_part_the_reading_doesnt_say_is_never_given_back_credited_or_read_thro
     assert view.units(("秘密結社", "ヒミツケッシャ")) == (("秘密", "ヒミツ"), ("結社", "ケッシャ"))
 
 
+def test_a_katakana_abbreviation_is_one_word_and_never_its_pieces():
+    """ABBR, the shipped table: a rare テンプレ (テンプレート cut short) is one word to learn in a sentence and on the list,
+    never テン + プレ, and knowing テン and プレ never makes it read already; ボイトレ, シャーペン and モラハラ (whose ハラ the
+    tagger reads 腹) the same. A rare loanword written out (テレビゲーム) is still taken apart."""
+    short = [("テンプレ", "テンプレ"), ("ボイトレ", "ボイトレ"), ("シャーペン", "シャーペン"), ("モラハラ", "モラハラ")]
+    game = ("テレビゲーム", "テレビゲーム")
+    view = analyzer.LearningView({key: 1 for key in short + [game]}, 3, lambda key: False, joins={})
+    for key in short:
+        assert view.units(key) == (key,) and view.units(key, keep=game) == (key,)
+        assert view.credits(key) == ()
+        assert not view.readable(key, lambda part: part != key)
+        assert view.known_when(key, lambda part: ((part[0],),)) == ()
+    assert view.units(game) == view.credits(game) == (("テレビ", "テレビ"), ("ゲーム", "ゲーム"))
+    assert view.readable(game, lambda part: part != game)
+
+
 def test_the_slider_never_gives_a_use_back_to_a_part_the_reading_doesnt_say(monkeypatch):
     """token_index.unknown_distribution, the slider's input, reads the same table: a rare 毒棘 keeps 毒 for its band's
     give-back, never 棘 (とげ); 雀牌 keeps nothing."""

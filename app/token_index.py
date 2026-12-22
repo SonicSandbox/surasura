@@ -4079,8 +4079,9 @@ def _figure_row(raw, file_signature):
 _FIGURE_KEPT = {}       # a token store's path -> the figure's record last read from it (`known_figure_record`)
 _IGNORED_ENTRIES = {}   # KnownWord.json's path -> (its signature, its IGNORED dictForms), for ignored_entries
 # How the analyzer reads a known term beyond the tokenizer and the settings (`known_suffix`): 1 = a sentence's speaker
-# label is no word of it (analyzer ENGINE_REVISION 74). Raised when that reading changes: every known cache reads again.
-KNOWN_READING = 1
+# label is no word of it (analyzer ENGINE_REVISION 74); 2 = a known katakana abbreviation makes none of its pieces known
+# (75). Raised when that reading changes: every known cache reads again.
+KNOWN_READING = 2
 _KNOWN_READ = [None]    # ((the known cache's two values as stored), their tuples, their lemmas): Store.get_cached_known
 
 

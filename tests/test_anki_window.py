@@ -237,7 +237,7 @@ def test_known_view_counts_real_known_words_and_the_backlog(ja_resources_dir):
     _write(_known(), data)
     view = AW.known_view("ja")
     assert view.total == anki_sync.count_known("ja") > 0
-    assert (view.last_sync, view.last_added, view.backup, view.backlog) == (None, 0, None, 0)
+    assert (view.last_sync, view.moved, view.backup, view.backlog) == (None, None, None, 0)
 
 
 def test_ago_says_minutes_hours_and_days():
@@ -254,8 +254,8 @@ def test_result_view_names_each_outcome():
     assert AW.result_view(S(error="Choose at least one deck first.")) == ("error",
                                                                           {"text": "Choose at least one deck first."})
     assert AW.result_view(S(mode="dry-run", changed=True))[0] == "changed"
-    assert AW.result_view(S(mode="delta", added=3, scanned=40)) == ("synced", {"added": 3, "scanned": 40,
-                                                                               "full": False})
+    assert AW.result_view(S(mode="delta", added=5, before=37, total_known=40, scanned=40)) == \
+        ("synced", {"moved": 3, "scanned": 40, "full": False})
     assert AW.result_view(S(mode="replace", added=3, total_known=8, kept_graduated=5, dropped_ignored=2)) == \
         ("replaced", {"total": 8, "added": 3, "graduated": 5, "ignored": 2})
     assert AW.result_view(S(mode="restore", total_known=40)) == ("restored", {"total": 40})

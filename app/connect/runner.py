@@ -79,7 +79,7 @@ from types import SimpleNamespace
 from app import locks, path_utils, youtube_hold
 from app.connect import anki_miner, browser, fit_check, inbox, level, stopping
 from app.connect.lineup import SPEECH_ASK, SPEECH_FAILED     # Stage B: the speech model's question
-from app.connect.ledger import (ASKED, BEFORE_MINING, FINISHED, IN_FLIGHT, LEVEL, OPEN, PREPARE_KINDS, SHOW,
+from app.connect.ledger import (ASKED, BEFORE_MINING, FINISHED, IN_FLIGHT, LEFT_TOP, LEVEL, OPEN, PREPARE_KINDS, SHOW,
                                 STOPPED_REASON, SWAP, Ledger)
 
 log = logging.getLogger("surasura-cli")
@@ -1510,7 +1510,7 @@ def _job(steps, ledger, lang, job, store_now, line, out, only_marked=False):
     current = getattr(steps, "in_current", None) if job.get("kind") == SHOW and not job.get("asked_at") else None
     if droppable and item_id not in line and not inbox.keeps(job, current=current(lang, item_id) if current else None):
         # an ask, a level raise beyond the line (P4.1), a show's earlier part while in Current (Michi-EO)
-        ledger.set_state(jid, "dropped", reason="left the top 20")
+        ledger.set_state(jid, "dropped", reason=LEFT_TOP)
         out["dropped"].append(item_id)
         return
     if (droppable and job.get("kind") != ASKED and not job.get("asked_at")
@@ -6220,12 +6220,10 @@ class Steps:
             from app.connect import lineup
             # LONGSENT-FIX (C2): a word whose sentence is within *Never longer than* but whose spoken unit runs past
             # it goes as the book (Anki Miner cuts it to the sentence; no sentence audio)
-            groups, rest = lineup.split(words, lined, cap=verbs._sentence_length(self._settings(lang))[2])
             # RR-48HWFH: each file's words with a copy of its subtitle holding only their lines (Anki Miner parses the
             # whole subtitle it is handed: a one-file audiobook's is the whole book's), one folder a file
-            lines = os.path.join(self.run_dir(job), "lines")
-            groups = {(video, lineup.lines_only(srt, ws, os.path.join(lines, str(n)))): ws
-                      for n, ((video, srt), ws) in enumerate(groups.items(), 1)}
+            groups, rest = lineup.cut(words, lined, os.path.join(self.run_dir(job), "lines"),
+                                      cap=verbs._sentence_length(self._settings(lang))[2])
         runs = [dict(picked, video=video, subtitle=srt, reading=None, offset=0.0, _words=ws)
                 for (video, srt), ws in groups.items()]
         if rest:
@@ -6322,14 +6320,14 @@ class Steps:
         lined = picked.get("lineup") if picked.get("reading") else None
         if lined:
             # SWAP-BOOK: a book lined up with its audiobook — its word placed there is cut from the audio, as `mine`
-            # cuts it (`lineup.split`, its file's lines alone); not placed, it renders on the book's line
+            # cuts it (`lineup.cut`, its file's lines alone); not placed, it renders on the book's line
             from app.cli import verbs
             from app.connect import lineup
-            groups, _rest = lineup.split(words, lined, cap=verbs._sentence_length(self._settings(lang))[2])
+            groups, _rest = lineup.cut(words, lined, os.path.join(run_dir, "lines"),
+                                       cap=verbs._sentence_length(self._settings(lang))[2])
             if groups:
                 (audio, srt), words = next(iter(groups.items()))
-                picked = dict(picked, reading=None, video=audio, offset=0.0,
-                              subtitle=lineup.lines_only(srt, words, os.path.join(run_dir, "lines", "1")))
+                picked = dict(picked, reading=None, video=audio, offset=0.0, subtitle=srt)
         try:
             got = anki_miner.render_line(miner, lang, _tag(job), picked.get("video"), picked.get("subtitle"), words,
                                          mapping, self.loaded.get("connect_anki_miner_profile") or "Surasura", run_dir,

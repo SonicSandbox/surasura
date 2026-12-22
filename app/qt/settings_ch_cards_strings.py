@@ -16,12 +16,18 @@ ROWS = {
                   # (the five rows it took over: their words still find it)
                   "card order re-order ✦ ⚖ 📖 marks on your cards sentences from your own content reading ruby sentencefurigana "
                   "pitchposition how the word is used " + FRONT_WORDS),
+    # PITCH-BUILD: under the Pitch chip, gone with it
+    "junban_sentence_pitch": ("⌐  Pitch", "Every word: each word of the sentence in its pitch colour. No sure accent: "
+                              "left plain.",
+                              "Colours are only ever added: the text and its readings stay.",
+                              "pitch accent colour color every word whole sentence sentencefurigana アクセント 高低 ajt "
+                              "backfill surasura adds"),
     "junban_backfill_replace": ("into", "",
                                 "Every field: you see the cards first; Restore puts them back.",
                                 "replace overwrite every field empty fields yours stay into backfill "
                                 "replace what's already in the field"),
     "junban_auto_backfill": ("when", "",
-                             "By itself fills only empty fields of new cards.",
+                             "By itself: new cards only, and nothing of yours is written over.",
                              "by itself when i press auto backfill automatic fill new cards when "
                              "fill new cards by itself after each reorder unstudied"),
 }
@@ -42,6 +48,7 @@ CHIPS = {
 LOCKED_TIP = "Never written over: your card keeps its own."
 OPTIONS = {
     "card_adds": {key: f"{glyph}  {name}" for key, (glyph, name, _tip) in CHIPS.items()},
+    "junban_sentence_pitch": {"word": "the word", "sentence": "every word"},
     "junban_backfill_replace": {False: "Empty fields", True: "Every field"},
     "junban_auto_backfill": {True: "By itself", False: "When I press"},
     "card_type": {"audio": "▶ Audio", "sentence": "Sentence"},
@@ -52,9 +59,11 @@ OPTION_LINES = {
 }
 OPTION_TIPS = {
     "card_adds": {key: tip for key, (_glyph, _name, tip) in CHIPS.items()},
-    "junban_backfill_replace": {False: "Only empty fields are filled.",
+    "junban_sentence_pitch": {"word": "Only the card's own word wears its colour.",
+                              "sentence": "Each word of the sentence, where its accent is sure."},
+    "junban_backfill_replace": {False: "Empty fields are filled; yours stay.",
                                 True: "Shown to you first. Restore puts every card back."},
-    "junban_auto_backfill": {True: "By itself, Surasura only ever fills empty fields.",
+    "junban_auto_backfill": {True: "New cards only, and nothing of yours is written over.",
                              False: "Nothing is filled until you press Fill."},
     "card_type": {"audio": "The front plays the line's sound; you read it on the back.",
                   "sentence": "The front shows the line."},

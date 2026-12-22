@@ -357,7 +357,7 @@ BAR_ANKI = {
 BAR_ANKI_TIP = {
     "syncing": "Reading the words you know from Anki",
     "synced": "Your known words are up to date with Anki",
-    "synced-added": "Known words are up to date with Anki: {n:,} new.",
+    "synced-moved": "Known words are up to date with Anki: {moved}.",
     "anki-closed": "Anki isn't open: the sync and Anki's re-order wait until it is",
     "failed": "The last sync from Anki didn't finish: {message}",
     "off": "Known words aren't read from Anki by itself: automatic sync is off.",
@@ -1576,11 +1576,23 @@ ANKI_GENERATE_TIP = "Re-generates by itself after new known words arrive."
 ANKI_KNOWN = "known words"
 ANKI_KNOWN_TIP = "Every word Surasura counts as known, from all your sources"
 ANKI_TOTAL_NAME = "Known words"
-ANKI_DELTA = "+{n:,}"
+ANKI_DELTA = {1: "+{n:,}", -1: "−{n:,}"}
+ANKI_MOVED = {"up": "+{n:,} words", "up1": "+1 word", "same": "no change", "down": "−{n:,} words",
+              "down1": "−1 word"}         # SYNC-PLUS-N (PROVISIONAL)
+
+
+def moved_words(n):
+    """How far a sync moved the known-words count (`anki_sync.moved_since_sync`), in words; "" with no number (None)."""
+    if n is None:
+        return ""
+    key = "same" if not n else ("up" if n > 0 else "down") + ("1" if abs(n) == 1 else "")
+    return ANKI_MOVED[key].format(n=abs(n))
+
+
 ANKI_BACKLOG = {1: "{n:,} new card in your backlog", 0: "{n:,} new cards in your backlog"}
 ANKI_BACKLOG_TIP = "New cards waiting in these decks, read each sync. 順 can reorder."
 ANKI_AGO = {"now": "just now", "min": "{n} min ago", "h": "{n} h ago", "days": "{n} days ago", "day": "1 day ago"}
-ANKI_LAST = "Last synced {ago} · +{n:,} words"
+ANKI_LAST = "Last synced {ago}"
 ANKI_PICKED = "Picked the decks you've studied cards in — remove any that aren't vocabulary, then press Sync now."
 ANKI_APKG = "Import an .apkg instead…"
 ANKI_APKG_TIP = "Offline: read an exported deck file. Imports every note, studied or not."
@@ -1598,7 +1610,7 @@ ANKI_RESTORING = "Restoring…"
 ANKI_READING_BACKUP = "Reading your previous list…"
 ANKI_SCOPE_FAILED = "Couldn't read your decks from Anki: {error}"
 ANKI_UPDATE_WAITS = "An update is waiting to install, so Anki isn't read now: try again once it's installed or cancelled."
-ANKI_SYNCED = "Synced just now · +{added:,} words · {scanned:,} cards checked"
+ANKI_SYNCED = "Synced just now · {moved} · {scanned:,} cards checked"
 ANKI_REPLACED = "Replaced: {total:,} known words now — {added:,} from Anki"
 ANKI_REPLACED_GRADUATED = " · {graduated:,} from past Graduates"
 ANKI_REPLACED_IGNORED = {1: " · " + IGNORED_BACK[0], 0: " · " + IGNORED_BACK[1]}

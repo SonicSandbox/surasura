@@ -55,6 +55,7 @@ class LoopAnki:
         self.asked = []
         self.closed = False
         self.profile = "DevTest"
+        self.by_note = False        # True: `nid:` searches answered (the sync then withdraws a marked card's own rows)
         monkeypatch.setattr(anki_connect, "find_cards", lambda url, q: self._ask("findCards", self._find(q)))
         monkeypatch.setattr(anki_connect, "find_notes", lambda url, q: self._ask(
             "findNotes", sorted({self.cards[c]["note"] for c in self._find(q)})))
@@ -103,6 +104,8 @@ class LoopAnki:
                 "fields": {"Word": {"value": card["word"], "order": 0}}}
 
     def _find(self, query):
+        if self.by_note and query.startswith("nid:"):      # Anki's note-id search: the notes it still has
+            return [i for i, c in self.cards.items() if str(c["note"]) in query[4:].split(",")]
         assert f'deck:"{DECK}"' in query, query
         if '"tag:' in query or "prop:" in query or "introduced:" in query:
             return []                               # the backlog's and the young cards' reads: none of this test's
@@ -428,6 +431,84 @@ def test_a_swap_taken_back_before_its_card_is_made_makes_the_word_known_again(an
     assert [(s["word"], s["why"]) for s in swap_queue.load(language)] == [(word, "taken back")]
     _sync(language, full=True)
     assert word in _known(language), "and stays known: the card is no Still-learning card any more"
+
+
+def _swapped_for_a_new_card(anki, language):
+    """A studied card flagged green, its swap made as *A new card* (card 2) with the old one put away -> the word: known
+    from an import too, so no row of the card's to withdraw — the loop turned it Still learning (as every word an
+    older version's flag turned)."""
+    word, *_ = WORDS[language]
+    anki.by_note = True
+    path = anki_sync._known_path(language)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"words": [{"dictForm": word, "knownStatus": "KNOWN", "source": "migaku"}]}, f, ensure_ascii=False)
+    anki.add(1, word)
+    _sync(language)
+    anki.set(1, flag=GREEN)
+    _sync(language)
+    anki.add(2, word, new=True)
+    anki.set(1, suspended=True)
+    swap_queue.made(language, swap_queue.waiting(language)[0]["id"], anki.cards[2]["note"])
+    _sync(language)
+    assert word not in _known(language) and word in word_marks.learning(language)
+    return word
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_swaps_new_card_deleted_and_the_old_one_studied_again_counts_the_word(anki, language):
+    # why: the learner deleted the new card and kept the old one, unmarked: a studied card with no mark counts. The
+    # swap's Still learning held its word for ever (its note is older than the mark)
+    word = _swapped_for_a_new_card(anki, language)
+    del anki.cards[2]
+    _sync(language)
+    assert word not in _known(language), "the old card still put away, still green"
+    anki.set(1, suspended=False)
+    _sync(language)
+    assert word not in _known(language), "still green: his mark stands"
+    anki.set(1, suspended=True, flag=0)
+    _sync(language)
+    assert word not in _known(language), "a plain suspend is a mark too"
+    anki.set(1, suspended=False)
+    _sync(language)
+    assert word in _known(language) and word not in word_marks.learning(language)
+    _sync(language, full=True)
+    assert word in _known(language)
+    assert word_marks.apply(language, [(word, "learning")]).done       # his own mark after it: it stands
+    _sync(language)
+    assert word not in _known(language)
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_swaps_new_card_still_there_keeps_the_word_still_learning(anki, language):
+    word = _swapped_for_a_new_card(anki, language)
+    anki.set(1, suspended=False, flag=0)                               # both cards kept in reviews
+    _sync(language)
+    assert word not in _known(language)
+    del anki.cards[2], anki.cards[1]                                   # both deleted: nothing studied is left
+    _sync(language)
+    assert word not in _known(language)
+
+
+def test_a_still_learning_set_by_hand_after_the_swaps_new_card_was_studied_stays(anki):
+    # why: the new card's study counted the word; a Still learning set after that is the learner's, not the swap's
+    word = _swapped_for_a_new_card(anki, "ja")
+    anki.cards[3] = dict(anki.cards.pop(2), new=False, note=int(time.time() * 1000) + 5000)     # (made after the mark)
+    swaps = swap_queue.load("ja")
+    swaps[-1]["made"]["note"] = anki.cards[3]["note"]
+    swap_queue._save("ja", swaps)
+    _sync("ja")
+    assert word in _known("ja")
+    assert word_marks.apply("ja", [(word, "learning")]).done
+    for row in (words := json.load(open(anki_sync._known_path("ja"), encoding="utf-8")))["words"]:
+        if isinstance(row.get("notKnown"), dict):
+            row["notKnown"]["ms"] += 86_400_000                        # a day later
+    with open(anki_sync._known_path("ja"), "w", encoding="utf-8") as f:
+        json.dump(words, f, ensure_ascii=False)
+    del anki.cards[3]
+    anki.set(1, suspended=False, flag=0)
+    _sync("ja")
+    assert word not in _known("ja")
 
 
 def test_a_word_left_still_learning_by_an_earlier_taken_back_swap_is_known_again_at_the_next_sync(anki):

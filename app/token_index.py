@@ -1490,6 +1490,25 @@ class Store:
         except (zlib.error, ValueError):          # a damaged blob: the file as unread, as `counts_of` reads it
             return None
 
+    def said(self, keys=(), runs=()):
+        """(the `keys`, the `runs`) that some file may hold: a word no file ever said isn't in the vocabulary (`types`
+        holds every word a file counts, and only grows), so a look over the files' counts for it (`holding`) would open
+        every one and find nothing. A few lookups by the vocabulary's own index; order and duplicates kept."""
+        met = {}
+
+        def known(lemma, reading=None, whole=False):
+            at = (lemma, reading, whole)
+            if at not in met:
+                try:
+                    met[at] = "|" in lemma + (reading or "") or self.conn.execute(     # (a bar: `holding` decides)
+                        "SELECT 1 FROM types WHERE lemma = ?" + (" AND reading IS ?" if whole else "") + " LIMIT 1",
+                        (lemma, reading) if whole else (lemma,)).fetchone() is not None
+                except UnicodeEncodeError:                  # half a character: no text SQLite takes
+                    met[at] = True
+            return met[at]
+        return ([(lemma, reading) for lemma, reading in keys if known(lemma, reading, True)],
+                [run for run in runs if run and all(known(lemma) for lemma in run)])
+
     def holding(self, paths, keys=(), runs=(), most=None):
         """The `paths` (in their order) whose counted words hold one of `keys` ((lemma, reading)) or every lemma of one
         of `runs` (a several-word target) — a byte search of each file's counts blob, never its sentences: the cheap

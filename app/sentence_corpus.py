@@ -749,18 +749,31 @@ def library_files(language):
     return spoiler_filter(language, counted + (aside or []))
 
 
+def any_said(language, wanted, runs=()):
+    """May any file of the library hold one of `wanted` ((lemma, reading)) or of `runs`? False: `files_holding` would
+    find none, whatever files it is handed — asked before the library is listed (`TokenStore.said`)."""
+    from app import token_index
+    store = token_index.open_store(language)
+    try:
+        return any(store.said(wanted, runs))
+    finally:
+        store.close()
+
+
 def files_holding(language, files, wanted, runs=(), most=None):
     """The `files` (in their order) whose words, as the token store counted them, hold one of `wanted` ((lemma,
     reading)) or every word of one of `runs` (a phrase's lemmas) — `TokenStore.holding`, a look at each file's counts:
     a pass of `best_for` over only these finds the same sentences, its ranking being each sentence's own. `most`: each
     word's or run's first `most` such files only (the library's order: what the learner reads now first), so its
-    lines are the best of those. A file not indexed yet holds nothing here."""
+    lines are the best of those. A file not indexed yet holds nothing here. A word no file ever said is left out first
+    (`TokenStore.said`): looked for, it would open every file, and keep the others' `most` from ending the look."""
     from app import token_index
     if not files or not (wanted or runs):
         return []
     store = token_index.open_store(language)
     try:
-        return store.holding(files, keys=set(wanted or ()), runs=list(runs or ()), most=most)
+        keys, runs = store.said(set(wanted or ()), runs or ())
+        return store.holding(files, keys=keys, runs=runs, most=most) if keys or runs else []
     finally:
         store.close()
 

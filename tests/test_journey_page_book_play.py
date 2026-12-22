@@ -79,6 +79,16 @@ _ASKED = r"""(() => {
 })()"""
 
 # ⇄ pressed (the actions' button, as a click) -> the toast it ends with
+# ⇄ as it stands · its line's file no longer the library's · its hover then · put back
+_DIM = r"""(() => {
+  const J = window.__J, b = () => document.querySelector('[data-act="pick"]'), out = [];
+  const id = J.curWordId(), w = J.wordNow(id), src = J.srcOf(id, w[9][J.shownLines(id, w).ks[J.S.line]][1]), was = src[5];
+  out.push(b().classList.contains("dim"));
+  src[5] = null; J.drawPart("acts"); out.push(b().classList.contains("dim"), b().dataset.tip);
+  src[5] = was; J.drawPart("acts"); out.push(b().classList.contains("dim"));
+  return out;
+})()"""
+
 _PICK = r"""(async () => {
   const t = document.getElementById("toast");
   t.classList.add("hide"); t.textContent = "";
@@ -146,21 +156,25 @@ def test_a_learner_plays_a_book_line_from_its_chapter_then_asks_its_card_from_it
         toast = e.evaluate(_PICK)
         gone = e.evaluate(_GO % json.dumps(unsaid, ensure_ascii=False))
         no_play = e.evaluate(_PLAY % (gone["p"], "false"))
-        refused = e.evaluate(_PICK)
+        unheard = e.evaluate(_PICK)
+        dims = e.evaluate(_DIM)
         errs = e.errors()
     assert not errs, errs
+    # a line of a file the library doesn't hold can't be a card: ⇄ says so before the press, and is back after
+    assert dims[0] is False and dims[1] is True and "library" in dims[2] and dims[3] is False, dims
     chapter = gen.pathlib.Path(book["files"][1]).as_uri()
     assert played["src"] == chapter, (played, chapter)
     start, _end = _cue(book["srts"][1], said)
     assert len(played["at"]) == 1 and abs(played["at"][0] - start) < 0.01, (played, start)
     # the toast in plain words: the word first, no English possessive after it (JOURNEY-ICONS)
     assert toast.startswith(at["word"] + ": asked, Connect makes its card from this line") and "'s" not in toast, toast
-    [row] = swap._rows(ledger, "1 = 1")
+    row = swap._rows(ledger, "1 = 1")[0]
     assert (row["word"], row["line_id"], row["line"], row["state"]) == (at["word"], swap.book_line_id(
         jr_item(language, book)), said, swap.ASKED)
     assert no_play is False, "no ▶ on a line the audiobook never says"
-    assert refused == door_routes.NOT_SAID, refused
-    assert len(swap._rows(ledger, "1 = 1")) == 1, "the refused press asked nothing"
+    # BOOK-LINE: the line no chapter says is asked too (its card is the book's, its sound Card sound's)
+    assert unheard.startswith(gone["word"] + ": asked, Connect makes its card from this line"), unheard
+    assert [r["line"] for r in swap._rows(ledger, "1 = 1")] == [said, unsaid]
     assert lineup.read(book["key"])["status"] == lineup.DONE, "nothing in the line-up changed"
 
 

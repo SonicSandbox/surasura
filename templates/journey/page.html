@@ -121,6 +121,7 @@ body:not(.zh) .rd { margin-top:12px; }
 .acts { display:inline-flex; border:1px solid var(--line-hi); border-radius:9px; overflow:hidden; margin-bottom:22px; }
 .acts .btn { border:0; border-radius:0; height:36px; background:var(--surface); }
 .acts .btn + .btn { border-left:1px solid var(--line-hi); }
+.acts .btn.dim { color:var(--ink-dim); opacity:.45; }
 .acts .btn.lit.known { color:var(--ok); } .acts .btn.lit.ignore { color:var(--warn); }
 .wait::after { content:""; width:10px; height:10px; border-radius:50%; border:1.5px solid var(--ink-faint); border-top-color:var(--accent); display:inline-block; animation:spin 1.6s linear infinite; }
 .queued::after { content:"⧗"; font-size:11px; color:var(--warn); }
@@ -1359,11 +1360,20 @@ function readingPart(w) {
   const play = (w[6] & 8) && built("word/audio") && D.routes != null ? `<button class="ib" data-act="word" aria-label="Play the word" data-tip="▶ the word, from its card${kt("word")}"><svg class="i" viewBox="0 0 16 16"><path d="M3 6v4h2.5L9 13V3L5.5 6z"/><path d="M11 5.5a3.5 3.5 0 0 1 0 5"/></svg></button>` : "";
   return `<div class="rd" data-r="reading">${readingHtml(w)}${play}</div>`;
 }
+/* BOOK-LINE: why the chosen line can't be this word's card, known here before the door says it ("" when it can): no
+   library file holds it, or it is the card's own line. The button dims and says why; the door still answers a press. */
+function pickOff(w) {
+  const id = curWordId(), now = id != null && wordNow(id), k = lineK(), ln = now && now[0] === w[0] && now[9][k];
+  if (!ln) return "";
+  if (lineItem(srcOf(id, ln[1])) == null) return "This sentence's file isn't in your library: pick another one";
+  return (w[6] & 8) && k === cardLine(w) && !MADE_W.has(w[0]) ? "Its card has this sentence: pick another one" : "";
+}
 function actsPart(w) {
   const m = MARK.get(w[0]) || "", mw = shownWait(MWAIT.get(w[0]));
   const b = (a, label, tipOn, tipOff) => `<button class="btn ${m === a ? "lit " + a + " " + mw : ""}" data-act="${a}" data-tip="${m === a ? tipOn : tipOff}${kt(a)}${m === a && mw === "queued" ? "\n" + waitWord() : ""}">${label} <span class="kc">${esc(keyOf(a))}</span></button>`;
   const route = (w[6] & 8) ? "swap/queue" : "card/make";
-  const pick = SWAP_SHOWN && built(route) ? `<button class="btn" data-act="pick" data-tip="${(w[6] & 8) ? "⇄ Make its card from the chosen sentence instead" : "Add now: make its card from the chosen sentence, first in your order"}${kt("pick")}">⇄ <span class="kc">${esc(keyOf("pick"))}</span></button>` : "";
+  const off = pickOff(w);
+  const pick = SWAP_SHOWN && built(route) ? `<button class="btn${off ? " dim" : ""}" data-act="pick" data-tip="${off ? "⇄ " + off : (w[6] & 8) ? "⇄ Make its card from the chosen sentence instead" : "Add now: make its card from the chosen sentence, first in your order"}${kt("pick")}">⇄ <span class="kc">${esc(keyOf("pick"))}</span></button>` : "";
   const look = lookOn() ? `<a class="ib" href="https://nadeshiko.co/en/search/${encodeURIComponent(w[0])}${lookQuery()}" target="_blank" rel="noopener noreferrer" aria-label="Look the word up" data-tip="⌕ Look it up in your browser${kt("lookup")}">⌕</a>` : "";
   return `<div class="actw" data-r="acts" data-w="${esc(w[0])}"><div class="acts">${b("known", "✓ Known", "Known: press again to clear it", "Known: off your list")}${b("ignore", "⊘ Ignore", "Ignored: press again to clear it", "Ignore: never study it")}${pick}</div>${look}</div>`;
 }
@@ -2038,6 +2048,7 @@ function selLine(k) {                                   // the chosen line: two 
   S.line = Math.max(0, Math.min(shownLines(id, w).ks.length - 1, k));
   CHOSEN.set(id, S.line);
   for (const el of box.querySelectorAll(".lines > .ln")) setCls(el, "sel", Number(el.dataset.li) === S.line);
+  drawPart("acts", w[0]);                               // (⇄ dims on a line that can't be its card: `pickOff`)
   $("stage").__h = null;
 }
 async function pickLine(k) {                            // ⇄ for a carded word (Swap) · Add now for one without (Connect)

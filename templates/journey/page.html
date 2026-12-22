@@ -1000,7 +1000,7 @@ function answered(route, body, a) {
 
 /* ---- presses ---- */
 function curWordId() { const s = seq(S.ep); return s && S.wi < s.length ? s[S.wi] : null; }
-function markWord(kind, id) {
+function markWord(kind, id, on) {                       // `on`: List's key, which moves on to the next card
   id = id == null ? curWordId() : id;
   const w = id == null ? null : wordNow(id);
   if (!w) return;
@@ -1010,15 +1010,16 @@ function markWord(kind, id) {
   MWAIT.set(word, "send");
   const i = S.ep, wasPre = preOf(i).on;                // ✓ on its last word ends the episode too: one press, one toast, one Undo
   let unEnd = null, taken = false;
-  if (!S.list && mark) step(1, (undo) => { if (taken) undo(); else unEnd = undo; }); else drawActs(word);
+  const told = (undo) => { if (taken) undo(); else unEnd = undo; };
+  if (!S.list && mark) step(1, told); else { drawActs(word); if (on) listMove(1, mark ? told : null); }
   rail.update("word", id);
   write("words/mark", { marks: [{ word, mark, was }] }, "m:" + word, (r) => {
     if (!r.latest) return;                                  // a newer press on this word is drawn: its answer settles it
     if (queuedTag("m:" + word)) MWAIT.set(word, "queued"); else MWAIT.delete(word);
-    if (r.refused) { if (was) MARK.set(word, was); else MARK.delete(word); toast(r.refused); }
+    if (r.refused) { if (was) MARK.set(word, was); else MARK.delete(word); toast(r.refused); taken = true; if (unEnd) unEnd(); }   // (one press: the episode it ended isn't marked either)
     drawActs(word); rail.update("word", id);                // each writes only what differs from the press's drawing
     if (r.answer && r.answer.stale && r.answer.stale.length) readState().then(redrawMarks);
-    if (mark && !r.refused) toast(`${mark === "known" ? "✓ Known" : "⊘ Ignored"}: ${word}${!wasPre && preOf(i).on && preOf(i).by === "end" && !S.list ? ` · ✧ Pre-studied: ${epTitle(i)}` : ""}`,
+    if (mark && !r.refused) toast(`${mark === "known" ? "✓ Known" : "⊘ Ignored"}: ${word}${!wasPre && preOf(i).on && preOf(i).by === "end" ? ` · ✧ Pre-studied: ${epTitle(i)}` : ""}`,
       () => { backTo(id); undoMark(word, was, r, id); taken = true; if (unEnd) unEnd(); });
   }, () => { if (MWAIT.get(word) === "send") { MWAIT.set(word, "wait"); drawActs(word); rail.update("word", id); } });
 }
@@ -1026,7 +1027,7 @@ function backTo(id) {                                   // Undo of a ✓: its wo
   const k = (seq(S.ep) || []).indexOf(id);
   if (k < 0 || S.wi !== k + 1) return;
   if (S.list) { listAt(k); toWord(true); return; }
-  S.wi = k; S.pitchShown = false; endOff(); drawWord(); rail.update("where"); saveSoon();
+  S.wi = k; S.pitchShown = false; endOff(); drawWord(); toWord(true); rail.update("where"); saveSoon();
 }
 function undoMark(word, was, r, id) {
   undoPress(r, "words/undo", () => {
@@ -1039,8 +1040,8 @@ function undoMark(word, was, r, id) {
 function canPre(i) {
   return !BARE && i >= 0 && i < EPS.length && EPS[i][0] != null && !isWatched(i) && built("episode/prestudied");
 }
-/* FIX-PRESTUDY (Sonic's 68, 12-19): one rule for every way in — the stone, the end card's chip, R, the end card reached
-   (word view or List, a filter on or not). Not marked: it marks. Marked: it never un-marks; the words new since (its
+/* FIX-PRESTUDY (Sonic's 68, 12-19): one rule for every way in — the stone, the end card's chip, R, the episode read to
+   its end (`reachEnd`, word view or List). Not marked: it marks. Marked: it never un-marks; the words new since (its
    dots) go through as stepped onto (⛏ `mineNew`: Connect tops them up). Un-marking is ⋯'s alone (`why` "unmark",
    with Undo); the end card leaves an episode un-marked on this page as it is. */
 function prestudied(i, why, told) {                    // `told`: the press that ended it says it, and takes its Undo
@@ -1521,7 +1522,7 @@ function drawPart(part, word) {
 }
 const PART_T = document.createElement("template");
 const drawActs = (word) => { drawPart("acts", word); drawPart("lines", word); drawLeft(); };   // (the lines': no ☆ while Known or Ignored)
-const leftText = (i) => { const n = tally(i); return `✓ ${n.known} known · ⊘ ${n.ignore} ignored · ${n.left} still to learn`; };
+const leftText = (i) => { const n = tally(i); return `✓ ${n.known} marked known · ⊘ ${n.ignore} ignored · ${n.left} still to learn`; };
 function drawLeft() {                                  // the end card's counts and Up next's, where one is shown (List's too), as marks change
   const st = $("stage"), say = (el, t) => { if (el.textContent !== t) { el.textContent = t; st.__h = null; } };
   for (const el of st.querySelectorAll("[data-left]")) say(el, leftText(Number(el.dataset.left)));
@@ -1578,7 +1579,7 @@ function wantMeanings() {
 let DESK_ID = null;
 function drawDesk() {
   const id = curWordId(), w = id != null ? wordNow(id) : null;
-  if (id !== DESK_ID) { DESK_ID = id; setRoom($("desk"), 0); }
+  if (id !== DESK_ID) { DESK_ID = id; setRoom($("desk"), 0); $("desk").scrollTop = 0; }   // each word from its top
   if (S.open.meaning && VIEW_OK) wantMeanings();
   setCls($("desk"), "idle", !w);
   setText($("k-meaning"), keyOf("meaning"));
@@ -1601,16 +1602,16 @@ function drawWord() {
   if (S.list) { drawList(); return; }
   RC.drawWord = (RC.drawWord || 0) + 1;
   const st = $("stage"), i = S.ep;
-  let html, end = false;
+  let html, on = null;
   if (i < 0 || !EPS.length) html = emptyHtml();
   else {
     const s = seq(i);
-    if (!s || !epReady(i)) { setHtml(st, `<div class="sk">Opening ${esc(epTitle(i))}…</div>`); loadEp(i).then(() => { resetSeqEp(i); drawWord(); rail.update("words", i); }); return; }
+    if (!s || !epReady(i)) { SINCE = { id: null, t: 0 }; setHtml(st, `<div class="sk">Opening ${esc(epTitle(i))}…</div>`); loadEp(i).then(() => { resetSeqEp(i); drawWord(); rail.update("words", i); }); return; }
     if (EPS[i][7] === 0) html = nothingHtml(i);
-    else if (S.wi >= s.length) { html = endHtml(i); end = true; }
-    else { const id = s[S.wi]; html = wordHtml(id, wordNow(id), false); if (id !== SINCE.id) SINCE = { id, t: performance.now() }; }
+    else if (S.wi >= s.length) html = endHtml(i);
+    else { on = s[S.wi]; html = wordHtml(on, wordNow(on), false); }
   }
-  if (end) SINCE = { id: null, t: 0 };
+  if (on !== SINCE.id) SINCE = { id: on, t: performance.now() };
   setHtml(st, html);
   drawDesk();
   aheadSoon();
@@ -1724,8 +1725,9 @@ function nothingHtml(i) {
   return `<div class="end"><div class="k">Nothing new</div><h2>${kindIcon(EPS[i][5], gemOf(i))}<span>${esc(epTitle(i))}</span></h2>${preChip(i)}<p class="counts">Nothing new in this one: every word in it is known, ignored or already on a card.</p>${growthHtml(i, true)}<div class="next"><button class="btn go" data-act="next" data-tip="On to the next words (↓)">Next ↓</button></div>${endNav(i, false)}</div>`;
 }
 /* Read to its end = pre-studied (J-PLACE; D14, 68 a): he went forward past its last word, and that word or the end card
-   after it stayed on screen one full second (✓ / ⊘ on that word: at once), a filter on or not. Marked, its dots go
-   (FIX-PRESTUDY). An end card met any other way (↑, a turned page, a filter, a reload, ↓ held) is only looked at. */
+   after it stayed on screen one full second (✓ / ⊘ on that word: at once), with a filter on too while it shows any word
+   of it. Marked, its dots go (FIX-PRESTUDY). An end card met any other way (↑, a turned page, a filter, a reload, ↓ held)
+   is only looked at. List: `watchListEnd`, and a list that fits the screen whole with no filter on is read (J-VIEW). */
 let SINCE = { id: null, t: 0 };                        // the word view's word, and since when it is on screen
 let ENDT = 0, ENDAT = -1;                              // an end card's second: its timer, its episode
 function endOff() { clearTimeout(ENDT); ENDT = 0; ENDAT = -1; }
@@ -1744,13 +1746,15 @@ const D14_MS = 1000;
 function drawList() {
   const st = $("stage"), i = S.ep;
   if (!epReady(i)) { setHtml(st, `<div class="sk">Opening ${esc(epTitle(i))}…</div>`); loadEp(i).then(() => { resetSeqEp(i); if (S.list && S.ep === i) { drawList(); toWord(true); } }); return; }
-  const s = seq(i) || [];
+  const s = seq(i) || [], own = LIST_EP === i && !!st.querySelector(".lv") && ownTop();
   RC.drawList = (RC.drawList || 0) + 1;
+  SINCE = { id: null, t: 0 };
   let h = `<div class="lv"><div class="meta"><span class="ml" data-tip="${esc(epTitle(i))}">${kindIcon(EPS[i][5], gemOf(i))} ${esc(epTitle(i))}</span> · ${s.length} words</div>`;
   s.forEach((id, k) => { h += `<div class="lc ${k === S.wi ? "cur" : ""}" data-k="${k}">${wordHtml(id, wordNow(id), true)}</div>`; });
   h += `<div class="lend" data-ep="${i}">${EPS[i][7] ? endHtml(i) : nothingHtml(i)}</div></div>`;
   setHtml(st, h);
   LIST_EP = i;
+  if (own) toWord(BROUGHT);                            // drawn again (the door's first answer), its cards' heights changed: still at his word
   watchListEnd();
   drawDesk();
 }
@@ -1776,8 +1780,8 @@ function listAt(k) {                                  // List: card k is the wor
 /* the word he went to, seen: List at its card (its first at the very top, its end at the end card), the word view at the
    word. That scroll is the page's own, so it never makes another card the word (near List's end the card can't reach
    the top: `listScrolled`), nor an end card it brought on screen one he read to: `BROUGHT` (his next move ends it) */
-let OWN_TOP = -1, OWN_WI = -1, BROUGHT = false;
-function moved() {                                    // he moves List himself: its end card on screen counts from now
+let OWN_TOP = -1, OWN_WI = -1, SEEN_TOP = 0, BROUGHT = false;
+function moved() {                                    // he goes on in List himself: its end card on screen counts from now
   if (!BROUGHT) return;
   BROUGHT = false;
   if (listObs) for (const el of document.querySelectorAll("#stage .lend")) { listObs.unobserve(el); listObs.observe(el); }
@@ -1786,13 +1790,15 @@ function toWord(brought) {
   if (!brought) moved();
   const st = $("stage"), el = S.list && S.wi > 0 ? st.querySelector(`.lc[data-k="${S.wi}"]`) || st.querySelector(".lend") : null;
   if (el) st.scrollTop += el.getBoundingClientRect().top - st.getBoundingClientRect().top; else st.scrollTop = 0;   // (this box alone: scrollIntoView moved a low window's whole page too)
-  OWN_TOP = st.scrollTop; OWN_WI = S.wi;
+  OWN_TOP = SEEN_TOP = st.scrollTop; OWN_WI = S.wi;
   if (brought) BROUGHT = OWN_TOP > 0 || S.filter > 0;  // (a list that fits whole is all on screen: nothing was brought, unless a filter made it short: J-PLACE)
 }
+const ownTop = () => $("stage").scrollTop === OWN_TOP && S.wi === OWN_WI;   // still where the page put him
 function listScrolled() {
-  if (!S.list || $("stage").scrollTop === OWN_TOP && S.wi === OWN_WI) return;
-  OWN_TOP = -1; moved();
-  const st = $("stage"), top = st.getBoundingClientRect().top + 8;
+  const st = $("stage"), to = st.scrollTop, down = to > SEEN_TOP;
+  if (!S.list || ownTop()) return;
+  OWN_TOP = -1; SEEN_TOP = to; if (down) moved();
+  const top = st.getBoundingClientRect().top + 8;
   for (const el of st.querySelectorAll(".lc")) {
     if (el.getBoundingClientRect().bottom > top + 40) {
       listAt(Number(el.dataset.k));
@@ -1810,8 +1816,8 @@ function go(i, wi) {
   if (S.wi < 0) { const s = seq(i); S.wi = s ? s.length : 0; }
   drawWord();
   rail.update("where");
-  if (S.list) toWord(true);
-  else loadEp(i).then(() => { if (S.ep === i && !S.list) stepOn(i, curWordId()); });   // the word shown: a step onto it (List: a press on its card)
+  toWord(true);
+  if (!S.list) loadEp(i).then(() => { if (S.ep === i && !S.list) stepOn(i, curWordId()); });   // the word shown: a step onto it (List: a press on its card)
   saveSoon();
   idle(() => { const n = nextEp(i, 1, false); if (n >= 0 && !epReady(n)) loadEp(n).then(() => rail.update("marks")); });   // (its *N new* in ›'s hover)
 }
@@ -1847,7 +1853,7 @@ async function freqStep(d, me, away) {                 // By leverage, word by w
     }
     const k = s ? s.indexOf(id) : -1;
     if (k < 0) continue;                               // the filter leaves it out
-    if (i === S.ep) { S.wi = k; S.pitchShown = false; drawWord(); rail.update("where"); saveSoon(); stepOn(S.ep, curWordId()); }
+    if (i === S.ep) { S.wi = k; S.pitchShown = false; drawWord(); toWord(true); rail.update("where"); saveSoon(); stepOn(S.ep, curWordId()); }
     else go(i, k);
     return true;
   }
@@ -1864,9 +1870,9 @@ function stepIn(d, told, held) {                       // within the episode: it
   const wi = S.wi + d;
   if (wi < 0) { const p = nextEp(S.ep, -1, false); if (p >= 0) go(p, -1); return; }
   if (wi > s.length) { const n = nextEp(S.ep, 1, false); if (n >= 0) go(n, 0); return; }
-  const read = !!told || SINCE.id === curWordId() && performance.now() - SINCE.t >= D14_MS;
+  const read = !!told || !held && SINCE.id === curWordId() && performance.now() - SINCE.t >= D14_MS;
   S.wi = wi; S.pitchShown = false; endOff();
-  drawWord(); rail.update("where"); saveSoon();
+  drawWord(); toWord(true); rail.update("where"); saveSoon();
   if (d > 0 && wi === s.length) { if (read && !S.list) reachEnd(S.ep, told); else if (!held) endSoon(S.ep); }
   if (!S.list) stepOn(S.ep, curWordId());
 }
@@ -1974,7 +1980,7 @@ function keepWord(change) {
     S.wi = k;
   }
   ASIDE = id != null && curWordId() !== id ? { ep: S.ep, id, shown: curWordId() } : null;
-  drawWord(); if (S.list) toWord(true); rail.update("filter"); saveSoon();
+  drawWord(); toWord(true); rail.update("filter"); saveSoon();
 }
 function setFilter(k) { keepWord(() => { S.filter = k; }); }
 function setOrder(o) { keepWord(() => { S.order = o; }); }
@@ -2122,8 +2128,7 @@ document.addEventListener("click", (e) => {
   if ((el = c("[data-act]"))) {
     const a = el.dataset.act;
     if (a === "known" || a === "ignore") markWord(a);
-    else if (a === "next") step(1);
-    else if (a === "prev") step(-1);
+    else if (a === "next" || a === "prev") { if (S.list && el.closest(".lend")) { S.wi = (seq(S.ep) || []).length; listMove(a === "next" ? 1 : -1); } else step(a === "next" ? 1 : -1); }   // (List's end card: from the end, not from the card the keys are on)
     else if (a === "walk") walk();
     else if (a === "picker") { if (rail.picker) rail.picker(); }
     else if (a === "meaning") toggleMeaning();
@@ -2167,7 +2172,7 @@ $("b-list").onclick = () => toggleList();
 $("q").addEventListener("input", (e) => search(e.target.value));
 $("q").addEventListener("focus", () => buildSearch());
 $("stage").addEventListener("scroll", () => { if (S.list) requestAnimationFrame(listScrolled); }, { passive: true });
-$("stage").addEventListener("wheel", () => { if (S.list) moved(); }, { passive: true });   // (at List's very end nothing scrolls)
+$("stage").addEventListener("wheel", (e) => { if (S.list && e.deltaY > 0) moved(); }, { passive: true });   // (at List's very end nothing scrolls)
 function toggleMeaning() { S.open.meaning = !S.open.meaning; hold($("desk"), () => $("b-meaning"), drawDesk); saveSoon(); }
 function toggleFocus(on) { S.focus = on == null ? !S.focus : on; document.body.classList.toggle("focus", S.focus); $("b-focus").classList.toggle("on", S.focus); saveSoon(); }
 function toggleList() { S.list = !S.list; $("b-list").classList.toggle("on", S.list); $("b-list").dataset.tip = S.list ? "Word view: one word at a time" : "List view: the episode's words as cards"; drawWord(); toWord(true); saveSoon(); }
@@ -2204,14 +2209,14 @@ document.addEventListener("keydown", (e) => {
     case "Backspace": if (S.back) { const b = S.back; S.back = null; go(b.ep, b.wi); S.back = null; } break;
   }
 });
-function listMove(d) {
+function listMove(d, told) {
   const s = seq(S.ep) || [], k = S.wi + d;
-  if (k < 0 || k > s.length) { epStep(d); return; }
-  S.wi = k; syncLine();
-  toWord();
+  if (k < 0 || k > s.length) { const n = nextEp(S.ep, d, false); if (n >= 0) go(n, d < 0 ? -1 : 0); return; }   // as the word view's (`stepIn`): the one its end card names, the end of the one before
+  listAt(k); toWord(d < 0);                            // (↑ is no reading on: an end card in sight stays only looked at)
+  if (told && k === s.length) reachEnd(S.ep, told);    // ✓ / ⊘ on its last word: read, at once
 }
 function doAction(a) {
-  if (a === "known" || a === "ignore") { if (S.list) { markWord(a); listMove(1); } else markWord(a); }
+  if (a === "known" || a === "ignore") markWord(a, null, S.list);
   else if (a === "pre") prestudied(S.ep, "press");
   else if (a === "line") playLine(lineK());
   else if (a === "word") playWord();
@@ -2225,7 +2230,9 @@ function doAction(a) {
 }
 function redrawMarks() {                               // marks read back: each shown word's buttons, the rail's rows
   const s = seq(S.ep);
+  const own = S.list && ownTop();
   if (!S.list && s && S.wi >= s.length) drawWord(); else drawActs();
+  if (own) toWord(BROUGHT);                             // (the cards above grew or shrank: List stays at his word till he moves)
   rail.update("marks");
 }
 function wordBox() {                                   // the shown word's part of the stage: in List, its card

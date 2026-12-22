@@ -4,7 +4,7 @@ Edge on the fixture's real words (ja + zh), with a stand-in door that keeps its 
 1. **An episode is pre-studied once it was read to its end**: forward, past its last word, at a reading pace (that word,
    or the end card after it, on screen one full second; ✓ / ⊘ on that word is reading it). Never by landing on an end
    card: ↑ from the next episode's first word, a turned page, a filter that empties or shortens the list, ↓ held or
-   tapped through short chapters, List opened with its end in sight, a reload. A mark made this way says so, with Undo.
+   tapped through short chapters, an end card the page itself brought on screen, a reload. A mark made this way says so, with Undo.
    What a wrong mark costs: with *Mine only episodes I've pre-studied* on, Connect makes the cards of an episode he
    never read, ahead of the one he did (three chapters of a book, marked within three seconds).
 2. **His place is a word, not a number**: a new list, another order, a filter there and back, and the Undo of a ✓ keep
@@ -135,9 +135,11 @@ def test_down_held_or_tapped_through_short_chapters_marks_none_of_them(p):
       r.held = await past(true, 33); r.tapped = await past(false, 60); await __w(J.D14_MS + 200);
       // held, and let go just on an end card: no reading either
       J.go(run[0], 0); for (let k = 0; k < J.seq(run[0]).length; k++) { __k("ArrowDown", true); await __w(33); }
-      r.at = __at(); await __w(J.D14_MS + 200); r.letGo = run.filter(__on); r.sent = __CALLS.filter((x) => x[0] === "episode/prestudied").length; return r;""")
+      r.at = __at(); await __w(J.D14_MS + 200);
+      // a slow keyboard: its first repeat only after a second on the last word
+      J.go(run[0], J.seq(run[0]).length - 1); await __w(J.D14_MS + 60); __k("ArrowDown", true); await __w(60); r.slow = __at().end; r.letGo = run.filter(__on); r.sent = __CALLS.filter((x) => x[0] === "episode/prestudied").length; return r;""")
     assert got["held"] == [True, []] and got["tapped"] == [True, []], got
-    assert got["at"]["end"] and got["letGo"] == [] and got["sent"] == 0, got
+    assert got["at"]["end"] and got["slow"] and got["letGo"] == [] and got["sent"] == 0, got
 
 
 def test_a_filter_never_reads_an_episode_for_him(p):
@@ -186,10 +188,11 @@ def test_a_quick_last_word_counts_once_its_end_card_stays_a_second(p):
     assert got["left"] is False and got["gone"] is False, got
 
 
-def test_known_on_the_last_word_is_one_press_with_one_undo(p):
-    # ✓ on the last word marks the word and ends the episode: one toast names both, its Undo takes both back, and he is
-    # on that word again
-    got = p.js("""const [a] = await __run(1, 2), r = {}; J.go(a, J.seq(a).length - 1); await __w(100); r.was = __at();
+@pytest.mark.parametrize("listed", [False, True])
+def test_known_on_the_last_word_is_one_press_with_one_undo(p, listed):
+    # ✓ on the last word marks the word and ends the episode (List's key too): one toast names both, its Undo takes both
+    # back, and he is on that word again
+    got = p.js("""const [a] = await __run(1, 2), r = {}; """ + ("J.toggleList(); " if listed else "") + """J.go(a, J.seq(a).length - 1); await __w(100); r.was = __at();
       __k(J.KEYS().known); await __w(80); r.now = [__at().end, __on(a), __toast()]; $("#toast button").click(); await __w(80);
       r.back = __at(); r.on = __on(a); r.mark = J.MARK.has(r.was.word); r.kept = [JSON.stringify(__D.marks), JSON.stringify(__D.pre)]; return r;""")
     assert got["now"][:2] == [True, True], got
@@ -198,21 +201,84 @@ def test_known_on_the_last_word_is_one_press_with_one_undo(p):
     assert got["kept"] == ["{}", "{}"], got
 
 
-def test_a_list_whose_end_is_already_in_sight_was_not_read(p):
-    # List: its end marks after one second there (D14) — reached by going down, not already in sight as the list opens
-    got = p.js("""const [a] = await __run(1, 1, 2), [b] = await __run(1, 6), r = {}, stay = () => __w(J.D14_MS + 250), st = $("#stage");
-      J.toggleList(); J.go(a, 0); await stay(); r.opened = __on(a); r.fits = $("#stage .lend").getBoundingClientRect().top < innerHeight;
-      J.go(b, 0); await __w(50); st.scrollTop = st.scrollHeight; await stay(); r.scrolled = [__on(b), /Pre-studied/.test(__toast())];
-      // ↓ past the last word of a list that fits: he went there
-      J.go(a, 0); await __w(50); for (let k = 0; k < J.seq(a).length; k++) __k("ArrowDown"); await stay(); r.keys = __on(a);
-      // a filter on, nothing left of it: never
-      J.setFilter(3); let none = -1; for (let i = 0; i < J.page.count() && none < 0; i++) { await J.loadEp(i); const e = J.page.ep(i); if (!e.watched && e.new && !e.pre.on && !e.pre.by && !J.seq(i).length) none = i; }
-      J.go(none, 0); await stay(); __k("ArrowDown"); await __w(50); r.none = __on(none);
+def test_a_word_shown_again_starts_its_second_again(p):
+    # the last word seen for a moment, then another episode's card, then back and on: he hasn't read it for a second
+    got = p.js("""let a = -1, z = -1; for (let i = 0; i < J.page.count(); i++) { const e = J.page.ep(i); if (e.watched) continue; if (!e.new && z < 0) z = i; if (e.new && !e.pre.on && !e.pre.by && a < 0) a = i; }
+      const r = { found: [a >= 0, z >= 0] }, last = J.seq(a).length - 1; await J.loadEp(a);
+      J.go(a, last); await __w(80); J.go(z, 0); await __w(J.D14_MS + 60); J.go(a, last); await __w(30); __k("ArrowDown"); await __w(60); r.on = __on(a);
+      __k("ArrowUp"); J.toggleList(); await __w(J.D14_MS); J.toggleList(); await __w(30); __k("ArrowDown"); await __w(60); r.list = __on(a); return r;""")
+    assert got["found"] == [True, True] and got["on"] is False and got["list"] is False, got
+
+
+def test_a_refused_known_on_the_last_word_marks_neither(p):
+    got = p.js("""const [a] = await __run(1, 2), r = {}, real = window.__J_FAKE_DOOR;
+      window.__J_FAKE_DOOR = async (route, b) => { if (route === "words/mark") { await __w(30); return { ok: false, kind: "refused", error: "This word can't be marked." }; } return real(route, b); };
+      J.go(a, J.seq(a).length - 1); await __w(80); const w = __at().word; __k(J.KEYS().known); await __w(20); r.at = [J.MARK.has(w), __on(a)]; await __w(150);
+      r.after = [J.MARK.has(w), __on(a), __toast(), JSON.stringify(__D.pre)]; window.__J_FAKE_DOOR = real; return r;""")
+    assert got["at"] == [True, True] and got["after"] == [False, False, "This word can't be marked.", "{}"], got
+
+
+def test_list_marks_an_episode_he_scrolled_or_stepped_to_the_end_of_never_one_a_filter_made_short(p):
+    # List: its end marks after one second there (D14). A list that fits the screen whole is all read (J-VIEW), but one
+    # only a filter made short is not, till he moves on in it; nor an end card the page itself brought on screen
+    got = p.js("""const [b, c] = await __run(2, 6), r = {}, stay = () => __w(J.D14_MS + 250), st = $("#stage");
+      const inSight = () => { const e = $("#stage .lend").getBoundingClientRect(), s = st.getBoundingClientRect(); return st.scrollTop === 0 && (Math.min(e.bottom, s.bottom) - e.top) / e.height > .65; }, free = (i) => { const e = J.page.ep(i); return !e.watched && e.new && !e.pre.on && !e.pre.by; };
+      J.toggleList(); J.go(b, 0); await __w(50); st.scrollTop = st.scrollHeight; await stay(); r.scrolled = [__on(b), /Pre-studied/.test(__toast())];
+      // the filter key pressed in List: the list shortened to a word or two (or none) under him, its end in sight
+      for (let i = 0; i < J.page.count(); i++) await J.loadEp(i);
+      let one = -1, none = -1, f1 = 0;
+      for (const f of [1, 2, 3]) { J.setFilter(f); for (let i = 0; i < J.page.count(); i++) { if (!free(i) || i === c) continue; const n = J.seq(i).length; if (n === 1 && J.page.ep(i).new > 2 && one < 0) { J.go(i, 0); if (inSight()) { one = i; f1 = f; } } if (!n && none < 0) none = i; } }
+      r.found = [one >= 0, none >= 0];
+      J.setFilter(0); J.go(one, 0); await __w(50); J.setFilter(f1); await __w(50); r.sight = inSight(); await stay(); r.short = __on(one);
+      J.go(one, 0); await stay(); r.opened = __on(one);
+      // back up in it, by key or wheel: no reading on; ↓ to its end is
+      J.go(one, -1); await __w(50); __k("ArrowUp"); st.dispatchEvent(new WheelEvent("wheel", { deltaY: -100 })); await stay(); r.up = [J.S.ep === one, __on(one)];
+      __k("ArrowDown"); await stay(); r.keys = __on(one);
+      J.setFilter(0); J.go(none, 0); await __w(50); J.setFilter(3); if (J.seq(none).length) { J.setFilter(1); if (J.seq(none).length) J.setFilter(2); }
+      await stay(); __k("ArrowUp"); J.go(none, 0); await stay(); r.none = [J.seq(none).length, __on(none)];
       // the end card seen by ↑, then List
-      J.setFilter(0); J.toggleList(); const [x, y] = await __run(2, 3); J.go(y, 0); __k("ArrowUp"); await __w(30); J.toggleList(); await stay(); r.toggled = [J.S.ep === x, __on(x)]; return r;""")
-    assert got["fits"] and got["opened"] is False, got
-    assert got["scrolled"] == [True, True] and got["keys"] is True, got
-    assert got["none"] is False and got["toggled"] == [True, False], got
+      J.setFilter(0); J.toggleList(); J.go(c, -1); await __w(30); r.end = __at().end; J.toggleList(); await stay(); r.toggled = [J.S.ep === c, __on(c)];
+      // a little back up, the end card still in sight: no reading on; down again is
+      const seen = () => { const e = $("#stage .lend").getBoundingClientRect(), s = st.getBoundingClientRect(); return (Math.min(e.bottom, s.bottom) - e.top) / e.height > .65; };
+      st.scrollTop -= 40; await stay(); r.back = [seen(), __on(c)]; st.scrollTop += 30; await stay(); r.on = __on(c); return r;""")
+    assert got["found"] == [True, True] and got["scrolled"] == [True, True], got
+    assert got["sight"] and got["short"] is False and got["opened"] is False and got["up"] == [True, False] and got["keys"] is True, got
+    assert got["none"] == [0, False] and got["end"] and got["toggled"] == [True, False], got
+    assert got["back"] == [True, False] and got["on"] is True, got
+
+
+def test_lists_end_card_buttons_go_on_from_the_end_to_the_episode_it_names(p):
+    # the keys are on the card under the top edge, the end card below it: its Next names an episode and goes there (it
+    # moved one word); its ↑ is its last word; ↓ on the end card goes where the card says too
+    got = p.js("""const [a] = await __run(1, 3), r = {}, press = (act) => $(`#stage .lend [data-act="${act}"]`).click();
+      const named = () => $("#stage .lend [data-act=next] .nt").textContent;
+      J.toggleList(); J.go(a, 1); await __w(60); r.at = J.S.wi; r.name = named(); press("next"); await __w(60);
+      r.next = [J.page.ep(J.S.ep).title, J.S.wi]; J.go(a, 0); await __w(60); press("prev"); await __w(60); r.back = [J.S.ep === a, J.S.wi === J.seq(a).length - 1, $("#stage .lc.cur").dataset.k];
+      __k("ArrowDown"); await __w(30); __k("ArrowDown"); await __w(60); r.key = [J.page.ep(J.S.ep).title, J.S.wi]; r.on = __on(a); r.n = J.seq(a).length;
+      // \u2191 at a first card: the end card of the one before, as in the word view
+      __k("ArrowUp"); await __w(60); r.up = [J.S.ep === a, J.S.wi === r.n, __on(a)];
+      // the one after it has nothing new: the card names the next with words, and that is where the button and the key go
+      let z = -1; for (let i = 0; i + 1 < J.page.count() && z < 0; i++) { const e = J.page.ep(i), n = J.page.ep(i + 1); if (!e.watched && e.new && !n.watched && !n.new) z = i; }
+      if (z >= 0) { await J.loadEp(z); J.go(z, 0); await __w(60); const name = named(); press("next"); await __w(60); const b = J.page.ep(J.S.ep).title; J.go(z, J.seq(z).length - 1); __k("ArrowDown"); await __w(30); __k("ArrowDown"); await __w(60); r.past = [name, b, J.page.ep(J.S.ep).title]; } return r;""")
+    assert got["past"][1:] == [got["past"][0]] * 2, got
+    assert got["at"] == 1 and got["next"] == [got["name"], 0] and got["key"] == [got["name"], 0], got
+    assert got["back"] == [True, True, str(got["n"] - 1)] and got["on"] is False and got["up"] == [True, True, False], got
+
+
+def test_every_word_starts_at_its_top_and_the_end_card_says_marked_known(p):
+    # scrolled down a long word, then on: the next one began halfway down (its meaning beside it too)
+    got = p.js("""const [a] = await __run(1, 6), r = {}, st = $("#stage"), desk = $("#desk"), css = document.createElement("style");
+      css.textContent = "#stage > *, #meaning { min-height: 3000px }"; document.head.append(css); J.go(a, 0); await __w(30);
+      const down = () => { st.scrollTop = 700; desk.scrollTop = 500; return st.scrollTop === 700 && desk.scrollTop === 500; }, top = () => [st.scrollTop, desk.scrollTop];
+      r.can = down(); __k("ArrowDown"); await __w(40); r.step = top(); down(); __k("ArrowUp"); await __w(40); r.up = top();
+      down(); __k(J.KEYS().known); await __w(80); r.known = top(); down(); $("#toast button").click(); await __w(60); r.undo = top();
+      down(); __k("PageDown"); await __w(60); r.page = top(); J.go(a, 2); await __w(30); down(); J.setOrder("freq"); await __w(40); r.order = st.scrollTop;
+      // the same word drawn again (a line chosen, a mark read back) stays where he had scrolled
+      down(); J.drawWord(); await __w(40); r.same = top(); css.remove();
+      J.setOrder("meet"); J.go(a, 0); __k(J.KEYS().known); await __w(80); J.go(a, -1); await __w(30); r.left = $("#stage [data-left]").textContent; return r;""")
+    assert got["can"] and all(got[k] == [0, 0] for k in ("step", "up", "known", "undo", "page")) and got["order"] == 0, got
+    assert got["same"] == [700, 500], got
+    assert got["left"].startswith("✓ 1 marked known · "), got
 
 
 def test_a_reload_on_an_end_card_marks_nothing(p):
@@ -250,6 +316,17 @@ def test_the_next_generate_opens_on_the_word_he_left(p, listed):
     assert (now["ep"], now["word"], now["wi"]) == (left["ep"], left["word"], 3), (left, now)
     if listed:
         assert 0 <= now["top"] < 120, ("List opens at that word's card", now)
+
+
+def test_list_stays_at_his_word_while_the_cards_above_change_till_he_moves(p):
+    # marks read back while he is there: a card above shrinks or grows, his stays under his eyes; once he has scrolled
+    # himself the page never pulls him back
+    got = p.js("""const [a] = await __run(1, 8), r = {}, st = $("#stage"), top = () => Math.round($("#stage .lc.cur").getBoundingClientRect().top - st.getBoundingClientRect().top), css = document.createElement("style");
+      css.textContent = "#stage { overflow-anchor: none } #stage .lc:has([data-act=known].lit) { padding-bottom: 150px }"; document.head.append(css);
+      J.toggleList(); J.go(a, 4); await __w(80); r.was = top(); const h = $("#stage .lc").offsetHeight;
+      J.MARK.set(J.wordNow(J.seq(a)[0])[0], "known"); J.redrawMarks(); await __w(60); r.grew = $("#stage .lc").offsetHeight - h; r.now = [J.S.wi, top()];
+      st.scrollTop += 60; await __w(60); const at = st.scrollTop; J.MARK.clear(); J.redrawMarks(); await __w(60); r.moved = st.scrollTop === at; css.remove(); return r;""")
+    assert got["grew"] > 100 and got["now"] == [4, got["was"]] and got["moved"] is True, got
 
 
 def test_a_word_gone_from_the_list_leaves_the_number_and_never_the_end_card(p):

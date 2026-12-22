@@ -141,3 +141,38 @@ def test_cards_off_says_so_and_bad_asks_are_refused():
         _ask("ja", 999999, [])
     assert gone.value.kind == "gone"
     assert "episode/cards" in journey_door.hello({"lang": "ja"}, journey_door.App())["routes"]
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+@pytest.mark.parametrize("table", ["jobs", "outcomes", "swaps"])
+def test_connects_records_started_anew_never_say_a_made_card_is_missing(monkeypatch, lang, table):
+    # why: Connect sets a damaged ledger aside and starts a new one (LEDGER-ASIDE); the cards are in Anki all the same
+    from app.connect import ledger_aside, level, swap
+    from tests.connect.test_ledger_aside import _smash
+    item, words = _episode(lang)
+    with Ledger() as ledger:                # ... and a word left to the sentence chosen for it, its ask still open
+        swap.ensure(ledger)
+        with ledger.transaction():
+            ledger.conn.execute("UPDATE jobs SET picked = ? WHERE item_id = ?", (json.dumps({"words": [], "left": [
+                {"word": words[4], "reading": "", "why": L.LEFT_CHOSEN, "needs": [L.NEEDS_NO_ASK]}]}), item))
+            ledger.conn.execute(
+                "INSERT INTO swaps (language, word, by, state, line_id, at, updated_at) VALUES (?, ?, ?, 'asked', ?, "
+                "'2026-12-20T10:00:00Z', '2026-12-20T10:00:00Z')", (lang, words[4], swap.BY_JOURNEY, f"{item}:1000"))
+        assert swap.asked_words(ledger, lang) >= {words[4]}
+    before = _ask(lang, item, words)
+    assert list(before["left"]) == before["waits"] == [words[4]]
+    _smash(table)
+    assert table in ledger_aside.heal([lang])["lost"]
+    got = _ask(lang, item, words)
+    assert set(got["cards"]) == {words[0], words[1]} and list(got["other"]) == [words[2]]
+    assert not set(got["left"]) & {words[0], words[1], words[2]}
+    if table == "jobs":                     # the reasons went with them: mined, nothing said of the others, no promise
+        assert got["left"] == {} and got["wait"] == door_routes.CARDS_REST and got["coming"] is False
+        return
+    assert got["left"] == before["left"] and got["waits"] == [words[4]]
+    with Ledger() as ledger, c.store(lang) as s:
+        assert bool(swap.asked_words(ledger, lang)) is (table == "outcomes")
+        monkeypatch.setattr(s, "journey_pending", lambda: False)     # (the last Generate read the order as it is)
+        queued = level.relook(s, lang, ledger, {(words[4], ""): 0}, "a new look",
+                              lambda: ((lambda key: False), (lambda key: False), False))
+    assert queued == ([item] if table == "swaps" else []), "its ask lost: the episode's own job makes its card, as said"

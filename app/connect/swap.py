@@ -115,6 +115,7 @@ NOT_FITS = "its note type isn't the one Surasura's cards are made in: a new card
 WORD_EDITED = "its word was changed by hand: a new card for the word, that card left as it is"   # CONNECT-KEYS
 NO_RENDER = "Update Anki Miner to keep the same card: a new card instead"      # decision 12
 # SWAP-KEEP s0: a new card where the setting says the same card always says why (PROVISIONAL words)
+PUT_AWAY = "you suspended its card: a new card, that one left as it is"      # PRESS-POWER (PROVISIONAL words)
 CARD_GONE = "its card is gone from Anki: a new card instead"
 NO_SENTENCE_FIELD = "its note type has no sentence field: a new card instead"
 # SWAP-KEEP dup-a: an *Add now* whose word was carded from the very line pressed — the ask is done with that card
@@ -206,7 +207,9 @@ def asked_first(language, db_path=None):
     first (`modules/junban`, `plan(asked=)`) — but one of a pre-studied episode, which takes its place in that round
     (PRESTUDY-ORDER: a press chooses the sentence, not the place). An undone ask is none. Read-only as `ledger.listed_of` (never made, no
     schema written, no write lock); [] with no ledger, one from a newer Surasura (never read, as `TooNew` says) or
-    before any swap was asked; raises sqlite3.Error when it can't be read just now (busy, locked)."""
+    before any swap was asked; raises sqlite3.Error when it can't be read just now (busy, locked).
+    PRESS-POWER: an ask whose job made its card counts from that moment, its job still open: the job's own re-order
+    (`runner._order`) runs before `_finish` marks the ask made, and would place every card asked but the last one's."""
     import sqlite3
     from pathlib import Path
     from app.connect import ledger as ledger_mod
@@ -221,11 +224,14 @@ def asked_first(language, db_path=None):
         schema = conn.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone()
         if schema and str(schema[0]).isdigit() and int(schema[0]) > ledger_mod.SCHEMA:
             return []
-        rows = conn.execute("SELECT new_note FROM swaps WHERE language = ? AND by = ? AND state = ? AND new_note IS "
-                            "NOT NULL ORDER BY id", (language, BY_ADD_NOW, MADE)).fetchall()
+        rows = conn.execute(
+            "SELECT CASE s.state WHEN ? THEN s.new_note ELSE (SELECT o.note_id FROM outcomes o WHERE o.job_id = s.job_id "
+            "AND o.outcome = 'made' AND o.word = s.word ORDER BY o.rowid DESC LIMIT 1) END FROM swaps s WHERE "
+            "s.language = ? AND s.by = ? AND s.state IN (?, ?) ORDER BY s.id",
+            (MADE, language, BY_ADD_NOW, MADE, QUEUED)).fetchall()
     finally:
         conn.close()
-    return list(dict.fromkeys(int(n) for (n,) in rows))
+    return list(dict.fromkeys(int(n) for (n,) in rows if n is not None))
 
 
 MADE_READ = 50                  # `journey_asks`: the newest made asks read back at most (a page's render is newer
@@ -1258,6 +1264,13 @@ def _kind_of(ledger, row, anki, settings=None):
         return NEW_CARD, CARD_GONE          # deleted since the flag: nothing to rewrite (s0: said)
     if _another_word(ledger, row, info, settings):
         return NEW_CARD, WORD_EDITED        # edited to another word in Anki: never written over (nor taken: `_start`)
+    try:                                    # a ⇄ on a card the learner put away: rewritten in place it would stay
+        away = row.get("by") == BY_JOURNEY and put_away(anki, info, settings)      # suspended, never met — and
+    except Exception:                       # Surasura never un-suspends it by itself
+        log.info("Swap: the old card's state couldn't be read", exc_info=True)
+        return None, None
+    if away:
+        return NEW_CARD, PUT_AWAY
     now = _sentence_of(info)
     if now is None:
         return NEW_CARD, NO_SENTENCE_FIELD  # a note type with no sentence field: not one Swap rewrites (s0: said)
@@ -1270,6 +1283,21 @@ def _kind_of(ledger, row, anki, settings=None):
     if not sentences.same_line(now, made):
         return NEW_CARD, HAND_EDITED
     return IN_PLACE, None
+
+
+def put_away(anki, info, settings=None):
+    """PRESS-POWER: did the learner put the note's card away — every card of it suspended with no flag (Sonic's table,
+    2026-12-20: a bad sentence, so a new card may come)? Never one Surasura suspended or a leech (the known sync's own
+    tags, `known_signal._never`, and a made swap's `SWAP_TAG`: it may come back by itself or by an Undo), nor a
+    flagged one (the review loop's Ignore, Swap)."""
+    from app.connect import known_signal
+    never = {t[len("-tag:"):].lower() for t in known_signal._never(settings) if t.startswith("-tag:")}
+    never.add(SWAP_TAG)
+    if any(tag.lower() == t or tag.lower().startswith(t + "::") for tag in info.get("tags") or () for t in never):
+        return False
+    cards = [c for c in (anki.cards([int(c) for c in info.get("cards") or ()]) if info.get("cards") else ()) or ()
+             if isinstance(c, dict) and c.get("cardId")]
+    return bool(cards) and all(c.get("queue") == -1 and not c.get("flags") for c in cards)
 
 
 def _another_word(ledger, row, info, settings=None):
@@ -1406,6 +1434,9 @@ def add_new_card(anki, info, rendered, mapping, tags):
         mine = tags[0] if tags else ""
         before = [int(n) for n in (anki.find_notes(f'"tag:{mine}"') if mine else ()) or ()
                   if int(n) != int(info.get("noteId") or 0)]
+        word = values.get(mapping.word)             # (an episode's job tags all its cards: this word's alone)
+        before = [int(n["noteId"]) for n in (anki.notes(before) if before else ()) or ()
+                  if isinstance(n, dict) and n.get("noteId") and _values(n).get(mapping.word) == word]
         if before:
             return before[0]                        # an earlier try's note: its answer was lost, never a second card
         stored = []

@@ -3151,6 +3151,8 @@ class NeedsYou(QObject):
         from app.connect import swap
         lang, read_settings = self.language, self.read_settings
         swap_id = (entry.data or {}).get("id")
+        if (entry.data or {}).get("why") == "swapped_why_put_away":     # PRESS-POWER: nothing comes back to reviews
+            undone = strings.NEEDS_SWAP_ROW_UNDONE.format(word=entry.data.get("word") or "")
 
         def done(got):
             got = got or {}

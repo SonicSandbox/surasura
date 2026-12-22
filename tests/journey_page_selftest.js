@@ -175,9 +175,12 @@
     const groupAt = (t) => { let g = "start"; for (const [t0, name] of GROUPS) if (t0 <= t) g = name; return g; };
     // ⇄ on the first word from here on that has a sentence its card could take (none known, none on its card)
     const freeLine = async () => {
-      for (let wi = J.S.wi; wi < J.seq(J.S.ep).length; wi++) {
-        const id = J.seq(J.S.ep)[wi], w = J.wordNow(id), k = w[9].findIndex((_, k) => !J.pickOff(id, w, k));
-        if (k >= 0) { await J.go(J.S.ep, wi); await settle(); return J.pickLine(k); }
+      for (const i of [J.S.ep, ...big.slice(0, 40)]) {
+        await J.loadEp(i);
+        for (let wi = i === J.S.ep ? J.S.wi : 0; wi < J.seq(i).length; wi++) {
+          const id = J.seq(i)[wi], w = J.wordNow(id), k = w[9].findIndex((_, k) => !J.pickOff(id, w, k));
+          if (k >= 0) { await J.go(i, wi); await settle(); return J.pickLine(k); }
+        }
       }
     };
     const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)];
@@ -1760,7 +1763,7 @@
         await J.loadEp(i);
         (J.seq(i) || []).forEach((id, wi) => {
           const w = J.wordNow(id), ks = J.shownLines(id, w).ks, carded = (w[6] & 8) === 8;
-          const kind = !carded ? "none" : w[10] === 1 ? "second" : w[10] === 0 ? "first" : w[10] == null ? "pick" : null;
+          const kind = !carded ? (J.MARK.get(w[0]) ? null : "none") : w[10] === 1 ? "second" : w[10] === 0 ? "first" : w[10] == null ? "pick" : null;
           if (kind && !kinds[kind] && ks[0] === 0 && (kind !== "second" || ks[1] === 1)) kinds[kind] = { i, wi };
           // the marks' column (s3) wants three rows or more on the card-less word: the first such, else the first one
           if (kind === "none" && kinds.none && !kinds.none.rows && ks[0] === 0 && ks.length >= 3) kinds.none = { i, wi, rows: ks.length };

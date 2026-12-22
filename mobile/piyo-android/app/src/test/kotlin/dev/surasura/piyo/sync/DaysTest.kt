@@ -80,4 +80,29 @@ class DaysTest {
         assertEquals(emptyList<String>(), Prepare.gotReady(now, now))
         assertEquals(emptyList<String>(), Prepare.gotReady(null, now))                // seen for the first time: Sync has it
     }
+
+    @Test
+    fun theTimeLeftShrinksAsADayIsMade() {
+        assertEquals(15, Days.minutes(3))
+        assertEquals(10, Days.minutesLeft(JobView(listOf(JobDay("a", "waiting"), JobDay("b", "waiting")))))
+        assertEquals(7, Days.minutesLeft(JobView(listOf(JobDay("a", "voices"), JobDay("b", "waiting")))))
+        assertEquals(0, Days.minutesLeft(JobView(listOf(JobDay("a", "done"), JobDay("b", "failed")))))
+        assertEquals(0, Days.minutesLeft(null))
+    }
+
+    /** "Play it as it is" is only for a day this phone has a pack for. */
+    @Test
+    fun aDayOnlyOnThePcCannotBePlayedYet() {
+        val rows = Days.rows(listOf(here("2026-12-23", "a")), DaysAnswer(true, days = listOf(check("2026-12-23", listOf("b")), check("2026-12-24", listOf("c")))), today)
+        assertEquals(listOf(true, false), rows.map { it.here })
+    }
+
+    /** The PC refuses more than 14 days at once, so the question never asks for more. */
+    @Test
+    fun atMostFourteenDaysAreMadeTogether() {
+        val dates = (1..20).map { "2027-01-%02d".format(it) }
+        val rows = Days.rows(emptyList(), DaysAnswer(true, days = dates.map { check(it, emptyList(), listOf("w$it")) }), today)
+        assertEquals(dates.take(14), Days.togetherWith(dates[2], rows))
+        assertEquals(dates.take(13) + dates[18], Days.togetherWith(dates[18], rows))
+    }
 }

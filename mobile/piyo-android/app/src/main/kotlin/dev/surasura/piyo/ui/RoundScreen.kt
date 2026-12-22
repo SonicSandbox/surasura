@@ -462,6 +462,7 @@ private fun diffText(line: String, typed: String) = buildAnnotatedString {
 
 @Composable
 private fun RoundEnd(play: RoundPlay.View, items: Int, scene: Boolean, kept: Boolean?, badges: List<Badge>, onClose: () -> Unit) {
+    if (Badge.Perfect in badges) Confetti()
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),

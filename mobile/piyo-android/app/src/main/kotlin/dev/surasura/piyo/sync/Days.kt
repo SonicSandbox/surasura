@@ -26,14 +26,30 @@ sealed interface DayState {
     data object OnPc : DayState
 }
 
-data class DayRow(val date: String, val pack: String, val words: List<String>, val state: DayState, val check: DayCheck?)
+/** [here]: some pack for the day is on this phone, though perhaps not the PC's newest. */
+data class DayRow(val date: String, val pack: String, val words: List<String>, val state: DayState, val check: DayCheck?, val here: Boolean = true)
 
 /** The days that have a pack, and which of them no longer match Anki. Pure. */
 object Days {
     /** Days made further ahead than this get a warning: the queue may well be sorted before then. */
     const val NEAR = 3
 
+    /** The PC makes at most this many days in one go. */
+    const val MOST = 14
+
     fun far(days: Int): Boolean = days > NEAR
+
+    /** About how long the PC takes for a day (as its own preview says). */
+    private const val MINUTES_A_DAY = 5
+
+    fun minutes(days: Int): Int = days * MINUTES_A_DAY
+
+    /** How much of a day in [state] is made, 0 to 1. */
+    fun share(state: String): Float = when (state) { "writing" -> 0.3f; "voices" -> 0.7f; "done" -> 1f; else -> 0f }
+
+    /** About how many minutes a job has left; 0 when nothing is being made. */
+    fun minutesLeft(job: JobView?): Int = job?.days.orEmpty().filter { it.state in PrepareReplies.UNDERWAY }
+        .sumOf { ((1f - share(it.state)) * MINUTES_A_DAY).toDouble() }.let { kotlin.math.ceil(it).toInt() }
 
     fun rows(here: List<LocalDay>, answer: DaysAnswer?, today: String): List<DayRow> {
         val mine = here.filter { it.date >= today }.associateBy { it.date }
@@ -44,8 +60,8 @@ object Days {
             val words = check?.let { it.stay + it.moved }.orEmpty()
             when {
                 check == null || (answer?.checked != true && local != null) ->
-                    DayRow(date, local?.pack ?: check!!.pack, local?.words.orEmpty(), DayState.NotChecked, null)
-                local == null || (words.toSet() != local.words.toSet()) -> DayRow(date, check.pack, words, DayState.OnPc, check)
+                    DayRow(date, local?.pack ?: check!!.pack, local?.words.orEmpty(), DayState.NotChecked, null, local != null)
+                local == null || (words.toSet() != local.words.toSet()) -> DayRow(date, check.pack, words, DayState.OnPc, check, local != null)
                 check.moved.isNotEmpty() -> DayRow(date, local.pack, local.words, DayState.Moved(check.moved.size, words.size), check)
                 check.new.isNotEmpty() -> DayRow(date, local.pack, local.words, DayState.Added(check.new.size), check)
                 else -> DayRow(date, local.pack, local.words, DayState.Matches, check)
@@ -61,6 +77,7 @@ object Days {
     /** The days to make again together with [date]: all that changed when it did too, else words end up on two days. */
     fun togetherWith(date: String, rows: List<DayRow>): List<String> {
         val changed = changed(rows).map { it.date }
-        return if (date in changed) changed else listOf(date)
+        if (date !in changed) return listOf(date)
+        return if (changed.indexOf(date) < MOST) changed.take(MOST) else changed.take(MOST - 1) + date
     }
 }

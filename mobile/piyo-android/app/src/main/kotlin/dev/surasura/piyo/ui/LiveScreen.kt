@@ -1,6 +1,9 @@
 package dev.surasura.piyo.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,18 +37,33 @@ class LiveState(
     val onWords: (Int) -> Unit,
     val onRole: (String) -> Unit,
     val onStart: () -> Unit,
-    val onClose: () -> Unit,
+    val linked: Boolean = true,
+    /** A round made now is ready to open. */
+    val ready: Boolean = false,
+    val onOpen: () -> Unit = {},
+    val onLink: () -> Unit = {},
 )
 
 /** Practise live on the PC: what kind, which words, how many (and who, for a chat); then Start. */
 @Composable
 fun LiveScreen(state: LiveState) {
-    Overlay {
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(stringResource(R.string.live_title), color = PiyoTokens.ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-            val job = state.job
-            val day = job?.days?.firstOrNull()
+    val job = state.job
+    val day = job?.days?.firstOrNull()
+    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+        Text(stringResource(R.string.live_title), color = PiyoTokens.ink, fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(top = 14.dp, bottom = 14.dp))
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (!state.linked) {
+                Text(stringResource(R.string.live_unlinked), color = PiyoTokens.inkDim, fontSize = 16.sp, lineHeight = 24.sp)
+                PiyoButton(stringResource(R.string.link_pc), state.onLink, Modifier.fillMaxWidth(), main = true)
+                return@Column
+            }
+            if (state.ready) Slab {
+                Text(stringResource(R.string.live_ready), color = PiyoTokens.ok, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                PiyoButton(stringResource(R.string.live_open), state.onOpen, Modifier.fillMaxWidth(), main = true)
+            }
             if (day != null && (job.running || day.state == "failed")) {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { HoppingChick(150.dp) }
                 Text(stringResource(R.string.live_making), color = PiyoTokens.inkDim, fontSize = 15.sp, lineHeight = 22.sp)
                 StateWord(stringResource(when (day.state) {
                     "waiting" -> R.string.prepare_waiting
@@ -75,11 +93,11 @@ fun LiveScreen(state: LiveState) {
                 }
                 Text(stringResource(if (Live.wayOf(state.kind) == Live.Way.NOW) R.string.live_now_help else R.string.live_talk_help),
                     color = PiyoTokens.inkDim, fontSize = 14.sp, lineHeight = 20.sp)
-                PiyoButton(stringResource(R.string.live_start), state.onStart, Modifier.fillMaxWidth(), main = true)
             }
             state.problem?.let { Text(it, color = PiyoTokens.warn, fontSize = 14.sp, lineHeight = 20.sp) }
-            PiyoButton(stringResource(R.string.done), state.onClose, Modifier.fillMaxWidth())
         }
+        if (state.linked && job?.running != true && day?.state != "failed")
+            PiyoButton(stringResource(R.string.live_start), state.onStart, Modifier.fillMaxWidth().padding(vertical = 12.dp), main = !state.ready)
     }
 }
 

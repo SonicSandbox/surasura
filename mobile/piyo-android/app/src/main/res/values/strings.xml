@@ -2,13 +2,10 @@
 <!-- Every label the app shows. None depends on the study language. -->
 <resources>
     <string name="app_name">Piyo ぴよ</string>
-    <string name="state_offline">Offline</string>
     <string name="action_help">What\'s this?</string>
 
     <!-- Home -->
     <string name="home_empty">No pack yet</string>
-    <string name="home_empty_help">Make a pack on your PC, then open it here.</string>
-    <string name="open_pack">Open pack</string>
     <string name="second_hint">Second hint</string>
     <string name="start_questions">Start the questions</string>
     <string name="read_story">📖 Read the story again</string>
@@ -24,40 +21,15 @@
         <item quantity="one">%d word</item>
         <item quantity="other">%d words</item>
     </plurals>
-    <plurals name="prepare_days">
-        <item quantity="one">%d day</item>
-        <item quantity="other">%d days</item>
-    </plurals>
     <plurals name="prepare_new">
         <item quantity="one">%d new word</item>
         <item quantity="other">%d new words</item>
-    </plurals>
-    <plurals name="prepare_reviews">
-        <item quantity="one">about %d review</item>
-        <item quantity="other">about %d reviews</item>
-    </plurals>
-    <plurals name="prepare_minutes">
-        <item quantity="one">About %d minute on your PC. Keep it on.</item>
-        <item quantity="other">About %d minutes on your PC. Keep it on.</item>
-    </plurals>
-    <plurals name="prepare_more">
-        <item quantity="one">Add %d more day</item>
-        <item quantity="other">Add %d more days</item>
-    </plurals>
-    <plurals name="prepare_go">
-        <item quantity="one">Prepare %d day</item>
-        <item quantity="other">Prepare %d days</item>
-    </plurals>
-    <plurals name="rounds">
-        <item quantity="one">%d round</item>
-        <item quantity="other">%d rounds</item>
     </plurals>
     <plurals name="to_share">
         <item quantity="one">%1$d round to share</item>
         <item quantity="other">%1$d rounds to share</item>
     </plurals>
     <string name="all_shared">All shared</string>
-    <string name="round_new">New</string>
     <string name="round_done">Done</string>
     <string name="pack_problem">Can\'t open this pack</string>
     <string name="ok">OK</string>
@@ -132,9 +104,6 @@
     <string name="badge_sharp_ears">♪ Sharp ears</string>
     <string name="badge_streak">🔥 Best run: %1$d</string>
     <string name="badge_comeback">↻ Every miss fixed</string>
-    <string name="sound_on">Sound on</string>
-    <string name="sound_off">Sound off</string>
-    <string name="pack_progress">Done: %1$d / %2$d</string>
     <string name="tutor_warning_sonnet">Corrections may now and then be wrong. Surasura on your PC checks everything again when you sync.</string>
     <string name="tutor_warning_haiku">Cheapest, and more often wrong, especially on grammar. Surasura on your PC checks everything again when you sync.</string>
     <string name="tutor_no_network">The tutor needs the internet.</string>
@@ -143,7 +112,6 @@
     <string name="tutor_rate_limited">Too many questions at once. Try again in a minute.</string>
     <string name="tutor_refused">The tutor didn\'t answer that one.</string>
     <string name="tutor_other">The tutor couldn\'t answer just now.</string>
-    <string name="tutor_button">Tutor</string>
     <string name="tutor_title">Tutor</string>
     <string name="tutor_with_key">With my API key</string>
     <string name="tutor_via_pc_unlinked">Answers come from Claude Code on your PC while the phone is linked to it.</string>
@@ -169,9 +137,6 @@
     <string name="tutor_judge">Was mine right too?</string>
     <string name="tutor_new_hint">New hint</string>
     <string name="tutor_thinking">Thinking…</string>
-    <string name="home_coming">Coming</string>
-    <string name="prepare_button">Prepare packs</string>
-    <string name="live_button">Practise live on PC</string>
     <string name="live_title">Practise live on your PC</string>
     <string name="live_kind">What to practise</string>
     <string name="live_source">Which words</string>
@@ -193,21 +158,14 @@
     <string name="source_soon">Coming up</string>
     <string name="source_top">Top words</string>
     <string name="source_mix">Mix</string>
-    <string name="prepare_title">Prepare packs</string>
-    <string name="prepare_ready">Ready on the phone or the PC:</string>
-    <string name="prepare_help">One pack a day, made on your PC from that day\'s new Anki words and the reviews due. Play each after that day\'s Anki.</string>
     <string name="prepare_tomorrow">From tomorrow</string>
     <string name="prepare_today">From today</string>
     <string name="prepare_reading">Asking your PC…</string>
-    <string name="prepare_row">%1$s · %2$s</string>
     <string name="prepare_waiting">Waiting</string>
     <string name="prepare_writing">Writing</string>
     <string name="prepare_voices">Voices</string>
     <string name="prepare_done">Done</string>
     <string name="prepare_failed">Failed</string>
-    <string name="prepare_retry">Try again</string>
-    <string name="prepare_new">Prepare more</string>
-    <string name="prepare_all_done">Your packs are ready. Sync to get them.</string>
     <string name="tutor_pc_thinking">Thinking… (on your PC)</string>
     <string name="tutor_pc_failed">Your PC couldn\'t answer.</string>
     <string name="ai_mark_pc">Checked by Piyo · on your PC</string>
@@ -226,4 +184,165 @@
     <string name="chat_no_voice">No %1$s voice on this phone: add one in Settings → Text-to-speech.</string>
     <string name="language_ja">Japanese</string>
     <string name="language_zh">Chinese</string>
+    <!-- The tabs, the path and the sky -->
+    <string name="tab_today">Today</string>
+    <string name="tab_days">Days</string>
+    <string name="tab_live">Live</string>
+    <string name="settings">Settings</string>
+    <string name="settings_sound">Sound</string>
+    <string name="settings_not_linked">Not linked</string>
+    <plurals name="today_done">
+        <item quantity="one">%1$d of %2$d round done</item>
+        <item quantity="other">%1$d of %2$d rounds done</item>
+    </plurals>
+    <string name="today_all_done">All rounds done</string>
+    <string name="today_start">Start %1$s</string>
+    <string name="today_see_sky">See your sky</string>
+    <string name="today_make_days">Make days</string>
+    <string name="today_empty_linked">Make a few days on your PC, and they turn up here.</string>
+    <string name="today_empty_unlinked">Link to Surasura on your PC to get a pack a day, made from your own words.</string>
+    <string name="stone_part">%1$s %2$d of %3$d</string>
+    <plurals name="stone_right">
+        <item quantity="one">%1$d of %2$d right first time</item>
+        <item quantity="other">%1$d of %2$d right first time</item>
+    </plurals>
+    <string name="sky_yours">Your sky</string>
+    <plurals name="sky_lit">
+        <item quantity="one">%1$d of %2$d word lit</item>
+        <item quantity="other">%1$d of %2$d words lit</item>
+    </plurals>
+    <string name="sky_help">A word right first time lights its star. Tap a star to see its word.</string>
+    <string name="sky_all">Every word is lit!</string>
+    <string name="sky_back">Back to today</string>
+    <plurals name="sky_rounds">
+        <item quantity="one">%d round</item>
+        <item quantity="other">%d rounds</item>
+    </plurals>
+    <string name="sky_not_yet">Not yet</string>
+    <string name="sky_hidden">This word shows when you have played its rounds.</string>
+    <string name="sky_right_in">Right in %1$s</string>
+    <string name="sky_not_right">Not right first time yet</string>
+
+    <!-- Days -->
+    <string name="days_title">Your days</string>
+    <string name="days_add">Add days</string>
+    <string name="days_line">"%1$s · "</string>
+    <plurals name="days_changed">
+        <item quantity="one">day no longer matches your Anki order</item>
+        <item quantity="other">days no longer match your Anki order</item>
+    </plurals>
+    <string name="days_changed_why">The order of your new cards changed after these packs were made, so their words now come on other days.</string>
+    <plurals name="days_redo">
+        <item quantity="one">Redo %d day</item>
+        <item quantity="other">Redo %d days</item>
+    </plurals>
+    <plurals name="days_minutes">
+        <item quantity="one">about %d minute on your PC</item>
+        <item quantity="other">about %d minutes on your PC</item>
+    </plurals>
+    <plurals name="days_about">
+        <item quantity="one">About %d minute on your PC</item>
+        <item quantity="other">About %d minutes on your PC</item>
+    </plurals>
+    <plurals name="days_making">
+        <item quantity="one">Making %d day</item>
+        <item quantity="other">Making %d days</item>
+    </plurals>
+    <plurals name="days_failed">
+        <item quantity="one">%d day couldn\'t be made</item>
+        <item quantity="other">%d days couldn\'t be made</item>
+    </plurals>
+    <string name="days_unlinked">Link to Surasura on your PC to make days and to see whether they still match Anki.</string>
+    <string name="days_asking">Comparing with Anki…</string>
+    <string name="days_old_pc">Update Surasura on your PC to see whether your days still match Anki.</string>
+    <string name="days_none">No days yet. Add a few, and play each after that day\'s Anki.</string>
+    <plurals name="day_moved">
+        <item quantity="one">%1$d of %2$d word moved</item>
+        <item quantity="other">%1$d of %2$d words moved</item>
+    </plurals>
+    <plurals name="day_added">
+        <item quantity="one">%d word added</item>
+        <item quantity="other">%d words added</item>
+    </plurals>
+    <string name="day_matches">Matches Anki</string>
+    <string name="day_not_checked">Not checked</string>
+    <string name="day_on_pc">Comes at the next Sync</string>
+    <plurals name="day_today">
+        <item quantity="one">Today, %1$d of %2$d done</item>
+        <item quantity="other">Today, %1$d of %2$d done</item>
+    </plurals>
+    <string name="day_gone">Now on another day</string>
+    <string name="day_new">Come in instead</string>
+    <string name="day_stay">Stay</string>
+    <string name="day_words">Its words</string>
+    <string name="day_redo">Redo this day</string>
+    <string name="day_play">Play it as it is</string>
+    <string name="day_making">Days are being made</string>
+    <string name="redo_one">Redo %1$s?</string>
+    <plurals name="redo_many">
+        <item quantity="one">Redo %d day?</item>
+        <item quantity="other">Redo %d days?</item>
+    </plurals>
+    <string name="redo_new">New rounds from the words Anki has for that day now</string>
+    <string name="redo_old_stays">The old pack stays until the new one is ready</string>
+    <string name="redo_played">Rounds you have played stay in your progress</string>
+    <string name="redo_played_today">Today\'s path starts again from the first round. The rounds you have played stay in your progress.</string>
+    <plurals name="redo_others">
+        <item quantity="one">%d other day changed too</item>
+        <item quantity="other">%d other days changed too</item>
+    </plurals>
+    <string name="redo_others_why">If you don\'t redo them together, some words can turn up on two days.</string>
+    <plurals name="redo_all">
+        <item quantity="one">Redo %d day</item>
+        <item quantity="other">Redo all %d days</item>
+    </plurals>
+    <string name="redo_yes">Redo it</string>
+    <string name="redo_only">Only %1$s</string>
+    <plurals name="redo_only_these">
+        <item quantity="one">Only this day</item>
+        <item quantity="other">Only these %d days</item>
+    </plurals>
+    <plurals name="redo_cost">
+        <item quantity="one">About %1$d minute, uses your Claude plan</item>
+        <item quantity="other">About %1$d minutes, uses your Claude plan</item>
+    </plurals>
+    <string name="redo_sending">Asking your PC…</string>
+    <string name="redo_results_first">Your PC didn\'t take every round you have played, so nothing is made again yet. %1$s</string>
+    <plurals name="making_ready">
+        <item quantity="one">%1$d of %2$d day ready</item>
+        <item quantity="other">%1$d of %2$d days ready</item>
+    </plurals>
+    <string name="making_all_ready">Your days are ready</string>
+    <plurals name="making_left">
+        <item quantity="one">About %d minute left. You can close Piyo.</item>
+        <item quantity="other">About %d minutes left. You can close Piyo.</item>
+    </plurals>
+    <string name="making_writing">Writing the rounds</string>
+    <string name="making_voices">Reading the lines aloud</string>
+    <string name="making_waiting_again">Waiting, the old pack is still here</string>
+    <string name="making_done">Ready</string>
+    <string name="making_failed">Couldn\'t be made</string>
+    <string name="making_failed_again">Couldn\'t be made, the old pack is still here</string>
+    <string name="making_back">Back to your days</string>
+    <string name="try_again_plain">Try again</string>
+    <plurals name="add_more">
+        <item quantity="one">more day</item>
+        <item quantity="other">more days</item>
+    </plurals>
+    <string name="add_range">%1$s to %2$s</string>
+    <string name="add_far">That is far ahead</string>
+    <string name="add_far_why">If you sort your queue in Surasura before then, these packs get the wrong words and have to be made again.</string>
+    <string name="add_nothing">Anki has no new words or reviews for these days.</string>
+    <plurals name="add_make">
+        <item quantity="one">Make %d day</item>
+        <item quantity="other">Make %d days</item>
+    </plurals>
+    <string name="add_cost">%1$s, %2$s</string>
+    <plurals name="add_near">
+        <item quantity="one">Make %1$d instead</item>
+        <item quantity="other">Make %1$d instead</item>
+    </plurals>
+    <string name="live_unlinked">Link to Surasura on your PC to practise with it live.</string>
+    <string name="live_ready">Your round is ready</string>
+    <string name="live_open">Open it</string>
 </resources>

@@ -162,7 +162,7 @@ fun Chick(pose: ChickPose, size: Dp, modifier: Modifier = Modifier, faceLeft: Bo
                 }
             }
         }
-        Burst(pose.feathers, listOf(PiyoTokens.piyo, PiyoTokens.piyoPale), count = 7, reach = 0.7f)
+        Burst(pose.feathers, colours = listOf(PiyoTokens.piyo, PiyoTokens.piyoPale), count = 7, reach = 0.7f)
     }
 }
 
@@ -195,7 +195,7 @@ val SPARKS: List<Color> get() = PiyoTokens.irisStops.map { it.second } + PiyoTok
 
 /** Sparks flying out from the middle each time [go] grows; [reach] in this area's own widths. Draws outside itself. */
 @Composable
-fun Burst(go: Int, colours: List<Color> = SPARKS, modifier: Modifier = Modifier, count: Int = 18, reach: Float = 1f) {
+fun Burst(go: Int, modifier: Modifier = Modifier, colours: List<Color> = SPARKS, count: Int = 18, reach: Float = 1f) {
     val motion = motionOn()
     val t = remember { Animatable(1f) }
     LaunchedEffect(go) {

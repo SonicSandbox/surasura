@@ -58,14 +58,25 @@ own Claude Code there. Japanese only for now.
   8}, …], "minutes": 15}`; `400 {"error": "…"}` when Anki's queue can't be read or the days are wrong (1 to 14, from
   Anki's today on).
 - `POST /v0/prepare` `{"days": 3, "start": "2026-12-22"}` → `202 {"job": "<hex>"}`; `409` while another job runs.
+- `POST /v0/prepare` `{"dates": ["2026-12-24", "2026-12-26"]}` → the same answers: makes the packs of just those days
+  again (each from today on, at most 14, once each), from Anki's queue as it is now. A day's old pack stays until its
+  new one is whole. Piyo always asks the learner first, and sends the results before it: when the PC didn't take
+  every round, nothing is made again.
 - `GET /v0/prepare/<job>` → `200 {"days": [{"date", "state": "waiting"|"writing"|"voices"|"done"|"failed", "pack"?,
-  "why"?}]}`; `404` for a job the PC doesn't know. Piyo asks every 5 s while its Prepare screen is open; a state it
-  doesn't know counts as failed.
+  "why"?}]}`; `404` for a job the PC doesn't know. Piyo asks every 5 s while it is on
+  the screen, and fetches a day's pack as soon as it is done; a state it doesn't know counts as failed.
 - `POST /v0/prepare/<job>/retry` `{"date": "2026-12-23"}` → `202`, or `409` when that day isn't failed or a job runs.
 - `POST /v0/prepare` `{"now": {"kind": "dictation"|"listening"|"passage"|"reading", "source": "known", "words": 6}}`
   → `202 {"job": "<hex>"}`: one round made right away, as a job of one day. Its pack (`<today>-now-<n>`) has no
   `date`, so the next Sync makes it the current pack. `400` for another kind or a count outside 1 to 20.
 A day that fails never stops the others. The packs come with the next Sync (`/v0/packs`).
+
+**`GET /v0/days`** (added in version 0; an older PC answers `404`, and Piyo then only lists the days): how each day from
+today on that has a pack stands against Anki's queue of new cards now → `200 {"checked": true, "days": [{"date":
+"2026-12-24", "pack": "2026-12-24-day", "stay": ["…"], "moved": ["…"], "new": ["…"]}, …]}`. `stay` and `moved` are the
+pack's own new words (those in both its cloze and its dictation rounds): still that day's, or not. `new` are that
+day's words the pack doesn't have. The order within a day says nothing. When the queue can't be read: `{"checked":
+false, "why": "…", "days": [{"date", "pack"}, …]}`, and no day is called changed.
 
 **`GET /v0/pack`** → `200 {"id": "2026-12-20-2", "size": 380928, "sha256": "<hex>"}`, or `204` when there is no pack.
 
@@ -105,7 +116,7 @@ link again.
 1. Sends the results file, if it has any rounds. The rounds the PC answers with count as shared.
 2. Asks for every pack (`/v0/packs`) and downloads each one the phone doesn't have with that SHA-256, checking its
    size and SHA-256 and reading it as if picked by hand (a bad pack is passed over and said at the end). Home then shows the
-   pack for Anki's day and the later ones under Coming. Packs over a week old whose rounds are all played are
+   pack for Anki's day and lists the later ones under Days. Packs over a week old whose rounds are all played are
    removed then (never a result). An older PC without `/v0/packs`: the newest pack (`/v0/pack`), opened as before.
 3. Says what happened: results sent, a new pack, or nothing new.
 

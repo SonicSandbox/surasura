@@ -58,10 +58,12 @@ object Sky {
             val inRow = if (row == rows - 1) n - row * across else across
             val step = i % across
             val column = if (row % 2 == 0) step else inRow - 1 - step
-            val sway = if (n <= NAMED_MOST) 0.13f else 0.2f
+            val sway = if (n <= NAMED_MOST) 0.13f else 0.17f
+            // neighbours a little above and below one another: their names don't meet, and the rows don't look like rows
+            val lift = if (inRow < 2) 0f else if (column % 2 == (if (n <= NAMED_MOST) 0 else row % 2)) -0.13f else 0.13f
             fun moved() = (random.nextFloat() * 2 - 1) * sway
             val x = (column + 0.5f + moved()) / inRow
-            val y = (row + 0.5f + moved() * 1.2f) / rows
+            val y = (row + 0.5f + lift + moved() * 0.8f) / rows
             x.coerceIn(0f, 1f) to y.coerceIn(0f, 1f)
         }
     }

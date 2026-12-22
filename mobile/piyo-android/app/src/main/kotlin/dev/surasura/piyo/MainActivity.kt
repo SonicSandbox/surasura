@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -27,15 +29,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.IntentCompat
-import dev.surasura.piyo.ui.HomeScreen
 import dev.surasura.piyo.ui.LinkAsk
 import dev.surasura.piyo.ui.LiveAsk
 import dev.surasura.piyo.ui.LiveScreen
 import dev.surasura.piyo.ui.LiveState
 import dev.surasura.piyo.ui.kindName
-import dev.surasura.piyo.ui.LinkState
-import dev.surasura.piyo.ui.PrepareScreen
-import dev.surasura.piyo.ui.PrepareState
 import dev.surasura.piyo.ui.LinkTyping
 import dev.surasura.piyo.ui.ChatScreen
 import dev.surasura.piyo.ui.ChatState
@@ -47,7 +45,26 @@ import dev.surasura.piyo.ui.PiyoTheme
 import dev.surasura.piyo.ui.PiyoTokens
 import dev.surasura.piyo.ui.Cheering
 import dev.surasura.piyo.ui.RoundScreen
-import dev.surasura.piyo.ui.Slab
+import dev.surasura.piyo.sync.Days
+import dev.surasura.piyo.ui.AddDaysScreen
+import dev.surasura.piyo.ui.AddDaysState
+import dev.surasura.piyo.ui.DayScreen
+import dev.surasura.piyo.ui.DaysScreen
+import dev.surasura.piyo.ui.DaysState
+import dev.surasura.piyo.ui.LocalFeel
+import dev.surasura.piyo.ui.MakingScreen
+import dev.surasura.piyo.ui.MakingState
+import dev.surasura.piyo.ui.Place
+import dev.surasura.piyo.ui.RedoSheet
+import dev.surasura.piyo.ui.RedoState
+import dev.surasura.piyo.ui.RiseIn
+import dev.surasura.piyo.ui.SettingsScreen
+import dev.surasura.piyo.ui.SettingsState
+import dev.surasura.piyo.ui.Shell
+import dev.surasura.piyo.ui.SkyScreen
+import dev.surasura.piyo.ui.TodayScreen
+import dev.surasura.piyo.ui.TodayState
+import dev.surasura.piyo.ui.rememberFeel
 
 class MainActivity : ComponentActivity() {
     private val model: AppViewModel by viewModels()
@@ -55,6 +72,11 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         model.resumed()                                    // past 04:00 since Home was picked: the new day's pack
+    }
+
+    override fun onStop() {
+        super.onStop()
+        model.hidden()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -69,81 +91,35 @@ class MainActivity : ComponentActivity() {
                 val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
                     uri?.let(model::openPack)
                 }
+                CompositionLocalProvider(LocalFeel provides rememberFeel(model::play)) {
                 Box(Modifier.fillMaxSize().background(PiyoTokens.bg).systemBarsPadding()) {
                     val playing = model.playing
                     val view = model.view
                     if (playing != null && view != null) {
                         BackHandler { model.leaveRound() }
-                        RoundScreen(playing, model.pack?.language ?: "ja", view, model.kept,
+                        RiseIn { RoundScreen(playing, model.pack?.language ?: "ja", view, model.kept,
                             Cheering(model.cheer, model.cheers, model.badges), model::choose, model::type, model::said, model::tryAgain, model::next,
                             model::playAudio, model::leaveRound, model::typeFree, model::markFree,
-                            if (model.tutorReady) TutorHelp(model.tutor.model, model.help, model::askWhy, model::askJudge, model::askHint, model::startChat) else null)
+                            if (model.tutorReady) TutorHelp(model.tutor.model, model.help, model::askWhy, model::askJudge, model::askHint, model::startChat) else null) }
                     } else {
-                        HomeScreen(
-                            pack = model.pack,
-                            played = model.played,
-                            toShare = model.toShare,
-                            keptRounds = model.keptRounds,
-                            busy = model.busy,
-                            soundOn = model.soundOn,
-                            onSound = model::toggleSound,
-                            tutorOn = model.tutorReady,
-                            onTutor = model::openTutor,
-                            link = LinkState(
-                                pc = model.linked?.pc,
-                                syncing = model.syncing,
-                                sent = model.synced?.sent,
-                                newPack = model.synced?.newPack,
-                                onLink = { model.linking = true },
-                                onSync = model::sync,
-                                onUnlink = model::unlink,
-                                onPrepare = model::openPrepare,
-                                onLive = model::openLive,
-                            ),
-                            onOpen = { pick.launch(arrayOf("*/*")) },
-                            onShare = ::share,
-                            onRound = model::start,
-                            coming = model.coming,
-                            onComing = model::openComing,
-                            awayFromToday = model.awayFromToday,
-                            onBackToToday = model::backToToday,
-                        )
-                        BackHandler(enabled = model.awayFromToday) { model.backToToday() }
-                    }
-                    if (model.preparing) {
-                        BackHandler { model.closePrepare() }
-                        PrepareScreen(PrepareState(
-                            days = model.prepareDays,
-                            today = model.prepareToday,
-                            preview = model.preview,
-                            job = model.prepareJob,
-                            problem = model.prepareProblem,
-                            onDays = model::pickDays,
-                            onToday = model::pickStart,
-                            onPrepare = model::startPrepare,
-                            onRetry = model::retryDay,
-                            onMore = model::prepareMore,
-                            done = model.doneDays,
-                            onSync = { model.closePrepare(); model.sync() },
-                            onClose = model::closePrepare,
-                        ))
-                    }
-                    if (model.liveOpen) {
-                        BackHandler { model.closeLive() }
-                        LiveScreen(LiveState(
-                            kind = model.liveKind,
-                            source = model.liveSource,
-                            words = model.liveWords,
-                            role = model.liveRole,
-                            job = model.liveJob,
-                            problem = model.liveProblem,
-                            onKind = model::pickLiveKind,
-                            onSource = model::pickLiveSource,
-                            onWords = model::pickLiveWords,
-                            onRole = model::pickLiveRole,
-                            onStart = model::startLive,
-                            onClose = model::closeLive,
-                        ))
+                        BackHandler(enabled = model.awayFromToday || model.place.back != null) {
+                            if (model.place.back != null) model.back() else model.backToToday()
+                        }
+                        Shell(model.place, Days.changed(model.dayRows).size, model.liveReady != null, model::go) { place ->
+                            Shown(place) { pick.launch(arrayOf("*/*")) }
+                        }
+                        model.redoAsked?.let { dates ->
+                            BackHandler { model.refuseRedo() }
+                            RedoSheet(RedoState(
+                                dates = dates,
+                                together = dates.singleOrNull()?.let { Days.togetherWith(it, model.dayRows) } ?: dates,
+                                playedToday = model.dayNow in dates && (model.todayDone?.first ?: 0) > 0,
+                                sending = model.ordering,
+                                problem = model.prepareProblem,
+                                onYes = model::redo,
+                                onNo = model::refuseRedo,
+                            ))
+                        }
                     }
                     if (model.liveTalking) {
                         BackHandler { model.backFromLive() }
@@ -226,9 +202,106 @@ class MainActivity : ComponentActivity() {
                         Problem(stringResource(title), detail) { model.problem = null }
                     }
                 }
+                }
             }
         }
     }
+
+    /** One place in the app, outside a round. */
+    @Composable
+    private fun Shown(place: Place, onOpen: () -> Unit) = when (place) {
+        Place.Today -> TodayScreen(TodayState(
+            day = model.pack?.let { it.date ?: it.title ?: it.id },
+            stones = model.stones,
+            stars = model.stars,
+            landed = model.landed,
+            away = model.awayFromToday,
+            linked = model.linked != null,
+            syncing = model.syncing,
+            note = model.synced?.let { did ->
+                val sent = did.sent
+                when {
+                    did.newPack != null -> stringResource(R.string.sync_new_pack, did.newPack)
+                    sent > 0 -> stringResource(R.string.sync_sent, sent)
+                    else -> stringResource(R.string.sync_nothing)
+                }
+            },
+            onLanded = model::hasLanded,
+            onRound = model::start,
+            onSky = { model.go(Place.Sky) },
+            onSync = model::sync,
+            onLink = { model.linking = true },
+            onDays = { model.go(Place.Days) },
+            onSettings = { model.go(Place.Settings) },
+            onToday = model::backToToday,
+        ))
+        Place.Sky -> SkyScreen(model.pack?.date, model.stars, model.stones, model::start, model::back)
+        Place.Settings -> SettingsScreen(SettingsState(
+            tutorOn = model.tutorReady,
+            soundOn = model.soundOn,
+            pc = model.linked?.pc,
+            toShare = model.toShare.takeIf { model.keptRounds > 0 },
+            busy = model.busy,
+            onTutor = model::openTutor,
+            onSound = model::toggleSound,
+            onLink = { model.linking = true },
+            onUnlink = model::unlink,
+            onOpen = onOpen,
+            onShare = ::share,
+            onBack = model::back,
+        ))
+        Place.Days -> DaysScreen(days())
+        is Place.Day -> model.dayRows.firstOrNull { it.date == place.date }?.let { DayScreen(it, days()) } ?: DaysScreen(days())
+        Place.AddDays -> AddDaysScreen(AddDaysState(
+            days = model.prepareDays,
+            today = model.prepareToday,
+            mayStartToday = model.dayRows.isEmpty(),
+            preview = model.preview,
+            problem = model.prepareProblem,
+            sending = model.ordering,
+            onDays = model::pickDays,
+            onToday = model::pickStart,
+            onMake = model::startPrepare,
+            onBack = model::back,
+        ))
+        Place.Making -> MakingScreen(MakingState(model.prepareJob, model.again, model.prepareProblem, model::retryDay, model::back))
+        Place.Live -> LiveScreen(LiveState(
+            kind = model.liveKind,
+            source = model.liveSource,
+            words = model.liveWords,
+            role = model.liveRole,
+            job = model.liveJob,
+            problem = model.liveProblem,
+            onKind = model::pickLiveKind,
+            onSource = model::pickLiveSource,
+            onWords = model::pickLiveWords,
+            onRole = model::pickLiveRole,
+            onStart = model::startLive,
+            linked = model.linked != null,
+            ready = model.liveReady != null,
+            onOpen = model::openLiveReady,
+            onLink = { model.linking = true },
+        ))
+    }
+
+    @Composable
+    private fun days() = DaysState(
+        rows = model.dayRows,
+        today = model.dayNow,
+        todayDone = model.todayDone,
+        linked = model.linked != null,
+        asking = model.daysAsking,
+        why = model.daysWhy,
+        oldPc = model.daysOldPc,
+        job = model.prepareJob,
+        onDay = { model.go(Place.Day(it)) },
+        onRedo = model::askRedo,
+        onPlay = { if (it.date == model.dayNow) model.backToToday() else model.openComing(it.pack) },
+        onAdd = { model.go(Place.AddDays) },
+        onMaking = { model.go(Place.Making) },
+        onLink = { model.linking = true },
+        onBack = model::back,
+    )
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)

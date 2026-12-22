@@ -201,3 +201,18 @@ fun ProgressRing(done: Int, total: Int, size: Dp = 36.dp) {
 }
 
 private val PILL = RoundedCornerShape(50)
+
+/** [content] rising in as it opens: a round from its stone. */
+@Composable
+fun RiseIn(content: @Composable () -> Unit) {
+    val motion = motionOn()
+    val up = remember { Animatable(if (motion) 0f else 1f) }
+    LaunchedEffect(Unit) { up.animateTo(1f, spring(0.85f, Spring.StiffnessMediumLow)) }
+    Box(Modifier.graphicsLayer {
+        alpha = up.value.coerceIn(0f, 1f)
+        translationY = (1f - up.value) * size.height * 0.12f
+        val s = 0.94f + 0.06f * up.value
+        scaleX = s
+        scaleY = s
+    }) { content() }
+}

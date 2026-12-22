@@ -1650,6 +1650,17 @@ def test_a_reorder_that_changes_the_phones_packs_asks_once_and_makes_them_only_o
     assert wait_until(lambda: qs.JUNBAN_PHONE_MAKING in str(win.messages.lines))
 
 
+def test_a_reorder_in_a_language_the_packs_are_not_in_asks_nothing(main, engine):
+    main.piyo_phone = phone = _Phone([_AHEAD[0]])
+    win = opened(main)
+    win.language = "zh"
+    win._ask_phone_packs()
+    assert phone.asked == 0
+    win.language = "ja"
+    win._ask_phone_packs()
+    assert wait_until(lambda: phone.asked == 1)
+
+
 def test_not_now_makes_nothing(main, engine):
     phone = _Phone([_AHEAD[0]])
     win = _reordered(main, phone)

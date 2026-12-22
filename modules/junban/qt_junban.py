@@ -1318,7 +1318,7 @@ class JunbanWindow(windows.SecondaryWindow):
         """The queue has moved on: the days whose phone pack it changed are asked about, once. Nothing shows without a
         linked phone, or when every pack still holds its day's words."""
         phone = getattr(self.shell, "piyo_phone", None)
-        if phone is not None:
+        if phone is not None and self.language == "ja":     # (its packs are Japanese only: `days.LANGUAGE`)
             spawn(self, phone.changed_days, then=self.alive(lambda dates: self._phone_packs_asked(phone, dates)))
 
     def _phone_packs_asked(self, phone, dates):
@@ -1340,7 +1340,7 @@ class JunbanWindow(windows.SecondaryWindow):
         confirm.ask(self, qs.JUNBAN_PHONE_Q_ONE if one else qs.JUNBAN_PHONE_Q.format(n=len(dates)),
                     body + (qs.JUNBAN_PHONE_TODAY if today in dates else ""),
                     qs.JUNBAN_PHONE_YES_ONE if one else qs.JUNBAN_PHONE_YES.format(n=len(dates)), qs.JUNBAN_PHONE_YES_TIP,
-                    no=qs.JUNBAN_PHONE_NO, no_tip=qs.JUNBAN_PHONE_NO_TIP, on_answer=answered)
+                    no=qs.JUNBAN_PHONE_NO, no_tip=qs.JUNBAN_PHONE_NO_TIP, default_no=True, on_answer=answered)
 
     # --- Put Anki back ------------------------------------------------------------------------------------------- #
     def on_put_back(self):

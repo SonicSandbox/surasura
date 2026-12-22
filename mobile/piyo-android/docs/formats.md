@@ -175,14 +175,17 @@ harmless.
 - **Practice entries.** A replay, or a round left before its end, that used the online tutor is kept as a round with
   `"practice": true`, no `results` and no `spoken`, holding only `ai` and `chat`. There can be many for one pack
   round. They never count as the round's play; the PC checks what they hold.
-- **One result per attempt**, in `surasura_save_round`'s own fields and nothing else: `word`, `ok`, `attempt`, `at` (when it was answered, in the
-  phone's time like `ended`; files from before it have none, and the round's `ended` stands for it), and
-  `pattern`, `rule` or `review` when the item has one, and on a miss `note`: what the learner typed, or the choice
-  they picked (at most 200 characters). A result the accepted forms didn't decide also has `by`: `tutor` (the tutor
-  judged it; for a cloze or dictation answer it found also right, the result is `ok` with the typed text as
-  `answer`; when both tries were that same answer, only the first is kept) or `self` (the learner marked a free answer against the example), and `answer`, what was typed. The PC
-  takes `tutor` results as attempts and keeps `self` results as notes: they count for the day's minutes, never for
-  accuracy.
+- **One result per attempt**: `surasura_save_round`'s own fields `word`, `ok` and `attempt`, `pattern`, `rule` or
+  `review` when the item has one, and on a miss `note`: what the learner typed, or the choice they picked (at most
+  200 characters). Three more are only the phone's:
+  - `at`: when it was answered, in the phone's time like `ended`. Without it the round's `ended` stands for it.
+  - `by`, for a result the accepted forms didn't decide: `tutor` (the tutor judged it; a cloze or dictation answer
+    it found also right is `ok`, and when both tries were that same answer only the first is kept) or `self` (the
+    learner marked a free answer against the example).
+  - `answer`, with `by`: what was typed.
+
+  The PC takes `tutor` results as attempts and keeps `self` results as notes: they count for the day's minutes,
+  never for accuracy.
 - **A scene round has no results**: nothing in it is right or wrong. It has `spoken` instead, one entry per line
   said, with how often: `"spoken": [{"word": "手伝う", "tries": 2}]`. Other rounds leave `spoken` out. On the PC
   (for now, by hand) a scene comes in as a `chat` round with the character's role, its lines as notes, and no

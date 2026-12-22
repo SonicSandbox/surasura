@@ -66,7 +66,7 @@ data class AiNoteJson(
 @Serializable
 data class ChatLineJson(val who: String, val text: String, val correction: String? = null, val via: String? = null)
 
-/** Exactly `surasura_save_round`'s fields; the labels only when the item has them. */
+/** `surasura_save_round`'s fields, and [by], [answer] and [at], which only the phone has; the labels only when the item has them. */
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class ResultJson(

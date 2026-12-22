@@ -1,0 +1,143 @@
+"""PRESTUDY-SHOW: what became of an episode's words, on the journey's end card — how many cards were made, when Anki
+shows them (its own limit and the order 順 left), and each word with no card and why.
+
+A learner pre-studied rounds, reviewed in Anki and thought words were lost: their cards stood behind the day's limit,
+and two had none for a reason said nowhere near. What a wrong answer costs: a card promised sooner than it comes, a
+word that silently has none, or a "waiting" word whose card is there. The store, the ledger and 順's record are real
+files; Anki is never asked (any request fails the test). Real words of Test Resources' lines, ja and zh.
+"""
+import json
+import os
+import time
+
+import pytest
+
+from app import anki_connect, door
+from app.connect import door_routes, feed, ledger as L, library
+from app.connect.ledger import Ledger
+from app.services import journey_door
+from modules.junban import undo
+from tests import connect_helpers as c
+
+# (made, made, made from the next episode, left out by the pick, nothing said of it)
+WORDS = {"ja": ["腰かける", "台座", "胴体", "案の定", "石畳"], "zh": ["频道", "夜市", "牛肉面", "味道", "老板"]}
+
+
+@pytest.fixture(autouse=True)
+def no_anki(monkeypatch):
+    def asked(*a, **k):
+        raise AssertionError("the page's path asked Anki")
+    monkeypatch.setattr(anki_connect, "invoke", asked)
+    monkeypatch.setattr(anki_connect, "multi", asked)
+
+
+def _episode(lang, mined=True):
+    """Two episodes: the first mined with two cards (notes 101, 102) and one word left out; the third word's card is
+    from the second -> (the first's id, its words)."""
+    words = WORDS[lang]
+    c.library(lang)
+    with c.store(lang) as s:
+        a, b = s.ids("now")[:2]
+        if mined:
+            library.record_batch(s, a, {words[0]: [101], words[1]: [102]}, "2026-12-20T21:56:37Z", batch="t-1")
+            library.record_batch(s, b, {words[2]: [201]}, "2026-12-20T21:50:00Z", batch="t-2")
+    if mined:
+        with Ledger() as ledger, ledger.transaction():
+            job = ledger.queue(lang, a, "user", None, store_id="s1")
+            ledger.conn.execute("UPDATE jobs SET picked = ? WHERE id = ?", (json.dumps(
+                {"words": [], "left": [{"word": words[3], "reading": "", "why": L.LEFT_NOT_I1}]}), job))
+            ledger.set_state(job, "done")
+    return a, words
+
+
+def _ask(lang, item, words):
+    return door_routes.episode_cards({"lang": lang, "id": item, "words": words}, journey_door.App())
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_each_word_of_the_episode_is_a_card_with_its_day_or_has_its_reason(lang):
+    item, words = _episode(lang)
+    # 25 a day: 101 stands 19th (today or tomorrow), 102 51st (within 3 days)
+    order = list(range(1000, 1018)) + [101] + list(range(2000, 2031)) + [102, 201]
+    undo.save_helpers(lang, {}, "plan", [{"per_day": 25, "notes": order}])
+    got = _ask(lang, item, words)
+    assert got["cards"] == {words[0]: 1, words[1]: 3}
+    assert got["queue"] == {"limit": 25, "ahead": 18}
+    assert list(got["other"]) == [words[2]] and got["other"][words[2]].startswith("its card is from ")
+    assert got["left"] == {words[3]: L.LEFT_NOT_I1}
+    assert got["wait"] == door_routes.CARDS_REST and got["open"] is False      # the last word: mined, nothing said of it
+    assert got["coming"] is False and got["off"] is False
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_word_says_it_waits_only_while_its_card_really_comes_by_itself(lang):
+    # why: "waiting" on a word that never gets a card leaves the learner as blind as saying nothing
+    from app.connect import level
+    item, words = _episode(lang)
+    whys = [L.LEFT_NOT_I1, L.LEFT_LINE_TAKEN, L.LEFT_CHOSEN, L.LEFT_ELSEWHERE, L.LEFT_WAITS, L.LEFT_WHY["no_definition"]]
+    names = [f"{words[4]}{n}" for n in range(len(whys))]
+    left = dict(zip(names, whys))
+    waits, again = door_routes._still_to_come(left, {"in_learning_order": 1})
+    assert set(waits) == set(names[:5]) and set(again) == {names[0], names[1], names[4]}
+    gone = {"in_learning_order": 0}                             # out of the order: `level.relook` never looks at it
+    assert not level.wants(gone)
+    assert door_routes._still_to_come(left, gone) == ([names[4], names[2], names[3]], [names[4]])
+    got = _ask(lang, item, words)
+    assert got["waits"] == got["again"] == [words[3]]           # the round's own left-out word: looked at again
+
+
+def test_the_days_are_the_limits_own_and_a_limit_of_none_promises_nothing():
+    made = {"腰かける": [101], "台座": [102]}
+
+    def days(limit, notes):
+        undo.save_helpers("ja", {}, "plan", [{"per_day": limit, "notes": notes}])
+        return door_routes._new_days("ja", made)
+    # the boundary: the 10th of 10 a day is of the first day's cards, the 11th isn't
+    assert days(10, list(range(1, 10)) + [101, 102]) == ({"腰かける": 1, "台座": 2}, {"limit": 10, "ahead": 9})
+    assert days(0, [101, 102]) == ({"腰かける": None, "台座": None}, {"limit": 0, "ahead": 0})
+    assert days(10, [5, 102]) == ({"腰かける": None, "台座": 1}, {"limit": 10, "ahead": 1})      # 101: no longer new
+    assert days(10, [5, 6]) == ({"腰かける": None, "台座": None}, None)
+
+
+def test_yesterdays_order_or_none_says_no_day(monkeypatch):
+    item, words = _episode("ja")
+    assert _ask("ja", item, words)["queue"] is None                            # 順 never ran: the count alone
+    undo.save_helpers("ja", {}, "plan", [{"per_day": 25, "notes": [101, 102]}])
+    assert undo.load_queue("ja") == [(25, [101, 102])]
+    assert undo.load_queue("ja", now=time.time() + 86400) is None              # a day's reviews since: not true any more
+    for text in ("{half", '{"queue": []}', '{"queue": {"at": "x", "decks": []}}', '{"queue": {"at": 1e30, "decks": []}}'):
+        with open(undo.helpers_path("ja"), "w", encoding="utf-8") as f:
+            f.write(text)
+        assert undo.load_queue("ja") is None, text
+    got = _ask("ja", item, words)
+    assert got["cards"] == {words[0]: None, words[1]: None} and got["queue"] is None
+
+
+def test_an_episode_still_to_be_made_says_what_it_waits_for(monkeypatch):
+    from app.connect import runner
+    item, words = _episode("ja", mined=False)
+    got = _ask("ja", item, words)
+    assert got["wait"] == door_routes.CARDS_NOT_IN_LINE and got["coming"] is True and got["open"] is False
+    with Ledger() as ledger, ledger.transaction():
+        job = ledger.queue("ja", item, "user", None, store_id="s1")
+        ledger.conn.execute("UPDATE jobs SET reason = ? WHERE id = ?", (runner.NOT_PRESTUDIED, job))
+    got = _ask("ja", item, words)
+    assert got["cards"] == {} and got["wait"] == runner.NOT_PRESTUDIED and got["open"] is True
+    with c.store() as s:                    # marked just now, Connect not looked yet: never "until you pre-study it"
+        s.set_prestudied([item], True, "end")
+    assert _ask("ja", item, words)["wait"] == feed.NEXT_LOOK
+
+
+def test_cards_off_says_so_and_bad_asks_are_refused():
+    c.library("ja", connect=False)
+    with c.store() as s:
+        item = s.ids("now")[0]
+    got = _ask("ja", item, WORDS["ja"])
+    assert got["wait"] == feed.OFF_CONNECT and got["open"] is False and got["off"] is True
+    for body in ({"id": True}, {"id": item, "words": "台座"}, {"id": item, "words": [1]}, {"id": 0, "words": []}):
+        with pytest.raises(door.RouteError):
+            door_routes.episode_cards({"lang": "ja", **body}, None)
+    with pytest.raises(door.RouteError) as gone:
+        _ask("ja", 999999, [])
+    assert gone.value.kind == "gone"
+    assert "episode/cards" in journey_door.hello({"lang": "ja"}, journey_door.App())["routes"]

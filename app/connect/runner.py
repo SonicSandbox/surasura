@@ -2131,14 +2131,15 @@ def _chosen_lines(ledger, lang, job, words):
     if job.get("kind") == SWAP or not words:
         return words, []
     from app.connect import swap
-    from app.connect.ledger import LEFT_CHOSEN
+    from app.connect.ledger import LEFT_CHOSEN, NEEDS_NO_ASK
     try:
         swap.ensure(ledger)
         out = swap.take_chosen(ledger, lang, [(w["word"], w["reading"]) for w in words])
     except sqlite3.OperationalError:
         raise Wait(LIBRARY_BUSY) from None
     return ([w for w in words if (w["word"], w["reading"]) not in out],
-            [{"word": word, "reading": reading, "item_id": item, "text": "", "why": LEFT_CHOSEN}
+            [{"word": word, "reading": reading, "item_id": item, "text": "", "why": LEFT_CHOSEN,
+              "needs": [NEEDS_NO_ASK]}
              for (word, reading), item in out.items()])
 
 
@@ -2163,7 +2164,7 @@ def _chosen_since_pick(ledger, lang, job, picked, todo):
     _own_lines(picked, lambda w: False)     # (an episode only they were cut from leaves its `sources`)
     picked.setdefault("elsewhere", []).extend(asked)
     picked.setdefault("left", []).extend(
-        [{k: w[k] for k in ("word", "reading", "why")} for w in asked]
+        [{k: w[k] for k in ("word", "reading", "why", "needs")} for w in asked]
         + [{"word": w["word"], "reading": w["reading"], "why": LEFT_NOT_I1, **_needs(w)} for w in back])
     ledger.set_state(job["id"], ledger.job_by_id(job["id"])["state"], picked=picked)
     return [w for w in todo if (w["word"], w["reading"]) not in gone]

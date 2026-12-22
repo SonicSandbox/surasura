@@ -63,7 +63,12 @@ def test_the_way_back_is_the_word_whatever_was_done_to_the_list_since(p):  # noq
       const none = (() => { for (const f of [1, 2, 3]) { J.setFilter(f); for (let i = 0; i < J.page.count(); i++) if (i !== J.S.ep && J.page.ep(i).new > 2 && !J.seq(i).length) return i; } return -1; })();
       J.go(none, 0); await J.jumpTo(out); __k("Backspace"); await __w(60); r.none = [none >= 0, J.S.ep === none, J.S.wi]; J.setFilter(0);
       // walked back onto it by ↑ and ↓: the ↩ is gone; beside it, it stays
-      J.go(a, 4); await J.jumpTo(J.seq(a)[2]); r.foot = [chip()]; __k("ArrowDown"); r.foot.push(chip()); __k("ArrowDown"); r.foot.push(chip()); return r;""")
+      J.go(a, 4); await J.jumpTo(J.seq(a)[2]); r.foot = [chip()]; __k("ArrowDown"); r.foot.push(chip()); __k("ArrowDown"); r.foot.push(chip());
+      // another word at the same number (another order) isn't his place; a filter that shows the word jumped to stays on
+      J.go(a, 4); await J.jumpTo(J.seq(a)[2]); J.setOrder("freq"); const other = J.seq(a).findIndex((id, k) => k === 4 && J.wordNow(id)[0] !== r.w); r.same = other < 0 ? "none" : (J.go(a, 4), chip()); J.setOrder("meet"); J.S.back = null;
+      for (const f of [1, 2, 3]) { J.setFilter(f); const i = [...Array(J.page.count()).keys()].find((i) => i !== a && J.page.ep(i).new && J.seq(i).length); if (i == null) continue; J.go(a, 0); await J.jumpTo(J.seq(i)[0]); r.kept = [J.S.ep === i, J.S.filter === f]; break; }
+      J.setFilter(0); await J.buildSearch(); const many = J.SLN.flatMap((c) => [...c.k]).some((k) => k > 0), was = J.SET.sentences; J.SET.sentences = 1; r.one = [many, J.findLines("の").concat(J.findLines("的")).every((x) => x.k === 0)]; J.SET.sentences = was; return r;""")
+    assert got["same"] in (True, "none") and got["kept"] == [True, True] and got["one"] == [True, True], got
     assert got["order"] == [got["w"], False] and got["end"] == [True, True, False], got
     assert got["plain"] == [True, got["w"], 0, True] and got["none"] == [True, True, 0] and got["foot"] == [True, True, False], got
 

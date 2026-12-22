@@ -1970,7 +1970,7 @@
       const known = $$(".res .ri").find((r) => r.querySelector("b") && r.querySelector("b").textContent === KW.w);
       known.click(); await until(() => $$("#find-sheet .fl1").length);
       ok("a known word opens its sentences, the word lit in each", $$("#find-sheet .fl1").length === KL.length && $("#find-sheet mark").textContent === KL[0].t.slice(KL[0].a, KL[0].b) && /✓ Known/.test($("#find-sheet h3").textContent));
-      ok("…the place in the journey undisturbed", at() === home && !J.S.back);
+      ok("…the place in the journey undisturbed", at() === home && !(J.S.back && J.S.back.jump));
       key("Escape"); await settle();
       ok("…and Esc is back in the search, its results still there", qe.selectionEnd - qe.selectionStart === qe.value.length && !$("#find-sheet") && qe === document.activeElement && !$("#res").classList.contains("hide") && at() === home);
       window.__J_DOOR_HOOK = async (route) => route === "find/words" ? { ok: true, words: [KW], total: 1 } : route === "find/lines" ? { ok: true, key: KW.key, w: KW.w, known: true, lines: [] } : null;
@@ -2000,7 +2000,7 @@
       door(() => 150); await J.search(w[0]);
       $("#stage").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); await wait(600);
       ok("a press on the page puts the results aside, and a late answer never opens them again", $("#res").classList.contains("hide") && J.FOUND().F.kw.length === 1);
-      qe.blur(); qe.focus(); await settle();
+      qe.blur(); qe.focus(); if (!document.hasFocus()) qe.dispatchEvent(new FocusEvent("focus")); await settle();   // (a hidden browser whose window has no focus sends no focus event)
       ok("…the box pressed again shows them, the answer in", !$("#res").classList.contains("hide") && heads().includes("✓ Words you know"));
       door();
       const n1 = asked("find/words").length;

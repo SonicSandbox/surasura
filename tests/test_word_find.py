@@ -112,6 +112,8 @@ def test_exact_comes_first_and_the_rest_are_counted(opened):
     _library("ja", known=["本", "日本", "本当", "本棚", "見本"])
     got = _post(opened, "find/words", lang="ja", q="本")
     assert [w["w"] for w in got["words"]][:3] == ["本", "本当", "本棚"] and got["total"] == len(got["words"]) >= 4
+    _library("ja", known=["京都", "今日"])         # its own reading before one that only starts so, whatever their order
+    assert [w["w"] for w in _post(opened, "find/words", lang="ja", q="きょう")["words"]] == ["今日", "京都"]
 
 
 def test_a_word_marked_known_since_is_found_at_the_next_search(opened):
@@ -154,6 +156,17 @@ def test_the_word_is_lit_where_the_page_counts_it(opened):
     got = _post(opened, "find/lines", lang="ja", key=_post(opened, "find/words", lang="ja", q="食べる")["words"][0]["key"],
                 w="食べる")["lines"][0]
     assert line.encode("utf-16-le")[2 * got["a"]:2 * got["b"]].decode("utf-16-le").startswith("食べ"), got
+
+
+def test_the_picker_is_asked_by_the_reading_the_library_uses(opened, monkeypatch):
+    # its list and its counts hold a word with its reading: asked without one, a listed word finds no sentence
+    from app.connect import sentences
+    asked = []
+    monkeypatch.setattr(sentences, "choose", lambda language, keys, **kw: asked.append(keys[0]) or {})
+    _library("ja", known=[])
+    for body in ({"q": "引き抜い"}, {"key": ["引き抜く", ""], "w": "引き抜く"}, {"q": "せかい"}):
+        _post(opened, "find/lines", lang="ja", **body)
+    assert asked[:2] == [("引き抜く", "ヒキヌク")] * 2 and asked[2][0] == "世界", asked
 
 
 def test_the_lines_are_the_one_pickers(opened, monkeypatch):

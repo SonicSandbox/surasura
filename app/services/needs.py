@@ -755,7 +755,7 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
                                **_episode_of(by_id, n.get("item")), **_update_version(kind)}))
     for gap in reversed((connect or {}).get("gaps") or ()):
         entry = _gap_entry(gap, seen)
-        if entry.key not in answered:
+        if entry.key not in answered and (gap.get("items") or not gap.get("pressed")):
             out.append(entry)
     out = [e for e in out if e.kind == BULK or e.key not in hidden]
     out[lines_at:lines_at] = _reason_lines(out)
@@ -2352,7 +2352,7 @@ def spoiler_offer(language):
 def _gaps(language, path):
     import pathlib
     import sqlite3
-    from app.connect.ledger import HELD_BACK
+    from app.connect.ledger import HELD_BACK, held_back_of
     if not os.path.exists(path):
         return []
     conn = sqlite3.connect(pathlib.Path(path).as_uri() + "?mode=ro", uri=True, timeout=2.0)
@@ -2368,8 +2368,10 @@ def _gaps(language, path):
                 items = json.loads(items)
             except (TypeError, ValueError):
                 items = []
-            out.append({"id": gid, "since": since, "until": until, "items": items, "noticed": noticed,
-                        "pressed": held is not None and held[0] == str(gid)})
+            pressed = held is not None and held[0] == str(gid)
+            if pressed:                         # (those mined, or asked for, since: no longer named)
+                items = held_back_of(conn, language, items)
+            out.append({"id": gid, "since": since, "until": until, "items": items, "noticed": noticed, "pressed": pressed})
         return out
     finally:
         conn.close()

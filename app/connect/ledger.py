@@ -349,6 +349,19 @@ def left_of(language, item_ids, db_path=None):
     return out
 
 
+def held_back_of(conn, language, item_ids):
+    """MINED-BY-PRESS: the items among `item_ids` (the top 20) whose entry an older Surasura let pass because one card
+    was made from them (its press read as their mining) -> [item id], in their order: a job that isn't their own, and
+    none of their own ever — but ones dropped when they left the line, which they are in again. One queued, mined,
+    undone, stopped short or failed has a job of its own: never named. `conn`: the ledger's own or a read-only one."""
+    own = {}
+    for item_id, state, reason, kind in conn.execute(
+            "SELECT item_id, state, reason, kind FROM jobs WHERE language = ? AND item_id IN (SELECT item_id FROM jobs "
+            "WHERE language = ? AND kind IN (?, ?))", (language, language) + NOT_ITS_OWN):
+        own[item_id] = own.get(item_id, False) or (kind not in NOT_ITS_OWN and (state, reason) != (DROPPED, LEFT_TOP))
+    return [i for i in item_ids if own.get(i) is False]
+
+
 def waiting_of(conn, language):
     """SPOILER-SAFE (D1): {item_id: [(word, reading), …]} — the words of each item that wait for a sentence from what
     you've watched (a pick's `left` with why `LEFT_WAITS`), in the order first named; items with none left out.
@@ -784,16 +797,13 @@ class Ledger:
                                  (language, item_id, FIRST_RUN_ASIDE) + NOT_ITS_OWN).fetchone() is not None
 
     def held_back(self, language, item_ids):
-        """MINED-BY-PRESS: the items among `item_ids` (the top 20) whose entry an older Surasura let pass because one card
-        was made from them (its press read as their mining) -> [item id], in their order: a job that isn't their own, and
-        none of their own ever — but ones dropped when they left the line, which they are in again. One queued, mined,
-        undone, stopped short or failed has a job of its own: never named."""
-        own = {}
-        for item_id, state, reason, kind in self.conn.execute(
-                "SELECT item_id, state, reason, kind FROM jobs WHERE language = ? AND item_id IN (SELECT item_id FROM jobs "
-                "WHERE language = ? AND kind IN (?, ?))", (language, language) + NOT_ITS_OWN):
-            own[item_id] = own.get(item_id, False) or (kind not in NOT_ITS_OWN and (state, reason) != (DROPPED, LEFT_TOP))
-        return [i for i in item_ids if own.get(i) is False]
+        return held_back_of(self.conn, language, item_ids)
+
+    def one_by_one(self, language, item_id):
+        """MINED-BY-PRESS: the notes made one by one from the item (`NOT_ITS_OWN`'s jobs), as a set: none is its mining."""
+        return {row[0] for row in self.conn.execute(
+            "SELECT o.note_id FROM jobs j JOIN outcomes o ON o.job_id = j.id AND o.outcome = 'made' AND o.note_id IS NOT "
+            "NULL WHERE j.language = ? AND j.item_id = ? AND j.kind IN (?, ?)", (language, item_id) + NOT_ITS_OWN)}
 
     def held_back_gap(self, language):
         """The gap whose card asks about them (0: there were none), or None: not looked for yet (`inbox._held_back`)."""

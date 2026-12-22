@@ -141,6 +141,31 @@ def test_one_whose_best_sentence_waits_is_named_all_the_same():
     assert _gaps("ja") == [[item]]
 
 
+def test_its_card_counts_what_is_left_and_goes_once_none_is(monkeypatch):
+    # why: *Mine now* on one of them, and the card went on saying two
+    first, second = _library("ja", line=20), None
+    with c.store() as s:
+        second = s.ids("now")[-2]
+    with Ledger() as led:
+        _press(led, first)
+        _press(led, second, note=502)
+    _forget_the_look("ja")
+    _look("ja")
+
+    def titles():
+        return [e.title for e in needs.entries(None, connect=needs.read_connect("ja")) if e.kind == needs.GAP]
+    assert titles() == ["2 episodes in the top 20 have only the cards you picked one by one"]
+    with Ledger() as led:
+        own = led.ask("ja", first, stamp(), store_id="s1")[1]
+    assert titles() == ["1 episode in the top 20 has only the cards you picked one by one"]
+    with Ledger() as led:
+        led.set_state(own, "undone")
+        gap = led.gaps("ja")[0]["id"]
+    assert actions.make_cards("ja", gap, store_id="s1") == 1, "the one it names; never the one you undid since"
+    assert _own("ja", second) == [(MINE, "queued")]
+    assert titles() == [] and [g["id"] for g in needs.read_connect("ja")["gaps"]], "its answer is kept while it stands"
+
+
 def test_a_card_pressed_after_the_first_look_brings_no_card_in_needs_you():
     # why: an episode in the top 20 since before Connect was on, a card pressed from it today: nothing was held back
     item = _library("ja", line=20)

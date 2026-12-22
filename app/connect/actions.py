@@ -332,7 +332,10 @@ def make_cards(language, gap_id, path=None, store_id=None):
         row = ledger.conn.execute("SELECT items FROM gaps WHERE id = ? AND language = ?", (gap_id, language)).fetchone()
         if row is None:
             return False
-        for item_id in dict.fromkeys(json.loads(row[0] or "[]")):
+        items = list(dict.fromkeys(json.loads(row[0] or "[]")))
+        if gap_id == ledger.held_back_gap(language):        # MINED-BY-PRESS: the ones its card still names
+            items = ledger.held_back(language, items)
+        for item_id in items:
             if ledger.queue(language, item_id, "user", None, store_id) is not None:
                 queued += 1
         ledger.mark_noticed([gap_id])

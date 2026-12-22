@@ -61,13 +61,13 @@ def test_a_video_answered_before_the_run_failed_keeps_its_answer(tmp_path, monke
     def run(_store, _language, _cli, _folder, batch, _dir, _stop, _now, out, _popen):
         runs.append([v.rel for v in batch])
         if len(runs) == 1:
-            no_subs._change(store, "ja", notes={batch[0].rel: (no_subs.NOT_FOUND, "2030-11-03")})
+            no_subs._change(store, "ja", notes={batch[0].rel: (no_subs.NOT_FOUND, "2026-11-03")})
         return len(runs) == 1
     monkeypatch.setattr(no_subs, "_hato_run", run)
     try:
         no_subs.find(store, "ja", {no_subs.SETTING: True})
         ((first,), (second,)) = runs
-        assert no_subs.note(first, "ja") == (no_subs.NOT_FOUND, "2030-11-03")
+        assert no_subs.note(first, "ja") == (no_subs.NOT_FOUND, "2026-11-03")
         assert no_subs.note(second, "ja") == no_subs.FAILED
     finally:
         store.__exit__(None, None, None)

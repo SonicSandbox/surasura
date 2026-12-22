@@ -5042,8 +5042,7 @@ class ShellWindow(QMainWindow):
         failed, hang, or there are none here (a library the window can't open)."""
         looks = self.looks
         if looks is None:                                 # not made yet (the first frame), or never
-            return getattr(self.services, "source_looks", None) is None and \
-                getattr(self.services.writer, "opener", None) is None
+            return getattr(self.services.writer, "opener", None) is None
         reading = getattr(looks, "reading", None)
         if reading is None:
             return True

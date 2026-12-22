@@ -944,10 +944,10 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
             elif not lost(o) and not length(o.cue)[0]:
                 sets.append(frozenset(blocking(o, lambda k: card_waits(k, coming, language))))
         kept = []
-        for need in sorted(set(sets), key=lambda need: (len(need), sorted(need))):
-            if not any(one <= need for one in kept):
+        for need in sorted(set(sets), key=lambda need: (len(need), sorted(need))):      # vet: ok (`kept` holds WAYS)
+            if len(kept) < WAYS and not any(one <= need for one in kept):
                 kept.append(need)
-        return sorted(held) + [[[*k, place(k)] for k in sorted(need)] for need in kept[:WAYS]]
+        return sorted(held) + [[[*k, place(k)] for k in sorted(need)] for need in kept]
 
     spans = [(float(lo) + UNSURE_EDGE_S, float(hi) - UNSURE_EDGE_S) for lo, hi in unsure or ()]
 

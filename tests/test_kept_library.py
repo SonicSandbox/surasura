@@ -174,6 +174,22 @@ def test_what_the_app_remembers_by_path_goes_with_the_library(stand_in, tmp_path
     assert library_store._OWN_BUMPS == {("elsewhere", 1): {"order": 1}}, "another library's are its own"
 
 
+def test_a_look_junban_remembers_by_the_lists_own_file_goes_too(stand_in, tmp_path_factory, monkeypatch, language):
+    # why: "this list was looked at: no more looks for parked cards" is kept by language and deck, the list's path, time
+    # and size beside it; a clean copy has all three again, so the next test's first job would look for no parked card
+    cases.needs_junban()
+    from modules.junban import reposition
+    root = _ask(tmp_path_factory, monkeypatch, language)
+    path = os.path.join(root, "results", "priority_learning_list.csv")
+    st = os.stat(path)
+    elsewhere = ((language, ("Another",)), (os.path.join("elsewhere", "list.csv"), 1, 1, "later", ()))
+    monkeypatch.setattr(reposition, "_PARKED_READ", dict([
+        ((language, ("TheBank",)), (path, st.st_mtime_ns, st.st_size, "later", ())), elsewhere]))
+    _ask(tmp_path_factory, monkeypatch, language)
+    assert os.stat(path).st_mtime_ns == st.st_mtime_ns, "the clean copy's list is that very file to the memo"
+    assert reposition._PARKED_READ == dict([elsewhere])
+
+
 def test_a_library_handed_out_again_reads_as_up_to_date(tmp_path_factory, monkeypatch, language):
     # a real Generate, then the analyzer asked again on the second hand-out: it finds nothing to do
     settings = {"target_language": language, "anki_connect_url": "http://127.0.0.1:9"}

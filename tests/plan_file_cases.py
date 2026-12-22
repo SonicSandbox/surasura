@@ -305,21 +305,25 @@ def _remove_used(root, user):
 
 
 def _forget(root):
-    """Drop what the app's modules keep under a key naming `root` (the files backed up this session, the stores looked
-    at in full, a store's own bumps): each test's library was a new path to them before it was kept."""
+    """Drop what the app's modules keep that names `root`, in its key or its value (the files backed up this session,
+    a store's own bumps, the list Junban last looked for parked cards by): each test's library was a new path to them
+    before it was kept, and a clean copy's files have the times and sizes the memo knows."""
     here = os.path.normcase(root)
 
-    def names_it(key):
-        if isinstance(key, (tuple, frozenset)):
-            return any(names_it(part) for part in key)
-        return isinstance(key, str) and here in os.path.normcase(key)
+    def names_it(held):
+        if isinstance(held, (tuple, frozenset)):
+            return any(names_it(part) for part in held)
+        return isinstance(held, str) and here in os.path.normcase(held)
     for name, module in list(sys.modules.items()):
         if module is None or not name.startswith(("app.", "modules.")):
             continue
         for held in list(vars(module).values()):
             if isinstance(held, (dict, set)) and len(held) <= MEMO_MAX:
-                for key in [k for k in list(held) if names_it(k)]:
-                    held.pop(key, None) if isinstance(held, dict) else held.discard(key)
+                if isinstance(held, dict):
+                    for key in [k for k, v in list(held.items()) if names_it(k) or names_it(v)]:
+                        held.pop(key, None)
+                else:
+                    held.difference_update([k for k in list(held) if names_it(k)])
 
 
 def _root_spellings(root):

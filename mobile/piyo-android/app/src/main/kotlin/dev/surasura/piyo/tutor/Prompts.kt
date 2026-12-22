@@ -116,6 +116,7 @@ object Prompts {
                 append("A character says: ").append(item.line).append('\n')
                 item.prompt?.let { append("The learner should answer: ").append(it).append('\n') }
             }
+            is Item.Look -> append("A line to look at: ").append(item.text).append('\n')
             is Item.Free -> {
                 round.text?.let { append("The text the learner read: ").append(it).append('\n') }
                 append("A free answer. Task: ").append(item.prompt).append('\n')

@@ -33,12 +33,15 @@ data class Spoken(val word: String, val tries: Int)
  * A round being played, one item at a time: two tries an item (a miss shows the hint and asks again), then the
  * answer. Every attempt is kept as a result, with the time [now] gives. Pure: no Android; the screen drives it.
  */
-class RoundPlay(val round: Round, private val now: () -> String? = { null }) {
+class RoundPlay(round: Round, private val now: () -> String? = { null }) {
     enum class Step { ASKING, RETRY, SHOWN }
+
+    var round = round
+        private set
 
     var index = 0
         private set
-    var step = Step.ASKING
+    var step = opening()
         private set
     /** Whether the current item ended right (on either try); meaningful when [step] is SHOWN. */
     var rightInTheEnd = false
@@ -68,7 +71,7 @@ class RoundPlay(val round: Round, private val now: () -> String? = { null }) {
         private set
 
     /** Scene items: how often each was said, in item order. */
-    private val tries = IntArray(round.items.size)
+    private var tries = IntArray(round.items.size)
     val spoken: List<Spoken>
         get() = round.items.indices.filter { tries[it] > 0 }.map { Spoken(round.items[it].word, tries[it]) }
 
@@ -100,6 +103,7 @@ class RoundPlay(val round: Round, private val now: () -> String? = { null }) {
             is Item.Choice -> error("a choice item takes choose()")
             is Item.Scene -> error("a scene is said, not typed")
             is Item.Free -> error("a free answer takes typeFree()")
+            is Item.Look -> error("nothing is asked here")
         }
         lastTyped = text
         judge(ok, text)
@@ -163,6 +167,16 @@ class RoundPlay(val round: Round, private val now: () -> String? = { null }) {
         }
     }
 
+    /** How an item opens: one only looked at has nothing to answer. */
+    private fun opening() = if (round.items.getOrNull(index) is Item.Look) Step.SHOWN else Step.ASKING
+
+    /** One more item at the end of the round. */
+    fun append(item: Item) {
+        check(!finished) { "the round is over" }
+        round = round.copy(items = round.items + item)
+        tries = tries.copyOf(round.items.size)
+    }
+
     /** On to the next item, or the round's end. */
     fun next() {
         check(step == Step.SHOWN && !awaitingMark) { "answer the item first" }
@@ -171,7 +185,7 @@ class RoundPlay(val round: Round, private val now: () -> String? = { null }) {
             return
         }
         index++
-        step = Step.ASKING
+        step = opening()
         rightInTheEnd = false
         lastChoice = null
         lastTyped = null

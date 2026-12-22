@@ -39,6 +39,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -58,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.surasura.piyo.R
 import dev.surasura.piyo.audio.Effect
+import dev.surasura.piyo.play.Offer
 import dev.surasura.piyo.play.Sky
 import dev.surasura.piyo.play.Star
 import dev.surasura.piyo.play.Stone
@@ -69,7 +71,8 @@ import kotlin.random.Random
 
 /** The day's new words as a constellation: a star lights when its word was right first time, brighter for each kind of round. */
 @Composable
-fun SkyScreen(day: String?, stars: List<Star>, stones: List<Stone>, onRound: (String) -> Unit, onBack: () -> Unit) {
+fun SkyScreen(day: String?, stars: List<Star>, stones: List<Stone>, onRound: (String) -> Unit, onBack: () -> Unit,
+              /** The bonus round that waits under the sky once the day's own are done. */ offer: Offer? = null, onBonus: () -> Unit = {}) {
     val feel = LocalFeel.current
     val lit = stars.count { it.lit }
     var picked by remember(day, stars.size) { mutableStateOf<Int?>(null) }
@@ -80,18 +83,20 @@ fun SkyScreen(day: String?, stars: List<Star>, stones: List<Stone>, onRound: (St
             Text(DayNames.long(day), color = PiyoTokens.inkDim, fontSize = 15.sp)
             Text(pluralStringResource(R.plurals.sky_lit, stars.size, countUp(lit), stars.size), color = PiyoTokens.ink, fontSize = 32.sp,
                 lineHeight = 38.sp, fontWeight = FontWeight.Bold)
-            Text(stringResource(if (lit == stars.size) R.string.sky_all else R.string.sky_help), color = PiyoTokens.inkDim, fontSize = 15.sp, lineHeight = 21.sp)
+            Text(stringResource(if (stars.all { it.level == Star.FULL }) R.string.sky_full else if (lit == stars.size) R.string.sky_all else R.string.sky_help), color = PiyoTokens.inkDim, fontSize = 15.sp, lineHeight = 21.sp)
         }
         SkyField(stars, picked, { i ->
             picked = i
             feel.tick()
             feel.play(Effect.Bell, SKY_NOTES[i % SKY_NOTES.size])
         }, Modifier.weight(1f))
-        Legend()
+        Legend(stars.any { it.extra.isNotEmpty() })
         StarCard(picked?.let { stars.getOrNull(it) })
         Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
             if (next != null) PiyoButton(startLabel(next), { feel.play(Effect.Pop); onRound(next.roundId) },
                 Modifier.fillMaxWidth(), main = true)
+            else if (offer != null) PiyoButton(offerLabel(offer), { feel.tick(); feel.play(Effect.Pop); onBonus() }, Modifier.fillMaxWidth(), main = true,
+                ring = PiyoTokens.warn, detail = pluralStringResource(R.plurals.bonus_minutes, offer.minutes, offer.minutes))
             else PiyoButton(stringResource(R.string.sky_back), onBack, Modifier.fillMaxWidth())
         }
     }
@@ -203,8 +208,10 @@ private fun DrawScope.star(star: Star, at: Offset, on: Float, swell: Float, time
     val pop = swell * (if (on < 1f) on * (1.6f - 0.6f * on) else 1f)
     val core = (1.9f + 1.5f * star.level).dp.toPx() * size * pop
     val glow = core * (2.1f + 0.5f * star.level) * shine
-    drawCircle(Brush.radialGradient(listOf(PiyoTokens.accent.copy(alpha = 0.55f), PiyoTokens.accent.copy(alpha = 0f)), at, glow), glow, at)
-    drawCircle(PiyoTokens.ink, core, at)
+    // warm where a bonus round helped, through and through where it was only that
+    val halo = if (star.extra.isEmpty()) PiyoTokens.accent else PiyoTokens.warn
+    drawCircle(Brush.radialGradient(listOf(halo.copy(alpha = 0.55f), halo.copy(alpha = 0f)), at, glow), glow, at)
+    drawCircle(if (star.kinds.isEmpty()) PiyoTokens.warn else PiyoTokens.ink, core, at)
 }
 
 private fun DrawScope.dust(time: Float) {
@@ -229,19 +236,20 @@ private fun DrawScope.shooting(n: Int, t: Float) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Legend() {
+private fun Legend(bonus: Boolean) {
     FlowRow(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         (1..3).forEach { n -> Key(pluralStringResource(R.plurals.sky_rounds, n, n), n) }
         Key(stringResource(R.string.sky_not_yet), 0)
+        if (bonus) Key(stringResource(R.string.sky_bonus), 2, PiyoTokens.warn)
     }
 }
 
 @Composable
-private fun Key(name: String, level: Int) {
+private fun Key(name: String, level: Int, colour: Color = PiyoTokens.ink) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Canvas(Modifier.size(16.dp)) {
             if (level == 0) drawCircle(PiyoTokens.inkFaint, 4.dp.toPx(), style = Stroke(1.3.dp.toPx()))
-            else drawCircle(PiyoTokens.ink, (1.6f + 1.5f * level).dp.toPx())
+            else drawCircle(colour, (1.6f + 1.5f * level).dp.toPx())
         }
         Spacer(Modifier.size(5.dp))
         Text(name, color = PiyoTokens.inkDim, fontSize = 13.sp)
@@ -266,8 +274,12 @@ private fun StarCard(star: Star?) {
                 Column {
                     shown.reading?.let { Text(it, color = PiyoTokens.inkDim, fontSize = 15.sp) }
                     val kinds = shown.kinds.map { kindName(it) }
-                    Text(if (kinds.isEmpty()) stringResource(R.string.sky_not_right) else stringResource(R.string.sky_right_in, kinds.joinToString(", ")),
+                    if (kinds.isNotEmpty() || shown.extra.isEmpty()) Text(
+                        if (kinds.isEmpty()) stringResource(R.string.sky_not_right) else stringResource(R.string.sky_right_in, kinds.joinToString(", ")),
                         color = PiyoTokens.ink, fontSize = 15.sp, lineHeight = 20.sp)
+                    val bonus = shown.extra.map { kindName(it) }
+                    if (bonus.isNotEmpty()) Text(stringResource(R.string.sky_bonus_in, bonus.joinToString(", ")), color = PiyoTokens.warn,
+                        fontSize = 15.sp, lineHeight = 20.sp)
                 }
             }
         }

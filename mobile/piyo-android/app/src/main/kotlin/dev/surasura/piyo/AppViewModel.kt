@@ -22,17 +22,25 @@ import dev.surasura.piyo.pack.DayWords
 import dev.surasura.piyo.play.AttemptResult
 import dev.surasura.piyo.play.Badge
 import dev.surasura.piyo.play.Badges
+import dev.surasura.piyo.play.Bonus
+import dev.surasura.piyo.play.BonusPlay
+import dev.surasura.piyo.play.Carry
 import dev.surasura.piyo.play.Cheer
 import dev.surasura.piyo.play.Cheers
 import dev.surasura.piyo.play.DayPath
+import dev.surasura.piyo.play.Offer
 import dev.surasura.piyo.play.RoundPlay
 import dev.surasura.piyo.play.Sky
 import dev.surasura.piyo.play.Star
 import dev.surasura.piyo.play.Stone
 import dev.surasura.piyo.play.Verdicts
+import dev.surasura.piyo.record.Back
+import dev.surasura.piyo.record.Extra
+import dev.surasura.piyo.record.ExtraStore
 import dev.surasura.piyo.record.Halfway
 import dev.surasura.piyo.record.HalfwayStore
 import dev.surasura.piyo.record.Keep
+import dev.surasura.piyo.record.Light
 import dev.surasura.piyo.record.PhoneRound
 import dev.surasura.piyo.record.ResultsStore
 import dev.surasura.piyo.sync.DayCheck
@@ -68,6 +76,7 @@ import dev.surasura.piyo.tutor.Prompts
 import dev.surasura.piyo.tutor.problemFor
 import dev.surasura.piyo.ui.Help
 import dev.surasura.piyo.ui.Place
+import dev.surasura.piyo.ui.TodayState
 import dev.surasura.piyo.tutor.KeystoreVault
 import dev.surasura.piyo.tutor.Tutor
 import dev.surasura.piyo.tutor.TutorClient
@@ -202,7 +211,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var keptHere by mutableStateOf<List<PhoneRound>>(emptyList())
     /** The open pack as a path, and its new words as a sky. */
     val stones: List<Stone> by derivedStateOf { pack?.let { DayPath.of(it, keptHere, halfway) } ?: emptyList() }
-    val stars: List<Star> by derivedStateOf { pack?.let { Sky.of(it, keptHere, halfway) } ?: emptyList() }
+    val stars: List<Star> by derivedStateOf { pack?.let { Sky.of(it, keptHere, halfway, extra) } ?: emptyList() }
+    /** What the rounds beside the day's own gave: more light in the sky, and the words asked again after a night. */
+    private var extra by mutableStateOf(Extra())
+    private val extraStore = ExtraStore(File(files, "extra.json"))
+    /** The bonus round that waits under the sky, once the day's own rounds are done and until every star is full. */
+    val offer: Offer? by derivedStateOf { pack?.takeIf { stones.none { s -> s.state != Stone.State.DONE } }?.let { Bonus.offer(it, stars) } }
+    private var allPacks by mutableStateOf<List<Pack>>(emptyList())
+    /** Words of the last days to ask again, beside today's own pack only. */
+    val carry: Carry? by derivedStateOf {
+        val day = pickedFor
+        if (day == null || pack == null || pack?.date != day.toString()) null else Carry.of(allPacks, keptHere, extra, pack, day)
+    }
     /** The round just finished, until Today has shown it: Piyo goes on from its stone. */
     var landed by mutableStateOf<String?>(null)
         private set
@@ -222,7 +242,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var playing by mutableStateOf<Playing?>(null)
         private set
 
-    class Playing(val play: RoundPlay, val started: String, val practiceOnly: Boolean) {
+    class Playing(val play: RoundPlay, val started: String, val practiceOnly: Boolean, /** Beside the day's own rounds: nothing of it is a result. */ val bonus: BonusPlay? = null) {
         /** What the tutor said in this round, kept with its results. */
         val ai = mutableListOf<AiNoteJson>()
         /** The typed chat after a scene's last line, kept with its results. */
@@ -269,6 +289,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch {
             halfway = withContext(inTurn) { halfwayStore.load() }
+            extra = withContext(inTurn) { extraStore.load() }
             choosePack()
             refreshResults()                                    // before a round can be opened: a finished one is practice
             loaded = true
@@ -337,6 +358,44 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (playing?.play?.step == RoundPlay.Step.SHOWN) player.stop() else onItemShown(current)
     }
 
+    /** The bonus round under the sky; it leads back there. */
+    fun startBonus() {
+        val tasks = offer?.tasks ?: return
+        beginExtra(BonusPlay(getApplication<Application>().getString(R.string.bonus_title), tasks, carry = false, ::now))
+    }
+
+    /** The words of the last days. */
+    fun startCarry() {
+        val words = carry?.takeIf { it.left.isNotEmpty() } ?: return
+        beginExtra(BonusPlay(getApplication<Application>().getString(if (words.yesterday) R.string.carry_yesterday else R.string.carry_earlier),
+            words.tasks, carry = true, ::now))
+    }
+
+    private fun beginExtra(bonus: BonusPlay) {
+        val current = pack ?: return
+        if (playing != null || starting?.isActive == true || !HomeDay.mayStart(syncing, busy)) return
+        landed = null
+        stopHelp()
+        playing = Playing(bonus.play, now(), practiceOnly = true, bonus = bonus)
+        kept = null
+        cheer = null
+        badges = emptyList()
+        view = bonus.play.view()
+        onItemShown(current)
+    }
+
+    /** Keeps what the item just answered gave, at once: a round left before its end loses nothing. */
+    private fun settle(bonus: BonusPlay): Boolean {
+        val (task, right) = bonus.settle() ?: return false
+        val of = task.pack.id
+        val next = if (bonus.carry) extra.copy(back = extra.back + Back(of, task.word, pickedFor.toString(), right))
+            else if (right) extra.copy(lights = extra.lights + Light(of, task.word, task.kind ?: return false, now()))
+            else return false
+        extra = next
+        viewModelScope.launch(inTurn) { runCatching { extraStore.save(next) } }
+        return right
+    }
+
     /** A scene said out loud: no cheer (nothing is graded); its first example reply plays. */
     fun said() {
         val now = playing ?: return
@@ -402,9 +461,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         view = now.play.view()
         cheer = null
         if (now.play.finished) {
-            badges = Badges.of(now.play)
             player.stop()
             sounds.roundEnd()
+            now.bonus?.let {
+                if (it.carry) landed = TodayState.CARRY
+                return
+            }
+            badges = Badges.of(now.play)
             if (!now.practiceOnly) landed = now.play.round.roundId
             keep(now)
         } else {
@@ -892,26 +955,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun playAudio(path: String?) {
-        val current = pack ?: return
+        val current = playing?.bonus?.task?.pack ?: pack ?: return     // a word that comes back is in its own day's pack
         path?.let { player.play(packs.audioFile(current, it)) }
     }
 
     private fun act(answer: (RoundPlay) -> Unit) {
         val now = playing ?: return
         answer(now.play)
+        val won = now.bonus?.let(::settle) == true
         val shown = now.play.view()
         view = shown
         holdOn(now)
         val cheered = Cheers.after(shown)
         cheer = cheered
         cheers++
-        sounds.play(cheered)
+        if (won) sounds.play(Effect.Bell, minOf(2 * (now.bonus?.won ?: 0), 12)) else sounds.play(cheered)
         if (now.play.step == RoundPlay.Step.SHOWN) {
             val example = when (val item = now.play.item) {
                 is Item.Choice -> item.exampleAudio
                 is Item.Cloze -> item.audio
                 is Item.Free -> item.audio
-                is Item.Dictation, is Item.Scene -> null
+                is Item.Dictation, is Item.Scene, is Item.Look -> null
             } ?: return
             // The line plays once the cheer has rung out.
             delayed?.cancel()
@@ -929,6 +993,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             is Item.Choice -> playAudio(item.promptAudio)
             is Item.Dictation -> playAudio(item.audio)
             is Item.Scene -> playAudio(item.audio)
+            is Item.Look -> playAudio(item.audio)
             else -> Unit
         }
     }
@@ -1007,7 +1072,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** The Anki day Home's pack was picked for; on resume, a later day picks again (unless a round is playing). */
-    private var pickedFor: java.time.LocalDate? = null
+    private var pickedFor by mutableStateOf<java.time.LocalDate?>(null)
 
     fun resumed() {
         visible = true
@@ -1523,7 +1588,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val rounds = kept?.rounds ?: emptyList()
             val ids = runCatching { results.playedRounds(current?.id) }.getOrDefault(emptySet())
             keptHere = rounds
-            val now = packs.all().firstOrNull { it.date == ankiDay(LocalDateTime.now()).toString() }
+            val here = packs.all()
+            allPacks = here
+            val now = here.firstOrNull { it.date == ankiDay(LocalDateTime.now()).toString() }
             todayDone = now?.let { p ->
                 val done = runCatching { results.playedRounds(p.id) }.getOrDefault(emptySet())
                 p.rounds.count { it.roundId in done } to p.rounds.size

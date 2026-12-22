@@ -7,7 +7,7 @@ import org.junit.Test
 class KindNamesTest {
     @Test
     fun everyKindHasItsOwnName() {
-        val kinds = (Live.KINDS + listOf("reading", "scene", "produce", "write")).distinct()
+        val kinds = (Live.KINDS + listOf("reading", "scene", "produce", "write", "recall", "choose")).distinct()
         assertEquals(kinds.size, kinds.map { KindNames.of(it) }.distinct().size)
     }
 }

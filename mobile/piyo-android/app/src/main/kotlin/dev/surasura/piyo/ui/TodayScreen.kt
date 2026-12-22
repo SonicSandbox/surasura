@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.surasura.piyo.R
 import dev.surasura.piyo.audio.Effect
+import dev.surasura.piyo.play.Carry
 import dev.surasura.piyo.play.Star
 import dev.surasura.piyo.play.Stone
 import kotlinx.coroutines.delay
@@ -76,7 +77,7 @@ class TodayState(
     val day: String?,
     val stones: List<Stone>,
     val stars: List<Star>,
-    /** The round just played, once: Piyo goes on from its stone. */
+    /** The round just played, once: Piyo goes on from its stone ([CARRY]: from the earlier days' words). */
     val landed: String?,
     /** A coming day, or a round made now, is open in place of today's pack. */
     val away: Boolean,
@@ -88,6 +89,9 @@ class TodayState(
     val loaded: Boolean = true,
     /** The PC has days the phone hasn't fetched. */
     val waiting: Boolean = false,
+    /** Words of the last days that come back: a small stone before the day's own, outside their count. */
+    val carry: Carry? = null,
+    val onCarry: () -> Unit = {},
     val onLanded: () -> Unit = {},
     val onRound: (String) -> Unit = {},
     val onSky: () -> Unit = {},
@@ -96,7 +100,15 @@ class TodayState(
     val onDays: () -> Unit = {},
     val onSettings: () -> Unit = {},
     val onToday: () -> Unit = {},
-)
+) {
+    /** The words that come back are offered first: until one of the day's own rounds is begun. */
+    val carryFirst: Boolean get() = carry != null && carry.left.isNotEmpty() && stones.none { it.state == Stone.State.DONE || it.begun != null }
+
+    companion object {
+        /** [landed] after the words of the last days. */
+        const val CARRY = "carry"
+    }
+}
 
 /** Today as a path: a stone a round, Piyo on the next one, and the day's sky at the end. */
 @Composable
@@ -120,11 +132,19 @@ fun TodayScreen(state: TodayState) {
             )
         }
         // drawn anew when the day is another, or was made again
-        key(state.stones.map { it.roundId }) { DayRoad(state, Modifier.weight(1f)) }
+        key(state.stones.map { it.roundId }, state.carry != null) { DayRoad(state, Modifier.weight(1f)) }
         val next = state.stones.firstOrNull { it.state == Stone.State.NEXT }
         val feel = LocalFeel.current
-        Box(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             when {
+                next != null && state.carryFirst -> {
+                    PiyoButton(stringResource(if (state.carry?.yesterday == true) R.string.carry_start else R.string.carry_start_earlier), {
+                        feel.tick(); feel.play(Effect.Pop); state.onCarry()
+                    }, Modifier.fillMaxWidth(), main = true, ring = PiyoTokens.warn)
+                    Text(stringResource(R.string.carry_skip, stoneName(next)), color = PiyoTokens.accent, fontSize = 16.sp,
+                        modifier = Modifier.clip(BUTTON_SHAPE).clickable(role = Role.Button) { feel.tick(); feel.play(Effect.Pop); state.onRound(next.roundId) }
+                            .padding(horizontal = 16.dp, vertical = 12.dp))
+                }
                 next != null -> PiyoButton(startLabel(next), {
                     feel.tick(); feel.play(Effect.Pop); state.onRound(next.roundId)
                 }, Modifier.fillMaxWidth(), main = true)
@@ -196,10 +216,15 @@ private fun DayRoad(state: TodayState, modifier: Modifier) {
     val chick = rememberChick()
     val stones = state.stones
     // Taken once: the screen goes on from the stone just played, even if it is drawn anew meanwhile.
-    val landing = remember { state.landed?.let { id -> stones.indexOfFirst { it.roundId == id && it.state == Stone.State.DONE } }?.takeIf { it >= 0 } }
+    // (places on the road, where the words that come back, when there are any, are the first)
+    val lead = if (state.carry != null) 1 else 0
+    val landing = remember {
+        if (state.landed == TodayState.CARRY) 0.takeIf { lead == 1 }
+        else state.landed?.let { id -> stones.indexOfFirst { it.roundId == id && it.state == Stone.State.DONE } }?.takeIf { it >= 0 }?.plus(lead)
+    }
     val sky = state.stars.isNotEmpty()
     val nextAt = stones.indexOfFirst { it.state == Stone.State.NEXT }
-    val goal = if (nextAt >= 0) nextAt else if (sky) stones.size else stones.lastIndex
+    val goal = if (state.carryFirst && landing == null) 0 else if (nextAt >= 0) nextAt + lead else if (sky) stones.size + lead else stones.lastIndex + lead
     var turned by remember { mutableStateOf(landing == null) }
     var burst by remember { mutableIntStateOf(0) }
     val road = remember { Animatable(if (landing == null) 1f else 0f) }
@@ -230,12 +255,12 @@ private fun DayRoad(state: TodayState, modifier: Modifier) {
             road.snapTo(1f)
             flight.snapTo(1f)
         }
-        if (nextAt >= 0) feel.play(Effect.Chirp) else if (sky) state.onSky()
+        if (nextAt >= 0 || landing < lead) feel.play(Effect.Chirp) else if (sky) state.onSky()
     }
 
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val apart = 108.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
-        val count = stones.size + if (sky) 1 else 0
+        val count = lead + stones.size + if (sky) 1 else 0
         val width = maxWidth
         val view = maxHeight
         val spots = remember(count, width, apart) { PathShape.spots(count, width.value, apart.value) }
@@ -246,21 +271,26 @@ private fun DayRoad(state: TodayState, modifier: Modifier) {
         }
         Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
             Box(Modifier.fillMaxWidth().height(apart * count + 24.dp)) {
-                Road(spots, stones, sky, landing, { road.value }, { enter.value })
-                stones.forEachIndexed { i, stone ->
+                Road(spots, List(lead) { state.carry?.left?.isEmpty() == true } + stones.map { it.state == Stone.State.DONE }, landing, { road.value }, { enter.value })
+                state.carry?.let { carry ->
+                    Spot(spots[0], width, apart, { popped(enter.value, 0, count) }, label = { left -> CarryLabel(carry, left) },
+                        onClick = { if (carry.left.isNotEmpty()) { feel.tick(); feel.play(Effect.Pop); state.onCarry() } }) { CarryStone(carry, goal == 0) }
+                }
+                stones.forEachIndexed { n, stone ->
+                    val i = n + lead
                     val shown = if (i == landing && !turned) stone.copy(state = Stone.State.NEXT, right = null)
-                        else if (i == nextAt && landing != null && flight.value < 1f) stone.copy(state = Stone.State.LATER) else stone
+                        else if (n == nextAt && (goal < lead || landing != null && flight.value < 1f)) stone.copy(state = Stone.State.LATER) else stone
                     Spot(spots[i], width, apart, { popped(enter.value, i, count) }, label = { left -> StoneLabel(shown, left) },
                         onClick = { feel.tick(); feel.play(Effect.Pop); state.onRound(stone.roundId) }) {
-                        RoundStone(shown, i + 1, if (i == landing) burst else 0)
+                        RoundStone(shown, n + 1, if (i == landing) burst else 0)
                     }
                 }
                 if (sky) Spot(spots.last(), width, apart, { popped(enter.value, count - 1, count) }, label = { left -> SkyLabel(state.stars, left) },
                     onClick = { feel.tick(); state.onSky() }) { SkyStone(state.stars) }
                 // Piyo: on the next stone, or on its way there.
                 val from = landing?.let { spots[it] } ?: spots[goal]
-                val onSkyStone = goal == stones.size
-                val size = if (onSkyStone) 52.dp else 70.dp
+                val onSkyStone = goal == stones.size + lead
+                val size = if (onSkyStone) 52.dp else if (goal < lead) 48.dp else 70.dp
                 // on the sky it sits at the rim, on the side away from the label above
                 val rise = if (onSkyStone) SKY_STONE / 2 - 4.dp else 0.dp
                 val aside = if (!onSkyStone) 0.dp else if (spots[goal].x < width.value / 2) (-34).dp else 34.dp
@@ -281,7 +311,7 @@ private fun popped(enter: Float, i: Int, count: Int): Float {
 
 /** The road under the stones: lit behind a round played, with a glimmer travelling along it. */
 @Composable
-private fun Road(spots: List<Offset>, stones: List<Stone>, sky: Boolean, landing: Int?, fresh: () -> Float, enter: () -> Float) {
+private fun Road(spots: List<Offset>, done: List<Boolean>, landing: Int?, fresh: () -> Float, enter: () -> Float) {
     val time = ticking()
     Canvas(Modifier.fillMaxSize()) {
         val points = spots.map { Offset(it.x.dp.toPx(), it.y.dp.toPx()) }
@@ -298,7 +328,7 @@ private fun Road(spots: List<Offset>, stones: List<Stone>, sky: Boolean, landing
             val here = (came - i).coerceIn(0f, 1f)
             if (here <= 0f) return@forEachIndexed
             drawPath(part(here), PiyoTokens.line, style = wide)
-            if (stones[i].state != Stone.State.DONE) return@forEachIndexed
+            if (!done[i]) return@forEachIndexed
             val lit = if (i == landing) fresh() else here
             if (lit <= 0f) return@forEachIndexed
             val iris = Brush.linearGradient(*PiyoTokens.irisStops, start = a, end = b)
@@ -377,6 +407,24 @@ private fun StoneLabel(stone: Stone, left: Boolean) {
     }
 }
 
+/** The words that come back, before the day's own rounds: smaller, and warm. */
+@Composable
+private fun CarryStone(carry: Carry, piyoIsHere: Boolean) {
+    Box(Modifier.size(70.dp).clip(CircleShape).background(PiyoTokens.slab).border(2.5.dp, PiyoTokens.warn, CircleShape), contentAlignment = Alignment.Center) {
+        if (!piyoIsHere) PiyoIcon(if (carry.left.isEmpty()) Icon.Tick else Icon.Today, PiyoTokens.warn, 32.dp, stroke = 2.2f)
+    }
+}
+
+@Composable
+private fun CarryLabel(carry: Carry, left: Boolean) {
+    Column(horizontalAlignment = if (left) Alignment.End else Alignment.Start) {
+        Text(stringResource(if (carry.yesterday) R.string.carry_yesterday else R.string.carry_earlier), color = PiyoTokens.ink, fontSize = 19.sp,
+            fontWeight = FontWeight.SemiBold)
+        Text(if (carry.left.isEmpty()) stringResource(R.string.round_done) else pluralStringResource(R.plurals.carry_words, carry.left.size, carry.left.size),
+            color = PiyoTokens.inkDim, fontSize = 14.sp)
+    }
+}
+
 /** The day's sky in small, at the road's end. */
 @Composable
 private fun SkyStone(stars: List<Star>) {
@@ -393,7 +441,7 @@ private fun SkyStone(stars: List<Star>) {
             val shine = 0.8f + 0.2f * sin(time.value * 1.7f + i)
             if (star.lit) {
                 drawCircle(PiyoTokens.accent.copy(alpha = 0.25f * shine), 6.5.dp.toPx(), at(star))
-                drawCircle(PiyoTokens.ink, 2.6.dp.toPx(), at(star))
+                drawCircle(if (star.kinds.isEmpty()) PiyoTokens.warn else PiyoTokens.ink, 2.6.dp.toPx(), at(star))
             } else drawCircle(PiyoTokens.inkFaint, 2.2.dp.toPx(), at(star), style = Stroke(1.dp.toPx()))
         }
     }

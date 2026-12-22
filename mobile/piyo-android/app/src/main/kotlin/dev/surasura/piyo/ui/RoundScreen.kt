@@ -115,11 +115,14 @@ private fun RoundBody(now: AppViewModel.Playing, language: String, view: RoundPl
             ) { Text("✕", color = PiyoTokens.ink, fontSize = 18.sp) }
             Spacer(Modifier.size(8.dp))
             Text(round.title, color = PiyoTokens.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1)
-            Text(
+            val bonus = now.bonus
+            if (bonus != null) BonusStars(bonus.won, bonus.words)
+            else Text(
                 stringResource(R.string.progress, view.index + 1, round.items.size),
                 color = PiyoTokens.inkDim, fontSize = 14.sp,
             )
         }
+        if (view.finished && now.bonus != null) return@Column BonusEnd(now.bonus, onClose)
         if (view.finished) {
             RoundEnd(view, round.items.size, round.kind == "scene", kept, LocalCheering.current.badges, onClose)
             return@Column
@@ -144,7 +147,8 @@ private fun RoundBody(now: AppViewModel.Playing, language: String, view: RoundPl
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             if (story != null) PiyoButton(stringResource(R.string.read_story), { reading = true })
-            if (now.practiceOnly) StateWord(stringResource(R.string.practice_only), PiyoTokens.inkDim)
+            now.bonus?.let { BonusSteps(it.task) }
+            if (now.practiceOnly) StateWord(stringResource(if (now.bonus != null) R.string.bonus_practice else R.string.practice_only), PiyoTokens.inkDim)
             val who = round.speaker?.let { it.name ?: it.role }
             when {
                 who != null && round.purpose != null -> stringResource(R.string.speaker_purpose, who, round.purpose)
@@ -167,6 +171,7 @@ private fun RoundBody(now: AppViewModel.Playing, language: String, view: RoundPl
                         is Item.Dictation -> TypedItem(item, shown, language, actions.onType, onPlay)
                         is Item.Scene -> SceneItem(item, shown, who, actions.onSaid, onPlay)
                         is Item.Free -> FreeItem(item, shown, language, actions.onFree, onPlay)
+                        is Item.Look -> LookItem(item, onPlay)
                     }
                 }
             }
@@ -305,6 +310,7 @@ private fun TypedItem(item: Item, play: RoundPlay.View, language: String, onType
     val keyboard = LocalSoftwareKeyboardController.current
     when (item) {
         is Item.Cloze -> Slab {
+            if (item.line == Item.BLANK) Text(stringResource(R.string.bonus_recall), color = PiyoTokens.inkDim, fontSize = 16.sp)
             Text(
                 buildAnnotatedString {
                     append(item.before)
@@ -327,7 +333,7 @@ private fun TypedItem(item: Item, play: RoundPlay.View, language: String, onType
                 }
             }
         }
-        is Item.Choice, is Item.Scene, is Item.Free -> Unit
+        is Item.Choice, is Item.Scene, is Item.Free, is Item.Look -> Unit
     }
     Verdict(play)
     HintWell(item, play)

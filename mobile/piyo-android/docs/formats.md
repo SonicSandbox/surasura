@@ -173,6 +173,10 @@ harmless.
 - **One play counts.** A pack round's first finished play is kept. Playing it again is practice only and adds no
   results. A round left before its end waits on the phone and goes on
   where it was, until its day is over; its results come once it is finished.
+- **Rounds beside the day's own** (the bonus rounds under the sky, and the words of the last days that come back) are
+  made on the phone from the packs already there. They add nothing to this file. What they gave is in `extra.json`,
+  only on the phone: `lights` (a word right first time one more way) and `back` (a word asked again after a night,
+  and whether it was right).
 - **Practice entries.** A replay that used the online tutor, or a round left before its end whose pack was
   then made again or whose day is over, is kept as a round with
   `"practice": true`, no `results` and no `spoken`, holding only `ai` and `chat`. There can be many for one pack

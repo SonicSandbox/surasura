@@ -3,6 +3,7 @@ package dev.surasura.piyo.play
 import dev.surasura.piyo.pack.DayWords
 import dev.surasura.piyo.pack.Item
 import dev.surasura.piyo.pack.Pack
+import dev.surasura.piyo.record.Extra
 import dev.surasura.piyo.record.Halfway
 import dev.surasura.piyo.record.PhoneRound
 import kotlin.math.ceil
@@ -16,9 +17,13 @@ import kotlin.random.Random
  * word may show without giving a round's answer away. [x] and [y] are its place, 0 to 1 across the sky.
  */
 data class Star(val word: String, val reading: String?, val hint: String?, val kinds: List<String>, val named: Boolean,
-                val x: Float, val y: Float) {
-    val level: Int get() = kinds.size.coerceAtMost(3)
-    val lit: Boolean get() = kinds.isNotEmpty()
+                val x: Float, val y: Float, /** The ways it was right first time in bonus rounds. */ val extra: List<String> = emptyList()) {
+    val level: Int get() = (kinds + extra).distinct().size.coerceAtMost(FULL)
+    val lit: Boolean get() = kinds.isNotEmpty() || extra.isNotEmpty()
+
+    companion object {
+        const val FULL = 3
+    }
 }
 
 /** The day's words as a constellation. Pure: the same day and results are always the same sky. */
@@ -31,15 +36,17 @@ object Sky {
     private const val HIGH = 440f
 
     /** [halfway]: rounds left before their end light their stars as far as they came. */
-    fun of(pack: Pack, kept: List<PhoneRound>, halfway: List<Halfway> = emptyList()): List<Star> {
+    fun of(pack: Pack, kept: List<PhoneRound>, halfway: List<Halfway> = emptyList(), extra: Extra = Extra()): List<Star> {
         val words = DayWords.of(pack)
         val done = kept.filter { !it.practice && it.packId == pack.id }.map { it.fromRound }.toSet()
         val kinds = kinds(pack, kept, halfway)
+        val lights = extra.lights.filter { it.of == pack.id }.groupBy({ it.word }, { it.kind })
         val items = pack.rounds.flatMap { it.items }.filterIsInstance<Item.Cloze>().associateBy { it.word }
         return words.zip(places(words.size, pack.id.hashCode())) { word, (x, y) ->
             val item = items[word]
             Star(word, item?.takeIf { it.answer == word }?.let(::kana), item?.hint, kinds.getValue(word),
-                kinds.getValue(word).isNotEmpty() || pack.rounds.none { r -> r.roundId !in done && r.items.any { it.word == word } }, x, y)
+                kinds.getValue(word).isNotEmpty() || pack.rounds.none { r -> r.roundId !in done && r.items.any { it.word == word } }, x, y,
+                lights[word].orEmpty().distinct())
         }
     }
 
@@ -59,8 +66,12 @@ object Sky {
         }
     }
 
-    private fun kana(item: Item.Cloze): String? =
-        item.accepted.firstOrNull { form -> form != item.word && form.all { it in 'ぁ'..'ヿ' } }
+    /** The word's reading: from its own parts, else the first accepted form in kana (later ones may be other words). */
+    fun kana(item: Item.Cloze): String? {
+        fun kana(form: String) = form.isNotEmpty() && form.all { it in 'ぁ'..'ヿ' }
+        val own = item.parts.map { forms -> forms.firstOrNull(::kana) }
+        return (own.takeIf { it.isNotEmpty() && null !in it }?.joinToString("") ?: item.accepted.firstOrNull(::kana))?.takeIf { it != item.word }
+    }
 
     /** A place for each of [n] stars: a winding row after row, each moved a little inside its own cell. */
     private fun places(n: Int, seed: Int): List<Pair<Float, Float>> {

@@ -102,7 +102,7 @@ class MainActivity : ComponentActivity() {
                         RiseIn { RoundScreen(playing, model.pack?.language ?: "ja", view, model.kept,
                             Cheering(model.cheer, model.cheers, model.badges), model::choose, model::type, model::said, model::tryAgain, model::next,
                             model::playAudio, model::leaveRound, model::typeFree, model::markFree,
-                            if (model.tutorReady) TutorHelp(model.tutor.model, model.help, model::askWhy, model::askJudge, model::askHint, model::startChat) else null) }
+                            if (model.tutorReady && playing.bonus == null) TutorHelp(model.tutor.model, model.help, model::askWhy, model::askJudge, model::askHint, model::startChat) else null) }
                     } else {
                         BackHandler(enabled = model.awayFromToday || model.place.back != null) {
                             if (model.place.back != null) model.back() else model.backToToday()
@@ -233,6 +233,8 @@ class MainActivity : ComponentActivity() {
                     else -> stringResource(R.string.sync_nothing)
                 }
             },
+            carry = model.carry,
+            onCarry = model::startCarry,
             onLanded = model::hasLanded,
             onRound = model::start,
             onSky = { model.go(Place.Sky) },
@@ -242,7 +244,7 @@ class MainActivity : ComponentActivity() {
             onSettings = { model.go(Place.Settings) },
             onToday = model::backToToday,
         ))
-        Place.Sky -> SkyScreen(model.pack?.date, model.stars, model.stones, model::start, model::back)
+        Place.Sky -> SkyScreen(model.pack?.date, model.stars, model.stones, model::start, model::back, model.offer, model::startBonus)
         Place.Settings -> SettingsScreen(SettingsState(
             tutorOn = model.tutorReady,
             soundOn = model.soundOn,

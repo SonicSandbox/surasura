@@ -6,9 +6,6 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
-import java.io.FileOutputStream
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 
 /** A round begun and not finished, as it was left: it goes on from there. Only on this phone, until it is finished. */
 @Serializable
@@ -38,13 +35,5 @@ class HalfwayStore(private val file: File) {
         runCatching { if (file.isFile) json.decodeFromString<List<Halfway>>(file.readText()) else emptyList() }.getOrDefault(emptyList())
 
     @Synchronized
-    fun save(all: List<Halfway>) {
-        file.parentFile?.mkdirs()
-        val tmp = File(file.path + ".tmp")
-        FileOutputStream(tmp).use { out ->
-            out.write(json.encodeToString(all).toByteArray())
-            out.fd.sync()
-        }
-        Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-    }
+    fun save(all: List<Halfway>) = writeWhole(file, json.encodeToString(all))
 }

@@ -185,6 +185,8 @@ object KindNames {
         "chat" -> R.string.kind_chat
         "workout" -> R.string.kind_workout
         "listening" -> R.string.kind_listening
+        "recall" -> R.string.kind_recall
+        "choose" -> R.string.kind_choose
         else -> R.string.kind_passage
     }
 }

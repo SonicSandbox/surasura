@@ -231,6 +231,50 @@
     </plurals>
     <string name="sky_not_yet">Not yet</string>
     <string name="sky_hidden">This word shows when you have played its rounds.</string>
+    <string name="sky_bonus">Bonus rounds</string>
+    <string name="sky_bonus_in">Bonus: %1$s</string>
+    <string name="sky_full">Every star is at its brightest!</string>
+    <string name="kind_recall">From its meaning</string>
+    <string name="kind_choose">Choose</string>
+
+    <!-- Rounds beside the day\'s own -->
+    <string name="bonus_title">Bonus round</string>
+    <string name="bonus_practice">Practice only, your scores stay as they are</string>
+    <string name="bonus_recall">Write the word from its meaning.</string>
+    <string name="bonus_hear">Hear</string>
+    <string name="bonus_choose">Choose</string>
+    <string name="bonus_write">Write</string>
+    <plurals name="bonus_light">
+        <item quantity="one">Light %d more star</item>
+        <item quantity="other">Light %d more stars</item>
+    </plurals>
+    <plurals name="bonus_brighter">
+        <item quantity="one">Make %d star brighter</item>
+        <item quantity="other">Make %d stars brighter</item>
+    </plurals>
+    <plurals name="bonus_minutes">
+        <item quantity="one">Bonus round, about %d minute</item>
+        <item quantity="other">Bonus round, about %d minutes</item>
+    </plurals>
+    <plurals name="bonus_won">
+        <item quantity="one">%1$d of %2$d star shines brighter now.</item>
+        <item quantity="other">%1$d of %2$d stars shine brighter now.</item>
+    </plurals>
+    <string name="bonus_rest">The others wait under your sky for another round.</string>
+    <string name="carry_yesterday">From yesterday</string>
+    <string name="carry_earlier">From the last days</string>
+    <plurals name="carry_words">
+        <item quantity="one">%d word to try again</item>
+        <item quantity="other">%d words to try again</item>
+    </plurals>
+    <string name="carry_start">Start with yesterday\'s words</string>
+    <string name="carry_start_earlier">Start with the words from the last days</string>
+    <string name="carry_skip">Skip to %1$s</string>
+    <plurals name="carry_won">
+        <item quantity="one">%1$d of %2$d word stayed with you.</item>
+        <item quantity="other">%1$d of %2$d words stayed with you.</item>
+    </plurals>
+    <string name="carry_rest">The others come back tomorrow, for up to three days.</string>
     <string name="sky_right_in">Right in %1$s</string>
     <string name="sky_not_right">Not right first time yet</string>
 

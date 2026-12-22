@@ -99,6 +99,17 @@ sealed interface Item {
         override val labels: Labels,
     ) : Item
 
+    /** A word heard and seen in its line, nothing to answer: only in the rounds the phone makes itself, never in a pack. */
+    data class Look(
+        override val word: String,
+        val text: String,
+        val audio: String?,
+        val reading: String?,
+        override val hint: String?,
+        override val translation: String?,
+        override val labels: Labels,
+    ) : Item
+
     data class Reply(val text: String, val audio: String)
 
     /**

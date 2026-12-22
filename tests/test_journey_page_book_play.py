@@ -208,3 +208,50 @@ def jr_item(language, book):
     from tests import connect_helpers as c
     with c.store(language) as s:
         return next(i for i in s.ids("now") if s.item(i)["rel_path"] == book["rel"])
+
+
+# A word with a card of its own whose card line is not its first, and another word -> {wi, other, p: that line's place
+# among those shown}; then each view's ⇄, dim or not: the word's first line · its card's line · List with the other word
+# the shown one, the card's line chosen on its card · then its first line chosen there
+_CARD_LINE = r"""(async () => {
+  const J = window.__J, ks = (id) => J.shownLines(id, J.wordNow(id)).ks;
+  for (let i = 0; i < J.page.count(); i++) {
+    await J.loadEp(i);
+    const s = J.seq(i) || [];
+    for (let wi = 1; wi < s.length; wi++) {
+      const w = J.wordNow(s[wi]);
+      if (!w || !(w[6] & 8) || !Number.isInteger(w[10])) continue;
+      const p = ks(s[wi]).indexOf(w[10]);
+      if (p < 1 || ks(s[wi]).length < 2) continue;
+      const dim = () => document.querySelector(J.S.list ? `#stage .lc[data-k="${wi}"] [data-act="pick"]` : '#stage [data-act="pick"]')
+        .classList.contains("dim"), out = [];
+      if (J.S.list) J.toggleList();
+      J.go(i, wi); J.selLine(0); out.push(dim());
+      J.selLine(p); out.push(dim());
+      J.go(i, 0); J.toggleList(); out.push(J.curWordId() !== s[wi] && J.S.line === 0, dim());
+      J.go(i, wi); J.selLine(0); out.push(dim());
+      J.toggleList();
+      return out;
+    }
+  }
+  return null;
+})()"""
+
+
+@needs_edge
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_swap_dims_on_the_cards_own_line_and_each_card_in_list_says_its_own(tmp_path, language):
+    # why: ⇄ dims with the line chosen (←/→, a click), and List draws many words at once — each card's ⇄ answers for
+    # the line chosen on that card, not for the shown word's: a bright ⇄ there is a press the door only refuses
+    import journey_page_fixture as fx
+    path = str(tmp_path / "page.html")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(fx.assemble(fx.build(language, 200)))
+    with _learners_edge() as e:
+        assert e.open("file:///" + path.replace("\\", "/"), seconds=60), e.errors()
+        e.evaluate("window.__J_FAKE_DOOR = async (route) => ({ ok: true, at: Date.now(), routes: ['swap/queue', 'card/make'] });"
+                   " window.__J.D.routes = ['swap/queue', 'card/make']; window.__J.D.state = 'on'; true")
+        got = e.evaluate(_CARD_LINE)
+        errs = e.errors()
+    assert not errs, errs
+    assert got == [False, True, True, True, False], got

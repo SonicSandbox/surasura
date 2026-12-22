@@ -175,6 +175,62 @@ def not_here(item_id, item, file_words, by_lemma, made_from, declined=()):
     return carded, turned
 
 
+def left_rows(language, item_ids, store=None, read_list=None):
+    """The words of the episodes with no card from them, each with why: those Connect couldn't make
+    (`ledger.left_of`), then — NOTHING-WHY, what *Mine the new words* counts — its words on your list carded from
+    another episode (`not_here`; `ledger.LEFT_CARDED`, that episode named; a word of `left_of` carded since says
+    so too): [{"word", "why", "carded"}], `carded` True for a word whose card another episode holds. Never a word made
+    from this episode (its card, or a deleted one); none when Connect's records can't be read just now (never the
+    window's whole list unreadable for it); no list read (a Generate writing it, none of this language): only
+    `left_of`'s. `read_list`: `connect_verbs._read_list`, or a reader of its shape (the journey's end card hands in
+    the page's own words). Opens the ledger read-only: never the GUI thread's."""
+    from app.connect import ledger
+    try:
+        found = ledger.left_of(language, tuple(item_ids))
+        made = library.made_items_all(store) if store is not None else {}
+    except Exception as e:
+        print(f"Unmined words: Connect's record couldn't be read: {e!r}")
+        return []
+    if read_list is None:
+        from app.cli import connect_verbs
+        read_list = connect_verbs._read_list
+    try:
+        read = read_list(language) if store is not None else None
+    except Exception as e:
+        print(f"Unmined words: the list couldn't be read: {e!r}")
+        read = None
+    by_lemma = _by_lemma({(str(w), str(r)) for w, r in read[1] or ()}) if read else {}
+    labels = {}
+
+    def carded_from(other):
+        if other not in labels:
+            try:
+                rel = (store.item(other) or {}).get("rel_path")
+            except Exception:                       # (its record unreadable: `LEFT_CARDED_ANY`)
+                rel = None
+            labels[other] = os.path.splitext(os.path.basename(str(rel or "")))[0]
+        return ledger.LEFT_CARDED.format(label=labels[other]) if labels[other] else ledger.LEFT_CARDED_ANY
+    out = []
+    for item_id in item_ids:
+        named = {}                                  # word -> (why, carded)
+        for w in found.get(item_id) or ():
+            items = made.get(w["word"])
+            if not items:
+                named.setdefault(w["word"], (w["why"], False))
+            elif item_id not in items:              # made since, from another episode: where its card is
+                named.setdefault(w["word"], (carded_from(min(items)), True))
+        try:
+            carded = not_here(item_id, store.item(item_id), read[2] or {}, by_lemma, made)[0] if read else {}
+            carded = {word: carded_from(other) for word, other in sorted(carded.items())}
+        except Exception as e:                      # (a list or an item it can't read: Connect's own list stands)
+            print(f"Unmined words: the words carded elsewhere couldn't be read: {e!r}")
+            carded = {}
+        for word, said in carded.items():
+            named.setdefault(word, (said, True))
+        out += [{"word": w, "why": why, "carded": there} for w, (why, there) in named.items()]
+    return out
+
+
 def mined_items(store, language, ledger):
     """Every item a first mining finished: the store's receipts (`mined_at`) and the ledger's `done` jobs, one read
     each (never a read per item)."""

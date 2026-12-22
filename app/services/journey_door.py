@@ -51,6 +51,7 @@ ROUTES = {
     "episode/prestudied": ("app.services.prestudied", "door_route"),     # the library store (J-STORE)
     "episode/undo": ("app.services.prestudied", "door_undo"),
     "episode/seen": ("app.services.prestudied", "door_seen"),           # the words gone through (PRESTUDY-NEW)
+    "episode/cards": ("app.connect.door_routes", "episode_cards"),       # its cards: made, when, waiting (PRESTUDY-SHOW)
     "line/flag": ("app.services.flags", "door_route"),                   # Send report's list (J-FLAGS)
     "settings/set": ("app.services.journey_settings", "door_route"),     # the page's settings (J-SET)
     "swap/queue": ("app.connect.door_routes", "swap_route"),             # Swap, the loop's queue (J-SWAP)

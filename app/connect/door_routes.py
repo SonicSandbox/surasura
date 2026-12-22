@@ -333,6 +333,90 @@ def _connect_running():
         return False
 
 
+# PRESTUDY-SHOW (PROVISIONAL words): why a word of the episode has no card when nothing says it of the word itself
+CARDS_REST = "no card was made from it"
+CARDS_NOT_IN_LINE = "not in line for its cards yet"
+CARDS_MOST = 3000               # words the page asks about at once: past it, not one episode's
+
+
+def episode_cards(body, app):
+    """`episode/cards` {lang, id, words} (PRESTUDY-SHOW): what became of an episode's words, for the journey's end card
+    and each word's mark. `words`: the page's own words of it (its render's list, so no list is read here). Reads only
+    records kept already, never Anki ->
+
+      cards   {word: days}: each word with a card in Anki made from this episode (`Store.made`), and within how
+              many days Anki shows it — 1: today or tomorrow — from the order and the *New cards/day* 順's last run
+              read (`undo.load_queue`); None: not known (no run today, not placed yet, no longer new). The day counts
+              today's new cards as studied already (no record says), so a card never comes later than it says
+              while you study each day's.
+      queue   {"limit", "ahead"}: that deck's limit, and the new cards before the first of these; None: not known
+      other   {word: why}: its card is from another episode · left {word: why}: Connect made none, its own reason
+              (`level.left_rows`, the ⋯'s *Not made from this episode*)
+      wait    why any other word has none yet: the episode's own wait (`feed`, what its row in the window says)
+      open    its cards are still to come: the page asks again"""
+    from app import door
+    lang, item, words = body.get("lang"), body.get("id"), body.get("words")
+    if (lang not in LANGS or not isinstance(item, int) or isinstance(item, bool) or not 0 < item < 2 ** 63
+            or not isinstance(words, list) or len(words) > CARDS_MOST or not all(isinstance(w, str) for w in words)):
+        raise door.RouteError(NOT_READ, "refused")
+    from app.connect import level
+    from app.services import prestudied
+    store = prestudied._open(lang)
+    try:
+        row = store.item(item)
+        if row is None:
+            raise door.RouteError("That episode isn't in your library any more.", "gone")
+        made = {w: [n for n in notes if isinstance(n, int)] for w, notes in store.made(item).items()}
+        name = os.path.basename(row.get("rel_path") or "")
+        rows = level.left_rows(lang, (item,), store, lambda _lang: (None, {(w, "") for w in words}, {name: words}))
+    finally:
+        store.close()
+    days, queue = _new_days(lang, {w: notes for w, notes in made.items() if notes})
+    wait, still = _cards_wait(lang, item, row)
+    return {"cards": days, "queue": queue, "wait": wait, "open": still,
+            "other": {r["word"]: r["why"] for r in rows if r["carded"]},
+            "left": {r["word"]: r["why"] for r in rows if not r["carded"]}}
+
+
+def _new_days(lang, made):
+    """({word: days or None}, {"limit", "ahead"} or None) of `made` {word: [note ids]}, by 順's record of the new queue."""
+    try:
+        from modules.junban import undo
+        decks = undo.load_queue(lang) or []
+    except Exception:                           # no 順 here
+        decks = []
+    days, queue = dict.fromkeys(made), None
+    for limit, notes in decks:
+        place = {}
+        for n, note in enumerate(notes):
+            place.setdefault(note, n)
+        found = {w: min(place[n] for n in ids if n in place) for w, ids in made.items() if any(n in place for n in ids)}
+        if not found:
+            continue
+        if queue is None or min(found.values()) < queue["ahead"]:
+            queue = {"limit": limit, "ahead": min(found.values())}
+        if limit > 0:
+            for w, n in found.items():
+                days[w] = min(d for d in (days[w], n // limit + 1) if d is not None)
+    return days, queue
+
+
+def _cards_wait(lang, item, row):
+    """(why its words with no card and no reason of their own have none, are its cards still to come) — in the words
+    its row in the window has (`feed`)."""
+    from app import settings_manager
+    from app.connect import feed as feeds, runner
+    feed = feeds.Provider(lang, settings_manager.load_settings).feed()
+    if not feed.on or feed.line == feeds.UNREADABLE:
+        return feed.line, False
+    got = feed.items.get(item)
+    if got is None or got.kind in (feeds.NOTHING, feeds.WAITS):
+        return (CARDS_REST if row.get("mined_at") or got is not None else CARDS_NOT_IN_LINE), False
+    if got.tip == runner.NOT_PRESTUDIED and row.get("prestudied_at"):
+        return feeds.NEXT_LOOK, True            # marked a moment ago: Connect hasn't looked since
+    return got.tip, got.kind not in (feeds.FAILED, feeds.SKIPPED)
+
+
 def clip_route(body, app):
     """`clip/cut` {lang, line_id} -> {url}: ▶ on a line the browser can't play (an .mkv) — its clip cut now, or the one
     kept (`clips.cut`), served by the door's one GET (`door.serve_file`: the URL's path, as SPEC §3.3 names it).

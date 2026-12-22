@@ -2585,7 +2585,8 @@ def run(settings, progress=None, refresh=True, wait=0.0, cancel=None, on_wait=No
     with held:
         report = _run(settings, progress, refresh, unattended, run_id, job)
     if report.get("ok"):
-        _keep_helpers(settings, report.get("stats") or {}, plan_stamp)
+        placed = not report.get("left") and not report.get("failures")      # every card where the plan puts it
+        _keep_helpers(settings, report.get("stats") or {}, plan_stamp, placed)
     if job is not None and getattr(job, "put_back", None):
         report["put_back"] = list(job.put_back)        # P4.1 L2: the records its Put back restored (`pins.record`)
     _put_back_owed(report, getattr(job, "put_back_owed", None) if job is not None else None)
@@ -2605,13 +2606,28 @@ def _plan_stamp():
         return None
 
 
-def _keep_helpers(settings, stats, plan):
+def _new_queue(stats):
+    """PRESTUDY-SHOW: Anki's new cards in the order this run left them, a deck's limit beside them (`undo.save_helpers`'
+    `queue`), from what the run read and placed: nothing is asked here. One deck in scope: its limit holds for its
+    subdecks' cards too; several: each card under its own. A deck whose limit couldn't be read is left out."""
+    limits, decks, note_of = stats.get("per_day") or {}, stats.get("decks") or [], stats.get("note_by_card") or {}
+    out = {}
+    for row in stats.get("order") or []:
+        deck = decks[0] if len(decks) == 1 else row.deck
+        limit, note = limits.get(deck), note_of.get(row.card_id)
+        if _is_int(limit) and _is_int(note):
+            out.setdefault(deck, {"per_day": limit, "notes": []})["notes"].append(note)
+    return list(out.values())
+
+
+def _keep_helpers(settings, stats, plan, placed=False):
     """A successful re-order's unlocking words, for the journey (JOURNEY-STUDY-ORDER s2): {pulled word: the word it
     helps} with the plan's stamp, written whole (`undo.save_helpers`); none pulled (or §17 off) writes an empty map, so
-    an older run's marks go. Never raises: the re-order is done either way."""
+    an older run's marks go. `placed`: every card stands where the plan put it, so the new queue is kept with them
+    (`_new_queue`). Never raises: the re-order is done either way."""
     try:
         ready = stats.get("ready_first") or {}
-        undo.save_helpers(_language(settings), ready.get("helps") or {}, plan)
+        undo.save_helpers(_language(settings), ready.get("helps") or {}, plan, _new_queue(stats) if placed else None)
     except Exception:
         pass
 
@@ -2822,6 +2838,7 @@ def _run(settings, progress=None, refresh=True, unattended=False, run_id=None, j
                        **({"anki_error": e.kind} if isinstance(e, AnkiError) else {}),
                        **({"anki_busy": True} if anki_connect.is_busy(e) else {}))
 
+    stats["per_day"] = checks.get("per_day")    # PRESTUDY-SHOW: the limits this run read, for the queue it leaves
     if stats.get("problems"):
         # M-W2-1 (review #2): the list couldn't be read — nothing written, and never ok (the caller tries again)
         return _report(False, "Junban did not make any changes.", problems=list(stats["problems"]),

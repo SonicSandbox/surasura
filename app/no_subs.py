@@ -943,6 +943,9 @@ def find(store, language, settings=None, stop=None, now=None, away=(), popen=Non
         return {"paused": True}
     cli = hato_finds(language=language) if settings.get(setting(language)) else None
     if not cli:
+        failed = {rel: FAILED for rel, v in _notes(language).items() if v and v[0] == FAILED}
+        if failed:                                      # SUBS-ASK-2: turned off since: it doesn't try again
+            _change(store, language, drop_if=failed)
         return {"off": True}
     if not _find_lock.acquire(blocking=False):
         return {"busy": True}

@@ -732,7 +732,8 @@ class FinishedActions(QObject):
         if not paths or self._refused():
             return None
         if self.import_job is not None:                  # SUBS-ASK-2: said, never a drop that does nothing
-            self._say(strings.FIN_IMPORT_BUSY.format(name=os.path.basename(paths[0]) or paths[0]))
+            more = f" +{len(paths) - 1}" if len(paths) > 1 else ""
+            self._say(strings.FIN_IMPORT_BUSY.format(name=(os.path.basename(paths[0]) or paths[0]) + more))
             return None
         from app.library_store import library_rel
         data = path_utils.get_data_path(self.language)

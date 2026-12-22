@@ -35,6 +35,12 @@ def test_a_hato_run_that_fails_is_said_on_every_row_it_left_until_it_is_asked_ag
         assert only == no_subs.FAILED, "the finders' round is over: nothing looks"
         no_subs.tidy(store, language)
         assert no_subs.note(rels[0], language) == no_subs.FAILED, "a look meanwhile keeps the word"
+        off = dict(yes, **{no_subs.setting(language): False})
+        kept = no_subs._load(language, store.meta().get("store_id"))
+        assert no_subs.find(store, language, off) == {"off": True}
+        assert [no_subs.note(rel, language) for rel in rels] == [None] * 3, "turned off: nothing tries again"
+        no_subs._save(language, kept)
+        no_subs._NOTES.clear()
         later = time.time() + no_subs.OFFLINE_S + 5
         monkeypatch.setattr(no_subs.time, "time", lambda: later)
         assert [no_subs.note(rel, language) for rel in rels] == [None] * 3, "an hour on, it isn't true any more"
@@ -64,3 +70,17 @@ def test_pictures_are_one_word_everywhere_and_never_over_a_search_that_runs():
     assert fin(pictures) == "Ep 1–2 · " + said and current(pictures) == said
     assert fin(looking) == "Ep 1–2 · " + WORDS["subs_looking"] and current(looking) == WORDS["subs_looking"]
     assert fin([pictures[0], _ep(None)]) == "Ep 1–2 · " + WORDS["no_subs_n"].format(n=2), "a mix is the plain word"
+
+
+def test_new_arrivals_says_pictures_only_once_nothing_searches(monkeypatch):
+    """The tray's line, read from the store's own words for the item (`_arrival`): the same order as Current's."""
+    item = {"id": 1, "tier": "arrivals", "ord": 1.0, "rel_path": "Library/x/x - 01.mkv", "title": "x", "piece_id": 1,
+            "source_type": None, "availability": "waiting", "work_id": None}
+    said = {}
+    monkeypatch.setattr(view_rows.tracks, "note", lambda *_a, **_k: view_rows.tracks.PICTURES)
+    monkeypatch.setattr(view_rows.no_subs, "note", lambda *_a, **_k: said.get("note"))
+    line = lambda: " ".join(p[0] for p in view_rows._arrival([item], {}, {}, {}, set()).parts)      # noqa: E731
+    assert WORDS["arr_pictures"] in line()
+    for note, words in ((no_subs.LOOKING, "arr_subs_looking"), (no_subs.FAILED, "arr_subs_failed")):
+        said["note"] = note
+        assert WORDS[words] in line() and WORDS["arr_pictures"] not in line()

@@ -5045,9 +5045,11 @@ class ShellWindow(QMainWindow):
             return getattr(self.services, "source_looks", None) is None and \
                 getattr(self.services.writer, "opener", None) is None
         reading = getattr(looks, "reading", None)
-        if reading is None or self.looks_failed:
+        if reading is None:
             return True
-        return not reading() and self.sources_listed and all(
+        if reading():                                     # (first: the look after one that failed is waited for too)
+            return False
+        return self.looks_failed or self.sources_listed and all(
             r.get("looked", r.get("reachable") is not None) for r in self.sources if r.get("on", True))
 
     def _gone_shown(self):

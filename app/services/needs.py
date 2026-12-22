@@ -581,6 +581,18 @@ def less_found(connect, store):
                                not _waits_on_video(j.get("reason"))]) if found else connect
 
 
+def back_here(view, store):
+    """(A worker.) SUBS-ASK-2: the files `view` says are gone that the store no longer does -> {item id}: a look that
+    put them back is told to the window before the view that shows it."""
+    ids = [e.id for r in view.rows for e in r.episodes if e.missing] if view is not None and view.mode == "store" else []
+    back = set(ids)
+    for at in range(0, len(ids), 400):
+        part = ids[at:at + 400]
+        back.difference_update(i for (i,) in store.conn.execute(
+            f"SELECT id FROM items WHERE availability = 'missing' AND id IN ({','.join('?' * len(part))})", part))
+    return back
+
+
 def item_key(item_id):
     """The answer key of one file (*Keep its words*)."""
     return f"item:{item_id}"
@@ -591,7 +603,8 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
             mine_line=20, offers=frozenset(), cards_on=False, miner_found=True, gone_folders=(), settled=False,
             hidden=frozenset(), emptied=None, settings_folders=(), backlog=None, miner_update=None, no_subs=None,
             generate_log=None, strays=None, asking=frozenset(), waiting=None, ai_waiting=None, sound=None,
-            voice_running=None, auto_move=None, cap=None, wait=False, standing=frozenset()):
+            voice_running=None, auto_move=None, cap=None, wait=False, standing=frozenset(),
+            back=frozenset()):
     """The page's entries in order (see the module's doc). `view`: the reader's `View` (None: no library); `failures`:
     `status` Entries (text, at, seen); `connect`: one language's Connect record (`read_connect`; None: Connect off);
     `seen` / `answered`: `read_seen` / `read_answered`; `offline_roots`: `find_offline`'s Roots; `asks`: `asks_of`'s
@@ -623,8 +636,9 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
     handed in only while Automatic is on) — ONE card a move, until *OK*; `cap`: Connect's *Keep up to* for this
     language (`settings_values.cap_of`), which its line names while Connect is on; `wait` (SUBS-ASK-2, the one gate of
     every card a folder's look may settle by itself): a look is still to come or under way (`shell.folders_looked`) —
-    a file gone (its copy put back), a video missing (found) and an audiobook alone (its book read) aren't asked about
-    yet, but for the cards already on the page (`standing`, their keys): those stay."""
+    a file gone (its copy put back), a video missing (found) and an audiobook alone, or an unsure one (its book read) aren't asked about
+    yet, but for the cards already on the page (`standing`, their keys): those stay;
+    `back`: the files `view` still says are gone that are here again (`back_here`)."""
     seen, answered, hidden = frozenset(seen or ()), frozenset(answered or ()), frozenset(hidden or ())
     rows = tuple(view.rows) if view is not None and view.mode == "store" else ()
     by_id = {e.id: (r, e) for r in rows for e in r.episodes}
@@ -640,7 +654,7 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
     gone = {}
     for r in rows:
         for e in r.episodes:
-            if e.missing and not offline(e.rel_path) and item_key(e.id) not in answered:
+            if e.missing and e.id not in back and not offline(e.rel_path) and item_key(e.id) not in answered:
                 gone.setdefault(_group(r), []).append((r, e))
     # no video: Connect's jobs waiting on their video, by show; Finished's and New arrivals' titles too (UX-FLOW 12: an
     # episode asked for there — Connect drops every other job of theirs — has no other place that asks)
@@ -750,8 +764,9 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
             _audiobook_find_entry(ask, seen) if ask.get("kind") == AUDIOBOOK_FIND else \
             _transcript_entry(ask, seen) if ask.get("kind") == AUDIOBOOK_TRANSCRIPT else \
             _lineup_entry(ask, seen) if ask.get("kind") == AUDIOBOOK_LINEUP else _ask_entry(ask, by_id, seen)
-        if entry is not None and not (wait and entry.kind == AUDIOBOOK_FIND and ask.get("said_no") is None and
-                                      entry.key not in standing):         # (after a *No* it answers you: at once)
+        if entry is not None and not (wait and entry.kind in (AUDIOBOOK_ASK, AUDIOBOOK_FIND) and
+                                      ask.get("said_no") is None and      # (after a *No* it answers you: at once)
+                                      entry.key not in standing):
             out.append(entry)
     for root in roots:
         entry = _offline_entry(root, by_id, seen)

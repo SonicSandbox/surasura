@@ -1,5 +1,7 @@
 package dev.surasura.piyo.pack
 
+import kotlinx.serialization.Serializable
+
 /** A pack as the phone plays it: read and checked by [PackReader] (docs/formats.md). */
 data class Pack(
     val id: String,
@@ -31,6 +33,7 @@ data class Round(
 )
 
 /** What every item carries back into its results. */
+@Serializable
 data class Labels(val pattern: String? = null, val rule: String? = null, val review: String? = null)
 
 sealed interface Item {

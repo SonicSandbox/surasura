@@ -3,12 +3,14 @@ package dev.surasura.piyo.play
 import dev.surasura.piyo.pack.Item
 import dev.surasura.piyo.pack.Labels
 import dev.surasura.piyo.pack.Round
+import kotlinx.serialization.Serializable
 
 /**
  * One attempt, as `surasura_save_round` takes it; [missed] is what the learner answered, on a miss only. [by] says
  * who judged it: `match` (the accepted forms), `tutor` or `self` (the learner, against an example); [answer] is
  * what was typed, for an answer judged by the tutor or the learner; [at] is when it was answered.
  */
+@Serializable
 data class AttemptResult(val word: String, val ok: Boolean, val attempt: Int, val labels: Labels,
                          val missed: String? = null, val by: String = MATCH, val answer: String? = null,
                          val at: String? = null) {
@@ -174,6 +176,42 @@ class RoundPlay(val round: Round, private val now: () -> String? = { null }) {
         lastChoice = null
         lastTyped = null
         _chosen.clear()
+    }
+
+    /** Whether anything was answered or said. */
+    val begun: Boolean get() = index > 0 || step != Step.ASKING || tries.any { it > 0 }
+
+    /** The play as it stands, to go on from later ([from]). */
+    @Serializable
+    data class State(val index: Int, val step: Step, val rightInTheEnd: Boolean, val lastChoice: Int?, val lastTyped: String?,
+                     val chosen: List<Int>, val results: List<AttemptResult>, val streak: Int, val bestStreak: Int, val rightAtLast: Int,
+                     val tries: List<Int>, val awaitingMark: Boolean) {
+        /** Items done with. */
+        val done: Int get() = index + if (step == Step.SHOWN && !awaitingMark) 1 else 0
+    }
+
+    fun state() = State(index, step, rightInTheEnd, lastChoice, lastTyped, chosen.toList(), results.toList(), streak, bestStreak,
+        rightAtLast, tries.toList(), awaitingMark)
+
+    companion object {
+        /** [round] going on from [state]; null when it doesn't fit the round. */
+        fun from(round: Round, state: State, now: () -> String? = { null }): RoundPlay? {
+            if (state.index !in round.items.indices || state.tries.size != round.items.size) return null
+            return RoundPlay(round, now).apply {
+                index = state.index
+                step = state.step
+                rightInTheEnd = state.rightInTheEnd
+                lastChoice = state.lastChoice
+                lastTyped = state.lastTyped
+                _chosen += state.chosen
+                _results += state.results
+                streak = state.streak
+                bestStreak = state.bestStreak
+                rightAtLast = state.rightAtLast
+                state.tries.forEachIndexed { i, n -> tries[i] = n }
+                awaitingMark = state.awaitingMark
+            }
+        }
     }
 
     /** What the screen shows, as one value: a new one after every step. */

@@ -3,6 +3,7 @@ package dev.surasura.piyo.play
 import dev.surasura.piyo.pack.DayWords
 import dev.surasura.piyo.pack.Item
 import dev.surasura.piyo.pack.Pack
+import dev.surasura.piyo.record.Halfway
 import dev.surasura.piyo.record.PhoneRound
 import kotlin.math.ceil
 import kotlin.math.hypot
@@ -29,12 +30,15 @@ object Sky {
     private const val WIDE = 350f
     private const val HIGH = 440f
 
-    fun of(pack: Pack, kept: List<PhoneRound>): List<Star> {
+    /** [halfway]: rounds left before their end light their stars as far as they came. */
+    fun of(pack: Pack, kept: List<PhoneRound>, halfway: List<Halfway> = emptyList()): List<Star> {
         val words = DayWords.of(pack)
         val plays = kept.filter { !it.practice && it.packId == pack.id }
+        val begun = halfway.filter { !it.practice && it.packId == pack.id }
         val done = plays.map { it.fromRound }.toSet()
         val kinds = words.associateWith { word ->
-            plays.filter { p -> p.results.any { it.word == word && it.ok && it.attempt == 1 } }.map { it.kind }.distinct()
+            (plays.filter { p -> p.results.any { it.word == word && it.ok && it.attempt == 1 } }.map { it.kind } +
+                begun.filter { h -> h.play.results.any { it.word == word && it.ok && it.attempt == 1 } }.map { it.kind }).distinct()
         }
         val items = pack.rounds.flatMap { it.items }.filterIsInstance<Item.Cloze>().associateBy { it.word }
         return words.zip(places(words.size, pack.id.hashCode())) { word, (x, y) ->

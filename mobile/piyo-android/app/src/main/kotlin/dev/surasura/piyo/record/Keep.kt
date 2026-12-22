@@ -28,4 +28,10 @@ object Keep {
             chat = chat,
         )
     }
+
+    /** What a round that can't go on leaves: what the tutor and the learner wrote, as practice, or nothing. */
+    fun left(half: Halfway, ended: String, id: String): PhoneRound? =
+        if (half.ai.isEmpty() && half.chat.isEmpty()) null
+        else PhoneRound(id, half.packId, half.roundId, half.language, half.kind, half.started, ended, emptyList(), practice = true,
+            ai = half.ai, chat = half.chat)
 }

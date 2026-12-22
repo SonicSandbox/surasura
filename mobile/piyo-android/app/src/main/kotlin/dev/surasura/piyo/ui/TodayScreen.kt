@@ -39,6 +39,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
@@ -123,7 +125,7 @@ fun TodayScreen(state: TodayState) {
         val feel = LocalFeel.current
         Box(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
             when {
-                next != null -> PiyoButton(stringResource(R.string.today_start, stoneName(next)), {
+                next != null -> PiyoButton(startLabel(next), {
                     feel.tick(); feel.play(Effect.Pop); state.onRound(next.roundId)
                 }, Modifier.fillMaxWidth(), main = true)
                 state.stars.isNotEmpty() -> PiyoButton(stringResource(R.string.today_see_sky), state.onSky, Modifier.fillMaxWidth(), main = true)
@@ -170,6 +172,18 @@ private fun NoPack(state: TodayState) {
 @Composable
 fun stoneName(stone: Stone): String =
     if (stone.parts == 1) kindName(stone.kind) else stringResource(R.string.stone_part, kindName(stone.kind), stone.part, stone.parts)
+
+/** "Start Fill in", or "Continue Fill in" for a round left before its end. */
+@Composable
+fun startLabel(stone: Stone): String = stringResource(if (stone.begun != null) R.string.today_go_on else R.string.today_start, stoneName(stone))
+
+/** How far a round left before its end came, around its stone. */
+private fun DrawScope.begun(stone: Stone, wide: Dp) {
+    val share = (stone.begun ?: return).toFloat() / stone.items.coerceAtLeast(1)
+    val inset = wide.toPx() / 2
+    drawArc(PiyoTokens.iris, -90f, 360f * share, false, Offset(inset, inset), Size(size.width - wide.toPx(), size.height - wide.toPx()),
+        style = Stroke(wide.toPx(), cap = StrokeCap.Round))
+}
 
 private val STONE = 84.dp
 private val NEXT_STONE = 112.dp
@@ -335,10 +349,12 @@ private fun RoundStone(stone: Stone, number: Int, burst: Int) {
                 if (time.value > 0f) drawCircle(PiyoTokens.accent.copy(alpha = 0.45f * (1f - wave)), size.minDimension / 2 * (1f + 0.22f * wave),
                     style = Stroke(2.dp.toPx()))
             }
-            Box(Modifier.fillMaxSize().clip(CircleShape).background(PiyoTokens.raised).border(3.5.dp, PiyoTokens.accent, CircleShape))
+            Box(Modifier.fillMaxSize().clip(CircleShape).background(PiyoTokens.raised).border(if (stone.begun != null) 6.dp else 3.5.dp, if (stone.begun != null) PiyoTokens.lineHi else PiyoTokens.accent, CircleShape))
+            Canvas(Modifier.fillMaxSize()) { begun(stone, 6.dp) }
         }
         Stone.State.LATER -> Box(Modifier.size(STONE).clip(CircleShape).background(PiyoTokens.slab).border(2.5.dp, PiyoTokens.lineHi, CircleShape),
             contentAlignment = Alignment.Center) {
+            Canvas(Modifier.fillMaxSize()) { begun(stone, 5.dp) }
             Text(number.toString(), color = PiyoTokens.inkDim, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
         }
     }
@@ -351,7 +367,8 @@ private fun StoneLabel(stone: Stone, left: Boolean) {
         Text(stoneName(stone), color = if (stone.state == Stone.State.LATER) PiyoTokens.inkDim else PiyoTokens.ink, fontSize = if (next) 22.sp else 19.sp,
             lineHeight = 25.sp, fontWeight = FontWeight.SemiBold, textAlign = if (left) TextAlign.End else TextAlign.Start, maxLines = 2)
         Text(
-            if (stone.state != Stone.State.DONE) stone.title
+            if (stone.begun != null) pluralStringResource(R.plurals.stone_begun, stone.items, stone.begun, stone.items)
+            else if (stone.state != Stone.State.DONE) stone.title
             else if (stone.right == null) stringResource(R.string.round_done)
             else pluralStringResource(R.plurals.stone_right, stone.items, stone.right, stone.items),
             color = PiyoTokens.inkDim, fontSize = 14.sp, lineHeight = 18.sp, textAlign = if (left) TextAlign.End else TextAlign.Start,

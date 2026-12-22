@@ -90,7 +90,7 @@ fun SkyScreen(day: String?, stars: List<Star>, stones: List<Stone>, onRound: (St
         Legend()
         StarCard(picked?.let { stars.getOrNull(it) })
         Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
-            if (next != null) PiyoButton(stringResource(R.string.today_start, stoneName(next)), { feel.play(Effect.Pop); onRound(next.roundId) },
+            if (next != null) PiyoButton(startLabel(next), { feel.play(Effect.Pop); onRound(next.roundId) },
                 Modifier.fillMaxWidth(), main = true)
             else PiyoButton(stringResource(R.string.sky_back), onBack, Modifier.fillMaxWidth())
         }

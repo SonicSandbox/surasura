@@ -201,6 +201,7 @@
     </plurals>
     <string name="today_all_done">All rounds done</string>
     <string name="today_start">Start %1$s</string>
+    <string name="today_go_on">Continue %1$s</string>
     <string name="today_see_sky">See your sky</string>
     <string name="today_make_days">Make days</string>
     <string name="today_get_days">Get your days</string>
@@ -211,6 +212,10 @@
     <plurals name="stone_right">
         <item quantity="one">%1$d of %2$d right first time</item>
         <item quantity="other">%1$d of %2$d right first time</item>
+    </plurals>
+    <plurals name="stone_begun">
+        <item quantity="one">%1$d of %2$d done</item>
+        <item quantity="other">%1$d of %2$d done</item>
     </plurals>
     <string name="sky_yours">Your sky</string>
     <plurals name="sky_lit">
@@ -293,7 +298,7 @@
     <string name="redo_new_days">New rounds from the words Anki has for those days now</string>
     <string name="redo_old_stays">The old pack stays until the new one is ready</string>
     <string name="redo_played">Rounds you have played stay in your progress</string>
-    <string name="redo_played_today">Today\'s path starts again from the first round. The rounds you have played stay in your progress.</string>
+    <string name="redo_played_today">Today\'s path starts again from the first round. The rounds you have finished stay in your progress; one you are halfway through doesn\'t.</string>
     <plurals name="redo_others">
         <item quantity="one">%d other day changed too</item>
         <item quantity="other">%d other days changed too</item>

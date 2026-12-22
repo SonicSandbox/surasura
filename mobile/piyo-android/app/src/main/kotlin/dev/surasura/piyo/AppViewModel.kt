@@ -30,6 +30,8 @@ import dev.surasura.piyo.play.Sky
 import dev.surasura.piyo.play.Star
 import dev.surasura.piyo.play.Stone
 import dev.surasura.piyo.play.Verdicts
+import dev.surasura.piyo.record.Halfway
+import dev.surasura.piyo.record.HalfwayStore
 import dev.surasura.piyo.record.Keep
 import dev.surasura.piyo.record.PhoneRound
 import dev.surasura.piyo.record.ResultsStore
@@ -192,10 +194,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Pack rounds already finished here (their first play counted). */
     var played by mutableStateOf<Set<String>>(emptySet())
         private set
+    /** Rounds left before their end; each goes on where it was. */
+    var halfway by mutableStateOf<List<Halfway>>(emptyList())
+        private set
+    private val halfwayStore = HalfwayStore(File(files, "halfway.json"))
+    private val inTurn = Dispatchers.IO.limitedParallelism(1)
     private var keptHere by mutableStateOf<List<PhoneRound>>(emptyList())
     /** The open pack as a path, and its new words as a sky. */
-    val stones: List<Stone> by derivedStateOf { pack?.let { DayPath.of(it, keptHere) } ?: emptyList() }
-    val stars: List<Star> by derivedStateOf { pack?.let { Sky.of(it, keptHere) } ?: emptyList() }
+    val stones: List<Stone> by derivedStateOf { pack?.let { DayPath.of(it, keptHere, halfway) } ?: emptyList() }
+    val stars: List<Star> by derivedStateOf { pack?.let { Sky.of(it, keptHere, halfway) } ?: emptyList() }
     /** The round just finished, until Today has shown it: Piyo goes on from its stone. */
     var landed by mutableStateOf<String?>(null)
         private set
@@ -261,12 +268,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch {
+            halfway = withContext(inTurn) { halfwayStore.load() }
             choosePack()
+            refreshResults()                                    // before a round can be opened: a finished one is practice
             loaded = true
             linked = withContext(Dispatchers.IO) { links.load() }
             tutor = withContext(Dispatchers.IO) { tutorSettings.load() }
             hasKey = withContext(Dispatchers.IO) { vault.get() != null }
-            refreshResults()
             jobId = withContext(Dispatchers.IO) { runCatching { jobFile.readText().trim() }.getOrNull()?.takeIf { it.isNotEmpty() } }
             again = withContext(Dispatchers.IO) { runCatching { againFile.readLines().filter { it.isNotBlank() }.toSet() }.getOrDefault(emptySet()) }
             refreshDays()
@@ -318,12 +326,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         place = Place.Today
         landed = null
         stopHelp()
-        playing = Playing(RoundPlay(round, ::now), now(), round.roundId in played)
+        val left = halfway.firstOrNull { it.isOf(current.id, roundId) && (it.practice || roundId !in played) }
+        val on = left?.let { RoundPlay.from(round, it.play, ::now) }
+        playing = if (left != null && on != null) Playing(on, left.started, left.practice).apply { ai += left.ai; chat = left.chat }
+            else Playing(RoundPlay(round, ::now), now(), roundId in played)
         kept = null
         cheer = null
         badges = emptyList()
         view = playing?.play?.view()
-        onItemShown(current)
+        if (playing?.play?.step == RoundPlay.Step.SHOWN) player.stop() else onItemShown(current)
     }
 
     /** A scene said out loud: no cheer (nothing is graded); its first example reply plays. */
@@ -331,6 +342,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val now = playing ?: return
         now.play.said()
         view = now.play.view()
+        holdOn(now)
         val scene = now.play.item as? Item.Scene ?: return
         playAudio(scene.replies.first().audio)
     }
@@ -340,6 +352,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val now = playing ?: return
         now.play.tryAgain()
         view = now.play.view()
+        holdOn(now)
         (now.play.item as? Item.Scene)?.let { playAudio(it.audio) }
     }
 
@@ -351,6 +364,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val now = playing ?: return
         now.play.typeFree(text)
         view = now.play.view()
+        holdOn(now)
         stopHelp()
         ask(
             Helpers.JUDGE,
@@ -394,6 +408,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (!now.practiceOnly) landed = now.play.round.roundId
             keep(now)
         } else {
+            holdOn(now)
             pack?.let { onItemShown(it) }
         }
     }
@@ -628,10 +643,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         delayed?.cancel()
         player.stop()
         stopHelp()
-        val left = playing
-        playing = null
-        // A round left halfway keeps what the tutor said, as a practice entry.
-        if (left != null && !left.play.finished && left.ai.isNotEmpty()) keep(left)
+        playing = null                                         // (left before its end it waits as it is: [holdOn])
+    }
+
+    /** The round as it now stands is kept, so it can be left at any time and go on from there. */
+    private fun holdOn(now: Playing) {
+        val current = pack ?: return
+        val round = now.play.round
+        if (now.play.finished || !now.play.begun && now.ai.isEmpty() || current.rounds.none { it.roundId == round.roundId }) return
+        val half = Halfway(current.id, round.roundId, current.language, round.kind, now.started, now.practiceOnly, now.play.state(),
+            now.ai.toList(), now.chat)
+        saveHalfway(halfway.filterNot { it.isOf(half.packId, half.roundId) } + half)
+    }
+
+    private fun saveHalfway(all: List<Halfway>) {
+        if (all == halfway) return
+        halfway = all
+        viewModelScope.launch(inTurn) { runCatching { halfwayStore.save(all) } }
+    }
+
+    /** A round whose pack is gone or was made again can't go on: what the tutor and the learner wrote in it is kept. */
+    private suspend fun sortHalfway() {
+        val (stay, gone) = withContext(Dispatchers.IO) { runCatching { Halfway.sort(halfway, packs.all()) }.getOrNull() } ?: return
+        if (gone.isEmpty()) return
+        val kept = withContext(Dispatchers.IO) {
+            runCatching { gone.forEach { h -> Keep.left(h, now(), "phone-" + UUID.randomUUID())?.let { results.add(it, now()) } } }.isSuccess
+        }
+        if (kept) saveHalfway(halfway.filter { it in stay })
     }
 
     /** Why the answer was wrong: streamed on the key, whole from the PC. */
@@ -681,6 +719,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (playing !== now || !Verdicts.right(verdict)) return
         now.play.judgedRight()
         view = now.play.view()
+        holdOn(now)
     }
 
     /** Another hint, never the answer. A PC hint that gives the answer away counts as no answer. */
@@ -784,6 +823,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         chatComing = null
         val now = playing ?: return
         now.chat = session.lines
+        holdOn(now)
         if (now.play.step == RoundPlay.Step.SHOWN && now.play.isLast) next()
     }
 
@@ -832,6 +872,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun note(now: Playing, item: Item, helper: String, asked: Ask, reply: String, verdict: String?, via: String? = null) {
         now.ai += AiNoteJson(item.word, helper, tutor.model.id, asked.user, reply, verdict, via)
+        holdOn(now)
     }
 
     /** One question for the learner's own PC over the link (docs/sync.md, `/v0/tutor`). */
@@ -860,6 +901,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         answer(now.play)
         val shown = now.play.view()
         view = shown
+        holdOn(now)
         val cheered = Cheers.after(shown)
         cheer = cheered
         cheers++
@@ -895,15 +937,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val current = pack ?: return
         val round = Keep.round(now.play, current, now.started, now(), now.practiceOnly, now.play.finished,
             now.ai.toList(), now.chat, "phone-" + UUID.randomUUID())
+        val done = { saveHalfway(halfway.filterNot { it.isOf(current.id, now.play.round.roundId) }) }
         if (round == null || round.practice) {
             kept = false
-            if (round == null) return
+            if (round == null) return done()
         }
         viewModelScope.launch {
             try {
                 val added = withContext(Dispatchers.IO) { results.add(round, now()) }
                 if (!round.practice) kept = added
                 refreshResults()
+                done()                                          // (not kept: it still waits at its last item)
             } catch (e: Exception) {
                 problem = R.string.results_problem to (e.message ?: "")
             }
@@ -940,11 +984,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         pack = today
         todayId = today?.id
+        sortHalfway()
         pickedFor = day
     }
 
     /** Today's pack, as Home picked it; another pack may be open instead ([openComing]). */
     private var todayId by mutableStateOf<String?>(null)
+
+    /** Rounds of today's pack begun and not finished. */
+    val halfwayToday: Int get() = halfway.count { !it.practice && it.packId == todayId }
 
     val awayFromToday: Boolean get() = HomeDay.awayFromToday(pack?.id, todayId)
 

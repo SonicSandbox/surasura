@@ -116,7 +116,8 @@ class MainActivity : ComponentActivity() {
                             RedoSheet(RedoState(
                                 dates = dates,
                                 together = together,
-                                playedToday = Days.restartsToday(together, model.dayNow, model.todayDone?.first ?: 0),
+                                playedToday = Days.restartsToday(together, model.dayNow,
+                                    (model.todayDone?.first ?: 0) + model.halfwayToday),
                                 sending = model.ordering,
                                 problem = model.prepareProblem,
                                 onYes = model::redo,

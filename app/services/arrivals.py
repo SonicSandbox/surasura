@@ -37,6 +37,7 @@ import threading
 import time
 
 from app.services import jobs as jobs_module
+from app.services import window_idle
 
 KIND = "arrivals"               # the job's kind is this and the language: `kind_of`
 LABEL = "Counting new arrivals"
@@ -245,7 +246,7 @@ class ArrivalsWorker:
         try:
             threading.Thread(target=self._read, args=(attempt,), name="arrivals-reader", daemon=True).start()
             reading = True
-            threading.Thread(target=self._watch, args=(attempt,), name="arrivals-watch", daemon=True).start()
+            window_idle.thread(self._watch, args=(attempt,), name="arrivals-watch", tier=window_idle.T2).start()
             job.started_process(getattr(proc, "pid", None))     # the update's wait list: this job's row alone
             if stop:
                 _end_soon(proc)
@@ -470,7 +471,7 @@ class ArrivalsWorker:
         if stopping or returncode is None or barren:
             return                                  # (never a loop of starts: the next request tries again)
         if idle:                                    # (C0.5: the next starts with that estimate's turn, or a press)
-            threading.Thread(target=self._after_turn, name="arrivals-turn", daemon=True).start()
+            window_idle.thread(self._after_turn, name="arrivals-turn", tier=window_idle.T2).start()
             return
         with self._lock:
             waiting = bool(self._pending)
@@ -604,7 +605,7 @@ def _end_soon(proc):
             pass                                    # (the killer ends it)
         else:
             killer.cancel()
-    threading.Thread(target=close, name="arrivals-stop", daemon=True).start()
+    window_idle.thread(close, name="arrivals-stop", tier=window_idle.T2).start()
 
 
 def _kill(proc):

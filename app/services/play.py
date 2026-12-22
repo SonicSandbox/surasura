@@ -905,10 +905,11 @@ class Looks:
     - `seed(found)`: answers known before any look (the first screen's cache), kept until a look answers."""
 
     def __init__(self, language, on_change=None, worker=None):
+        from app.services import window_idle
         from app.services.automation import Worker
         self.language = language
         self.on_change = on_change
-        self._worker = worker or Worker(f"play-looks-{language}")
+        self._worker = worker or Worker(f"play-looks-{language}", tier=window_idle.T1)
         self._lock = threading.Lock()
         self._asks = {}                     # item_id -> its newest ask
         self._looked = {}                   # item_id -> the ask its answer was looked for

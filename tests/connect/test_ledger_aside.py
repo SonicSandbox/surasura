@@ -4,6 +4,7 @@ What a wrong answer would cost: Connect dead until a file is removed by hand; or
 carded already, the damaged file lost, or a whole ledger thrown away because it was only busy. Real pages are
 overwritten here, found by SQLite's own page map (`rootpage`), never an error raised by hand.
 """
+import datetime
 import glob
 import json
 import os
@@ -20,6 +21,11 @@ from tests import cli_helpers as h
 from tests import connect_helpers as c
 from tests.cli_helpers import same_token_store_as_the_children  # noqa: F401  (autouse)
 from tests.connect.fake_steps import TAG, WORDS, FakeSteps
+
+
+@pytest.fixture(autouse=True)
+def _a_run_of_its_own(monkeypatch):
+    monkeypatch.setattr(ledger_aside, "READ_AT", {})        # (a process is one Connect; the tests share one)
 
 
 def _smash(table):
@@ -193,14 +199,13 @@ def test_held_open_elsewhere_the_damaged_file_stays_and_no_copy_piles_up(tmp_pat
     _run(_steps(tmp_path))
     _header()
     monkeypatch.setattr(ledger_aside, "HELD_S", 0.2)
-    job = _jobs()
     with open(path(), "rb") as held:                        # (Windows: a file open elsewhere can't be moved)
         before = held.read()
         if os.name == "nt":
             with pytest.raises(OSError):
                 ledger_aside.heal(["ja"])
             assert open(path(), "rb").read() == before and _kept() == []
-    assert job and ledger_aside.heal(["ja"]) and len(_kept()) == 1 and _connect_folder() == ["ledger.sqlite"]
+    assert ledger_aside.heal(["ja"]) and len(_kept()) == 1 and _connect_folder() == ["ledger.sqlite"]
 
 
 def test_a_kill_between_the_two_renames_is_finished_by_the_next_start(tmp_path):
@@ -245,7 +250,7 @@ def test_connect_starts_on_a_damaged_ledger_and_says_so_once(args, damage):
         code, line = h.call("connect", *args)
         assert code == 0, line
     assert [open(k, "rb").read() for k in _kept()] == [damaged] and len(_says()) == 1
-    assert _connect_folder() == ["ledger.sqlite"] or "ledger.sqlite.new" not in _connect_folder()
+    assert not [f for f in _connect_folder() if f.startswith("ledger.sqlite.")]
 
 
 @pytest.mark.parametrize("args", [("--looks", "1"), ("--consume-only",)], ids=["the loop", "consume-only"])
@@ -496,6 +501,51 @@ def test_the_history_lost_after_a_batch_that_made_nothing_makes_each_card_once(t
     steps.plan["kill"] = None
     _run(steps)
     assert sorted(steps.anki.words()) == sorted(w for w, _r in WORDS[1]) and _jobs() == [(1, "done")]
+
+
+def test_two_finishing_at_once_never_move_the_new_ledger_to_the_trash(tmp_path, monkeypatch):
+    _run(_steps(tmp_path))
+    os.replace(path(), path() + ledger_aside.NEW)
+    real, turns = ledger_aside._files, []
+
+    def files(p):
+        if not turns and p == path():
+            turns.append(1)
+            ledger_aside.finish(path())                     # the other one, quicker by a moment
+        return real(p)
+    monkeypatch.setattr(ledger_aside, "_files", files)
+    ledger_aside.finish(path())
+    assert turns and _kept() == [] and _jobs() == [(1, "done")]
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_mine_now_the_damaged_ledger_may_have_read_is_asked_about_one_made_since_is_queued(lang):
+    c.library(lang)
+    with c.store(lang) as s:
+        with Ledger() as ledger:
+            inbox.consume(s, lang, ledger)
+        old, new = [r[0] for r in s.conn.execute("SELECT id FROM items ORDER BY id LIMIT 2")]
+        found = {old: ("2026-12-01T10:00:00.000000Z", None), new: ("2026-12-03T10:00:00.000000Z", None)}
+        _header()
+        ledger_aside.heal([lang], written=1_796_200_000)    # (2026-12-02)
+        with Ledger() as ledger, pytest.MonkeyPatch.context() as m:
+            m.setattr(library, "asks", lambda store: found)
+            m.setattr(library, "mine_line", lambda store: [])
+            m.setattr(inbox, "_waits_for_books", lambda store, item: False)
+            m.setattr(inbox, "_catch_up", lambda *a, **k: None)
+            out = inbox.consume(s, lang, ledger)
+            assert out["queued"] == [new] and out["missed"] == [old]
+            assert [g["items"] for g in ledger.gaps(lang)] == [[old]]
+
+
+def test_damage_under_a_run_an_ask_made_since_its_last_look_is_still_read(tmp_path):
+    _run(_steps(tmp_path))
+    looked = ledger_aside.READ_AT["ja"]
+    _header()
+    ledger_aside.heal(["ja"], full=True)
+    with Ledger() as ledger:
+        assert ledger.asks_from("ja") == datetime.datetime.fromtimestamp(
+            int(looked), datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S") + ".%06dZ" % int(looked % 1 * 1e6)
 
 
 def test_an_ask_made_after_the_damaged_ledgers_last_write_is_kept_a_look_moves_nothing(tmp_path):

@@ -145,6 +145,14 @@ def _missed(store, ledger, language, line):
     return [] if missed and first_run_waits(language, ledger) else missed
 
 
+def _asks_lost(store, ledger, language, found):
+    """LEDGER-ASIDE: the episodes you asked for (*Mine now*) that have no cards, their ask older than the damaged ledger's
+    last write: it may have been used up, so it is never mined by itself again (`_asks`), but named with the rest."""
+    mark = ledger.asks_from(language)
+    return [i for i, at in library.unanswered(found) if mark is not None and stamp_key(at) < stamp_key(mark)
+            and found[i][1] is None and not ledger.has_work(language, i) and not _waits_for_books(store, i)]
+
+
 def _held_back(store, language, ledger, line):
     """MINED-BY-PRESS, once a language (inside the caller's transaction): an older Surasura read one pressed card as its
     whole episode mined, so that episode, entering the top 20, got no job — and its entry is read and gone. Those in the
@@ -225,10 +233,11 @@ def consume(store, language, ledger=None):
                             and item_id not in in_line and _drop(ledger, language, item_id, None, store):
                         dropped.append(item_id)
             if ledger.jobs_lost(language):      # LEDGER-ASIDE: what stood in line went with the damaged ledger: asked about,
-                if not gap:                     # never queued from a guess (the events just read are queued above)
-                    missed = _missed(store, ledger, language, line)
-                    if missed:
-                        ledger.add_gap(language, missed)
+                lost = [] if gap else _missed(store, ledger, language, line)    # never queued from a guess (the events
+                lost += [i for i in _asks_lost(store, ledger, language, found) if i not in lost]    # just read: above)
+                if lost:
+                    ledger.add_gap(language, lost)
+                missed = missed + lost
                 ledger.conn.execute("DELETE FROM meta WHERE key = ?", (JOBS_LOST + language,))
             missed = missed + _held_back(store, language, ledger, line)
             _asks(store, language, ledger, found, queued, dropped, asked, shows)

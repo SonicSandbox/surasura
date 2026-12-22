@@ -35,6 +35,7 @@ CORE = ("meta", "jobs")                 # the jobs, and the name their tags in A
 HISTORY = ("batches", "outcomes")       # what each job sent and made: both, or neither
 # The tables that name no job: kept even when the jobs are lost
 ALONE = ("swaps", "chosen_lines", "homes", "shelf", "rewrites", "deleted", "tidies")
+READ_AT = {}                            # {language: when this run's last look at the inbox began}: later asks are unread
 HELD_S = 5.0                            # a reader (the window's look) is waited out this long
 # PROVISIONAL words
 SAY = "Connect's own records were damaged, so it started new ones. Your cards and your library are safe."
@@ -105,7 +106,12 @@ def heal(languages, full=False, path=None, written=None):
         return None
     log.warning("Connect's ledger is damaged (%s): it is set aside", why)
     written = written or last_write(path) or time.time()
-    copy = path + READ
+    from app.path_utils import backup_to_trash
+    copy, kept = path + READ, None
+
+    def move():
+        os.rename(path, path)           # refused while another program holds it open (Windows): waited out before the last look
+        return backup_to_trash(path, move=True) if _stamp(path) == before else None
     try:
         for _try in range(3):
             before = _stamp(path)
@@ -114,14 +120,14 @@ def heal(languages, full=False, path=None, written=None):
                 shutil.copyfile(p, copy + p[len(path):])
             tables, seen = _read_out(copy)
             lost = _build(path + NEW, tables, seen, languages, written)
-            if _stamp(path) == before:
+            _remove(copy)                           # (before the move: after it no later start would look for it)
+            kept = _held(move)                      # held open elsewhere: raises, nothing moved
+            if kept:
                 break                               # (else the window wrote in it meanwhile, a press: read again)
         else:
             raise OSError("Connect's ledger is in use: it is set aside at the next start")
     finally:
         _remove(copy)
-    from app.path_utils import backup_to_trash
-    kept = _held(lambda: backup_to_trash(path, move=True))      # held open elsewhere: raises, nothing moved
     finish(path)
     log.warning("Connect's ledger: a new one started; kept as %s; lost: %s", kept, ", ".join(lost) or "nothing")
     return {"why": why, "lost": lost, "kept": kept}
@@ -137,7 +143,8 @@ def finish(path):
         while os.path.exists(path + NEW) and not os.path.exists(path):
             try:
                 for p in _files(path):
-                    backup_to_trash(p, move=True)
+                    if p != path:                   # (the other one put it in this moment: the new ledger)
+                        backup_to_trash(p, move=True)
                 os.rename(path + NEW, path)
             except (FileNotFoundError, FileExistsError):
                 pass                                # the other one was quicker: looked at again
@@ -250,8 +257,9 @@ def _build(new, tables, seen, languages, written):
             if not core:
                 conn.execute("UPDATE swaps SET state = CASE state WHEN ? THEN ? ELSE state END, job_id = NULL",
                              (swap.QUEUED, swap.ASKED))
-                at = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(written)) + ".%06dZ" % int((written % 1) * 1e6)
                 for lang in languages:
+                    last = READ_AT.get(lang, written)
+                    at = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(last)) + ".%06dZ" % int((last % 1) * 1e6)
                     ledger.set_asks_from(lang, at)      # an ask made since can't have been read; an older one may be used up
                     conn.execute("INSERT INTO meta (key, value) VALUES (?, '1')", (book.JOBS_LOST + lang,))
             conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (book.ASIDE_AT, json.dumps(book._now())))
@@ -264,6 +272,7 @@ def _build(new, tables, seen, languages, written):
                     say.append(SAY_SWAPS)
                 for lang in languages:
                     ledger.need(lang, KIND, " ".join(say))
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")     # all of it in the one file that is renamed (a full disk: raised)
     os.replace(part, new)
     return lost
 

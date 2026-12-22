@@ -709,8 +709,11 @@ def _consume(steps, ledger, lang):
     """The inbox and the level raise's look, and the jobs skipped for want of Anki Miner queued again once it's there
     (intent keeper P2.4-A #11) -> True when it failed (a busy or read-only store, a ledger error: looked at again;
     adversary P2.4-A #5)."""
+    from app.connect import ledger_aside
     try:
+        began = time.time()
         steps.consume(lang, ledger)
+        ledger_aside.READ_AT[lang] = began
         if ledger.skipped_for(lang, MINER_ABSENT) and steps.miner_found():
             line = steps.mine_line(lang)
             with ledger.transaction():

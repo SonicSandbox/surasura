@@ -266,6 +266,7 @@ def test_a_second_folder_dropped_on_finished_while_the_first_is_read_is_read_aft
     assert wait_until(lambda: "one" in held.begun, 15)
     win.finished.import_paths([_drive("two")])
     assert len(win.finished.reading) == 2
+    assert win.bar_line.full() == strings.FIN_IMPORT_NEXT.format(name="two")
     held.all.set()
     assert wait_until(lambda: len(store.ids("graduated")) == 2 and not win.finished.reading, 20)
 

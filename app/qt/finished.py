@@ -817,7 +817,9 @@ class FinishedActions(QObject):
             return asked
         self.reading[os.path.normpath(folder)] = looks
         self._show_importing(True)                       # *Stop adding* while its look runs
-        if looks.busy() if hasattr(looks, "busy") else False:
+        if len(self.reading) > 1:                        # SUBS-ASK-2: taken, and said: its turn comes after
+            self._say(strings.FIN_IMPORT_NEXT.format(name=name))
+        elif looks.busy() if hasattr(looks, "busy") else False:
             self._say(strings.FIN_IMPORT_READING.format(name=name))
         return asked
 

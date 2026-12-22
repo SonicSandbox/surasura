@@ -107,6 +107,7 @@ FIN_IMPORT_NONE_FOUND = "Nothing to add in {name}: no videos, subtitles or texts
 FIN_IMPORT_VIDEO_FILE = "Add videos by their folder: A folder…"
 FIN_IMPORT_BUSY = "Still adding what you gave it before: drop {name} again once that's done"    # SUBS-ASK-2 (PROVISIONAL)
 FIN_IMPORT_READING = "Reading {name} into Finished…"
+FIN_IMPORT_NEXT = "Next in line: {name}"            # SUBS-ASK-2 (PROVISIONAL): a folder dropped while another is read
 # FINISHED-COPIES (PROVISIONAL words): Finished rows copied in before that found their videos in the folder read (▶:
 # their lines play), and a folder that couldn't be read — one plain line, the error in the log (Q6a, Sonic 12-17)
 FIN_IMPORT_PAIRED = "▶ {n} finished episodes found their videos"

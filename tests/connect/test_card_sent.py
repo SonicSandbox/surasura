@@ -184,6 +184,23 @@ def test_a_pressed_line_the_file_no_longer_has_makes_no_card_from_another(tmp_pa
     assert free["words"][0]["line_text"] == line, "Swap's own choice may still take another"
 
 
+@pytest.mark.parametrize("lang, word, short, long", [("ja", "職人", "職人だ！", "あの職人だ、間違いない。"),
+                                                     ("zh", "工匠", "工匠！", "那位工匠来了。")])
+def test_a_pressed_line_whose_sound_is_unsure_never_gives_way_to_a_shorter_line_inside_it(tmp_path, lang, word, short, long):
+    # why: a line that only sits inside the pressed one counted as it, so the card came from the other line in silence
+    path = tmp_path / "episode.srt"
+    path.write_text(f"1\n00:00:01,000 --> 00:00:03,000\n{short}\n\n2\n00:00:20,000 --> 00:00:23,000\n{long}\n\n",
+                    encoding="utf-8")
+    read = cues.read(str(path), lang)
+    tokens = cues.tokens(read, lang)
+    key = next(t for t in tokens if t.lemma == word)
+    swap = {"word": key.lemma, "reading": key.reading, "avoid": [], "line": long, "pressed": True}
+    ask = lambda **more: pick.pick(read, tokens, lang, lambda k: False, mode="unknown", swap=swap, **more)      # noqa: E731
+    assert [w["line_text"] for w in ask()["words"]] == [long]
+    cut = ask(unsure=[(19.0, 24.0)])
+    assert cut["words"] == [] and [w["reason"] for w in cut["not_offered"]] == ["unsure"], "its own reason, never *gone*"
+
+
 def test_only_a_line_pressed_on_the_journey_is_pressed():
     # why: Swap's own choice (a flag in Anki) has no page sentence to keep to; its row names a line all the same
     from app.connect import swap

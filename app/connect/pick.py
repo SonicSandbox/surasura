@@ -957,6 +957,8 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
     if swap and swap.get("line"):
         wanted = lambda o: sentences.same_line(line_of(o.cue), [swap["line"]])                # noqa: E731
         chosen_line = sentences.norm_line(swap["line"])
+        if swap.get("pressed"):             # CARD-SENT: that line itself, never one that only holds it or sits inside it
+            wanted = lambda o: sentences.norm_line(line_of(o.cue)) == chosen_line             # noqa: E731
         if swap.get("pressed") and not books:
             pressed.update({o.cue: shown_with(o) for o in found if o.key[0] == swap["word"] and wanted(o)})
     candidates = []
@@ -1057,6 +1059,10 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
                 reason = "has-card" if carded_source == "anki" else "in-backlog"
         if reason is None and waiting and key in waiting:
             reason = "waiting"      # PRESTUDY-NEW: `waiting`, the store's words waiting for a look (Connect's hold)
+        if wanted and swap.get("pressed"):
+            uses = [o for o in uses if wanted(o)]
+            if reason is None and not uses:
+                reason = "line-gone"
         heard = [o for o in uses if not cues[o.cue].sung and (mode != "i1" or others(o) == 0)]
         usable = [o for o in heard if timed(o)]
         old = never.get(key)
@@ -1067,8 +1073,6 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
             reason = "unsure"
         elif reason is None and not other:
             reason = "only-line"
-        elif reason is None and wanted and swap.get("pressed") and not any(wanted(o) for o in other):
-            reason = "line-gone"
         own_line = bool(wanted) and any(wanted(o) for o in other)     # a Swap onto the line the learner chose
         # the chosen line itself before one that only holds it or sits inside it (「冒険！」 inside 「冒険の準備は…」,
         # with fewer new words, took its place: BOOK-LINE)

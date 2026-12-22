@@ -142,18 +142,6 @@ def resume_gc(frozen=False):
                 gc.enable()
 
 
-def run_frozen(fn, *args):
-    """(A worker of the window's process: a read whose answer the window keeps.) `fn(*args)` with the collector paused,
-    what it kept frozen after, as the numbers' load (`moves.Numbers._load`): a full collection set off by such a read
-    held Python's lock, the window's thread waiting, through a level switch on the Stats page (STATS-LAG)."""
-    paused = pause_gc(frozen=True)
-    try:
-        return fn(*args)
-    finally:
-        if paused:
-            resume_gc(frozen=True)
-
-
 class _Kept(dict):
     """The cached rows' figures as the last session showed them faded (`moves.Kept`'s mark: the plan stood aside)."""
     kept = True

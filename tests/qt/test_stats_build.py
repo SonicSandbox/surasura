@@ -573,38 +573,17 @@ def _open_jlpt(main):
     return section
 
 
-@pytest.mark.parametrize("window_process", [True, False])
-def test_the_sections_reads_run_with_the_collector_paused_in_the_windows_process(main, library, monkeypatch,
-                                                                                 window_process):
-    # Why: the panel's first read, begun by a pointer left on the grid, set off a full collection that held Python's
-    # lock through the level switch beside it (43 ms on two cores, 9 frames dropped): the window's process reads with
-    # the collector paused, as its library does; a test's or a tool's window leaves the collector alone
-    import gc
+def test_the_marks_every_word_asks_are_read_with_the_section_never_at_a_rest(main, library, monkeypatch):
+    # Why: the first word read parsed the whole KnownWord.json (3 MB, one call that holds Python's lock) for the words
+    # marked since the Generate, and the objects it made set off a full collection: a pointer left on the grid held the
+    # level switch beside it 47 ms on two cores
     from app.connect import sentences
-    from app.qt import stats_jlpt
-    from app.services import library_reader
     section = _open_jlpt(main)
-    monkeypatch.setattr(library_reader, "_THAWED", [False])
-    monkeypatch.setattr(library_reader, "_PAUSES", [0])
-    monkeypatch.setattr(main.services, "library", type("Library", (), {"freeze_gc": window_process})())
-    seen, frozen = {}, []
-    real_look, real_detail = jlpt_words.look, stats_jlpt._detail
-    monkeypatch.setattr(gc, "freeze", lambda: frozen.append(True))      # (this process's own cycles stay collectable)
-    monkeypatch.setattr(jlpt_words, "look", lambda *a: seen.setdefault("look", gc.isenabled()) and None
-                        or real_look(*a))
-    monkeypatch.setattr(stats_jlpt, "_detail", lambda *a: seen.setdefault("detail", gc.isenabled()) and None
-                        or real_detail(*a))
-    cell = section.grid.cells[0]
-    section.grid.rested.emit(cell)
-    assert wait_until(lambda: cell.key in section.looks, 10), "the panel's word is read all the same"
     before, asked = section.detail, []
     monkeypatch.setattr(sentences, "known_since", lambda language: asked.append(language) or set())
     section.load()
     assert wait_until(lambda: section.detail is not before, 10)
-    assert asked == ["ja"], "the marks the picker asks at every word are read with the section, never at a rest"
-    assert seen == {"look": not window_process, "detail": not window_process}
-    assert len(frozen) == (2 if window_process else 0), "what each read kept is out of the collector's sight"
-    assert gc.isenabled() and library_reader._PAUSES[0] == 0, "the collector on again after"
+    assert asked == ["ja"], "asked with the section's read, before any rest"
 
 
 def test_a_read_the_section_moved_on_from_is_never_made(main, library, monkeypatch):

@@ -1011,19 +1011,9 @@ class JlptSection(parts.Slab):
             self.detail = None                            # never another language's grid under this one's read
         if self.detail is None:
             parts.set_text(self.state, strings.JLPT_READING)
-        self._read(_detail, language, _settings(self.page.shell), lambda: asked == self.asked,
-                   then=lambda got: self._landed(asked, language, got),
-                   failed=lambda info: self._landed(asked, language, None))
-
-    def _read(self, fn, *args, then, failed):
-        """A read of the section's, on a worker — in the window's process with the collector paused and what it kept
-        frozen after (`library_reader.run_frozen`, as its library and numbers are read): the first word's read set off
-        a full collection that held the window's thread through a level switch (STATS-LAG)."""
-        services = getattr(self.page.shell, "services", None) if self.page is not None else None
-        if getattr(getattr(services, "library", None), "freeze_gc", False):
-            from app.services import library_reader
-            fn, args = library_reader.run_frozen, (fn, *args)
-        bridge.run_in_worker(fn, *args, then=then, failed=failed)
+        bridge.run_in_worker(_detail, language, _settings(self.page.shell), lambda: asked == self.asked,
+                             then=lambda got: self._landed(asked, language, got),
+                             failed=lambda info: self._landed(asked, language, None))
 
     def _landed(self, asked, language, got):
         if sip.isdeleted(self) or asked != self.asked or self.page is None or language != self.page.language:
@@ -1161,11 +1151,11 @@ class JlptSection(parts.Slab):
         if hit is not None:
             return
         language = self.page.language if self.page is not None else "ja"
-        self._read(_look, lambda: self.panel.cell is not None and self.panel.cell.key == cell.key,
-                   language, cell.key, cell.word, cell.uses > 0, settings,
-                   then=lambda got, key=cell.key: self._looked(key, got, mine, meanings),
-                   failed=lambda _info, key=cell.key: self._looked(key, jlpt_words.Look("", []), mine, meanings,
-                                                                   keep=False))
+        bridge.run_in_worker(_look, lambda: self.panel.cell is not None and self.panel.cell.key == cell.key,
+                             language, cell.key, cell.word, cell.uses > 0, settings,
+                             then=lambda got, key=cell.key: self._looked(key, got, mine, meanings),
+                             failed=lambda _info, key=cell.key: self._looked(key, jlpt_words.Look("", []), mine,
+                                                                             meanings, keep=False))
 
     def _looked(self, key, got, mine, meanings=None, keep=True):
         """A read landed: kept only when it read under the *Meanings* the kept reads follow now (a change meanwhile:

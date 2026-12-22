@@ -296,39 +296,3 @@ def test_a_numbers_load_ending_before_the_reader_look_ends_leaves_the_collector_
     assert seen["on_after_load"] is False, "still paused for the reader's build after the numbers' load ended"
     assert seen["runs"] == 0, f"{seen['runs']} collections in the rest of the reader's build"
     assert _wait(gc.isenabled, 5), "on again once both are done"
-
-
-@pytest.mark.parametrize("stopped", [False, True])
-def test_a_windows_read_runs_with_the_collector_paused_and_what_it_kept_frozen(monkeypatch, stopped):
-    """`run_frozen` (the Stats page's JLPT reads, STATS-LAG): no collection while it reads a real word list, what it
-    kept out of the collector's sight after, the collector on again even when the read fails — and, after a reader's
-    stop (a language switch), neither paused nor frozen, as the numbers' load."""
-    monkeypatch.setattr(library_reader, "_THAWED", [stopped])
-    monkeypatch.setattr(library_reader, "_PAUSES", [0])
-    runs, threshold = [], gc.get_threshold()
-    gc.unfreeze()
-
-    def cb(phase, _info):
-        if phase == "start":
-            runs.append(phase)
-
-    def fail(_language):
-        raise OSError("the file is held open")
-    gc.set_threshold(50, 1, 1)
-    gc.callbacks.append(cb)
-    try:
-        kept = library_reader.run_frozen(lambda language: [list(word) for word in _real_words(language)], "ja")
-        during = len(runs) if not stopped else bool(runs)
-        frozen = gc.get_freeze_count()
-        with pytest.raises(OSError):
-            library_reader.run_frozen(fail, "ja")
-        assert gc.isenabled() and library_reader._PAUSES[0] == 0
-    finally:
-        gc.callbacks.remove(cb)
-        gc.set_threshold(*threshold)
-        gc.unfreeze()
-    assert len(kept) > 1000
-    if stopped:
-        assert during and frozen == 0
-    else:
-        assert during <= 1 and frozen >= len(kept), "at most the one begun as the collector came on again"

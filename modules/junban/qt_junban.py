@@ -25,6 +25,7 @@ keys, the button rules, the workers' bodies, the preview's rows and lines) and t
 """
 import os
 import threading
+from datetime import date, datetime
 
 from PyQt6.QtCore import QAbstractTableModel, QEvent, QModelIndex, QObject, Qt, QTimer
 from PyQt6.QtWidgets import (QAbstractButton, QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QHBoxLayout,
@@ -1306,10 +1307,40 @@ class JunbanWindow(windows.SecondaryWindow):
         self.end_write(report.get("message"))
         if report.get("job") == "reorder" and report.get("ok"):
             self._picture_done()                    # the first reorder: the backlog's picture never again
+            self._ask_phone_packs()
         self._sync()
         if report.get("job") == "try" and report.get("ok") and not os.environ.get("SURASURA_NO_UI_TIMERS"):
             # Anki has moved on: the new preview reads it again, so Reorder (or Try it) is one press away
             QTimer.singleShot(50, self.alive(lambda: self.on_preview(user=False)))
+
+    # --- Piyo on the phone (`app/piyo_phone`) --------------------------------------------------------------------- #
+    def _ask_phone_packs(self):
+        """The queue has moved on: the days whose phone pack it changed are asked about, once. Nothing shows without a
+        linked phone, or when every pack still holds its day's words."""
+        phone = getattr(self.shell, "piyo_phone", None)
+        if phone is not None:
+            spawn(self, phone.changed_days, then=self.alive(lambda dates: self._phone_packs_asked(phone, dates)))
+
+    def _phone_packs_asked(self, phone, dates):
+        if not dates or self.is_busy():
+            return
+        from app.piyo_phone import days, prepare
+        one, today = len(dates) == 1, days.anki_day(datetime.now()).isoformat()
+        named = [f"{d:%a} {d.day}" for d in map(date.fromisoformat, dates)]
+        body = qs.JUNBAN_PHONE_BODY.format(days=" and ".join(filter(None, (", ".join(named[:-1]), named[-1]))),
+                                           them="it" if one else "them", s="es" if one else "",
+                                           minutes=prepare.MINUTES_A_DAY * len(dates))
+
+        def answered(yes):
+            if yes:
+                spawn(self, phone.make_again, dates,
+                      then=self.alive(lambda _: self.messages.add(qs.JUNBAN_PHONE_MAKING, "good")),
+                      failed=self.alive(lambda info: self.messages.add(qs.JUNBAN_PHONE_FAILED.format(why=info[0]),
+                                                                       "problem")))
+        confirm.ask(self, qs.JUNBAN_PHONE_Q_ONE if one else qs.JUNBAN_PHONE_Q.format(n=len(dates)),
+                    body + (qs.JUNBAN_PHONE_TODAY if today in dates else ""),
+                    qs.JUNBAN_PHONE_YES_ONE if one else qs.JUNBAN_PHONE_YES.format(n=len(dates)), qs.JUNBAN_PHONE_YES_TIP,
+                    no=qs.JUNBAN_PHONE_NO, no_tip=qs.JUNBAN_PHONE_NO_TIP, on_answer=answered)
 
     # --- Put Anki back ------------------------------------------------------------------------------------------- #
     def on_put_back(self):

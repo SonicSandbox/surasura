@@ -20,6 +20,7 @@ import subprocess
 import sys
 import threading
 import time
+from datetime import date, timedelta
 from types import SimpleNamespace
 from unittest import mock
 
@@ -1608,3 +1609,68 @@ def test_fresh_u_the_window_leads_with_its_one_question_before_any_option(main, 
     order = [win.header, lead, win.rb_deck, win.rb_all]
     tops = [w.mapTo(win, w.rect().topLeft()).y() for w in order]
     assert tops[0] < tops[1] < min(tops[2:]), "the question sits between the header and the first option"
+
+
+# --- Piyo on the phone: packs a new order changed ------------------------------------------------------------------- #
+_AHEAD = [(date.today() + timedelta(days=n)).isoformat() for n in (2, 4)]
+
+
+class _Phone:
+    def __init__(self, days, fault=None):
+        self.days, self.fault, self.asked, self.made = days, fault, 0, []
+
+    def changed_days(self):
+        self.asked += 1
+        return list(self.days)
+
+    def make_again(self, dates):
+        if self.fault:
+            raise ValueError(self.fault)
+        self.made.append(dates)
+
+
+def _reordered(main, phone):
+    main.piyo_phone = phone
+    win = previewed(opened(main))
+    win.on_reorder()
+    settled(win)
+    assert wait_until(lambda: phone.asked == 1)
+    return win
+
+
+def test_a_reorder_that_changes_the_phones_packs_asks_once_and_makes_them_only_on_yes(main, engine):
+    phone = _Phone([_AHEAD[0], _AHEAD[1]])
+    win = _reordered(main, phone)
+    assert wait_until(lambda: card(win) is not None)
+    asked = card(win)
+    assert "2 phone packs" in asked.title.text() and all(f"{date.fromisoformat(d).day}" in asked.body.text() for d in _AHEAD)
+    assert phone.made == []
+    asked._answer(True)
+    assert wait_until(lambda: phone.made == [[_AHEAD[0], _AHEAD[1]]])
+    assert wait_until(lambda: qs.JUNBAN_PHONE_MAKING in str(win.messages.lines))
+
+
+def test_not_now_makes_nothing(main, engine):
+    phone = _Phone([_AHEAD[0]])
+    win = _reordered(main, phone)
+    assert wait_until(lambda: card(win) is not None)
+    card(win)._answer(False)
+    assert card(win) is None and phone.made == []
+
+
+def test_a_reorder_that_changes_no_pack_asks_nothing(main, engine):
+    main.piyo_phone = phone = _Phone([])
+    win, heard = previewed(opened(main)), []
+    asked = win._phone_packs_asked
+    win._phone_packs_asked = lambda *a: (asked(*a), heard.append(a[1]))
+    win.on_reorder()
+    assert wait_until(lambda: heard == [[]])
+    assert phone.asked == 1 and card(win) is None
+
+
+def test_packs_that_could_not_be_started_say_why(main, engine):
+    phone = _Phone([_AHEAD[0]], fault="Surasura is already making packs.")
+    win = _reordered(main, phone)
+    assert wait_until(lambda: card(win) is not None)
+    card(win)._answer(True)
+    assert wait_until(lambda: "already making packs" in str(win.messages.lines))

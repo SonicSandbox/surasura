@@ -190,3 +190,47 @@ def test_packs_being_made_stop_with_their_switch_and_at_quit(phone, settings, mo
     assert did == ["stop"] and phone.state()["on"]
     phone.close()
     assert did == ["stop", "close"]
+
+
+def _changed(phone, monkeypatch, answer):
+    monkeypatch.setattr(service.days, "standing", lambda _settings: answer)
+    return phone.changed_days()
+
+
+def _day(when, moved=(), new=()):
+    return {"date": when, "pack": f"{when}-day", "stay": ["本"], "moved": list(moved), "new": list(new)}
+
+
+def test_the_days_a_new_order_changed_are_said_only_to_a_learner_who_can_have_them_made_again(
+        phone, settings, monkeypatch):
+    answer = {"checked": True, "days": [_day("2026-11-24", moved=["猫"]), _day("2026-11-25"),
+                                        _day("2026-11-26", new=["犬"])]}
+    assert _changed(phone, monkeypatch, answer) == []                           # the phone is off
+    settings.update(piyo_phone=True, piyo_phone_claude=True)
+    phone.follow()
+    assert _changed(phone, monkeypatch, answer) == []                           # no phone is linked
+    phone.link().take(phone.link().code()["code"], "Pixel 9")
+    assert _changed(phone, monkeypatch, answer) == ["2026-11-24", "2026-11-26"]
+    monkeypatch.setattr(phone._prepare, "running", lambda: True)
+    assert _changed(phone, monkeypatch, answer) == []                           # packs are being made: not now
+    monkeypatch.setattr(phone._prepare, "running", lambda: False)
+    settings["piyo_phone_claude"] = False
+    assert _changed(phone, monkeypatch, answer) == []
+
+
+def test_a_queue_that_cannot_be_read_calls_no_day_changed(phone, settings, monkeypatch):
+    settings.update(piyo_phone=True, piyo_phone_claude=True)
+    phone.follow()
+    phone.link().take(phone.link().code()["code"], "Pixel 9")
+    assert _changed(phone, monkeypatch, {"checked": False, "why": "Open Anki.",
+                                         "days": [{"date": "2026-11-24", "pack": "x"}]}) == []
+
+
+def test_days_made_again_from_the_window_are_the_phones_own_job(phone, monkeypatch):
+    asked = []
+    monkeypatch.setattr(phone._prepare, "start_dates", lambda dates: asked.append(dates) or "ab12")
+    phone.make_again(["2026-11-24"])
+    assert asked == [["2026-11-24"]]
+    monkeypatch.setattr(phone._prepare, "start_dates", lambda dates: None)
+    with pytest.raises(ValueError, match="already making"):
+        phone.make_again(["2026-11-24"])

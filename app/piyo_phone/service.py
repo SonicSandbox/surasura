@@ -8,7 +8,7 @@ import threading
 
 from app import piyo_phone
 from app.piyo_phone import link as linking
-from app.piyo_phone import live, prepare, server, tutor
+from app.piyo_phone import days, live, prepare, server, tutor
 from app.services import window_idle
 
 HOST = "0.0.0.0"
@@ -109,6 +109,19 @@ class Phone:
         with self._lock:
             if self._link is not None:
                 self._link.close_code()
+
+    def changed_days(self):
+        """The days whose pack no longer has the words of Anki's queue, soonest first, at most as many as one job makes:
+        what a sorted queue may ask about. [] when nobody would fetch new packs, or none can be made now."""
+        if not piyo_phone.uses_claude(self._settings()) or not self.state()["phones"] or self._prepare.running():
+            return []
+        found = days.standing(self._settings())
+        return [d["date"] for d in found["days"] if d["moved"] or d["new"]][:days.DAYS_MOST] if found["checked"] else []
+
+    def make_again(self, dates):
+        """The packs of `dates` made again (`prepare.Prepare.start_dates`). ValueError, in words, when they can't be."""
+        if self._prepare.start_dates(dates) is None:
+            raise ValueError("Surasura is already making packs.")
 
     def unlink(self, phone_id):
         """(What it asked for ends with the last phone: nobody is left to fetch it, and the plan pays.)"""

@@ -939,10 +939,13 @@ class Automation:
         self.publish(language=language, known=known)
 
     def _ended(self, run, outcome):
-        """A Generate ended (the controller's `on_end`): 順 forced after one that wrote the list (the Tk Generate's
-        `on_complete`), and a waiting automatic Generate asked again."""
+        """A Generate ended (the controller's `on_end`): the known-words count read again (its read of the known words
+        worked out the figure's sentence words, as the indexer's does; one that ran for a sync's words has no indexer
+        after it), 順 forced after one that wrote the list (the Tk Generate's `on_complete`), and a waiting automatic
+        Generate asked again."""
         if self.closed:
             return
+        self.worker.put(self._read_known)
         if outcome == "current":
             self.worker.put(self.junban.maybe, True, causes.Cause(WHY_JUNBAN_GENERATE, time.time(), "junban"))
         self.worker.put(self.generate.ended, run.language, outcome, getattr(run.job, "started_at", None))

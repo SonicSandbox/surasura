@@ -434,12 +434,14 @@ class Timeline:
     def around(self, sentence):
         """PLAY-PLACE: (the text, start, end) of the first place `sentence` stands as a sentence of its own in it, the
         text squeezed — what is written before and after it (`lineup.letters_beside`) — or None (only inside other
-        words, or not in the text)."""
+        words, or not in the text). A straight quote (") before it is left off, as the tokenizer leaves it off."""
         needle, text = _squeezed(sentence or ""), self._squeezed
         at = text.find(needle) if needle else -1
         while at >= 0:
-            end = at + len(needle)
-            if self._starts_sentence(at) and (end == len(text) or self._starts_sentence(end)):
+            start, end = at, at + len(needle)
+            while start and text[start - 1] in "\"'":
+                start -= 1
+            if (start < at or self._starts_sentence(at)) and (end == len(text) or self._starts_sentence(end)):
                 return text, at, end
             at = text.find(needle, at + 1)
         return None

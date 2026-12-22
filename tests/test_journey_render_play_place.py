@@ -117,6 +117,16 @@ def test_a_line_whose_neighbours_arent_known_plays_nothing_when_short_and_as_bef
         assert _played(lang, book, shown, memo) == (2, 1) and again.call_count == 1
 
 
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_book_written_with_straight_quotes_plays_its_short_lines_too(tmp_path, lang):
+    """The tokenizer leaves a straight quote off the front of a sentence: "X。" is the sentence X。", and what follows a
+    closing one starts a sentence. A web novel's every speech is written so."""
+    word, line, more, before, after, rain, bell, quote = TEXT[lang]
+    speech = f'"{line}"{more}'
+    book = _part(lang, tmp_path, [before, speech, after], [rain, f'"{line}"', bell], [before, speech, after])
+    assert _played(lang, book, line + '"') == (2, 1) and _played(lang, book, more) == (2, 1)
+
+
 def test_a_parts_text_is_read_once_and_again_only_when_it_changes(tmp_path):
     word, line, more, before, after, rain, bell, quote = TEXT["ja"]
     shown = quote.format(line)

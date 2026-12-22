@@ -479,8 +479,9 @@ def book_lines(language, asks, memo=None, library=None, trusted=None):
     is its audiobook's own timed subtitle (one audio file, its `.srt`: Connect cuts its cards from it and never writes
     that line-up down) plays from it, by Connect's own rule (`runner.own_lineup`, asked first as Connect's pick asks
     it); `trusted()`: *Trust my subtitles' timing* (None: settings.json read, once, only when a book asks).
-    PLAY-PLACE: a line plays its own place, or nothing: the letters beside it in its part's own text (`_beside`) name
-    the place, by the rule its card is cut by (`lineup.known_place`) — never the same words said elsewhere in the book.
+    PLAY-PLACE: a line plays its own place: the letters beside it in its part's own text (`_beside`) name it, by the rule
+    its card is cut by (`lineup.known_place`) — a short line with no such place nothing, never the same words said
+    elsewhere in the book; a longer one is then looked for by its words.
 
     `memo` (the render's, kept between renders, results/`BOOK_LINES_MEMO`): {the pair's line-up key: {"stamp": its
     files and their sizes and times, "parts": {rel path: {"text": its text's size and time, "lines": {line: [audio,

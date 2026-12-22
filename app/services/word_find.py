@@ -8,9 +8,10 @@ routes (`journey_door.ROUTES`), both read-only, asked on the learner's own searc
 - `find/lines` {lang, q} or {lang, key, w} -> {key, w, known, lines: [{t, a, b, s}]}: the learner's sentences holding a
   word — `key` a known word's from `find/words`; `q` read as the word (or the run of words) it is, by Swap's one rule
   (`connect.sentences.swap_key`). The lines are the one picker's (`jlpt_words.lines`: `sentences.choose`; *Spoilers* and
-  the length range are its own), never a search of our own: t the text, a / b the word's span in it, s the file's name.
+  the length range are its own), never a search of our own: t the text, a / b the word's span in it (in UTF-16 units, the page's), s the file's name.
 
-Nothing is written and nothing is decided here. It runs on the door's thread, never a widget's. The known words are
+Nothing is decided here, and nothing of the learner's is written (a changed KnownWord.json is read into the token
+store's cache, as Generate reads it). It runs on the door's thread, never a widget's. The known words are
 folded once per KnownWord.json (`_KNOWN`), so a keystroke is a look over a list in memory. Qt-free.
 """
 import threading
@@ -80,7 +81,7 @@ def _words(language, tuples, lemmas, terms):
         if not lemma:
             continue
         own = sorted(spelled.get(key, ()), key=lambda t: (len(t), t))
-        shown = lemma if not own or lemma in own else own[0]
+        shown = lemma if not own or lemma in own else own[0]      # vet: ok — one word's own few spellings
         names = dict.fromkeys(n for n in (_fold(x, language) for x in (shown, lemma, reading, *own)) if n)
         out.append(Word(shown, _hira(reading, language), key, tuple(names)))
     return out
@@ -180,5 +181,9 @@ def lines_route(body, app):
     known = any(w.key[0] == key[0] and (w.key[1] == key[1] or not w.key[1]) for w in known_words(language))
     lines = jlpt_words.lines(language, key, shown, top=LINES, runs=runs)
     return {"key": list(key), "w": shown, "known": known,
-            "lines": [{"t": n.text, "a": n.span[0] if n.span else 0, "b": n.span[1] if n.span else 0, "s": n.source}
-                      for n in lines]}
+            "lines": [dict(zip("ab", _units(n.text, n.span or (0, 0))), t=n.text, s=n.source) for n in lines]}
+
+
+def _units(text, span):
+    """A span as the page counts it: JavaScript's UTF-16 units, where 𠮷 or an emoji is two."""
+    return [len(text[:at].encode("utf-16-le", "surrogatepass")) // 2 for at in span]

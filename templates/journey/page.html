@@ -706,7 +706,9 @@ function tally(i) {
   }
   return n;
 }
-const readAll = () => MARK.size && CH.some((_, c) => !WORDS[c]) ? buildSearch() : null;   // every episode's words read, or null: nothing to wait for
+let allWords = null;                                   // (the words alone: the search's sentences are read once he searches)
+const readWords = async () => { for (let c = 0; c < CH.length; c++) if (!WORDS[c]) await loadChunk(c); };
+const readAll = () => MARK.size && CH.some((_, c) => !WORDS[c]) ? allWords || (allWords = readWords()) : null;   // every episode's words read, or null: nothing to wait for
 
 /* ---- the door (SPEC §3): loopback only, the token handed over in the address once ---- */
 const DOOR = (function () {
@@ -1936,7 +1938,7 @@ function toast(text, undo) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.add("hide"), 6000);
 }
-function closeLayer() { const f = $("find-sheet"); $("layer").innerHTML = ""; if (f) $("q").focus(); }   // (a searched word's sheet: back to its results)
+function closeLayer() { const f = $("find-sheet"); $("layer").innerHTML = ""; if (f) { $("q").focus(); $("q").select(); } }   // (a searched word's sheet: back to its results; the next search types over)
 const layerOpen = () => !!$("layer").firstChild;
 function sheet(id, html) {
   $("layer").innerHTML = `<div class="scrim" data-close="1"><div class="sheet" id="${id}" role="dialog" aria-modal="true">${html}</div></div>`;
@@ -2116,7 +2118,7 @@ function lineRe(q) {                                   // the text as typed, in 
     if (LANG === "ja" && o >= 0x3041 && o <= 0x3096) v.add(String.fromCharCode(o + 0x60));
     if (LANG === "ja" && o >= 0x30a1 && o <= 0x30f6) v.add(String.fromCharCode(o - 0x60));
     for (const x of [...v]) if (/^[!-~]$/.test(x)) v.add(String.fromCharCode(x.charCodeAt(0) + 0xfee0));
-    return "(?:" + [...v].map((x) => x.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&")).join("|") + ")";
+    return "(?:" + [...v].map((x) => x.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&")).join("|") + ")";
   };
   return new RegExp([...q.normalize("NFKC")].map(one).join(""), "gu");
 }
@@ -2148,7 +2150,11 @@ async function search(text, ask) {                     // resolves with the page
   RESI = 0;
   drawFound();
   $("res").classList.remove("hide");
-  if (ask !== false) F.known = askFound(F);
+  if (ask === false) return;
+  const f = F;
+  f.ask = true; f.known = askFound(f);                 // (`ask`: "Nothing" is said only once it has answered too)
+  drawFound();
+  f.known.then(() => f.lines).then(() => { f.ask = false; if (F === f && !RES.length) drawFound(); });
 }
 const NEED_OPEN = "✓ Words you know and the rest of your library: with Surasura open.";
 async function askFound(f) {                           // Surasura's half; `f` no longer the search shown: dropped
@@ -2163,7 +2169,7 @@ async function askFound(f) {                           // Surasura's half; `f` n
   const mine = new Set(f.ids.map(wordOf));   // a word both in your journey and known: its journey row, once
   f.kw = a.words.filter((w) => !mine.has(w.key[0]) && !mine.has(w.w)); f.kn = f.kw.length ? f.kw.length + Math.max(0, a.total - a.words.length) : 0;
   drawFound();
-  askLines(f);
+  f.lines = askLines(f);
 }
 async function askLines(f) {                           // the library's sentences: the heavier read, only once the typing stays put
   if (!built("find/lines") || f.raw.length < 2 && !/[㐀-鿿々]/.test(f.raw)) return;   // (one kana is no word to look up)
@@ -2198,8 +2204,8 @@ function drawFound() {
   group("k", "✓ Words you know", f.kw, f.kn, (w) => add({ t: "k", w: w.w, r: w.r, wk: w.key, known: true, key: "k" + w.key.join("\u0001") }, "", `<b>${esc(w.w)}</b><span>${esc(w.r)}</span><span class="e mk known">✓</span>`, "Its sentences"));
   const ls = [...f.js.map((x) => ({ x, r: { t: "s", id: x.id, k: x.k, key: "s" + x.t } })), ...f.ls.map((x) => ({ x, r: { t: "k", w: f.raw, r: "", wk: f.key, known: f.isKnown, key: "s" + x.t } }))];
   group("s", "Sentences", ls, ls.length, ({ x, r }) => add(r, "rs", `<span class="rt jp">${litRow(x)}</span><span class="e">${esc(x.s)}</span>`, x.t + "\n" + (r.t === "s" ? "• Click: go to it" : "• Click: more like it")));
-  if (!RES.length && !f.wait) h += `<div class="none">Nothing with 「${esc(f.raw)}」${f.off ? " on this page" : ""}.</div>`;
-  if (f.wait) h += `<div class="rf">⧗ Looking in your library…</div>`;
+  if (!RES.length && !f.wait && !f.ask) h += `<div class="none">Nothing with 「${esc(f.raw)}」${f.off ? " on this page" : ""}.</div>`;
+  if (f.wait || f.ask && !RES.length && !f.off) h += `<div class="rf">⧗ Looking in your library…</div>`;
   else if (f.off) h += `<div class="rf">${esc(f.off)}</div>`;
   RESI = Math.max(0, had == null ? 0 : RES.findIndex((r) => r.key === had));
   setHtml(box, h);
@@ -2211,7 +2217,8 @@ function markFound(show) {
 function moveFound(d) { if (F) F.moved = true; RESI = Math.max(0, Math.min(RES.length - 1, RESI + d)); markFound(true); }
 async function enterFound() {                          // Enter: the chosen row of what is typed now, never of the search before it
   const v = $("q").value;
-  if (!F || fold(v).trim() !== F.q || !RES.length) await search(v);
+  clearTimeout(FT);
+  if (!F || fold(v).trim() !== F.q) await search(v);
   if (F && !RES.length && F.known) await F.known;      // nothing on the page: the words you know, a moment later
   if ($("q").value === v && RES[RESI]) openFound(RES[RESI]);
 }
@@ -2247,7 +2254,7 @@ async function openWord(r) {
 
 /* ---- a place in the journey (J-FIND): where you are, kept to go there again — the episode by its item, the word by
    J-PLACE's one rule (`placeKey`, found by `leftAt`), the filter and the view. `i` (the episode's row) holds while this
-   page is open; after a reload or a new Generate its item finds it. Going there marks nothing (`go`'s "look"). */
+   page is open; after a reload or a new Generate its item finds it. Going there marks no episode (`go`'s "look"). */
 function placeNow() {
   const id = curWordId(), w = id != null ? wordNow(id) : null;
   return { ep: epId(S.ep), i: S.ep, word: placeKey(), t: w ? w[1] || w[0] : "", wi: S.wi, filter: S.filter, list: S.list };
@@ -2272,7 +2279,7 @@ async function jumpTo(id, line) {
   await loadEp(i);
   if (me !== JN) return;                               // a newer jump
   const back = S.back && S.back.jump ? S.back : Object.assign(placeNow(), { jump: true });
-  F = null; RES = []; FN++; $("res").classList.add("hide"); $("q").value = ""; $("q").blur();
+  clearTimeout(FT); F = null; RES = []; FN++; $("res").classList.add("hide"); $("q").value = ""; $("q").blur();
   let s = seq(i) || [];
   if (S.filter && s.indexOf(id) < 0) { S.filter = 0; resetSeq(); s = seq(i) || []; rail.update("filter"); }   // only a filter that hides it goes
   go(i, Math.max(0, s.indexOf(id)), "look");
@@ -2405,6 +2412,7 @@ document.addEventListener("keydown", (e) => {
   if (inField) {
     if (e.target.id === "q") {
       if (e.key === "Escape") { e.target.value = ""; search(""); e.target.blur(); }
+      else if (e.key === "/") { e.preventDefault(); e.target.select(); }   // a new search, as anywhere on the page
       else if (e.key === "Enter") enterFound();
       else if (e.key === "ArrowDown" || e.key === "ArrowUp") { moveFound(e.key === "ArrowDown" ? 1 : -1); e.preventDefault(); }
     }
@@ -2585,7 +2593,7 @@ async function sendAsk(route, id, word, key, mine, body, again, choose) {
 const idle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 1500 }) : setTimeout(fn, 60));
 const TIMES = { start: T0 };
 let LEFT;                                              // the word he left ("": the end card; none: a view that kept its number only)
-function leftAt(s, word = LEFT, wi = S.wi) {           // a word's place (`placeKey`) in the list as it is now; gone from it: the number, never past the last word
+function leftAt(s, word, wi) {                         // a word's place (`placeKey`) in the list as it is now; gone from it: the number, never past the last word
   const k = word ? s.findIndex((id) => wordKey(id) === word) : -1;
   return k >= 0 ? k : word === "" ? s.length : Math.max(0, Math.min(wi, s.length - 1));
 }
@@ -2696,7 +2704,7 @@ async function start() {
   TIMES.shell = performance.now();
   if (S.ep >= 0) { await loadEp(S.ep); if (S.filter) await loadEp(S.ep); }
   const s = S.ep >= 0 ? seq(S.ep) : [];
-  if (s) S.wi = leftAt(s);
+  if (s) S.wi = leftAt(s, LEFT, S.wi);
   drawWord(); if (S.list) toWord(true); rail.update("all");
   TIMES.firstWord = performance.now();
   requestAnimationFrame(() => setTimeout(afterFirstWord, 0));

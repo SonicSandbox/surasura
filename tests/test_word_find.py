@@ -147,6 +147,15 @@ def test_what_the_page_cant_have_sent_is_refused(opened):
         assert _post(opened, "find/lines", lang="ja", key=key, w="本")["kind"] == "refused", key
 
 
+def test_the_word_is_lit_where_the_page_counts_it(opened):
+    # 𠮷 is one character here and two in the page: the light would fall a character early
+    line = "𠮷野家で朝ごはんを食べた。"
+    _library("ja", files={"第1話.txt": [line]})
+    got = _post(opened, "find/lines", lang="ja", key=_post(opened, "find/words", lang="ja", q="食べる")["words"][0]["key"],
+                w="食べる")["lines"][0]
+    assert line.encode("utf-16-le")[2 * got["a"]:2 * got["b"]].decode("utf-16-le").startswith("食べ"), got
+
+
 def test_the_lines_are_the_one_pickers(opened, monkeypatch):
     # PRIOR ART: no second ranking or search of sentences — Spoilers, the length range and the order are `choose`'s
     from app.connect import sentences

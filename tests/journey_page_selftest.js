@@ -1955,6 +1955,7 @@
       const cut = (() => { for (let n = 6; n <= ln.length; n++) for (let a = 0; a + n <= ln.length; a++) { const t = ln.slice(a, a + n); if (!J.SIDX.some((c) => c.some((x) => x.includes(t.toLowerCase())))) return t; } return ln; })();
       await J.search(cut);
       ok("a text from a sentence on the page finds that sentence", $$(".res .rs").some((r) => r.textContent.includes(cut.slice(0, 4))) && $(".res .rs mark") && $(".res .rs mark").textContent === cut, cut);
+      ok("signs a pattern gives a meaning to are only text", (() => { try { return "a-b\uff0d（.*+?^$|[]{}/\\)".split("").every((c) => Array.isArray(J.findLines(c))); } catch (e) { return false; } })());
       if (H.lang === "ja") { const k = cut.replace(/[\u3041-\u3096]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60)); ok("…in either kana", J.findLines(k).some((x) => x.t.includes(cut)), k); }
       await until(() => $$(".res .rg").length > 1);
       await J.search(w[0]);
@@ -1971,7 +1972,7 @@
       ok("a known word opens its sentences, the word lit in each", $$("#find-sheet .fl1").length === KL.length && $("#find-sheet mark").textContent === KL[0].t.slice(KL[0].a, KL[0].b) && /✓ Known/.test($("#find-sheet h3").textContent));
       ok("…the place in the journey undisturbed", at() === home && !J.S.back);
       key("Escape"); await settle();
-      ok("…and Esc is back in the search, its results still there", !$("#find-sheet") && qe === document.activeElement && !$("#res").classList.contains("hide") && at() === home);
+      ok("…and Esc is back in the search, its results still there", qe.selectionEnd - qe.selectionStart === qe.value.length && !$("#find-sheet") && qe === document.activeElement && !$("#res").classList.contains("hide") && at() === home);
       window.__J_DOOR_HOOK = async (route) => route === "find/words" ? { ok: true, words: [KW], total: 1 } : route === "find/lines" ? { ok: true, key: KW.key, w: KW.w, known: true, lines: [] } : null;
       qe.value = "ゟゟ"; await J.search("ゟゟ"); await until(() => J.FOUND().RES.length);
       ok("a known word alone is found though the page holds nothing", heads().join() === "✓ Words you know");
@@ -1981,6 +1982,12 @@
       window.__J_DOOR_HOOK = async (route) => route.startsWith("find/") ? { ok: false, offline: true, why: "closed" } : null;
       await J.search(w[0]); await until(() => $(".res .rf"));
       ok("Surasura closed since: the page's own results stay, and it says what needs it open", $$(".res .ri").length > 0 && /with Surasura open/.test($(".res .rf").textContent));
+      // nothing on the page: it says so only once Surasura has answered too; `/` in the box starts over
+      const said = () => $("#res").textContent;
+      window.__J_DOOR_HOOK = async (route) => { if (!route.startsWith("find/")) return null; await wait(80); return route === "find/words" ? { ok: true, words: [], total: 0 } : { ok: true, key: ["ゟゟ", ""], w: "ゟゟ", known: false, lines: [] }; };
+      qe.focus(); qe.value = "ゟゟ"; await J.search("ゟゟ"); const early = said(); await wait(140); const later = said(); await until(() => /Nothing with/.test(said()));
+      ok("nothing on the page: it is still looking till Surasura has answered, then says Nothing", /⧗/.test(early) && !/Nothing/.test(early + later) && /Nothing with/.test(said()), [early, later, said()].join(" | "));
+      onQ("/"); ok("/ in the box: the next search types over the last", qe.selectionStart === 0 && qe.selectionEnd === qe.value.length && qe.value === "ゟゟ");
       // typing: one search once it rests; an older answer never over a newer search
       door((q) => q === w[0] ? 400 : 0);
       const n0 = asked("find/words").length;
@@ -2054,8 +2061,8 @@
       }
       // a sentence's row: its word, that sentence lit to look at (never chosen for its card: ASK-MOVE-2)
       await goWord(E, 1);
-      const L = J.findLines(cut)[0]; await J.search(cut); $(".res .rs").click(); await until(() => J.curWordId() === L.id);
-      ok("a sentence goes to its word with that sentence lit", J.curWordId() === L.id && !asked("line/choose").length && $("#stage .ln.sel .tx") && $("#stage .ln.sel .tx").textContent === L.t, L.t);
+      const L = J.findLines(cut)[0], n2 = asked("line/choose").length; await J.search(cut); $(".res .rs").click(); await until(() => J.curWordId() === L.id);
+      ok("a sentence goes to its word with that sentence lit", J.curWordId() === L.id && asked("line/choose").length === n2 && $("#stage .ln.sel .tx") && $("#stage .ln.sel .tx").textContent === L.t, L.t);
       if (J.S.back) { key("Backspace"); await settle(8); }
       // List: the jump shows the word's card, and the ↩ its own
       await goWord(E, 0); J.toggleList(); await settle();

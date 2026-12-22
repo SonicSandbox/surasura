@@ -59,10 +59,13 @@ def test_the_way_back_is_the_word_whatever_was_done_to_the_list_since(p):  # noq
       J.setOrder("meet"); J.go(a, J.seq(a).length); await J.jumpTo(out); __k("Backspace"); await __w(60); r.end = [J.S.ep === a, __at().end, chip()];
       // ⌫ after an episode turned, the filter pressed there: his word, as he had it
       J.go(a, 4); __k("PageDown"); await __w(30); J.setFilter(1); __k("Backspace"); await __w(60); r.plain = [J.S.ep === a, __at().word, J.S.filter, J.S.back == null];
+      // left on an episode the filter shows none of, then the filter off elsewhere: that episode, never the word this page opened on
+      const none = (() => { for (const f of [1, 2, 3]) { J.setFilter(f); for (let i = 0; i < J.page.count(); i++) if (i !== J.S.ep && J.page.ep(i).new > 2 && !J.seq(i).length) return i; } return -1; })();
+      J.go(none, 0); await J.jumpTo(out); __k("Backspace"); await __w(60); r.none = [none >= 0, J.S.ep === none, J.S.wi]; J.setFilter(0);
       // walked back onto it by ↑ and ↓: the ↩ is gone; beside it, it stays
       J.go(a, 4); await J.jumpTo(J.seq(a)[2]); r.foot = [chip()]; __k("ArrowDown"); r.foot.push(chip()); __k("ArrowDown"); r.foot.push(chip()); return r;""")
     assert got["order"] == [got["w"], False] and got["end"] == [True, True, False], got
-    assert got["plain"] == [True, got["w"], 0, True] and got["foot"] == [True, True, False], got
+    assert got["plain"] == [True, got["w"], 0, True] and got["none"] == [True, True, 0] and got["foot"] == [True, True, False], got
 
 
 def test_the_way_back_survives_a_new_generate_and_a_word_gone_from_it(p):  # noqa: F811

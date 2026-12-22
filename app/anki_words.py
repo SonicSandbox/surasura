@@ -319,22 +319,6 @@ def practise(language, source, limit, settings):
     return out
 
 
-def named(language, wanted, settings):
-    """[(word, note id)] for each of `wanted` that is a card in the chosen decks, studied or not (a new card too), in
-    the order given; a word with no card there is left out. One search for every word (in any field; the word field
-    then decides, as `words` reads it), then the found notes' words. Raises NoDecks or AnkiError."""
-    url, decks, fields = _scope(settings, language)
-    if not anki_sync._clean_decks(decks):
-        raise NoDecks("no Anki deck chosen")
-    wanted = [str(w) for w in wanted]
-    if not wanted:
-        return []
-    terms = " OR ".join(f'"{anki_connect.escape_query(w)}"' for w in wanted)
-    ids = anki_connect.find_notes(url or anki_connect.DEFAULT_URL, f"{_terms(decks)} ({terms})")
-    have = dict(words(url, ids, fields, language, len(ids))) if ids else {}
-    return [(w, have[w]) for w in wanted if w in have]
-
-
 def word_states(language, settings, url=None):
     """{word: Standing} of every studied note in the known sync's decks (a word's first note, its leech / lapses /
     hardness the worst of its notes, young if any is, mature only if every one is) — for the word hover. Reads every

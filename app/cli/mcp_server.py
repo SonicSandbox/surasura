@@ -174,11 +174,6 @@ ERRORS = (
 # `latest` was the journey's name here before: a saved round or a habit may still say it. And from Anki (Piyo-AK,
 # 2026-11-14): the cards the learner struggles with, those learned today, those known well (app/anki_words.py's table).
 SOURCES = ("soon", "top", "mix") + tuple(ANKI_SOURCES)
-# A round on words named by `word_list` (a day's new cards for the phone's packs): kept with this source
-LIST_SOURCE = "list"
-WORD_LIST = ("The round's own words, 1 to 20, in the round's language, in the order to practise them: each a card in the "
-             "learner's chosen Anki decks, studied or not (a day's new cards). In place of source, words, upcoming, "
-             "title and batch; not with again, review or passage. A word Anki doesn't have is refused by name.")
 OLD_SOURCES = {"latest": "soon"}
 SOURCE_CHOICES = ("soon (the next words on their journey: what they watch or read next), top (their list's top words, "
                   "the most used in their library), mix (the two in turn), "
@@ -345,43 +340,15 @@ def anki_words(state, language, source, limit, order=None):
     return _library_lines(state, language, found, limit)
 
 
-def _word_list(word_list):
-    """`word_list` as the round's words: each a non-empty string, each once, 1 to 20 of them; else a ToolError."""
-    from mcp.server.mcpserver.exceptions import ToolError
-    listed = []
-    for w in word_list if isinstance(word_list, (list, tuple)) else [word_list]:
-        w = str(w or "").strip()
-        if w and w not in listed:
-            listed.append(w)
-    if not 1 <= len(listed) <= 20:
-        raise ToolError("`word_list` is the round's words: 1 to 20 of them, each a word in the round's language.")
-    return listed
-
-
-def anki_named(state, language, listed):
-    """The listed words as round words, in their order, each with its lines from the learner's library
-    (`_library_lines`): each must be a card in the learner's chosen Anki decks, studied or not (a day's new cards); a
-    word that isn't is refused by name. Anki's failures as `_anki_found` says them."""
-    from mcp.server.mcpserver.exceptions import ToolError
-    found = _anki_found(language, LIST_SOURCE, listed)
-    have = {word for word, _note in found}
-    missing = [w for w in listed if w not in have]
-    if missing:
-        raise ToolError(f"Not in your words or Anki: {', '.join(missing)}. Each word of word_list must be a card in the "
-                        f"learner's chosen Anki decks, written as the card writes it.")
-    return _library_lines(state, language, [{"word": word, "note": note} for word, note in found], len(found))
-
-
 def _anki_found(language, source, most):
     """`source`'s first `most` cards from Anki (`anki_words.practise`), or Anki's failures as `anki_words` says them."""
     from mcp.server.mcpserver.exceptions import ToolError
     from app import anki_connect
     from app import anki_words as aw
     from app.cli import verbs
-    what = ANKI_SOURCES[source]["what"] if source in ANKI_SOURCES else "the words of the list"
+    what = ANKI_SOURCES[source]["what"]
     try:
-        found = (aw.named(language, most, verbs.settings()) if source == LIST_SOURCE
-                 else aw.practise(language, source, most, verbs.settings()))
+        found = aw.practise(language, source, most, verbs.settings())
     except aw.NoDecks:
         raise ToolError(f"Surasura reads no Anki decks for this language yet, so it can't see {what}: the learner "
                         f"chooses them in Surasura (Settings → Known words); for now, {INSTEAD}.") from None
@@ -795,20 +762,13 @@ def fresh(language, n, keep=True):
 
 
 def practice_start(state, words=5, role="friend", kind="chat", source="soon", language=None, again=None,
-                   upcoming=0, title="", batch=1, word_list=None):
+                   upcoming=0, title="", batch=1):
     """The round's brief (the tool and the prompt's target). `again`: a saved round's id — its role, kind, source and
     words exactly as they were, and what it kept read back first (`upcoming`, `title` and `batch` ignored). With
     source struggling, `upcoming` (the next N episodes or parts) and / or `title` (a show, a season, one episode) keep
-    the cards that come up there, in the order they come up (`coming_up`); `batch` gives the next words. `word_list`:
-    the round's words themselves (WORD_LIST), in place of `source`, `words`, `upcoming`, `title` and `batch`."""
+    the cards that come up there, in the order they come up (`coming_up`); `batch` gives the next words."""
     from mcp.server.mcpserver.exceptions import ToolError
     from app import practice_rounds
-    listed = None
-    if word_list is not None:
-        if again:
-            raise ToolError("Leave `again` out with `word_list`: a round done again takes its own words.")
-        listed = _word_list(word_list)
-        source, upcoming, title, batch = LIST_SOURCE, 0, "", 1
     lang = state.language(language)
     try:
         keep = state.keep_rounds()
@@ -834,11 +794,7 @@ def practice_start(state, words=5, role="friend", kind="chat", source="soon", la
         raise ToolError(f"No role {role!r}. Pick one of: {', '.join(ROLES)}.")
     if kind not in KINDS:
         raise ToolError(f"No kind {kind!r}. Pick one of: {', '.join(KINDS)}.")
-    if listed is not None and kind in (REVIEW, PASSAGE):
-        raise ToolError(f"A {kind} round picks its own lines: leave word_list out.")
-    if source == LIST_SOURCE and (listed is not None or saved is not None):
-        pass                                            # a list's words, given now or kept with the round
-    elif source not in SOURCES:
+    if source not in SOURCES:
         raise ToolError(f"No source {source!r}. Pick one of: {SOURCE_CHOICES}.")
     try:
         words = max(1, min(20, int(words)))
@@ -855,13 +811,11 @@ def practice_start(state, words=5, role="friend", kind="chat", source="soon", la
         if why:
             raise ToolError(f"A dictation needs Surasura's voices: {why} Pick another kind meanwhile. With a voice "
                             f"tool of your own, a reading round read aloud counts as listening (its rules say how).")
-        if source != PRODUCE_SOURCE and saved is None and listed is None:
+        if source != PRODUCE_SOURCE and saved is None:
             raise ToolError(f"A dictation reads only words the learner knows (Surasura voices only such lines): leave "
                             f"source out, or use source {PRODUCE_SOURCE}.")
     filtered = None
-    if listed is not None:
-        words = len(listed)
-    elif saved is None:
+    if saved is None:
         if kind == PRODUCE and batch not in (None, "", 1):
             raise ToolError("A produce round picks its own words each time: leave batch out.")
         if (upcoming or title or batch not in (None, "", 1)) and source != "struggling":
@@ -873,9 +827,6 @@ def practice_start(state, words=5, role="friend", kind="chat", source="soon", la
     checker = state.checker(lang)
     if saved is not None:
         targets = practice_rounds.words(saved)[:words]
-    elif listed is not None:
-        targets = anki_named(state, lang, listed)
-        words = len(targets)
     elif filtered:
         files, kept, about, batches, coming_note = coming_up(state, lang, words, upcoming, title)
         if not kept:                                    # no struggling card at all (some, none here: coming_up's)
@@ -2450,10 +2401,9 @@ def build(state=None, warm=True, serving=False, calls=None):
                                 language: str = "", again: str = "",
                                 upcoming: Annotated[int, Field(description=COMING_UP_ON["upcoming"])] = 0,
                                 title: Annotated[str, Field(description=COMING_UP_ON["title"])] = "",
-                                batch: Annotated[int, Field(description=COMING_UP_ON["batch"])] = 1,
-                                word_list: Annotated[Optional[List[str]], Field(description=WORD_LIST)] = None) -> dict:
+                                batch: Annotated[int, Field(description=COMING_UP_ON["batch"])] = 1) -> dict:
         return _answered(practice_start, state, words, role, kind, source, language or None, again or None,
-                         upcoming, title, batch, word_list)
+                         upcoming, title, batch)
 
     @server.tool(annotations=reads)
     def surasura_check_text(text: str, mode: str = "chat", language: str = "", targets: Optional[List[str]] = None,

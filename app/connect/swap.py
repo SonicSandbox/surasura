@@ -1610,16 +1610,16 @@ def _finish(ledger, language, row, out, state_of=None, anki=None):
         _queue_drop(language, row["ref"], why)
         out["dropped"] += 1
         return
-    with ledger.transaction():
-        if _take_line(ledger, row["id"]):   # ASK-MOVE: no card, and a newer line pressed: that one next
-            return
     # no card cut from that episode (its lines were the old card's, sung, unsure; the job failed or was dropped):
     # another episode next look — after TRIES of them, the ask waits
     tried = (json.loads(row["tried"]) if row.get("tried") else []) + [row["item_id"]]
     state = WAITS if len(tried) >= TRIES else ASKED
-    _set(ledger, row["id"], state=state, why=_tried_why(ledger, language, row, tried) if state == WAITS else None,
-         tried=json.dumps(tried),
-         job_id=None, tried_at=time.time() if state == WAITS else None)
+    why = _tried_why(ledger, language, row, tried) if state == WAITS else None
+    with ledger.transaction():
+        if _take_line(ledger, row["id"]):   # ASK-MOVE: a newer line pressed: that one next, none of the old one's tries
+            return                          # (in the write that counts them: a press comes before it or after it)
+        _update(ledger.conn, row["id"], state=state, why=why, tried=json.dumps(tried), job_id=None,
+                tried_at=time.time() if state == WAITS else None)
     out["waits"] += int(state == WAITS)
 
 

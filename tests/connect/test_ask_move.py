@@ -201,6 +201,30 @@ def test_a_job_that_makes_no_card_goes_on_with_the_newer_line_not_another_try_of
 
 
 @LANGS
+def test_a_press_as_the_old_lines_try_is_counted_is_never_lost_and_starts_with_no_tries(ledger, lang, monkeypatch):
+    # why: no card came, so Connect counts the try: a line pressed between its look and that write was left behind
+    word, _old, other = CASES[lang]
+    item = _library(lang)
+    first, second = _line(lang, item, other)[0], _third(lang, item)[0]
+    a = _press("card/make", lang, word, first)
+    _look(ledger, lang)
+    ledger.set_state(_row(ledger, a["id"])["job_id"], "failed", reason="x")
+    real, pressed = swap._set, []
+
+    def write(ledger_, swap_id, **values):
+        if values.get("tried") and not pressed:
+            pressed.append(_press("card/make", lang, word, second))
+        real(ledger_, swap_id, **values)
+    monkeypatch.setattr(swap, "_set", write)
+    swap._finish(ledger, lang, _row(ledger, a["id"]), {"made": 0, "dropped": 0, "waits": 0})
+    if not pressed:
+        _press("card/make", lang, word, second)                     # (one write now: the press comes after it)
+    row = _row(ledger, a["id"])
+    assert (row["state"], row["line_id"], row["next_line"]) == (swap.ASKED, second, None)
+    assert (row["tried"], row["why"], row["job_id"]) == (None, None, None)
+
+
+@LANGS
 def test_an_ask_no_line_could_make_starts_again_from_the_line_pressed(ledger, lang):
     word, _old, other = CASES[lang]
     item = _library(lang)

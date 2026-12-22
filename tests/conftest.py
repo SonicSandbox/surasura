@@ -611,6 +611,49 @@ def pytest_runtest_logreport(report):
         _PROF["outcome"].setdefault(report.nodeid, "skipped")
 
 
+def damaged_databases(folder):
+    """What SQLite says of every database under `folder`, read from copies: its size and header beside its -wal and -shm,
+    `integrity_check`, the threads alive -> text. For a test that met "malformed" (tests/FLAKES.md, the store file read
+    as malformed once on GitHub): the file is gone with its runner, so the failure itself has to say whether the
+    database was damaged or one read of it was."""
+    import sqlite3
+    import tempfile
+    said = [f"threads: {sorted(t.name for t in threading.enumerate())}", f"sqlite {sqlite3.sqlite_version}"]
+    for where, _folders, names in os.walk(folder):
+        for name in sorted(n for n in names if n.endswith((".db", ".sqlite"))):
+            path = os.path.join(where, name)
+            try:
+                sizes = {s or "db": os.path.getsize(path + s) for s in ("", "-wal", "-shm") if os.path.exists(path + s)}
+                with tempfile.TemporaryDirectory() as aside:
+                    copy = os.path.join(aside, "copy.db")
+                    for suffix in ("", "-wal"):
+                        if os.path.exists(path + suffix):
+                            shutil.copyfile(path + suffix, copy + suffix)
+                    with open(copy, "rb") as f:
+                        header = f.read(100).hex()
+                    conn = sqlite3.connect(copy)
+                    try:
+                        check = [r[0] for r in conn.execute("PRAGMA integrity_check(20)")]
+                    except sqlite3.DatabaseError as e:
+                        check = repr(e)
+                    finally:
+                        conn.close()
+                said.append(f"{path}\n  {sizes}\n  header {header}\n  integrity_check {check}")
+            except OSError as e:
+                said.append(f"{path}: {e!r}")
+    return "\n".join(said)
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    """A failure on a malformed database says what its files were (`damaged_databases`), before the test's folder goes."""
+    outcome = yield
+    report = outcome.get_result()
+    root = os.environ.get("SURASURA_TEST_ROOT")
+    if report.failed and root and call.excinfo is not None and "disk image is malformed" in str(call.excinfo.value):
+        report.sections.append(("the databases of a malformed read", damaged_databases(root)))
+
+
 def _say_now(report):
     """(GitHub only.) A failed report printed as it happens, not only in pytest's closing summary: a shard whose
     process dies a moment later (twice after test_settings_store's teardown ERROR, flakes-2026-11-05 #5) never reaches

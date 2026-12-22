@@ -292,7 +292,8 @@ def test_a_query_finds_a_word_by_any_part_of_its_spellings_readings_or_forms(pro
     spelling, reading, kana and Forms joined) — so 食べよ finds 食べる by its Forms, たべ by its reading."""
     with open(os.path.join(project_root, "templates", "journey", "page.html"), encoding="utf-8") as f:
         page = f.read()
-    assert "q = fold(q).trim();" in page and "if (a[j].includes(q))" in page
+    assert 'const raw = String(text || "").normalize("NFKC").trim(), q = fold(raw).trim()' in page
+    assert "if (!a[j].includes(q)) continue;" in page
     assert 'fold([w[0], w[1], w[2], w[3], ...(Array.isArray(w[4]) ? w[4] : [])].join("\\u0001"))' in page
     line = rs_norm("\u0001".join(["食べる", "", "タベル", "", "食べ", "食べよ"]))
     for query in ("食べよ", " たべ ", "ﾀﾍﾞﾙ"):

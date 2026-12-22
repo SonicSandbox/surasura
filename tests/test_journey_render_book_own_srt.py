@@ -192,9 +192,9 @@ def test_the_setting_is_read_from_settings_json_when_the_caller_hands_none(tmp_p
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])
-def test_swap_on_such_a_book_line_finds_it_and_refuses_a_line_never_said(language):
+def test_swap_on_such_a_book_line_finds_it_and_a_line_never_said_too(language):
     """⇄ / *Add now*: the same rule — the line the own subtitle says is the book's line (Connect's job cuts its card
-    from it); one it never says is BOOK_UNSAID (was BOOK_UNLINED for every line: *not lined up*)."""
+    from it); one it never says is asked too (BOOK-LINE: its card is the book's), trusted or not."""
     book = _own(language)
     h.write_settings(target_language=language, connect_enabled=True, connect_trust_timing=True)
     steps = runner.Steps({})
@@ -203,9 +203,9 @@ def test_swap_on_such_a_book_line_finds_it_and_refuses_a_line_never_said(languag
     assert audiobooks.transcript_use(book["rec"]) in (audiobooks.TIMING, None)
     said, unsaid = book["said"][4], book["unsaid"]
     assert swap.book_line(steps, language, part, said) == (part, said)
-    assert swap.book_line(steps, language, part, unsaid) == swap.BOOK_UNSAID
+    assert swap.book_line(steps, language, part, unsaid) == (part, unsaid)
     h.write_settings(target_language=language, connect_enabled=True, connect_trust_timing=False)
-    assert swap.book_line(steps, language, part, said) == swap.BOOK_UNLINED
+    assert swap.book_line(steps, language, part, said) == (part, said)
 
 
 def test_its_own_subtitle_is_played_before_a_finished_sync_as_connect_cuts_from_it_first(tmp_path):

@@ -1203,3 +1203,52 @@ def test_a_run_whose_words_never_stand_together_is_answered_without_listing_the_
     monkeypatch.setattr(token_index.Store, "files", lambda self: pytest.fail("a look for a word that is counted"))
     cat = next((l, r) for _t, ts in _tokenized(["猫が窓の外を見ている。"]) for l, r, _s, _o in ts if l == "猫")
     assert sc.any_said("ja", {cat}, [runs[apart]])
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_word_a_file_says_is_never_answered_as_said_by_none(tmp_path, monkeypatch, lang):
+    """The early answer (`any_said` False: the library isn't searched) is only ever the search's own: no store yet, a
+    store half filled, a file added since the last read, one set aside, one only kept, one gone. Every word of every
+    file, alone and as a run: said wherever the search (`files_holding`) has a file for it, in each of those states."""
+    from app import token_index
+    lines = {"ja": (["この冒険は長かった。", "猫が窓の外を見ている。"], ["静かな夜だ。", "彼は冒険が好きだ。"], ["今日は雨が降っている。"]),
+             "zh": (["晚上我们去夜市吃小吃。"], ["夜市里人很多，很热闹。"], ["他接到电话了。"])}[lang]
+    paths = []
+    for n, some in enumerate(lines, 1):
+        paths.append(str(tmp_path / f"第{n}話.txt"))
+        with open(paths[-1], "w", encoding="utf-8") as f:
+            f.write("\n".join(some) + "\n")
+    monkeypatch.setattr(token_index, "HOLDING_SIEVED_AT", 0)       # (the sieves asked too, however few the files)
+    monkeypatch.setattr(token_index, "HOLDING_CHUNK", 1)
+    tokenize = token_index.make_tokenizer(lang)
+    words = sorted({token_index.split_key(key) for path in paths for key in tokenize(path)["counts"]})
+
+    def said():
+        """How many words the search finds; each answered alike by the early look, as a word and as a run."""
+        found = 0
+        for word in words:
+            has = bool(sc.files_holding(lang, paths, {word}))
+            assert sc.any_said(lang, {word}) or not has, word
+            assert sc.any_said(lang, (), [(word[0],)]) or not sc.files_holding(lang, paths, (), [(word[0],)]), word
+            found += has
+        return found
+
+    def read(files, **more):
+        store = token_index.open_store(lang)
+        try:
+            store.reconcile(files, tokenize, workers=1, data_dir=str(tmp_path), build_signature="one", **more)
+        finally:
+            store.close()
+    assert said() == 0, "no store yet: the search has no file either"
+    read(paths[:1])
+    half = said()
+    assert 0 < half < len(words), "half filled: the files read are found"
+    read(paths[:2])
+    more = said()
+    assert half < more < len(words), "one more file read"
+    read(paths)
+    assert said() == len(words)
+    read(paths[2:], aside=[paths[0]], kept=[paths[1]])
+    assert said() == len(words), "set aside and kept files are searched too"
+    read(paths[2:])
+    said()

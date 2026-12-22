@@ -55,6 +55,7 @@ ROUTES = {
     "settings/set": ("app.services.journey_settings", "door_route"),     # the page's settings (J-SET)
     "swap/queue": ("app.connect.door_routes", "swap_route"),             # Swap, the loop's queue (J-SWAP)
     "card/make": ("app.connect.door_routes", "card_route"),              # Connect, an asked card (J-SWAP)
+    "line/choose": ("app.connect.door_routes", "choose_route"),          # Swap, the sentence a word's card takes (ASK-MOVE-2)
     "clip/cut": ("app.connect.door_routes", "clip_route"),               # Connect's clip (`door.serve_file`)
     "word/audio": ("app.connect.door_routes", "audio_route"),            # a card's word audio, read-only
     "find/words": ("app.services.word_find", "words_route"),             # the search: known words (J-FIND)
@@ -69,6 +70,7 @@ READERS = {
     "flags": ("app.services.flags", "door_state"),
     "settings": ("app.services.journey_settings", "door_state"),
     "swaps": ("app.connect.door_routes", "swaps_state"),
+    "chosen": ("app.connect.door_routes", "chosen_state"),              # the sentences chosen (ASK-MOVE-2)
     "cards": ("app.connect.door_routes", "cards_state"),
     "helps": ("app.journey_render", "helps_door_state"),                # 順's unlocking words (JOURNEY-STUDY-ORDER s2)
 }

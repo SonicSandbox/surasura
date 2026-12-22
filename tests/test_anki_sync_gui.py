@@ -30,7 +30,7 @@ from app import settings_manager
 
 
 def _result(**kw):
-    base = dict(added=0, scanned=0, mode="delta", skipped_by_model={}, fields_by_model={},
+    base = dict(added=0, moved=0, scanned=0, mode="delta", skipped_by_model={}, fields_by_model={},
                 total_known=0, backup=None, error=None)
     base.update(kw)
     return SimpleNamespace(**base)
@@ -237,7 +237,7 @@ class TestAnkiSyncWindow(unittest.TestCase):
         self.assertEqual(self.win.known_var.get(), "4,318")
 
     def test_a_sync_result_updates_the_total_and_tells_the_dashboard(self):
-        result = _result(added=12, scanned=812, total_known=4330)
+        result = _result(added=25, moved=12, scanned=812, total_known=4330)
         self.win.q.put(("__RESULT__", result, {}))
         self.win._drain_once()
         self.assertEqual(self.win.known_var.get(), "4,330")
@@ -252,7 +252,7 @@ class TestAnkiSyncWindow(unittest.TestCase):
         win = self.gui.AnkiSyncGui(_ROOT, app=self.host, language="zh")
         try:
             win.withdraw()
-            result = _result(added=3, scanned=40, total_known=512)
+            result = _result(added=6, moved=3, scanned=40, total_known=512)
             win.q.put(("__RESULT__", result, {}))
             win._drain_once()
             self.host._on_anki_sync_result.assert_called_once_with(result, auto=False, language="zh")
@@ -320,7 +320,7 @@ class TestAnkiSyncWindow(unittest.TestCase):
     def test_sync_now_reads_the_same_decks_backlog_so_the_count_is_current(self):
         """The window's own Sync does what the automatic sync does: the known words, then the new cards
         of the same decks and field (read-only on Anki)."""
-        read = self._run_sync(_result(added=12, scanned=812, total_known=4330))
+        read = self._run_sync(_result(added=25, moved=12, scanned=812, total_known=4330))
         read.assert_called_once_with("ja", "http://127.0.0.1:8765", ["TheBank"], [])
         self.assertEqual(self.win.known_var.get(), "4,330")
         self.assertEqual(self.win.backlog_var.get(), "398 new cards in your backlog")
@@ -332,7 +332,7 @@ class TestAnkiSyncWindow(unittest.TestCase):
 
     def test_a_backlog_read_that_breaks_never_costs_the_sync_its_result(self):
         """The count is a nicety; the +12 words and the dashboard's quiet Generate are not."""
-        result = _result(added=12, scanned=812, total_known=4330)
+        result = _result(added=25, moved=12, scanned=812, total_known=4330)
         self._run_sync(result, backlog={"side_effect": RuntimeError("connection reset")})
         self.assertIn("+12 words", self.win.result_var.get())
         self.host._on_anki_sync_result.assert_called_once_with(result, auto=False, language="ja")

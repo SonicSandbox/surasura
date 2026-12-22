@@ -27,7 +27,17 @@ subtitle comes; `app/tracks.py` first copies out a text track the video carries)
   video is asked again on that date. A run silent for HATO_SILENT_S is stopped (P3); one that fails as a whole (offline,
   a crash) waits OFFLINE_S (P4).
 
-What a row says (`note`): MAKING, NO_SPEECH, UNREADABLE, QUEUED (handed to hato, its search not started: Mado-FU2),
+**The finders' round** (SUBS-ASK; what *Needs you*'s card and the rows both read): a video taken in with no subtitle is
+looked at by up to three finders in turn — the look inside it (`tracks.fill`), hato's run (`find`), its folder's next
+look (which takes in what hato wrote). While a round is open (`open_round`: the looks, `services.source_looks`, before
+each scan) every waiting video not `settled` yet says CHECKING (hato's own words once it is handed over), whatever a
+finder already said of it, and nothing asks about it; the looks end the round (`settle`) once no finder is queued or
+running, and only then the card asks, once, for what is still missing. Settled videos are kept in the state file, so
+a restart in the middle goes on looking (`STARTING_S`: until this window's looks open their own round). A finder that
+is off, not installed, paused or failed answers at once and the round ends without it; one stuck (no sign of life for
+STUCK_S, `overdue`) is not waited for.
+
+What a row says (`note`): CHECKING, MAKING, NO_SPEECH, UNREADABLE, QUEUED (handed to hato, its search not started: Mado-FU2),
 LOOKING, NOT_FOUND (with hato's date), MADE (a row filled from the audio) — kept in `state_path(language)` (local data, beside Connect's ledger), read again only when that file
 changed (S19); the rows whose words changed are drawn again (`Store.refeed`), only those.
 
@@ -35,6 +45,7 @@ Standard library only; no Qt, no Tk. Every call blocks: run it on a worker. Neve
 only Anki Miner's run folder and its own models.
 """
 import hashlib
+import itertools
 import json
 import logging
 import os
@@ -75,8 +86,16 @@ JOB_KIND = "transcribe"             # the job registry's kind (`services.jobs.RE
 MAKING, NO_SPEECH, UNREADABLE, LOOKING, NOT_FOUND, MADE = ("making", "no-speech", "unreadable", "looking",
                                                            "not-found", "made")
 QUEUED = "queued"                   # Mado-FU2 (Sonic 2026-11-13): handed to hato, waiting its turn — *Next in line…*
+CHECKING = "checking"               # SUBS-ASK: a finder still has its turn (worked out by `note`, never in the file)
 WAITING_NOTES = (MAKING, NO_SPEECH, UNREADABLE, QUEUED, LOOKING, NOT_FOUND)     # said on a waiting row
 DONE_NOTES = (NO_SPEECH, UNREADABLE)  # a video made no subtitle from: not offered again until it changes
+
+STUCK_S = 15 * 60.0                 # PROVISIONAL: a round with no sign of life this long is ended (> HATO_SILENT_S)
+STARTING_S = 2 * 60.0               # a library just shown: its videos not settled wait this long for its looks
+_ROUNDS = {}                        # `_where`'s key -> {"n": its number, "beat": the last sign of life, "done": {rel}}
+_NUMBERS = itertools.count(1)       # a round's number, never used twice (a library closed and opened again: another's)
+_ROUNDED = set()                    # the libraries this process opened a round for (until their looks close)
+_ASKED = {}                         # a library whose looks aren't open yet -> when its rows were first asked about
 
 _make_lock = threading.Lock()       # one `make` at a time in a process
 _find_lock = threading.Lock()       # one hato run at a time in a process (hato holds its own lock too: `--wait`)
@@ -102,6 +121,100 @@ def _load(language, store_id):
     except (OSError, ValueError):
         pass
     return {"version": STATE_VERSION, "store": store_id, "notes": {}, "hato": {}, "offline_until": 0}
+
+
+# --- the finders' round (SUBS-ASK) --------------------------------------------------------------------------------- #
+def open_round(language):
+    """The looks are about to take videos in (or just opened): the ones not settled are being looked for. An open
+    round goes on, under a new number -> the number (`settle` ends only the round it was asked about)."""
+    key = _where(language)[0]
+    with _state_lock:
+        _ROUNDED.add(key)
+        _ASKED.pop(key, None)
+        held = _ROUNDS.setdefault(key, {"n": 0, "done": set()})
+        held["n"] = next(_NUMBERS)
+        held["beat"] = time.monotonic()
+        return held["n"]
+
+
+def beat(language):
+    """A finder's sign of life (a video looked inside, a line of hato's own search): the round isn't stuck."""
+    held = _ROUNDS.get(_where(language)[0])
+    if held is not None:
+        held["beat"] = time.monotonic()
+
+
+def round_number(language):
+    """The open round's number, or None."""
+    held = _ROUNDS.get(_where(language)[0])
+    return held["n"] if held is not None else None
+
+
+def overdue(language):
+    """Is a round open that gave no sign of life for STUCK_S (a finder hung, or waiting behind another program)?"""
+    held = _ROUNDS.get(_where(language)[0])
+    return held is not None and time.monotonic() - held["beat"] > STUCK_S
+
+
+def drop_round(language):
+    """The looks close (the window, or another library): the round goes, nothing is settled — the next start goes on."""
+    key = _where(language)[0]
+    with _state_lock:                               # (`settle` asked meanwhile ends nothing: its round is gone)
+        _ROUNDS.pop(key, None)
+        _ROUNDED.discard(key)
+
+
+def settle(store, language, rels, number=None, stuck=False):
+    """Every finder had its turn for the waiting videos at `rels`: the round `number` ends (one opened meanwhile goes
+    on, or gone with its looks: nothing written) and what is still missing may be asked about. `stuck`: videos still *Next in line* stop
+    saying so (their run may never start). Written only when it moved; the rows that said more are drawn again.
+    -> True when the round ended."""
+    store_id, key = store.meta().get("store_id"), _where(language)[0]
+    with _state_lock:
+        held = _ROUNDS.get(key)
+        if held is None or not stuck and held["n"] != number:
+            return False
+        data = _load(language, store_id)
+        was, now = set(data.get("settled") or ()), set(rels)
+        moved = (now - was) | held["done"]
+        queued = {r for r, v in data["notes"].items() if r in now and v[0] == QUEUED} if stuck else set()
+        if now != was or "settled" not in data or queued:
+            data["settled"] = sorted(now)
+            data["notes"] = {r: v for r, v in data["notes"].items() if r not in queued}
+            _save(language, data)
+        _keep_notes(language, data["notes"], data["settled"])
+        _ROUNDS.pop(key, None)
+    if moved | queued:
+        _redraw(store, moved | queued)
+    return True
+
+
+def look_again(store, language):
+    """The learner just said yes to hato: every waiting video is looked for again from now (the looks' next round)."""
+    store_id = store.meta().get("store_id")
+    open_round(language)
+    with _state_lock:
+        data = _load(language, store_id)
+        was, data["settled"] = data.get("settled") or [], []
+        _save(language, data)
+        _keep_notes(language, data["notes"], [])
+    if was:
+        _redraw(store, was)
+
+
+def _being_looked_for(rel, langs):
+    """(a finder may still settle the waiting video at `rel`, every finder had a turn for it before, hato is done with
+    it in this round)."""
+    known = [(key, _held(lang), _ROUNDS.get(key)) for lang in langs for key in (_where(lang)[0],)]
+    if any(rel in held["settled"] for _k, held, _r in known):
+        return False, True, any(rel in going["done"] for _k, _h, going in known if going is not None)
+    for key, held, going in known:
+        if going is not None:
+            return True, False, rel in going["done"]
+        now = time.monotonic()
+        if held["rounds"] and key not in _ROUNDED and now - _ASKED.setdefault(key, now) < STARTING_S:
+            return True, False, False
+    return False, False, False
 
 
 def _save(language, data):
@@ -147,8 +260,10 @@ def _change(store, language, notes=None, drop_if=None, hato=None, offline_until=
         if offline_until is not None:
             data["offline_until"] = offline_until
         if json.dumps(data, sort_keys=True) != before:
+            if _where(language)[0] in _ROUNDS:          # SUBS-ASK: a quit in the first round ever: the next start knows
+                data.setdefault("settled", [])
             _save(language, data)
-        _keep_notes(language, data["notes"])
+        _keep_notes(language, data["notes"], data.get("settled"))
     moved = {rel for rel in set(said) | set(data["notes"]) if said.get(rel) != data["notes"].get(rel)}
     if moved:
         _redraw(store, moved)
@@ -170,6 +285,7 @@ def _live(v):
 
 TRANSIENT = (MAKING, QUEUED, LOOKING)
 HATO_NOTES = (QUEUED, LOOKING)          # a hato run's own: only the run drops them (never `tidy`)
+FINDING = (CHECKING,) + HATO_NOTES      # a finder still has its turn: nothing asks about the video (SUBS-ASK)
 NOTES_FRESH_S = 1.0     # `note`: the file looked at again at most this often (this process's writes are seen at once)
 
 
@@ -188,14 +304,33 @@ def _redraw(store, rels):
         log.info("The rows of the videos without subtitles are drawn again at their next change: %r", e)
 
 
-def note(rel_path, language=None):
+def note(rel_path, language=None, waiting=False):
     """What a row says of its video's subtitle (MAKING, NO_SPEECH, UNREADABLE, LOOKING, MADE, or (NOT_FOUND, date)),
     else None. `rel_path`: the item's as the store holds it; `language` None: either library's (two libraries' items
     never share a place). A dict look: the file is looked at again at most every NOTES_FRESH_S and read only once it
-    changed (S19; this process's own writes are kept as they are written, `_change`); never raises."""
+    changed (S19; this process's own writes are kept as they are written, `_change`); never raises.
+    `waiting` (SUBS-ASK): the row is a video with no subtitle — while a finder still has its turn for it, one of
+    FINDING, or (kind, hato is done with it, every finder had a turn before) when either is so."""
     if not rel_path:
         return None
-    for lang in ([language] if language else ("ja", "zh")):
+    langs = (language,) if language else ("ja", "zh")
+    said = _said(rel_path, langs)
+    if not waiting or said == MAKING or said in DONE_NOTES:
+        return said
+    try:
+        looked_for, again, done = _being_looked_for(rel_path, langs)
+    except Exception:
+        return said
+    if said not in HATO_NOTES:
+        if not looked_for:
+            return said
+        said = CHECKING
+    return (said, done, again) if done or again else said
+
+
+def _said(rel_path, langs):
+    """`note` as the state file has it."""
+    for lang in langs:
         got = _notes(lang).get(rel_path)
         if got and _live(got):
             if got[0] != NOT_FOUND:
@@ -217,42 +352,51 @@ def _where(language):
 _PATHS = {}
 
 
-def _keep_notes(language, notes):
+def _keep_notes(language, notes, settled=None):
     key, path = _where(language)
     try:
         st = os.stat(path)
         stamp = (st.st_mtime_ns, st.st_size)
     except (OSError, ValueError):
         stamp = None
-    _NOTES[key] = {"stamp": stamp, "notes": dict(notes), "at": time.monotonic()}
+    _NOTES[key] = {"stamp": stamp, "notes": dict(notes), "settled": frozenset(settled or ()),
+                   "rounds": settled is not None, "at": time.monotonic()}
 
 
 def _notes(language):
     try:
-        key, path = _where(language)
+        return _held(language)["notes"]
     except Exception:
         return {}
+
+
+def _held(language):
+    """The state file as last read: {"notes", "settled": the videos every finder had a turn for, "rounds": a round
+    ended here once (a file from before SUBS-ASK: False)}."""
+    key, path = _where(language)
     held = _NOTES.get(key)
     if held is not None and time.monotonic() - held["at"] < NOTES_FRESH_S:
-        return held["notes"]
+        return held
     try:
         st = os.stat(path)
         stamp = (st.st_mtime_ns, st.st_size)
     except (OSError, ValueError):
         stamp = None
     if held is None or held["stamp"] != stamp:
-        notes = {}
+        data = {}
         if stamp is not None:
             try:
                 with open(path, encoding="utf-8") as f:
                     data = json.load(f)
-                notes = data.get("notes") if isinstance(data, dict) and isinstance(data.get("notes"), dict) else {}
             except (OSError, ValueError):
-                notes = {}
-        held = {"stamp": stamp, "notes": notes}
+                data = {}
+        data = data if isinstance(data, dict) else {}
+        settled = data.get("settled") if isinstance(data.get("settled"), list) else None
+        held = {"stamp": stamp, "notes": data.get("notes") if isinstance(data.get("notes"), dict) else {},
+                "settled": frozenset(settled or ()), "rounds": settled is not None}
     held["at"] = time.monotonic()
     _NOTES[key] = held
-    return held["notes"]
+    return held
 
 
 def tidy(store, language, away=()):
@@ -859,6 +1003,21 @@ def _searching(lines, start):
     return False
 
 
+def _done_with(lines, by_video):
+    """SUBS-ASK: the videos of `by_video` hato's live lines say it is done with (`"phase": "result"`) -> {rel}."""
+    out = set()
+    for line in lines:
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(obj, dict) and obj.get("type") == "progress" and obj.get("phase") == "result":
+            v = by_video.get(os.path.normcase(os.path.abspath(str(obj.get("video") or ""))))
+            if v is not None:
+                out.add(v.rel)
+    return out
+
+
 def _hato_run(store, language, cli, folder, batch, run_dir, stop, now, out, popen):
     """One hato run over `batch` (its list file: Windows' command-line limit, hato's A33) -> True when it answered
     (whatever it found); False when it failed as a whole (no video line: offline, a crash, a hang past HATO_SILENT_S)."""
@@ -877,9 +1036,19 @@ def _hato_run(store, language, cli, folder, batch, run_dir, stop, now, out, pope
     lines, heard = [], [time.monotonic()]
     reader = threading.Thread(target=_read_lines, args=(proc.stdout, lines, heard), daemon=True)
     reader.start()
-    seen, searching = 0, False
+    seen, told, searching = 0, 0, False
     while reader.is_alive():
         reader.join(0.5)
+        fresh = lines[told:]                # SUBS-ASK: each video it is done with counts on its row (*3/12*)
+        told += len(fresh)
+        held = _ROUNDS.get(_where(language)[0])
+        if fresh and held is not None:
+            if searching or _searching(fresh, 0):    # (its wait for another hato run is no sign of life)
+                beat(language)
+            done = _done_with(fresh, by_video) - held["done"]
+            if done:
+                held["done"] = held["done"] | done
+                _redraw(store, done)
         if not searching:                   # Mado-FU2: *Next in line* → *Looking* once hato's own search begins
             n = len(lines)
             searching, seen = _searching(lines[:n], seen), n

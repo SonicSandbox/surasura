@@ -1165,9 +1165,10 @@ class NeedsYou(QObject):
         miner, self._miner = self._miner, self._miner_now()
         if old is not None and old.mode == view.mode and old.loading == view.loading and miner == self._miner and \
                 getattr(old, "mine_line", None) == getattr(view, "mine_line", None):    # (ONB-4: a line moved)
-            if _same(old.rows, view.rows):
+            beside = _waits_moved(old, view)         # SUBS-ASK: the no-subtitles card reads the other tabs' rows too
+            if not beside and _same(old.rows, view.rows):
                 return                               # another tab's change: these entries can't have moved
-            if not self._running and _reads_same(old.rows, view.rows) and self._in_order(view.rows):
+            if not beside and not self._running and _reads_same(old.rows, view.rows) and self._in_order(view.rows):
                 return                               # C1: a reorder (a move's four views) — nothing they read moved
         self.refresh()
 
@@ -2341,10 +2342,10 @@ class NeedsYou(QObject):
         return tuple((entry.data or {}).get("keys") or ()) + (entry.key,)
 
     def _do_later(self, entry, _line):
-        self._hide((entry.key,), service.put_off, strings.NEEDS_LATER_ONE, later=True)
+        self._hide(service.own_keys(entry), service.put_off, strings.NEEDS_LATER_ONE, later=True)
 
     def _do_stop_asking(self, entry, _line):
-        self._hide((entry.key,), service.stop_asking, strings.NEEDS_STOPPED_ONE)
+        self._hide(service.own_keys(entry), service.stop_asking, strings.NEEDS_STOPPED_ONE)
 
     def _do_keep_old(self, entry, _line):
         """A5K-2 *Keep my old library*: the card off for good (*Stop asking*'s write, its toast with Undo)."""
@@ -2609,6 +2610,7 @@ class NeedsYou(QObject):
         def run():
             from app import tools_entry
             from app.services.settings import thaw
+            settings.flush(10.0)                    # SUBS-ASK: hato's run reads the yes from the file
             try:
                 tools_entry.refresh(thaw(read_settings() or {}))
             except Exception as e:
@@ -2621,6 +2623,8 @@ class NeedsYou(QObject):
                                                       circle=strings.PAUSED_CIRCLE["arrivals"]))
             else:
                 self._say(strings.NEEDS_HATO_ON)
+                if hasattr(looks, "looked_for_again"):
+                    looks.looked_for_again()        # SUBS-ASK: its rows say so now, the card waits for its answer
             if looks is not None and hasattr(looks, "asked"):
                 looks.asked(refreshed=True)
             self.refresh()
@@ -3151,6 +3155,8 @@ class NeedsYou(QObject):
         from app.connect import swap
         lang, read_settings = self.language, self.read_settings
         swap_id = (entry.data or {}).get("id")
+        if (entry.data or {}).get("why") == "swapped_why_put_away":     # PRESS-POWER: nothing comes back to reviews
+            undone = strings.NEEDS_SWAP_ROW_UNDONE.format(word=entry.data.get("word") or "")
 
         def done(got):
             got = got or {}
@@ -3420,7 +3426,18 @@ def _reads_same(a, b):
 
 
 def _read(e):
-    return e.id, e.label, e.number, e.rel_path, e.missing
+    return e.id, e.label, e.number, e.rel_path, e.missing, getattr(e, "waiting", False), getattr(e, "subs", None)
+
+
+def _waits_moved(old, view):
+    """Did a waiting video of New arrivals or Finished come, go or say something else? The sections kept whole by the
+    reader's cache are the same objects: nothing of theirs is read; else only the rows that are new or gone."""
+    if getattr(old, "arrivals", None) is getattr(view, "arrivals", None) and \
+            getattr(old, "finished", None) is getattr(view, "finished", None):
+        return False
+    a, b = service._beside_rows(old), service._beside_rows(view)
+    was, now = {id(r) for r in a}, {id(r) for r in b}
+    return service.waits_read(r for r in a if id(r) not in now) != service.waits_read(r for r in b if id(r) not in was)
 
 
 def make_area(parent):

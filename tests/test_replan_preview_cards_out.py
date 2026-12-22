@@ -32,7 +32,8 @@ pytest.importorskip("modules.junban")
 from app import library_store, replan_preview  # noqa: E402
 from modules.junban.tests.test_reposition import _collection, _patched  # noqa: E402
 from tests import plan_file_cases as cases  # noqa: E402
-from tests.test_replan_preview import ACTIONS, DECK, MarkingCollection, _list_words, _settings_file  # noqa: E402
+from tests.test_replan_preview import (ACTIONS, DECK, MarkingCollection, _list_words, _settings,  # noqa: E402
+                                       _settings_file)
 
 OUT_TAG = "Surasura::out"
 REVIEWED = {"ja": "眼鏡", "zh": "眼镜"}
@@ -42,24 +43,17 @@ UNLISTED = {"ja": ["蝸牛", "薔薇", "躑躅"], "zh": ["蜗牛", "玫瑰", "�
 
 
 @pytest.fixture(params=["ja", "zh"])
-def lib(request, tmp_path, monkeypatch):
-    """The RP-2 library for the language, generated, with the host's gate open: (language, root, store)."""
+def lib(request, tmp_path_factory, monkeypatch):
+    """The RP-2 library for the language, generated (`cases.kept_library`), with the host's gate open: (language, root,
+    store)."""
     language = request.param
-    case = f"rp2-{language}"
-    root = str(tmp_path / "lib")
-    env = cases.child_env(root)
-    for name in ("SURASURA_TEST_ROOT", "APPDATA", "LOCALAPPDATA"):
-        monkeypatch.setenv(name, env[name])
     monkeypatch.delenv("SURASURA_NO_ANKI_SYNC", raising=False)
     cases.needs_junban()
-    cases.build(root, case)
-    _settings_file(root, target_language=language, junban_replan_language=language)
     from app import run_args
-    from app.path_utils import ensure_data_setup, get_data_path, get_user_files_path
-    ensure_data_setup(language)
-    with open(os.path.join(root, "settings.json"), encoding="utf-8") as f:
-        settings = json.load(f)
-    cases.generate(root, case, argv=run_args.analyzer_args(settings, language, headless=True)[1:])
+    from app.path_utils import get_data_path, get_user_files_path
+    settings = _settings(language)
+    root = cases.kept_library(tmp_path_factory, f"rp2-{language}", monkeypatch, settings,
+                              run_args.analyzer_args(settings, language, headless=True)[1:])
     store = library_store.open_store(language, get_data_path(language), get_user_files_path(language))
     assert store is not None, "the Generate left no library store"
     yield language, root, store

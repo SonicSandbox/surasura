@@ -509,9 +509,10 @@ def ledger_record():
                 "SELECT job_id, outcome, COUNT(*) FROM outcomes GROUP BY job_id, outcome ORDER BY job_id DESC")]
         except sqlite3.Error:
             pass
+        from app.connect.card_sound import WHYS
         from app.connect.runner import ALONE
         meta = dict(conn.execute("SELECT key, value FROM meta"))
-        out["meta"] = {k: v for k, v in meta.items() if not k.startswith(ALONE)}
+        out["meta"] = {k: v for k, v in meta.items() if not k.startswith((ALONE, WHYS))}  # (WHYS: a card's words, heard)
         out["refused"] = _refused(conn, meta, ALONE)
     finally:
         conn.close()

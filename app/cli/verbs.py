@@ -550,7 +550,8 @@ def known_sync(args):
     window's automatic sync, with its gates (`anki_sync.may_sync`), under the `known-words-<lang>` lock. Connect's
     preview on: its session's sync first, so the phone's reviews are in before what you studied is read (P2.3).
     `added` / `total` count the words Known from Anki marked too (`anki_sync.sync_all`); `known_from_anki.marked` says
-    how many of `added` they were — never to be added to it again."""
+    how many of `added` they were — never to be added to it again. `added` counts the entries written, a card's sentence
+    one of them; `moved` = how far `total` moved, up or down: the number to say."""
     from app import anki_connect, anki_sync
     loaded = settings()
     lang = language(args, loaded)
@@ -559,7 +560,7 @@ def known_sync(args):
     if gate is not None:
         why, words = gate
         if why in ("off", "throttled"):
-            return {"language": lang, "added": 0, "total": anki_sync.count_known(lang),
+            return {"language": lang, "added": 0, "moved": 0, "total": anki_sync.count_known(lang),
                     "backlog": anki_sync.count_backlog(lang), "last_sync": anki_sync.load_state(lang).get("last_sync"),
                     "skipped": words}
         raise CliError("needs-you", words, ask=words)
@@ -584,7 +585,7 @@ def known_sync(args):
                                             full=args.full, progress=contract.emit_progress)
         if result.error:
             raise CliError("failed", result.error)
-    out = {"language": lang, "added": result.added, "total": result.total_known,
+    out = {"language": lang, "added": result.added, "moved": result.moved, "total": result.total_known,
            "backlog": anki_sync.count_backlog(lang), "last_sync": anki_sync.load_state(lang).get("last_sync")}
     if signal is not None:
         out["known_from_anki"] = {"marked": len(signal.get("marked") or ()), "offered": signal.get("offered", 0)}
@@ -1257,6 +1258,14 @@ def _known_test(lang, tokenizer, script):
         except (ValueError, UnicodeDecodeError) as e:
             raise CliError("bad-data", "Your known words (KnownWord.json) can't be read; nothing was changed.",
                            detail=str(e), need="known-words-unreadable") from None
+    return _is_known(lang, script, cached)
+
+
+def _is_known(lang, script, cached):
+    """`_known_test`'s rule over the known words already read (`cached`: (tuples, lemmas))."""
+    from app import analyzer
+    from app.path_utils import get_user_files_path
+    folder = get_user_files_path(lang)
     tuples, lemmas = cached
     ignore = _ignored(lang, script) | analyzer.load_simple_list(os.path.join(folder, "GraduatedList.txt"), script, lang)
     return lambda key: key in tuples or key[0] in lemmas or key[0] in ignore
@@ -1272,6 +1281,70 @@ def _ignored(lang, script):
     for name in ("IgnoreList.txt", "Blacklist.txt"):
         ignore |= analyzer.load_simple_list(os.path.join(folder, name), script, lang)
     return ignore | analyzer.load_ignored_entries(folder, script, lang)
+
+
+def coming_words(lang):
+    """PRESTUDY-MINE: the card keys of the words whose card waits in Anki to be learned — the last sync's backlog (new,
+    not suspended) and what Connect made since it (a note's id is its time)."""
+    from app import anki_sync
+    from app.connect import ledger
+    saved = anki_sync.load_backlog(lang)
+    notes = saved.get("notes") if isinstance(saved.get("notes"), dict) else {}
+    newest = max((int(n) for n in notes if str(n).isdigit()), default=0)
+    try:
+        newest = max(newest, int(datetime.datetime.fromisoformat(saved.get("synced_at")).timestamp() * 1000))
+    except (TypeError, ValueError, OSError, OverflowError):
+        pass                            # never synced
+    return anki_sync.backlog_keys(lang, saved) | ledger.made_since(lang, newest)
+
+
+def relook_stamp(loaded, lang, signature, ledger):
+    """PRESTUDY-MINE: what `level.relook` decides on, as one text: the list (its run `signature`), the known words, the
+    last sync's waiting cards, the cards made and gone and the jobs ended (`Ledger.look_moves`). File times and counts
+    alone: no file is opened."""
+    from app import anki_sync, token_index, zh_script
+    from app.path_utils import get_user_files_path
+    script = zh_script.effective(lang, loaded.get("zh_script", "asis"))
+    try:
+        st = os.stat(anki_sync._backlog_path(lang))
+        backlog = [st.st_mtime_ns, st.st_size]
+    except OSError:
+        backlog = None
+    known_words = token_index.known_signature(os.path.join(get_user_files_path(lang), "KnownWord.json"), script)
+    return json.dumps([signature, known_words, backlog, ledger.look_moves(lang)], ensure_ascii=False, default=str)
+
+
+def relook_facts(loaded, lang):
+    """PRESTUDY-MINE -> (learned(key), has_card(key), whether one above comes first) for `level.relook`, by the pick's
+    own rules (`_known_test` and the learning rule's `readable`; `pick.card_waits`; `_card_order`) — or None while the last
+    Generate's known words aren't today's file's (no tokenizer is loaded for a look)."""
+    from app import analyzer, zh_script
+    from app.connect import pick as picking
+    script = zh_script.effective(lang, loaded.get("zh_script", "asis"))
+    cached = _cached_known(lang, script)
+    if cached is None:
+        return None
+    analyzer.SANITIZE_JA = (lang == "ja")
+    known_word, coming = _is_known(lang, script, cached), coming_words(lang)
+    readable = analyzer.LearningView(known=known_word).readable if lang == "ja" else (lambda key: False)
+    return ((lambda key: known_word(key) or readable(key)), (lambda key: picking.card_waits(key, coming, lang)),
+            _card_order(loaded, lang)[0])
+
+
+def _card_order(loaded, lang):
+    """PRESTUDY-MINE -> (is a word above another on the list, its card made, shown before it in Anki?, does Junban
+    bring a card's unlocking word right before it: `reposition.first_applies`). *As I'll meet it* places a card by the
+    episode its word is first met in, not by the list, so there only the unlocking word makes it sure (Japanese).
+    Without Junban's re-order Anki shows what was made first."""
+    from app import settings_manager
+    try:
+        from modules.junban import reposition
+    except ImportError:
+        return True, False
+    if loaded.get("junban_auto_reorder") is not True:
+        return True, False
+    unlock = bool(reposition.first_applies(loaded, lang))
+    return unlock or settings_manager.study_order(loaded) == "priority", unlock
 
 
 def _job_id(args):
@@ -1535,6 +1608,7 @@ def pick(args):
     if only:
         from app.connect import level
         level_job = {"kind": "level", "source": level.BEST, "words": [tuple(key) for key in only]}
+    places = listed                 # PRESTUDY-MINE: the whole list's places, also for a job naming a few of its words
     if level_job is not None:
         # P2.2, a level raise (HC-N38): the job names the newly listed words; only they go to Anki Miner, by the list
         from app.connect import level
@@ -1601,11 +1675,19 @@ def pick(args):
     # word a line it took (the word asked there may say its own line again)
     if "used" not in kept:
         from app.connect import ledger as ledger_mod
-        kept["used"], kept["mine"] = ledger_mod.used_lines(lang), {}
+        kept["used"], kept["mine"] = ledger_mod.used_lines(lang, own=swap and (swap["word"], swap["reading"])), {}
     asked = {tuple(key) for key in only or ()}
     used = kept["used"] | {line for line, key in kept["mine"].items() if key not in asked}
+    if "coming" not in kept:
+        first, unlock = _card_order(loaded, lang)
+        kept["coming"] = (coming_words(lang) if first else None, unlock)
+    coming, unlock = kept["coming"] if swap is None else (None, False)     # (a swap is the learner's own press)
+    units = None
+    if book and setup is not None:      # CARD-SENT: what a book's card will really hold, as this Anki Miner cuts it
+        from app.connect import book_units
+        units = book_units.of(book, lang, getattr(args, "part", None), setup[0].get("app"))
     chosen = picking.pick(read, tokens, lang, is_known, mode=mode, listed=listed, carded=keys, carded_source=source,
-                          allowed=allowed,
+                          allowed=allowed, units=units,
                           readable=view.readable if lang == "ja" else None,
                           ignore_names=bool((loaded.get("logic") or {}).get("ignore_names", False)),
                           send_grammar=bool(loaded.get("connect_send_grammar", True)),
@@ -1621,6 +1703,7 @@ def pick(args):
                           young=young, never=getattr(args, "never", None), swap=swap,
                           # PRESTUDY-NEW: the words waiting for a look, held (never on the command line: Connect's)
                           waiting=getattr(args, "waiting", None), used=used,
+                          coming=coming, places=places, unlock=unlock,
                           # the sentence choice (level >= 1): the score's lines of the words in this file, which the
                           # cut takes first (None at level 0: the cut's own rule)
                           ranked=lambda asked: sentences.lines_in(lang, asked, args.file, young=young))

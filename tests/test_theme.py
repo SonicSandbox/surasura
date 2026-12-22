@@ -315,6 +315,8 @@ def test_the_pitch_accents_are_the_journeys_and_each_reads_on_the_card():
     for name, hex_ in theme.PITCH.items():
         assert re.search(rf"--{name}:\s*{hex_}\b", page, re.I), name
         assert theme.contrast(hex_, theme.CARD["ground"]) >= 3, name
+        small = theme.PITCH_TEXT[name]                          # as body text: every word of a card's sentence
+        assert theme.contrast(small, theme.CARD["ground"]) >= 4.5 and (small == hex_ or name == "atamadaka"), name
 
 
 def test_the_members_gems_are_the_brands_and_torii_never_reaches_the_window():

@@ -20,7 +20,20 @@ window.__left = async function (words) {
   const ofShow = (s) => { let t = 0; for (let i = 0; i < page.count(); i++) { const e = page.ep(i); if (e.show === s && !e.watched) t += left(i); } return t; };
   const showSays = (s) => { const el = J.rail()._p.rows.get("s" + s); return el ? num(el.querySelector(".r").textContent) : null; };
 
-  /* an episode never opened on this page, marked elsewhere: the picker counts it once its words are read */
+  /* an episode never opened on this page, marked elsewhere: opened, its head counts it as its words are read; the
+     picker counts one still unread the same */
+  let O = -1;
+  for (let i = page.count() - 1; i >= 0 && O < 0; i--) { const e = page.ep(i); if (!e.watched && e.new >= 4 && !J.epReady(i)) O = i; }
+  const back = J.S.ep;
+  for (const list of [false, true]) {
+    if (J.S.list !== list) J.toggleList();
+    J.CHUNKS.clear(); J.WORDS.length = 0; J.SIDX.length = 0;      // as a page just opened
+    for (const w of words[O].slice(0, 2)) J.MARK.set(w, "known");
+    J.go(O, 0); await until(() => J.epReady(O)); await wait(); await wait();
+    is(`an unread episode opened${list ? " in List" : ""}: the head`, head(), left(O));
+    J.MARK.clear(); J.go(back, 0); await J.loadEp(back); await wait(); J.redrawMarks();
+  }
+  J.toggleList(); J.CHUNKS.clear(); J.WORDS.length = 0; J.SIDX.length = 0; await J.loadEp(back); J.go(back, 0); await wait();
   let U = -1;
   for (let i = page.count() - 1; i >= 0 && U < 0; i--) { const e = page.ep(i); if (!e.watched && e.new >= 4 && !J.epReady(i)) U = i; }
   if (U < 0) miss.push("no unread episode to try");
@@ -78,6 +91,27 @@ window.__left = async function (words) {
   J.markWord("known", ids[0]);
   is("marked under the open picker: its row", num(J.rail()._p.rows.get("e" + E).querySelector(".r").textContent), left(E));
   J.rail().close();
+  J.MARK.clear(); J.redrawMarks();                      // Undo of a mark in the next episode, back on this one's end card
+  J.go(E, 0); J.markWord("known", ids[0]);
+  await J.loadEp(E - 1); J.go(E - 1, J.seq(E - 1).length); await wait();
+  is("Up next, a word of it marked", num($("#stage .end .upn").textContent), left(E));
+  J.MARK.delete(J.wordNow(ids[0])[0]); J.drawActs(J.wordNow(ids[0])[0]);     // (as `undoMark` draws it)
+  is("Up next, that mark undone", num($("#stage .end .upn").textContent), left(E));
+  J.go(E, 0); await wait();
+  {                                                     // Ready to watch says the same episode's words in the same picker
+    const R = [E, words[E].length + 2];                 // (two of its words are an earlier episode's: `_new_words` counts them)
+    page.head.ready_list = [R];
+    {
+      J.MARK.set(words[R[0]][0], "known"); J.redrawMarks();
+      const rail = J.rail(), say = () => /(\d+) to learn/.exec(rail._p.rows.get("r0").textContent);
+      const gone = words[R[0]].filter((w) => J.MARK.has(w)).length;
+      rail.picker(); await J.buildSearch(); rail._p.scroll.scrollTop = 0; await wait();
+      is("Ready to watch, one of its words marked", Number((say() || [])[1]), R[1] - gone);
+      J.MARK.clear(); J.redrawMarks();
+      is("Ready to watch, the marks read back empty under the open picker", Number((say() || [])[1]), R[1]);
+      rail.close();
+    }
+  }
   J.setFilter(1); await J.loadEp(E); await wait();
   J.go(E, (J.seq(E) || []).length); await wait();
   const f = /(\d+) still to learn/.exec($("#stage .end").textContent);

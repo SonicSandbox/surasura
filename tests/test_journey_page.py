@@ -286,8 +286,9 @@ def test_a_long_name_cuts_in_its_own_box_at_every_width_and_scale(tmp_path, lang
     assert not misses, "\n".join(misses[:40]) + f"\n({len(misses)} in all)"
 
 
-# J-VIEW: the screens the anchor check runs at, as CSS px at each Windows scale, and one so low that every box scrolls
-ANCHOR_SIZES = [(1366, 768, 1.0), (911, 512, 1.5), (683, 384, 2.0), (1280, 420, 1.0)]
+# J-VIEW: the screens the anchor check runs at, as CSS px at each Windows scale, one so low that every box scrolls, and one so tall
+# that List's end card is on screen from its last word
+ANCHOR_SIZES = [(1366, 768, 1.0), (911, 512, 1.5), (683, 384, 2.0), (1280, 420, 1.0), (1920, 1080, 1.0)]
 
 
 @needs_edge
@@ -313,6 +314,25 @@ def test_a_pressed_fold_or_choice_stays_where_it_is_even_at_the_end_of_its_box(t
     assert ends >= 8                                    # presses made at a box's very end (else nothing was tried there)
 
 
+@needs_edge
+def test_a_reload_in_list_opens_at_the_word_he_was_on(tmp_path):
+    # The view kept the word and List, and the page opened at the list's top: the keys acted on a card 2,400 px down
+    from journey_page_edge import Edge
+    path = os.path.join(str(tmp_path), "reload.html")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(fx.assemble(fx.build("ja", 40)))
+    url = "file:///" + path.replace("\\", "/")
+    with Edge() as e:
+        assert e.open(url, seconds=30), e.errors()
+        e.evaluate("""(async () => { const J = window.__J; let E = 0; while (J.page.ep(E).watched || J.page.ep(E).new < 8) E++;
+          J.go(E, 0); await J.loadEp(E); J.toggleList(); J.go(E, 6); await new Promise((r) => setTimeout(r, 500)); })()""")
+        assert e.open(url, seconds=30), e.errors()
+        got = e.evaluate("""(async () => { await new Promise((r) => setTimeout(r, 200)); const J = window.__J, s = document.querySelector("#stage");
+          const c = document.querySelector('.lc[data-k="6"]'); return { list: J.S.list, wi: J.S.wi, top: c ? c.getBoundingClientRect().top - s.getBoundingClientRect().top : null, h: s.clientHeight }; })()""")
+        assert not e.errors(), e.errors()
+    assert got["list"] and got["wi"] == 6 and got["top"] is not None and -1 <= got["top"] < got["h"] - 40, got
+
+
 FINISH = """(async () => { const J = window.__J, H = J.page.head; let E = -1;
   for (let i = 0; i < J.page.count() && E < 0; i++) { const e = J.page.ep(i); if (!e.watched && e.new >= 3) E = i; }
   H.eps[E][6] = 95.6; H.eps[E][13] = %s; H.eps[E][12] = %s;
@@ -330,6 +350,7 @@ FINISH_CASES = {
     "sentences-not-counted": ("sentences", "null", GROWN % 1, "", None),
     "words-from-a-day": ("words", "[74.1, 31]", GROWN % 1, "96%", "94% → 96% of its words known · ✓ +4 words learned since Oct 2"),
     "words-from-its-add": ("words", "[74.1, 31]", GROWN % 0, "96%", "94% → 96% of its words known · ✓ +4 words learned since you added it"),
+    "words-none-learned": ("words", "[74.1, 31]", '[95.6, 57, "2026-10-02", 1, null, null, null, 61]', "96%", "96% → 96% of its words known"),
     "words-no-start": ("words", "[74.1, 31]", "null", "96%", "96% of its words known"),
 }
 

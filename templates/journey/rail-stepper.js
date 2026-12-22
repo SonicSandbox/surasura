@@ -113,6 +113,7 @@ window.JourneyRail = function (page, box) {
     SHOW_INFO.clear();
     if (P.open) for (const [key, el] of P.rows) {
       if (key[0] === "e") say(el.querySelector(".r > b"), page.left(Number(key.slice(1))));
+      else if (key[0] === "r") say(el.querySelector(".nw b"), toLearn(P.ready[Number(key.slice(1))]));
       else if (key[0] === "s") say(el.querySelector("[data-n]"), showInfo(Number(key.slice(1))).nw);
     }
   }
@@ -127,6 +128,11 @@ window.JourneyRail = function (page, box) {
     const rows = page.words(drawnEp);
     if (rows && rowsKey) patchAll(rows, drawnWi);
     counts();
+    if (P.open) readRest();
+  }
+  function readRest() {                                 // the picker open with marks about: episodes not read yet are, for their counts
+    const reading = page.readAll();
+    if (reading) reading.then(counts);
   }
   function pre(i) {                                     // a stone's mark: that stone, its row, its show's mark
     if (i === drawnEp) {
@@ -191,11 +197,13 @@ window.JourneyRail = function (page, box) {
     P.list = out;
     P.curRow = out.indexOf("e" + cur);
   }
+  /* its words to learn, an earlier episode's among them (the render's count), less its own marked on this page (J-VIEW) */
+  const toLearn = ([i, nw]) => Math.max(0, nw - (page.ep(i).new - page.left(i)));
   function readyRow(key, top, [i, nw]) {               // a Ready to watch row: its show and part, its words to learn; opens it
     const e = page.ep(i), show = page.shows()[e.show], many = showEps(e.show).length > 1;
     const name = many && show ? `${show[1]} · ${e.part}` : e.title;
     const said = nw === 0 ? `<span class="rdy">ready</span>` :
-      `<span class="nw"><b>${nw}</b> to learn</span> · <span class="pc ${page.pcClass(e.pct)}">${page.fmtPct(e.pct)}</span>`;
+      `<span class="nw"><b>${toLearn([i, nw])}</b> to learn</span> · <span class="pc ${page.pcClass(e.pct)}">${page.fmtPct(e.pct)}</span>`;
     return `<div class="pr e one rl ${i === page.where().ep ? "cur" : ""}" ${top} data-key="${key}" data-ep="${i}" data-tip="${esc(name)}"><span class="car"></span>${page.kindIcon(e.kind, e.gem)}<span class="tt">${esc(name)}</span><span class="r">${said}${page.stone(i, i === page.where().ep)}</span></div>`;
   }
   function rowFor(key, idx) {
@@ -249,8 +257,7 @@ window.JourneyRail = function (page, box) {
     windowRows();
     P.scroll.addEventListener("scroll", () => { if (!P.raf) P.raf = requestAnimationFrame(() => { P.raf = 0; if (P.open) windowRows(); }); }, { passive: true });
     el.addEventListener("click", onPickClick);
-    const reading = page.readAll();                     // episodes not read yet, with marks about: their counts as they come
-    if (reading) reading.then(counts);
+    readRest();
   }
   function closePicker() {
     if (!P.open) return;
@@ -290,7 +297,7 @@ window.JourneyRail = function (page, box) {
       else if (what === "word") word(arg);
       else if (what === "marks" || what === "mark") marks();
       else if (what === "pre") pre(arg);
-      else if (what === "words") { if (arg === drawnEp) drawWords(page.where()); }
+      else if (what === "words") { if (arg === drawnEp) { drawWords(page.where()); counts(); } }   // (its chunk just read: its marks count now)
       else if (what === "filter") { set(lineEl, lineHtml()); where(); }
     },
     picker: () => (P.open ? closePicker() : openPicker()),

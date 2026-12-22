@@ -49,6 +49,12 @@ window.__anchor = async function () {
     if (room() !== 0) miss.push(`the room stays on the next word: ${room()}`);
     J.step(-1); await settle();
   }
+  // folded at the very end, then opened again: the room goes, nothing blank under what came back
+  S.open.forms = true; J.drawDesk(); desk.scrollTop = 1e9; await settle();
+  if (desk.scrollTop > 40) {
+    $('[data-open="forms"]').click(); await settle(); $('[data-open="forms"]').click(); await settle();
+    if (room() > 1) miss.push(`the room stays once the fold is open again: ${room()}`);
+  }
   // Focus and List: the word he is on stays the word he sees
   const stage = $("#stage");
   J.toggleFocus(true); await settle();
@@ -65,6 +71,33 @@ window.__anchor = async function () {
     await settle(); await settle();
     const r = $(`.lc[data-k="${k}"]`).getBoundingClientRect(), s = stage.getBoundingClientRect();
     if (J.S.wi !== k || r.top < s.top - 1 || r.top > s.bottom - 40) miss.push(`List, ${how} to word ${k}: the word is ${J.S.wi}, its card ${(r.top - s.top).toFixed(0)} px down`);
+  }
+  // an order or a filter picked in List: the word the keys act on is the one on screen
+  const seen = (what) => {
+    const r = $(`.lc[data-k="${S.wi}"]`).getBoundingClientRect(), s = stage.getBoundingClientRect();
+    if (r.top < s.top - 1 || r.top > s.bottom - 40) miss.push(`List, ${what}: the word is ${S.wi}, its card ${(r.top - s.top).toFixed(0)} px down`);
+  };
+  J.page.go(E, 6); await settle();
+  J.setOrder(S.order === "freq" ? "meet" : "freq"); await settle(); await settle(); seen("the order changed");
+  J.setOrder(S.order === "freq" ? "meet" : "freq"); await settle(); await settle();
+  J.page.go(E, 6); await settle(); J.setFilter(1); await settle(); J.setFilter(0); await settle(); await settle(); seen("a filter on and off");
+  // brought to the last word, its end card already on screen: not read to its end, so not pre-studied; one step on is
+  if (innerHeight > 1000) {
+    const on = () => !!(J.PRE.get(E) || {}).on, last = J.seq(E).length - 1, sec = () => new Promise((r) => setTimeout(r, J.D14_MS + 300));
+    J.PRE.delete(E); J.page.go(E, 0); await settle(); J.page.go(E, last); await sec();
+    const e = $("#stage .lend").getBoundingClientRect(), s = stage.getBoundingClientRect();
+    if (Math.min(e.bottom, s.bottom) - e.top < e.height * .6) miss.push("the end card isn't on screen from the last word: nothing tried");
+    if (on()) miss.push("a last word pressed on the left marked the episode pre-studied");
+    stage.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, bubbles: true })); await sec();
+    if (!on()) miss.push("scrolling on at its end didn't mark it");
+    J.PRE.delete(E); J.toggleList(); J.go(E, last); J.toggleList(); await sec();
+    if (on()) miss.push("List opened on the last word marked the episode pre-studied");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); await sec();
+    if (!on()) miss.push("\u2193 to the end card in List didn't mark it");
+    // a filter on and off within the second: its short list showed the end card, the whole one he is back on doesn't
+    J.PRE.delete(E); J.page.go(E, 0); await settle(); J.setFilter(1); await settle(); J.setFilter(0); await sec();
+    if (on()) miss.push("a filter on and off marked the episode pre-studied");
+    J.PRE.delete(E); J.page.go(E, 0); await settle();
   }
   J.toggleList(); await settle();
   if (stage.scrollTop > 0) miss.push(`the word view opened scrolled down ${stage.scrollTop.toFixed(0)}`);

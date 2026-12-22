@@ -307,7 +307,8 @@ function hold(box, find, draw) {
   if (el) requestAnimationFrame(() => {                 // before the paint: never seen moving
     const now = find(); if (!now) return;
     const by = now.getBoundingClientRect().top - box.getBoundingClientRect().top - top;
-    if (Math.abs(by) >= .5) { const to = box.scrollTop + by; setRoom(box, to); box.scrollTop = to; }
+    const to = box.scrollTop + by;
+    if (Math.abs(by) >= .5) { setRoom(box, to); box.scrollTop = to; } else if (ROOM.has(box)) setRoom(box, box.scrollTop);   // (what came back needs no room)
   });
 }
 const ROOM = new WeakMap();
@@ -562,8 +563,9 @@ function loadChunk(c) {
 }
 function trimChunks(keep) {                           // the heap stays small: only a few chunks kept whole
   if (CHUNKS.size <= 6) return;
+  const open = epChunks(S.ep);                         // all of the open episode's stay: a long one has more than one
   for (const c of CHUNKS.keys()) {
-    if (c === keep || epChunks(S.ep).includes(c)) continue;      // (all of the open episode's: a long one has more than one)
+    if (c === keep || open.includes(c)) continue;
     CHUNKS.delete(c);
     if (CHUNKS.size <= 6) break;
   }
@@ -1471,9 +1473,11 @@ function drawPart(part, word) {
 }
 const PART_T = document.createElement("template");
 const drawActs = (word) => { drawPart("acts", word); drawLeft(); };
-const leftHtml = (i) => { const n = tally(i); return `✓ ${n.known} known · ⊘ ${n.ignore} ignored · ${n.left} still to learn`; };
-function drawLeft() {                                  // the end card's counts, where one is shown (List's too), as its marks change
-  for (const el of $("stage").querySelectorAll("[data-left]")) { const t = leftHtml(Number(el.dataset.left)); if (el.textContent !== t) { el.textContent = t; $("stage").__h = null; } }
+const leftText = (i) => { const n = tally(i); return `✓ ${n.known} known · ⊘ ${n.ignore} ignored · ${n.left} still to learn`; };
+function drawLeft() {                                  // the end card's counts and Up next's, where one is shown (List's too), as marks change
+  const st = $("stage"), say = (el, t) => { if (el.textContent !== t) { el.textContent = t; st.__h = null; } };
+  for (const el of st.querySelectorAll("[data-left]")) say(el, leftText(Number(el.dataset.left)));
+  for (const el of st.querySelectorAll("[data-upn]")) say(el, String(tally(Number(el.dataset.upn)).left));
 }
 /* ⇄ alone, in place (its dim and its hover, as `actsPart` writes them): ✓ and ⊘ beside it keep their nodes, so a line
    chosen or an ask read back never drops the focus or the hover */
@@ -1575,10 +1579,11 @@ function learnedOf(i) {
   const g = EPS[i][12], left = g && (isWatched(i) ? g[5] : g[7]), n = g && g[1] != null && left != null ? g[1] - left : 0;
   return n > 0 ? n : 0;
 }
+const learnedText = (n) => `✓ +${n} word${n === 1 ? "" : "s"} learned`;
 const sinceOf = (g) => !g[3] ? " since you added it" : dayOf(g[2]) ? " since " + dayOf(g[2]) : "";
 function glineHtml(i, bar, line, tip) {
-  const n = learnedOf(i), many = n === 1 ? "" : "s";
-  return `<div class="gline" data-tip="${esc(tip + (n ? `\n✓ +${n}: word${many} you didn't know then and know now` : ""))}">${bar} <span>${line} of its ${SCORE} known</span>${n ? ` <span>· <span class="up">✓ +${n} word${many} learned</span>${sinceOf(EPS[i][12])}</span>` : ""}</div>`;
+  const n = learnedOf(i);
+  return `<div class="gline" data-tip="${esc(tip + (n ? `\n✓ +${n}: not known then, known now` : ""))}">${bar} <span>${line} of its ${SCORE} known</span>${n ? ` <span>· <span class="up">${learnedText(n)}</span>${sinceOf(EPS[i][12])}</span>` : ""}</div>`;
 }
 function growthHtml(i, big) {
   const g = EPS[i][12], grown = g && g[0] != null, now = epPct(i);
@@ -1612,7 +1617,7 @@ function stoneTip(i) {
   if (fresh) lines.push(`● ${fresh} new word${fresh === 1 ? "" : "s"} since you pre-studied it`);   // (words PROVISIONAL: Sonic's Q8)
   if (p.wait === "queued") lines.push(waitWord());
   if (canPre(i)) lines.push(!p.on ? `• Click to mark it pre-studied${i === S.ep ? kt("pre") : ""}` : fresh ? `• Click: ⛏ Mine these ${fresh}${i === S.ep ? kt("pre") : ""}` : "• Un-mark: ⋯ on its end card");
-  else if (isWatched(i)) { const g = EPS[i][12]; lines.push(`${v[0].toUpperCase() + v.slice(1)}${g && g[6] ? " on " + g[6] : ""}`); if (g && g[0] != null && g[4] != null) lines.push(`${fmtPct(g[0])} → ${fmtPct(g[4])} of its words known${g[1] != null && g[5] != null ? ` · +${g[1] - g[5]} words learned` : ""}`); }
+  else if (isWatched(i)) { const g = EPS[i][12]; lines.push(`${v[0].toUpperCase() + v.slice(1)}${g && g[6] ? " on " + g[6] : ""}`); if (g && g[0] != null && g[4] != null) lines.push(`${fmtPct(g[0])} → ${fmtPct(g[4])} of its words known${learnedOf(i) ? ` · ${learnedText(learnedOf(i))}` : ""}`); }
   return lines.join("\n");
 }
 /* One element swapped for its new source only when the source differs from what was written: an element with an SVG
@@ -1657,10 +1662,10 @@ function endNav(i, last) {                              // the end card's way ba
 function endHtml(i) {
   const s = seq(i) || [];
   const n = nextEp(i, 1, false), filt = S.filter && !s.length;
-  const up = n >= 0 ? `<div class="upn"><span class="k2">Up next</span>${kindIcon(EPS[n][5], gemOf(n))} <span class="jp" data-tip="${esc(epTitle(n))}">${esc(epTitle(n))}</span> ${stoneSvgWrap(n)} ${growthHtml(n)} <span class="pc ${pcClass(epPct(n))}" data-tip="${esc(epScoreTip(n))}">${fmtPct(epPct(n))}</span> <span>· <b>${tally(n).left}</b> new</span></div>` : "";
+  const up = n >= 0 ? `<div class="upn"><span class="k2">Up next</span>${kindIcon(EPS[n][5], gemOf(n))} <span class="jp" data-tip="${esc(epTitle(n))}">${esc(epTitle(n))}</span> ${stoneSvgWrap(n)} ${growthHtml(n)} <span class="pc ${pcClass(epPct(n))}" data-tip="${esc(epScoreTip(n))}">${fmtPct(epPct(n))}</span> <span>· <b data-upn="${n}">${tally(n).left}</b> new</span></div>` : "";
   return `<div class="end"><div class="k">End of the ${EPS[i][5] && KIND_VERB[EPS[i][5]] === "read" ? "chapter" : "episode"}</div><h2>${kindIcon(EPS[i][5], gemOf(i))}<span>${esc(epTitle(i))}</span></h2>${preChip(i)}
 ${filt ? `<p class="counts">None of its words in ${esc(FILTERS[S.filter][0])}: they show with the filter off (${esc(keyOf("filter"))}).</p>` : growthHtml(i, true)}
-<div class="counts" data-left="${i}">${leftHtml(i)}</div>
+<div class="counts" data-left="${i}">${leftText(i)}</div>
 ${n >= 0 ? `<div class="next"><button class="btn go" data-act="next" data-tip="${esc(epTitle(n))}\nNext episode (↓)">Next: <span class="nt">${esc(epTitle(n))}</span> ↓</button></div>` : `<p class="counts">That was the last episode with new words.</p>`}${endNav(i, s.length > 0)}${up}</div>`;
 }
 const stoneSvgWrap = (i) => BARE ? "" : `<span class="st">${stoneSvg(EPS[i][9], gemOf(i), preOf(i).on, false, isReady(i))}</span>`;
@@ -1673,10 +1678,11 @@ function reachEnd(i) {                                 // the end card marks it 
 
 /* ---- List view (§1.1): the episode's words as cards; the card under the top edge is the one the keys act on ---- */
 let LIST_EP = -1, listObs = null;
+const END_T = new Map();                               // an end card on screen -> its second's timer
 const D14_MS = 1000;
 function drawList() {
   const st = $("stage"), i = S.ep;
-  if (!epReady(i)) { setHtml(st, `<div class="sk">Opening ${esc(epTitle(i))}…</div>`); loadEp(i).then(() => { resetSeqEp(i); drawList(); toWord(); }); return; }
+  if (!epReady(i)) { setHtml(st, `<div class="sk">Opening ${esc(epTitle(i))}…</div>`); loadEp(i).then(() => { resetSeqEp(i); drawList(); toWord(true); }); return; }
   const s = seq(i) || [];
   RC.drawList = (RC.drawList || 0) + 1;
   let h = `<div class="lv"><div class="meta"><span class="ml" data-tip="${esc(epTitle(i))}">${kindIcon(EPS[i][5], gemOf(i))} ${esc(epTitle(i))}</span> · ${s.length} words</div>`;
@@ -1689,13 +1695,14 @@ function drawList() {
 }
 function watchListEnd() {                              // D14: its end on screen one full second marks it
   if (listObs) listObs.disconnect();
+  for (const t of END_T.values()) clearTimeout(t);      // a list redrawn starts its second again (a filter's short list is gone)
+  END_T.clear();
   if (typeof IntersectionObserver === "undefined") return;
-  const timers = new Map();
   listObs = new IntersectionObserver((ents) => {
     for (const en of ents) {
       const i = Number(en.target.dataset.ep);
-      if (en.isIntersecting) { if (!timers.has(i)) timers.set(i, setTimeout(() => { timers.delete(i); prestudied(i, "end"); }, D14_MS)); }
-      else { clearTimeout(timers.get(i)); timers.delete(i); }     // a fly-past doesn't count: its second starts again
+      if (en.isIntersecting && !BROUGHT) { if (!END_T.has(i)) END_T.set(i, setTimeout(() => { END_T.delete(i); prestudied(i, "end"); }, D14_MS)); }
+      else { clearTimeout(END_T.get(i)); END_T.delete(i); }     // a fly-past doesn't count: its second starts again
     }
   }, { root: $("stage"), threshold: 0.6 });
   for (const el of document.querySelectorAll("#stage .lend")) listObs.observe(el);
@@ -1709,16 +1716,22 @@ function listAt(k) {                                  // List: card k is the wor
 }
 /* the word he went to, seen: List at its card (its first at the very top, its end at the end card), the word view at the
    word. That scroll is the page's own, so it never makes another card the word (near List's end the card can't reach
-   the top: `listScrolled`) */
-let OWN_TOP = -1, OWN_WI = -1;
-function toWord() {
+   the top: `listScrolled`), nor an end card it brought on screen one he read to: `BROUGHT` (his next move ends it) */
+let OWN_TOP = -1, OWN_WI = -1, BROUGHT = false;
+function moved() {                                    // he moves List himself: its end card on screen counts from now
+  if (!BROUGHT) return;
+  BROUGHT = false;
+  if (listObs) for (const el of document.querySelectorAll("#stage .lend")) { listObs.unobserve(el); listObs.observe(el); }
+}
+function toWord(brought) {
+  if (brought) BROUGHT = S.wi > 0 && S.wi < (seq(S.ep) || []).length; else moved();
   const st = $("stage"), el = S.list && S.wi > 0 ? st.querySelector(`.lc[data-k="${S.wi}"]`) || st.querySelector(".lend") : null;
   if (el) st.scrollTop += el.getBoundingClientRect().top - st.getBoundingClientRect().top; else st.scrollTop = 0;   // (this box alone: scrollIntoView moved a low window's whole page too)
   OWN_TOP = st.scrollTop; OWN_WI = S.wi;
 }
 function listScrolled() {
   if (!S.list || $("stage").scrollTop === OWN_TOP && S.wi === OWN_WI) return;
-  OWN_TOP = -1;
+  OWN_TOP = -1; moved();
   const st = $("stage"), top = st.getBoundingClientRect().top + 8;
   for (const el of st.querySelectorAll(".lc")) {
     if (el.getBoundingClientRect().bottom > top + 40) {
@@ -1737,7 +1750,7 @@ function go(i, wi) {
   if (S.wi < 0) { const s = seq(i); S.wi = s ? s.length : 0; }
   drawWord();
   rail.update("where");
-  if (S.list) toWord();
+  if (S.list) toWord(true);
   else loadEp(i).then(() => { if (S.ep === i && !S.list) stepOn(i, curWordId()); });   // the word shown: a step onto it (List: a press on its card)
   saveSoon();
   idle(() => { const n = nextEp(i, 1, false); if (n >= 0 && !epReady(n)) loadEp(n).then(() => rail.update("marks")); });   // (its *N new* in ›'s hover)
@@ -1886,8 +1899,8 @@ function openMenu(name, anchor, at) {
   }
   $("layer").innerHTML = `<div class="scrim" style="background:none" data-close="1"><div class="menu" role="menu" style="left:${r.left}px;top:${r.bottom + 4}px">${h}</div></div>`;
 }
-function setFilter(k) { S.filter = k; resetSeq(); const s = seq(S.ep); if (s && S.wi > s.length) S.wi = s.length; drawWord(); rail.update("filter"); saveSoon(); }
-function setOrder(o) { S.order = o; resetSeq(); S.wi = 0; drawWord(); rail.update("filter"); saveSoon(); }
+function setFilter(k) { S.filter = k; resetSeq(); const s = seq(S.ep); if (s && S.wi > s.length) S.wi = s.length; drawWord(); if (S.list) toWord(true); rail.update("filter"); saveSoon(); }
+function setOrder(o) { S.order = o; resetSeq(); S.wi = 0; drawWord(); if (S.list) toWord(true); rail.update("filter"); saveSoon(); }
 let flagFor = null;                                    // the word whose ⚑ sheet is open (a List scroll meanwhile moves the word)
 function openFlag(k, anchor) {
   const id = curWordId(), w = id != null && wordNow(id); if (!w) return;
@@ -2075,9 +2088,10 @@ $("b-list").onclick = () => toggleList();
 $("q").addEventListener("input", (e) => search(e.target.value));
 $("q").addEventListener("focus", () => buildSearch());
 $("stage").addEventListener("scroll", () => { if (S.list) requestAnimationFrame(listScrolled); }, { passive: true });
+$("stage").addEventListener("wheel", () => { if (S.list) moved(); }, { passive: true });   // (at List's very end nothing scrolls)
 function toggleMeaning() { S.open.meaning = !S.open.meaning; hold($("desk"), () => $("b-meaning"), drawDesk); saveSoon(); }
 function toggleFocus(on) { S.focus = on == null ? !S.focus : on; document.body.classList.toggle("focus", S.focus); $("b-focus").classList.toggle("on", S.focus); saveSoon(); }
-function toggleList() { S.list = !S.list; $("b-list").classList.toggle("on", S.list); $("b-list").dataset.tip = S.list ? "Word view: one word at a time" : "List view: the episode's words as cards"; drawWord(); toWord(); saveSoon(); }
+function toggleList() { S.list = !S.list; $("b-list").classList.toggle("on", S.list); $("b-list").dataset.tip = S.list ? "Word view: one word at a time" : "List view: the episode's words as cards"; drawWord(); toWord(true); saveSoon(); }
 document.addEventListener("keydown", (e) => {
   if (e.isComposing || e.keyCode === 229) return;     // the IME's own Enter / Esc: never the page's (J-FIX 2)
   if (e.ctrlKey && !e.metaKey && !e.altKey && e.key in MSZ_KEYS && onMeaningCard()) { e.preventDefault(); meaningSize(MSZ_KEYS[e.key]); return; }
@@ -2282,7 +2296,7 @@ async function start() {
   if (S.ep >= 0) { await loadEp(S.ep); if (S.filter) await loadEp(S.ep); }
   const s = S.ep >= 0 ? seq(S.ep) : [];
   if (s && S.wi > s.length) S.wi = 0;
-  drawWord(); rail.update("all");
+  drawWord(); if (S.list) toWord(true); rail.update("all");
   TIMES.firstWord = performance.now();
   requestAnimationFrame(() => setTimeout(afterFirstWord, 0));
 }
@@ -2298,9 +2312,9 @@ function afterFirstWord() {
   if (window.JSELFTEST && /[?&]selftest=/.test(location.search)) setTimeout(() => window.JSELFTEST(window.__J), 50);
 }
 window.__J = { S, page, rail: () => rail, TIMES, D, HS, MARK, MWAIT, PRE, PN, PNWAIT, STEPPED, SHOWN_NEW, isNew, newCount, FLAGGED, ASKS, setAsks, readSwaps, ASK_POLL_MS, BUSY_RETRY_MS, QUEUE: () => QUEUE, SET, SET_WAIT, SETTINGS, KEYS: () => KEYS, ACTIONS, PRESETS,
-  RC, go, step, walk, walkNext, epStep, markWord, pickLine, selLine, srcOf, shownLines, drawPart, drawDesk, redrawMarks, prestudied, setSetting, setFilter, setOrder, toggleFocus, toggleList, search, jumpTo, hello, readState, flushQueue, drawWord,
+  RC, go, step, walk, walkNext, epStep, markWord, pickLine, selLine, srcOf, shownLines, drawPart, drawActs, drawDesk, redrawMarks, prestudied, setSetting, setFilter, setOrder, toggleFocus, toggleList, search, jumpTo, hello, readState, flushQueue, drawWord,
   openSettings, openKeys, openFlag, flagLine, closeLayer, doAction, curWordId, wordNow, seq, loadEp, epReady, blob, blobNow, kanjiTip, lineId, lineItem, stoneSvg, setDoor, mediaUrl,
-  CHUNKS, SIDX, buildSearch, tipText, nextEp, listScrolled, D14_MS, get SWAP_SHOWN() { return SWAP_SHOWN; }, get OUTSIDE() { return OUTSIDE; }, MSIZES, msize, meaningSize, toggleMeaning };
+  CHUNKS, SIDX, WORDS, buildSearch, tipText, nextEp, listScrolled, D14_MS, get SWAP_SHOWN() { return SWAP_SHOWN; }, get OUTSIDE() { return OUTSIDE; }, MSIZES, msize, meaningSize, toggleMeaning };
 start();
 </script>
 </body>

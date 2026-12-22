@@ -807,7 +807,7 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
     `units` (CARD-SENT, a book's or a text's: `book_units.Units`): what each sentence's card will really hold — Anki
     Miner's whole unit where it can't cut it to the sentence —, so its new words and its length are counted over that;
     a sentence no unit holds is never i+1 (its card would be cut from another place). Each word then carries `named`,
-    the sentence as its unit writes it (sent in place of `line_text` when they differ), and `room`.
+    the sentence as its unit writes it (sent in place of `line_text` when they differ), `room` and `sides`.
 
     Learned by the time the card comes (PRESTUDY-MINE; PROVISIONAL): a line's other new word is none when its own card
     comes before this one — it stands above this word in the study order (`places`, the whole list's; `listed` without
@@ -871,6 +871,20 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
                 free += book_units.letters(cues[n].text)
                 n += step
             out.append(free)
+        return out
+
+    def sides(at):
+        """SHORT-LINE: the text's letters [before, after] a book's sentence, `lineup.BESIDE` a side (fewer at the text's
+        ends): how its place in an audiobook's line-up is known (`lineup.place`)."""
+        from app.connect import lineup
+        out = []
+        for step in (-1, 1):
+            n, said = at + step, ""
+            while 0 <= n < len(cues) and len(said) < lineup.BESIDE:
+                text = lineup.clean(cues[n].text)
+                said = text + said if step < 0 else said + text
+                n += step
+            out.append(said[-lineup.BESIDE:] if step < 0 else said[:lineup.BESIDE])
         return out
 
     pressed = {}
@@ -1206,7 +1220,8 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
             below[key] = blocked
         if books:
             unit = unit_card(best.cue) if units is not None else None
-            words[-1].update(named=unit.named if unit is not None else None, room=room(best.cue, key))
+            words[-1].update(named=unit.named if unit is not None else None, room=room(best.cue, key),
+                             sides=sides(best.cue))
             if swap and swap.get("pressed"):
                 words[-1]["pressed"] = True     # CARD-DRILL: its card's text is that line alone (`lineup.split`)
     for w in words if unlock else ():       # Junban brings a card's unlocking word (a listed one) right before it

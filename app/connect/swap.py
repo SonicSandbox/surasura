@@ -177,6 +177,8 @@ def ensure(ledger):
         ledger.conn.execute("ALTER TABLE swaps ADD COLUMN page_line TEXT")
     if "answer" not in have:     # SWAP-ASK: a card Surasura didn't make — WAITING_ANSWER while asked, then SAME / NEW
         ledger.conn.execute("ALTER TABLE swaps ADD COLUMN answer TEXT")
+    if "next_line" not in have:  # ASK-MOVE: the line pressed since Connect made this ask's job (JSON; `_move`)
+        ledger.conn.execute("ALTER TABLE swaps ADD COLUMN next_line TEXT")
 
 
 def _now():
@@ -231,7 +233,9 @@ def journey_asks(language, since_ns=None, db_path=None):
     """The journey page's asks (⇄ `BY_JOURNEY`, *Add now* `BY_ADD_NOW`; JOURNEY-PENDING), read back for its marks ->
     [{"id", "word" (the card's word as the page sent it: `card_word` once Swap asks by another key), "line" (the key
     the page sent, `page_line`; an ask from before it: its `line_id`), "line_id", "item_id", "state", "why",
-    "job_state", "job_reason" (Connect's job for it, once queued: its step, its wait in Connect's words)}], oldest
+    "job_state", "job_reason" (Connect's job for it, once queued: its step, its wait in Connect's words), "next" (set
+    while the learner moved it to another line than its job's: "line" is that one's), "making" (its job's batch is at
+    Anki Miner, or was)}], oldest
     first: every one still open (asked · queued · waits) and the newest made since `since_ns` (the page's render, ns,
     to the ledger's whole second — one made in the render's own second is read too, its card's line the same; None:
     the newest `MADE_READ`; a later write to a made ask, its tag, reads it again: still the line it was made from). Dropped and undone asks are none. Read-only as `asked_first`; [] with no ledger,
@@ -253,9 +257,12 @@ def journey_asks(language, since_ns=None, db_path=None):
         have = {r[1] for r in conn.execute("PRAGMA table_info(swaps)")}     # each ALTER of `ensure` is its own
         word = "COALESCE(s.card_word, s.word)" if "card_word" in have else "s.word"
         line = "COALESCE(s.page_line, s.line_id)" if "page_line" in have else "s.line_id"
-        cols = (f"SELECT s.id, {word}, {line}, s.line_id, s.item_id, s.state, s.why, j.state, j.reason "
-                "FROM swaps s "
-                "LEFT JOIN jobs j ON j.id = s.job_id WHERE s.language = ? AND s.by IN (?, ?) AND s.line_id IS NOT NULL")
+        pressed = "s.next_line" if "next_line" in have else "NULL"
+        # (a review flag's ask the learner moved to a line of the page's has that line's key: marked as any)
+        mine = "(s.by IN (?, ?)" + (" OR s.page_line IS NOT NULL)" if "page_line" in have else ")")
+        cols = (f"SELECT s.id, {word}, {line}, s.line_id, s.item_id, s.state, s.why, j.state, j.reason, {pressed}, "
+                "EXISTS (SELECT 1 FROM batches b WHERE b.job_id = s.job_id AND b.state != 'refused') FROM swaps s "
+                f"LEFT JOIN jobs j ON j.id = s.job_id WHERE s.language = ? AND {mine} AND s.line_id IS NOT NULL")
         rows = conn.execute(cols + " AND s.state IN (?, ?, ?) ORDER BY s.id",
                             (language, BY_JOURNEY, BY_ADD_NOW, ASKED, QUEUED, WAITS)).fetchall()
         try:                            # (the ledger's UTC seconds; a time past what a date holds: none made since)
@@ -267,8 +274,13 @@ def journey_asks(language, since_ns=None, db_path=None):
                             (language, BY_JOURNEY, BY_ADD_NOW, MADE, since, MADE_READ)).fetchall()
     finally:
         conn.close()
-    names = ("id", "word", "line", "line_id", "item_id", "state", "why", "job_state", "job_reason")
-    return [dict(zip(names, r)) for r in sorted(rows + made)]
+    names = ("id", "word", "line", "line_id", "item_id", "state", "why", "job_state", "job_reason", "next", "making")
+    out = [dict(zip(names, r)) for r in sorted(rows + made, key=lambda r: r[0])]
+    for r in out:
+        if r["next"]:                       # ASK-MOVE: the line the learner moved the ask to is the word's one mark
+            pressed = json.loads(r["next"])
+            r["line"] = pressed.get("page_line") or pressed["line_id"]
+    return [r for r in out if r["line"]]    # (taken back, its job not let go yet: no mark)
 
 
 def in_place_words(language, db_path=None):
@@ -444,8 +456,9 @@ def make_card(language, word, reading=None, old_note=None, old_card=None, line_i
     `line`: a book's line's text, with its `book_line_id` (BOOK-PLAY ⇄: the line is found again by both).
     `page_line`: the line's key as the journey page sent it (JOURNEY-PENDING: `journey_asks` hands it back, so the
     page finds the line it marked pending even where the door turned its key into a time or a book's id).
-    `open_ask` (the journey's presses): the word's ask still open, looked for in the write's own transaction, is the
-    answer (`new` False) and nothing is recorded: two presses at once (a double click, two tabs) end on one ask."""
+    `open_ask` (the journey's presses): the word's ask still open, looked for in the write's own transaction, takes the
+    line pressed (`_move`: the newest press wins) and is the answer (`new` False), nothing recorded beside it: two
+    presses at once (a double click, two tabs) end on one ask."""
     from app.connect import ledger as ledger_mod
     own = ledger is None
     ledger = ledger or ledger_mod.Ledger()
@@ -465,10 +478,9 @@ def make_card(language, word, reading=None, old_note=None, old_card=None, line_i
         now = _now()
         with ledger.transaction():
             if open_ask:
-                open_ = _rows(ledger, "language = ? AND (word = ? OR card_word = ?) AND state IN (?, ?, ?)",
-                              (language, str(word), str(word), ASKED, QUEUED, WAITS))    # (`_asked`'s look: renamed too)
-                if open_:
-                    return {"id": open_[-1]["id"], "state": open_[-1]["state"], "why": None, "new": False}
+                open_ = open_ask_of(ledger, language, str(word))
+                if open_ is not None:
+                    return _move(ledger, open_, line_id, line, page_line)
             cur = ledger.conn.execute(
                 "INSERT INTO swaps (language, word, reading, old_note, old_card, line_id, ref, by, state, why, at, "
                 "updated_at, line, page_line) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -487,6 +499,122 @@ def make_card(language, word, reading=None, old_note=None, old_card=None, line_i
         except Exception:
             log.info("Swap: Connect wasn't woken (it reads the ask at its next look)", exc_info=True)
     return {"id": swap_id, "state": DROPPED if why else ASKED, "why": why, "new": True}
+
+
+# --------------------------------------------------------------------------- #
+# ASK-MOVE: one word, one chosen sentence — the word's open ask owns it, and the newest press moves it
+# --------------------------------------------------------------------------- #
+MOVED_ON = "another sentence was picked for its word"       # why Connect let a swap's job go
+TAKEN_BACK = "taken back"               # the page's Undo, before the card was made: the ask's why
+
+
+def open_ask_of(ledger, language, word):
+    """The word's open ask that its card will come from -> its row, or None: the one Connect has a job for, else the
+    first asked, else one that waits. Found by the card's spelling too (Swap renamed it: 塊 -> 固まり)."""
+    rows = _rows(ledger, "language = ? AND (word = ? OR card_word = ?) AND state IN (?, ?, ?)",
+                 (language, word, word, ASKED, QUEUED, WAITS))
+    return min(rows, key=lambda r: ((QUEUED, ASKED, WAITS).index(r["state"]), r["id"]), default=None)
+
+
+def move_ask(ledger, language, word, line_id, line=None, page_line=None):
+    """The word's open ask takes the line pressed, in one write (`_move`) -> `make_card`'s answer, or None when the word
+    has none open. Connect is woken when it moved."""
+    with ledger.transaction():
+        row = open_ask_of(ledger, language, word)
+        got = None if row is None else _move(ledger, row, line_id, line, page_line)
+    if got and got["moved"]:
+        try:
+            from app.connect import kick
+            kick.wake()
+        except Exception:
+            log.info("Swap: Connect wasn't woken (it reads the ask at its next look)", exc_info=True)
+    return got
+
+
+def _move(ledger, row, line_id, line, page_line):
+    """(The caller holds the transaction.) The open ask `row` takes the line pressed -> {"id", "state", "why", "new":
+    False, "moved", "after"}. Not started yet: its line is the new one, its tries begin again. Connect has a job for it:
+    the line is kept beside it (`next_line`) and Connect, the one writer of its jobs, takes it (`take_next`) before
+    anything reaches Anki Miner; past that (`after`) the card is made, then swapped to it (`_finish`). The line it has
+    already, or none (an ask for any line): nothing moves."""
+    def key(at):                            # (a book's lines share one id: its text tells them apart)
+        return at["line_id"], at["line"] if _parse_book_id(at["line_id"]) is not None else None
+    out = {"id": row["id"], "state": row["state"], "why": None, "new": False, "moved": False, "after": False}
+    if line_id is None:
+        return out
+    pressed = {"line_id": line_id, "line": line, "page_line": page_line}
+    queued = row["state"] == QUEUED
+    now = json.loads(row["next_line"]) if queued and row.get("next_line") else row
+    if key(pressed) == key(now):
+        if page_line and now is row and page_line != row.get("page_line"):
+            _update(ledger.conn, row["id"], page_line=page_line)    # (the same line under a newer page's key)
+        return out
+    if not queued:
+        _update(ledger.conn, row["id"], state=ASKED, why=None, tried=None, tried_at=None, item_id=None, next_line=None,
+                **pressed)
+        return dict(out, state=ASKED, moved=True)
+    back = key(pressed) == key(row)         # the line its job is for, pressed again: the later choice goes
+    _update(ledger.conn, row["id"], next_line=None if back else json.dumps(pressed, ensure_ascii=False))
+    return dict(out, moved=True, after=not back and _making(ledger, row["job_id"]))
+
+
+def take_back(ledger, language, word, line_id):
+    """The page's Undo of an ask whose card isn't made: the word's open ask, still on the line pressed, goes (DROPPED,
+    TAKEN_BACK) -> True; one Connect has a job for goes through `take_next`, as a moved one (`next_line` with no line).
+    False: its card is being made or is made, it was moved since, or it isn't the page's own (a review flag's)."""
+    with ledger.transaction():
+        row = open_ask_of(ledger, language, word)
+        if row is None or row.get("ref") is not None or row["by"] not in (BY_JOURNEY, BY_ADD_NOW):
+            return False
+        now = json.loads(row["next_line"]) if row.get("next_line") else row
+        if line_id not in (now.get("page_line"), now["line_id"]) or _making(ledger, row["job_id"]):
+            return False
+        if row["state"] == QUEUED:
+            _update(ledger.conn, row["id"], next_line=json.dumps({"line_id": None}))
+        else:
+            _update(ledger.conn, row["id"], state=DROPPED, why=TAKEN_BACK, job_id=None)
+    return True
+
+
+def _making(ledger, job_id):
+    """Has the job sent anything to Anki Miner (a batch it didn't refuse)? Until then it can be let go."""
+    return job_id is not None and any(b["state"] != "refused" for b in ledger.batches(job_id))
+
+
+def _take_line(ledger, swap_id):
+    """(The caller holds the transaction.) The ask goes on from the line pressed since its job was made, as if just
+    asked -> False when there is none."""
+    got = ledger.conn.execute("SELECT next_line FROM swaps WHERE id = ?", (swap_id,)).fetchone()
+    if not got or not got[0]:
+        return False
+    if json.loads(got[0])["line_id"] is None:                   # taken back (`take_back`): no card is asked any more
+        _update(ledger.conn, swap_id, state=DROPPED, why=TAKEN_BACK, job_id=None, next_line=None)
+        return True
+    _update(ledger.conn, swap_id, state=ASKED, why=None, job_id=None, item_id=None, tried=None, tried_at=None,
+            next_line=None, **json.loads(got[0]))
+    return True
+
+
+def take_next(ledger, job):
+    """Connect, before a swap's job starts and before its batch: the learner picked another line for the word meanwhile
+    -> True: the job let go (`MOVED_ON`; its episode's troubles with it) and the ask on the new line, in one write.
+    False: nothing newer, or its card is being made (`_finish` swaps it after)."""
+    from app.connect import ledger as ledger_mod
+    ensure(ledger)
+    with ledger.transaction():
+        rows = _rows(ledger, "job_id = ? AND state = ? AND next_line IS NOT NULL", (job["id"], QUEUED))
+        if not rows or _making(ledger, job["id"]):
+            return False
+        if not ledger.drop(job["language"], job["item_id"], MOVED_ON):      # (a step it stood in when Connect ended)
+            ledger.set_state(job["id"], ledger_mod.DROPPED, reason=MOVED_ON)
+        return _take_line(ledger, rows[-1]["id"])
+
+
+def _moved_since(ledger, row):
+    """(The caller holds the transaction.) Did the learner move the ask to another line since `row` was read?"""
+    now = ledger.conn.execute("SELECT line_id, page_line, line, state FROM swaps WHERE id = ?", (row["id"],)).fetchone()
+    return now is None or now[3] == DROPPED or tuple(now[:3]) != (row.get("line_id"), row.get("page_line"),
+                                                                  row.get("line"))
 
 
 def _int(value):
@@ -867,12 +995,17 @@ def due(ledger, language):
         refs = set()
     if not ledger.conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'swaps'").fetchone():
         return bool(refs)                   # nothing asked yet: only the queue's entries
+    ensure(ledger)
     rows = ledger.conn.execute("SELECT ref, state, tried_at, tried_files FROM swaps WHERE language = ?",
                                (language,)).fetchall()
     if refs - {str(ref) for ref, _s, _t, _f in rows if ref is not None}:
         return True
     if any(state == ASKED for _r, state, _t, _f in rows):
         return True
+    for (job_id,) in ledger.conn.execute("SELECT job_id FROM swaps WHERE language = ? AND state = ? AND next_line IS "
+                                         "NOT NULL", (language, QUEUED)).fetchall():
+        if not _making(ledger, job_id):     # ASK-MOVE: moved to another line while its job waits (parked: no video)
+            return True
     waits = [{"tried_at": t, "tried_files": f} for _r, state, t, f in rows if state == WAITS]
     if not waits:
         return False
@@ -921,8 +1054,11 @@ def _carded_since(steps, ledger, language, row, anki, out):
     picked = _resolve_line_id(steps, language, row["line_id"], row["word"], row.get("line")) \
         if row.get("line_id") else None
     if picked is not None and lines and sentences.same_line(picked[1], lines):
-        _set(ledger, row["id"], state=MADE, why=None, new_note=note, item_id=picked[0], line=picked[1],
-             kind=NEW_CARD, kind_why=CARDED, tagged=1, job_id=None)
+        with ledger.transaction():
+            if _moved_since(ledger, row):
+                return None                 # ASK-MOVE: another line pressed meanwhile: the next look reads it
+            _update(ledger.conn, row["id"], state=MADE, why=None, new_note=note, item_id=picked[0], line=picked[1],
+                    kind=NEW_CARD, kind_why=CARDED, tagged=1, job_id=None)
         _queue_made(language, row["ref"], note)
         out["made"] += 1
         return None
@@ -987,8 +1123,12 @@ def _start(steps, ledger, language, row, store_id, anki, out, count=None, state_
         why = sentences.why_none(language, (row["word"], row.get("reading") or ""), avoid, tried)
         if why == TRIED:
             why = _tried_why(ledger, language, row, tried)
-        _set(ledger, row["id"], state=WAITS, why=why, avoid=json.dumps(avoid, ensure_ascii=False),
-             tried_at=asked_at, tried_files=count if count is not None else _file_count(language))
+        files = count if count is not None else _file_count(language)
+        with ledger.transaction():
+            if _moved_since(ledger, row):
+                return                      # ASK-MOVE: another line pressed meanwhile: the next look starts from it
+            _update(ledger.conn, row["id"], state=WAITS, why=why, avoid=json.dumps(avoid, ensure_ascii=False),
+                    tried_at=asked_at, tried_files=files)
         out["waits"] += 1
         return
     item_id, text = picked
@@ -997,6 +1137,8 @@ def _start(steps, ledger, language, row, store_id, anki, out, count=None, state_
         return                              # the old card can't be read now: the next look decides
     turned = _as_add_now(row) if kind_why == WORD_EDITED else {}
     with ledger.transaction():              # the job and its swap together: a job of kind swap never without its record
+        if _moved_since(ledger, row):
+            return                          # ASK-MOVE: another line pressed meanwhile: the next look starts from it
         job_id = ledger.queue_swap(language, item_id, row["word"], row.get("reading") or "", row["at"],
                                    store_id=store_id)
         if job_id is not None:
@@ -1429,6 +1571,8 @@ def _finish(ledger, language, row, out, state_of=None, anki=None):
     from app.connect.ledger import OPEN
     job = ledger.job_by_id(row["job_id"]) if row.get("job_id") else None
     if job is not None and job.get("state") in OPEN:
+        if row.get("next_line"):
+            take_next(ledger, job)          # ASK-MOVE: its job let go; this look asks again from the newer line
         return
     note = None
     if job is not None:
@@ -1449,8 +1593,14 @@ def _finish(ledger, language, row, out, state_of=None, anki=None):
         for r in twins:
             own = {"kind_why": row.get("kind_why")} if r["id"] == row["id"] else {}
             own["wrote"] = row.get("wrote")             # a twin of an in-place swap (the same card): one write, one Undo
-            _set(ledger, r["id"], state=MADE, why=None, new_note=note, job_id=row["job_id"], item_id=row["item_id"],
-                 line=row["line"], kind=row.get("kind"), **own)
+            with ledger.transaction():
+                if r["id"] != row["id"] and _moved_since(ledger, r):
+                    continue                # ASK-MOVE: a line pressed on that ask meanwhile: its own card's, next look
+                later = ledger.conn.execute("SELECT next_line FROM swaps WHERE id = ?", (r["id"],)).fetchone()[0]
+                _update(ledger.conn, r["id"], state=MADE, why=None, new_note=note, job_id=row["job_id"],
+                        item_id=row["item_id"], line=row["line"], kind=row.get("kind"), next_line=None, **own)
+                if later and json.loads(later)["line_id"]:      # ASK-MOVE: pressed while the card was made: now a ⇄ of that very card
+                    _ask_after(ledger.conn, r, note, json.loads(later))
             _queue_made(language, r["ref"], note)
             out["made"] += 1
         return
@@ -1464,10 +1614,23 @@ def _finish(ledger, language, row, out, state_of=None, anki=None):
     # another episode next look — after TRIES of them, the ask waits
     tried = (json.loads(row["tried"]) if row.get("tried") else []) + [row["item_id"]]
     state = WAITS if len(tried) >= TRIES else ASKED
-    _set(ledger, row["id"], state=state, why=_tried_why(ledger, language, row, tried) if state == WAITS else None,
-         tried=json.dumps(tried),
-         job_id=None, tried_at=time.time() if state == WAITS else None)
+    why = _tried_why(ledger, language, row, tried) if state == WAITS else None
+    with ledger.transaction():
+        if _take_line(ledger, row["id"]):   # ASK-MOVE: a newer line pressed: that one next, none of the old one's tries
+            return                          # (in the write that counts them: a press comes before it or after it)
+        _update(ledger.conn, row["id"], state=state, why=why, tried=json.dumps(tried), job_id=None,
+                tried_at=time.time() if state == WAITS else None)
     out["waits"] += int(state == WAITS)
+
+
+def _ask_after(conn, row, note, pressed):
+    """The line pressed while `row`'s card was being made: a journey ⇄ of that card (`note`), asked in the write that
+    records it made, so the press is never lost and the word keeps one card."""
+    now = _now()
+    conn.execute("INSERT INTO swaps (language, word, reading, old_note, line_id, line, page_line, by, state, at, "
+                 "updated_at, card_word) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 (row["language"], row["word"], row.get("reading") or "", note, pressed["line_id"], pressed["line"],
+                  pressed["page_line"], BY_JOURNEY, ASKED, now, now, row.get("card_word")))
 
 
 def _tried_why(ledger, language, row, tried):

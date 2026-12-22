@@ -104,7 +104,7 @@ def test_connects_job_checks_for_a_newer_line_before_it_starts_and_again_before_
     first, (second, _text) = _line(lang, item, other)[0], _third(lang, item)
     for at in ("start", "before mining"):
         a = _press("card/make", lang, word, first)
-        _look(ledger, lang)
+        swap.look(_steps(lang), ledger, lang, store_id="s1", anki=Anki(), files=5)
         job = [j for j in ledger.open_jobs(lang)][0]
         ran = []
 

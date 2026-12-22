@@ -16,6 +16,7 @@ AUDIO = re.compile(r"audio/([A-Za-z0-9][A-Za-z0-9_-]{0,59})\.mp3\Z")
 AUDIO_KEYS = ("audio", "prompt_audio", "example_audio")
 TEXT_KEYS = ("hint", "translation", "review", "prompt", "example", "explanation", "line", "text")
 ITEM_KEYS = ("type", "word", "choices", "answer", "accepted", "parts") + TEXT_KEYS + AUDIO_KEYS
+CHOICE_KEYS = ("choices", "answer")      # a choice item's alone: the phone reads them by type wherever they stand
 ROUND_KEYS = ("kind", "title", "text", "text_audio", "items")
 
 
@@ -55,7 +56,8 @@ def tidy(pack):
         if isinstance(round_, dict):
             round_ = kept(round_, ROUND_KEYS)
             if isinstance(round_.get("items"), list):
-                round_["items"] = [kept(i, ITEM_KEYS) if isinstance(i, dict) else i for i in round_["items"]]
+                round_["items"] = [kept(i, ITEM_KEYS if i.get("type") == "choice" else set(ITEM_KEYS) - set(CHOICE_KEYS))
+                                   if isinstance(i, dict) else i for i in round_["items"]]
                 for item in round_["items"]:
                     if isinstance(item, dict) and isinstance(item.get("parts"), list):
                         item["parts"] = [p for p in item["parts"] if not (isinstance(p, list) and p and all(
@@ -70,12 +72,12 @@ def _text(value):
 
 def _paths(round_):
     """(where, path) of every audio the round names."""
-    if round_.get("text_audio"):
+    if round_.get("text_audio") not in (None, ""):
         yield "text_audio", round_["text_audio"]
     items = round_.get("items")
     for item in items if isinstance(items, list) else []:
         for key in AUDIO_KEYS if isinstance(item, dict) else ():
-            if item.get(key):
+            if item.get(key) not in (None, ""):
                 yield f"item {item.get('word')}, {key}", item[key]
 
 

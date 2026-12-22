@@ -31,6 +31,7 @@ import time
 from collections import namedtuple
 
 from app.services import jobs as jobs_module
+from app.services import window_idle
 from app.services.automation import Worker, start_timer
 
 INDEX_EVERY = 2.0           # _maybe_launch_indexer: FocusIn fires for every widget
@@ -149,7 +150,7 @@ class Chores:
         self._log_folder = log_folder
         self._lock = threading.RLock()
         self._deliver = threading.RLock()
-        self.worker = Worker("chores")
+        self.worker = Worker("chores", tier=window_idle.T2)
         self._closed = False
         self._timers = []
         self._maintain_timer = None

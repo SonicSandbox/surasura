@@ -27,6 +27,7 @@ from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs
 
 from app.piyo_phone import Refused
+from app.services import window_idle
 
 PORT = 47652
 PORTS = tuple(range(PORT, PORT + 10))
@@ -102,8 +103,7 @@ class Server:
             self._listener.server_close()
             self._listener = None
             raise
-        threading.Thread(target=self._listener.serve_forever, args=(0.1,), name="piyo-phone",
-                         daemon=True).start()
+        window_idle.thread(self._listener.serve_forever, args=(0.1,), name="piyo-phone", tier=window_idle.T2).start()
         return self
 
     def stop(self):
@@ -144,7 +144,8 @@ class _Listener(socketserver.ThreadingTCPServer):
             self.shutdown_request(request)
             return
         try:
-            super().process_request(request, client_address)
+            window_idle.thread(self.process_request_thread, args=(request, client_address), name="piyo-phone-call",
+                               tier=window_idle.T2).start()
         except BaseException:                   # (no thread for it)
             self._done()
             raise
@@ -253,7 +254,8 @@ class _Handler(BaseHTTPRequestHandler):
             taken = results.receive(body, settings=self.server.owner.settings())
         except ValueError as e:
             raise Refused(400, str(e)) from None
-        self._json(200, {"received": taken["received"]})
+        why = [problem[:200] for problem in taken["problems"][:5]]
+        self._json(200, {"received": taken["received"], **({"problems": why} if why else {})})
         return f"{len(taken['received'])} rounds here, {len(taken['problems'])} not taken"
 
     def _packs(self):
@@ -315,7 +317,8 @@ class _Handler(BaseHTTPRequestHandler):
         return "a live round"
 
     def _say(self, session):
-        self._known(self.server.owner.live.say(session, self._body(SAID_MOST).get("text")))
+        said = self._body(SAID_MOST)
+        self._known(self.server.owner.live.say(session, said.get("text"), said.get("id")))
 
     def _end(self, session):
         self._drain()                           # (nothing in it is read)

@@ -528,6 +528,12 @@ def _newest(language):
     return sorted(entries, reverse=True)
 
 
+def _looked_into(data):
+    """Whether a round's file only keeps what was asked in a round looked into on the phone (app/piyo_phone/results.py):
+    never saved as played, so no round, no day and no streak."""
+    return bool(data.get("phone")) and not data.get("saved")
+
+
 def recent_results(language, days=None, now=None):
     """What the produce rounds of the last `days` (FRESH_DAYS) logged -> (passed, missed): the words with an ok
     attempt, and the words with only misses. Read from the round files saved in that time (a file that can't be read
@@ -570,7 +576,7 @@ def history(language):
             data = _read(path, language)
         except ValueError:
             continue
-        if not data:
+        if not data or _looked_into(data):
             continue
         began = _when(data.get("started")) or _when(data.get("saved"))
         if began is not None:
@@ -639,7 +645,7 @@ def progress(language, now=None, files=None, detail=False):
             data = _read(path, language)
         except ValueError:
             continue
-        if not data:
+        if not data or _looked_into(data):
             continue
         rounds += 1
         round_kind = data["round"].get("kind", PRODUCE)
@@ -762,7 +768,7 @@ def _all_rounds(language):
             data = _read(path, language)
         except ValueError:
             continue
-        if data and _when(data.get("started")):
+        if data and not _looked_into(data) and _when(data.get("started")):
             out.append(data)
     return sorted(out, key=lambda d: _when(d["started"]))
 

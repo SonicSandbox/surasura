@@ -84,6 +84,20 @@ def test_only_what_a_pack_holds_is_kept():
     assert check.tidy(None) is None and check.tidy({"rounds": 3}) == {"rounds": 3}
 
 
+@pytest.mark.parametrize("round_n, extra", [(0, {"answer": "飲む"}), (0, {"choices": "none"}), (1, {"answer": [1]}),
+                                            (2, {"items": [dict(FREE, choices=[1], answer="x")]})])
+def test_what_another_type_of_item_holds_never_reaches_the_phone(round_n, extra):
+    """The phone reads the whole file by its types: one `"answer": "飲む"` in a cloze and no round of the pack opens."""
+    pack = check.tidy(_with(round_n, None if "items" in extra else 0, **extra))
+    assert check.problems(pack, LINES) == []
+    assert all("answer" not in item and "choices" not in item for item in pack["rounds"][round_n]["items"])
+
+
+@pytest.mark.parametrize("pack", [_with(0, 0, audio=False), _with(2, 0, prompt_audio=[]), _with(2, text_audio=0)])
+def test_audio_that_is_no_name_is_a_fault_even_when_it_is_nothing(pack):
+    assert any("audio/<name>.mp3" in problem for problem in check.problems(check.tidy(pack), LINES))
+
+
 def test_a_word_or_a_mistake_that_was_asked_for_has_its_item():
     def said(kinds, reviews):
         return check.problems(PACK, LINES, asked=(kinds, reviews))

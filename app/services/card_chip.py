@@ -153,7 +153,7 @@ class Chips:
         from app.services.automation import Worker
         self.language = language
         self.on_change = on_change
-        self._worker = worker or Worker(f"card-chip-{language}")
+        self._worker = worker or Worker(f"card-chip-{language}", tier=window_idle.T1)
         self._open_tokens = open_tokens
         self._data_dir = data_dir
         self._read_made = read_made or _made_words

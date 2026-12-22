@@ -88,6 +88,26 @@ TIERS["yours"] = -1
 TIERS["back"] = 4.5
 # Kyou-AF (journey v3 D3): an asked card's reason in the preview, ahead of the one its tier gives (Tidy's words, `tidy.ASKED`)
 ASKED_WHY = "you asked for it"
+# PRESTUDY-ORDER (3.0.30, PROVISIONAL): the cards of pre-studied episodes stand ahead of every other placed with the
+# list — the rounds in the order they were pre-studied, the study list's order inside a round. The block is the card's
+# own `sort` (`block_sort`), so the unlocking word's pass, the plan and a click in the preview all read one order.
+PRESTUDIED_WHY = "pre-studied"
+_BLOCK = float("-inf")
+
+
+def block_sort(round_, natural):
+    """The place of a card in pre-studied round `round_` (0 the first), `natural` its place on the study list."""
+    return (_BLOCK, round_) + tuple(natural)
+
+
+def in_block(sort):
+    """Whether `sort` is a place in the pre-studied block (a helper brought right before a block's card has one too)."""
+    return isinstance(sort, (tuple, list)) and len(sort) > 1 and sort[0] == _BLOCK
+
+
+def list_place(sort):
+    """`sort` as the study list alone places it (`block_sort` undone)."""
+    return tuple(sort[2:]) if in_block(sort) else sort
 
 
 def _exact_int(value):
@@ -170,6 +190,9 @@ def plan(cards, rank_of, exclude=None, number=None, pins=None, out=None, weave=N
     plan as before, row for row. `width` (Kyou-B, side by side's 2): only the first `width` groups that can take a turn
     take one each round — a group with nothing left (or, while another has list words, no list word left) hands its
     turn to the next, so two titles keep taking turns while two have cards; None: every group at once.
+
+    A card whose `sort` is a place in the pre-studied block (`block_sort`, PRESTUDY-ORDER) needs nothing more here: it
+    sorts ahead of every other list card, after yours. It is never woven: the turns start after the block.
 
     `asked` (Kyou-AF, journey v3 D3: *Add now*, a card the learner asked for from the journey): `[card_id, …]` in the
     order they were asked (`swap.asked_first`, its notes' cards). Those still new go ahead of everything, the pins
@@ -303,8 +326,10 @@ def plan(cards, rank_of, exclude=None, number=None, pins=None, out=None, weave=N
     weave_of = _groups(weave)
     woven = 0
     if weave_of:
-        skip = set(lift) | set(asked_at) | excluded | {card_id for card_id in (out or ()) if _exact_int(card_id)}
-        ordered, woven, side_picks = _weave(ordered, weave_of, len(weave), set(lift) | set(asked_at), skip, width)
+        ahead = set(lift) | set(asked_at) | {entry[3]["card_id"] for entry in ordered     # PRESTUDY-ORDER: the block
+                                             if TIERS.get(entry[1]) == 0 and in_block(entry[2])}
+        skip = ahead | excluded | {card_id for card_id in (out or ()) if _exact_int(card_id)}
+        ordered, woven, side_picks = _weave(ordered, weave_of, len(weave), ahead, skip, width)
     # --- end Kyou-A
     # --- P4.1 L2: *Take its new cards out* — after every other card, the planned order kept among them ---
     gone = {card_id for card_id in (out or ()) if _exact_int(card_id)} - set(lift) - set(asked_at) - excluded

@@ -41,6 +41,7 @@ from collections import namedtuple
 from app.services import causes
 from app.services import generate as generate_module
 from app.services import jobs as jobs_module
+from app.services import window_idle
 
 SYNC_EVERY = 300.0          # _maybe_anki_sync: FocusIn fires for every widget, so 5 minutes, not a debounce
 GENERATE_EVERY = 600.0      # _maybe_auto_generate: at most every 10 minutes
@@ -93,10 +94,14 @@ def start_timer(delay, call):
 
 
 class Worker:
-    """One thread that runs a service's calls in the order asked: `put` returns at once."""
+    """One thread that runs a service's calls in the order asked: `put` returns at once. `tier`: the tier of the
+    work it runs, declared once at its making (the interaction hierarchy, `window_idle`; K3-DELTA D5) — None for a
+    queue still listed in tests/tiers_pending.py. Each call is one dispatch: in strict runs the ledger matches its
+    enqueue → start → terminal (done, failed, closed, rejected) by its id (K3-DELTA D2)."""
 
-    def __init__(self, name):
+    def __init__(self, name, tier=None):
         self.name = name
+        self.tier = tier
         self._queue = queue.Queue()
         self._lock = threading.Lock()
         self._thread = None
@@ -104,13 +109,15 @@ class Worker:
 
     def put(self, call, *args):
         """Queue `call(*args)`. False once closed."""
+        d = window_idle.enqueue(call, self.tier, self.name)
         with self._lock:
             if self._closed:
+                window_idle.settle(d, "rejected")
                 return False
             if self._thread is None:
                 self._thread = threading.Thread(target=self._loop, name=self.name, daemon=True)
                 self._thread.start()
-            self._queue.put((call, args))
+            self._queue.put((call, args, d))
         return True
 
     def idle(self, timeout=None):
@@ -138,9 +145,10 @@ class Worker:
             try:
                 if item is None:
                     return
-                call, args = item
+                call, args, d = item
                 try:
-                    call(*args)
+                    with window_idle.dispatch(queued=d):
+                        call(*args)
                 except Exception as e:                # one duty's fault never stops the others
                     print(f"{self.name}: {e}")
             finally:
@@ -690,7 +698,7 @@ class Automation:
         self.lock = threading.RLock()
         self.closed = False
         self.held = None                # the window's: `held()` True while the setup wizard is up (no quiet Generate)
-        self.worker = Worker("automation")
+        self.worker = Worker("automation", tier=window_idle.T2)
         self._state = State(IDLE, self.language, 0, None, None, None, 0)
         self._subscribers = []
         self._deliver = threading.RLock()
@@ -939,10 +947,13 @@ class Automation:
         self.publish(language=language, known=known)
 
     def _ended(self, run, outcome):
-        """A Generate ended (the controller's `on_end`): 順 forced after one that wrote the list (the Tk Generate's
-        `on_complete`), and a waiting automatic Generate asked again."""
+        """A Generate ended (the controller's `on_end`): the known-words count read again (its read of the known words
+        worked out the figure's sentence words, as the indexer's does; one that ran for a sync's words has no indexer
+        after it), 順 forced after one that wrote the list (the Tk Generate's `on_complete`), and a waiting automatic
+        Generate asked again."""
         if self.closed:
             return
+        self.worker.put(self._read_known)
         if outcome == "current":
             self.worker.put(self.junban.maybe, True, causes.Cause(WHY_JUNBAN_GENERATE, time.time(), "junban"))
         self.worker.put(self.generate.ended, run.language, outcome, getattr(run.job, "started_at", None))

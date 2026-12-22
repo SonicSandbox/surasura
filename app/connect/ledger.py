@@ -110,6 +110,9 @@ def naming(progress):
             return False
     return isinstance(progress, dict) and progress.get("step") == "naming"
 
+# One open job per item (N4): a re-read of the same events can never queue it twice. A swap's one-word job isn't counted
+# (PRESS-POWER): a press goes ahead of its episode's own job while that one waits (`queue_swap`). Made once the columns
+# are in (`_swap_beside`): a SCHEMA 1 ledger has no `kind` before
 ONE_OPEN_JOB = "CREATE UNIQUE INDEX IF NOT EXISTS one_open_job ON jobs (language, item_id) WHERE state IN ({}) "\
                "AND kind != '{}'".format(", ".join(f"'{s}'" for s in OPEN), SWAP)
 # The item's job (PRESS-POWER): its own open one before any press's (a swap's, newer, open beside it or over), else the
@@ -129,9 +132,6 @@ _SCHEMA_SQL = (
       updated_at TEXT NOT NULL,
       kind TEXT NOT NULL DEFAULT 'mine',
       words TEXT)""",
-    # One open job per item (N4): a re-read of the same events can never queue it twice. A swap's one-word job isn't
-    # counted (PRESS-POWER): a press goes ahead of its episode's own job while that one waits (`queue_swap`)
-    ONE_OPEN_JOB,
     # A gap in the placement log (✅ P2.1-3): the top-20 episodes with no cards when Connect lost track, from its last
     # read (`since`) to the gap's read (`until`) — never mined; named once (2.x: the start-up notice; 3.0: Needs you)
     """CREATE TABLE IF NOT EXISTS gaps (
@@ -651,13 +651,14 @@ class Ledger:
                               (str(SCHEMA), SCHEMA))
 
     def _swap_beside(self):
-        """PRESS-POWER (inside the opening transaction): a ledger whose `one_open_job` still counts swap jobs gets it
-        made again without them. No SCHEMA bump: an older Surasura keeps the index it finds, and reads two open jobs."""
+        """PRESS-POWER (inside the opening transaction, the columns in): `one_open_job` made — again, without swap jobs, in
+        a ledger whose index still counts them. No SCHEMA bump: an older Surasura keeps the index it finds, and reads two
+        open jobs."""
         row = self.conn.execute("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'one_open_job'"
                                 ).fetchone()
         if row is not None and "kind" not in (row[0] or ""):
             self.conn.execute("DROP INDEX one_open_job")
-            self.conn.execute(ONE_OPEN_JOB)
+        self.conn.execute(ONE_OPEN_JOB)
 
     def _needs_v4(self):
         """SCHEMA 4's *Needs you* (inside the opening transaction): its columns, and one open entry per language +

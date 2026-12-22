@@ -72,8 +72,9 @@ GOOD = ("A", "B")               # AB-Q4: grades whose cues cut cards (C / D: ano
 OWN = "transcript"              # Kura-AB3: a line-up that is the audiobook's own timed subtitle (`own`), never graded
 TRIES = 3                       # a line-up that failed this many times running is given up (the book mined as it is)
 MIN_CHARS = 8                   # a sentence this long (clean characters) or longer is found inside a longer one
-PLACE_RULE = 3                  # where `_first` / `span` put a line (LINEUP-NEAREST: 2; LINEUP-CUE: 3); a change places
-                                # every line kept in the journey's memo again (`play.book_lines`' stamp)
+BESIDE = 16                     # SHORT-LINE: a line's place is known by this many of the text's letters each side of it
+PLACE_RULE = 4                  # where `_first` / `span` put a line (LINEUP-NEAREST: 2; LINEUP-CUE: 3; PLAY-PLACE: 4);
+                                # a change places every line kept in the journey's memo again (`play.book_lines`' stamp)
 # AB-Q5 (PROVISIONAL): SAMPLES places through the subtitle, ONE line each (review B-13: a 30 s window passed a subtitle
 # 10 s off — one line's clip holds another line's words once it is off by more than about a line), each a line of
 # SAMPLE_CHARS clean characters or more (a short line is too little to hear); MATCHES of them heard at MATCH or more
@@ -478,7 +479,8 @@ class Book:
     texts joined (a cue's text holds no separator: only letters and digits, `clean`) with each one's start, the cues
     of MIN_CHARS or longer by their first MIN_CHARS characters, and each unit's first cue. Built in one pass over the
     cues; then a card or a word costs a dict look, one or two `str.find` over the joined text (C speed) and a look a
-    MIN_CHARS window of its sentence — never a Python pass over the cues."""
+    MIN_CHARS window of its sentence — never a Python pass over the cues. `letters`: the texts with nothing between
+    them (made at the first `beside`)."""
 
     def __init__(self, found):
         self.found, self.n = list(found), MIN_CHARS
@@ -495,7 +497,7 @@ class Book:
             self.starts.append(at)
             texts.append(text)
             at += len(text) + 1
-        self.joined = "\n".join(texts)
+        self.joined, self.letters = "\n".join(texts), None
 
     def __len__(self):
         return len(self.found)
@@ -512,6 +514,27 @@ class Book:
         nxt = self.starts[k + 1] if k + 1 < len(self.starts) else len(self.joined)
         return k, self.joined.find(want, nxt) >= 0
 
+    def beside(self, want, sides):
+        """SHORT-LINE: the one cue saying the clean line `want` where the cues go on as the line's own text does
+        (`sides`: the clean letters [before, after] it): on both sides, else on one of BESIDE letters (the other's
+        passage skipped, or written otherwise) -> its index, or None: nowhere, at two places, over two cues."""
+        if self.letters is None:
+            self.letters = self.joined.replace("\n", "")
+
+        def only(before, after):                # where `want` starts there; None: not said, -1: at two places
+            said = before + want + after
+            at = self.letters.find(said) if len(said) >= self.n else -1
+            return None if at < 0 else -1 if self.letters.find(said, at + 1) >= 0 else at + len(before)
+        before, after = sides
+        at = only(before, after) if want else -1
+        if at is None:
+            one = {only(*side) for side in ((before, ""), ("", after)) if len("".join(side)) >= BESIDE} - {None}
+            at = one.pop() if len(one) == 1 else -1
+        if at < 0:
+            return None                         # (cue k's letters start at starts[k] - k: a separator a cue)
+        k = bisect.bisect_right(range(len(self.starts)), at, key=lambda n: self.starts[n] - n) - 1
+        return k if at + len(want) <= self.starts[k] - k + len(self.found[k].text) else None
+
     def inside(self, want):
         """The cues of MIN_CHARS or longer whose text sits inside `want` (each cue of a head `want` holds looked at
         once) -> {cue index}."""
@@ -525,7 +548,7 @@ class Book:
         return out
 
 
-def place(line_text, spelling, found, unit=None):
+def place(line_text, spelling, found, unit=None, sides=None):
     """The cue a word's card is cut from -> a Cue, or None (its sentence wasn't heard: the book's card, no clip). The
     book's unit the pick knows (`unit`, Anki Miner's own index: the sync's `cues[].index`) names it when its cue holds
     the word. Else its sentence (`line_text`) is a cue, or holds one / sits inside one (MIN_CHARS or longer: a short
@@ -533,6 +556,9 @@ def place(line_text, spelling, found, unit=None):
     that does (review B-14: two of its cues holding it, 人 in 人間 and in 人, is no answer): never a neighbour's clip.
     The sentence's cues are the ones its ▶ plays (`_stretch`, LINEUP-CUT): short ones too, and those after a short one —
     its long cues looked at first, its short ones only when none of those holds the word (`_holding`).
+    SHORT-LINE: `sides` (the pick's: the text's letters [before, after] the line) names its place first (`Book.beside`):
+    the speech a line under MIN_CHARS is said in, the right place of a line said twice. Where it names none, such a short
+    line has no cue (another place's 「はい」 is never its clip); a longer one is looked for as before.
     The book's first cue that answers decides, as a walk in the book's order would. `found`: the book's cues, or their
     `Book` (BOOK-ONCE: a caller placing many words builds it once, as `split` does)."""
     hold = clean(spelling)
@@ -542,17 +568,44 @@ def place(line_text, spelling, found, unit=None):
         if k is not None and (not hold or hold in book.found[k].text):
             return book.found[k]
     want = clean(line_text)
-    k = _first(book, want)
+    k = _first(book, want, sides)
     if k is None:
         return None
     cue = book.found[k]
-    if cue.text == want or (len(want) >= MIN_CHARS and want in cue.text):
+    if want in cue.text:                        # (a short line's cue is that line, or the one its sides name)
         return cue if not hold or hold in cue.text else None
     return _holding(_stretch(book, _near(book, want)[0]), hold)            # (k's place: `_first`'s answer)
 
 
-def _first(book, want):
-    """`place`'s look: the index of the cue that says the clean line `want` -> an index or None. LINEUP-NEAREST: the
+def letters_beside(text, at, end):
+    """SHORT-LINE: the letters [before, after] text[at:end], BESIDE a side (fewer at the text's ends) — `pick`'s `sides`
+    for a line whose place in its own text is known (the journey's ▶)."""
+    out = []
+    for step in (-1, 1):
+        n = 2 * BESIDE
+        while True:                             # (a row of marks holds no letter: a wider look, each twice the last)
+            piece = text[max(0, at - n):at] if step < 0 else text[end:end + n]
+            said = clean(piece)
+            if len(said) >= BESIDE or len(piece) < n:
+                break
+            n *= 2
+        out.append(said[-BESIDE:] if step < 0 else said[:BESIDE])
+    return out
+
+
+def known_place(book, want, sides):
+    """SHORT-LINE's one rule for a line whose neighbours are known (`sides`; none: (None, False)) -> (the index of the
+    one cue `Book.beside` names, or None; is that the whole answer?): a line under MIN_CHARS with no such place has no
+    cue, another place's 「はい」 is never its clip; a longer one is then looked for by its own words."""
+    if not sides:
+        return None, False
+    k = book.beside(want, sides)
+    return k, k is not None or len(want) < MIN_CHARS
+
+
+def _first(book, want, sides=None):
+    """`place`'s look: the index of the cue that says the clean line `want` -> an index or None. Its own place first,
+    where its `sides` are known (`known_place`); else by its words. LINEUP-NEAREST: the
     book's first place that says it and nothing else — a cue that is it, or its cues in a row (a cue inside it,
     MIN_CHARS or longer, with the cues around it saying the rest); else the first cue holding it (MIN_CHARS or longer:
     the line with another's words); else, of the cues inside it, the one whose neighbours say the most of it
@@ -561,6 +614,9 @@ def _first(book, want):
     only the same part of it are no answer: no clip rather than another line's."""
     if not want:
         return None
+    k, settled = known_place(book, want, sides)
+    if settled:
+        return k
     whole = []                                  # the first cue that is it, the first of its cues in a row
     exact = book.by_text.get(want)
     if exact:
@@ -625,7 +681,7 @@ def _holding(found, hold):
     return None
 
 
-def span(line_text, found, hear=None):
+def span(line_text, found, hear=None, sides=None):
     """BOOK-PLAY (the journey's ▶ on a book's line): where the narrator says the book's line `line_text` -> (audio file,
     start, end) or None — `place`'s look with no word to hold: the cue that is the line or holds it, else the line's
     own cues in a row from the first's start to the last's end, in the first's audio file (a row never runs on into the
@@ -633,15 +689,17 @@ def span(line_text, found, hear=None):
     their own times (a short first clause cut at a comma, a short cue between: exact, no guess); a first (last) part said
     in a cue it shares with the sentence before (after) starts where its letters fall in that cue, moved to the pause
     there (`hear`, `pauses`), else at the letters' share alone. A line the line-up doesn't say (`said` False) has none.
+    PLAY-PLACE: `sides` (`letters_beside`: the letters beside it in its own text) — the cue its card is
+    cut from, as `place`.
     `found`: the book's `Book` (built once for every line asked), or its cues. `hear(audio, start, end)` -> the pauses
     heard there ([(start, end)] s), or None (nothing to hear with): `listener()`; None: the letters alone."""
     book = found if isinstance(found, Book) else Book(found)
     want = clean(line_text)
-    k = _first(book, want)
+    k = _first(book, want, sides)
     if k is None:
         return None
     cue = book.found[k]
-    if cue.text == want or (len(want) >= MIN_CHARS and want in cue.text):
+    if want in cue.text:
         return cue.audio, cue.start, cue.end
     a, b, _ks, lo, hi = _near(book, want)[0]    # (`_first`'s place: the first of the best, its first cue `k`)
     return cue.audio, _head(book, lo, want[:a], hear), _tail(book, hi, want[b:], hear)
@@ -883,7 +941,8 @@ def crowded(cue, word):
     new word. A cue that is the sentence or a piece of it never; a word picked before `room` was kept is not judged."""
     room, want = word.get("room"), clean(word.get("line_text"))
     at = cue.text.find(want) if want and room else -1
-    return at >= 0 and (at > room[0] or len(cue.text) - at - len(want) > room[1])
+    # (a short line may be there twice, はい、はい: each side as wide as it can be, never too narrow)
+    return at >= 0 and (cue.text.rfind(want) > room[0] or len(cue.text) - at - len(want) > room[1])
 
 
 def split(words, state, cap=0):
@@ -903,7 +962,7 @@ def split(words, state, cap=0):
     found = Book(cues(state)) if usable(state) else []       # (indexed once for every word)
     for word in words:
         cue = place(word.get("line_text"), word.get("surface") or word.get("orth") or word.get("word"), found,
-                    word.get("unit_index")) if found else None
+                    word.get("unit_index"), word.get("sides")) if found else None
         if cue is None or crowded(cue, word) or (cap and cue.size is not None and word.get("line_text") and
                                                  cue.size > cap >= len(word["line_text"])):
             rest.append(word)

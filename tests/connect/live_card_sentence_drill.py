@@ -38,7 +38,7 @@ EPISODE = ["ツェダカの鍛冶職人を引き抜け", "我らがジャイア�
 BOOK = ["「灯台守だ！」", "「あの灯台守を呼び戻せ。報酬は惜しむな。」", "「待て。……羅針盤が狂っている。」", "夜になると……砂浜に足跡が残っていた。",
         "二人は桟橋で船を待った。", "古い桟橋は雨に濡れていた。"]
 AUDIO = ["丘の上に風車が立っている。", "「この縄梯子を使え。財宝は船の底だ。」", "「お前の望遠鏡を貸せ。早くしろ。」", "窓の外で稲妻が光った。",
-         "「古い町のあの風車を見ろ。早くしろ。」"]
+         "「あの風車を見ろ。早くしろ。早く見ろ。」"]
 # (name, the word pressed, the file's kind, the lines pressed in order, how)
 CASES = [("subtitle, an order", "鍛冶職人", SHOW, [EPISODE[0]], "add"),
          ("subtitle, moved", "手綱", SHOW, [EPISODE[5], EPISODE[3]], "move"),
@@ -51,7 +51,7 @@ CASES = [("subtitle, an order", "鍛冶職人", SHOW, [EPISODE[0]], "add"),
          ("audiobook, a speech with another new word", "縄梯子", HEARD, ["この縄梯子を使え。"], "add"),
          ("audiobook, a speech with none", "望遠鏡", HEARD, ["お前の望遠鏡を貸せ。"], "add"),
          ("subtitle, ⇄", "鍛冶職人", SHOW, [EPISODE[2]], "swap"),
-         ("audiobook, ⇄ into a speech with none", "風車", HEARD, ["古い町のあの風車を見ろ。"], "swap")]
+         ("audiobook, ⇄ to a short line, a speech with none", "風車", HEARD, ["あの風車を見ろ。"], "swap")]
 NEW = ("鍛冶", "職人", "手綱", "城壁", "灯台守", "羅針盤", "足跡", "桟橋", "風車", "縄梯子", "財宝", "望遠鏡", "報酬", "ギルド")
 
 

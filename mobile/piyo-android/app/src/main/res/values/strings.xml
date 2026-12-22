@@ -272,7 +272,7 @@
         <item quantity="one">%1$d of %2$d star shines brighter now.</item>
         <item quantity="other">%1$d of %2$d stars shine brighter now.</item>
     </plurals>
-    <string name="bonus_rest">The others need another round before they light up.</string>
+    <string name="bonus_filler">Extra word, to give the others a rest</string>
     <string name="carry_yesterday">From yesterday</string>
     <string name="carry_earlier">From the last days</string>
     <plurals name="carry_words">
@@ -282,11 +282,12 @@
     <string name="carry_start">Start with yesterday\'s words</string>
     <string name="carry_start_earlier">Start with the words from the last days</string>
     <string name="carry_skip">Skip to %1$s</string>
-    <plurals name="carry_won">
-        <item quantity="one">%1$d of %2$d word stayed with you.</item>
-        <item quantity="other">%1$d of %2$d words stayed with you.</item>
-    </plurals>
-    <string name="carry_rest">The others come back tomorrow, for up to three days.</string>
+    <string name="fate_carried">The words that came back</string>
+    <string name="fate_left">Need another round</string>
+    <string name="fate_stayed">Right first time: it stayed with you</string>
+    <string name="fate_again">Not right first time yet</string>
+    <string name="fate_tomorrow">Not right first time yet: back tomorrow</string>
+    <string name="fate_over">Not right first time yet: this was its last day here</string>
     <string name="sky_right_in">Right in %1$s</string>
     <string name="sky_not_right">Not right first time yet</string>
 

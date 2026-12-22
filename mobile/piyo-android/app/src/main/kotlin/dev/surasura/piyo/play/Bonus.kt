@@ -188,12 +188,16 @@ data class Carry(val left: List<Pair<Pack, String>>, val done: Int, val yesterda
     }
 }
 
+/** How a word went in a round beside the day's own: right first time, to try again, back tomorrow, or asked for the last time. */
+enum class Fate { STAYED, AGAIN, TOMORROW, OVER }
+
 /**
  * A round of [BonusTask]s being played: a [RoundPlay] that grows. What was missed is asked again after the rest, mixed
  * anew and never right after its answer was shown: once more in a bonus round; with [carry] step by step, to wait for
  * the next day.
  */
-class BonusPlay(title: String, tasks: List<BonusTask>, val carry: Boolean, private val random: Random = Random.Default, now: () -> String? = { null }) {
+class BonusPlay(title: String, tasks: List<BonusTask>, val carry: Boolean, private val random: Random = Random.Default,
+                /** The day it is played on. */ private val day: LocalDate? = null, now: () -> String? = { null }) {
     /** A word decided: whether it was right first time. */
     data class Outcome(val task: BonusTask, val right: Boolean)
 
@@ -205,11 +209,21 @@ class BonusPlay(title: String, tasks: List<BonusTask>, val carry: Boolean, priva
     val play = RoundPlay(Round("bonus", "bonus", title, null, null, tasks.map { it.item }), now)
     val task: BonusTask get() = _tasks[play.index]
     val words: Int = tasks.filter { it.kind != null }.map { it.word }.distinct().size
-    /** Words right first time so far. */
     /** The words asked so far, in order, and those decided but never right first time. */
     val asked: List<String> get() = _tasks.take(play.index + 1).map { it.word }
     val missedWords: Set<String> get() = decided.map { it.task.word }.toSet() - decided.filter { it.right }.map { it.task.word }.toSet()
+    /** Words right first time so far. */
     val won: Int get() = decided.filter { it.right }.map { it.task.word }.distinct().size
+
+    /** How each word asked for went; those that only filled in aren't in it. */
+    val fates: Map<String, Fate> get() = decided.associate { (task, _) ->
+        task.word to when {
+            task.word !in missedWords -> Fate.STAYED
+            !carry -> Fate.AGAIN
+            day != null && task.pack.date != null && LocalDate.parse(task.pack.date).plusDays(Carry.DAYS) <= day -> Fate.OVER
+            else -> Fate.TOMORROW
+        }
+    }
 
     /** Once an item is answered: what it decided, if anything. */
     fun settle(): Outcome? {

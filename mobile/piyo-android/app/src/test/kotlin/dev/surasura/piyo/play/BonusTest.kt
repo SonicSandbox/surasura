@@ -257,6 +257,23 @@ class BonusTest {
         assertEquals(0, play.won)
     }
 
+    /** The end says how each word went by name, and whether it comes back: one missed must not hide all that was right. */
+    @Test
+    fun theEndNamesEachWordAndWhetherItComesBack() {
+        val pack = pack()
+        val left = Carry.of(listOf(pack), listOf(played(pack, "cloze", listOf("冒険", "準備"))), Extra(), null, today)!!
+        fun end(day: String): BonusPlay {
+            val play = BonusPlay("", left.tasks, carry = true, day = LocalDate.parse(day))
+            while (!play.play.finished) play.next(!(play.task.word == "樽" && play.task.kind != null))
+            return play
+        }
+        assertEquals(mapOf("危険" to Fate.STAYED, "樽" to Fate.TOMORROW), end("2026-12-23").fates)
+        assertEquals(mapOf("危険" to Fate.STAYED, "樽" to Fate.TOMORROW), end("2026-12-24").fates)
+        assertEquals("the third day was its last", mapOf("危険" to Fate.STAYED, "樽" to Fate.OVER), end("2026-12-25").fates)
+        val play = end("2026-12-23").play
+        assertEquals(play.round.items.size - 1, play.firstTry)
+    }
+
     @Test
     fun whatWasEarnedIsKept() {
         val file = File(folder.root, "extra.json")

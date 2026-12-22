@@ -29,11 +29,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.surasura.piyo.R
 import dev.surasura.piyo.play.BonusPlay
+import dev.surasura.piyo.play.Fate
 import dev.surasura.piyo.play.Offer
 
 /** "Light the last 2 stars", or "Make 6 stars brighter" once every word is lit. */
@@ -69,6 +69,20 @@ private fun BonusStar(lit: Boolean) {
     }
 }
 
+/** A word and how it went. */
+@Composable
+private fun WordFate(word: String, fate: Fate) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(word, color = PiyoTokens.ink, fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold)
+        when (fate) {
+            Fate.STAYED -> StateWord(stringResource(R.string.fate_stayed), PiyoTokens.ok)
+            Fate.AGAIN -> StateWord(stringResource(R.string.fate_again), PiyoTokens.warn)
+            Fate.TOMORROW -> StateWord(stringResource(R.string.fate_tomorrow), PiyoTokens.warn)
+            Fate.OVER -> StateWord(stringResource(R.string.fate_over), PiyoTokens.inkDim)
+        }
+    }
+}
+
 /** The end of a round beside the day's own: how many words made it, and the way back. */
 @Composable
 fun BonusEnd(bonus: BonusPlay, onAgain: () -> Unit, onClose: () -> Unit) {
@@ -80,11 +94,18 @@ fun BonusEnd(bonus: BonusPlay, onAgain: () -> Unit, onClose: () -> Unit) {
             Slab {
                 Text(stringResource(R.string.round_end), color = PiyoTokens.ink, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
                 IrisSweep()
-                BonusStars(countUp(bonus.won), bonus.words)
-                Text(pluralStringResource(if (bonus.carry) R.plurals.carry_won else R.plurals.bonus_won, bonus.words, bonus.won, bonus.words),
-                    color = PiyoTokens.ink, fontSize = 17.sp, lineHeight = 25.sp)
-                if (!all) Text(stringResource(if (bonus.carry) R.string.carry_rest else R.string.bonus_rest), color = PiyoTokens.inkDim,
-                    fontSize = 15.sp, lineHeight = 22.sp, textAlign = TextAlign.Start)
+                Text(stringResource(R.string.first_try, countUp(bonus.play.firstTry), bonus.play.round.items.size), color = PiyoTokens.ink, fontSize = 17.sp)
+                if (!bonus.carry) {
+                    BonusStars(countUp(bonus.won), bonus.words)
+                    Text(pluralStringResource(R.plurals.bonus_won, bonus.words, bonus.won, bonus.words), color = PiyoTokens.ink, fontSize = 17.sp,
+                        lineHeight = 25.sp)
+                }
+                // by name: the words of the last days all of them, those of a bonus round only when they need another go
+                val named = bonus.fates.filter { (_, fate) -> bonus.carry || fate != Fate.STAYED }
+                if (named.isNotEmpty()) {
+                    Text(stringResource(if (bonus.carry) R.string.fate_carried else R.string.fate_left), color = PiyoTokens.inkDim, fontSize = 14.sp)
+                    named.forEach { (word, fate) -> WordFate(word, fate) }
+                }
                 Spacer(Modifier.height(4.dp))
                 val again = !all && !bonus.carry
                 if (again) PiyoButton(stringResource(R.string.bonus_again), onAgain, Modifier.fillMaxWidth(), main = true, ring = PiyoTokens.warn)

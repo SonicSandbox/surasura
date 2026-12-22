@@ -152,7 +152,11 @@ private fun RoundBody(now: AppViewModel.Playing, language: String, view: RoundPl
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             if (story != null) PiyoButton(stringResource(R.string.read_story), { reading = true })
-            if (now.practiceOnly) StateWord(stringResource(if (now.bonus != null) R.string.bonus_practice else R.string.practice_only), PiyoTokens.inkDim)
+            if (now.practiceOnly) StateWord(stringResource(when {
+                now.bonus?.takeIf { !view.finished }?.task?.filler == true -> R.string.bonus_filler
+                now.bonus != null -> R.string.bonus_practice
+                else -> R.string.practice_only
+            }), PiyoTokens.inkDim)
             val who = round.speaker?.let { it.name ?: it.role }
             when {
                 who != null && round.purpose != null -> stringResource(R.string.speaker_purpose, who, round.purpose)

@@ -383,7 +383,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun startCarry() {
         val words = carry?.takeIf { it.left.isNotEmpty() } ?: return
         beginExtra(BonusPlay(getApplication<Application>().getString(if (words.yesterday) R.string.carry_yesterday else R.string.carry_earlier),
-            words.tasks, carry = true, now = ::now))
+            words.tasks, carry = true, day = pickedFor, now = ::now))
     }
 
     private fun beginExtra(bonus: BonusPlay) {

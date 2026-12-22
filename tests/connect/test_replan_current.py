@@ -29,12 +29,16 @@ from app.services import journey
 from tests import plan_file_cases as cases
 
 
-def _settings_file(root, language, **over):
+def _settings(language, **over):
     settings = {"junban_deck": "TheBank", "junban_scope": "deck", "junban_replan_language": language,
                 "junban_replan_deck": "TheBank", "junban_order": "content", "target_language": language}
     settings.update(over)
+    return settings
+
+
+def _settings_file(root, language, **over):
     with open(os.path.join(root, "settings.json"), "w", encoding="utf-8") as f:
-        json.dump(settings, f, ensure_ascii=False)
+        json.dump(_settings(language, **over), f, ensure_ascii=False)
 
 
 def _generate(root, case, language):
@@ -50,31 +54,30 @@ def _loaded(language):
     return settings
 
 
-def _library(tmp_path, monkeypatch, case, language):
-    root = str(tmp_path / "lib")
-    env = cases.child_env(root)
-    for name in ("SURASURA_TEST_ROOT", "APPDATA", "LOCALAPPDATA"):
-        monkeypatch.setenv(name, env[name])
-    cases.build(root, case)
-    _settings_file(root, language)
-    from app.path_utils import ensure_data_setup, get_data_path, get_user_files_path
-    ensure_data_setup(language)
-    _generate(root, case, language)
+def _library(tmp_path_factory, monkeypatch, case, language):
+    """The case's library, generated once a run and this test's own clean copy (`cases.kept_library`)."""
+    from app import run_args
+    from app.path_utils import get_data_path, get_user_files_path
+    # the arguments as `_generate` makes them: from the settings read back with the defaults, here from the empty root
+    # conftest gives each test
+    _settings_file(os.environ["SURASURA_TEST_ROOT"], language)
+    argv = run_args.analyzer_args(_loaded(language), language, headless=True)[1:]
+    root = cases.kept_library(tmp_path_factory, monkeypatch, case, _settings(language), argv)
     store = library_store.open_store(language, get_data_path(language), get_user_files_path(language))
     assert store is not None, "the Generate left no library store"
     return root, store
 
 
 @pytest.fixture
-def lib(tmp_path, monkeypatch):
-    root, store = _library(tmp_path, monkeypatch, "rp2-ja", "ja")
+def lib(tmp_path_factory, monkeypatch):
+    root, store = _library(tmp_path_factory, monkeypatch, "rp2-ja", "ja")
     yield root, store
     store.close()
 
 
 @pytest.fixture
-def lib_zh(tmp_path, monkeypatch):
-    root, store = _library(tmp_path, monkeypatch, "rp2-zh", "zh")
+def lib_zh(tmp_path_factory, monkeypatch):
+    root, store = _library(tmp_path_factory, monkeypatch, "rp2-zh", "zh")
     yield root, store
     store.close()
 

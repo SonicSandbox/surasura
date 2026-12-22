@@ -285,7 +285,7 @@ def test_add_audio_and_card_sound_both_ask_what_each_cards_clip_may_say(book, mo
     book["anki"].add(nid, line[:lineup.MIN_CHARS + 1], line[:2])
     path, rooms, asked = str(tmp_path / "ledger.sqlite"), {}, []
     monkeypatch.setattr(ledger, "rooms", lambda where, ids: asked.append((where, nid in ids)) or rooms)
-    for kept, clip in (({nid: [0, 0]}, False), ({nid: [0, len(line)]}, True), ({}, True)):
+    for kept, clip in (({nid: {"room": [0, 0]}}, False), ({nid: {"room": [0, len(line)]}}, True), ({}, True)):
         rooms.clear()
         rooms.update(kept)
         added = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING, ledger_path=path)

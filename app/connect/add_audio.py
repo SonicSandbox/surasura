@@ -75,18 +75,23 @@ def _form(sentence_value, word):
     return None
 
 
-def place(sentence, form, found, room=None):
+def place(sentence, form, found, kept=None):
     """The cue a card's clip is cut from (`_placed`) -> a Cue, or None (unheard). CARD-SOUND-WHOLE: None too when that cue
-    says another new word beside the card's sentence, by the mine's own rule (`lineup.crowded`; `room`: what the card's
-    pick kept, `ledger.rooms`; None: not judged): the card holds that sentence alone, and so does its sound."""
+    says another new word beside the card's sentence, by the mine's own rule (`lineup.crowded`; `kept`: what the card's
+    pick kept, `ledger.rooms`; None: not judged): the card holds that sentence alone, and so does its sound. PLAY-PLACE:
+    the letters the pick kept beside its line name the cue first, by the mine's rule too (`lineup.known_place`), while the
+    card's sentence is still that line."""
     from app.connect import lineup
-    cue = _placed(sentence, form, found)
-    return None if cue is not None and lineup.crowded(cue, {"line_text": sentence, "room": room}) else cue
+    kept = kept or {}
+    same = lineup.clean(sentence) == lineup.clean(kept.get("line_text"))
+    cue = _placed(sentence, form, found, kept.get("sides") if same else None)
+    return None if cue is not None and lineup.crowded(cue, {"line_text": sentence, "room": kept.get("room")}) else cue
 
 
-def _placed(sentence, form, found):
-    """The cue that says a card's sentence -> a Cue, or None. Across the WHOLE book (review A1 S1: an earlier
-    short line inside the sentence never wins over the sentence's own cue): the one cue that IS the sentence; else,
+def _placed(sentence, form, found, sides=None):
+    """The cue that says a card's sentence -> a Cue, or None. The one its `sides` name (`lineup.known_place`); else across
+    the WHOLE book (review A1 S1: an earlier short line inside the sentence never wins over the sentence's own cue): the
+    one cue that IS the sentence; else,
     unless its own cues in a row say it whole, the one cue holding it whole (MIN_CHARS or longer); else, of the cues
     inside it (MIN_CHARS or longer each: the sentence said over several cues) — only its cues in a row when they say
     it whole (LINEUP-NEAREST, `lineup._near`: never another line's cue that only sits inside the sentence, a name said
@@ -99,6 +104,9 @@ def _placed(sentence, form, found):
     if not want:
         return None
     book = found if isinstance(found, Book) else Book(found)
+    k, settled = lineup.known_place(book, want, sides)
+    if settled:
+        return None if k is None else book.found[k]
     exact = book.by_text.get(want)
     if exact:                                   # its words word for word (r3 S1: a longer line holding them elsewhere
         return book.found[exact[0]] if len(exact) == 1 else None      # is never this one's rival)

@@ -431,6 +431,21 @@ class Timeline:
         i = bisect.bisect_right(self._lines, at) - 1
         return i if i >= 0 else None
 
+    def around(self, sentence):
+        """PLAY-PLACE: (the text, start, end) of the first place `sentence` stands as a sentence of its own in it, the
+        text squeezed — what is written before and after it (`lineup.letters_beside`) — or None (only inside other
+        words, or not in the text). A straight quote (") before it is left off, as the tokenizer leaves it off."""
+        needle, text = _squeezed(sentence or ""), self._squeezed
+        at = text.find(needle) if needle else -1
+        while at >= 0:
+            start, end = at, at + len(needle)
+            while start and text[start - 1] in "\"'":
+                start -= 1
+            if (start < at or self._starts_sentence(at)) and (end == len(text) or self._starts_sentence(end)):
+                return text, at, end
+            at = text.find(needle, at + 1)
+        return None
+
     def line(self, sentence):
         """(start, end) in milliseconds of the lines `sentence` is said in — its first line's start, its last line's
         end — or None (no timed lines, or the sentence isn't in the text). A sentence said more than once is its first
@@ -505,6 +520,17 @@ def timeline(path, language="ja", script="asis"):
         return Timeline(cues, text, starts, script, language)
     cues, text, starts = _transcript(path, language)
     return Timeline(cues, text, starts, script, language, _transcript_removed())
+
+
+def written(path, language="ja"):
+    """PLAY-PLACE: a book's or a text's own text as a Generate reads it (`analyzer.extract_text`), a sentence starting
+    at each of its rows: Timeline — with no times, for `around` alone. Raises OSError for a file that can't be read."""
+    text = analyzer.extract_text(str(path), language) or ""
+    rows, at = [], 0
+    for row in text.split("\n"):
+        rows.append((at, 0))
+        at += len(row) + 1
+    return Timeline(Cues([Cue(0, 0, 0, "", 0, False, True)]), text, rows, language=language)
 
 
 _TRANSCRIPT_REMOVED = []

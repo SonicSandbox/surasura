@@ -161,3 +161,51 @@ def test_one_side_alone_names_a_place_only_when_it_is_whole():
     other = "人々は慌てて道の両側に分かれたと"
     assert lineup.place("親方だ。", "親方", found, sides=[whole, other]) == found[1]
     assert lineup.place("親方だ。", "親方", found, sides=[whole[1:], other]) is None
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_card_sound_and_add_audio_give_a_card_its_own_places_sound_by_the_letters_its_pick_kept(tmp_path, lang):
+    """PLAY-PLACE: the card made before its book was lined up. Its sentence alone found nothing inside a speech, or the
+    one place elsewhere that says the same words; the pick's letters are in the ledger, beside what the clip may say."""
+    from app.connect import add_audio
+    from app.connect.ledger import Ledger, rooms
+    word, line, more, before, after, rain, bell, quote = TEXT[lang]
+    _at, [row] = _placed(tmp_path, lang, [before, quote.format(line + more), after], [rain])
+    path = str(tmp_path / "ledger.sqlite")
+    with Ledger(path) as ledger:
+        job = ledger.queue(lang, 1, "user", None, store_id="s1")
+        ledger.set_state(job, "mining", picked={"words": [row]})
+        ledger.end_batch(job, 1, "done", [{"word": row["word"], "reading": row["reading"], "outcome": "made",
+                                           "note_id": 500, "sentence": line}], deck="D")
+    kept = rooms(path, [500])[500]
+    assert kept == {"room": row["room"], "sides": row["sides"], "line_text": row["line_text"]}
+
+    def cue_of(*said, sentence=line, of=kept):
+        found = [lineup.Cue("a.m4b", "a.srt", float(n), n + 0.9, lineup.clean(t)) for n, t in enumerate(said)]
+        cue = add_audio.place(sentence, word, found, of)
+        return None if cue is None else int(cue.start)
+    speech = quote.format(line + more)
+    assert cue_of(rain, before, speech, after) == 2, "red before: silent"
+    assert cue_of(rain, line, bell, before, speech, after) == 4, "red before: the other place's voice"
+    assert cue_of(rain, line, bell, before, after) is None, "the passage skipped: no sound, never the other place's"
+    assert cue_of(rain, line, bell, before, speech, after, of=dict(kept, sides=None)) == 1, "an older card: as before"
+    assert cue_of(rain, before, speech, after, sentence=bell) is None
+    assert cue_of(bell, rain, before, speech, after, sentence=bell) == 0, "its sentence rewritten: by its own words"
+    assert cue_of(word, rain, before, speech, after, sentence=word) == 0, "a short one too"
+
+
+@pytest.mark.parametrize("sides", [None, 7, ["あ"], ["あ", 7], ["あ", "い", "う"]])
+def test_a_pick_whose_letters_cant_be_read_is_placed_by_its_words(tmp_path, sides):
+    import json
+    import sqlite3
+    from app.connect.ledger import rooms
+    path = str(tmp_path / "ledger.sqlite")
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE jobs (id INTEGER PRIMARY KEY, picked TEXT)")
+    conn.execute("CREATE TABLE outcomes (job_id INTEGER, word TEXT, reading TEXT, outcome TEXT, note_id INTEGER)")
+    word = {"word": "親方", "reading": "オヤカタ", "room": [0, 7], "sides": sides, "line_text": "親方だ。"}
+    conn.execute("INSERT INTO jobs VALUES (1, ?)", (json.dumps({"words": [word]}),))
+    conn.execute("INSERT INTO outcomes VALUES (1, '親方', 'オヤカタ', 'made', 900)")
+    conn.commit()
+    conn.close()
+    assert rooms(path, [900]) == {900: {"room": [0, 7], "sides": None, "line_text": "親方だ。"}}

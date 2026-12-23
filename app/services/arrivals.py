@@ -205,8 +205,8 @@ class ArrivalsWorker:
             job = self.registry.submit(kind_of(self.language), LABEL, start=self._begin, cancel=self._cancel,
                                        automatic=True, on_quit="cancel")
             with self._lock:
-                if self._job is True:
-                    self._job = job
+                if self._job is True and job.state in jobs_module.LIVE:     # (cancelled meanwhile: the place is the
+                    self._job = job                                         # next one's, `_cancel` — ARR-PAUSE)
                 closed = self._closed
             if closed:                              # `stop` came while it was being made: no worker after it
                 job.cancel()
@@ -327,8 +327,6 @@ class ArrivalsWorker:
         try:
             while not done.is_set():
                 rid = taken = self._take(LOOK_S)
-                if job.cancelled:
-                    done.wait()                     # ARR-PAUSE: it is ending: nothing more is sent to it
                 answered()
                 if rid is None:
                     continue
@@ -346,8 +344,6 @@ class ArrivalsWorker:
                     # its turn — never taken and put back again at once, which spun a core (found in train 53)
                     unsent = lambda: any(r not in sent for r in tuple(self._pressed))   # noqa: E731
                     gentle.wait_turn(kind, lambda: answered() or done.is_set() or job.cancelled or unsent(), nap)
-                    if job.cancelled:
-                        done.wait()
                     if done.is_set() or unsent():
                         attempt.held = done.is_set()    # (C0.5: ended while it waited its turn — an idle end, no fault)
                         if done.is_set():
@@ -522,7 +518,7 @@ class ArrivalsWorker:
         with self._lock:
             waiting = set(self._pending) if self._closed or not paused else set()
             now = {rid for rid in self._pressed if rid in self._pending}
-            proc = self._proc
+            proc = self._proc if self._job is job else None     # (settled already: the worker now is the next one's)
             over = job.state == jobs_module.DONE        # ended before it started: nothing runs
             if over and self._job in (job, True):
                 self._job = None

@@ -1801,12 +1801,13 @@ def test_B4_a_tray_removes_toast_carries_the_removed_door(world):
 # --- ARR-PAUSE: the circle's click, then its second one -------------------------------------------------------------- #
 _COUNTS = r"""
 import json, sys, time
-for line in sys.stdin.buffer:   # a number for each file, half a second after the one before
+for line in sys.stdin.buffer:   # a number for each file
     r = json.loads(line)
-    time.sleep(0.5)
     sys.stdout.buffer.write((json.dumps({"id": r["id"], "op": r["op"], "path": r.get("path"), "n_new_top": 12,
                                          "n_new_after_show": 4, "plan": "sig-1", "exact": True}) + "\n").encode())
     sys.stdout.buffer.flush()
+    if "one" in sys.argv:       # (the first worker: one number, then the next file for ever)
+        time.sleep(120)
 """
 
 
@@ -1815,7 +1816,9 @@ def test_a_paused_circle_resumed_goes_on_counting_every_new_file_by_itself(world
     """The report, through the window: New arrivals' circle clicked while its files are counted, clicked again — every
     file's number comes without another press; clicked twice at rest, the next count still comes."""
     from app.services import arrivals as client_module, phase
-    monkeypatch.setattr(client_module, "command_line", lambda *a, **k: [sys.executable, "-c", _COUNTS])
+    started = []
+    monkeypatch.setattr(client_module, "command_line", lambda *a, **k: started.append(1) or [
+        sys.executable, "-c", _COUNTS] + ["one"] * (len(started) == 1))
     seed, win, _w = world(language, worker=FakeWorker(error="no plan yet"))
     numbers, registry = win.arrival_numbers, win.services.registry
     assert wait_until(lambda: len(numbers._failed) == 10, 10)
@@ -1826,7 +1829,8 @@ def test_a_paused_circle_resumed_goes_on_counting_every_new_file_by_itself(world
         assert wait_until(lambda: len(numbers.estimates()) >= 1, 30)
         win.set_paused({phase.ARRIVALS})
         assert wait_until(lambda: [j.reason for j in live()] == [strings.PAUSED_HELD], 15)
-        assert len(numbers.estimates()) < 10, "paused: the rest waits"
+        assert len(numbers.estimates()) == 1, "paused: the rest waits"
+        assert not win._circle_stops(phase.ARRIVALS), "nothing runs: no *Stop* that would do nothing"
         win.set_paused(frozenset())
         assert wait_until(lambda: len(numbers.estimates()) == 10, 30), "the numbers go on by themselves"
         win.set_paused({phase.ARRIVALS})                              # the worker at rest

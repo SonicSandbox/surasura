@@ -3225,7 +3225,9 @@ class ShellWindow(QMainWindow):
             got = self._mining_now()
             if got is not None and got[1].stoppable and not got[1].stopping and getattr(self, "mine", None):
                 return True
-        return bool(phase_service.stoppable(self.services.registry.live(), circle))
+        live = [v for v in self.services.registry.live()          # (ARR-PAUSE: one its pause holds runs nothing to stop)
+                if (v.state, v.reason) != (jobs_module.WAITING, strings.PAUSED_HELD)]
+        return bool(phase_service.stoppable(live, circle))
 
     def _stop_circle(self, circle, automatic=False):
         """*Stop* from a circle's menu: Anki Miner's episode through its row's own Stop (*Stopping…* on the row and in

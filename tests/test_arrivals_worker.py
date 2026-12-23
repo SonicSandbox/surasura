@@ -1890,11 +1890,19 @@ SHOW = {"ja": [f"HighPriority/葬送のフリーレン/第{n:02d}話 旅立ち�
         "zh": [f"HighPriority/漫长的季节/第{n:02d}集 桦林往事.srt" for n in range(1, 6)]}
 _STEADY = r"""
 import json, sys, time
-for line in sys.stdin.buffer:   # answers each request with its own path, 0.9 s after the one before
+for line in sys.stdin.buffer:   # answers each request with its own path
     r = json.loads(line)
-    time.sleep(0.9)
     sys.stdout.buffer.write((json.dumps({"id": r["id"], "op": r["op"], "path": r.get("path")}) + "\n").encode())
     sys.stdout.buffer.flush()
+"""
+
+
+_FIRST = r"""
+import json, sys, time
+r = json.loads(sys.stdin.buffer.readline())     # answers the first request, then works on the second for ever
+sys.stdout.buffer.write((json.dumps({"id": r["id"], "op": r["op"], "path": r.get("path")}) + "\n").encode())
+sys.stdout.buffer.flush()
+time.sleep(120)
 """
 
 
@@ -1930,18 +1938,17 @@ def test_a_pause_while_the_files_are_counted_keeps_the_rest_and_the_resume_count
     """The report: New arrivals paused with one click and resumed with the next, and no number ever came again. The
     pause ends the worker; what it hadn't answered waits at the gate, nothing runs meanwhile, and the resume alone
     brings every file's answer, once each."""
-    registry, client, pause, resume, _stop = _circle(language)
+    registry, client, pause, resume, _stop = _circle(language, command=_FIRST)
     got = queue.Queue()
     try:
         for path in SHOW[language]:
             client.estimate(path, callback=got.put)
         answers = [got.get(timeout=30)]
+        client._command = [sys.executable, "-c", _STEADY]                # (the next one answers them all)
         pause()
         assert _until(lambda: [j.reason for j in registry.live()] == ["paused"], 30), "what waits says why"
         time.sleep(0.3)
-        while not got.empty():
-            answers.append(got.get())
-        assert len(answers) < len(SHOW[language]) and not client.running, "paused: nothing is counted"
+        assert got.empty() and not client.running, "paused: nothing is counted"
         resume()
         while len(answers) < len(SHOW[language]):
             answers.append(got.get(timeout=30))
@@ -2006,7 +2013,7 @@ def test_the_real_worker_paused_and_resumed_gives_the_same_numbers(library, case
 def test_a_plain_stop_answers_what_waited_and_the_next_file_starts_a_worker():
     """*Stop* in the circle's menu drops what waited (answered: stopped), starts nothing by itself, and is no switch:
     the next new file is counted."""
-    registry, client, _pause, _resume, stop = _circle()
+    registry, client, _pause, _resume, stop = _circle(command=_FIRST)
     got = queue.Queue()
     try:
         for path in SHOW["ja"][:4]:
@@ -2015,9 +2022,10 @@ def test_a_plain_stop_answers_what_waited_and_the_next_file_starts_a_worker():
         stop()
         assert _ended(client, registry) and registry.live() == ()
         rest = [got.get(timeout=5) for _ in range(3)]
-        assert any("stopped" in a.get("error", "") for a in rest)
+        assert all("stopped" in a["error"] for a in rest)
         time.sleep(0.3)
         assert not client.running and not client._pending
+        client._command = [sys.executable, "-c", _STEADY]
         client.estimate(SHOW["ja"][4], callback=got.put)
         assert got.get(timeout=30) == {"id": 5, "op": "estimate", "path": SHOW["ja"][4]}
     finally:
@@ -2133,6 +2141,7 @@ def test_pausing_again_and_again_before_an_answer_never_gives_a_file_up(monkeypa
             resume()
         pause()
         assert _ended(client, registry) and got.empty()
+        assert not [j for j in registry.snapshot() if j.state == "failed"], "a pause never turns the circle red"
         client._command = [sys.executable, "-c", _STEADY]
         resume()
         assert got.get(timeout=30)["path"] == SHOW["ja"][0]
@@ -2141,11 +2150,11 @@ def test_pausing_again_and_again_before_an_answer_never_gives_a_file_up(monkeypa
         registry.quit(timeout=30)
 
 
-@pytest.mark.parametrize("paused", [False, True])
+@pytest.mark.parametrize("paused", ["no", "still ending", "held"])
 def test_the_window_closing_starts_no_worker_paused_or_not(paused):
     """The quit: its gate held first, then every job told. What waited is answered or still held; no worker starts,
     not for a file asked after it either."""
-    registry, client, pause, _resume, _stop = _circle()
+    registry, client, pause, _resume, _stop = _circle(command=_FIRST)
     got, starts = queue.Queue(), []
     begin = client._begin
     client._begin = lambda job: starts.append(job.id) or begin(job)
@@ -2153,8 +2162,10 @@ def test_the_window_closing_starts_no_worker_paused_or_not(paused):
         for path in SHOW["ja"]:
             client.estimate(path, callback=got.put)
         assert "error" not in got.get(timeout=30)
-        if paused:
+        if paused != "no":
             pause()
+        if paused == "held":
+            assert _until(lambda: [j.reason for j in registry.live()] == ["paused"], 30)
         registry.gate(lambda kind: "Surasura is closing")
         registry.quit(timeout=30)
         client.estimate(SHOW["ja"][0], callback=got.put)
@@ -2182,3 +2193,58 @@ def test_a_language_switch_during_a_pause_answers_what_waited_and_the_resume_sta
     client.estimate(SHOW["zh"][2], callback=got.put)
     assert "stopped" in got.get(timeout=5)["error"]
     assert registry.live() == () and not client.running
+
+
+def test_a_pause_as_the_workers_job_is_being_made_leaves_the_next_one_in_charge():
+    """Review: a file asked on one thread as the circle is clicked on another. The first job, cancelled while it was
+    being made, never takes the place of the one that waits for the resume: a press is still answered at once, and
+    the resume still counts the file."""
+    registry, client, pause, resume, _stop = _circle()
+    submit, second, returned, made = registry.submit, threading.Event(), threading.Event(), []
+
+    def slow(*args, **kwargs):
+        job = submit(*args, **kwargs)
+        made.append(job)
+        if len(made) == 1:
+            clicks.start()
+            assert second.wait(10)                      # (the click's own job is being made as this one returns)
+        elif len(made) == 2:
+            second.set()
+            assert returned.wait(10)
+        return job
+    clicks = threading.Thread(target=pause)
+    busy, got = [True], queue.Queue()
+    registry.gate(lambda kind: "this computer is busy" if busy else None, automatic=True)
+    registry.submit = slow
+    try:
+        client.estimate(SHOW["ja"][0], callback=got.put)
+        returned.set()
+        clicks.join(10)
+        assert client._job is made[1] and made[0].cancelled
+        client.estimate(SHOW["ja"][1], callback=got.put, pressed=True)
+        assert "error" in got.get(timeout=1)
+        busy.clear()
+        resume()
+        assert got.get(timeout=30)["path"] == SHOW["ja"][0]
+    finally:
+        client.stop()
+        registry.quit(timeout=30)
+
+
+def test_a_late_cancel_of_a_job_already_settled_never_ends_the_next_worker():
+    """A *Stop* that lands as its worker ended by itself: what waited is answered, and the worker started since goes
+    on (the same process answers the next file)."""
+    registry, client, _pause, _resume, _stop = _circle()
+    got, dropped = queue.Queue(), queue.Queue()
+    try:
+        client.estimate(SHOW["ja"][0], callback=got.put)
+        assert "error" not in got.get(timeout=30)
+        now = client._attempt
+        client._pending[99] = [{"id": 99, "op": "estimate"}, dropped.put, 0, None]
+        client._cancel(type("Settled", (), {"kind": "arrivals-ja", "state": "cancelling"})())
+        assert "stopped" in dropped.get(timeout=1)["error"] and not client._dropped
+        client.estimate(SHOW["ja"][1], callback=got.put)
+        assert got.get(timeout=30)["path"] == SHOW["ja"][1] and client._attempt is now
+    finally:
+        client.stop()
+        registry.quit(timeout=30)

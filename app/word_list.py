@@ -28,6 +28,7 @@ binary search an entry over the names sorted once (never a scan of the names per
 until a file changes.
 """
 import io
+import json
 import os
 import re
 import threading
@@ -54,6 +55,8 @@ Line = namedtuple("Line", "name entries cells")
 KNOWN_FILES = ("KnownWord.json", "IgnoreList.txt", "Blacklist.txt", "GraduatedList.txt")   # what `line`'s known reads
 # The list as Connect reads it live (`live`): the matched keys, and the spellings a card of one of them may carry.
 Live = namedtuple("Live", "keys spellings")
+# The last Generate's library map as its counts' readers ask it (`library_map`), by the run's (lemma, reading).
+LibraryMap = namedtuple("LibraryMap", "language counts floor first")
 
 
 # --- the file ----------------------------------------------------------------------------------------------------- #
@@ -243,6 +246,43 @@ def _stamp(file):
     except OSError:
         return None
     return file, info.st_mtime_ns, info.st_size
+
+
+_MAP = None                                   # (the library map's stamp, its `LibraryMap`): results/ holds one
+
+
+def library_map(path=None):
+    """What the last Generate's library map (`path`, else `library_path()`) says of each word — `LibraryMap`: the
+    language it was written for ("" when it names none), {key: uses}, the list's cut-off (None: none written) and {key:
+    its first file's number} — or None: no map, or one that can't be read now. Parsed once a Generate, one copy kept by
+    the file's stamp for every reader (`analyzer.library_counts`, `jlpt.first_files`): a parse is one call that holds
+    the interpreter's lock, so one a word rested on stopped the window. A failed read is never kept. Read it, never
+    change it."""
+    global _MAP
+    path = path or library_path()
+    stamp = _stamp(path)                      # (before the read: a Generate during it is read again next time)
+    held = _MAP                               # one pair, replaced whole: two threads safe
+    if held is not None and held[0] == stamp:
+        return held[1]
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+        settings, words = data.get("settings") or {}, data.get("words") or {}
+        floor, language = settings.get("min_count"), settings.get("language", "")
+        counts, first = {}, {}
+        for name, entry in words.items():
+            lemma, sep, reading = name.partition("|")
+            key, numbers = (lemma, reading), entry if isinstance(entry, list) else ()
+            counts[key] = numbers[0] if numbers else 0
+            if sep and len(numbers) > 4 and type(numbers[4]) is int:
+                first[key] = numbers[4]
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+    if not isinstance(floor, (int, float)) or isinstance(floor, bool):
+        floor = None
+    found = LibraryMap(language, counts, floor, first)
+    _MAP = (stamp, found)
+    return found
 
 
 def _script(language, settings):

@@ -364,6 +364,11 @@ class JobRegistry:
             checks = tuple(self._pauses)
         return next((reason for reason in (check(kind) for check in checks) if reason), None)
 
+    def held_elsewhere(self, job, check):
+        """REST-TURN: does a gate other than `check` hold `job` now (a paused circle's, the quit's)?"""
+        with self._lock:
+            return bool(self._held(job, but=check))
+
     def reschedule(self):
         """A gate opened: start what it held (in the order asked for)."""
         self._schedule()
@@ -416,9 +421,9 @@ class JobRegistry:
                     return other                  # the order asked for — but a user's job never waits on an automatic one
         return None
 
-    def _held(self, job, faults=None):
+    def _held(self, job, faults=None, but=None):
         for check, automatic in self._gates:
-            if automatic and not job.automatic:
+            if (automatic and not job.automatic) or check == but:
                 continue
             try:
                 reason = check(job.kind)

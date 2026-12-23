@@ -119,10 +119,13 @@ def lines(language, key, spelling="", top=LINES, runs=None):
     return out
 
 
-def look(language, key, spelling, with_lines=True, settings=None):
+def look(language, key, spelling, with_lines=True, settings=None, wanted=None):
     """(A worker.) The panel's read for one word — `key` (lemma, reading), `spelling` the list's, `settings` the
     window's (the journey's *Meanings*): `Look`. A word not in the library (`with_lines` False) is its meaning alone:
-    it has no line to show."""
+    it has no line to show. None, nothing read, when `wanted()` says the panel moved on to another word before this began:
+    a pointer resting along a row never queues a read a word (STATS-LAG)."""
+    if wanted is not None and not wanted():
+        return None
     try:
         found = meaning(key[0], key[1], spelling, language, settings)
     except Exception as e:                  # never the panel's fault: it shows the word without a meaning

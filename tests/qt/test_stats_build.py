@@ -605,8 +605,9 @@ def test_a_read_the_section_moved_on_from_is_never_made(main, library, monkeypat
     queued, looked, read = [], [], []
     monkeypatch.setattr(bridge, "run_in_worker", lambda fn, *args, then=None, failed=None: queued.append(
         lambda: then(fn(*args))))
-    monkeypatch.setattr(jlpt_words, "look", lambda _language, key, *_a: looked.append(key)
-                        or jlpt_words.Look("meaning of " + key[0], []))
+    monkeypatch.setattr(jlpt_words, "meaning", lambda lemma, reading, *_a, **_k: looked.append((lemma, reading))
+                        or "meaning of " + lemma)
+    monkeypatch.setattr(jlpt_words, "lines", lambda *_a, **_k: [])
     monkeypatch.setattr(jlpt, "read", lambda *a, **k: read.append(a))
     first, second = section.grid.cells[:2]
     section.grid.rested.emit(first)

@@ -87,13 +87,6 @@ def _read_detail(language, settings):
             "known_points": set(grammar_marks.known(language))}
 
 
-def _look(wanted, *args):
-    """(A worker.) The panel's read (`jlpt_words.look`), or None, nothing read, when the panel moved on to another word
-    before it began (`wanted()` False): a pointer resting along a row never queues a read a word."""
-    from app.services import jlpt_words
-    return jlpt_words.look(*args) if wanted() else None
-
-
 def _scroll_area(w):
     while w is not None and not isinstance(w, QScrollArea):
         w = w.parentWidget()
@@ -1157,8 +1150,8 @@ class JlptSection(parts.Slab):
         if hit is not None:
             return
         language = self.page.language if self.page is not None else "ja"
-        bridge.run_in_worker(_look, lambda: self.panel.cell is not None and self.panel.cell.key == cell.key,
-                             language, cell.key, cell.word, cell.uses > 0, settings,
+        bridge.run_in_worker(jlpt_words.look, language, cell.key, cell.word, cell.uses > 0, settings,
+                             lambda: self.panel.cell is not None and self.panel.cell.key == cell.key,
                              then=lambda got, key=cell.key: self._looked(key, got, mine, meanings),
                              failed=lambda _info, key=cell.key: self._looked(key, jlpt_words.Look("", []), mine,
                                                                              meanings, keep=False))
@@ -1166,7 +1159,7 @@ class JlptSection(parts.Slab):
     def _looked(self, key, got, mine, meanings=None, keep=True):
         """A read landed: kept only when it read under the *Meanings* the kept reads follow now (a change meanwhile:
         the next rest reads again) and only when it read (a failed read is shown empty, never kept: the next rest
-        tries again). None: never read, the panel had moved on (`_look`) — back on the word since, its own rest's read
+        tries again). None: never read, the panel had moved on (`look`'s `wanted`) — back on the word since, its own rest's read
         is under way."""
         if sip.isdeleted(self) or got is None:
             return

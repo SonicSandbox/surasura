@@ -134,7 +134,7 @@ def _hold_known(language, mode):
 
 @dataclass
 class SyncResult:
-    added: int = 0                 # words appended (sync) / words in the new file (replace)
+    added: int = 0                 # rows appended (sync) / rows Anki gives the new file (replace), never a figure shown
     scanned: int = 0               # notes examined this run
     mode: str = "delta"            # "delta" | "full" | "replace" | "restore" | "dry-run"
     skipped_by_model: dict = field(default_factory=dict)   # {model_name: notes skipped (no usable field)}
@@ -151,7 +151,9 @@ class SyncResult:
     error: "str | None" = None     # human-readable, shown in the UI verbatim; None on success
     busy: bool = False             # refused: another program held KnownWord.json (`held_by` is its record)
     held_by: "dict | None" = None
-    # replace (and its dry run): what the new file keeps beside Anki's words, and its known total
+    # replace (and its dry run): Anki's words as every figure counts them (`known_figure`: a sentence is never a word);
+    # what the new file keeps beside them, and its known total
+    from_anki: int = 0
     kept_graduated: int = 0        # the old GraduatedList.txt's words (past Graduates), kept known
     dropped_ignored: int = 0       # the words dismissed (IGNORED entries) the new file drops: back on the list
     total_after: int = 0           # the known total the replace writes (`total_known`: the file now, for a dry run)
@@ -2158,7 +2160,7 @@ def _count_replacement(result, path, language, words, newest=None, swaps=None):
     """`result`'s numbers for a replace of `path` with `words`: the totals now and after, the words kept. -> the words
     to write."""
     words, learning = held_learning(path, language, words, newest, swaps)
-    result.added = len(words)
+    result.added, result.from_anki = len(words), known_figure(language, words).total
     final, result.kept_graduated, result.dropped_ignored = replaced_words(path, language, words + learning)
     result.total_known = count_known(language)
     result.total_after = known_figure(language, final).total     # (in the figure's words, as the total now)

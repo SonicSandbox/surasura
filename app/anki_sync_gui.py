@@ -836,7 +836,7 @@ class AnkiSyncGui(tk.Toplevel):
         self._set_result("")
         # Left as 2.5 had it (its numbers, no line for the Migaku-ignored words a replace drops): the Tk dashboard
         # retires in 3.0, and the Qt window (app/qt/anki_window.py) states the true numbers (AD-2 / IK-4).
-        message = (f"Your known words will go from {dry.total_known:,} to {dry.added:,} "
+        message = (f"Your known words will go from {dry.total_known:,} to {dry.from_anki:,} "
                    f"(from Anki only).")
         details = ("Words from Migaku, Jiten or earlier imports will be removed. Your current list "
                    "is backed up first, and you can put it back with Restore previous.")
@@ -880,7 +880,7 @@ class AnkiSyncGui(tk.Toplevel):
             self._set_result(result.error, ERROR)
         else:
             if result.mode == "replace":
-                text = f"Replaced: your known words are now the {result.added:,} from Anki."
+                text = f"Replaced: your known words are now the {result.from_anki:,} from Anki."
             elif result.mode == "restore":
                 text = "Restored your previous known words."
             else:

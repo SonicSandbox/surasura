@@ -2790,6 +2790,8 @@ class ShellWindow(QMainWindow):
         self.add_stone.restyle()
         if self.dock is not None:                              # W3.1a: the dock's bar × the text size
             self.dock.apply_size()
+        if getattr(self, "stats_page", None) is not None:      # (made at its first open)
+            self.stats_page.restyle()
         duties = getattr(self, "duties", None)                 # (none yet on the first call)
         for part in (self.anki_mark, self.known) + ((duties.level,) if duties is not None else ()):
             part.updateGeometry()

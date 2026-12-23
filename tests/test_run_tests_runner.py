@@ -1355,14 +1355,14 @@ TIMED = ["tests/test_a.py::test_one", "modules/junban/tests/test_c.py::test_two"
 
 @pytest.fixture
 def parts_tree(tmp_path, monkeypatch):
-    """A checkout of three picked tests (one runs once), git and the processes faked. `tree.state` is what is checked
-    out, `tree.runs` the pytest runs, `tree.loads` the load shards started."""
+    """A checkout of three picked tests (one runs once), the processes faked. `tree.state` is what is checked out,
+    `tree.runs` the pytest runs, `tree.loads` the load shards started."""
     tree = type("Tree", (), {})()
     tree.root, tree.state, tree.at_once, tree.loads = str(tmp_path), "head-1", 1, []
     monkeypatch.setattr(run_tests, "_changed_tests", lambda root, base: ([ONCE, *TIMED], []))
     monkeypatch.setattr(run_tests, "_timing_tests", lambda root, ids: ([i for i in ids if i != ONCE],
                                                                       [i for i in ids if i == ONCE]))
-    monkeypatch.setattr(run_tests, "_git_out", lambda root, *args: tree.state)
+    monkeypatch.setattr(run_tests, "_tree_mark", lambda root, runs: tree.state)
     monkeypatch.setattr(run_tests, "_runs_at_once", lambda: tree.at_once)
     monkeypatch.setattr(run_tests, "_end_tree", lambda proc: None)
 
@@ -1444,8 +1444,51 @@ def test_a_tree_changed_while_its_part_ran_is_not_counted(parts_tree, monkeypatc
 
 def test_a_tree_git_cant_name_runs_no_part(parts_tree):
     """Without a head the parts of two different trees would count as one gate."""
-    parts_tree.state = ""
+    parts_tree.state = None
     assert parts_tree.part("1/2") == 2 and parts_tree.runs == [] and parts_tree.loads == []
+
+
+def test_a_trees_mark_moves_with_every_edit_new_file_and_commit_of_both_halves(tmp_path):
+    """Real git: parts run on two different trees never add up to one gate; back on the same tree, they do."""
+    root = tmp_path / "copy"
+    (root / "tests").mkdir(parents=True)
+    (root / "tests" / "test_a.py").write_text("WORD = '画'\n", encoding="utf-8")
+    (root / ".gitignore").write_text("debug/\nCLAUDE.md\n", encoding="utf-8")
+    (root / "CLAUDE.md").write_text("ルール\n", encoding="utf-8")
+    priv = [f"--git-dir={root}.priv.git", f"--work-tree={root}"]
+
+    def git(*args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", *args],
+                       cwd=root, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def mark(runs=("one",)):
+        return run_tests._tree_mark(str(root), list(runs))
+    assert mark() is None, "no repo"
+    git("init")
+    assert mark() is None, "no commit"
+    git("add", ".")
+    git("commit", "-m", "a")
+    seen = [mark()]
+    git(*priv, "init")
+    (tmp_path / "copy.priv.git" / "info" / "exclude").write_text("/*\n", encoding="utf-8")
+    assert mark() is None, "a private half git can't read"
+    git(*priv, "add", "-f", "CLAUDE.md")
+    git(*priv, "commit", "-m", "p")
+    seen.append(mark())
+    (root / "debug").mkdir()
+    (root / "debug" / "x.json").write_text("{}", encoding="utf-8")
+    assert mark() == seen[-1] and mark(["two"]) != seen[-1], "an ignored file changes nothing; other picks do"
+    (root / "CLAUDE.md").write_text("新しいルール\n", encoding="utf-8")
+    seen.append(mark())
+    (root / "tests" / "test_a.py").write_text("WORD = '絵'\n", encoding="utf-8")
+    seen.append(mark())
+    for text in ("a = 1\n", "a = 2\n"):
+        (root / "tests" / "helper.py").write_text(text, encoding="utf-8")
+        seen.append(mark())
+    git("add", ".")
+    git("commit", "-m", "b")
+    seen.append(mark())
+    assert None not in seen and len(set(seen)) == len(seen)
 
 
 @pytest.mark.parametrize("spec", ["0/3", "4/3", "1/0", "x/3", "3", "", "1/21"])
@@ -1489,7 +1532,7 @@ def test_with_no_time_yet_one_part_goes_first_and_times_the_rest(parts_tree, mon
     monkeypatch.setattr(run_tests.time, "perf_counter", lambda: clock[0])
 
     def slow(args):
-        clock[0] += 71                                        # two suites a repeat: 142 s
+        clock[0] += 1 if ONCE in args else 71                 # two suites a repeat: 142 s
         return ""
     _fake_parts(monkeypatch, slow)
     assert parts_tree.part("1/10") == 0

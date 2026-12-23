@@ -962,18 +962,25 @@ def _part_of(spec, once, timed):
 
 
 def _tree_mark(project_root, runs):
-    """What a part's green is good for: the commit and the edits of both halves (the private repo's too, where it is
-    here) and the picked runs, as one hash. None where git names no commit."""
+    """What a part's green is good for, as one hash: the commit, the edits and the new files of both halves (the private
+    repo's too, where it is here) and the picked runs. None where git can't say one of them."""
     import hashlib
-    halves, said = [[]], [repr(runs)]
+    halves, mark = [[]], hashlib.sha1(repr(runs).encode("utf-8"))
     if os.path.isdir(project_root + ".priv.git"):
         halves.append([f"--git-dir={project_root}.priv.git", f"--work-tree={project_root}"])
     for half in halves:
-        head = _git_out(project_root, *half, "rev-parse", "HEAD").strip()
-        if not head:
-            return None
-        said += [head, _git_out(project_root, *half, "diff", "--binary", "HEAD")]
-    return hashlib.sha1("\0".join(said).encode("utf-8", "replace")).hexdigest()[:16]
+        for ask in (["rev-parse", "HEAD"], ["diff", "--binary", "HEAD"], ["ls-files", "-z", "-o", "--exclude-standard"]):
+            try:
+                out = _run(["git", *half, *ask], cwd=project_root, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            except OSError:                                  # no git on PATH
+                return None
+            if out.returncode != 0:
+                return None
+            mark.update(b"%d:" % len(out.stdout) + out.stdout)
+        for name in out.stdout.decode("utf-8", "replace").split("\0"):     # the new files, last asked
+            if os.path.isfile(os.path.join(project_root, name)):
+                mark.update(_read_source(project_root, name))
+    return mark.hexdigest()[:16]
 
 
 def _parts_left(folder, n):
@@ -1064,7 +1071,7 @@ def run_stress_changed(project_root, base="origin/3.0-dev", times=STRESS_TIMES, 
         try:
             i, n, runs = _part_of(part, once, repeats)
             if mark is None:
-                raise ValueError("git names no commit here, so no part could be counted")
+                raise ValueError("git can't say what is checked out here, so no part could be counted")
         except ValueError as e:
             print(f"\n  Nothing was run: {e}.")
             return 2

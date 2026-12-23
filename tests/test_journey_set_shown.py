@@ -131,10 +131,10 @@ def test_a_press_kept_while_closed_and_refused_later_goes_back_too(opened):
     e, write = opened
     _open(e, write("ja"))
     got = _js(e, """J.openSettings(); A.closed = true; J.setDoor("off"); __press("theme", "Light"); await __settled(); const kept = __rows().theme;
-      A.closed = false; A.refuse = true; await J.hello(); const after = [__rows().theme, document.documentElement.dataset.theme, J.QUEUE().length];
+      A.closed = false; A.refuse = true; await J.hello(); const after = [__rows().theme, document.documentElement.dataset.theme, J.QUEUE().length, document.querySelector("#toast span").textContent];
       A.refuse = false; A.closed = true; J.setDoor("off"); __press("theme", "Light"); A.closed = false; await J.hello();
       return { kept, after, taken: __rows().theme };""")
-    assert got["kept"] == "Light ⧗" and got["after"] == ["Night", "night", 0]
+    assert got["kept"] == "Light ⧗" and got["after"] == ["Night", "night", 0, "Surasura couldn't read that setting."]
     assert got["taken"] == "Light", "taken at the next hello: the ⧗ goes with it"
 
 
@@ -174,8 +174,24 @@ def test_a_page_made_since_shows_its_own_settings_never_the_older_kept_ones(open
     assert _js(e, "return " + LOOK) == ["night", "52px", "q"]
 
 
-@pytest.mark.parametrize("kept", ['"x"', "[]", '{"at":1e15}', '{"at":1e15,"set":[1]}', '{"at":"soon","set":{"theme":"light"}}',
-                                  '{"at":1e15,"set":{"journey_first_meeting":"false","theme":null}}'])
+def test_only_what_surasura_said_since_a_page_was_made_goes_over_it(opened):
+    # a tab from before the Generate, its read-back failing: its press is news, its old theme isn't
+    e, write = opened
+    url = write("ja")
+    _open(e, url)
+    e.evaluate("(() => { const now = Date.now; Date.now = () => now() + 1e12; })()")           # (pressed after the page below was made)
+    _js(e, """J.openSettings(); __press("word_size", "L"); await __settled();""")
+    made = fx.build("ja", 40, stamp="2000000000000")
+    made["head"]["settings"]["theme"] = "light"
+    path = url[len("file:///"):].replace(".html", "-new.html")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(fx.assemble(made))
+    _open(e, "file:///" + path, door=False)
+    assert _js(e, "return " + LOOK)[:2] == ["light", "62px"]
+
+
+@pytest.mark.parametrize("kept", ['"x"', "[]", "7", "{", '{"theme":"light"}', '{"theme":["light"]}', '{"theme":["light","soon"]}',
+                                  '{"theme":[null,1e15],"journey_first_meeting":["false",1e15],"no_such":[1,1e15]}'])
 def test_a_broken_kept_look_opens_the_page_as_made(opened, kept):
     e, write = opened
     url = write("ja")

@@ -424,6 +424,7 @@ const SET_WAIT = {};                                   // setting -> "send" | "w
    what shows: the press while it waits, else this (`showSaved`) */
 const SAVED = Object.assign({}, SET);
 const TOOK = {};                                       // setting -> its newest press taken: [the press's time, when the answer came]
+const TOLD = {};                                       // setting -> when Surasura last said it (ms)
 
 /* ---- the keys (SPEC §1.2) ---- */
 const ACTIONS = [["known", "✓ Known"], ["ignore", "⊘ Ignore"], ["pick", "⇄ Pick this sentence"], ["pre", "Pre-studied on / off"],
@@ -895,7 +896,7 @@ async function flushQueue() {
       if (ASK_ROUTES.includes(first.route)) {          // a sentence's press kept while Surasura was closed: what came of it   // vet: ok — three routes
         asked = true; ASK_SEQ++;
         if (a && !a.ok && a.kind !== "stale") toast(`${first.body.word}: ${a.error || "Surasura couldn't take that."}`);
-      }
+      } else if (first.route === "settings/set" && a && !a.ok) toast(a.error || "Surasura couldn't take that.");   // (it goes back: said, as at the press)
       saveQueue();
     }
     settleWaits();
@@ -1022,7 +1023,7 @@ async function readState() {                              // true when an answer
       const o = studyView(a.settings.study_order);
       if (o !== STUDY) { STUDY = o; if (S.order !== o) { S.order = o; resetSeq(); rail.update("filter"); go(startEp(), 0); } else saveSoon(); }   // at its start, as an open on it
     }
-    takeSaved(a.settings, t0);
+    takeSaved(a.settings, t0, () => Date.now());
     for (const s of SETTINGS) showSaved(s.k);
     keepSaved();
   }
@@ -1341,29 +1342,31 @@ function showSaved(k) {
   }
   drawSetRow(k);
 }
-function takeSaved(vals, t0) {                         // Surasura's values, asked for at `t0`: a press it took since is newer
+function takeSaved(vals, t0, told) {                   // Surasura's values, asked for at `t0`: a press it took since is newer
   for (const s of SETTINGS) {
     const v = vals[s.key];
-    if (v != null && (typeof s.def !== "boolean" || typeof v === "boolean") && !(TOOK[s.k] && TOOK[s.k][1] >= t0)) SAVED[s.k] = v;   // a switch only a switch
+    if (v != null && (typeof s.def !== "boolean" || typeof v === "boolean") && !(TOOK[s.k] && TOOK[s.k][1] >= t0)) { SAVED[s.k] = v; TOLD[s.k] = told(s.key); }   // a switch only a switch
   }
 }
 function tookPress(s, body) {
   if (TOOK[s.k] && TOOK[s.k][0] > body.at) return;     // (an older press's answer, come late)
   TOOK[s.k] = [body.at, performance.now()];
-  SAVED[s.k] = body.value;
+  SAVED[s.k] = body.value; TOLD[s.k] = Date.now();
   keepSaved();
 }
-/* …and kept in this browser, so a page reloaded with Surasura closed opens on it: with its time, as a page rendered
-   since has them in its own head */
+/* …and kept in this browser, so a page reloaded with Surasura closed opens on it: each [value, when Surasura said it],
+   as a page rendered since has the newer one in its own head */
 const SKEY = `surasura_journey_set_${LIB}`;
 function keepSaved() {
-  try { localStorage.setItem(SKEY, JSON.stringify({ at: Date.now(), set: Object.fromEntries(SETTINGS.map((s) => [s.key, SAVED[s.k]])) })); } catch (e) {}
+  try { localStorage.setItem(SKEY, JSON.stringify(Object.fromEntries(SETTINGS.filter((s) => TOLD[s.k]).map((s) => [s.key, [SAVED[s.k], TOLD[s.k]]])))); } catch (e) {}
 }
 function readSaved() {
   let v = null;
   try { v = JSON.parse(localStorage.getItem(SKEY) || "null"); } catch (e) {}
-  if (!v || !v.set || typeof v.set !== "object" || !(sinceMs() != null && v.at > sinceMs())) return;
-  takeSaved(v.set, 0);
+  const since = sinceMs();
+  if (!v || typeof v !== "object" || since == null) return;
+  const vals = Object.fromEntries(Object.entries(v).filter(([, x]) => Array.isArray(x) && x[1] > since).map(([k, x]) => [k, x[0]]));
+  takeSaved(vals, 0, (key) => v[key][1]);
   Object.assign(SET, SAVED);
 }
 /* Meaning size (DEF-SIZE): the step lit (a value it doesn't offer reads 100), A− / A+ greyed at the ends, a press one

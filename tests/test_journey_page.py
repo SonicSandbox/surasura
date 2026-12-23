@@ -114,7 +114,7 @@ def test_the_old_pages_ignores_are_the_one_thing_read_from_the_browser_and_go_th
     # dropped on purpose, and nothing of the learner's is deleted (the old key is read, never written or removed)
     page = _read(PAGE)
     assert "const OLD_IGNORES = `surasura_ignored_words_${LANG}`;" in page      # the old page's key, per language
-    assert set(re.findall(r"localStorage\.getItem\((\w+)", page)) == {"QKEY", "VIEW_KEY", "OLD_IGNORES", "OLD_DONE"}
+    assert set(re.findall(r"localStorage\.getItem\((\w+)", page)) == {"QKEY", "VIEW_KEY", "SKEY", "OLD_IGNORES", "OLD_DONE"}
     assert set(re.findall(r"localStorage\.removeItem\((\w+)", page)) == {"QKEY"}
     assert "surasura_completed" not in page                                     # the old ✓ Completed marks: dropped
     carry = re.search(r"async function carryOldIgnores\(\) \{(.*?)\n\}", page, re.S).group(1)

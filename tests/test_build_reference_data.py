@@ -278,6 +278,42 @@ def test_a_part_the_compounds_reading_doesnt_say_is_marked_unsaid(brd, tmp_path,
     assert brd.said_parts(table) == 0
 
 
+def test_every_part_of_a_katakana_abbreviation_is_marked_unsaid(brd, tmp_path, monkeypatch):
+    # テンプレ is テンプレート cut short (one marked sense is enough: it also means 'formulaic'), never テン + プレ; the mark
+    # is the word's, so 紐パン, the same word's other spelling, takes it from ヒモパン; ワンチャン 'one chance' is marked
+    # though another entry writes 'doggie' so. テレビゲーム, no abbreviation, keeps its parts, and so does 定期券
+    # 'commuter pass', marked but written with kanji: its 定期 and 券 are words said there. (Abridged from JMdict, by the EDRDG, CC BY-SA 4.0.)
+    entries = [_entry([], [("テンプレ", (), ())], [(("abbr",), "template"), ((), "formulaic")]),
+               _entry([("紐パン", ())], [("ひもパン", (), ()), ("ヒモパン", (), ())], [(("abbr",), "string bikini")]),
+               _entry([], [("ワンチャン", (), ())], [((), "doggie")]),
+               _entry([], [("ワンチャン", (), ())], [(("abbr",), "one chance")]),
+               _entry([], [("テレビゲーム", (), ())], [((), "video game")]),
+               _entry([("定期券", ())], [("ていきけん", (), ())], [(("abbr",), "commuter pass")])]
+    _jmdict_of(brd, entries, tmp_path, monkeypatch)
+    row = lambda lemma, reading, *parts: [lemma, reading, "N", 0, [list(p) for p in parts]]
+    table = {"テンプレ": row("テンプレ", "テンプレ", ("テン", "テン", 1), ("プレ", "プレ", 1)),
+             "ヒモパン": row("紐パン", "ヒモパン", ("紐", "ヒモ", 1), ("パン", "パン", 1)),
+             "紐パン": row("紐パン", "ヒモパン", ("紐", "ヒモ", 1), ("パン", "パン", 1)),
+             "ワンチャン": row("ワンチャン", "ワンチャン", ("ワン", "ワン", 1), ("チャン", "チャン", 0)),
+             "テレビゲーム": row("テレビゲーム", "テレビゲーム", ("テレビ", "テレビ", 1), ("ゲーム", "ゲーム", 1)),
+             "定期券": row("定期券", "テイキケン", ("定期", "テイキ", 1), ("券", "ケン", 1))}
+    assert brd.said_parts(table) == 4
+    flags = {word: [p[2] for p in entry[4]] for word, entry in table.items()}
+    whole = [brd.UNSAID, brd.UNSAID]
+    assert flags == {"テンプレ": whole, "ヒモパン": whole, "紐パン": whole, "ワンチャン": whole,
+                     "テレビゲーム": [1, 1], "定期券": [1, 1]}
+
+
+def test_the_shipped_parts_never_take_a_katakana_abbreviation_apart():
+    # The shipped table (ABBR), as a run reads it: no part of テンプレ, シャーペン, ボイトレ, モラハラ or ヒモパン (the word
+    # 紐パン) is a use of that word; a loanword written out (テレビゲーム) keeps its parts.
+    parts = analyzer.compound_parts()
+    for key in (("テンプレ", "テンプレ"), ("シャーペン", "シャーペン"), ("ボイトレ", "ボイトレ"), ("モラハラ", "モラハラ"),
+                ("紐パン", "ヒモパン")):
+        assert [free for _lemma, _reading, free in parts[key]] == [None, None], key
+    assert [free for _lemma, _reading, free in parts[("テレビゲーム", "テレビゲーム")]] == [True, True]
+
+
 def test_the_shipped_parts_mark_the_parts_a_compounds_reading_doesnt_say():
     # The shipped table (KOTOBA-R5): 毒棘's 棘 (とげ) and 外骨格's 外 (そと) are marked 2; 花嫁修業 and 上層部 say theirs.
     parts = reference_data.compound_parts()

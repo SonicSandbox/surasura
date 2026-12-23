@@ -14,6 +14,7 @@ lists each word's sources from a set, so its bytes follow the hash seed. Every f
 signature is the same each time. Paths are the root's, so the root is written as <ROOT> before hashing; the run
 signature (results/run_signature.txt) hashes the root itself and is proven apart (`test_plan_file.py`).
 """
+import gc
 import hashlib
 import json
 import os
@@ -21,6 +22,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -230,6 +232,132 @@ def generate(root, case, extra_env=None, extra_args=(), argv=None):
     subprocess.run([sys.executable, os.path.join(REPO, "app", "library_store.py"), "maintain", "--language",
                     language], cwd=REPO, env=child_env(root), capture_output=True)
     return out
+
+
+# --------------------------------------------------------------------------------------------------------------- #
+# A library made once: a Generate per key, a clean copy of it for each test (TEST-LIB)
+# --------------------------------------------------------------------------------------------------------------- #
+
+_KEPT_FOR = {}                  # a kept library's root -> the test that had it last: this pytest process's own
+# In a test's environment and no part of what its Generate writes: the test's own name, the root's three (child_env
+# sets them), and the fake Anki Miner's two files (tests/connect: no Generate starts Anki Miner).
+NOT_IN_KEY = {"PYTEST_CURRENT_TEST", "SURASURA_TEST_ROOT", "APPDATA", "LOCALAPPDATA",
+              "FAKE_ANKI_MINER_PLAN", "FAKE_ANKI_MINER_LOG"}
+MEMO_MAX = 5000                 # a longer table is the app's data (a dictionary), never a memo of paths
+
+
+LET_GO_S = 15                   # what the app started and is still ending is waited for; a leak never ends
+
+
+def _key_env(extra_env):
+    env = {k: v for k, v in dict(os.environ, **(extra_env or {})).items() if k not in NOT_IN_KEY}
+    # tests/connect names a home of each test's own that isn't there: an absent home reads the same wherever it isn't
+    if not os.path.isdir(env.get("ANKI_MINER_HOME", "")):
+        env["ANKI_MINER_HOME"] = "(absent)"
+    return env
+
+
+def kept_library(factory, case, monkeypatch=None, settings=None, argv=None, extra_env=None, extra_args=()):
+    """`case`'s library as a Generate left it, for this test alone -> its root. `factory`: pytest's `tmp_path_factory`.
+
+    For the Generate that sets a test up; one in the middle of a test, or one the test is about, is `generate`. It runs
+    once per key: the case, `settings` (settings.json's contents; None: no file), the analyzer's arguments (`argv`,
+    `extra_args`: `generate`'s) and the environment (`_key_env`, `extra_env`). `monkeypatch`: the root becomes this
+    test's own data root too, its folders made sure of before the Generate as every window's open does."""
+    def make(root):
+        build(root, case)
+        if settings is not None:
+            with open(os.path.join(root, "settings.json"), "w", encoding="utf-8") as f:
+                json.dump(settings, f, ensure_ascii=False)
+        if monkeypatch is not None:
+            from app.path_utils import ensure_data_setup
+            ensure_data_setup(ALL_CASES[case][0])
+        generate(root, case, extra_env=extra_env, extra_args=extra_args, argv=argv)
+    key = [case, settings, argv, list(extra_args), sorted(_key_env(extra_env).items()), monkeypatch is not None]
+    return kept_tree(factory, json.dumps(key, ensure_ascii=False), make, monkeypatch)
+
+
+def kept_tree(factory, key, make, monkeypatch=None):
+    """The folder `make(root)` leaves, made once per `key` in this pytest process, a clean copy for each ask -> root.
+
+    The clean copy goes back **at the same path**, file times kept: a run's signature holds the library's folder, so a
+    copy anywhere else reads as out of date. The folder the last test had is removed first, and what the app remembers
+    of it in this process with it; one that can't be removed is an error, never handed out again."""
+    folder = os.path.join(str(factory.getbasetemp()), "kept-" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:12])
+    root, clean = os.path.join(folder, "lib"), os.path.join(folder, "clean")
+    if monkeypatch is not None:
+        env = child_env(root)
+        for name in ("SURASURA_TEST_ROOT", "APPDATA", "LOCALAPPDATA"):
+            monkeypatch.setenv(name, env[name])
+    _remove_used(root, _KEPT_FOR.get(root, "a Generate that failed"))
+    if root in _KEPT_FOR:
+        shutil.copytree(clean, root)
+    else:
+        shutil.rmtree(clean, ignore_errors=True)        # (a copy cut short)
+        make(root)
+        shutil.copytree(root, clean)
+    _KEPT_FOR[root] = os.environ.get("PYTEST_CURRENT_TEST", "?").rpartition(" ")[0]
+    return root
+
+
+def close_numbers(numbers):
+    """A window's numbers (`moves.Numbers`) a test made, closed: its worker's store handle, and this thread's own. Until
+    then the kept library it read can't be removed."""
+    numbers.close()
+    if numbers.worker._thread is not None:
+        numbers.worker._thread.join(30)
+    numbers.opener.close()
+
+
+def _remove_used(root, user):
+    """The library `user` had, gone from the disk and from what the app remembers by path."""
+    def refused(_function, path, error):
+        raise AssertionError(f"{user} left {path} open ({error[1]}): the library can't be put back for the next test")
+    _let_go(root, user)
+    deadline = time.monotonic() + LET_GO_S
+    while os.path.isdir(root):
+        try:
+            shutil.rmtree(root, onerror=refused)
+        except AssertionError:      # held by an object nothing uses any more, or by the app's helper about to end?
+            if time.monotonic() >= deadline:
+                raise
+            gc.collect()
+            time.sleep(0.1)
+    _forget(root)
+
+
+def _let_go(root, user):
+    """Close the write-lock files of `root`'s stores, which the app keeps open for the process's life
+    (`library_store._WriteLock`), as it does itself for a scratch store (`_drop_scratch`)."""
+    from app import library_store
+    here = os.path.normcase(root)
+    with library_store._WRITE_LOCKS_GUARD:
+        for key in [k for k in library_store._WRITE_LOCKS if here in k]:
+            if library_store._WRITE_LOCKS[key].depth:
+                raise AssertionError(f"{user} still holds the write lock of {key}: a write of its never ended")
+            library_store._WRITE_LOCKS.pop(key).file.close()
+
+
+def _forget(root):
+    """Drop what the app's modules keep that names `root`, in its key or its value (the files backed up this session,
+    a store's own bumps, the list Junban last looked for parked cards by): each test's library was a new path to them
+    before it was kept, and a clean copy's files have the times and sizes the memo knows."""
+    here = os.path.normcase(root)
+
+    def names_it(held):
+        if isinstance(held, (tuple, frozenset)):
+            return any(names_it(part) for part in held)
+        return isinstance(held, str) and here in os.path.normcase(held)
+    for name, module in list(sys.modules.items()):
+        if module is None or not name.startswith(("app.", "modules.")):
+            continue
+        for held in list(vars(module).values()):
+            if isinstance(held, (dict, set)) and len(held) <= MEMO_MAX:
+                if isinstance(held, dict):
+                    for key in [k for k, v in list(held.items()) if names_it(k) or names_it(v)]:
+                        held.pop(key, None)
+                else:
+                    held.difference_update([k for k in list(held) if names_it(k)])
 
 
 def _root_spellings(root):

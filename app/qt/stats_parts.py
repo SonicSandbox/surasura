@@ -4,7 +4,7 @@ the fold), the readout box, a picture beside its rows (stacked when the column i
 title's bar row and a row of kind chips. Every word is a label or a tooltip; the painted parts paint shapes only, in the
 theme's colours by name."""
 from PyQt6 import sip
-from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QIcon, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (QBoxLayout, QButtonGroup, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
                              QVBoxLayout, QWidget)
@@ -44,6 +44,42 @@ def label(text, name, parent, wrap=False):
     w = style.styled(QLabel(text, parent), name)
     w.setWordWrap(wrap)
     return w
+
+
+class CutLine(frame.Elided):
+    """A line whose words can be any length (a title in it): whole while there is room, then it ends in … and its hover
+    says it whole. It asks its row for `most` at the most: a long one made the page wider than the window, and what
+    stood last was cut off (STATS-SMALL)."""
+
+    def __init__(self, most, parent=None):
+        self.most = most
+        super().__init__(parent)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+
+    def minimumSizeHint(self):
+        hint = self.sizeHint()
+        return QSize(min(hint.width(), px(self.most)), hint.height())
+
+    def setText(self, words):
+        super().setText(words)
+        self._hover()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._hover()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            self._hover()
+
+    def _hover(self):
+        """Its own hover only while it is cut; else the tile's under it (a press is the tile's either way)."""
+        cut = self.width() < self.sizeHint().width()
+        whole = self.text() if cut else ""
+        if self.toolTip() != whole:
+            self.setToolTip(whole)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, not cut)
 
 
 def set_text(w, text):

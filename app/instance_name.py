@@ -30,6 +30,19 @@ def _session_id():
     return os.environ.get("XDG_SESSION_ID") or str(getattr(os, "getsid", lambda _p: 0)(0))
 
 
+def window_lock_path():
+    """The lock an open window holds its whole life (`app/qt/single.py`): per install and per session."""
+    return os.path.join(path_utils.get_local_data_path(), f"window-{_session_id()}.lock")
+
+
+def window_open():
+    """Is a window of this install open, in any session of this user? A look, Qt-free: nothing is made or kept."""
+    import glob
+    from app import locks
+    where = glob.escape(path_utils.get_local_data_path())
+    return any(locks._held_at(path, 3, 0.01) for path in glob.glob(os.path.join(where, "window-*.lock")))
+
+
 def install_part():
     """The name's 12 hex characters for the install (its local data folder)."""
     return hashlib.sha256(path_utils.get_local_data_path().encode("utf-8")).hexdigest()[:12]

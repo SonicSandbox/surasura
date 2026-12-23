@@ -293,8 +293,11 @@ def finish(anki, ledger, pending, open_store=None):
             store = open_store()
             if store is not None:
                 from app.connect import library
+                from app.connect.ledger import NOT_ITS_OWN
+                own = job.get("kind") not in NOT_ITS_OWN
                 with store:
-                    freed = library.unmake(store, job.get("item_id"), gone, {words[n] for n in gone if n in words})
+                    freed = library.unmake(store, job.get("item_id"), gone, {words[n] for n in gone if n in words},
+                                           ledger.one_by_one(pending["language"], job.get("item_id")) if own else ())
                     receipt_left = library.mined_at(store, job.get("item_id")) is not None
                 stored = True
             elif _no_store(pending["language"]):

@@ -771,6 +771,8 @@ SUITE = MappingProxyType({
 # card's word), never as body text (tests/test_theme.py proves 3:1 for each, 4.5:1 for the card's ink and dim).
 CARD = MappingProxyType({"ground": "#221c33", "ink": "#ece8f6", "dim": "#a59dbd"})
 PITCH = MappingProxyType({"heiban": "#6f9fd8", "atamadaka": "#dc4a45", "nakadaka": "#d69a55", "odaka": "#5faa79"})
+# … and as body text, a card's sentence with every word in its colour (PITCH-BUILD): the same, atamadaka lighter (4.8:1)
+PITCH_TEXT = MappingProxyType({**PITCH, "atamadaka": "#e4625d"})
 MIXES.update({
     # the fold, open: a ground a little darker than the slab it hangs from (r7 `.fine`)
     "settings-fold": ("r7 .fine", ("mix", "bg", 55, "slab", None)),

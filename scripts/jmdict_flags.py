@@ -249,6 +249,16 @@ def unlisted(entries, compounds):
     return {spelling: UNLISTED for spelling in compounds if _KATAKANA.match(spelling) and spelling not in listed}
 
 
+# --- A katakana word that is an abbreviation -------------------------------------------------------------- #
+
+def is_abbreviation(idx, spelling, reading):
+    """Does JMdict mark `spelling`, a word written in katakana alone, as an abbreviation — some sense of an entry that
+    writes it so (テンプレ for テンプレート, シャーペン, ボイトレ)? Its pieces are cut-off words, never words said there
+    (テン + プレ, ボーイ + トレ): the build gives them nothing (build_reference_data.said_parts)."""
+    return bool(_KATAKANA.match(spelling)) and any("abbr" in sense["misc"] for entry in lookup(idx, spelling, reading)
+                                                   for sense in entry["senses"])
+
+
 # --- A noun a verb's stem may stand in --------------------------------------------------------------------- #
 
 def lists_as_noun(idx, spelling, reading):

@@ -3,7 +3,9 @@
 `sqlite3.dll` here replaces the one Python 3.11 bundles in the frozen program's `_internal\` (`package_app.py`,
 `swap_sqlite`), so the program runs SQLite at or above the floor in `packaging/build_config.json` (`sqlite_min`,
 3.51.3). A post-build check loads the frozen `_internal\sqlite3.dll` and reads `sqlite3_libversion`; below the floor the
-build fails.
+build fails. The tests run on this file too, loaded into each process beside Python's own, which is never replaced
+(`tests/open_guard_site/shipped_sqlite.py`): a pytest run's header names the version in use, and a new DLL here is tested
+by the next run.
 
 | | |
 | --- | --- |

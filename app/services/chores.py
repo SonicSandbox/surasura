@@ -58,6 +58,7 @@ MAINTAIN_LABEL = "Tidying your library"
 WHY_INDEX = "Files in your library changed since Surasura last read them"
 WHY_MAINTAIN = "Your library changed: Surasura keeps its own record of it tidy"
 LOG_NAME = "indexer-window.log"
+INDEX_YIELD = "indexer-window.yield"        # beside it while a Generate waits for the run (`_yield_index`)
 # YARDSTICK (option D, the lead's ruling 2026-12-18): the grammar step after a Japanese Generate — the one-time grammar
 # fill, then the Stats page's grammar table folded from the Generate's clear lines (`jlpt.refresh`) — a `grammar` job
 # (below normal priority; never beside a Generate: a Generate asked stops it, and it goes on from its last batch next
@@ -95,11 +96,19 @@ def index_needed(language, script):
                         or store.get_meta("build_sig") != token_index.build_signature(language, script=script)
                         or store.get_cached_known(token_index.known_signature(known_file, script)) is None
                         or _figure_stale(store, known_file)     # KNOWN-COUNT: the figure's sentence words
-                        or store.lengths_missing())     # HOURS-REAL: a store from before: the indexer's back-fill
+                        or store.lengths_missing()      # HOURS-REAL: a store from before: the indexer's back-fill
+                        or store.sieves_missing())      # PICK-SLOW: likewise
         finally:
             store.close()
     except Exception:
         return False
+
+
+def _remove(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
 
 
 def _figure_stale(store, known_file):
@@ -120,6 +129,19 @@ def indexer_command(language):
         return [sys.executable, "index", "--headless", "--language", language]
     app_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     return [sys.executable, os.path.join(app_dir, "indexer.py"), "--language", language]
+
+
+def hand_over(settings, left=()):
+    """CLOSED-1: (the quit's last step, the window's claim let go) the indexing the quit cut (`left`: `Chores.left`),
+    and what a drop asked for or a windowless run left as the window opened, go on in a windowless run that leaves when
+    done (`indexer.wake`). Never raises."""
+    try:
+        from app import indexer
+        for language in ("ja", "zh"):
+            if language in left or indexer.owed(language):
+                indexer.wake(language, settings.get())
+    except Exception as e:
+        print(f"Indexing handed over at the close: {e}")
 
 
 class Chores:
@@ -158,6 +180,8 @@ class Chores:
         self._last_index = float("-inf")
         self._indexing = False          # from the check until the indexer's end: never two
         self._again = False             # a forced ask came while it ran: one more run at its end, never lost
+        self._index_language = None     # the language of the check or run under way
+        self.left = set()               # CLOSED-1: the languages whose indexing the quit cuts (`hand_over`)
         self._hato_stop = threading.Event()     # Hato-UP: set at the quit: hato's daily look ends (and yt-dlp's weekly)
         # set once the Rarity tables' warm-up (the start's last timer, WARM_AT) has run: the start probe's wait
         # (`hud.Probe`, SURASURA_SHELL_PROBE_WARM: tests/qt/test_entry.py's start guard, FLAKES row 140)
@@ -165,6 +189,8 @@ class Chores:
         self._hato_thread = None
         self._ytdlp_thread = None
         self._proc = None
+        self._index_yield = None        # the file that asks the running indexer to end soon (`_yield_index`)
+        self._index_cut = False         # a Generate asked it: its end asks the indexer again
         self._handed = {}               # the store copy's stat last handed to a helper, per language
         self._from_folders = {}         # when a fresh language's build from its folders was last asked, per language
         self._state = State(None, None, 0)
@@ -178,6 +204,7 @@ class Chores:
         subscribe = getattr(registry, "subscribe", None)
         if subscribe is not None:
             subscribe(self._yield_grammar)
+            subscribe(self._yield_index)
 
     # --- reading ------------------------------------------------------------------------------------------------ #
     def index_log(self):
@@ -254,7 +281,7 @@ class Chores:
                 return "throttled"
             self._last_index = now
             self._indexing = True
-            language = self.language
+            language = self._index_language = self.language
         if not self.worker.put(self._index_check, language):
             with self._lock:
                 self._indexing = False
@@ -267,6 +294,10 @@ class Chores:
         at the end."""
         with self._lock:
             self._closed = True
+            if self._indexing:
+                self.left.add(self._index_language)
+            if self._again:
+                self.left.add(self.language)
             timers, self._timers = self._timers, []
             maintain, self._maintain_timer = self._maintain_timer, None
         for timer in timers + ([maintain] if maintain is not None else []):
@@ -380,7 +411,7 @@ class Chores:
 
     def _run_indexer(self, job, language):
         """(The job's thread.) The indexer as a child process, to its end."""
-        returncode, message, log = None, None, None
+        returncode, message, log, asks = None, None, None, None
         try:
             from app.path_utils import build_subprocess_env, is_frozen
             env = build_subprocess_env(is_frozen())
@@ -391,6 +422,13 @@ class Chores:
             if self._log_folder:
                 os.makedirs(self._log_folder, exist_ok=True)
                 log = open(os.path.join(self._log_folder, LOG_NAME), "w", encoding="utf-8")
+                from app.indexer import YIELD_ENV
+                asks = os.path.join(self._log_folder, INDEX_YIELD)
+                _remove(asks)
+                env[YIELD_ENV] = asks
+                with self._lock:
+                    self._index_yield = asks
+                self._yield_index(self.registry.snapshot())     # a Generate asked before the file had a name
             flags = 0x08000000 if sys.platform == "win32" else 0          # CREATE_NO_WINDOW
             from app.connect.power import popen_below_normal            # a7: below the window, its pools too
             proc = popen_below_normal(indexer_command(language), popen=self._popen, stdin=subprocess.DEVNULL,
@@ -412,7 +450,9 @@ class Chores:
             if log is not None:
                 log.close()
             with self._lock:
-                self._proc = None
+                self._proc = self._index_yield = None
+            if asks is not None:
+                _remove(asks)
             again = self._not_busy()
             if returncode not in (0, None) and message is None:
                 message = f"Indexing ended (exit code {returncode})"
@@ -427,6 +467,19 @@ class Chores:
                     print(f"Chores: an indexer listener failed: {e}")
         if again:
             self.index(force=True)
+
+    def _yield_index(self, snapshot):
+        """(The registry's listener, under its delivery lock: never this service's lock.) A Generate asked while the
+        indexer runs: the indexer is told, once, and ends at its next batch if all it has left is work that can wait
+        (`indexer.yielding`); `after_generate` asks it again."""
+        path = self._index_yield
+        if path is None or not any(view.kind == "generate" and view.state in jobs_module.LIVE for view in snapshot):
+            return
+        self._index_yield, self._index_cut = None, True
+        try:
+            open(path, "w").close()
+        except OSError as e:
+            print(f"Chores: the indexer couldn't be told a Generate waits: {e}")
 
     def _not_busy(self):
         """The check found nothing, or the indexer ended: nothing busy. -> whether a forced ask came meanwhile (taken:
@@ -453,7 +506,11 @@ class Chores:
     # --- the grammar step (YARDSTICK, option D) --------------------------------------------------------------------- #
     def after_generate(self, run, outcome):
         """The Generate controller's `on_end`: a Japanese Generate that wrote its list → the grammar step; one that
-        didn't, after a step it stopped (`_yield_grammar`) → the step again (it goes on from its last batch)."""
+        didn't, after a step it stopped (`_yield_grammar`) → the step again (it goes on from its last batch). After an
+        indexer run it cut short (`_yield_index`), either language: the indexer's check again."""
+        cut, self._index_cut = self._index_cut, False
+        if cut:
+            self.index(force=True)
         if getattr(run, "language", None) != "ja":
             return
         with self._lock:

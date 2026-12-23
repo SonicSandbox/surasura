@@ -100,9 +100,9 @@ def known_over_time(entries, language=None, record=None):
     each word row once at its earliest readable date (`anki_sync._is_known`: KNOWN or on a card; `_norm`: NFKC, spaces
     trimmed; a word written two ways once, `record`'s twins); with `language`, a sentence row is no word (its mark or
     shape: `anki_sync.figure_keys`) and the words only sentences make
-    known come from `record` (`Store.cached_figure`'s: each at the date of the first sentence holding it) while a
+    known come from `record` (`anki_sync.taught`: each at the date of the first sentence holding it) while a
     sentence row is there. One with no readable date counted from the start (in every month's total, and `undated`)."""
-    from app.anki_sync import _folded, _is_known, _norm, _sentence_key, marked_sentences, twin_pairs
+    from app.anki_sync import _folded, _is_known, _norm, _sentence_key, marked_sentences, taught, twin_pairs
     first, sentences = {}, False
     marked = marked_sentences([e for e in entries or () if isinstance(e, dict)]) if language is not None else set()
     for entry in entries or ():
@@ -119,6 +119,7 @@ def known_over_time(entries, language=None, record=None):
             first[word] = m
         elif m is not None and (first[word] is None or m < first[word]):
             first[word] = m
+    by_sentence = taught(record, set(first)) if sentences else ()
     if isinstance(record, dict):        # (a word written two ways once, at the earlier of its two dates)
         kept_of = {}
         for folded, kept_key in twin_pairs(record):
@@ -129,10 +130,8 @@ def known_over_time(entries, language=None, record=None):
                 kept = first[kept_key]
                 first[kept_key] = None if None in (m, kept) else min(m, kept)
     months = list(first.values())
-    if sentences and isinstance(record, dict):
-        for created, n in record.get("first") or ():
-            if isinstance(n, int) and n > 0:
-                months += [month_of(created)] * n
+    for created, n in by_sentence:
+        months += [month_of(created)] * n
     if not months:
         return empty()
     undated = sum(1 for m in months if m is None)
@@ -635,25 +634,36 @@ def within_reach(rows, then, month, bar=REACH_PCT, horizon=REACH_MONTHS, count=R
     return [[t["title"], when, t.get("key"), t.get("cover")] for t, when, _k in sorted(out, key=lambda r: r[2])[:count]]
 
 
-def needed(entries, counts, today, months=NEEDED_MONTHS, count=NEEDED_COUNT):
+def needed(entries, counts, today, months=NEEDED_MONTHS, count=NEEDED_COUNT, language="ja"):
     """W4: the words known in the last `months` months that your library uses most -> [[word, uses, month known]],
     the most used first. `entries`: KnownWord.json's (`known_over_time`'s rules: known, its earliest date); `counts`:
     the token store's {(lemma, reading): uses} (`word_counts`), a word's readings summed. Uses are the library's now,
-    not times met before it was learned. One pass over the entries, one over the counts, `heapq.nlargest`."""
+    not times met before it was learned. Left out: grammar (た, れる, ば, 了: `sentence_table.grammar_words`), and a word
+    whose only date is the first Anki sync's — every row that sync wrote holds its one moment, the earliest of the
+    sync's own (`SOURCE`), and says when the sync ran, not when the word was learned. One pass over the entries, one
+    over the counts, `heapq.nlargest`."""
     import heapq
-    from app.anki_sync import _is_known, _norm
+    from app.anki_sync import SOURCE, _is_known, _norm
+    from app.sentence_table import grammar_words
     y, m = today.year, today.month - months
     y, m = y + (m - 1) // 12, (m - 1) % 12 + 1
     since = f"{y:04d}-{m:02d}"
-    first = {}
+    first_sync = min((e["created"] for e in entries or () if isinstance(e, dict) and e.get("source") == SOURCE
+                      and isinstance(e.get("created"), str) and e["created"]), default=None)
+    first = {}                                            # word -> (its earliest month, that date, the first sync's?)
     for entry in entries or ():
         if not _is_known(entry) or not isinstance(entry.get("dictForm"), str):
             continue
         word = _norm(entry.get("dictForm"))
         when = month_of(entry.get("created"))
-        if word and (word not in first or (when is not None and (first[word] is None or when < first[word]))):
-            first[word] = when
-    recent = {w: when for w, when in first.items() if when is not None and when > since}     # 12 months, this one in
+        if not word or when is None:
+            continue
+        dated = (when, str(entry["created"]), entry.get("source") == SOURCE and entry["created"] == first_sync)
+        if word not in first or dated < first[word]:
+            first[word] = dated
+    grammar = grammar_words(language)
+    recent = {w: when for w, (when, _date, synced) in first.items()
+              if when > since and not synced and w not in grammar}                           # 12 months, this one in
     if not recent:
         return []
     uses = {}
@@ -885,7 +895,7 @@ def _needed(entries, language, settings, open_tokens):
                 tokens.close()
             except Exception:
                 pass
-    return needed(entries, counts, datetime.now().date())
+    return needed(entries, counts, datetime.now().date(), language=language)
 
 
 def _alone(what, fn, fallback):

@@ -1,15 +1,13 @@
-"""`surasura-cli phone` (app/cli/phone_verb.py): the results file by hand, and the listener without the window. It
-isn't there until the phone is (`app.piyo_phone.available`)."""
+"""`surasura-cli phone` (app/cli/phone_verb.py): the results file by hand. It isn't
+there until the phone is (`app.piyo_phone.available`)."""
 import io
 import json
-import threading
 
 import pytest
 
 from app import practice_rounds as pr
 from app.cli import __main__ as cli
-from app.cli import phone_verb
-from app.piyo_phone import PREVIEW, server
+from app.piyo_phone import PREVIEW
 from tests.test_piyo_phone_results import _file, _keep, _played
 
 
@@ -57,17 +55,6 @@ def test_hidden_it_refuses_and_reads_nothing(tmp_path, monkeypatch):
     assert cli.VERBS["phone"][2] is False                       # nor in --help
 
 
-def test_serve_shows_a_link_and_ends_when_its_caller_goes(monkeypatch):
-    monkeypatch.setattr(phone_verb, "HOST", "127.0.0.1")
-    monkeypatch.setattr(server, "local_address", lambda: "192.168.20.100")
-    monkeypatch.setattr(server, "PORTS", (0,))
-    waited = threading.Event()
-    monkeypatch.setattr(phone_verb, "_until_done", lambda: waited.set())
-    code, lines = _run("serve", "--progress")
-    assert code == 0 and waited.is_set()
-    assert lines[0]["type"] == "progress" and lines[0]["step"].startswith("piyo-link:192.168.20.100:")
-
-
-def test_serve_without_a_network_says_so(monkeypatch):
-    monkeypatch.setattr(server, "local_address", lambda: None)
-    assert _run("serve")[0] == 1
+def test_the_command_line_never_listens():
+    """One owner of the listener, held to the learner's switch: the window."""
+    assert _run("serve")[0] == 2

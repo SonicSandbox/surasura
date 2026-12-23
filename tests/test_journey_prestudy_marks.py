@@ -6,8 +6,9 @@ one's waiting keys).
 1. **The bug** — "the ● marks don't draw while stepping": the dot was drawn only on the rail's row, and the step onto a
    word cleared it in the same draw, so the word on screen never showed one, and with Focus on (the rail faded) or a
    narrow window (no rail) no ● showed anywhere. The word's own card now carries it, kept on that card after the step.
-2. **One rule for every way in** (68 a): the end card marks a part pre-studied with a filter on too (the List view's end
-   already did); a marked part's end card sends its new words as gone through (Connect tops them up), never un-marks.
+2. **One rule for every way in** (68 a): a part read to its end card is pre-studied (with a filter on too:
+   `test_journey_place`, which also holds what is *not* reading); a marked part's end card sends its new words as gone
+   through (Connect tops them up), never un-marks.
 3. **A second press never un-marks** (68 b): on a marked part it is *⛏ Mine these N* (its dots, all at once); only ⋯'s
    *Un-mark pre-studied* un-marks, with Undo.
 
@@ -96,6 +97,13 @@ def _press(e, key):
     e.evaluate(SETTLE)
 
 
+def _read_to_the_end(e, part):
+    """Its last word on screen one full second, then ↓ (J-PLACE: only reading on to the end card marks)."""
+    e.evaluate(f"window.__J.go({part}, window.__J.seq({part}).length - 1), true")
+    e.evaluate("new Promise((r) => setTimeout(() => r(true), window.__J.D14_MS + 60))")
+    _press(e, "ArrowDown")
+
+
 @needs_edge
 @pytest.mark.parametrize("language", ["ja", "zh"])
 def test_stepping_onto_a_new_word_of_a_pre_studied_audiobook_part_shows_its_dot_on_the_word_itself(tmp_path, language):
@@ -120,19 +128,17 @@ def test_stepping_onto_a_new_word_of_a_pre_studied_audiobook_part_shows_its_dot_
 
 @needs_edge
 @pytest.mark.parametrize("language", ["ja", "zh"])
-def test_the_end_card_marks_a_part_with_a_filter_on_and_takes_a_marked_parts_new_words(tmp_path, language):
+def test_a_part_read_to_its_end_is_marked_and_a_marked_part_gives_its_new_words(tmp_path, language):
     url, w = _page(tmp_path, language)
     with Edge() as e:
         _open(e, url, language, w)
-        e.evaluate("window.__J.setFilter(3), true")      # 文 only: none of part 2's words — its end card at once
-        e.evaluate("window.__J.go(1, -1), true")
+        _read_to_the_end(e, 1)
         e.open_wait("window.__calls.some((c) => c[0] === 'episode/prestudied')")
         assert _calls(e, "episode/prestudied")[0] == {"id": 2, "on": True, "why": "end",
                                                        "at": _calls(e, "episode/prestudied")[0]["at"]}, \
-            "the end card reached with a filter on marks the part, as the List view's end does (one rule)"
+            "the part read to its end card is marked, as the List view's end does (one rule)"
         assert e.evaluate("window.__J.page.ep(1).pre.on")
-        e.evaluate("window.__J.setFilter(0), true")
-        e.evaluate("window.__J.go(0, -1), true")          # part 1, marked, w1 still waiting: its end card
+        _read_to_the_end(e, 0)                            # part 1, marked, w1 still waiting: its end card
         e.open_wait("window.__calls.some((c) => c[0] === 'episode/seen' && c[1].id === 1)")
         assert [c for c in _calls(e, "episode/seen") if c["id"] == 1] == [{"id": 1, "keys": [_key(language, w[1])]}], \
             "the end card of a marked part takes its new words too (Connect tops them up)"
@@ -163,7 +169,7 @@ def test_a_press_on_a_marked_part_mines_its_new_words_and_only_its_menu_un_marks
         e.evaluate(SETTLE)
         assert e.evaluate("window.__J.page.ep(0).pre.on"), "a second press never un-marks"
         assert [c for c in _calls(e, "episode/prestudied") if c["id"] == 1] == []
-        assert "⋯ to un-mark" in e.evaluate("document.querySelector('#toast span').textContent")
+        assert "⋯ on its end card" in e.evaluate("document.querySelector('#toast span').textContent")
         # the end card's ⋯ → Un-mark: the one way off, its Undo on the toast
         e.evaluate("window.__J.go(0, -1), true")
         e.evaluate(SETTLE)

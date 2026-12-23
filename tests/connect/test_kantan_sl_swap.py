@@ -251,6 +251,7 @@ def test_a_queued_green_becomes_one_swap_job_then_made_with_the_pair_and_the_old
     assert (job["kind"], job["item_id"], job["words"], job["state"]) == (SWAP, 7, [key], "queued")
     assert job["asked_at"]                                           # the learner's move: never held by the cap
     assert swap.spec_of(job["id"], lang) == {"word": word, "reading": key[1], "avoid": [old], "line": other,
+                                             "pressed": False,       # (Swap's own choice of line)
                                              "known": True}     # *Same card, new sentence*: sent known or not
     _make_the_job(ledger, row)
     swap.look(Steps(), ledger, lang, anki=anki, files=5)
@@ -1223,6 +1224,8 @@ def test_homographs_with_no_reading_and_no_telling_row_fall_back_to_the_library_
     # do, a guess could give the card the other word's sentence: the word is no row, as before this change — the
     # library search (here: it finds nothing).
     _homographs(placed)
+    from tests.connect_helpers import said_in_store
+    said_in_store("ja", _sd_write("ja", "第03話.txt", ["今日。"]), "今日", "", "ケフ")
     asked = _searched(monkeypatch)
     key = ("今日", "")
     got = sentences.choose("ja", [key], dial=sentences.BEST, young={}, never={key: {old}} if old else None)

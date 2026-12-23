@@ -116,7 +116,8 @@ WAS_IN = {**{id_: "junban" for id_ in (
               "junban_write_frequency", "junban_frequency_field", "junban_write_freqsort", "junban_tag",
               "junban_only_markers")},
           **{id_: "backfill" for id_ in (
-              "card_adds", "junban_backfill_cards", "junban_backfill_replace", "junban_auto_backfill")}}
+              "card_adds", "junban_sentence_pitch", "junban_backfill_cards", "junban_backfill_replace",
+              "junban_auto_backfill")}}
 
 # Doors no `OPENERS` entry held when this was written, and who brings each (the intent keeper's S8: none pending at
 # release — `pending(registered)` lists the ones still missing; an entry that has landed is harmless until tidied).
@@ -588,6 +589,10 @@ ROWS = (
     # holds it; its words find the chapter through *Surasura adds* (`settings_ch_cards_strings.ROWS`)
     _picture("card")._replace(when=_card_or_front),
     _row(CARD_ADDS, "card", "tablets", (FILLS_KEY, MARKS_KEY), when=_JUNBAN_ON),
+    # PITCH-BUILD (PROVISIONAL words): every word of the sentence in its pitch colour — Pitch's own choice, gone with its
+    # chip (Backfill reads it only then: `backfill._colours`)
+    _row("junban_sentence_pitch", "card", "choice", ("junban_sentence_pitch",), options=("word", "sentence"), sub=True,
+         when=_all(_JUNBAN_ON, _ja, lambda settings, language, ctx: "pitch" in _held(settings, FILLS_KEY, language))),
     _row("junban_backfill_replace", "card", "choice", ("junban_backfill_replace",), options=(False, True),
          when=_JUNBAN_ON),
     _row("junban_auto_backfill", "card", "choice", ("junban_auto_backfill",), options=(True, False), when=_JUNBAN_ON),
@@ -788,11 +793,12 @@ ROWS = (
     _row("anki_miner", "tools", "custom", ("connect_anki_miner_path",), group="apps"),                  # P8: Anki Miner's card
     _row("practice_ai", "tools", "custom"),                    # A6 (H9): Copy, per AI app, for the practice server
     _row("practice_keep_rounds", "tools", "toggle", ("practice_keep_rounds",), sub=True),    # A6: saved rounds
-    # Piyo on the phone (`app/piyo_phone`): only while this Surasura has it (`piyo_phone.available`)
-    _row("piyo_phone", "tools", "toggle", ("piyo_phone",), sub=True, when=_module("piyo_phone_on")),
-    _row("piyo_phone_link", "tools", "custom", sub=True, when=_all(_module("piyo_phone_on"), _on("piyo_phone"))),
+    # Piyo on the phone (`app/piyo_phone`): only while this Surasura has it (`piyo_phone.available`);
+    # a Japanese library only, as its packs are: out of sight, the listener is off too (`piyo_phone.wanted`)
+    _row("piyo_phone", "tools", "toggle", ("piyo_phone",), sub=True, when=_all(_ja, _module("piyo_phone_on"))),
+    _row("piyo_phone_link", "tools", "custom", sub=True, when=_all(_ja, _module("piyo_phone_on"), _on("piyo_phone"))),
     _row("piyo_phone_claude", "tools", "toggle", ("piyo_phone_claude",), sub=True,
-         when=_all(_module("piyo_phone_on"), _on("piyo_phone"))),
+         when=_all(_ja, _module("piyo_phone_on"), _on("piyo_phone"))),
     # VOICE-SETUP (3.0.21, Sonic § 108 10; PROVISIONAL): *Card sound* — the AI voice's row, still BETA: its switch, the
     # setup guide, *Voice*, *Made ahead for*, own packs, *Test again*, *Remove* (`modules.irodori.qt_settings`); a
     # Japanese library only (the voice reads Japanese)

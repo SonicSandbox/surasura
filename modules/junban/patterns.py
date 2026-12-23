@@ -245,6 +245,17 @@ def _is_attached(token):
 _NUMERAL_RE = re.compile("[〇零一二三四五六七八九十百千万億兆0-9０-９]+")
 
 
+def _held(store, lemma, lform):
+    """The pair `store` holds a word under, or None: its own, else the one the database counted it under before the
+    dictionary's reading (app/reading_data.py: 獰猛 is ドウモウ now, ネイモウ in a database built earlier) — so a word
+    read anew keeps its lines, and the databases in use stay in use."""
+    from app import reading_data
+    if store.word(lemma, lform):
+        return lemma, lform
+    was, now = reading_data.readings().get(lemma, ("", ""))
+    return (lemma, was) if lform and lform == now and store.word(lemma, was) else None
+
+
 def resolve_key(word, reading, store, tokenize):
     """-> ((lemma, reading), None) or (None, reason) — Patterns_Spec.md §7.
 
@@ -256,6 +267,7 @@ def resolve_key(word, reading, store, tokenize):
     no 上げる) takes none of that word's lines: only a word the database holds as the card writes it — its lemma, or
     its main spelling (the database's own orth: 帰る is how the library writes UniDic's 返る). The builder counts such
     a spelling as its own word (`patterns_build._entry`), so the database holds 揚げる, 撮る and 帰る under themselves."""
+    from app import reading_data
     from modules.junban.match import affixes_off, fold_kana, two_words
     if not word:
         return None, "no word"
@@ -295,8 +307,8 @@ def resolve_key(word, reading, store, tokenize):
             return None, "not found"
         return None, "phrase"
     if word is None:
-        lemma, lform = tokens[0][:2]
-        return ((lemma, lform), None) if store.word(lemma, lform) else (None, "not found")
+        key = _held(store, *tokens[0][:2])
+        return (key, None) if key else (None, "not found")
     # A word the database holds under another spelling is the card's only when it is written as the card is — its
     # lemma or its main spelling — or the dictionary does not keep the two apart (揚げる is no 上げる).
     candidates = [(lemma, lform, count) for lemma, lform, count in store.by_orth(word)
@@ -306,13 +318,17 @@ def resolve_key(word, reading, store, tokenize):
         for lemma, lform, _ in candidates:
             if fold_kana(lform) == want:
                 return (lemma, lform), None
+        for lemma, lform, _ in candidates:                      # (counted under the reading it had before: `_held`)
+            if fold_kana(reading_data.now(lemma, lform)) == want:
+                return (lemma, lform), None
     if candidates:                                              # step 4: best-evidenced reading
         lemma, lform, _ = candidates[0]                         # (感じる -> 感ずる lands here)
         return (lemma, lform), None
     if tokens and not two_words(word, tokens[0][0]):            # step 5: through the lemma
         lemma, lform = tokens[0][:2]
-        if store.word(lemma, lform):
-            return (lemma, lform), None
+        key = _held(store, lemma, lform)
+        if key:
+            return key, None
         for other, _ in store.readings(lemma):
             return (lemma, other), None
     return None, "not found"

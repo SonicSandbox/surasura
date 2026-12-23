@@ -21,6 +21,7 @@ answer a search and take a ✓ in steps under the Qt guide's 4 ms.
 """
 import bisect
 import functools
+import itertools
 import re
 import time
 
@@ -262,7 +263,7 @@ class WordListsWindow(SecondaryWindow):
         self.pending, self.sent, self.batch = {}, None, None
         self.writes = 0                                   # the mark writes made (a burst of presses: at most two)
         self._listing = 0                                 # a list write (Add, ✕) under way: marks wait for it
-        self._places = ({}, None)                         # {word: its place in `entries`}, for the entries it was made of
+        self._places = {}                                 # {word: its place in `entries`}, made with the read
         self._turned = {}                                 # Known: {word: its row's mark} turned since the newest read
         #                                                   that left with no mark write out (`_still_wanted`)
         pasting = self._pasting = [None]                  # the paste whose child is running (`word_lists.Paste`)
@@ -430,6 +431,7 @@ class WordListsWindow(SecondaryWindow):
             return                                        # read for a list or a language the window has left
         entries, finds = made[:2] if made else _made(listing)
         self.sentences = tuple(made[2:4]) if made and len(made) > 3 else _made(listing, sentences=True)
+        by_word = made[4] if made and len(made) > 4 else _made_by_word(entries, self.sentences[0])
         self.figure = listing.figure
         if self.fold.isChecked() and self.sentences[0]:
             entries, finds = entries + self.sentences[0], finds + self.sentences[1]
@@ -438,8 +440,8 @@ class WordListsWindow(SecondaryWindow):
         if entries != self.entries:                       # touched only when the words changed (S19)
             self._update_rows(entries, finds)
             self.entries = entries
-            self.spelled = {e[0]: e[5] for e in entries if len(e) > 5 and e[5]}
             self.list_paints += 1
+        self._places, self.spelled = by_word
         self._count()
         lines = [line] if line else []
         if listing.error:
@@ -763,14 +765,12 @@ class WordListsWindow(SecondaryWindow):
             self.undo_button.setVisible(undo)
 
     def _row_of(self, word):
-        """The row of `word` in the list shown now (None: not there): one map per read, made at its first use."""
-        places, made_of = self._places
-        if made_of is not self.entries:
-            places = {}
-            for i, entry in enumerate(self.entries or ()):
-                places.setdefault(entry[0], i)
-            self._places = (places, self.entries)
-        return places.get(word)
+        """The row of `word` in the list shown now (None: not there), by the read's own map (`_made_by_word`): a press
+        never walks the list — but for a word it isn't true of now (a sentence folded away, or one marked and kept)."""
+        entries, at = self.entries or (), self._places.get(word)
+        if at is None or (at < len(entries) and entries[at][0] == word):
+            return at if entries else None
+        return next((i for i, entry in enumerate(entries) if entry[0] == word), None)
 
     def _set_rows(self, rows):
         """{at: entry}: those entries changed, their rows alone painted again (S19)."""
@@ -1089,12 +1089,24 @@ def _read(kind, language):
     """(on the worker) The list read, its entries as tuples and each one's search text: none made on the window's
     thread."""
     listing = word_lists.read(kind, language)
-    return (listing,) + _made(listing) + _made(listing, sentences=True)
+    made = _made(listing) + _made(listing, sentences=True)
+    return (listing,) + made + (_made_by_word(made[0], made[2]),)
 
 
 def _made(listing, sentences=False):
     entries = [tuple(e) for e in (listing.sentences if sentences else listing.entries)]
     return entries, [_find(*e).casefold() for e in entries]
+
+
+def _made_by_word(entries, sentences):
+    """({word: its place in the list}, {word: its spelling, where it has one}), the sentences' places after the words'
+    (where ⁂ shows them)."""
+    places, spelled = {}, {}
+    for i, entry in enumerate(itertools.chain(entries, sentences)):
+        places.setdefault(entry[0], i)
+        if len(entry) > 5 and entry[5]:
+            spelled[entry[0]] = entry[5]
+    return places, spelled
 
 
 def _shown_reading(word, reading):

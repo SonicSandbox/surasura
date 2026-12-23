@@ -19,15 +19,22 @@ only). Each answer says whether the line's episode has its video on this compute
 kept all the same, Connect's job for it waits on *No video*, and Needs you's *Find video* asks where it is.
 
 A book's line (BOOK-PLAY ⇄, 3.0.22) is found by its item and text, never a time (an audiobook split in files starts
-each file at 0): a lined-up book's line its audiobook says is asked as `b<item>` with its text (`swap.book_line`), and
-Connect's job on the part makes its card with the narrator's clip; a book with no usable line-up, or a line its
-audiobook doesn't say, is refused in its own words (NO_BOOK_LINEUP, NOT_SAID).
+each file at 0): asked as `b<item>` with its text (`swap.book_line`), and Connect's job on the part makes its card as
+it makes every card of a book — with the narrator's clip where its audiobook is lined up and says the line, else the
+book's sentence card, its sound Card sound's. An audiobook is never needed for a press (BOOK-LINE).
 
 Both refuse in plain words, nothing recorded, when: Connect is off (no one would make it), the line has no time in
 any file (the page's key with no item, a file that is neither a subtitle nor a book), the line isn't in its file now, it is the old card's own line, the word is Known or Ignored now (Swap's own rule). *Add now* on a word Connect has a
 card for already is ⇄ (`card_route`: the page's in-Anki mark missed the card). The library store busy with another save just now is told apart from a line gone (`busy`:
-press again; `_line`). A second press for a word whose ask is still open answers that ask (`already`), never a
-second card. Not queued on the page (SPEC §3.5: an action that needs the app), so `at` is not read.
+press again; `_line`). A press for a word whose ask is still open moves that ask to the line pressed (`moved`,
+ASK-MOVE: one word, one chosen sentence, the newest press; `after`: its card is being made, so it is swapped once made)
+or, on the line it has, answers it (`already`) — never a second card.
+
+- `line/choose` {lang, word, line_id, item, line} (ASK-MOVE-2) — a sentence clicked: the one the word's card will take
+  (`swap.choose`). An open ask moves to it; with none it is kept, an order for nothing, so Connect off refuses nothing.
+
+A press made while Surasura was closed waits on the page (SPEC §3.5) and is sent at the next open with its own time,
+`at`: older than the word's newest press, it writes nothing (`journey_door.STALE`, `_not_older`).
 
 And `clip/cut` {lang, line_id} — ▶ on a line the browser can't play: its clip, cut on the press and kept
 (`app/connect/clips.py`, J-CLIP); {lang, line_ids, ahead: true} — the shown lines cut before they are pressed.
@@ -35,9 +42,11 @@ And `clip/cut` {lang, line_id} — ▶ on a line the browser can't play: its cli
 Inert until the journey v3 page ships (J-CUT): the door doesn't listen before then (`journey_door.ON`), so nothing
 calls these. Runs on the door's thread: opens the ledger and the store there, never a widget. Qt-free.
 """
+import functools
 import logging
 import os
 import sqlite3
+import time
 
 log = logging.getLogger("surasura-cli")
 
@@ -55,33 +64,37 @@ KNOWN = "「{}」 is known now: no card is made."
 IGNORED = "「{}」 is on your Ignore list: no card is made."
 NOT_READ = "Surasura couldn't read that."
 NOT_SAVED = "Surasura couldn't keep that ask ({}). Nothing was made."
-# BOOK-PLAY ⇄ (PROVISIONAL words): a book's line makes a card with the narrator's clip, so only from a lined-up audiobook
-NO_BOOK_LINEUP = "Surasura makes a card from a book's line once the book's audiobook is lined up with it."
-NOT_SAID = "The book's audiobook doesn't say that line, so its card would have no voice: pick another line."
+NOT_KEPT = "Surasura couldn't keep that sentence ({})."
+HAS_CARD = "「{}」 has its card already: ⇄ gives it this sentence."      # (made since the page's list; PROVISIONAL words)
+OLDER = "You chose another sentence for 「{}」 since: that one is kept."
 
 
 def swap_route(body, app):
-    """`swap/queue` {lang, word, line_id, item, line} -> {queued: True, id, already, same, video}: ⇄, a carded word's
+    """`swap/queue` {lang, word, line_id, item, line} -> {queued: True, id, already, moved, after, same, video}: ⇄, a carded word's
     card from the line pressed (Swap's `make_card`, by `BY_JOURNEY`); `video`: `_video_here`. `same` (FS-2): the learner's *Swap gives* asks for the same card
     with this sentence (`swap.in_place_on`, read at the press: the page's words; the kind itself is decided when the
     job is made, decision 10)."""
     from app import settings_manager
     from app.connect import swap
+    if body.get("undo") is True:
+        return _take_back(body)
     got = _ask(body, journey=True)
     try:                                    # the ask is kept: words read after it never turn it into a failure
         same = swap.in_place_on(settings_manager.load_settings())
     except Exception:
         same = False
-    return {"queued": True, "id": got["id"], "already": not got["new"], "same": same, "video": got.get("video")}
+    return {"queued": True, "id": got["id"], **_moved(got), "same": same, "video": got.get("video")}
 
 
 def card_route(body, app):
-    """`card/make` {lang, word, line_id, item, line} -> {asked: True, id, already, video, swapped}: *Add now*, a card
+    """`card/make` {lang, word, line_id, item, line} -> {asked: True, id, already, moved, after, video, swapped}: *Add now*, a card
     for a word with none from the line pressed (Swap's `make_card`, by `BY_ADD_NOW`). A word Connect has a card for
     already (the page didn't know: a kana card ぐぐっ the list reads as ぐぐっと) is ⇄ instead (`swapped`): its card
     gets this line, never a refusal naming a ⇄ the page doesn't show."""
+    if body.get("undo") is True:
+        return _take_back(body)
     got = _ask(body, journey=False)
-    out = {"asked": True, "id": got["id"], "already": not got["new"], "video": got.get("video"),
+    out = {"asked": True, "id": got["id"], **_moved(got), "video": got.get("video"),
            "swapped": bool(got.get("swapped"))}
     if out["swapped"]:                          # the toast says ⇄'s words, *Swap gives* as ⇄'s own answer says it
         from app import settings_manager
@@ -93,42 +106,178 @@ def card_route(body, app):
     return out
 
 
-def _ask(body, journey):
+def _moved(got):
+    """What the press did to the word's ask: `already` (this line's, still open), `moved` (to this line), `after` (moved,
+    but its card is being made from the line before: swapped to this one once made); none of them: a new ask."""
+    moved = bool(got.get("moved"))
+    return {"already": not got["new"] and not moved, "moved": moved, "after": bool(got.get("after"))}
+
+
+TOO_LATE = "Its card is being made: once it's made, Needs you has its Undo."       # PROVISIONAL
+
+
+def _take_back(body):
+    """Either route with `undo` {lang, word, line_id, item} -> {undone: True}: the toast's Undo, the ask taken back while
+    its card isn't made (`swap.take_back`). Refused (TOO_LATE) when nothing is left to take back."""
+    from app import door
+    from app.connect import ledger as ledger_mod, swap
+    lang, word, line_id = body.get("lang"), body.get("word"), body.get("line_id")
+    if lang not in LANGS or not isinstance(word, str) or not isinstance(line_id, str) or len(line_id) > LINE_MAX:
+        raise door.RouteError(NOT_READ, "refused")
+    try:
+        with ledger_mod.Ledger() as ledger:
+            swap.ensure(ledger)
+            if swap.take_back(ledger, lang, word.strip(), line_id):
+                return {"undone": True}
+    except (ledger_mod.TooNew, OSError, sqlite3.Error) as e:
+        raise door.RouteError(NOT_SAVED.format(e), "refused")
+    raise door.RouteError(TOO_LATE, "refused")
+
+
+def choose_route(body, app):
+    """`line/choose` {lang, word, line_id, item, line} -> {chosen: True, moved, after}: the sentence lit on the page is
+    the one the word's card will take (`swap.choose`): an open ask moves to it as a ⇄ moves it, never to the line its
+    card has; no ask: kept until Connect sends the word, or a press asks for its card."""
+    return _said("line/choose", _choose, body)
+
+
+def _choose(body):
     from app import door, settings_manager
-    from app.connect import runner, swap
+    from app.connect import ledger as ledger_mod, sentences, swap
+    lang, word, page_line = _named(body)
+    settings = settings_manager.load_settings()
+    line_id, picked, steps = _found(lang, word, page_line, body, settings)
+    at = _at(body)
+    try:
+        with ledger_mod.Ledger() as ledger:
+            swap.ensure(ledger)
+            _not_older(swap, ledger, lang, word, at)
+            open_ = swap.open_ask_of(ledger, lang, word)
+            if open_ is not None:
+                _not_its_own(swap, sentences, ledger, open_["old_note"], picked[1])
+            elif swap.has_card(ledger, lang, word):
+                raise door.RouteError(HAS_CARD.format(word), "carded")
+            line = _own_text(swap, line_id, picked)
+            got = swap.choose(ledger, lang, word, line_id, line, page_line, at)
+    except (ledger_mod.TooNew, OSError, sqlite3.Error) as e:
+        raise door.RouteError(NOT_KEPT.format(e), "refused")
+    if got["moved"]:
+        if open_ is not None and len(picked) > 2:       # (its reason went with the line before)
+            _why_it_waits(steps, lang, picked[0], open_)
+        _start_connect(settings)
+    return got
+
+
+def _ask(body, journey):
+    return _said("swap/queue" if journey else "card/make", lambda b: _take(b, journey), body)
+
+
+def _said(route, fn, body):
+    """`fn(body)`, a refusal logged with the word and the line's file (BOOK-LINE: a report then says which book)."""
+    from app import door
+    try:
+        return fn(body)
+    except door.RouteError as e:
+        log.info("Door: %s refused (%s: %s): %r from %s", route, e.kind, e,
+                 str(body.get("word"))[:WORD_MAX], _file_of(body.get("lang"), body.get("item")))
+        raise
+
+
+def _file_of(lang, item):
+    """An item's file in the library, for a log line -> its path there, or what is known of it. Never raises."""
+    try:
+        from app.connect import runner
+        with runner.Steps({})._open(lang) as store:
+            return repr((store.item(item) or {})["rel_path"])
+    except Exception:
+        return f"item {str(item)[:LINE_MAX]!r} (not found, or the library is busy)"
+
+
+def _at(body):
+    """When the press was made (ms; the page's own clock, never ahead of ours), or None when it doesn't say."""
+    from app.services import journey_door
+    at = body.get("at")
+    return min(int(at), int(time.time() * 1000)) if journey_door._ms_time(at) else None
+
+
+def _not_older(swap, ledger, lang, word, at):
+    """Refuses a press older than the word's newest one (STALE): it waited on a page while a newer one was kept."""
+    from app import door
+    from app.services import journey_door
+    newest = swap.pressed_at(ledger, lang, word)
+    if at is not None and newest is not None and at < newest:
+        raise door.RouteError(OLDER.format(word), journey_door.STALE)
+
+
+def _named(body):
+    """What a press names, its shape checked -> (lang, word, the page's own key for the line: its mark's)."""
+    from app import door
     lang, word, line_id = body.get("lang"), body.get("word"), body.get("line_id")
     word = word.strip() if isinstance(word, str) else ""
     if lang not in LANGS or not word or len(word) > WORD_MAX:
         raise door.RouteError(NOT_READ, "refused")
     if not isinstance(line_id, str) or len(line_id) > LINE_MAX:
         raise door.RouteError(NO_LINE, "refused")
-    page_line = line_id                                 # the page's own key: its pending mark's (`swaps_state`)
-    timed = swap._parse_line_id(line_id) is not None
-    item, text = body.get("item"), body.get("line")
-    pressed = type(item) is int and item >= 0 and isinstance(text, str) and bool(text.strip()) and len(text) <= TEXT_MAX
-    if not timed and not pressed:
-        raise door.RouteError(NO_LINE, "refused")     # the page's own key with no item: a line no file times
+    return lang, word, line_id
+
+
+def _take(body, journey):
+    from app import door, settings_manager
+    from app.connect import swap
+    lang, word, page_line = _named(body)
     settings = settings_manager.load_settings()
     if not settings_manager.connect_on(settings):
         raise door.RouteError(OFF, "off")
-    steps = runner.Steps(settings)
-    picked = _book_line(steps, lang, item, text) if pressed else None
-    if picked is not None:
-        line_id = swap.book_line_id(item)               # a book's line: its item and text (BOOK-PLAY ⇄)
-    else:
-        if not timed:
-            line_id = _line_id(steps, lang, item, text, settings)
-        picked = _line(steps, lang, line_id, word)
-    if picked is None:
-        raise door.RouteError(GONE, "gone")
-    got = _asked(lang, word, line_id, picked, journey, page_line)
+    line_id, picked, steps = _found(lang, word, page_line, body, settings)
+    got = _asked(lang, word, line_id, picked, journey, page_line, _at(body))
     if got["state"] == swap.DROPPED:
         raise door.RouteError((IGNORED if got["why"] == "ignored" else KNOWN).format(word), got["why"] or "refused")
     book = swap._parse_book_id(line_id) is not None
     # (the ledger closed: the video look may list folders; a book's card has no video: nothing said of one)
     got["video"] = None if book else _video_here(steps, lang, picked[0])
+    if len(picked) > 2:
+        _why_it_waits(steps, lang, picked[0], got)
     _start_connect(settings)        # new or open: a press again is the retry of a start that didn't happen
     return got
+
+
+def _why_it_waits(steps, lang, item, got):
+    """ONLINE-LINE: an online title's ask says at once why its video can't come down just now (its tick, its sign-in, a
+    hold: `online.not_now`), where the mark would say *within 2 minutes*; Connect's look takes it over. Never raises."""
+    from app.connect import ledger as ledger_mod, online, swap
+    try:
+        web = steps.online(lang, {"id": 0, "item_id": item})
+        with ledger_mod.Ledger() as ledger:
+            swap.say_why(ledger, got["id"], online.not_now(web, steps._settings(lang)))
+    except Exception:
+        log.info("Door: why an online title's card waits couldn't be kept", exc_info=True)
+
+
+def _found(lang, word, line_id, body, settings):
+    """The line a press names, in its file now -> (its line id, (item id, its text), the steps it was read with); refused
+    in words when it has no time in any file (NO_LINE) or isn't there now (GONE)."""
+    from app import door
+    from app.connect import runner, swap
+    timed = swap._parse_line_id(line_id) is not None
+    item, text = body.get("item"), body.get("line")
+    pressed = type(item) is int and item >= 0 and isinstance(text, str) and bool(text.strip()) and len(text) <= TEXT_MAX
+    if not timed and not pressed:
+        raise door.RouteError(NO_LINE, "refused")     # the page's own key with no item: a line no file times
+    steps = runner.Steps(settings)
+    picked = _book_line(steps, lang, item, text) if pressed else None
+    if picked is not None:
+        line_id = swap.book_line_id(item)               # a book's line: its item and text (BOOK-PLAY ⇄)
+    else:
+        picked = _online_line(steps, lang, item, text) if pressed else None
+        if picked is not None:                          # an online title's line: its item, its second and its text
+            line_id = swap.line_id(item, picked[2] / 1000.0)
+        else:
+            if not timed:
+                line_id = _line_id(steps, lang, item, text, settings)
+            picked = _line(steps, lang, line_id, word)
+    if picked is None:
+        raise door.RouteError(GONE, "gone")
+    return line_id, picked, steps
 
 
 def _start_connect(settings):
@@ -143,18 +292,29 @@ def _start_connect(settings):
         log.info("Door: Connect wasn't started for the ask (its next start reads it)", exc_info=True)
 
 
-def _asked(lang, word, line_id, picked, journey, page_line=None):
-    """The ask recorded through Swap's one maker -> `make_card`'s answer, or the word's ask still open (`new` False).
-    `page_line`: the line's key as the page sent it, kept on the ask for its pending mark."""
+def _own_text(swap, line_id, picked):
+    """The line's text kept beside its id: a book's line and an online title's are found again by it; else None."""
+    return picked[1] if swap._parse_book_id(line_id) is not None or len(picked) > 2 else None
+
+
+def _asked(lang, word, line_id, picked, journey, page_line=None, at=None):
+    """The ask recorded through Swap's one maker -> `make_card`'s answer, or the word's ask still open, moved to the line
+    pressed (`swap.move_ask`; `new` False). `page_line`: the line's key as the page sent it, kept on the ask for its
+    pending mark. `at`: when it was pressed (`_not_older`)."""
     from app import anki_sync, door
     from app.connect import ledger as ledger_mod, sentences, swap
     try:
         with ledger_mod.Ledger() as ledger:
             swap.ensure(ledger)
-            open_ = swap._rows(ledger, "language = ? AND (word = ? OR card_word = ?) AND state IN (?, ?, ?)",
-                               (lang, word, word, swap.ASKED, swap.QUEUED, swap.WAITS))   # (Swap renamed it: 塊 -> 固まり)
-            if open_:
-                return {"id": open_[-1]["id"], "state": open_[-1]["state"], "new": False}
+            _not_older(swap, ledger, lang, word, at)
+            line = _own_text(swap, line_id, picked)
+            open_ = swap.open_ask_of(ledger, lang, word)
+            if open_ is not None:
+                _not_its_own(swap, sentences, ledger, open_["old_note"], picked[1])
+                got = swap.move_ask(ledger, lang, word, line_id, line, page_line, at,
+                                    swap.BY_JOURNEY if journey else swap.BY_ADD_NOW)
+                if got is not None:         # (None: over since the look: a press as any)
+                    return got
             # the card's word now, as the last sync read it: a card the learner edited to another word is that
             # word's (CONNECT-KEYS: *Add now* on 棘 never swaps their 毒棘 card; ⇄ on 毒棘 swaps it); none of
             # Connect's: the learner's own the sync reads as the word (SWAP-KEEP s2: the setting decides ⏸ / ✎)
@@ -162,14 +322,10 @@ def _asked(lang, word, line_id, picked, journey, page_line=None):
             swapped = not journey and old_note is not None
             if swapped:
                 journey = True                  # *Add now* on a word with Connect's card: the press is ⇄ (`card_route`)
-            if old_note is not None:
-                lines = swap._old_lines(ledger, {"old_note": old_note})
-                if lines and sentences.same_line(picked[1], lines):
-                    raise door.RouteError(SAME, "refused")
+            _not_its_own(swap, sentences, ledger, old_note, picked[1])
             got = swap.make_card(lang, word, old_note=old_note, line_id=line_id, ledger=ledger,
-                                 by=swap.BY_JOURNEY if journey else swap.BY_ADD_NOW,
-                                 line=picked[1] if swap._parse_book_id(line_id) is not None else None,
-                                 page_line=page_line, open_ask=True)
+                                 by=swap.BY_JOURNEY if journey else swap.BY_ADD_NOW, line=line,
+                                 page_line=page_line, open_ask=True, at=at)
             return dict(got, swapped=True) if swapped else got
     except door.RouteError:
         raise
@@ -177,12 +333,20 @@ def _asked(lang, word, line_id, picked, journey, page_line=None):
         raise door.RouteError(NOT_SAVED.format(e), "refused")
 
 
+def _not_its_own(swap, sentences, ledger, old_note, text):
+    """Refuses the line the word's card already has (SAME)."""
+    from app import door
+    lines = swap._old_lines(ledger, {"old_note": old_note}) if old_note is not None else None
+    lines = swap._line_now(ledger, old_note, lines)     # (a line the card left is the learner's to pick again)
+    if lines and sentences.same_line(text, lines):
+        raise door.RouteError(SAME, "refused")
+
+
 def _book_line(steps, lang, item, text):
     """BOOK-PLAY ⇄: the line pressed as a book's line, found by its item and text (`swap.book_line`: never by a time,
-    which names no line in an audiobook split in files) -> (item id, text) for a lined-up book's line its audiobook
-    says, None when the item isn't a book's (a subtitle's line: the time path finds it). Refused in plain words: a book
-    with no usable line-up (NO_BOOK_LINEUP), a line its audiobook doesn't say (NOT_SAID); the store busy just now is
-    BUSY, as every line's read."""
+    which names no line in an audiobook split in files) -> (item id, the line as the book writes it), None when the item
+    isn't a book's (a subtitle's line: the time path finds it). A line no longer in the book's text is GONE; the store
+    busy just now is BUSY, as every line's read."""
     from app import door
     from app.connect import runner, swap
     try:
@@ -193,11 +357,36 @@ def _book_line(steps, lang, item, text):
             raise door.RouteError(BUSY, "busy") from None
         log.info("Door: a book's line pressed couldn't be looked up", exc_info=True)
         return None                                     # (the time path then answers, as for any line)
-    if got == swap.BOOK_UNLINED:
-        raise door.RouteError(NO_BOOK_LINEUP, "refused")
-    if got == swap.BOOK_UNSAID:
-        raise door.RouteError(NOT_SAID, "refused")
+    if got == swap.BOOK_GONE:
+        raise door.RouteError(GONE, "gone")
     return got
+
+
+def _online_line(steps, lang, item, text):
+    """ONLINE-LINE: the line pressed as an online title's (`swap.online_line`: its transcript's) -> (item id, the line,
+    its start ms), or None: not one, or a transcript kept without its times. GONE when it doesn't say it now. Refused in
+    the title's own words when Connect can never fetch its video: bilibili.tv, or no link kept. A tick off, a sign-in
+    missing or a hold is Connect's job's to say: the press is kept, its mark says which."""
+    from app import door
+    from app.connect import online, runner, swap
+    from app.path_utils import SIDECAR_SUFFIX
+    try:
+        web = steps.online(lang, {"id": 0, "item_id": item})
+        found = swap.online_line(steps, lang, item, text) if web is not None else None
+        timed = web is not None and os.path.isfile(os.path.splitext(
+            steps.subtitle(lang, {"id": 0, "item_id": item}) or "")[0] + SIDECAR_SUFFIX)
+    except runner.Wait as e:
+        raise door.RouteError(BUSY if e.reason == runner.LIBRARY_BUSY else e.reason, "busy") from None
+    except Exception:
+        log.info("Door: a transcript's line pressed couldn't be looked up", exc_info=True)
+        return None
+    if web is not None and web["site"] not in online.BROWSER_SITES:
+        never = online.BILIBILI if web["site"] == "bilibili" else None if web.get("url") else online.NO_LINK
+        if never:
+            raise door.RouteError(never, "refused")
+    if found is None and timed:
+        raise door.RouteError(GONE, "gone")             # (no sidecar: the time path says it has no time)
+    return found
 
 
 def _line_id(steps, lang, item, text, settings):
@@ -284,6 +473,7 @@ ASK_SOON = "Card asked: Connect makes it within 2 minutes."
 ASK_NEXT_START = "Card asked: Connect makes it at its next start."
 ASK_WAITING = "Card asked. {}"                  # the job's wait, in Connect's own words (Anki closed, no video …)
 ASK_MAKING = "Connect is making its card now."
+ASK_AFTER = "Card asked: its card is being made from the sentence before. This one replaces it right after."  # ASK-MOVE
 ASK_NONE = "No card yet: {}."                   # Swap's wait, in Needs you's words (`needs._swap_wait_why`)
 
 
@@ -296,8 +486,10 @@ def swaps_state(lang, since_ns, app):
     Connect's next start (`ASK_NEXT_START`) also says `retry`: True (19c) — the page lets a press again through, and the
     door answers the ask still open and tries Connect's start again (F4, `_start_connect`). [] when there are none;
     raises when the record can't be read now (left out: the page keeps what it shows)."""
-    from app.connect import ledger as ledger_mod, swap
+    from app import settings_manager
+    from app.connect import ledger as ledger_mod, online, swap
     out, running = [], None
+    settings = functools.lru_cache(None)(settings_manager.load_settings)       # (read once, only for a tick's reason)
     for r in swap.journey_asks(lang, since_ns):
         state, why = "pending", ""
         if r["state"] == swap.MADE:
@@ -309,12 +501,18 @@ def swaps_state(lang, since_ns, app):
         elif r["state"] == swap.WAITS:
             from app.services import needs
             state, why = "waits", ASK_NONE.format(needs._swap_wait_why(r["why"]))
-        elif r["job_reason"] and r["job_state"] in ledger_mod.OPEN:
-            why = ASK_WAITING.format(r["job_reason"])
+        elif r["next"] and r["making"]:
+            why = ASK_AFTER
+        elif r["job_reason"] and r["job_state"] in ledger_mod.OPEN and not r["next"]:   # (the line before's wait: not its)
+            # (its tick given or its sign-in chosen since: the job is tried again at Connect's next start, or at a press)
+            said = online.still(r["job_reason"], settings)
+            why = ASK_WAITING.format(said) if said else ASK_NEXT_START
+        elif r["state"] == swap.ASKED and online.still(r["why"], settings):     # ONLINE-LINE: known at the press (`_why_it_waits`)
+            why = ASK_WAITING.format(online.still(r["why"], settings))
         else:
             if running is None:
                 running = _connect_running()
-            if running and r["job_state"] in ledger_mod.IN_FLIGHT:
+            if running and r["job_state"] in ledger_mod.IN_FLIGHT and not r["next"]:
                 state, why = "running", ASK_MAKING
             else:
                 why = ASK_SOON if running else ASK_NEXT_START
@@ -325,12 +523,124 @@ def swaps_state(lang, since_ns, app):
     return out
 
 
+def chosen_state(lang, since_ns, app):
+    """`state`'s `chosen` (ASK-MOVE-2): the sentences chosen for words with no ask, each lit on the page as the one its
+    card will take (`swap.chosen`) -> [{"word", "line" (the key the page sent)}]; raises when it can't be read now."""
+    from app.connect import swap
+    return swap.chosen(lang)
+
+
 def _connect_running():
     try:
         from app.connect import status
         return status.running()
     except Exception:
         return False
+
+
+# PRESTUDY-SHOW (PROVISIONAL words): why a word of the episode has no card when nothing says it of the word itself
+CARDS_REST = "no card was made from it"
+CARDS_NOT_IN_LINE = "not in line for its cards yet"
+CARDS_MOST = 3000               # words the page asks about at once: past it, not one episode's
+
+
+def episode_cards(body, app):
+    """`episode/cards` {lang, id, words} (PRESTUDY-SHOW): what became of an episode's words, for the journey's end card
+    and each word's mark. `words`: the page's own words of it (its render's list, so no list is read here). Reads only
+    records kept already, never Anki ->
+
+      cards   {word: days}: each word with a card in Anki made from this episode (`Store.made`), and within how
+              many days Anki shows it — 1: today or tomorrow — from the order and the *New cards/day* 順's last run
+              read (`undo.load_queue`); None: not known (no run today, not placed yet, no longer new). The day counts
+              today's new cards as studied already (no record says), so a card never comes later than it says
+              while you study each day's.
+      queue   {"limit", "ahead"}: that deck's limit, and the new cards before the first of these; None: not known
+      other   {word: why}: its card is from another episode · left {word: why}: Connect made none, its own reason
+              (`level.left_rows`, the ⋯'s *Not made from this episode*)
+      waits   the words of `left` whose card comes all the same, no press · again: those of them Connect looks at again
+              by itself (`_still_to_come`); the rest of `left` stays without one
+      wait    why any other word has none yet: the episode's own wait (`feed`, what its row in the window says)
+      coming  those words wait for a card (in line, or paused), not left without one
+      open    its cards are still to come: the page asks again
+      off     *Cards made for you* is off: nothing waits"""
+    from app import door
+    lang, item, words = body.get("lang"), body.get("id"), body.get("words")
+    if (lang not in LANGS or not isinstance(item, int) or isinstance(item, bool) or not 0 < item < 2 ** 63
+            or not isinstance(words, list) or len(words) > CARDS_MOST or not all(isinstance(w, str) for w in words)):
+        raise door.RouteError(NOT_READ, "refused")
+    from app.connect import level
+    from app.services import prestudied
+    store = prestudied._open(lang)
+    try:
+        row = store.item(item)
+        if row is None:
+            raise door.RouteError("That episode isn't in your library any more.", "gone")
+        made = {w: [n for n in notes if isinstance(n, int)] for w, notes in store.made(item).items()}
+        name = os.path.basename(row.get("rel_path") or "")
+        rows = level.left_rows(lang, (item,), store, lambda _lang: (None, {(w, "") for w in words}, {name: words}))
+    finally:
+        store.close()
+    days, queue = _new_days(lang, {w: notes for w, notes in made.items() if notes})
+    left = {r["word"]: r["why"] for r in rows if not r["carded"]}
+    out = _cards_wait(lang, item, row)
+    waits, again = _still_to_come(left, row)
+    return {"cards": days, "queue": queue, **out, "left": left, "waits": waits, "again": again,
+            "other": {r["word"]: r["why"] for r in rows if r["carded"]}}
+
+
+def _still_to_come(left, row):
+    """(the words of `left` {word: why} whose card still comes by itself, those of them Connect looks at again): once what
+    they wait for has moved (`level.relook`, never for a watched episode or one out of the order) or the episode is
+    watched (`level.unwait`); a word left to its chosen or a better sentence is that one's job's."""
+    from app.connect import ledger, level
+    elsewhere = (ledger.LEFT_CHOSEN, ledger.LEFT_ELSEWHERE)
+    looks = [word for word, why in left.items() if why == ledger.LEFT_WAITS or (
+        why in ledger.LEFT_LOOKS and why not in elsewhere and level.wants(row))]
+    return looks + [word for word, why in left.items() if why in elsewhere], looks
+
+
+def _new_days(lang, made):
+    """({word: days or None}, {"limit", "ahead"} or None) of `made` {word: [note ids]}, by 順's record of the new queue."""
+    try:
+        from modules.junban import undo
+        decks = undo.load_queue(lang) or []
+    except Exception:                           # no 順 here
+        decks = []
+    days, queue = dict.fromkeys(made), None
+    for limit, notes in decks:
+        place = {}
+        for n, note in enumerate(notes):
+            place.setdefault(note, n)
+        found = {w: min(place[n] for n in ids if n in place) for w, ids in made.items() if any(n in place for n in ids)}
+        if not found:
+            continue
+        if queue is None or min(found.values()) < queue["ahead"]:
+            queue = {"limit": limit, "ahead": min(found.values())}
+        if limit > 0:
+            for w, n in found.items():
+                days[w] = min(d for d in (days[w], n // limit + 1) if d is not None)
+    return days, queue
+
+
+def _cards_wait(lang, item, row):
+    """{"wait", "coming", "open", "off"} of `episode_cards`: why its words with no card and no reason of their own have
+    none, in the words its row in the window has (`feed`), and whether their cards are still to come."""
+    def said(wait, coming, still=False, off=False):
+        return {"wait": wait, "coming": coming, "open": still, "off": off}
+    from app import settings_manager
+    from app.connect import feed as feeds, runner
+    feed = feeds.Provider(lang, settings_manager.load_settings).feed()
+    if not feed.on or feed.line == feeds.UNREADABLE:
+        return said(feed.line, True, off=feed.line == feeds.OFF_CONNECT)
+    got = feed.items.get(item)
+    if got is None or got.kind in (feeds.NOTHING, feeds.WAITS):
+        if row.get("mined_at") or got is not None:
+            return said(CARDS_REST, False)
+        return said(CARDS_NOT_IN_LINE, True)
+    if got.tip == runner.NOT_PRESTUDIED and row.get("prestudied_at"):
+        return said(feeds.NEXT_LOOK, True, True)    # marked a moment ago: Connect hasn't looked since
+    still = got.kind not in (feeds.FAILED, feeds.SKIPPED)
+    return said(got.tip, still, still)
 
 
 def clip_route(body, app):

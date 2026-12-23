@@ -40,6 +40,7 @@ def test_leaving_the_pictures_out_hides_them_making_no_widget(main):
         w.leave_out.setChecked(False)
 
 
+@wc.counts("app/qt/anki_window.py:AnkiWindow", "press")
 def test_a_switch_toggled_in_the_anki_window_repaints_only_its_own_row(main, anki):
     """A switch in the Anki window pressed (auto-sync): its own row alone repaints, nothing above or below it and
     nothing outside the window's page, no widget made. Layout hints are bounded by one forced pass times PASS_SLACK
@@ -77,6 +78,7 @@ def test_a_toast_with_a_choice_shown_again_makes_no_widget(clock, stage):
     assert [b.text() for b in host.card.buttons if not b.isHidden()][1:] == ["今すぐ", "あとで"], w.report()
 
 
+@wc.counts("app/qt/toast.py:ToastCard", "press")
 def test_an_undo_pressed_on_a_toast_repaints_the_toast_and_the_thing_it_undoes_alone(clock, stage):
     """An Undo pressed on a toast: the toast's card (with the shadow's reach, `shadow.margins('toast')`) and the one
     row the Undo puts back repaint, nothing else in the window; the put-back row is painted and the toast closes."""
@@ -121,6 +123,7 @@ def test_confirm_asked_again_after_no_is_built_once_and_no_widget_is_made(second
         wc.settle()
 
 
+@wc.counts("app/qt/report.py:ReportWindow", "press")
 def test_typing_in_what_happened_repaints_only_the_box_and_the_buttons_that_change(main):
     """Typing in the report's *What happened* box: the first letter into an empty box repaints the box and the
     buttons it enables — Save, Send, and (Fresh-U row 3: they save the draft first) Show me and Make a zip — nothing
@@ -161,6 +164,7 @@ def test_typing_in_what_happened_repaints_only_the_box_and_the_buttons_that_chan
         wc.settle()
 
 
+@wc.counts("app/qt/frequency_lists_window.py:FrequencyListsWindow", "press")
 def test_a_list_row_selected_in_the_frequency_lists_window_repaints_that_row_and_the_remove_button_alone(lists_main, ja_list):
     """A list row clicked in the frequency lists window: the row itself repaints, and with it the Remove button that
     turns on, nothing else in the window, no widget made."""

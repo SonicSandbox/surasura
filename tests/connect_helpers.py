@@ -285,3 +285,16 @@ def tsubasa_answer(outcome="CONFIDENT", segments=((None, 0.0),), **over):
     """An answer in TSUBASA_REAL's shape: its fields, `segments` and the top-level `offset` (the first one's) as given."""
     segments = [list(seg) for seg in segments]
     return dict(TSUBASA_REAL, outcome=outcome, segments=segments, offset=segments[0][1] if segments else None, **over)
+
+
+def said_in_store(lang, path, lemma, *readings):
+    """The token store counts the file at `path` as saying `lemma` under each of `readings`: a word no file ever said is
+    answered before the library search (PICK-SLOW, `sentence_corpus.any_said`), so a test of that search has it said."""
+    from app import token_index
+    tokens = [[lemma, reading, lemma, lemma] for reading in readings]
+    counts = {token_index.make_key(lemma, reading): 1 for reading in readings}
+    store = token_index.open_store(lang)
+    try:
+        store.reconcile([path], lambda _path: {"sentences": [(f"{lemma}。", tokens)], "counts": counts}, workers=1)
+    finally:
+        store.close()

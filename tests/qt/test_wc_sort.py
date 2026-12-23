@@ -54,6 +54,7 @@ def test_a_choice_by_its_key_soon_lays_the_sort_screen_out_once_and_the_next_tit
     assert sum(w.layout_requests.values()) <= max(unit_asks, 1) * wc.PASS_SLACK, (unit_asks, w.report())
 
 
+@wc.counts("app/qt/sort_screen.py:SortScreen", "press")
 def test_a_choice_now_lays_the_screen_out_once_and_the_next_title_comes_up_in_one_pass(world):
     """Now (the right arrow) on the sort screen: the top title is placed through New arrivals and the next one comes up
     on top; the press lays the screen out as one pass does (no row moved twice; its at-once feedback and the view's

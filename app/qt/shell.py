@@ -1214,6 +1214,9 @@ class Services:
                 self.updates.install_on_close()
             except Exception as e:
                 applog.log("shell", f"the 🔥 install at quit: {e}")
+        if install:                                       # CLOSED-1: never on a restart (the new window reads them);
+            from app.services import chores               # a window closed before its duties began hands over too
+            chores.hand_over(self.settings, getattr(self.chores, "left", ()))
 
 
 def _junban_here():
@@ -2021,6 +2024,7 @@ class ShellWindow(QMainWindow):
         self.looks = None
         self.sources = ()                                 # the last look's sources ({id, path, on, items, reachable})
         self.sources_listed = False                       # ... once a listing of this library landed (none is news)
+        self.looks_failed = False                         # ... the last look ended with none (`folders_looked`)
         self._arrivals_view = None
         self._sources_relay = bridge.Relay(self)
         self._sources_relay.said.connect(self._sources_looked)
@@ -2789,6 +2793,8 @@ class ShellWindow(QMainWindow):
         self.add_stone.restyle()
         if self.dock is not None:                              # W3.1a: the dock's bar × the text size
             self.dock.apply_size()
+        if getattr(self, "stats_page", None) is not None:      # (made at its first open)
+            self.stats_page.restyle()
         duties = getattr(self, "duties", None)                 # (none yet on the first call)
         for part in (self.anki_mark, self.known) + ((duties.level,) if duties is not None else ()):
             part.updateGeometry()
@@ -3319,6 +3325,10 @@ class ShellWindow(QMainWindow):
                 refresh("connect")
         if {"connect_enabled", "logic.automation", "connect_anki_miner_path"} & set(keys or ()):
             self._path_repaint()                        # the cards step's press follows its switches (Mado-EZP)
+        if {"youtube_risk_acknowledged", "bilibili_risk_acknowledged", "bilibili_cookies"} & set(keys or ()):
+            from app.qt import settings_store           # ticked, wherever it was (`online._asks`): a card pressed on the
+            #                                             journey that waited for it is made now
+            settings_store.kick_on_tick(self.services.settings, self)
         if {"anki_sync_decks", "anki_sync_fields"} & set(keys or ()) and self.services.automation is not None:
             self.services.automation.decks_changed()    # *N waiting* read again for the decks now chosen (#SYQF6C)
         if self.duties is not None:
@@ -4471,8 +4481,8 @@ class ShellWindow(QMainWindow):
         words = tip = ""
         if key is not None:
             words, tip = strings.BAR_ANKI[key], strings.BAR_ANKI_TIP[key]
-            if key == "synced" and state.added:
-                tip = strings.BAR_ANKI_TIP["synced-added"].format(n=state.added)
+            if key == "synced" and getattr(state, "moved", None):
+                tip = strings.BAR_ANKI_TIP["synced-moved"].format(moved=strings.moved_words(state.moved))
             elif key == "failed":
                 tip = tip.format(message=state.message or "")
         # W3.1a: the emerald, lit while Anki answers, dark when closed / failed / off — the words say which, in its
@@ -4926,7 +4936,7 @@ class ShellWindow(QMainWindow):
         """A language switch: that library's folders, looked at once (its own cadence); the last one's line goes."""
         self._open_looks(writer)
         self.sources = ()
-        self.sources_listed = False
+        self.sources_listed = self.looks_failed = False
         self.offline_hidden = set()
         self._show_offline()
         self._show_kept_out()
@@ -4978,13 +4988,16 @@ class ShellWindow(QMainWindow):
         """A look ended (its summary, if any, came first: the same worker, the same order)."""
         told, why = answer
         self._refresh_ended(why=None if told else (why or strings.REFRESH_NOT_LOOKED))
+        if not told:                                      # SUBS-ASK-2: a look that failed is one that is done
+            self.looks_failed = True
+            self._show_offline()
 
     def _sources_looked(self, summary):
         """A look's (an add's, a stop's) summary: the offline line, and Settings' row (`sources_seen`)."""
         if not isinstance(summary, dict) or summary.get("language", self.language) != self.language:
             return                                        # B2: a language left never paints over the one open
         self.sources = tuple(summary.get("sources") or ())
-        self.sources_listed = True
+        self.sources_listed, self.looks_failed = True, False
         self._refresh_ended()                             # round 8 row 45: Refresh's press, ended by its look
         self.offline_hidden = (self.offline_hidden | set(summary.get("kept_lines") or ())) & \
             standing_service.not_back(self.sources)       # round 8 row 54: a folder back lets its ✕ go
@@ -5032,6 +5045,21 @@ class ShellWindow(QMainWindow):
         shown = ((standing_service.offline_key(path), path, n)
                  for path, n in offline(self.sources, gone=getattr(self, "needs_you", None) is None))
         return [s for s in shown if s[0] not in self.offline_hidden]
+
+    def folders_looked(self):
+        """SUBS-ASK-2: may *Needs you* ask what a folder's look settles by itself (a file gone, a video missing, an
+        audiobook's book)? Once every folder being read had its look this run and none runs or waits — or the looks
+        failed, hang, or there are none here (a library the window can't open)."""
+        looks = self.looks
+        if looks is None:                                 # not made yet (the first frame), or never
+            return getattr(self.services.writer, "opener", None) is None
+        reading = getattr(looks, "reading", None)
+        if reading is None:
+            return True
+        if reading():                                     # (first: the look after one that failed is waited for too)
+            return False
+        return self.looks_failed or self.sources_listed and all(
+            r.get("looked", r.get("reachable") is not None) for r in self.sources if r.get("on", True))
 
     def _gone_shown(self):
         """T6: the looks' rows of the folders that are GONE whose *Needs you* card stands (not hidden by *Keep
@@ -5868,7 +5896,7 @@ def stop_door():
 
 def start_phone(window):
     """Piyo on the phone (`app/piyo_phone/service.py`), kept as `window.piyo_phone` for Settings' rows: listening only
-    while its switch is on, followed as it changes. Nothing at all in a Surasura that hasn't it. Never raises."""
+    while its switch is on and a phone may call, followed as it changes. Nothing at all in a Surasura that hasn't it. Never raises."""
     try:
         from app import piyo_phone
         if not piyo_phone.available():
@@ -5877,7 +5905,8 @@ def start_phone(window):
         phone = window.piyo_phone = service.Phone(window.services.settings.get, changed=window.bridge.tell_phone,
                                                   on_call=lambda line: applog.log("phone", line))
         window.services.settings.subscribe(lambda keys: phone.follow_soon()
-                                                 if {piyo_phone.SETTING, piyo_phone.CLAUDE_SETTING} & set(keys) else None)
+                                           if {piyo_phone.SETTING, piyo_phone.CLAUDE_SETTING, "target_language"}
+                                           & set(keys) else None)
         phone.follow_soon()
         return phone
     except Exception as e:

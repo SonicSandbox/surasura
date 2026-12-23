@@ -121,7 +121,8 @@ def test_a_word_swapped_on_its_own_card_counts_at_the_next_sync_its_new_sentence
     made = _swap(fake, language, note, new)
     result = _sync(fake, language)
     assert _known(language) == _keys(word), "studied on this card: its word counts; its new sentence never was"
-    assert result.added + result.restored == 1 and result.moved == 1
+    assert (result.added, result.restored) == ((1, 0) if how == "learning" else (0, 1)), "its own row back, never a second"
+    assert result.moved == 1
     fake.note(note)["edited"] = 9                           # days on: the sync no longer reads it as edited
     result = _sync(fake, language)
     assert _known(language) == _keys(word), "a second look is no review"
@@ -235,10 +236,13 @@ def test_a_card_anki_didnt_answer_for_gives_its_word_at_the_next_sync(language):
     word, _old, new = CARDS[language]
     fake, note = _studied(language, "learning")
     _swap(fake, language, note, new)
+    fake.refuse = True                                      # read once with its new sentence, neither counted yet
+    _sync(fake, language)
+    fake.refuse = False
+    fake.note(note)["edited"] = 9
     with mock.patch.object(fake, "_info", lambda n: {}):
         _sync(fake, language)
     assert _known(language) == set()
-    fake.note(note)["edited"] = 9
     _sync(fake, language)
     assert _known(language) == _keys(word)
 

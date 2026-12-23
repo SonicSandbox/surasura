@@ -164,6 +164,26 @@ def wait_turn(kind, stopped, sleep=None):
     return waited
 
 
+def alone(small=None, load=None, clock=None, sleep=None):
+    """CLOSED-1: a turn for background work of a process with no window, so no scheduler: waits while this computer is
+    busy (`busy_line`, over LOAD_WINDOW_S as the window's watcher reads it) and, on a gentle PC (`small`: a stand-in for
+    `power.gentle()`'s answer), while Connect makes cards or a Generate runs — at most HOLD_MAX_S, as a hold here."""
+    from app import locks
+    from app.connect import power
+    load = load if load is not None else power.CpuLoad()
+    clock, sleep = clock or time.monotonic, sleep or time.sleep
+    small = power.gentle()[0] if small is None else small
+    began, busy = clock(), False
+    load.sample()
+    while True:
+        sleep(LOAD_WINDOW_S)
+        busy = busy_line(load.sample(), busy)
+        if clock() - began >= HOLD_MAX_S:
+            return
+        if not busy and not (small and (locks.in_use("connect-mining") or locks.in_use("results"))):
+            return
+
+
 def _log(line):
     try:
         from app.path_utils import write_app_log

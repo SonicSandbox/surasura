@@ -167,6 +167,8 @@ class Chores:
         self._last_index = float("-inf")
         self._indexing = False          # from the check until the indexer's end: never two
         self._again = False             # a forced ask came while it ran: one more run at its end, never lost
+        self._index_language = None     # the language of the check or run under way
+        self._left = set()              # CLOSED-1: the languages whose indexing the quit cuts (`hand_over`)
         self._hato_stop = threading.Event()     # Hato-UP: set at the quit: hato's daily look ends (and yt-dlp's weekly)
         # set once the Rarity tables' warm-up (the start's last timer, WARM_AT) has run: the start probe's wait
         # (`hud.Probe`, SURASURA_SHELL_PROBE_WARM: tests/qt/test_entry.py's start guard, FLAKES row 140)
@@ -266,7 +268,7 @@ class Chores:
                 return "throttled"
             self._last_index = now
             self._indexing = True
-            language = self.language
+            language = self._index_language = self.language
         if not self.worker.put(self._index_check, language):
             with self._lock:
                 self._indexing = False
@@ -279,11 +281,27 @@ class Chores:
         at the end."""
         with self._lock:
             self._closed = True
+            if self._indexing:
+                self._left.add(self._index_language)
+            if self._again:
+                self._left.add(self.language)
             timers, self._timers = self._timers, []
             maintain, self._maintain_timer = self._maintain_timer, None
         for timer in timers + ([maintain] if maintain is not None else []):
             timer.cancel()
         self._hato_stop.set()
+
+    def hand_over(self):
+        """CLOSED-1: (the quit's last step, the window's claim let go) the indexing the quit cut, and a drop that came
+        while the window was open, go on in a windowless run that leaves when done (`indexer.wake`). Never raises."""
+        try:
+            from app import indexer
+            settings = self._settings.get()
+            for language in ("ja", "zh"):
+                if language in self._left or indexer.owed(language):
+                    indexer.wake(language, settings)
+        except Exception as e:
+            print(f"Indexing handed over at the close: {e}")
 
     def close(self, store=True):
         """The window closed (after it is gone: this waits). No timer left, Koe stopped, Connect's `at_close`, then —

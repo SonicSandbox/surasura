@@ -139,6 +139,25 @@ def test_on_battery_a_few_files_go_and_a_big_batch_waits(library, monkeypatch):
     assert indexer._closed_can(lang)
 
 
+def test_on_battery_an_older_stores_back_fills_wait(library, monkeypatch):
+    lang, folder = library
+    _drop(lang, folder)
+    filled = []
+    for name in ("retry_unread", "backfill_lengths", "backfill_sieves"):
+        real = getattr(token_index.Store, name)
+        monkeypatch.setattr(token_index.Store, name,
+                            lambda self, *a, _name=name, _real=real, **k: filled.append(_name) or _real(self, *a, **k))
+    monkeypatch.setattr(power, "on_battery", lambda *a, **k: True)
+    indexer.owe(lang)
+    indexer._closed(lang, turn=lambda: None)
+    assert "new 0.txt" in _rows(lang) and not indexer.owed(lang)
+    assert filled == []
+    monkeypatch.setattr(power, "on_battery", lambda *a, **k: False)
+    indexer.owe(lang)
+    indexer._closed(lang, turn=lambda: None)
+    assert set(filled) == {"retry_unread", "backfill_lengths", "backfill_sieves"}
+
+
 def test_a_whole_re_read_after_an_update_is_the_windows(library, monkeypatch):
     lang, _folder = library
     monkeypatch.setattr(token_index, "SCHEMA_VERSION", token_index.SCHEMA_VERSION + 1)
@@ -171,6 +190,57 @@ def test_it_steps_aside_and_what_it_left_is_read_later(library, why):
     assert _rows(lang) == before and indexer.owed(lang)
     indexer._closed(lang, turn=lambda: None)
     assert "new 0.txt" in _rows(lang) and not indexer.owed(lang)
+
+
+def _gone(lang, seconds=60):
+    """Waits until no windowless run is left -> whether it went."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if not locks.in_use(indexer.closed_lock(lang)):
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def _wait_for(answer, seconds=60):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if answer():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def test_killed_while_it_reads_the_store_stays_whole_and_the_files_are_read_later(library):
+    """The kill lands inside the reading (the `indexer` lock is held only then), its pool of workers at work."""
+    lang, folder = library
+    n = 3 * token_index.POOL_MIN_FILES
+    _drop(lang, folder, n)
+    before = _rows(lang)
+    proc = indexer.wake(lang, {})
+    try:
+        assert _wait_for(lambda: locks.in_use("indexer", looks=2)), "it never came to its reading"
+    finally:
+        proc.kill()
+        proc.wait(10)
+    assert _rows(lang) == before and indexer.owed(lang)
+    indexer._closed(lang, turn=lambda: None)
+    assert len(_rows(lang)) == len(before) + n and not indexer.owed(lang)
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_two_real_drops_at_once_are_both_read_and_nothing_stays_running(on, lang):
+    c.library(lang, connect=False)
+    indexer._index(lang)
+    paths = [c.drop(f"Example Show - {n:02d}.{lang}.srt", lang) for n in (5, 6)]
+    records = [c.write_record(c.record(path, f"video-{i}", lang), f"record {i}.json") for i, path in enumerate(paths)]
+    calls = [h.start_cli("register", "--pairing", record, "--wait", "20") for record in records]
+    for call in calls:
+        out, err = call.communicate(timeout=60)
+        assert call.returncode == 0, (out, err)
+    assert _wait_for(lambda: not indexer.owed(lang)), "a drop was never read"
+    assert _gone(lang)
+    assert {os.path.basename(p) for p in paths} <= set(_rows(lang))
 
 
 def test_hatos_drop_asks_for_its_own_language(on, monkeypatch):

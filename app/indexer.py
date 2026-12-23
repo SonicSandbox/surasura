@@ -295,6 +295,7 @@ def _closed_can(language):
 def _closed(language, turn=None):
     """The windowless run: while something is owed, its turn waited for, then the indexer's own run."""
     from app import locks
+    from app.connect import power
     if turn is None:
         from app.services.gentle import alone as turn
     while owed(language):
@@ -307,7 +308,7 @@ def _closed(language, turn=None):
             asked = _stamp(language, "asked")
             if not _closed_can(language):
                 return
-            _index(language)
+            _index(language, fills=not power.on_battery())
             if _stamp(language, "read") != asked and _stamp(language, "asked") == asked:
                 return                          # it couldn't be read now (busy, a full disk): never a loop of tries
         finally:
@@ -349,7 +350,9 @@ def _grammar(language):
 
 @without_cycle_collection
 @_holding_indexer
-def _index(language):
+def _index(language, fills=True):
+    """`fills`: the one-time back-fills of a store from before them (lengths, sieves) too; on battery a windowless run
+    leaves them for later (CLOSED-1)."""
     try:
         from app import token_index
         from app import settings_manager
@@ -386,10 +389,11 @@ def _index(language):
             # file meanwhile, so the readout moves to the real number as they fill.
             # A file it couldn't read before (a drive unplugged then) is read again first, once a run.
             try:
-                if store.retry_unread(language):
+                if fills and store.retry_unread(language):
                     print("Indexer: some lengths still can't be read; next time.")
                 filled, rows = 0, store.conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
-                for _ in range(rows // token_index.BACKFILL_BATCH + 1):         # (never more passes than rows)
+                passes = rows // token_index.BACKFILL_BATCH + 1 if fills else 0         # (never more than rows)
+                for _ in range(passes):
                     looked = store.backfill_lengths(language)
                     filled += looked
                     if looked < token_index.BACKFILL_BATCH:
@@ -421,7 +425,7 @@ def _index(language):
             # PICK-SLOW: which words each file may hold, for a store from before `sieves` — last, the learner's words
             # are ready by now; it ends for a waiting Generate, and the next run goes on from its last batch.
             try:
-                made = store.backfill_sieves(stop=yielding)
+                made = store.backfill_sieves(stop=yielding) if fills else 0
                 if made:
                     print(f"Indexer: word sieves made for {made} files"
                           + (", the rest next time." if store.sieves_missing() else "."))

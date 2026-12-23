@@ -269,7 +269,8 @@ def test_a_finished_titles_missing_video_asks_too():
 
 # --- one answer for a view (SUBS-CARD-ONE) ------------------------------------------------------------------------- #
 def _two_shows(language, tier):
-    """(the store, its reader, the shows' waiting ids): two shows of two videos each, one of them looked for."""
+    """(the store, its reader, each show's waiting ids, the looks): two shows of two videos each, still looked for.
+    `tier`: where they are; "now+<tier>": the first in Current, the other there."""
     store, data_dir = _empty(language)
     src, shows = _drive("driveA"), names(language)[90:92]
     for show in shows:
@@ -277,14 +278,14 @@ def _two_shows(language, tier):
             _video(os.path.join(src, show, f"{show} - {n:02d}.mkv"), body=f"{show} {n}".encode())
     looks = source_looks.SourceLooks(ls.StoreOpener(language, data_dir, store.user_files_dir), language,
                                      kind=lambda _p: "network")
-    store.add_source(src, **({"placement": ls.FINISHED_PLACEMENT} if tier == "graduated" else {}))
+    store.add_source(src, **({"placement": ls.FINISHED_PLACEMENT} if tier.endswith("graduated") else {}))
     looks._scan(store, store.sources(counts=False)[0], full=True)         # (its round stays open: no finder ran yet)
     waiting = [r for r in _items(store) if r[2] == "waiting"]
     assert len(waiting) == 4 and no_subs.round_number(language) is not None
     ids = [[i for i, rel, _a in waiting if show in rel.split("/")] for show in shows]
     assert [len(i) for i in ids] == [2, 2]
-    if tier == "now":
-        store.move(ids[0] + ids[1], "now")
+    if tier.startswith("now"):
+        store.move(ids[0] + (ids[1] if tier == "now" else []), "now")
     reader = library_reader.LibraryReader(ls.StoreOpener(language, data_dir, store.user_files_dir), language)
     return store, reader, ids, looks
 
@@ -301,7 +302,7 @@ def _end_round(store, language):
                           no_subs.round_number(language))
 
 
-@pytest.mark.parametrize("tier", ["now", "arrivals", "graduated"])
+@pytest.mark.parametrize("tier", ["now", "arrivals", "graduated", "now+arrivals", "now+graduated"])
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_a_round_that_ends_while_a_view_is_built_is_open_or_over_for_all_its_rows(monkeypatch, language, tier):
     """Why: hato finishes between two rows of one view: the card named the episodes read after it, then all of them."""
@@ -326,7 +327,7 @@ def test_a_round_that_ends_while_a_view_is_built_is_open_or_over_for_all_its_row
         store.close()
 
 
-@pytest.mark.parametrize("tier", ["now", "arrivals", "graduated"])
+@pytest.mark.parametrize("tier", ["now", "arrivals", "graduated", "now+arrivals", "now+graduated"])
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_a_view_built_before_the_rounds_end_reached_every_row_still_names_them_all(monkeypatch, language, tier):
     """Why: a view keeps the rows nothing moved. One built once the round is over and before its rows are fed again
@@ -339,6 +340,8 @@ def test_a_view_built_before_the_rounds_end_reached_every_row_still_names_them_a
         seen.append(_named(reader))
         real(st, rels)
     try:
+        assert _named(reader) == []
+        store.refeed(ids[0])                             # (from its second view on, Finished is kept whole)
         assert _named(reader) == []
         monkeypatch.setattr(no_subs, "_redraw", redraw)
         _end_round(store, language)

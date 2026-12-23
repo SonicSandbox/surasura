@@ -52,6 +52,8 @@ import sys
 import threading
 import time
 
+from app.services import window_idle
+
 SETTLE_S = 3.0              # seconds after the last move (Sonic: "every 3 seconds unless it's on a laptop")
 SETTLE_BATTERY_S = 30.0     # ... and on a laptop's battery, every 30 seconds
 SETTLE_MAX_S = 3600.0       # a hand-edited setting is held to an hour (a Timer can't wait for ever)
@@ -740,7 +742,9 @@ PROGRESSIVE_COLUMNS = ("Sequence", "Source File", "Source Path", "Word", "Readin
 def _load_plan(path):
     try:
         from app import plan_engine
-        return plan_engine.load(path, pools=False) if path and os.path.exists(path) else None
+        if not path or not os.path.exists(path):
+            return None
+        return plan_engine.load(path, pools=False, shared=True, pause=window_idle.pacer())
     except Exception:
         return None
 

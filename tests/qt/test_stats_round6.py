@@ -171,3 +171,50 @@ def test_each_writer_swaps_in_its_own_part_file(tmp_path, monkeypatch):
     for t in threads:
         t.join()
     assert len(parts) == 2 and parts[0] != parts[1]
+
+
+def _bank_services(numbers, monkeypatch, on_read):
+    monkeypatch.setattr(stats, "rebank", lambda language, _settings, figures: on_read(language, figures))
+    return SimpleNamespace(closing=threading.Event(), settings=SimpleNamespace(get=dict), _bank_lock=threading.Lock(),
+                           _bank_running=False, _bank_again=False, _bank_language=None,
+                           writer=SimpleNamespace(numbers=numbers))
+
+
+def test_after_a_generate_the_bank_is_read_once_after_the_numbers_with_their_new_figures(monkeypatch):
+    # Why: read beside the new plan's numbers it slowed a move's save, and kept the last plan's *N new* in the bank
+    from app.qt import shell
+    done, asked, reads = threading.Event(), threading.Event(), []
+
+    class Numbers:
+        language, table = "ja", {1: (3, 9, 4, None)}
+
+        def idle(self, timeout=None):
+            assert timeout and timeout <= 60                    # (never without an end)
+            asked.set()
+            return done.wait(timeout)
+
+        def __call__(self):
+            return 1, self.table
+    numbers = Numbers()
+    fake = _bank_services(numbers, monkeypatch, lambda *a: reads.append(a))
+    shell.Services._rebank_stats(fake, "ja")
+    assert asked.wait(5)
+    shell.Services._rebank_stats(fake, "ja")                    # (the indexer's end, while it waits: the same read)
+    assert reads == []
+    numbers.table = {1: (3, 9, 2, None)}                        # (the new plan's)
+    done.set()
+    for _ in range(200):
+        if reads and not fake._bank_running:
+            break
+        threading.Event().wait(0.02)
+    assert reads == [("ja", {1: (3, 9, 2, None)})] and not fake._bank_running
+
+
+def test_the_read_behind_the_bank_pauses_before_each_of_its_figures(monkeypatch, tmp_path):
+    from app.services import window_idle
+    told, paused = [], []
+    real = stats._alone
+    monkeypatch.setattr(window_idle, "pause", lambda: paused.append(1))
+    monkeypatch.setattr(stats, "_alone", lambda what, *a: (told.append(what), real(what, *a))[1])
+    stats.read("ja", str(tmp_path / "data"), str(tmp_path / "user"), {})
+    assert told and len(paused) >= len(told)

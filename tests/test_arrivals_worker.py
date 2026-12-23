@@ -472,7 +472,7 @@ def test_a_press_while_an_estimate_waits_its_turn_is_sent_at_once_not_at_the_nex
     from app.services.arrivals import ArrivalsWorker
     lib = library[case]
     _client_env(monkeypatch, lib["root"])
-    monkeypatch.setattr(gentle, "STEP_LOOK_S", 5.0)     # (a look far apart: a press waiting for it shows)
+    monkeypatch.setattr(gentle, "STEP_LOOK_S", 60.0)    # (a look far apart: whatever waits for it shows)
     monkeypatch.setattr(gentle, "SETTLE_S", 0.0)
     registry = jobs.JobRegistry()
     g = gentle.Gentle(registry, machine=lambda: (True, "8 logical CPUs"), load=type("Q", (), {"sample": lambda s: 0.0})(),
@@ -504,11 +504,14 @@ def test_a_press_while_an_estimate_waits_its_turn_is_sent_at_once_not_at_the_nex
         client.estimate(lib["paths"]["late"], callback=held_after.put)
         time.sleep(1.5)
         assert held_after.empty() and 1 <= len(looks) <= 2, f"the held estimate looked {len(looks)} times in 1.5 s"
-        # … and its nap ends with its worker (stopped mid-nap: answered then, not at the next look 5 s on)
-        began = time.monotonic()
+        # … and its nap ends with its worker (stopped mid-nap: answered then, not at the next look a minute on;
+        # no closer clock: a worker slow to end is killed 2 s after the stop, and a busy computer adds its own)
         client.stop()
-        assert "error" in held_after.get(timeout=30)
-        assert time.monotonic() - began < 2.5, "the held estimate's nap outlived its worker"
+        try:
+            last = held_after.get(timeout=30)
+        except queue.Empty:
+            pytest.fail("the held estimate's nap outlived its worker")
+        assert "error" in last
         mine.finish(ok=True)
     finally:
         g.close()

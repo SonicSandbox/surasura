@@ -15,12 +15,13 @@ LANGUAGES = ("ja", "zh")
 pytestmark = pytest.mark.skipif(find_edge() is None, reason="no Edge here")
 
 # `__app`: Surasura. saved: its settings · changed: settings.json written since the render · refuse: it takes no press ·
-# closed · held: {route: a promise its answer waits for, already worked out}
+# closed · unread: its read-back fails · held: {route: a promise its answer waits for, already worked out}
 DOOR = """window.__app = { saved: %s, changed: false, refuse: false, closed: false, held: {}, sets: [] };
   window.__J_FAKE_DOOR = async (route, body) => { const A = window.__app;
     if (A.closed) return { ok: false, offline: true, why: "closed" };
     let a = { ok: true, at: Date.now() };
     if (route === "hello") a.routes = ["state", "settings/set", "words/mark"];
+    if (route === "state" && A.unread) return { ok: false, error: "busy" };
     if (route === "state") { a.marks = {}; if (A.changed) a.settings = JSON.parse(JSON.stringify(A.saved)); }
     if (route === "settings/set") { A.sets.push([body.key, body.value]);
       if (A.refuse) a = { ok: false, kind: "refused", error: "Surasura couldn't read that setting." };
@@ -36,17 +37,28 @@ SAVED = """{ theme: "night", journey_word_size: "m", journey_pitch: "shown", jou
   journey_first_meeting: true, meaning_size: 100, "logic.context.max_contexts": 3 }"""
 
 
-@pytest.fixture
-def opened(tmp_path):
-    """open(lang, stamp) -> the page's address, written once; the browser with it."""
+@pytest.fixture(scope="module")
+def edge():
+    """One browser for the file: every start and end of an Edge is slow on a busy PC."""
     with Edge() as e:
-        def write(lang, stamp="1763700000000"):
-            path = os.path.join(str(tmp_path), f"{lang}-{stamp}.html")
-            with open(path, "w", encoding="utf-8", newline="\n") as f:
-                f.write(fx.assemble(fx.build(lang, 40, stamp=stamp)))
-            return "file:///" + path.replace("\\", "/")
-        yield e, write
-        assert not e.errors(), e.errors()
+        yield e
+
+
+@pytest.fixture
+def opened(edge, tmp_path):
+    """(the browser with nothing kept, write(lang, stamp) -> the address of a page written once)."""
+    def write(lang, stamp="1763700000000"):
+        path = os.path.join(str(tmp_path), f"{lang}-{stamp}.html")
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(fx.assemble(fx.build(lang, 40, stamp=stamp)))
+        return "file:///" + path.replace("\\", "/")
+    blank = os.path.join(str(tmp_path), "blank.html")           # the last test's page is gone before its storage is
+    with open(blank, "w", encoding="utf-8") as f:
+        f.write("<title>blank</title>")
+    assert edge.open("file:///" + blank.replace("\\", "/"), until="document.title === 'blank'", seconds=30)
+    edge.evaluate("localStorage.clear(); sessionStorage.clear()")
+    yield edge, write
+    assert not edge.errors(), edge.errors()
 
 
 def _open(e, url, door=True):
@@ -181,7 +193,8 @@ def test_only_what_surasura_said_since_a_page_was_made_goes_over_it(opened):
     _open(e, url)
     _js(e, "A.changed = true; await J.hello();")                 # Surasura said them all, before the page below was made
     e.evaluate("(() => { const now = Date.now; Date.now = () => now() + 1e12; })()")           # (pressed after the page below was made)
-    _js(e, """J.openSettings(); __press("word_size", "L"); await __settled();""")
+    # (a focus asks again, in its own time under load: that read-back fails too, or Night would be Surasura's newest word)
+    _js(e, """A.unread = true; dispatchEvent(new Event("focus")); await __settled(); J.openSettings(); __press("word_size", "L"); await __settled();""")
     made = fx.build("ja", 40, stamp="2000000000000")
     made["head"]["settings"]["theme"] = "light"
     path = url[len("file:///"):].replace(".html", "-new.html")

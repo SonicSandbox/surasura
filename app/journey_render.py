@@ -807,7 +807,7 @@ class Pitch:
 # --- the store's facts (read-only, through its own readers) ---------------------------------------------------------- #
 
 _ITEM_FIELDS = ("id", "rel_path", "tier", "work_id", "parent_folder", "watched", "availability", "ord",
-                "source_type", "title")      # what the head reads of an item (and `view_rows._show_name`)
+                "source_type", "title", "mined_at")      # what the head reads of an item (and `view_rows._show_name`)
 _WORK_FIELDS = ("id", "media_type", "title", "youtube_channel")
 
 
@@ -938,20 +938,22 @@ def _with_aside(counted, items):
 _NOTHING_NEW = namedtuple("_Status", "kind")("nothing")    # Connect's *Nothing new to mine* (`feed.NOTHING`), as a status
 
 
-def nothing_new(language, path=None):
-    """The items Connect mined with nothing new to make (`status.nothing`, Kura-NT) as a set — the rail draws them as
-    the window does; empty with no Connect, no ledger or one that can't be read."""
+def connect_stones(language, path=None):
+    """What Connect says of the stones, in one read (`status.stones`) -> ({items mined with nothing new to make},
+    {item: n}: those never mined themselves that hold `n` cards made one by one — ⇄, *Add now*): the rail draws them as
+    the window does. Both empty with no Connect, no ledger or one that can't be read."""
     try:
         from app.connect import status
-        return set(status.nothing(language, path))
+        nothing, pressed = status.stones(language, path)
+        return set(nothing), dict(pressed)
     except Exception:
-        return set()
+        return set(), {}
 
 
 def _stone_state(watched, cards, nothing=False):
     """The episode's stone — the seam J-STONES fills: `stone_plan.state_of` once it is public (one rule, never a copy),
     `stone_plan.tip_state` until then (cut · raw · nothing · rock). `nothing`: Connect mined it with nothing new to make
-    (`nothing_new`), the status the window's rows hand the same rule."""
+    (`connect_stones`), the status the window's rows hand the same rule."""
     from app.services import stone_plan
     ep = _Ep(bool(watched), cards, _NOTHING_NEW if nothing else None, False, False, True)
     state_of = getattr(stone_plan, "state_of", None)
@@ -1469,7 +1471,7 @@ def _ahead(plan, names, word_eps, word_id, by_name=None, kw=None):
 
 
 def build(language, rows, stats=(), priority=None, facts=None, settings=None, *, backlog=(), cards=None, known=(), ranks=None,
-          pitch=None, sources=None, plan=None, own=None, stamp=None, memo=None, nothing=(), silent=(), swapped=(),
+          pitch=None, sources=None, plan=None, own=None, stamp=None, memo=None, nothing=(), silent=(), swapped=(), pressed=None,
           hours=None):
     """The page's data (`Render`) from a Generate's outputs, every input given (`render` gathers them):
     `rows` the progressive list's records in order, `stats` file_statistics.json's entries in order, `priority` the
@@ -1478,7 +1480,8 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
     number of its line the card holds, #808), `known` the learner's known terms, `pitch` a `Pitch`, `sources` a `Sources`,
     `plan` the plan file (the count ahead), `own` a callable [(word, reading)] -> {key: (title, text)} (Yours),
     `memo` a `WordMemo` (the meanings and pitch looked up last time; None: everything looked up), `nothing` the
-    items Connect mined with nothing new to make (`nothing_new`: their stones), `silent` the shown lines no audio is
+    items Connect mined with nothing new to make and `pressed` those never mined that hold cards made one by one, {id: n}
+    (`connect_stones`): their stones, `silent` the shown lines no audio is
     heard from, {(Src, Context)} (`silent_lines`: each such line's 5th field is 1, the page's mark); `swapped` the words
     whose card a swap rewrote in place, {(Word, Reading)} (`swap.in_place_words`: on a card though in no backlog);
     `hours` the library's real hours (`library_hours_of`; None: unread, the page then has no *every N hours*)."""
@@ -1517,7 +1520,7 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
     plan_pcts = _plan_pcts(plan, plan_files) if plan_files is not None else None
     plan_ks = _plan_ks(plan, plan_files) if plan_files is not None else None     # COMPREHENSION-1
 
-    def add_ep(item_id, name, key, tier, kind, show, watched, cards, missing, pre, growth, last=None, counted=True):
+    def add_ep(item_id, name, key, tier, kind, show, watched, cards, missing, pre, growth, last=None, counted=True, by_press=False):
         coverage = plan_pcts.get(key) if plan_pcts is not None else _pct(last)
         flags = (1 if watched else 0) | (2 if missing else 0) | (4 if cards else 0)     # 8 ready: `_ready`, below
         if key not in ep_of or (counted and ep_of[key] in aside):
@@ -1526,11 +1529,12 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
             aside.add(len(eps))
         ep_keys.append(key)
         eps.append([item_id, name, None, show, tier, kind, coverage, 0, 0,
-                    _stone_state(watched, cards, item_id is not None and item_id in nothing), flags, pre, growth,
+                    _stone_state(watched, 0 if by_press else cards, item_id is not None and item_id in nothing), flags, pre, growth,
                     plan_ks.get(key) if plan_ks is not None else None])     # 13: *Known sentences* (COMPREHENSION-1)
 
     if facts is not None:
         from app import library_store
+        from app.services import stone_plan
         from app.services.view_rows import _show_name
         tiers = {t: n for n, t in enumerate(KIND_TIERS)}
         for item_id in facts.order:
@@ -1545,7 +1549,8 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
             add_ep(item_id, name, key_of(item["rel_path"].replace("\\", "/"), name), tiers.get(item.get("tier")),
                    kind, show_of(key, _show_name(work, item), kind), item.get("watched"), facts.cards.get(item_id, 0), item.get("availability") == "missing",
                    [_day(pre[0]) or pre[0], pre[1]] if pre else None, growth_row(facts.growth.get(item_id)),
-                   (facts.growth.get(item_id) or {}).get("last"), facts.counted is None or item_id in facts.counted)
+                   (facts.growth.get(item_id) or {}).get("last"), facts.counted is None or item_id in facts.counted,
+                   stone_plan.not_mined(facts.cards.get(item_id, 0), (pressed or {}).get(item_id), item.get("mined_at")))
     named = set(ep_keys)
     for s in stats:
         key = key_of(s.get("Path"), s["File"])
@@ -1926,10 +1931,11 @@ def render(language, rows=None, priority=None, stats=None, *, settings=None, fac
         return own_dicts.lookup(keys, memo=own_memo)
     memo = WordMemo(os.path.join(gen.RESULTS_DIR, WORD_MEMO), *memo_keys(language), names_key())
     sources = Sources(language, source_map, None, media, timer, books)
+    nothing, pressed = connect_stones(language)
     out = build(language, rows, stats, priority, facts, settings, backlog=backlog, cards=cards, swapped=swapped,
                 known=sorted(known) if known is not None else _known_terms(language, script, store, settings),
                 ranks=ranks, pitch=Pitch(language, tagger, own=own_memo), sources=sources,
-                plan=plan, own=own, stamp=stamp, memo=memo, nothing=nothing_new(language),
+                plan=plan, own=own, stamp=stamp, memo=memo, nothing=nothing, pressed=pressed,
                 silent=silent_lines(gen.RESULTS_DIR, settings), hours=library_hours_of(language, store, settings))
     out.head["dirs"] = dirs
     helps = helper_words(language, plan_run(gen.RESULTS_DIR))   # s2: 順's helper words made from this plan

@@ -619,7 +619,7 @@ def asked_files(kind, episodes):
     turn, *Mine this* every unmined one that can be mined, *No video* the unmined ones with none (never one being mined,
     one in Anki, or one whose cards the learner deleted), *Try again* the ones Anki Miner stopped on. One Anki Miner
     stopped on counts as unmined whatever it made (Mattias #5: the words it never made are on no card)."""
-    open_ = [e for e in episodes if not e.mining and (_failed(e) or not (e.cards or getattr(e, "deleted", False)))]
+    open_ = [e for e in episodes if not e.mining and (_failed(e) or not (stone_plan.in_anki(e) or getattr(e, "deleted", False)))]
     if kind == "retry":
         return [e for e in open_ if _failed(e) and not e.missing]
     if kind == "waiting":                           # (an asked one below the line waits too: it goes first again)
@@ -4456,11 +4456,21 @@ class RowsView(QListView):
         if entry[0] not in (HERO, ROW):
             return
         key = entry[1].key
+        top = self.visualRect(index).top()
         self._set_ep("ep_key", None)                 # --- row 28 (AD-1): opened or closed, the keyboard is on its head
         model.open_key = None if model.open_key == key else key
         self._unfolded = (None, NO_IDS)              # --- a8: a row opens with its watched runs folded
         self.relayout()
+        self._hold(index, top)
         self.opened.emit(model.open_key)
+
+    def _hold(self, index, top):
+        """J-VIEW: the pressed row back at `top`, where the hand is: one row is open at a time, so opening one closes the
+        open row above it and everything below went up by its lines. Laid out now, before any paint; at the list's end
+        or start, as near as it scrolls."""
+        self.executeDelayedItemsLayout()
+        bar = self.verticalScrollBar()
+        bar.setValue(bar.value() + self.visualRect(index).top() - top)
 
     # --- a8: an opened row's folds ------------------------------------------------------------------------------- #
     @property

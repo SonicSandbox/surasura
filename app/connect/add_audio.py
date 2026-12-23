@@ -75,9 +75,23 @@ def _form(sentence_value, word):
     return None
 
 
-def place(sentence, form, found):
-    """The cue a card's clip is cut from -> a Cue, or None (unheard). Across the WHOLE book (review A1 S1: an earlier
-    short line inside the sentence never wins over the sentence's own cue): the one cue that IS the sentence; else,
+def place(sentence, form, found, kept=None):
+    """The cue a card's clip is cut from (`_placed`) -> a Cue, or None (unheard). CARD-SOUND-WHOLE: None too when that cue
+    says another new word beside the card's sentence, by the mine's own rule (`lineup.crowded`; `kept`: what the card's
+    pick kept, `ledger.rooms`; None: not judged): the card holds that sentence alone, and so does its sound. PLAY-PLACE:
+    the letters the pick kept beside its line name the cue first, by the mine's rule too (`lineup.known_place`), while the
+    card's sentence is still that line."""
+    from app.connect import lineup
+    kept = kept or {}
+    same = lineup.clean(sentence) == lineup.clean(kept.get("line_text"))
+    cue = _placed(sentence, form, found, kept.get("sides") if same else None)
+    return None if cue is not None and lineup.crowded(cue, {"line_text": sentence, "room": kept.get("room")}) else cue
+
+
+def _placed(sentence, form, found, sides=None):
+    """The cue that says a card's sentence -> a Cue, or None. The one its `sides` name (`lineup.known_place`); else across
+    the WHOLE book (review A1 S1: an earlier short line inside the sentence never wins over the sentence's own cue): the
+    one cue that IS the sentence; else,
     unless its own cues in a row say it whole, the one cue holding it whole (MIN_CHARS or longer); else, of the cues
     inside it (MIN_CHARS or longer each: the sentence said over several cues) — only its cues in a row when they say
     it whole (LINEUP-NEAREST, `lineup._near`: never another line's cue that only sits inside the sentence, a name said
@@ -90,6 +104,9 @@ def place(sentence, form, found):
     if not want:
         return None
     book = found if isinstance(found, Book) else Book(found)
+    k, settled = lineup.known_place(book, want, sides)
+    if settled:
+        return None if k is None else book.found[k]
     exact = book.by_text.get(want)
     if exact:                                   # its words word for word (r3 S1: a longer line holding them elsewhere
         return book.found[exact[0]] if len(exact) == 1 else None      # is never this one's rival)
@@ -103,6 +120,16 @@ def place(sentence, form, found):
     inside = {id(c): c for p in near for c in lineup._stretch(book, p)}.values() if whole else \
         [book.found[k] for k in sorted(book.inside(want))]
     return lineup._holding(list(inside), hold)
+
+
+def _rooms(path, note_ids):
+    """`ledger.rooms`; a ledger busy just now is the runner's Wait (never a clip not judged)."""
+    import sqlite3
+    from app.connect import ledger, runner
+    try:
+        return ledger.rooms(path, note_ids)
+    except sqlite3.Error:
+        raise runner.Wait("Connect's ledger is busy just now") from None
 
 
 def book_items(store, epub, earlier=True):
@@ -172,10 +199,10 @@ def made_notes(store, items):
     return out
 
 
-def plan(anki, steps, lang, epub, mapping):
+def plan(anki, steps, lang, epub, mapping, ledger_path=None):
     """What *Add audio* would do now, read only -> {"title", "lined" (bool), "field", "can" {note id: lineup.Cue},
     "has_audio", "unheard", "gone" [note ids]}."""
-    from app.connect import library, lineup
+    from app.connect import ledger, library, lineup
     from app.connect import sentence_audio as sa
     field = (mapping.fields or {}).get("audio") if mapping is not None else None
     with steps._open(lang) as store:
@@ -191,6 +218,7 @@ def plan(anki, steps, lang, epub, mapping):
     out["lined"] = True
     found = Book(lineup.cues(lined["lineup"]))      # (indexed once: `place` for every card)
     info = {int(n["noteId"]): n for n in anki.notes(sorted(notes)) or () if isinstance(n, dict) and n.get("noteId")}
+    rooms = _rooms(ledger_path or ledger.path(), list(notes))
     for note_id in sorted(notes):
         note = info.get(note_id)
         if note is None:
@@ -206,7 +234,7 @@ def plan(anki, steps, lang, epub, mapping):
         raw = (fields.get(mapping.sentence) or {}).get("value") if mapping.sentence else ""
         sentence = _text(raw)
         word = _text((fields.get(mapping.word) or {}).get("value")) or notes[note_id]
-        cue = place(sentence, _form(raw, word), found) if sentence and found else None
+        cue = place(sentence, _form(raw, word), found, rooms.get(note_id)) if sentence and found else None
         if cue is None:
             out["unheard"].append(note_id)
         else:

@@ -257,6 +257,162 @@ def heard_srt(language, rel, job_id):
     return out
 
 
+SOON_MS, LATE_MS = 2000, 10000          # a line starts this much before / after its transcript's second: that one is whole,
+#                                         and its line may hold the sentence further in (Anki Miner cuts its own lines)
+SAME = 0.85                             # the same sentence written otherwise: this share of the line's sounds heard there (or
+GAP = 1                                 # all but GAP of a short one's: 思ってる), in order, never more than GAP of them together
+#                                         missing or put in — and none of a word of its own: 手 heard 目, 一碗 heard 两碗 is
+#                                         another sentence (PROVISIONAL)
+_CONTENT = frozenset(("名詞", "代名詞", "動詞", "形容詞", "形状詞", "副詞"))
+_JA_FILLERS = frozenset(("まあ", "彼の"))     # by lemma, beside UniDic's interjections: まあ, and あの where it reads "that"
+_ZH_FILLERS = frozenset(("那个", *"嗯呃额啊哦噢喔唔哎唉诶欸"))     # said in thinking or in answer: a page leaves them out
+_ZH_SMALL = frozenset("的得地了着过吗呢吧嘛呀啦儿他她它")          # written one for the other, or dropped, in the same sentence
+
+
+def _number(digits, language):
+    """A number's digits as a person writes them out (1回 is 一回, 20 is 二十): another spelling. Over four, one by one."""
+    if len(digits) > 4 or digits.startswith(("0", "０")):
+        return "".join("〇一二三四五六七八九"[int(d)] for d in digits)
+    return "".join(("" if d == "1" and unit and (unit == "十" or language == "ja") else "〇一二三四五六七八九"[int(d)]) + unit
+                   for d, unit in zip(str(int(digits)), ("千", "百", "十", "")[-len(digits):]) if d != "0")
+
+
+def _sounds(text, language, tokenizer, line=None):
+    """`text` as it sounds -> [(a sound, its word, whether that word is one of content)], a character each: Japanese by its
+    kana as said (を is オ, 東京 トーキョー), Chinese by its characters; no marks, no spaces. `line`: the words of the line
+    it is held against: a filler or an interjection that line hasn't (えっと, うん; 嗯, 那个) is left out."""
+    from app.connect import sentences
+    text = re.sub(r"\d+", lambda m: _number(m.group(), language), text)
+    if language == "zh":
+        pieces = [(p, p, p in _ZH_FILLERS, p not in _ZH_SMALL) for p in re.findall("那个|.", text)]
+    else:
+        pieces = [(getattr(f, "pron", None) or node.surface, f.lemma or node.surface,
+                   f.pos1 == "感動詞" or f.lemma in _JA_FILLERS,
+                   f.pos1 in _CONTENT and f.lemma != "居る")         # (思っている is 思ってる)
+                  for node in tokenizer.tagger(text) for f in (node.feature,)]
+    return [(sound, word, content and not filler) for said, word, filler, content in pieces
+            if line is None or not filler or word in line for sound in sentences.norm_line(said).casefold()]
+
+
+def _one_script(text, language):
+    """Chinese in Simplified, to compare: Anki Miner may hear a title in the other script than its page's."""
+    from app import zh_script
+    return zh_script.convert(str(text or ""), "s") if language == "zh" else str(text or "")
+
+
+def heard_at(read, language, line, at_ms, tokenizer):
+    """ONLINE-LINE: when an online title's video says the line pressed -> (start, end) in ms, or None: it says something
+    else there. `read`: the captions that came down with it (`cues.read`), which may cut the line into other cues;
+    `at_ms`: its transcript's second. The cues there whose text is the line's; none (Anki Miner heard the video itself:
+    another spelling, a filler the page left out), those that sound most like it (`_sounds`: SAME, GAP), no word of
+    content missing, put in or changed."""
+    import difflib
+    from app.connect import sentences
+    line = _one_script(" ".join(str(line or "").split()), language)
+    near = sorted((c.start, c.end, _one_script(c.text, language)) for c in read if (c.text or "").strip() and c.end > c.start)
+    first = sorted((n for n, c in enumerate(near) if (c[0] >= at_ms - SOON_MS or c[1] > at_ms) and c[0] <= at_ms + LATE_MS),
+                   key=lambda n: abs(near[n][0] - at_ms))
+
+    def runs(n, says, size):
+        """The cues from `n` on, one more at a time, until they say half as much again as the line -> (the last, what
+        they say)."""
+        held = says(n)[:0]
+        for last in range(n, len(near)):
+            held = held + says(last)
+            yield last, held
+            if len(held) > 1.5 * size:
+                return
+
+    def when(n, last):
+        return near[n][0], max(end for _start, end, _text in near[n:last + 1])
+    want, texts = sentences.norm_line(line), {}
+
+    def text_of(n):
+        if n not in texts:
+            texts[n] = sentences.norm_line(near[n][2])
+        return texts[n]
+    found = []
+    for n in first if want else ():
+        for last, held in runs(n, text_of, len(want) + len(text_of(n))):
+            if 0 <= held.find(want) < len(text_of(n)):      # (it starts in the first of them)
+                found.append((len(held) > 2 * len(want), when(n, last)))    # (うん。 its own cue's before one inside another)
+                break
+    if found:
+        return min(found, key=lambda f: f[0])[1]            # (the nearest first: `first`'s order)
+    said = _sounds(line, language, tokenizer)
+    words, heard = {word for _sound, word, _content in said}, "".join(sound for sound, _word, _content in said)
+    sounds, best = {}, None
+
+    def sounds_of(n):
+        if n not in sounds:
+            sounds[n] = _sounds(near[n][2], language, tokenizer, words)
+        return sounds[n]
+    for n in first if said else ():
+        for last, held in runs(n, sounds_of, len(said)):
+            blocks = difflib.SequenceMatcher(None, heard, "".join(h[0] for h in held), autojunk=False).get_matching_blocks()
+            missing, added = [said[:blocks[0].a]], []           # (what is before and after it there is its neighbours')
+            for a, b in zip(blocks, blocks[1:]):
+                missing.append(said[a.a + a.size:b.a])
+                added.append(held[a.b + a.size:b.b] if b.size else [])
+            there = {word for _sound, word, _content in held}
+            same = len(said) - sum(map(len, missing))
+            if same < min(SAME * len(said), len(said) - GAP if len(said) > 3 else len(said)) or max(map(len, missing + added)) > GAP \
+                    or any(content and word not in there for part in missing for _sound, word, content in part) \
+                    or any(content and word not in words for part in added for _sound, word, content in part):
+                continue
+            rank = (same / (len(said) + len(held)), -abs(near[n][0] - at_ms))
+            if best is None or rank > best[0]:
+                best = rank, when(n, last)
+    return best and best[1]
+
+
+def line_alone(subtitle, line, at, folder):
+    """ONLINE-LINE: the subtitle Anki Miner is handed for a pressed line -> a file in `folder`, named as `subtitle`,
+    that says `line` alone from `at[0]` to `at[1]` (`heard_at`): the card's text is the line picked (as
+    `lineup.lines_only`, CARD-DRILL). Raises OSError."""
+    os.makedirs(folder, exist_ok=True)
+    out = os.path.join(folder, os.path.splitext(os.path.basename(subtitle))[0] + ".srt")
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
+        f.write(f"1\n{_stamp(at[0])} --> {_stamp(at[1])}\n{' '.join(str(line).split())}\n")
+    return out
+
+
+def _asks(site, settings):
+    """What a title's site still asks of the learner before a download — its tick, its sign-in — in words, or None."""
+    if site != BILIBILI_COM:
+        return None if settings.get("youtube_risk_acknowledged") is True else NOT_TICKED
+    if settings.get("bilibili_risk_acknowledged") is not True:
+        return BILIBILI_NOT_TICKED
+    return None if str(settings.get("bilibili_cookies") or "").strip() else BILIBILI_NO_LOGIN
+
+
+def still(why, settings):
+    """KNOWN-SMALL: a kept reason `why` as it stands now (`settings`: a function giving them, asked only for a tick's or a
+    sign-in's): itself, the next thing its site asks, or None once nothing is asked any more. Any other reason: itself."""
+    if why == NOT_TICKED:
+        return _asks("youtube", settings())
+    if why in (BILIBILI_NOT_TICKED, BILIBILI_NO_LOGIN):
+        return _asks(BILIBILI_COM, settings())
+    return why
+
+
+def not_now(web, settings):
+    """ONLINE-LINE: why a title's video can't be downloaded just now, known without asking its site — its tick, its
+    sign-in, a hold after a refusal — in the words Connect's own job says (`Steps.download`), or None."""
+    asks = _asks(web.get("site"), settings)
+    if asks:
+        return asks
+    if web.get("site") == BILIBILI_COM:
+        until = youtube_hold.held(site=youtube_hold.BILIBILI)
+        return youtube_hold.words(until, site=youtube_hold.BILIBILI) if until else None
+    until = youtube_hold.held()
+    if until:
+        return youtube_hold.words(until)
+    video = _video_of(web.get("url"))
+    waits = youtube_hold.backed_off(video) if video else None
+    return youtube_hold.video_words(waits) if waits else None
+
+
 def _site_of(url):
     """The downloader's name for a link's site (`downloader.site_of`), or None when the module is absent."""
     try:

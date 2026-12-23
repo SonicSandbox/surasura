@@ -1266,6 +1266,8 @@ def compound_parts(table, words_of, lists):
 # neighbour said in a way the rule can't follow, 一晩中 ひとばんじゅう — is said where one of its ways stands inside the
 # reading. Only a compound spelled as its parts' lemmas in a row, with a reading, is judged (a verb's stem, 言い出す,
 # says its verb).
+# And a katakana word JMdict marks as an abbreviation says none of its parts (ABBR): テンプレ is テンプレート cut short,
+# never テン + プレ, ボイトレ never ボーイ + トレ. The mark is the word's, whichever way it is written (ヒモパン, 紐パン).
 UNSAID = 2                      # the part's free flag in COMPOUND_PARTS: 0 bound, 1 free, 2 not said
 _RENDAKU = dict(zip("かきくけこさしすせそたちつてとはひふへほ", "がぎぐげござじずぜぞだぢづでどばびぶべぼ"))  # not _VOICED: _unvoiced reads that name
 _HALF = dict(zip("はひふへほ", "ぱぴぷぺぽ"))
@@ -1309,16 +1311,19 @@ def unsaid_parts(spelling, reading, parts, index):
 
 
 def said_parts(table):
-    """Mark each part of `table`'s compounds that the compound's reading doesn't say (above) UNSAID; -> how many
-    compounds hold one."""
+    """Mark each part of `table`'s compounds that the compound's reading doesn't say, and every part of an
+    abbreviation (above), UNSAID; -> how many compounds hold one."""
     import jmdict_flags
     if not os.path.isfile(JMDICT):
         print(f"  ({_shown(JMDICT)} is not here: every part counted as said)")
         return 0
     index = _jmdict()[1]
+    short = {(entry[0], entry[1]) for word, entry in table.items()
+             if jmdict_flags.is_abbreviation(index, word, entry[1])}
     held = 0
     for word, entry in table.items():
-        unsaid = unsaid_parts(word, entry[1], entry[4], index)
+        unsaid = (range(len(entry[4])) if (entry[0], entry[1]) in short
+                  else unsaid_parts(word, entry[1], entry[4], index))
         for i in unsaid:
             entry[4][i][2] = UNSAID
         held += bool(unsaid)
@@ -2440,7 +2445,8 @@ Revision: {revision}
                analyzer._sanitize_term (アイリス-iris is アイリス) — and every reading is its lForm.
   COMPOUND_PARTS  the same written forms -> [[lemma, reading, free], ...]: what each is made of, free (1)
                when a list ranks the part on its own at least as well as the compound, 2 when the
-               compound's reading doesn't say the part as that word (毒棘 どくきょく holds no 棘 とげ).
+               compound's reading doesn't say the part as that word (毒棘 どくきょく holds no 棘 とげ) or
+               the compound is a katakana abbreviation (テンプレ holds no テン, no プレ).
                Apart from the joins, so a process that only tokenizes never decodes it.
   COUNTERS     {n_counters:,} words the lists count with (after two or more different numbers) that
                UniDic does not always file as counters (人, 冊).

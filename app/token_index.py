@@ -4235,6 +4235,7 @@ def _figure_row(raw, file_signature):
 
 _FIGURE_KEPT = {}       # a token store's path -> the figure's record last read from it (`known_figure_record`)
 _IGNORED_ENTRIES = {}   # KnownWord.json's path -> (its signature, its IGNORED dictForms), for ignored_entries
+_KNOWN_APPROX = {}      # KnownWord.json's path -> ((its signature, the script), `preview_known_approx`'s answer)
 # How the analyzer reads a known term beyond the tokenizer and the settings (`known_suffix`): 1 = a sentence's speaker
 # label is no word of it (analyzer ENGINE_REVISION 74); 2 = a known katakana abbreviation makes none of its pieces known
 # (75). Raised when that reading changes: every known cache reads again.
@@ -4245,18 +4246,27 @@ _KNOWN_READ = [None]    # ((the known cache's two values as stored), their tuple
 def preview_known_approx(user_files_dir, language, script="asis"):
     """Known lemmas WITHOUT the tokenizer (dictForm approximation), for preview_frequencies when the
     store's normalized known cache is stale — parsing KnownWord.json is the expensive bit on a big
-    library, so it's kept off the common (fresh-cache) path."""
+    library, so it's kept off the common (fresh-cache) path, and made once a change of the file: the answer is kept
+    by its `known_signature` (the parse is one call that holds Python's lock, the window's thread waiting: STATS-LAG),
+    and the same parse answers `_ignored_file_entries`. A file that won't read is never kept. A set of the caller's."""
     from app.path_utils import read_text
     from app.zh_script import convert
+    path = os.path.join(user_files_dir, "KnownWord.json")
+    signature = (language, known_signature(path))       # (before the read: a write during it is read next time)
+    kept = _KNOWN_APPROX.get(path)
+    if kept is not None and kept[0] == (signature, script):
+        return set(kept[1])
     known = set()
     try:
-        data = json.loads(read_text(os.path.join(user_files_dir, "KnownWord.json"), language))   # its own encoding
+        data = json.loads(read_text(path, language))    # its own encoding
         entries = data.get("words", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
         for e in entries:
             if e.get("knownStatus") == "KNOWN" or e.get("hasCard") == 1:
                 term = e.get("dictForm", "")
                 if term:
                     known.add(convert(term, script))
+        keep_ignored_entries(path, language, signature[1], data=data)
+        _KNOWN_APPROX[path] = ((signature, script), frozenset(known))
     except Exception:
         pass
     return known

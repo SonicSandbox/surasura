@@ -3032,6 +3032,7 @@ STATS_TILE_UNITS = {"media": "you know in Current", "hours": "a month, lately", 
 JLPT_WAITING_LINE = "{swatch} {n} {level} words coming up"        # STATS-BUILD 4A: the mid tone's swatch is its legend
 JLPT_SWATCH = "<span style='color:{colour}'>■</span>"
 JLPT_BAR_TIP = "{level} · you know {known} of {total}\n• {waiting} more are coming up in your library"
+JLPT_BAR_TILE_TIP = JLPT_BAR_TIP + "\n• Press to open it"
 JLPT_BAR_FIGURE = ("{pct} %", "{known} of {of}")                   # 4A: each bar's end, *83 % · 506 of 611*
 JLPT_ALL_KNOWN = "You know most of every level"
 JLPT_VIEWS = (("words", "Words"), ("grammar", "〜 Grammar"))
@@ -3046,7 +3047,7 @@ JLPT_CELL_STATE = {"known": "✓ You know it", "waiting": ("In your library {n}�
                    "aside": "On your Ignore list", "absent": "Not in your library yet"}
 # STATS-BUILD (Sonic's 1B, 3A + 3B, 2026-12-19; PROVISIONAL words): the panel beside the grid, the grid's groups
 JLPT_PANEL_NAME = "The word you rest on"
-JLPT_PANEL_EMPTY = "Rest on a word: its meaning and your lines show here"
+JLPT_PANEL_EMPTY = "Rest on a word: its meaning, your lines"
 JLPT_PANEL_KNOW = "✓"
 JLPT_PANEL_KNOW_TIP = "Known\n• You know this word: it leaves Coming up"
 JLPT_PANEL_CARD = "⛏"
@@ -3082,7 +3083,6 @@ JLPT_ABSENT_GRAMMAR = "Not in your library yet"
 JLPT_UNREAD = "Getting ready: {n} files still to read for grammar"     # PROVISIONAL (the one-time grammar fill)
 STATS_TILE_HOURS = "≈ {h:.0f} h"
 STATS_TILE_BEST = "best month {month}"
-STATS_TILE_CARDS = "cards you made"
 STATS_TILE_NO_CARDS = "No cards made yet"
 STATS_TILE_RIGHT = "you got {right} of {of}"
 STATS_TILE_NO_PIYO = "No practice yet"
@@ -3092,7 +3092,8 @@ STATS_NEEDED_TIMES = ("{n} time in your library", "{n} times in your library")
 STATS_NEEDED_KNOWN = "known since {month}"
 STATS_NEEDED_TIP = "{word}: {times}, {known}"
 STATS_NEEDED_WHY = ("Words you came to know in the last 12 months, by how often your library uses them now. "
-                    "Uses are counted today, not before you learned them.")
+                    "Uses are counted today, not before you learned them.\n"
+                    "• Left out: grammar, and words your first Anki sync brought in")
 STATS_UKAI_VALUE = "{h:.0f} h"
 STATS_UKAI = "in your browser, timed by Ukai"
 STATS_UKAI_TIP = "Real time on the clock, since Ukai began timing: only while Ukai is paired."

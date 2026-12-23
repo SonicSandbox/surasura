@@ -1025,9 +1025,12 @@ class JlptSection(parts.Slab):
         self._draw()
 
     def set_level(self, level):
-        if level != self.level:
-            self.level = level
-            self.bars.set_levels(self.levels, level)
+        """`level`'s words (a level is Words' own: from Grammar, Words again)."""
+        moved, self.level = level != self.level, level
+        self.bars.set_levels(self.levels, level)
+        if self.view != "words":
+            self.set_view("words")
+        elif moved:
             self._question()
             self._draw()
 

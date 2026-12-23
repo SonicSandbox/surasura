@@ -333,7 +333,11 @@ ENSURE_AUDIO_EXAMPLE = False
 #     a rare テンプレ is one word to learn, never テン + プレ, and counts for neither; ボイトレ is never read through ボーイ
 #     and トレ; a known one makes no piece known. 203 of the table's 45,662 spellings. No tokenizing changed: no
 #     SCHEMA_VERSION; the known cache reads again (`token_index.KNOWN_READING` 2).
-ENGINE_REVISION = 75
+# 76: a word of one JMdict entry the tagger reads another way than the dictionary, where the dictionary itself speaks
+#     against the tagger's reading, is read as the dictionary reads it (§ The dictionary's reading; app/reading_data.py,
+#     176 words): 鍛冶 is カジ, never タンヤ; 欠片's two rows (ケッペン, カケラ) are one. SCHEMA_VERSION 46, the known cache
+#     reads again (`token_index.KNOWN_READING` 3).
+ENGINE_REVISION = 76
 COVERAGE_SENTENCES_REV = 66    # the revision from which Coverage % counts sentences (a plan before it counted words)
 
 # Load Logic Settings from settings.json
@@ -662,6 +666,46 @@ _FEATURES = {}          # a node's raw feature string -> fugashi's reading of it
 _FEATURES_KEPT = 5000   # entries, about 7 MB — about 90% of a library's tokens; when full it starts again
 
 
+# --- The dictionary's reading (READING-RULE, ENGINE_REVISION 76) -------------------------------------------- #
+# UniDic holds カジ for 鍛冶 and gives タンヤ. A word of one JMdict entry whose own reading there speaks against the tagger's
+# (app/reading_data.py, built by scripts/build_reading_data.py; no word list by hand) is read as the dictionary reads
+# it, wherever the tagger reads it: its row, its card, its part in a compound, its furigana. Looked at once a
+# dictionary entry (`Tagger`: `_FEATURES`), so a token costs nothing. UniDic's accent is the other reading's: none.
+_DICTIONARY_READINGS = []       # reading_data's table once read ({} when it can't be: UniDic's readings stand)
+_READING_FIELDS = ("lForm", "kana", "kanaBase", "pron", "pronBase", "form", "formBase")
+
+
+def reads_otherwise(feature):
+    """Is `feature` a word read as the dictionary reads it, not as UniDic does (§ above)?"""
+    entry = _DICTIONARY_READINGS[0].get(feature.lemma) if _DICTIONARY_READINGS else None
+    return entry is not None and feature.lForm == entry[1] and feature.orthBase == feature.lemma
+
+
+def _dictionary_reading(feature):
+    """`feature` (one of UniDic's entries) read as the dictionary reads the word (§ above) — itself, nearly always."""
+    if not _DICTIONARY_READINGS:
+        try:
+            from app import reading_data
+            _DICTIONARY_READINGS.append(reading_data.readings())
+        except Exception:
+            _DICTIONARY_READINGS.append({})
+    entry = _DICTIONARY_READINGS[0].get(feature.lemma)
+    if entry is None or feature.lForm != entry[0] or feature.orthBase != feature.lemma:
+        return feature
+    was, now = entry
+    end = 0                     # the ending both share stays as this form writes it (迸っ: タバシッ is ホトバシッ)
+    while (feature.pos1 in ("動詞", "形容詞") and end < min(len(was), len(now))
+           and was[-1 - end] == now[-1 - end]):
+        end += 1
+    if end:
+        stem, new = was[:-end], now[:-end]
+        fields = {name: new + said[len(stem):] for name in _READING_FIELDS
+                  if (said := getattr(feature, name) or "").startswith(stem)}
+    else:
+        fields = dict.fromkeys(_READING_FIELDS, now)
+    return feature._replace(aType="*", **fields)
+
+
 class Tagger:
     """fugashi's tagger reading text as every caller must (`tagger_text`): `tagger(text)` -> the nodes of `text` as
     read, each keeping the text's own spelling as its surface. The one tagger the tokenizer, パターン, the sentence
@@ -698,7 +742,7 @@ class Tagger:
             raw = node.feature_raw
             feature = _FEATURES.get(raw)
             if feature is None:
-                feature = node.feature
+                feature = _dictionary_reading(node.feature)
                 if len(_FEATURES) >= _FEATURES_KEPT:
                     _FEATURES.clear()
                 _FEATURES[raw] = feature

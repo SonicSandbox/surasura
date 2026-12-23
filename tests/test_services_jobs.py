@@ -330,6 +330,25 @@ def test_a_gate_holds_gated_jobs_until_it_opens_and_cancel_by_id():
     assert registry.cancel(10_000) is False
 
 
+def test_a_circles_pause_is_told_apart_from_every_other_hold():
+    """ARR-PAUSE: `paused(kind)` names a circle's pause alone — a busy computer's gate and the quit's hold the same job
+    and are no pause — with the pause's own words, for its kinds, while it lasts."""
+    registry, held = JobRegistry(), {"busy", "quit", "pause"}
+    registry.gate(lambda kind: "this computer is busy" if "busy" in held else None, automatic=True)
+    registry.gate(lambda kind: "Surasura is closing" if "quit" in held else None)
+    assert registry.paused("arrivals-ja") is None
+    registry.gate(lambda kind: "paused" if "pause" in held and kind == "arrivals-ja" else None, automatic=True,
+                  pause=True)
+    assert registry.paused("arrivals-ja") == "paused" and registry.paused("arrivals-zh") is None
+    job = registry.submit("arrivals-ja", "Counting new arrivals", lambda job: None, automatic=True)
+    held -= {"busy", "quit"}
+    registry.reschedule()
+    assert (job.state, job.reason) == (J.WAITING, "paused"), "the pause holds it, as any gate does"
+    held.clear()
+    registry.reschedule()
+    assert registry.paused("arrivals-ja") is None and job.state == J.RUNNING
+
+
 # --- W3.5 worker K: the Haiku mutant list's survivors ------------------------------------------------------------ #
 def test_cancelling_a_waiting_users_job_lets_the_automatic_one_behind_it_start():
     """`_cancel_job` schedules again: a user's Generate held back (here by a gate) is cancelled before it started, and

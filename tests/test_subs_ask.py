@@ -11,7 +11,7 @@ import os
 import pytest
 
 from app import library_store as ls, no_subs, settings_manager
-from app.services import needs as service, source_looks, view_rows
+from app.services import library_reader, needs as service, source_looks, view_rows
 from tests.test_library_store_support import LANGUAGES, names
 from tests.test_no_subs import _Proc, _ep, _hato, _items, _library, _row, _shim, _view
 from tests.test_sources_scan import _drive, _empty, _fresh_module_state, _video  # noqa: F401
@@ -265,3 +265,97 @@ def test_a_finished_titles_missing_video_asks_too():
     connect = {"jobs": [{"item": 70, "reason": service._no_video_reason(), "state": "waiting"}]}
     (card,) = [e for e in service.entries(view, connect=connect) if e.kind == service.NO_VIDEO]
     assert card.data["item_ids"] == (70,) and "top" not in card.say
+
+
+# --- one answer for a view (SUBS-CARD-ONE) ------------------------------------------------------------------------- #
+def _two_shows(language, tier):
+    """(the store, its reader, each show's waiting ids, the looks): two shows of two videos each, still looked for.
+    `tier`: where they are; "now+<tier>": the first in Current, the other there."""
+    store, data_dir = _empty(language)
+    src, shows = _drive("driveA"), names(language)[90:92]
+    for show in shows:
+        for n in (1, 2):
+            _video(os.path.join(src, show, f"{show} - {n:02d}.mkv"), body=f"{show} {n}".encode())
+    looks = source_looks.SourceLooks(ls.StoreOpener(language, data_dir, store.user_files_dir), language,
+                                     kind=lambda _p: "network")
+    store.add_source(src, **({"placement": ls.FINISHED_PLACEMENT} if tier.endswith("graduated") else {}))
+    looks._scan(store, store.sources(counts=False)[0], full=True)         # (its round stays open: no finder ran yet)
+    waiting = [r for r in _items(store) if r[2] == "waiting"]
+    assert len(waiting) == 4 and no_subs.round_number(language) is not None
+    ids = [[i for i, rel, _a in waiting if show in rel.split("/")] for show in shows]
+    assert [len(i) for i in ids] == [2, 2]
+    if tier.startswith("now"):
+        store.move(ids[0] + (ids[1] if tier == "now" else []), "now")
+    reader = library_reader.LibraryReader(ls.StoreOpener(language, data_dir, store.user_files_dir), language)
+    cards = {0: 1}                                       # (a card of another file: Finished is kept whole between views
+    reader._card_counts = lambda _store: cards           # only in a library that has one)
+    return store, reader, ids, looks
+
+
+def _named(reader):
+    """The videos the card of the reader's newest view names."""
+    reader._look()
+    card = _card(reader.view())
+    return sorted(card.data["item_ids"]) if card is not None else []
+
+
+def _end_round(store, language):
+    assert no_subs.settle(store, language, [rel for _i, rel, _r in store.waiting_tracks()],
+                          no_subs.round_number(language))
+
+
+@pytest.mark.parametrize("tier", ["now", "arrivals", "graduated", "now+arrivals", "now+graduated"])
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_round_that_ends_while_a_view_is_built_is_open_or_over_for_all_its_rows(monkeypatch, language, tier):
+    """Why: hato finishes between two rows of one view: the card named the episodes read after it, then all of them."""
+    store, reader, ids, looks = _two_shows(language, tier)
+    try:
+        assert _named(reader) == []
+        store.refeed(ids[0] + ids[1])                    # every row is read again by the next view
+        real, asked = view_rows.tracks.note, []
+
+        def note(rel, *a, **k):                          # (asked for each waiting episode, just before its subtitle)
+            asked.append(rel)
+            if len(asked) == 2:                          # one row's note is read, the next isn't: the round ends here
+                _end_round(store, language)
+            return real(rel, *a, **k)
+        monkeypatch.setattr(view_rows.tracks, "note", note)
+        first = _named(reader)
+        assert len(asked) == 4 and no_subs.round_number(language) is None
+        assert first in ([], sorted(ids[0] + ids[1])), "the card names some of its episodes only"
+        assert _named(reader) == sorted(ids[0] + ids[1]), "the next view asks about them all"
+    finally:
+        looks.close()
+        store.close()
+
+
+@pytest.mark.parametrize("tier", ["now", "arrivals", "graduated", "now+arrivals", "now+graduated"])
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_view_built_before_the_rounds_end_reached_every_row_still_names_them_all(monkeypatch, language, tier):
+    """Why: a view keeps the rows nothing moved. One built once the round is over and before its rows are fed again
+    (another show just changed) named that show's episodes, then all — and at the yes to hato, the other way round."""
+    store, reader, ids, looks = _two_shows(language, tier)
+    every, seen, real = sorted(ids[0] + ids[1]), [], no_subs._redraw
+
+    def redraw(st, rels):
+        store.refeed(ids[0])                             # one show moves by itself, just then
+        seen.append(_named(reader))
+        real(st, rels)
+    try:
+        assert _named(reader) == []
+        store.refeed(ids[0])                             # (from its second view on, Finished is kept whole)
+        assert _named(reader) == []
+        monkeypatch.setattr(no_subs, "_redraw", redraw)
+        _end_round(store, language)
+        assert seen == [every], "the card names some of its episodes only"
+        assert _named(reader) == every
+        kept = reader.view()
+        store.refeed(ids[0])
+        assert _named(reader) == every
+        old, new = ([e for _r, e in service._no_subs_all(v) if e.id in ids[1]] for v in (kept, reader.view()))
+        assert len(old) == 2 and all(a is b for a, b in zip(old, new)), "nothing ended: the other show's row is kept"
+        no_subs.look_again(store, language)
+        assert seen == [every, []] and _named(reader) == []
+    finally:
+        looks.close()
+        store.close()

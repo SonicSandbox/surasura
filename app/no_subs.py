@@ -203,19 +203,52 @@ def look_again(store, language):
         _redraw(store, was)
 
 
-def _being_looked_for(rel, langs):
-    """(a finder may still settle the waiting video at `rel`, every finder had a turn for it before, hato is done with
-    it in this round)."""
-    known = [(key, _held(lang), _ROUNDS.get(key)) for lang in langs for key in (_where(lang)[0],)]
-    if any(rel in held["settled"] for _k, held, _r in known):
-        return False, True, any(rel in going["done"] for _k, _h, going in known if going is not None)
-    for key, held, going in known:
-        if going is not None:
-            return True, False, rel in going["done"]
-        now = time.monotonic()
-        if held["rounds"] and key not in _ROUNDED and now - _ASKED.setdefault(key, now) < STARTING_S:
-            return True, False, False
-    return False, False, False
+class Answers:
+    """What the rows of ONE view say of their videos' subtitles (SUBS-CARD-ONE): the notes and whether the finders'
+    round is open, read once here for all of them — a round that ends while a view is built is open, or over, for every
+    row of it, so *Needs you*'s card never names some of its episodes only. Made after the view's feed is read:
+    `settle` ends the round, then feeds the rows again, so a view that says *open* is always followed by another."""
+
+    def __init__(self, language=None):
+        self._known = []                # a language each: (its notes, the settled, looked for, hato's done of the round)
+        for lang in (language,) if language else ("ja", "zh"):
+            try:
+                key = _where(lang)[0]
+                opened = key in _ROUNDED                    # (first: a round opened meanwhile is never read as over)
+                going, held, now = _ROUNDS.get(key), _held(lang), time.monotonic()
+                starting = going is None and held["rounds"] and not opened and \
+                    now - _ASKED.setdefault(key, now) < STARTING_S
+                self._known.append((lang, held["notes"], held["settled"], going is not None or starting,
+                                    going["done"] if going is not None else ()))
+            except Exception:
+                continue
+        # what a row kept from an earlier view may have been told otherwise (`view_rows.RowCache.answered`)
+        self.state = tuple((lang, looked_for, settled) for lang, _n, settled, looked_for, _d in self._known)
+
+    def note(self, rel_path, waiting=False):
+        """`note`, by what was read once."""
+        said = self._said(rel_path) if rel_path else None
+        if not rel_path or not waiting or said == MAKING or said in DONE_NOTES:
+            return said
+        done = any(rel_path in answered for *_x, answered in self._known)
+        again = any(rel_path in settled for _l, _n, settled, _f, _d in self._known)
+        if said not in HATO_NOTES:
+            if again or not any(looked_for for _l, _n, _s, looked_for, _d in self._known):
+                return said
+            said = CHECKING
+        return (said, done, again) if done or again else said
+
+    def _said(self, rel_path):
+        """The note as the state file has it."""
+        for lang, notes, *_x in self._known:
+            got = notes.get(rel_path)
+            if got and _live(got):
+                if got[0] != NOT_FOUND:
+                    return got[0]
+                # Zh-H: a Chinese NOT_FOUND says so (its row names hato's Chinese sites, never jimaku):
+                # (NOT_FOUND, date, "zh")
+                return (got[0], got[1]) + (("zh",) if lang == "zh" else ())
+        return None
 
 
 def _save(language, data):
@@ -316,34 +349,9 @@ def note(rel_path, language=None, waiting=False):
     never share a place). A dict look: the file is looked at again at most every NOTES_FRESH_S and read only once it
     changed (S19; this process's own writes are kept as they are written, `_change`); never raises.
     `waiting` (SUBS-ASK): the row is a video with no subtitle — while a finder still has its turn for it, one of
-    FINDING, or (kind, hato is done with it, every finder had a turn before) when either is so."""
-    if not rel_path:
-        return None
-    langs = (language,) if language else ("ja", "zh")
-    said = _said(rel_path, langs)
-    if not waiting or said == MAKING or said in DONE_NOTES:
-        return said
-    try:
-        looked_for, again, done = _being_looked_for(rel_path, langs)
-    except Exception:
-        return said
-    if said not in HATO_NOTES:
-        if not looked_for:
-            return said
-        said = CHECKING
-    return (said, done, again) if done or again else said
-
-
-def _said(rel_path, langs):
-    """`note` as the state file has it."""
-    for lang in langs:
-        got = _notes(lang).get(rel_path)
-        if got and _live(got):
-            if got[0] != NOT_FOUND:
-                return got[0]
-            # Zh-H: a Chinese NOT_FOUND says so (its row names hato's Chinese sites, never jimaku): (NOT_FOUND, date, "zh")
-            return (got[0], got[1]) + (("zh",) if lang == "zh" else ())
-    return None
+    FINDING, or (kind, hato is done with it, every finder had a turn before) when either is so.
+    One video's alone: a view's rows ask one `Answers`, never this row by row (SUBS-CARD-ONE)."""
+    return Answers(language).note(rel_path, waiting) if rel_path else None
 
 
 def _where(language):

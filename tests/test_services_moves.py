@@ -1765,12 +1765,15 @@ def test_with_no_store_the_numbers_say_so_and_ask_again(tmp_path):
 # --- the survivors of the first mutant run, each pinned ------------------------------------------------------------- #
 @pytest.fixture
 def long_lock_wait(monkeypatch):
-    """The store's write lock gives a writer no answer while the event is clear: an attempt still blocked when its 300 ms
-    pass, however late a loaded machine's timer is."""
+    """The store's write lock gives a writer no answer while the event is clear (`asked`: one waits for it): an attempt
+    still blocked when its 300 ms pass, however late a loaded machine's timer is."""
     real, answer = ls._WriteLock.acquire, threading.Event()
     answer.set()
+    answer.asked = threading.Event()
 
     def acquire(self, timeout=ls.LOCK_TIMEOUT):
+        if not answer.is_set():
+            answer.asked.set()
         answer.wait(30)
         return real(self, min(timeout, 1.5))
     monkeypatch.setattr(ls._WriteLock, "acquire", acquire)
@@ -1789,17 +1792,21 @@ def test_a_write_still_waiting_at_300_ms_journals_the_queue_then_and_its_items_o
     300 ms by the attempt's timer, and a command queued during the wait is written again once its items are read."""
     w, heard = make_writer(retry=0.3)
     goal = lib.ids("goal")
+    stuck, second = w._stuck, threading.Event()
+    w._stuck = lambda cmd: second.wait(30) and stuck(cmd)       # (its timer's call, never before the second is queued)
     holder = LockHolder(lib.db)
     long_lock_wait.clear()
     try:
         w.move([goal[6]], "goal")
-        assert h.until(lambda: w.attempts >= 1)
+        assert long_lock_wait.asked.wait(30)            # (its items are read by then: the next one's aren't)
         w.move([goal[7]], "goal")
+        second.set()
         assert h.until(lambda: len(journalled(lib.language)) == 2)      # by the timer: the store hasn't answered yet
         assert journal(lib.language)["pending"][1].get("seen") is None
         long_lock_wait.set()
         assert h.until(lambda: _second_seen(lib.language), seconds=8)
     finally:
+        second.set()
         long_lock_wait.set()
         holder.release()
     assert h.until(lambda: len(heard.saved) == 2)
@@ -5620,9 +5627,13 @@ def test_JR_a_quit_whose_deadline_the_hold_outlasts_leaves_the_journal_and_its_n
     scanner = Scanner(M.journal_path(lib.language))
     holder.release()
     assert h.until(lambda: not w.pending() and heard.saved)
-    began = time.monotonic()
-    assert w.finish(began + 0.6)
-    assert time.monotonic() - began < 2.0, "the quit waited on the held journal past its deadline"
+    tries, sync = [], w._sync_journal
+    w._sync_journal = lambda *a, **kw: tries.append(time.monotonic()) or sync(*a, **kw)
+    deadline = time.monotonic() + 0.6
+    assert w.finish(deadline)
+    late = [t for t in tries if t >= deadline]          # (told by its tries, not by how long a loaded disk took over one)
+    assert len(late) <= 1, "the quit waited on the held journal past its deadline"     # (one: the clock looked at just before)
+    w._thread.join(30)                                  # (the writer's own last try over before the file frees)
     scanner.close()
     note = M._landed_path(M.journal_path(lib.language))
     assert journalled(lib.language) == [("move", [goal[5]])] and read_journal(note)["landed"] == [0]

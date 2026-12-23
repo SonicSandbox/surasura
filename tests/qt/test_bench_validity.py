@@ -108,7 +108,8 @@ BROKEN = [
     ("V4", "its number is another process's now", _proc(born_after=901)),
     ("V4", "the load never ran", lambda cell: cell.update(load=None)),
     ("V4", "the load stalled", _each("windows", load_ms=0.0, work=0.0, busy=160.0, ours=150.0)),
-    ("V4", "the load nearly stopped, the cores free", _each("windows", load_ms=140.0, work=140.0, busy=300.0, ours=290.0)),
+    ("V4", "the load nearly stopped, the cores free", _each("windows", load_ms=140.0, work=140.0, busy=300.0,
+                                                             ours=290.0)),
     ("V4", "a load that works by the file, and did none", lambda cell: (
         cell["load"].update(cpu_only=False), [w.update(work=0) for w in cell["windows"]])),
     ("V5", "a repetition with no window", lambda cell: cell["windows"].pop()),
@@ -326,7 +327,7 @@ def test_the_lock_timing_is_off_by_default_and_writes_nothing(tmp_path):
     assert lock_times.records() == [] and token_index is not None
 
 
-# --- the probe gathers it: its two ends by hand, then whole ------------------------------------------------------------------------------------------- #
+# --- the probe gathers it: its two ends by hand, then whole ------------------------------------------------------------- #
 # (bench_gil's: the store with its subtitle files on disk — a row whose file is missing has nothing to move past)
 _LIBRARY = "import sys; from tests.qt import bench_gil; bench_gil.build_library(int(sys.argv[1]))"
 

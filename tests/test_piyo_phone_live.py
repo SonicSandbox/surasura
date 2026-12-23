@@ -131,6 +131,7 @@ def test_finish_answers_at_once_and_claude_sums_the_round_up(played):
             end("ok")
         """, PLAIN)
     session = found.start(ASKED)["session"]
+    found.clock.now += timedelta(seconds=30)        # (the round's own start is the real time)
     found.say(session, "うん")
     said = found.clock.now
     asked = time.monotonic()
@@ -168,6 +169,7 @@ def test_an_old_round_done_again_is_never_removed(played):
 def test_a_quiet_round_is_closed_at_the_learners_last_message(played):
     found = played(PLAIN)
     session = found.start(ASKED)["session"]
+    found.clock.now += timedelta(seconds=30)        # (the round's own start is the real time)
     found.say(session, "うん")
     last = found.clock.now
     found.clock.now += timedelta(minutes=14)

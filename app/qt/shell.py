@@ -5887,7 +5887,7 @@ def stop_door():
 
 def start_phone(window):
     """Piyo on the phone (`app/piyo_phone/service.py`), kept as `window.piyo_phone` for Settings' rows: listening only
-    while its switch is on, followed as it changes. Nothing at all in a Surasura that hasn't it. Never raises."""
+    while its switch is on and a phone may call, followed as it changes. Nothing at all in a Surasura that hasn't it. Never raises."""
     try:
         from app import piyo_phone
         if not piyo_phone.available():
@@ -5895,7 +5895,8 @@ def start_phone(window):
         from app.piyo_phone import service
         phone = window.piyo_phone = service.Phone(window.services.settings.get, changed=window.bridge.tell_phone,
                                                   on_call=lambda line: applog.log("phone", line))
-        window.services.settings.subscribe(lambda keys: phone.follow_soon() if piyo_phone.SETTING in keys else None)
+        window.services.settings.subscribe(lambda keys: phone.follow_soon()
+                                           if piyo_phone.SETTING in keys or "target_language" in keys else None)
         phone.follow_soon()
         return phone
     except Exception as e:

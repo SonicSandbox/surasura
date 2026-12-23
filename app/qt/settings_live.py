@@ -1496,10 +1496,11 @@ class Live(QObject):
         """How the phone's listener stands, on its row and on the card while that is open: a phone just linked closes
         the card, and the bar names it."""
         part, n = self.parts["piyo_phone_link"], len(state["phones"])
-        if state["on"]:
-            words = S.PHONE_NONE if not n else S.PHONE_ONE if n == 1 else S.PHONE_MANY.format(n=n)
-        else:
-            words = S.PHONE_FAILED.format(why=state["fault"]) if state["fault"] else S.PHONE_STARTING
+        words = S.PHONE_NONE if not n else S.PHONE_ONE if n == 1 else S.PHONE_MANY.format(n=n)
+        if state["fault"]:
+            words = S.PHONE_FAILED.format(why=state["fault"])
+        elif state["away"]:
+            words = S.PHONE_AWAY.format(linked=words)
         part["mark"].set_value(state["on"] and n > 0, words)
         if self.phone_card is not None:
             linked = [phone for phone in state["phones"] if phone["id"] not in self.phone_card.unlinks]

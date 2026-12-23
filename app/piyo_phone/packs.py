@@ -1,5 +1,5 @@
 """The packs a phone can fetch: `User Files/<lang>/practice/packs/*.piyo` (piyo-pack/0,
-`mobile/piyo-android/docs/formats.md`), put there by hand until Surasura makes them. A pack is named by the id inside
+the Piyo app's `docs/formats.md`), put there by hand until Surasura makes them. A pack is named by the id inside
 it, never by a path the phone sends, and only one this list holds is handed out. Reads only: nothing is written here.
 
 `tests/test_piyo_phone_packs.py`.

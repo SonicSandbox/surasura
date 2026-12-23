@@ -3,6 +3,7 @@ would cost: a stranger on the network reading or writing the learner's practice,
 out, or a phone told its rounds are safe when they aren't."""
 import hashlib
 import http.client
+import ipaddress
 import json
 import os
 import socket
@@ -15,6 +16,7 @@ import pytest
 from app import practice_rounds as pr
 from app.piyo_phone import link as linking
 from app.piyo_phone import packs, server
+from tests.piyo_phone_net import CAFE, HOME, on_loopback  # noqa: F401 (the autouse guard)
 from tests.test_piyo_phone_packs import _pack
 from tests.test_piyo_phone_results import _file, _keep, _played
 
@@ -27,7 +29,7 @@ def link(tmp_path):
 @pytest.fixture
 def pc(link):
     said = []
-    s = server.Server(link, host="127.0.0.1", ports=(0,), on_call=said.append)
+    s = server.Server(link, HOME, ports=(0,), on_call=said.append)
     s.said = said
     s.start()
     yield s
@@ -36,7 +38,7 @@ def pc(link):
 
 @pytest.fixture
 def token(link):
-    return link.take(link.code()["code"], "Pixel 9")
+    return link.take(link.code()["code"], "Pixel 9", HOME.id)
 
 
 def _connect(pc, link):
@@ -134,7 +136,7 @@ def test_a_file_past_the_cap_is_refused(pc, link, token, monkeypatch):
 
 
 def test_with_rounds_not_kept_the_phone_is_not_told_they_are_safe(link, token):
-    s = server.Server(link, host="127.0.0.1", ports=(0,), settings=lambda: {"practice_keep_rounds": False}).start()
+    s = server.Server(link, HOME, ports=(0,), settings=lambda: {"practice_keep_rounds": False}).start()
     try:
         assert _call(s, link, "POST", "/v0/results", token, _file(_played(_keep()))) == (200, {
             "received": [], "problems": ["Surasura isn't keeping practice rounds, so none was saved."]})
@@ -155,7 +157,7 @@ def test_silent_callers_never_hold_up_the_phone(pc, link, token):
 
 def test_a_silent_caller_is_let_go(link, monkeypatch):
     monkeypatch.setattr(server, "QUIET_S", 0.3)
-    s = server.Server(link, host="127.0.0.1", ports=(0,)).start()
+    s = server.Server(link, HOME, ports=(0,)).start()
     try:
         with socket.create_connection(("127.0.0.1", s.port), timeout=5) as c:
             try:
@@ -182,22 +184,138 @@ def test_a_caller_past_the_most_at_once_is_hung_up_on_and_a_place_comes_free(pc,
         pytest.fail("no place came free")
 
 
-@pytest.mark.parametrize("address,local", [("192.168.20.7", True), ("10.1.2.3", True), ("172.16.0.1", True),
-                                           ("172.31.255.1", True), ("127.0.0.1", True), ("172.32.0.1", False),
-                                           ("8.8.8.8", False), ("169.254.1.1", False), ("100.64.0.1", False),
-                                           ("::1", False), ("", False), (None, False)])
-def test_only_the_local_network_may_call(address, local):
-    assert server.is_local(address) is local
+def _shut_out(s, link):
+    with pytest.raises(OSError):                        # (hung up on: no TLS, no certificate, no word)
+        _connect(s, link).close()
 
 
-def test_a_caller_from_elsewhere_is_hung_up_on_before_anything_is_said(link, monkeypatch):
-    monkeypatch.setattr(server, "is_local", lambda _a: False)
-    s = server.Server(link, host="127.0.0.1", ports=(0,)).start()
+def test_a_caller_from_outside_the_network_is_hung_up_on_before_anything_is_said(link, token):
+    """A private address isn't enough: another network's is refused as the internet's is."""
+    elsewhere = HOME._replace(subnet=ipaddress.ip_network("192.168.1.0/24"))
+    s = server.Server(link, elsewhere, ports=(0,)).start()
     try:
-        with pytest.raises(OSError):
-            _connect(s, link)
+        _shut_out(s, link)
     finally:
         s.stop()
+
+
+def test_it_opens_on_its_networks_address_alone(pc):
+    assert pc._listener.server_address[0] == HOME.address
+
+
+def test_once_this_computer_is_elsewhere_nobody_is_answered(link, token):
+    """Carried to a cafe that gives it the same address: the socket still works there, so each call is asked for."""
+    home = [True]
+    s = server.Server(link, HOME, ports=(0,), here=lambda: home[0]).start()
+    try:
+        assert _call(s, link, "GET", "/v0/packs", token)[0] == 200
+        home[0] = False
+        _shut_out(s, link)
+    finally:
+        s.stop()
+
+
+def test_a_phone_linked_on_another_network_is_a_stranger_here(link, token):
+    s = server.Server(link, CAFE, ports=(0,)).start()
+    try:
+        assert _call(s, link, "GET", "/v0/packs", token)[0] == 401
+    finally:
+        s.stop()
+
+
+def _raw(pc, link, asked):
+    """What comes back for `asked`, every byte of it."""
+    c = _connect(pc, link)
+    try:
+        c.sock.sendall(asked)
+        return b"".join(iter(lambda: c.sock.recv(4096), b""))
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("asked", [
+    b"GET /v0/packs HTTP/1.1\r\n\r\n", b"POST /v0/results HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}",
+    b"PUT /v0/packs HTTP/1.1\r\n\r\n", b"OPTIONS * HTTP/1.1\r\n\r\n", b"GET / HTTP/9.9\r\n\r\n",
+    b"POST /v0/pair HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}", b"POST /v0/pair HTTP/1.1\r\nContent-Length: 1\r\n\r\n{",
+    b"POST /v0/pair HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n", b"GET /v0/packs HTTP/1.1\r\nAuthorization: Basic eA==\r\n\r\n"])
+def test_a_stranger_is_told_neither_what_answers_nor_whose_it_is(pc, link, token, asked):
+    told = _raw(pc, link, asked).lower()
+    assert told.startswith(b"http/1.0 4") or told.startswith(b"http/1.0 5") or not told
+    for word in (b"surasura", b"piyo", b"python", b"server:", b"pixel", socket.gethostname().lower().encode()):
+        assert word not in told
+
+
+def test_a_stranger_cannot_tell_whether_a_code_is_open(pc, link):
+    ask = b'POST /v0/pair HTTP/1.1\r\nContent-Length: 38\r\n\r\n{"code": "AAAAAAAAAA", "phone": "xxxx"}'
+    ask = ask.replace(b"38", str(len(ask.split(b"\r\n\r\n")[1])).encode())
+    shut = _raw(pc, link, ask)
+    link.code()
+    assert _raw(pc, link, ask) == shut and b" 403 " in shut
+
+
+def test_a_stranger_who_sends_a_byte_at_a_time_is_let_go(link, monkeypatch):
+    """Never silent long enough for QUIET_S: without an end to the whole call it would hold its place for good."""
+    monkeypatch.setattr(server, "STRANGER_S", 0.5)
+    s = server.Server(link, HOME, ports=(0,)).start()
+    try:
+        c = _connect(s, link)
+        began = time.monotonic()
+        with pytest.raises(OSError):
+            while time.monotonic() - began < 8:
+                c.sock.sendall(b"G")
+                time.sleep(0.05)
+        assert time.monotonic() - began < 5
+        c.close()
+    finally:
+        s.stop()
+
+
+def test_a_stranger_who_stops_halfway_through_the_handshake_is_let_go(link, monkeypatch):
+    monkeypatch.setattr(server, "STRANGER_S", 0.3)
+    s = server.Server(link, HOME, ports=(0,)).start()
+    try:
+        with socket.create_connection(("127.0.0.1", s.port), timeout=5) as c:
+            c.sendall(b"\x16\x03\x01\x02\x00")         # (a TLS hello's first five bytes, and no more)
+            try:
+                while c.recv(100):
+                    pass
+            except ConnectionResetError:
+                pass
+    finally:
+        s.stop()
+
+
+def test_a_linked_phone_has_the_time_it_needs(link, token, monkeypatch):
+    """All its rounds over a slow Wi-Fi: longer than a stranger may take."""
+    monkeypatch.setattr(server, "STRANGER_S", 0.4)
+    s = server.Server(link, HOME, ports=(0,)).start()
+    body = json.dumps(_file(_played(_keep())), ensure_ascii=False).encode("utf-8")
+    try:
+        c = _connect(s, link)
+        c.sock.sendall(f"POST /v0/results HTTP/1.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {len(body)}"
+                       "\r\n\r\n".encode())
+        for start in range(0, len(body), len(body) // 8 + 1):
+            time.sleep(0.15)
+            c.sock.sendall(body[start:start + len(body) // 8 + 1])
+        assert b" 200 " in c.sock.recv(100)
+        c.close()
+    finally:
+        s.stop()
+
+
+def test_one_address_never_takes_every_place(pc, link, token, monkeypatch):
+    """A stranger's silent calls fill its own share; a phone at another address still gets in."""
+    monkeypatch.setattr(server, "ADDRESS_MOST", 3)
+    opened = [socket.create_connection(("127.0.0.1", pc.port)) for _ in range(8)]
+    try:
+        until = time.monotonic() + 5
+        while len(pc._listener._inside) != 3 and time.monotonic() < until:
+            time.sleep(0.02)
+        time.sleep(0.2)
+        assert len(pc._listener._inside) == 3
+    finally:
+        for c in opened:
+            c.close()
 
 
 def test_plain_http_is_answered_with_nothing(pc):
@@ -210,14 +328,14 @@ def test_plain_http_is_answered_with_nothing(pc):
 
 
 def test_the_port_is_kept_and_a_taken_one_is_not_left_for_another_while_a_phone_is_linked(link, token):
-    first = server.Server(link, host="127.0.0.1", ports=(0,)).start()
+    first = server.Server(link, HOME, ports=(0,)).start()
     try:
         assert link.port() == first.port
         with pytest.raises(OSError):
-            server.Server(link, host="127.0.0.1", ports=(0,)).start()
+            server.Server(link, HOME, ports=(0,)).start()
         assert link.port() == first.port
         link.unlink(link.phones()[0]["id"])
-        second = server.Server(link, host="127.0.0.1", ports=(0,)).start()      # no phone to lose: another will do
+        second = server.Server(link, HOME, ports=(0,)).start()      # no phone to lose: another will do
         second.stop()
         assert second.port != first.port
     finally:
@@ -233,7 +351,7 @@ def test_stop_lets_a_running_call_finish_and_frees_the_port(link, token, monkeyp
         go.wait(5)
         return {"received": ["phone-1"], "problems": []}
     monkeypatch.setattr(results, "receive", slow)
-    s = server.Server(link, host="127.0.0.1", ports=(0,)).start()
+    s = server.Server(link, HOME, ports=(0,)).start()
     got = []
     caller = threading.Thread(target=lambda: got.append(_call(s, link, "POST", "/v0/results", token, _file())))
     caller.start()
@@ -246,14 +364,23 @@ def test_stop_lets_a_running_call_finish_and_frees_the_port(link, token, monkeyp
         socket.create_connection(("127.0.0.1", s.port), timeout=1)
 
 
-def test_the_log_names_the_phone_and_never_a_token_or_a_code(pc, link, token):
+def test_the_log_says_which_phone_by_its_number_and_never_a_token_a_code_or_a_name(pc, link, token):
+    """A Send report carries the log, and a phone is often named after its owner."""
     code = link.code()["code"]
-    _call(pc, link, "POST", "/v0/pair", body={"code": code, "phone": "Pixel 9"})
+    _call(pc, link, "POST", "/v0/pair", body={"code": code, "phone": "Sora's phone"})
     _call(pc, link, "GET", "/v0/packs", token)
     _call(pc, link, "GET", "/v0/" + "Z" * 50, "not-a-token")
     text = "\n".join(pc.said)
-    assert "Pixel 9" in text and "/v0/packs" in text
-    assert token not in text and code not in text and "not-a-token" not in text and "ZZZ" not in text
+    assert f"phone {link.phones()[0]['id'][:4]}: GET /v0/packs 200" in text and "a phone was linked" in text
+    for never in (token, code, "not-a-token", "ZZZ", "Pixel", "Sora"):
+        assert never not in text
+
+
+def test_a_scan_of_the_port_is_one_line_in_the_log(pc, link, token):
+    for n in range(5):
+        _call(pc, link, "GET", f"/{n}", None)
+    _call(pc, link, "GET", "/v0/packs", token)
+    assert [line.split(":")[0] for line in pc.said] == ["a stranger", f"phone {link.phones()[0]['id'][:4]}"]
 
 
 def test_a_fault_inside_is_a_500_and_the_next_call_is_served(pc, link, token, monkeypatch):

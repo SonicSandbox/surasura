@@ -13,6 +13,7 @@ from app.piyo_phone import qr, server, service
 from app.qt import settings_page as sp
 from app.qt import settings_strings as S
 from app.qt.bridge import Bridge
+from tests.piyo_phone_net import CAFE, HOME, on_loopback  # noqa: F401 (the autouse guard)
 from tests.qt.conftest import wait_until
 from tests.qt.test_settings_live import Shell, Status, Updates, fakes  # noqa: F401 (the fixture)
 from tests.qt.test_settings_page import EVERYTHING, Recorder, _no_direct_save  # noqa: F401 (the autouse guard)
@@ -25,7 +26,6 @@ def made(qapp, fakes, tmp_path, monkeypatch):
     """The page on a shell with a real phone service (127.0.0.1, any port), its switch on."""
     monkeypatch.setenv(piyo_phone.PREVIEW, "1")
     monkeypatch.setattr(server, "PORTS", (0,))
-    monkeypatch.setattr(server, "local_address", lambda: "192.168.20.100")
     open_ = []
 
     def make(on=True, found=HERE):
@@ -35,7 +35,7 @@ def made(qapp, fakes, tmp_path, monkeypatch):
         shell = Shell(services)
         shell.bridge = Bridge()
         shell.piyo_phone = service.Phone(lambda: {"piyo_phone": on}, changed=shell.bridge.tell_phone,
-                                         host="127.0.0.1", where=str(tmp_path / linking.FILE))
+                                         where=str(tmp_path / linking.FILE))
         shell.piyo_phone.follow()
         page = sp.SettingsPage(shell, "ja", found=found)
         page.resize(1100, 900)
@@ -73,6 +73,23 @@ def test_the_page_finds_the_phone_only_where_it_is(monkeypatch):
     assert sp._phone_on() == {"piyo_phone_on"}
 
 
+def test_a_chinese_library_shows_neither_row(made):
+    from app.qt import settings_catalog as catalog
+    rows = {r.id: r for r in catalog.ROWS if r.id in ("piyo_phone", "piyo_phone_link")}
+    assert len(rows) == 2
+    for row in rows.values():
+        assert row.when({"piyo_phone": True}, "ja", HERE) and not row.when({"piyo_phone": True}, "zh", HERE)
+
+
+def test_on_another_wifi_the_row_says_so(made, on_loopback):
+    page, phone = made()
+    phone.link().take(phone.link().code()["code"], "Pixel 9", HOME.id)
+    on_loopback[:] = [CAFE]
+    phone.follow()
+    page.live._read_phone()
+    assert wait_until(lambda: _words(page) == S.PHONE_AWAY.format(linked=S.PHONE_ONE))
+
+
 def test_the_phones_show_under_the_switch_only_while_it_is_on(made):
     page, _phone = made(on=False)
     assert not page.row("piyo_phone").isHidden() and page.row("piyo_phone_link").isHidden()
@@ -85,14 +102,14 @@ def test_the_card_shows_the_link_as_a_code_and_as_text(made):
     page, _phone = made()
     card = _card(page)
     text = card.text.text()
-    assert text.startswith("piyo-link:192.168.20.100:") and card.qr.rows == qr.matrix(text)
+    assert text.startswith("piyo-link:127.0.0.1:") and card.qr.rows == qr.matrix(text)
     assert card.clock.text().startswith("New code in ")
 
 
 def test_a_phone_linked_closes_the_card_and_is_named(made):
     page, phone = made()
     card = _card(page)
-    assert phone.link().take(card.text.text().split("/")[1], "Pixel 9")
+    assert phone.link().take(card.text.text().split("/")[1], "Pixel 9", HOME.id)
     assert wait_until(lambda: page.live.phone_card is None)
     assert page.live.said[-1] == "Pixel 9 is linked"
     assert wait_until(lambda: _words(page) == S.PHONE_ONE)
@@ -125,18 +142,18 @@ def test_the_code_dies_with_the_card(made):
     QTest.keyClick(card, Qt.Key.Key_Escape)
     assert wait_until(lambda: page.live.phone_card is None)
     assert wait_until(lambda: phone.link()._code is None)
-    assert phone.link().take(code, "x") is None
+    assert phone.link().take(code, "x", HOME.id) is None
 
 
 def test_unlink_puts_the_phone_out(made):
     page, phone = made()
-    token = phone.link().take(phone.link().code()["code"], "Pixel 9")
+    token = phone.link().take(phone.link().code()["code"], "Pixel 9", HOME.id)
     card = _card(page)
     (button,) = card.unlinks.values()
     assert "Pixel 9" in button.toolTip()
     button.click()
     assert wait_until(lambda: not card.unlinks)
-    assert phone.link().phone_of(token) is None
+    assert phone.link().phone_of(token, HOME.id) is None
 
 
 def test_a_code_that_ran_out_is_replaced_by_itself(made):
@@ -149,9 +166,9 @@ def test_a_code_that_ran_out_is_replaced_by_itself(made):
     assert wait_until(lambda: card.text.text() != before) and card.left > 500
 
 
-def test_without_a_network_it_says_so_and_opens_no_card(made, monkeypatch):
+def test_without_a_network_it_says_so_and_opens_no_card(made, on_loopback):
     page, _phone = made()
-    monkeypatch.setattr(server, "local_address", lambda: None)
+    on_loopback[:] = []
     page.live.parts["piyo_phone_link"]["link"].click()
     assert wait_until(lambda: S.PHONE_NO_NETWORK in page.live.said)
     assert page.live.phone_card is None
@@ -159,7 +176,7 @@ def test_without_a_network_it_says_so_and_opens_no_card(made, monkeypatch):
 
 def test_every_control_on_the_card_has_a_tooltip(made):
     page, phone = made()
-    phone.link().take(phone.link().code()["code"], "Pixel 9")
+    phone.link().take(phone.link().code()["code"], "Pixel 9", HOME.id)
     card = _card(page)
     assert card.done.toolTip() and card.text.toolTip() and all(b.toolTip() for b in card.unlinks.values())
 

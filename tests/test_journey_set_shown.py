@@ -179,6 +179,7 @@ def test_only_what_surasura_said_since_a_page_was_made_goes_over_it(opened):
     e, write = opened
     url = write("ja")
     _open(e, url)
+    _js(e, "A.changed = true; await J.hello();")                 # Surasura said them all, before the page below was made
     e.evaluate("(() => { const now = Date.now; Date.now = () => now() + 1e12; })()")           # (pressed after the page below was made)
     _js(e, """J.openSettings(); __press("word_size", "L"); await __settled();""")
     made = fx.build("ja", 40, stamp="2000000000000")

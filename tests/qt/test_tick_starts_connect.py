@@ -90,6 +90,31 @@ def test_bilibilis_tick_and_sign_in_start_it_once_both_are_given(main, kicked, m
     assert [seen["bilibili_cookies"] for _main, seen in kicked] == ["firefox"]
 
 
+def test_the_sign_in_chosen_while_the_ticks_look_still_runs_is_looked_at_after_it(main, kicked, monkeypatch):
+    # why: a press's work already running takes no second one: the sign-in that completed it was never looked at
+    _press(online.BILIBILI_NOT_TICKED)
+    from app.qt import settings_store
+    real, first, go, ended = settings_store._kick_ticked, threading.Event(), threading.Event(), []
+
+    def look(service):
+        real(service)
+        if not first.is_set():
+            first.set()
+            go.wait(10)
+        ended.append(1)
+    monkeypatch.setattr(settings_store, "_kick_ticked", look)
+    w = windows.show(main, qt_window.NAME, qt_window.DownloaderWindow)
+    w.bilibili_risk.trigger()
+    assert wait_until(first.is_set)
+    written = []
+    main.bridge.settings_written.connect(written.extend)
+    w.bilibili_firefox.trigger()
+    assert wait_until(lambda: "bilibili_cookies" in written)
+    go.set()
+    assert wait_until(lambda: len(ended) == 2)
+    assert [seen["bilibili_cookies"] for _main, seen in kicked] == ["firefox"]
+
+
 def test_a_tick_with_no_card_waiting_for_it_starts_nothing(main, kicked, monkeypatch):
     _press(online.BILIBILI_NOT_TICKED)                                       # (another site's)
     w, ended = windows.show(main, qt_window.NAME, qt_window.DownloaderWindow), _looked(main, monkeypatch)

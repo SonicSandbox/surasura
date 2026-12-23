@@ -15,6 +15,12 @@ except ImportError:
 from app.unicode_ranges import HAN, KANA
 
 
+def _unicase(a, b):
+    """Anki's `unicase` order: by name, whatever the case."""
+    a, b = a.casefold(), b.casefold()
+    return (a > b) - (a < b)
+
+
 def load_anki_data(apkg_path):
     """
     Extracts collection.anki2 from .apkg and discovers all unique fields across models.
@@ -60,6 +66,10 @@ def load_anki_data(apkg_path):
         # Now that ZIP is closed, connect to the DB
         conn = sqlite3.connect(db_path)
         try:
+            # Anki's own order for names, which a newer deck's `fields` table is declared with: without it SQLite (3.53,
+            # the program's) reads nothing there ("no query solution"). Named before the first statement: a table's
+            # indexes are read once, with the orders known then.
+            conn.create_collation("unicase", _unicase)
             cursor = conn.cursor()
             
             # 1. Map all available fields across all models
@@ -77,8 +87,9 @@ def load_anki_data(apkg_path):
                     model_field_map[ntid] = []
                 
                 # Get field names from 'fields' table
-                # ord is the 0-indexed position within the note field string
-                cursor.execute("SELECT ntid, name, ord FROM fields ORDER BY ntid, ord")
+                # ord is the 0-indexed position within the note field string. NOT INDEXED: the whole table read, never
+                # the index over names, which Anki sorted by its own `unicase` (ours, above, only stands for it)
+                cursor.execute("SELECT ntid, name, ord FROM fields NOT INDEXED ORDER BY ntid, ord")
                 for ntid, f_name, ord in cursor.fetchall():
                     if ntid not in model_field_map:
                         model_field_map[ntid] = []

@@ -366,6 +366,34 @@ def test_a_hold_keeps_the_press_and_says_until_when(whole, opened, ledger, lang)
     assert youtube_hold.words(until) in mark["why"] and steps.sent == [] and run.fetches() == 0
 
 
+@pytest.mark.parametrize("why, before, then", [
+    (online.NOT_TICKED, {"youtube_risk_acknowledged": False},
+     [({"youtube_risk_acknowledged": True}, None)]),
+    (online.BILIBILI_NOT_TICKED, {"bilibili_risk_acknowledged": False, "youtube_risk_acknowledged": True},
+     [({"bilibili_risk_acknowledged": True, "bilibili_cookies": ""}, online.BILIBILI_NO_LOGIN),
+      ({"bilibili_risk_acknowledged": True, "bilibili_cookies": "firefox"}, None)])])
+@pytest.mark.parametrize("queued", [False, True])
+def test_the_mark_turns_as_soon_as_the_box_is_ticked(ledger, why, before, then, queued):       # noqa: F811
+    # why: the box ticked, the mark went on asking for the tick until Connect's next look, days off if it wasn't running
+    asked = swap.make_card("ja", "借りる", line_id="5:3000", by=swap.BY_ADD_NOW, ledger=ledger, wake=False,
+                           state_of=lambda w, r: None, line="本を借りる")
+    if queued:
+        with ledger.transaction():
+            job = ledger.conn.execute("INSERT INTO jobs (language, item_id, state, reason, created_at, updated_at) VALUES "
+                                      "('ja', 5, 'waiting', ?, '2026', '2026')", (why,)).lastrowid
+        swap._set(ledger, asked["id"], state=swap.QUEUED, job_id=job)
+    else:
+        swap.say_why(ledger, asked["id"], why)
+    mark = lambda: door_routes.swaps_state("ja", None, None)[0]     # noqa: E731
+    h.write_settings(**before)
+    assert mark()["why"] == door_routes.ASK_WAITING.format(why)
+    for settings, says in then:
+        h.write_settings(**dict(before, **settings))
+        got = mark()
+        assert got["why"] == (door_routes.ASK_WAITING.format(says) if says else door_routes.ASK_NEXT_START)
+        assert got.get("retry") is (None if says else True), "nothing left to wait for: a press starts it"
+
+
 def test_why_a_press_waits_is_cleared_by_a_press_once_it_is_over_and_never_said_of_a_job(ledger):       # noqa: F811
     # why: a reason kept past its time would tell the learner to tick a box they have ticked
     asked = swap.make_card("ja", "借りる", line_id="5:3000", by=swap.BY_ADD_NOW, ledger=ledger, wake=False,

@@ -1222,6 +1222,8 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
             unit = unit_card(best.cue) if units is not None else None
             words[-1].update(named=unit.named if unit is not None else None, room=room(best.cue, key),
                              sides=sides(best.cue))
+            if unit is not None and unit.led:
+                words[-1]["led"] = unit.led     # the dots its sentence starts with: put back on the card (`book_units.led_in`)
             if swap and swap.get("pressed"):
                 words[-1]["pressed"] = True     # CARD-DRILL: its card's text is that line alone (`lineup.split`)
     for w in words if unlock else ():       # Junban brings a card's unlocking word (a listed one) right before it

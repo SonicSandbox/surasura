@@ -51,6 +51,7 @@ from app.qt import settings_controls as sc
 from app.qt import settings_strings as S
 from app.qt.tooltip import AboutMark
 from app.services import settings as settings_service
+from app.services import window_idle
 
 # The rows that show the level read's answer (`read_level`: every band's numbers over the token store, 0.7 s of a
 # worker's Python cold): it is first asked when one of them is built, never at the page's making — opened at Anki &
@@ -1539,7 +1540,7 @@ class Live(QObject):
 
         def closed():
             self.phone_card = None
-            bridge.run_in_worker(phone.end_invitation)
+            bridge.run_in_worker(phone.end_invitation, tier=window_idle.T2)
         self.phone_card = PhoneCard(self.page.window(), self._new_code, self._unlink_phone, on_close=closed)
         self.phone_card.show_phones(state["phones"])
         self.phone_card.show_link(*shown)
@@ -1549,7 +1550,7 @@ class Live(QObject):
         """The code open now, or another one when it was used or ran out, shown on the open card."""
         def show(got):
             if self.phone_card is None:                 # (closed meanwhile: that code goes too)
-                bridge.run_in_worker(self.shell.piyo_phone.end_invitation)
+                bridge.run_in_worker(self.shell.piyo_phone.end_invitation, tier=window_idle.T2)
             elif isinstance(got[0], str):
                 self.phone_card.close()
                 self.say(got[0], "piyo_phone_link")
@@ -1562,7 +1563,7 @@ class Live(QObject):
             if self._alive():
                 self.say(S.PHONE_UNLINK_FAILED.format(name=phone["name"], why=info[0]), "piyo_phone_link")
         button.setEnabled(False)                        # (the list is drawn again once it is out: `phone_changed`)
-        bridge.run_in_worker(self.shell.piyo_phone.unlink, phone["id"], failed=failed)
+        bridge.run_in_worker(self.shell.piyo_phone.unlink, phone["id"], failed=failed, tier=window_idle.T1)
 
     def _ukai_browsers(self, found):
         """The browsers the look found: their buttons shown, the steps behind the row's ? for the first."""

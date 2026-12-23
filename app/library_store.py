@@ -60,6 +60,7 @@ if __name__ == "__main__":
     sys.exit(_one.main())
 
 from app import library_watch
+from app import lock_times
 from app.services import window_idle
 from app.path_utils import (CONTENT_EXTENSIONS, TRASH_DAYS, backup_to_trash, decode_text, infer_source_type,
                             read_source_marker, restart_trash_clock)
@@ -949,15 +950,21 @@ class _WriteLock:
         self.rlock = threading.RLock()
         self.file = _FileLock(db_path + ".wlock", byte_range=True)
         self.depth = 0
+        self.timed = None                        # its record while the diagnostic is on (`lock_times`)
 
     def acquire(self, timeout=LOCK_TIMEOUT):
+        timed = lock_times.ask("library") if lock_times.ON else None
         deadline = time.perf_counter() + timeout
         if not self.rlock.acquire(timeout=timeout):
+            lock_times.mark(timed, "gave_up")
             raise StoreBusy("the library is busy (another window's save); try again")
         try:
             if self.depth == 0:
                 if not self.file.acquire(max(0.0, deadline - time.perf_counter()), LOCK_RETRY):
+                    lock_times.mark(timed, "gave_up")
                     raise StoreBusy("the library is busy (another program's save); try again")
+                self.timed = timed
+                lock_times.mark(timed, "got")
             self.depth += 1
         except BaseException:
             self.rlock.release()
@@ -968,6 +975,9 @@ class _WriteLock:
         try:
             if self.depth == 0:
                 self.file.release()
+                if self.timed is not None:
+                    lock_times.mark(self.timed, "freed")
+                    self.timed = None
         finally:
             self.rlock.release()
 
@@ -2725,6 +2735,8 @@ class Store:
                         if "locked" in str(exc).lower() or "busy" in str(exc).lower():
                             raise StoreBusy("the library is busy; try again") from exc
                         raise
+                    if self._wlock.timed is not None:
+                        lock_times.mark(self._wlock.timed, "begun")
                 self._depth = 1
                 try:
                     yield

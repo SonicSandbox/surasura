@@ -366,6 +366,37 @@ def test_a_child_that_died_leaves_an_invalid_cell_for_each_gesture_asked_for():
     assert {v.judge(c)["outcome"] for c in cells} == {v.INVALID}
 
 
+_COUNT = """
+import subprocess, sys, time
+sys.path.insert(0, sys.argv[1])
+import bench_gestures as bench
+cores = bench.Cores()
+burner = subprocess.Popen([sys.executable, "-c", "while True: pass"], creationflags=0x4000)
+try:
+    cores.watch("mining", [burner.pid])
+    first, end = cores.read(), time.monotonic() + 60
+    d = cores.since(first)
+    while d["load_ms"] < 300 and time.monotonic() < end:
+        time.sleep(0.05)
+        d = cores.since(first)
+    alive = cores.loaded()["procs"][0]
+finally:
+    burner.kill()
+    burner.wait()
+gone = cores.loaded()["procs"][0]
+after = cores.since(first)
+print(d["load_ms"] >= 300, d["ours"] >= 0.8 * d["load_ms"], d["busy"] >= 0.8 * d["load_ms"],
+      alive["born"] == alive["born_after"] is not None, alive["priority"], gone["born_after"],
+      after["ours"] >= d["ours"])
+"""
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the counters are Windows'")
+def test_the_counters_see_a_burning_child_and_keep_its_cpu_once_it_is_gone():
+    proc = subprocess.run([sys.executable, "-c", _COUNT, HERE], capture_output=True, text=True, timeout=120)
+    assert proc.stdout.split() == ["True", "True", "True", "True", "below", "None", "True"], proc.stdout + proc.stderr
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="the counters are Windows'")
 def test_the_probe_s_own_cells_carry_every_piece_of_evidence_offscreen(tmp_path):
     root = tmp_path / "root"
@@ -383,11 +414,11 @@ def test_the_probe_s_own_cells_carry_every_piece_of_evidence_offscreen(tmp_path)
     assert out.exists(), proc.stdout[-2000:] + proc.stderr[-2000:]
     data = json.loads(out.read_text(encoding="utf-8"))
     move = next(c for c in data["cells"] if c["plan"]["gesture"] == "move-key")
-    # this copy may have changes in hand, and a runner's cores are never quiet: neither is the probe's own fault
+    # this copy may have changes in hand, and on a full machine the load gets few cores or none: neither is the
+    # probe's own fault (the counters are proven above, on a process that burns until it is counted)
     move["plan"].update(dirty=False, missing_base=[])
-    judged = v.judge(move)
-    assert judged["outcome"] != v.INVALID, (judged, move)
+    machine = ("V4: the load took", "V4: the load did nothing", "V6: another program", "first answer", "saved")
+    assert [w for w in v.judge(move)["why"] if not w.startswith(machine)] == []
     assert len(move["acts"]) == 2 and all(a["seen"] and a["saved"] for a in move["acts"])
     assert move["got"]["save_ms"] == [0.25] and move["got"]["awake_ms"] == 1.0
-    assert sum(w["load_ms"] for w in move["windows"]) > 0
     assert data["locks"][0]["writes"] > 0

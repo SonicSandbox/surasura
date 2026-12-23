@@ -1124,13 +1124,72 @@ def _save_cache(language, data):
         log.warning("The source folders' times couldn't be saved (%s); they're listed again next look", path)
 
 
-def _listing(folder, links=None, audio=None):
+# 06-manga-read-the-pages.md: a manga volume that is only its page images — known by names and counts alone
+PAGE_IMAGES = (".jpg", ".jpeg", ".png", ".webp", ".avif")     # what mokuro reads as a page (its `get_img_paths`)
+PAGE_ARCHIVES = (".cbz", ".zip")
+PAGES_MIN = 10                  # page images a folder holds, and nothing else, to be a volume
+_OS_FILES = frozenset(("thumbs.db", "desktop.ini", "comicinfo.xml"))   # beside the pages: no matter
+
+
+def _archive_pages(path):
+    """The page images a `.cbz` / `.zip` names (its list of names alone: no image is opened), one per name without its
+    suffix, as mokuro counts them; 0 for a `.zip` that holds anything else (a zip of subtitles, of documents). Raises
+    OSError / BadZipFile for one that can't be read."""
+    import zipfile
+    from app.connect import runner
+    pages, other = set(), False
+    with zipfile.ZipFile(path) as z:
+        for name in z.namelist():
+            base = name.rsplit("/", 1)[-1]
+            if not base or base.startswith(".") or base.lower() in _OS_FILES or runner.mac_copy(base) or \
+                    name.startswith("__MACOSX/"):
+                continue
+            if base.lower().endswith(PAGE_IMAGES):
+                pages.add(os.path.splitext(name)[0])
+            else:
+                other = True
+    return 0 if other and not path.lower().endswith(".cbz") else len(pages)
+
+
+def _raw_volumes(entry):
+    """The volumes of one source with no `.mokuro` beside them, from what its folders' listings kept (the look cache's
+    `dirs`: never a folder looked at again) -> [{"path", "pages", "outside"}] by path. Worked out from every folder at once: a
+    `.mokuro` lies in the folder ABOVE its page folder, which that one's own time never tells. A folder and its archive
+    share one `.mokuro`: named once, the folder. `outside`: the source is the volume itself, so its `.mokuro` would
+    land where no look reads."""
+    dirs = entry.get("dirs") or {}
+    texts = {key: set(d.get("mokuro") or ()) for key, d in dirs.items()}
+    out, held = {}, set()
+    for key, d in dirs.items():
+        if d.get("pages"):
+            folder = os.path.normpath(d["path"])
+            above, name = ls.path_key(os.path.dirname(folder)), ls.path_key(os.path.basename(folder))
+            outside = above not in dirs
+            if outside and os.path.exists(folder + ".mokuro") or not outside and name in texts[above]:
+                continue
+            held.add((above, name))
+            out[folder] = {"path": folder, "pages": d["pages"], "outside": outside}
+    for key, d in dirs.items():
+        for file, (_size, _mtime, pages) in sorted((d.get("archives") or {}).items()):
+            name = ls.path_key(os.path.splitext(file)[0])
+            if pages and name not in texts[key] and (key, name) not in held:
+                held.add((key, name))
+                path = os.path.join(d["path"], file)
+                out[path] = {"path": path, "pages": pages, "outside": False}
+    return [out[p] for p in sorted(out, key=ls.path_key)]
+
+
+def _listing(folder, links=None, audio=None, pages=None):
     """(texts, epubs, videos {name lower: (path, stat)}, subfolders, placeholders, unread) of one folder, from the
     listing alone; `unread`: an entry whose stat failed (held by another program, a share's hiccup) was passed over, so
     the folder's time is not kept (H1). None when it can't be listed (gone, offline). `links` (alpha 4, a look's own
     folder): a list given gets [(path, why)] of what isn't a subfolder to read as it is — a folder link (why None:
     the look decides, `_Look._link`), a cloud folder not on this computer, a Windows shortcut (`.lnk`). `audio` (Hon,
-    H-7): a list given gets the names of its audio files (`audiobooks.is_audio`, never stat'd here)."""
+    H-7): a list given gets the names of its audio files (`audiobooks.is_audio`, never stat'd here). `pages` (06): a
+    dict given gets what tells a manga volume with no text — "images" (its page images' names, no suffix), "other" (it holds
+    anything else), "mokuro" (its `.mokuro` files' names), "archives" [(name, path, stat)]; names alone but for an archive's stat."""
+    if pages is not None:
+        pages.update(images=set(), other=False, mokuro=set(), archives=[])
     from app.connect import runner
     texts, epubs, vids, subs, ghosts, unread = [], [], {}, [], 0, False
     try:
@@ -1139,6 +1198,15 @@ def _listing(folder, links=None, audio=None):
                 if runner.mac_copy(entry.name):              # a Mac's AppleDouble twin `._Show - 01.mkv` (B7, LF-21)
                     continue
                 try:
+                    low = entry.name.lower()
+                    if pages is not None and not entry.name.startswith(".") and low not in _OS_FILES:
+                        stem, ext = os.path.splitext(entry.name)
+                        if low.endswith(PAGE_IMAGES) and not entry.is_dir():
+                            pages["images"].add(stem)
+                        else:
+                            pages["other"] = True
+                            if ext.lower() == ".mokuro":
+                                pages["mokuro"].add(ls.path_key(stem))
                     if entry.is_dir(follow_symlinks=False):
                         st = entry.stat(follow_symlinks=False)  # first: `skip_dir` takes a failed stat for a skip
                         # a folder the cloud hasn't brought down: listing it could download it (B3)
@@ -1156,7 +1224,6 @@ def _listing(folder, links=None, audio=None):
                             elif not os.path.exists(entry.path):  # a link to nothing: said, never dropped silently
                                 links.append((entry.path, NOT_READ_LINK_GONE))
                         continue
-                    low = entry.name.lower()
                     if links is not None and low.endswith(".lnk"):
                         links.append((entry.path, NOT_READ_SHORTCUT))
                         continue
@@ -1165,6 +1232,10 @@ def _listing(folder, links=None, audio=None):
                     if kind is None:
                         if audio is not None and audiobooks.is_audio(entry.name):
                             audio.append(entry.name)
+                        if pages is not None and low.endswith(PAGE_ARCHIVES):
+                            st = entry.stat(follow_symlinks=False)
+                            if not ls.is_placeholder(st):        # (one the cloud holds: opening it would download it)
+                                pages["archives"].append((entry.name, entry.path, st))
                         continue
                     st = entry.stat(follow_symlinks=False)
                 except OSError:
@@ -1194,7 +1265,8 @@ def notes(language, store):
     "short": n}} — `not_read`: a folder in it no look reads (`NOT_READ_*`: a link to nothing, a shortcut, one Windows
     wouldn't open…); `kept_out`: a new file left out because its bytes or its video are an item's he removed (a copy in
     another folder: Remove keeps its bytes out, S6); `short` (Kantan-B2, AUDIT A3): how many loose texts the last look
-    left out as too short (T2-B4: remembered by their stats, `books`). The window's lines: `source_looks._publish`."""
+    left out as too short (T2-B4: remembered by their stats, `books`); `raw` (06): its manga volumes with no `.mokuro`
+    yet (`_raw_volumes`). The window's lines: `source_looks._publish`."""
     meta = store.meta()
     cache = _load_cache(language, (meta.get("store_id"), meta.get("epoch")))
     out = {}
@@ -1203,14 +1275,15 @@ def notes(language, store):
         books = entry.get("books") if isinstance(entry, dict) else None
         short = sum(1 for v in books.values() if isinstance(v, list) and v[2:] == ["short"]) \
             if isinstance(books, dict) else 0
+        raw = _raw_volumes(entry) if isinstance(entry, dict) else []
         if not isinstance(held, dict):
-            if short:
+            if short or raw:
                 try:
-                    out[int(root)] = {"not_read": [], "kept_out": {}, "short": short}
+                    out[int(root)] = {"not_read": [], "kept_out": {}, "short": short, "raw": raw}
                 except ValueError:
                     pass
             continue
-        said = {"not_read": [], "kept_out": {}, "short": short}
+        said = {"not_read": [], "kept_out": {}, "short": short, "raw": raw}
         for folder in sorted(held):
             for path, (kind, what) in sorted((held[folder] or {}).items()):
                 if kind == "not_read":
@@ -1495,6 +1568,37 @@ class _Look:
 
     # --- listing (S4) ---------------------------------------------------------------------------------------------- #
 
+    def _pages_here(self, found, held):
+        """What a folder's listing keeps of manga volumes with no text (`_raw_volumes` reads it) -> (the keys its cache
+        entry gets, an archive that can't be read yet: the folder is listed again). An archive's names are read once
+        for its size and time (`held`: the entry before)."""
+        keep, waits, was = {}, False, (held or {}).get("archives") or {}
+        if len(found["images"]) >= PAGES_MIN and not found["other"]:
+            keep["pages"] = len(found["images"])
+        if found["mokuro"]:
+            keep["mokuro"] = sorted(found["mokuro"])
+        import zipfile
+        for name, path, st in found["archives"]:
+            if self.stopped():
+                break
+            stamp = [st.st_size, st.st_mtime_ns]
+            old = was.get(name)
+            if old and old[:2] == stamp:
+                n = old[2]
+            else:
+                try:
+                    n = _archive_pages(path)
+                except OSError:                              # held by another program, a share's hiccup: asked again
+                    waits = True
+                    continue
+                except (zipfile.BadZipFile, ValueError, NotImplementedError):
+                    n = 0
+                    if self._recent(st):                     # still being written
+                        waits = True
+                        continue
+            keep.setdefault("archives", {})[name] = stamp + [n]
+        return keep, waits
+
     def _walk(self, root, dirs):
         """-> (the folders seen {key: {path, mtime_ns, subs}}, new files, known files, EPUBs) or None (unreachable).
         A folder whose time didn't move (not a full look) is not listed: its subfolders come from the cache."""
@@ -1527,8 +1631,8 @@ class _Look:
                 seen[fkey] = held
                 stack.extend(reversed(held.get("subs") or []))
                 continue
-            links, audio = [], []
-            listed = _listing(folder, links, audio)
+            links, audio, found_pages = [], [], {}
+            listed = _listing(folder, links, audio, found_pages)
             if listed is None:
                 if folder == root or _lost(root):
                     return None
@@ -1561,6 +1665,10 @@ class _Look:
             seen[fkey] = {"path": folder, "mtime_ns": None if self._recent(st) or unread else mtime, "subs": subs}
             if with_it:
                 seen[fkey]["subtitles"] = with_it
+            manga, writing = self._pages_here(found_pages, held)
+            seen[fkey].update(manga)
+            if writing:                                      # (its bytes growing never moves the folder's time)
+                seen[fkey]["mtime_ns"] = None
             stack.extend(reversed(subs))
             self.out["skipped"] += ghosts
             rel = os.path.relpath(folder, self.base)

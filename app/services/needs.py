@@ -110,7 +110,7 @@ import threading
 import time
 from collections import namedtuple
 
-from app import ankiconnect_addon, library_store, path_utils
+from app import ankiconnect_addon, library_store, manga_pages, path_utils
 from app.services import view_rows
 
 Entry = namedtuple("Entry", "key kind title lines actions unseen say data", defaults=("", None))
@@ -152,6 +152,9 @@ DECK_STRAYS = "deck-strays"           # Michi-DK: Connect's cards in another dec
 # Michi-NS (3.0.1, SPEC no-subs §3; NS-2): videos with no subtitles, ONE card: *Find them with hato* (once hato takes a
 # list and you haven't said yes) and, per show, *Make them from the audio* (Anki Miner 3.11's `transcribe`)
 NO_SUBS = "no-subs"
+# 06-manga-read-the-pages.md (PROVISIONAL words): manga volumes that are only page images, ONE card, a line per volume:
+# *No text yet* · *Read its pages* (Anki Miner 3.13's `ocr`)
+MANGA_RAW = "manga-raw"
 SHELVED = "shelved"                   # Kyou-SH (PROVISIONAL): cards Connect made sit on its shelf — said, Put back
 TIDIED = "tidied"                     # Kyou-SH2 (PROVISIONAL): Tidy deleted Connect's never-studied cards — said, Undo
 DELETED = "deleted"                   # Kyou-DW (PROVISIONAL): cards you deleted in Anki — asked why, an Undo each
@@ -168,7 +171,7 @@ FOLDER_MIN = 10                 # gone files (of two shows or more) before a fol
 LIBRARY_MIN = 20                # gone files (of two shows or more) before the library is one card
 KINDS = (BULK, GONE, NO_VIDEO, ASK, OFFLINE, FAILURE, GAP, FIRST_CARDS, KNOWN_OFFER, ANKI_WAIT, FOLDER_GONE,
          FILES_FOLDER, LIBRARY_GONE, LIBRARY_EMPTIED, AUDIOBOOK_ASK, AUDIOBOOK_FIND, AUDIOBOOK_TRANSCRIPT, SETTINGS_FOLDER,
-         BACKLOG_SHOWS, AUDIOBOOK_LINEUP, MINER_UPDATE, NO_SUBS, DECK_STRAYS, SHELVED, TIDIED, DELETED, OLD_DELETES,
+         BACKLOG_SHOWS, AUDIOBOOK_LINEUP, MINER_UPDATE, NO_SUBS, MANGA_RAW, DECK_STRAYS, SHELVED, TIDIED, DELETED, OLD_DELETES,
          SWAPPED, SWAP_WAITS, MORE_CARDS, VOICE_SETUP, CARD_SOUND, GREEN_OFFER, AUTO_MOVED, SWAP_MEND, SPOILER_OFFER)
 # action names the window hides until P4.1 sets their callable (RUNBOOK §2). Alpha 4 M1: *Mine the text only* is gone
 # (it opened Anki Miner's own window — Sonic 2026-10-27: "I honestly don't want to ever have to open anki miner. Ever.")
@@ -248,6 +251,14 @@ STRINGS = {
     # Michi-NS (PROVISIONAL words, SPEC §9; Mado tunes them)
     "no_subs_title": "{n} videos have no subtitles yet", "no_subs_title_one": "A video has no subtitles yet",
     "no_subs_line": "{title} ({n})",
+    "manga_title": "{n} manga volumes have no text yet", "manga_title_one": "A manga volume has no text yet",
+    "manga_line": "{title}: No text yet", "manga_line_why": "{title}: No text yet. {why}",
+    "manga_line_outside": "{title}: No text yet. Add the folder above it to Surasura's folders to read it: its text is "
+                          "written beside it",
+    "manga_say": "Anki Miner can read their pages on this computer, one volume at a time. Each then comes in as a book "
+                 "does, in parts of about 20 pages.",
+    "manga_say_none": "Anki Miner reads a volume's pages, and it isn't on this computer: get it in Settings → Tools.",
+    "manga_say_old": "Reading a volume's pages needs a newer Anki Miner: update it in Settings → Tools.",
     "no_subs_say_both": "hato can look for them online, by each show's title. Anki Miner can make each one's subtitle "
                         "from its audio, on this computer: a misheard word can happen.",
     "no_subs_say_make": "Anki Miner can make each one's subtitle from its audio, on this computer, a show at a time: "
@@ -608,7 +619,7 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
             hidden=frozenset(), emptied=None, settings_folders=(), backlog=None, miner_update=None, no_subs=None,
             generate_log=None, strays=None, asking=frozenset(), waiting=None, ai_waiting=None, sound=None,
             voice_running=None, auto_move=None, cap=None, wait=False, standing=frozenset(),
-            back=frozenset()):
+            back=frozenset(), manga=None):
     """The page's entries in order (see the module's doc). `view`: the reader's `View` (None: no library); `failures`:
     `status` Entries (text, at, seen); `connect`: one language's Connect record (`read_connect`; None: Connect off);
     `seen` / `answered`: `read_seen` / `read_answered`; `offline_roots`: `find_offline`'s Roots; `asks`: `asks_of`'s
@@ -642,7 +653,8 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
     every card a folder's look may settle by itself): a look is still to come or under way (`shell.folders_looked`) —
     a file gone (its copy put back), a video missing (found) and an audiobook alone, or an unsure one (its book read) aren't asked about
     yet, but for the cards already on the page (`standing`, their keys): those stay;
-    `back`: the files `view` still says are gone that are here again (`back_here`)."""
+    `back`: the files `view` still says are gone that are here again (`back_here`);
+    `manga` (06): `manga_pages.offered`'s answer — ONE card while a source holds a manga volume with no text."""
     seen, answered, hidden = frozenset(seen or ()), frozenset(answered or ()), frozenset(hidden or ())
     rows = tuple(view.rows) if view is not None and view.mode == "store" else ()
     by_id = {e.id: (r, e) for r in rows for e in r.episodes}
@@ -753,6 +765,9 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
     subs = _no_subs_entry(view, no_subs, seen, hidden) if no_subs else None            # Michi-NS: with Connect off too (Q3)
     if subs is not None:
         out.append(subs)
+    pages = _manga_entry(manga, seen, hidden) if manga else None                      # 06: with Connect off too
+    if pages is not None:
+        out.append(pages)
     bulk = _bulk(shows)
     if bulk is not None:
         out.append(bulk)
@@ -1030,6 +1045,8 @@ def own_keys(entry):
     data = entry.data or {}
     if entry.kind == NO_SUBS:
         return (entry.key,) + tuple(subs_key(i) for i in data.get("held_ids") or ())
+    if entry.kind == MANGA_RAW:
+        return (entry.key,) + tuple(data.get("held") or ())
     return (entry.key,) + (tuple(data.get("rows") or ()) if entry.kind == SWAPPED else ())
 
 
@@ -1103,6 +1120,40 @@ def _no_subs_entry(view, offer, seen, hidden=frozenset()):
                  unseen=key not in seen and not all(subs_key(i) in seen for i in ids), say=say,
                  data={"shows": {f"subs:{g}": tuple(e.id for e in eps) for g, (_r, eps) in shows.items()},
                        "item_ids": tuple(ids), "held_ids": tuple(sorted(held))})
+
+
+def pages_key(path):
+    """06: one volume's own answer, as `subs_key` is a video's: *Not now* holds until another volume comes."""
+    return f"{MANGA_RAW}-item:{_digest([library_store.path_key(path)])}"
+
+
+def _manga_entry(manga, seen, hidden=frozenset()):
+    """06: ONE card for every manga volume with no text (`manga_pages.offered`): a line each — its name, *No text yet*,
+    why its last read ended — with its own *Read its pages* while the Anki Miner here reads pages; else the card says what
+    it needs. A source folder that is the volume itself has no press: its `.mokuro` would land where no look reads."""
+    left = [v for v in manga.get("volumes") or () if pages_key(v["path"]) not in hidden]
+    if not left:
+        return None
+    offer, whys = manga.get("offer"), manga.get("why") or {}
+    lines, paths = [], {}
+    for v in left:
+        name = os.path.basename(v["path"])
+        title = os.path.splitext(name)[0] if name.lower().endswith((".cbz", ".zip")) else name
+        why = whys.get(v["path"])
+        text = STRINGS["manga_line_outside" if v.get("outside") else "manga_line_why" if why else "manga_line"].format(
+            title=title, why=why)
+        key = pages_key(v["path"])
+        if key in paths:                             # (two sources, one inside the other)
+            continue
+        paths[key] = v["path"]
+        lines.append(NeedLine(key=key, text=text, item_id=None, label=title, number=v.get("pages"), rel_path=None,
+                              actions=("read_pages",) if offer == manga_pages.READY and not v.get("outside") else ()))
+    title = STRINGS["manga_title_one"] if len(paths) == 1 else STRINGS["manga_title"].format(n=len(paths))
+    say = STRINGS[{manga_pages.NO_MINER: "manga_say_none", manga_pages.OLD_MINER: "manga_say_old"}.get(offer, "manga_say")]
+    key = f"{MANGA_RAW}:{_digest(sorted(paths))}"
+    return Entry(key=key, kind=MANGA_RAW, title=title, lines=tuple(lines), actions=(), say=say,
+                 unseen=key not in seen and not all(k in seen for k in paths),
+                 data={"paths": paths, "held": tuple(paths)})
 
 
 def _gone_entry(group, hits, seen):

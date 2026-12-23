@@ -15,6 +15,7 @@ another program's window, the Tk dashboard). It is the start's tier, never wheth
 """
 
 TIMERS = {
+    ('app/qt/needs.py', 'NeedsYou._look_soon', 'timer', 'QTimer.singleShot', '<lambda>'): (1, 'T2'),
     ('app/qt/phone_card.py', 'PhoneCard.__init__', 'timer', 'QTimer', ''): (1, 'T1'),    # the code's seconds left
 }
 

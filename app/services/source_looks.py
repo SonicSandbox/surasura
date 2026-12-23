@@ -67,7 +67,7 @@ import os
 import threading
 import time
 
-from app import no_subs, settings_manager, sources, tracks
+from app import manga_pages, no_subs, settings_manager, sources, tracks
 from app.services import window_idle
 from app.services.automation import Worker
 
@@ -309,15 +309,15 @@ class SourceLooks:
             self._dirty.clear()
             return self._queue(full, None)
 
-    def look_at(self, root_id, language=None):
-        """Alpha 4 (Mado's ask, *Bring back*): one full look of that folder now — folded into the one after the running
-        look, as any look asked meanwhile. -> True when it will run (now, or after the running one)."""
+    def look_at(self, root_id, language=None, full=True):
+        """Alpha 4 (Mado's ask, *Bring back*): one full look (`full` False: a quick one) of that folder now — folded
+        into the one after the running look, as any look asked meanwhile. -> True when it will run (now, or after the running one)."""
         if language is not None and language != self.language:
             return False
         with self._lock:
             if self._closing.is_set():
                 return False
-            return self._queue(True, {root_id}) or self._again is not None
+            return self._queue(bool(full), {root_id}) or self._again is not None
 
     def set_shown(self, shown):
         """The window went behind / was minimized (False) or came back (True): watch reports wait while it is behind."""
@@ -1244,7 +1244,8 @@ class SourceLooks:
         """Alpha 4: each source row's `not_read`, `kept_out` and `kept_out_ids` (see the module's note); a row the
         notes can't be read for says nothing (empty), never the summary's failure."""
         for r in rows:
-            r.update(not_read=[], kept_out=0, kept_out_ids=[], short=0)
+            r.update(not_read=[], kept_out=0, kept_out_ids=[], short=0, raw=[])
+        manga_pages.tidy(store, self.language)                    # 06: a read volume's row says its pages not read
         try:
             said = sources.notes(self.language, store)
             keys = {k for n in said.values() for ks in n["kept_out"].values() for k in ks}
@@ -1255,6 +1256,7 @@ class SourceLooks:
                     continue
                 r["not_read"] = n["not_read"]
                 r["short"] = n.get("short", 0)                    # Kantan-B2: short texts left out (AUDIT A3)
+                r["raw"] = n.get("raw") or []                     # 06: manga volumes with no text yet
                 files = [ks for ks in n["kept_out"].values() if any(k in out for k in ks)]
                 r["kept_out"] = len(files)
                 r["kept_out_ids"] = sorted({i for ks in files for k in ks for i in out.get(k, ())})

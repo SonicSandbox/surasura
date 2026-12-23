@@ -107,7 +107,7 @@ def known_over_time(entries, language=None, record=None):
     from app.anki_sync import _folded, _is_known, _norm, _sentence_key, marked_sentences, taught, twin_pairs
     first, sentences = {}, False
     marked = marked_sentences([e for e in entries or () if isinstance(e, dict)]) if language is not None else set()
-    for entry in window_idle.paced(entries or (), window_idle.step_aside, 500):       # (19,000 words: 0.1-0.2 s)
+    for entry in window_idle.paced(entries or (), 500):       # (19,000 words: 0.1-0.2 s)
         if not _is_known(entry) or not isinstance(entry.get("dictForm"), str):
             continue
         word = _norm(entry.get("dictForm"))
@@ -653,7 +653,7 @@ def needed(entries, counts, today, months=NEEDED_MONTHS, count=NEEDED_COUNT, lan
     first_sync = min((e["created"] for e in entries or () if isinstance(e, dict) and e.get("source") == SOURCE
                       and isinstance(e.get("created"), str) and e["created"]), default=None)
     first = {}                                            # word -> (its earliest month, that date, the first sync's?)
-    for entry in window_idle.paced(entries or (), window_idle.step_aside, 500):       # (19,000 words: 0.1-0.2 s)
+    for entry in window_idle.paced(entries or (), 500):       # (19,000 words: 0.1-0.2 s)
         if not _is_known(entry) or not isinstance(entry.get("dictForm"), str):
             continue
         word = _norm(entry.get("dictForm"))
@@ -669,7 +669,7 @@ def needed(entries, counts, today, months=NEEDED_MONTHS, count=NEEDED_COUNT, lan
     if not recent:
         return []
     uses = {}
-    for (lemma, _reading), k in window_idle.paced((counts or {}).items(), window_idle.step_aside, 5000):
+    for (lemma, _reading), k in window_idle.paced((counts or {}).items(), 5000):
         if lemma in recent and k > 0:
             uses[lemma] = uses.get(lemma, 0) + k
     return [[w, k, recent[w]] for w, k in heapq.nlargest(count, uses.items(), key=lambda wk: (wk[1], wk[0]))]

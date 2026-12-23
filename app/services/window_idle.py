@@ -219,15 +219,11 @@ def pacer(most=PACED_S):
     return step
 
 
-def paced(items, pause, every=1):
-    """`items`, `pause()` called before each `every`-th of them; as they are with no `pause` (the analyzer's runs)."""
-    return items if pause is None else _pacing(items, pause, every)
-
-
-def _pacing(items, pause, every):
+def paced(items, every):
+    """`items`, one `step_aside` before each `every`-th of them (a long loop behind the scenes)."""
     for i, item in enumerate(items):
         if not i % every:
-            pause()
+            step_aside()
         yield item
 
 

@@ -42,7 +42,6 @@ from array import array
 from collections import namedtuple
 
 from app import plan_rules
-from app.services import window_idle
 
 # The newest plan file this engine reads; FORMATS: every one it reads — 1 (2.x), 2 (3.0: `spell` and
 # `phrase_entries`, E2.2 D8), 3 (F7: the rows' example-sentence pools, `finished`, `sentences`, `cowords`, `pools`,
@@ -105,7 +104,18 @@ _shared_lock = threading.Lock()     # one decodes, the others wait for its plan 
 _shared_plan = None                 # (the file's digest, a weak reference to its plan)
 
 
-_paced = window_idle.paced
+def _paced(items, pause, every=1):
+    """`items`, `pause()` called before each `every`-th of them; as they are without one (the analyzer's runs)."""
+    return items if pause is None else _pacing(items, pause, every)
+
+
+def _pacing(items, pause, every):
+    for i, item in enumerate(items):
+        if not i % every:
+            pause()
+        yield item
+
+
 _ROWS = 500                         # the table rows a paced read goes through between two pauses (~1 ms)
 
 

@@ -95,10 +95,11 @@ def test_no_network_but_the_door_on_127_0_0_1():
     assert all("http" not in v or "127.0.0.1" in v for v in rules.values()), rules
 
 
-def test_local_storage_holds_only_the_waiting_queue_and_the_view():
+def test_local_storage_holds_only_the_waiting_queue_the_view_and_the_saved_look():
     page = _read(PAGE)
     keys = re.findall(r"localStorage\.setItem\((\w+),", page)
-    assert set(keys) == {"QKEY", "VIEW_KEY", "OLD_DONE"}, keys       # OLD_DONE: the carry-over's done-mark (below)
+    # OLD_DONE: the carry-over's done-mark (below); SKEY: the ⚙'s settings as Surasura last said them, for a reload with it closed
+    assert set(keys) == {"QKEY", "VIEW_KEY", "OLD_DONE", "SKEY"}, keys
     assert f"const QKEY = `{QUEUE_KEY}`;" in page and f"const VIEW_KEY = `{VIEW_KEY}`;" in page
     view = re.search(r"localStorage\.setItem\(VIEW_KEY, JSON\.stringify\(\{(.*?)\}\)\)", page).group(1)
     fields = set(re.findall(r"(\w+):", view))

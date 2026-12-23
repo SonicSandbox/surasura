@@ -757,7 +757,8 @@ def month_name(month):
 
 
 # --- the reader --------------------------------------------------------------------------------------------------- #
-def read(language, data_dir=None, user_files_dir=None, settings=None, open_tokens=None, numbers=None, needed_too=True):
+def read(language, data_dir=None, user_files_dir=None, settings=None, open_tokens=None, numbers=None, needed_too=True,
+         kept=None):
     """The four figures for `language`, read from what Surasura keeps -> {"known", "made", "hours", "coverage",
     "store"}: `store` False when there is no ready library store (the figures that need it then empty). Read only:
     KnownWord.json parsed (never written), the library store opened as a reader (its open's own look may mark a
@@ -765,7 +766,8 @@ def read(language, data_dir=None, user_files_dir=None, settings=None, open_token
     one that can't be read is that figure's empty state, never the others'. `settings`: the settings dict (*Episode
     length when a file has no times*, *Reading speed*: the hours' rule); `open_tokens`: () -> a token store reader
     (default `token_index.open_reader`); `numbers`: the window's live numbers {item id: (known, counted, n_new, ks)}
-    (`moves.Numbers`' table, its snapshot), for Media's *N new* and *Known sentences*."""
+    (`moves.Numbers`' table, its snapshot), for Media's *N new* and *Known sentences*. `kept`: a dict given the known
+    words' "entries", for `read_needed` after it (KnownWord.json parsed once a page's read)."""
     from app.path_utils import get_data_path, get_user_files_path
     data_dir = data_dir or get_data_path(language)
     user_files_dir = user_files_dir or get_user_files_path(language)
@@ -777,6 +779,8 @@ def read(language, data_dir=None, user_files_dir=None, settings=None, open_token
            "reach": [], "kept_since": None, "jlpt": None}
     TIMES.clear()
     entries = _alone("known words", lambda: _timed("known", _known_entries, user_files_dir, language), [])
+    if kept is not None:
+        kept["entries"] = entries
     record = _alone("known words", lambda: _figure_record(user_files_dir, language), None)
     out["known"] = _alone("known words", lambda: known_over_time(entries, language, record), empty())
     out["milestones"] = milestones(out["known"])
@@ -846,23 +850,27 @@ def read(language, data_dir=None, user_files_dir=None, settings=None, open_token
     return out
 
 
-def read_needed(language, user_files_dir=None, settings=None, open_tokens=None, entries=None):
-    """W4 alone (round 3: its own read, after the rest has drawn — ≈ 0.4 s at 20k files): the words you needed most."""
+def read_needed(language, user_files_dir=None, settings=None, open_tokens=None, entries=None, counts=None):
+    """W4 alone (round 3: its own read, after the rest has drawn — ≈ 0.4 s at 20k files): the words you needed most.
+    `entries`, `counts`: the known words and the library's uses when the caller has just read them."""
     if entries is None:
         from app.path_utils import get_user_files_path
         entries = _alone("known words", lambda: _known_entries(user_files_dir or get_user_files_path(language),
                                                                language), [])
     if not entries:
         return []
-    return _alone("the words you needed", lambda: _timed("needed", _needed, entries, language, settings, open_tokens), [])
+    return _alone("the words you needed", lambda: _timed("needed", _needed, entries, language, settings, open_tokens,
+                                                          counts), [])
 
 
-def jlpt_levels(language, settings=None, user_files_dir=None):
+def jlpt_levels(language, settings=None, user_files_dir=None, kept=None):
     """The JLPT tile's figures (YARDSTICK, SPEC § 2.1): [[level, total, known, waiting, aside, absent, apart]] N5 → N1
     (`jlpt.levels`), or None — not Japanese, or no token store yet. Read beside W4 (the page's second read: the same
-    token store counts), never in the first."""
+    token store counts: put in `kept`, a dict, as "counts"), never in the first."""
     from app import jlpt
     got = _alone("the JLPT levels", lambda: _timed("jlpt", jlpt.read, language, settings, None, user_files_dir), None)
+    if got is not None and kept is not None:
+        kept["counts"] = got.counts
     return [list(level) for level in got.levels] if got is not None else None
 
 
@@ -877,8 +885,11 @@ def _timed(part, fn, *args, **kwargs):
         TIMES[part] = time.perf_counter() - started
 
 
-def _needed(entries, language, settings, open_tokens):
-    """W4's read: the token store's counts (`word_counts`, its own reader, closed after) × the known words."""
+def _needed(entries, language, settings, open_tokens, counts=None):
+    """W4's read: the token store's counts (`word_counts`, its own reader, closed after; or `counts`, just read) × the
+    known words."""
+    if counts is not None:
+        return needed(entries, counts, datetime.now().date(), language=language)
     tokens = None
     try:
         if open_tokens is not None:

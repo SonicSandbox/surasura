@@ -121,7 +121,7 @@ def test_a_word_swapped_on_its_own_card_counts_at_the_next_sync_its_new_sentence
     made = _swap(fake, language, note, new)
     result = _sync(fake, language)
     assert _known(language) == _keys(word), "studied on this card: its word counts; its new sentence never was"
-    assert (result.added, result.restored) == ((1, 0) if how == "learning" else (0, 1)), "its own row back, never a second"
+    assert (result.added, result.restored) == ((1, 0) if how == "learning" else (0, 1)), "its own row, never a second"
     assert result.moved == 1
     fake.note(note)["edited"] = 9                           # days on: the sync no longer reads it as edited
     result = _sync(fake, language)

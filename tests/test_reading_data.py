@@ -5,9 +5,9 @@ import json
 
 import pytest
 
-from app import analyzer, library_store, phrases, reading_data, token_index
+from app import analyzer, cues, library_store, phrases, reading_data, token_index
+from app.connect import deleted, pick, runfile, swap
 from app.connect import ledger as ledger_mod
-from app.connect import pick, runfile
 from tests.test_library_store_support import migrated
 
 
@@ -119,6 +119,34 @@ def test_no_skip_or_refusal_comes_back(tmp_path):
             assert ledger.picked(job)["left"][0]["reading"] == "ドウモウ"
 
 
+def test_a_swap_and_a_deleted_card_keep_their_word(tmp_path):
+    """Both hold a pair of their own: read as the word's now, rows and answers as they were; the second open writes none."""
+    db = str(tmp_path / "ledger.sqlite")
+    at = "2026-12-01T10:00:00"
+    with ledger_mod.Ledger(db) as ledger:
+        swap.ensure(ledger)
+        deleted.ensure(ledger)
+        with ledger.transaction():
+            for word, reading in (("鍛冶", "タンヤ"), ("市場", "イチバ")):
+                ledger.conn.execute("INSERT INTO swaps (language, word, reading, old_note, by, state, at, updated_at) "
+                                    "VALUES ('ja', ?, ?, 21, 'you', 'asked', ?, ?)", (word, reading, at, at))
+            for note, word, reading in ((31, "欠片", "ケッペン"), (32, "欠片", "カケラ")):       # two cards, now one word
+                ledger.conn.execute("INSERT INTO deleted (language, note_id, word, reading, gone_at) "
+                                    "VALUES ('ja', ?, ?, ?, ?)", (note, word, reading, at))
+            _old(ledger)
+    for _open in range(2):
+        with ledger_mod.Ledger(db) as ledger:
+            assert ledger.conn.execute("SELECT word, reading, old_note, state FROM swaps ORDER BY id").fetchall() == [
+                ("鍛冶", "カジ", 21, "asked"), ("市場", "イチバ", 21, "asked")]
+            assert ledger.conn.execute("SELECT note_id, word, reading FROM deleted ORDER BY note_id").fetchall() == [
+                (31, "欠片", "カケラ"), (32, "欠片", "カケラ")]
+    kept = (tmp_path / "ledger.sqlite").read_bytes()
+    with ledger_mod.Ledger(db) as ledger:
+        ledger._read_again()
+        assert ledger.conn.total_changes == 0
+    assert (tmp_path / "ledger.sqlite").read_bytes() == kept
+
+
 def test_another_languages_pairs_are_left_alone(tmp_path):
     db = str(tmp_path / "ledger.sqlite")
     with ledger_mod.Ledger(db) as ledger:
@@ -134,13 +162,25 @@ def test_another_languages_pairs_are_left_alone(tmp_path):
 # --- The card --------------------------------------------------------------------------------------- #
 def test_the_card_is_sent_the_dictionarys_reading(tokenizer):
     word = next(w for w in tokenizer.tagger("鍛冶職人を引き抜け。") if w.surface == "鍛冶")
-    from app.cues import Token
-    token = Token("鍛冶", "カジ", "鍛冶", "鍛冶", 0, None, word, "鍛冶")
+    token = cues.Token("鍛冶", "カジ", "鍛冶", "鍛冶", 0, None, word, "鍛冶")
     assert pick.predicted_class(token) == "READING"
     entry = runfile.word_requests([{"word": "鍛冶", "sent": ["鍛冶"], "surface": "鍛冶", "front_reading": "かじ",
                                     "predicted_class": "READING", "line_start": 1.0, "line_expansion": [0, 0]}],
                                   features=(runfile.WORD_FROM_LINE,))[0]
     assert entry["reading"] == "かじ"
+
+
+def test_the_pick_sends_the_reading_with_a_word_read_anew_and_with_no_other(tmp_path):
+    """Through Connect's own pick, off a subtitle: 鍛冶 goes with かじ, 市場 (Anki Miner reads it itself) without one."""
+    path = tmp_path / "episode.ja.srt"
+    path.write_text("1\n00:00:01,000 --> 00:00:03,000\n鍛冶の仕事を習う。\n\n"
+                    "2\n00:00:05,000 --> 00:00:07,000\n市場で魚を買う。\n", encoding="utf-8")
+    read = cues.read(str(path), "ja")
+    chosen = pick.pick(read, cues.tokens(read, "ja"), "ja", lambda key: key[0] not in ("鍛冶", "市場"), mode="unknown")
+    sent = {e["word"]: e.get("reading") for e in runfile.word_requests(chosen["words"],
+                                                                       features=(runfile.WORD_FROM_LINE,))}
+    assert {w["word"]: w["reading"] for w in chosen["words"]}["鍛冶"] == "カジ"
+    assert sent == {"鍛冶": "かじ", "市場": None}
 
 
 def test_chinese_reads_as_before():
@@ -160,7 +200,6 @@ def test_a_word_gone_through_never_waits_again():
     store = migrated("ja")
     item = store.ids("now")[0]
     store.set_prestudied([item], True, "press")
-    now = reading_data.now
     store.record_prestudy(seed={item: [("鍛冶", "タンヤ"), ("獰猛", "ネイモウ"), ("欠片", "カケラ")]})
     store.record_prestudy(add={item: [("欠片", "ケッペン"), ("下品", "ゲボン")]})
     with store._writing():
@@ -168,8 +207,14 @@ def test_a_word_gone_through_never_waits_again():
     seen = {("鍛冶", "カジ"), ("獰猛", "ドウモウ"), ("欠片", "カケラ")}
     assert store.prestudy_rows()[item][0] == seen                       # before any write: read as they will be
     assert ("下品", "ゲヒン") in store.prestudy_waiting()[item]
-    assert store.add_seen(item, [("下品", now("下品", "ゲボン"))]) == [("下品", "ゲヒン")]     # stepped onto now
+    assert store.add_seen(item, [("下品", "ゲボン")]) == [("下品", "ゲヒン")]     # stepped onto, on a page drawn before
     assert store.prestudy_rows()[item] == (frozenset(seen | {("下品", "ゲヒン")}), frozenset())
     assert store.prestudy_owed()[item] == [("下品", "ゲヒン")]
     kept = {r[0] for r in store.conn.execute("SELECT reading FROM prestudied_words")}
     assert not kept & {"タンヤ", "ネイモウ", "ケッペン", "ゲボン"}
+    rows = store.conn.execute("SELECT * FROM prestudied_words ORDER BY 1, 2, 3").fetchall()
+    with store._writing():                      # once: the next write finds nothing to read again
+        changes = store.conn.total_changes
+        store._read_prestudied_again()
+        assert store.conn.total_changes == changes
+    assert store.conn.execute("SELECT * FROM prestudied_words ORDER BY 1, 2, 3").fetchall() == rows

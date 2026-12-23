@@ -8416,6 +8416,9 @@ class Store:
             for sql in PRESTUDIED_WORDS_SQL:
                 self.conn.execute(sql)
             self._read_prestudied_again()
+            if self.language == "ja":           # (a page drawn before the change sends the old pair: 鍛冶 タンヤ)
+                from app.reading_data import now
+                keys = list(dict.fromkeys((w, now(w, r)) for w, r in keys))
             waiting = {(w, r) for w, r in self.conn.execute(
                 "SELECT word, reading FROM prestudied_words WHERE item_id = ? AND waiting = 1", (item_id,))}
             self.conn.executemany("INSERT INTO prestudied_words (item_id, word, reading, waiting) VALUES (?, ?, ?, 0) "

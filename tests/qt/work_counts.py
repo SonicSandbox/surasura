@@ -140,13 +140,19 @@ _WRITING = re.compile(r"\)\s*(INSERT|UPDATE|DELETE|REPLACE)\b", re.I)      # (a 
 _LIVE = []                                   # the measures counting now
 
 
+# The store's own way of running a statement (`_GuardedCursor`): every question goes through it, so it names no asker.
+_STATEMENT = ("app/library_store.py", ("_run", "execute", "executemany", "executescript"))
+
+
 def _askers(most=3):
     """The app's own places on this thread's stack, the nearest first (nothing: the test itself, or Qt's own)."""
     frame, out = sys._getframe(1), []
     while frame is not None and len(out) < most:
         path = os.path.normcase(frame.f_code.co_filename)
         if path.startswith(_APP) and _TESTS not in path[len(_ROOT):]:
-            out.append(f"{path[len(_ROOT) + 1:].replace(os.sep, '/')}:{frame.f_lineno} {frame.f_code.co_name}")
+            file, name = path[len(_ROOT) + 1:].replace(os.sep, "/"), frame.f_code.co_name
+            if file != _STATEMENT[0] or name not in _STATEMENT[1]:
+                out.append(f"{file}:{frame.f_lineno} {name}")
         frame = frame.f_back
     return out
 

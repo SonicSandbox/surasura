@@ -18,7 +18,7 @@ from app.connect import library
 from app.qt import anki_window as QAW
 from app.qt import unmined_words, windows
 from tests.qt import work_counts as wc
-from tests.qt.conftest import wait_until
+from tests.qt.conftest import needs_in, wait_until
 from tests.qt.test_anki_window import WORDS, _choose, _gates_closed, _no_anki_seen, _open, main   # noqa: F401
 from tests.qt.test_removed import real   # noqa: F401
 from tests.test_anki_window import FakeAnki
@@ -117,10 +117,13 @@ def _made(store):
 
 
 def alone(win):
-    """The main window's own looks at the library ended: one that comes round beside a measure would count in it."""
+    """The main window's own looks at the library ended, and Needs you worked out after them: one that comes round
+    beside a measure would count in it (on a busy machine its gather landed in the words window's opening)."""
     win.looks.idle(10)
     win.looks.close()
     assert win.looks.idle(10) is not False
+    wc.settle()                                                       # (their end told: it asks for a gather)
+    assert needs_in(win)
     wc.quiet(win)
 
 
@@ -147,6 +150,7 @@ def test_the_words_window_opens_reading_each_thing_once_and_opened_again_makes_n
 @wc.counts("app/qt/unmined_words.py:UnminedWindow", "press")
 def test_allow_again_takes_one_line_out_and_makes_no_other_again(real):
     _store, win, writer = real("ja", before=_made)
+    alone(win)
     words = _words(win)
     wc.rest()
     reads, kept = words.reads, dict(words.lines)
@@ -162,6 +166,7 @@ def test_allow_again_takes_one_line_out_and_makes_no_other_again(real):
 @wc.counts("app/qt/unmined_words.py:UnminedWindow", "scroll")
 def test_a_notch_in_the_words_paints_the_strip_it_exposes(real):
     _store, win, _writer = real("ja", before=_made)
+    alone(win)
     words = _words(win)
     wc.rest()
     port, bar = words.body_scroll.viewport(), words.body_scroll.verticalScrollBar()

@@ -779,7 +779,7 @@ def read(language, data_dir=None, user_files_dir=None, settings=None, open_token
            "reach": [], "kept_since": None, "jlpt": None}
     TIMES.clear()
     entries = _alone("known words", lambda: _timed("known", _known_entries, user_files_dir, language), [])
-    if kept is not None:
+    if kept is not None and entries:             # (none read: `read_needed` looks for itself)
         kept["entries"] = entries
     record = _alone("known words", lambda: _figure_record(user_files_dir, language), None)
     out["known"] = _alone("known words", lambda: known_over_time(entries, language, record), empty())

@@ -43,6 +43,7 @@ CALL_SITES = {
     "app/library_store.py": 4,
     "app/locks.py": 8,
     "app/path_utils.py": 19,
+    "app/piyo_phone/link.py": 1,      # Piyo on the phone: its certificate and linked phones (PARTS)
     "app/profile_reset.py": 1,
     "app/qt/settings_walk.py": 1,     # S4: the route's progress (settings_route.json)
     "app/qt/shell.py": 1,

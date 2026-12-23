@@ -7263,7 +7263,8 @@ def _journey_fingerprint(language, settings):
             if found:
                 st = os.stat(found)
                 kanjium = [st.st_size, st.st_mtime_ns]
-        selection = (settings.get("logic") or {}).get("selection") or {}
+        logic = settings.get("logic") if isinstance(settings.get("logic"), dict) else {}
+        selection = logic.get("selection") if isinstance(logic.get("selection"), dict) else {}
         speed = selection.get("chars_per_minute", word_selection.DEFAULT_CHARS_PER_MINUTE)
         return ["journey v3", _template_fingerprint(("journey",)), meanings, yours, kanjium, speed]
     except Exception:

@@ -1268,7 +1268,7 @@ def worth_table(words, hours, one, settings):
     once, no rate can be said of it — and "one" which are in one title only (`_one_title`; left out unread). None when
     the library's `hours` aren't known (`library_hours_of`; a ▶ page of one title never has them): no figure is shown."""
     from app import word_selection
-    if not words or not hours or hours <= 0:
+    if not words or not hours or not 0 < hours < math.inf:
         return None
     logic = settings.get("logic") if isinstance(settings.get("logic"), dict) else {}
     selection = logic.get("selection") if isinstance(logic.get("selection"), dict) else {}
@@ -1602,7 +1602,7 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
     ready_list = _ready_list(new_words, eps, names)
     del new_words
     pn, pre_write = prestudy(eps, words, facts if facts else None)      # PRESTUDY-NEW: the words waiting for a look
-    worth = worth_table(words, hours, _one_title(plan, eps, names, kw, plan_files), settings)     # J-WORTH
+    worth = worth_table(words, hours, _one_title(plan, eps, names, kw, plan_files) if hours else None, settings)     # J-WORTH
     worth = _gz(worth) if worth else None       # (packed here: the plan's names go next)
     del names
     del plan_files

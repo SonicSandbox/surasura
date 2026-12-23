@@ -88,7 +88,7 @@ def test_a_word_of_one_title_is_told_from_one_met_across_the_library():
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_no_hours_no_blob_never_a_guess(language, monkeypatch):
     # a ▶ page of one title never has the library's hours; a store that can't be read gives none
-    for hours in (None, 0):
+    for hours in (None, 0, float("inf"), float("nan")):        # (a hand-edited episode length: "Infinity")
         assert "worth" not in jr.build(language, _rows(language, 1), _stats(1), pitch=_NoPitch(), hours=hours).blobs
     assert "worth" not in jr.build(language, [], _stats(1), pitch=_NoPitch(), hours=38.5).blobs
     from app import token_index
@@ -126,6 +126,8 @@ def test_reading_speed_redraws_the_page_and_the_figures_choice_never_does():
     assert _sig(logic={"selection": {"chars_per_minute": 600}}) != plain
     assert _sig(logic={"selection": {"chars_per_minute": 300}}) == plain
     assert _sig(journey_word_worth="hours") == plain
+    # settings edited by hand: the page's other parts are still told apart
+    assert _sig(logic={"selection": 5}, journey_meanings="yours_en") != _sig(logic={"selection": 5})
 
 
 # --- the page ------------------------------------------------------------------------------------------------------- #

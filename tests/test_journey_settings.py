@@ -57,7 +57,7 @@ def old_zh():
 
 
 # --- the keys: seven new, three the app already has -------------------------------------------------------------- #
-def test_the_page_has_eleven_settings_eight_new_keys_and_three_it_shares():
+def test_the_page_has_twelve_settings_nine_new_keys_and_three_it_shares():
     """The table's count: no new key where one means the same — the theme is `theme`, where-from `source_display`,
     sentences `logic.context.max_contexts` — and every new key a default, a place and no run signature."""
     assert set(J.KEYS) == set(NEW_KEYS) | set(SHARED_KEYS)

@@ -1038,6 +1038,7 @@ class NeedsYou(QObject):
         self._stopping = set()                   # T6: the gone folders whose *Stop reading it* was given (one each)
         self._asked = 0
         self._running = False
+        self._gathering = None                   # the view the gather under way reads
         self._again = False
         self._hidden_now = {}                    # alpha 4 D2: key -> the day *Not now* hid it (None: *Stop asking*) —
         #                                          off the page at the press, before its write lands
@@ -1194,6 +1195,10 @@ class NeedsYou(QObject):
                 return                               # another tab's change: these entries can't have moved
             if not beside and not self._running and _reads_same(old.rows, view.rows) and self._in_order(view.rows):
                 return                               # C1: a reorder (a move's four views) — nothing they read moved
+            now = self._gathering                    # COUNT-PAGES: a press's own view, then the store's: the gather
+            if not beside and self._running and [r.key for r in now.rows] == [r.key for r in view.rows] and \
+                    _reads_same(now.rows, view.rows):    # under way already reads these very rows, in this order
+                return
         self.refresh()
 
     def _in_order(self, rows):
@@ -1332,6 +1337,7 @@ class NeedsYou(QObject):
         self._running = True
         self._asked += 1
         asked = self._asked
+        self._gathering = self.view
         view, failures, lang, data_dir = self.view, self.failures, self.language, self.data_dir
         read_connect, read_asks, find_offline, read_settings = (self.read_connect, self.read_asks,
                                                                  self.find_offline, self.read_settings)

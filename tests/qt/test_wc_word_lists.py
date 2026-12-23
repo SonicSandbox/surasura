@@ -69,6 +69,7 @@ def test_enter_adding_typed_words_grows_the_list_and_lays_it_out_once(main):
     assert not elsewhere, (elsewhere, w.report())
 
 
+@wc.counts("app/qt/word_lists_window.py:WordListsWindow", "press")
 def test_a_keystroke_in_the_search_filters_the_list_and_lays_it_out_once(main):
     """A keystroke in the search: the list shows the matching words, and the press asks at most one layout pass of the
     window (the filter does not invalidate every layout), moving no widget more than a pass would, and laying no widget

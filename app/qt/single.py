@@ -24,7 +24,7 @@ from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 
 from app import path_utils
-from app.instance_name import _session_id, instance_name  # noqa: F401  (Qt-free: the report's scrub reads it too)
+from app.instance_name import _session_id, instance_name, window_lock_path  # noqa: F401  (Qt-free: the scrub's too)
 from app.qt import applog
 
 CONNECT_MS = 300
@@ -41,7 +41,7 @@ def _log(msg):
 def lock_path():
     """Per install (the local data folder) and per session, as the pipe's name is: a second session of the same user
     opens its own window rather than waiting on one it can't reach (W2.1 review A13)."""
-    return os.path.join(path_utils.get_local_data_path(), f"window-{_session_id()}.lock")
+    return window_lock_path()
 
 
 def _allow_foreground(pid):

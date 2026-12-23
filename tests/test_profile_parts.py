@@ -39,14 +39,15 @@ CALL_SITES = {
     "app/diagnose.py": 1,             # Piyo's diagnose: reads the saved reports' folder (persistent_root, never made)
     "app/import_2x.py": 2,
     "app/library_move.py": 2,         # 3.0.1: its record and library.json, both in the local root
-    "app/instance_name.py": 1,
+    "app/indexer.py": 2,              # CLOSED-1: what was asked to be read (install: indexing/, moves); a run's folder
+    "app/instance_name.py": 3,        # ... + the open window's lock, looked at (install: window-*.lock)
     "app/library_store.py": 4,
     "app/locks.py": 8,
     "app/path_utils.py": 19,
+    "app/piyo_phone/link.py": 1,      # Piyo on the phone: its certificate and linked phones (PARTS)
     "app/profile_reset.py": 1,
     "app/qt/settings_walk.py": 1,     # S4: the route's progress (settings_route.json)
     "app/qt/shell.py": 1,
-    "app/qt/single.py": 1,
     "app/replan_preview.py": 1,
     "app/report.py": 2,
     "app/scrub.py": 3,
@@ -129,7 +130,7 @@ def _writers():
     from app.services import airing, first_run, library_reader, moves, needs, settings_io
     from app.services import anki_miner_setup, guide, settings_examples, ukai_pairing, ukai_setup
     from app.qt import settings_walk
-    from app import piyo_hooks
+    from app import indexer, piyo_hooks
     out = [
         ("the window's reader cache", library_reader.cache_path("ja"), False),
         ("the window's pending moves", moves.journal_path("ja"), False),
@@ -152,6 +153,7 @@ def _writers():
         ("the settings route's progress", settings_walk.state_path(), False),
         ("the feature guide's state", guide.state_path(), False),
         ("the one-window lock", os.path.join(path_utils.get_local_data_path(), "window-abc.lock"), False),
+        ("the marks of what is to be read", indexer._mark("ja", "asked"), False),
         ("the update's state", updater.update_state_path(), False),
         ("the update's folder", updater.update_dir(), True),
         ("the CLI's log", os.path.join(contract.log_folder() if hasattr(contract, "log_folder") else

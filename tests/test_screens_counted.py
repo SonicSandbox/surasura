@@ -68,6 +68,8 @@ SHELL = "\n".join([
     "    def __init__(self):",
     "        super().__init__(None, Qt.WindowType.Window)",
     "class LogPage(QWidget): pass",                                          # by its name
+    "from app.qt.sheets import _Slip",                                       # (imported to be a base: no screen)
+    "class Note(_Slip): pass",
     "class Row(QWidget): pass",                                              # (a part of a page: no screen)
     "class Shell(QMainWindow):",
     "    def __init__(self):",
@@ -77,12 +79,14 @@ SHELL = "\n".join([
     "        self.box.addWidget(Row(self))",
 ])
 FOUND = {"app/qt/shell.py:NewWindow", "app/qt/shell.py:Drawer", "app/qt/shell.py:Weeks", "app/qt/shell.py:Card",
-         "app/qt/shell.py:Bare", "app/qt/shell.py:LogPage", "app/qt/shell.py:Shell", "app/qt/nook.py:Nook"}
+         "app/qt/shell.py:Bare", "app/qt/shell.py:LogPage", "app/qt/shell.py:Note", "app/qt/shell.py:Shell", "app/qt/nook.py:Nook"}
 NOOK = "from PyQt6.QtWidgets import QWidget\nclass Nook(QWidget): pass\n"
+SHEETS = "from app.qt import motion\n# PyQt6\nclass _Slip(motion.Overlay): pass\n"
 
 
 def test_a_planted_page_is_found_however_it_is_made_and_fails_with_neither_a_count_nor_a_row(tmp_path):
-    root = _tree(tmp_path, {"app/qt/shell.py": SHELL, "app/qt/nook.py": NOOK, "templates/week/page.html": "<html>"})
+    root = _tree(tmp_path, {"app/qt/shell.py": SHELL, "app/qt/nook.py": NOOK, "app/qt/sheets.py": SHEETS,
+                            "templates/week/page.html": "<html>"})
     found = screen_sites.screens(root)
     assert found == FOUND | {"templates/week/page.html"}
     got = problems(found, {}, pending={}, old=())

@@ -1214,6 +1214,9 @@ class Services:
                 self.updates.install_on_close()
             except Exception as e:
                 applog.log("shell", f"the 🔥 install at quit: {e}")
+        if install:                                       # CLOSED-1: never on a restart (the new window reads them);
+            from app.services import chores               # a window closed before its duties began hands over too
+            chores.hand_over(self.settings, getattr(self.chores, "left", ()))
 
 
 def _junban_here():
@@ -1907,6 +1910,7 @@ class ShellWindow(QMainWindow):
         motion.clock().mode.set_setting(settings.get("app_motion"))
         motion.install_mode_filter(QApplication.instance())
         self.bridge.settings_written.connect(self._settings_written)
+        self.piyo_phone = None                        # Piyo on the phone (`start_phone`), once the window has painted
         self.toasts = toast.ToastHost(central)
         self.toasts.why_asked = self._why_asked           # help cards: a toast's *Why?* opens its card, the cause on top
         self.star_ask = star_ask.StarAsk(self)            # Surasura's star ask (once, when your own cards first land)
@@ -2789,6 +2793,8 @@ class ShellWindow(QMainWindow):
         self.add_stone.restyle()
         if self.dock is not None:                              # W3.1a: the dock's bar × the text size
             self.dock.apply_size()
+        if getattr(self, "stats_page", None) is not None:      # (made at its first open)
+            self.stats_page.restyle()
         duties = getattr(self, "duties", None)                 # (none yet on the first call)
         for part in (self.anki_mark, self.known) + ((duties.level,) if duties is not None else ()):
             part.updateGeometry()
@@ -3319,6 +3325,10 @@ class ShellWindow(QMainWindow):
                 refresh("connect")
         if {"connect_enabled", "logic.automation", "connect_anki_miner_path"} & set(keys or ()):
             self._path_repaint()                        # the cards step's press follows its switches (Mado-EZP)
+        if {"youtube_risk_acknowledged", "bilibili_risk_acknowledged", "bilibili_cookies"} & set(keys or ()):
+            from app.qt import settings_store           # ticked, wherever it was (`online._asks`): a card pressed on the
+            #                                             journey that waited for it is made now
+            settings_store.kick_on_tick(self.services.settings, self)
         if {"anki_sync_decks", "anki_sync_fields"} & set(keys or ()) and self.services.automation is not None:
             self.services.automation.decks_changed()    # *N waiting* read again for the decks now chosen (#SYQF6C)
         if self.duties is not None:
@@ -5778,6 +5788,7 @@ def main(argv=None, after_gate=None):
     window.first_frame.connect(window.start_duties)  # W3.5: the duties after the first paint
     window.first_frame.connect(services.load_numbers)  # W3.2 P0: the plan's numbers after it too
     window.first_frame.connect(lambda: start_door(window))   # the journey's door (`app/door.py`), after it too
+    window.first_frame.connect(lambda: start_phone(window))  # Piyo on the phone (`app/piyo_phone`), after it too
     window.show_first()
     hud.mark("shown")
     try:
@@ -5785,6 +5796,7 @@ def main(argv=None, after_gate=None):
     finally:
         unwire_idle()                                     # (the loop has ended: the quit's saves never wait for it)
         stop_door()
+        stop_phone(window)
         try:
             services.shutdown(release=instance.release,   # the claim goes before the store's close trigger
                               install=not window.restart_asked)   # (a 🔥 preview waits for a close, not a restart)
@@ -5880,6 +5892,35 @@ def stop_door():
         door.stop()
     except Exception as e:
         applog.log("shell", f"the journey's door at quit: {e!r}")
+
+
+def start_phone(window):
+    """Piyo on the phone (`app/piyo_phone/service.py`), kept as `window.piyo_phone` for Settings' rows: listening only
+    while its switch is on and a phone may call, followed as it changes. Nothing at all in a Surasura that hasn't it. Never raises."""
+    try:
+        from app import piyo_phone
+        if not piyo_phone.available():
+            return None
+        from app.piyo_phone import service
+        phone = window.piyo_phone = service.Phone(window.services.settings.get, changed=window.bridge.tell_phone,
+                                                  on_call=lambda line: applog.log("phone", line))
+        window.services.settings.subscribe(lambda keys: phone.follow_soon()
+                                           if piyo_phone.SETTING in keys or "target_language" in keys else None)
+        phone.follow_soon()
+        return phone
+    except Exception as e:
+        applog.log("shell", f"Piyo on the phone: {e!r}")
+        return None
+
+
+def stop_phone(window):
+    """At quit: the listener closed (a call inside answered first, `server.Server.stop`)."""
+    phone = getattr(window, "piyo_phone", None)
+    if phone is not None:
+        try:
+            phone.close()
+        except Exception as e:
+            applog.log("shell", f"Piyo on the phone at quit: {e!r}")
 
 
 _door_starting = None               # J-DOOR: the door's start thread (`start_door`), joined at quit

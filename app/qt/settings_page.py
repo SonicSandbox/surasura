@@ -770,31 +770,6 @@ class Words(QLabel):
         super().changeEvent(event)
 
 
-class Elided(QLabel):
-    """One line of words cut with … at its width (a closed fold's values): one line high whatever it says, never wider
-    than the room it is given — new words never move the page."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        self.setMinimumWidth(0)
-
-    def restyle(self):
-        self.ensurePolished()
-        self.setFixedHeight(math.ceil(QFontMetricsF(self.font()).height()))
-
-    def paintEvent(self, event):
-        if not self.text():
-            return
-        p = QPainter(self)
-        rect = self.contentsRect()
-        # (scrubbed before it is cut: a folder or profile name in a picture never shows half)
-        words = self.fontMetrics().elidedText(scrub.shown(self.text()), Qt.TextElideMode.ElideRight, rect.width())
-        self.style().drawItemText(p, rect, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-                                  self.palette(), self.isEnabled(), words, QPalette.ColorRole.WindowText)
-        p.end()
-
-
 class RowView(QWidget):
     """One setting row (the mock's `.srow`): its label (its ? beside it: `HelpMark`) and help on the left, its control
     (and doors) on the right, in `slot`; when the row is too narrow for both side by side (text size L in a narrow
@@ -2971,7 +2946,7 @@ def _warm():
 def _look_for(wanted, settings=None):
     """(A worker.) -> (the catalog's ctx: the modules found + "koe_revealed" + the tools found, "hato_found" and
     "miner_found" (row 13); the doors' modules {name: found})."""
-    found = set(catalog.installed_modules()) | _tools_found(settings) | _ukai_on() | lists_found()
+    found = set(catalog.installed_modules()) | _tools_found(settings) | _ukai_on() | _phone_on() | lists_found()
     if "modules.koe" in found:
         try:
             import importlib
@@ -3002,6 +2977,13 @@ def _ukai_on():
     none."""
     from app import door
     return {"ukai_on"} if door.ukai_on() else set()
+
+
+def _phone_on():
+    """(A worker.) Piyo on the phone's rows show only in a Surasura that has it (`piyo_phone.available`) ->
+    {"piyo_phone_on"} or none."""
+    from app import piyo_phone
+    return {"piyo_phone_on"} if piyo_phone.available() else set()
 
 
 def _tools_found(settings):

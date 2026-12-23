@@ -109,11 +109,14 @@ def _qt(root):
 
 
 def _made(root, rel, name):
-    """Whether a file makes a `name` of `rel`'s itself (`Name(…)`), apart from the classes that take it for a base."""
+    """Whether a file makes a `name` of `rel`'s itself (`Name(…)`), apart from the classes that take it for a base (a
+    file that only imports it for that makes none)."""
     module = os.path.basename(rel)[:-3]
     own = re.compile(rf"(?<![\w.]){name}\(")
-    other = re.compile(rf"\b{module}\.{name}\(|from app\.qt\.{module} import [^\n]*\b{name}\b")
-    return any((own if f == rel else other).search(line) and not line.lstrip().startswith("class ")
+    other = re.compile(rf"\b{module}\.{name}\(")
+    imported = re.compile(rf"from app\.qt\.{module} import [^\n]*\b{name}\b")
+    return any((own if f == rel or imported.search(_text(root, f)) else other).search(line)
+               and not line.lstrip().startswith("class ")
                for f in code_files(root) if name in _text(root, f) for line in _text(root, f).splitlines() if name in line)
 
 

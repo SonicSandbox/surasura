@@ -964,6 +964,7 @@ PARTS = (
     ("install", "piyo-plugin", "piyo_plugin", STAYS, STAYS),    # ADAPT-991: Piyo's plugin for Claude Code / Codex: the
                                                                  # program's own (names its CLI; their marketplace reads it)
     ("install", "connect", "connect", MOVES, PART),              # Connect's ledger, whitelist, known signal, folder times
+    ("install", "indexing", "window_state", MOVES, STAYS),     # CLOSED-1: what was asked to be read (`indexer.owe`)
     ("install", "window_state.json", "window_state", MOVES, STAYS),
     ("install", "guide.json", "window_state", MOVES, STAYS),     # the feature guide's state: one of the window's files
     ("install", "settings_route.json", "window_state", MOVES, STAYS),   # S4: the settings route's progress (settings_walk)
@@ -1003,6 +1004,7 @@ PARTS = (
     ("roaming", "youtube_hearing_*.json*", "youtube_hearing", MOVES, STAYS),   # ... their queue, in order
     ("roaming", "youtube_hold.json*", "youtube_hold", STAYS, STAYS),    # Yt-B: YouTube's answer to this computer
     ("roaming", "ukai_keystore.json*", "ukai_pairing", STAYS, STAYS),   # UKAI-S1: 鵜 Ukai's pairing (its token)
+    ("roaming", "piyo_phone_keystore.json*", "piyo_phone_link", STAYS, STAYS),   # Piyo's phones: the link and its key
     ("local", "library.json", "library_note", STAYS, STAYS),     # P8: the installer's and the start gate's notes
     ("local", "installs.json", "installs_note", STAYS, STAYS),
     ("local", "installs.lock", "installs_note", STAYS, STAYS),

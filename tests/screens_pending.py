@@ -26,6 +26,7 @@ PENDING = {
     "app/qt/importers.py:ExtractWindow": "open press scroll",
     "app/qt/importers.py:JitenWindow": "open press scroll",
     "app/qt/importers.py:MigakuWindow": "open press scroll",
+    "app/qt/phone_card.py:PhoneCard": "open press scroll",      # hidden (`piyo_phone.READY`): counted with its design pass
     "app/qt/removed.py:RemovedWindow": "open press scroll",
     "app/qt/report.py:ReportWindow": "open scroll",
     "app/qt/screens.py:CurrentPage": "open",

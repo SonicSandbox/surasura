@@ -49,7 +49,7 @@ ROWS_OF = {
     # Ukai's three under → UKAI (`PLACE_OF`), then the short watch, Surasura's own (train 146: the Ukai stack's rows)
     # UKAI-SETUP: *Add Ukai to your browser* first, as its stones go (In Chrome → Pair → Lines arrive)
     "ukai": ("ukai_setup", "ukai") + tuple(T.UKAI_ROWS) + ("ukai_short_watch_minutes", "ukai_watch_first"),
-    "piyo": ("practice_ai", "practice_keep_rounds"),
+    "piyo": ("practice_ai", "practice_keep_rounds", "piyo_phone", "piyo_phone_link"),
     "card_order": ("enable_junban", "junban_scope", "junban_phrases", "junban_off_list", "junban_later_flag",
                    "junban_later_suspend", "junban_auto_reorder", "junban_auto_actions", "put_back"),
     "ai_voice": ("ai_audio",),

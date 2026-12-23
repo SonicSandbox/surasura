@@ -731,6 +731,9 @@ ROWS = (
     _row("journey_meanings", "journey", "choice", ("journey_meanings",), options=J.CHOICES["journey_meanings"]),
     _row("journey_source", "journey", "choice", ("source_display",),
          options=tuple(J.stored("source_display", v) for v in J.CHOICES["source_display"])),
+    # J-WORTH: ×N, or every X hours beside it; the names say it and ×N suits most, so a plain row, in the fold
+    _row("journey_word_worth", "journey", "choice", ("journey_word_worth",), options=J.CHOICES["journey_word_worth"],
+         adv=True),
     _row("journey_theme", "journey", "choice", ("theme",),
          options=tuple(J.stored("theme", v) for v in J.CHOICES["theme"]), adv=True),
     _row("journey_keys", "journey", "choice", ("journey_keys",), options=J.CHOICES["journey_keys"], adv=True),
@@ -931,7 +934,7 @@ NOT_SHOWN.update({key: "Reels: sunset (2026-09-22), excluded from every build" f
 # old page retired whole (WEBAPP-RETIRE, 3.0.29; the 2.x dashboard still writes them) (`_V3_NOT_SHOWN`).
 _V3_ROWS = ("journey_pitch", "journey_meanings", "journey_source", "journey_first_meeting", "journey_word_size",
             "journey_sentence_size", "journey_meaning_size", "journey_theme", "journey_keys",
-            "journey_focus_desk")                    # the page's ⚙ order (SPEC §1.4; Meaning size: DEF-SIZE)
+            "journey_focus_desk", "journey_word_worth")   # the page's ⚙ order (SPEC §1.4; Meaning size: DEF-SIZE)
 _OLD_PAGE = "retired from Settings by journey v3 (Sonic 2026-11-22): the old page's, retired whole (WEBAPP-RETIRE)"
 _V3_NOT_SHOWN = dict({
     "logic.inline_completed_files": _OLD_PAGE,

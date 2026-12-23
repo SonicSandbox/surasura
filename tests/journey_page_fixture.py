@@ -160,10 +160,12 @@ _SHOWS = {
 
 def build(lang="ja", n_eps=40, seed=7, words_per_ep=None, sentences=3, meanings="en", stamp="1763700000000",
           library="lib-fixture", first_meeting=None, long_names=None, known_score=None, study_order=None,
-          helps=None, meaning_size=None):
+          helps=None, meaning_size=None, worth=None):
     """SHAPE v1's parts for a library of `n_eps` episodes: {"head", "chunks", "meanings", "kanji", "yours", "stones"}.
     `long_names` ("ja" / "zh" / "en"): the first two shows get LONG_NAMES' titles (JOURNEY-NAMES). `meaning_size`: the
-    head's *Meaning size* as a render writes it (DEF-SIZE; None: left out, as a render before it)."""
+    head's *Meaning size* as a render writes it (DEF-SIZE; None: left out, as a render before it). `worth`: the
+    head's *How often it comes up*, with the "worth" blob as `journey_render.worth_table` writes it (J-WORTH; None: a page
+    from before it, neither)."""
     rng = random.Random(seed)
     meanings_set = meanings                           # the Meanings setting (the name is the glosses' below)
     vocab = _ja_vocab() if lang == "ja" else _zh_vocab()
@@ -298,7 +300,8 @@ def build(lang="ja", n_eps=40, seed=7, words_per_ep=None, sentences=3, meanings=
                          **({} if first_meeting is None else {"first_meeting": first_meeting}),
                          **({} if known_score is None else {"known_score": known_score}),
                          **({} if study_order is None else {"study_order": study_order}),
-                         **({} if meaning_size is None else {"meaning_size": meaning_size})),
+                         **({} if meaning_size is None else {"meaning_size": meaning_size}),
+                         **({} if worth is None else {"worth": worth})),
         **({} if helps is None else {"helps": helps}),
         "shows": shows, "eps": eps, "finished": finished, "orders": {"freq": freq},
         "chunks": [[c["w0"], len(c["w"])] for c in chunks],
@@ -313,7 +316,12 @@ def build(lang="ja", n_eps=40, seed=7, words_per_ep=None, sentences=3, meanings=
     # new words, at least one), then the higher %
     head["ready_list"] = [[k, n] for n, _p, k in sorted(
         (0 if e[10] & 8 else max(e[7], 1), -e[6], k) for k, e in enumerate(eps) if not e[10] & 3)[:5]]
-    return {"head": head, "chunks": chunks, "meanings": meanings, "kanji": kanji, "yours": yours, "stones": {}}
+    parts = {"head": head, "chunks": chunks, "meanings": meanings, "kanji": kanji, "yours": yours, "stones": {}}
+    if worth is not None:
+        head["blobs"].append("worth")       # a word met every few minutes to once in 777 hours, and one met once (no figure);
+        parts["worth"] = {"every": [(0.3886, 1.2, 6.5, 34, 1155, 0)[w % 6] for w in range(total)],     # every fifth: one title's
+                          "one": [int(w % 5 == 0) for w in range(total)]}
+    return parts
 
 
 def data_html(parts):
@@ -321,7 +329,7 @@ def data_html(parts):
     out = [f'<script type="application/json" id="j-head">{_json(parts["head"])}</script>']
     for i, c in enumerate(parts["chunks"]):
         out.append(f'<script type="application/gzip-base64" id="j-c{i}">{_gz64(c)}</script>')
-    for name in ("meanings", "kanji", "yours"):
+    for name in ("meanings", "kanji", "yours", "worth"):
         if name in parts["head"]["blobs"]:
             out.append(f'<script type="application/gzip-base64" id="j-{name}">{_gz64(parts[name])}</script>')
     out.append(f'<script type="application/json" id="j-stones">{_json(parts["stones"])}</script>')

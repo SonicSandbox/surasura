@@ -137,6 +137,9 @@ DEFAULT_SETTINGS = {
     "journey_keys": "qwerty",
     "journey_first_meeting": True,
     "journey_focus_desk": "keep",
+    # *How often it comes up* (J-WORTH): "ahead" (×N beside a word: this episode and the next two) · "hours" (beside it, every
+    # X hours of the library), a look
+    "journey_word_worth": "ahead",
     # *Meaning size* (DEF-SIZE, PROVISIONAL): a word's meanings in % of today's size — the journey's Meaning pane and
     # kanji hover, Settings' picture, the Stats page's word card; 90 · 100 · 115 · 130 · 150 · 175 · 200
     # (`journey_settings.MEANING_SIZES`), a look applied where it is drawn (never a run's or a render's)

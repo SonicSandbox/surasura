@@ -5,6 +5,7 @@ answer would cost a learner: a page laid out again for every tool, or a panel ma
 import pytest
 
 pytest.importorskip("PyQt6")
+from app import theme
 from tests.qt import work_counts as wc
 from tests.qt.test_settings_page import ALL_ON, EVERYTHING, make_page
 from tests.qt.test_settings_tools import _tools, _ukai
@@ -72,7 +73,7 @@ def test_tools_shown_again_makes_nothing_and_a_notch_paints_the_strip_it_uncover
 @wc.counts("tools › backfill", "open", "press")
 @wc.counts("tools › ai_voice", "open", "press")
 @wc.counts("tools › youtube", "open", "press")
-def test_each_tools_panel_opens_and_shuts_in_one_pass_making_nothing_and_painting_inside_the_page_alone(page):
+def test_each_tools_panel_opens_and_shuts_in_one_pass_making_nothing_and_painting_nothing_above_it(page):
     slab = _all_shown(page)
     wrong = []
     for tool, panel in slab.panels.items():
@@ -91,12 +92,34 @@ def test_each_tools_panel_opens_and_shuts_in_one_pass_making_nothing_and_paintin
             assert panel.isHidden() == (move == "shut"), (tool, w.report())
             unit = wc.one_pass(page.body, page)                       # (the page as the press left it)
             held = page.scroll.verticalScrollBar().value() == before      # (a page that glided moved what it shows)
-            # (the page in view is painted once more, the tiles above too: not R4 yet; the list beside it marks its line)
-            out = w.paints_outside_rect(wc.rect_in_window(page.scroll), wc.rect_in_window(page.tools_list))
+            # (R4: its tile, what stands under its row of tiles, the bar's length; the list beside it marks its line)
+            view, line = wc.rect_in_window(page.scroll), wc.rect_in_window(slab.tiles[tool].parentWidget())
+            edge = theme.RADII["r"] + 2                               # (the slab's bottom border, moved: `Slab.resizeEvent`)
+            under = max(line.bottom() + 1 - edge, view.top())
+            out = w.paints_outside_rect(view.adjusted(0, under - view.top(), 0, 0),
+                                        wc.rect_in_window(slab.tiles[tool]), wc.rect_in_window(page.tools_list),
+                                        wc.rect_in_window(page.scroll.verticalScrollBar()))
             if (w.created or w.deleted or out or w.hints > unit * wc.PASS_SLACK
                     or w.most_moved()[0] > wc.MOVES_PER_PASS + (0 if held else 1)):
                 wrong.append((tool, move, unit, out[:3], w.report()))
     assert not wrong, "\n".join(map(str, wrong))
+
+
+def test_a_page_grown_past_its_view_and_back_keeps_its_width_and_shows_no_bar_it_cant_use(page):
+    """The cause of the page painted anew at each press: its scroll bar came and went with the panel, so every tile
+    was laid out 10 px a page narrower, then wider. Its room is kept; with nothing to scroll it draws nothing."""
+    slab, bar = _all_shown(page), page.scroll.verticalScrollBar()
+    slab.open(None)
+    wc.rest(200)
+    width, tile = page.body.width(), slab.tiles["hato"].size()
+    assert bar.maximum() == 0, bar.maximum()                      # (every panel shut: the page fits)
+    ground = bar.grab().toImage()
+    at = {ground.pixel(x, y) for x in range(ground.width()) for y in range(0, ground.height(), 7)}
+    assert len(at) == 1, "the bar is drawn with nothing to scroll"
+    slab.open("hato")
+    wc.rest(200)
+    assert bar.maximum() > 0
+    assert (page.body.width(), slab.tiles["hato"].size()) == (width, tile)
 
 
 def test_tsubasas_tile_opens_nothing_and_lays_nothing_out(page):

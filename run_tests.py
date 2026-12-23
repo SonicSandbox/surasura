@@ -11,6 +11,7 @@ import tempfile
 import textwrap
 import time
 import locale
+import math
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 
@@ -666,10 +667,22 @@ def run_all(project_root, only=None):
 # a test in a changed test file that uses a changed name: a helper, fixture or constant of its file (and whatever of
 # the file's uses one), or a function, method or constant of the app's code that the branch changed. A test file that
 # doesn't parse goes whole.
+# In parts (STRESS-PARTS, 2026-12-23; one run held a slot 43m44s): `--part I/N` runs every Nth of the STRESS_TIMES
+# repeats, from the Ith, and part 1 the tests that run once: each run is a process the whole run starts, with the same
+# tests in it. Split by repeat, never by test: a test keeps the company it has in the whole run, and one slow test
+# (46 s a repeat, 15 min in all) splits too. Beside a part runs the same load; where it has fewer repeats than would run
+# side by side, more load shards stand in for them. The gate is all N parts green on one tree: each green part is
+# written down in debug/stress_parts/<the tree and its picks>/<N>/<I>, and only the last missing one says [PASS].
+# How many parts: from the seconds a repeat took in this copy (debug/stress_times.json, by every green run); a file's
+# kept time says nothing of a few of its tests (up to 39 times off, 2026-12-22), so with none, one part goes first.
 
 STRESS_TIMES = 20
 LOAD_SHARDS = ("1/4", "3/4")             # the load beside --stress-changed: two quarters of the core suite, looped
 STRESS_AT_ONCE = 4                         # the repeats side by side, at most (with the load: 6 processes; an --all: 8)
+MORE_LOAD = ("2/4", "4/4", "1/3")        # beside a part with fewer repeats than run side by side, one for each missing
+PART_S = 300                             # a part fits this (a test ticket's most) even with its repeats one by one
+STRESS_PARTS = os.path.join("debug", "stress_parts")
+STRESS_TIMES_FILE = os.path.join("debug", "stress_times.json")
 
 
 def _suite_of(path):
@@ -891,9 +904,10 @@ def _runs(groups, times):
     return [(label, args, n, times) for n in range(1, times + 1) for label, args in groups]
 
 
-def _repeat(project_root, runs, env, at_once=1):
+def _repeat(project_root, runs, env, at_once=1, took=None):
     """Each of `runs` (`_runs`) in a process of its own, started in order, `at_once` of them side by side. -> (label,
-    "n of times", why + its whole output) of the first red, which ends the others and starts no more; or None."""
+    "n of times", why + its whole output) of the first red, which ends the others and starts no more; or None. `took`:
+    a list that gets each green run's (pytest args, seconds)."""
     parts, todo, lock, reds = _Parts(), iter(runs), threading.Lock(), []
 
     def worker():
@@ -902,13 +916,17 @@ def _repeat(project_root, runs, env, at_once=1):
                 label, args, n, times = next(todo, (None,) * 4)
             if label is None or parts.ended:
                 return
+            started = time.perf_counter()
             why, output = parts.run(project_root, [*args, "-v", "-ra", "-p", "no:cacheprovider"], env)
+            seconds = time.perf_counter() - started
             with lock:
                 if reds:                                     # (ended by another's red: no verdict of its own)
                     return
                 print(f"  {'FAIL' if why else 'PASS'}  {label} run {n}/{times}  {_last_line(output)}", flush=True)
                 if why:
                     reds.append((label, f"{n} of {times}", f"{why}\n{output}"))
+                elif took is not None:
+                    took.append((args, seconds))
             if why:
                 parts.end()
                 return
@@ -928,6 +946,75 @@ def _runs_at_once():
     return max(1, min(STRESS_AT_ONCE, _shard_count(_free_memory_mb(), cpus, _idle_cpus(cpus)) - len(LOAD_SHARDS)))
 
 
+def _part_of(spec, once, timed):
+    """Part `spec` ("I/N") of the runs -> (I, N, its runs). ValueError, saying why, for no such part and for a count
+    that would leave a part empty."""
+    try:
+        i, n = (int(part) for part in spec.split("/"))
+    except ValueError:
+        i, n = 0, 0
+    if not 1 <= i <= n:
+        raise ValueError(f"--part takes I/N with 1 <= I <= N, not {spec!r}")
+    most = timed[0][3] if timed else 1
+    if n > most:
+        raise ValueError(f"of {n} parts some would hold no test: {most} at most here")
+    return i, n, (once if i == 1 else []) + [run for run in timed if run[2] % n == i % n]
+
+
+def _tree_mark(project_root, runs):
+    """What a part's green is good for: the commit and the edits of both halves (the private repo's too, where it is
+    here) and the picked runs, as one hash. None where git names no commit."""
+    import hashlib
+    halves, said = [[]], [repr(runs)]
+    if os.path.isdir(project_root + ".priv.git"):
+        halves.append([f"--git-dir={project_root}.priv.git", f"--work-tree={project_root}"])
+    for half in halves:
+        head = _git_out(project_root, *half, "rev-parse", "HEAD").strip()
+        if not head:
+            return None
+        said += [head, _git_out(project_root, *half, "diff", "--binary", "HEAD")]
+    return hashlib.sha1("\0".join(said).encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def _parts_left(folder, n):
+    """The parts of N with no green run written down in `folder` (this tree's)."""
+    return [i for i in range(1, n + 1) if not os.path.isfile(os.path.join(folder, str(n), str(i)))]
+
+
+def _parts_said(project_root, once, timed):
+    """How many parts to queue, in words, from the seconds this copy's green runs took (`_keep_seconds`)."""
+    kept = _read_times(project_root, (STRESS_TIMES_FILE,))
+
+    def seconds(runs):                                      # (tests with no time yet: as the others, if most have one)
+        nodes = {node for _label, args, _n, _times in runs for node in args}
+        known = [kept[node] for node in nodes if node in kept]
+        return None if 2 * len(known) < len(nodes) else sum(known) / len(known) * len(nodes) if nodes else 0.0
+    first, repeat = seconds(once), seconds(timed)
+    if not timed:
+        return "One ticket holds it: queue it whole."
+    if repeat is None:
+        return "No repeat timed in this copy yet: queue --part 1/10 first; its end says how many parts."
+    times = timed[0][3]
+    for n in range(1, times + 1):
+        if math.ceil(times / n) * repeat + (first or 0) <= PART_S:
+            break
+    if n == 1:
+        return f"A repeat takes {repeat:.0f} s here: one ticket holds it, queue it whole."
+    return (f"A repeat takes {repeat:.0f} s here: queue {n} parts, --part 1/{n} to {n}/{n}."
+            + (" (A repeat is over 5 min by itself: is BASE older than this branch's last green gate, or the branch it "
+               "stands on?)" if repeat > PART_S else ""))
+
+
+def _keep_seconds(project_root, took):
+    """Keep what each picked test cost, evenly over its run's tests, the slowest of these runs."""
+    new = {}
+    for args, seconds in took:
+        for node in args:
+            new[node] = max(new.get(node, 0.0), round(seconds / len(args), 3))
+    if new and os.path.isdir(project_root):
+        _save_times(project_root, [], STRESS_TIMES_FILE, {**_read_times(project_root, (STRESS_TIMES_FILE,)), **new})
+
+
 def run_stress(project_root, times=1):
     """`--stress [N]`: the stress set (tests/stress/), N times. 0 when every run passed."""
     env = os.environ.copy()
@@ -942,10 +1029,11 @@ def run_stress(project_root, times=1):
     return 0
 
 
-def run_stress_changed(project_root, base="origin/3.0-dev", times=STRESS_TIMES, listing=False):
+def run_stress_changed(project_root, base="origin/3.0-dev", times=STRESS_TIMES, listing=False, part=None):
     """`--stress-changed [BASE]`: every test changed since BASE beside two core shards — the ones that wait on time or
     threads `times` times, the others once (see TIMING). 0 when every run passed (a branch that changed no test passes
-    at once, and says so). `listing`: the picks and their counts, nothing run."""
+    at once, and says so). `listing`: the picks, their counts and how many parts to queue, nothing run. `part` ("I/N"):
+    that part's repeats alone; 0 when they passed, [PASS] only once all N have (above); 2 for a part that is none."""
     ids, notes = _changed_tests(project_root, base)
     for note in notes:
         print(f"  ({note})")
@@ -960,15 +1048,39 @@ def run_stress_changed(project_root, base="origin/3.0-dev", times=STRESS_TIMES, 
         print(f"  x{times}  {node}")
     for node in steady:
         print(f"  x1   {node}")
+    once, repeats = _runs(sorted(_groups(steady, " (once)").items()), 1), _runs(sorted(_groups(timed).items()), times)
+    runs = once + repeats
+    counted = part is not None or (listing and os.path.isdir(os.path.join(project_root, STRESS_PARTS)))
+    mark = _tree_mark(project_root, runs) if counted else None
+    folder = os.path.join(project_root, STRESS_PARTS, mark or "none")
     if listing:
+        print(_parts_said(project_root, once, repeats))
+        for n in sorted(int(d) for d in (os.listdir(folder) if os.path.isdir(folder) else ()) if d.isdigit()):
+            left = _parts_left(folder, n)
+            print(f"  {n - len(left)} of {n} parts green on this tree"
+                  + (f"; still to run: {', '.join(map(str, left))} of {n}" if left else ": the stress gate is green"))
         return 0
+    if part is not None:
+        try:
+            i, n, runs = _part_of(part, once, repeats)
+            if mark is None:
+                raise ValueError("git names no commit here, so no part could be counted")
+        except ValueError as e:
+            print(f"\n  Nothing was run: {e}.")
+            return 2
+        green = os.path.join(folder, str(n), str(i))
+        os.makedirs(os.path.dirname(green), exist_ok=True)
+        if os.path.exists(green):                            # (run again: its earlier green says nothing of this one)
+            os.remove(green)
+        print(f"Part {i} of {n}: {len(runs)} of the {len(once) + len(repeats)} runs", flush=True)
     at_once = _runs_at_once()
+    load = LOAD_SHARDS + (MORE_LOAD[:max(0, at_once - len(runs))] if part is not None else ())
     print(f"{at_once} run(s) side by side, beside the load", flush=True)
 
     def start(spec):
         return _popen([sys.executable, os.path.abspath(__file__), "--shard", spec], cwd=project_root,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    loads, stop = {}, threading.Event()
+    loads, stop, took = {}, threading.Event(), []
 
     def keep_loading():                                     # a shard that ends starts again; its result is no verdict
         while not stop.wait(0.5):
@@ -980,11 +1092,10 @@ def run_stress_changed(project_root, base="origin/3.0-dev", times=STRESS_TIMES, 
                         print(f"  (load shard {spec} didn't start again: {e})", flush=True)
     keeper = threading.Thread(target=keep_loading, name="stress-load", daemon=True)
     try:
-        for spec in LOAD_SHARDS:                             # started before the first repeat, ended after the last
+        for spec in load:                                    # started before the first repeat, ended after the last
             loads[spec] = start(spec)
         keeper.start()
-        red = _repeat(project_root, _runs(sorted(_groups(steady, " (once)").items()), 1)
-                      + _runs(sorted(_groups(timed).items()), times), os.environ.copy(), at_once)
+        red = _repeat(project_root, runs, os.environ.copy(), at_once, took)
     finally:
         stop.set()
         if keeper.is_alive():
@@ -994,7 +1105,22 @@ def run_stress_changed(project_root, base="origin/3.0-dev", times=STRESS_TIMES, 
     if red:
         print(f"\n  [FAIL]  {red[0]}, run {red[1]}: {red[2]}")
         return 1
-    print(f"\n  [PASS]  every changed test passed under load: {len(timed)} of them {times} times, {len(steady)} once")
+    _keep_seconds(project_root, took)
+    all_green = f"every changed test passed under load: {len(timed)} of them {times} times, {len(steady)} once"
+    if part is None:
+        print(f"\n  [PASS]  {all_green}")
+        return 0
+    print("\n" + _parts_said(project_root, once, repeats))
+    if _tree_mark(project_root, once + repeats) != mark:
+        print(f"  [FAIL]  part {i} of {n} passed, but the tree changed while it ran: not counted, run it again")
+        return 2
+    with open(green, "w", encoding="utf-8") as f:
+        f.write(time.strftime("%Y-%m-%d %H:%M:%S\n"))
+    left = _parts_left(folder, n)
+    if left:
+        print(f"  [part]  {i} of {n} green. NOT the gate yet; still to run: {', '.join(map(str, left))} of {n}")
+    else:
+        print(f"  [PASS]  the stress gate: all {n} parts green on this tree: {all_green}")
     return 0
 
 
@@ -1690,7 +1816,7 @@ def run_touched_callers(project_root, base="origin/3.0-dev", listing=False):
 
 
 FLAGS = ("--all", "--shard", "--stress", "--stress-changed", "--guards", "--touched-callers", "--list", "--save-times",
-         "--local-only", "--help", "-h")                                                       # main's (a value follows some)
+         "--local-only", "--part", "--help", "-h")                                             # main's (a value follows some)
 
 
 def _value_after(args, flag):
@@ -1713,6 +1839,8 @@ def main():
     `python run_tests.py --stress [N]`  runs the stress set (tests/stress/) N times (1).
     `python run_tests.py --stress-changed [BASE]`  runs every test changed since BASE (origin/3.0-dev) under load (a
         lane's check before READY), by test function: 20 times each one that waits on time or threads, once the rest.
+        With `--part I/N`: that part of its repeats alone, a ticket of 5 minutes at most; the gate is all N parts green
+        on one tree (the last one says [PASS]). `--list` says how many parts to queue, and which are still to run.
     `python run_tests.py --guards`  runs every whole-repo guard test (GUARDS), under the read audit: before every push.
     `python run_tests.py --touched-callers [BASE]`  a lane's touched run: the test files that reach what the branch
         changed since BASE (origin/3.0-dev) and the area's guards, under the read audit (no test reads an ignored file).
@@ -1753,6 +1881,10 @@ def main():
         except RuntimeError as e:
             print(e)
             sys.exit(4)
+    parted = any(a.split("=", 1)[0] == "--part" for a in args)
+    if parted and not any(a.split("=", 1)[0] == "--stress-changed" for a in args):
+        print("run_tests.py: --part goes with --stress-changed: nothing was run.")
+        sys.exit(2)
     if listing and not any(a.split("=", 1)[0] in ("--stress-changed", "--touched-callers", "--guards", "--local-only")
                            for a in args):
         print("run_tests.py: --list goes with --touched-callers, --stress-changed, --guards or --local-only: nothing was "
@@ -1760,7 +1892,9 @@ def main():
         print(textwrap.dedent("    " + main.__doc__.strip()))
         sys.exit(2)                    # (alone, or with --all / --shard, it started the whole core run: train 53's keeper)
     for flag, run in (("--stress-changed", lambda v: run_stress_changed(project_root, v or "origin/3.0-dev",
-                                                                         listing=listing)),
+                                                                         listing=listing,
+                                                                         part=(_value_after(args, "--part") or "")
+                                                                         if parted else None)),
                       ("--touched-callers", lambda v: run_touched_callers(project_root, v or "origin/3.0-dev",
                                                                           listing=listing)),
                       ("--guards", lambda v: run_guards(project_root, listing=listing)),

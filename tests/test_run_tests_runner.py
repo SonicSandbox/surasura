@@ -1346,6 +1346,181 @@ def test_stress_changed_list_prints_the_counts_and_runs_nothing(tmp_path, monkey
     assert "x20  tests/test_mix.py::test_a_sleep_of_its_own" in capsys.readouterr().out
 
 
+# --- --stress-changed --part I/N: the same repeats, queued in short parts (STRESS-PARTS, 2026-12-23) ------------------ #
+# One run held a test slot 43m44s: 104 tests, 2m15s a repeat, 20 repeats. A part runs some of the 20 repeats, each of
+# them exactly the process the whole run starts (the same tests together), beside the same load.
+ONCE = "tests/test_words.py::test_counts_words"
+TIMED = ["tests/test_a.py::test_one", "modules/junban/tests/test_c.py::test_two"]
+
+
+@pytest.fixture
+def parts_tree(tmp_path, monkeypatch):
+    """A checkout of three picked tests (one runs once), git and the processes faked. `tree.state` is what is checked
+    out, `tree.runs` the pytest runs, `tree.loads` the load shards started."""
+    tree = type("Tree", (), {})()
+    tree.root, tree.state, tree.at_once, tree.loads = str(tmp_path), "head-1", 1, []
+    monkeypatch.setattr(run_tests, "_changed_tests", lambda root, base: ([ONCE, *TIMED], []))
+    monkeypatch.setattr(run_tests, "_timing_tests", lambda root, ids: ([i for i in ids if i != ONCE],
+                                                                      [i for i in ids if i == ONCE]))
+    monkeypatch.setattr(run_tests, "_git_out", lambda root, *args: tree.state)
+    monkeypatch.setattr(run_tests, "_runs_at_once", lambda: tree.at_once)
+    monkeypatch.setattr(run_tests, "_end_tree", lambda proc: None)
+
+    def load(cmd, **kwargs):
+        tree.loads.append(cmd[-1])
+        return type("P", (), {"poll": lambda self: None})()
+    monkeypatch.setattr(run_tests.subprocess, "Popen", load)
+    tree.runs = _fake_parts(monkeypatch)
+    tree.part = lambda spec, **k: run_tests.run_stress_changed(tree.root, "base", part=spec, **k)
+    return tree
+
+
+def _ran(runs):
+    return sorted(tuple(_tests_of(args)) for args, _env in runs)
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 7, 10, 19, 20])
+def test_the_parts_together_start_exactly_the_runs_of_the_whole(parts_tree, count):
+    """Nothing dropped, nothing twice: the processes of all parts are the whole run's, the same tests in each."""
+    assert run_tests.run_stress_changed(parts_tree.root, "base") == 0
+    whole = _ran(parts_tree.runs)
+    assert len(whole) == 41, "20 repeats of two suites, the test that waits on nothing once"
+    del parts_tree.runs[:]
+    sizes = []
+    for i in range(1, count + 1):
+        before = len(parts_tree.runs)
+        assert parts_tree.part(f"{i}/{count}") == 0
+        sizes.append(len(parts_tree.runs) - before)
+    assert _ran(parts_tree.runs) == whole
+    assert min(sizes) > 0 and max(sizes) - min(sizes) <= 3, "even parts: a repeat (two suites) and the once-run apart"
+
+
+@pytest.mark.parametrize("at_once, loads", [(1, ["1/4", "3/4"]), (4, ["1/4", "2/4", "3/4", "4/4"])])
+def test_a_part_with_fewer_repeats_than_run_at_once_gets_more_load_in_their_place(parts_tree, at_once, loads):
+    """A repeat of the whole run has up to three others beside it; in a part of two, load shards stand in for them."""
+    parts_tree.at_once = at_once
+    assert parts_tree.part("20/20") == 0
+    assert len(parts_tree.runs) == 2 and sorted(parts_tree.loads) == loads
+
+
+def test_the_gate_passes_only_with_the_last_missing_part(parts_tree, capsys):
+    for spec, missing in (("1/3", "2, 3"), ("3/3", "2")):
+        assert parts_tree.part(spec) == 0
+        out = capsys.readouterr().out
+        assert "[PASS]" not in out and "NOT the gate yet" in out and f"still to run: {missing} of 3" in out
+    assert parts_tree.part("2/3") == 0
+    assert "[PASS]  the stress gate: all 3 parts green" in capsys.readouterr().out
+
+
+def test_parts_of_another_count_or_another_head_never_fill_the_gate(parts_tree, capsys):
+    assert parts_tree.part("1/2") == 0
+    assert parts_tree.part("2/3") == 0
+    parts_tree.state = "head-2"
+    assert parts_tree.part("2/2") == 0
+    out = capsys.readouterr().out
+    assert "[PASS]" not in out and "still to run: 1 of 2" in out
+
+
+def test_a_red_part_is_no_green_one_and_takes_back_its_earlier_green(parts_tree, monkeypatch, capsys):
+    assert parts_tree.part("1/2") == 0
+    _fake_parts(monkeypatch, lambda args: "exit code 1")
+    assert parts_tree.part("1/2") == 1
+    assert "[FAIL]" in capsys.readouterr().out
+    _fake_parts(monkeypatch)
+    assert parts_tree.part("2/2") == 0
+    out = capsys.readouterr().out
+    assert "[PASS]" not in out and "still to run: 1 of 2" in out
+
+
+def test_a_tree_changed_while_its_part_ran_is_not_counted(parts_tree, monkeypatch, capsys):
+    def edit(args):
+        parts_tree.state = "edited"
+        return ""
+    _fake_parts(monkeypatch, edit)
+    assert parts_tree.part("1/1") == 2
+    out = capsys.readouterr().out
+    assert "changed while" in out and "[PASS]" not in out
+
+
+def test_a_tree_git_cant_name_runs_no_part(parts_tree):
+    """Without a head the parts of two different trees would count as one gate."""
+    parts_tree.state = ""
+    assert parts_tree.part("1/2") == 2 and parts_tree.runs == [] and parts_tree.loads == []
+
+
+@pytest.mark.parametrize("spec", ["0/3", "4/3", "1/0", "x/3", "3", "", "1/21"])
+def test_a_part_that_is_none_runs_nothing_and_fails(parts_tree, spec, capsys):
+    assert parts_tree.part(spec) == 2
+    assert parts_tree.runs == [] and "[PASS]" not in capsys.readouterr().out
+
+
+def test_parts_that_would_hold_no_test_are_refused_not_passed(parts_tree, monkeypatch, capsys):
+    """Only tests that run once: one part holds them all, and a second would pass with nothing in it."""
+    monkeypatch.setattr(run_tests, "_timing_tests", lambda root, ids: ([], list(ids)))
+    for spec in ("1/2", "2/2"):
+        assert parts_tree.part(spec) == 2
+        assert "would hold no test" in capsys.readouterr().out
+    assert parts_tree.runs == []
+    assert parts_tree.part("1/1") == 0 and len(parts_tree.runs) == 2
+
+
+def _timed_copy(tree, seconds):
+    """This copy has timed its picked tests: `seconds` a repeat, evenly."""
+    os.makedirs(os.path.join(tree.root, "debug"), exist_ok=True)
+    with open(os.path.join(tree.root, run_tests.STRESS_TIMES_FILE), "w", encoding="utf-8") as f:
+        json.dump({ONCE: 1.0, **{n: seconds / len(TIMED) for n in TIMED}}, f)
+
+
+@pytest.mark.parametrize("seconds, says", [(3, "one ticket"), (46, "4 parts"), (142, "10 parts"), (400, "20 parts")])
+def test_list_says_how_many_parts_to_queue_from_the_time_of_a_repeat(parts_tree, capsys, seconds, says):
+    """The runs of 2026-12-22: 46 s a repeat (15 min in all), 142 s (43 min). The kept file times can't say it: they
+    were up to 39 times off for a few picked tests, so only a repeat's own time counts."""
+    _timed_copy(parts_tree, seconds)
+    assert run_tests.run_stress_changed(parts_tree.root, "base", listing=True) == 0
+    out = capsys.readouterr().out
+    assert says in out and parts_tree.runs == []
+    assert ("over 5 min by itself" in out) == (seconds == 400)
+
+
+def test_with_no_time_yet_one_part_goes_first_and_times_the_rest(parts_tree, monkeypatch, capsys):
+    assert run_tests.run_stress_changed(parts_tree.root, "base", listing=True) == 0
+    assert "--part 1/10 first" in capsys.readouterr().out
+    clock = [0.0]
+    monkeypatch.setattr(run_tests.time, "perf_counter", lambda: clock[0])
+
+    def slow(args):
+        clock[0] += 71                                        # two suites a repeat: 142 s
+        return ""
+    _fake_parts(monkeypatch, slow)
+    assert parts_tree.part("1/10") == 0
+    assert "10 parts" in capsys.readouterr().out
+    assert run_tests.run_stress_changed(parts_tree.root, "base", listing=True) == 0
+    out = capsys.readouterr().out
+    assert "10 parts" in out and "still to run: 2, 3, 4, 5, 6, 7, 8, 9, 10 of 10" in out
+
+
+@pytest.mark.parametrize("argv, part", [(["--stress-changed", "--part", "2/3"], "2/3"),
+                                        (["--stress-changed", "origin/2.x-dev", "--part=2/3"], "2/3"),
+                                        (["--stress-changed", "--part"], ""), (["--stress-changed"], None)])
+def test_main_hands_the_part_on(monkeypatch, argv, part):
+    """`--part` with no value is a part that is none, never the whole run."""
+    seen = []
+    monkeypatch.setattr(run_tests, "run_stress_changed", lambda root, b, **k: seen.append((b, k["part"])) or 0)
+    monkeypatch.setattr(sys, "argv", ["run_tests.py", *argv])
+    with pytest.raises(SystemExit):
+        run_tests.main()
+    assert seen == [("origin/2.x-dev" if "origin/2.x-dev" in argv else "origin/3.0-dev", part)]
+
+
+@pytest.mark.parametrize("argv", [["--part", "1/2"], ["--all", "--part=1/2"], ["--guards", "--part", "1/2"]])
+def test_part_without_stress_changed_runs_nothing_and_fails(monkeypatch, capsys, argv):
+    _no_run(monkeypatch)
+    monkeypatch.setattr(sys, "argv", ["run_tests.py", *argv])
+    with pytest.raises(SystemExit) as exit_info:
+        run_tests.main()
+    assert exit_info.value.code == 2 and "--part goes with --stress-changed" in capsys.readouterr().out
+
+
 # --- --touched-callers: a lane's touched run is the callers of what it changed (Minato-TS, 2026-11-20) -------------- #
 # Kura-SO's touched run took 25m35s over all 29 test_library_store_*.py; 6 reached the change. The picks are the test
 # files that name a changed definition (the branch's own test files whole), a changed conftest's folder, a changed

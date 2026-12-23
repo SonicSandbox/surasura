@@ -4,6 +4,8 @@ row leaves as its test comes (`@work_counts.counts`), none is added. A new scree
 
 `OLD_TK`: the 2.x windows (`app_entry.py dashboard`; the 3.0 window opens none of them): never counted, they go with
 2.x. A Tk window that isn't here fails: a new window is a Qt one.
+
+`NEVER`: what the scan names that no press opens, each with why.
 """
 
 PENDING = {
@@ -86,9 +88,12 @@ PENDING = {
     "tools › card_order": "open press",
     "tools › hato": "open press",
     "tools › piyo": "open press",
-    "tools › tsubasa": "open press",
     "tools › ukai": "open press",
     "tools › youtube": "open press",
+}
+
+NEVER = {
+    "tools › tsubasa": "its tile opens nothing: it ships inside Surasura with nothing to set (`settings_tools.NO_PANEL`)",
 }
 
 OLD_TK = (

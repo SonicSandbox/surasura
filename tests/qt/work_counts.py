@@ -132,6 +132,10 @@ _ASKS = ("SELECT", "WITH", "VALUES")
 _CHANGES = ("INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "DROP", "ALTER")
 # Reads that are a safety's, never a press's waste: by the app function that makes them.
 SAFETY = {"app/path_utils.py backup_to_trash": "a dated copy of the learner's file, checked against it byte for byte"}
+# `twice=` for a press the store answers: each worker's own handle asks the store what it is before it trusts it.
+HANDLE = {"SELECT value FROM meta WHERE key = 'migrated_at'": "the store is ready: asked at each handle's open",
+          "SELECT key, value FROM meta": "the store's epoch and version: read afresh by each handle",
+          "SELECT name FROM sqlite_master": "the store's indexes: looked for at each handle's open"}
 _WRITING = re.compile(r"\)\s*(INSERT|UPDATE|DELETE|REPLACE)\b", re.I)      # (a WITH that ends in a write)
 _LIVE = []                                   # the measures counting now
 
@@ -290,7 +294,8 @@ def _rolls():
 
 def saw(screen, *moves):
     """A measure made outside Qt (the journey page's, in its browser) says what it opened, pressed or scrolled."""
-    _SEEN.append(Saw({screen}, {screen} if "open" in moves else set(), {screen} if "scroll" in moves else set(), set()))
+    pressed, opened, scrolled = ({screen} if m in moves else set() for m in ("press", "open", "scroll"))
+    _SEEN.append(Saw(pressed, opened, scrolled, set()))
 
 
 def counts(screen, *moves, still=None):

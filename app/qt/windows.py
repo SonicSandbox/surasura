@@ -41,7 +41,7 @@ import weakref
 from collections import namedtuple
 
 from PyQt6.QtCore import QEvent, QObject, QSize, QStandardPaths, QTimer, QUrl, Qt, pyqtSignal
-from PyQt6.QtGui import QDesktopServices, QGuiApplication, QPainter, QPalette
+from PyQt6.QtGui import QDesktopServices, QGuiApplication
 from PyQt6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QHBoxLayout, QLabel, QPushButton,
                              QScrollArea, QSizePolicy, QStyle, QVBoxLayout, QWidget)
 
@@ -129,20 +129,6 @@ def content_folder():
     (`_internal`, `data`, `User Files`)."""
     path = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.MoviesLocation)
     return os.path.normpath(path if path and os.path.isdir(path) else os.path.expanduser("~"))
-
-
-class _Ground(QWidget):
-    """A scrolled window's content, opaque: it paints the window's own ground, so a notch moves what is on screen and
-    paints only the strip it uncovers (as Settings' `_Body`; see-through, the whole window was painted each notch)."""
-
-    def __init__(self):
-        super().__init__()
-        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
-
-    def paintEvent(self, event):
-        p = QPainter(self)
-        p.fillRect(event.rect(), self.window().palette().color(QPalette.ColorRole.Window))
-        p.end()
 
 
 class _FitScroll(QScrollArea):
@@ -241,9 +227,9 @@ class SecondaryWindow(QWidget):
         if scroll:
             self.body_scroll = _FitScroll(self)
             self._wheel = WheelGuard(self.body_scroll)
-            inner = _Ground()
-            inner.setObjectName("secondarybody")
-            inner.setAutoFillBackground(False)
+            inner = QWidget()
+            inner.setObjectName("secondarybody")          # (solid, the window's own ground, as `setWidget` makes it: a
+            # notch paints the strip it uncovers. A stylesheet rule with a see-through ground here takes that away)
             # (always the viewport's width: never held wider than the window and cut at the right — a window with an
             # explicit least width squeezes its rows into it, as an unscrolled body did)
             inner.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)

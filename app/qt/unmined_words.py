@@ -270,8 +270,12 @@ class UnminedWindow(windows.SecondaryWindow):
         rest = len(entries) - len(order)
         self.more.setText(strings.UNMINED_MORE.format(n=rest) if rest > 0 else "")
         self.more.setVisible(rest > 0)
+        for layout in (column, self.body):                # (Qt lays out every ancestor at each widget shown: once, after)
+            layout.setEnabled(False)
         for line in made:
             line.show()
+        for layout in (column, self.body):
+            layout.setEnabled(True)
         if made:
             self._enable(made)
         for a, b in zip(order, order[1:]):

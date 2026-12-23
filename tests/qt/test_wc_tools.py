@@ -8,15 +8,15 @@ pytest.importorskip("PyQt6")
 from PyQt6.QtCore import QRect
 
 from tests.qt import work_counts as wc
-from tests.qt.test_settings_page import ALL_ON, make_page
-from tests.qt.test_settings_tools import _tools
+from tests.qt.test_settings_page import ALL_ON, EVERYTHING, make_page
+from tests.qt.test_settings_tools import _tools, _ukai
 from tests.qt.test_wc_settings import _click, _wheel
 
 
 @pytest.fixture(scope="module")
 def page(qapp, tmp_path_factory):
     with wc.module_env(tmp_path_factory, "tools"):
-        p, store = make_page(ALL_ON, "ja")
+        p, store = make_page(ALL_ON, "ja", found=EVERYTHING | {"ukai_on"})
         wc.kept(p)
         p.store_ = store
         yield p
@@ -32,10 +32,19 @@ def _home(page, monkeypatch):
     wc.settle()
 
 
+def _all_shown(page):
+    """Tools with every tile in, Ukai's live read landed."""
+    slab = _tools(page)
+    wc.rest(300)
+    _ukai(page, (None, 0))
+    wc.rest()
+    assert all(slab.shelf[tool].shows for tool in slab.panels), {t: slab.shelf[t].shows for t in slab.panels}
+    return slab
+
+
 @wc.counts("app/qt/settings_tools.py:ToolsSlab", "open", "scroll")
 def test_tools_shown_again_makes_nothing_and_a_notch_paints_the_strip_it_uncovers(page):
-    _tools(page)
-    wc.rest(300)
+    slab = _all_shown(page)
     page.set_side("settings")
     wc.rest()
     with wc.measure(page) as w:
@@ -43,7 +52,7 @@ def test_tools_shown_again_makes_nothing_and_a_notch_paints_the_strip_it_uncover
         wc.rest()
     print("TOPEN", w.report())
     assert w.created == 0 and w.deleted == 0, w.report()
-    page.slabs["tools"].open("ukai")
+    slab.open("ukai")
     wc.rest(300)
     vp, bar = page.scroll.viewport(), page.scroll.verticalScrollBar()
     bar.setValue(0)
@@ -67,8 +76,7 @@ def test_tools_shown_again_makes_nothing_and_a_notch_paints_the_strip_it_uncover
 @wc.counts("tools › ai_voice", "open", "press")
 @wc.counts("tools › youtube", "open", "press")
 def test_each_tools_panel_opens_and_shuts_in_one_pass_making_nothing_and_painting_nothing_above_its_tile(page):
-    slab = _tools(page)
-    wc.rest(300)
+    slab = _all_shown(page)
     wrong = []
     for tool, panel in slab.panels.items():
         if tool == "tsubasa":                                     # (nothing to set: its tile opens nothing, below)
@@ -86,8 +94,9 @@ def test_each_tools_panel_opens_and_shuts_in_one_pass_making_nothing_and_paintin
                 wc.rest(200)
             assert panel.isHidden() == (move == "shut"), (tool, w.report())
             held = page.scroll.verticalScrollBar().value() == before      # (a page that glided moved what it shows)
-            above = w.paints_outside_rect(QRect(0, top, page.width(), page.height()),
-                                          wc.rect_in_window(page.scroll.verticalScrollBar())) if held else []
+            above = w.paints_outside_rect(QRect(0, top, page.width(), page.height()),    # (the list marks its line)
+                                          wc.rect_in_window(page.scroll.verticalScrollBar()),
+                                          wc.rect_in_window(page.tools_list)) if held else []
             print("TPANEL", tool, move, held, unit, above[:3], w.report()[:330])
             if (w.created or w.deleted or above or w.hints > unit * wc.PASS_SLACK
                     or w.most_moved()[0] > wc.MOVES_PER_PASS + (0 if held else 1)):
@@ -96,8 +105,7 @@ def test_each_tools_panel_opens_and_shuts_in_one_pass_making_nothing_and_paintin
 
 
 def test_tsubasas_tile_opens_nothing_and_lays_nothing_out(page):
-    slab = _tools(page)
-    wc.rest(300)
+    slab = _all_shown(page)
     page.scroll.ensureWidgetVisible(slab.tiles["tsubasa"], 0, 150)
     wc.pointer_away(page.scroll)
     with wc.measure(page) as w:

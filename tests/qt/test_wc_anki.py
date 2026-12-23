@@ -59,12 +59,11 @@ def test_the_anki_window_opens_asking_anki_each_thing_once_and_opened_again_make
     _choose(main, decks=DECKS)
     with wc.measure() as w:
         win = _open(main)
-    print("OPEN", w.report(), win.deck_paints, win.add_paints, win.field_paints)
-    assert win.deck_list.count() == len(DECKS)
-    asked = len(anki.calls) if hasattr(anki, "calls") else None
+    assert win.deck_list.count() == len(DECKS) and w.asked.counts["request"], w.report()
+    # (each list drawn as it opens, then once more with what Anki said)
+    assert max(win.deck_paints, win.add_paints, win.field_paints) <= 2, w.report()
     with wc.measure(win) as again:
         assert windows.show(main, QAW.NAME, QAW.AnkiWindow) is win
-    print("AGAIN", again.report(), asked)
     assert again.created == 0 and again.painted == 0 and not again.asked.counts, again.report()
 
 
@@ -77,8 +76,9 @@ def test_check_again_that_finds_the_same_paints_ankis_state_alone(main, anki):
         QTest.mouseClick(win.btn_recheck, Qt.MouseButton.LeftButton)
         assert wait_until(lambda: not win._probing)
         wc.rest()
-    print("RECHECK", w.report(), w.paints_outside(win.state, win.btn_recheck)[:12])
-    assert w.created == 0, w.report()
+    line = wc.rect_in_window(win.state).united(wc.rect_in_window(win.btn_recheck))
+    assert w.asked.counts["request"] and w.created == 0 and w.deleted == 0, w.report()
+    assert w.paints_outside_rect(line) == [], (line, w.paints_outside_rect(line), w.report())
 
 
 @wc.counts("app/qt/anki_window.py:AnkiWindow", "press")
@@ -86,14 +86,14 @@ def test_a_deck_taken_out_makes_no_other_row_again(main, anki):
     _choose(main, decks=DECKS)
     win = _open(main)
     wc.rest()
-    made = win.deck_paints
-    button = win.deck_list.itemWidget(win.deck_list.item(1)).findChild(QToolButton)
+    rows = [win.deck_list.itemWidget(win.deck_list.item(i)) for i in range(len(DECKS))]
+    button = rows[1].findChild(QToolButton)
     with wc.measure(win) as w:
         QTest.mouseClick(button, Qt.MouseButton.LeftButton)
         assert wait_until(lambda: win._scope_press is None)
         wc.rest()
-    print("REMOVE", w.report(), win.deck_paints - made)
-    assert win.deck_list.count() == len(DECKS) - 1
+    left = [win.deck_list.itemWidget(win.deck_list.item(i)) for i in range(win.deck_list.count())]
+    assert left == rows[:1] + rows[2:] and w.created == 0, w.report()
 
 
 @wc.counts("app/qt/anki_window.py:AnkiWindow", "scroll")
@@ -130,11 +130,10 @@ def test_the_words_window_opens_reading_each_thing_once_and_opened_again_makes_n
     with wc.measure() as w:
         words = _words(win)
         wc.rest()
-    print("UOPEN", w.report())
     assert len(words.lines) == len(MADE)
+    assert w.most_moved()[0] <= 2 * wc.MOVES_PER_PASS, w.report()     # (its opening, then its lines: never a pass a line)
     with wc.measure(words) as again:
         assert unmined_words.open_window(win) is words
-    print("UAGAIN", again.report())
     assert again.created == 0 and again.painted == 0, again.report()
 
 
@@ -145,11 +144,10 @@ def test_allow_again_takes_one_line_out_and_makes_no_other_again(real):
     wc.rest()
     reads, kept = words.reads, dict(words.lines)
     gone = words.order[2]
-    with wc.measure(words) as w:
+    with wc.measure(words, twice=wc.HANDLE) as w:
         words.lines[gone].allow.click()
         assert wait_until(lambda: not win.moves.tickets and not words._reading and words.reads > reads, 10)
         wc.rest()
-    print("UALLOW", w.report(), words.reads - reads)
     assert gone not in words.lines and all(words.lines[k] is kept[k] for k in words.order), w.report()
     assert words.reads == reads + 1, w.report()
 

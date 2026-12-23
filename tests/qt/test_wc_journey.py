@@ -49,7 +49,6 @@ window.__counted = async () => {
     let n = r.target.nodeType === 1 ? r.target : r.target.parentNode;
     while (n && !(n.dataset && n.dataset.r)) n = n.parentNode;
     const at = n ? n.dataset.r : "page";
-    if (at === "tip") continue;
     out[at] = (out[at] || 0) + (r.type === "childList" ? r.addedNodes.length + r.removedNodes.length : 1);
   }
   return { nodes: out, asked: [...window.__ASKED] };
@@ -76,22 +75,23 @@ def test_the_journey_page_opens_presses_and_scrolls_redrawing_and_asking_only_wh
     assert e.open(url, seconds=60), e.errors()
     assert e.open_wait("window.__ASKED.length >= 2"), "the page never asked Surasura for its state"
     asked = e.evaluate("(async () => { await new Promise((r) => setTimeout(r, 300)); return [...window.__ASKED]; })()")
-    print("JOPEN", asked)
     _once(asked)
     assert sorted(json.loads(a)[0] for a in asked) == ["hello", "state"], asked
     wc.saw("templates/journey/page.html", "open")
 
-    e.evaluate("(async () => { const J = window.__J; await J.loadEp(J.S.ep); window.__watch(); J.step(1); })()")
+    word = "document.querySelector('[data-r=\"acts\"]').dataset.w"
+    e.evaluate("(async () => { const J = window.__J; await J.loadEp(J.S.ep); })()")
+    before = e.evaluate(word)
+    e.evaluate("(async () => { window.__watch(); window.__J.step(1); })()")
     down = e.evaluate("window.__counted()")
-    print("JDOWN", down)
+    assert e.evaluate(word) != before and down["nodes"].get("word"), (before, down)      # (it did step)
     assert set(down["nodes"]) <= {"word", "meaning", "more", "desk", "rail-words"}, down
     assert down["nodes"].get("rail-words", 0) <= 2, down       # the row left and the row reached, never the list
     _once(down["asked"])
     e.evaluate("(async () => { window.__watch(); document.querySelector('[data-act=\"known\"]').click(); })()")
     known = e.evaluate("window.__counted()")
-    print("JKNOWN", known)
     assert [json.loads(a)[0] for a in known["asked"]].count("words/mark") == 1, known
-    assert known["nodes"].get("rail-words", 0) <= 4, known
+    assert 0 < known["nodes"].get("rail-words", 0) <= 4, known
     _once(known["asked"])
     wc.saw("templates/journey/page.html", "press")
 
@@ -99,12 +99,15 @@ def test_the_journey_page_opens_presses_and_scrolls_redrawing_and_asking_only_wh
     box = e.evaluate("""(() => { const all = [...document.querySelectorAll('*')].filter((n) =>
       n.scrollHeight > n.clientHeight + 10 && /auto|scroll/.test(getComputedStyle(n).overflowY) && n.clientHeight > 60);
       const n = all.sort((a, b) => b.clientWidth - a.clientWidth)[0]; window.__box = n; if (!n) return null;
-      const r = n.getBoundingClientRect(); window.__watch(); return [r.x + r.width / 2, r.y + r.height / 2, n.scrollTop]; })()""")
+      const r = n.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2, n.scrollTop]; })()""")
     assert box, "nothing on the page scrolls at 300 px"
+    # (the first real input gives the page the focus, and a page come back to asks Surasura for its state: not the notch's)
+    e.call("Input.dispatchMouseEvent", type="mouseMoved", x=box[0], y=box[1])
+    e.evaluate("window.__counted()")
+    e.evaluate("window.__watch()")
     e.call("Input.dispatchMouseEvent", type="mouseWheel", x=box[0], y=box[1], deltaX=0, deltaY=120)
     assert e.open_wait(f"window.__box.scrollTop > {box[2]}"), "the wheel turned nothing"
     turned = e.evaluate("window.__counted()")
-    print("JSCROLL", turned)
     assert turned == {"nodes": {}, "asked": []}, turned
     wc.saw("templates/journey/page.html", "scroll")
     assert not e.errors(), e.errors()

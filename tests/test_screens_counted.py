@@ -12,13 +12,13 @@ import pytest
 
 from tests import screen_sites
 from tests.screen_sites import moves_of
-from tests.screens_pending import OLD_TK, PENDING
+from tests.screens_pending import NEVER, OLD_TK, PENDING
 
 HOW = ('add its test in tests/qt/test_wc_<name>.py: @work_counts.counts("{screen}", {moves}) over a '
        'work_counts.measure(…) (still="why" when nothing in it scrolls); tests/screens_pending.py is frozen')
 
 
-def problems(found, counted, wrong=(), pending=PENDING, old=OLD_TK):
+def problems(found, counted, wrong=(), pending=PENDING, old=(*OLD_TK, *NEVER)):
     """What the tree breaks, in plain words (empty: every screen has its counts, or its row)."""
     out = list(wrong)
     for screen in sorted(found - set(old)):

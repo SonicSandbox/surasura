@@ -24,6 +24,9 @@ from tests.qt.test_wizard import FakeMiner, make, miner_look, rest   # noqa: F40
 from tests.test_anki_window import FakeAnki
 
 
+PASSES = {"order": 2}             # how often a page is drawn as it shows: Card order again as its new cards are counted
+
+
 def _landed(wiz):
     assert wait_until(lambda: not wiz._anki_looking and not wiz._start_reading, 10)
     wc.rest(200)
@@ -64,9 +67,10 @@ def test_each_setup_page_opens_once_a_press_stays_in_it_and_a_notch_paints_the_s
         with wc.measure(shell) as w:
             wiz._go(at)
             _landed(wiz)
-        print("WOPEN", page_id, w.report()[:330])
-        if w.created or w.deleted or w.share > 2.5:
-            wrong.append((page_id, "open", w.report()))
+        drawn = sum(p.area for p in w.paints if p.widget is page) / (page.width() * page.height())
+        print("WOPEN", page_id, drawn, w.report()[:330])
+        if w.created or w.deleted or drawn > PASSES.get(page_id, 1) + .1:
+            wrong.append((page_id, "open", drawn, w.report()))
         press = _presses(wiz)[page_id]
         area = wiz.stack.currentWidget()
         if press is None or not press.isVisible():
@@ -109,9 +113,11 @@ def test_each_setup_page_asks_the_real_library_and_anki_each_thing_once(real, mo
     monkeypatch.setattr("urllib.request.urlopen",
                         FakeAnki([{"word": w, "deck": "冒険"} for w in WORDS], decks=["準備"]))
     _store, win, _writer = real("ja")
+    win.looks.idle(10)                                                # (the main window's own first looks are in)
+    wc.quiet(win)
     wrong = []
     try:
-        with wc.measure(win):
+        with wc.measure(win, twice=wc.HANDLE):
             wiz = first_run.open_again(win, miner=FakeMiner(miner_look("ready", "3.9")))
             _landed(wiz)
     except AssertionError as e:
@@ -120,10 +126,9 @@ def test_each_setup_page_asks_the_real_library_and_anki_each_thing_once(real, mo
     wiz._start_offered = True
     for page_id, page in wiz.by_id.items():
         try:
-            with wc.measure(win) as w:
+            with wc.measure(win, twice=wc.HANDLE):
                 wiz._go(wiz.pages.index(page))
                 _landed(wiz)
-            print("WREAL", page_id, dict(w.asked.counts))
         except AssertionError as e:
             wrong.append((page_id, str(e)))
     assert not wrong, "\n\n".join(f"{a}: {b}" for a, b in wrong)

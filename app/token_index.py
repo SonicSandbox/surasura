@@ -2670,6 +2670,16 @@ class Store:
                 return True                 # can't tell: the reconcile looks
         return False
 
+    def unread_files(self, files, kept=None, forgotten=None, aside=None, **_more):
+        """How many listed files a reconcile would tokenize (new or changed): stat only, as `needs_reconcile`."""
+        rows = {r[0]: (r[1], r[2], r[3]) for r in self.conn.execute(f"SELECT path, mtime, size, {_STATE} FROM files")}
+        counted, put, held, _gone = self._listed(files, kept, {key: row[2] for key, row in rows.items()}, forgotten,
+                                                 aside)
+        listed = {**counted, **put, **held}
+        signatures = _signatures(listed.values())
+        return sum(1 for key, path in listed.items() if signatures[path] is not None
+                   and (key not in rows or rows[key][:2] != signatures[path]))
+
     # -- reconcile (delta, one transaction) ---------------------------------- #
     def _apply(self, cur, counts, table="aggregate"):
         cur.executemany(

@@ -79,6 +79,15 @@ def _store_write(write, wait):
                 from None
 
 
+def _read_new(lang, loaded):
+    """CLOSED-1: the drop's words read now, with no window open (`indexer.wake`); never fails the verb."""
+    try:
+        from app import indexer
+        indexer.wake(lang, loaded)
+    except Exception:
+        contract.log.exception("The new file isn't read yet; the next open does")
+
+
 def _kick(loaded):
     """Start Connect if it should run (P2.1 row 2.1.5); never fails the verb."""
     try:
@@ -291,6 +300,7 @@ def register_record(record, lang, *, backfill=False, wait=0.0, loaded=None):
                     out["tier"], out["position"] = store.place_of(done.file_id)
             from app.connect import inbox
             work = inbox.pending(store)
+    _read_new(lang, loaded)
     if work:
         _kick(loaded)       # also on a retry: a crash after the commit never leaves the drop unread
     return out

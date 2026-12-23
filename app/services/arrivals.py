@@ -463,8 +463,7 @@ class ArrivalsWorker:
                 for rid in lost:
                     entry = self._pending[rid]
                     if cancelled and not attempt.stuck:
-                        if rid not in dropped:
-                            retry.append(rid)       # (its try isn't counted: the pause ended it)
+                        retry.append(rid)           # (its try isn't counted; a dropped one is answered below)
                         continue
                     again = returncode == 0 or (rid in self._pressed and message is None)   # (a press: after a crash)
                     if again and entry[2] < 1:

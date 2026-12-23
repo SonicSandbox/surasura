@@ -2125,6 +2125,35 @@ def test_a_file_asked_while_the_old_worker_still_ends_is_the_next_workers(how):
         registry.quit(timeout=30)
 
 
+@pytest.mark.parametrize("how", ["pause", "stop"])
+def test_a_file_that_waits_its_turn_is_kept_by_a_pause_and_dropped_by_a_stop(monkeypatch, how):
+    """Never sent to the worker: held for its turn on a small PC as the circle is clicked. The pause keeps it for the
+    resume; the *Stop* answers it and starts no worker for it."""
+    from app.services import gentle
+    turn = ["Connect: making cards"]
+    monkeypatch.setattr(gentle, "hold", lambda kind: turn[0] if turn else None)
+    registry, client, pause, resume, stop = _circle("zh")
+    got = queue.Queue()
+    try:
+        client.estimate(SHOW["zh"][0], callback=got.put, pressed=True)      # (a press: the worker is up)
+        assert "error" not in got.get(timeout=30)
+        client.estimate(SHOW["zh"][1], callback=got.put)
+        time.sleep(0.5)
+        assert got.empty()
+        (pause if how == "pause" else stop)()
+        if how == "stop":
+            assert "stopped" in got.get(timeout=10)["error"]
+            assert _ended(client, registry) and registry.live() == ()
+        else:
+            assert _until(lambda: [j.reason for j in registry.live()] == ["paused"], 30)
+            turn.clear()
+            resume()
+            assert got.get(timeout=30)["path"] == SHOW["zh"][1]
+    finally:
+        client.stop()
+        registry.quit(timeout=30)
+
+
 def test_pausing_again_and_again_before_an_answer_never_gives_a_file_up(monkeypatch):
     """A worker paused before it answered anything isn't one that fails: three pauses on the same file, more than the
     client's own tries, and the file is still counted."""

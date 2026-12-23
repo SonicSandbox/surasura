@@ -377,6 +377,9 @@ $("lname").textContent = (LANG === "zh" ? "中文" : "日本語") + " · Journey
 /* One table, the app's keys (J-SET-TABLE § 2, the same as J-DATA's): the existing `logic.context.max_contexts` (All is
    stored as 0), `source_display` and `theme` (the journey's look: Night · Light), and the new journey_* keys. The rows
    still wait for J-SET (its first step decides every existing journey setting). */
+/* why this page has no *Every X hours* at all ("": it has them): said by the row's ? and by the press that asks for them */
+const WORTH_OFF = (HEAD.blobs || []).includes("worth") ? "" : SCOPE ? "This page is one title's: the hours are on your journey."
+  : "Your journey shows it after the next Generate.";
 const SETTINGS = [
   { k: "sentences", key: "logic.context.max_contexts", data: true, name: "Sentences per word", def: 3, opts: [[1, "1"], [2, "2"], [3, "3"], [5, "5"], [10, "10"], [0, "All"]],
     help: ["How many of the word's sentences show, best first.", "Each extra sentence makes the page about 0.4 MB bigger at 20,000 episodes.", "More than the page holds now arrive at the next Generate."] },
@@ -393,7 +396,7 @@ const SETTINGS = [
   { k: "meaning_size", key: "meaning_size", name: "Meaning size", def: 100, opts: [90, 100, 115, 130, 150, 175, 200].map((n) => [n, n + " %"]),
     help: ["The meanings and the kanji hover, in % of their usual size: only they grow.", "A− / A+ on the Meaning card change it too, or Ctrl + / − / 0 with the pointer on the card."] },
   { k: "worth", key: "journey_word_worth", name: "How often it comes up", def: "ahead", opts: [["ahead", "×N"], ["hours", "Every X hours"]],
-    help: ["×N: its count in this episode and the next two. It always shows.", "Every X hours: beside it, how often the word comes up in your library.", "No hours beside a word: you meet it too rarely to say."] },
+    help: ["×N: its count in this episode and the next two. It always shows.", "Every X hours: beside it, how often the word comes up in your library.", WORTH_OFF || "No hours beside a word: you meet it too rarely to say."] },
   { k: "theme", key: "theme", name: "The page's theme", def: "night", opts: [["night", "Night"], ["light", "Light"]],
     help: ["For this page only: Surasura's window keeps its own."] },
   { k: "keys", key: "journey_keys", name: "Keys", def: "qwerty", opts: [["qwerty", "QWERTY"], ["dvorak", "Dvorak"]],
@@ -1287,7 +1290,7 @@ const SET_DRAW = {
   theme: () => applyLook(), word_size: () => applyLook(), sentence_size: () => applyLook(), meaning_size: () => applyLook(), where_from: () => applyLook(), focus_desk: () => applyLook(),
   pitch: () => drawPart("reading"), sentences: () => linesAgain(), first_meeting: () => linesAgain(), meanings: () => drawDesk(),
   keys: () => { drawPart("acts"); drawDesk(); },
-  worth: () => { drawWorth(); if (SET.worth === "hours" && !(HEAD.blobs || []).includes("worth")) toast("Your journey shows it after the next Generate."); },
+  worth: () => { drawWorth(); if (SET.worth === "hours" && WORTH_OFF) toast(WORTH_OFF); },
 };
 function linesAgain() {                                // fewer lines shown: the chosen one stays among them
   const id = curWordId(), w = id != null && wordNow(id);

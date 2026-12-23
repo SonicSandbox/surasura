@@ -1264,7 +1264,7 @@ def _one_title(plan, eps, names, kw, by_name):
 def worth_table(words, hours, one, settings):
     """The "worth" blob (J-WORTH): *Every X hours*, for every page word — "every" the library's hours between two meetings of
     it, by the level's own rule (`word_selection.every_hours` over the list's `Occurrences`) and rounded as its readout
-    says them (whole from 10, one decimal from 1; under 1 the page says minutes), 0 for a word under *min_count*: met
+    says them (whole from 10, one decimal from 1; under 1 whole minutes), 0 for a word under *min_count*: met
     once, no rate can be said of it — and "one" which are in one title only (`_one_title`; left out unread). None when
     the library's `hours` aren't known (`library_hours_of`; a ▶ page of one title never has them): no figure is shown."""
     from app import word_selection
@@ -1277,7 +1277,9 @@ def worth_table(words, hours, one, settings):
     shown = {}                                  # {uses: its figure}: each count worked out once
     for n in set(uses):
         h = word_selection.every_hours(hours, n) if n >= least else None
-        shown[n] = 0 if h is None else round(h) if h >= 10 else round(h, 1 if h >= 1 else 4)
+        # under an hour: the readout's own whole minutes, as hours the page turns back into them (never 1: it says *1 h*)
+        shown[n] = (0 if h is None else round(h) if h >= 10 else round(h, 1) if h >= 1
+                    else min(round(max(1, round(h * 60)) / 60, 4), 0.9999))
     out = {"every": [shown[n] for n in uses]}
     if one is not None:
         out["one"] = one

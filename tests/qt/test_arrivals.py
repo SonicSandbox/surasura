@@ -1828,7 +1828,11 @@ def test_a_paused_circle_resumed_goes_on_counting_every_new_file_by_itself(world
         numbers.want(tray_arrivals(win), force=True)
         assert wait_until(lambda: len(numbers.estimates()) >= 1, 30)
         win.set_paused({phase.ARRIVALS})
-        assert wait_until(lambda: [j.reason for j in live()] == [strings.PAUSED_HELD], 15)
+        held = wait_until(lambda: [j.reason for j in live()] == [strings.PAUSED_HELD], 15)
+        client = win.arrivals_worker()
+        assert held, (f"what waits never reached the pause's gate: jobs {[(j.kind, j.state, j.reason) for j in registry.live()]}"
+                      f", {len(client._pending)} waiting, {len(numbers.estimates())} counted, {len(started)} workers started, "
+                      f"worker {'up' if client.running else 'gone'}, client {'closed' if client._closed else 'open'}")
         assert len(numbers.estimates()) == 1, "paused: the rest waits"
         assert not win._circle_stops(phase.ARRIVALS), "nothing runs: no *Stop* that would do nothing"
         win.set_paused(frozenset())

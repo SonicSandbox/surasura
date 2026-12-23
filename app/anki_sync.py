@@ -765,14 +765,19 @@ def counted_suspended(settings):
         return False
 
 
-def _multi_ids(url, queries):
-    """One `multi` of findNotes; per-slot count of ids (a failed slot counts as 0)."""
+def _multi_found(url, queries):
+    """One `multi` of findNotes; per-slot list of ids (a failed slot finds none)."""
     replies = anki_connect.multi([{"action": "findNotes", "params": {"query": q}} for q in queries], url)
-    counts = []
+    found = []
     for reply in list(replies) + [None] * (len(queries) - len(replies)):
         result = reply.get("result") if isinstance(reply, dict) and reply.get("error") is None else None
-        counts.append(len(result) if isinstance(result, list) else 0)
-    return counts
+        found.append(result if isinstance(result, list) else [])
+    return found
+
+
+def _multi_ids(url, queries):
+    """`_multi_found`, per-slot count of ids."""
+    return [len(ids) for ids in _multi_found(url, queries)]
 
 
 def _edited_days(since):
@@ -815,10 +820,11 @@ def deck_study_counts(url, decks, include_suspended=False):
     return dict(zip(decks, counts))
 
 
-def models_in_scope(url, decks, include_suspended=False):
+def models_in_scope(url, decks, include_suspended=False, found=None):
     """{model_name: [field names in field order]} for the note types that have studied notes in the
     chosen decks. Three cheap requests: modelNames, one multi of findNotes, one multi of
-    modelFieldNames. Raises AnkiError."""
+    modelFieldNames. `found` (a dict): each note type's studied note ids kept in it, for `word_field_sentences`
+    (the same search, never asked twice for one look). Raises AnkiError."""
     decks = _clean_decks(decks)
     if not decks:
         return {}
@@ -827,8 +833,10 @@ def models_in_scope(url, decks, include_suspended=False):
     if not names:
         return {}
     scope = scope_query(decks, include_suspended)
-    counts = _multi_ids(url, [f'{scope} note:"{anki_connect.escape_query(m)}"' for m in names])
-    used = [m for m, n in zip(names, counts) if n]
+    ids = _multi_found(url, [f'{scope} note:"{anki_connect.escape_query(m)}"' for m in names])
+    used = [m for m, some in zip(names, ids) if some]
+    if found is not None:
+        found.update((m, some) for m, some in zip(names, ids) if some)
     replies = anki_connect.multi([{"action": "modelFieldNames", "params": {"modelName": m}}
                                   for m in used], url)
     out = {}
@@ -841,10 +849,12 @@ def models_in_scope(url, decks, include_suspended=False):
 SENTENCE_SAMPLE = 10                # each note type's newest studied notes the Anki window looks at for sentences
 
 
-def word_field_sentences(url, decks, include_suspended, fields, language, models=(), sample=SENTENCE_SAMPLE):
+def word_field_sentences(url, decks, include_suspended, fields, language, models=(), sample=SENTENCE_SAMPLE,
+                         found=None):
     """[the note types (of `models`, those in scope) whose WORD field holds sentences] (`anki_match.holds_sentence`,
     read as `_terms_from_notes` reads it: every word in it known), sorted — a note type counts when most of its newest
-    `sample` studied notes hold one. Two requests (one multi of findNotes, one notesInfo); [] when Anki can't answer:
+    `sample` studied notes hold one. Two requests (one multi of findNotes, one notesInfo), one with `found`
+    (`models_in_scope`'s ids of these note types, just read); [] when Anki can't answer:
     the window's line is only a word to the user, never a reason to fail its read."""
     from app import anki_match
     decks, models = _clean_decks(decks), [str(m) for m in models or ()]
@@ -852,13 +862,9 @@ def word_field_sentences(url, decks, include_suspended, fields, language, models
         return []
     scope = scope_query(decks, include_suspended)
     try:
-        replies = anki_connect.multi([{"action": "findNotes",
-                                       "params": {"query": f'{scope} note:"{anki_connect.escape_query(m)}"'}}
-                                      for m in models], url)
-        ids = []
-        for reply in replies:
-            result = reply.get("result") if isinstance(reply, dict) and reply.get("error") is None else None
-            ids += sorted(anki_connect._int_ids(result if isinstance(result, list) else []))[-sample:]
+        per_model = ([found.get(m) or [] for m in models] if found is not None else
+                     _multi_found(url, [f'{scope} note:"{anki_connect.escape_query(m)}"' for m in models]))
+        ids = [i for some in per_model for i in sorted(anki_connect._int_ids(some))[-sample:]]
         notes = anki_connect.notes_info(url, ids) if ids else []
     except AnkiError:
         return []

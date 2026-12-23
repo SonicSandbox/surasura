@@ -216,6 +216,7 @@ class _Job(QRunnable):
 
 
 PRESSED = 100                                      # a pressed job's place in the pool's queue: before every other
+BEHIND = -1                                        # a T2 job's: after every T1 job waiting (0, Qt's own default)
 BURST_MAX = 2                                      # HIER-P1 (M10): threads a pool is lent at once for presses, at most
 _counts = threading.Lock()                         # (the pool's count raised and lowered from two threads)
 _lent = {}                                         # pool -> the threads it is lent now (`_lend`)
@@ -296,12 +297,16 @@ def warm_worker_types():
     return tuple(out)
 
 
-def run_in_worker(fn, *args, then=None, failed=None, pool=None, pressed=False):
+def run_in_worker(fn, *args, then=None, failed=None, pool=None, pressed=False, tier=None):
     """Run `fn(*args)` on the thread pool; `then(value)` or `failed((exception, traceback))` runs on the GUI thread
     afterwards. Call it on the GUI thread. A failure with no `failed` handler is printed (never raised in the pool).
     A job waits for the window's rest before it starts (`window_idle.wait`) — unless `pressed` (HIER-P1: `press.run`,
     the work a press waits on, starts at once: on a thread of its own when every one of the pool's is taken, so it
-    never queues behind background jobs already running)."""
+    never queues behind background jobs already running).
+    `tier`: a new call names it (`tests/test_tiers_declared.py`) — `window_idle.T1`, what the learner looks at, or
+    `T2`, behind the scenes: it waits in the pool's queue behind every T1 job. A press's work is `press.run`'s."""
+    if tier not in (None, *window_idle.TIERS):
+        tier = window_idle.check_tier(tier, window_idle.site_of(fn))
     if not _warmed:
         warm_worker_types()                         # (before the pool's first job can look at a Qt enum)
     relay = _Relay()                               # made here, so it lives on the caller's (the GUI) thread
@@ -328,7 +333,7 @@ def run_in_worker(fn, *args, then=None, failed=None, pool=None, pressed=False):
     _pending.add(relay)
     pool = pool or QThreadPool.globalInstance()
     if not pressed:
-        pool.start(_Job(fn, args, gate))
+        pool.start(_Job(fn, args, gate), BEHIND if tier == window_idle.T2 else 0)
         return relay
     full = pool.activeThreadCount() >= pool.maxThreadCount()
     lent = full and _lend(pool)

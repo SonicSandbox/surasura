@@ -1,16 +1,22 @@
-"""The starts not declared through their own start yet (HIER-DECLARE, K3; SPEC v4 § 1.1, K3-DELTA D1 / D7): every
-thread, pool, timer, queue and child process the scan finds (`tests/tier_sites.py`), one row per call identity —
-(file, function, kind, what it calls, its target) — with how many such calls that function holds and the tier the
-registry gives it. Frozen: `tests/test_tiers_declared.py` fails on a start that is neither here nor declared (a
-`Worker(…, tier=)`, `window_idle.thread(…, tier=)`, `power`'s two starts), on a row here the scan no longer finds,
-and on a count that moved. K6 (HIER-DECLARE-ALL) moves each row onto its declaration and deletes it; nothing is
-added here (a new start declares itself).
+"""Two tables of the starts whose own call doesn't name a tier (`tests/tier_sites.py` finds every thread, pool, timer,
+queue and child; `tests/test_tiers_declared.py` holds the tables to the code). A row: the call's identity (file, function,
+kind, what it calls, its target): (how many such calls the function holds, its tier).
 
-The tier column is the registry's (TheForge 3.0 tracks/window/work/timing-inspector/REGISTRY.md, by file, reconciled
-at 3.0-dev cf1fbb4e): "T0" the press's own frames, "T1" what the learner looks at, "T2" behind the scenes, "x" exempt
-(a waiter, another program's window, the Tk dashboard). It is the row's launch tier, never whether a request was
-pressed (the scheduler's). K6 checks each one as it moves it.
+TIMERS: a timer is declared **here**. Qt's timers take no tier, so a new timer's row is its declaration: add it with
+its tier. The failing guard prints the row to paste.
+
+PENDING: the old starts, from before a start had to say its tier (HIER-DECLARE, K3). **It only gets shorter**
+(`tests/tiers_frozen.py`): a new start names its tier in its own call (`bridge.run_in_worker(…, tier=)`,
+`window_idle.thread(…, tier=)`, `Worker(…, tier=)`, `power`'s two starts), and an old one does when its line is being
+changed anyway; its row goes then.
+
+The tiers: "T0" the press's own frames, "T1" what the learner looks at, "T2" behind the scenes, "x" exempt (a waiter,
+another program's window, the Tk dashboard). It is the start's tier, never whether a request was pressed.
 """
+
+TIMERS = {
+    ('app/qt/phone_card.py', 'PhoneCard.__init__', 'timer', 'QTimer', ''): (1, 'T1'),    # the code's seconds left
+}
 
 PENDING = {
     ('app/analyzer.py', '_write_plan_lines', 'thread', 'threading.Thread', 'compress'): (1, 'T2'),
@@ -219,7 +225,6 @@ PENDING = {
     ('app/qt/needs.py', 'NeedsYou.refresh', 'pool', 'run_in_worker', 'gather'): (1, 'T1'),
     ('app/qt/needs.py', 'sound_added', 'pool', 'run_in_worker', '<lambda>'): (1, 'T1'),
     ('app/qt/phase_strip.py', 'PhaseStrip.__init__', 'timer', 'QTimer', ''): (1, 'T1'),
-    ('app/qt/phone_card.py', 'PhoneCard.__init__', 'timer', 'QTimer', ''): (1, 'T1'),
     ('app/qt/press.py', 'begin', 'timer', 'QTimer.singleShot', '<lambda>'): (1, 'T1'),
     ('app/qt/press.py', 'run', 'pool', 'run_in_worker', 'fn'): (1, 'T1'),
     ('app/qt/removed.py', 'RemovedWindow._more', 'timer', 'QTimer.singleShot', 'self._build_more'): (1, 'T1'),
@@ -258,10 +263,7 @@ PENDING = {
     ('app/qt/settings_live.py', 'Live.__init__', 'timer', 'QTimer', ''): (1, 'T1'),
     ('app/qt/settings_live.py', 'Live._hato_next', 'timer', 'QTimer.singleShot', 'self._hato_look'): (1, 'T1'),
     ('app/qt/settings_live.py', 'Live._hato_run', 'pool', 'run_in_worker', 'fn'): (1, 'T1'),
-    ('app/qt/settings_live.py', 'Live._new_code.show', 'pool', 'run_in_worker', 'self.shell.piyo_phone.end_invitation'): (1, 'T1'),
-    ('app/qt/settings_live.py', 'Live._open_phone_card.closed', 'pool', 'run_in_worker', 'phone.end_invitation'): (1, 'T1'),
     ('app/qt/settings_live.py', 'Live._run', 'pool', 'run_in_worker', 'fn'): (2, 'T1'),
-    ('app/qt/settings_live.py', 'Live._unlink_phone', 'pool', 'run_in_worker', 'self.shell.piyo_phone.unlink'): (1, 'T1'),
     ('app/qt/settings_live.py', 'Live.copy_practice', 'timer', 'QTimer.singleShot', 'back'): (1, 'T1'),
     ('app/qt/settings_live.py', 'Live.copy_version', 'timer', 'QTimer.singleShot', 'back'): (1, 'T1'),
     ('app/qt/settings_page.py', 'SettingsPage.__init__', 'pool', 'run_in_worker', '_warm'): (1, 'T1'),

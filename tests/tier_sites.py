@@ -12,11 +12,12 @@ Kinds: `thread` (threading's Thread or Timer, or a class of Thread's), `pool` (a
 thread pool, the window's `run_in_worker`), `timer` (a QTimer made, or a single shot), `child` (subprocess's starts,
 os.startfile / os.system, and the starts that wrap them: `tools.run`, Anki Miner's `_popen`). Names are followed
 through `import … as` and `from … import … as`. `power.popen_below_normal` / `popen_idle` are children declared T2 by
-their start (SPEC § 1.1), and `window_idle.thread(…, tier=…)` a thread declared by its call: both are found as
-`declared`, never listed.
+their start (SPEC § 1.1); `window_idle.thread`, `Worker` and `run_in_worker` with `tier=` are declared by their call:
+all are found as `declared`, never listed.
 """
 import ast
 import collections
+import hashlib
 import os
 import re
 
@@ -25,7 +26,7 @@ import bisect
 from tests.flake_lints import _parse, _statements, _text
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# The app and the public modules (a private module's own suite holds it to the same rule: SPEC § 6 Left, K6).
+# The app and the public modules. A private module in the checkout: `private_modules`, its rows beside its own tests.
 SCANNED = ("app", "modules/junban", "modules/ukai", "modules/youtube_downloader", "app_entry.py")
 
 THREADS = {"threading.Thread", "threading.Timer"}
@@ -51,10 +52,23 @@ _MAY_START = re.compile(r"Thread|Timer|Pool|Executor|singleShot|subprocess|start
                         r"|tools\.run|popen_|window_idle|Worker")
 
 
-def files(root=ROOT):
-    """The scanned .py files, as "/" paths from the top, sorted (tests/ and __pycache__ left out)."""
+def private_modules(root=ROOT):
+    """The modules in this checkout the public repo doesn't hold ("modules/<name>"; a left-over folder with no code:
+    none). GitHub has none. Read by `tests/test_tiers_private.py`."""
+    top = os.path.join(root, "modules")
+    names = sorted(os.listdir(top)) if os.path.isdir(top) else ()
+    return [f"modules/{n}" for n in names if f"modules/{n}" not in SCANNED and files(root, (f"modules/{n}",))]
+
+
+def mark(site, i):
+    """The i-th such call at `site`, as `tests/tiers_frozen.py` keeps it."""
+    return hashlib.sha256(repr((*site, i)).encode("utf-8")).hexdigest()[:8]
+
+
+def files(root=ROOT, tops=SCANNED):
+    """The .py files under `tops`, as "/" paths from the top, sorted (tests/ and __pycache__ left out)."""
     out = []
-    for top in SCANNED:
+    for top in tops:
         full = os.path.join(root, top)
         if os.path.isfile(full):
             out.append(top)
@@ -107,15 +121,21 @@ def _target(node):
 
 
 def _tier_name(node):
-    """The tier a declaration names — "T0" / "T1" / "T2" for `T1`, `window_idle.T1`, `T1 if … else …` (its text
-    otherwise): the declared row's last part (`TIER1` lists the T1 ones)."""
+    """The tier a declaration names — "T0" / "T1" / "T2" for `T1`, `window_idle.T1`; its text otherwise (`T1 if … else
+    T2` names none): the declared row's last part (`TIER1` lists the T1 ones)."""
     text = ast.unparse(node) if node is not None else ""
     last = text.rsplit(".", 1)[-1]
-    return last if last in ("T0", "T1", "T2") else text
+    return last if last in ("T0", "T1", "T2") and isinstance(node, (ast.Name, ast.Attribute)) else text
 
 
 def _kw(call, name):
     return next((k.value for k in call.keywords if k.arg == name), None)
+
+
+def _says_tier(call):
+    """The call names a tier (`tier=None`, or none at all: it declares nothing)."""
+    tier = _kw(call, "tier")
+    return tier is not None and not (isinstance(tier, ast.Constant) and tier.value is None)
 
 
 def _classify(call, aliases):
@@ -139,16 +159,16 @@ def _classify(call, aliases):
     if dotted in CHILDREN:
         return "child", dotted, ""
     if dotted == QUEUE or (dotted == "Worker" and isinstance(f, ast.Name)):
-        tier = _kw(call, "tier")
-        declared = tier is not None and not (isinstance(tier, ast.Constant) and tier.value is None)
-        return ("declared" if declared else "queue"), "Worker", ""
+        return ("declared" if _says_tier(call) else "queue"), "Worker", ""
     if last in DECLARED_CALLS:
         return "declared", last, ""
     if isinstance(f, ast.Attribute) and last == DECLARED_THREAD and dotted and dotted.endswith("window_idle.thread"):
         return "declared", "window_idle.thread", _target(call.args[0] if call.args else _kw(call, "target"))
     if last in WRAPPER_CALLS and (isinstance(f, ast.Name) or (dotted or "").endswith(f"bridge.{last}")
                                   or last == "_popen"):
-        return WRAPPER_CALLS[last], last, _target(call.args[0] if call.args and last == "run_in_worker" else None)
+        declared = last == "run_in_worker" and _says_tier(call) and _kw(call, "pressed") is None   # (`press.run`'s)
+        kind = "declared" if declared else WRAPPER_CALLS[last]
+        return kind, last, _target(call.args[0] if call.args and last == "run_in_worker" else None)
     if dotted and any(dotted == w or dotted.endswith("." + w) for w in WRAPPER_MODULE_CALLS):
         return "child", "tools.run", ""
     return None
@@ -195,13 +215,11 @@ def scan(rel, root=ROOT):
                 got = _classify(child, aliases)
                 if got is not None:
                     kind, callee, target = got
-                    tier = _kw(child, "tier")
-                    if kind == "declared" and callee == "window_idle.thread" and (
-                            tier is None or isinstance(tier, ast.Constant) and tier.value is None):
+                    if kind == "declared" and callee == "window_idle.thread" and not _says_tier(child):
                         kind = "thread"            # (a thread call that names no tier declares nothing)
                     if kind == "declared":
-                        real = DECLARED_CALLS.get(callee, {"Worker": "queue"}.get(callee, "thread"))
-                        named = "T2" if callee in DECLARED_CALLS else _tier_name(tier)
+                        real = DECLARED_CALLS.get(callee, {"Worker": "queue", "run_in_worker": "pool"}.get(callee, "thread"))
+                        named = "T2" if callee in DECLARED_CALLS else _tier_name(_kw(child, "tier"))
                         declared[(rel, owner, real, callee, f"{target}|{named}")] += 1
                     else:
                         found[(rel, owner, kind, callee, target)] += 1
@@ -210,10 +228,10 @@ def scan(rel, root=ROOT):
     return found, declared
 
 
-def every_site(root=ROOT):
-    """(listed-or-not starts, declared starts) across every scanned file: two Counters of sites."""
+def every_site(root=ROOT, tops=SCANNED):
+    """(listed-or-not starts, declared starts) across every file under `tops`: two Counters of sites."""
     found, declared = collections.Counter(), collections.Counter()
-    for rel in files(root):
+    for rel in files(root, tops):
         f, d = scan(rel, root)
         found.update(f)
         declared.update(d)

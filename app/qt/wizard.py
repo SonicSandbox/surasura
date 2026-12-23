@@ -668,9 +668,8 @@ def _scrolled(page):
     area.setWidgetResizable(True)
     area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     area.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-    area.setWidget(page)
-    area.viewport().setAutoFillBackground(False)
-    page.setAutoFillBackground(False)
+    area.setWidget(page)                                  # (the page solid, the wizard's own ground, as this makes it: a
+    area.viewport().setAutoFillBackground(False)          # notch paints the strip it uncovers)
     return area
 
 

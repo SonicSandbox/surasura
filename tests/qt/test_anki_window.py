@@ -314,6 +314,17 @@ def test_adding_and_removing_a_deck_saves_this_languages_choice_alone(main, anki
     assert _saved(main)["anki_sync_decks"] == {"ja": [], "zh": ["中文"]}
 
 
+def test_delete_held_on_a_deck_takes_that_deck_out_alone(main, anki):
+    # why: Qt picks the row beside one taken out, so a held or doubled Delete emptied the list, each deck saved away
+    _choose(main, **{"anki_sync_decks": {"ja": ["TheBank", "Grammar"], "zh": ["中文"]}})
+    w = _open(main)
+    w.deck_list.setCurrentRow(0)
+    for _press in range(3):
+        QTest.keyClick(w.deck_list, Qt.Key.Key_Delete)
+    assert w.decks == ["Grammar"] and w.deck_list.currentItem() is None and not w.deck_list.selectedItems()
+    assert _saved(main)["anki_sync_decks"] == {"ja": ["Grammar"], "zh": ["中文"]}
+
+
 def test_a_deck_taken_out_here_is_the_settings_rows_pick_and_the_waiting_count_is_read_again(main, anki,
                                                                                              monkeypatch):
     # why: the window saves its decks as an `update=` alone, which its listeners heard with no key, so the Settings

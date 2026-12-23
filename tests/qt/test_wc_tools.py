@@ -122,6 +122,25 @@ def test_a_page_grown_past_its_view_and_back_keeps_its_width_and_shows_no_bar_it
     assert (page.body.width(), slab.tiles["hato"].size()) == (width, tile)
 
 
+def test_a_panels_rows_have_their_height_in_the_turn_it_opens(page):
+    """Its rows take their width as the panel opens, and a wrapped line's height follows its width: without a second
+    look in the same turn, YouTube's and AI voice's rows kept the height of a narrow row until the next one (the page's
+    scroll bar coming in used to lay them out again by luck)."""
+    slab, seen, late = _all_shown(page), 0, []
+    for tool, panel in slab.panels.items():
+        slab.open(None)
+        wc.rest(60)
+        slab.open(tool)
+        if slab.opened != tool:                                   # (tsubasa: no panel)
+            continue
+        for row in panel.shown_rows():
+            if row.isVisible() and row.hasHeightForWidth():
+                seen += 1
+                if row.height() != row.heightForWidth(row.width()):
+                    late.append((tool, row.row.id, row.height(), row.heightForWidth(row.width())))
+    assert seen > 5 and not late, (seen, late)
+
+
 def test_tsubasas_tile_opens_nothing_and_lays_nothing_out(page):
     slab = _all_shown(page)
     page.scroll.ensureWidgetVisible(slab.tiles["tsubasa"], 0, 150)

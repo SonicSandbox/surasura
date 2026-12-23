@@ -354,6 +354,7 @@ class Cores:
         self.load = {}                           # pid -> its handle, held: the number can't become another process's
         self.kind, self.born = None, {}
         self.inside = ()                         # a load of the window's own threads (`landing`): their names
+        self.rounds = None                       # ... and its rounds, each with its start, its end, whether it was whole
         self.ended, self._gone, self._lock = {}, weakref.WeakSet(), threading.Lock()     # threads that ended: name -> cycles
         self.rate = self._rate()
         self._count_ends()
@@ -387,16 +388,19 @@ class Cores:
         """A thread's whole CPU kept under its name as it ends (`journey-landed` lives for one plan: gone before the next
         read), and each of the pool's jobs under its function (Qt's own threads have no name)."""
         from app.qt import bridge
-        run, job, cores = threading.Thread.run, bridge._Job._run, self
+        job, cores = bridge._Job._run, self
 
-        def ended(self):
-            try:
-                run(self)
-            finally:
-                spent = cores.cycles()
-                with cores._lock:
-                    cores.ended[self.name] = cores.ended.get(self.name, 0) + (spent or 0)
-                    cores._gone.add(self)
+        def counted(run):
+            def ended(self):
+                name = cores.name_of(self)               # (before it runs: a timer lets its function go)
+                try:
+                    run(self)
+                finally:
+                    spent = cores.cycles()
+                    with cores._lock:
+                        cores.ended[name] = cores.ended.get(name, 0) + (spent or 0)
+                        cores._gone.add(self)
+            return ended
 
         def did(self):
             a, name = cores.cycles(), "pool: " + getattr(self.fn, "__qualname__", type(self.fn).__name__)
@@ -404,7 +408,14 @@ class Cores:
                 job(self)
             finally:
                 cores._spent(name, (cores.cycles() or 0) - (a or 0))
-        threading.Thread.run, bridge._Job._run = ended, did
+        threading.Thread.run, bridge._Job._run = counted(threading.Thread.run), did
+        threading.Timer.run = counted(threading.Timer.run)
+
+    @staticmethod
+    def name_of(t):
+        """A thread's name; a timer's (`Thread-23`) is the function it is to call."""
+        f = getattr(t, "function", None) if isinstance(t, threading.Timer) else None
+        return t.name if f is None else "timer: " + getattr(f, "__qualname__", type(f).__name__)
 
     def of(self, handle):
         """{"mask", "priority", "born", "cpu"} of a process; born None once it has ended."""
@@ -434,7 +445,7 @@ class Cores:
             procs.append({"pid": pid, "born": self.born[pid], "born_after": now["born"], "mask": now["mask"],
                           "priority": now["priority"]})
         return {"kind": self.kind, "priority": "below", "cpu_only": not self.inside, "inside": bool(self.inside),
-                "procs": procs}
+                "rounds": self.rounds, "procs": procs}
 
     def read(self):
         n = os.cpu_count() or 1
@@ -450,7 +461,8 @@ class Cores:
             threads = dict(self.ended)
             live = [t for t in threading.enumerate() if t not in self._gone and not isinstance(t, threading._DummyThread)]
             for t in live:
-                threads[t.name] = threads.get(t.name, 0) + (self.cycles(t.native_id) or 0 if t.native_id else 0)
+                name = self.name_of(t)
+                threads[name] = threads.get(name, 0) + (self.cycles(t.native_id) or 0 if t.native_id else 0)
         threads = {k: v / self.rate for k, v in threads.items()}
         load = None if None in cpu else sum(cpu)
         if self.inside:
@@ -461,6 +473,7 @@ class Cores:
         b = self.read()
         out = {k: None if a[k] is None or b[k] is None else b[k] - a[k] for k in ("busy", "ours", "load_ms")}
         out["ms"] = (b["at"] - a["at"]) * 1000
+        out["at"] = a["at"]
         out["work"] = out["load_ms"]                        # (its work is its CPU, inside this window)
         out["threads"] = {k: v - a["threads"].get(k, 0) for k, v in b["threads"].items()}
         return out
@@ -570,7 +583,8 @@ def start_landing(window, only=None):
     controller tells (`GenerateController._tell_end`) and the window's own end (`ShellWindow._show_generate`), on the
     library's own plan and lists, a new round as soon as the last is through. `only`: one piece of it
     (`landing-journey`), to say which one costs. Left out: the grammar step's child, another process. -> its stop(),
-    with `threads` (whose CPU is the load's) and `rounds` (each round's ms)."""
+    with `threads` (whose CPU is the load's) and `rounds`: each round's start and end, and whether it was whole — a plan
+    the numbers can't follow, or lists a new run took, are answered by a short path, and that is not this load."""
     import copy
     import types
     from PyQt6.QtCore import QObject, pyqtSignal
@@ -583,6 +597,9 @@ def start_landing(window, only=None):
     plan = journey._load_plan(keeper._path())
     if plan is None or not journey._stamped(plan.header.get("run_signature")):
         raise RuntimeError("landing: the profile holds no finished Generate")
+    from app.services import stats
+    if only in (None, "known") and not os.path.isfile(stats.bank_path(s.language)):
+        raise RuntimeError("landing: Stats was never opened on this profile: its bank is read again by nobody")
     before = copy.copy(plan)                         # the plan the run replaced: another run's, the same library
     before.header = dict(plan.header, run_signature="before")
     run = types.SimpleNamespace(language=s.language, quiet=True, job=types.SimpleNamespace(started_at=time.time()))
@@ -613,14 +630,22 @@ def start_landing(window, only=None):
     pieces = {"numbers": (new_plan, (numbers.worker,)), "known": (lambda: s._known_moved(s.language), (chip,)),
               "counts": (lambda: s.automation._ended(run, "current"), (s.automation.worker,)),
               "journey": (landed, ()), "window": (bell.rung.emit, ())}
+    # whose CPU is this load's: the workers', the two threads made for a round, the looks the window sends to the pool
+    looks = ("status-refresh", "pool: ShellWindow._read_level.<locals>.<lambda>", "pool: " + s.journey_exists.__qualname__,
+             "pool: NeedsYou.generated.<locals>.look")
+    short = ("journey-landed", "stats-bank")
     if only is not None:
         pieces = {only: pieces[only]}
     stop, rounds = threading.Event(), []
-    short = ("journey-landed", "stats-bank")
+
+    def whole():
+        return numbers.why() is None and journey._stamped(plan.header.get("run_signature"))
+    if not whole():
+        raise RuntimeError(f"landing: the numbers don't follow this plan: {numbers.why()}")
 
     def go():
         while not stop.is_set():
-            t = time.perf_counter()
+            t, ok = time.perf_counter(), whole()
             for piece, _workers in pieces.values():
                 piece()
             while not stop.wait(0.02) and any(th.name in short for th in threading.enumerate()):
@@ -628,15 +653,16 @@ def start_landing(window, only=None):
             for _piece, workers in pieces.values():
                 for w in workers:
                     if w is not None:
-                        w.idle(60)
-            rounds.append(round((time.perf_counter() - t) * 1000))
+                        ok = w.idle(60) is not False and ok
+            rounds.append((t, time.perf_counter(), ok and whole()))
     # (named as the thread that tells a Generate's end, never the load's own CPU)
     thread = threading.Thread(target=go, name="bench-landing", daemon=True)
 
     def end():
         stop.set()
         thread.join(70)
-    end.threads = short + tuple(w.name for _p, ws in pieces.values() for w in ws if w is not None)
+    end.threads = tuple(w.name for _p, ws in pieces.values() for w in ws if w is not None) + (
+        looks if only == "window" else short if only is not None else short + looks)
     end.rounds, end.bell = rounds, bell
     thread.start()
     return end
@@ -1022,10 +1048,13 @@ def main_child(a):
                 cores.watch("mining", state["stop_job"].pids)
             yield 1000
         elif a.job != "none":
+            deadline = time.perf_counter() + 30          # the start's own read of the plan, on its worker
+            while window().services.writer.numbers.why() is not None and time.perf_counter() < deadline:
+                yield 100
             state["stop_job"] = start_landing(window(), a.job.partition("-")[2] or None)
             if cores is not None:
                 cores.watch(a.job, ())
-                cores.inside = state["stop_job"].threads
+                cores.inside, cores.rounds = state["stop_job"].threads, state["stop_job"].rounds
             yield 1000
         if not a.cells:
             meter.begin("idle")
@@ -1062,6 +1091,8 @@ def main_child(a):
         result["timed_out"] = timed_out
         if cores is not None:
             import app as package
+            if cores.inside:                             # (its last round to its end: it is judged by its rounds)
+                state["stop_job"]()
             me = cores.of(cores.me)
             got.update(app=os.path.dirname(os.path.abspath(package.__file__)), size=library_size(), mask=me["mask"],
                        priority=me["priority"])
@@ -1071,7 +1102,6 @@ def main_child(a):
             lock_times.write()
         if state["stop_job"] is not None:
             state["stop_job"]()
-            result["rounds"] = getattr(state["stop_job"], "rounds", None)
         result["gestures"] = meter.summary()
         w = window()
         result["dpr"] = w.devicePixelRatioF() if w is not None else None
@@ -1198,7 +1228,7 @@ def cells_of(a, r):
             out.append({"plan": dict(plan, gesture=name, windows=windows, acts=acts, saves=name == "move-key",
                                      motion=name == "move-key" or name.endswith("-scroll")),
                         "got": got, "load": r.get("load"), "windows": m.get("windows"), "acts": m.get("acts"),
-                        "gap_ms": m.get("gap_max_ms"), "threads": m.get("threads"), "rounds": r.get("rounds")})
+                        "gap_ms": m.get("gap_max_ms"), "threads": m.get("threads")})
     return out
 
 

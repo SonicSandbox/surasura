@@ -27,6 +27,7 @@ RANK = (PASSING, SLOW, SUSPECT, INVALID)        # the worse of a pair's two
 AWAKE_MS, SAVE_MS = 1.0, 0.25                   # Python's lock hand-over: the window awake, and inside a save
 FOREIGN = 0.10                                  # another program's share of the measured cores
 FLOOR_CORES = 0.5                               # a stand-in's CPU, at least (`cores`: a load that is only CPU)
+ROUNDS_IN = 0.8                                 # a load inside the window: its rounds, one after another, fill the windows
 COUNTED_MS = 320                                # Windows counts CPU in 15.6 ms ticks: 20 of them read within 5 %
 FIRST_MS, SAVED_MS, FRAME_MS = 100.0, 1000.0, 1000.0 / 60    # the budgets: the first answer, the save, a frame
 # the booked set: libraries, cores, jobs, gestures (each with and without the probe's timer)
@@ -94,7 +95,7 @@ def _windows(plan, load, windows):
         room = w["ms"] * plan["cores"] + 32 * plan["cores"]             # (two ticks a core)
         if any(w[k] < 0 for k in keys) or w["ms"] <= 0 or max(w["busy"], w["ours"]) > room:
             return ["V6: the counters don't add up"], 0.0, False
-    windows = [{k: w[k] for k in keys} for w in windows]
+    measured, windows = windows, [{k: w[k] for k in keys} for w in windows]
     total = {k: sum(w[k] for w in windows) for k in keys}
     if total["ms"] < COUNTED_MS:
         return [f"V5: only {total['ms']:.0f} ms measured, too short to count"], 0.0, False
@@ -104,6 +105,14 @@ def _windows(plan, load, windows):
             return ["V4: the load asked for never ran"], 0.0, False
         if not load["procs"] and not load.get("inside"):
             wrong.append("V4: the load has no process to watch")        # (one of the window's own threads has none)
+        if load.get("inside"):                      # its threads do the window's own work too: its rounds say it ran
+            spans = [(w["at"], w["at"] + w["ms"] / 1000) for w in measured]
+            met = [(sum(max(0.0, min(b, to) - max(a, at)) for at, to in spans), whole)
+                   for a, b, whole in load.get("rounds") or ()]
+            if 1000 * sum(m for m, _whole in met) < ROUNDS_IN * total["ms"]:
+                wrong.append("V4: the load's rounds weren't running while the gestures were measured")
+            if any(m > 0 and not whole for m, whole in met):
+                wrong.append("V4: a round of the load took its short path, or never ended")
         for p in load["procs"]:
             if p["born"] is None or p["born"] != p["born_after"]:
                 wrong.append(f"V4: the load's process {p['pid']} went, or is another one's now")
@@ -157,7 +166,7 @@ def judge(cell):
     acts_wrong, first, saved, never = _acts(plan, cell.get("acts") or [])
     wrong += more + acts_wrong
     out = {"first_ms": p95(first), "saved_ms": p95(saved), "gap_ms": cell.get("gap_ms"), "foreign": round(foreign, 3),
-           "starved": starved}
+           "starved": starved, "threads": cell.get("threads") or {}}
     slow = [f"{never} never answered"] if never else []
     slow += [f"{name} {out[key]} ms > {limit:.4g}" for name, key, limit in
              (("first answer", "first_ms", FIRST_MS), ("saved", "saved_ms", SAVED_MS))
@@ -250,17 +259,17 @@ def holders(records, shortest_ms=1.0):
 
 def table(cells):
     """Each gesture idle and busy, its outcome, and the job that costs it, by name, or "none" -> markdown."""
-    runs, threads = {}, {}
+    runs = {}
     for c in cells:
         p = c["plan"]
         key = (f"{p['library']} ({p['size']})", p["share"], p["gesture"], bool(p["ticker"]), p["job"])
         runs.setdefault(key, []).append(judge(c))
-        threads[key] = c.get("threads") or {}           # (its last run's: the busiest four, whose name says the holder)
     judged = {key: settle(js) for key, js in runs.items()}
     lines = ["| library | cores | gesture | timer | job | first p95 | saved p95 | gap max | outcome | costs it | why | threads' CPU, ms |",
              "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for key in sorted(judged, key=lambda k: (k[:4], k[4] != "none", k[4])):
         j, job = judged[key], key[4]
+        busiest = ", ".join(f"{k} {v:g}" for k, v in list(j["threads"].items())[:4])
         idle = judged.get(key[:4] + ("none",))
         if job == "none":
             outcome, why, blame = j["outcome"], j["why"], "-"
@@ -274,7 +283,7 @@ def table(cells):
         lines.append(f"| {key[0]} | {key[1]} | {key[2]} | {'yes' if key[3] else 'no'} | {job} | {j['first_ms']} | "
                      f"{j['saved_ms']} | {j['gap_ms']} | {outcome} | {blame} | "
                      f"{'; '.join(why)[:240]} | "
-                     f"{', '.join(f'{k} {v:g}' for k, v in list(threads[key].items())[:4])} |")
+                     f"{busiest} |")
     return "\n".join(lines)
 
 

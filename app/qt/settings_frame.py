@@ -14,7 +14,7 @@ painted pieces the page (`settings_page`) lays out around its chapters. Nothing 
   word; its tooltip names it.
 """
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QFontMetricsF, QPainter, QPainterPath, QPen
+from PyQt6.QtGui import QFontMetricsF, QPainter, QPainterPath, QPalette, QPen
 from PyQt6.QtWidgets import QAbstractButton, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from app import scrub, theme
@@ -33,6 +33,27 @@ def _px(n):
 
 def _size(name):
     return theme.size(name, style.current()[1])
+
+
+class Elided(QLabel):
+    """One line of words cut with … at its width (Stats' words and titles): one line high whatever it says, never wider
+    than the room it is given — new words never move the page."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.setMinimumWidth(0)
+
+    def paintEvent(self, event):
+        if not self.text():
+            return
+        p = QPainter(self)
+        rect = self.contentsRect()
+        # (scrubbed before it is cut: a folder or profile name in a picture never shows half)
+        words = self.fontMetrics().elidedText(scrub.shown(self.text()), Qt.TextElideMode.ElideRight, rect.width())
+        self.style().drawItemText(p, rect, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                                  self.palette(), self.isEnabled(), words, QPalette.ColorRole.WindowText)
+        p.end()
 
 
 class ListLine(QPushButton):

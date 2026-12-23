@@ -108,6 +108,7 @@ ANKI_CLOSED = "Waiting for Anki: it isn't open."
 # episode's own wait on Anki — one that clears by itself (a plain wait, never amber: `anki_needs_you`) — and never
 # one that holds every episode
 ANKI_SLOW = "Waiting for Anki: it didn't answer in time."
+LINE_ROLES = ("sentence", "sentence_furigana")      # the fields of a card that hold its sentence (`Steps.lead_lines`)
 NO_VIDEO = "No video: its video isn't on this computer (or isn't downloaded yet)."
 # Z-16 (Michi-AB A1/A5, PROVISIONAL): an audiobook's or a podcast's episode while Anki Miner mines audio — its audio file
 # isn't found (`Steps.audio`), or one transcript spans several audio files (its lines can't be told apart by file)
@@ -895,7 +896,7 @@ def _woken(steps, ledger, parked):
     waits on one — *Find its folder…*'s) lets the jobs parked on their video go again this run: a Connect running for
     other jobs tries them at its next look, never only at its next start. Any other kick (a *Mine now*, a placement,
     a setting) leaves them parked (S19: no stat of a dead share per episode per drag). -> whether it was kicked."""
-    from app.connect import kick
+    from app.connect import kick, online
     woke = _kicked(steps)
     if not woke:
         return False
@@ -915,6 +916,11 @@ def _woken(steps, ledger, parked):
         if not _circle_paused(steps, circle):
             for job_id in [j for j in parked if (ledger.job_by_id(j) or {}).get("reason") == reason]:
                 del parked[job_id]
+    for job_id in list(parked):             # KNOWN-STALE: a press's job whose tick or sign-in was given meanwhile (a title's
+        job = ledger.job_by_id(job_id) or {}                    # own, pressed by no one, waits for the next start)
+        if job.get("asked_at") and job.get("reason") in online.ASKS \
+                and online.let_go(job["reason"], steps._settings(job["language"])):
+            del parked[job_id]
     if woke != kick.VIDEOS:
         return True
     for job_id in [j for j in parked if no_video((ledger.job_by_id(j) or {}).get("reason"))]:
@@ -3634,6 +3640,11 @@ def _name_media(steps, ledger, lang, job, picked=None):
             steps.name_media(lang, job, picked, lines)
         else:
             steps.name_media(lang, dict(job, item_id=int(item)), dict(picked, video=sources[item].get("video")), lines)
+    led = {(w["word"], w["reading"]): (w["led"], w["line_text"]) for w in picked.get("words") or () if w.get("led")}
+    if led:                             # KNOWN-SMALL: the dots a sentence starts with, which Anki Miner leaves out
+        steps.lead_lines(lang, job, [(o["note_id"], *led[o["word"], o["reading"]]) for o in ledger.outcomes(job["id"])
+                                     if o["outcome"] == "made" and o["note_id"] is not None and
+                                     (o["word"], o["reading"]) in led])
 
 
 def _name_media_at_end(steps, ledger, lang, job):
@@ -5591,6 +5602,33 @@ class Steps:
         except anki_connect.AnkiError as e:
             raise _anki_wait(self.url, "mining", e) from None
 
+    def lead_lines(self, lang, job, made):
+        """KNOWN-SMALL: the dots a book's sentence starts with (……職人を呼べ。) put back on its card: Anki Miner gives them to
+        the sentence before, and the card holds the line as the page shows it. `made`: [(note id, the dots, the line)].
+        A card that has them, or says something else by now, is left as it is; the waits are `name_media`'s."""
+        from app import anki_connect, locks
+        from app.connect import book_units, media_names
+        fields = getattr(self._job_mapping(job), "fields", None) or self._export_fields(lang, job)
+        names = [fields[role] for role in LINE_ROLES if fields.get(role)]
+        if not made or not names:
+            return
+        media = media_names.AnkiConnectMedia(self.url)
+        try:
+            with media.writer("Connect's sentences"):
+                notes = {n.get("noteId"): n.get("fields") or {} for n in media.notes([m[0] for m in made])
+                         if isinstance(n, dict)}
+                points = [(note, book_units.led_fields({name: (notes.get(note, {}).get(name) or {}).get("value")
+                                                        for name in names}, names, led, line)) for note, led, line in made]
+                points = [p for p in points if p[1]]
+                if points and media.reviewing():
+                    raise Wait(REVIEWING, resume="mining")
+                if not all(ok for ok, _answer in media.many("point", points)):
+                    raise Wait(ANKI_SLOW, resume="mining")
+        except locks.Busy:
+            raise Wait(WRITER_BUSY, resume="mining") from None
+        except anki_connect.AnkiError as e:
+            raise _anki_wait(self.url, "mining", e) from None
+
     def media_fields(self, lang, job, picked):
         """{role: field} of the media the job's cards are set to have ("audio" the clip, "picture"): the fields mapped
         for them — this run's mapping, else the job's own settings export (a run after a kill: review B #4); none
@@ -6464,7 +6502,7 @@ class Steps:
         `render`: why `swap.NO_RENDER`; Anki Miner's refusal of the line, the word not found on it: why None). `ready`:
         `_swap_setup`'s. Raises the waits mining raises."""
         from app import settings_manager
-        from app.connect import anki_miner, media_names, power, swap
+        from app.connect import anki_miner, book_units, media_names, power, swap
         miner, run_dir, held, setup = ready
         mapping = setup[2]
         now = self._settings(lang)
@@ -6510,6 +6548,10 @@ class Steps:
                 mapping.fields.get("audio"), None if anki_miner.is_audio(picked.get("video")) else
                 mapping.fields.get("picture"))
             rendered = dict(rendered, fields=values, named=named)  # named now: the rename after leaves it (its Undo)
+        if word.get("led"):                     # (the dots too: `lead_lines` after it finds them there)
+            values = rendered.get("fields") or {}
+            rendered = dict(rendered, fields=dict(values, **book_units.led_fields(
+                values, [mapping.fields.get(role) for role in LINE_ROLES], word["led"], word["line_text"])))
         return word, rendered, None
 
     def swap_in_place(self, lang, job, picked, words, attempt, ledger, row):

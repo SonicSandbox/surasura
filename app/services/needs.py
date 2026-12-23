@@ -1095,6 +1095,8 @@ def _no_subs_entry(view, offer, seen, hidden=frozenset()):
     zh = "_zh" if getattr(view, "language", "ja") == "zh" else ""      # Zh-H: the Chinese card's own sites and yes
     say = STRINGS[f"no_subs_say_both{zh}" if make and offer.get("hato") else "no_subs_say_make" if make else
                   f"no_subs_say_hato{zh}"]
+    if any(_subs_kind(e)[0] == no_subs.FAILED for _r, e in hits):       # KNOWN-SMALL: hato's run failed: the row's words
+        say = f"{view_rows.STRINGS['subs_failed']}. {say}"
     title = STRINGS["no_subs_title_one"] if len(ids) == 1 else STRINGS["no_subs_title"].format(n=len(ids))
     return Entry(key=key, kind=NO_SUBS, title=title, lines=lines,
                  actions=(f"find_with_hato{zh}",) if offer.get("hato") else (),
@@ -2036,31 +2038,54 @@ def _read(language):
         return _load(language)
 
 
+_kept = {}        # {the seen file: (its stamp, its lists)}: one gather asks for them six times, the file is read once
+
+
 def _load(language, strict=False):
+    """`_read_file`, only when the file moved since it was last read here (its time, size and id: a write is always a
+    new file). The lists are the caller's own: a write-back changes them."""
+    path = seen_path(language)
+    try:
+        st = os.stat(path)
+        stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
+    except OSError:
+        stamp = None                                # (not there, or not to be looked at: the read says which)
+    kept = _kept.get(path)
+    if stamp is None or kept is None or kept[0] != stamp:
+        data, whole = _read_file(path, strict)
+        if not whole or stamp is None:
+            _kept.pop(path, None)
+            return data
+        kept = _kept[path] = (stamp, data)
+    return {k: list(v) if isinstance(v, list) else dict(v) if isinstance(v, dict) else v for k, v in kept[1].items()}
+
+
+def _read_file(path, strict):
     """(Under `_lock`.) The seen file's lists, and `later` ({key: the day it was put off}). `strict` (a write-back's
     read, W3.2 H W5): only a file that isn't there reads as empty — one that can't be read, isn't JSON or is another
-    version raises, so a write never goes over earlier answers (a held file, a newer Surasura's)."""
+    version raises, so a write never goes over earlier answers (a held file, a newer Surasura's). -> (the lists,
+    whether they are the file's: False for the empty ones)."""
     empty = dict({k: [] for k in _FIELDS}, later={}, library=None)
     try:
-        with open(seen_path(language), encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             data = json.load(f)
     except FileNotFoundError:
-        return empty
+        return empty, False
     except (OSError, ValueError):
         if strict:
             raise
-        return empty
+        return empty, False
     if not isinstance(data, dict) or data.get("version") != SEEN_VERSION:
         if strict:
             raise ValueError(f"the seen file isn't version {SEEN_VERSION}: left as it is")
-        return empty
+        return empty, False
     later = data.get("later")
     out = {k: [x for x in data.get(k) or () if isinstance(x, str)] for k in _FIELDS}
     out["later"] = {k: v for k, v in later.items() if isinstance(k, str) and isinstance(v, str)} \
         if isinstance(later, dict) else {}
     library = data.get("library")
     out["library"] = library if isinstance(library, str) and library else None    # IK-10: whose answers they are
-    return out
+    return out, True
 
 
 def _write(language, data):

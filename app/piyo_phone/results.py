@@ -1,4 +1,4 @@
-"""A phone's results (piyo-results/0, `mobile/piyo-android/docs/formats.md`) into the practice rounds.
+"""A phone's results (piyo-results/0, the Piyo app's `docs/formats.md`) into the practice rounds.
 
 The phone sends every round it has at every sync, so each is taken once, by its own id. That id is written inside the
 round's file, in the same write as its results: the file is the only record of what was received, and a crash can
@@ -236,14 +236,15 @@ def _drop_word_labels(results, data):
 
 
 def _show(language, data, old_view):
-    """The round's session file written again; the one under the day the pack was made goes (a view of the same
-    round, which says it never ended)."""
-    pr._write_session_file(language, data)
-    if os.path.normcase(old_view) != os.path.normcase(pr.session_path(language, data)):
+    """The round's session file written again, moved first from the day the pack was made to the day it was played (one
+    view of a round, never two; nothing of the learner's is deleted)."""
+    view = pr.session_path(language, data)
+    if os.path.normcase(old_view) != os.path.normcase(view):
         try:
-            os.remove(old_view)
+            os.replace(old_view, view)
         except OSError:
             pass
+    pr._write_session_file(language, data)
 
 
 # --- the mistakes to bring back --------------------------------------------------------------------------------------- #

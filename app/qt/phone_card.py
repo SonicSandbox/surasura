@@ -73,6 +73,7 @@ class PhoneCard(_Card):
         title.setObjectName("confirmtitle")
         box.addWidget(title)
         self.steps = self._line(S.PHONE_STEPS)
+        self.steps.setToolTip(S.PHONE_STEPS_TIP)
         box.addWidget(self.steps)
         self.qr = QrCode(self)
         box.addWidget(self.qr, 0, Qt.AlignmentFlag.AlignHCenter)

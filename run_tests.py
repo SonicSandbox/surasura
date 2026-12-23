@@ -1257,6 +1257,10 @@ GUARDS = {
      "test_every_start_in_the_app_is_declared_or_listed_and_no_listing_is_left_over"): ("app/", "modules/", "app_entry.py"),
     "tests/test_tiers_declared.py::test_the_registry_rows_and_the_guards_sites_are_one_list": ("app/", "modules/",
                                                                                                 "app_entry.py"),
+    # (COUNT-PAGES, 2026-12-22: every page, section and window has its counts — tests/qt/work_counts.py — or its row in
+    # tests/screens_pending.py.)
+    ("tests/test_screens_counted.py::"
+     "test_every_screen_the_app_can_open_has_its_counts_or_its_row"): ("app/", "modules/", "templates/", "tests/"),
 }
 
 GUARDS_BUDGET_S = 90
@@ -1742,6 +1746,13 @@ def main():
     if refusal:                        # every child pytest would say it: said once, nothing started (TOOLS-1205)
         print(refusal)
         sys.exit(4)
+    if not listing and "--save-times" not in args:      # each pytest process checks its own (tests/harness_guards.py)
+        from tests.open_guard_site import shipped_sqlite
+        try:
+            print(shipped_sqlite.check(), flush=True)
+        except RuntimeError as e:
+            print(e)
+            sys.exit(4)
     if listing and not any(a.split("=", 1)[0] in ("--stress-changed", "--touched-callers", "--guards", "--local-only")
                            for a in args):
         print("run_tests.py: --list goes with --touched-callers, --stress-changed, --guards or --local-only: nothing was "

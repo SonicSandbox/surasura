@@ -406,6 +406,39 @@ def test_hikizuru_resolves_through_the_alias_table(library_store, tokenize):
     assert pt.resolve_key("引きずる", "ひきずる", library_store, tokenize) == (("引き摺る", "ヒキズル"), None)
 
 
+@pytest.fixture
+def before_store(make_store):
+    """A set counted before the dictionary's reading (the shared one in use: its builder isn't raised): 鍛冶 as たんや,
+    獰猛 as ねいもう, 欠片 on two rows."""
+    rows = [("鍛冶", "タンヤ", "名詞", 90), ("獰猛", "ネイモウ", "形状詞", 80), ("欠片", "ケッペン", "名詞", 33),
+            ("欠片", "カケラ", "名詞", 127)]
+    return make_store(lemmas=[(w, r, w, pos, n) for w, r, pos, n in rows], aliases=[(w, w, r, n) for w, r, _p, n in rows],
+                      patterns=[("鍛冶", "タンヤ", "colloc", "{w}を営む", 9, 9.0, "C1を")])
+
+
+@pytest.mark.parametrize("card, reading, key", [
+    ("鍛冶", "かじ", ("鍛冶", "タンヤ")),               # a card made since
+    ("鍛冶", "たんや", ("鍛冶", "タンヤ")),             # and one made before
+    ("鍛冶", "", ("鍛冶", "タンヤ")),
+    ("獰猛な", "どうもうな", ("獰猛", "ネイモウ")),      # reached through the word as it is read now, not by its spelling
+    ("お鍛冶", "", ("鍛冶", "タンヤ")),
+    ("欠片", "かけら", ("欠片", "カケラ")),             # its own row first
+])
+def test_a_word_read_anew_keeps_its_lines_in_a_set_counted_before(before_store, tokenize, card, reading, key):
+    assert pt.resolve_key(card, reading, before_store, tokenize) == (key, None)
+
+
+def test_a_word_read_anew_shows_its_lines_from_a_set_counted_before(before_store, tokenize):
+    field, reason, source = pt.patterns_from_sources("鍛冶", "かじ", [("shared", before_store)], tokenize)
+    assert (reason, source) == (None, "shared") and "鍛冶を営む" in field
+
+
+def test_a_word_read_anew_takes_its_own_row_in_a_set_counted_since(make_store, tokenize):
+    since = make_store(lemmas=[("獰猛", "ドウモウ", "獰猛", "形状詞", 80)], aliases=[("獰猛", "獰猛", "ドウモウ", 80)])
+    assert pt.resolve_key("獰猛な", "", since, tokenize) == (("獰猛", "ドウモウ"), None)
+    assert pt.resolve_key("獰猛", "ねいもう", since, tokenize) == (("獰猛", "ドウモウ"), None)
+
+
 def test_kanjiru_resolves_to_unidics_kanzuru(library_store, tokenize):
     # F14: the card's reading かんじる never equals the lemma's カンズル, so step 3 misses and the
     # spelling alone (step 4) finds it.

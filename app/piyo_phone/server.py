@@ -1,17 +1,23 @@
-"""The listener a linked phone calls (piyo-sync/0, `mobile/piyo-android/docs/sync.md`): HTTPS with this Surasura's own
-certificate, on the learner's own network. Apart from the journey's door (`app/door.py`), which never leaves 127.0.0.1.
+"""The listener a linked phone calls (piyo-sync/0, the Piyo app's `docs/sync.md`): HTTPS with this Surasura's own
+certificate, on the network the phone was linked on. Apart from the journey's door (`app/door.py`), which never leaves
+127.0.0.1. When it listens at all is `service`'s to say.
 
-- **Who may call.** A caller outside the private networks (`is_local`) is hung up on before TLS. Every path but
-  `POST /v0/pair` needs a linked phone's token, asked for before the path is looked at or a body is read as anything.
-- **Nobody holds it up.** The TLS handshake runs on the caller's own thread, a caller silent for QUIET_S is let go, and
-  at most CALLS_MOST are served at once.
+- **One network** (`network.Network`): bound to this computer's address there, never to every address it has. A caller
+  from outside that network's own subnet is hung up on, and so is every caller once this computer is on another network
+  (`here()`, asked at each call before a byte is answered: a cafe may give it the same address).
+- **Who may call.** Every path but `POST /v0/pair` needs the token of a phone linked on this network, asked for before
+  the path is looked at or a body is read as anything.
+- **What a stranger on the same Wi-Fi learns:** that something here links phones, and a certificate that names nobody. No program's
+  name, no version, no paths, no phone, nor whether a code is open.
+- **Nobody holds it up.** The TLS handshake runs on the caller's own thread, and at most CALLS_MOST are served at once.
+  A caller silent for QUIET_S is let go; one that has shown no token has STRANGER_S for the whole call, however slowly
+  it sends, and ADDRESS_MOST calls at once from its address.
 - **The port** is chosen once and kept (`link.keep_port`): a linked phone knows no other. While a phone is linked, a
   port taken by another program is an OSError, not a reason to move.
 - What isn't here yet (Live, the tutor), or was given no `prepare`, answers 404, which the app reads as "this Surasura can't".
 
 `tests/test_piyo_phone_server.py`.
 """
-import ipaddress
 import json
 import logging
 import re
@@ -20,6 +26,7 @@ import socket
 import socketserver
 import ssl
 import threading
+import time
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs
@@ -29,44 +36,28 @@ from app.services import window_idle
 PORT = 47652
 PORTS = tuple(range(PORT, PORT + 10))
 QUIET_S = 15.0
+STRANGER_S = 20.0                   # a call that has shown no linked phone's token: this long in all
 CALLS_MOST = 16
+ADDRESS_MOST = 6                    # ... and this many of them at once from one address
+SAID_EVERY_S = 60.0                 # strangers' calls in the log: one line in this long
 STOP_WAIT_S = 2.0
 PAIR_MOST = 4096
 RESULTS_MOST = 20 * 1024 * 1024
-NETWORKS = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8")))
 _JOB = re.compile(r"/v0/prepare/([0-9a-f]{1,40})(/retry)?\Z")
 _PACK = re.compile(r"/v0/pack/([A-Za-z0-9_-]{1,80})\Z")
 
 log = logging.getLogger(__name__)
 
 
-def is_local(address):
-    """An IPv4 address of a private network, or this computer's own: the ones the app links to."""
-    try:
-        ip = ipaddress.ip_address(address)
-    except ValueError:
-        return False
-    return ip.version == 4 and any(ip in network for network in NETWORKS)
-
-
-def local_address():
-    """This computer's address on the learner's network, or None when it is on none."""
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        try:
-            s.connect(("192.168.0.1", 9))       # (a datagram socket: nothing is sent, it only picks the way out)
-            address = s.getsockname()[0]
-        except OSError:
-            return None
-    return address if is_local(address) and not address.startswith("127.") else None
-
-
 class Server:
-    """One listener. `link` (`link.Link`), `settings()` the settings now, `on_call(line)` each call for the log
-    (never a token or a code), `prepare` (`prepare.Prepare`) makes packs."""
+    """One listener. `link` (`link.Link`), `network` the one it listens on (`network.Network`), `settings()` the
+    settings now, `on_call(line)` each call for the log (never a token, a code or a phone's own name), `here()` whether
+    this computer is still on `network`, `prepare` (`prepare.Prepare`) makes packs."""
 
-    def __init__(self, link, host="0.0.0.0", ports=PORTS, settings=dict, on_call=None, prepare=None):
-        self.link, self.host, self.ports, self.settings, self.prepare = link, host, ports, settings, prepare
+    def __init__(self, link, network, ports=PORTS, settings=dict, on_call=None, here=None, prepare=None):
+        self.link, self.network, self.ports, self.settings, self.prepare = link, network, ports, settings, prepare
         self.on_call = on_call or (lambda _line: None)
+        self.here = here or (lambda: True)
         self.port = None
         self._listener = None
 
@@ -78,7 +69,7 @@ class Server:
         fault = None
         for port in ports:
             try:
-                self._listener = _Listener((self.host, port), context, self)
+                self._listener = _Listener((self.network.address, port), context, self)
                 break
             except OSError as e:
                 fault = e
@@ -112,7 +103,8 @@ class _Listener(socketserver.ThreadingTCPServer):
 
     def __init__(self, address, context, owner):
         self.context, self.owner = context, owner
-        self._calls, self._free = 0, threading.Condition()
+        self._inside, self._free = {}, threading.Condition()        # the caller's (address, port) -> its _Call
+        self._stranger_said = None
         super().__init__(address, _Handler)
 
     def server_bind(self):
@@ -121,13 +113,14 @@ class _Listener(socketserver.ThreadingTCPServer):
         super().server_bind()
 
     def verify_request(self, request, client_address):
-        return is_local(client_address[0])
+        return self.owner.network.holds(client_address[0])
 
     def process_request(self, request, client_address):
         with self._free:
-            full = self._calls >= CALLS_MOST
+            strangers = sum(who[0] == client_address[0] and not c.known for who, c in self._inside.items())
+            full = len(self._inside) >= CALLS_MOST or strangers >= ADDRESS_MOST
             if not full:
-                self._calls += 1
+                self._inside[client_address] = _Call()
         if full:
             self.shutdown_request(request)
             return
@@ -135,34 +128,70 @@ class _Listener(socketserver.ThreadingTCPServer):
             window_idle.thread(self.process_request_thread, args=(request, client_address), name="piyo-phone-call",
                                tier=window_idle.T2).start()
         except BaseException:                   # (no thread for it)
-            self._done()
+            self._done(client_address)
             raise
 
     def process_request_thread(self, request, client_address):
         try:
             super().process_request_thread(request, client_address)
         finally:
-            self._done()
+            self._done(client_address)
 
-    def _done(self):
+    def _done(self, client_address):
         with self._free:
-            self._calls -= 1
+            self._inside.pop(client_address, None)
             self._free.notify_all()
 
     def wait(self, seconds):
         with self._free:
-            self._free.wait_for(lambda: self._calls == 0, seconds)
+            self._free.wait_for(lambda: not self._inside, seconds)
+
+    def service_actions(self):
+        """(serve_forever's, at each turn.) A stranger's time is up: its thread gets an end of file and lets go."""
+        late = time.monotonic() - STRANGER_S
+        with self._free:
+            over = [c.tls for c in self._inside.values() if c.tls is not None and not c.known and c.began < late]
+        for tls in over:
+            try:
+                socket.socket.shutdown(tls, socket.SHUT_RDWR)       # (the plain one: its thread is reading the TLS)
+            except OSError:
+                pass
 
     def finish_request(self, request, client_address):
+        call = self._inside[client_address]
         request.settimeout(QUIET_S)
+        if not self.owner.here():
+            return
         try:
-            with self.context.wrap_socket(request, server_side=True) as tls:
+            with self.context.wrap_socket(request, server_side=True, do_handshake_on_connect=False) as tls:
+                call.tls = tls
+                tls.do_handshake()
                 _Handler(tls, client_address, self)
         except (OSError, ssl.SSLError, ValueError):     # silent, gone, or not speaking TLS: nobody to answer
             pass
 
+    def knows(self, client_address):
+        """The caller showed a linked phone's token: it has the time it needs."""
+        self._inside[client_address].known = True
+
+    def said(self, line, stranger):
+        """A call for the log; strangers' at most once in SAID_EVERY_S (a scan never fills it)."""
+        if stranger:
+            now = time.monotonic()
+            if self._stranger_said is not None and now - self._stranger_said < SAID_EVERY_S:
+                return
+            self._stranger_said = now
+        self.owner.on_call(line)
+
     def handle_error(self, request, client_address):
         log.exception("a phone's call failed")
+
+
+class _Call:
+    """One caller inside: since when, its connection once there is one, and whether it showed a phone's token."""
+
+    def __init__(self):
+        self.began, self.tls, self.known = time.monotonic(), None, False
 
 
 class _Refused(Exception):
@@ -172,8 +201,6 @@ class _Refused(Exception):
 
 
 class _Handler(BaseHTTPRequestHandler):
-    server_version, sys_version = "Surasura", ""
-
     def do_GET(self):
         self._serve({"/v0/packs": self._packs, "/v0/pack": self._newest,
                      **({"/v0/prepare/preview": self._preview} if self.server.owner.prepare else {})})
@@ -185,8 +212,13 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, *_args):              # (http.server's own lines go to stderr, with the path as it came)
         pass
 
+    def send_error(self, code, message=None, explain=None):
+        """What isn't a call at all (another method, a broken request): the number, and none of http.server's page."""
+        self.close_connection = True
+        self._head(int(code), None, 0)
+
     def _serve(self, routes):
-        self._answered, self._unread, who, note = None, self._length(), "a stranger", ""
+        self._answered, self._unread, phone, note = None, self._length(), None, ""
         path = self.path.split("?", 1)[0]
         pack = _PACK.match(path) if self.command == "GET" else None
         job = _JOB.match(path) if self.server.owner.prepare else None
@@ -197,8 +229,8 @@ class _Handler(BaseHTTPRequestHandler):
             if path != "/v0/pair" or self.command != "POST":
                 phone = self._phone()
                 if phone is None:
-                    raise _Refused(401, "This phone isn't linked to Surasura.")
-                who = phone["name"]
+                    raise _Refused(401, "This phone isn't linked.")
+                self.server.knows(self.client_address)
             route = routes.get(path)
             if route is None and (pack or job):
                 route = (lambda: self._pack(pack.group(1))) if pack else (
@@ -214,19 +246,22 @@ class _Handler(BaseHTTPRequestHandler):
         except Exception:
             log.exception("a phone's call failed")
             if self._answered is None:
-                self._json(500, {"error": "Surasura couldn't answer. Its log says why."})
-        self.server.owner.on_call(f"{who}: {self.command} {shown} {self._answered or '-'}{' ' + note if note else ''}")
+                self._json(500, {"error": "The PC couldn't answer. Its log says why."})
+        who = f"phone {phone['id'][:4]}" if phone else "a stranger"
+        self.server.said(f"{who}: {self.command} {shown} {self._answered or '-'}{' ' + note if note else ''}",
+                         stranger=phone is None and self._answered != 200)
 
     # --- the routes ---------------------------------------------------------------------------------------------- #
     def _pair(self):
         body = self._body(PAIR_MOST)
+        owner = self.server.owner
         try:
-            token = self.server.owner.link.take(body.get("code"), body.get("phone"))
+            token = owner.link.take(body.get("code"), body.get("phone"), owner.network.id)
         except OSError:
             log.exception("a phone couldn't be linked")
-            raise _Refused(503, "Surasura couldn't save the link. Try again.") from None
+            raise _Refused(503, "The PC couldn't save the link. Try again.") from None
         if token is None:
-            raise _Refused(403, "That code isn't the one Surasura shows now.")
+            raise _Refused(403, "That code isn't the one the PC shows now.")
         self._json(200, {"token": token, "pc": socket.gethostname()})
         return "a phone was linked"
 
@@ -302,7 +337,9 @@ class _Handler(BaseHTTPRequestHandler):
     # --- a call's parts ------------------------------------------------------------------------------------------ #
     def _phone(self):
         kind, _, token = (self.headers.get("Authorization") or "").partition(" ")
-        return self.server.owner.link.phone_of(token.strip()) if kind == "Bearer" else None
+        if kind != "Bearer":
+            return None
+        return self.server.owner.link.phone_of(token.strip(), self.server.owner.network.id)
 
     def _length(self):
         """The body's length as said, 0 for none; None when it isn't said in a way read here."""
@@ -326,7 +363,7 @@ class _Handler(BaseHTTPRequestHandler):
         except (ValueError, RecursionError):
             body = None
         if not isinstance(body, dict):
-            raise _Refused(400, "That isn't JSON Surasura can read.")
+            raise _Refused(400, "That isn't JSON the PC can read.")
         return body
 
     def _drain(self):
@@ -341,7 +378,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _head(self, status, kind, length):
         self._answered = status
-        self.send_response(status)
+        self.send_response_only(status)         # (no Server line: a stranger isn't told what answers)
         if kind:
             self.send_header("Content-Type", kind)
         if status != 204:

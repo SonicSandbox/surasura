@@ -1320,10 +1320,20 @@ def said_parts(table):
     index = _jmdict()[1]
     short = {(entry[0], entry[1]) for word, entry in table.items()
              if jmdict_flags.is_abbreviation(index, word, entry[1])}
+    from app import reading_data
+    corrected = reading_data.readings()
     held = 0
     for word, entry in table.items():
         unsaid = (range(len(entry[4])) if (entry[0], entry[1]) in short
                   else unsaid_parts(word, entry[1], entry[4], index))
+        # A part read as the dictionary reads it (app/reading_data.py) is judged however the compound is written:
+        # バンドウイルカ, whose バンドウ UniDic files as 半道, holds no 半道 はんみち
+        reread = [i for i, part in enumerate(entry[4]) if part[0] in corrected and part[1] == corrected[part[0]][1]]
+        if reread:
+            said = jmdict_flags.hiragana(entry[1])
+            cut = -1 if entry[2] == "V" else None           # (a verb before a verb says its stem: 睨めつける)
+            unsaid = sorted({*unsaid, *(i for i in reread if not any(way[:cut] in said for way in _said_ways(     # vet: ok — a compound's 2-4 parts
+                *entry[4][i][:2], i == 0, i == len(entry[4]) - 1, index)))})
         for i in unsaid:
             entry[4][i][2] = UNSAID
         held += bool(unsaid)

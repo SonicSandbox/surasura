@@ -9,6 +9,7 @@ Real lines of tests/Test Resources/<lang>/; the ledger and the library store are
 the fake AnkiConnect of tests/test_known_swap_again.py answers the sync, each write carried from one to the other.
 """
 import time
+from unittest import mock
 
 import pytest
 
@@ -18,11 +19,13 @@ from app.services import word_marks
 from tests.connect.test_full_swap import MAPPING, Anki, _card, _made_by_connect, _rendered, _value
 from tests.connect.test_j_swap_door import _library, _line, _press
 from tests.connect.test_kantan_sl_swap import CASES, JA, ZH, Steps, _row, ledger  # noqa: F401  (`ledger`: the fixture)
-from tests.test_known_follow import _sync
+from tests.test_anki_sync import URL
+from tests.test_known_follow import FIELDS, _sync
 from tests.test_known_swap_again import ReviewedCollection, _keys, _known
 
 BOTH = pytest.mark.parametrize("language", ["ja", "zh"])
 NOTE = 900
+OTHER = {"ja": "図書館", "zh": "图书馆"}
 
 
 class Journey:
@@ -37,6 +40,7 @@ class Journey:
         _made_by_connect(ledger, language)
         self.fake = ReviewedCollection()
         self.fake.card(self.word, self.old, note_id=NOTE)
+        self.fake.review(NOTE, 1000)                                    # studied long before
         self.sync()
         assert self.known() == _keys(self.word, self.old)
 
@@ -44,6 +48,13 @@ class Journey:
         result = _sync(self.fake, self.language, **kw)
         assert result.error is None
         return result
+
+    def replace(self):
+        if len(self.fake.notes) == 1:
+            self.fake.card(OTHER[self.language], OTHER[self.language])      # (Replace writes no empty list)
+        with mock.patch("urllib.request.urlopen", self.fake):
+            result = anki_sync.replace(self.language, URL, ["TheBank"], FIELDS)
+        assert result.error is None
 
     def known(self):
         return _known(self.language)
@@ -158,10 +169,23 @@ def test_a_word_still_learning_by_hand_counts_once_its_new_line_is_studied(journ
     j.made()
     time.sleep(1.1)                             # (the mark and the write are told apart by the second)
     j.sync()
-    assert j.word not in j.known() and not _sentence_known(j)
+    assert j.word not in j.known() and not _sentence_known(j), "his own mark: ⇄ takes no word back, so it ends no mark"
+    j.replace()
+    assert j.word not in j.known() and not _sentence_known(j), "Replace says the same"
     j.review()
     j.sync()
     assert j.word in j.known() and _sentence_known(j)
+
+
+@BOTH
+def test_replace_keeps_the_word_of_a_line_changed_on_the_journey(journey):
+    # Why: Replace starts the list over from Anki: a word it left out until the next review would be lost from the list.
+    j = journey
+    j.press()
+    j.write()
+    j.made()
+    j.replace()
+    assert j.word in j.known() and not _sentence_known(j)
 
 
 @BOTH

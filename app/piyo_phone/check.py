@@ -1,6 +1,6 @@
 """Everything the phone would refuse in the rounds written for a pack, or this PC when they come back played: each said
 so that whoever wrote them can fix it. What was written may be anything at all, so nothing here trusts a type. The
-grading is the phone's (`mobile/piyo-android/docs/formats.md`, Grading).
+grading is the phone's (the Piyo app's `docs/formats.md`, Grading).
 
 `tests/test_piyo_phone_check.py`.
 """

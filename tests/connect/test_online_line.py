@@ -11,6 +11,7 @@ the same video downloaded once a word.
 Real Japanese and Chinese lines (tests/Test Resources), written as the downloader writes a transcript. Never the network.
 """
 import os
+from types import SimpleNamespace
 
 import pytest
 
@@ -364,6 +365,86 @@ def test_a_hold_keeps_the_press_and_says_until_when(whole, opened, ledger, lang)
     steps, _summary = run()
     [mark] = door_routes.swaps_state(lang, None, None)
     assert youtube_hold.words(until) in mark["why"] and steps.sent == [] and run.fetches() == 0
+
+
+@pytest.mark.parametrize("why, before, then", [
+    (online.NOT_TICKED, {"youtube_risk_acknowledged": False},
+     [({"youtube_risk_acknowledged": True}, None)]),
+    (online.BILIBILI_NOT_TICKED, {"bilibili_risk_acknowledged": False, "youtube_risk_acknowledged": True},
+     [({"bilibili_risk_acknowledged": True, "bilibili_cookies": ""}, online.BILIBILI_NO_LOGIN),
+      ({"bilibili_risk_acknowledged": True, "bilibili_cookies": "firefox"}, None)])])
+@pytest.mark.parametrize("queued", [False, True])
+def test_the_mark_turns_as_soon_as_the_box_is_ticked(ledger, why, before, then, queued):       # noqa: F811
+    # why: the box ticked, the mark went on asking for the tick until Connect's next look, days off if it wasn't running
+    asked = swap.make_card("ja", "借りる", line_id="5:3000", by=swap.BY_ADD_NOW, ledger=ledger, wake=False,
+                           state_of=lambda w, r: None, line="本を借りる")
+    if queued:
+        with ledger.transaction():
+            job = ledger.conn.execute("INSERT INTO jobs (language, item_id, state, reason, created_at, updated_at) VALUES "
+                                      "('ja', 5, 'waiting', ?, '2026', '2026')", (why,)).lastrowid
+        swap._set(ledger, asked["id"], state=swap.QUEUED, job_id=job)
+    else:
+        swap.say_why(ledger, asked["id"], why)
+    mark = lambda: door_routes.swaps_state("ja", None, None)[0]     # noqa: E731
+    h.write_settings(**before)
+    assert mark()["why"] == door_routes.ASK_WAITING.format(why)
+    for settings, says in then:
+        h.write_settings(**dict(before, **settings))
+        got = mark()
+        assert got["why"] == (door_routes.ASK_WAITING.format(says) if says else door_routes.ASK_NEXT_START)
+        assert got.get("retry") is (None if says else True), "nothing left to wait for: a press starts it"
+
+
+ONLINE_ASKS = [(online.NOT_TICKED, {"youtube_risk_acknowledged": True}),
+               (online.BILIBILI_NOT_TICKED, {"bilibili_risk_acknowledged": True, "bilibili_cookies": "firefox"}),
+               (online.BILIBILI_NO_LOGIN, {"bilibili_risk_acknowledged": True, "bilibili_cookies": "firefox"})]
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+@pytest.mark.parametrize("why, given", ONLINE_ASKS)
+@pytest.mark.parametrize("queued", [False, True])
+def test_a_press_that_waits_for_a_tick_is_let_go_once_everything_its_site_asks_is_given(ledger, lang, why, given,  # noqa: F811
+                                                                                        queued):
+    # why: the box ticked, nothing started Connect: the card pressed came at its next start, days off maybe
+    assert not online.pressed_waits(given), "no press: a tick starts nothing"
+    word, line = {"ja": ("借りる", "本を借りる"), "zh": ("夜市", "我们去夜市吧")}[lang]
+    asked = swap.make_card(lang, word, line_id="5:3000", by=swap.BY_ADD_NOW, ledger=ledger, wake=False,
+                           state_of=lambda w, r: None, line=line)
+    assert not online.pressed_waits(given), "a press that waits for something else"
+    if queued:
+        with ledger.transaction():
+            job = ledger.conn.execute("INSERT INTO jobs (language, item_id, state, reason, created_at, updated_at) VALUES "
+                                      "(?, 5, 'waiting', ?, '2026', '2026')", (lang, why)).lastrowid
+        swap._set(ledger, asked["id"], state=swap.QUEUED, job_id=job)
+    else:
+        swap.say_why(ledger, asked["id"], why)
+    assert online.pressed_waits(given)
+    assert not online.pressed_waits({}), "the box taken back"
+    if "bilibili_cookies" in given:
+        assert not online.pressed_waits(dict(given, bilibili_cookies="")), "ticked, its sign-in still asked for"
+    if queued:
+        with ledger.transaction():
+            ledger.set_state(job, "done")
+        assert not online.pressed_waits(given), "a job that ended waits for nothing"
+
+
+@pytest.mark.parametrize("why, given", ONLINE_ASKS)
+def test_a_running_connect_tries_a_pressed_job_again_once_ticked_and_never_one_not_pressed(ledger, why, given):   # noqa: F811
+    # why: Connect ran for other jobs as the box was ticked: the pressed one stayed set aside until its next start
+    ids = []
+    with ledger.transaction():
+        for asked_at in ("2026-12-22T10:00:00Z", None):
+            ids.append(ledger.conn.execute(
+                "INSERT INTO jobs (language, item_id, state, reason, asked_at, created_at, updated_at) VALUES "
+                "('ja', ?, 'waiting', ?, ?, '2026', '2026')", (len(ids) + 5, why, asked_at)).lastrowid)
+    now = {}
+    steps = SimpleNamespace(kicked=lambda: True, paused=lambda: False, _settings=lambda lang: now)
+    parked = dict(zip(ids, ("2026-12-22T10:00:00Z", None)))
+    runner._woken(steps, ledger, parked)
+    assert list(parked) == ids, "not ticked yet"
+    now.update(given)
+    runner._woken(steps, ledger, parked)
+    assert list(parked) == ids[1:], "the title's own job, pressed by no one, waits for the next start"
 
 
 def test_why_a_press_waits_is_cleared_by_a_press_once_it_is_over_and_never_said_of_a_job(ledger):       # noqa: F811

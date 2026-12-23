@@ -1214,6 +1214,9 @@ class Services:
                 self.updates.install_on_close()
             except Exception as e:
                 applog.log("shell", f"the 🔥 install at quit: {e}")
+        if install:                                       # CLOSED-1: never on a restart (the new window reads them);
+            from app.services import chores               # a window closed before its duties began hands over too
+            chores.hand_over(self.settings, getattr(self.chores, "left", ()))
 
 
 def _junban_here():
@@ -2790,6 +2793,8 @@ class ShellWindow(QMainWindow):
         self.add_stone.restyle()
         if self.dock is not None:                              # W3.1a: the dock's bar × the text size
             self.dock.apply_size()
+        if getattr(self, "stats_page", None) is not None:      # (made at its first open)
+            self.stats_page.restyle()
         duties = getattr(self, "duties", None)                 # (none yet on the first call)
         for part in (self.anki_mark, self.known) + ((duties.level,) if duties is not None else ()):
             part.updateGeometry()
@@ -3320,6 +3325,10 @@ class ShellWindow(QMainWindow):
                 refresh("connect")
         if {"connect_enabled", "logic.automation", "connect_anki_miner_path"} & set(keys or ()):
             self._path_repaint()                        # the cards step's press follows its switches (Mado-EZP)
+        if {"youtube_risk_acknowledged", "bilibili_risk_acknowledged", "bilibili_cookies"} & set(keys or ()):
+            from app.qt import settings_store           # ticked, wherever it was (`online._asks`): a card pressed on the
+            #                                             journey that waited for it is made now
+            settings_store.kick_on_tick(self.services.settings, self)
         if {"anki_sync_decks", "anki_sync_fields"} & set(keys or ()) and self.services.automation is not None:
             self.services.automation.decks_changed()    # *N waiting* read again for the decks now chosen (#SYQF6C)
         if self.duties is not None:
@@ -5887,7 +5896,7 @@ def stop_door():
 
 def start_phone(window):
     """Piyo on the phone (`app/piyo_phone/service.py`), kept as `window.piyo_phone` for Settings' rows: listening only
-    while its switch is on, followed as it changes. Nothing at all in a Surasura that hasn't it. Never raises."""
+    while its switch is on and a phone may call, followed as it changes. Nothing at all in a Surasura that hasn't it. Never raises."""
     try:
         from app import piyo_phone
         if not piyo_phone.available():
@@ -5896,7 +5905,8 @@ def start_phone(window):
         phone = window.piyo_phone = service.Phone(window.services.settings.get, changed=window.bridge.tell_phone,
                                                   on_call=lambda line: applog.log("phone", line))
         window.services.settings.subscribe(lambda keys: phone.follow_soon()
-                                                 if {piyo_phone.SETTING, piyo_phone.PACKS_SETTING} & set(keys) else None)
+                                           if {piyo_phone.SETTING, piyo_phone.PACKS_SETTING, "target_language"}
+                                           & set(keys) else None)
         phone.follow_soon()
         return phone
     except Exception as e:

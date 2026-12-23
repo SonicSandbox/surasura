@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import (QAbstractButton, QBoxLayout, QGridLayout, QHBoxLayo
 from app import scrub, theme
 from app.qt import rows, strings, style, tooltip
 from app.qt import settings_controls as sc
-from app.qt.stats_parts import Face, Gem, label, n, plural, px, set_text, show, size
+from app.qt.stats_parts import CutLine, Face, Gem, label, n, plural, px, set_text, show, size
 
 # The board's row of small tiles, left to right (Sonic, 2026-12-18): the one place its order lives — the board's grid,
 # its Tab order and the rail (`stats_page.SECTIONS`) all follow it. A key this build has no tile for is skipped.
@@ -141,7 +141,9 @@ class LevelBars(QWidget):
     over the words Surasura can count). The chips under them carry the same swatches: the legend. `lit` is the level
     the headline or the section is about. **The one painter of the bars** (`paint_bar`: the tile's and the section's;
     STATS-FACET's look drops in there). Each bar's numbers in the bubble on a rest (`event`: never a tooltip set per
-    move). `picked(level)` on a press (the section's switch: `pressable`)."""
+    move). `picked(level)` on a press: the section's switch, and the tile's way straight to that level (STATS-SMALL; a
+    press beside the bars is the tile's own). `pressable`: the section's form, taller and with its figures. The name
+    under the pointer is lit: only its row is painted again."""
 
     picked = pyqtSignal(str)
 
@@ -149,11 +151,12 @@ class LevelBars(QWidget):
         super().__init__(parent)
         self.levels = []
         self.lit = None
+        self.hover = None                                 # the level under the pointer, and the one pressed on
+        self.held = None
         self.pressable = pressable
         self.setMouseTracking(True)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        if pressable:
-            self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.restyle()
 
     def restyle(self):
@@ -198,24 +201,47 @@ class LevelBars(QWidget):
                 if row.contains(QPointF(e.pos())):
                     tips = getattr(self.window(), "tooltips", None)
                     if tips is not None:
-                        tips.request(self, row.toRect(), strings.JLPT_BAR_TIP.format(
+                        tip = strings.JLPT_BAR_TIP if self.pressable else strings.JLPT_BAR_TILE_TIP
+                        tips.request(self, row.toRect(), tip.format(
                             level=level[0], known=n(level[2]), total=n(self.figures(level)[2]), waiting=n(level[3])))
                     return True
-            e.ignore()
-            return True
+            e.ignore()                                    # no level there: the tile's own tip
+            return False
         return super().event(e)
 
     def mouseMoveEvent(self, event):
         tips = getattr(self.window(), "tooltips", None)
         if tips is not None:
             tips.hide_part_unless(self, event.position().toPoint())
+        self._hovered(self.level_at(event.position()))
         super().mouseMoveEvent(event)
 
+    def leaveEvent(self, event):
+        self._hovered(None)
+        super().leaveEvent(event)
+
+    def _hovered(self, level):
+        name = level[0] if level is not None else None
+        if name != self.hover:
+            was, self.hover = self.hover, name
+            for of, _bar, row in self._rows():
+                if of[0] in (was, name):
+                    self.update(row.toAlignedRect())
+
+    def mousePressEvent(self, event):
+        level = self.level_at(event.position()) if event.button() == Qt.MouseButton.LeftButton else None
+        self.held = level[0] if level is not None else None
+        if level is None:
+            event.ignore()                                # no bars yet, or another button: the tile's press
+
     def mouseReleaseEvent(self, event):
-        level = self.level_at(event.position()) if self.pressable else None
-        if level is not None:
-            self.picked.emit(level[0])
-        super().mouseReleaseEvent(event)
+        held, self.held = self.held, None
+        if held is None:
+            event.ignore()                                # its press was the tile's: so is its end
+            return
+        level = self.level_at(event.position())
+        if level is not None and level[0] == held:        # let go on the level it was pressed on, as a button
+            self.picked.emit(held)
 
     def paintEvent(self, event):
         if not self.levels:
@@ -228,7 +254,7 @@ class LevelBars(QWidget):
                 continue
             name = level[0]
             lit = name == self.lit
-            p.setPen(rows.c("ink" if lit else "ink-dim"))
+            p.setPen(rows.c("ink" if lit or name == self.hover else "ink-dim"))
             p.drawText(QRectF(0, row.y(), bar.x() - px(4), row.height()),
                        int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), name)
             share, known, countable = self.figures(level)
@@ -539,6 +565,7 @@ class Board(QWidget):
     press."""
 
     opened = pyqtSignal(str)
+    level_opened = pyqtSignal(str)                        # a level pressed on the JLPT tile
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -621,7 +648,8 @@ class Board(QWidget):
             elif key == "piyo":
                 picture = WeekCells(t)
             elif key == "jlpt":
-                picture = LevelBars(t)
+                picture = self.c_levels = LevelBars(t)
+                picture.picked.connect(self.level_opened)
             elif key == "media":                          # TITLES-COVERS: each cover the bar
                 picture = self.c_covers = TitleCovers(t)
             else:
@@ -632,7 +660,8 @@ class Board(QWidget):
                 self.d_covers = CoverStrip(t, tile=True)
                 t.box.addWidget(self.d_covers)
                 self.d_covers.setVisible(False)
-            state = label("", "settingsstate", t)
+            # (a title of any length, on these two: never wider than its tile, whole in its hover)
+            state = style.styled(CutLine(180, t), "settingsstate") if key in ("media", "hours") else label("", "settingsstate", t)
             t.box.addWidget(state)
             t.box.addStretch(1)
             self.small_parts[key] = (figure, picture, state)
@@ -645,8 +674,10 @@ class Board(QWidget):
         self.a_why.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
         self._row = ROW                                   # the tiles shown (`set_row`)
         self.c_covers.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)   # a cover's press is its title's
+        self.c_levels.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)   # a level's is that level
         self.columns = None
-        self.restyle()
+        self.setMinimumWidth(1)                           # its tiles follow its width: side by side they held it wide,
+        self.restyle()                                    # and a window made narrower cut the last ones off
 
     def row(self):
         """The small tiles shown, in `ROW`'s order."""
@@ -672,6 +703,7 @@ class Board(QWidget):
             t.restyle(pads.get(key, (14, 18)))
             t.floor = size("stats-tile-h")
         self.c_covers.restyle()
+        self.c_levels.restyle()
         # Every tile's content sets its height (an explicit minimum would let the scroll squeeze it under it: the
         # road's words were cut at 150 %, then Titles' line ran over its covers — TITLES-COVERS); these are floors
         self.tiles["overview"].floor = size("stats-tile-hero")
@@ -680,10 +712,12 @@ class Board(QWidget):
         self._lay(self.width() or size("stats-board"))
 
     def _lay(self, width):
-        """The row's tiles shown (`set_row`: JLPT for Japanese only) side by side, or under `stats-reflow` in two
-        rows (three over two; two by two without JLPT); How far's two figures under its question there too."""
+        """The row's tiles shown (`set_row`: JLPT for Japanese only) side by side, or under `stats-reflow`, or where
+        their own words need more, in two rows (three over two; two by two without JLPT); How far's two figures under
+        its question there too."""
         keys = self._row
-        wide = width >= size("stats-reflow")
+        need = sum(self.tiles[key].minimumSizeHint().width() for key in keys) + px(12) * (len(keys) - 1)
+        wide = width >= max(size("stats-reflow"), need)
         columns = len(keys) if wide else (len(keys) + 1) // 2
         if columns == self.columns:
             return
@@ -711,6 +745,7 @@ class Board(QWidget):
             t.set_figure(figure_of(key))
         for key in keys if keys is not None else self.tiles:
             getattr(self, "_tile_" + key)(figures)
+        self._lay(self.width())
 
     def _tile_overview(self, figures):
         known = figures.get("known") or {}
@@ -787,7 +822,7 @@ class Board(QWidget):
         top = (figures.get("needed") or [None])[0]
         set_text(word, top[0] if top else "")
         set_text(state, plural(strings.STATS_NEEDED_TIMES, top[1]).format(n=n(top[1])) if top else
-                 (strings.STATS_TILE_CARDS if made.get("total") else strings.STATS_TILE_NO_CARDS))
+                 ("" if made.get("total") else strings.STATS_TILE_NO_CARDS))      # (its unit says *cards you made*)
 
     def _tile_piyo(self, figures):
         from app.services import stats
@@ -967,7 +1002,10 @@ def then_now_line(figures):
 class Rail(QWidget):
     """The board folded (DESIGN2 § 1.2): one cut with ribs — ‹, each section's name and figure, ✕ — the vein under
     the open one. An overlay of the window's router: Esc and Back close it (`closed`), as ‹ and ✕ do; the page then
-    shows the board again. Under 820 px names only."""
+    shows the board again. Its words are fitted to its width (`_fit`: measured, never a fixed width): names and figures
+    when all of them fit, else the names, else the longest names end in …; the hover always says both."""
+
+    PAD = 8                     # each side of an entry's words, at least (style.py's `statsrail`)
 
     picked = pyqtSignal(str)
     closed = pyqtSignal()
@@ -994,6 +1032,7 @@ class Rail(QWidget):
         self.line.addWidget(self.close_button)
         self.key = None
         self.figures = {}
+        self.setMinimumWidth(1)                           # its words follow its width, never the other way
         self.restyle()
 
     def _button(self, words, tip):
@@ -1007,30 +1046,58 @@ class Rail(QWidget):
         return b
 
     def restyle(self):
-        self.setFixedHeight(size("stats-rail"))
+        self.setFixedHeight(size("stats-rail"))           # (another text size: another height, so `_fit` runs)
         self.line.setContentsMargins(px(4), px(3), px(4), px(5))
 
     def set_figures(self, figure_of):
-        """Each entry's words: its name and its one figure (names only under 820 px)."""
-        narrow = self.width() and self.width() < px(820)
+        """Each entry's name and its one figure: its hover, and its words as they fit (`_fit`)."""
         for key, b in self.entries.items():
             name = strings.STATS_TILES[key]
             figure = figure_of(key)
             self.figures[key] = figure
-            words = name if narrow or not figure else f"{name}  {figure}"
-            if key == "piyo":
-                words = "     " + words                  # room for the gem painted at its left
-            words = words.replace("&", "&&")                # a mnemonic never eats "Words & cards"' ampersand
-            if b.text() != words:
-                b.setText(words)
             tip = strings.STATS_RAIL_TIP.format(name=name, figure=figure) if figure else \
                 strings.STATS_TILE_TIP_BARE.format(name=name)
             if b.toolTip() != tip:
                 b.setToolTip(tip)
                 b.setAccessibleName(tip.split("\n")[0])
+        self._fit()
+
+    def _fit(self):
+        """The entries' words for the rail's width: name + figure, the names alone, or the names cut with …"""
+        shown = {key: b for key, b in self.entries.items() if not b.isHidden()}
+        if not shown or not self.figures:
+            return
+        for b in shown.values():
+            b.ensurePolished()
+        fm = next(iter(shown.values())).fontMetrics()
+        lead = {key: "     " if key == "piyo" else "" for key in shown}      # room for the gem painted at its left
+        names = {key: lead[key] + strings.STATS_TILES[key] for key in shown}
+        full = {key: names[key] + (f"  {self.figures[key]}" if self.figures.get(key) else "") for key in shown}
+        m = self.line.contentsMargins()
+        room = (self.width() - m.left() - m.right() - self.back.sizeHint().width() - self.close_button.sizeHint().width()
+                - len(shown) * 2 * (px(self.PAD) + 1))
+
+        def wide(words):
+            return {key: fm.horizontalAdvance(w) + 2 for key, w in words.items()}
+        words = full if sum(wide(full).values()) <= room else names
+        need = wide(words)
+        if sum(need.values()) > room:                     # the short names whole, the long ones share what is left
+            left, most = max(0, room), 0
+            order = sorted(need.values())
+            for i, w in enumerate(order):
+                most = max(left // (len(order) - i), fm.horizontalAdvance("…") + 1)
+                if w > most:
+                    break
+                left -= w
+            words = {key: fm.elidedText(scrub.shown(w), Qt.TextElideMode.ElideRight, most) for key, w in words.items()}
+        for key, b in shown.items():
+            said = words[key].replace("&", "&&")           # a mnemonic never eats "Words & cards"' ampersand
+            if b.text() != said:
+                b.setText(said)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self._fit()
         for key, b in self.entries.items():
             gem = getattr(b, "gem", None)
             if gem is not None:

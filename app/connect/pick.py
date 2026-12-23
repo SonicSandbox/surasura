@@ -592,6 +592,8 @@ def predicted_class(token, phrase=False, neighbours=()):
     if node is None:
         return None
     f = node.feature
+    if analyzer.reads_otherwise(f):
+        return "READING"            # Anki Miner reads 鍛冶 as the tagger does, たんや: the card's reading goes with it
     if f.pos1 in GRAMMAR:
         return "IS-P9"
     if f.pos2 == _PROPER or _is_name(node):
@@ -1222,6 +1224,8 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
             unit = unit_card(best.cue) if units is not None else None
             words[-1].update(named=unit.named if unit is not None else None, room=room(best.cue, key),
                              sides=sides(best.cue))
+            if unit is not None and unit.led:
+                words[-1]["led"] = unit.led     # the dots its sentence starts with: put back on the card (`book_units.led_in`)
             if swap and swap.get("pressed"):
                 words[-1]["pressed"] = True     # CARD-DRILL: its card's text is that line alone (`lineup.split`)
     for w in words if unlock else ():       # Junban brings a card's unlocking word (a listed one) right before it

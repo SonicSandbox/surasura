@@ -79,6 +79,7 @@ class AnkiWindow(windows.SecondaryWindow):
         self._probing = False
         self._shift = False
         self._known = None
+        self._known_asked = 0             # the newest read of the numbers (`refresh_known`)
         self._automation_seq = None
         self._deck_key = self._add_key = self._field_key = None       # what each part shows now (S19)
         self.job = None                   # the window's job under way, and the line it shows while it runs
@@ -600,12 +601,17 @@ class AnkiWindow(windows.SecondaryWindow):
 
     # --- the numbers -------------------------------------------------------------------------------------------- #
     def refresh_known(self):
+        """The numbers read again on a worker: only the newest read's answer is shown (KNOWN-STALE: an older one held
+        up landed last, and the count from before stood)."""
         language = self.language
-        bridge.run_in_worker(AW.known_view, language, then=self.alive(lambda known: self._show_known(known, language)),
+        self._known_asked += 1
+        asked = self._known_asked
+        bridge.run_in_worker(AW.known_view, language,
+                             then=self.alive(lambda known: self._show_known(known, language, asked)),
                              failed=lambda info: applog.log("anki", f"the known words couldn't be read: {info[0]}"))
 
-    def _show_known(self, known, language):
-        if language != self.language:
+    def _show_known(self, known, language, asked):
+        if language != self.language or asked != self._known_asked:
             return
         self._known = known
         self._set_label(self.total, f"{known.total:,}")
@@ -855,7 +861,7 @@ def replace_body(dry):
     """The Replace confirmation's body: now → after, what Anki brings, the Graduates' words kept and the words ignored
     in Migaku no longer ignored, each line only when there are any (IK-44)."""
     lines = [strings.ANKI_REPLACE_HEAD.format(now=dry.total_known, after=dry.total_after),
-             strings.ANKI_REPLACE_ANKI.format(n=dry.added)]
+             strings.ANKI_REPLACE_ANKI.format(n=dry.from_anki)]
     for n, words in ((dry.kept_graduated, strings.ANKI_REPLACE_GRADUATED),
                      (dry.dropped_ignored, strings.ANKI_REPLACE_IGNORED)):
         if n:

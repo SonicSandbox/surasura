@@ -32,7 +32,7 @@ import re
 import time
 import zlib
 from array import array
-from collections import namedtuple
+from collections import Counter, namedtuple
 from itertools import accumulate
 
 SHAPE = 1                       # the shape's version (SHAPE.md); a change is a NOTE to the page first
@@ -80,6 +80,7 @@ HEAD_SETTINGS = {
     "keys": "journey_keys",                         # or the learner's own map {action: key}
     "first_meeting": "journey_first_meeting",       # the page marks the shown line from the word's own episode (J-PAGE 5)
     "focus_desk": "journey_focus_desk",             # Focus keeps the meaning column, or hides it (JOURNEY-FIX)
+    "worth": "journey_word_worth",                  # *How often it comes up* (J-WORTH): ×N, or every X hours beside it
     "meaning_size": "meaning_size",                 # the meanings' size, % (DEF-SIZE): a look, the page's own
 }
 
@@ -1312,6 +1313,76 @@ def _plan_ks(plan, by_name=None):
         return None
 
 
+def _one_title(plan, eps, names, kw, by_name):
+    """Which page words the library has in one title only -> a list, 1 or 0 a word, from the plan's per-file keys (`names` /
+    `by_name` / `kw` as `_ahead`'s; a title is the episode's show, `ep[3]`): such a word is that story's, however often
+    it comes up there. None without a plan. A title's files are folded into one set, so each of its words counts once."""
+    if plan is None or kw is None:
+        return None
+    try:
+        keys_of = getattr(plan.per_file, "keys_of", None)       # the counts table's: a slice, no line made
+        files = {}
+        for e, ep in enumerate(eps):
+            f = by_name.get(names[e]) if names[e] is not None else None
+            if f is not None:
+                files.setdefault(ep[3], []).append(f)
+        met = Counter()
+        for fs in files.values():
+            seen = set()
+            for f in fs:
+                if keys_of is not None:
+                    seen.update(keys_of(f))
+                else:
+                    line = plan.per_file[f]
+                    seen.update(line["main"][0::2], line["ph"][0::2])
+            met.update(seen)
+        return [int(k >= 0 and met[k] == 1) for k in kw]
+    except Exception:
+        return None
+
+
+def worth_table(words, hours, one, settings):
+    """The "worth" blob (J-WORTH): *Every X hours*, for every page word — "every" the library's hours between two meetings of
+    it, by the level's own rule (`word_selection.every_hours` over the list's `Occurrences`) and rounded as its readout
+    says them (whole from 10, one decimal from 1; under 1 whole minutes), 0 for a word under *min_count*: met
+    once, no rate can be said of it — and "one" which are in one title only (`_one_title`; left out unread). None when
+    the library's `hours` aren't known (`library_hours_of`; a ▶ page of one title never has them): no figure is shown."""
+    from app import word_selection
+    if not words or not hours or not 0 < hours < math.inf:
+        return None
+    logic = settings.get("logic") if isinstance(settings.get("logic"), dict) else {}
+    selection = logic.get("selection") if isinstance(logic.get("selection"), dict) else {}
+    least = max(1, _num(selection.get("min_count"), word_selection.DEFAULT_MIN_COUNT))
+    uses = [_num(row.get("Occurrences (Global)", row.get("Occurrences"))) for _e, row in words]
+    shown = {}                                  # {uses: its figure}: each count worked out once
+    for n in set(uses):
+        h = word_selection.every_hours(hours, n) if n >= least else None
+        # under an hour: the readout's own whole minutes, as hours the page turns back into them (never 1: it says *1 h*)
+        shown[n] = (0 if h is None else round(h) if h >= 10 else round(h, 1) if h >= 1
+                    else min(round(max(1, round(h * 60)) / 60, 4), 0.9999))
+    out = {"every": [shown[n] for n in uses]}
+    if one is not None:
+        out["one"] = one
+    return out
+
+
+def library_hours_of(language, store, settings):
+    """The counted library's real hours as the level's readout has them (`word_selection.library_hours` over the token
+    store's lengths: a subtitle its own length, a book at *Reading speed*); None when they can't be read. `store`: the
+    run's open token store, left open; None: a reader of its own."""
+    held = store
+    try:
+        from app import token_index, word_selection
+        from app.services.density import selection
+        store = held or token_index.open_reader(language)
+        return word_selection.library_hours(store.lengths(), *selection(settings)) if store is not None else None
+    except Exception:
+        return None
+    finally:
+        if store is not None and store is not held:
+            store.close()
+
+
 def _plan_words(plan, word_id, n):
     """Each page word's key in the plan -> array, one number a word (-1: none), from `word_id` {(Word, Reading): its
     word index} (`build`'s); `_ahead` and `_ready` read it, made once a render. None when the plan can't be read."""
@@ -1477,7 +1548,8 @@ def _ahead(plan, names, word_eps, word_id, by_name=None, kw=None):
 
 
 def build(language, rows, stats=(), priority=None, facts=None, settings=None, *, backlog=(), cards=None, known=(), ranks=None,
-          pitch=None, sources=None, plan=None, own=None, stamp=None, memo=None, nothing=(), silent=(), swapped=(), pressed=None):
+          pitch=None, sources=None, plan=None, own=None, stamp=None, memo=None, nothing=(), silent=(), swapped=(), pressed=None,
+          hours=None):
     """The page's data (`Render`) from a Generate's outputs, every input given (`render` gathers them):
     `rows` the progressive list's records in order, `stats` file_statistics.json's entries in order, `priority` the
     priority list's records (*By leverage*: Junban's order across the journey; None: no such order), `facts` `store_facts`' (None: no store),
@@ -1488,7 +1560,8 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
     items Connect mined with nothing new to make and `pressed` those never mined that hold cards made one by one, {id: n}
     (`connect_stones`): their stones, `silent` the shown lines no audio is
     heard from, {(Src, Context)} (`silent_lines`: each such line's 5th field is 1, the page's mark); `swapped` the words
-    whose card a swap rewrote in place, {(Word, Reading)} (`swap.in_place_words`: on a card though in no backlog)."""
+    whose card a swap rewrote in place, {(Word, Reading)} (`swap.in_place_words`: on a card though in no backlog);
+    `hours` the library's real hours (`library_hours_of`; None: unread, the page then has no *Every X hours*)."""
     settings = settings or {}
     logic = settings.get("logic") if isinstance(settings.get("logic"), dict) else {}
     shown_settings = page_settings(settings)
@@ -1611,6 +1684,8 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
     ready_list = _ready_list(new_words, eps, names)
     del new_words
     pn, pre_write = prestudy(eps, words, facts if facts else None)      # PRESTUDY-NEW: the words waiting for a look
+    worth = worth_table(words, hours, _one_title(plan, eps, names, kw, plan_files) if hours else None, settings)     # J-WORTH
+    worth = _gz(worth) if worth else None       # (packed here: the plan's names go next)
     del names
     del plan_files
     del kw
@@ -1754,6 +1829,8 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
     blobs = {}
     if glosses:
         blobs["meanings"] = gzip.compress(("{" + ",".join(glosses) + "}").encode("utf-8"), GZIP_LEVEL, mtime=0)
+    if worth is not None:
+        blobs["worth"] = worth
     if language == "ja" and chars:
         try:
             kanji, near = Kanji(), known_with(chars, known, ranks)
@@ -1943,7 +2020,7 @@ def render(language, rows=None, priority=None, stats=None, *, settings=None, fac
                 known=sorted(known) if known is not None else _known_terms(language, script, store, settings),
                 ranks=ranks, pitch=Pitch(language, tagger, own=own_memo), sources=sources,
                 plan=plan, own=own, stamp=stamp, memo=memo, nothing=nothing, pressed=pressed,
-                silent=silent_lines(gen.RESULTS_DIR, settings))
+                silent=silent_lines(gen.RESULTS_DIR, settings), hours=library_hours_of(language, store, settings))
     out.head["dirs"] = dirs
     helps = helper_words(language, plan_run(gen.RESULTS_DIR))   # s2: 順's helper words made from this plan
 

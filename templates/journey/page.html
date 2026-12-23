@@ -104,6 +104,9 @@ body.focus .hd { opacity:.35; } body.focus .hd:hover { opacity:1; }
 .hp { font:600 12px var(--f-ui); color:var(--ink-dim); border:1px solid var(--line-hi); border-radius:99px; padding:2px 9px; white-space:nowrap; }
 .mk { font:600 15px var(--f-ui); } .mk.p { color:var(--m-p); } .mk.l { color:var(--m-l); } .mk.r { color:var(--m-r); }
 .ah { color:var(--ink-dim); font:500 17px var(--f-ui); }
+/* *Every X hours* after ×N (J-WORTH) */
+.ev { display:inline-flex; align-items:center; gap:6px; color:var(--ink-dim); font:500 17px var(--f-ui); white-space:nowrap; }
+.ev svg { width:20px; height:20px; } .ev .lit { opacity:.88; } :root[data-theme="light"] .ev .lit { opacity:.45; }
 .anki { display:inline-grid; place-items:center; width:20px; height:20px; border:1.5px solid var(--ok); border-radius:4px; color:var(--ok); font:700 11px var(--f-ui); }
 .rd { display:flex; align-items:flex-end; gap:12px; margin:2px 0 14px; min-height:34px; }
 .kana { font:400 19px var(--f-ja); color:var(--ink-meta); position:relative; display:inline-block; }
@@ -374,6 +377,9 @@ $("lname").textContent = (LANG === "zh" ? "中文" : "日本語") + " · Journey
 /* One table, the app's keys (J-SET-TABLE § 2, the same as J-DATA's): the existing `logic.context.max_contexts` (All is
    stored as 0), `source_display` and `theme` (the journey's look: Night · Light), and the new journey_* keys. The rows
    still wait for J-SET (its first step decides every existing journey setting). */
+/* why this page has no *Every X hours* at all ("": it has them): said by the row's ? and by the press that asks for them */
+const WORTH_OFF = (HEAD.blobs || []).includes("worth") ? "" : SCOPE ? "This page is one title's: the hours are on your journey."
+  : "Your journey shows it after the next Generate.";
 const SETTINGS = [
   { k: "sentences", key: "logic.context.max_contexts", data: true, name: "Sentences per word", def: 3, opts: [[1, "1"], [2, "2"], [3, "3"], [5, "5"], [10, "10"], [0, "All"]],
     help: ["How many of the word's sentences show, best first.", "Each extra sentence makes the page about 0.4 MB bigger at 20,000 episodes.", "More than the page holds now arrive at the next Generate."] },
@@ -389,6 +395,8 @@ const SETTINGS = [
     help: ["The sentences, three steps."] },
   { k: "meaning_size", key: "meaning_size", name: "Meaning size", def: 100, opts: [90, 100, 115, 130, 150, 175, 200].map((n) => [n, n + " %"]),
     help: ["The meanings and the kanji hover, in % of their usual size: only they grow.", "A− / A+ on the Meaning card change it too, or Ctrl + / − / 0 with the pointer on the card."] },
+  { k: "worth", key: "journey_word_worth", name: "How often it comes up", def: "ahead", opts: [["ahead", "×N"], ["hours", "Every X hours"]],
+    help: ["×N: its count in this episode and the next two. It always shows.", "Every X hours: beside it, how often the word comes up in your library.", WORTH_OFF || "No hours beside a word: you meet it too rarely to say."] },
   { k: "theme", key: "theme", name: "The page's theme", def: "night", opts: [["night", "Night"], ["light", "Light"]],
     help: ["For this page only: Surasura's window keeps its own."] },
   { k: "keys", key: "journey_keys", name: "Keys", def: "qwerty", opts: [["qwerty", "QWERTY"], ["dvorak", "Dvorak"]],
@@ -991,13 +999,14 @@ async function readState() {                              // true when an answer
     for (const [l, on] of keep) if (on) FLAGGED.add(l); else FLAGGED.delete(l);
   }
   if (a.settings && typeof a.settings === "object") {
+    const worth = SET.worth;
     if (a.settings.known_score === "words" || a.settings.known_score === "sentences") SCORE = a.settings.known_score;
     if (a.settings.study_order === "content" || a.settings.study_order === "priority") {   // Settings' study order changed: the view follows
       const o = studyView(a.settings.study_order);
       if (o !== STUDY) { STUDY = o; if (S.order !== o) { S.order = o; resetSeq(); rail.update("filter"); go(startEp(), 0); } else saveSoon(); }   // at its start, as an open on it
     }
     for (const s of SETTINGS) if (a.settings[s.key] != null && !SET_WAIT[s.k] && (typeof s.def !== "boolean" || typeof a.settings[s.key] === "boolean")) SET[s.k] = a.settings[s.key];   // a switch only a switch
-    applyLook();
+    applyLook(); if (SET.worth !== worth) drawWorth();
   }
   if (a.helps && typeof a.helps === "object") {         // 順's last re-order: its words ({} when made from another plan)
     const nu = a.helps.words && typeof a.helps.words === "object" ? a.helps.words : {};
@@ -1281,6 +1290,7 @@ const SET_DRAW = {
   theme: () => applyLook(), word_size: () => applyLook(), sentence_size: () => applyLook(), meaning_size: () => applyLook(), where_from: () => applyLook(), focus_desk: () => applyLook(),
   pitch: () => drawPart("reading"), sentences: () => linesAgain(), first_meeting: () => linesAgain(), meanings: () => drawDesk(),
   keys: () => { drawPart("acts"); drawDesk(); },
+  worth: () => { drawWorth(); if (SET.worth === "hours" && WORTH_OFF) toast(WORTH_OFF); },
 };
 function linesAgain() {                                // fewer lines shown: the chosen one stays among them
   const id = curWordId(), w = id != null && wordNow(id);
@@ -1378,6 +1388,23 @@ function marksHtml(m) {
     (m & 4 ? `<span class="mk r" data-tip="文 A reading word: more in books than in speech">文</span>` : "");
 }
 const ankiHtml = (m) => m & 8 ? `<span class="anki" data-tip="It has a card in Anki">★</span>` : "";
+/* *Every X hours* (J-WORTH): beside the word's ×N, how often it comes up in the library, on the word and its List card; the
+   rail says ×N alone, whatever is chosen. The hours are the render's (`journey_render.worth_table`, the level's own
+   rule); a word met once, or a page with no hours (one title's ▶, a library not read), shows nothing: no figure, no symbol.
+   orbitSvg is the symbol's one place (the Trail, Sonic 2026-12-22): the title's own stone, still, its trail fading behind it */
+const TRAIL = `<path d="M16.11 9.01A6.9 6.9 0 0 1 16.22 11.68" stroke-opacity="0.76"/><path d="M16.23 11.56A6.9 6.9 0 0 1 14.98 14.66" stroke-opacity="0.66"/><path d="M15.05 14.56A6.9 6.9 0 0 1 12.53 16.75" stroke-opacity="0.57"/><path d="M12.64 16.69A6.9 6.9 0 0 1 9.40 17.50" stroke-opacity="0.47"/><path d="M9.52 17.50A6.9 6.9 0 0 1 6.27 16.75" stroke-opacity="0.38"/><path d="M6.38 16.80A6.9 6.9 0 0 1 3.82 14.66" stroke-opacity="0.28"/><path d="M3.89 14.75A6.9 6.9 0 0 1 2.58 11.68" stroke-opacity="0.19"/><path d="M2.60 11.80A6.9 6.9 0 0 1 2.84 8.47" stroke-opacity="0.09"/>`;
+const orbitSvg = (gem) => `<svg viewBox="0 0 20 20" aria-hidden="true"><g fill="none" stroke="var(--${gem})" stroke-width="1.5">${TRAIL}</g><polygon points="13.57,2.1 16.45,2.69 17.7,5.57 15.89,8.54 12.75,8.3 11.17,5.73" fill="var(--${gem})"/><polygon class="lit" points="13.57,2.1 16.45,2.69 14.8,4.81 11.17,5.73" fill="var(--gem-${gem}-e)"/><polygon points="14.8,4.81 17.7,5.57 15.89,8.54 12.75,8.3" fill="var(--gem-${gem}-b)"/></svg>`;
+const everyText = (h) => "every " + (h < 1 ? `${Math.max(1, Math.round(h * 60))} min` : `${h.toLocaleString("en")} h`);   // as the level's readout says it
+function worthHtml(id, w) {
+  const b = SET.worth === "hours" ? blobNow("worth") : null, h = b && b.every ? b.every[id] : 0;
+  if (!(h > 0)) return `<span data-r="worth" hidden></span>`;
+  const only = b.one && b.one[id] && EPS[w[5]] ? `\nOnly in ${showOf(w[5])[1]}` : "";
+  return `<span class="ev" data-r="worth" data-tip="${esc(`You meet it about ${everyText(h)} of your library${only}`)}">${orbitSvg(gemOf(S.ep))}${everyText(h)}</span>`;
+}
+function drawWorth() {                                  // the figure alone; its blob first when it isn't in yet
+  if (SET.worth === "hours" && !blobNow("worth")) blob("worth").then((b) => { if (b) drawPart("worth"); }, () => {});
+  else drawPart("worth");
+}
 /* 順's unlocking word (§17; JOURNEY-STUDY-ORDER s2): a word 順 brings forward in Anki, to just before the card whose
    sentence needs it — the head's helps at the render, the door's state answer after it (the app checks the plan);
    none with no 順 (PROVISIONAL words) */
@@ -1524,7 +1551,7 @@ function linesPart(id, w, list) {
 function wordHtml(id, w, list) {
   const s = seq(S.ep) || [];
   const head = list ? "" : `<div class="meta">Word ${S.wi + 1} of ${s.length} <span class="ml" data-tip="${esc(epTitle(S.ep))}">${kindIcon(EPS[S.ep][5], gemOf(S.ep))} ${esc(epTitle(S.ep))}</span>${navHtml()}</div>`;
-  return `${head}<div class="wrow"><span class="w jp" lang="${LANG}">${esc(w[1] || w[0])}</span>${newHtml(S.ep, id)}${marksHtml(w[6])}<span class="ah" data-tip="Its count in this episode and the next two">×${w[7]}</span>${ankiHtml(bitsOf(w))}${helpsHtml(w)}</div>
+  return `${head}<div class="wrow"><span class="w jp" lang="${LANG}">${esc(w[1] || w[0])}</span>${newHtml(S.ep, id)}${marksHtml(w[6])}<span class="ah" data-tip="Its count in this episode and the next two">×${w[7]}</span>${worthHtml(id, w)}${ankiHtml(bitsOf(w))}${helpsHtml(w)}</div>
 ${readingPart(w)}${actsPart(id, w)}
 ${linesPart(id, w, list)}`;
 }
@@ -1541,7 +1568,7 @@ function drawPart(part, word) {
     const card = el.closest(".lc"), id = card ? (seq(S.ep) || [])[Number(card.dataset.k)] : curWordId();
     const w = id != null && wordNow(id);
     if (!w || (word != null && w[0] !== word)) continue;
-    const html = part === "reading" ? readingPart(w) : part === "acts" ? actsPart(id, w) : linesPart(id, w, !!card);
+    const html = part === "reading" ? readingPart(w) : part === "acts" ? actsPart(id, w) : part === "worth" ? worthHtml(id, w) : linesPart(id, w, !!card);
     // compared as nodes: `esc` writes ' as &#39;, which outerHTML never gives back, so a string compare redrew a part
     // with an apostrophe in it at every press
     PART_T.innerHTML = html;
@@ -1566,7 +1593,7 @@ function drawPick(word) {
     const w = id != null && wordNow(id), b = el.querySelector('[data-act="pick"]');
     if (!w || w[0] !== word) continue;
     const row = (card || $("stage")).querySelector(".wrow"), star = row && row.querySelector(".anki");
-    if (row && !star !== !hasCard(w)) { if (star) star.remove(); else row.querySelector(".ah").insertAdjacentHTML("afterend", ankiHtml(8)); }   // made since the render
+    if (row && !star !== !hasCard(w)) { if (star) star.remove(); else row.querySelector('[data-r="worth"]').insertAdjacentHTML("afterend", ankiHtml(8)); }   // made since the render
     if (!b) continue;
     PART_T.innerHTML = actsPart(id, w);
     const nu = PART_T.content.querySelector('[data-act="pick"]');
@@ -2795,6 +2822,7 @@ async function start() {
     else if (q.route === "episode/seen") for (const k of q.body.keys) STEPPED.add(q.body.id + "\u0001" + pnStr(k));   // steps still waiting: no dot again
   }
   KEYS = keymap(); applyLook();
+  if (SET.worth === "hours") await blob("worth").catch(() => null);   // its hours with the first word, not after it
   rail.update("all");
   TIMES.shell = performance.now();
   if (S.ep >= 0) { await loadEp(S.ep); if (S.filter) await loadEp(S.ep); }
@@ -2818,7 +2846,7 @@ function afterFirstWord() {
 window.__J = { S, page, rail: () => rail, TIMES, D, HS, MARK, MWAIT, PRE, PN, PNWAIT, STEPPED, SHOWN_NEW, isNew, newCount, FLAGGED, ASKS, CHOSEN, setAsks, readSwaps, ASK_POLL_MS, BUSY_RETRY_MS, QUEUE: () => QUEUE, SET, SET_WAIT, SETTINGS, KEYS: () => KEYS, ACTIONS, PRESETS,
   RC, go, step, walk, walkNext, epStep, markWord, pickLine, selLine, chooseLine, hasCard, pickOff, srcOf, shownLines, drawPart, drawActs, drawDesk, redrawMarks, prestudied, setSetting, setFilter, setOrder, toggleFocus, toggleList, search, jumpTo, hello, readState, flushQueue, drawWord,
   openSettings, openKeys, openFlag, flagLine, closeLayer, doAction, curWordId, wordNow, seq, loadEp, epReady, blob, blobNow, kanjiTip, lineId, lineItem, stoneSvg, setDoor, mediaUrl,
-  CHUNKS, SIDX, WORDS, SLN, buildSearch, findLines, goBack, placeNow, goPlace, restoreBack, backView, FOUND: () => ({ F, RES, RESI }), tipText, nextEp, listScrolled, D14_MS, get SWAP_SHOWN() { return SWAP_SHOWN; }, get OUTSIDE() { return OUTSIDE; }, MSIZES, msize, meaningSize, toggleMeaning };
+  CHUNKS, SIDX, WORDS, SLN, buildSearch, findLines, goBack, placeNow, goPlace, restoreBack, backView, FOUND: () => ({ F, RES, RESI }), tipText, nextEp, listScrolled, D14_MS, get SWAP_SHOWN() { return SWAP_SHOWN; }, get OUTSIDE() { return OUTSIDE; }, MSIZES, msize, meaningSize, toggleMeaning, worthHtml, drawWorth };
 start();
 </script>
 </body>

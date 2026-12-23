@@ -66,6 +66,8 @@ from collections import Counter
 from itertools import chain
 from operator import itemgetter
 
+from app import lock_times
+
 # Bump when the on-disk SHAPE changes — or when the tokenizer would now produce DIFFERENT sentences
 # for the same file, since the cached blobs would otherwise keep serving the old split. A mismatched
 # DB is dropped + rebuilt.
@@ -698,7 +700,7 @@ def open_store(language, path=None):
     os.makedirs(os.path.dirname(db_path), exist_ok=True)
 
     def _connect():
-        c = sqlite3.connect(db_path, timeout=5.0)
+        c = sqlite3.connect(db_path, timeout=5.0, **lock_times.CONNECT)
         try:
             # Before the switch to WAL: a new file's switch is a rollback-mode commit, and at the default FULL each
             # attempt fsyncs a journal — under a disk storm one attempt's wait could use the loop's whole 5 s.

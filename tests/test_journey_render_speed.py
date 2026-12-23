@@ -40,6 +40,7 @@ def test_the_head_carries_all_nine_setting_rows_with_their_defaults_when_unset(l
     assert out.head["settings"] == {"sentences": 3, "meanings": "en", "pitch": "shown", "source": "icon",
                                     "word_size": "m", "sentence_size": "m", "theme": "night", "keys": "qwerty",
                                     "first_meeting": True, "focus_desk": "keep", "lookup": True, "lookup_category": "all",
+                                    "worth": "ahead",           # J-WORTH: the figure beside a word, ×N by default
                                     "meaning_size": 100,        # DEF-SIZE: the meanings at today's size
                                     "known_score": "words",     # COMPREHENSION-1: each episode's score, words by default
                                     "study_order": "content"}   # JOURNEY-STUDY-ORDER: the order the page opens on

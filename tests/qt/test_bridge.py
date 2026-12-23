@@ -421,6 +421,30 @@ def test_a_burst_of_presses_on_a_full_pool_is_lent_at_most_two_threads_and_gives
     pool.deleteLater()
 
 
+def test_a_behind_the_scenes_job_waits_behind_what_the_learner_looks_at(qapp):
+    """(TIER-DOOR) `tier=T2` runs after every T1 job waiting for a slot, though it was asked for first; a call that
+    names no tier (an old one) keeps its place with T1. A tier that isn't one stops the test that asks for it."""
+    from PyQt6.QtCore import QThreadPool
+    from app.services import window_idle
+    pool = QThreadPool(qapp)                        # (parented: deleted on the main thread after its test)
+    pool.setMaxThreadCount(1)
+    hold, ran = threading.Event(), []
+    try:
+        bridge.run_in_worker(hold.wait, 10, pool=pool)                                  # (the one slot taken)
+        bridge.run_in_worker(ran.append, "索引", pool=pool, tier=window_idle.T2)
+        bridge.run_in_worker(ran.append, "古い", pool=pool)
+        bridge.run_in_worker(ran.append, "単語", pool=pool, tier=window_idle.T1)
+    finally:
+        hold.set()
+    assert wait_until(lambda: len(ran) == 3, 5)
+    assert ran == ["古い", "単語", "索引"]
+    assert pool.waitForDone(5000)
+    with pytest.raises(window_idle.TierError):
+        bridge.run_in_worker(ran.append, "x", pool=pool, tier="soon")
+    assert [v[0] for v in window_idle.take_violations()] == ["tier 'soon' is not T0 / T1 / T2"]
+    pool.deleteLater()
+
+
 def test_press_run_hands_its_work_to_the_pool_as_a_press(qapp, monkeypatch):
     """`press.run` (every pressed action's one door: ▶'s look, Generate, Open its folder…) asks the pool as a press;
     `run_in_worker` alone stays automatic."""

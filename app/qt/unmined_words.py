@@ -57,9 +57,12 @@ def words_heard(shell):
 def read(store, item_ids=None, shown=SHOWN):
     """(A pool thread's.) The words, each with `from`: the file name of the episode that made it last (its first
     `shown` only) -> the store's list."""
-    entries = store.unmined_words(item_ids)
+    entries, items = store.unmined_words(item_ids), {}
     for entry in entries[:shown]:
-        item = store.item(entry["items"][0]) or {}
+        item_id = entry["items"][0]
+        if item_id not in items:                          # (an episode's words share it: read once)
+            items[item_id] = store.item(item_id) or {}
+        item = items[item_id]
         entry["from"] = os.path.splitext(os.path.basename(str(item.get("rel_path") or "")))[0]
     return entries
 
@@ -267,8 +270,12 @@ class UnminedWindow(windows.SecondaryWindow):
         rest = len(entries) - len(order)
         self.more.setText(strings.UNMINED_MORE.format(n=rest) if rest > 0 else "")
         self.more.setVisible(rest > 0)
+        for layout in (column, self.body):                # (Qt lays out every ancestor at each widget shown: once, after)
+            layout.setEnabled(False)
         for line in made:
             line.show()
+        for layout in (column, self.body):
+            layout.setEnabled(True)
         if made:
             self._enable(made)
         for a, b in zip(order, order[1:]):

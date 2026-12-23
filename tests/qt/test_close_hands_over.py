@@ -79,7 +79,7 @@ def _wait_for(answer, seconds=60):
 def _read(lang, paths):
     store = token_index.open_store(lang)
     try:
-        return {os.path.basename(p) for p in paths} <= {os.path.basename(p) for p in store.counted_files()}
+        return {token_index._norm(p) for p in paths} <= {*store.counted_files(), *store.kept_files()}
     finally:
         store.close()
 
@@ -90,8 +90,8 @@ def _log():
 
 
 def test_a_drop_while_the_window_is_open_and_its_reading_cut_by_the_close_are_read_after_it(window):
-    c.library("zh", connect=False)
-    c.library("ja", connect=False)                      # (its settings last: the window opens on Japanese)
+    c.library("zh")
+    c.library("ja")                                     # (its settings last: the window opens on Japanese)
     for lang in ("ja", "zh"):
         indexer._index(lang)
     left = [c.drop(f"Example Show - {n:03d}.ja.srt", "ja", "HighPriority") for n in range(3 * token_index.POOL_MIN_FILES)]
@@ -101,7 +101,8 @@ def test_a_drop_while_the_window_is_open_and_its_reading_cut_by_the_close_are_re
     path = c.drop("Example Show - 05.zh.srt", "zh")     # hato, for the other language: this window doesn't read it
     code, lines = h.run_cli("register", "--pairing", c.write_record(c.record(path, "video-05", "zh")), "--wait",
                             "20")
-    assert code == 0, lines
+    assert code == 0 and h.answer(lines)["landed"] != "skipped", lines
+    assert indexer.owed("zh")
     assert _wait_for(lambda: locks.in_use("indexer", looks=2)), "the window's own reading never began"
     assert not locks.in_use(indexer.closed_lock("zh")), "a windowless run beside an open window"
     window.close()
@@ -114,7 +115,7 @@ def test_a_drop_while_the_window_is_open_and_its_reading_cut_by_the_close_are_re
 
 
 def test_a_close_while_an_update_goes_in_starts_nothing_and_the_drop_waits(window):
-    c.library("ja", connect=False)
+    c.library("ja")
     indexer._index("ja")
     proc = window()
     indexer.owe("ja")

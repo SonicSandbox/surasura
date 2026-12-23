@@ -44,9 +44,10 @@ def _drop(lang, folder, n=1):
 
 
 def _rows(lang):
+    """The names of the files whose words the store holds: the learning list's and New arrivals' (kept)."""
     store = token_index.open_store(lang)
     try:
-        return sorted(os.path.basename(p) for p in store.counted_files())
+        return sorted(os.path.basename(p) for p in store.counted_files() + store.kept_files())
     finally:
         store.close()
 
@@ -230,17 +231,18 @@ def test_killed_while_it_reads_the_store_stays_whole_and_the_files_are_read_late
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])
 def test_two_real_drops_at_once_are_both_read_and_nothing_stays_running(on, lang):
-    c.library(lang, connect=False)
+    c.library(lang)
     indexer._index(lang)
     paths = [c.drop(f"Example Show - {n:02d}.{lang}.srt", lang) for n in (5, 6)]
     records = [c.write_record(c.record(path, f"video-{i}", lang), f"record {i}.json") for i, path in enumerate(paths)]
     calls = [h.start_cli("register", "--pairing", record, "--wait", "20") for record in records]
     for call in calls:
         out, err = call.communicate(timeout=60)
-        assert call.returncode == 0, (out, err)
+        assert call.returncode == 0 and b'"landed":"skipped"' not in out, (out, err)
+    assert indexer.owed(lang)
     assert _wait_for(lambda: not indexer.owed(lang)), "a drop was never read"
     assert _gone(lang)
-    assert {os.path.basename(p) for p in paths} <= set(_rows(lang))
+    assert {os.path.basename(token_index._norm(p)) for p in paths} <= set(_rows(lang))
 
 
 def test_hatos_drop_asks_for_its_own_language(on, monkeypatch):

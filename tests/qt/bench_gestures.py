@@ -1004,7 +1004,7 @@ def main_child(a):
         before = order()
         tiers = [e[1].tier for e in view.model().entries if e[0] in (rows.HERO, rows.ROW)]
         # a plain row's move: two rows of its own tier on each side (at a tier's edge a show may split in two)
-        place = next((n for n in range(3, len(tiers) - 2) if len(set(tiers[n - 2:n + 3])) == 1), None)
+        place = next((n for n in range(2, len(tiers) - 2) if len(set(tiers[n - 2:n + 3])) == 1), None)
         if place is None or writer is None:
             result["skipped"].append("move: Current has no five rows of one tier")
             return

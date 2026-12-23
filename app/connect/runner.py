@@ -47,7 +47,8 @@ day's words first:
   running, so the journey and the level waited for the whole queue): before each episode that carries no ask, a
   Generate the window marks (`gentle.GENERATE_WAITS`) or one running (`Steps.generate_waits`) makes the rest wait
   with GENERATE_FIRST — never mid-episode, never mid-write — and the pause ends within UPDATE_LOOK_S of its end
-  (`_generate_through`), mining going on from the same place.
+  (`_generate_through`), mining going on from the same place. The rest of the window's background work that mining held
+  for minutes takes its turn through the same mark and the same pause (REST-TURN, `Steps.gap_line`: REST_FIRST).
 - **An item that left the top 20** before mining → dropped; once mining started → it finishes (E18). A job of another
   store (the library set up again: a new `store_id`) is dropped before mining (P2.1 adversary #12). Never one carrying
   an ask, nor a level job beyond the line on 3.0 (P4.1 C3, C4: `inbox.keeps`).
@@ -97,6 +98,9 @@ ON_BATTERY = "On battery: cards are made once this computer is plugged in."
 # Haya-LD (3.0.18, PROVISIONAL words): on a PC that runs one heavy job at a time (`power.gentle`) the next step that
 # touches Anki waits while a Generate runs (it holds `results`); the window wakes Connect at the Generate's end
 GENERATE_FIRST = "Waiting for Generate to finish: this computer runs one big job at a time."
+# REST-TURN (PROVISIONAL words): the same pause, for the background work the window held while cards were made
+REST_FIRST = "A short break for new files and covers: this computer runs one big job at a time."
+GAP_LINES = (GENERATE_FIRST, REST_FIRST)
 ANKI_MINER_OPEN = "Anki Miner is open: close it to make cards."
 # A2-6: told BUSY while Surasura's *Finish its setup* runs Anki Miner's setup (`anki_miner.setting_up`): nothing to close
 SETTING_UP = "Anki Miner is finishing its setup: cards are made once it's done."
@@ -481,7 +485,7 @@ def run(loaded, languages, steps=None, ledger=None, sleep=None, cancel=None, loo
                     _online_pass_over(steps, ledger, lang, parked)
                     _working(ledger, lang, False)   # the pass ended: what is left waits for the next look (A2)
                 battery |= ON_BATTERY in out["waiting"].values()
-                generate |= GENERATE_FIRST in out["waiting"].values()
+                generate |= any(line in GAP_LINES for line in out["waiting"].values())
                 out["waiting"] = {**earlier, **out["waiting"]}
                 _said(steps, lang, out)
                 stop = _stop(steps)                 # staged or switched off while its jobs ran: this step boundary
@@ -846,11 +850,17 @@ def _generate_waits(steps):
         return False
 
 
+def _gap_line(steps):
+    """REST-TURN: the line of what the episodes wait for now (`steps.gap_line`); a stand-in without it: a Generate."""
+    line = getattr(steps, "gap_line", None)
+    return line() if line is not None else GENERATE_FIRST
+
+
 def _generate_through(steps, waited):
     """GEN-YIELD: episodes wait for a Generate and none waits or runs now: the pause ends, so the next look mines them,
     in order, within UPDATE_LOOK_S of the Generate's end — never 2 minutes on, and never only on the window's wake (a
     Generate stopped before it ran, or a mark let go after the wake). `waited`: the pass that just ended left one
-    waiting with GENERATE_FIRST (its own summary: no ledger read in the pause). A stand-in without the look, or a look
+    waiting with one of GAP_LINES (its own summary: no ledger read in the pause). A stand-in without the look, or a look
     that fails, is no wake."""
     waits = getattr(steps, "generate_waits", None)
     if not waited or waits is None:
@@ -1033,7 +1043,7 @@ def _language(steps, ledger, lang, prepared, parked, out):
         if not job.get("asked_at") and _generate_waits(steps):
             # GEN-YIELD: a Generate the window holds for Connect (or one running) goes in here, between two episodes;
             # the rest keep their places (an asked one went first: a press) and the pause ends at its end
-            return _waiting_all(ledger, lang, parked, out, GENERATE_FIRST, True, tried) or outside
+            return _waiting_all(ledger, lang, parked, out, _gap_line(steps), True, tried) or outside
         tried.add(job["id"])
         # Michi-T1: the releases of the episodes in line heard beside this one's mining, never waited for
         getattr(steps, "listen_ahead", lambda _l, _j: None)(lang, _ordered(jobs, line)[:AHEAD_JOBS])
@@ -4848,6 +4858,18 @@ class Steps:
         gentle PC (GENERATE_FIRST's own look) -> True. Asked between two episodes and in the pause; never raises."""
         return _generate_mark() or _generate_first()
 
+    def gap_line(self):
+        """REST-TURN: what the mark `generate_waits` read stands for: the rest's turn (its verb, `gentle.REST_VERB`), else
+        a Generate. A holder that can't be read is a Generate's. Never raises."""
+        try:
+            from app import locks
+            from app.services import gentle
+            if not _generate_first() and (locks.read_holder(gentle.GENERATE_WAITS) or {}).get("verb") == gentle.REST_VERB:
+                return REST_FIRST
+        except Exception:
+            pass
+        return GENERATE_FIRST
+
     def session_blocked(self, lang):
         """The session's reason alone (Anki closed, busy, another profile, none named yet, you reviewing), or None —
         what still holds a job carrying an ask on battery (M-3)."""
@@ -6929,7 +6951,7 @@ def holds_every(reason):
     unfinished (NO_LIST) too: it is the language's, never one episode's (alpha 6 try #6)."""
     if not isinstance(reason, str) or reason == ANKI_SLOW:
         return False
-    return (reason in (ON_BATTERY, GENERATE_FIRST, ANKI_MINER_OPEN, SETTING_UP, NO_LIST)
+    return (reason in (ON_BATTERY, *GAP_LINES, ANKI_MINER_OPEN, SETTING_UP, NO_LIST)
             or reason.startswith(OTHER_LIST.split("{")[0])
             or anki_wait(reason))
 

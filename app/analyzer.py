@@ -6976,6 +6976,7 @@ def settings_signature(settings, language):
         # journey v3's page settings (J-SET): looks applied in the page, and *Meanings*, the render's (never a run's)
         "journey_pitch", "journey_word_size", "journey_sentence_size", "journey_keys", "journey_first_meeting",
         "journey_meanings", "journey_focus_desk",
+        "journey_word_worth",           # *How often it comes up* (J-WORTH): a look, applied in the page
         "meaning_size",                 # *Meaning size* (DEF-SIZE): a look, applied where meanings are drawn
         # Connect's switch and the New arrivals placing rules: where an item lands, never what a run counts
         "connect_enabled", "placing_rules",
@@ -7293,7 +7294,8 @@ def _journey_fingerprint(language, settings):
     shows re-renders, never re-analyses): its own template folder (`templates/journey/`), *Meanings* (the one look the
     render reads: Yours is read only when it isn't English — the page's other looks are applied in the page, J-SET's
     LOOKS, and read back through the door), the learner's own dictionaries while Yours is asked (each one's id, time
-    and size: `own_dicts.stamp`) and, in Japanese, their Kanjium copy (the pitch reads it first). The meanings and kanji
+    and size: `own_dicts.stamp`) and, in Japanese, their Kanjium copy (the pitch reads it first), and *Reading speed* (a
+    book's hours in `journey_render.worth_table`, J-WORTH; the episode length is in the run signature). The meanings and kanji
     tables and unidic ship with the app: its version is in the run signature. Never raises."""
     try:
         from app import own_dicts
@@ -7306,7 +7308,10 @@ def _journey_fingerprint(language, settings):
             if found:
                 st = os.stat(found)
                 kanjium = [st.st_size, st.st_mtime_ns]
-        return ["journey v3", _template_fingerprint(("journey",)), meanings, yours, kanjium]
+        logic = settings.get("logic") if isinstance(settings.get("logic"), dict) else {}
+        selection = logic.get("selection") if isinstance(logic.get("selection"), dict) else {}
+        speed = selection.get("chars_per_minute", word_selection.DEFAULT_CHARS_PER_MINUTE)
+        return ["journey v3", _template_fingerprint(("journey",)), meanings, yours, kanjium, speed]
     except Exception:
         return "journey unreadable"
 

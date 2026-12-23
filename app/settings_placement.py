@@ -42,6 +42,7 @@ PLACED = {
     "journey_pitch": "neither", "journey_word_size": "neither", "journey_sentence_size": "neither",
     "journey_keys": "neither", "journey_first_meeting": "neither", "journey_meanings": "report",
     "journey_focus_desk": "neither",
+    "journey_word_worth": "neither",         # *How often it comes up* (J-WORTH): a look, the page holds both figures
     "meaning_size": "neither",               # *Meaning size* (DEF-SIZE): a look, drawn where meanings show
     "anki_connect_url": "neither",
     "connect_enabled": "neither", "placing_rules": "neither", "connect_mine_words": "neither",
@@ -112,7 +113,7 @@ PLACED = {
     "logic.priority_markers.lopsided_threshold": "report",
     "logic.selection.band": "analysis", "logic.selection.auto": "analysis", "logic.selection.auto_max_words": "analysis",
     "logic.selection.min_count": "analysis", "logic.selection.minutes_per_file": "analysis",
-    "logic.selection.chars_per_minute": "neither",      # HOURS-REAL: the level's readout and setup read it, no run
+    "logic.selection.chars_per_minute": "report",       # HOURS-REAL: the level's readout and setup; the journey's hours (J-WORTH)
     "logic.selection.bands_ppm": "analysis",
     "logic.modality.target_hours": "analysis", "logic.modality.min_series": "analysis",
     "logic.modality.min_lib_count": "analysis", "logic.modality.min_library_series": "analysis",

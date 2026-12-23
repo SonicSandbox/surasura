@@ -111,6 +111,12 @@ def library_hours(lengths, minutes_per_file=MINUTES_PER_FILE, chars_per_minute=D
             + (lengths.get("chars") or 0) / _per_minute(chars_per_minute) / 60.0)
 
 
+def every_hours(library_hours, uses):
+    """The library's hours between two meetings of a word used `uses` times in it: the level's *every N h* (`preview`) and
+    the journey's *Every X hours* beside a word (`journey_render.worth_table`), one rule. None when it can't be said."""
+    return library_hours / uses if library_hours and library_hours > 0 and uses > 0 else None
+
+
 def file_hours(length, minutes_per_file=MINUTES_PER_FILE, chars_per_minute=DEFAULT_CHARS_PER_MINUTE):
     """One file's hours by `library_hours`' rule (WL-5: a title's hours, file by file): `length` is
     `token_index.Store.lengths_by_path`'s (seconds, spoken, chars) — a timed file its own seconds, a read file its
@@ -264,8 +270,8 @@ def preview(freqs, band, bands_ppm=None, min_count=DEFAULT_MIN_COUNT,
     # immerse, on average, before meeting it once. occ_per_file = floor density x tokens/file.
     hours_between = None
     if library_hours is not None:
-        if library_hours > 0 and floor_count > 0 and total:
-            hours_between = library_hours / floor_count
+        if total:
+            hours_between = every_hours(library_hours, floor_count)
     elif avg_file_tokens and floor_ppm > 0:
         occ_per_file = floor_ppm / 1_000_000 * avg_file_tokens
         if occ_per_file > 0:

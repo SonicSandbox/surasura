@@ -318,8 +318,24 @@ class AnkiWindow(windows.SecondaryWindow):
             return
         self._deck_key = key
         self.deck_paints += 1
-        self.deck_list.clear()
-        for deck in self.decks:
+        for i in reversed(range(self.deck_list.count())):     # a deck taken out: its row goes, no other is made again
+            if self.deck_list.item(i).data(Qt.ItemDataRole.UserRole) not in self.decks:
+                self.deck_list.takeItem(i)
+                self.deck_list.selectionModel().clear()       # (Qt picks its neighbour: a held Delete would take it)
+        kept = [self.deck_list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.deck_list.count())]
+        if kept != list(self.decks[:len(kept)]):
+            self.deck_list.clear()
+            kept = []
+        for i, deck in enumerate(self.decks):
+            n = self._counts.get(deck)
+            studied = strings.ANKI_STUDIED.format(n=n) if isinstance(n, int) else ""
+            if i < len(kept):
+                item = self.deck_list.item(i)
+                row = self.deck_list.itemWidget(item)
+                if row.studied.text() != studied:
+                    row.studied.setText(studied)
+                    item.setSizeHint(row.sizeHint())
+                continue
             item = QListWidgetItem(self.deck_list)
             item.setData(Qt.ItemDataRole.UserRole, deck)
             row = QWidget(self.deck_list)
@@ -327,9 +343,8 @@ class AnkiWindow(windows.SecondaryWindow):
             line.setContentsMargins(6, 0, 0, 0)
             name = self._label("windowline", deck, row)
             line.addWidget(name, 1)
-            n = self._counts.get(deck)
-            line.addWidget(self._label("windowline", strings.ANKI_STUDIED.format(n=n) if isinstance(n, int) else "",
-                                       row))
+            row.studied = self._label("windowline", studied, row)
+            line.addWidget(row.studied)
             remove = QToolButton(row)
             remove.setText(strings.ANKI_REMOVE)
             remove.setAccessibleName(strings.ANKI_REMOVE_NAME.format(deck=deck))

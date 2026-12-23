@@ -23,9 +23,9 @@ in the helper or once, with no other busy thread to take turns with.
 
 The interaction hierarchy's declarations (HIER-DECLARE, K3; TheForge 3.0 tracks/window/work/timing-inspector/SPEC.md
 § 1.1, § 1.8): every start says its tier — `T0` the press, `T1` what the learner looks at, `T2` behind the scenes. A
-thread declares through `thread(target, name=, tier=)`, a job kind in `jobs.TIERS`, a child through `power`'s start;
-the sites not moved onto one yet are listed by identity in `tests/tiers_pending.py`, and `tests/test_tiers_declared.py`
-fails on a start that is in neither. Each declared piece of work runs as one **dispatch** (`dispatch`): an id from one
+thread declares through `thread(target, name=, tier=)`, a pool call through `bridge.run_in_worker(…, tier=)`, a job kind
+in `jobs.TIERS`, a child through `power`'s start, a timer by its row in `tests/tiers_pending.py`; the old sites not
+moved onto one yet are listed there by identity, and `tests/test_tiers_declared.py` fails on a start that is in neither. Each declared piece of work runs as one **dispatch** (`dispatch`): an id from one
 process-wide counter, its site, its tier, its thread, the registry job it serves. In strict runs only
 (`SURASURA_TIERS_STRICT`, set by the tests) a small ledger keeps each dispatch's start, its checkpoints (`checkpoint`)
 and end, and the most CPU (`time.thread_time`: blocked I/O and sleeps don't count) between two of them; a T2 dispatch

@@ -13,6 +13,11 @@ place that shows a word's meaning — the journey's Meaning pane and its kanji h
 page's word card (STATS-R2) — read through `page_value` (or `meaning_scale`, a factor); never a second key. A
 hand-edited number is clamped to the steps' ends and snapped to the nearest step; anything else reads 100.
 
+**How often it comes up** (J-WORTH, 2026-12-22): `journey_word_worth`. "ahead" (the default): ×N beside a word, its count in
+this episode and the next two. "hours": beside that ×N, how often it comes up in the library, *every X h* — the level's
+own rule (`word_selection.every_hours`). The left list says ×N either way. A look: the page holds the hours whatever is
+chosen (`journey_render.worth_table`), so a change is applied at once.
+
 **Meanings, until the learner chooses** (JOURNEY-FIX, Sonic 2026-12-01): *Yours, then English* once Anki Miner's
 dictionaries are found (`own_dicts.chain`), else *English* — a value the learner saved is never changed
 (`settings_manager` keeps no default for it, so an unsaved key reads as unchosen).
@@ -58,6 +63,7 @@ CHOICES = {
     "journey_keys": ("qwerty", "dvorak"),
     "journey_first_meeting": (True, False),
     "journey_focus_desk": ("keep", "hide"),             # *In Focus*: the meaning column kept or hidden (JOURNEY-FIX)
+    "journey_word_worth": ("ahead", "hours"),           # *How often it comes up* (J-WORTH): ×N, or every X hours beside it
     MEANING_SIZE: MEANING_SIZES,                        # *Meaning size* (DEF-SIZE): a look, applied in the page
 }
 KEYS = tuple(CHOICES)           # the keys the page may set (SPEC §3.3: only §1.4's, as the table corrected them)

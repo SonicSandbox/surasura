@@ -2578,24 +2578,13 @@ def see_through_base(lemma, reading, tagger, joins=None):
 def library_counts(path, language=None):
     """({(lemma, reading): uses}, the list's cut-off) as the last run wrote them to library_frequency.json — every
     word the learner didn't know then, the list's and the rarer ones — or (None, None) when there is none yet, or
-    when it is another language's (results/ holds one language's run at a time)."""
-    try:
-        with open(path, encoding="utf-8") as handle:
-            data = json.load(handle)
-        settings = data.get("settings") or {}
-        if language and settings.get("language", language) != language:
-            return None, None
-        floor = settings.get("min_count")
-        words = data.get("words") or {}
-        if not isinstance(floor, (int, float)) or isinstance(floor, bool) or not isinstance(words, dict):
-            return None, None
-        counts = {}
-        for key, entry in words.items():
-            lemma, _sep, reading = key.partition("|")
-            counts[(lemma, reading)] = entry[0] if isinstance(entry, list) and entry else 0
-        return counts, floor
-    except (OSError, ValueError, AttributeError, TypeError):
+    when it is another language's (results/ holds one language's run at a time). Parsed once a Generate, the same dict
+    each call (`word_list.library_map`): read it, never change it."""
+    from app import word_list
+    found = word_list.library_map(path)
+    if found is None or found.floor is None or (language and found.language not in ("", language)):
         return None, None
+    return found.counts, found.floor
 
 
 class LearningView:

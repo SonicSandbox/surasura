@@ -429,6 +429,16 @@ def test_only_indexing_reads_the_name_table(tmp_path, tokenizer, monkeypatch):
     assert "トートバッグ" in headwords and "ミロナイ" not in headwords and len(headwords) > 100000
 
 
+def test_the_katakana_headwords_are_sorted_in_small_steps():
+    """Why: the first word looked up in the library reads the table, and one sort of its 139,825 hashes is one call
+    that holds Python's lock: the window stood still through it. Each part's own sort is a 30th of that at most."""
+    headwords = names.katakana_headwords()
+    assert max(map(len, headwords._parts)) < 5000 and len(headwords) == sum(map(len, headwords._parts))
+    few = names.Spellings(["ミロナイ", "ハルミナ", "ミロナイ"])
+    assert "ミロナイ" in few and "ハルミナ" in few and "ミロ" not in few and "" not in few and len(few) == 3
+    assert len(names.Spellings([])) == 0 and "ミロナイ" not in names.Spellings([])
+
+
 # --- katakana words the rule used to cut or glue ------------------------------------------------------------------ #
 def test_a_katakana_name_leaves_the_head_of_a_word_written_on_in_hiragana(tokenizer):
     """サクサク + ジャ + がいも: the tagger cuts じゃがいも, written ジャがいも, at the script's edge, and the katakana

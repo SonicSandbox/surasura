@@ -98,6 +98,7 @@ def part(lst, i, name):
 
 
 # --- R3: a move repaints the rows that changed ------------------------------------------------------------------- #
+@wc.counts("app/qt/screens.py:CurrentPage", "press")
 def test_r3_a_nudge_repaints_the_two_rows_it_swapped_and_nothing_else_in_the_list(screen):
     """Alt+↓ on a row: it and the row under it trade places — those two repaint, never the list; outside it, only
     the toast and the bar's line. Both presses counted: the first one also turns the keyboard's ring on (its row
@@ -241,6 +242,8 @@ def test_r4_opening_and_closing_a_row_draws_only_its_own_episodes_afresh(screen)
 
 
 # --- R2: a wheel notch paints the strip it uncovers ---------------------------------------------------------------- #
+@wc.counts("app/qt/shell.py:ShellWindow", "scroll")
+@wc.counts("app/qt/screens.py:CurrentPage", "scroll")
 def test_r2_a_wheel_notch_paints_only_the_strip_that_came_into_view(screen):
     """A notch on the list (2,000-file shapes aside, the seed's ~40 rows scroll too): Qt moves what is drawn and the
     list paints the strip that came in (the opaque viewport, W2.2's profile) — plus the scroll bar; no row drawn

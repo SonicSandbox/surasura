@@ -42,6 +42,7 @@ def _press_help(win):
     return win._help_card
 
 
+@wc.counts("app/qt/help_card.py:HelpCard", "open")
 def test_r5_the_card_opened_again_by_its_question_mark_makes_no_widget(screen):
     seed, win, writer = screen
     card = _press_help(win)
@@ -56,6 +57,7 @@ def test_r5_the_card_opened_again_by_its_question_mark_makes_no_widget(screen):
     assert w.builds == 0 and w.reads == 0, w.report()                  # a card reads no library
 
 
+@wc.counts("app/qt/help_card.py:HelpCard", "press")
 def test_the_tours_next_repaints_only_the_card_and_makes_no_widget(screen):
     seed, win, writer = screen
     card = win.open_tour()

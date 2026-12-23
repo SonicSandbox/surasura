@@ -117,6 +117,7 @@ def test_r0_a_write_landing_with_the_values_already_shown_paints_nothing(page):
 
 
 # --- R4: a switch repaints its row, and only what it reveals ----------------------------------------------------- #
+@wc.counts("app/qt/settings_page.py:SettingsPage", "press")
 def test_r4_a_switch_that_reveals_nothing_repaints_only_inside_its_own_row(page):
     """A switch's click: its own row repainted, nothing else on the page, no layout pass, no widget made."""
     view = _quiet_toggle(page)
@@ -293,6 +294,7 @@ def test_r1_a_search_keystroke_lays_the_page_out_once_whatever_it_shows_or_hides
 
 
 # --- R2: a wheel notch paints the strip it uncovers --------------------------------------------------------------- #
+@wc.counts("app/qt/settings_page.py:SettingsPage", "scroll")
 def test_r2_a_wheel_notch_paints_only_the_strip_it_uncovers_and_the_scroll_bar(page):
     """A notch moves what is on screen and paints only the strip that comes in (the body is opaque, a9.1) — plus
     the scroll bar, whose handle moved."""
@@ -312,6 +314,7 @@ def test_r2_a_wheel_notch_paints_only_the_strip_it_uncovers_and_the_scroll_bar(p
 
 
 # --- R4: the level slider's release ------------------------------------------------------------------------------ #
+@wc.counts("settings › level", "press")
 def test_r4_the_level_sliders_release_repaints_its_own_row_and_lays_nothing_out(page, level_picks):
     """A band chosen by a press and release on the slider: the slider's row repaints (its gems settle frozen), and the
     rest of the page doesn't; no layout pass, nothing made."""

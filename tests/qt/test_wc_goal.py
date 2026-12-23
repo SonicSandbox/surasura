@@ -63,6 +63,7 @@ def test_ctrl_a_on_the_goal_sheet_picks_every_tile_and_repaints_the_tiles_and_no
         wc.rest(50)
 
 
+@wc.counts("app/qt/goal_sheet.py:GoalSheet", "press")
 def test_ctrl_click_on_a_goal_tile_repaints_that_tile_alone(world):
     """Goal's sheet: a Ctrl+click picks one tile; that tile repaints and no other tile, nor anything else in the
     window, is painted (no window repainted whole)."""

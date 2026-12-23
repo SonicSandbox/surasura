@@ -3032,6 +3032,7 @@ STATS_TILE_UNITS = {"media": "you know in Current", "hours": "a month, lately", 
 JLPT_WAITING_LINE = "{swatch} {n} {level} words coming up"        # STATS-BUILD 4A: the mid tone's swatch is its legend
 JLPT_SWATCH = "<span style='color:{colour}'>■</span>"
 JLPT_BAR_TIP = "{level} · you know {known} of {total}\n• {waiting} more are coming up in your library"
+JLPT_BAR_TILE_TIP = JLPT_BAR_TIP + "\n• Press to open it"
 JLPT_BAR_FIGURE = ("{pct} %", "{known} of {of}")                   # 4A: each bar's end, *83 % · 506 of 611*
 JLPT_ALL_KNOWN = "You know most of every level"
 JLPT_VIEWS = (("words", "Words"), ("grammar", "〜 Grammar"))

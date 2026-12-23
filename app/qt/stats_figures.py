@@ -6,7 +6,8 @@ from PyQt6.QtCore import QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QPainter
 from PyQt6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
-from app.qt import rows, strings, tooltip
+from app.qt import rows, strings, style, tooltip
+from app.qt import settings_frame as frame
 from app.qt.stats_parts import (BarRows, Beside, Gem, Readout, Slab, label, n, plural, px, set_text, show,
                                  size)
 
@@ -319,13 +320,14 @@ class WordsSection(Slab):
             box = QVBoxLayout(cell)
             box.setContentsMargins(0, 0, 0, 0)
             box.setSpacing(px(2))
-            word = label("", "settingsfigure", cell)
-            uses = label("", "settingsfigurecaption", cell)
+            word = style.styled(frame.Elided(cell), "settingsfigure")            # (whole in the cell's hover)
+            uses = label("", "settingsfigurecaption", cell, wrap=True)
+            uses.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
             box.addWidget(word)
-            box.addWidget(uses)
-            self.needed_row.addWidget(cell)
+            box.addWidget(uses, 1)
+            self.needed_row.addWidget(cell, 1)
             self.needed_cells.append((cell, word, uses))
-        self.needed_row.addStretch(1)
+        self.needed_row.addStretch(0)
         self.body.addWidget(self.needed)
         self.fold_box.addWidget(label(strings.STATS_CARD_SOURCES, "statshead", self.fold))
         self.sources = BarRows(self.fold, name_w=260)
@@ -375,6 +377,7 @@ class WordsSection(Slab):
                 set_text(uses, times)
                 cell.setToolTip(strings.STATS_NEEDED_TIP.format(word=w[0], times=times, known=known))
                 cell.setAccessibleName(cell.toolTip())
+        self.needed_row.setStretch(5, 5 - len(needed[:5]))                # fewer than five: each keeps its fifth
         for x in (self.needed_head, self.needed_why, self.needed):
             show(x, needed)
         top, _rest_n, _rest = stats.top_titles(titles, "cards", None, 5)

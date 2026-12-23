@@ -400,7 +400,7 @@ QPushButton[kind="statschip"] {{ background: transparent; color: {c['ink-dim']};
   {font('settings-state')} }}
 QPushButton[kind="statschip"]:hover {{ color: {c['ink']}; border-color: {c['accent']}; }}
 QPushButton[kind="statschip"]:checked {{ background: {c['settings-tablet-on']}; color: {c['ink']}; }}
-QPushButton[kind="statsrail"] {{ background: transparent; color: {c['ink-dim']}; border: 0; padding: 0 {px(14)};
+QPushButton[kind="statsrail"] {{ background: transparent; color: {c['ink-dim']}; border: 0; padding: 0 {px(8)};
   {font('settings-state')} }}
 QPushButton[kind="statsrail"]:hover {{ color: {c['ink']}; }}
 QPushButton[kind="statsrail"]:checked {{ color: {c['ink']}; }}

@@ -387,6 +387,7 @@ class StatsPage(QWidget):
         self.sections["jlpt"].page = self
         self.sections["hours"].covers.opened.connect(self._open_title)
         self.board.c_covers.opened.connect(self._open_title)
+        self.board.level_opened.connect(self._open_level)
         self.sections["hours"].speed.connect(self.open_speed)
         self.column_box.addStretch(1)
         self.scroll.setWidget(self.body)
@@ -467,6 +468,11 @@ class StatsPage(QWidget):
                 self.sections["media"].pick(key)
             except Exception:                             # noqa: BLE001 — a title filtered out: Titles as it is
                 pass
+
+    def _open_level(self, level):
+        """A level's bar pressed on the JLPT tile: its section at that level (the tile keeps its own)."""
+        self.open_section("jlpt")
+        self.sections["jlpt"].set_level(level)
 
     def open_speed(self):
         """Reading's 📖 pressed (round 4): Settings at *Reading speed* (`logic.selection.chars_per_minute`, the setting

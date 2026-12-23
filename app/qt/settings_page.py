@@ -770,31 +770,6 @@ class Words(QLabel):
         super().changeEvent(event)
 
 
-class Elided(QLabel):
-    """One line of words cut with … at its width (a closed fold's values): one line high whatever it says, never wider
-    than the room it is given — new words never move the page."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        self.setMinimumWidth(0)
-
-    def restyle(self):
-        self.ensurePolished()
-        self.setFixedHeight(math.ceil(QFontMetricsF(self.font()).height()))
-
-    def paintEvent(self, event):
-        if not self.text():
-            return
-        p = QPainter(self)
-        rect = self.contentsRect()
-        # (scrubbed before it is cut: a folder or profile name in a picture never shows half)
-        words = self.fontMetrics().elidedText(scrub.shown(self.text()), Qt.TextElideMode.ElideRight, rect.width())
-        self.style().drawItemText(p, rect, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-                                  self.palette(), self.isEnabled(), words, QPalette.ColorRole.WindowText)
-        p.end()
-
-
 class RowView(QWidget):
     """One setting row (the mock's `.srow`): its label (its ? beside it: `HelpMark`) and help on the left, its control
     (and doors) on the right, in `slot`; when the row is too narrow for both side by side (text size L in a narrow

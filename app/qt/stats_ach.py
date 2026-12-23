@@ -5,12 +5,13 @@ newest first (a month a line, the title's name where there is one, Piyo's in its
 outlines with *have of need*, and the further ones behind the fold. No points, levels, totals to complete or bars on
 earned things. Rules in `app.services.achievements`; this only draws them. Counted from what you have now: an
 achievement can go away."""
-from PyQt6.QtCore import QPointF, QRectF, Qt
+from PyQt6.QtCore import QEvent, QPointF, QRectF, QSize, Qt
 from PyQt6.QtGui import QPainter, QPen
 from PyQt6.QtWidgets import QGridLayout, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
 from app import theme
 from app.qt import rows, strings, style, tooltip
+from app.qt import settings_frame as frame
 from app.qt.stats_parts import Slab, label, n, outline, px, set_text, show, size, stone
 
 ROAD_MOST = 8                   # stones on the road: ＋N, the newest earned, the next three (round 3)
@@ -191,41 +192,100 @@ def _record_stone(p, centre, h, piyo, seed):
 
 class _MonthLine(QWidget):
     """One month of the record: the year (on its first line), room for the stone the record paints on its string,
-    the month, then what happened (`ink`) with the title in `ink-dim`."""
+    the month, then what happened (`ink`) with the title in `ink-dim`. A month that did more than one line holds goes
+    on under it (STATS-SMALL): each entry whole, never split; only a title longer than a line of its own ends in …,
+    whole in its hover. Its height follows its width (`heightForWidth`), so the page lays it out once."""
 
     def __init__(self, year, month, ones, parent=None, did=None):
         super().__init__(parent)
         self.piyo = any(a["group"] == "piyo" for a in ones)
         self.seed = 51 + sum(int(a.get("need") or 0) for a in ones) % 23
-        line = QHBoxLayout(self)
-        line.setContentsMargins(0, 0, 0, 0)
-        line.setSpacing(px(12))
         self.year = label(year, "statsdim", self)
-        self.year.setFixedWidth(px(64))
-        line.addWidget(self.year)
-        line.addSpacing(px(30))
-        when = label(month, "statsfig", self)
-        when.setFixedWidth(px(48))
-        line.addWidget(when)
+        self.when = label(month, "statsfig", self)
+        self.entries = []                                 # [(its *·* or None, its name, its title or None, its tag or None)]
         for k, a in enumerate(ones):
-            if k:
-                line.addWidget(label(strings.ACH_JOIN, "statsfig", self))
-            name, _desc, _state, _mark = ach_words(a)
-            line.addWidget(label(name, "statsname", self))
+            what = None
             if a.get("what"):
-                line.addWidget(label(a["what"], "statsdim", self))
-            if a["key"] == did:                           # round 5: the newest, this month: a quiet *you did this*
-                line.addSpacing(px(6))
-                line.addWidget(label(strings.ACH_DID_THIS, "statsdim", self))
-        line.addStretch(1)
-        self.setFixedHeight(size("stats-record-row"))
+                what = style.styled(frame.Elided(self), "statsdim")
+                what.setText(a["what"])
+            self.entries.append((label(strings.ACH_JOIN, "statsfig", self) if k else None,
+                                 label(ach_words(a)[0], "statsname", self), what,
+                                 label(strings.ACH_DID_THIS, "statsdim", self) if a["key"] == did else None))
+        self.placed = (None, [], 1)                       # (the width, [(label, x, line, its width)], lines)
+        policy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
         descs = "\n".join(ach_words(a)[1] for a in ones)
         self.setToolTip(strings.ACH_ENTRY_TIP.format(desc=descs, month=month) if month else descs)
         self.setAccessibleName(strings.ACH_ENTRY_NAME.format(month=month or strings.ACH_EARLIER,
                                                              names=", ".join(entry_words(a) for a in ones)))
 
+    def _place(self, width):
+        """Where each entry stands at `width`, worked out once a width: on the line it fits, else on the next."""
+        if self.placed[0] == width:
+            return self.placed
+        gap = px(12)
+        left = px(64) + gap + px(30) + px(48) + gap
+        room = max(px(60), width - left)
+        out, x, line = [], 0, 0
+        for join, *parts in self.entries:
+            parts = [w for w in parts if w is not None]
+            wide = [w.sizeHint().width() for w in parts]
+            over = sum(wide) + gap * (len(parts) - 1) - room
+            if over > 0 and len(parts) > 1:               # longer than a whole line: its title gives way
+                k = next((i for i, w in enumerate(parts) if isinstance(w, frame.Elided)), None)
+                if k is not None:
+                    wide[k] = max(px(40), wide[k] - over)
+            need = sum(wide) + gap * (len(parts) - 1)
+            before = join.sizeHint().width() if join is not None else 0
+            if join is not None:
+                if x + gap + before + gap + need <= room:
+                    out.append((join, left + x + gap, line, before))
+                    x += gap + before + gap
+                else:                                     # a new line: no *·* before its first
+                    out.append((join, 0, None, 0))
+                    x, line = 0, line + 1
+            for w, w_wide in zip(parts, wide):
+                out.append((w, left + x, line, w_wide))
+                x += w_wide + gap
+            x -= gap
+        self.placed = (width, out, line + 1)
+        return self.placed
+
+    def heightForWidth(self, width):
+        return size("stats-record-row") + (self._place(width)[2] - 1) * px(26)
+
+    def sizeHint(self):
+        return QSize(px(300), size("stats-record-row"))     # one line; more are `heightForWidth`'s, at the width it gets
+
+    def minimumSizeHint(self):
+        return QSize(0, size("stats-record-row"))
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            self.placed = (None, [], 1)                   # its words measure otherwise now
+            self.updateGeometry()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        for w, x, line, wide in [(self.year, 0, 0, px(64)), (self.when, px(64) + px(12) + px(30), 0, px(48))] + \
+                self._place(self.width())[1]:
+            show(w, line is not None)
+            if line is not None:
+                high = w.sizeHint().height()
+                w.setGeometry(x, round(self.stone_y() + line * px(26) - high / 2), wide, high)
+                if isinstance(w, frame.Elided):
+                    whole = w.text() if wide < w.sizeHint().width() else ""
+                    if w.toolTip() != whole:
+                        w.setToolTip(whole)
+
     def stone_x(self):
-        return self.year.width() + px(12) + px(15)
+        return px(64) + px(12) + px(15)
+
+    def stone_y(self):
+        """Its first line's middle: the stone, the year and the month stand there, however many lines it takes."""
+        return size("stats-record-row") / 2
 
 
 class Record(QWidget):
@@ -276,13 +336,13 @@ class Record(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         x = self.lines[0].x() + self.lines[0].stone_x()
-        first, last = self.lines[0].geometry().center().y(), self.lines[-1].geometry().center().y()
+        first, last = (line.y() + line.stone_y() for line in (self.lines[0], self.lines[-1]))
         p.setPen(QPen(style.qcolor(theme.ROW_COLOURS["string"]), 1))
         if last > first:
             p.drawLine(QPointF(x, first), QPointF(x, last))
         h = size("stats-record-stone")
         for line in self.lines:
-            _record_stone(p, QPointF(x, line.geometry().center().y()), h, line.piyo, line.seed)
+            _record_stone(p, QPointF(x, line.y() + line.stone_y()), h, line.piyo, line.seed)
         p.end()
 
 

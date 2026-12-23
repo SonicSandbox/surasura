@@ -4,7 +4,7 @@ re-plans at once, as the host does: the episode leaves the counted files with th
 Haya-FN (2026-11-09) a finish does too, by the same rule.
 
 On RP-2's libraries (tests/plan_file_cases.py: real Japanese and Chinese text across NOW, Soon and 6+ Months),
-generated per test:
+generated once a run, a clean copy per test:
 
   - a stone → re-plan now ("after": mined and ordered from the plan without the episode, the Generate after); after
     the Generate, nothing owed;
@@ -35,9 +35,9 @@ SET_ASIDE = ("replan-now", ("files-removed", "reference-joined"))
 
 
 @pytest.fixture(params=[("rp2-ja", "ja"), ("rp2-zh", "zh")], ids=["ja", "zh"])
-def lib(request, tmp_path, monkeypatch):
+def lib(request, tmp_path_factory, monkeypatch):
     case, language = request.param
-    root, store = _library(tmp_path, monkeypatch, case, language)
+    root, store = _library(tmp_path_factory, monkeypatch, case, language)
     yield root, store, case, language
     store.close()
 

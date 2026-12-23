@@ -117,6 +117,17 @@ PROGRESS_LINE = "Indexer: {done} of {total}"     # read back by setup's load scr
 PROGRESS_EVERY = 0.5                             # seconds between two progress lines (and the last one, always)
 
 
+# The file the window makes when a Generate waits for this run (`Chores._yield_index`): asked between two batches of
+# the one step that can wait, the sieves' back-fill.
+YIELD_ENV = "SURASURA_INDEX_YIELD"
+
+
+def yielding():
+    """Has the window asked this run to end soon (a Generate waits)? False outside the window."""
+    path = os.environ.get(YIELD_ENV)
+    return bool(path) and os.path.exists(path)
+
+
 def _progress_printer(clock=None):
     """`reconcile`'s `progress`: a line `PROGRESS_LINE` at most every PROGRESS_EVERY s, and the last, flushed — the
     window's log of this run (`Chores`' `indexer-window.log`) is where setup's load screen reads its count."""
@@ -252,6 +263,15 @@ def _index(language):
                        if language == "zh" else analyzer.JapaneseTokenizer())
                 # Through the store's per-term cache (G8): after a sync only the words it added are tokenized.
                 analyzer.read_known_words(store, known_file, sig, tok, missed=suffix)
+            # PICK-SLOW: which words each file may hold, for a store from before `sieves` — last, the learner's words
+            # are ready by now; it ends for a waiting Generate, and the next run goes on from its last batch.
+            try:
+                made = store.backfill_sieves(stop=yielding)
+                if made:
+                    print(f"Indexer: word sieves made for {made} files"
+                          + (", the rest next time." if store.sieves_missing() else "."))
+            except Exception as e:
+                print(f"Indexer: word sieves not made now ({e}); next time.")
         finally:
             store.close()
         print(f"Indexer: reconciled {len(files)} files for '{language}'.")

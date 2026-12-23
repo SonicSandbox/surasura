@@ -1006,6 +1006,11 @@ SOUND_WAIT_AI_ONE = "1 card waits for the AI voice ({ahead} before it's due)"
 SOUND_AHEAD = {1: "a day", 7: "a week"}
 SOUND_AHEAD_DAYS = "{n} days"
 SOUND_COUNT_TIP = "Counted the last time Surasura looked at your cards"
+# VOICE-CHECK (PROVISIONAL): the count's hover, one line a silent card (`card_sound.recount`'s "why")
+SOUND_WHY = {"misread": "🔇 {word} · the AI voice misread it: “{heard}”", "not-cut": "🔇 {word} · not cut: {heard}",
+             "writer": "⏳ {word} · its sound is made, Anki was busy", "ai": "⏳ {word} · waits for the AI voice",
+             "silent": "🔇 {word} · no sound found, no voice in this language"}
+SOUND_WHY_VOICE_OFF = "🔇 {word} · no sound found, the AI voice is off"
 SOUND_REMOVE = "Remove all AI audio…"
 SOUND_REMOVE_NONE = "No card has AI audio"
 SOUND_REMOVE_ASK = "Remove the AI audio from {n:,} cards?"

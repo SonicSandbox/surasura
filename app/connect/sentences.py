@@ -1348,6 +1348,10 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
             keys = [key for key in keys if key not in listed]
             if not keys:
                 return out
+    left = set(keys)
+    runs = {tuple(key): tuple(run) for key, run in (runs or {}).items() if tuple(key) in left and run}
+    if not here_key and not sentence_corpus.any_said(language, keys, list(runs.values())):
+        return out                      # words no file ever said: the library isn't listed, no file opened
     if files is None:
         files = sentence_corpus.library_files(language)
     info = dict(_library(language, store, ai))
@@ -1370,8 +1374,6 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
     # so a word's eight kept sentences are the best-placed ones (`collect` keeps at most 8 a word, 2 a file)
     order = sorted(range(len(norm)), key=lambda n: (-info[norm[n]][1], norm[n] != here_key, n))
     ordered = [norm[n] for n in order]
-    left = set(keys)
-    runs = {tuple(key): tuple(run) for key, run in (runs or {}).items() if tuple(key) in left and run}
     if dial == NEAREST and here_key:
         holding = [here_key]
     else:

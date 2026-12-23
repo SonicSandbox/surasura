@@ -469,9 +469,8 @@ class _Card(motion.Overlay):
     def open(self):
         self.place()
         self.room.show()
-        self.room.raise_()
-        self.raise_()
-        confirm._register(self._window, self)
+        self.room.raise_()                                # (the card's own raise comes once it shows, over its shadow:
+        confirm._register(self._window, self)             # ... raised before, it stays under it on Windows)
         return super().open()
 
     def keyPressEvent(self, event):
@@ -664,6 +663,19 @@ def _want_ukai(shell, on):
         applog.log("settings", f"Ukai's door: {e!r}")
 
 
+def read_invitation(phone):
+    """(A worker.) What *Link a phone*'s card shows -> ((text, seconds left, the QR code's rows), the state), or
+    (why there is no code now, in words; the state)."""
+    from app.piyo_phone import qr
+    from app.piyo_phone.service import NotNow
+    try:
+        shown = phone.invitation()
+    except NotNow as e:
+        words = S.PHONE_NO_NETWORK if e.why == "network" else S.PHONE_FAILED.format(why=e)
+        return words, phone.state()
+    return (shown["text"], shown["left"], qr.matrix(shown["text"])), phone.state()
+
+
 def _let_go(signal, slot):
     try:
         signal.disconnect(slot)
@@ -688,6 +700,7 @@ class Live(QObject):
                       "choice": None}
         self.said = []                    # every line said (the bar's or the row's), for the record
         self.card = None                  # the credits card while it is open
+        self.phone_card = None            # *Link a phone* while it is open
         self.pop = None                   # an export's format pop while it is open
         self.asking = None                # *Restart now to apply?* while it is open (text size)
         self._known_asked = 0             # the newest news of the known count: a read asked, or one the automation told
@@ -875,6 +888,19 @@ class Live(QObject):
             slot.addWidget(folder)
             self.parts[row_id] = {**parts, "folder": folder, "found": []}
             self._run(ukai_setup.browsers, then=self._ukai_browsers)
+        elif row_id == "piyo_phone_link":               # Piyo on the phone: how it stands, and *Link a phone…*
+            mark = sc.StatusMark(False, S.PHONE_STARTING, tooltip=row.tip, name=row.label)
+            door = qpress.room(sc.Door(S.PHONE_LINK, tooltip=S.PHONE_LINK_TIP, name=S.PHONE_LINK))
+            door.clicked.connect(lambda _c=False: self.link_phone())
+            slot = self._slot(row_id).layout()
+            slot.addWidget(mark)
+            slot.addWidget(door)
+            self.parts[row_id] = {"mark": mark, "link": door}
+            if getattr(self.shell, "bridge", None) is not None:
+                changed, heard = self.shell.bridge.phone_changed, self._phone_changed
+                changed.connect(heard)
+                self.destroyed.connect(lambda _o=None: _let_go(changed, heard))
+            self._read_phone()
         elif row_id in COMING:
             hint = QLabel(COMING[row_id])
             hint.setObjectName("settingshint")
@@ -1463,6 +1489,80 @@ class Live(QObject):
             _want_ukai(self.shell, False)
         self._press("ukai", "forget", forget, then=lambda _answer: self.say(S.UKAI_FORGOTTEN, "ukai"),
                     failed=lambda info: self.say(S.UKAI_FORGET_STUCK.format(why=info[0]), "ukai"))
+
+    # --- Piyo on the phone (`app/piyo_phone/service.py`, kept by the window: `shell.start_phone`) --------------------- #
+    def _phone_changed(self, _none=None):
+        if self._alive():
+            self._read_phone()
+
+    def _read_phone(self):
+        phone = getattr(self.shell, "piyo_phone", None)
+        if phone is not None and "piyo_phone_link" in self.parts:
+            self._run(phone.state, then=self._phone)
+
+    def _phone(self, state):
+        """How the phone's listener stands, on its row and on the card while that is open: a phone just linked closes
+        the card, and the bar names it."""
+        part, n = self.parts["piyo_phone_link"], len(state["phones"])
+        words = S.PHONE_NONE if not n else S.PHONE_ONE if n == 1 else S.PHONE_MANY.format(n=n)
+        if state["fault"]:
+            words = S.PHONE_FAILED.format(why=state["fault"])
+        elif state["away"]:
+            words = S.PHONE_AWAY.format(linked=words)
+        part["mark"].set_value(state["on"] and n > 0, words)
+        if self.phone_card is not None:
+            linked = [phone for phone in state["phones"] if phone["id"] not in self.phone_card.unlinks]
+            if linked:
+                self.phone_card.close()
+                self.say(S.PHONE_NOW_LINKED.format(name=linked[-1]["name"]), "piyo_phone_link")
+            else:
+                self.phone_card.show_phones(state["phones"])
+                self._new_code()
+
+    def link_phone(self):
+        """*Link a phone…*: the code worked out on a worker, then the card."""
+        phone = getattr(self.shell, "piyo_phone", None)
+        if phone is None or self.phone_card is not None:
+            return
+        self._press("piyo_phone_link", "link", read_invitation, phone, then=self._open_phone_card,
+                    failed=lambda info: self.say(S.PHONE_FAILED.format(why=info[0]), "piyo_phone_link"))
+
+    def _open_phone_card(self, got):
+        if self.phone_card is not None:
+            return
+        shown, state = got
+        if isinstance(shown, str):                      # no phone could use a code now: why, in words
+            self.say(shown, "piyo_phone_link")
+            return
+        from app.qt.phone_card import PhoneCard
+        phone = self.shell.piyo_phone
+
+        def closed():
+            self.phone_card = None
+            bridge.run_in_worker(phone.end_invitation)
+        self.phone_card = PhoneCard(self.page.window(), self._new_code, self._unlink_phone, on_close=closed)
+        self.phone_card.show_phones(state["phones"])
+        self.phone_card.show_link(*shown)
+        self.phone_card.open()
+
+    def _new_code(self):
+        """The code open now, or another one when it was used or ran out, shown on the open card."""
+        def show(got):
+            if self.phone_card is None:                 # (closed meanwhile: that code goes too)
+                bridge.run_in_worker(self.shell.piyo_phone.end_invitation)
+            elif isinstance(got[0], str):
+                self.phone_card.close()
+                self.say(got[0], "piyo_phone_link")
+            else:
+                self.phone_card.show_link(*got[0])
+        self._run(read_invitation, self.shell.piyo_phone, then=show)
+
+    def _unlink_phone(self, phone, button):
+        def failed(info):
+            if self._alive():
+                self.say(S.PHONE_UNLINK_FAILED.format(name=phone["name"], why=info[0]), "piyo_phone_link")
+        button.setEnabled(False)                        # (the list is drawn again once it is out: `phone_changed`)
+        bridge.run_in_worker(self.shell.piyo_phone.unlink, phone["id"], failed=failed)
 
     def _ukai_browsers(self, found):
         """The browsers the look found: their buttons shown, the steps behind the row's ? for the first."""

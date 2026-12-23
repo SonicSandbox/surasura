@@ -90,6 +90,7 @@ class Bridge(QObject):
     ukai_paired = pyqtSignal(object)             # 鵜 Ukai paired or forgotten: Settings' Ukai row (UKAI-S2)
     ukai_youtube = pyqtSignal(object)            # 鵜 Ukai's YouTube links (urls, release): the downloader's run (U-S3)
     ukai_finished = pyqtSignal(object)           # 鵜 Ukai saw a video finished: ✓ Done + its cards first (WATCH-FIRST)
+    phone_changed = pyqtSignal(object)           # Piyo on the phone: a phone linked, unlinked, or the listener moved
 
     def __init__(self, settings=None, registry=None, status=None, library=None, parent=None):
         super().__init__(parent)
@@ -132,6 +133,10 @@ class Bridge(QObject):
         """(Any thread: the door's at a claim, the window's at *Forget Ukai*.) Ukai's pairing's `changed`: Settings' Ukai
         row paints again on the window's thread (UKAI-S2)."""
         self._emit("ukai_paired", None)
+
+    def tell_phone(self):
+        """(Any thread: the listener's.) Piyo on the phone's `changed` (`app/piyo_phone/service.py`)."""
+        self._emit("phone_changed", None)
 
     def run_ukai_youtube(self, urls, release, auto=False, captions=None):
         """(Any thread: the door's.) Ukai's `POST /v1/youtube` (`modules/ukai/youtube.py`, UKAI-S3): the links run on

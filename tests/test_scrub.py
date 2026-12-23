@@ -372,6 +372,9 @@ NOT_AN_INSTALL = {
                                              "run): the version Claude Code updates it by; it moves with every word "
                                              "of a skill or hook, so it is no install's code, and no report or log "
                                              "carries it",
+    ("app/piyo_phone/network.py", "_networks"): "a router's hardware address and its subnet, kept in the phones' "
+                                                "keystore alone (never in a report)",
+    ("app/piyo_phone/results.py", "_own_id"): "a phone round's own random id",
     ("app/services/covers.py", "keep_user_bytes"): "a cover picture's bytes",
     ("app/services/needs.py", "_digest"): "a card list's values",
     ("app/token_index.py", "_digest"): "a JSON value's content",

@@ -136,6 +136,80 @@ def test_want_asks_nothing_when_nothing_is_owed():
     keeper.close()
 
 
+@pytest.mark.parametrize("found", ["current", "drawn", "off", "the ask fails"])
+def test_a_wish_during_a_look_that_asks_nothing_ends_with_it(found, monkeypatch):
+    # why: a wish made while the look is worked out is kept until the look ends; one that finds nothing to ask must let
+    # the reader go, or *Journey ↗* waits its whole minute for a redraw that never comes
+    looking, go = threading.Event(), threading.Event()
+
+    def look(answer):
+        looking.set()
+        go.wait(20)
+        return answer
+    keeper, controller, _registry, launches = _keeper(
+        only_moved=lambda: "drawn" if found == "drawn" else "owed",
+        pending=lambda: True if found == "off" else look(found != "current"),
+        enabled=(lambda: look(False)) if found == "off" else None)
+    if found == "the ask fails":
+        def refuse(*_a, **_k):
+            raise RuntimeError("no Generate can be asked for")
+        monkeypatch.setattr(controller, "request", refuse)
+    try:
+        keeper.changed("store")
+        assert looking.wait(5)
+        assert keeper.want("journey") is False and keeper.catching_up(), "the look is on its way: the reader waits"
+        go.set()
+        assert h.until(lambda: not keeper.catching_up(), seconds=5), "nothing asked: no reader waits on it"
+        assert launches.count() == 0 and keeper.want("journey") is False and not keeper.catching_up()
+    finally:
+        go.set()
+        keeper.close()
+
+
+def test_a_redraw_being_started_is_never_taken_for_a_background_generate(monkeypatch):
+    # why: the controller has the redraw (queued, running) before the keeper has noted it as its own. A press just then
+    # took it for a full Generate, which *Journey ↗* never waits for, and opened the order from before the move
+    keeper, controller, _registry, launches = _keeper()
+    given, go = threading.Event(), threading.Event()
+    real = controller.request
+
+    def request(*args, **kwargs):
+        run = real(*args, **kwargs)
+        given.set()
+        go.wait(20)
+        return run
+    monkeypatch.setattr(controller, "request", request)
+    try:
+        keeper.changed("store")
+        assert given.wait(5) and controller.state().state in J.IN_FLIGHT
+        assert keeper.background_run() is False, "the keeper's own redraw: seconds, the press waits for it"
+        go.set()
+        assert h.until(lambda: keeper._run is not None, seconds=5)
+        assert keeper.background_run() is False and launches.count() == 1
+    finally:
+        go.set()
+        keeper.close()
+
+
+def test_a_wish_during_the_look_is_never_held_for_a_review():
+    # why: new known words alone wait for the review's end (REVIEW-LAG), but never once a reader asks: a wish made
+    # while that look is worked out goes as one made before it does
+    looking, go = threading.Event(), threading.Event()
+    keeper, _controller, _registry, launches = _keeper(
+        only_moved=lambda: None, pending=lambda: (looking.set(), go.wait(20)) and True,
+        known_only=lambda: True, reviewing=lambda _settings: True)
+    try:
+        keeper.changed("start")                 # a look, no change of the learner's: the hold's own case
+        assert looking.wait(5)
+        keeper.want("journey")
+        go.set()
+        assert h.until(lambda: launches.count() == 1, seconds=5), "asked at once, not after the review"
+        assert not keeper.catching_up()
+    finally:
+        go.set()
+        keeper.close()
+
+
 def test_a_reader_never_starts_a_run_beside_the_users_own():
     # a user's Generate in flight: the reader's wish waits for it; the look after it finds the journey current
     current = {"now": False}

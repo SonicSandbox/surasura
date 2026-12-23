@@ -726,6 +726,24 @@ def pointer_away(*views):
     settle()
 
 
+def notch(view, x=None):
+    """One notch of the wheel over the middle of `view` (`x`: at that column of it), as the learner's travels: to the
+    widget under the pointer, then to each one holding it until one takes it. Qt hands a made-up wheel to its receiver
+    alone: sent to the viewport, no screen inside it was turned over; sent to a tile, nothing scrolled."""
+    from PyQt6.QtCore import QPointF, Qt
+    from PyQt6.QtGui import QWheelEvent
+    port = view.viewport()
+    at = QPoint(port.width() // 2 if x is None else x, port.height() // 2)
+    w, glob = port.childAt(at) or port, QPointF(port.mapToGlobal(at))
+    while w is not None:
+        e = QWheelEvent(QPointF(w.mapFrom(port, at) if w is not port and port.isAncestorOf(w) else at), glob,
+                        QPoint(0, 0), QPoint(0, -120), Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                        Qt.ScrollPhase.NoScrollPhase, False)
+        if (QApplication.sendEvent(w, e) and e.isAccepted()) or w is port:
+            return
+        w = w.parentWidget()
+
+
 def rest(ms=150):
     """The loop run for `ms` (workers' answers land: a view, a toast), then settled — between presses, unmeasured, or
     inside a measure after a press whose work lands from a worker."""

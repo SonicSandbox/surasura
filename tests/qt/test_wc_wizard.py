@@ -9,10 +9,8 @@ The presses and the scroll stand on `test_wizard`'s stand-in window; the opening
 import pytest
 
 pytest.importorskip("PyQt6")
-from PyQt6.QtCore import QPoint, QPointF, Qt
-from PyQt6.QtGui import QWheelEvent
+from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication
 
 from app.qt import first_run
 from tests.qt import work_counts as wc
@@ -94,11 +92,8 @@ def test_each_setup_page_opens_once_a_press_stays_in_it_and_a_notch_paints_the_s
         bar, port = area.verticalScrollBar(), area.viewport()
         bar.setValue(0)
         wc.pointer_away()
-        at_mid = QPointF(port.width() - 4, port.height() / 2)     # (beside the choices: a combo takes no wheel)
         with wc.measure(shell) as w:
-            QApplication.sendEvent(port, QWheelEvent(at_mid, QPointF(port.mapToGlobal(at_mid.toPoint())), QPoint(0, 0),
-                                                     QPoint(0, -120), Qt.MouseButton.NoButton,
-                                                     Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False))
+            wc.notch(area)
         moved, seen = bar.value(), w.union_in(wc.rect_in_window(port))
         if not moved or seen > (moved + wc.STRIP_SLACK_PX) * port.width() or w.created:
             wrong.append((page_id, "scroll", moved, seen, port.width(), w.report()))

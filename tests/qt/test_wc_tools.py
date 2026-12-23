@@ -8,7 +8,7 @@ pytest.importorskip("PyQt6")
 from tests.qt import work_counts as wc
 from tests.qt.test_settings_page import ALL_ON, EVERYTHING, make_page
 from tests.qt.test_settings_tools import _tools, _ukai
-from tests.qt.test_wc_settings import _click, _wheel
+from tests.qt.test_wc_settings import _click
 
 
 @pytest.fixture(scope="module")
@@ -56,7 +56,7 @@ def test_tools_shown_again_makes_nothing_and_a_notch_paints_the_strip_it_uncover
     wc.pointer_away(page.scroll)
     v0 = bar.value()
     with wc.measure(page) as w:
-        _wheel(slab)                                              # (over the tiles: the page under them takes it)
+        wc.notch(page.scroll)                                     # (over a tile: the page under it takes it)
     moved = wc.exposed(v0, bar.value())
     assert moved > 0, w.report()
     assert w.union_in(wc.rect_in_window(vp)) <= (moved + wc.STRIP_SLACK_PX) * vp.width(), (moved, w.report())
@@ -82,7 +82,6 @@ def test_each_tools_panel_opens_and_shuts_in_one_pass_making_nothing_and_paintin
         wc.rest(200)
         page.scroll.ensureWidgetVisible(slab.tiles[tool], 0, 150)
         wc.settle()
-        unit = wc.one_pass(page.body, page)
         for move in ("shut", "open"):
             wc.pointer_away(page.scroll)
             before = page.scroll.verticalScrollBar().value()
@@ -90,9 +89,10 @@ def test_each_tools_panel_opens_and_shuts_in_one_pass_making_nothing_and_paintin
                 _click(slab.tiles[tool])
                 wc.rest(200)
             assert panel.isHidden() == (move == "shut"), (tool, w.report())
+            unit = wc.one_pass(page.body, page)                       # (the page as the press left it)
             held = page.scroll.verticalScrollBar().value() == before      # (a page that glided moved what it shows)
             # (the page in view is painted once more, the tiles above too: not R4 yet; the list beside it marks its line)
-            out = w.paints_outside(page.scroll, page.tools_list)
+            out = w.paints_outside_rect(wc.rect_in_window(page.scroll), wc.rect_in_window(page.tools_list))
             if (w.created or w.deleted or out or w.hints > unit * wc.PASS_SLACK
                     or w.most_moved()[0] > wc.MOVES_PER_PASS + (0 if held else 1)):
                 wrong.append((tool, move, unit, out[:3], w.report()))

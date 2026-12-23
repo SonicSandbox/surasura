@@ -393,6 +393,40 @@ def test_the_line_and_the_number_say_how_far_the_count_beside_them_moved(main, m
     assert strings.moved_words(-fell) in w.status.text()
 
 
+@pytest.mark.parametrize("language, words", [("ja", WORDS), ("zh", ["电脑", "蛋糕", "手机"])])
+def test_an_older_read_landing_last_never_takes_the_number_back(main, anki, monkeypatch, language, words):
+    # Why: two reads of the known words at once (a sync's end, then the indexer's): the older one, held up, landed last,
+    # and the window went on saying the count from before.
+    def know(some):
+        path = _file(language)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"words": [{"dictForm": x, "knownStatus": "KNOWN"} for x in some]}, f, ensure_ascii=False)
+    main.services.settings.set({"target_language": language}, now=True)
+    know(words[:1])
+    w = _open(main, connect=False)
+    assert wait_until(lambda: w.language == language and w.total.text() == "1")
+    real, held, read, landed = QAW.AW.known_view, threading.Event(), [], []
+
+    def known_view(asked):
+        view = real(asked)
+        read.append(view.total)
+        if len(read) == 1:                                   # the older read: its answer held until the newer landed
+            held.wait(10)
+        return view
+    monkeypatch.setattr(QAW.AW, "known_view", known_view)
+    show = w._show_known
+    monkeypatch.setattr(w, "_show_known", lambda known, *a: (landed.append(known.total), show(known, *a))[1])
+    w.refresh_known()
+    assert wait_until(lambda: read == [1])
+    know(words)
+    w.refresh_known()
+    assert wait_until(lambda: w.total.text() == str(len(words)))
+    held.set()
+    assert wait_until(lambda: landed == [len(words), 1])
+    assert w.total.text() == str(len(words))
+
+
 def test_shift_click_re_reads_every_card(main, anki, monkeypatch):
     _choose(main)
     w = _open(main)

@@ -690,6 +690,7 @@ class Live(QObject):
         self.card = None                  # the credits card while it is open
         self.pop = None                   # an export's format pop while it is open
         self.asking = None                # *Restart now to apply?* while it is open (text size)
+        self._known_asked = 0             # the newest news of the known count: a read asked, or one the automation told
         self._exporting = None            # the export row running (one at a time)
         self._checking = False
         self._level = {"busy": False, "again": False, "asked": 0, "stale": False, "held": False}
@@ -1103,7 +1104,10 @@ class Live(QObject):
             self.facts["report"] = None                   # the newest word wins: this sync's over *Check*'s look
             moved = True
         known = getattr(state, "known", None)
-        counted = known is not None and getattr(state, "language", None) == self.page.language and known != self.facts["known"]
+        told = known is not None and getattr(state, "language", None) == self.page.language
+        if told:
+            self._known_asked += 1                        # newer than a read still on its way (`_known`)
+        counted = told and known != self.facts["known"]
         if counted:
             self.facts["known"] = known
             self._level_moved()                           # new known words: the readout's numbers move
@@ -1120,13 +1124,17 @@ class Live(QObject):
 
     def _read_known(self):
         language = self.page.language
+        self._known_asked += 1
+        asked = self._known_asked
         self._run(read_known, getattr(self.services, "automation", None), language,
-                  then=lambda answer, lang=language: self._known(lang, answer))
+                  then=lambda answer, lang=language: self._known(lang, answer, asked))
 
-    def _known(self, language, answer):
+    def _known(self, language, answer, asked):
         if language != self.page.language:
             return
         known, sync = answer
+        if asked != self._known_asked:          # KNOWN-STALE: the automation told a count since this read was asked
+            known = self.facts["known"]
         self.facts["known"] = known
         if sync is not None and self.facts.get("sync") is None and self.facts.get("report") is None:
             self.facts["sync"] = sync

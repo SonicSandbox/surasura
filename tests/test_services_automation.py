@@ -349,6 +349,34 @@ def test_a_sync_reports_what_it_added_and_the_known_count(live, monkeypatch, lan
     auto.close()
 
 
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_count_begun_before_a_syncs_end_never_takes_its_number_back(live, monkeypatch, lang):
+    """The bar's count: a read that began before a sync ended lands after it. The sync's number stands, and the count is
+    read again, so a word marked in between is in it; the old one is never said."""
+    h.seed_library(lang)
+    began, go, seen, real = threading.Event(), threading.Event(), [], anki_sync.count_known
+    old, reads = real(lang), []
+
+    def count(language, path=None):
+        reads.append(1)
+        if len(reads) > 1:
+            return old + 4                              # (three the sync brought, one marked by hand right after)
+        began.set()
+        assert go.wait(10)
+        return old
+    monkeypatch.setattr(anki_sync, "count_known", count)
+    auto, _registry, _c, _l = _make(_settings(lang, anki_auto_generate=False), lang=lang)
+    auto.subscribe(lambda state: seen.append(state.known))
+    auto.known_changed()
+    assert began.wait(5)
+    auto.anki_synced(anki_sync.SyncResult(added=0, total_known=old + 3, before=old), lang)
+    assert (auto.state().known, auto.state().moved) == (old + 3, 3)
+    go.set()
+    assert auto.worker.idle(5)
+    assert seen == [old + 3, old + 4] and len(reads) == 2
+    auto.close()
+
+
 def test_a_syncs_job_stays_live_until_its_end_is_told_so_no_second_sync_starts_in_between(live, monkeypatch):
     # FLAKES (Flake-F4, #610): the sync's thread ended its job, then told its end (`AutoSync.ended`: the bar's *synced*,
     # the result's work queued). In between no sync was live: `_settle` read *syncing* (added 0), and a forced sync (a

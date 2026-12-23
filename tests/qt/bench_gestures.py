@@ -14,8 +14,8 @@ count budgets). A timed run goes through `locks/with-lock.sh timed --book <N>m â
 - `settings-search`: a six-letter word typed into Settings' search key by key (150 ms apart), then taken back;
 - `stats-open` / `stats-scroll` / `stats-switch`: each Stats section opened from the board, scrolled to its end by
   the wheel and back, then the rail's next section picked with one open; `jlpt-hover`: the pointer across JLPT's
-  word grid at 60 Hz; `jlpt-level`: each level picked in turn; `jlpt-rest`: the pointer at rest on five of its words
-  (the panel beside the grid reads each);
+  word grid at 60 Hz, then off it; `jlpt-level`: each level picked in turn; `jlpt-rest`: the pointer at rest on five of
+  its words (the panel beside the grid reads each);
 - `current-scroll` / `finished-scroll`: each list turned by the wheel to its end and back.
 
 **The conditions:** `--scales` (each its own child at true scale, `QT_SCALE_FACTOR` over this desktop's own); `--laptop`
@@ -250,6 +250,14 @@ def wire_counts(app, meter):
     for cls, name in ((QWidget, "setStyleSheet"), (QWidget, "setToolTip"), (QWidget, "updateGeometry"),
                       (QWidget, "setFont"), (QWidget, "setPalette"), (QWidget, "adjustSize")):
         wrap(cls, name)
+    from app.qt import bridge
+    ask = getattr(bridge, "run_in_worker", None)
+
+    def asked(fn, *args, **kw):                          # a read asked of a worker, by its function's name
+        meter.count("worker:" + getattr(fn, "__name__", "?"))
+        return ask(fn, *args, **kw)
+    if ask is not None:                                  # (an older build's window may have none)
+        bridge.run_in_worker = asked
     for cls in (QStyle, QProxyStyle):
         wrap(cls, "polish", "style.polish")
         wrap(cls, "unpolish", "style.unpolish")
@@ -534,6 +542,9 @@ def main_child(a):
             move(grid, x, y)
             yield 16
         meter.end()
+        # off the words, as a learner's pointer is on its way to the bars: left there, the last word's rest fell due in
+        # the first level press, and its read was written down as that press's stall
+        QApplication.sendEvent(grid, QEvent(QEvent.Type.Leave))
         yield 200
 
     def jlpt_rest(page):

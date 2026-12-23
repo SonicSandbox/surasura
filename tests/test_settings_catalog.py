@@ -993,7 +993,7 @@ ADDED_SINCE_2_4 = (
     "• OpenJLPT 0.3.0 — its contributors (from Jonathan Waller's JLPT lists, CC BY, and JMdict / KANJIDIC2), CC BY-SA 4.0: the JLPT levels of words and grammar points on the Stats page, and with JMdict the loanwords Your words offers (app/jlpt_data.py). That table is shared under the same licence. There is no official JLPT list: the levels are the community's.\n",
     # Piyo's reviews (PIYO-FLUENT s3): the FSRS-7 port and the practice loop it follows
     "Piyo's reviews\n• ts-fsrs — Open Spaced Repetition, MIT licence (its FSRS-7, from fsrs-rs): how Piyo schedules a mistake's next review (app/fsrs7.py, licenses/ts-fsrs-MIT.txt).\n• Fluent — m98, MIT licence: the ideas of Piyo's practice loop, setup and hooks.\n\n",
-    "the readings it gives another way (鍛冶 かじ), ",        # READING-RULE: app/reading_data.py, in JMdict's line
+    "readings (鍛冶 かじ), ",        # READING-RULE: app/reading_data.py, in JMdict's line
 )
 
 

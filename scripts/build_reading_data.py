@@ -114,7 +114,7 @@ def build(entries, tagger, jpdb, unidic, one_kanji, names, log):
     for s, found in by_kanji.items():
         if not han.search(s):
             continue
-        found = [e for e in found if not any(k == s and "sK" in inf for k, _p, inf in e["kanji"])]
+        found = [e for e in found if not any(k == s and "sK" in inf for k, _p, inf in e["kanji"])]     # vet: ok — a word's one or two entries, run by hand
         nodes = list(tagger(s)) if found else ()
         if len(nodes) != 1:
             continue
@@ -130,7 +130,7 @@ def build(entries, tagger, jpdb, unidic, one_kanji, names, log):
     log(f"  R1 one word of one entry, read another way: {len(met):,}")
     listed = {}
     for s, (mine, kana) in met.items():
-        ranks, own = jpdb.get(s), next((r for r in kana if norm(r[0]) == norm(mine)), None)
+        ranks, own = jpdb.get(s), next((r for r in kana if norm(r[0]) == norm(mine)), None)     # vet: ok — an entry's few readings, run by hand
         if ranks and min(ranks, key=ranks.get) == norm(kana[0][0]) and not (own and own[1]):
             listed[s] = (mine, kana[0][0], own)
     log(f"  R2 the lists agree: {len(listed):,}")

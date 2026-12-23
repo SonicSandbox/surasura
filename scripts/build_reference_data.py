@@ -1332,7 +1332,7 @@ def said_parts(table):
         if reread:
             said = jmdict_flags.hiragana(entry[1])
             cut = -1 if entry[2] == "V" else None           # (a verb before a verb says its stem: 睨めつける)
-            unsaid = sorted({*unsaid, *(i for i in reread if not any(way[:cut] in said for way in _said_ways(
+            unsaid = sorted({*unsaid, *(i for i in reread if not any(way[:cut] in said for way in _said_ways(     # vet: ok — a compound's 2-4 parts
                 *entry[4][i][:2], i == 0, i == len(entry[4]) - 1, index)))})
         for i in unsaid:
             entry[4][i][2] = UNSAID

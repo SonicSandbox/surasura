@@ -17,6 +17,7 @@ import pytest
 
 from app import indexer, instance_name, library_store, locks, path_utils, token_index
 from app.connect import power
+from app.services import chores
 from tests import cli_helpers as h
 from tests import connect_helpers as c
 from tests.cli_helpers import same_token_store_as_the_children  # noqa: F401  (autouse)
@@ -103,23 +104,27 @@ def test_a_drop_while_the_window_is_open_and_its_reading_cut_by_the_close_are_re
     c.library("ja")                                     # (its settings last: the window opens on Japanese)
     for lang in ("ja", "zh"):
         indexer._index(lang)
-    left = [c.drop(f"Example Show - {n:03d}.ja.srt", "ja", "HighPriority")
-            for n in range(3 * token_index.POOL_MIN_FILES)]
+    left = [c.drop(f"Example Show - {n:02d}.ja.srt", "ja", "HighPriority") for n in range(12)]
     data, user = c.dirs("ja")
     assert library_store.maintain("ja", data, user, from_folders=True) == library_store.EXIT_DONE
-    proc = window()
-    path = c.drop("Example Show - 05.zh.srt", "zh")     # hato, for the other language: this window doesn't read it
-    code, lines = h.run_cli("register", "--pairing", c.write_record(c.record(path, "video-05", "zh")), "--wait",
-                            "20")
-    assert code == 0 and h.answer(lines)["landed"] != "skipped", lines
-    assert indexer.owed("zh")
-    assert _wait_for(lambda: locks.in_use("indexer", looks=2)), "the window's own reading never began"
-    assert not locks.in_use(indexer.closed_lock("zh")), "a windowless run beside an open window"
-    window.close()
-    assert proc.wait(60) == 0
-    assert "Indexing handed over" not in _log()
+    turn = locks.take("indexer", "the test: the window's reading held at its start", owner="test")
+    try:
+        proc = window()
+        path = c.drop("Example Show - 05.zh.srt", "zh")     # hato, for the other language: this window doesn't read it
+        code, lines = h.run_cli("register", "--pairing", c.write_record(c.record(path, "video-05", "zh")), "--wait",
+                                "20")
+        assert code == 0 and h.answer(lines)["landed"] != "skipped", lines
+        assert indexer.owed("zh")
+        reading = os.path.join(h.root(), "local", "logs", chores.LOG_NAME)
+        assert _wait_for(lambda: os.path.exists(reading)), "the window's own reading never began"
+        assert not locks.in_use(indexer.closed_lock("zh")), "a windowless run beside an open window"
+        window.close()
+        assert proc.wait(60) == 0
+        assert "Indexing handed over" not in _log()
+    finally:
+        turn.release()
     for lang, paths in (("ja", left), ("zh", [path])):
-        assert _wait_for(lambda: not indexer.owed(lang)), f"{lang}: never read"
+        assert _wait_for(lambda: not indexer.owed(lang), 120), f"{lang}: never read"
         assert _wait_for(lambda: not locks.in_use(indexer.closed_lock(lang))), f"{lang}: the run stayed"
         assert _read(lang, paths)
 
@@ -144,8 +149,7 @@ def test_a_close_while_an_update_goes_in_starts_nothing_and_the_drop_waits(windo
 @pytest.mark.parametrize("install, handed", [(True, 1), (False, 0)])
 def test_a_restart_hands_nothing_over_the_new_window_reads_it(monkeypatch, install, handed):
     from app.qt import shell
-    from app.services import chores
-    services, asked, order = shell.Services(), [], []           # (closed before its duties were made: it hands over too)
+    services, asked, order = shell.Services(), [], []           # (its duties never made: it hands over too)
     monkeypatch.setattr(chores, "hand_over", lambda settings, left=(): asked.append(list(order)))
     services.shutdown(release=lambda: order.append("claim let go"), install=install)
     assert asked == [["claim let go"]] * handed

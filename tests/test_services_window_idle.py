@@ -413,11 +413,11 @@ def test_a_pause_lets_a_young_save_go_first_and_never_waits_for_an_old_one(monke
     # Why: a row moved just after a Generate queued behind the new plan's read at every step of its save (seconds on two
     # cores); a save that goes on (a film copied in) must not hold the numbers back for its whole length either
     clock, seen = _saves(monkeypatch)
-    _in_a_worker(window_idle.pause)                            # (no save: one look, no wait)
+    _in_a_worker(window_idle.step_aside)                            # (no save: one look, no wait)
     assert seen.timeouts == []
     with window_idle.saving():
         clock.t += 0.01
-        worker = threading.Thread(target=window_idle.pause, name=MINE)
+        worker = threading.Thread(target=window_idle.step_aside, name=MINE)
         worker.start()
         assert seen.waiting.wait(5) and worker.is_alive()      # (the piece waits...)
         assert seen.timeouts == [pytest.approx(window_idle.SAVE_SPAN_S - 0.01)]     # (...with an end)
@@ -425,7 +425,7 @@ def test_a_pause_lets_a_young_save_go_first_and_never_waits_for_an_old_one(monke
     assert not worker.is_alive()
     with window_idle.saving():
         clock.t += window_idle.SAVE_SPAN_S + 0.001
-        _in_a_worker(lambda: [window_idle.pause() for _ in range(100)])
+        _in_a_worker(lambda: [window_idle.step_aside() for _ in range(100)])
         assert len(seen.timeouts) == 1, seen.timeouts          # (old: no wait at all)
 
 
@@ -434,7 +434,7 @@ def test_a_saving_thread_never_waits_for_itself_and_a_save_that_fails_is_over(mo
 
     def save():
         with window_idle.saving():
-            window_idle.pause()
+            window_idle.step_aside()
             raise OSError("the disk")
     assert _in_a_worker(lambda: _raises(save)) is True
     assert seen.timeouts == [] and seen.is_set()
@@ -445,6 +445,14 @@ def _raises(fn):
         fn()
     except OSError:
         return True
+
+
+def test_the_lists_own_build_never_waits_for_a_save(monkeypatch):
+    # Why: Alt+Down held down saves row after row: a build that stopped for each would hold back the list on screen
+    _clock, seen = _saves(monkeypatch)
+    with window_idle.saving():
+        _in_a_worker(window_idle.pause)
+    assert seen.timeouts == []
 
 
 def test_of_two_saves_the_last_ones_end_lets_the_work_go_on(monkeypatch):
@@ -475,7 +483,7 @@ def test_a_paced_job_waits_so_long_in_all_and_then_no_more(monkeypatch):
     def pause():
         waits.append(1)
         clock.t += 0.25
-    monkeypatch.setattr(window_idle, "pause", pause)
+    monkeypatch.setattr(window_idle, "step_aside", pause)
     step = window_idle.pacer(1.0)
     step()
     assert waits == []                                         # (nothing under way: not even asked)

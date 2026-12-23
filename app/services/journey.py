@@ -744,7 +744,7 @@ def _load_plan(path):
         from app import plan_engine
         if not path or not os.path.exists(path):
             return None
-        return plan_engine.load(path, pools=False, shared=True, pause=window_idle.pacer())
+        return plan_engine.load(path, pools=False, shared=True, pause=window_idle.pacer(window_idle.SAVE_SPAN_S))   # (the numbers may wait for it)
     except Exception:
         return None
 

@@ -5904,3 +5904,24 @@ def test_the_writer_says_a_save_is_under_way_from_its_start_to_its_end_however_i
     w.move([2], "goal")
     assert h.until(lambda: len(seen) == 2 and window_idle._saved.is_set())
     assert seen == [False, False]
+
+
+def test_a_row_moved_while_a_new_plan_is_read_has_its_numbers_at_once(tmp_path, monkeypatch):
+    # Why: the read lets the save go first: its figures were then those of the order before the move, till a resync
+    seed, _analysed, path = _small(tmp_path)
+    plain, numbers = (M.Numbers(seed.opener, "ja", plan_file=path) for _ in range(2))
+    plain.load()
+    assert plain.idle(30)
+    real, reads = numbers._order, []
+
+    def order(store):
+        got = real(store)
+        reads.append(1)
+        assert got[0][1] == got[1][1]               # (two rows of one tier, the other way round the first time)
+        return got if len(reads) > 1 else [got[1], got[0], *got[2:]]
+    monkeypatch.setattr(numbers, "_order", order)
+    numbers.load()
+    assert numbers.idle(30) and len(reads) == 2 and numbers()[1] == plain()[1]
+    assert numbers._engine._order == plain._engine._order
+    plain.close()
+    numbers.close()

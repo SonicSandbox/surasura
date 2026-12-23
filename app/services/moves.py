@@ -195,12 +195,12 @@ def plan_inputs(language, values, store):
     from app import analyzer, run_args
     from app.path_utils import get_user_file
     schedule = store.schedule(with_aside=True)
-    window_idle.pause()                             # HOLD-LANDING: a save first, between its steps (~50 ms at 2,000 files)
+    window_idle.step_aside()                             # HOLD-LANDING: a save first, between its steps (~50 ms at 2,000 files)
     found = analyzer.resolve_found_files(language, verbose=False, schedule=schedule, missing=True)
     args = analyzer.parse_analysis_args(run_args.analyzer_args(values, language)[1:])
-    window_idle.pause()
+    window_idle.step_aside()
     parts = analyzer.run_signature_parts(language, found, args, analyzer.aside_files(language, schedule))
-    window_idle.pause()
+    window_idle.step_aside()
     stamp = analyzer.read_run_stamp(get_user_file("results"))
     return analyzer.engine_id(), stamp, parts, store.versions().get("epoch")
 
@@ -3170,6 +3170,9 @@ class Numbers:
             #                                         plan's Generate read them (FIRST-START), out of it at once
             if marked:
                 eng.leave_out(marked)
+            now = self._order(store)                # a row moved and saved meanwhile: its order, never the one before it
+            if now != order:
+                eng._numbers(now, pause=pause)
         except plan_engine.PlanError as e:
             self._set(None, self._kept(counts), f"stale: {e}", key)
             return

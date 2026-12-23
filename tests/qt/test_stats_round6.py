@@ -202,6 +202,7 @@ def test_after_a_generate_the_bank_is_read_once_after_the_numbers_with_their_new
     shell.Services._rebank_stats(fake, "ja")                    # (the indexer's end, while it waits: the same read)
     assert reads == []
     numbers.table = {1: (3, 9, 2, None)}                        # (the new plan's)
+    fake.writer = SimpleNamespace(numbers=SimpleNamespace(language="zh"))      # (switched to zh while it waited)
     done.set()
     for _ in range(200):
         if reads and not fake._bank_running:
@@ -214,7 +215,7 @@ def test_the_read_behind_the_bank_pauses_before_each_of_its_figures(monkeypatch,
     from app.services import window_idle
     told, paused = [], []
     real = stats._alone
-    monkeypatch.setattr(window_idle, "pause", lambda: paused.append(1))
+    monkeypatch.setattr(window_idle, "step_aside", lambda: paused.append(1))
     monkeypatch.setattr(stats, "_alone", lambda what, *a: (told.append(what), real(what, *a))[1])
     stats.read("ja", str(tmp_path / "data"), str(tmp_path / "user"), {})
     assert told and len(paused) >= len(told)

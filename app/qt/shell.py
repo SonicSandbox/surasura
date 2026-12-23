@@ -234,15 +234,16 @@ class Services:
         def run():
             from app.services import stats
             while True:
-                idle = getattr(getattr(getattr(self, "writer", None), "numbers", None), "idle", None)
+                writer = getattr(self, "writer", None)      # (its language's figures, a switch while it waits or not)
+                idle = getattr(getattr(writer, "numbers", None), "idle", None)
                 if idle is not None:
                     idle(BANK_AFTER_S)
                 with self._bank_lock:
                     language, self._bank_again = self._bank_language, False     # (asked while it waited: this read)
                 try:
                     if not self.closing.is_set():
-                        stats.rebank(language, self.settings.get(),
-                                     stats.live_numbers(getattr(self, "writer", None), language))
+                        stats.rebank(language, self.settings.get(), stats.live_numbers(writer, language)
+                                     or stats.live_numbers(getattr(self, "writer", None), language))
                 except Exception as e:
                     applog.log("shell", f"the Stats bank after a Generate or a sync: {e!r}")
                 with self._bank_lock:

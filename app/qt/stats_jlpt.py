@@ -63,6 +63,12 @@ def _detail(language, settings, wanted=None):
     grammar points marked known. None, nothing read, when `wanted()` says a newer read was asked before this began."""
     if wanted is not None and not wanted():
         return None
+    from app.services import library_reader
+    return library_reader.run_paused(_read_detail, language, settings)
+
+
+def _read_detail(language, settings):
+    """(`_detail`'s read itself: the collector paused through it.)"""
     from app import jlpt
     from app.path_utils import get_user_file
     from app.services import grammar_marks, jlpt_words

@@ -586,6 +586,17 @@ def test_the_marks_every_word_asks_are_read_with_the_section_never_at_a_rest(mai
     assert asked == ["ja"], "asked with the section's read, before any rest"
 
 
+def test_the_sections_read_runs_with_the_collector_paused_and_on_again_after(main, library, monkeypatch):
+    # Why: the collections its parses set off held the window up to 133 ms at the open, or fell in the next level switch
+    import gc
+    section = _open_jlpt(main)
+    before, seen, real = section.detail, [], jlpt.read
+    monkeypatch.setattr(jlpt, "read", lambda *a, **k: seen.append(gc.isenabled()) or real(*a, **k))
+    section.load()
+    assert wait_until(lambda: section.detail is not before, 10)
+    assert seen == [False] and gc.isenabled()
+
+
 def test_a_read_the_section_moved_on_from_is_never_made(main, library, monkeypatch):
     # Why: a pointer resting along a row, or two reads of the page landing together, queued every read behind the
     # last one's: each took its turns at Python's lock while the learner picked another level

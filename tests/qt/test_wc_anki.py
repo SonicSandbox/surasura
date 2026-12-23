@@ -116,6 +116,14 @@ def _made(store):
     store.notes_gone([1000 + n for n in range(len(MADE))])
 
 
+def alone(win):
+    """The main window's own looks at the library ended: one that comes round beside a measure would count in it."""
+    win.looks.idle(10)
+    win.looks.close()
+    assert win.looks.idle(10) is not False
+    wc.quiet(win)
+
+
 def _words(win):
     w = unmined_words.open_window(win)
     assert wait_until(lambda: not w._reading and w.reads, 10)
@@ -125,8 +133,7 @@ def _words(win):
 @wc.counts("app/qt/unmined_words.py:UnminedWindow", "open")
 def test_the_words_window_opens_reading_each_thing_once_and_opened_again_makes_nothing(real):
     _store, win, _writer = real("ja", before=_made)
-    win.looks.idle(10)                                                # (the main window's own first looks are in)
-    wc.quiet(win)
+    alone(win)
     with wc.measure() as w:
         words = _words(win)
         wc.rest()

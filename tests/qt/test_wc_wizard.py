@@ -20,13 +20,12 @@ from tests.qt.conftest import wait_until
 from tests.qt.test_anki_window import WORDS, _no_anki_seen   # noqa: F401
 from tests.qt.test_onb_start_page import Reader, StartApi, view
 from tests.qt.test_removed import real   # noqa: F401
+from tests.qt.test_wc_anki import alone
 from tests.qt.test_wizard import FakeMiner, make, miner_look, rest   # noqa: F401
 from tests.test_anki_window import FakeAnki
 
 
 PASSES = 2                        # how often a page is drawn as it shows: then, and again where its answers land
-# The main window's look at the library, run beside setup's opening on its own worker: not a page's read.
-LOOK = {"SELECT p.content_key, p.item_id, p.pairing FROM pairings p": "each of the look's steps asks for the audiobooks"}
 
 
 def _landed(wiz):
@@ -112,11 +111,10 @@ def test_each_setup_page_asks_the_real_library_and_anki_each_thing_once(real, mo
     monkeypatch.setattr("urllib.request.urlopen",
                         FakeAnki([{"word": w, "deck": "冒険"} for w in WORDS], decks=["準備"]))
     _store, win, _writer = real("ja")
-    win.looks.idle(10)                                                # (the main window's own first looks are in)
-    wc.quiet(win)
+    alone(win)
     wrong = []
     try:
-        with wc.measure(win, twice={**wc.HANDLE, **LOOK}):
+        with wc.measure(win, twice=wc.HANDLE):
             wiz = first_run.open_again(win, miner=FakeMiner(miner_look("ready", "3.9")))
             _landed(wiz)
     except AssertionError as e:

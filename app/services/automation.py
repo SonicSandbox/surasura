@@ -702,6 +702,7 @@ class Automation:
         self.held = None                # the window's: `held()` True while the setup wizard is up (no quiet Generate)
         self.worker = Worker("automation", tier=window_idle.T2)
         self._state = State(IDLE, self.language, 0, None, None, None, 0)
+        self._told = 0                  # the counts a sync's end told (`publish`): a read begun before one is dropped
         self._subscribers = []
         self._deliver = threading.RLock()
         self._start_timer = None
@@ -919,9 +920,15 @@ class Automation:
         """A job's own thread (started by the registry's `start`, which must return at once)."""
         threading.Thread(target=call, args=args, name="automation-job", daemon=True).start()
 
-    def publish(self, **changes):
-        """A new state when something in it changed (S19), delivered one at a time and only while it is the newest."""
+    def publish(self, counted=None, **changes):
+        """A new state when something in it changed (S19), delivered one at a time and only while it is the newest.
+        `counted` (`_read_known`): the `_told` its read began at -> False, nothing published, when a sync's end told
+        its own count since."""
         with self.lock:
+            if counted is not None and counted != self._told:
+                return False
+            if counted is None and "known" in changes:
+                self._told += 1
             fresh = self._state._replace(**changes)
             if fresh._replace(seq=self._state.seq) == self._state:
                 return
@@ -939,15 +946,19 @@ class Automation:
                     print(f"Automation: a listener failed: {e}")
 
     def _read_known(self):
-        language = self.language
-        try:
-            from app import anki_sync
-            known = anki_sync.count_known(language)
-            moved = anki_sync.moved_since_sync(language, known)
-        except Exception as e:
-            print(f"Automation: the known words couldn't be counted: {e}")
-            return
-        self.publish(language=language, known=known, moved=moved)
+        """(The worker.) The known words counted, and told. A sync that ended while they were (its own thread:
+        `AutoSync.ended`) told a newer count: this one is dropped and they are counted again (KNOWN-STALE)."""
+        while True:
+            told, language = self._told, self.language
+            try:
+                from app import anki_sync
+                known = anki_sync.count_known(language)
+                moved = anki_sync.moved_since_sync(language, known)
+            except Exception as e:
+                print(f"Automation: the known words couldn't be counted: {e}")
+                return
+            if self.publish(counted=told, language=language, known=known, moved=moved) is not False:
+                return
 
     def _ended(self, run, outcome):
         """A Generate ended (the controller's `on_end`): the known-words count read again (its read of the known words

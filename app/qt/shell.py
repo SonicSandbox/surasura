@@ -3319,6 +3319,10 @@ class ShellWindow(QMainWindow):
                 refresh("connect")
         if {"connect_enabled", "logic.automation", "connect_anki_miner_path"} & set(keys or ()):
             self._path_repaint()                        # the cards step's press follows its switches (Mado-EZP)
+        if {"youtube_risk_acknowledged", "bilibili_risk_acknowledged", "bilibili_cookies"} & set(keys or ()):
+            from app.qt import settings_store           # ticked, wherever it was (`online._asks`): a card pressed on the
+            #                                             journey that waited for it is made now
+            settings_store.kick_on_tick(self.services.settings, self)
         if {"anki_sync_decks", "anki_sync_fields"} & set(keys or ()) and self.services.automation is not None:
             self.services.automation.decks_changed()    # *N waiting* read again for the decks now chosen (#SYQF6C)
         if self.duties is not None:

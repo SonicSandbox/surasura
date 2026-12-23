@@ -365,7 +365,7 @@ def test_the_rows_lines_hold_the_page_at_200_percent_and_text_size_large(scale, 
     done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True,
                           encoding="utf-8", timeout=240)
     line = next((l for l in done.stdout.splitlines() if l.startswith("RESULT ")), None)
-    assert line is not None, done.stdout[-2000:] + done.stderr[-4000:]
+    assert line is not None, f"the child ended with {done.returncode}: " + done.stdout[-2000:] + done.stderr[-4000:]
     y0, y1, y2, fits, dpr, last = json.loads(line[len("RESULT "):])
     assert abs(dpr - float(scale)) < 0.01
     assert y0 == y1 == y2 and fits

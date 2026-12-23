@@ -363,7 +363,6 @@ PENDING = {
     ('app/qt/stats_jlpt.py', 'JlptSection.resizeEvent', 'timer', 'QTimer.singleShot', 'self._scrolled'): (1, 'T1'),
     ('app/qt/stats_jlpt.py', 'WordGrid.__init__', 'timer', 'QTimer', ''): (1, 'T1'),
     ('app/qt/stats_page.py', 'StatsPage._bank', 'pool', 'run_in_worker', '<lambda>'): (1, 'T1'),
-    ('app/qt/stats_page.py', 'StatsPage._read_needed', 'pool', 'run_in_worker', 'work'): (1, 'T1'),
     ('app/qt/stats_page.py', 'StatsPage.read', 'pool', 'run_in_worker', 'work'): (1, 'T1'),
     ('app/qt/stats_road.py', 'NextRoad._lay', 'timer', 'QTimer.singleShot', 'self._grow'): (1, 'T1'),
     ('app/qt/stats_road.py', 'bird.Bird.__init__', 'timer', 'QTimer', ''): (1, 'T1'),

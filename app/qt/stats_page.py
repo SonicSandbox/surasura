@@ -26,6 +26,7 @@ from app import theme
 from app.qt import bridge, rows, strings, style, tooltip
 from app.qt import stats_parts as parts
 from app.qt.stats_board import ROW
+from app.services import window_idle
 
 REREAD_S = 2.0                  # shown again: read again, once this long after the last read
 # The figures each section (its slab and its tile) reads: a read redraws a section only when one of them changed
@@ -570,7 +571,7 @@ class StatsPage(QWidget):
 
         bridge.run_in_worker(work,
                              then=lambda got: self._alive() and self._needed_back(language, asked, *got),
-                             failed=lambda _info: self._alive() and self._bank(language, asked))
+                             failed=lambda _info: self._alive() and self._bank(language, asked), tier=window_idle.T1)
 
     def _needed_back(self, language, asked, needed, jlpt=None):
         if language != self.language or asked != self.reads or self.figures is None:

@@ -2,8 +2,8 @@
 left, wakes a run with no window that reads what is new and leaves.
 
 What a wrong answer would cost: a program that never ends on a learner's laptop; two programs writing one token store;
-a window that waits for one it can't see; an update that can't go in; a drop nobody ever reads. The runs here are the
-real child over real Japanese and Chinese files; only its wait for a quiet computer is left out where it isn't the claim.
+a window that waits for one it can't see; an update that can't go in; a drop nobody ever reads. The runs here are
+the real child over real Japanese and Chinese files; only its wait for a quiet computer is left out where it isn't the claim.
 """
 import os
 import sys

@@ -94,7 +94,8 @@ def test_a_drop_while_the_window_is_open_and_its_reading_cut_by_the_close_are_re
     c.library("ja")                                     # (its settings last: the window opens on Japanese)
     for lang in ("ja", "zh"):
         indexer._index(lang)
-    left = [c.drop(f"Example Show - {n:03d}.ja.srt", "ja", "HighPriority") for n in range(3 * token_index.POOL_MIN_FILES)]
+    left = [c.drop(f"Example Show - {n:03d}.ja.srt", "ja", "HighPriority")
+            for n in range(3 * token_index.POOL_MIN_FILES)]
     data, user = c.dirs("ja")
     assert library_store.maintain("ja", data, user, from_folders=True) == library_store.EXIT_DONE
     proc = window()

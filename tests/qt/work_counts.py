@@ -132,8 +132,16 @@ _ASKS = ("SELECT", "WITH", "VALUES")
 _CHANGES = ("INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "DROP", "ALTER")
 # Reads that are a safety's, never a press's waste: by the app function that makes them.
 SAFETY = {"app/path_utils.py backup_to_trash": "a dated copy of the learner's file, checked against it byte for byte"}
+# `twice=` for a press the store answers: each worker's own handle asks the store what it is before it trusts it.
+HANDLE = {"SELECT value FROM meta WHERE key = 'migrated_at'": "the store is ready: asked at each handle's open",
+          "SELECT key, value FROM meta": "the store's epoch and version: read afresh by each handle",
+          "SELECT name FROM sqlite_master": "the store's indexes: looked for at each handle's open"}
 _WRITING = re.compile(r"\)\s*(INSERT|UPDATE|DELETE|REPLACE)\b", re.I)      # (a WITH that ends in a write)
 _LIVE = []                                   # the measures counting now
+
+
+# The store's own way of running a statement (`_GuardedCursor`): every question goes through it, so it names no asker.
+_STATEMENT = ("app/library_store.py", ("_run", "execute", "executemany", "executescript"))
 
 
 def _askers(most=3):
@@ -142,7 +150,9 @@ def _askers(most=3):
     while frame is not None and len(out) < most:
         path = os.path.normcase(frame.f_code.co_filename)
         if path.startswith(_APP) and _TESTS not in path[len(_ROOT):]:
-            out.append(f"{path[len(_ROOT) + 1:].replace(os.sep, '/')}:{frame.f_lineno} {frame.f_code.co_name}")
+            file, name = path[len(_ROOT) + 1:].replace(os.sep, "/"), frame.f_code.co_name
+            if file != _STATEMENT[0] or name not in _STATEMENT[1]:
+                out.append(f"{file}:{frame.f_lineno} {name}")
         frame = frame.f_back
     return out
 
@@ -290,7 +300,8 @@ def _rolls():
 
 def saw(screen, *moves):
     """A measure made outside Qt (the journey page's, in its browser) says what it opened, pressed or scrolled."""
-    _SEEN.append(Saw({screen}, {screen} if "open" in moves else set(), {screen} if "scroll" in moves else set(), set()))
+    pressed, opened, scrolled = ({screen} if m in moves else set() for m in ("press", "open", "scroll"))
+    _SEEN.append(Saw(pressed, opened, scrolled, set()))
 
 
 def counts(screen, *moves, still=None):
@@ -719,6 +730,24 @@ def pointer_away(*views):
             if w is not None:
                 QApplication.sendEvent(w, QEvent(_E.Leave))
     settle()
+
+
+def notch(view, x=None):
+    """One notch of the wheel over the middle of `view` (`x`: at that column of it), as the learner's travels: to the
+    widget under the pointer, then to each one holding it until one takes it. Qt hands a made-up wheel to its receiver
+    alone: sent to the viewport, no screen inside it was turned over; sent to a tile, nothing scrolled."""
+    from PyQt6.QtCore import QPointF, Qt
+    from PyQt6.QtGui import QWheelEvent
+    port = view.viewport()
+    at = QPoint(port.width() // 2 if x is None else x, port.height() // 2)
+    w, glob = port.childAt(at) or port, QPointF(port.mapToGlobal(at))
+    while w is not None:
+        e = QWheelEvent(QPointF(w.mapFrom(port, at) if w is not port and port.isAncestorOf(w) else at), glob,
+                        QPoint(0, 0), QPoint(0, -120), Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                        Qt.ScrollPhase.NoScrollPhase, False)
+        if (QApplication.sendEvent(w, e) and e.isAccepted()) or w is port:
+            return
+        w = w.parentWidget()
 
 
 def rest(ms=150):

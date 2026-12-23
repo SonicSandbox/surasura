@@ -145,7 +145,7 @@ def test_the_page_writes_only_the_settings_keys_of_spec_1_4():
     keys = set(re.findall(r'\{ k: "\w+", key: "([\w.]+)"', _read(PAGE)))
     assert keys == {"logic.context.max_contexts", "journey_pitch", "journey_meanings", "source_display", "journey_word_size",
                     "journey_sentence_size", "theme", "journey_keys", "journey_first_meeting", "journey_focus_desk",
-                    "meaning_size"}, keys
+                    "meaning_size", "journey_word_worth"}, keys
 
 
 def test_the_keys_sheet_says_shift_is_left_free_for_yomitan_in_plain_words():

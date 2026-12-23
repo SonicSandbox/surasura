@@ -228,8 +228,8 @@ class SecondaryWindow(QWidget):
             self.body_scroll = _FitScroll(self)
             self._wheel = WheelGuard(self.body_scroll)
             inner = QWidget()
-            inner.setObjectName("secondarybody")
-            inner.setAutoFillBackground(False)
+            inner.setObjectName("secondarybody")          # (solid, the window's own ground, as `setWidget` makes it: a
+            # notch paints the strip it uncovers. A stylesheet rule with a see-through ground here takes that away)
             # (always the viewport's width: never held wider than the window and cut at the right — a window with an
             # explicit least width squeezes its rows into it, as an unscrolled body did)
             inner.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)

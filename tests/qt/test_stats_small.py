@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import QWidget
 from app.qt import settings_frame, stats_board, strings
 from app.qt.stats_ach import Record
 from app.qt.stats_parts import px
+from app.qt.stats_parts import size as parts_size
 from app.services import stats
 from tests.qt import work_counts
 from tests.qt.test_stats_page import FIGURES, _answer, _settle, _show, main  # noqa: F401  (the main window fixture)
@@ -187,6 +188,8 @@ def test_a_month_that_did_many_things_goes_on_under_itself_with_every_entry_whol
             assert isinstance(what, settings_frame.Elided) and what.toolTip() == LONG, "a cut title is whole in its hover"
         boxes += [w.geometry() for w in (join, name, what, did) if w is not None and not w.isHidden()]
     assert not [1 for i, a in enumerate(boxes) for b in boxes[i + 1:] if a.intersects(b)], "nothing over anything"
+    titles = [w for _join, _name, w, _did in line.entries if w is not None]
+    assert width < 500 or all(w.geometry().right() <= line.width() for w in titles), "a title gives way, at the row's end"
     assert max(b.bottom() for b in boxes) < line.height() <= after.y() + 1, "the next month stands under all of it"
     assert (line.height() > after.height()) == (max(b.top() for b in boxes) > boxes[0].top() + px(13))
     record.close()
@@ -242,9 +245,11 @@ def test_a_long_title_never_makes_the_board_wider_than_the_window_and_is_whole_i
     # Why: Hours' *you finished <title>* and Titles' *<title> grew* asked for their whole width: Piyo's tile was cut off
     _long(page, monkeypatch)
     assert page.body.width() <= page.scroll.viewport().width()
+    assert max(page.board.tiles[key].geometry().right() for key in page.board.row()) <= page.board.width()
     for key in ("hours", "media"):
         state = page.board.small_parts[key][2]
         assert LONG in state.text() and state.toolTip() == state.text(), key
+        assert state.minimumSizeHint().width() == px(180), "it asks for no more: five tiles still stand side by side"
         assert state.geometry().right() <= page.board.tiles[key].width(), key
         QTest.mouseClick(state, Qt.MouseButton.LeftButton, pos=state.rect().center())
         assert page.open_key == key, "a press on the cut line is still the tile's"
@@ -259,15 +264,17 @@ def test_the_board_folds_into_two_rows_when_the_window_gets_narrower_and_back(pa
     # Why: five tiles side by side held the board wide: once wide, it never folded, and the last tile was cut off
     win, board = page.window(), page.board
     page.column.setMaximumWidth(3000)                       # (the test's font is wider than any real one)
+    need = sum(board.tiles[key].minimumSizeHint().width() for key in board.row()) + 4 * px(12)
+    assert need > parts_size("stats-reflow") + 20
     seen = []
-    for width in (2600, 1000, 2600):
+    for width in (2600, need + (win.width() - board.width()) - 20, 1000, 2600):   # (the second: 20 px too few)
         win.resize(width, 760)
         work_counts.settle()
         assert page.body.width() <= page.scroll.viewport().width(), width
         for key in board.row():
             assert board.tiles[key].geometry().right() <= board.width(), (width, key)
         seen.append(board.columns)
-    assert seen[0] == seen[2] == len(board.row()) > seen[1]
+    assert seen[0] == seen[3] == len(board.row()) > seen[1] == seen[2]
 
 
 # --- 5: what a press and a resize cost (R0 to R5) ------------------------------------------------------------------ #
@@ -312,14 +319,14 @@ def test_a_press_on_the_empty_bars_opens_the_section_as_the_rest_of_the_tile_doe
     assert page.open_key == "jlpt" and not tile.isDown()
 
 
-@pytest.mark.parametrize("opened", [None, "jlpt"])
-def test_another_text_size_fits_the_words_again_with_no_resize(page, opened):
+@pytest.mark.parametrize("opened,width", [(None, 1500), ("jlpt", 1500), ("jlpt", 1000)])
+def test_another_text_size_fits_the_words_again_with_no_resize(page, opened, width):
     # Why: the strip was cut through its letters, and the board stayed folded, until a section was opened or closed
     from PyQt6.QtWidgets import QApplication
     from app import theme
     from app.qt import style
     win = page.window()
-    win.resize(1500, 800)
+    win.resize(width, 800)
     if opened:
         page.open_section(opened)
     work_counts.settle()

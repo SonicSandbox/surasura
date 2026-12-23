@@ -1046,9 +1046,8 @@ class Rail(QWidget):
         return b
 
     def restyle(self):
-        self.setFixedHeight(size("stats-rail"))
+        self.setFixedHeight(size("stats-rail"))           # (another text size: another height, so `_fit` runs)
         self.line.setContentsMargins(px(4), px(3), px(4), px(5))
-        self._fit()                                       # another text size: its words measure otherwise
 
     def set_figures(self, figure_of):
         """Each entry's name and its one figure: its hover, and its words as they fit (`_fit`)."""

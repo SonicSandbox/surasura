@@ -56,6 +56,36 @@ def test_a_believed_cell_passes_idle_and_loaded_and_says_its_figures():
         assert (j["outcome"], j["why"], j["first_ms"], j["saved_ms"]) == (v.PASSING, [], 40.0, 90.0)
 
 
+def _inside(work=300.0):
+    """A cell beside `landing`: the load is the window's own threads, so no process, and under half a core is no fault."""
+    cell = _cell("landing")
+    cell["load"].update(cpu_only=False, inside=True, procs=[],
+                        rounds=[(9.0 + n / 2, 9.5 + n / 2, True) for n in range(60)])
+    cell["threads"] = {"journey-landed": 3 * work, "MainThread": 90.0}
+    for n, w in enumerate(cell["windows"]):
+        w.update(load_ms=work, work=work, at=10.0 * n + 10)
+    return cell
+
+
+def test_a_load_inside_the_window_is_judged_by_the_cpu_its_threads_took_in_the_windows():
+    assert v.judge(_inside())["outcome"] == v.judge(_inside(40.0))["outcome"] == v.PASSING
+    idle = v.judge(_inside(0.0))
+    assert idle["outcome"] == v.INVALID and idle["why"] == ["V4: the load did nothing while the gestures ran"]
+    gone, short = _inside(), _inside()
+    gone["load"]["rounds"] = gone["load"]["rounds"][:20]    # it died before the last two; its worker's own work goes on
+    assert v.judge(gone)["why"] == ["V4: the load's rounds weren't running while the gestures were measured"]
+    short["load"]["rounds"][3] = (10.5, 11.0, False)        # one round the numbers' plan was stale in
+    assert v.judge(short)["why"] == ["V4: a round of the load took its short path, or never ended"]
+    between = _inside()
+    between["load"]["rounds"][10] = (14.0, 14.5, False)     # ... while nothing was measured: no matter
+    assert v.judge(between)["outcome"] == v.PASSING
+    lost = _cell("mining")
+    lost["load"]["procs"] = []                              # another process' load with none watched is no evidence
+    assert v.judge(lost)["why"] == ["V4: the load has no process to watch"]
+    row = v.table([_cell(), _inside()]).splitlines()[3]
+    assert row.endswith("| journey-landed 900, MainThread 90 |")
+
+
 def _set(where, key, value):
     def do(cell):
         cell[where][key] = value
@@ -330,6 +360,16 @@ def test_the_lock_timing_is_off_by_default_and_writes_nothing(tmp_path):
 # --- the probe gathers it: its two ends by hand, then whole ------------------------------------------------------------- #
 # (bench_gil's: the store with its subtitle files on disk — a row whose file is missing has nothing to move past)
 _LIBRARY = "import sys; from tests.qt import bench_gil; bench_gil.build_library(int(sys.argv[1]))"
+# ... then a finished Generate of it, and the Stats page's bank: what the load `landing` goes over again
+_GENERATED = _LIBRARY + """
+import os, shutil, subprocess
+from app import run_args, settings_manager
+from app.services import stats
+shutil.copytree("templates", os.path.join(os.environ["SURASURA_TEST_ROOT"], "templates"))      # (the report's)
+argv = run_args.analyzer_args(settings_manager.load_settings(), "ja", headless=True)[1:]
+subprocess.run([sys.executable, "-m", "app.analyzer", *argv], check=True)
+assert stats.bank("ja", stats.plain(stats.read("ja")))
+"""
 
 
 def test_only_the_right_picture_painted_in_the_right_place_is_an_answer(qapp):
@@ -397,19 +437,63 @@ def test_the_counters_see_a_burning_child_and_keep_its_cpu_once_it_is_gone():
     assert proc.stdout.split() == ["True", "True", "True", "True", "below", "None", "True"], proc.stdout + proc.stderr
 
 
+_THREADS = """
+import sys, threading, time, types
+sys.path[:0] = sys.argv[1:3]
+import bench_gestures as bench
+from app.qt import bridge
+cores = bench.Cores()
+cores.watch("landing", ())
+cores.inside = ("journey-landed",)
+
+def burn(ms):
+    t = time.thread_time() + ms / 1000
+    while time.thread_time() < t:
+        pass
+
+def one(name, ms):
+    t = threading.Thread(target=burn, args=(ms,), name=name)
+    t.start()
+    t.join()
+first = cores.read()
+one("journey-landed", 300)                    # both born and gone between the two reads
+one("journey-landed", 300)
+one("another", 300)
+timer = threading.Timer(0, burn, (300,))
+timer.start()
+timer.join()
+job = bridge._Job(burn, (300,), types.SimpleNamespace(emit=lambda *_: None))
+threading.Thread(target=job.run, name="a pool's").start()
+while threading.active_count() > 1:
+    time.sleep(0.01)
+d = cores.since(first)
+kept = cores.since(first)["threads"]["journey-landed"]
+print(500 < d["load_ms"] < 900, d["work"] == d["load_ms"], 200 < d["threads"]["another"] < 500,
+      abs(kept - d["threads"]["journey-landed"]) < 1, d["ours"] >= 700, cores.loaded()["inside"],
+      200 < d["threads"]["timer: burn"] < 500, 200 < d["threads"]["pool: burn"] < 500, cores.loaded()["cpu_only"])
+"""
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="the counters are Windows'")
-def test_the_probe_s_own_cells_carry_every_piece_of_evidence_offscreen(tmp_path):
+def test_a_thread_that_came_and_went_between_two_reads_keeps_its_cpu_under_its_name():
+    proc = subprocess.run([sys.executable, "-c", _THREADS, HERE, ROOT], capture_output=True, text=True, timeout=120)
+    assert proc.stdout.split() == ["True"] * 8 + ["False"], proc.stdout + proc.stderr
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the counters are Windows'")
+@pytest.mark.parametrize("job", ["mining", "landing"])
+def test_the_probe_s_own_cells_carry_every_piece_of_evidence_offscreen(tmp_path, job):
     root = tmp_path / "root"
     root.mkdir()
     env = dict(os.environ, SURASURA_TEST_ROOT=str(root), PYTHONPATH=ROOT, PYTHONIOENCODING="utf-8")
-    made = subprocess.run([sys.executable, "-c", _LIBRARY, "400"], env=env, cwd=ROOT, capture_output=True, text=True,
-                          encoding="utf-8", timeout=120)
+    made = subprocess.run([sys.executable, "-c", _LIBRARY if job == "mining" else _GENERATED, "400"], env=env, cwd=ROOT,
+                          capture_output=True, text=True, encoding="utf-8", timeout=120)
     assert made.returncode == 0, made.stderr[-2000:]
     out = tmp_path / "cells.json"
     env.pop("SURASURA_TEST_ROOT")
     proc = subprocess.run([sys.executable, PROBE, "--offscreen", "--profile", str(root), "--cells", str(out),
                            "--library", "made-up", "--size", "400", "--only", "move", "--reps", "1", "--job",
-                           "mining", "--no-ticker", "--lock-times", "--timeout", "150"],
+                           job, "--no-ticker", "--lock-times", "--timeout", "150"],
                           env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=400,
                           creationflags=0x20)            # NORMAL_PRIORITY_CLASS: GitHub's runner hands down below normal
     assert out.exists(), proc.stdout[-2000:] + proc.stderr[-2000:]
@@ -423,3 +507,5 @@ def test_the_probe_s_own_cells_carry_every_piece_of_evidence_offscreen(tmp_path)
     assert len(move["acts"]) == 2 and all(a["seen"] and a["saved"] for a in move["acts"])
     assert move["got"]["save_ms"] == [0.25] and move["got"]["awake_ms"] == 1.0
     assert data["locks"][0]["writes"] > 0
+    if job == "landing":                                 # each of its pieces did its work, under its own name
+        assert {"window-numbers-ja", "stats-bank", "automation", "journey-landed"} <= set(move["threads"])

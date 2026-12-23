@@ -75,8 +75,8 @@ def _level_says(level):
 
 
 def _page_says(every):
-    """`page.html`'s everyText, in Python: minutes under 1 (JavaScript rounds a half up), else the figure as it is."""
-    return f"every {max(1, int(every * 60 + 0.5))} min" if every < 1 else f"every {every:,} h"
+    """`page.html`'s everyText, in Python: minutes under 1 (JavaScript rounds a half up), else the figure (7.0 is *7*)."""
+    return f"every {max(1, int(every * 60 + 0.5))} min" if every < 1 else "every " + f"{every:,.1f}".removesuffix(".0") + " h"
 
 
 @pytest.mark.parametrize("uses", [3, 23, 84, 100, 640, 4000, 50_000])

@@ -184,7 +184,9 @@ from operator import itemgetter
 # v45 fansub ruby is no speech (caption_clean § Fansub ruby; KOTOBA-32, ENGINE_REVISION 71): a v44 row holds a
 #    Furigana-style reading's kana as words (くう, どう for 空洞) and a row's pieces cut apart (魔法 + 陣) — users
 #    rebuild once.
-SCHEMA_VERSION = 45
+# v46 a word is read as the dictionary reads it where the dictionary speaks against the tagger's reading (analyzer
+#    § The dictionary's reading, ENGINE_REVISION 76): a v45 row holds 鍛冶 as タンヤ — users rebuild once.
+SCHEMA_VERSION = 46
 
 # The form of each file's remembered share of the name tables' adjustments (meta names_adjust_files,
 # Store._names_adjust): a change here, or to how a share is computed, makes every file's share computed again.
@@ -4235,8 +4237,8 @@ _FIGURE_KEPT = {}       # a token store's path -> the figure's record last read 
 _IGNORED_ENTRIES = {}   # KnownWord.json's path -> (its signature, its IGNORED dictForms), for ignored_entries
 # How the analyzer reads a known term beyond the tokenizer and the settings (`known_suffix`): 1 = a sentence's speaker
 # label is no word of it (analyzer ENGINE_REVISION 74); 2 = a known katakana abbreviation makes none of its pieces known
-# (75). Raised when that reading changes: every known cache reads again.
-KNOWN_READING = 2
+# (75); 3 = the dictionary's reading (76). Raised when that reading changes: every known cache reads again.
+KNOWN_READING = 3
 _KNOWN_READ = [None]    # ((the known cache's two values as stored), their tuples, their lemmas): Store.get_cached_known
 
 

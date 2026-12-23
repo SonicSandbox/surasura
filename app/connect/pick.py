@@ -592,6 +592,8 @@ def predicted_class(token, phrase=False, neighbours=()):
     if node is None:
         return None
     f = node.feature
+    if analyzer.reads_otherwise(f):
+        return "READING"            # Anki Miner reads 鍛冶 as the tagger does, たんや: the card's reading goes with it
     if f.pos1 in GRAMMAR:
         return "IS-P9"
     if f.pos2 == _PROPER or _is_name(node):

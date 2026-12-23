@@ -1138,6 +1138,7 @@ ADDED_TABLES_SQL += (GROWTH_SQL,)
 # Remove leaves them (Put back keeps the id), the copy carries the seen rows (never the waiting: the next draw makes
 # them), a reset empties it. Dropped as easily: DROP TABLE prestudied_words.
 PRESTUDIED_WORDS = "prestudied_words"
+READ_AS = "read_as"             # meta: the readings table its pairs were last read by (`_read_prestudied_again`)
 PRESTUDIED_WORDS_SQL = (
     """CREATE TABLE IF NOT EXISTS prestudied_words (
       item_id INTEGER NOT NULL,
@@ -8414,6 +8415,7 @@ class Store:
                 return []
             for sql in PRESTUDIED_WORDS_SQL:
                 self.conn.execute(sql)
+            self._read_prestudied_again()
             waiting = {(w, r) for w, r in self.conn.execute(
                 "SELECT word, reading FROM prestudied_words WHERE item_id = ? AND waiting = 1", (item_id,))}
             self.conn.executemany("INSERT INTO prestudied_words (item_id, word, reading, waiting) VALUES (?, ?, ?, 0) "
@@ -8451,6 +8453,7 @@ class Store:
         with self._writing():
             for sql in PRESTUDIED_WORDS_SQL:
                 self.conn.execute(sql)
+            self._read_prestudied_again()
             ids = sorted({int(i) for _what, i, _k in part})
             marked = set()
             for chunk in _chunks(ids, 500):
@@ -8478,19 +8481,52 @@ class Store:
                 self._set_meta({"copy_dirty": int(self._meta().get("copy_dirty") or 0) + 1})
         return rows
 
+    def _read_prestudied_again(self):
+        """READING-RULE (inside the caller's write): the rows kept from before a word was read as the dictionary reads it
+        (`reading_data`: 鍛冶 タンヤ, now カジ) are that word's now, once a table — a word gone through never waits again.
+        An item holding both pairs keeps the owed row, else the seen one. Until this write, the readers read them so."""
+        if self.language != "ja":
+            return
+        try:
+            from app import reading_data
+        except Exception:
+            return
+        if self._meta().get(READ_AS) == reading_data.REVISION:
+            return
+        table = reading_data.readings()
+        for part in _chunks(list(table), 500):
+            for rowid, item, word, was, waiting in self.conn.execute(
+                    "SELECT rowid, item_id, word, reading, waiting FROM prestudied_words WHERE word IN "
+                    f"({','.join('?' * len(part))})", part).fetchall():
+                new = reading_data.now(word, was)
+                if new == was:
+                    continue
+                held = self.conn.execute("SELECT rowid, waiting FROM prestudied_words WHERE item_id = ? AND word = ? AND "
+                                         "reading = ?", (item, word, new)).fetchone()
+                if held is not None:
+                    self.conn.execute("DELETE FROM prestudied_words WHERE rowid = ?", (held[0],))
+                    waiting = next(w for w in (2, 0, 1) if w in (waiting, held[1]))
+                self.conn.execute("UPDATE prestudied_words SET reading = ?, waiting = ? WHERE rowid = ?",
+                                  (new, waiting, rowid))
+        self._set_meta({READ_AS: reading_data.REVISION})
+
     def _prestudy_read(self, sql, ids):
         """The rows of `sql` (its marked items' rows; `{ids}` where the ids go) — [] on a store without the table or the
         mark's columns yet."""
         with self._reading():
             if not self._prestudied_column() or not self._has_table(PRESTUDIED_WORDS):
                 return []
-            if ids is None:
-                return self.conn.execute(sql.format(ids="")).fetchall()
-            out = []
-            for part in _chunks(list(dict.fromkeys(int(i) for i in ids)), 500):
+            out = [] if ids is not None else self.conn.execute(sql.format(ids="")).fetchall()
+            for part in _chunks(list(dict.fromkeys(int(i) for i in ids or ())), 500):
                 out += self.conn.execute(sql.format(ids=f" AND p.item_id IN ({','.join('?' * len(part))})"),
                                          part).fetchall()
+            if self.language != "ja" or not out or len(out[0]) < 3 or self._meta().get(READ_AS):
+                return out
+        try:                            # kept from before (`_read_prestudied_again`): read as its write will make them
+            from app.reading_data import now
+        except Exception:
             return out
+        return [(row[0], row[1], now(row[1], row[2]), *row[3:]) for row in out]
 
     def prestudy_rows(self, ids=None):
         """PRESTUDY-NEW: {item id: (seen frozenset, waiting frozenset)} of (Word, Reading) — the marked items with rows
@@ -8541,6 +8577,7 @@ class Store:
         with self._writing():
             if not self._has_table(PRESTUDIED_WORDS):
                 return 0
+            self._read_prestudied_again()
             return self.conn.executemany("UPDATE prestudied_words SET waiting = 0 WHERE item_id = ? AND word = ? AND "
                                          "reading = ? AND waiting = 2", keys).rowcount
 

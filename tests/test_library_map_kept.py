@@ -114,8 +114,8 @@ def test_a_read_that_failed_is_asked_again(monkeypatch):
         return real(file, *args, **kwargs)
     with monkeypatch.context() as patch:
         patch.setattr(builtins, "open", held)
-        assert analyzer.library_counts(path, "ja") == (None, None)
-    assert analyzer.library_counts(path, "ja") == ({DAISHU: 30}, 5)
+        assert analyzer.library_counts(path, "ja") == (None, None) and verbs._counted("ja") == (None, 0)
+    assert analyzer.library_counts(path, "ja") == ({DAISHU: 30}, 5) == verbs._counted("ja")
 
 
 @pytest.mark.parametrize("text", ["", "{", "[]", '{"words": []}', '{"settings": {"min_count": true}, "words": {}}'])

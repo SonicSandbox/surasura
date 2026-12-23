@@ -2,13 +2,15 @@
 K3-DELTA D1–D7). Sonic, 2026-12-19: every process is identified and declares a tier; undeclared work fails a test.
 
 The guard reads the source (`tests/tier_sites.py`, AST, never imported): every thread, pool, timer, queue and child
-start in the app and the public modules is either **declared by its own start** — `Worker(name, tier=)`,
-`window_idle.thread(target, name=, tier=)`, `power.popen_below_normal` / `popen_idle` (T2) — or **listed** in
-`tests/tiers_pending.py` with its count and its registry tier, until K6 moves it. A declared T1 is listed in `TIER1`
+start in the app and the public modules is either **declared by its own start** — `bridge.run_in_worker(…, tier=)`,
+`Worker(name, tier=)`, `window_idle.thread(target, name=, tier=)`, `power.popen_below_normal` / `popen_idle` (T2); a
+timer by its row in `tests/tiers_pending.py`'s TIMERS — or one of the **old ones** its PENDING lists, which only gets
+shorter (`grown`). A declared T1 is listed in `TIER1`
 with its reason: a new T1 is a reviewed diff here ("wrong T1" is the costly mistake). The rest of the file holds the
 runtime half's red tests — the registry's kinds (`jobs.TIERS`), the strict ledger (`window_idle`) and the conftest's
 reconciler — each proved on its own fixture.
 """
+import functools
 import os
 import threading
 import time
@@ -18,7 +20,8 @@ import pytest
 from app.services import jobs, phase, window_idle
 from app.services.automation import Worker
 from tests import flake_lints, tier_sites
-from tests.tiers_pending import PENDING
+from tests.tiers_frozen import FROZEN
+from tests.tiers_pending import PENDING, TIMERS
 
 TIER_NAMES = ("T0", "T1", "T2", "x")
 
@@ -26,6 +29,8 @@ TIER_NAMES = ("T0", "T1", "T2", "x")
 TIER1 = {
     ("app/qt/word_peek.py", "PeekHost._write", "queue", "Worker", "|T1"):
         (1, "a word card's ✓ written while the card is open in front of him"),
+    ("app/qt/settings_live.py", "Live._unlink_phone", "pool", "run_in_worker", "self.shell.piyo_phone.unlink|T1"):
+        (1, "the phone he just unlinked, leaving the list he is looking at"),
     ("app/services/card_chip.py", "Chips.__init__", "queue", "Worker", "|T1"): (1, "the card chips on the rows he sees"),
     ("app/services/density.py", "Density.__init__", "queue", "Worker", "|T1"):
         (1, "the new words / hour figure on the page he opened"),
@@ -40,33 +45,87 @@ TIER1 = {
 }
 
 
-def problems(found, declared, pending=PENDING, tier1=TIER1):
+def _home(site):
+    """Where `site`'s rows live: (PENDING and TIMERS, TIER1). A private module's are beside its own tests."""
+    if site[0].startswith("modules/") and not site[0].startswith(tuple(f"{top}/" for top in tier_sites.SCANNED)):
+        own = "/".join(site[0].split("/")[:2]) + "/tests/tiers_pending.py"
+        return own, own
+    return "tests/tiers_pending.py", "tests/test_tiers_declared.py"
+
+
+def how(site, n=1):
+    """The three tiers, and the exact thing to write for a start at `site`: what a builder reads when the guard fails."""
+    _file, _function, kind, callee, target = site
+    rows, tier1 = _home(site)
+    if kind == "timer":
+        return (f"  A timer's row is its declaration. Pick its tier and add the row to TIMERS in {rows} (there already: change it):\n"
+                f"    T0  the press's own frames       {site!r}: ({n}, \"T0\"),\n"
+                f"    T1  what the learner looks at    {site!r}: ({n}, \"T1\"),\n"
+                f"    T2  behind the scenes            {site!r}: ({n}, \"T2\"),")
+    work = target if target and not target.startswith("<") else "fn"
+    if kind == "child":
+        t1 = "the pool call that waits for the child says T1; the child itself is started as T2's"
+        t2 = ("power.popen_below_normal([...])   (or popen_idle)\n"
+              "  Another program, a folder or a link the learner opens: press.open(...)")
+    else:
+        call = {"thread": f'window_idle.thread({work}, name="...", tier=window_idle.%s)',
+                "queue": 'Worker("...", tier=window_idle.%s)'}.get(kind, f"bridge.run_in_worker({work}, ..., tier=window_idle.%s)")
+        named = {"thread": "window_idle.thread", "queue": "Worker"}.get(kind, "run_in_worker")
+        row = (*site[:2], kind, named, ("" if kind == "queue" else target) + "|T1")
+        t1 = (call % "T1" + f"\n        and its row in TIER1 ({tier1}):\n"
+              f"        {row!r}: ({n}, \"why the learner is looking at it\"),")
+        t2 = call % "T2"
+    return (f"  Pick its tier and write it in the call:\n"
+            f"    T0  the press itself: they wait on it   press.run(control, \"key\", {work}, ...)\n"
+            f"    T1  what the learner looks at           {t1}\n"
+            f"    T2  behind the scenes                   {t2}")
+
+
+def problems(found, declared, pending=PENDING, tier1=TIER1, timers=TIMERS):
     """What the tree breaks, in plain words (empty: every start declared). `found` / `declared`: tier_sites' scan."""
     out = []
     for site, n in sorted(found.items()):
-        row = pending.get(site)
-        if row is None:
-            out.append(f"undeclared start {site} ×{n}: declare it at its start (Worker(…, tier=), "
-                       f"window_idle.thread(…, tier=), power's popen_below_normal) — tests/tiers_pending.py is frozen")
-        elif row[0] != n:
-            out.append(f"{site}: {n} such calls, tests/tiers_pending.py lists {row[0]} — a call added beside a "
-                       f"listed one is undeclared (declare it); one removed lowers the row")
-    for site, (n, tier) in sorted(pending.items()):
-        if site not in found:
-            out.append(f"tests/tiers_pending.py lists {site}, which the scan no longer finds: remove the row "
-                       f"(or, moved onto its declaration, it is declared now)")
-        if tier not in TIER_NAMES:
-            out.append(f"tests/tiers_pending.py: {site}'s tier {tier!r} is not one of {TIER_NAMES}")
+        listed = sum(rows[site][0] for rows in (pending, timers) if site in rows)
+        if n > listed:
+            also = f" ({listed} of {n} such calls there are listed: the new one isn't)" if listed else ""
+            new = n - (pending.get(site, (0,))[0] if site[2] == "timer" else listed)     # (TIMERS' row holds them all)
+            out.append(f"This start has no tier: {site[3]} in {site[0]}, {site[1]}{also}\n{how(site, new)}")
+        elif n < listed:
+            out.append(f"{_home(site)[0]} lists {listed} of {site}, the code has {n}: lower the row "
+                       f"(a timer in both tables: PENDING's goes)")
+    for rows, name in ((pending, "PENDING"), (timers, "TIMERS")):
+        for site, (n, tier) in sorted(rows.items()):
+            if site not in found:
+                out.append(f"{_home(site)[0]}: {name} lists {site}, which the scan no longer finds: delete the row "
+                           f"(it is gone, or it names its tier itself now)")
+            if tier not in TIER_NAMES:
+                out.append(f"{_home(site)[0]}: {site}'s tier {tier!r} is not one of {TIER_NAMES}")
+            if rows is timers and site[2] != "timer":
+                out.append(f"{_home(site)[0]}: TIMERS holds timers only, not {site}\n{how(site, n)}")
     for site, n in sorted(declared.items()):
-        tier = site[4].rsplit("|", 1)[-1]
-        if tier not in ("T0", "T1", "T2"):
-            out.append(f"{site}: its tier must be T0 / T1 / T2 by name, never computed (the guard reads the name)")
+        target, tier = site[4].rsplit("|", 1)
+        if tier == "T0":
+            out.append(f"{site} says T0: a press's work is handed over by press.run(control, \"key\", fn, ...)")
+        elif tier not in ("T1", "T2"):
+            out.append(f"{site}: its tier must be window_idle.T1 or T2 by name, never computed (the guard reads the name)")
         elif tier == "T1" and tier1.get(site, (None,))[0] != n:
-            out.append(f"{site} ×{n} declares T1 and isn't in TIER1 (or its count moved): a T1 is reviewed — add "
-                       f"it there with why it is what the learner looks at")
+            out.append(f"{site[3]} in {site[0]}, {site[1]} says T1, what the learner looks at. Say why in TIER1 "
+                       f"({_home(site)[1]}), or make it T2:\n        {site!r}: ({n}, \"why the learner is looking at it\"),")
     for site in sorted(set(tier1) - set(declared)):
         out.append(f"TIER1 lists {site}, which the scan no longer finds declared T1: remove the row")
     return out
+
+
+def grown(pending=PENDING, frozen=FROZEN):
+    """PENDING only gets shorter: every call it lists that isn't one of the old ones (`tests/tiers_frozen.py`)."""
+    return [f"{_home(site)[0]}: PENDING only gets shorter, and this row is new (or its count went up): {site}\n{how(site)}"
+            for site, (n, _tier) in sorted(pending.items())
+            if any(tier_sites.mark(site, i) not in frozen for i in range(1, n + 1))]
+
+
+def _said(got):
+    """The problems as a failing test shows them, whole."""
+    return "\n\n" + "\n\n".join(got) + "\n"
 
 
 def _scan_text(tmp_path, text, rel="app/fixture_mod.py"):
@@ -79,20 +138,25 @@ def _scan_text(tmp_path, text, rel="app/fixture_mod.py"):
     return tier_sites.scan(rel, root=str(tmp_path))
 
 
+_tree = functools.cache(tier_sites.every_site)          # (the tree read once for the guards: ~2 s of their budget)
+
+
 # --- the guard, on the real tree -------------------------------------------------------------------------------- #
 def test_every_start_in_the_app_is_declared_or_listed_and_no_listing_is_left_over():
-    """The rule itself: the scan's starts == PENDING's rows (count for count) + the declared ones (TIER1 for T1)."""
-    found, declared = tier_sites.every_site()
-    assert problems(found, declared) == []
+    """The rule itself: the scan's starts == the rows (count for count) + the declared ones (TIER1 for T1), and no row
+    of PENDING is a new one."""
+    found, declared = _tree()
+    got = problems(found, declared) + grown()
+    assert not got, _said(got)
 
 
 def test_the_registry_rows_and_the_guards_sites_are_one_list():
     """(j, D7) The registry's rows are PENDING's: a row with no site is reported, and so is a site with no row."""
-    found, declared = tier_sites.every_site()
+    found, declared = _tree()
     site = next(iter(found))
     rowless = dict(PENDING)
     rowless.pop(site)
-    assert any("undeclared start" in p and repr(site) in p for p in problems(found, declared, rowless))
+    assert any("has no tier" in p and site[0] in p and site[1] in p for p in problems(found, declared, rowless))
     ghost = ("app/services/moves.py", "Writer.gone", "thread", "threading.Thread", "self._gone")
     assert any("no longer finds" in p and repr(ghost) in p
                for p in problems(found, declared, {**PENDING, ghost: (1, "T2")}))
@@ -117,9 +181,9 @@ def test_an_aliased_thread_a_chained_single_shot_and_an_unlisted_t1_each_fail_th
     ]))
     assert ("app/fixture_mod.py", "go", "thread", "threading.Thread", "go") in found
     assert ("app/fixture_mod.py", "Page._slice", "timer", "QTimer.singleShot", "self._slice") in found
-    got = problems(found, declared, pending={}, tier1={})
-    assert len([p for p in got if p.startswith("undeclared start")]) == 2
-    assert any("isn't in TIER1" in p for p in got)
+    got = problems(found, declared, pending={}, tier1={}, timers={})
+    assert len([p for p in got if p.startswith("This start has no tier")]) == 2
+    assert any("Say why in TIER1" in p for p in got)
 
 
 def test_a_module_alias_a_context_pool_an_executor_and_a_wrapper_caller_are_each_a_site(tmp_path):
@@ -151,8 +215,8 @@ def test_a_listed_site_removed_while_another_is_added_still_fails(tmp_path):
     before, _ = _scan_text(tmp_path, "import threading\ndef old():\n    threading.Thread(target=old).start()\n")
     pending = {site: (n, "T2") for site, n in before.items()}
     after, declared = _scan_text(tmp_path, "import threading\ndef new():\n    threading.Thread(target=new).start()\n")
-    got = problems(after, declared, pending=pending, tier1={})
-    assert any(p.startswith("undeclared start") and "'new'" in p for p in got)
+    got = problems(after, declared, pending=pending, tier1={}, timers={})
+    assert any(p.startswith("This start has no tier") and "fixture_mod.py, new" in p for p in got)
     assert any("no longer finds" in p and "'old'" in p for p in got)
 
 
@@ -161,10 +225,13 @@ def test_a_second_call_of_the_same_kind_in_one_function_fails_until_it_is_declar
     three = "import subprocess\ndef kick():\n" + "    subprocess.Popen(['a'])\n" * 3
     found, declared = _scan_text(tmp_path, three)
     pending = {site: (n, "T2") for site, n in found.items()}
-    assert problems(found, declared, pending=pending, tier1={}) == []
+    assert problems(found, declared, pending=pending, tier1={}, timers={}) == []
     found, declared = _scan_text(tmp_path, three + "    subprocess.Popen(['b'])\n")
-    got = problems(found, declared, pending=pending, tier1={})
-    assert len(got) == 1 and "4 such calls" in got[0] and "lists 3" in got[0]
+    got = problems(found, declared, pending=pending, tier1={}, timers={})
+    assert len(got) == 1 and "3 of 4 such calls" in got[0] and "power.popen_below_normal" in got[0]
+    found, declared = _scan_text(tmp_path, three.rsplit("    ", 1)[0])
+    got = problems(found, declared, pending=pending, tier1={}, timers={})
+    assert len(got) == 1 and "lower the row" in got[0]                    # (one of the three gone)
 
 
 def test_a_tier_named_none_or_left_out_declares_nothing(tmp_path):
@@ -175,8 +242,96 @@ def test_a_tier_named_none_or_left_out_declares_nothing(tmp_path):
         "def f():",
         "    Worker('w')",
         "    window_idle.thread(f, name='t', tier=None)",
+        "    bridge.run_in_worker(f, tier=None)",
     ]))
-    assert not declared and {s[2] for s in found} == {"queue", "thread"}
+    assert not declared and {s[2] for s in found} == {"queue", "thread", "pool"}
+
+
+# --- the door for a new feature (TIER-DOOR) ---------------------------------------------------------------------- #
+FEATURE = """
+from PyQt6.QtCore import QTimer
+from app.qt import bridge
+from app.services import window_idle
+class Words:
+    def show(self):
+        bridge.run_in_worker(self._read%s)
+"""
+
+
+def test_a_new_pool_call_with_no_tier_fails_and_the_message_is_what_to_write(tmp_path):
+    """The message's own lines, pasted, pass: T2 alone, T1 with its TIER1 row."""
+    found, declared = _scan_text(tmp_path, FEATURE % "")
+    got = problems(found, declared, pending={}, tier1={}, timers={})
+    assert len(got) == 1
+    for line in ("T0  the press itself", "T1  what the learner looks at", "T2  behind the scenes",
+                 "press.run(control", "bridge.run_in_worker(self._read, ..., tier=window_idle.T1)",
+                 "bridge.run_in_worker(self._read, ..., tier=window_idle.T2)", "TIER1 (tests/test_tiers_declared.py)"):
+        assert line in got[0], got[0]
+    assert problems(*_scan_text(tmp_path, FEATURE % ", tier=window_idle.T2"), pending={}, tier1={}, timers={}) == []
+    row = next(line.strip() for line in got[0].split("\n") if line.strip().startswith("("))
+    written = _scan_text(tmp_path, FEATURE % ", tier=window_idle.T1")
+    assert problems(*written, pending={}, tier1=eval("{" + row + "}"), timers={}) == []
+    got = problems(*written, pending={}, tier1={}, timers={})
+    assert len(got) == 1 and row in got[0]                                       # (T1 with no why: the same row)
+
+
+def test_a_new_timer_fails_with_no_row_and_the_row_it_prints_declares_it(tmp_path):
+    """A timer can't say its tier in its call: the row in TIMERS is the declaration, beside an old one too."""
+    text = FEATURE % ", tier=window_idle.T2" + "        self.tick = QTimer(self)\n"
+    found, declared = _scan_text(tmp_path, text)
+    got = problems(found, declared, pending={}, tier1={}, timers={})
+    assert len(got) == 1 and "add the row to TIMERS in tests/tiers_pending.py" in got[0]
+    rows = [line[line.index("("):] for line in got[0].split("\n") if line.startswith("    T")]
+    assert [eval("{" + r + "}").popitem()[1] for r in rows] == [(1, "T0"), (1, "T1"), (1, "T2")]
+    timer = eval("{" + rows[1] + "}")
+    assert problems(found, declared, pending={}, tier1={}, timers=timer) == []
+    found, declared = _scan_text(tmp_path, text + "        self.tock = QTimer(self)\n")
+    got = problems(found, declared, pending=timer, tier1={}, timers={})          # (an old one there, a second added)
+    assert len(got) == 1 and "1 of 2 such calls" in got[0] and '(1, "T1"),' in got[0]
+    assert problems(found, declared, pending=timer, tier1={}, timers=timer) == []
+    got = problems(found, declared, pending={}, tier1={}, timers=timer)          # (a second beside a new one: its row's
+    assert len(got) == 1 and '(2, "T1"),' in got[0]                              # own count, never a second row)
+
+
+def test_the_timers_table_is_no_way_round_for_anything_else(tmp_path):
+    found, declared = _scan_text(tmp_path, FEATURE % "")
+    got = problems(found, declared, pending={}, tier1={}, timers={site: (1, "T1") for site in found})
+    assert len(got) == 1 and "TIMERS holds timers only" in got[0] and "tier=window_idle.T2" in got[0]
+
+
+def test_a_tier_that_is_t0_or_worked_out_is_no_declaration(tmp_path):
+    """T0 is `press.run`'s, and so is `pressed=True` (first in the queue, whatever tier it names); `T1 if … else T2`
+    read as T2: a T1 nobody would have looked at."""
+    for tier, said in (("window_idle.T0", "press.run("), ("window_idle.T1 if self.on else window_idle.T2", "by name"),
+                       ("'T1'", "by name"), ("window_idle.T2, pressed=True", "press.run(")):
+        got = problems(*_scan_text(tmp_path, FEATURE % f", tier={tier}"), pending={}, tier1={}, timers={})
+        assert len(got) == 1 and said in got[0], (tier, got)
+
+
+def test_the_old_list_only_gets_shorter():
+    """A row added to PENDING fails, one put in another's place too, and a count raised; a row deleted, or a count
+    lowered, passes."""
+    several = next(s for s, (n, _t) in PENDING.items() if n > 1)
+    fewer = {k: v for k, v in PENDING.items() if k != several}
+    assert grown(fewer) == [] and grown({**PENDING, several: (1, "T2")}) == []
+    new = ("app/qt/words.py", "Words.show", "pool", "run_in_worker", "self._read")
+    for rows in ({**PENDING, new: (1, "T1")}, {**fewer, new: (1, "T1")}):
+        got = grown(rows)
+        assert len(got) == 1 and "only gets shorter" in got[0] and "tier=window_idle.T2" in got[0]
+    assert len(grown({**PENDING, several: (PENDING[several][0] + 1, "T2")})) == 1
+
+
+def test_a_private_modules_start_is_found_and_its_rows_are_its_own(tmp_path):
+    """A module the public repo doesn't hold is scanned when it is here; a folder with no code left in it is none."""
+    (tmp_path / "modules" / "gone" / "tests").mkdir(parents=True)
+    (tmp_path / "modules" / "gone" / "tests" / "test_old.py").write_text("import threading\n", encoding="utf-8")
+    for name in ("koto", "junban"):
+        _scan_text(tmp_path, FEATURE % "", rel=f"modules/{name}/page.py")
+    assert tier_sites.private_modules(str(tmp_path)) == ["modules/koto"]
+    found, declared = tier_sites.every_site(str(tmp_path), ("modules/koto",))
+    assert list(found) == [("modules/koto/page.py", "Words.show", "pool", "run_in_worker", "self._read")]
+    got = problems(found, declared, pending={}, tier1={}, timers={})
+    assert len(got) == 1 and "TIER1 (modules/koto/tests/tiers_pending.py)" in got[0]
 
 
 # --- the registry's kinds (jobs.TIERS) --------------------------------------------------------------------------- #

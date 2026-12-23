@@ -118,7 +118,8 @@ def test_a_word_only_the_first_sync_dates_is_left_out_and_every_later_one_kept()
                dict(row, dictForm="気持ち", created=later),
                dict(row, dictForm="大丈夫", created=first),                       # its own earlier date, from an import
                {"dictForm": "大丈夫", "knownStatus": "KNOWN", "created": "2026-05-02T08:00:00"},
-               dict(row, dictForm="相変わらず", created=first), dict(row, dictForm="相変わらず", created="2026-12-01T08:00:00")]
+               dict(row, dictForm="相変わらず", created=first), dict(row, dictForm="相変わらず", created="2026-12-01T08:00:00"),
+               dict(row, dictForm="達する", created=first), dict(row, dictForm="達する", created=later)]     # the same month
     counts = {(e["dictForm"], "x"): 100 + i for i, e in enumerate(entries)}
     got = {w: month for w, _uses, month in stats.needed(entries, counts, date(2026, 12, 22))}
     assert got == {"気持ち": "2026-11", "大丈夫": "2026-05"}, "known by the first sync: a later card is no later date"
@@ -227,3 +228,134 @@ def test_the_record_drawn_again_with_nothing_new_makes_nothing(qapp):
     before = record.findChildren(QWidget)
     record.show_record(rec, None)
     assert record.findChildren(QWidget) == before
+
+
+# --- 4: a long title, a window made narrower (from the pictures, session 2) --------------------------------------- #
+def _long(page, monkeypatch):
+    figures = dict(FIGURES, titles=[dict(t, title=LONG) for t in FIGURES["titles"]])
+    page.board.show_figures(figures, page.answer_of)
+    page.sections["hours"].show_figures(figures)
+    work_counts.settle()
+
+
+def test_a_long_title_never_makes_the_board_wider_than_the_window_and_is_whole_in_its_hover(page, monkeypatch):
+    # Why: Hours' *you finished <title>* and Titles' *<title> grew* asked for their whole width: Piyo's tile was cut off
+    _long(page, monkeypatch)
+    assert page.body.width() <= page.scroll.viewport().width()
+    for key in ("hours", "media"):
+        state = page.board.small_parts[key][2]
+        assert LONG in state.text() and state.toolTip() == state.text(), key
+        assert state.geometry().right() <= page.board.tiles[key].width(), key
+        QTest.mouseClick(state, Qt.MouseButton.LeftButton, pos=state.rect().center())
+        assert page.open_key == key, "a press on the cut line is still the tile's"
+        page.close_section()
+    page.board.small_parts["hours"][2].setText("短い")
+    state = page.board.small_parts["hours"][2]
+    assert state.toolTip() == "" and state.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents), \
+        "whole: the tile's own hover"
+
+
+def test_the_board_folds_into_two_rows_when_the_window_gets_narrower_and_back(page):
+    # Why: five tiles side by side held the board wide: once wide, it never folded, and the last tile was cut off
+    win, board = page.window(), page.board
+    seen = []
+    for width in (1500, 1000, 1500):
+        win.resize(width, 760)
+        work_counts.settle()
+        assert page.body.width() <= page.scroll.viewport().width(), width
+        for key in board.row():
+            assert board.tiles[key].geometry().right() <= board.width(), (width, key)
+        seen.append(board.columns)
+    assert seen[0] == seen[2] == len(board.row()) > seen[1]
+
+
+# --- 5: what a press and a resize cost (R0 to R5) ------------------------------------------------------------------ #
+def test_a_level_press_draws_the_section_once_and_reads_no_level_twice(page, monkeypatch):
+    section = page.sections["jlpt"]
+    page.open_section("jlpt")
+    page.close_section()
+    work_counts.settle()
+    draws, asks = [], []
+    monkeypatch.setattr(section, "_draw", lambda real=section._draw: (draws.append(section.level), real())[1])
+    monkeypatch.setattr(section, "_question", lambda real=section._question: (asks.append(section.level), real())[1])
+    with work_counts.measure(page.window()) as w:
+        QTest.mouseClick(page.board.c_levels, Qt.MouseButton.LeftButton, pos=_middle(page.board.c_levels, "N4"))
+        work_counts.settle()
+    assert draws[-1:] == asks[-1:] == ["N4"] and draws.count("N4") == 1 and asks.count("N4") == 1, (draws, asks)
+    assert not [p for p in w.paints if p.widget is page.board.c_levels], "the tile it left is not painted again"
+
+
+def test_a_resize_that_changes_no_entry_sets_no_words_on_the_strip(page, monkeypatch):
+    page.open_section("jlpt")
+    work_counts.settle()
+    rail, said = page.rail, []
+    for key, b in rail.entries.items():
+        monkeypatch.setattr(b, "setText", lambda words, key=key, real=b.setText: (said.append(key), real(words))[1])
+    fits = []
+    monkeypatch.setattr(rail, "_fit", lambda real=rail._fit: (fits.append(rail.width()), real())[1])
+    win = page.window()
+    win.resize(win.width() - 6, win.height())
+    work_counts.settle()
+    assert said == [] and len(fits) == len(set(fits)), "each width measured once, the same words left alone"
+
+
+# --- 6: from the walk ---------------------------------------------------------------------------------------------- #
+def test_a_press_on_the_empty_bars_opens_the_section_as_the_rest_of_the_tile_does(page):
+    # Why: while the levels are read, and for good without a token store, the tile's middle took the press and did nothing
+    tile, bars = page.board.tiles["jlpt"], page.board.c_levels
+    bars.set_levels([], None)
+    QTest.mouseClick(bars, Qt.MouseButton.LeftButton, pos=bars.rect().center())
+    assert page.open_key == "jlpt" and not tile.isDown()
+
+
+@pytest.mark.parametrize("opened", [None, "jlpt"])
+def test_another_text_size_fits_the_words_again_with_no_resize(page, opened):
+    # Why: the strip was cut through its letters, and the board stayed folded, until a section was opened or closed
+    from PyQt6.QtWidgets import QApplication
+    from app import theme
+    from app.qt import style
+    win = page.window()
+    win.resize(1500, 800)
+    if opened:
+        page.open_section(opened)
+    work_counts.settle()
+    was = style.current()[1]
+
+    def looks():
+        return ({k: (b.text(), b.width()) for k, b in page.rail.entries.items()}, page.rail.maximumWidth(),
+                page.board.columns, page.column.maximumWidth())
+    before = looks()
+    try:
+        for size_name in theme.TEXT_SIZES:
+            win.set_look(size_name)
+            work_counts.settle()
+            if opened:
+                for key, b in page.rail.entries.items():
+                    assert b.fontMetrics().horizontalAdvance(b.text().replace("&&", "&")) <= b.width(), (size_name, key)
+            assert page.body.width() <= page.scroll.viewport().width(), size_name
+        win.set_look(was)
+        work_counts.settle()
+        assert looks() == before, "back at the first size: as it was"
+    finally:
+        style.apply(QApplication.instance(), style.current()[0], was, style.current()[2])
+
+
+def test_the_chart_leaves_room_for_its_widest_figure(qapp):
+    # Why: at Large, 18,000 read 8,000
+    from PyQt6.QtGui import QFontMetricsF
+    from app.qt.stats_page import KnownChart
+    chart = KnownChart()
+    chart.resize(600, 220)
+    chart.set_data([["2026-11", 13000], ["2026-12", 118000]], [], [])
+    font = chart.font()
+    font.setPointSizeF(24)
+    chart.setFont(font)
+    words = QFontMetricsF(chart._small()).horizontalAdvance(f"{chart.top():,}")
+    assert chart._plot().left() - 8 >= words
+    chart.close()
+
+
+def test_a_tile_with_no_needed_word_says_its_count_once(page):
+    page.board.show_figures(dict(FIGURES, needed=[]), page.answer_of)
+    figure, word, state = page.board.small_parts["words"]
+    assert figure.text() == "57" and word.text() == state.text() == ""

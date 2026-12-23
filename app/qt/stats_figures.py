@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
 from app.qt import rows, strings, style, tooltip
 from app.qt import settings_frame as frame
-from app.qt.stats_parts import (BarRows, Beside, Gem, Readout, Slab, label, n, plural, px, set_text, show,
+from app.qt.stats_parts import (BarRows, Beside, CutLine, Gem, Readout, Slab, label, n, plural, px, set_text, show,
                                  size)
 
 
@@ -102,7 +102,7 @@ class MonthChart(QWidget):
         top = QHBoxLayout()
         top.addWidget(label(name, "statshead", self))
         top.addStretch(1)
-        self.line = label("", "settingsstate", self)
+        self.line = style.styled(CutLine(260, self), "settingsstate")
         top.addWidget(self.line)
         box.addLayout(top)
         self.bars = MonthBars(tip, self)

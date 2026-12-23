@@ -650,7 +650,7 @@ def needed(entries, counts, today, months=NEEDED_MONTHS, count=NEEDED_COUNT, lan
     since = f"{y:04d}-{m:02d}"
     first_sync = min((e["created"] for e in entries or () if isinstance(e, dict) and e.get("source") == SOURCE
                       and isinstance(e.get("created"), str) and e["created"]), default=None)
-    first = {}                                            # word -> (its earliest month, only the first sync's date?)
+    first = {}                                            # word -> (its earliest month, that date, the first sync's?)
     for entry in entries or ():
         if not _is_known(entry) or not isinstance(entry.get("dictForm"), str):
             continue
@@ -658,11 +658,11 @@ def needed(entries, counts, today, months=NEEDED_MONTHS, count=NEEDED_COUNT, lan
         when = month_of(entry.get("created"))
         if not word or when is None:
             continue
-        dated = (when, entry.get("source") == SOURCE and entry.get("created") == first_sync)
+        dated = (when, str(entry["created"]), entry.get("source") == SOURCE and entry["created"] == first_sync)
         if word not in first or dated < first[word]:
             first[word] = dated
     grammar = grammar_words(language)
-    recent = {w: when for w, (when, synced) in first.items()
+    recent = {w: when for w, (when, _date, synced) in first.items()
               if when > since and not synced and w not in grammar}                           # 12 months, this one in
     if not recent:
         return []

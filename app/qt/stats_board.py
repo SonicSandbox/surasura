@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import (QAbstractButton, QBoxLayout, QGridLayout, QHBoxLayo
 from app import scrub, theme
 from app.qt import rows, strings, style, tooltip
 from app.qt import settings_controls as sc
-from app.qt.stats_parts import Face, Gem, label, n, plural, px, set_text, show, size
+from app.qt.stats_parts import CutLine, Face, Gem, label, n, plural, px, set_text, show, size
 
 # The board's row of small tiles, left to right (Sonic, 2026-12-18): the one place its order lives — the board's grid,
 # its Tab order and the rail (`stats_page.SECTIONS`) all follow it. A key this build has no tile for is skipped.
@@ -236,7 +236,10 @@ class LevelBars(QWidget):
 
     def mouseReleaseEvent(self, event):
         held, self.held = self.held, None
-        level = self.level_at(event.position()) if held is not None else None
+        if held is None:
+            event.ignore()                                # its press was the tile's: so is its end
+            return
+        level = self.level_at(event.position())
         if level is not None and level[0] == held:        # let go on the level it was pressed on, as a button
             self.picked.emit(held)
 
@@ -657,7 +660,8 @@ class Board(QWidget):
                 self.d_covers = CoverStrip(t, tile=True)
                 t.box.addWidget(self.d_covers)
                 self.d_covers.setVisible(False)
-            state = label("", "settingsstate", t)
+            # (a title of any length, on these two: never wider than its tile, whole in its hover)
+            state = style.styled(CutLine(180, t), "settingsstate") if key in ("media", "hours") else label("", "settingsstate", t)
             t.box.addWidget(state)
             t.box.addStretch(1)
             self.small_parts[key] = (figure, picture, state)
@@ -672,7 +676,8 @@ class Board(QWidget):
         self.c_covers.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)   # a cover's press is its title's
         self.c_levels.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)   # a level's is that level
         self.columns = None
-        self.restyle()
+        self.setMinimumWidth(1)                           # its tiles follow its width: side by side they held it wide,
+        self.restyle()                                    # and a window made narrower cut the last ones off
 
     def row(self):
         """The small tiles shown, in `ROW`'s order."""
@@ -698,6 +703,7 @@ class Board(QWidget):
             t.restyle(pads.get(key, (14, 18)))
             t.floor = size("stats-tile-h")
         self.c_covers.restyle()
+        self.c_levels.restyle()
         # Every tile's content sets its height (an explicit minimum would let the scroll squeeze it under it: the
         # road's words were cut at 150 %, then Titles' line ran over its covers — TITLES-COVERS); these are floors
         self.tiles["overview"].floor = size("stats-tile-hero")
@@ -706,10 +712,12 @@ class Board(QWidget):
         self._lay(self.width() or size("stats-board"))
 
     def _lay(self, width):
-        """The row's tiles shown (`set_row`: JLPT for Japanese only) side by side, or under `stats-reflow` in two
-        rows (three over two; two by two without JLPT); How far's two figures under its question there too."""
+        """The row's tiles shown (`set_row`: JLPT for Japanese only) side by side, or under `stats-reflow`, or where
+        their own words need more, in two rows (three over two; two by two without JLPT); How far's two figures under
+        its question there too."""
         keys = self._row
-        wide = width >= size("stats-reflow")
+        need = sum(self.tiles[key].minimumSizeHint().width() for key in keys) + px(12) * (len(keys) - 1)
+        wide = width >= max(size("stats-reflow"), need)
         columns = len(keys) if wide else (len(keys) + 1) // 2
         if columns == self.columns:
             return
@@ -737,6 +745,7 @@ class Board(QWidget):
             t.set_figure(figure_of(key))
         for key in keys if keys is not None else self.tiles:
             getattr(self, "_tile_" + key)(figures)
+        self._lay(self.width())
 
     def _tile_overview(self, figures):
         known = figures.get("known") or {}
@@ -813,7 +822,7 @@ class Board(QWidget):
         top = (figures.get("needed") or [None])[0]
         set_text(word, top[0] if top else "")
         set_text(state, plural(strings.STATS_NEEDED_TIMES, top[1]).format(n=n(top[1])) if top else
-                 (strings.STATS_TILE_CARDS if made.get("total") else strings.STATS_TILE_NO_CARDS))
+                 ("" if made.get("total") else strings.STATS_TILE_NO_CARDS))      # (its unit says *cards you made*)
 
     def _tile_piyo(self, figures):
         from app.services import stats
@@ -1039,6 +1048,7 @@ class Rail(QWidget):
     def restyle(self):
         self.setFixedHeight(size("stats-rail"))
         self.line.setContentsMargins(px(4), px(3), px(4), px(5))
+        self._fit()                                       # another text size: its words measure otherwise
 
     def set_figures(self, figure_of):
         """Each entry's name and its one figure: its hover, and its words as they fit (`_fit`)."""

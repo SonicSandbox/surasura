@@ -19,7 +19,7 @@ import time
 
 from PyQt6 import sip
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
-from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
+from PyQt6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QHBoxLayout, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
 from app import theme
@@ -123,9 +123,15 @@ class KnownChart(QWidget):
         unit = 3 * 10 ** max(0, int(math.log10(high)) - 1)
         return int(math.ceil(high / unit) * unit)
 
+    def _small(self):
+        small = QFont(self.font())
+        small.setPointSizeF(max(7.0, self.font().pointSizeF() * 0.85))
+        return small
+
     def _plot(self):
         right = self.PERCH if self.bird is not None else 6
-        return QRectF(self.LEFT, self.TOP, max(1.0, self.width() - self.LEFT - right), max(1.0, self.height() - self.TOP - 9))
+        left = max(self.LEFT, QFontMetricsF(self._small()).horizontalAdvance(_n(self.top())) + 10)    # its widest figure
+        return QRectF(left, self.TOP, max(1.0, self.width() - left - right), max(1.0, self.height() - self.TOP - 9))
 
     def index_at(self, x):
         n = len(self.months)
@@ -180,16 +186,14 @@ class KnownChart(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         plot = self._plot()
-        small = QFont(self.font())
-        small.setPointSizeF(max(7.0, self.font().pointSizeF() * 0.85))
-        p.setFont(small)
+        p.setFont(self._small())
         top = self.top()
         for k in range(4):                                # the grid at thirds, its figures on the left
             y = plot.bottom() - plot.height() * k / 3
             p.setPen(QPen(rows.c("line-hi" if k == 0 else "line"), 1))
             p.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y))
             p.setPen(rows.c("ink-dim"))
-            p.drawText(QRectF(0, y - 8, self.LEFT - 8, 16), int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
+            p.drawText(QRectF(0, y - 8, plot.left() - 8, 16), int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
                        _n(round(top * k / 3)))
         if not self.months:
             p.end()
@@ -417,6 +421,17 @@ class StatsPage(QWidget):
         self.head.layout().setSpacing(round(10 * f))
         self._column_width()
         self.column_box.setSpacing(round(10 * f))
+
+    def restyle(self):
+        """Another text size (the window's `set_look`): the page's own sizes, and the words fitted by measure again."""
+        from app.qt.stats_road import NextRoad
+        self._apply_sizes()
+        for slab in self.sections.values():
+            slab.restyle()
+        self.board.restyle()
+        for road in self.findChildren(NextRoad):
+            road._lay(True)
+        self.rail.restyle()
 
     def _column_width(self):
         """The board's column is wider (1,160) than a slab's (960: round 1's, so nothing in it is redrawn)."""

@@ -663,7 +663,8 @@ def test_a_press_taken_from_the_queue_as_the_worker_is_found_stuck_is_sent_to_th
     client.stats(callback=first.put)
     try:
         assert _until(lambda: client.running and 1 in looks, 30)
-        time.sleep(0.3)                                   # (the first one written)
+        # (the first worker is up: ended before it wrote its file, the next one would take itself for the first, mute)
+        assert _until((tmp_path / "first").exists, 30), "the first worker never started"
         client._ask({"op": "stats"}, pressed.put, pressed=True)
         assert "stopped answering" in first.get(timeout=15)["error"]
         assert pressed.get(timeout=15) == {"id": 2, "op": "stats", "run": 2}     # the next worker answered it

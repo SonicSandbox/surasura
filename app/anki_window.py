@@ -213,7 +213,7 @@ def result_view(result):
     if result.changed:
         return "changed", {}
     if result.mode == "replace":
-        return "replaced", {"total": result.total_known, "added": result.added, "graduated": result.kept_graduated,
+        return "replaced", {"total": result.total_known, "anki": result.from_anki, "graduated": result.kept_graduated,
                             "ignored": result.dropped_ignored}
     if result.mode == "restore":
         return "restored", {"total": result.total_known}

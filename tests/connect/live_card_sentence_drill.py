@@ -60,9 +60,9 @@ def say(*parts):
 
 
 def bare(line):
-    """A line without what the page shows around it: the 。 it closes a caption with, a speech's quote marks, the dots
-    that lead it in (Anki Miner gives them to the sentence before: `book_units`)."""
-    return line.strip("「」。…")
+    """A line without what the page shows around it: the 。 it closes a caption with and a speech's quote marks. The dots
+    that lead it in count (KNOWN-SMALL)."""
+    return line.strip("「」。")
 
 
 def plain(value):

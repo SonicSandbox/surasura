@@ -1742,6 +1742,13 @@ def main():
     if refusal:                        # every child pytest would say it: said once, nothing started (TOOLS-1205)
         print(refusal)
         sys.exit(4)
+    if not listing and "--save-times" not in args:      # each pytest process checks its own (tests/harness_guards.py)
+        from tests.open_guard_site import shipped_sqlite
+        try:
+            print(shipped_sqlite.check(), flush=True)
+        except RuntimeError as e:
+            print(e)
+            sys.exit(4)
     if listing and not any(a.split("=", 1)[0] in ("--stress-changed", "--touched-callers", "--guards", "--local-only")
                            for a in args):
         print("run_tests.py: --list goes with --touched-callers, --stress-changed, --guards or --local-only: nothing was "

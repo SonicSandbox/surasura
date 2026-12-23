@@ -344,6 +344,11 @@ def test_one_card_a_line_per_show_and_only_while_a_way_is_here():
     assert not [e for e in service.entries(view) if e.kind == service.NO_SUBS]
     more = _view(_row(1, "Frieren", [_ep(None, id=1), _ep(None, id=2), _ep(None, id=6)]))
     (again,) = [e for e in service.entries(more, no_subs={"make": True}) if e.kind == service.NO_SUBS]
+    # KNOWN-SMALL: hato's run failed (no connection, no key): the row said so, the card about the same videos didn't
+    failed = _view(_row(1, "Frieren", [_ep((no_subs.FAILED, 1.0), id=1), _ep(None, id=2)]))
+    (told,) = [e for e in service.entries(failed, no_subs={"make": True}) if e.kind == service.NO_SUBS]
+    assert told.say == f"{view_rows.STRINGS['subs_failed']}. {service.STRINGS['no_subs_say_make']}"
+    assert view_rows.STRINGS["subs_failed"] not in card.say + again.say
     assert again.key != card.key, "a new waiting video brings the card back after *Not now*"
 
 

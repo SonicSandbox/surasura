@@ -42,6 +42,7 @@ And `clip/cut` {lang, line_id} — ▶ on a line the browser can't play: its cli
 Inert until the journey v3 page ships (J-CUT): the door doesn't listen before then (`journey_door.ON`), so nothing
 calls these. Runs on the door's thread: opens the ledger and the store there, never a widget. Qt-free.
 """
+import functools
 import logging
 import os
 import sqlite3
@@ -485,8 +486,10 @@ def swaps_state(lang, since_ns, app):
     Connect's next start (`ASK_NEXT_START`) also says `retry`: True (19c) — the page lets a press again through, and the
     door answers the ask still open and tries Connect's start again (F4, `_start_connect`). [] when there are none;
     raises when the record can't be read now (left out: the page keeps what it shows)."""
-    from app.connect import ledger as ledger_mod, swap
+    from app import settings_manager
+    from app.connect import ledger as ledger_mod, online, swap
     out, running = [], None
+    settings = functools.lru_cache(None)(settings_manager.load_settings)       # (read once, only for a tick's reason)
     for r in swap.journey_asks(lang, since_ns):
         state, why = "pending", ""
         if r["state"] == swap.MADE:
@@ -501,9 +504,11 @@ def swaps_state(lang, since_ns, app):
         elif r["next"] and r["making"]:
             why = ASK_AFTER
         elif r["job_reason"] and r["job_state"] in ledger_mod.OPEN and not r["next"]:   # (the line before's wait: not its)
-            why = ASK_WAITING.format(r["job_reason"])
-        elif r["state"] == swap.ASKED and r["why"]:     # ONLINE-LINE: known at the press (`_why_it_waits`)
-            why = ASK_WAITING.format(r["why"])
+            # (its tick given or its sign-in chosen since: the job is tried again at Connect's next start, or at a press)
+            said = online.still(r["job_reason"], settings)
+            why = ASK_WAITING.format(said) if said else ASK_NEXT_START
+        elif r["state"] == swap.ASKED and online.still(r["why"], settings):     # ONLINE-LINE: known at the press (`_why_it_waits`)
+            why = ASK_WAITING.format(online.still(r["why"], settings))
         else:
             if running is None:
                 running = _connect_running()

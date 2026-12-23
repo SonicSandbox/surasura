@@ -7,7 +7,7 @@ certificate, on the network the phone was linked on. Apart from the journey's do
   (`here()`, asked at each call before a byte is answered: a cafe may give it the same address).
 - **Who may call.** Every path but `POST /v0/pair` needs the token of a phone linked on this network, asked for before
   the path is looked at or a body is read as anything.
-- **What a stranger on the same Wi-Fi learns:** that a port is open, and a certificate that names nobody. No program's
+- **What a stranger on the same Wi-Fi learns:** that something here links phones, and a certificate that names nobody. No program's
   name, no version, no paths, no phone, nor whether a code is open.
 - **Nobody holds it up.** The TLS handshake runs on the caller's own thread, and at most CALLS_MOST are served at once.
   A caller silent for QUIET_S is let go; one that has shown no token has STRANGER_S for the whole call, however slowly

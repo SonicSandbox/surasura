@@ -11,7 +11,7 @@ answer. While a phone is linked the network is looked at again every WATCH_S, an
 (`server.Server.here`): a laptop opened at a cafe answers nobody, whatever address it gets there.
 
 Every call here may touch a file, the network's tables or its sockets: a worker's work, never the window's thread;
-`close` alone may be the window's (it waits for nothing on the network).
+`close` alone may be the window's (it never asks the network; a call inside gets `server.STOP_WAIT_S` to be answered).
 
 `tests/test_piyo_phone_service.py`.
 """
@@ -112,11 +112,14 @@ class Phone:
     def _watch(self):
         """The network looked at again while somebody may call; ends by itself when nobody may."""
         while not self._closed.wait(WATCH_S):
-            with self._lock:
-                if not self._expected():
-                    self._watcher = None
-                    return
-            self.follow()
+            try:
+                with self._lock:
+                    if not self._expected():
+                        self._watcher = None
+                        return
+                self.follow()
+            except Exception:                   # (a file held for a moment: the next look tries again)
+                log.exception("the phone's network wasn't looked at")
 
     def _stop(self):
         listening, self._server = self._server, None
@@ -146,14 +149,20 @@ class Phone:
         if not self._wanted():
             raise NotNow("off")
         self._inviting = True
-        self.follow()                           # (a port that was taken may be free by now)
-        with self._lock:
-            if self._server is None:
-                fault, self._inviting = self._fault, False
-                raise NotNow("fault" if fault else "network", fault or "")
-            code = self.link().code()
-            return {"text": linking.link_text(self._server.network.address, self._server.port, code["code"],
-                                              self.link().certificate_pin()), "left": code["left"]}
+        try:
+            self.follow()                       # (a port that was taken may be free by now)
+            with self._lock:
+                if self._server is None:
+                    raise NotNow("fault" if self._fault else "network", self._fault or "")
+                code = self.link().code()
+                return {"text": linking.link_text(self._server.network.address, self._server.port, code["code"],
+                                                  self.link().certificate_pin()), "left": code["left"]}
+        except NotNow:
+            self._inviting = False              # (nothing listens; the fault stays to be shown)
+            raise
+        except BaseException:                   # (no card will open, so none will close: the listener goes now)
+            self.end_invitation()
+            raise
 
     def end_invitation(self):
         """The card closed: its code is dead, and the listener goes too when no phone is linked here."""

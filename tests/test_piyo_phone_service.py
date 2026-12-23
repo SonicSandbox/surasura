@@ -137,6 +137,34 @@ def test_it_looks_at_the_network_again_by_itself(phone, settings, monkeypatch, o
     assert wait_for(lambda: phone._watcher is None)                 # (nobody may call: nothing is looked at)
 
 
+def test_one_look_that_fails_never_ends_the_looking(phone, linked, monkeypatch, on_loopback):
+    """Else the listener would stay open at the next cafe, or closed at home, until the switch is pressed."""
+    monkeypatch.setattr(service, "WATCH_S", 0.05)
+    real, failed = network.networks, []
+
+    def once(address=None):
+        if not failed:
+            failed.append(1)
+            raise OSError("held for a moment")
+        return real(address)
+    phone._watcher = None                       # (the one the link started waits the long time)
+    monkeypatch.setattr(network, "networks", once)
+    phone._watcher = threading.Thread(target=phone._watch, daemon=True)
+    phone._watcher.surasura_dispatch = 0
+    phone._watcher.start()
+    assert wait_for(lambda: failed)
+    on_loopback[:] = [CAFE]
+    assert wait_for(lambda: not phone.state()["on"])
+
+
+def test_a_code_that_could_not_be_made_leaves_no_port_open(phone, settings, monkeypatch):
+    settings["piyo_phone"] = True
+    monkeypatch.setattr(linking.Link, "code", lambda _self: (_ for _ in ()).throw(OSError("full")))
+    with pytest.raises(OSError):
+        phone.invitation()
+    assert not phone.state()["on"]
+
+
 def test_a_phone_linked_elsewhere_too_is_heard_only_where_each_was_linked(phone, linked, on_loopback):
     on_loopback[:] = [CAFE]
     code = phone.invitation()["text"].split("/")[1]

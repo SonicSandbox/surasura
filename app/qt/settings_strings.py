@@ -705,7 +705,7 @@ ROWS = {
                              "practice rounds keep save again history context ai"),
     "piyo_phone": ("Piyo on your phone",                         # app/piyo_phone (PROVISIONAL)
                    "Your phone fetches practice packs and sends its rounds here.",
-                   "Let Piyo's Android app reach this PC, only on the Wi-Fi you link it on.",
+                   "Let Piyo on your phone reach this PC, on home Wi-Fi only.",
                    "piyo phone android mobile app link sync wifi qr pack"),
     "piyo_phone_link": ("Linked phones", "Phone and PC need the same Wi-Fi.",
                         "Show a code to scan with your phone, and unlink phones.",

@@ -25,7 +25,7 @@ What is counted, between the press and the window at rest again:
   database (its SQL with the values in) and each request it made (AnkiConnect's, any `urllib` one), by its identity:
   one read twice in a press, with nothing written to it between, fails the test at the measure's end, both places
   named (`_Reads`). A test that needs one says why: `measure(win, twice={"a part of its name": "why"})`. Not seen: a
-  file Qt opens itself (a picture, a font), a child process's reads, a database opened before the file's tests began;
+  file Qt opens itself (a picture, a font), a child process's reads or writes, a database opened before the file's tests began;
 - **events** — every event the application delivered: each one is a call into every app-wide filter written in Python
   (the shell's `AppFilter`, motion's finisher, the click-away watchers), so it is that work's count.
 
@@ -52,6 +52,7 @@ names `tests/screen_sites.py` gives the pages, sections and windows it finds in 
 """
 import functools
 import os
+import re
 import sqlite3
 import sys
 import threading
@@ -131,6 +132,7 @@ _ASKS = ("SELECT", "WITH", "VALUES")
 _CHANGES = ("INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "DROP", "ALTER")
 # Reads that are a safety's, never a press's waste: by the app function that makes them.
 SAFETY = {"app/path_utils.py backup_to_trash": "a dated copy of the learner's file, checked against it byte for byte"}
+_WRITING = re.compile(r"\)\s*(INSERT|UPDATE|DELETE|REPLACE)\b", re.I)      # (a WITH that ends in a write)
 _LIVE = []                                   # the measures counting now
 
 
@@ -139,7 +141,7 @@ def _askers(most=3):
     frame, out = sys._getframe(1), []
     while frame is not None and len(out) < most:
         path = os.path.normcase(frame.f_code.co_filename)
-        if path.startswith(_APP) and _TESTS not in path:
+        if path.startswith(_APP) and _TESTS not in path[len(_ROOT):]:
             out.append(f"{path[len(_ROOT) + 1:].replace(os.sep, '/')}:{frame.f_lineno} {frame.f_code.co_name}")
         frame = frame.f_back
     return out
@@ -193,6 +195,8 @@ def _traced(conn, where):
             return
         text = sql.strip()
         word = text[:10].split(None, 1)[0].upper() if text else ""
+        if word == "WITH" and _WRITING.search(text):
+            word = "UPDATE"
         for w in list(_LIVE):
             if word in _ASKS:
                 w.asked.read("question", where, text)
@@ -286,14 +290,14 @@ def _rolls():
 
 def saw(screen, *moves):
     """A measure made outside Qt (the journey page's, in its browser) says what it opened, pressed or scrolled."""
-    _SEEN.append(Saw({screen}, {screen} if "open" in moves else set(), "scroll" in moves, set()))
+    _SEEN.append(Saw({screen}, {screen} if "open" in moves else set(), {screen} if "scroll" in moves else set(), set()))
 
 
 def counts(screen, *moves, still=None):
     """The test counts these moves ("open", "press", "scroll") of `screen`, named as `tests/screen_sites.py` names it:
     how the guard knows each screen has its counts. `still`: why the screen has no scroll to count. What it says is
-    checked when the test passes: a measure had the screen in view (press), showed it (open), turned the wheel with it
-    in view (scroll); one that is `still` had nothing in view with room to scroll."""
+    checked when the test passes: a measure had the screen in view (press), showed it (open), turned the wheel in
+    it (scroll); one that is `still` had nothing in view with room to scroll."""
     def decorate(test):
         @functools.wraps(test)
         def run(*args, **kwargs):
@@ -307,7 +311,7 @@ def counts(screen, *moves, still=None):
             missing = {
                 "open": not any(screen in s.shown for s in _SEEN),
                 "press": not any(screen in s.start for s in _SEEN),
-                "scroll": not any(screen in s.start and s.wheel for s in _SEEN)}
+                "scroll": not any(screen in s.wheel for s in _SEEN)}
             wrong = [m for m in moves if missing[m]]
             assert not wrong, f"{test.__name__} says it counts {screen}'s {', '.join(wrong)}: no measure of it did"
             assert not still or not any(screen in s.rolls for s in _SEEN), \
@@ -350,7 +354,7 @@ class Work(QObject):
         self.created = self.deleted = 0
         self.reads = self.builds = 0
         self.asked = _Reads()                # files, questions, requests, each by its identity (R6)
-        self.shown = set()                   # the screens shown (`counts`)
+        self.shown, self.wheeled = set(), set()      # the screens shown, and those the wheel turned in (`counts`)
         self.settings_reads = self.settings_gets = 0
         self.window_area = top.width() * top.height() if top is not None else 0
 
@@ -375,6 +379,10 @@ class Work(QObject):
             if t == _E.Move:
                 self.moves[id(obj)] += 1
                 self._moved[id(obj)] = obj
+        elif t == _E.Wheel and _COUNTING and obj.isWidgetType():
+            while obj is not None:
+                self.wheeled.update(_names(obj))
+                obj = obj.parentWidget()
         elif t == _E.Show and _COUNTING and obj.isWidgetType():
             self.shown.update(_names(obj))
         return False
@@ -533,13 +541,13 @@ def measure(top=None, readers=(), settle_turns=30, twice=None):
     def counted_ask(self, url, data=None, *a, **k):
         asks(self, url, data, *a, **k)
         w.asked.read("request", self.get_method(), self.full_url, data)
-    urllib.request.Request.__init__ = counted_ask
     start = _in_view() if _COUNTING else set()
     token = next(_TOKENS)
     before = _tag_all(token)
     reads = [(r.reads, r.builds) for r in w.readers]
     app.installEventFilter(w)
     _LIVE.append(w)
+    urllib.request.Request.__init__ = counted_ask
     try:
         yield w
         settle(settle_turns)
@@ -558,7 +566,7 @@ def measure(top=None, readers=(), settle_turns=30, twice=None):
         w.reads += r.reads - r0
         w.builds += r.builds - b0
     if _COUNTING:
-        _SEEN.append(Saw(start, w.shown, w.kinds[_E.Wheel] > 0, _rolls()))
+        _SEEN.append(Saw(start, w.shown, w.wheeled, _rolls()))
     again = w.twice(twice or ())
     assert not again, "read twice in one press (nothing written to it between):\n" + "\n".join(again)
 

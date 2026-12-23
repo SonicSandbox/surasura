@@ -72,7 +72,8 @@ SHELL = "\n".join([
     "class Shell(QMainWindow):",
     "    def __init__(self):",
     "        self.nook = Nook(self)",
-    "        self.pages.addWidget(self.nook)",                               # by the stack it goes into
+    "    def lay_out(self):",
+    "        self._pages.addWidget(self.nook)",                              # by the stack it goes into
     "        self.box.addWidget(Row(self))",
 ])
 FOUND = {"app/qt/shell.py:NewWindow", "app/qt/shell.py:Drawer", "app/qt/shell.py:Weeks", "app/qt/shell.py:Card",

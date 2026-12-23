@@ -43,7 +43,7 @@ ROOTS = {"app.qt.windows.SecondaryWindow", "app.qt.motion.Overlay", "app.qt.scre
 QT_WINDOWS = {"QMainWindow", "QDialog", "QWizard", "QDockWidget", "QMessageBox"}
 WIDGETS = re.compile(r"^PyQt6\.QtWidgets\.Q\w+$")
 WORDS = re.compile(r"(Page|Window|Screen|Section|Sheet|Wizard|Dialog)$")
-_STACKS = re.compile(r"\b(pages|stack)\.(add|insert)Widget\(")     # `<…>.pages.addWidget(x)`: x is a page
+_STACKS = re.compile(r"\b_?(pages|stack)\.(add|insert)Widget\(")     # `<…>.pages.addWidget(x)`: x is a page
 TK = {"tkinter.Toplevel", "tkinter.Tk"}
 _TK = re.compile(r"\b(Toplevel|Tk)\b")
 
@@ -76,13 +76,15 @@ def _qualified(node, aliases, module, local):
 
 def _stacked(root, rel, tree, name_of):
     """The classes whose object goes into a stack of pages: given to it made on the spot, or under the name the same
-    function gave it."""
+    function (an attribute: the file) gave it."""
     lines = [_text(root, rel).count("\n", 0, m.start()) + 1 for m in _STACKS.finditer(_text(root, rel))]
     functions = [n for n in _statements(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
                  and any(n.lineno <= line <= n.end_lineno for line in lines)]
+    everywhere = {ast.unparse(t): n.value for n in _statements(tree) if isinstance(n, ast.Assign)
+                  and isinstance(n.value, ast.Call) for t in n.targets if isinstance(t, ast.Attribute)} if functions else {}
     for f in functions:
         calls = [n for n in ast.walk(f) if isinstance(n, ast.Call)]
-        given = {ast.unparse(t): n.value for n in ast.walk(f) if isinstance(n, ast.Assign) for t in n.targets}
+        given = everywhere | {ast.unparse(t): n.value for n in ast.walk(f) if isinstance(n, ast.Assign) for t in n.targets}
         for call in (c for c in calls if c.lineno in lines and _STACKS.search(ast.unparse(c.func) + "(")):
             for arg in call.args:
                 made = arg if isinstance(arg, ast.Call) else given.get(ast.unparse(arg))

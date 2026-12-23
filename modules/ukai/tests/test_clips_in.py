@@ -43,7 +43,7 @@ def ukai_door(monkeypatch):
     monkeypatch.setattr(door, "EXT_PORT", _free_port())
     pairing = _Pairing()
     ext = door.Extension(ukai.routes(writer=lambda: None, settings=lambda: {}), pairing)
-    d = door.Door({}, os.path.join(os.environ["SURASURA_TEST_ROOT"], "results"), extension=ext).start()
+    d = door.Door({}, os.path.join(os.environ["SURASURA_TEST_ROOT"], "results"), listen=True, extension=ext).start()
     yield d, pairing
     d.stop()
 
@@ -198,7 +198,7 @@ def test_hello_says_ukai_can_send_clips(ukai_door):
     d, _p = ukai_door
     status, got = _ask(d, "GET", "/v1/hello", token=None)
     # (contract v2 is the clips; with U-S3's YouTube links also here it is v3 = v2 + the links: train 97's join)
-    assert status == 200 and got["contract"] == ukai.CONTRACT == 3
+    assert status == 200 and got["contract"] == ukai.CONTRACT >= 3          # (v4 holds v3)
 
 
 # --- end to end: Connect's job, Ukai's round, the cards ---------------------------------------------------------- #
@@ -287,8 +287,9 @@ def test_a_netflix_episodes_cards_are_made_from_the_clips_ukai_posts(ukai_door, 
 
 
 def test_while_ukai_is_off_connect_never_hands_a_netflix_episode_off(tmp_path, monkeypatch):
-    """`door.EXTENSION_ON` False (as shipped): Connect's real `Steps.online` finds no online title in a Netflix item
-    (`online.is_online`), so nothing is handed off and no folder is made — the item is what it was before this lane."""
+    """`door.EXTENSION_ON` False (a build without Ukai; on since 3.0.28): Connect's real `Steps.online` finds no
+    online title in a Netflix item (`online.is_online`), so nothing is handed off and no folder is made — the item
+    is what it was before Ukai."""
     monkeypatch.setattr(door, "EXTENSION_ON", False)
     assert not online.is_online({"source_type": "netflix", "rel_path": "Processed/第3話 [netflix-80000003].txt"})
     assert not os.path.exists(browser.folder())

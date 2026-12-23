@@ -56,20 +56,30 @@ def _same_folder(a, b):
     return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
 
 
-def names_the_real_profile():
-    """True when a base is unset, empty or this user's own (path_utils then reaches the real Houseki roots): Windows
-    %APPDATA% / %LOCALAPPDATA% against ~\\AppData\\Roaming / ~\\AppData\\Local, elsewhere XDG_DATA_HOME against
-    ~/.local/share — as `with-lock.sh` decides it."""
-    home = os.path.expanduser("~")
-    if sys.platform == "win32":
-        pairs = (("APPDATA", ("AppData", "Roaming")), ("LOCALAPPDATA", ("AppData", "Local")))
-    else:
-        pairs = (("XDG_DATA_HOME", (".local", "share")),)
-    for name, parts in pairs:
-        value = os.environ.get(name)
-        if not value or _same_folder(value, os.path.join(home, *parts)):
-            return True
-    return False
+def names_the_real_profile(environ=None):
+    """True when a base is unset, empty or this user's own (path_utils then reaches the real Houseki roots) — as
+    `with-lock.sh` decides it: `path_utils.names_the_real_profile`, the one rule the app's lane-copy refusal reads too
+    (TOOLS-1205). `environ`: os.environ when None."""
+    from app.path_utils import names_the_real_profile as rule
+    return rule(environ)
+
+
+def lane_copy_refusal(project_root, environ=None):
+    """The text a test run is refused with when it was started by hand in a lane copy with the real per-user bases,
+    else None (TOOLS-1205, 2026-12-05: a lane ran its short runs and mutants with plain pytest, outside with-lock.sh
+    and with the real %APPDATA%, beside a train's reservation). A lane copy: a checkout whose .git holds the copy
+    tools' mark (`path_utils.LANE_COPY_MARK`, the app's own refusal reads it too) — never GitHub's runner, a
+    contributor's clone or the developer's own tree. A with-lock.sh ticket's run (a train's too) is never refused: the
+    wrapper sets GITBASH for every command it runs (and the harness moves the bases for every test run).
+    `environ`: os.environ when None — the bases as the run was started, read before the harness moves them."""
+    from app.path_utils import LANE_COPY_MARK
+    environ = os.environ if environ is None else environ
+    if (environ.get("GITBASH") or not os.path.isfile(os.path.join(project_root, ".git", LANE_COPY_MARK))
+            or not names_the_real_profile(environ)):
+        return None
+    return (f"refused: a test run started by hand in the lane copy {project_root} with the real %APPDATA% / "
+            "%LOCALAPPDATA%. Run it through with-lock.sh, or first `source` the mutants env.sh (the amn one: "
+            "train-rule.md, Hand-run commands), which points them at a throwaway folder.")
 
 
 def real_user_base():

@@ -42,7 +42,8 @@
   after `release()`.
 - **`finish(deadline)`**: the quit waits for the queue (*Saving your moves…*); what is left at the deadline stays in the
   journal for the next start.
-- **`Numbers`**: the reader's numbers provider (`numbers()` → (version, {item_id: (known, counted, n_new)})) over the plan
+- **`Numbers`**: the reader's numbers provider (`numbers()` → (version, {item_id: (known, counted, n_new, ks)}), ks
+  *Known sentences*' (sentences, clear, one word away) or None — COMPREHENSION-1) over the plan
   engine, built from the plan file on its own worker. *% known* is the plan's own per-file count (the tokens known before
   any file over the tokens counted: order-free, as the last Generate left it); *N new* is the engine's, kept live by
   `after_move` (the touched rows within RP-6's 50 ms) and `resync()` for everything else. With no plan, a plan that
@@ -151,6 +152,8 @@ JOURNALLED += ("start_over",)
 KEPT += ("placed",)
 KEPT += ("after",)                              # choice 1: a place after the sort screen's last Current pick
 KEPT += ("exact",)                              # Kura-EO 3.0.16: an exact move replays exact (never the show's order)
+KEPT += ("untouched",)                          # 鵜 Ukai's short watch: a replayed Remove asks `acted_on` again too
+JOURNALLED += ("set_seen_before",)              # SPOILER-SAFE (Q4): ⋯ *Seen it before* (a replay: the same; idempotent)
 # --- end W3.2 B
 PART = ".part"                  # a dropped file is copied under its name + this (no content name: no sync takes it up),
 #                                 then renamed whole
@@ -290,7 +293,7 @@ class Writer:
         self._mode_at = 0.0
         self._defer_until = 0.0                     # a press's command waits until then, or the window's `go()`
         self._thread = None
-        self._copier = Worker(f"window-copier-{language}")    # an Explorer drop's files, off the writer's thread
+        self._copier = Worker(f"window-copier-{language}", tier=window_idle.T1)    # an Explorer drop's files, off the writer's thread
         self._copying = 0                           # drops whose files are being copied (not queued yet)
         self._let_go = []                           # W3.2: labels of commands that landed as nothing (`landed_empty`)
         self.attempts = 0                           # store writes tried (tests)
@@ -527,12 +530,18 @@ class Writer:
         words) → `failed`'s note, nothing written."""
         return self._put({"op": "link_video", "ids": [item_id], "path": os.fspath(video_path), "label": label})
 
-    def remove(self, ids, label=None):
+    def remove(self, ids, label=None, untouched=None):
         """*Remove…*: under the store's write lock (a busy store moves no file), each item's file to the data folder's
         trash (`library_store.trash_file`: its 30-day clock restarted), then `Store.remove` in the same transaction —
         the files back if anything fails. Undo puts the files back (never over a
-        file: a taken name comes back as `name_1.ext`, named in a note) and the rows where they stood."""
-        return self._put({"op": "remove", "ids": list(ids), "label": label, "at": _queued_at()})
+        file: a taken name comes back as `name_1.ext`, named in a note) and the rows where they stood.
+        `untouched` (鵜 Ukai's short watch, a Remove nobody pressed): [(item id, `changed_in` it landed with, its
+        record's key)] — under the lock, an item a person acted on since (`Store.acted_on`: a change queued ahead
+        of this one too, a replay's as well) is left out; none left → nothing removed, quietly."""
+        cmd = {"op": "remove", "ids": list(ids), "label": label, "at": _queued_at()}
+        if untouched:
+            cmd["untouched"] = [list(u) for u in untouched]
+        return self._put(cmd)
 
     def replace_book(self, old_ids, new_epub, old_epub, label=None):
         """Kura-AB5 (Sonic's yes): a new version *Replace* — `Store.replace_book` under the store's write lock, the old
@@ -572,9 +581,11 @@ class Writer:
         them back to the trash."""
         return self._put({"op": "restore", "ids": [], "trash_ids": list(trash_ids), "label": label})
 
-    def pin(self, ids, on=True, label=None):
-        """`Store.pin` / `Store.unpin`: *Study its cards first* ↔ *Done with its cards*."""
-        return self._put({"op": "pin", "ids": list(ids), "on": bool(on), "label": label})
+    def pin(self, ids, on=True, label=None, follows=None):
+        """`Store.pin` / `Store.unpin`: *Study its cards first* ↔ *Done with its cards*. `follows`: the change this one
+        follows (鵜 Ukai's finish: the watch mark's, UKAI-WATCH-FIRST) — an `undo` of that change undoes this one first,
+        as a Finished choice rides its drop."""
+        return self._put({"op": "pin", "ids": list(ids), "on": bool(on), "label": label, "follows": follows})
 
     def keep_cards(self, ids, on, label=None):
         """`Store.set_learning_order`: a Finished item's *Put them back in the order* (on) ↔ *Take its new cards out*
@@ -642,6 +653,12 @@ class Writer:
         return self._put({"op": "set_media_type", "ids": [], "work_ids": list(work_ids), "media_type": media_type,
                           "label": label})
 
+    def set_seen_before(self, work_ids, on, label=None):
+        """`Store.set_seen_before`: ⋯ *Seen it before* on the titles (`on`), or off — their sentences count as watched
+        under *Spoilers* (SPOILER-SAFE, Q4)."""
+        return self._put({"op": "set_seen_before", "ids": [], "work_ids": list(work_ids), "on": bool(on),
+                          "label": label})
+
     def set_cover(self, work_id, source, ref=None, path=None, locked=False, label=None, auto=False, unlock=False):
         """`Store.set_cover`: a title's cover record; a fetch (`locked=False`) never writes over the user's locked
         choice (nothing written, `on_reread`). `auto` (the disk scan's, a book's at its import): nobody's choice —
@@ -656,7 +673,7 @@ class Writer:
         return self._put(cmd)
 
     # --- W3.2 B: a producer's files into New arrivals (RUNBOOK §1 *Routing*; Sonic's W3.2-2) ------------------- #
-    def register(self, paths, pairing, rules=None, label=None, done=None):
+    def register(self, paths, pairing, rules=None, label=None, done=None, landed=None):
         """`Store.register` for each content file of `paths` (files in the data folder; a folder: the content files
         under it, sorted), each with its pairing record — `pairing(path)` -> the record, read on the copier's thread
         (never the caller's: it may read the file), or one dict for every file. Each waits in New arrivals unless
@@ -665,11 +682,14 @@ class Writer:
         item it made, and the same record writes nothing). Never on the Undo stack: a download is no move of the
         user's (the tray's placing is). `done(waiting, placed, missed)` (the writer's thread, once it lands; not after a
         replay): how many wait in New arrivals, how many a rule placed and how many weren't added (gone since, outside
-        the data folder, a record refused; L1 S3). -> the command's number, or None when refused (read-only, E4)."""
+        the data folder, a record refused; L1 S3). `landed(record, item_id, changed_in)` (the writer's thread; never
+        after a replay; UKAI-YT-AUTO): told for each file that became a new item (never one whose record went on an
+        item already in: a twin), with its `changed_in` then — what Undo reads to know an added item untouched since
+        (`Store.undo_check`). -> the command's number, or None when refused (read-only, E4)."""
         if not self._writable():
             return None                             # E4: refused before anything is read
         cmd = {"op": "register", "ids": [], "paths": [os.fspath(p) for p in paths], "rules": dict(rules or {}),
-               "label": label, "done": done}
+               "label": label, "done": done, "landed": landed}
         with self._cond:
             if self._stop:
                 return None
@@ -751,6 +771,9 @@ class Writer:
                 self._call(self.after_commit, change, "register")
             item_id = store.item_id(lib.library_rel(store.data_dir, path))
             row = store.item(item_id) if item_id is not None else None
+            if row is not None and cmd.get("landed") is not None and not cmd.get("replay") and \
+                    item_id in (getattr(change, "added", None) or ()):
+                self._call(cmd["landed"], record, item_id, row["changed_in"])
             if row is not None:
                 if row["tier"] == "arrivals":
                     waiting += 1
@@ -1120,7 +1143,7 @@ class Writer:
                 change.copied = [_ls().library_rel(cmd["data_dir"], p) for p in cmd["copied"]]
                 if not change.copied:               # nothing it copied (its files were in the tiers' folders, or rows
                     change = None                   # already): nothing its Undo could take back — never on the stack
-        elif op == "finish" and change is not None and cmd.get("follows") is not None:
+        elif op in ("finish", "pin") and change is not None and cmd.get("follows") is not None:
             change.follows = cmd["follows"]         # the drop's Undo takes this one back first (AD-6)
             cmd["follows"].follow_up = change
         elif op == "import_finished":
@@ -1245,6 +1268,8 @@ class Writer:
             return store.merge_works(cmd["work_id"], cmd["work_ids"])
         if op == "set_media_type":
             return store.set_media_type(cmd["work_ids"], cmd["media_type"])
+        if op == "set_seen_before":                         # SPOILER-SAFE (Q4)
+            return store.set_seen_before(cmd["work_ids"], cmd["on"])
         if op == "set_cover":
             return store.set_cover(cmd["work_id"], cmd["source"], ref=cmd["ref"], path=cmd["path"],
                                    locked=cmd["locked"], unlock=bool(cmd.get("unlock")))
@@ -1273,6 +1298,11 @@ class Writer:
                 # Kura-AB6: a *Replace* trashes only the parts the store replaces now (`replace_parts`, under this
                 # lock) — never a part read since ⋯ opened (Finished or ✓ Done: kept, its copy where it is)
                 ids = store.replace_parts(cmd["old_epub"])[0] if cmd.get("new_epub") else cmd["ids"]
+                if cmd.get("untouched"):            # 鵜 Ukai's short watch: anything he did since wins
+                    acted = {u[0] for u in cmd["untouched"] if store.acted_on(*u)}
+                    ids = cmd["ids"] = [i for i in ids if i not in acted]
+                    if not ids:
+                        return None
                 for item_id in ids:
                     row = store.item(item_id)
                     if row is None:
@@ -1684,6 +1714,9 @@ class Writer:
             _move_back(moved)
             raise
 
+    def _undo_read_finished(self, store, change):
+        return take_back_read(store, change)
+
     def _apply_undo(self, store, cmd, lib):
         change = cmd.get("change")
         if change is None:
@@ -1703,6 +1736,9 @@ class Writer:
         try:
             if change.kind == "remove":             # its rows are in the trash: what it checks is theirs
                 self._undo_removed(store, change, cmd)
+                ok, changed = None, ()
+            elif change.kind == "read_finished":    # FINISHED-VIDEOS E8: the read taken back whole, never by version
+                self._undo_read_finished(store, change)
                 ok, changed = None, ()
             elif getattr(change, "ignored", None):  # SO-1: a Start over that brought Ignores back
                 self._undo_start_over(store, change, cmd)
@@ -2105,7 +2141,8 @@ PLACED_TOP = {"top": "now", "goal": "goal"}
 #   Soon line): the numbers follow them before the write, as a move (Up next at 20,000 files: else each was a full
 #   re-plan after it, the reader's view of the save waiting on the numbers)
 UNORDERED = ("set_watched", "pin", "keep_cards", "ask_mining", "set_cover", "set_media_type", "split",
-             "forget_covers", "ungroup", "rename_piece", "merge_works", "stop_source", "allow_again", "rename_work")
+             "forget_covers", "ungroup", "rename_piece", "merge_works", "stop_source", "allow_again", "rename_work",
+             "set_seen_before")
 #   commands that never change the order: the numbers aren't asked again after them — W-1 (K-W4): but a watched mark
 #   that moved `order_version` (it changed what counts) is (`_counted`)
 COUNTING = ("set_watched",)
@@ -2191,6 +2228,8 @@ def _refused(change, out):
         return not getattr(out, "made_rows", None)  # Kantan-B2: every word made again meanwhile
     if change.kind == "import_finished":
         return _skips(out) >= len(change.items) + len(change.added)
+    if change.kind == "read_finished":              # FINISHED-VIDEOS E8: nothing of it left (taken out meanwhile)
+        return not out.items and not getattr(out, "roots", None) and not getattr(out, "unlinked", 0)
     if change.kind in ("split", "join", "ungroup"):
         return _skips(out) >= len(change.pieces["items"])
     if change.kind == "rename_piece":               # LM11: renamed again since
@@ -2590,6 +2629,33 @@ def _trashed_before(store, row, taken, since=None):
     return None
 
 
+def take_back_read(store, change):
+    """FINISHED-VIDEOS E8: a finished folder's read taken back — the writer's (its toast's Undo) and the look's own
+    (*Stop adding*, a look failing after the add: `SourceLooks._add`, in its own library): what it took in
+    (`Store.finished_items`) — each copy in the data folder to the trash first (a waiting video's row has none; the
+    videos in the folder are never touched), then the store's one command on exactly those (`change.ids`, F3: one a
+    look took in meanwhile stays, its copy with it); the files put back if it refuses."""
+    lib = _ls()
+    trashed, moved = {}, []
+    try:
+        items = store.finished_items(change)
+        change.ids = list(items)
+        for item_id, rel in items.items():
+            to = _trash(lib, store, rel)
+            if to:
+                trashed[item_id] = to
+                moved.append((_full(store, to), _full(store, rel)))
+        out = store.undo(change, trashed_paths=trashed)
+        if _refused(change, out):
+            raise lib.UndoRefused("nothing was undone")
+        return out
+    except BaseException:
+        _move_back(moved)
+        raise
+    finally:
+        change.ids = None                            # (asked again: read again)
+
+
 def _move_back(moved):
     """The file moves of a command the store refused, undone newest first: [(where it is now, where it was)]."""
     for src, dst in reversed(moved):
@@ -2735,7 +2801,7 @@ class Numbers:
         self._growth = {}                           # Kura-GS: {item_id: {kind: snapshot}} — the % hover's line
         self._asked = False                         # OPEN-RACE: a load was asked (`load`) ...
         self._first = threading.Event()             # ... and has answered (`wait_first`)
-        self.worker = Worker(f"window-numbers-{language}")
+        self.worker = Worker(f"window-numbers-{language}", tier=window_idle.T1)
         self.renumbered = 0                         # full passes (tests)
 
     def __call__(self):
@@ -2810,6 +2876,38 @@ class Numbers:
             rel = {f_of[i]: files[f_of[i]][0] for i in ids if i in f_of}
             return TitleAnswer(new, before, eng is not self._engine, self._plan_path(), key, self._data_dir, rel)
 
+    def held_new(self, titles):
+        """WL-5 (any thread): *Best to mine next*'s count, the rows' rule (`Engine.held_new`: as if at the top of
+        Current) — `titles`: each a list of item ids, a title's unwatched files in its order. -> (stamp, data_dir,
+        [[(item id, its plan path, the words not known yet first met in it)] per title, the files the plan holds]) —
+        `stamp` the engine, its plan and its marked words (another stamp: every count may differ) — or None while the rows show
+        no *N new*. The lock is taken a title at a time (a walk of every title is ~0.1 s at 20,000 files: the window's
+        thread asks these numbers in between); a stamp that changed meanwhile ends the walk with the new stamp, and the
+        caller asks again."""
+        with self._lock:
+            shown = self._shown
+            if shown is None:
+                return None
+            eng = shown[0]
+            stamp = (id(eng), self._plan_key, eng._gone)     # (the plan's key: never an id reused)
+            data_dir = self._data_dir
+        out = []
+        for asked in titles:
+            with self._lock:
+                shown = self._shown
+                if shown is None:
+                    return None
+                if shown[0] is not eng or self._plan_key != stamp[1] or eng._gone is not stamp[2]:
+                    eng = shown[0]
+                    return (id(eng), self._plan_key, eng._gone), self._data_dir, out
+                f_of, files, ids, pos = eng._f_of, eng.plan.files, eng._ids, eng._pos
+                fs = [f for f in (f_of.get(i) for i in asked) if f is not None and pos[f] is not None]
+                n = {}
+                for f in eng.held_new(fs).values():
+                    n[f] = n.get(f, 0) + 1
+                out.append([(ids[f], files[f][0], n.get(f, 0)) for f in fs])
+        return stamp, data_dir, out
+
     def changed(self, since):
         """The item ids whose figures changed after version `since` — None when unknown (too far back, or a whole new
         table): the reader then rebuilds every row."""
@@ -2863,6 +2961,20 @@ class Numbers:
             changed = {i for i, v in table.items() if counts.get(i) != v}
             self._publish(table, changed)
         self._call_change()
+
+    def _marks_since(self, run_signature, plan_ns):
+        """FIRST-START: the time the plan's Generate read the marks (`analyzer.MARKS_READ_META`, kept beside its run's
+        signature), or the plan's own time (`plan_ns`) when that isn't this plan's run — before, a mark made while the
+        Generate ran was older than its plan, so the word showed as new again until the follow-up Generate."""
+        try:
+            from app import analyzer, token_index
+            kept = token_index.read_meta_text(self.language, analyzer.MARKS_READ_META) or ""
+            signature, _, ns = kept.rpartition("|")
+            if run_signature and signature == run_signature:
+                return min(int(ns), plan_ns)
+        except Exception as e:
+            print(f"Window numbers: when the marks were read couldn't be read: {e!r}")
+        return plan_ns
 
     def _marked_now(self, since_ns=None):
         """The words marked Known or Ignore since the plan (`since_ns`, its time; an empty set when they can't be
@@ -2971,8 +3083,8 @@ class Numbers:
                 item = eng._ids[f]
                 if item is None:
                     continue
-                known, counted, _n = table.get(item, (0, 0, None))
-                touched[item] = table[item] = (known, counted, after[f])
+                got = table.get(item) or (0, 0, None)
+                touched[item] = table[item] = (got[0], got[1], after[f]) + tuple(got[3:4])
             if not touched:
                 return {}
             self._publish(table, set(touched))
@@ -3035,18 +3147,22 @@ class Numbers:
         counts = {}
         for f, item in enumerate(ids):
             if item is not None:
-                total, baseline = plan.per_file[f]["prog"][0], plan.per_file[f]["prog"][1]
-                counts[item] = (baseline, total, None)
+                line = plan.per_file[f]
+                total, baseline = line["prog"][0], line["prog"][1]
+                ks = line.get("ks")                 # COMPREHENSION-1: *Known sentences*' figures (None: not counted)
+                counts[item] = (baseline, total, None, tuple(ks) if ks else None)
         order = self._order(store)                  # read once a load: the staleness check and the engine share it
         why = self._stale(plan, store, ids, order)
         if why is not None:
             self._set(None, self._kept(counts), why, key)
             return
+        run_signature = plan.header.get("run_signature")
         try:
             eng = plan_engine.Engine(plan, ids, numbers_only=True)  # an i+1 plan: its numbers (row 36)
             del plan                                # the per-file lines go: the engine keeps its own tables
             eng._numbers(order)
-            marked = self._marked_now(key[0])       # Kotoba-K: words marked since the plan, out of it at once
+            marked = self._marked_now(self._marks_since(run_signature, key[0]))   # Kotoba-K: words marked since the
+            #                                         plan's Generate read them (FIRST-START), out of it at once
             if marked:
                 eng.leave_out(marked)
         except plan_engine.PlanError as e:
@@ -3084,7 +3200,7 @@ class Numbers:
         for f, item in enumerate(ids):
             if item is not None:
                 total, baseline = table.per_file.prog(f)
-                counts[item] = (baseline, total, None)
+                counts[item] = (baseline, total, None, table.per_file.ks(f))
         why = self._stale(light, store, ids, self._order(store), check=lambda _plan, _store: verdict[1])
         self._set(None, self._kept(counts), why, key)
         return True
@@ -3186,15 +3302,15 @@ class Numbers:
         numbered has none."""
         with self._lock:
             last = self._table if self._seeded is None else self._seeded
-        return Kept({item: (known, counted, (last.get(item) or (0, 0, None))[2])
-                     for item, (known, counted, _n) in counts.items()})
+        return Kept({item: (known, counted, (last.get(item) or (0, 0, None))[2], ks)
+                     for item, (known, counted, _n, ks) in counts.items()})
 
     def _figures(self, eng, counts):
         n_new = eng._n_new
         table = {}
-        for item, (known, counted, _n) in counts.items():
+        for item, (known, counted, _n, ks) in counts.items():
             f = eng._f_of.get(item)
-            table[item] = (known, counted, n_new[f] if f is not None and eng._pos[f] is not None else None)
+            table[item] = (known, counted, n_new[f] if f is not None and eng._pos[f] is not None else None, ks)
         return table
 
     def _set(self, eng, table, why, key):

@@ -5,7 +5,13 @@ a value saved before the page reads. Settings › App › Journey (`app/qt/setti
 
 **The keys** (no new key while an existing one means the same, ROLES.md § The backbone): three the app already has —
 *The page's theme* is `theme`, *Where each line is from* is `source_display`, *Sentences per word* is
-`logic.context.max_contexts` (0 = All, `plan_rules.ALL_CONTEXTS`) — and seven new ones (`settings_manager`'s defaults).
+`logic.context.max_contexts` (0 = All, `plan_rules.ALL_CONTEXTS`) — and eight new ones (`settings_manager`'s defaults).
+
+**Meaning size** (DEF-SIZE, Sonic 2026-12-19; PROVISIONAL): `meaning_size`, how big a word's meanings are, in % of
+today's size (`MEANING_SIZES`, 100 the default: nothing changes for anyone who never touches it). One key for every
+place that shows a word's meaning — the journey's Meaning pane and its kanji hover, Settings' picture, and the Stats
+page's word card (STATS-R2) — read through `page_value` (or `meaning_scale`, a factor); never a second key. A
+hand-edited number is clamped to the steps' ends and snapped to the nearest step; anything else reads 100.
 
 **Meanings, until the learner chooses** (JOURNEY-FIX, Sonic 2026-12-01): *Yours, then English* once Anki Miner's
 dictionaries are found (`own_dicts.chain`), else *English* — a value the learner saved is never changed
@@ -21,6 +27,7 @@ reads as hidden (`preview.py`'s check: a value it doesn't know is "off").
 The page is the journey for every look (J-RETIRE, Sonic 2026-11-23: the old page and Zen retired whole): these are
 Settings' only Journey rows, and a saved *Zen Mode* reads as Night, the default — never rewritten.
 """
+import math
 import os
 from collections.abc import Mapping
 
@@ -29,6 +36,8 @@ ALL = 0                         # *All* (plan_rules.ALL_CONTEXTS): every sentenc
 SENTENCE_CHOICES = tuple(range(1, 11)) + (ALL,)        # Settings: 1–10 or All (PROVISIONAL, table Q3); the page offers
 #                                                        1 · 2 · 3 · 5 · 10 · All, all of them among these
 NIGHT, LIGHT = "Dark Flow", "Modern Light"             # what Night and Light store in `theme` (the preview's names)
+MEANING_SIZE = "meaning_size"
+MEANING_SIZES = (90, 100, 115, 130, 150, 175, 200)   # % of today's meaning text (A− / A+ step through them; PROVISIONAL)
 ACTIONS = ("known", "ignore", "pick", "pre", "line", "word", "meaning", "pitch", "filter", "focus", "lookup",
            "picker")                                   # the page's key map's actions (its ACTIONS), for your own keys
 
@@ -49,6 +58,7 @@ CHOICES = {
     "journey_keys": ("qwerty", "dvorak"),
     "journey_first_meeting": (True, False),
     "journey_focus_desk": ("keep", "hide"),             # *In Focus*: the meaning column kept or hidden (JOURNEY-FIX)
+    MEANING_SIZE: MEANING_SIZES,                        # *Meaning size* (DEF-SIZE): a look, applied in the page
 }
 KEYS = tuple(CHOICES)           # the keys the page may set (SPEC §3.3: only §1.4's, as the table corrected them)
 LOOKS = frozenset(KEYS) - {SENTENCES, "journey_meanings"}   # applied in the page: a change never re-renders
@@ -89,7 +99,27 @@ def page_value(settings, key):
         return found if isinstance(found, bool) else _default(key)     # a hand-edited "false" is no switch
     if key == "journey_meanings" and found not in CHOICES[key]:
         return meanings_unchosen()
+    if key == MEANING_SIZE:
+        return _meaning_size(found)
     return found if found in CHOICES[key] else _default(key)
+
+
+def _meaning_size(found):
+    """A meaning size as the page reads it: a step as it is; another number clamped to the steps' ends and snapped to
+    the nearest step (a hand-edited 120 reads 115, 400 reads 200); anything else (a switch, a word, NaN) the default."""
+    if isinstance(found, bool) or not isinstance(found, (int, float)) or (isinstance(found, float)
+                                                                          and not math.isfinite(found)):
+        return _default(MEANING_SIZE)         # (an int is always finite: `isfinite` of a 400-digit one would raise)
+    return min(MEANING_SIZES, key=lambda step: (abs(step - found), step))
+
+
+def meaning_scale(settings):
+    """*Meaning size* as a factor of today's meaning text (1.0 = 100 %): what a painted view multiplies its meaning
+    font by, on top of the window's text size (the Stats page's word card, STATS-R2). Never raises."""
+    try:
+        return page_value(settings, MEANING_SIZE) / 100
+    except Exception:
+        return 1.0
 
 
 def meanings_unchosen():
@@ -136,7 +166,8 @@ def stored(key, value):
         if not isinstance(value, bool):
             raise ValueError(f"not a switch: {value!r}")
         return value
-    if isinstance(value, bool) or value not in CHOICES[key] or (key == SENTENCES and not isinstance(value, int)):
+    if isinstance(value, bool) or value not in CHOICES[key] or (key in (SENTENCES, MEANING_SIZE)
+                                                                and not isinstance(value, int)):
         raise ValueError(f"not a choice of {key}: {value!r}")
     return _STORED.get(key, {}).get(value, value)
 
@@ -192,7 +223,9 @@ def door_state(lang, since_ns, app):
     else:
         from app import settings_manager
         settings = settings_manager.load_settings()
-    return page_values(settings)
+    from app.journey_render import known_score, study_order
+    return {**page_values(settings), "known_score": known_score(settings),     # COMPREHENSION-1: Settings' row
+            "study_order": study_order(settings)}                             # JOURNEY-STUDY-ORDER: the order it opens on
 
 
 def _changed_ns():

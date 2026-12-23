@@ -55,7 +55,7 @@ HOW = {
 }
 OUTCOMES = {"not_found": "not found", "no_definition": "no definition", "duplicate": "already a card",
             "uncertain": "not sure it was made", "media_failed": "media failed", "refused": "refused",
-            "not_attempted": "not tried"}
+            "not_attempted": "not tried", "has-card": "already a card"}
 
 
 def view(language):

@@ -33,7 +33,7 @@ def test_the_pages_known_percent_is_the_windows_for_every_file_with_or_without_t
         _v, table = numbers()
     finally:
         numbers.close()
-    window = {item: round(view_rows.pct_of(known, counted), 1) for item, (known, counted, _n) in table.items()}
+    window = {item: round(view_rows.pct_of(known, counted), 1) for item, (known, counted, _n, *_) in table.items()}
     assert set(window) == set(ids.values()), "every counted file has the window's figure"
 
     data_dir, user_files_dir = roots(language)

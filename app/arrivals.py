@@ -55,10 +55,10 @@ class View:
             tokenizer = (analyzer.ChineseTokenizer(reinforce_segmentation=args.reinforce, script=script)
                          if language == "zh" else analyzer.JapaneseTokenizer())
         tables = None
-        if language == "ja":
+        if language in ("ja", "zh"):
             # Every word read from here on — the known words included — is read with the tables the Generate read.
             tables = store.names_tables() if store is not None else token_index.read_names_tables(language)
-            names.use_library_tables(tables)
+            names.use_library_tables(tables, language=language)
         user_files_dir = get_user_files_path(language)
         known_file = os.path.join(user_files_dir, "KnownWord.json")
         known_tuples, known_lemmas = analyzer.read_known_words(
@@ -192,8 +192,10 @@ def record(sentences, view, file_path=None, source_type=None, names=None):
         counts[0][orth] = counts[0].get(orth, 0) + 1
         counts[1][surface] = counts[1].get(surface, 0) + 1
 
+    lines = unclear = one = 0       # *Known sentences* (COMPREHENSION-1): as main()'s walk counts them
     for s_text, s_tokens in sentences:
         unknown = []                # (key, surface, orth) of the sentence's unknown words
+        before = tokens
         for t_no, (lemma, reading, surface, orth) in enumerate(s_tokens):
             key = (lemma, reading)
             state = state_of(key)
@@ -217,6 +219,16 @@ def record(sentences, view, file_path=None, source_type=None, names=None):
         rare = None
         if unknown and not rare_set.isdisjoint([u[0] for u in unknown]):
             rare = {u[0] for u in unknown if u[0] in rare_set}
+        if tokens > before:
+            lines += 1
+            if unknown:
+                left = {u[0] for u in unknown}
+                if rare:                # a rare compound is its free parts not yet known (main()'s `unique_lrs`)
+                    left = {unit for lr in left for unit in learning.units(lr) if not (known(unit) or never(unit))}
+                if left:
+                    unclear += 1
+                    if len(left) == 1:
+                        one += 1
 
         found = phrase_set.find(s_tokens, s_text) if phrase_set is not None else ()
         taken = None
@@ -344,8 +356,9 @@ def record(sentences, view, file_path=None, source_type=None, names=None):
             prog_credits += (k, n)
     prog = [sum(file_counter.values()), baseline, prog_tokens, [x for k, n in prog_given.items() for x in (k, n)],
             prog_credits, met, [[lemma, n] for lemma, n in siblings.items()]]
-    return {"main": main, "ph": ph, "sp": sp, "prog": prog, "spc": spc, "uses": uses, "phrases": dict(phrase_uses),
-            "spelled": spelled, "tokens": tokens, "counts": counts, "bound": bound_all, "tally": (tally, taken_names), "names": names,
+    return {"main": main, "ph": ph, "sp": sp, "prog": prog, "ks": [lines, lines - unclear, one], "spc": spc, "uses": uses,
+            "phrases": dict(phrase_uses), "spelled": spelled, "tokens": tokens, "counts": counts, "bound": bound_all,
+            "tally": (tally, taken_names), "names": names,
             "plan": view.plan.header["run_signature"], "keys": len(view.keys),
             "name": os.path.basename(file_path) if file_path else None, "path": _path_of(file_path, language)}
 
@@ -1044,7 +1057,8 @@ class Order:
 
 def estimate(view, gates, order, rec, rel=None, placed=()):
     """What the window shows of an arrival (D10), from its record (`record`, read by `read`) and the warm view:
-    {"words": [[Word, Reading], …] (its list words, none known, in the order met — words, then phrase rows),
+    {"words": [[Word, Reading], …] (its list words, none known, in the order met — words, then phrase rows), "uses"
+    (each one's uses in this file, in the same order: 鵜 Ukai's score lists the most used first),
     "n_new_top": N new placed at the top of NOW, "n_new_after_show": N new placed after the last item of its folder
     in Current (None when it has none there; "after": that item's id), "known_pct": % known (QT-E8, Sonic's E2.2-3:
     known tokens ÷ counted tokens, pieces by sums — the record's progressive total and baseline, as Baseline % rounds
@@ -1054,7 +1068,9 @@ def estimate(view, gates, order, rec, rel=None, placed=()):
     placed (tier None: after its folder's last item, else the top of NOW). Pure."""
     plan = view.plan
     keys = list(rec["main"][0::2]) + list(rec["ph"][0::2])
+    counts = list(rec["main"][1::2]) + list(rec["ph"][1::2])
     words = [[view.keys[k][0], view.keys[k][1]] for k in keys if plan.rows[k] is not None]
+    uses = [n for k, n in zip(keys, counts) if plan.rows[k] is not None]     # (each word's uses here: Ukai's score)
     from app import plan_engine
     if gates is None:
         exact, moved = False, ["stale"]
@@ -1066,9 +1082,9 @@ def estimate(view, gates, order, rec, rel=None, placed=()):
         keys, rel, [(p["id"], list(p["record"]["main"][0::2]) + list(p["record"]["ph"][0::2]), p.get("tier"),
                      p.get("before"), p.get("after")) for p in placed])
     total, baseline = rec["prog"][0], rec["prog"][1]
-    return {"words": words, "n_new_top": top, "n_new_after_show": after, "after": anchor,
+    return {"words": words, "uses": uses, "n_new_top": top, "n_new_after_show": after, "after": anchor,
             "known_pct": round(baseline / total * 100, 2) if total else None, "known": baseline, "counted": total,
-            "exact": exact, "moved": moved, "record": {name: rec[name] for name in RECORD_FIELDS}}
+            "ks": rec.get("ks"), "exact": exact, "moved": moved, "record": {name: rec[name] for name in RECORD_FIELDS}}
 
 
 def pick_words(view, path, listed, send_grammar=True):

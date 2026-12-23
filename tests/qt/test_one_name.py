@@ -45,7 +45,6 @@ def _module_texts(module, names=None):
 
 def test_the_feature_is_called_cards_made_for_you_where_it_is_named():
     assert S.ROWS["connect_enabled"][0] == NAME and S.ROWS["connect_needs_miner"][0] == NAME
-    assert S.ROWS["setup_mining"][0] == NAME
     assert strings.HELP_CARDS["cards"][0] == NAME
     assert W.MINER_READY.startswith(NAME) and W.STEPS["cards"] == NAME
     assert feed.OFF_CONNECT.startswith(NAME)
@@ -57,7 +56,8 @@ def test_no_learner_string_names_it_connect_or_make_cards_for_me():
               *_module_texts(feed, ("OFF_CONNECT", "OFF_AUTOMATION", "UNREADABLE", "NEXT_LOOK", "NEXT_START",
                                     "NEXT_UPDATING")),
               *_module_texts(runner, ("TURN", "BOOKS_WAIT", "AUDIO_WAIT", "SWITCHED_OFF", "REPLACED",
-                                      "SHELF_NO_JUNBAN", "SEVERAL_FILES", "MINE_REFUSED_SAY", "MINE_FAILED_SAY"))]
+                                      "SHELF_NO_JUNBAN", "SEVERAL_FILES", "MINE_REFUSED_SAY", "MINE_FAILED_SAY",
+                                      "SWAP_FAILED_SAY"))]
     try:
         from modules.junban import qt_strings as junban
         tables += list(_module_texts(junban))

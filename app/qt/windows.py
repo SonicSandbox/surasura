@@ -577,8 +577,8 @@ OPENERS += [
 ]
 
 # row 4: Koe and YouTube — each module's own window, imported only when its door is pressed; shown as the Tk dashboard
-# showed them: the downloader with `enable_youtube_transcripts`, the preview with `enable_youtube_preview`, Speech
-# whenever revealed (the reveal line in settings.json, `modules.koe`, true or false).
+# showed them: the downloader with `enable_youtube_transcripts`, Speech whenever revealed (the reveal line in
+# settings.json, `modules.koe`, true or false). The preview's door retired with it (PREVIEW-RETIRE, 3.0.28).
 
 
 def _koe_door(settings, _language):
@@ -636,7 +636,7 @@ def youtube_record(path, language):
     title = side.get("title") or (header[0] if header else "")
     if title:
         record["title"] = title
-    if channel and channel != "Unknown" and site == "youtube":
+    if channel and channel != "Unknown":         # (BILIBILI) bilibili.com names its uploader; bilibili.tv: Unknown
         record["channel_id"] = channel
         record["show"] = {"title": channel}
     from app.library_store import list_place
@@ -662,7 +662,7 @@ def arrived_line(waiting, placed, missed=0):
     return line
 
 
-def youtube_arrivals(shell, then=None, quiet=False):
+def youtube_arrivals(shell, then=None, quiet=False, mark=None, landed=None):
     """The downloader's `on_complete(paths)` (the window's thread): its created files (and the files in the folders it
     made) registered through the window's writer — never the store on this thread — each waiting in New arrivals
     unless the user's `placing_rules` (`youtube`, `youtube:<channel>`) place it; once they land, the downloader's
@@ -671,7 +671,10 @@ def youtube_arrivals(shell, then=None, quiet=False):
     files aren't in the open library's folder (the language switched mid-download; L1 S3) or the store can't be
     written — the downloader says why; the files wait in the library folder. `then(waiting, placed, missed)` (alpha
     8, setup's *YouTube*): told once they landed, on the window's thread; `quiet` (a playlist's rest, which says its own
-    line): the bar and the downloader's line say nothing."""
+    line): the bar and the downloader's line say nothing. `mark` (鵜 Ukai's automatic add, UKAI-YT-AUTO): fields added
+    to each file's pairing record (`{"added_by": "ukai"}`: who added it, the store's provenance); `landed` the
+    writer's `register(landed=)`, told each new item — and (HIER-P1) each such item's estimate asked as a press as it
+    lands (`counted_at_once`: Ukai's figure never waits for its first poll)."""
 
     def complete(paths):
         writer = getattr(shell.services, "writer", None)  # the library open now (a switch makes another)
@@ -687,21 +690,42 @@ def youtube_arrivals(shell, then=None, quiet=False):
             rules = None
         rules = {str(k): v for k, v in rules.items()} if hasattr(rules, "items") else {}
         language = writer.language
+        told = counted_at_once(shell, landed, language) if landed is not None else None
         relay = bridge.Relay(parent=shell)
         relay.said.connect(lambda counts: _arrived(shell, relay, counts, then, quiet))
-        seq = writer.register(paths, lambda path: youtube_record(path, language), rules=rules,
+        seq = writer.register(paths, lambda path: dict(youtube_record(path, language), **(mark or {})), rules=rules,
                               label=strings.YT_ARRIVED_LABEL,
-                              done=lambda waiting, placed, missed: relay.call((waiting, placed, missed)))
+                              done=lambda waiting, placed, missed: relay.call((waiting, placed, missed)),
+                              **({"landed": told} if told is not None else {}))
         if seq is None:
             relay.deleteLater()
             raise RuntimeError(strings.YT_READ_ONLY.format(reason=writer.reason()))
     return complete
 
 
+def counted_at_once(shell, landed, language):
+    """HIER-P1: the writer's `landed(record, item_id, changed_in)` (its thread) for 鵜 Ukai's add — `landed` told
+    first, then the item's estimate asked as a press (`ArrivalNumbers.press`: what Ukai shows is tier 1 from its
+    landing, never asked only at Ukai's first figures poll). No numbers (no worker): `landed` alone."""
+    def told(record, item_id, changed_in):
+        landed(record, item_id, changed_in)
+        numbers = getattr(shell, "arrival_numbers", None)
+        if numbers is None or not hasattr(numbers, "press"):
+            return
+        try:
+            numbers.press(item_id, language)
+        except Exception as e:                       # (asked at Ukai's first poll instead, as before)
+            applog.log("windows", f"Ukai's arrival wasn't asked at its landing: {e!r}")
+    return told
+
+
 def resume_youtube(shell):
     """(Alpha 8, at each start) The rest of a playlist setup began — or what a run stopped by a quit, an outage or a
     stall left — goes on in the background while the downloader is on (`enable_youtube_transcripts`) and its risk was
-    acknowledged; the module's record is looked for on a worker. Nothing without the module."""
+    acknowledged; the module's record is looked for on a worker. Nothing without the module. (Michi-YT3) And the videos
+    waiting to be heard go on (`hear_waiting`), whatever the switches: turned off meanwhile, they come in with
+    YouTube's captions."""
+    _resume_hearing(shell)
     try:
         settings = shell.services.settings.get()
         if not (settings.get("enable_youtube_transcripts") and settings.get("youtube_risk_acknowledged")):
@@ -721,6 +745,26 @@ def resume_youtube(shell):
             applog.log("windows", f"youtube rest at start: {e}")
     bridge.run_in_worker(_rest_waiting, language, then=waiting,
                          failed=lambda info: applog.log("windows", f"youtube rest at start: {info[0]}"))
+
+
+def _resume_hearing(shell):
+    try:
+        language = shell.services.settings.get().get("target_language") or "ja"
+        from modules.youtube_downloader import hearing_waiting
+    except Exception as e:                                # the module gone or broken: the app goes on
+        applog.log("windows", f"youtube hearing at start: {e}")
+        return
+
+    def waiting(found):
+        if not found:
+            return
+        try:
+            from modules.youtube_downloader import hear_waiting
+            hear_waiting(shell, language)
+        except Exception as e:
+            applog.log("windows", f"youtube hearing at start: {e}")
+    bridge.run_in_worker(hearing_waiting, language, then=waiting,
+                         failed=lambda info: applog.log("windows", f"youtube hearing at start: {info[0]}"))
 
 
 def _rest_waiting(language):
@@ -748,19 +792,9 @@ def _arrived(shell, relay, counts, then=None, quiet=False):
 # --- end W3.2 B
 
 
-def _open_preview(shell):
-    from modules.youtube_downloader import open_preview
-    services = getattr(shell, "services", None)
-    if services is not None:
-        services.journey_brought("youtube-preview")   # A: it scores against the list: a catch-up owed to moves now
-    return open_preview(shell)
-
-
 OPENERS += [
     Opener("youtube-downloader", strings.DOOR_TRANSCRIPTS, strings.DOOR_TRANSCRIPTS_TIP,
            lambda s, _l: bool(s.get("enable_youtube_transcripts")), _open_downloader, module="youtube_downloader"),
-    Opener("youtube-preview", strings.DOOR_PREVIEW, strings.DOOR_PREVIEW_TIP,
-           lambda s, _l: bool(s.get("enable_youtube_preview")), _open_preview, module="youtube_downloader"),
     Opener("koe", strings.DOOR_SPEECH, strings.DOOR_SPEECH_TIP, _koe_door, _open_koe, module="koe"),
 ]
 
@@ -857,20 +891,27 @@ def _moves_doors(keys):
     return any(k == "target_language" or k.startswith("enable_") for k in keys)
 
 
-def _look():
-    """The optional modules no one has looked for yet, looked for on a worker (once per process)."""
+def look():
+    """The optional modules no one has looked for yet, looked for on a worker (once per process): asked by the window
+    once it is up (+ Add's doors, YT-DOOR) and by each window with doors of its own (`follow_doors`)."""
     wanted = sorted({op.module for op in OPENERS if op.module} - set(_FOUND) - _LOOKING)
     if wanted:
         _LOOKING.update(wanted)
-        bridge.run_in_worker(_look_for, wanted, then=_found,
-                             failed=lambda info: applog.log("windows", f"looking for the modules: {info[1]}"))
+        bridge.run_in_worker(_look_for, wanted, then=_found, failed=lambda info: look_failed(wanted, info))
+
+
+def look_failed(wanted, info):
+    """A look's worker failed: logged, and its modules no longer being looked for — the next asker (Settings, the Anki
+    window, setup) asks again (YT-DOOR: kept as looking, a door stayed hidden for the session)."""
+    applog.log("windows", f"looking for the modules: {info[1]}")
+    _LOOKING.difference_update(wanted)
 
 
 def follow_doors(widget):
     """(Row 3.) A window with doors of its own: `widget.refresh()` is called when the modules were looked for — the
     look started now if no one asked yet (the Settings tab's row may not exist)."""
     _ROWS.add(widget)
-    _look()
+    look()
 
 
 class _Doors(QWidget):
@@ -903,7 +944,7 @@ class _Doors(QWidget):
         heard = getattr(self.shell, "bridge", None)
         if heard is not None:
             heard.settings_written.connect(self._written)
-        _look()
+        look()
 
     def _written(self, keys):
         if _moves_doors(keys):

@@ -21,7 +21,6 @@ from app import analyzer
 from app.path_utils import infer_source_type
 from app.static_html_generator import _video_link
 
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EP_URL = "https://www.bilibili.tv/en/play/2410703/30646923"
 
 # A transcript exactly as the downloader writes one: a light header, then one closed cue per sentence.
@@ -57,18 +56,6 @@ def test_the_badge_opens_the_episode_page():
     assert _video_link("E7 [bilibili-30646923].txt", "bilibili", {"url": "javascript:alert(1)"}) == ""
     # YouTube is untouched: the id, from which the template builds youtu.be/…?t=.
     assert _video_link("x [dQw4w9WgXcQ].txt", "youtube", None) == "dQw4w9WgXcQ"
-
-
-def test_the_preview_page_knows_the_bilibili_badge():
-    """The YouTube preview's page (web_app.html; the journey page shows no video badge) treats row[4] as either a
-    YouTube id or a page URL. A URL must be used as-is, without youtu.be in front and without a ?t= offset the site
-    doesn't understand."""
-    with open(os.path.join(PROJECT_ROOT, "templates", "web_app.html"), encoding="utf-8") as f:
-        content = f.read()
-    assert "bilibili: '📺'" in content
-    assert "const pageUrl = videoId.startsWith('https://') || videoId.startsWith('http://');" in content
-    assert "const secs = (!pageUrl &&" in content
-    assert "const href = pageUrl ? videoId : 'https://youtu.be/'" in content
 
 
 # ---- the analysis ----------------------------------------------------------------------------- #

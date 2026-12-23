@@ -1,0 +1,136 @@
+{
+  "manifest_version": 3,
+  "name": "鵜 Ukai",
+  "version": "0.2.0.172",
+  "description": "Ukai, Surasura's watch companion: brings the subtitles and the clips of what you watch on Netflix, Disney+ and YouTube home to your local Surasura.",
+  "minimum_chrome_version": "111",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuso/7A6a2cRTdzRIxFpreoHSxx1SDevNahvjQ3g6o0C13H3pbTd4Bm21o4H0v4AlaZXvh3nvoA2v/ARJHSFzUX82FHcOnDA8TaZEsVKXIZc7GwclaB1bT5G8gMJnQhAR6qTXSctI/cikqXnWj8R7LophYvhgP5Q/LiZKFn3RUlSVhYENT7vOdmXZvQxP+NqlycWK55sWFVB+FJ8QerxCyWkUesL9XU2XHYjS+lFIPffKa1WJuoPsZvIMkzy/31Qx7lEyE7sjeYHk5QiBSiS/4BV5TJzXEwySGoZUXnfqcgbV0tJy3RUG1onbkxSoofYdGqbG1HoLfR/5qZZCvVbNVwIDAQAB",
+  "permissions": [
+    "storage",
+    "alarms",
+    "tabCapture",
+    "activeTab",
+    "offscreen"
+  ],
+  "host_permissions": [
+    "*://*.netflix.com/*",
+    "*://*.disneyplus.com/*",
+    "*://*.youtube.com/*",
+    "http://127.0.0.1:27631/*",
+    "http://127.0.0.1:27632/*",
+    "http://127.0.0.1:27633/*",
+    "http://127.0.0.1:27634/*",
+    "http://127.0.0.1:27635/*"
+  ],
+  "background": {
+    "service_worker": "src/background.js"
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    },
+    "default_title": "Ukai: send to Surasura",
+    "default_popup": "popup/popup.html"
+  },
+  "options_ui": {
+    "page": "options/options.html",
+    "open_in_tab": true
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.netflix.com/*"
+      ],
+      "js": [
+        "src/hook.js",
+        "src/meta.js",
+        "src/sites/netflix_page.js",
+        "src/isolate.js",
+        "src/bridge.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "*://*.netflix.com/*"
+      ],
+      "js": [
+        "src/debug.js",
+        "src/parsers.js",
+        "src/sites/netflix.js",
+        "src/watch_log.js",
+        "src/content.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "*://*.disneyplus.com/*"
+      ],
+      "js": [
+        "src/hook.js",
+        "src/sites/disneyplus_page.js",
+        "src/isolate.js",
+        "src/bridge.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "*://*.disneyplus.com/*"
+      ],
+      "js": [
+        "src/debug.js",
+        "src/parsers.js",
+        "src/sites/disneyplus.js",
+        "src/watch_log.js",
+        "src/content.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://www.youtube.com/*"
+      ],
+      "js": [
+        "src/hook.js",
+        "src/yt_auto.js",
+        "src/yt_captions.js",
+        "src/sites/youtube_page.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://www.youtube.com/*"
+      ],
+      "js": [
+        "src/parsers.js",
+        "src/yt_captions_ukai.js",
+        "src/watch_log.js",
+        "src/yt_finish.js",
+        "src/yt_watch.js",
+        "src/yt_score.js"
+      ],
+      "run_at": "document_start"
+    }
+  ],
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
+      "description": "Open Ukai (also grants tab capture for the current tab)"
+    }
+  }
+}

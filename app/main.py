@@ -308,6 +308,7 @@ class MasterDashboardApp:
         self.var_open_app_mode = tk.BooleanVar(value=False)
         self.var_strategy = tk.StringVar(value="freq")
         self.var_target_coverage = tk.IntVar(value=90)
+        self.var_sentence_target = tk.StringVar(value="")     # COVERAGE-SENT: the coverage box shows the sentence one
         self.var_split_length = tk.IntVar(value=3000)
         self.var_language = tk.StringVar(value="ja")
         self.var_zh_script = tk.StringVar(value="asis")  # read all Chinese as one script (asis/s/t)
@@ -340,7 +341,6 @@ class MasterDashboardApp:
         self.var_hide_audio = tk.BooleanVar(value=False)
         self.var_enable_youtube = tk.BooleanVar(value=False)
         self.youtube_risk_acknowledged = False
-        self.var_enable_preview = tk.BooleanVar(value=False)
         self.var_enable_koe = tk.BooleanVar(value=False)  # Gemini speech for report sentences
         self.var_enable_reels = tk.BooleanVar(value=False)  # local video -> one mineable reel
         self.var_enable_junban = tk.BooleanVar(value=False)  # reorder Anki's new-card queue
@@ -405,7 +405,6 @@ class MasterDashboardApp:
         self.spinner: Optional[ttk.Progressbar] = None
         self.settings_window: Optional[tk.Toplevel] = None
         self.btn_youtube: Optional[ttk.Button] = None
-        self.btn_preview: Optional[ttk.Button] = None
         self.btn_reels: Optional[ttk.Button] = None
         self.btn_junban: Optional[ttk.Button] = None
         self.lang_frame: Optional[ttk.Frame] = None
@@ -501,8 +500,6 @@ class MasterDashboardApp:
         self.var_hide_audio.trace_add("write", self.save_settings)
         self.var_enable_youtube.trace_add("write", self.save_settings)
         self.var_enable_youtube.trace_add("write", lambda n, i, m: self.update_youtube_visibility())
-        self.var_enable_preview.trace_add("write", self.save_settings)
-        self.var_enable_preview.trace_add("write", lambda n, i, m: self.update_preview_visibility())
         self.var_enable_koe.trace_add("write", self.save_settings)
         self.var_enable_koe.trace_add("write", lambda n, i, m: self.apply_koe_state())
         self.var_enable_reels.trace_add("write", self.save_settings)
@@ -708,14 +705,20 @@ class MasterDashboardApp:
 
     def update_strategy_ui(self):
         strategy = self.var_strategy.get()
-        if strategy == "freq":
+        if strategy != "coverage":          # WL-4: a list (or any value it has no radio for) shows the level
             self.freq_frame.pack(side=tk.TOP, fill=tk.X)
             self.coverage_frame.pack_forget()
             self._refresh_band_preview()
         else:
             self.freq_frame.pack_forget()
+            self._show_sentence_target()
             self.coverage_frame.pack(side=tk.TOP, fill=tk.X)
             self.save_settings() # Save on switch
+
+    def _show_sentence_target(self):
+        """The coverage box's number: this language's sentence target as settings.json holds it (COVERAGE-SENT)."""
+        target = settings_manager.sentence_target(getattr(self, "_current_settings", None), self.var_language.get())
+        self.var_sentence_target.set(f"{target} % of sentences")
 
     # --- Density-band selection: slider + live preview (reads the last run's token index) ------
     def _save_band_debounced(self, *args):
@@ -1074,7 +1077,8 @@ class MasterDashboardApp:
                 return bool(store.needs_reconcile(files, **more)
                             or store.get_meta("build_sig") != token_index.build_signature(lang, script=script)
                             or store.get_cached_known(token_index.known_signature(known_file, script)) is None
-                            or store.lengths_missing())     # HOURS-REAL: a store from before, its back-fill
+                            or store.lengths_missing()      # HOURS-REAL: a store from before, its back-fill
+                            or store.sieves_missing())      # PICK-SLOW: likewise
             finally:
                 store.close()
         except Exception:
@@ -1638,10 +1642,12 @@ class MasterDashboardApp:
         # 2. Coverage Entry (Hidden initially)
         self.coverage_frame = ttk.Frame(self.options_container)
         
-        ttk.Label(self.coverage_frame, text="Target Coverage (%):").pack(side=tk.LEFT)
-        ttk.Entry(self.coverage_frame, textvariable=self.var_target_coverage, width=5).pack(side=tk.LEFT, padx=(5, 0))
-        ttk.Label(self.coverage_frame, text="(e.g. 90, 95)").pack(side=tk.LEFT, padx=(5, 0))
-        ToolTip(self.coverage_frame, "Generate a word list to reach this cumulative coverage % across all selected files.")
+        # COVERAGE-SENT (3.0.27): Coverage % counts sentences with no new word; this box shows the language's sentence
+        # target (set in the 3.0 window's Settings), never the retired word target it used to edit
+        ttk.Label(self.coverage_frame, text="Target Coverage:").pack(side=tk.LEFT)
+        ttk.Label(self.coverage_frame, textvariable=self.var_sentence_target).pack(side=tk.LEFT, padx=(5, 0))
+        ToolTip(self.coverage_frame, "Sentences with no new word, in %.\nSet it in Settings (the 3.0 window).")
+        self.var_language.trace_add("write", lambda *_a: self._show_sentence_target())
 
         # Initialize UI state
         self.update_strategy_ui()
@@ -1704,10 +1710,6 @@ class MasterDashboardApp:
                                     add="+")
         self.lbl_journey_state.bind("<Leave>", lambda e: self._light_journey_check(False, on_check=True),
                                     add="+")
-
-        self.btn_preview = ttk.Button(self.journey_row, text="▷", style="Youtube.TButton", width=3,
-                                      command=self.open_youtube_preview)
-        ToolTip(self.btn_preview, "Preview a YouTube video/playlist against your library (quick look, no full re-run).")
 
         # Short hint shown ONLY while the library is empty; Generate is disabled until content is added.
         self.lbl_generate_hint = ttk.Label(view_frame, text="Add content first — tap Import Content above.",
@@ -1974,10 +1976,6 @@ class MasterDashboardApp:
             chk_youtube = ttk.Checkbutton(group_lang, text="Enable YouTube Transcripts", variable=self.var_enable_youtube)
             chk_youtube.pack(anchor=tk.W, pady=(10, 0))
             ToolTip(chk_youtube, "Show a transcript downloader (YouTube and bilibili.tv) in Library Content. Also controls whether it is bundled when you build the app.")
-
-            chk_preview = ttk.Checkbutton(group_lang, text="Enable YouTube Preview", variable=self.var_enable_preview)
-            chk_preview.pack(anchor=tk.W, pady=(4, 0))
-            ToolTip(chk_preview, "Show a 'Preview against library' button next to Generate Journey, and cache a library frequency map on runs so the preview is fast.")
 
         # Reels is SUNSET (2026-09-22): no Settings toggle. The module stays on disk and the rest of
         # its wiring stays dormant (enable_reels false, excluded from every build) — see
@@ -3153,31 +3151,6 @@ class MasterDashboardApp:
         else:
             self.btn_youtube.pack_forget()
 
-    def open_youtube_preview(self):
-        # Orchestration (cache check, analysis run, polling, dialog) lives in the module.
-        try:
-            from modules.youtube_downloader import open_preview
-        except (ImportError, ModuleNotFoundError):
-            return
-        open_preview(self)
-
-    def update_preview_visibility(self):
-        """Shows the Preview button only if enabled in settings AND the module is available."""
-        if not hasattr(self, 'btn_preview') or self.btn_preview is None:
-            return
-        should_show = False
-        if self.var_enable_preview.get():
-            try:
-                import modules.youtube_downloader.preview  # noqa: F401
-                should_show = True
-            except (ImportError, ModuleNotFoundError):
-                should_show = False
-        if should_show:
-            if not self.btn_preview.winfo_ismapped():
-                self.btn_preview.pack(side=tk.LEFT, padx=(5, 0))
-        else:
-            self.btn_preview.pack_forget()
-
     def open_koe_settings(self):
         # Orchestration lives in the module; the core only needs a thin, lazy entry point.
         try:
@@ -3366,9 +3339,6 @@ class MasterDashboardApp:
             self.youtube_risk_acknowledged = settings.get("youtube_risk_acknowledged", False)
             self.update_youtube_visibility()
 
-            self.var_enable_preview.set(settings.get("enable_youtube_preview", False))
-            self.update_preview_visibility()
-
             self.var_enable_koe.set(settings.get("enable_koe", False))
             self.apply_koe_state()
 
@@ -3510,7 +3480,6 @@ class MasterDashboardApp:
             try:
                 import modules.youtube_downloader  # noqa: F401
                 settings["enable_youtube_transcripts"] = self.var_enable_youtube.get()
-                settings["enable_youtube_preview"] = self.var_enable_preview.get()
                 settings["youtube_risk_acknowledged"] = getattr(self, "youtube_risk_acknowledged", False)
             except (ImportError, ModuleNotFoundError):
                 pass
@@ -4425,8 +4394,9 @@ class MasterDashboardApp:
                 print(f"Anki sync: {result.error}")
             return
         if result.added > 0 or result.mode in ("replace", "restore"):
-            if auto:
-                message = f"✓ Anki: +{result.added:,} known word{'s' if result.added != 1 else ''}"
+            if auto and result.moved:           # (how far the count moved, never the rows written)
+                message = (f"✓ Anki: {'+' if result.moved > 0 else '−'}{abs(result.moved):,} known "
+                           f"word{'s' if abs(result.moved) != 1 else ''}")
                 self.status_var.set(message)
                 self.root.after(6000, lambda: self.status_var.get() == message and self.status_var.set("Ready"))
             # The known words changed, so the list is out of date. With "Generate when Anki adds known
@@ -4598,6 +4568,11 @@ class MasterDashboardApp:
             "strategy_by_language": saved.get("strategy_by_language", {}),
             "target_coverage": self.var_target_coverage.get(),
             "target_coverage_by_language": saved.get("target_coverage_by_language", {}),
+            # COVERAGE-SENT (3.0.27): Coverage %'s target counts sentences and the study order picks its words — as
+            # settings.json holds them (no widget here shows them; this window's coverage box is the retired word one)
+            "sentence_target": saved.get("sentence_target"),
+            "sentence_target_by_language": saved.get("sentence_target_by_language", {}),
+            "study_order": saved.get("study_order"), "junban_order": saved.get("junban_order"),
             "target_language": self.var_language.get(),
             "zh_script": self.var_zh_script.get(),
             "ensure_audio_example": self.var_ensure_audio.get(),

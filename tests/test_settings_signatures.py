@@ -39,8 +39,8 @@ LANGUAGES = ("ja", "zh")
 NAME_TABLES = ("names_recurring", "names_kanji", "names_work_terms")
 JAPANESE_ONLY = {"exclude_single": False, "logic.paren_readings": "any", "logic.names_katakana": False,
                  "logic.names_recurring": False, "logic.names_kanji": False, "logic.names_work_terms": False,
-                 "logic.phrases_and_titles": False, "logic.pronoun_bases": False, "logic.phrase_rows": False,
-                 "logic.ignore_names": True}
+                 "logic.phrases_and_titles": False, "logic.pronoun_bases": False, "logic.phrase_rows": False}
+# (logic.ignore_names left it with NAMES-ZH-1: a Chinese run hides Chinese names too — tests/test_names_zh.py.)
 OLD_ZH_ENDS = "。！？!?\n；;……｡"     # 2.3's Chinese sentence ends: …… and ； ended one
 
 
@@ -483,6 +483,23 @@ def test_the_retired_reinforce_setting_never_changes_the_run_signature(library):
         assert {lang: _run_sig(lang) for lang in LANGUAGES} == plain, value
 
 
+def test_the_retired_youtube_preview_switch_never_changes_the_run_signature(library):
+    """`enable_youtube_preview` is retired with the YouTube preview (PREVIEW-RETIRE, 3.0.28): out of every default
+    (the core's and the YouTube module's), so no window writes it back, and still out of the run signature, so a
+    learner who had it on — either value left in settings.json — keeps the same analysis: no re-run, no
+    migration."""
+    assert "enable_youtube_preview" not in settings_manager.DEFAULT_SETTINGS
+    assert "enable_youtube_preview" not in settings_manager._optional_module_defaults()
+    _write({"target_language": "ja"})
+    plain = {lang: _run_sig(lang) for lang in LANGUAGES}
+    for value in (False, True):
+        _write({"target_language": "ja", "enable_youtube_preview": value})
+        assert {lang: _run_sig(lang) for lang in LANGUAGES} == plain, value
+    _write({"target_language": "ja"})          # (a file still holding it keeps it: the save drops nothing from the
+    #                                            file, test_the_dashboards_save_drops_nothing_from_the_file)
+    assert "enable_youtube_preview" not in _dashboard_saved(), "the 2.x dashboard's save no longer adds it"
+
+
 def _dashboard_saved():
     """What the dashboard's save writes — MasterDashboardApp.save_settings itself, on a stand-in for its window — as a
     dict whose KEYS are exactly the dashboard's (its widget values are stand-ins)."""
@@ -513,7 +530,7 @@ def test_W1_the_dashboards_save_keeps_the_hints_seen_and_never_writes_them_when_
 
 VALUE_DICTS = {"bands_ppm", "anki_sync_decks", "anki_sync_fields", "junban_word_fields", "junban_backfill_fields",
                "junban_backfill_note_languages", "placing_rules", "strategy_by_language",
-               "target_coverage_by_language"}
+               "target_coverage_by_language", "sentence_target_by_language", "coverage_moved"}
 
 
 def _paths(settings, prefix=""):
@@ -636,17 +653,25 @@ def test_rarity_or_coverage_reaches_the_run_through_its_args(library):
     their whole effect is the --target-coverage the dashboard passes in coverage mode, and the args are in the
     signature. So in Rarity mode the coverage target (its field hidden there) is no new run; switching to coverage, or
     changing the target in coverage mode, is."""
+    # COVERAGE-SENT (3.0.27): the target counts sentences (`sentence_target`, default 80), with the study order beside
+    # it; the old word target (`target_coverage`) is read by no run's args
     _write({"target_language": "ja"})
     rarity = _run_sig("ja")
-    _write({"target_language": "ja", "target_coverage": 80})
-    assert "--target-coverage=80" not in _argv("ja")
-    assert _run_sig("ja") == rarity, "Rarity mode reads no coverage target"
+    _write({"target_language": "ja", "sentence_target": 70, "study_order": "priority"})
+    assert not any(a.startswith(("--target-coverage", "--coverage-order")) for a in _argv("ja"))
+    assert _run_sig("ja") == rarity, "Rarity mode reads no coverage target and no order"
     _write({"target_language": "ja", "strategy": "coverage"})
-    assert "--target-coverage=90" in _argv("ja")
-    at_90 = _run_sig("ja")
-    assert at_90 != rarity, "switching to coverage is a new analysis"
-    _write({"target_language": "ja", "strategy": "coverage", "target_coverage": 80})
-    assert _run_sig("ja") not in (at_90, rarity), "a new coverage target in coverage mode is a new analysis"
+    assert "--target-coverage=80" in _argv("ja")
+    at_80 = _run_sig("ja")
+    assert at_80 != rarity, "switching to coverage is a new analysis"
+    _write({"target_language": "ja", "strategy": "coverage", "target_coverage": 70})
+    assert _run_sig("ja") == at_80, "the retired word target moves nothing"
+    _write({"target_language": "ja", "strategy": "coverage", "sentence_target": 70})
+    at_70 = _run_sig("ja")
+    assert at_70 not in (at_80, rarity), "a new coverage target in coverage mode is a new analysis"
+    flipped = "priority" if settings_manager.study_order({}) != "priority" else "content"
+    _write({"target_language": "ja", "strategy": "coverage", "sentence_target": 70, "study_order": flipped})
+    assert _run_sig("ja") not in (at_70, at_80, rarity), "the order picks the words under coverage: a new analysis"
 
 
 # === 4. The report's own settings ================================================================================== #
@@ -874,12 +899,18 @@ from app.settings_placement import OWNERS, PLACED, _installed  # noqa: E402  (mo
 
 
 # A setting read only in some state is flipped from that state.
-WHILE = {"target_coverage": {"strategy": "coverage"},     # coverage mode only (Rarity mode reads no target: above)
-         "target_coverage_by_language": {"strategy": "coverage"},
-         "koe_port": {"enable_koe": True}}                 # in the report only while Speech is on
+WHILE = {"sentence_target": {"strategy": "coverage"},     # coverage mode only (Rarity mode reads no target: above)
+         "sentence_target_by_language": {"strategy": "coverage"},
+         # COVERAGE-SENT: the word target is retired — flipped in coverage mode it still moves no run
+         "target_coverage": {"strategy": "coverage"}, "target_coverage_by_language": {"strategy": "coverage"},
+         "study_order": {"strategy": "coverage"},         # it picks the words under Coverage % only (--coverage-order)
+         "koe_port": {"enable_koe": True},                 # in the report only while Speech is on
+         # *Spoken words count double* counts only beside a line of *Sentences from* that selects (a dotted path)
+         "logic.sentence_sources_spoken": {"logic.sentence_sources": {"anime": "more"}}}
 # A valid other value, where "not" or "add one" wouldn't be one.
 FLIPS = {"theme": "Modern Light", "strategy": "coverage", "strategy_by_language": {"ja": "coverage", "zh": "coverage"},
-         "target_coverage_by_language": {"ja": 80, "zh": 80},
+         "target_coverage_by_language": {"ja": 80, "zh": 80}, "sentence_target_by_language": {"ja": 70, "zh": 70},
+         "coverage_moved": {"ja": [90, 62], "zh": [90, 69]},
          "target_language": "zh", "zh_script": "s",
          "source_display": "icon", "word_search_category": "anime", "logic.paren_readings": "any",
          "logic.selection.band": "rare", "logic.selection.bands_ppm": {"very_rare": 3},
@@ -887,7 +918,9 @@ FLIPS = {"theme": "Modern Light", "strategy": "coverage", "strategy_by_language"
          "logic.sentence_boundaries.zh": "。｡！？!?\n；",
          "anki_sync_decks": {"ja": ["日本語::Mining"]}, "anki_sync_fields": {"ja": ["Expression"]},
          "study_order": "priority",
-         "journey_meanings": "yours_en"}       # a value the page offers ("enx" reads as the default, English)
+         "journey_meanings": "yours_en",       # a value the page offers ("enx" reads as the default, English)
+         "logic.sentence_sources": {"anime": "more"},     # a line that selects ({"x": "y"} selects nothing: all Normal)
+         "logic.spoilers": "none"}              # SPOILER-SAFE: a step that filters ("allowedx" reads Allowed)
 
 
 def _flip(path, value):
@@ -928,7 +961,9 @@ def test_every_setting_is_classified_for_the_signatures(library):
     wrong = []
     for path in sorted(keys):
         place = "neither" if path.endswith("._comment") else PLACED[path]
-        start = dict(copy.deepcopy(base), **WHILE.get(path, {}))
+        start = copy.deepcopy(base)
+        for at, value in WHILE.get(path, {}).items():
+            _put(start, at, value)
         _write(start)
         before = {lang: _signatures(lang) for lang in LANGUAGES}
         _write(_with(path, _flip(path, _get(start, path)), start))

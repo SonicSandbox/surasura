@@ -18,7 +18,10 @@ none of them changed.
 
 - `read(kind, language)` -> a `Listing`: the list's words as its lines hold them, in order. The Ignore list also shows
   KnownWord.json's IGNORED entries (Migaku's status: `source="known"`) as written, and, with Ignore names on, the
-  library's names (`source="names"`: read-only — turning Ignore names off counts them again).
+  library's names (`source="names"`: read-only — turning Ignore names off counts them again). A Japanese set phrase's
+  line names it by its key, its lemmas joined (良く遣るた: what the journey and the word card mark, what every run
+  matches): its `Entry.shown` is the spelling the list shows instead (よくやった — the phrase data's, `_phrase_spellings`;
+  KOTOBA-32), on every tab; `word` stays the key.
 - `add(kind, language, words)` -> a `Change`: each word not on the list yet goes on a line of its own at the end (an
   add always writes the list file: KnownWord.json stays the sync's, decision 41).
 - `remove(kind, language, words, source="list")` -> a `Change`: every line naming exactly that word (as the line holds
@@ -83,8 +86,9 @@ FIND_VERB = "word-lists-find"       # app_entry.py's verb for the paste's child
 FIND_TIMEOUT = 120.0                # s a paste's child may take before it is stopped (the arrivals worker's STUCK)
 
 # source: "list" · "known" (KnownWord.json) · "names" · "learning" (the Known tab: Still learning). Mado-LT 4:
-# reading, origin ("anki" · "surasura" · "imported") and created (ms) — the Known tab's; None elsewhere
-Entry = namedtuple("Entry", "word source reading origin created", defaults=(None, None, None))
+# reading, origin ("anki" · "surasura" · "imported") and created (ms) — the Known tab's; None elsewhere. shown: a set
+# phrase's spelling, where `word` is its key (良く遣るた → よくやった); None: the word is shown as it is
+Entry = namedtuple("Entry", "word source reading origin created shown", defaults=(None, None, None, None))
 # where a known word came from, by its entry's `source` (anything else: "imported" — Migaku, Jiten, an Anki deck file)
 ORIGINS = {anki_sync.SOURCE: "anki", anki_sync.MARKED_SOURCE: "surasura", anki_sync.GRADUATED_SOURCE: "surasura"}
 Candidate = namedtuple("Candidate", "word spelling status")   # status: "new" · "listed" · "known" · "left_out"
@@ -94,6 +98,11 @@ Candidate = namedtuple("Candidate", "word spelling status")   # status: "new" ·
 class Listing:
     entries: list = field(default_factory=list)
     error: "str | None" = None      # a plain sentence: the list can't be read whole, so it can't be changed here
+    # The Known tab (KNOWN-COUNT): the sentence rows an "Also read" field synced — no words, so never in `entries`
+    # (shown under the window's ⁂ fold) — and the known-words figure (`anki_sync.known_figure`: its words, never a
+    # sentence; None elsewhere)
+    sentences: list = field(default_factory=list)
+    figure: "int | None" = None
 
 
 @dataclass
@@ -236,9 +245,18 @@ def read(kind, language):
     listing = Listing()
     if kind == KNOWN:
         try:
-            listing.entries = _known_words(language)
+            _data, words = anki_sync._read_known_file(language)
+            entries = _known_words(language, words)
+            figure = anki_sync.known_figure(language, [w for w in words or () if isinstance(w, dict)])
         except anki_sync._KnownFileError as e:
             listing.error = str(e)
+            return listing
+        marked = anki_sync.marked_sentences([w for w in words or () if isinstance(w, dict)])
+        sentence = [anki_sync._norm(e.word) in marked or anki_sync._sentence_key(anki_sync._norm(e.word), language)
+                    for e in entries]
+        listing.entries = _phrase_spellings([e for e, s in zip(entries, sentence) if not s], language)
+        listing.sentences = [e for e, s in zip(entries, sentence) if s]
+        listing.figure = figure.total
         return listing
     path = list_path(kind, language)
     try:
@@ -253,14 +271,44 @@ def read(kind, language):
     if kind == "ignore":
         listing.entries += [Entry(w, "known") for w in _known_ignored(language)]
         listing.entries += [Entry(w, "names") for w in _names(language)]
+    listing.entries = _phrase_spellings(listing.entries, language)
     return listing
 
 
-def _known_words(language):
-    """The Known tab (see the module docstring) -> [Entry]. `anki_sync._KnownFileError` when the file can't be read."""
+def _phrase_spellings(entries, language):
+    """`entries` with a Japanese set phrase's spelling as its `shown` where an entry's word is the phrase's key (its
+    lemmas joined: 良く遣るた, 見るに来る — a row's `Word`, never what a learner reads), from the phrase data
+    (`phrases.load`, once a process); `entries` as they are when it can't be read."""
+    if language != "ja" or not entries:
+        return entries
+    try:
+        from app import phrases
+        found = phrases.load()
+    except Exception:
+        found = None
+    if found is None:
+        return entries
+    out = []
+    for entry in entries:
+        index = found.of_word(entry.word)
+        display = found.entry(index).display if index is not None else ""
+        out.append(entry._replace(shown=display) if display and display != entry.word else entry)
+    return out
+
+
+def sentence_count(sentences):
+    """How many sentences the Known tab's sentence rows hold (`Listing.sentences`, or their tuples): one sentence once,
+    whether a card gave it with its stop or without (`anki_sync.sentence_bare`)."""
+    return len({anki_sync.sentence_bare(anki_sync._norm(e[0])) for e in sentences or ()})
+
+
+def _known_words(language, words=None):
+    """The Known tab (see the module docstring) -> [Entry]. `anki_sync._KnownFileError` when the file can't be read.
+    `words`: the file's entries, already read."""
     from app import practice
     from app.services import word_marks
-    _data, words = anki_sync._read_known_file(language)
+    if words is None:
+        _data, words = anki_sync._read_known_file(language)
     firsts = {}                     # NFKC word -> {"known": (index, entry) first known, "turned": … first turned}
     for i, e in enumerate(words or ()):
         word = str(e.get("dictForm") or "").strip() if isinstance(e, dict) else ""

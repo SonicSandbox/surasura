@@ -15,12 +15,13 @@ from app import path_utils
 DATA_CREDITS = """Data credits — what Surasura ships or is built from
 
 Dictionaries
-• JMdict and JMnedict (JMdict created {jmdict}) — the Electronic Dictionary Research and Development Group (EDRDG), CC BY-SA 4.0: the set phrases, which compounds are phrases or titles, the お / ご words of their own, the words the tokenizer cuts at their grammar (くだらない, いつも), kanji spellings, the one-kanji words the list can offer, and person names (via anki_miner's name lists). Those tables are shared under the same licence.
+• JMdict and JMnedict (JMdict created {jmdict}) — the Electronic Dictionary Research and Development Group (EDRDG), CC BY-SA 4.0: the set phrases, which compounds are phrases or titles, the お / ご words of their own, the words the tokenizer cuts at their grammar (くだらない, いつも), readings (鍛冶 かじ), kanji spellings, the one-kanji words the list can offer, and person names (via anki_miner's name lists). Those tables are shared under the same licence.
 • UniDic, as unidic-lite — the UniDic Consortium, BSD licence; read by MeCab (BSD) through fugashi (MIT): how Japanese is split into words.
 • jieba — MIT licence: how Chinese is split into words.
 • OpenCC 1.4.2 — Carbo Kuo and contributors, Apache License 2.0: Simplified and Traditional Chinese, Traditional in Taiwan's standard characters.
 • CC-CEDICT — MDBG, CC BY-SA 4.0: which of jieba's phrases are words, the numbers and doubled forms Chinese counts as their word, the Traditional spellings read as their Simplified pair, the surnames a name jieba guesses starts with, and the Chinese measure words. Those tables (app/cedict_data.py, and those phrases of app/zh_script_data.py) are shared under the same licence.
 • KANJIDIC2 (EDRDG), with JMdict and CC-CEDICT — CC BY-SA 4.0: the journey's English meanings and each kanji's meanings and readings (app/gloss_ja_data.py, app/gloss_zh_data.py, app/kanji_data.py). Those tables are shared under the same licence.
+• OpenJLPT 0.3.0 — its contributors (from Jonathan Waller's JLPT lists, CC BY, and JMdict / KANJIDIC2), CC BY-SA 4.0: the JLPT levels of words and grammar points on the Stats page, and with JMdict the loanwords Your words offers (app/jlpt_data.py). That table is shared under the same licence. There is no official JLPT list: the levels are the community's.
 • Universal Dependencies Chinese treebanks (GSDSimp, HK, CFL) — CC BY-SA 4.0: which Chinese counts are a number and a measure word (一个 is 一 + 个).
 
 Frequency lists (ranks only)
@@ -33,6 +34,10 @@ Text, counted into statistics only (never a sentence)
 • Japanese and Chinese Wikipedia — Wikipedia contributors, CC BY-SA 4.0.
 • Leipzig Corpora Collection — Universität Leipzig, CC BY 4.0: Japanese news and web text, Chinese news.
 • Tatoeba — CC BY 2.0 FR. KdConv — Zhou et al. (2020), Apache License 2.0. Chinese Wikinews — CC BY 4.0.
+
+Piyo's reviews
+• ts-fsrs — Open Spaced Repetition, MIT licence (its FSRS-7, from fsrs-rs): how Piyo schedules a mistake's next review (app/fsrs7.py, licenses/ts-fsrs-MIT.txt).
+• Fluent — m98, MIT licence: the ideas of Piyo's practice loop, setup and hooks.
 
 The shared パターン data is shared under CC BY-SA 4.0."""
 
@@ -53,7 +58,7 @@ def data_credits():
 # terms' own wording, word for word.
 LOGO_CREDITS = """Logos
 
-• Anki® is a registered trademark of Ankitects Pty Ltd. Surasura is not affiliated with or endorsed by the Anki project: it is SonicSandbox's own work. https://apps.ankiweb.net — Anki's icon (Settings › Connections) and its outline star (the bottom bar's phase strip) are copyright Alex Fraser, AGPL-3.0, used unmodified under its limited alternative licence (app/assets/logos/LICENSE-anki.txt).
+• Anki® is a registered trademark of Ankitects Pty Ltd. Surasura is not affiliated with or endorsed by the Anki project: it is SonicSandbox's own work. https://apps.ankiweb.net — Anki's icon (Settings › Known words) and its outline star (the bottom bar's phase strip) are copyright Alex Fraser, AGPL-3.0, used unmodified under its limited alternative licence (app/assets/logos/LICENSE-anki.txt).
 • Anki Miner icon © 0xzerolight (Zero), GPL-3.0 (app/assets/logos/LICENSE-anki_miner.txt), https://github.com/0xzerolight/anki_miner; its 鉱 is an outline from Shippori Mincho B1 (SIL OFL 1.1).
 • hato, tsubasa and Piyo icons — SonicSandbox, GPL-3.0-or-later.
 • This application uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB."""

@@ -349,6 +349,34 @@ def test_a_sync_reports_what_it_added_and_the_known_count(live, monkeypatch, lan
     auto.close()
 
 
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_count_begun_before_a_syncs_end_never_takes_its_number_back(live, monkeypatch, lang):
+    """The bar's count: a read that began before a sync ended lands after it. The sync's number stands, and the count is
+    read again, so a word marked in between is in it; the old one is never said."""
+    h.seed_library(lang)
+    began, go, seen, real = threading.Event(), threading.Event(), [], anki_sync.count_known
+    old, reads = real(lang), []
+
+    def count(language, path=None):
+        reads.append(1)
+        if len(reads) > 1:
+            return old + 4                              # (three the sync brought, one marked by hand right after)
+        began.set()
+        assert go.wait(10)
+        return old
+    monkeypatch.setattr(anki_sync, "count_known", count)
+    auto, _registry, _c, _l = _make(_settings(lang, anki_auto_generate=False), lang=lang)
+    auto.subscribe(lambda state: seen.append(state.known))
+    auto.known_changed()
+    assert began.wait(5)
+    auto.anki_synced(anki_sync.SyncResult(added=0, total_known=old + 3, before=old), lang)
+    assert (auto.state().known, auto.state().moved) == (old + 3, 3)
+    go.set()
+    assert auto.worker.idle(5)
+    assert seen == [old + 3, old + 4] and len(reads) == 2
+    auto.close()
+
+
 def test_a_syncs_job_stays_live_until_its_end_is_told_so_no_second_sync_starts_in_between(live, monkeypatch):
     # FLAKES (Flake-F4, #610): the sync's thread ended its job, then told its end (`AutoSync.ended`: the bar's *synced*,
     # the result's work queued). In between no sync was live: `_settle` read *syncing* (added 0), and a forced sync (a
@@ -1656,12 +1684,23 @@ def _stand_in_methods():
     """Every test stand-in of the automation service: a class named for it, or a `type(...)` set as `.automation`
     (or handed in as `automation=`) — and the methods each defines itself."""
     import ast
+    import gc
     import glob
+    from tests.flake_lints import as_read
     root = os.path.dirname(os.path.abspath(__file__))
     found = []
     for path in glob.glob(os.path.join(root, "**", "*.py"), recursive=True):
         with open(path, encoding="utf-8") as f:
-            tree = ast.parse(f.read(), path)
+            source = f.read()
+        was = gc.isenabled()
+        gc.disable()            # (a tree has no cycles: a collection while one is built only re-scans what is kept)
+        try:
+            tree = ast.parse(source, path)                    # (every file: one that doesn't parse fails here)
+        finally:
+            if was:
+                gc.enable()
+        if "utomation" not in as_read(source):                # (no stand-in without the word: walked only where it is)
+            continue
         name = os.path.relpath(path, root)
         for node in ast.walk(tree):
             if isinstance(node, ast.ClassDef) and "Automation" in node.name:

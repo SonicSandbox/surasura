@@ -16,8 +16,8 @@ for Current's list — W3.2's tray and Goal sheet feed the same one through `beg
   (`app/services/moves.py`, its own thread: nothing here writes the store): in the list → `move` beside its painted
   neighbour (`placement`); the Soon well → `move(…, "soon")` (after the Soon line); the Goal well → Goal's end
   (`end=True`, read by the writer when it saves); the Finished well or the Finished tab → `set_tier(…, "graduated")`,
-  the toast *X finished · its cards stay put* with *Keep* / *Leave its new cards out of your order* (live: the store's
-  `finish`). A split's first part and hato's mix leave the Finished well unlit (its tip says why) and ⋯ leaves Finished
+  the toast *✓ X finished* with *⏸ Leave its cards out* (FRICTION-WINDOW L5: no button, and no cards line, for a
+  title with no cards; live: the store's `finish`). A split's first part and hato's mix leave the Finished well unlit (its tip says why) and ⋯ leaves Finished
   out. **The numbers at the drop** come from the writer's `Numbers.after_move`, before its first write, through the
   reader.
 - **Undo**: every move toast's *Undo*, and Ctrl+Z (the newest change, as the writer reaches it); *Can't undo — that
@@ -176,18 +176,18 @@ def finishes(row):
     return not is_mix(row)
 
 
-def show_finished(row, ep):
+def show_finished(row, ep, waiting=None):
     """LM11b G5 (GW-2 ⭐ A): marking `ep` leaves no episode of its show in a group unwatched while another show of the
     group still waits -> (the show's name, its episodes' ids in the group), else None. Never hato's mix; a run's last
     Done is the row's own finish (a group of one show is a run: the store's rule); episodes with no show to name (a
     first screen's cache from before) are offered nothing. Watched reads `view_rows.to_finish`'s files (L6.3, H-6): a
     book's waiting audiobook item never holds its show back, nor stands for another show still waiting; it goes with
-    its show's ids."""
+    its show's ids. `waiting`: the work ids with text still to watch after all the marks in this press."""
     if not row.group or not finishes(row) or ep.work_id is None or not ep.show:
         return None
-    text = view_rows.to_finish(row.episodes)
-    if any(not e.watched and e.id != ep.id for e in text if e.work_id == ep.work_id) or \
-            not any(not e.watched for e in text if e.work_id != ep.work_id):
+    if waiting is None:
+        waiting = {e.work_id for e in view_rows.to_finish(row.episodes) if not e.watched and e.id != ep.id}
+    if not waiting or ep.work_id in waiting:
         return None
     return ep.show, [e.id for e in row.episodes if e.work_id == ep.work_id]
 
@@ -228,8 +228,11 @@ def when_done(view, row, now=None, pending=False):
     eps = view_rows.to_finish(row.episodes)
     if not eps:
         return ("offer",)                            # an audiobook alone (H-7): nothing to finish it by
-    rows_ = [r for r in (view.rows if view is not None else ())
-             if getattr(r, "group", False) or not view_rows.heard_only(r.episodes)]
+    # Done runs on the GUI thread. Only this title's other rows can hold a part: check that before reading
+    # any episodes (heard_only reads a whole row). A group can hold this title under another show's work id.
+    rows_ = [r for r in (view.rows if view is not None else ()) if r.key != row.key
+             and (r.work_id == row.work_id or row.work_id in (getattr(r, "works", None) or ()))
+             and (getattr(r, "group", False) or not view_rows.heard_only(r.episodes))]
     first = split_first(rows_, row)
     if view is None or view.cached or row.work_id is None:
         return None if first else ("offer",)
@@ -245,8 +248,7 @@ def when_done(view, row, now=None, pending=False):
         return ("join", [target.piece_id] + mine, True, ids_of(row) + ids_of(target),
                 _range(target.media, [e.number for e in target.episodes], len(target.episodes)))
     tiles = [w for w in (getattr(view.goal, "works", None) or ()) if w.work_id == row.work_id]
-    if any(r.key != row.key and (r.work_id == row.work_id or row.work_id in (getattr(r, "works", None) or ()))
-           for r in rows_) or any(w.group for w in tiles):
+    if rows_ or any(w.group for w in tiles):
         return None                                  # an earlier part of it waits in Current, or in a group
     goal = [p for w in tiles for p in w.pieces if not p.heard]
     if goal:
@@ -1127,6 +1129,15 @@ class Ticket:
         self.reword = None                           # Kura-EO: change -> its toast's words where it landed, or None
 
 
+def added_text(win, n, name=None, count=1):
+    """FRICTION-WINDOW L3: an add's toast — *counted in a moment* while the automatic Generate is on (D29, as the
+    journey dot last read it: the keeper counts it by itself, in seconds), else *analysed on the next Generate*."""
+    by_itself = bool(getattr(win, "_d29", False))
+    if name is None or count > 1:
+        return (strings.DRAG_ADDED_N if by_itself else strings.DRAG_ADDED_N_LATER).format(count=count, n=n)
+    return (strings.DRAG_ADDED if by_itself else strings.DRAG_ADDED_LATER).format(name=name, n=n)
+
+
 def _soon_ticket(ticket, title):
     """(Kura-SO; train 44's keeper, note 3) A *Soon* toast's "#n" is wrong once the store put the row in its show's
     episode order instead (`Change.show_order`): saved there, the toast says so. -> the ticket."""
@@ -1143,6 +1154,14 @@ def mines_why(lines, place):
     return causes.Cause(strings.WHY_MINES, None, "cards")
 
 
+def finish_words(how, many=False):
+    """The finish toast's words (a template with `{title}`), FRICTION-WINDOW L5: *✓ {title} finished*; with *Leave them
+    out* (`how` "out") it says its new cards are out. `how` None (no cards): never a cards line."""
+    if how == "out":
+        return strings.PICKS_FINISHED_OUT if many else strings.FINISHED_OUT
+    return strings.PICKS_FINISHED if many else strings.DRAG_FINISHED
+
+
 def done_why(kind):
     """L6.3's cause (help cards §5.2): what the last Done did more than the press said — a fixed rule, no time."""
     from app.services import causes
@@ -1152,6 +1171,18 @@ def done_why(kind):
 def _tell(ticket, event):
     if ticket.told is not None:
         ticket.told(event)
+
+
+def _tray_undo(win, change, how):
+    """HIER-P1: New arrivals told of the undo of `change` — "asked" (Ctrl+Z naming it), "landed" or "refused"
+    (`ArrivalsTray.undo_moved`: a tray move's rows back at the Undo's press, the store's view following)."""
+    tray = getattr(win, "arrivals_tray", None)
+    if change is None or tray is None or not hasattr(tray, "undo_moved"):
+        return
+    try:
+        tray.undo_moved(change, how)
+    except Exception as e:                           # (the store's next view puts them back all the same)
+        print(f"Window drag: New arrivals weren't told of an undo: {e!r}")
 
 
 def _sources_stopped(win, change, undone=False, language=None):
@@ -2229,13 +2260,11 @@ class DragController(QObject):
             return
         base = self.base()
         if name == "soon":
-            slot, files, after_id = soon_slot(base.rows, next((i for i, r in enumerate(base.rows) if r.key == d.key),
+            slot, _files, after_id = soon_slot(base.rows, next((i for i, r in enumerate(base.rows) if r.key == d.key),
                                                               None))
             new_keys = order_after([r.key for r in base.rows], d.key, slot)
             new = reordered(base, new_keys, {d.key: "soon"})
-            place = new_keys.index(d.key)
-            text = strings.DRAG_SOON.format(title=d.title, n=place + 1, files=files) if files else \
-                strings.DRAG_SOON_NO_COUNT.format(title=d.title, n=place + 1)
+            text = strings.DRAG_SOON.format(title=d.title)          # FRICTION-WINDOW L11: the learner's words
             ticket = _soon_ticket(Ticket(text, keys=(d.key,), ids=d.ids), d.title)
             self._end(d)
             self.held = None
@@ -2256,7 +2285,7 @@ class DragController(QObject):
         if name == "soon":
             base = self.base()
             after_id = soon_slot(base.rows, None)[2] if base is not None else None    # after a show the line cuts
-            ticket = _soon_ticket(Ticket(strings.DRAG_SOON_NO_COUNT.format(title=d.title, n=1), keys, d.ids), d.title)
+            ticket = _soon_ticket(Ticket(strings.DRAG_SOON.format(title=d.title), keys, d.ids), d.title)
             self._give(ticket, lambda t: self.writer.move(d.ids, "soon", after_id=after_id, label=t))
         elif name == "goal":
             ticket = Ticket(strings.DRAG_GOAL.format(title=d.title), keys, d.ids)
@@ -2264,18 +2293,15 @@ class DragController(QObject):
         else:
             self._finish(d.title, d.ids, keys)
 
-    def _finish(self, title, ids, keys=(), many=False, text=None, why=None):
+    def _finish(self, title, ids, keys=(), many=False, done=False):
         """To Finished: `set_tier(…, "graduated")`, and its toast's choice (D14) as Settings' *When you finish
-        something* says (`finish_choice`). `text`: the toast's words (a template with `{title}`; L6.3's for a finish by
-        itself). finish-pending: the drop and *Leave its new cards out* each a press until the host's re-order for it
-        lands (Anki moves in the host's next job, as for a watched mark — Haya-FN; the Generate runs after: the bar's
-        arc — the row has left this list)."""
-        how = self.finish_how()
-        template = text or (strings.PICKS_FINISHED if many else strings.DRAG_FINISHED)
-        if how == "out":
-            template = strings.FINISHED_OUT.get(template, template)
-        ticket = Ticket(template.format(title=title), keys, ids)
-        ticket.why = why
+        something* says (`finish_choice`). `done`: L6.3's finish by itself (its toast's *Why?*, saying what the toast
+        says: UXDEBT-WINDOW row 4). finish-pending: the drop and *Leave its cards out* each a press until the host's
+        re-order for it lands (Anki moves in the host's next job, as for a watched mark — Haya-FN; the Generate runs
+        after: the bar's arc — the row has left this list)."""
+        how = self.finish_how() if self.has_cards(ids) else None
+        ticket = Ticket(finish_words(how, many).format(title=title), keys, ids)
+        ticket.why = done_why({"out": "finish_out", None: "finish_bare"}.get(how, "finish")) if done else None
         if self._give(ticket, lambda t: self.writer.set_tier(list(ids), FINISHED, label=t), toast=False,
                       anki=on_bar) is None:
             return None
@@ -2284,32 +2310,38 @@ class DragController(QObject):
         self.finish_choice(ticket, ids, title, keys, many=many, how=how)
         return ticket
 
+    def has_cards(self, ids):
+        """FRICTION-WINDOW L5: any of `ids` with a card in Anki or being mined (the reader's `has_cards`); no reader
+        that says: True (the cards' choice, as before)."""
+        ask = getattr(self.reader, "has_cards", None)
+        return True if ask is None else ask(ids)
+
     def finish_how(self):
-        """Settings' *When you finish something* now (`settings_manager.finish_cards`): "ask", "keep" or "out"."""
+        """Settings' *When you finish something* now (`settings_manager.finish_cards`): "keep" or "out"."""
         services = getattr(self.win, "services", None)
         return settings_manager.finish_cards(services.settings.get() if services is not None else None)
 
     def finish_choice(self, ticket, ids, title, keys=(), many=False, how=None, anki=True):
         """The finish toast for `ticket`, the drop to Finished (D14), as *When you finish something* says (`how`, read
-        when the drop was made): "ask" — *Keep* or *Leave its new cards out of your order*, each written as
-        `set_finished` (live, never greyed); "keep" — no question; "out" — its new cards left out with the drop, linked
-        to it (`follows`: the toast's one Undo takes both back). `anki`: the choice's Anki half a press on the bar
-        (the arrivals' own finish has none)."""
-        def choose(keep, toast=None, rides=False):
+        when the drop was made; FRICTION-WINDOW L5, 54 b): "keep" — its cards kept, and one button, *⏸ Leave its cards
+        out*, written as `set_finished` (live, never greyed); "out" — its new cards left out with the drop, linked to
+        it (`follows`: the toast's one Undo takes both back); None — a title with no cards: the toast alone, nothing
+        asked or written of cards. `anki`: the choice's Anki half a press on the bar (the arrivals' own finish has
+        none)."""
+        def leave_out(toast=True, rides=False):
             choice = Ticket((strings.PICKS_TAKEN_OUT if many else strings.DRAG_TAKEN_OUT).format(title=title), keys,
                             ids)
             choice.follows = ticket
             choice.rides = rides
-            self._give(choice, lambda t: self._set_finished(list(ids), keep, t, ticket),
-                       toast=not keep if toast is None else toast, anki=None if keep or not anki else on_bar)
-        how = how or self.finish_how()
-        if how == "ask":
-            self._toast(ticket, buttons=[(strings.DRAG_KEEP, strings.DRAG_KEEP_TIP, lambda: choose(True)),
-                                         (strings.DRAG_TAKE_OUT, strings.DRAG_TAKE_OUT_TIP, lambda: choose(False))])
+            self._give(choice, lambda t: self._set_finished(list(ids), False, t, ticket), toast=toast,
+                       anki=on_bar if anki else None)
+        if how == "keep":
+            self._toast(ticket, buttons=[(strings.PICKS_TAKE_OUT if many else strings.DRAG_TAKE_OUT,
+                                          strings.DRAG_TAKE_OUT_TIP, leave_out)])
             return
         self._toast(ticket)                          # the drop's toast: its Undo takes the choice back too (AD-6)
         if how == "out":                             # one finish to the learner: Ctrl+Z takes both back too (`undo`)
-            choose(False, toast=False, rides=True)
+            leave_out(toast=False, rides=True)
 
     def _set_finished(self, ids, keep, label, follows):
         """The Finished toast's choice, linked to the drop's change (`follows=`: the drop's Undo then undoes both). Chosen
@@ -2537,6 +2569,7 @@ class DragController(QObject):
                 self._marks_ahead(label, back, ticket.keys[0] if ticket.keys else None)
             self._undo_pressed()
             if self._undo_to_writer(ticket.change, label=label) is None:
+                _tray_undo(self.win, ticket.change, "refused")
                 if anki is not None:
                     self._anki_landed(anki)
                 elif label is not None:
@@ -2579,8 +2612,11 @@ class DragController(QObject):
             if marks:                                # a8: a Done's undo, the next the writer takes: its stones now
                 self._mark_undos.append(label)
                 self._marks_ahead(label, {i: not on for i, on in marks.items()}, key)
-            if self._undo_to_writer(change, label=label) is None and marks:
-                self._marks_landed(label, empty=True)
+            _tray_undo(self.win, change, "asked")    # HIER-P1: a tray move's rows back at the press
+            if self._undo_to_writer(change, label=label) is None:
+                _tray_undo(self.win, change, "refused")
+                if marks:
+                    self._marks_landed(label, empty=True)
             self._let_go()
 
     def _saved(self, change, label):
@@ -2610,6 +2646,7 @@ class DragController(QObject):
                         if m[1] is label:
                             m[1] = undo
                 if self._undo_to_writer(change, label=undo) is None:
+                    _tray_undo(self.win, change, "refused")     # HIER-P1: its rows leave again
                     if back is not None:
                         self._anki_landed(back)
                     elif undo is not None:
@@ -2627,6 +2664,7 @@ class DragController(QObject):
         _words_heard(self.win, change)
 
     def _undone(self, change, label):
+        _tray_undo(self.win, change, "landed")       # HIER-P1
         _skips_moved(self.win, change, undone=True)
         _sources_stopped(self.win, change, undone=True, language=getattr(self.writer, "language", None))
         _trash_moved(self.win, change)
@@ -3014,9 +3052,7 @@ class DragController(QObject):
             self._fresh_asking[row.key] = ticket
             if hint is not None:
                 self._seen(hint)
-            self._toast(ticket, buttons=[(strings.DONE_KEEP, strings.DONE_KEEP_TIP,
-                                          lambda: self.win.open_setting("keep_watched")),
-                                         (strings.DONE_OK, strings.DONE_OK_TIP, lambda: None)] if hint else ())
+            self._toast(ticket, buttons=[(strings.DONE_KEEP, strings.DONE_KEEP_TIP, self.keep_studying)] if hint else ())
             return
         verdict = None if left else when_done(view, row, pending=bool(self.tickets))   # L6.3: the one rule
         if verdict is not None and verdict[0] != "offer":
@@ -3033,16 +3069,15 @@ class DragController(QObject):
             buttons = [(strings.DONE_MOVE_FINISHED, strings.DONE_MOVE_FINISHED_TIP, lambda: self.to_finished(row))]
             if hint is not None:                     # (W-1's own way to keep them: the hint's button rides along)
                 self._seen(hint)
-                buttons.append((strings.DONE_KEEP, strings.DONE_KEEP_TIP,
-                                lambda: self.win.open_setting("keep_watched")))
+                buttons.append((strings.DONE_KEEP, strings.DONE_KEEP_TIP, self.keep_studying))
             self._ask_again(view, row, verdict)
             self._toast(ticket, buttons=buttons)
             return
         shown = None
         if getattr(row, "group", False):             # LM11b G5: one show of a group all watched, the rest not yet —
+            waiting = {e.work_id for e in left}      # same files left after every mark, read once for the group
             for ep in reversed(eps):                 # asked as each show's last mark (the others marked before it)
-                shown = show_finished(row._replace(episodes=tuple(
-                    e._replace(watched=True) if e.id in marked and e.id != ep.id else e for e in row.episodes)), ep)
+                shown = show_finished(row, ep, waiting)
                 if shown is not None:
                     break
         if shown is not None:
@@ -3061,11 +3096,24 @@ class DragController(QObject):
             if self._give(ticket, mark, toast=False, marks=on) is None:
                 return
             self._seen(hint)
-            self._toast(ticket, buttons=[(strings.DONE_KEEP, strings.DONE_KEEP_TIP,
-                                          lambda: self.win.open_setting("keep_watched")),
-                                         (strings.DONE_OK, strings.DONE_OK_TIP, lambda: None)])
+            self._toast(ticket, buttons=[(strings.DONE_KEEP, strings.DONE_KEEP_TIP, self.keep_studying)])
             return
         self._give(Ticket(text, (row.key,), tuple(ids)), mark, marks=on)
+
+    def keep_studying(self):
+        """W-1's *Keep studying them* (UXDEBT-WINDOW 11): the library's *Keep studying watched episodes* on at once —
+        Settings' toggle's one command (`Writer.set_options`) — with a toast whose Undo turns it off again (the option
+        has no store Change to undo). Refused (read-only): the store's reason in the bar, nothing said done."""
+        def put(on):
+            try:
+                seq = self.writer.set_options(keep_watched=on)
+            except (ValueError, TypeError):
+                seq = None
+            if seq is None and self.refused() is None:
+                self.say(strings.MOVE_NOT_SAVED)
+            return seq is not None
+        if put(True):
+            self.win.toasts.show(strings.DONE_KEPT, undo=lambda: put(False))
 
     # --- W-1: a hint shown once per library (settings.json's `hints_seen`: hint ids, each with the library's id) -- #
     # (help cards WP6: read and written through the window's one helper, `app/qt/hints.py` — the store's id, the
@@ -3107,23 +3155,22 @@ class DragController(QObject):
         self._hints().last = self._hints().clock()   # (a hint shown: the next one waits its minute)
     # --- end W-1
 
-    def to_finished(self, row, text=None):
-        """*Move to Finished* (the finish toast, ⋯): the row leaves Current at once; the Finished toast (`text`: L6.3's
-        own words for a finish by itself, a template with `{title}`)."""
+    def to_finished(self, row, done=False):
+        """*Move to Finished* (the finish toast, ⋯): the row leaves Current at once; the Finished toast (`done`: L6.3's
+        finish by itself, its *Why?*)."""
         if self.refused() is not None:
             return
         base = self.base()
         if base is not None and any(r.key == row.key for r in base.rows):
             self._ahead(without(base, row.key, FINISHED), gone=(row.key, FINISHED))
-        self._finish(row.title, ids_of(row), (row.key,), text=text,
-                     why=done_why("finish") if text == strings.DONE_FINISHED else None)
+        self._finish(row.title, ids_of(row), (row.key,), done=done)
 
     def _by_itself(self, row, verdict):
         """L6.3: what Surasura does by itself once every file of `row` is watched (`when_done`'s "finish" or "join"),
         through the paths a hand would take — the Finish path (D14's *Keep* / *Leave out*, its Anki half after its
         Generate) or the store's join (one command). Its toast's Undo takes back that move; the ✓ stays."""
         if verdict[0] == "finish":
-            self.to_finished(row, text=strings.DONE_FINISHED)        # (a template: `_finish` formats it)
+            self.to_finished(row, done=True)
             return
         _kind, pieces, ahead, ids, line = verdict
         text = (strings.DONE_JOINED if ahead else strings.DONE_CAME_UP).format(line=line)   # ahead: a Current part
@@ -3330,7 +3377,8 @@ class DragController(QObject):
                                                           exact=True))
 
     def menu_entries(self, row):
-        """⋯'s entries for a row, in order: [(name, label, tip, enabled)]. *Up next* not for Up Next itself; *Finished*
+        """⋯'s entries for a row, in order: [(name, label, tip, enabled)]. *Up next* not for Up Next itself, *Soon* not
+        for a Soon row, *See it in your journey* not while the header has none; *Finished*
         not for a split's first part or hato's mix; the moves disabled, with the store's reason, while it can't be
         written (E4)."""
         view = self.page.view_model
@@ -3341,9 +3389,14 @@ class DragController(QObject):
             raw = self.writer.reason() or ""
             reason = strings.MENU_REFUSED_TIP.format(reason=strings.READ_ONLY_REASONS.get(raw) or raw)
         out = []
+        door = getattr(getattr(self.win, "duties", None), "journey_button", None)   # the header's *Journey ↗*
         for name in ("up-next", "soon", "goal", "finished", "journey"):
             if name == "up-next" and rows_ and rows_[0].key == row.key:
                 continue
+            if name == "soon" and row.tier == "soon" and getattr(row, "soon_from", None) is None:
+                continue                                 # UXDEBT-WINDOW 5: never a move to where it is (the picks' rule)
+            if name == "journey" and door is not None and not door.isEnabled():
+                continue                                 # UXDEBT-WINDOW 8: no journey on disk, no door to it (its flag)
             if name == "finished" and (not finishes(row) or split_first(rows_, row)):
                 continue
             label, tip = strings.MENU_ITEMS[name]
@@ -3391,12 +3444,10 @@ class DragController(QObject):
             return
         src = next(i for i, r in enumerate(base.rows) if r.key == row.key)
         if name == "soon":
-            slot, files, after_id = soon_slot(base.rows, src)
+            slot, _files, after_id = soon_slot(base.rows, src)
             keys = order_after([r.key for r in base.rows], row.key, slot)
             self._ahead(reordered(base, keys, {row.key: "soon"}))
-            place = keys.index(row.key)
-            text = strings.DRAG_SOON.format(title=row.title, n=place + 1, files=files) if files else \
-                strings.DRAG_SOON_NO_COUNT.format(title=row.title, n=place + 1)
+            text = strings.DRAG_SOON.format(title=row.title)        # FRICTION-WINDOW L11
             self._give(_soon_ticket(Ticket(text, (row.key,), ids), row.title),
                        lambda t: self.writer.move(ids, "soon", after_id=after_id, label=t))
             return
@@ -3440,8 +3491,7 @@ class DragController(QObject):
             if self._closed or self.refused() is not None:
                 return                                   # (a language switch or E4 while it was listed)
             name = os.path.basename(paths[0])
-            text = strings.DRAG_ADDED.format(name=name, n=slot + 1) if len(paths) == 1 else \
-                strings.DRAG_ADDED_N.format(count=len(paths), n=slot + 1)
+            text = added_text(self.win, slot + 1, name, len(paths))
             self._give(Ticket(text), lambda t: self.writer.insert_at(paths, tier, before_id=before_id,
                                                                      after_id=after_id, near=near, label=t))
         from app.qt import add_menu

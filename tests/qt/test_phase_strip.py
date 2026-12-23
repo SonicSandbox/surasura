@@ -222,7 +222,7 @@ def test_the_hover_names_the_circle_each_job_under_way_and_the_last_that_ended(s
     gen.progress("Reading your files", 3, 12)
     strip.set_jobs(registry.snapshot())
     text = strip.hover_text(P.SURASURA)
-    at = time.strftime(strings.PHASE_TIME, time.localtime(old.view().ended_at))
+    at = time.strftime("%H:%M", time.localtime(old.view().ended_at))
     assert "<b>Surasura</b>" in text and strings.PHASE_ABOUT[P.SURASURA] in text
     assert ("Generating · Reading your files 3 / 12" in text
             and strings.PHASE_DONE.format(what="Generating", time=at) in text)
@@ -480,7 +480,7 @@ def test_a3_the_hover_is_name_and_what_it_does_then_now_then_the_last_run_named_
     strip.set_jobs(registry.snapshot())
     strip.set_opens({P.SURASURA})
     text = strip.hover_text(P.SURASURA)
-    at = time.strftime(strings.PHASE_TIME, time.localtime(old.view().ended_at))
+    at = time.strftime("%H:%M", time.localtime(old.view().ended_at))
     parts = text.split("<br>")
     assert "<b>Surasura</b>" in parts[0] and strings.PHASE_ABOUT[P.SURASURA] in parts[0]   # one line: name · what
     assert strings.PHASE_IDLE in parts[1]                               # nothing now, said once
@@ -497,7 +497,7 @@ def test_a3_the_hover_is_name_and_what_it_does_then_now_then_the_last_run_named_
     assert "Generating · Reading your files 3 / 12" in text and strings.PHASE_IDLE not in text
     gen.finish(ok=False, message="the analyzer stopped")
     strip.set_jobs(registry.snapshot())
-    at = time.strftime(strings.PHASE_TIME, time.localtime(gen.view().ended_at))
+    at = time.strftime("%H:%M", time.localtime(gen.view().ended_at))
     assert strings.PHASE_FAILED.format(what="Generating", time=at, why="the analyzer stopped") in \
         strip.hover_text(P.SURASURA)
 
@@ -649,15 +649,16 @@ def test_a3_in_the_window_the_reorder_and_connect_marks_are_gone_and_each_circle
     win.open_setting = lambda target: opened.append(target) or True
     for c in P.CIRCLES:
         win.phase.asked.emit(c, "settings")                            # Mado-PZ: the right-click's *Settings*
-    assert opened == ["library_folders", "level", "connect_enabled", "junban", "known"]
+    assert opened == ["library_folders", "level", "connect_enabled", "enable_junban", "know"]
 
 
 def test_a3_each_circles_settings_target_is_a_place_the_settings_page_knows():
     from app.qt import settings_catalog
     for circle, target in phase_strip.SETTINGS.items():
         assert settings_catalog.locate(target) is not None, (circle, target)
-    assert settings_catalog.locate(phase_strip.SETTINGS[P.JUNBAN]) == ("junban", None)
-    assert settings_catalog.locate(phase_strip.SETTINGS[P.ANKI]) == ("known", None)
+    # S2: 順's switch is a row of Tools' (until the Tools screen); Anki's circle opens the Known words chapter
+    assert settings_catalog.locate(phase_strip.SETTINGS[P.JUNBAN]) == ("tools", "enable_junban")
+    assert settings_catalog.locate(phase_strip.SETTINGS[P.ANKI]) == ("know", None)
 
 
 def test_a3_settings_from_the_menu_really_opens_the_settings_tab_on_that_circles_section(world):
@@ -665,7 +666,7 @@ def test_a3_settings_from_the_menu_really_opens_the_settings_tab_on_that_circles
     win.phase.asked.emit(P.ANKI, "settings")
     assert win.current_tab() == "settings"
     page = win.settings_page
-    assert wait_until(lambda: "known" in page.slabs and page.slabs["known"].isVisible())
+    assert wait_until(lambda: "know" in page.slabs and page.slabs["know"].isVisible())
 
 
 def test_a3_without_junban_its_circle_has_no_settings_to_open(qapp, tmp_path, monkeypatch):

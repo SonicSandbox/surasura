@@ -88,8 +88,8 @@ from modules.junban import (connect, first_touch_gui, match, pairs, reposition, 
 # have to survive wherever the user ends up looking at them.
 #
 # `reading` was 📖, which was wrong twice over: it is an emoji, and in the report 📖 is the *epub
-# source* icon, not the reading marker. The report uses 文 (`web_app.html:321`), so this now matches
-# what the user already reads there.
+# source* icon, not the reading marker. The journey page uses 文 (`templates/journey/page.html`'s `marksHtml`), so
+# this now matches what the user already reads there.
 #
 # `lopsided` carries U+FE0E (variation selector-15) to force the text presentation of ⚖, which
 # several platforms otherwise draw from the colour font.

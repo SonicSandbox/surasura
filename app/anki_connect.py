@@ -101,6 +101,7 @@ READ_ACTIONS = frozenset({
     "guiReviewActive", "getActiveProfile", "getProfiles",
     "guiCurrentCard",                       # OPEN 40: the card under review, for the one review check's idle rule
     "modelTemplates",                       # Piyo's translations: which field a card's front shows (card_translations)
+    "getReviewsOfCards",                    # KNOWN-AGAIN: a swapped card's answers since its swap (Anki's review log)
     "getDecks",                             # Michi-DK: which deck each of Connect's cards is in (connect/decks.py)
     "reloadCollection", "guiDeckBrowser",
     "guiBrowse", "guiSelectCard",           # 順's *Try it* / *Show them in Anki*: Anki's browser opened (sorted by
@@ -625,15 +626,15 @@ def _chunks(items, size):
         yield items[start:start + size]
 
 
-def _info(action, url, ids, chunk):
+def _info(action, url, ids, chunk, timeout=30):
     """Shared body of cards_info/notes_info: chunk, request, keep the dicts, preserve order."""
     ids = _int_ids(ids)                 # nothing here may raise past AnkiError
     if not ids:
         return []                       # no ids means no request at all
     out = []
     for batch in _chunks(ids, chunk):
-        result = invoke(action, url, cards=batch) if action == "cardsInfo" \
-            else invoke(action, url, notes=batch)
+        result = invoke(action, url, timeout=timeout, cards=batch) if action == "cardsInfo" \
+            else invoke(action, url, timeout=timeout, notes=batch)
         if not isinstance(result, list):
             raise AnkiError(f"'{action}' did not return a list.", kind="protocol")
         # AnkiConnect returns an empty dict for an id that no longer exists; dropping those here
@@ -648,6 +649,13 @@ def cards_info(url, ids, chunk=250):
     return _info("cardsInfo", url, ids, chunk)
 
 
-def notes_info(url, ids, chunk=250):
+def notes_info(url, ids, chunk=250, timeout=30):
     """`modelName` and `fields` (`{name: {"value", "order"}}`) per note. Chunked like `cards_info`."""
-    return _info("notesInfo", url, ids, chunk)
+    return _info("notesInfo", url, ids, chunk, timeout)
+
+
+def gui_browse(url, note_id):
+    """Anki's own browser on one note (`nid:<id>`; the Settings revamp's 🃏 *In Anki*, S8). Opens a window and changes
+    no card or note (`READ_ACTIONS`); raises `AnkiError` when Anki can't be reached. The module's `browse` (順's
+    sorted *Try it*) stays the module's."""
+    return invoke("guiBrowse", url, timeout=5, query=f"nid:{int(note_id)}")

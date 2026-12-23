@@ -7,6 +7,7 @@ import os
 import glob
 import shutil
 import threading
+import tempfile
 import textwrap
 import time
 import locale
@@ -166,13 +167,13 @@ def _shard_count(free_mb, cpus, idle=None):
 STRESS_DIR = "stress"
 
 
-def _read_times(project_root):
+def _read_times(project_root, names=(TRACKED_TIMES, TIMES)):
     """{file: seconds}: the tracked times, then this copy's own over them (a file in both: this copy's). An entry that
     isn't a finite number of seconds is left out alone (that file packs by size), never the whole file."""
     import json
     import math
     times = {}
-    for name in (TRACKED_TIMES, TIMES):
+    for name in names:
         try:
             with open(os.path.join(project_root, name), encoding="utf-8") as f:
                 part = json.load(f)
@@ -184,10 +185,10 @@ def _read_times(project_root):
     return times
 
 
-def _shards(project_root, files, count):
+def _shards(project_root, files, count, times=None):
     """`files` packed into `count` shards by their recorded times (longest first, each into the lightest shard), each
-    shard's files in path order. A file with no record weighs its size (~1 s per 10 KB)."""
-    times = _read_times(project_root)
+    shard's files in path order. A file with no record weighs its size (~1 s per 10 KB). `times`: these instead."""
+    times = _read_times(project_root) if times is None else times
 
     def weight(path):
         if path in times:
@@ -205,17 +206,18 @@ def _shards(project_root, files, count):
     return [sorted(shard) for shard in shards if shard]
 
 
-def _save_times(project_root, parts):
-    """Merge each shard's file times into debug/test_times.json (written whole, then moved in)."""
+def _save_times(project_root, parts, name=TIMES, times=None):
+    """Merge each shard's file times into debug/test_times.json (written whole, then moved in); the guards' into
+    theirs (`name`, over `times`)."""
     import json
-    times = _read_times(project_root)
+    times = _read_times(project_root) if times is None else dict(times)
     for part in parts:
         try:
             with open(part, encoding="utf-8") as f:
                 times.update({k: round(float(v), 3) for k, v in json.load(f).items()})
         except (OSError, ValueError, TypeError, AttributeError):
             continue
-    path = os.path.join(project_root, TIMES)
+    path = os.path.join(project_root, name)
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path + ".tmp", "w", encoding="utf-8") as f:
@@ -258,6 +260,19 @@ def save_times(project_root):
     print(f"--save-times: {TRACKED_TIMES} holds {len(kept)} files' times ({sum(kept.values()) / 60:.0f} min); "
           f"{len(core) - len(kept)} core file(s) without one pack by size; {len(set(times) - set(kept))} name(s) "
           f"left out (not a tracked core test file).")
+    if os.path.isfile(os.path.join(project_root, GUARD_TIMES)):        # the guard set's too (`_guard_groups`)
+        files = {n.split("::", 1)[0] for n in GUARDS}
+        guards = {f: round(s, 1) for f, s in _read_guard_times(project_root).items() if f in files}
+        path = os.path.join(project_root, TRACKED_GUARD_TIMES)
+        try:
+            with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+                json.dump(guards, f, indent=0, sort_keys=True)
+                f.write("\n")
+            os.replace(path + ".tmp", path)
+        except OSError as e:
+            print(f"--save-times: {TRACKED_GUARD_TIMES} could not be written ({e}): the old one stays.")
+            return 2
+        print(f"--save-times: {TRACKED_GUARD_TIMES} holds {len(guards)} guard files' times.")
     return 0
 
 
@@ -271,8 +286,15 @@ def save_times(project_root):
 # file of. A private folder the private repo tracks but this checkout lacks is named, never skipped quietly.
 # tests/test_run_tests_runner.py proves the two halves hold every file of --all between them (the cover check), and
 # that no tracked core file importing a private module is left out of the set (the import check).
+# A tracked core file that skips on GitHub by its own word is in the set too (TESTKIT-1219, 2026-12-19: GitHub skipped
+# them and no local gate ran them): one using `@WITH_MODULES` (tests/test_settings_catalog's mark: it skips unless every
+# optional module is here, and GitHub has no private one), and one that says why at its top, `LOCAL_ONLY = "<why>"`
+# (tests/test_update_format3's 2.x clients read from git tags; GitHub's checkout is shallow).
 
 PRIVATE_TOPS = ("modules", "tests")      # the private repo's code folders: modules/<name>/ and tests/<name>/
+SKIPS_ON_GITHUB = "skips on GitHub: "    # a local-only reason given by the file itself (above)
+_LOCAL_ONLY_SAID = re.compile(r'^LOCAL_ONLY\s*=\s*"([^"\n]+)"', re.M)   # at the top: a line of its own, not indented
+_WITH_MODULES_USED = re.compile(r"^[ \t]*@WITH_MODULES\b", re.M)       # the mark on a test or a class's method, never a comment
 _SEP = r"""(?:[./\\]+|["']\s*,\s*["'])"""  # modules/x, modules.x, modules\x (or \\x), "modules", "x"
 
 
@@ -360,6 +382,12 @@ def local_only(project_root):
         for user in users:
             why = f"names {', '.join(hits)}" + ("" if user == path else f" (through {path})")
             core.setdefault(user, why)
+    for path in tracked_core:
+        said = _LOCAL_ONLY_SAID.search(texts[path])
+        if said:
+            core.setdefault(path, SKIPS_ON_GITHUB + said.group(1))
+        elif _WITH_MODULES_USED.search(texts[path]):
+            core.setdefault(path, SKIPS_ON_GITHUB + "uses @WITH_MODULES (every optional module, a private one too)")
     suites = [f"{folder}/tests" for folder in here
               if folder.startswith("modules/") and os.path.isdir(os.path.join(project_root, folder, "tests"))]
     gone = [f"{folder}/tests" for folder in here
@@ -370,9 +398,11 @@ def local_only(project_root):
 
 def _local_only_summary(part):
     """The set's size, by part: said on every --local-only run."""
-    untracked = sum(1 for why in part["core"].values() if not why.startswith("names "))
+    skipping = sum(1 for why in part["core"].values() if why.startswith(SKIPS_ON_GITHUB))
+    untracked = sum(1 for why in part["core"].values() if not why.startswith(("names ", SKIPS_ON_GITHUB)))
     lines = [f"Local-only set: {len(part['core'])} core test file(s) ({untracked} the public repo doesn't track, "
-             f"{len(part['core']) - untracked} naming a private folder) + {len(part['suites'])} private module "
+             f"{len(part['core']) - untracked - skipping} naming a private folder"
+             f"{f', {skipping} skipping on GitHub' if skipping else ''}) + {len(part['suites'])} private module "
              f"suite(s){': ' + ', '.join(part['suites']) if part['suites'] else ''}"]
     if part["missing"]:
         lines.append(f"  NOT HERE (a private folder this checkout lacks, or a private module without its tests/): "
@@ -443,6 +473,68 @@ def death(code):
     if status < 0x40000000:
         return None
     return f"the process died: exit 0x{status:08X}, {DEATHS.get(status, 'a Windows status')}"
+
+
+# --- one pytest process of several side by side (--guards, --stress, --stress-changed; GUARDS-FAST, 2026-12-22) ------- #
+PART_TIMEOUT_S = 1800                    # a part still going after this hangs: ended with all it started, and red
+_SUMMARY = re.compile(r"^[ =]*\d+ (?:passed|skipped|deselected|xfailed|xpassed)\b", re.M)     # pytest's closing line
+
+
+class _Parts:
+    """The pytest processes running side by side. `end()` ends every one with what it started, and starts no more."""
+
+    def __init__(self):
+        self.lock, self.procs, self.ended = threading.Lock(), set(), False
+
+    def run(self, project_root, args, env, timeout=None):
+        """One `python -m pytest <args>` to its end -> (why it is red, or "", its output). Its output goes to a file,
+        never a pipe (a child it left behind can't hold the reader), and unbuffered (-u): of one that dies or hangs,
+        the line of the test it was in is there."""
+        timeout = PART_TIMEOUT_S if timeout is None else timeout
+        with tempfile.TemporaryFile() as out:
+            with self.lock:
+                if self.ended:
+                    return "not started: another part had failed", ""
+                proc = _popen([sys.executable, "-u", "-m", "pytest", *args], cwd=project_root, env=env, stdout=out,
+                              stderr=subprocess.STDOUT)
+                self.procs.add(proc)
+            try:
+                code = proc.wait(timeout)
+            except subprocess.TimeoutExpired:
+                _end_tree(proc)
+                code = None
+            finally:
+                with self.lock:
+                    self.procs.discard(proc)
+            out.seek(0)
+            output = _decode(out.read())
+        return _why_red(code, output, timeout), output
+
+    def end(self):
+        with self.lock:
+            self.ended, left = True, list(self.procs)
+        for proc in left:
+            _end_tree(proc)
+
+
+def _why_red(code, output, timeout):
+    """Why a part's run is red, or "": pytest must have ended by itself with 0 and said how many tests ran (a process
+    that ends 0 with no summary ran nothing anyone can name)."""
+    if code == 0 and _SUMMARY.search(output):
+        return ""
+    if code is None:
+        why = f"timed out after {timeout:g} s"
+    elif code == 0:
+        why = "exit code 0, but pytest printed no summary"
+    else:
+        why = death(code) or ("exit code 5: no test ran" if code == 5 else f"exit code {code}")
+    if _SUMMARY.search(output) or re.search(r"^[ =]*\d+ (?:failed|error)", output, re.M):
+        return why                                           # (it ended by itself: its summary names them)
+    named = re.findall(r"^(\S+\.py::\S+)(.*)", output, re.M)   # -v's lines: the test, then (once it ended) how it went
+    if not named:
+        return why
+    ended = re.match(r"\s*(?:PASSED|FAILED|SKIPPED|ERROR|XFAIL|XPASS)\b", named[-1][1])
+    return f"{why}, {'after' if ended else 'in'} {named[-1][0]}"
 
 
 def run_shard(project_root, spec):
@@ -521,7 +613,6 @@ def run_all(project_root, only=None):
     split = f" (the core suite in {len(shards)} shards)" if shards else ""
     print(f"Running {len(suites)} suites in parallel{split}: {', '.join(suites)}\n", flush=True)
 
-    import tempfile
     times_dir = tempfile.mkdtemp(prefix="surasura-times-")
     started = time.perf_counter()
     results = {}
@@ -565,6 +656,11 @@ def run_all(project_root, only=None):
 # the branch changed since BASE (default origin/3.0-dev) STRESS_TIMES times in a row, each suite's tests in their own
 # process, while two core shards run beside them as load — a lane's last check before READY
 # (_work/prompts/train-rule.md § 1). Either stops at the first red and prints it whole.
+# The repeats of --stress-changed run up to STRESS_AT_ONCE side by side (GUARDS-FAST, 2026-12-22: one after another they
+# held a slot 15-30 min): each still its own process, as many times, with both load shards beside it from its start to
+# its end — and now the repeats beside it too, so the load on a repeat is never lighter than before. With the load
+# that is at most the processes `_shard_count` gives an --all here (the free memory, half the idle CPUs): a busy or
+# small machine gets fewer at once, down to one (as before).
 # The changed tests (Tool-T, 2026-11-12; whole files before, which held a slot for hours): by test function, from the
 # lines changed between BASE's merge-base and the working tree — a test whose own lines changed (added or edited), and
 # a test in a changed test file that uses a changed name: a helper, fixture or constant of its file (and whatever of
@@ -573,6 +669,7 @@ def run_all(project_root, only=None):
 
 STRESS_TIMES = 20
 LOAD_SHARDS = ("1/4", "3/4")             # the load beside --stress-changed: two quarters of the core suite, looped
+STRESS_AT_ONCE = 4                         # the repeats side by side, at most (with the load: 6 processes; an --all: 8)
 
 
 def _suite_of(path):
@@ -789,19 +886,46 @@ def _read_source(project_root, path):
 ARGS_MAX = 20000                         # characters of node ids in one pytest command (Windows' line: 32,767)
 
 
-def _repeat(project_root, groups, times, env):
-    """Each (label, pytest args) group run `times` times in a row, one process each. -> (label, run, output) of the
-    first red, or None."""
-    for n in range(1, times + 1):
-        for label, args in groups:
-            result = _run([sys.executable, "-m", "pytest", *args, "-q", "-ra", "-p", "no:cacheprovider"],
-                                    cwd=project_root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-            code = result.returncode
-            print(f"  {'PASS' if code == 0 else 'FAIL'}  {label} run {n}/{times}  {_last_line(_decode(result.stdout))}",
-                  flush=True)
-            if code != 0:
-                return label, n, (death(code) or f"exit code {code}") + "\n" + _decode(result.stdout)
-    return None
+def _runs(groups, times):
+    """[(label, pytest args, run, times)]: every group once, then every group again, `times` times."""
+    return [(label, args, n, times) for n in range(1, times + 1) for label, args in groups]
+
+
+def _repeat(project_root, runs, env, at_once=1):
+    """Each of `runs` (`_runs`) in a process of its own, started in order, `at_once` of them side by side. -> (label,
+    "n of times", why + its whole output) of the first red, which ends the others and starts no more; or None."""
+    parts, todo, lock, reds = _Parts(), iter(runs), threading.Lock(), []
+
+    def worker():
+        while True:
+            with lock:
+                label, args, n, times = next(todo, (None,) * 4)
+            if label is None or parts.ended:
+                return
+            why, output = parts.run(project_root, [*args, "-v", "-ra", "-p", "no:cacheprovider"], env)
+            with lock:
+                if reds:                                     # (ended by another's red: no verdict of its own)
+                    return
+                print(f"  {'FAIL' if why else 'PASS'}  {label} run {n}/{times}  {_last_line(output)}", flush=True)
+                if why:
+                    reds.append((label, f"{n} of {times}", f"{why}\n{output}"))
+            if why:
+                parts.end()
+                return
+    with ThreadPoolExecutor(max_workers=at_once) as pool:
+        try:
+            for done in as_completed([pool.submit(worker) for _ in range(at_once)]):
+                done.result()
+        finally:                                             # (Ctrl+C, a start that failed: before the pool waits)
+            parts.end()
+    return reds[0] if reds else None
+
+
+def _runs_at_once():
+    """How many repeats run side by side: the processes an --all would get here now, less the load's (STRESS_AT_ONCE at
+    most, one at least)."""
+    cpus = os.cpu_count()
+    return max(1, min(STRESS_AT_ONCE, _shard_count(_free_memory_mb(), cpus, _idle_cpus(cpus)) - len(LOAD_SHARDS)))
 
 
 def run_stress(project_root, times=1):
@@ -810,7 +934,7 @@ def run_stress(project_root, times=1):
     env["SURASURA_STRESS"] = "1"
     folder = os.path.join("tests", STRESS_DIR)
     print(f"Stress set ({folder}), {times} time(s)", flush=True)
-    red = _repeat(project_root, [("stress", [folder])], times, env)
+    red = _repeat(project_root, _runs([("stress", [folder])], times), env)
     if red:
         print(f"\n  [FAIL]  {red[0]}, run {red[1]}: {red[2]}")
         return 1
@@ -838,29 +962,37 @@ def run_stress_changed(project_root, base="origin/3.0-dev", times=STRESS_TIMES, 
         print(f"  x1   {node}")
     if listing:
         return 0
+    at_once = _runs_at_once()
+    print(f"{at_once} run(s) side by side, beside the load", flush=True)
+
     def start(spec):
         return _popen([sys.executable, os.path.abspath(__file__), "--shard", spec], cwd=project_root,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    loads = {spec: start(spec) for spec in LOAD_SHARDS}      # started before the first repeat, ended after the last
-    stop = threading.Event()
+    loads, stop = {}, threading.Event()
 
     def keep_loading():                                     # a shard that ends starts again; its result is no verdict
         while not stop.wait(0.5):
             for spec, proc in list(loads.items()):
                 if proc.poll() is not None:
-                    loads[spec] = start(spec)
+                    try:
+                        loads[spec] = start(spec)
+                    except OSError as e:                     # (short of memory: asked again in half a second)
+                        print(f"  (load shard {spec} didn't start again: {e})", flush=True)
     keeper = threading.Thread(target=keep_loading, name="stress-load", daemon=True)
-    keeper.start()
     try:
-        red = (_repeat(project_root, sorted(_groups(steady, " (once)").items()), 1, os.environ.copy())
-               or _repeat(project_root, sorted(_groups(timed).items()), times, os.environ.copy()))
+        for spec in LOAD_SHARDS:                             # started before the first repeat, ended after the last
+            loads[spec] = start(spec)
+        keeper.start()
+        red = _repeat(project_root, _runs(sorted(_groups(steady, " (once)").items()), 1)
+                      + _runs(sorted(_groups(timed).items()), times), os.environ.copy(), at_once)
     finally:
         stop.set()
-        keeper.join(60)
+        if keeper.is_alive():
+            keeper.join(60)
         for proc in loads.values():
             _end_tree(proc)
     if red:
-        print(f"\n  [FAIL]  {red[0]}, run {red[1]} of {times}: {red[2]}")
+        print(f"\n  [FAIL]  {red[0]}, run {red[1]}: {red[2]}")
         return 1
     print(f"\n  [PASS]  every changed test passed under load: {len(timed)} of them {times} times, {len(steady)} once")
     return 0
@@ -1039,6 +1171,9 @@ def _timing_tests(project_root, ids):
 # are no guards), and the folders whose change makes it the area's guard for --touched-callers.
 # A new guard (a test that scans the app's source) is added here in the same pull request.
 
+# What a Generate's recorded outputs read (the plan-file hash guards below).
+PLAN_HASH_FOLDERS = ("app/", "modules/", "templates/", "tests/plan_file_cases.py", "tests/Test Resources/")
+
 GUARDS = {
     ("modules/junban/tests/test_module_contract.py::"
      "test_every_setting_is_either_honoured_or_declared_inert"): ("app/", "modules/"),
@@ -1050,6 +1185,9 @@ GUARDS = {
      "test_the_window_route_sends_the_heartbeat_once_before_the_window"): ("app/qt/", "app/services/"),
     "tests/qt/test_motion.py::test_no_literal_spring_constants_under_app_qt": ("app/qt/",),
     "tests/qt/test_motion.py::test_no_other_animation_engine_and_no_motion_literals_under_app_qt": ("app/", "modules/"),
+    ("tests/qt/test_painter_ends.py::"
+     "test_every_painter_in_the_app_is_ended_where_it_was_made_on_every_way_out"): ("app/", "modules/"),
+    "tests/qt/test_painter_ends.py::test_every_allowed_painter_is_still_open_and_says_why": ("app/", "modules/"),
     "tests/qt/test_picture_mode.py::test_every_delegate_of_its_own_reads_its_words_through_the_scrub": ("app/qt/",),
     ("tests/qt/test_picture_mode.py::"
      "test_every_painter_in_the_window_draws_its_text_through_the_scrub_or_says_why_it_needs_none"): ("app/qt/",),
@@ -1095,15 +1233,47 @@ GUARDS = {
      "test_every_short_hash_in_the_app_is_an_install_key_identity_knows_or_hashes_no_install"): ("app/", "modules/"),
     ("tests/test_services_phase.py::"
      "test_every_job_kind_the_window_can_register_names_its_circle_or_none"): ("app/", "modules/"),
-    ("tests/test_settings_catalog.py::"
-     "test_an_empty_slot_row_with_no_filler_fails_the_placement_proof"): ("app/", "modules/"),
-    ("tests/test_settings_catalog.py::"
-     "test_every_installed_placed_setting_is_in_exactly_one_row_or_not_shown"): ("app/", "modules/"),
+    # (TESTKIT-1219, 2026-12-19: the Settings catalog's scans whole — every row, its words, every place that names one —
+    # after a tooltip of 13 words and a credits line went red on GitHub or in a train's join only; and the stand-ins
+    # check, a scan of every test file.)
+    "tests/test_settings_catalog.py": ("app/", "modules/"),
+    "tests/test_settings_targets.py": ("app/", "modules/"),
+    "tests/test_settings_words.py": ("app/qt/", "modules/"),
+    ("tests/test_services_automation.py::"
+     "test_every_stand_in_of_the_automation_service_has_only_its_real_methods"): ("app/services/", "tests/"),
     "tests/test_tsubasa_bundle.py::test_nothing_of_surasuras_imports_tsubasa": ("app/", "modules/"),
+    ("tests/test_real_profile_refusal.py::"
+     "test_every_live_drill_stops_on_the_real_profile_before_anything_else"): ("tests/connect/",),
     "tests/test_w41_place_names.py": ("app/qt/",),
+    # (TOOLS-QUEUE, 2026-12-11: GitHub caught these after train 131 — five lanes' plan-file hashes, a tooltip's brackets.
+    # The two hash tests run Generates of the recorded libraries, so they move with any output, not one area's code.)
+    "tests/test_plan_file.py::test_every_output_a_generate_wrote_before_is_byte_identical": PLAN_HASH_FOLDERS,
+    ("tests/test_replan_off.py::"
+     "test_off_every_output_is_the_bases_and_the_plan_is_written_all_the_same"): PLAN_HASH_FOLDERS,
+    "tests/qt/test_polish.py::test_a_tooltip_action_is_on_its_own_line_and_never_in_brackets": ("app/services/", "app/qt/"),
+    # (HIER-DECLARE, 2026-12-20: the interaction hierarchy — every thread, pool, timer, queue and child start declared
+    # or listed in tests/tiers_pending.py, and the registry's rows the scan's sites.)
+    ("tests/test_tiers_declared.py::"
+     "test_every_start_in_the_app_is_declared_or_listed_and_no_listing_is_left_over"): ("app/", "modules/", "app_entry.py"),
+    "tests/test_tiers_declared.py::test_the_registry_rows_and_the_guards_sites_are_one_list": ("app/", "modules/",
+                                                                                                "app_entry.py"),
+    # (COUNT-PAGES, 2026-12-22: every page, section and window has its counts — tests/qt/work_counts.py — or its row in
+    # tests/screens_pending.py.)
+    ("tests/test_screens_counted.py::"
+     "test_every_screen_the_app_can_open_has_its_counts_or_its_row"): ("app/", "modules/", "templates/", "tests/"),
 }
 
-GUARDS_BUDGET_S = 120
+GUARDS_BUDGET_S = 90
+
+# The core suite's guards in GUARDS_PARTS processes side by side, packed by their files' measured times (GUARDS-FAST,
+# 2026-12-22): three hand-made lists had drifted to 93 s, 49 s and 37 s. Every --guards writes each file's guard time to
+# debug/guard_times.json (this copy's), and the next one packs by it; a fresh copy packs by the tracked
+# tests/guard_times.json, a train's (--save-times). A file with no time yet weighs the middle one. A file's guards stay
+# together, and each process reads and parses a source of the app once (tests/flake_lints' `_text` / `_parse`: ~2 s
+# for all of app/, so a second process that parses it costs less than the wait it saves).
+GUARDS_PARTS = 4
+GUARD_TIMES = os.path.join("debug", "guard_times.json")
+TRACKED_GUARD_TIMES = os.path.join("tests", "guard_times.json")
 
 
 def _public_files(project_root):
@@ -1131,25 +1301,48 @@ def _by_suite(nodes):
     return groups
 
 
-def _run_groups(project_root, groups, env, label):
-    """Each suite's tests in one pytest process (the read audit on), side by side. -> (failed suites, outputs)."""
-    def one(suite, nodes):
-        result = _run([sys.executable, "-m", "pytest", *nodes, "-q", "-ra", "-p", "no:cacheprovider",
-                                 "-p", "tests.read_audit"], cwd=project_root, env=env,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        return suite, result.returncode, _decode(result.stdout)
-    failed, outputs = [], {}
+def _run_groups(project_root, groups, env, label, times_dir=None):
+    """Each group's tests in one pytest process (the read audit on), side by side, all to their end. -> ({red group:
+    why}, outputs). `times_dir`: each writes its files' times there (tests/conftest.py's SURASURA_TEST_TIMES)."""
+    parts, red, outputs = _Parts(), {}, {}
     if not groups:
-        return failed, outputs
+        return red, outputs
+
+    def one(i, group, nodes):
+        mine = {**env, "SURASURA_TEST_TIMES": os.path.join(times_dir, f"{i}.json")} if times_dir else env
+        return (group, *parts.run(project_root, [*nodes, "-v", "-ra", "-p", "no:cacheprovider", "-p",
+                                                 "tests.read_audit"], mine))
     with ThreadPoolExecutor(max_workers=len(groups)) as pool:
-        for future in as_completed([pool.submit(one, s, n) for s, n in groups.items()]):
-            suite, code, output = future.result()
-            outputs[suite] = output
-            code = 0 if code == 5 else code
-            print(f"  {'PASS' if code == 0 else 'FAIL'}  {label} {suite:<28} {_last_line(output)}", flush=True)
-            if code != 0:
-                failed.append(suite)
-    return failed, outputs
+        try:
+            for future in as_completed([pool.submit(one, i, g, n) for i, (g, n) in enumerate(groups.items())]):
+                group, why, output = future.result()
+                outputs[group] = output
+                print(f"  {'FAIL' if why else 'PASS'}  {label} {group:<28} {_last_line(output)}", flush=True)
+                if why:
+                    red[group] = why
+        finally:                                             # (Ctrl+C, a start that failed: before the pool waits)
+            parts.end()
+    return red, outputs
+
+
+def _read_guard_times(project_root):
+    """{guard file: its guards' seconds}: the tracked times, this copy's own over them."""
+    return _read_times(project_root, (TRACKED_GUARD_TIMES, GUARD_TIMES))
+
+
+def _guard_groups(project_root, nodes):
+    """The guard nodes by process: the core suite's packed into GUARDS_PARTS by their files' measured times (above),
+    then each module suite's."""
+    groups = _by_suite(nodes)
+    by_file = {}
+    for node in groups.pop("tests", []):
+        by_file.setdefault(node.split("::", 1)[0], []).append(node)
+    times = _read_guard_times(project_root)
+    known = sorted(times[f] for f in by_file if f in times)
+    middle = known[len(known) // 2] if known else 1.0
+    packed = _shards(project_root, by_file, GUARDS_PARTS, {f: times.get(f, middle) for f in by_file})
+    core = {f"tests [{i}/{len(packed)}]": [n for f in files for n in by_file[f]] for i, files in enumerate(packed, 1)}
+    return {**core, **groups}
 
 
 def run_guards(project_root, listing=False):
@@ -1163,10 +1356,15 @@ def run_guards(project_root, listing=False):
             print(f"  {n}")
         return 0
     started = time.perf_counter()
-    failed, outputs = _run_groups(project_root, _by_suite(nodes), _audit_env(), "guards")
-    wall = time.perf_counter() - started
-    for suite in failed:
-        print("\n" + "=" * 60 + f"\n   FAILED: guards in {suite}\n" + "=" * 60 + "\n" + outputs[suite])
+    groups = _guard_groups(project_root, nodes)
+    with tempfile.TemporaryDirectory(prefix="surasura-guards-", ignore_cleanup_errors=True) as times_dir:
+        failed, outputs = _run_groups(project_root, groups, _audit_env(), "guards", times_dir)
+        wall = time.perf_counter() - started
+        _save_times(project_root, [os.path.join(times_dir, f"{i}.json") for i, g in enumerate(groups)
+                                   if g.startswith("tests [") and g not in failed],     # (a red one may have stopped short)
+                    GUARD_TIMES, _read_guard_times(project_root))
+    for group, why in failed.items():
+        print("\n" + "=" * 60 + f"\n   FAILED: guards in {group} ({why})\n" + "=" * 60 + "\n" + outputs[group])
     over = f" — over its {GUARDS_BUDGET_S} s budget: tell the lead" if wall > GUARDS_BUDGET_S else ""
     print(f"\n  [{'FAIL' if failed else 'PASS'}]  the guard set, {wall:.1f}s{over}")
     return 1 if failed else 0
@@ -1523,7 +1721,8 @@ def main():
         folder (a train's local gate beside its pull request's GitHub run). Prints the set's size first.
     `--list` with any of the four: prints what it would run, and runs nothing.
     `python run_tests.py --save-times`  writes tests/test_times.json (the times GitHub's shards pack by) from this
-        copy's last --all: a train's, after its green --all. Runs no test.
+        copy's last --all, and tests/guard_times.json from its last --guards: a train's, after its green --all. Runs no
+        test.
     `python run_tests.py --help`  prints this and runs nothing; so does a flag it doesn't know (exit 2).
     """
     # 0. --help, or a flag it doesn't know: the usage, nothing run (either used to start the whole core suite — outside
@@ -1540,9 +1739,20 @@ def main():
     project_root = os.path.dirname(os.path.abspath(__file__))
     # this user's own packages stay importable for every child run when the lane's APPDATA names its throwaway
     # folder (with-lock.sh's rule): PYTHONUSERBASE set to the real profile's, unless set already (TOOLS-TIDY)
-    from tests.user_bases import keep_user_site
+    from tests.user_bases import keep_user_site, lane_copy_refusal
     keep_user_site(os.environ)
     listing = "--list" in args
+    refusal = None if listing or "--save-times" in args else lane_copy_refusal(project_root)
+    if refusal:                        # every child pytest would say it: said once, nothing started (TOOLS-1205)
+        print(refusal)
+        sys.exit(4)
+    if not listing and "--save-times" not in args:      # each pytest process checks its own (tests/harness_guards.py)
+        from tests.open_guard_site import shipped_sqlite
+        try:
+            print(shipped_sqlite.check(), flush=True)
+        except RuntimeError as e:
+            print(e)
+            sys.exit(4)
     if listing and not any(a.split("=", 1)[0] in ("--stress-changed", "--touched-callers", "--guards", "--local-only")
                            for a in args):
         print("run_tests.py: --list goes with --touched-callers, --stress-changed, --guards or --local-only: nothing was "

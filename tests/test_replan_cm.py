@@ -39,6 +39,7 @@ def window():
         host = app.__dict__.get("_replan")
         if host is not None:
             host.stop()
+        app._opener().close()                    # (a window torn down here, never closed: its library is given back)
         try:
             root.destroy()
         except Exception:

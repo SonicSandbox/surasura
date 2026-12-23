@@ -346,6 +346,8 @@ NOT_AN_INSTALL = {
     ("app/analyzer.py", "_template_fingerprint"): "the two report templates' bytes",
     ("app/analyzer.py", "young_stamp"): "the young words a draw weighed and their weights (the redraw marker's): "
                                         "never a path or one install's code",
+    ("app/analyzer.py", "spoil_stamp"): "the files *Spoilers* lets a draw's lines come from (the redraw marker's): "
+                                        "moves with every watched mark, never one install's code",
     ("app/services/word_lists.py", "merge_blacklist"): "the Blacklist's own bytes (its words): the merge's marker in "
                                                        "the Ignore list, never a path",
     ("app/services/word_lists.py", "merged_default"): "the program tree's default Blacklist's bytes, at build time",
@@ -366,6 +368,13 @@ NOT_AN_INSTALL = {
     ("app/names.py", "stamp_of"): "the name tables' content",
     ("app/plan_rules.py", "file_digest"): "one file's path with its stat: one per file, never one install's code",
     ("app/services/automation.py", "shows"): "the backlog record's content",
+    ("app/piyo_hooks.py", "plugin_version"): "Piyo's plugin files (its skills, its hooks and the CLI command they "
+                                             "run): the version Claude Code updates it by; it moves with every word "
+                                             "of a skill or hook, so it is no install's code, and no report or log "
+                                             "carries it",
+    ("app/piyo_phone/network.py", "_networks"): "a router's hardware address and its subnet, kept in the phones' "
+                                                "keystore alone (never in a report)",
+    ("app/piyo_phone/results.py", "_own_id"): "a phone round's own random id",
     ("app/services/covers.py", "keep_user_bytes"): "a cover picture's bytes",
     ("app/services/needs.py", "_digest"): "a card list's values",
     ("app/token_index.py", "_digest"): "a JSON value's content",
@@ -677,3 +686,46 @@ def test_a_short_home_folder_is_still_a_home(monkeypatch, tmp_path):
 
 def test_a_picture_named_after_you_is_a_hit(tmp_path):
     assert scrub.leaks(_zip(tmp_path, {"reports/a/ztanprobe.png": _png()}), person()) == ["reports/a/ztanprobe.png"]
+
+
+# --- a big file, a piece at a time ---------------------------------------------------------------------------------- #
+def _big(n, around):
+    """One line of JSON longer than `n` characters (as word_stats.json: no line ends), `around` in the middle."""
+    word = json.dumps({"word": "葬送", "line": "いらっしゃいませ。かしこまりました。"}, ensure_ascii=False) + ", "
+    return word * (n // len(word) // 2) + around + word * (n // len(word) // 2)
+
+
+@pytest.mark.parametrize("line_end", [", ", "\n"])
+def test_a_big_file_is_searched_a_piece_at_a_time_so_the_window_gets_pythons_lock(monkeypatch, line_end):
+    # why: one search keeps Python's lock till its end — a name or an @ anywhere in a 20,000-file library's 19 MB
+    # word_stats.json held the window about 4.5 s in the scrub, and twice again in the guard
+    matcher = person().matcher()
+    longest, real = [0], matcher._regex
+    monkeypatch.setattr(matcher, "_regex", lambda s: longest.__setitem__(0, max(longest[0], len(s))) or real(s))
+    text = _big(400_000, json.dumps(r"C:\Users\Zoë Tanaka-Probe\x") + " a@example.com ").replace(", ", line_end)
+    out = matcher.scrub(text)
+    assert "Tanaka" not in out and "a@example.com" not in out and out.count("葬送") == text.count("葬送")
+    assert matcher.found(text) and not matcher.found(out)
+    assert longest[0] <= 64 * 1024, f"one search over {longest[0]} characters"
+
+
+def test_a_name_where_two_pieces_meet_is_scrubbed_as_in_one_search():
+    matcher = person(users=["ztanprobe", "Zoë"]).matcher()
+    name = json.dumps({"p": r"C:\Users\Zoë Tanaka-Probe\Videos", "who": "ztanprobe", "m": "zoe.t@example.co.jp"})
+    for before in range(0, 120, 3):                            # names all through, moved past each piece's end
+        text = "あ" * before + name * 400
+        assert matcher.scrub(text) == matcher._regex(text).sub(matcher._place, text)
+
+
+@pytest.mark.parametrize("text", ["あ" * 100_000 + " ztanprobe " + "い" * 100_000, "ztanprobe" * 9000,
+                                  "「はい」\n" * 8000 + "あ" * 50_000 + " ztanprobe"],
+                         ids=["no quote, no line", "names only", "no place after the first lines"])
+def test_a_big_text_with_no_place_to_cut_is_still_scrubbed(text):
+    matcher = person().matcher()
+    assert matcher.scrub(text) == matcher._regex(text).sub(matcher._place, text)
+
+
+def test_a_name_holding_a_quote_is_never_cut_in_two():
+    matcher = person(profiles=['Zoë "Z" Probe']).matcher()      # (macOS and Linux allow one in a folder's name)
+    for before in range(18):                                   # (each quote in turn where a piece would end)
+        assert "Probe" not in matcher.scrub("あ" * before + 'Zoë "Z" Probe, ' * 3000)

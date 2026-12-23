@@ -26,7 +26,8 @@ asked for — `poke` — is never held), and nothing already running is stopped:
 again every BATTERY_EVERY_S): on a **gentle** PC (a laptop, a small or unplugged one) —
 - every background kind waits SETTLE_S more after the boot (its first paints' follow-ups);
 - and while another heavy job runs (`HEAVY`: a Generate, Connect making cards, the indexer, a re-order writing to
-  Anki, the sentence dictionary) — one heavy job at a time;
+  Anki, the sentence dictionary, New arrivals' estimates — while one is in the worker, `working`: Send report G2HMMV,
+  the indexer took 50.8 s beside them on a laptop) — one heavy job at a time;
 - an automatic Generate waits while Connect makes cards (`mine`: one batch's
   episode) — Connect's next step in turn waits while a Generate runs (`runner.Steps.blocked`, GENERATE_FIRST), so
   the Generate goes in at Connect's next step boundary;
@@ -44,6 +45,18 @@ ended at Anki Miner's next card), and every writer into Anki keeps its own look 
 **Words** (the bar's *waiting* line, a job's `reason`; PROVISIONAL): WINDOW_FIRST, BUSY_NOW, TURN. Every
 change of the machine's state is logged (`write_app_log`, *gentle: …*), so a Send report says what waited and why.
 
+**The whole re-read** (FIRST-START, 3.0.29; Sonic's yes, 2026-12-18): the first start after an update that must read
+every file again (`token_index.whole_read_needed`: the token store's schema or tokenizer identity moved), the window
+says so before the boot (`reread`) and the order is a rule, on every PC: the indexer first (FILES: never held for a
+busy computer or a turn, on every core — `chores`' child reads `rereading()`), then the one warm Generate (LIST), then
+everything else. Meanwhile every other automatic kind (`REREAD_HOLDS`: 届 New arrivals and covers, 順, Anki's syncs,
+the sentence dictionary) waits with REREAD_WAIT — never the learner's pause (`paused` is never written), never a
+press. Before, the keeper's Generate could reach the emptied store first and read every file itself on one core (lib20k:
+not fresh at 28 min; held: 4 min 34 s — the scoping study's measure). It ends by itself: no indexer asked within
+REREAD_ASK_MAX_S of the boot (none will come: its switch off, an update staged) → LIST; no Generate asked within
+REREAD_GENERATE_ASK_S of the indexer's end (D29 off) → over. `on_reread(cb)`: `cb(stage)` at each change (FILES · LIST
+· None), on the watcher's thread — the window's getting-ready screen.
+
 `hold(kind)` (module level) is what a step outside the registry asks: None (go on) when no window's scheduler is
 attached — a test, the 2.x window, a command-line run — so nothing changes there.
 """
@@ -54,8 +67,13 @@ import time
 from app.services import jobs as jobs_module
 
 BACKGROUND = frozenset({"indexer", "replan", "arrivals-ja", "arrivals-zh", "covers", "library-maintain",
-                        "hato-update"})       # Hato-UP: hato's own daily update (`services.hato_update`)
-HEAVY = frozenset({"generate", "mine", "indexer", "replan", "sentence-corpus", "library-maintain"})
+                        "hato-update",        # Hato-UP: hato's own daily update (`services.hato_update`)
+                        "grammar",            # YARDSTICK: the grammar step after a Japanese Generate (`chores`)
+                        "ytdlp-update"})      # YTDLP-AUTO: yt-dlp's weekly update (`youtube_downloader.auto_update`)
+HEAVY = frozenset({"generate", "mine", "indexer", "replan", "sentence-corpus", "library-maintain",
+                   "arrivals-ja", "arrivals-zh", "grammar"})
+STEPWISE = frozenset({"arrivals-ja", "arrivals-zh"})   # heavy only while a step is in them (`working`): the arrivals
+#                                                       worker's job runs on through its idle minutes between estimates
 GENERATE = "generate"
 MINE = jobs_module.CONNECT_KIND
 
@@ -75,7 +93,21 @@ BOOT_MAX_S = 30.0               # the window's limit after its first frame: boot
 BUSY_NOW = "Waits for a quieter moment: this computer is busy"
 TURN = "Waits its turn: {label} first"
 
+# FIRST-START: the whole re-read's stages and what waits for them (automatic work only; `indexer` goes first)
+FILES, LIST = "files", "list"
+REREAD_HOLDS = frozenset({"replan", "junban", "backfill", "anki-sync", "anki-backlog", "arrivals-ja", "arrivals-zh",
+                          "covers", "sentence-corpus", "grammar", MINE})
+REREAD_WAIT = "Waits until your library is ready"   # PROVISIONAL (the learner's words)
+REREAD_ASK_MAX_S = 60.0         # after the boot, no indexer asked this long: none will come (its switch, an update)
+REREAD_GENERATE_ASK_S = 10.0    # after the indexer's end, no Generate asked this long: none will come (D29 off)
+
 _current = [None]               # the window's scheduler (one window a process: `single.py`)
+
+
+def rereading():
+    """FIRST-START: the whole re-read's stage now (FILES · LIST) or None — None too with no scheduler attached."""
+    gentle = _current[0]
+    return gentle.reread_stage() if gentle is not None else None
 
 
 def hold(kind):
@@ -101,12 +133,24 @@ def busy_line(share, was_busy):
     return share >= power.BUSY or (bool(was_busy) and share >= power.QUIET)
 
 
-def press(kind, on):
+def press(kind, on, owner=None, word=None):
     """A press asks for work of `kind` (Finished's *What if* through the arrivals worker): while `on`, nothing holds
-    that kind — its job starts at once. Off when the press's last answer came. Nothing with no scheduler attached."""
+    that kind — its job starts at once. Off when the press's last answer came. `owner`: who presses (one arrivals
+    client), `word`: its word's number (HIER-P1 M6: `Gentle.pressed`). Nothing with no scheduler attached."""
     gentle = _current[0]
     if gentle is not None:
-        gentle.pressed(kind, on)
+        gentle.pressed(kind, on, owner, word)
+
+
+def working(kind, on):
+    """A STEPWISE job says a step is in it (an estimate sent to the arrivals worker, until its answer): only then does
+    it hold the rest on a gentle PC. Nothing with no scheduler attached. Never raises."""
+    gentle = _current[0]
+    if gentle is not None:
+        try:
+            gentle.stepping(kind, on)
+        except Exception:
+            pass
 
 
 def wait_turn(kind, stopped, sleep=None):
@@ -118,6 +162,26 @@ def wait_turn(kind, stopped, sleep=None):
         waited = True
         sleep(STEP_LOOK_S)
     return waited
+
+
+def alone(small=None, load=None, clock=None, sleep=None):
+    """CLOSED-1: a turn for background work of a process with no window, so no scheduler: waits while this computer is
+    busy (`busy_line`, over LOAD_WINDOW_S as the window's watcher reads it) and, on a gentle PC (`small`: a stand-in for
+    `power.gentle()`'s answer), while Connect makes cards or a Generate runs — at most HOLD_MAX_S, as a hold here."""
+    from app import locks
+    from app.connect import power
+    load = load if load is not None else power.CpuLoad()
+    clock, sleep = clock or time.monotonic, sleep or time.sleep
+    small = power.gentle()[0] if small is None else small
+    began, busy = clock(), False
+    load.sample()
+    while True:
+        sleep(LOAD_WINDOW_S)
+        busy = busy_line(load.sample(), busy)
+        if clock() - began >= HOLD_MAX_S:
+            return
+        if not busy and not (small and (locks.in_use("connect-mining") or locks.in_use("results"))):
+            return
 
 
 def _log(line):
@@ -155,9 +219,18 @@ class Gentle:
         self._battery_looked = float("-inf")
         self._open = None               # the last state the rules read (a change reschedules)
         self._late = False              # the boot never told by START_HOLD_MAX_S (the watcher says so once)
-        self._pressing = set()          # kinds a press waits on now (`press`): never held
+        self._pressing = {}             # kind -> the owners a press of theirs waits on now (`press`): never held
+        self._words = {}                # (kind, owner) -> the number of its newest word
+        self._stepping = set()          # the STEPWISE kinds with a step in them now (`working`)
         self._mark = None               # GEN-YIELD: GENERATE_WAITS while a Generate waits for Connect or runs
         self._mark_failed = False       # its take failed (said once, until one goes through)
+        self._reread = None             # FIRST-START: FILES · LIST · None (`reread`)
+        self._reread_language = None
+        self._reread_seen = False       # the stage's own job (the indexer, then a Generate) seen live
+        self._reread_since = None       # when LIST began (its REREAD_GENERATE_ASK_S)
+        self._reread_began = None
+        self._reread_wall = None        # the stage's start on the registry's clock (a job's `started_at` / `ended_at`)
+        self._on_reread = []
 
     # --- the window's calls ---------------------------------------------------------------------------------------- #
     def attach(self, watch=True):
@@ -184,11 +257,63 @@ class Gentle:
             self._log(f"the window booted {self._ready_at - began:.1f} s after its services were made")
         self._reconsider()
 
-    def pressed(self, kind, on):
-        """`press`'s: `kind` let through while a press waits on it (the registry asked again at once)."""
+    def reread(self, language):
+        """FIRST-START: this start must read every file of `language` again (the window's check, before its boot):
+        the indexer first, then the one Generate, the rest waiting. Once; nothing after `close`."""
         with self._lock:
-            (self._pressing.add if on else self._pressing.discard)(kind)
+            if self._reread is not None or self._stop.is_set():
+                return
+            self._reread, self._reread_language, self._reread_seen = FILES, language, False
+            self._reread_began, self._reread_wall = self._clock(), time.time()
+        self._log(f"every file of {language} is read again first (an update): the rest waits")
+        self._told(FILES)
+        self.registry.reschedule()
+
+    def reread_stage(self):
+        with self._lock:
+            return self._reread
+
+    def reread_language(self):
+        with self._lock:
+            return self._reread_language
+
+    def on_reread(self, callback):
+        """`callback(stage)` at each change of the re-read's stage (FILES · LIST · None), on the caller's thread of the
+        change (the watcher's, `reread`'s, `close`'s). Never raises into the scheduler."""
+        with self._lock:
+            self._on_reread.append(callback)
+
+    def _told(self, stage):
+        with self._lock:
+            listeners = list(self._on_reread)
+        for callback in listeners:
+            try:
+                callback(stage)
+            except Exception as e:
+                self._log(f"a re-read listener failed: {e!r}")
+
+    def pressed(self, kind, on, owner=None, word=None):
+        """`press`'s: `kind` let through while a press of any owner waits on it (the registry asked again at once).
+        HIER-P1 M6: changed under this short lock alone — the registry asked after it, the caller holding none of its
+        own — per owner: an old client's late off never clears a new one's on; a word numbered older than its owner's
+        last is dropped (two words that crossed on their way keep their order)."""
+        with self._lock:
+            if word is not None:
+                if word <= self._words.get((kind, owner), 0):
+                    return
+                self._words[(kind, owner)] = word
+            owners = self._pressing.setdefault(kind, set())
+            (owners.add if on else owners.discard)(owner)
+            if not owners:
+                del self._pressing[kind]
         if on:
+            self.registry.reschedule()
+
+    def stepping(self, kind, on):
+        """`working`'s: a step in `kind` or none; its end lets what it held go at once."""
+        with self._lock:
+            (self._stepping.add if on else self._stepping.discard)(kind)
+        if not on:
             self.registry.reschedule()
 
     def close(self):
@@ -197,8 +322,11 @@ class Gentle:
             _current[0] = None
         with self._lock:
             mark, self._mark = self._mark, None
+            rereading, self._reread = self._reread, None
         if mark is not None:
             mark.release()              # GEN-YIELD: a closed window never holds Connect
+        if rereading is not None:
+            self._told(None)
 
     # --- the rules ---------------------------------------------------------------------------------------------- #
     def check(self, kind):
@@ -214,6 +342,15 @@ class Gentle:
         with self._lock:
             if kind in self._pressing:
                 return None                             # a press goes first
+            if self._reread is not None:                # FIRST-START: the indexer, then the Generate, then the rest
+                if not self._window_up(now, settle=False):
+                    return WINDOW_FIRST
+                if kind == "indexer":
+                    return None
+                if kind == GENERATE:
+                    return REREAD_WAIT if self._reread == FILES else None
+                if kind in REREAD_HOLDS:
+                    return REREAD_WAIT
             if kind == GENERATE:
                 if not self._window_up(now, settle=False):
                     return WINDOW_FIRST                 # booted first, on every PC
@@ -232,12 +369,13 @@ class Gentle:
                 return None
             if not self._window_up(now, settle=True):
                 return WINDOW_FIRST                     # its settle (a gentle PC's)
-            return self._turn(kind, live, HEAVY)
+            return self._turn(kind, live, HEAVY, idle=STEPWISE - self._stepping)
 
     @staticmethod
-    def _turn(kind, live, heavy):
+    def _turn(kind, live, heavy, idle=()):
         for job in live:
-            if job.kind != kind and job.kind in heavy and job.state in (jobs_module.RUNNING, jobs_module.CANCELLING):
+            if job.kind != kind and job.kind in heavy and job.kind not in idle \
+                    and job.state in (jobs_module.RUNNING, jobs_module.CANCELLING):
                 return TURN.format(label=job.label)
         return None
 
@@ -285,6 +423,43 @@ class Gentle:
             self._read_machine()
         self._reconsider()
         self._mark_generate()
+        self._reread_step(now)
+
+    def _reread_step(self, now):
+        """FIRST-START (the watcher's look): FILES ends when the indexer it saw ends (or one that ran and ended between two
+        looks) — or none was asked within
+        REREAD_ASK_MAX_S of the boot; LIST ends when the Generate it saw ends — or none was asked within
+        REREAD_GENERATE_ASK_S. Each change told, logged and the registry asked again (what waited starts)."""
+        jobs = self.registry.snapshot()
+        with self._lock:
+            stage = self._reread
+            if stage is None:
+                return
+            own = "indexer" if stage == FILES else GENERATE
+            if any(job.kind == own and job.state in jobs_module.LIVE for job in jobs):
+                self._reread_seen = True
+                return
+            # one that ran and ended between two looks (a small library's indexer: under a second) counts too
+            if any(job.kind == own and job.started_at is not None and job.ended_at is not None
+                   and job.ended_at >= self._reread_wall for job in jobs):
+                self._reread_seen = True
+            if stage == FILES:
+                if not self._reread_seen and (self._ready_at is None or now - self._ready_at < REREAD_ASK_MAX_S):
+                    return
+                self._reread, self._reread_seen, self._reread_since = LIST, False, now
+                self._reread_wall = time.time()
+            else:
+                if not self._reread_seen and now - self._reread_since < REREAD_GENERATE_ASK_S:
+                    return
+                self._reread = None
+                began = self._reread_began
+            new = self._reread
+        if new == LIST:
+            self._log("the files are read again: the list next")
+        else:
+            self._log(f"the re-read is done ({now - began:.0f} s): the rest goes on")
+        self._told(new)
+        self.registry.reschedule()
 
     def _mark_generate(self):
         """GEN-YIELD (RR-48HWFH cause 2; Sonic's A, 2026-12-04): on a gentle PC, a Generate held for Connect's turn

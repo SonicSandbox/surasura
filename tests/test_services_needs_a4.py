@@ -259,3 +259,26 @@ def test_a5k2_keep_my_old_library_hides_it_for_good_and_a_new_emptying_asks_agai
     later = dict(NOTE, at="2026-11-02T08:00:00.000001Z")
     assert needs.entries(view(language, 2), emptied=later, hidden=needs.read_hidden(language))[0].kind == \
         needs.LIBRARY_EMPTIED
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_the_seen_file_is_read_once_until_it_is_written_and_a_caller_never_changes_what_is_kept(language, monkeypatch):
+    """COUNT-PAGES: one gather of Needs you asks for the seen file six times (tied, pruned, answered, offered, seen,
+    hidden). What it could break: an answer just written, or written by another program, still read as the old one."""
+    needs.answer(language, ["item:1"])
+    reads = []
+    real = needs._read_file
+    monkeypatch.setattr(needs, "_read_file", lambda *a: reads.append(1) or real(*a))
+    assert needs.read_answered(language) == {"item:1"} and needs.read_seen(language) == frozenset()
+    needs._read(language)["answered"].append("item:9")                       # (a caller's own list)
+    assert needs.read_hidden(language) == frozenset() and needs.read_answered(language) == {"item:1"}
+    assert len(reads) == 1
+    needs.answer(language, ["item:2"])
+    assert needs.read_answered(language) == {"item:1", "item:2"} and len(reads) == 2
+    path = needs.seen_path(language)
+    with open(path + ".other", "w", encoding="utf-8") as f:                  # another program's, as long as this one's
+        f.write(open(path, encoding="utf-8").read().replace("item:2", "item:3"))
+    os.replace(path + ".other", path)
+    assert needs.read_answered(language) == {"item:1", "item:3"}
+    os.remove(path)
+    assert needs.read_answered(language) == frozenset()

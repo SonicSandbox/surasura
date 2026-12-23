@@ -13,7 +13,7 @@ PROGRAM_EXES = ("Surasura.exe", CLI_EXE_NAME, TSUBASA_EXE_NAME, "updater.exe")  
 # The build's one configuration (S3.1 D15): the bundled modules, the Python and SQLite floors, UPX, the window's Qt
 # modules and update.json's parts. packaging/Surasura.spec reads the same file; neither reads a settings.json.
 BUILD_CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "packaging", "build_config.json")
-OPTIONAL_MODULES = ("junban", "koe", "youtube_downloader", "reels", "immersion_architect", "irodori")
+OPTIONAL_MODULES = ("junban", "koe", "youtube_downloader", "reels", "immersion_architect", "irodori", "ukai")
 
 
 def load_build_config(path=BUILD_CONFIG):
@@ -127,6 +127,11 @@ def _included_module_test_dirs(modules):
     # Irodori (the AI voice's beta, Iro-AA): bundled when named and present (private, like Koe; off at runtime).
     if modules.get("irodori") is True:
         d = os.path.join("modules", "irodori", "tests")
+        if os.path.isdir(d):
+            dirs.append(d)
+    # Ukai's half (UKAI-SETUP, 3.0.28: the door listens for it once the learner chose it): bundled when named and present.
+    if modules.get("ukai") is True:
+        d = os.path.join("modules", "ukai", "tests")
         if os.path.isdir(d):
             dirs.append(d)
     return dirs
@@ -378,6 +383,12 @@ def read_signing_key(path):
     return seed
 
 
+def _data_formats():
+    """This tree's formats on disk by number (`app/data_formats.py`, read from the source: never an import)."""
+    from app import data_formats
+    return data_formats.from_source(data_formats._read_here)
+
+
 def _build_release(final_dist, version, config, out_dir="dist", installer=None, needs_installer=False):
     """Write a 3.x release's update artifacts into `out_dir`: one zip per part (surasura_part_<name>_v<ver>.zip),
     update.json and, when a signing key is set, update.json.sig. `installer`: the built installer's path in `out_dir`
@@ -422,6 +433,7 @@ def _build_release(final_dist, version, config, out_dir="dist", installer=None, 
         "sha256": "",
         "notes_url": f"https://github.com/SonicSandbox/surasura/releases/tag/v{version}",
         "telemetry_url": config["release"]["telemetry_url"],    # where 3.x's next heartbeat goes (signed with it)
+        "data_formats": _data_formats(),    # BETA-CHANNEL: the formats on disk, so an older install sees a move first
         "format": 2,
         "package": {"parts": parts, "files": files, "needs_installer": bool(needs_installer),
                     "min_from": config["release"]["min_from"], "install_shape": install_shape()},
@@ -660,6 +672,8 @@ class _release_flag:
                 text = text.rstrip("\r\n") + f'\nBUILD_ID = "{self.build_id}"\n'
             if self.commit:                               # Report a problem's about.txt names the trees built from
                 text = text.rstrip("\r\n") + f'\nBUILD_COMMIT = "{self.commit}"\n'
+            if self.build_id:                             # BETA-CHANNEL: a frozen program has no source to read them
+                text = text.rstrip("\r\n") + f"\nDATA_FORMATS = {_data_formats()!r}\n"
             with open(BUILD_INFO, "wb") as f:
                 f.write(text.encode("utf-8"))
         return self
@@ -941,9 +955,10 @@ LICENCE_EXCEPTIONS = {
     "Microsoft Visual C++ runtime": "none of its own: Python's LICENSE.txt (its row) states the terms it is "
                                     "redistributed under",
 }
-# Surasura's own top-level names in the built program: never matched to an installed distribution.
+# Surasura's own top-level names in the built program: never matched to an installed distribution. `vendor`: Ukai's
+# learner build (UKAI-SETUP; the same author's, GPL-3.0-or-later, its LICENSE inside `vendor/ukai`).
 OWN_ROOTS = {"app", "modules", "templates", "scripts", "samples", "defaults", "licenses", "app_entry", "tsubasa_entry",
-             "updater_helper", "base_library", "base_library.zip", "build_stamp", "build_stamp.json", ".env"}
+             "updater_helper", "base_library", "base_library.zip", "build_stamp", "build_stamp.json", ".env", "vendor"}
 # Where installed_distributions() looks (None: this Python's sys.path); the tests point it at a made-up site-packages.
 LICENCE_SITE = None
 _NOT_TEXT = (".py", ".pyc", ".pyd", ".pyi", ".dll", ".so", ".exe")

@@ -6,6 +6,8 @@ A3 `split`, 06 E4, E22).
 - *Study its cards first* ↔ *Done with its cards* (`Writer.pin`, the row's `studying` the state shown);
 - *What is it?* › the store's media types (`library_store.MEDIA_TYPES`), the row's own checked, and *Let Surasura tell*
   (`Writer.set_media_type` for its title; None goes back to the guess);
+- *Seen it before* (SPOILER-SAFE, Q4; only while *Spoilers* filters), ticked by the row's `seen`: its title's sentences
+  count as watched (`Writer.set_seen_before`; its toast's Undo);
 - *Split here…* (a part with 2+ files): on an opened row the hand was last on an episode of, after that episode; else a
   small list asks after which (`Writer.split`); the same split from the ✂ seam between two episodes of an opened row
   (`rows.RowsView.split_requested`);
@@ -91,7 +93,7 @@ from PyQt6.QtCore import QObject, QPoint, QTimer
 
 from app import library_store
 from app.qt import bridge, confirm, drag, finished, rows, strings
-from app.services import view_rows
+from app.services import stone_plan, view_rows
 
 # Where a drop over a row lands (Sonic 2026-11-01: "It's always been too easy to combine"; PROVISIONAL, checked in his
 # try): its upper half places above it, its lower half below; a join or a group only after the hand holds on its middle
@@ -346,6 +348,14 @@ def ask_remove_picks(win, moves, n, ids, keys=(), then=None):
                        danger=True, on_answer=answered)
 
 
+def lit_new(ep):
+    """FIX-PRESTUDY: the words lighting an unwatched episode's stone (new since its pre-study, waiting for a look) ->
+    their count, 0 when its stone isn't lit. While it is lit its ⋯ offers *⛏ Mine these N* alone: it does *Mine the
+    new words*' job too (`prestudied.mine_new`), so Connect's hook leaves that entry out (`mine_actions`; the lead's
+    ruling, one entry)."""
+    return (getattr(ep, "pn_new", None) or 0) if not ep.watched and stone_plan.is_new(ep) else 0
+
+
 class ItemActions(QObject):
     """Current's ⋯ (the whole menu now: the moves, then these), the ✂ seam's split and drop-to-join, on the window's
     thread. Made by the shell after the moves (`win.moves`)."""
@@ -380,6 +390,7 @@ class ItemActions(QObject):
         self.read_audiobook = self._read_audiobook
         self._book_ask = 0
         self._book_relay = None                      # made at the first ask, kept (C4)
+        self._mine_relay = None                      # *⛏ Mine these N*'s answers (FIX-PRESTUDY), kept the same way
         # Kura-AB5 (Sonic's yes, 11-20 report): a book's *Remove…* takes the whole book — every part, read on a worker
         # as the press asks (tests replace the reader)
         self.read_book = self._read_book
@@ -482,6 +493,8 @@ class ItemActions(QObject):
             kinds.append(entry("type-to", label=strings.ITEM_TYPE_GUESS[0], tip=strings.ITEM_TYPE_GUESS[1],
                                checked=False, payload=None))
             out.append(entry("type", children=kinds))
+            if self._spoilers_filter():                 # SPOILER-SAFE (Q4): a title's mark, only while it counts
+                out.append(entry("seen", checked=bool(getattr(row, "seen", False))))
         if joinable(row) and len(row.episodes) >= 2:
             after = self._hovered_after(row)
             cuts = [k for k in range(1, len(row.episodes)) if view_rows.split_piece(row, k) is not None]   # B2-2
@@ -701,6 +714,8 @@ class ItemActions(QObject):
             self.pin(row, name == "pin")
         elif name == "type-to":
             self.set_type(row, payload)
+        elif name == "seen":                             # SPOILER-SAFE (Q4): the tick turns over
+            self.set_seen(row, not getattr(row, "seen", False))
         elif name == "split" and payload is not None:
             self.split(row, payload)
         elif name == "join" and payload is not None:
@@ -719,10 +734,8 @@ class ItemActions(QObject):
             self.ask_rename_book(row)
         elif name == "ungroup":
             self.ungroup(row)
-        elif name == "same-show" and payload is not None:
-            self.ask_same_show(row, payload)
-        elif name == "join-show" and payload is not None:   # Kura-HJ: the same merge, no question (its toast's Undo)
-            self.same_show(row, payload)
+        elif name in ("same-show", "join-show") and payload is not None:   # Kura-HJ; FRICTION-WINDOW L7: the one
+            self.same_show(row, payload)                    # merge, no question either way (its toast's Undo)
         elif name.startswith(HOOKED) and callable(payload):     # TOP-UP: a row hook's entry
             payload()
 
@@ -746,6 +759,11 @@ class ItemActions(QObject):
             words, tip = strings.ITEM_EP_UPTO        # under it: it and every one before it, at once
             out.append(Entry("ep-upto", words, tip.format(ep=name, n=len(upto)) if reason is None else reason,
                              reason is None, payload=upto))
+        n_new = lit_new(ep)
+        if n_new:                                    # FIX-PRESTUDY (68 b): the lit core's words, mined
+            words, tip = strings.ITEM_EP_MINE_NEW
+            out.append(Entry("ep-mine-new", words.format(n=n_new), tip.format(n=n_new, ep=name) if reason is None
+                             else reason, reason is None, payload=n_new, writes=True))
         if ep.can_play:                              # IK-2: ▶'s own verb and tip (`view_rows`: the episode's media)
             out.append(Entry("ep-play", view_rows.VERB.get(ep.media_word or row.media_word, view_rows.VERB["video"]),
                              ep.play_tip, True))
@@ -803,11 +821,36 @@ class ItemActions(QObject):
             self.page.done_many(row, payload)        # a7: one command, one Undo (`drag.done_many`)
         elif name == "ep-play":
             self.lst.play_requested.emit(ep)         # ▶'s own path
+        elif name == "ep-mine-new":
+            self.mine_new(row, ep, payload)
         elif name == "split" and payload is not None:
             self.split(row, payload)
         elif callable(payload):                      # a hook's entry
             payload()
     # --- end row 28
+
+    def mine_new(self, row, ep, n):
+        """*⛏ Mine these N* (FIX-PRESTUDY): said at the press (pending), the store asked on a plain thread
+        (`prestudied.mine_new`), its answer said in the bar through the kept relay. -> the thread."""
+        name = ep_name(row, ep)
+        say = self.moves.say
+        say(strings.ITEM_EP_MINING.format(n=n, ep=name))
+        if self._mine_relay is None:
+            self._mine_relay = bridge.Relay(self)
+            self._mine_relay.said.connect(say)
+        relay, lang, item = self._mine_relay, self.language, ep.id
+
+        def ask_store():
+            try:
+                from app.services import prestudied
+                sent, asked = prestudied.mine_new(lang, item)
+                said = "none" if not sent else "asked" if asked else "later"
+                relay.call(strings.ITEM_EP_MINED[said].format(n=sent, ep=name))
+            except Exception as e:                   # (a failure is said as one, never as *nothing waits*)
+                relay.call(getattr(e, "message", None) or strings.ITEM_EP_MINE_FAILED.format(ep=name))
+        t = threading.Thread(target=ask_store, name="mine-new", daemon=True)
+        t.start()
+        return t
 
     def _place(self, row):
         view = self._view()
@@ -831,6 +874,23 @@ class ItemActions(QObject):
         work = row.work_id
         return self.moves._give(drag.Ticket(text, (row.key,), drag.ids_of(row)),
                                 lambda t: self.writer.set_media_type([work], media, label=t))
+
+    def set_seen(self, row, on):
+        """*Seen it before* (SPOILER-SAFE, Q4): the title's sentences count as watched (`on`), or no longer."""
+        if row.work_id is None or self.moves.refused() is not None:
+            return None
+        text = (strings.ITEM_SEEN_ON if on else strings.ITEM_SEEN_OFF).format(title=row.title)
+        work = row.work_id
+        return self.moves._give(drag.Ticket(text, (row.key,), drag.ids_of(row)),
+                                lambda t: self.writer.set_seen_before([work], on, label=t))
+
+    def _spoilers_filter(self):
+        """Whether the learner's *Spoilers* filters (not *Allowed*): *Seen it before* means something only then."""
+        try:
+            from app.connect.sentences import ALLOWED, spoilers_of
+            return spoilers_of(self._settings()) != ALLOWED
+        except Exception:               # (a settings read that fails: the entry stays out, as at Allowed)
+            return False
 
     def split(self, row, ep):
         """✂ *Split here*: a new part from `ep` to the end of `ep`'s own piece (a show the Soon line runs through holds
@@ -1006,7 +1066,6 @@ class ItemActions(QObject):
             self._ask_remove(row, got)
 
     def _ask_remove(self, row, book):
-        n = len(row.episodes)
         ids = drag.ids_of(row)
         every = list(dict.fromkeys(list(book["ids"]) + list(ids))) if book and book.get("ids") else list(ids)
         if len(every) > len(set(ids)):                   # Kura-AB5: the whole book, its other rows' parts too
@@ -1015,17 +1074,14 @@ class ItemActions(QObject):
             yes, yes_tip = strings.ITEM_REMOVE_BOOK_YES, strings.ITEM_REMOVE_BOOK_YES_TIP
             check = strings.ITEM_REMOVE_BOOK_ONLY.format(k=f"{len(set(ids)):,}")
             check_tip = strings.ITEM_REMOVE_BOOK_ONLY_TIP
-        else:
-            title = strings.ITEM_REMOVE_ASK.format(title=row.title)
-            body = strings.ITEM_REMOVE_BODY_ONE if n == 1 else strings.ITEM_REMOVE_BODY.format(n=f"{n:,}")
-            yes = strings.ITEM_REMOVE_YES_ONE if n == 1 else strings.ITEM_REMOVE_YES.format(n=f"{n:,}")
-            yes_tip, check, check_tip, every = strings.ITEM_REMOVE_YES_TIP, None, None, None
+        else:                                            # FRICTION-WINDOW L8: one title, no question — its files
+            self.question = None                         # go to the trash for 30 days and the toast holds its Undo
+            return self.remove(row)
 
         def answered(said_yes):
             self.question = None
             if said_yes:
-                self.remove(row, None if every is None or card.checked else every,
-                            title=book.get("title") if every is not None and not card.checked else None)
+                self.remove(row, None if card.checked else every, title=None if card.checked else book.get("title"))
         card = confirm.ask(self.win, title, body, yes, yes_tip, default_no=True, danger=True, on_answer=answered,
                            check=check, check_tip=check_tip)
         self.question = card
@@ -1162,21 +1218,6 @@ class ItemActions(QObject):
             strings.ITEM_RENAME_CLEARED.format(title=row.title)
         return self.moves._give(drag.Ticket(words, (row.key,), drag.ids_of(row)),
                                 lambda t: self.writer.rename_piece(piece, name, label=t))
-
-    def ask_same_show(self, row, show):
-        """*Same show as…* › `show`: asked first (Cancel the default; Esc / Back / a click outside: nothing written)."""
-        if self.moves.refused() is not None:
-            return None
-
-        def answered(said_yes):
-            self.question = None
-            if said_yes:
-                self.same_show(row, show)
-        self.question = confirm.ask(
-            self.win, strings.ITEM_SAME_SHOW_ASK.format(b=row.title, a=show.title),
-            strings.ITEM_SAME_SHOW_BODY.format(b=row.title, a=show.title), strings.ITEM_SAME_SHOW_YES,
-            strings.ITEM_SAME_SHOW_YES_TIP.format(b=row.title, a=show.title), default_no=True, on_answer=answered)
-        return self.question
 
     def same_show(self, row, show):
         """`row`'s show made part of `show`: one `Writer.merge_works(show, [row's])` — the titles alone, `show`'s name

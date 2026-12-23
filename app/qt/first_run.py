@@ -2,8 +2,9 @@
 
 `host(shell)`: after the window's first frame, when `setup_wizard.should_open(settings)` says so (a clean profile: no
 `onboarding_completed`; or, once, a profile set up in 2.x that never saw these pages), the wizard covers the window's central area — below Windows' own title bar, following every
-resize — and the header, tabs, pages and bottom bar under it take no focus while it is up. `open_again(shell)`:
-Settings' *Set up again* — the same wizard, preselected from the settings as they are now.
+resize — and the header, tabs, pages and bottom bar under it take no focus while it is up. `open_again(shell)`: the
+same wizard, preselected from the settings as they are now (Settings' *Set up again* retired in the Settings revamp's
+S4: setup again walks the page's route, `settings_walk`; the first run keeps this wizard).
 
 The wizard closes onto Current (opened again from Settings: back onto the tab it came from): after its Generate ends,
 after *Skip* on its last page, or by *Finish later* (which keeps what was saved with *Next* and never writes
@@ -109,7 +110,7 @@ def host(shell, api=None, miner=None):
 
 
 def open_again(shell, api=None, miner=None, page=None, resort=None):
-    """Settings' *Set up again*: the wizard, preselected from the settings now (finished or not); `page` (a page id,
+    """The wizard again, preselected from the settings now (finished or not); `page` (a page id,
     `wizard.PAGES`) shown first. -> the wizard, or None (never raises into Settings' click: a wizard that can't open
     leaves the window as it is, and says why in the log). `resort(changes)` (Fresh library's *Change folders…*): the
     folders page alone, its *Next* handing back {"add", "stop", "skip"} — it never reads a folder itself (P11)."""
@@ -187,7 +188,7 @@ def _release(held):
 
 def _closed(shell, wiz, held, how, back="current"):
     """The wizard closed (`how`: later · done · generated): the window's parts back, `back` shown (Current at a first
-    run, the tab *Set up again* came from)."""
+    run, the tab `open_again` came from)."""
     _release(held)
     _say_held(shell, False)
     if shell.__dict__.get(ATTR) is wiz:
@@ -196,7 +197,7 @@ def _closed(shell, wiz, held, how, back="current"):
         wiz.hide()
         qpress.let_go(wiz)                                # (its `_Cover` filters the area until it goes: Qt-C2)
     try:
-        shell.show_tab(back)                              # first run: Current; *Set up again*: where it came from
+        shell.show_tab(back)                              # first run: Current; `open_again`: where it came from
         rest = getattr(shell, "_rest", None)
         if rest is not None:
             rest.setFocus(Qt.FocusReason.OtherFocusReason)

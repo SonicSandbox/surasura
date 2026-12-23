@@ -3,8 +3,8 @@
 `python run_tests.py` has always meant "the core suite, verbose" — twenty-odd docs and specs say so,
 Pre-build_check.md among them — so the default must stay exactly what it was. `--all` starts the core
 suite and every module suite as separate processes at once and reports them together
-(docs/agent instructions/Parallel_Test_Runner_Spec.md). No real pytest is started here: the suite
-runs are faked, so this file costs milliseconds.
+(docs/agent instructions/Parallel_Test_Runner_Spec.md). The suite runs are faked, so this file costs little: only
+the checks of how one part ends start a real pytest, of one planted test.
 """
 import ast
 import json
@@ -13,9 +13,12 @@ import sys
 import locale
 import subprocess
 import threading
+import time
 import pytest
 
 import run_tests
+
+ROOT = os.path.dirname(os.path.abspath(run_tests.__file__))
 
 
 def _layout(root, modules):
@@ -269,7 +272,6 @@ def test_output_is_decoded_the_way_the_child_wrote_it(monkeypatch):
     text = "1227 passed — 2 skipped"
     raw = text.encode(locale.getpreferredencoding(False), errors="replace")
     assert run_tests._decode(raw) == raw.decode(locale.getpreferredencoding(False))
-
 
 
 # --- The core suite in shards (--all) ------------------------------------------------------------
@@ -751,17 +753,110 @@ def test_the_stress_set_is_never_a_core_file_nor_collected_by_a_plain_run(tmp_pa
         assert 'collect_ignore = [] if os.environ.get("SURASURA_STRESS") else ["stress"]' in f.read()
 
 
-def test_stress_runs_the_stress_set_n_times_with_its_switch_and_stops_at_the_first_red(monkeypatch, capsys):
-    calls = []
+def _fake_parts(monkeypatch, answer=lambda args: ""):
+    """No pytest started by --guards / --stress / --stress-changed: `answer(args)` says why a run is red ("": green).
+    -> [(pytest args, environment)] in the order they started."""
+    runs, lock = [], threading.Lock()
 
-    def fake_run(cmd, **kwargs):
-        calls.append((cmd, kwargs["env"].get("SURASURA_STRESS")))
-        return subprocess.CompletedProcess(cmd, 1 if len(calls) == 2 else 0, stdout=b"1 failed in 2.0s")
-    monkeypatch.setattr(run_tests.subprocess, "run", fake_run)
+    def run(self, project_root, args, env, timeout=None):
+        with lock:
+            runs.append((args, env))
+        why = answer(args)
+        return why, "1 failed in 0.1s" if why else "3 passed in 0.1s"
+    monkeypatch.setattr(run_tests._Parts, "run", run)
+    return runs
+
+
+def _tests_of(args):
+    return [a for a in args if a.startswith(("tests/", "modules/"))]
+
+
+def test_stress_runs_the_stress_set_n_times_with_its_switch_and_stops_at_the_first_red(monkeypatch, capsys):
+    calls = _fake_parts(monkeypatch, lambda args: "exit code 1" if len(calls) == 2 else "")
     assert run_tests.run_stress("root", 5) == 1
     assert len(calls) == 2, "stopped at the first red"
-    assert all(cmd[3] == os.path.join("tests", "stress") and on == "1" for cmd, on in calls)
+    assert all(args[0] == os.path.join("tests", "stress") and env.get("SURASURA_STRESS") == "1" for args, env in calls)
     assert "run 2" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("source, timeout, why", [
+    ("def test_a():\n    assert '画' == '絵'\n", None, "exit code 1"),
+    ("import os\ndef test_a():\n    os._exit(3221225477 - 2 ** 32)\n", None,
+     "an access violation, in test_part.py::test_a" if sys.platform == "win32" else "in test_part.py::test_a"),
+    ("import time\ndef test_a():\n    time.sleep(300)\n", 6, "timed out after 6 s, in test_part.py::test_a"),
+    ("import os\ndef test_a():\n    os._exit(0)\n", None, "printed no summary, in test_part.py::test_a"),
+    ("WORDS = ['画']\n", None, "no test ran"),
+    ("def test_a():\n    assert '画'\n", None, "")], ids=["failed", "died", "hung", "silent", "empty", "green"])
+def test_a_part_is_green_only_when_pytest_ended_well_and_said_so(tmp_path, source, timeout, why):
+    """Real processes: a part that failed, died, hung, ended 0 with nothing said, or held no test is red, saying which
+    and naming the test it was in; only one that passed and said how many is green."""
+    (tmp_path / "test_part.py").write_text(source, encoding="utf-8")
+    said, output = run_tests._Parts().run(str(tmp_path), ["test_part.py", "-v", "-p", "no:cacheprovider"],
+                                          os.environ.copy(), timeout)
+    assert (why in said) if why else said == "", (said, output)
+
+
+def test_ending_the_parts_ends_the_one_running_and_starts_no_more(tmp_path):
+    (tmp_path / "test_part.py").write_text("import time\ndef test_a():\n    open('up', 'w').close()\n    time.sleep(300)\n",
+                                           encoding="utf-8")
+    parts, said = run_tests._Parts(), []
+    args = ["test_part.py", "-v", "-p", "no:cacheprovider"]
+    running = threading.Thread(target=lambda: said.append(parts.run(str(tmp_path), args, os.environ.copy())[0]))
+    running.start()
+    try:
+        assert _until(lambda: (tmp_path / "up").exists())
+    finally:
+        parts.end()
+    running.join(60)
+    assert said and said[0], "the one running was ended: never green"
+    assert parts.run(str(tmp_path), args, os.environ.copy()) == ("not started: another part had failed", "")
+
+
+def _until(condition, seconds=60):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if condition():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def test_the_repeats_run_side_by_side_each_run_exactly_once(monkeypatch, capsys):
+    """GUARDS-FAST (2026-12-22): 20 repeats one after another held a slot 15-30 min. Four at once: every run of every group
+    starts once, in order, and four are under way at once (each waits here until the others have started)."""
+    together = threading.Barrier(4)
+    runs = _fake_parts(monkeypatch, lambda args: "" if together.wait(30) is not None else "")
+    groups = [("tests", ["tests/test_a.py::test_one"]), ("tests (part 2)", ["tests/test_b.py::test_two"])]
+    assert run_tests._repeat("root", run_tests._runs(groups, 20), {}, at_once=4) is None
+    ran = [args[0] for args, _env in runs]
+    assert ran.count("tests/test_a.py::test_one") == ran.count("tests/test_b.py::test_two") == 20 and len(ran) == 40
+    out = capsys.readouterr().out
+    assert all(f"PASS  {label} run {n}/20 " in out for label, _args in groups for n in range(1, 21))
+
+
+def test_the_first_red_repeat_ends_the_others_and_is_the_one_told(monkeypatch, capsys):
+    """The red ends the ones beside it: they come back ended by it, never as reds of their own."""
+    red, ended = threading.Event(), threading.Event()
+
+    def run(self, project_root, args, env, timeout=None):
+        if args[0] == "tests/test_b.py::test_two":
+            red.set()
+            return "exit code 1", "FAILED tests/test_b.py::test_two - assert '画' == '絵'\n1 failed in 0.1s"
+        assert red.wait(30) and ended.wait(30)
+        return "exit code 1", ""                                   # (what taskkill leaves)
+    monkeypatch.setattr(run_tests._Parts, "run", run)
+    monkeypatch.setattr(run_tests._Parts, "end", lambda self: ended.set())
+    groups = [("tests", ["tests/test_a.py::test_one"]), ("tests (part 2)", ["tests/test_b.py::test_two"])]
+    label, run_, why = run_tests._repeat("root", run_tests._runs(groups, 20), {}, at_once=2)
+    assert (label, run_) == ("tests (part 2)", "1 of 20") and "FAILED tests/test_b.py::test_two" in why
+    assert capsys.readouterr().out.count("FAIL") == 1
+
+
+@pytest.mark.parametrize("shards, at_once", [(8, 4), (6, 4), (5, 3), (3, 1), (2, 1), (1, 1)])
+def test_the_repeats_and_their_load_are_never_more_processes_than_an_all_gets_here(monkeypatch, shards, at_once):
+    monkeypatch.setattr(run_tests, "_idle_cpus", lambda cpus: None)
+    monkeypatch.setenv("SURASURA_TEST_SHARDS", str(shards))
+    assert run_tests._runs_at_once() == at_once
 
 
 @pytest.mark.parametrize("argv, times", [(["run_tests.py", "--stress"], 1), (["run_tests.py", "--stress", "20"], 20),
@@ -805,7 +900,7 @@ def test_stress_changed_repeats_each_suites_tests_in_its_own_process_beside_two_
     monkeypatch.setattr(run_tests, "_changed_tests", lambda root, base: ([
         "modules/junban/tests/test_c.py::test_one", "tests/qt/test_b.py::TestB::test_two", "tests/test_a.py::test_three"],
         []))
-    loads, runs, lock = [], [], threading.Lock()
+    loads, lock = [], threading.Lock()
 
     class Load:
         def __init__(self, cmd, **kwargs):
@@ -818,13 +913,49 @@ def test_stress_changed_repeats_each_suites_tests_in_its_own_process_beside_two_
     ended = []
     monkeypatch.setattr(run_tests.subprocess, "Popen", Load)
     monkeypatch.setattr(run_tests, "_end_tree", lambda proc: ended.append(proc))
-    monkeypatch.setattr(run_tests.subprocess, "run", lambda cmd, **k: runs.append(cmd[3:-4]) or
-                        subprocess.CompletedProcess(cmd, 0, stdout=b"3 passed in 1.0s"))
+    monkeypatch.setattr(run_tests, "_runs_at_once", lambda: 1)
+
+    def one(args):
+        assert len(loads) == 2 and not ended, "both load shards beside every repeat"
+        return ""
+    runs = _fake_parts(monkeypatch, one)
     assert run_tests.run_stress_changed("root", "base", times=3) == 0
-    assert runs == [["modules/junban/tests/test_c.py::test_one"],
+    assert [_tests_of(args) for args, _env in runs] == [["modules/junban/tests/test_c.py::test_one"],
                     ["tests/qt/test_b.py::TestB::test_two", "tests/test_a.py::test_three"]] * 3
     assert sorted(loads) == [["--shard", "1/4"], ["--shard", "3/4"]] and len(ended) == 2, "the load ended with them"
     assert "passed under load: 3 of them 3 times" in capsys.readouterr().out    # (unreadable files: every repeat)
+
+
+def test_a_load_shard_that_cant_start_again_is_asked_again_and_a_first_start_that_fails_leaves_none(monkeypatch, capsys):
+    """The load never gets lighter unseen: a shard that ended and couldn't start again (the machine short of memory)
+    ended the thread that keeps the load, silently. And a second shard that can't start at all leaves no first behind."""
+    monkeypatch.setattr(run_tests, "_changed_tests", lambda root, base: (["tests/test_a.py::test_one"], []))
+    monkeypatch.setattr(run_tests, "_runs_at_once", lambda: 1)
+    ended, asked, back = [], [], threading.Event()
+    monkeypatch.setattr(run_tests, "_end_tree", lambda proc: ended.append(proc))
+
+    class Load:
+        def __init__(self, cmd, **kwargs):
+            asked.append(cmd[-1])
+            self.over = len(asked) == 1                      # the first shard ends at once
+            if len(asked) == refused:
+                raise OSError("the paging file is too small")
+            if len(asked) == 4:
+                back.set()
+
+        def poll(self):
+            return 0 if self.over else None
+    monkeypatch.setattr(run_tests.subprocess, "Popen", Load)
+    runs = _fake_parts(monkeypatch, lambda args: "" if back.wait(30) else "the load never came back")
+    refused = 3
+    assert run_tests.run_stress_changed("root", "base", times=1) == 0 and len(runs) == 1
+    assert asked == ["1/4", "3/4", "1/4", "1/4"] and len(ended) == 2
+    assert "load shard 1/4 didn't start again" in capsys.readouterr().out
+    refused = 2
+    del asked[:], ended[:], runs[:]
+    with pytest.raises(OSError):
+        run_tests.run_stress_changed("root", "base", times=1)
+    assert len(ended) == 1 and runs == []
 
 
 def test_stress_changed_with_no_changed_test_passes_and_says_so(monkeypatch, capsys):
@@ -841,10 +972,10 @@ def test_stress_changed_splits_a_suites_tests_where_one_command_would_be_too_lon
     monkeypatch.setattr(run_tests, "ARGS_MAX", 200)
     monkeypatch.setattr(run_tests.subprocess, "Popen", lambda cmd, **k: type("P", (), {"poll": lambda self: None})())
     monkeypatch.setattr(run_tests, "_end_tree", lambda proc: None)
-    runs = []
-    monkeypatch.setattr(run_tests.subprocess, "run", lambda cmd, **k: runs.append(cmd[3:-4]) or
-                        subprocess.CompletedProcess(cmd, 0, stdout=b"3 passed"))
+    monkeypatch.setattr(run_tests, "_runs_at_once", lambda: 1)
+    started = _fake_parts(monkeypatch)
     assert run_tests.run_stress_changed("root", "base", times=1) == 0
+    runs = [_tests_of(args) for args, _env in started]
     assert [n for run in runs for n in run] == ids and len(runs) > 1
     assert all(sum(len(n) + 1 for n in run) <= 200 for run in runs)
 
@@ -1198,11 +1329,10 @@ def test_stress_changed_runs_the_steady_tests_once_and_the_waiting_ones_n_times(
         "tests/test_mix.py::test_a_sleep_of_its_own", "tests/test_mix.py::test_counts_words_and_nothing_waits"], []))
     monkeypatch.setattr(run_tests.subprocess, "Popen", lambda cmd, **k: type("P", (), {"poll": lambda self: None})())
     monkeypatch.setattr(run_tests, "_end_tree", lambda proc: None)
-    runs = []
-    monkeypatch.setattr(run_tests.subprocess, "run", lambda cmd, **k: runs.append(cmd[3:-4]) or
-                        subprocess.CompletedProcess(cmd, 0, stdout=b"1 passed"))
+    monkeypatch.setattr(run_tests, "_runs_at_once", lambda: 1)
+    runs = _fake_parts(monkeypatch)
     assert run_tests.run_stress_changed(root, "base", times=4) == 0
-    assert runs == [["tests/test_mix.py::test_counts_words_and_nothing_waits"]] + \
+    assert [_tests_of(args) for args, _env in runs] == [["tests/test_mix.py::test_counts_words_and_nothing_waits"]] + \
         [["tests/test_mix.py::test_a_sleep_of_its_own"]] * 4
     out = capsys.readouterr().out
     assert "1 wait on time or threads, 4 times each; 1 don't, once" in out and "1 of them 4 times, 1 once" in out
@@ -1330,14 +1460,121 @@ def test_guards_run_each_suite_once_under_the_read_audit_and_name_what_is_missin
     (tmp_path / "tests" / "qt" / "test_scan.py").write_text("def test_a():\n    assert '画'\n", encoding="utf-8")
     monkeypatch.setattr(run_tests, "GUARDS", {"tests/qt/test_scan.py": ("app/qt/",),
                                               "tests/test_gone.py::test_b": ("app/",)})
-    runs = []
-    monkeypatch.setattr(run_tests.subprocess, "run", lambda cmd, **k: runs.append((cmd[3:], k["env"])) or
-                        subprocess.CompletedProcess(cmd, 1, stdout=b"1 failed in 0.1s"))
+    runs = _fake_parts(monkeypatch, lambda args: "exit code 1")
     assert run_tests.run_guards(str(tmp_path)) == 1
     assert [r[0][0] for r in runs] == ["tests/qt/test_scan.py"]
     assert runs[0][1]["SURASURA_READ_AUDIT"] == "ignored" and runs[0][0][-2:] == ["-p", "tests.read_audit"]
     out = capsys.readouterr().out
     assert "tests/test_gone.py::test_b" in out and "[FAIL]  the guard set" in out
+
+
+def test_the_core_guards_run_in_their_parts_and_every_guard_runs_exactly_once():
+    """--guards packs the core suite's guards by their files' measured times (GUARDS-FAST, 2026-12-22): every guard
+    runs, once, a file's guards together, and a module suite's in a process of its own (its own conftest)."""
+    groups = run_tests._guard_groups(ROOT, list(run_tests.GUARDS))
+    ran = [n for nodes in groups.values() for n in nodes]
+    assert sorted(ran) == sorted(run_tests.GUARDS) and len(ran) == len(set(ran))
+    core = [g for g in groups if g.startswith("tests [")]
+    assert len(core) == run_tests.GUARDS_PARTS
+    held = [{n.split("::", 1)[0] for n in groups[g]} for g in core]
+    assert sum(map(len, held)) == len(set().union(*held)), "a file's guards in one process"
+    assert all(n.startswith("modules/") for g, nodes in groups.items() if g not in core for n in nodes)
+
+
+def _guard_tree(tmp_path, monkeypatch, seconds):
+    """A checkout whose guards are tests/test_<name>.py for each name of `seconds`, with those tracked times (None: a
+    guard no run has timed)."""
+    names = {f"tests/test_{n}.py": s for n, s in seconds.items()}
+    _core(str(tmp_path), {f"test_{n}.py": 10 for n in seconds})
+    _write_json(os.path.join(str(tmp_path), "tests", "guard_times.json"), {f: s for f, s in names.items() if s is not None})
+    monkeypatch.setattr(run_tests, "GUARDS", {f: ("app/",) for f in names})
+    return str(tmp_path), list(names)
+
+
+def test_the_guards_are_packed_by_their_times_this_copys_own_over_the_tracked_ones(tmp_path, monkeypatch):
+    """Longest first, each into the lightest process; a guard with no time yet weighs the middle one, so a new guard
+    needs no line anywhere; once this copy has run it, its own time packs it."""
+    root, files = _guard_tree(tmp_path, monkeypatch, {"hashes": 40, "package": 38, "lints": 20, "stand_ins": 15,
+                                                      "painters": 5, "new": None})
+    monkeypatch.setattr(run_tests, "GUARDS_PARTS", 3)
+
+    def packed():
+        return sorted(run_tests._guard_groups(root, files).values())
+    assert packed() == [["tests/test_hashes.py", "tests/test_painters.py"], ["tests/test_lints.py", "tests/test_new.py"],
+                        ["tests/test_package.py", "tests/test_stand_ins.py"]]
+    _write_json(os.path.join(root, "debug", "guard_times.json"), {"tests/test_painters.py": 90})
+    assert ["tests/test_painters.py"] in packed(), "this copy's own time wins"
+
+
+def test_a_guard_run_records_its_files_times_and_a_red_part_records_none(tmp_path, monkeypatch):
+    root, files = _guard_tree(tmp_path, monkeypatch, {"hashes": 40, "lints": 20})
+    monkeypatch.setattr(run_tests, "GUARDS_PARTS", 2)
+
+    def run(self, project_root, args, env, timeout=None):
+        mine = _tests_of(args)
+        with open(env["SURASURA_TEST_TIMES"], "w", encoding="utf-8") as f:       # (what tests/conftest.py does)
+            json.dump({p: 7.0 for p in mine}, f)
+        return ("exit code 1", "1 failed in 1s") if "tests/test_lints.py" in mine else ("", "1 passed in 7s")
+    monkeypatch.setattr(run_tests._Parts, "run", run)
+    assert run_tests.run_guards(root) == 1
+    assert run_tests._read_guard_times(root) == {"tests/test_hashes.py": 7.0, "tests/test_lints.py": 20.0}
+
+
+@pytest.mark.parametrize("red", ["hashes", "package", "lints", "stand_ins"])
+def test_a_red_in_any_part_fails_the_guard_set_and_names_it(tmp_path, monkeypatch, capsys, red):
+    root, files = _guard_tree(tmp_path, monkeypatch, {"hashes": 40, "package": 38, "lints": 20, "stand_ins": 15})
+    runs = _fake_parts(monkeypatch, lambda args: "timed out after 1800 s" if f"tests/test_{red}.py" in args else "")
+    assert run_tests.run_guards(root) == 1
+    assert sorted(_tests_of(args)[0] for args, _env in runs) == sorted(files), "the other parts still run to their end"
+    out = capsys.readouterr().out
+    assert out.count("  FAIL  guards tests [") == 1 and "(timed out after 1800 s)" in out
+
+
+def test_save_times_writes_the_guards_times_too_and_only_the_guards(tmp_path, monkeypatch):
+    root, files = _guard_tree(tmp_path, monkeypatch, {"hashes": 40, "lints": 20})
+    _git(root, "init", "-q", "-b", "base")
+    _git(root, "add", "tests")
+    _git(root, "commit", "-q", "-m", "base")
+    _write_json(os.path.join(root, "debug", "test_times.json"), {"tests/test_hashes.py": 61.0})
+    _write_json(os.path.join(root, "debug", "guard_times.json"), {"tests/test_hashes.py": 33.33, "tests/test_gone.py": 9})
+    assert run_tests.save_times(root) == 0
+    with open(os.path.join(root, "tests", "guard_times.json"), encoding="utf-8") as f:
+        assert json.load(f) == {"tests/test_hashes.py": 33.3, "tests/test_lints.py": 20.0}
+
+
+def test_the_tracked_guard_times_name_only_guards():
+    with open(os.path.join(ROOT, "tests", "guard_times.json"), encoding="utf-8") as f:
+        times = json.load(f)
+    assert times and all(isinstance(v, (int, float)) and v >= 0 for v in times.values())
+    left_over = set(times) - {n.split("::", 1)[0] for n in run_tests.GUARDS}
+    assert all(k.startswith("tests/") and k.endswith(".py") for k in left_over)   # (a guard gone since: harmless)
+
+
+def test_what_github_caught_after_train_131_is_in_the_guard_set():
+    """Five lanes went red on GitHub on the plan-file hashes after train 131 (a merged 3.0-dev moved an output their
+    recorded hashes didn't hold), and one on a tooltip's brackets: --guards meets them before the push now (TOOLS-QUEUE,
+    2026-12-11), and a change to what a Generate reads picks the hash guards as the area's guard."""
+    hashes = ["tests/test_plan_file.py::test_every_output_a_generate_wrote_before_is_byte_identical",
+              "tests/test_replan_off.py::test_off_every_output_is_the_bases_and_the_plan_is_written_all_the_same"]
+    tip = "tests/qt/test_polish.py::test_a_tooltip_action_is_on_its_own_line_and_never_in_brackets"
+    for node in hashes:
+        assert node in run_tests.GUARDS
+        assert {"app/", "modules/", "templates/", "tests/Test Resources/"} <= set(run_tests.GUARDS[node])
+    assert {"app/services/", "app/qt/"} <= set(run_tests.GUARDS[tip])
+
+
+def test_what_github_or_a_join_caught_on_12_19_is_in_the_guard_set():
+    """A Settings tooltip of 13 words went red on GitHub only (tests/test_settings_words.py), and a credits line only in
+    a train's join run (tests/test_settings_catalog.py): whole-catalog scans no lane's own run held (TESTKIT-1219,
+    2026-12-19). The catalog's three files are guards whole (its two single rows before are gone: never run twice), with
+    the stand-ins check that reads every test file; a change to the window's strings picks the words guard."""
+    for path in ("tests/test_settings_catalog.py", "tests/test_settings_targets.py", "tests/test_settings_words.py"):
+        assert path in run_tests.GUARDS, path
+        assert not [n for n in run_tests.GUARDS if n.startswith(path + "::")], path
+    assert "app/qt/" in run_tests.GUARDS["tests/test_settings_words.py"]
+    stand_ins = ("tests/test_services_automation.py::"
+                 "test_every_stand_in_of_the_automation_service_has_only_its_real_methods")
+    assert {"app/services/", "tests/"} <= set(run_tests.GUARDS[stand_ins])
 
 
 @pytest.mark.parametrize("argv", [["--guards", "--list"], ["--touched-callers", "--list"],
@@ -1425,11 +1662,11 @@ def test_a_removed_function_picks_the_test_file_that_still_calls_it(tmp_path):
 # local --local-only. Nothing may fall between the two: the set is derived on every run (never a hand-kept list), and
 # two guards below hold it on the real tree. The fake repositories use invented module names (kaminari, hoshi, oboro).
 
-def _local_repo(tmp_path, private_repo=True):
+def _local_repo(tmp_path, private_repo=True, extra=None):
     """A public repository and a private one beside it (<top folder>.priv.git, as `git priv` finds it). The public one
     tracks the core files and Junban; it ignores the private modules and the local-only suite tests/sakura/, which the
     private one tracks. modules/hoshi is tracked privately but not checked out here; modules/oboro is here, tracked by
-    neither, with no tests/ folder."""
+    neither, with no tests/ folder. `extra`: more files the public one tracks."""
     root = tmp_path / "repo"
     public = {
         ".gitignore": "modules/*\n!modules/junban/\ntests/sakura/\n",
@@ -1450,6 +1687,7 @@ def _local_repo(tmp_path, private_repo=True):
         "tests/deep/test_deep.py": "def test_deep():\n    assert '深い'\n",
         "modules/junban/__init__.py": "",
         "modules/junban/tests/test_j.py": "def test_j():\n    assert '順番'\n",
+        **(extra or {}),
     }
     private = {
         "tests/sakura/test_cases.py": "def test_case():\n    assert '桜'\n",
@@ -1514,6 +1752,45 @@ def test_local_only_without_a_private_repo_still_finds_the_modules_here_and_says
     assert part["core"]["tests/sakura/test_cases.py"] == "not tracked by the public repo"
     assert "tests/test_names_the_suite.py" not in part["core"], "unknown as a private folder without the private repo"
     assert not part["private_repo"] and "can't be named" in run_tests._local_only_summary(part)
+
+
+def test_a_file_that_skips_on_github_by_its_own_word_is_in_the_local_only_set(tmp_path):
+    """TESTKIT-1219 (2026-12-19): a test GitHub skips that no local gate ran — tests/test_settings_catalog's @WITH_MODULES
+    rows (every optional module, irodori too) and tests/test_update_format3's 2.x clients (read from git tags; GitHub's
+    checkout is shallow). A file using @WITH_MODULES, or saying `LOCAL_ONLY = "<why>"` at its top (in a CRLF file with
+    Japanese in it), is in, with that why (the mark on a method in a class too); one only mentioning either (a comment,
+    a string, an indented line) and a helper that says it (no test file of its own) are not."""
+    extra = {
+        "tests/test_catalog.py": "import pytest\nWITH_MODULES = pytest.mark.skipif(True, reason='modules')\n\n\n"
+                                 "@WITH_MODULES\ndef test_rows():\n    assert '設定'\n",
+        "tests/test_cards_page.py": "from tests.test_catalog import WITH_MODULES\n\n\nclass TestRows:\n"
+                                    "    @WITH_MODULES\n    def test_a_module_row(self):\n        assert '順番'\n",
+        "tests/test_old_client.py": "# 2.x の更新\r\nLOCAL_ONLY = \"reads v2.5.0 from a git tag\"\r\n\r\n\r\n"
+                                    "def test_old():\r\n    assert '旧'\r\n",
+        "tests/test_mentions.py": "# @WITH_MODULES is the catalog's mark\nSAID = 'LOCAL_ONLY = \"not at the top\"'\n"
+                                  "def test_x():\n    LOCAL_ONLY = \"indented\"\n    assert LOCAL_ONLY\n",
+        "tests/old_helper.py": "LOCAL_ONLY = \"a helper's word\"\n",
+    }
+    part = run_tests.local_only(_local_repo(tmp_path, extra=extra))
+    skips = {path: why for path, why in part["core"].items() if why.startswith(run_tests.SKIPS_ON_GITHUB)}
+    assert skips == {
+        "tests/test_cards_page.py": "skips on GitHub: uses @WITH_MODULES (every optional module, a private one too)",
+        "tests/test_catalog.py": "skips on GitHub: uses @WITH_MODULES (every optional module, a private one too)",
+        "tests/test_old_client.py": "skips on GitHub: reads v2.5.0 from a git tag",
+    }
+    assert "tests/test_mentions.py" not in part["core"] and "tests/old_helper.py" not in part["core"]
+    assert run_tests._local_only_summary(part).startswith(
+        "Local-only set: 13 core test file(s) (1 the public repo doesn't track, 9 naming a private folder, 3 skipping on "
+        "GitHub) + 1 private module suite(s)")
+
+
+def test_this_trees_files_that_skip_on_github_are_in_the_local_only_set():
+    """The real tree: the three files TESTKIT-1219 found skipping on GitHub with no local gate are in the set."""
+    root = os.path.dirname(os.path.abspath(run_tests.__file__))
+    part = run_tests.local_only(root)
+    assert part is not None, "git can't list this checkout's files"
+    for path in ("tests/test_settings_catalog.py", "tests/qt/test_settings_page.py", "tests/test_update_format3.py"):
+        assert part["core"].get(path, "").startswith(run_tests.SKIPS_ON_GITHUB), (path, part["core"].get(path))
 
 
 def test_a_private_repo_git_cannot_read_fails_local_only_never_an_empty_set(tmp_path, monkeypatch, capsys):

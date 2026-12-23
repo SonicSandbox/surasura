@@ -4,8 +4,9 @@ know the content. Is that worth it?" — measured: TheForge `tracks/pipeline/wor
 
     cards(...)  ->  the learner's AI translates  ->  write(...)        (and its one undo(...))
 
-- **Which cards** (`cards`, read only): notes whose translation field is empty and whose sentence field isn't, the
-  cards Surasura made (Connect's tag) first, then the newest. The translation field (`translation_field`) is the
+- **Which cards** (`cards`, read only): notes whose translation field is empty — or holds a swap's kept old
+  translation behind （前の文）, those first (Sonic's 54 a) — and whose sentence field isn't, then the cards Surasura
+  made (Connect's tag), then the newest. The translation field (`translation_field`) is the
   note type's `SentenceTranslation` / `Translation`, else — on the Lapis family (it has `Sentence`, `SentenceAudio`
   and `Hint`) — `Hint`, the field our card layout's 翻訳 toggle shows (`Anki_Card_Layout_Spec.md` row 4R); and only a
   field no FRONT template shows (stock Lapis shows its Hint on the front: a translation there would give every
@@ -190,8 +191,24 @@ def _types(anki):
     return out
 
 
-def _query(model, tf, sf, deck=None, language="ja", extra=""):
-    query = f"{_named('note', model)} {_quote(tf + ':')} {_quote(sf + ':_*')}"
+def _marked(tf):
+    """Anki's search for a translation field holding a swap's kept old translation (`swap.MARK` first)."""
+    from app import anki_connect
+    from app.connect import swap
+    return '"' + anki_connect.escape_query(tf + ":" + swap.MARK) + '*"'
+
+
+def waits(value):
+    """Does a translation field's `value` want a translation: empty, or a swap's kept old one (`swap.MARK` first)?"""
+    from app.connect import swap
+    if value is None:                           # a note without the field: never offered
+        return False
+    value = str(value)
+    return value == "" or value.startswith(swap.MARK)
+
+
+def _query(model, tf, sf, deck=None, language="ja", extra="", marked=False):
+    query = f"{_named('note', model)} {_marked(tf) if marked else _quote(tf + ':')} {_quote(sf + ':_*')}"
     must, never = SCRIPT.get(language, SCRIPT["ja"])
     query += " " + _quote(f"{sf}:re:{must}") + (" -" + _quote(f"{sf}:re:{never}") if never else "")
     if deck:
@@ -200,14 +217,18 @@ def _query(model, tf, sf, deck=None, language="ja", extra=""):
 
 
 def wanting(anki, deck=None, language="ja"):
-    """(the ids of every note wanting a translation — Connect's first, then the newest —, {note type: fields})."""
-    types, made, rest = _types(anki), [], []
+    """(the ids of every note wanting a translation — a swap's card whose old translation waits behind `swap.MARK`
+    first (Sonic's 54 a: its card shows the old line's), then Connect's, then the newest —, {note type: fields})."""
+    types, swapped, made, rest = _types(anki), [], [], []
     for model, (tf, sf, _w) in types.items():
+        swapped += anki.find(_query(model, tf, sf, deck, language, marked=True))
         ids = anki.find(_query(model, tf, sf, deck, language))
         ours = set(anki.find(_query(model, tf, sf, deck, language, _quote("tag:" + CONNECT_TAG)))) if ids else set()
         made += [n for n in ids if n in ours]
         rest += [n for n in ids if n not in ours]
-    return sorted(set(made), reverse=True) + sorted(set(rest) - set(made), reverse=True), types
+    first = sorted(set(swapped), reverse=True)
+    made = sorted(set(made) - set(first), reverse=True)
+    return first + made + sorted(set(rest) - set(made) - set(first), reverse=True), types
 
 
 def count(anki, deck=None, language="ja"):
@@ -253,7 +274,7 @@ def cards(anki, language="ja", deck=None, limit=LIMIT, around=AROUND, only=None,
                 continue
             tf, sf, wf = types[note["modelName"]]
             sentence = plain(_value(note, sf))
-            if (_value(note, tf) != "" or not sentence or len(sentence) > SENTENCE_MOST
+            if (not waits(_value(note, tf)) or not sentence or len(sentence) > SENTENCE_MOST
                     or not in_language(sentence, language)):
                 continue
             out.append({"id": int(note["noteId"]), "sentence": sentence,
@@ -513,7 +534,8 @@ def write(anki_reads, anki, ledger, items, language="ja", into="en"):
     refused.update({n: sa.GONE for n in given if n not in seen})
     if not texts:
         return {"undo": None, "written": [], "refused": refused}
-    got = sa.fill(anki, ledger, None, field=fields, tag=TAG, by=BY, texts=texts, verb=VERB)
+    from app.connect import swap
+    got = sa.fill(anki, ledger, None, field=fields, tag=TAG, by=BY, texts=texts, verb=VERB, marked=swap.MARK)
     refused.update({int(n): why for n, why in got["skipped"].items()})
     return {"undo": got["id"], "written": got["filled"], "refused": refused}
 

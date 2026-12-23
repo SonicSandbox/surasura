@@ -9,7 +9,7 @@ from app import ankiconnect_addon as _addon
 # --- the frame -------------------------------------------------------------------------------------------------------- #
 NAME = "Setting up Surasura"
 FINISH_LATER = "Finish later"
-FINISH_LATER_TIP = "Close setup, go to your list.\n• Resume: Settings → Set up again."
+FINISH_LATER_TIP = "Close setup, go to your list.\n• Resume: Settings → ▶ Carry on."
 BACK = "Back"
 BACK_TIP = "The step before. Your choices stay as you left them."
 SKIP = "Skip"
@@ -93,6 +93,8 @@ IMPORT_JITEN = "Jiten…"
 IMPORT_JITEN_TIP = "Open the Jiten import: the words you know, from your Jiten account."
 IMPORT_FILE = "An Anki deck file…"
 IMPORT_FILE_TIP = "Open the deck-file import: the words you know, from an .apkg file."
+KNOWN_LOANS = "Loanwords…"                       # YARDSTICK (PROVISIONAL): Your words' loanword sheet, offered here
+KNOWN_LOANS_TIP = "Mark the loanwords you'd know by sight (カメラ, テーブル) as known, in one press, after a look"
 SYNC_STARTED = "Reading the words you know from Anki…"
 UPGRADE_KNOWN_LINE = "The words you know came over from Surasura 2."
 KEEP_CAME_OVER = "Keep what came over"
@@ -162,6 +164,9 @@ YOUTUBE_NAME = "YouTube links, one a line"
 YOUTUBE_HINT = "One link a line: a video, or a playlist (first video now)."
 YOUTUBE_RISK_LINE = "YouTube can turn requests away for a while; it's for your own study."
 YOUTUBE_NEEDS_RISK = "Tick “{risk}” to bring in from YouTube, or clear the links."
+# (BILIBILI s3, PROVISIONAL) setup's pointer to the one place bilibili.com's sign-in and tick are set
+YOUTUBE_BILIBILI_SIGN_IN = ("bilibili.com links sign in as you: set that up in Video Transcripts › ⋯ › bilibili.com "
+                            "sign-in, or clear those links.")
 YOUTUBE_NONE = "Paste a YouTube link first: one a line."
 YOUTUBE_BUSY = "Your last links are still coming in: press Next again once they're in, or add these later."
 YOUTUBE_HAD = "already in your library: nothing new came in"
@@ -173,7 +178,7 @@ FOLDER_REMOVE_TIP = "Leave it out: nothing is read from it."
 FOLDER_REFUSED = "{folder}: {why}"
 # K6: a folder inside the ones picked that is never read (a backup, a game's files), skipped before the first look
 SKIP_FOLDER = "Skip a folder…"
-SKIP_FOLDER_TIP = ("Choose a folder inside one you picked to never read.\n• Nothing in it changes; Settings › Content "
+SKIP_FOLDER_TIP = ("Choose a folder inside one you picked to never read.\n• Nothing in it changes; Settings › Library "
                    "reads it again")
 SKIP_TITLE = "A folder Surasura never reads"
 SKIPPED_ROW = "Skipped: {folder}"
@@ -216,7 +221,7 @@ KEEP_ORDER_MOVES = ("It moves the 1 new card in {deck}. Another deck? Pick it be
                     "It moves the {n:,} new cards in {deck}. Another deck? Pick it below.")    # Kantan-T (PROVISIONAL)
 DECK = "New cards are in"
 DECK_PICK_TIP = ("The deck of new cards Surasura keeps in order.\n"
-                 "• Change it later: Settings › Card order › Junban…")
+                 "• Change it later: Settings › Tools › Card order › Junban…")
 LATER = "Cards for words not on your list"
 LATER_NAME = "Cards for words not on your list"
 LATER_CHOICES = {"leave": "Leave them", "mark": "Mark them", "aside": "Set them aside"}
@@ -382,7 +387,7 @@ NOT_STARTED = "Your list couldn't start: press Generate at the top when you're r
 # --- ONB-1: *Your start* (Sonic § 102 / § 105, 2026-11-26; every word PROVISIONAL) — after *Your list*, while the first
 # cards wait for the learner's yes: three starts on his own show, its *Start* the yes (nothing is mined before it)
 START_TITLE = "How would you like to start?"
-START_ABOUT = "Choose how many cards Surasura makes at first. Change it any time in Settings › Anki & mining."
+START_ABOUT = "Choose how many cards Surasura makes at first. Change it any time in Settings › Ahead."
 START_ABOUT_NAME = "About how to start"
 START_TOP = "{title} is at the top"
 START_PACE = "{n} new cards a day"
@@ -475,18 +480,6 @@ SORT_REST_PLACED = "{n:,} titles → {place}"
 # Mado-O (alpha 8, Sonic 2026-10-31: "the ability to reset from the beginning")
 SORT_OVER = "Start sorting over"
 SORT_OVER_TIP = "Sort everything again from the top, removed too. Undo restores it."
-SORT_OVER_ASK = "Start sorting over?"
-SORT_OVER_BODY = ("The {n:,} titles you sorted here go back to New arrivals, including the ones you removed, and you "
-                  "start again from the top. A title you've moved since stays where you put it. Undo puts your "
-                  "sorting back.")
-SORT_OVER_BODY_ONE = ("The title you sorted here goes back to New arrivals, even if you removed it, and you start again "
-                      "from the top. Undo puts it back.")
-SORT_OVER_BODY_PLAIN = ("The {n:,} titles you sorted here go back to New arrivals, and you start again from the top. A "
-                        "title you've moved since stays where you put it. Undo puts your sorting back.")
-SORT_OVER_BODY_PLAIN_ONE = ("The title you sorted here goes back to New arrivals, and you start again from the top. Undo "
-                            "puts it back.")
-SORT_OVER_YES = "Start over"
-SORT_OVER_YES_TIP = "Put them back to sort, and start from the top."
 SORT_OVER_SAID = "{n:,} titles back to sort"
 SORT_OVER_SAYING = "Putting {n:,} titles back to sort…"
 SORT_OVER_SAYING_ONE = "Putting 1 title back to sort…"

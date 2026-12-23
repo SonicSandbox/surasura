@@ -1,0 +1,557 @@
+{
+ "wireMagic": "pb3",
+ "pens": [
+  {}
+ ],
+ "wsWinStyles": [
+  {},
+  {
+   "mhModeHint": 2
+  }
+ ],
+ "wpWinPositions": [
+  {},
+  {
+   "apPoint": 7
+  }
+ ],
+ "events": [
+  {
+   "tStartMs": 0,
+   "dDurationMs": 141900,
+   "id": 1,
+   "wpWinPosId": 1,
+   "wsWinStyleId": 1
+  },
+  {
+   "tStartMs": 1000,
+   "dDurationMs": 2200,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "文化祭まで、あと三日しかないよ。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 3500,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "二時間目の授業、ちゃんと聞いてた？"
+    }
+   ]
+  },
+  {
+   "tStartMs": 6400,
+   "dDurationMs": 2400,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "ごめん、ぼーっとしてて気がつかなかった。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 9200,
+   "dDurationMs": 2400,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "文化祭の準備、手伝ってくれない？"
+    }
+   ]
+  },
+  {
+   "tStartMs": 12000,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "もしかしたら、今日は遅くなるかもしれない。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 15000,
+   "dDurationMs": 2400,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "展示用の大砲が二門、校庭に並んでいた。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 18000,
+   "dDurationMs": 2300,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "先生の説明、やっと腑に落ちた。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 21000,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "文化祭の看板は私が描くね。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 24000,
+   "dDurationMs": 2600,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "看板の色はみんなで決めよう。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 27000,
+   "dDurationMs": 2400,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "気がついたら、もう外は暗かった。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 34400,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "これ、いい感じじゃない？"
+    }
+   ]
+  },
+  {
+   "tStartMs": 37900,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "まあ、そんなもんかね。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 41400,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "気にすんなって。誰にでもあることだ。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 44900,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "今回だけは目をつむるよ。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 48400,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "それじゃあ、また明日な。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 51900,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "試合に勝って、大手を振って帰れますね。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 55400,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "早く日本に帰りたいな。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 58900,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "立川さんが駅で待ってるって。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 62400,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "この店、すごく気に入ったよ。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 65900,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "くくっ、面白くなってきた。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 69400,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "ウッ、頭が痛い……"
+    }
+   ]
+  },
+  {
+   "tStartMs": 72900,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "無理しないで、休んだほうがいいよ。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 76400,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "いつもどおりでいいから。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 82400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "やっと気がついた。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 84400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "彼女はすぐに気が付いて振り返った。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 86400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "ふと気がつくと、もう夜だった。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 88400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "その説明はどうも腑に落ちない。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 90400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "先生の話を聞いて、やっと腑に落ちた。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 92400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "手っ取り早い方法を教えてくれ。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 94400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "駅までは歩くのが一番手っ取り早い。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 96400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "もしかしたら明日は晴れるかもしれない。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 98400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "もしかしたら彼はもう帰ったのかな。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 100400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "では本題に入ろう。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 102400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "そろそろ本題に入りましょう。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 104400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "彼は困ったように眉根を寄せた。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 106400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "少女は黙って眉根を寄せている。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 108400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "少年は首を傾げた。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 110400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "猫が不思議そうに首を傾げている。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 112400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "それはいいと思う。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 114400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "それは本当にいいと思う。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 116400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "気が、ついたら朝だった。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 118400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "夜道では気をつけて帰りなさい。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 120400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "車に気をつけてね。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 122400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "雨の日は足元に気をつける。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 124400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "今日は朝から雨が降っている。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 126400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "窓の外で鳥が鳴いている。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 128400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "駅前の店で温かいお茶を買った。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 130400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "図書館で古い地図を見つけた。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 132400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "週末は友達と山に登る予定だ。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 134400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "机の上に手紙が置いてあった。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 136400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "彼は毎朝公園を走っている。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 138400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "新しい靴で遠くまで歩いた。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 140400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "夕方になると風が冷たくなった。"
+    }
+   ]
+  }
+ ]
+}

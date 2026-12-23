@@ -65,7 +65,7 @@ def test_a_generate_keeps_each_files_figures_as_the_window_counts_them_and_a_don
             time.sleep(0.02)
         _v, table = numbers()
         for item in ids.values():
-            known, counted, _n = table[item]
+            known, counted, *_ = table[item]           # (then n_new and Known sentences' figures)
             line = view_rows.growth_line(numbers.growth(item))
             assert line == view_rows.STRINGS["growth_since"].format(
                 day=view_rows.day_label(store.growth_of([item])[item]["added"]["at"]),

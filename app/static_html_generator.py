@@ -125,33 +125,6 @@ def open_report(app_mode=False, file=None, item=None):
     return True
 
 
-def compress_list_of_dicts(data_list):
-    """
-    Compresses a list of dictionaries into a compact format:
-    {"keys": ["key1", "key2", ...], "rows": [["val1", "val2", ...], ...]}
-    Reduces JSON payload size by removing repetitive keys.
-    """
-    if not data_list:
-        return {"keys": [], "rows": []}
-    
-    # Extract superset of all keys in case some dicts are missing keys
-    keys_set = set()
-    for item in data_list:
-        keys_set.update(item.keys())
-    
-    keys = list(keys_set)
-    # Important: sort keys to ensure consistent ordering though not strictly required
-    keys.sort() 
-    
-    rows = []
-    for item in data_list:
-        row = []
-        for key in keys:
-            row.append(item.get(key, None))
-        rows.append(row)
-        
-    return {"keys": keys, "rows": rows}
-
 def _load_source_map():
     """results/sources.json — {relative path: {name, type}} written by the analyzer. Absent for
     results produced before the source badge existed; the report then just shows no badges."""
@@ -580,12 +553,6 @@ class AnchorFinder:
         return ""
 
 
-# Tier folders are plumbing, not something the learner thinks in — they think in books and series. So is the
-# content folder every new copy goes into whatever its place (`Library/<show>/…`, 3.0's Sources), and the downloader's
-# own (`YouTube/<channel>/…`, 3.0.12).
-_TIER_BUCKETS = ("HighPriority", "LowPriority", "GoalContent", "Graduated", "Processed", "Library", "YouTube")
-
-
 # The 11-char video id ends the filename, allowing for the `_<timestamp>` suffixes Graduate/Demote
 # add on a name collision. Anchored so a fansub release tag can't be mistaken for one — same rule as
 # path_utils.infer_source_type, which decides whether a file is a YouTube source in the first place.
@@ -617,15 +584,6 @@ def _video_link(rel_path, stype, meta=None):
         url = str((meta or {}).get("url") or "").split("#", 1)[0]
         return url if url.startswith(("https://", "http://")) else ""
     return ""
-
-
-def _group_label(rel_path):
-    """Badge hover text: the file plus the group (folder) it belongs to, e.g.
-    'test_book/chapter_1.txt'. A loose file in a tier just shows its own name."""
-    parts = [p for p in str(rel_path).replace("\\", "/").split("/") if p]
-    if parts and parts[0] in _TIER_BUCKETS:
-        parts = parts[1:]
-    return "/".join(parts) if parts else str(rel_path)
 
 
 _YOUTUBE_ID = re.compile(r"\[[0-9A-Za-z_-]{11}\]\s*$")    # a downloaded video's `[id]` (or a release's 11-character
@@ -1163,9 +1121,8 @@ def _confirmed_keys(backlog, answers, listed=None, names=None, by_word=None):
 # The journey is v3's page: J-DATA's data (`app/journey_render.py`) in J-PAGE's page (`templates/journey/`), written to
 # the same file (`REPORT_NAME`), so *Journey ↗*, a page open in a browser and its storage keep their name. The old page
 # and Zen are retired whole (J-RETIRE, Sonic 2026-11-23): no look and no switch writes another page. The old page's
-# template (`web_app.html`) stays for the YouTube preview alone, which loads it and this module's helpers above
-# (`compress_list_of_dicts`, `AnchorFinder`, `_load_source_map`, `_group_label`, `_video_link`, `open_as_app`) itself
-# (Charter S10; the dup audit's row 13).
+# template (`web_app.html`) stayed for the YouTube preview alone; the preview retired in 3.0.28 (PREVIEW-RETIRE) and
+# the template with the helpers only it used in 3.0.29 (WEBAPP-RETIRE): `templates/journey/` is the one page.
 JOURNEY_DIR = os.path.join("templates", "journey")
 JOURNEY_RAIL = "stepper"                       # SPEC §1.1b; D13: Stepper only at first launch, the rail stays swappable
 RAIL_MARK = "<!--JOURNEY-RAIL-->"              # where the page takes its rail, once (its data: `journey_render.MARKER`)
@@ -1214,14 +1171,19 @@ def _write_journey(language, app_mode=False, open_browser=True, tagger=None, pla
         out = journey_render.render(language, rows=rows, priority=priority, facts=facts or False,
                                     tagger=tagger if language == "ja" else None, plan=plan, known=known,
                                     settings=settings, store=store, library=handed)
+        path = OUTPUT_FILE                      # the old page's file and name (as `open_report` and the window find it)
+        journey_render.write_page(out, journey_template(), path)
+        if library is not None and out.prestudy is not None:     # PRESTUDY-NEW: after the page (fail-open: a write
+            try:                                                 # that fails holds nothing; the next draw writes it)
+                library.record_prestudy(out.prestudy.seed, out.prestudy.add, out.prestudy.drop)
+            except Exception as e:
+                print(f"Warning: could not keep the pre-studied words waiting: {e}")
     finally:
         if library is not None:
             try:
                 library.close()
             except Exception:
                 pass
-    path = OUTPUT_FILE                          # the old page's file and name (as `open_report` and the window find it)
-    journey_render.write_page(out, journey_template(), path)
     print(f"Journey written at: {path} ({out.head['counts']['eps']} episodes, {out.head['counts']['words']} words)")
     if open_browser:
         if app_mode:

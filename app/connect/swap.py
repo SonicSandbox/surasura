@@ -33,9 +33,11 @@ any card does. An Anki Miner without `render` (older than 3.11) can't make that 
   yes — the old card left the count when it was suspended, the new one counts as any Connect card (one out, one in).
   Tidy never takes it by itself: you asked for it (`new_cards`, read by `tidy.asked_for`); only its Undo does.
 - **Undo** (`undo`): the new card removed with a backup, as Tidy removes one (`tidy.run`, why `swap`: notes, media and
-  an Anki package kept; a card you studied or changed stays, and then nothing is undone), the old card unsuspended,
-  its Swap flag off (the learner's pick, `review_loop.move_flags`) and its tag gone, with every card Swap took
-  (`took`; the note's cards the learner suspended themselves stay so) — a journey ⇄'s old card gets
+  an Anki package kept; a card you studied or changed stays, and then nothing is undone), the old card as it was
+  before the swap: the loop's flagged card (Suspend + Green: its suspend was the move) and the cards Swap suspended
+  (`took`, recorded before it acted) unsuspended — any other the learner had suspended or buried stays so (lead
+  ruling (a), SWAP-KEEP 12-17) —, its Swap flag off (the learner's pick,
+  `review_loop.move_flags`) and its tag gone — a journey ⇄'s old card gets
   back only the cards the press took (`took`), its flags untouched: as it was before the press —, then the queue's entry `undone`
   (`swap_queue.undone`) with the ledger's row in one step. Twice: nothing more.
 
@@ -63,6 +65,7 @@ log = logging.getLogger("surasura-cli")
 SWAP_TAG = "surasura::swapped"
 BY_SWAP, BY_BAD_CARD = "swap", "bad card"
 BY_JOURNEY, BY_ADD_NOW = "journey", "add now"   # the journey page's ⇄ and *Add now* (`door_routes`): the line pressed
+BY_CHOSEN = "chosen line"       # ASK-MOVE-2: a word Connect was sending anyway, from the line chosen on the page (`take_chosen`)
 JOURNEY_TAKES_OLD = True        # a journey ⇄ is one out, one in: its old card suspended once the new one is made (the
                                 # lead's ruling, PROVISIONAL — OPEN-FOR-SONIC 72 a); False: two cards, the old one tagged only
 LOOP_TAKES_OLD = True           # SWAP-GREEN c (Sonic 2026-12-02): the loop's flag with *A new card* is one out, one in
@@ -77,6 +80,10 @@ GREEN = 3                       # Anki's flag numbers: 3 green (Swap's move by d
 VERB = "Swap"
 NO_LINE = "no other line"       # (before NEEDS-FIX every wait's why; now each its own: `sentences.why_none`, TRIED)
 TRIED = sentences.TRIED         # NEEDS-FIX: the episodes tried, none made a card (TRIES of them, or every one left)
+# CARD-SENT: a line pressed on the journey is the card's or no card's (`pressed`): why there is none — it isn't in its
+# file now · another word's card holds it · the word's card holds it already · Connect tried it, no card came
+LINE_GONE, LINE_TAKEN, LINE_OWN, LINE_FAILED = "line gone", "line taken", "line own", "line failed"
+LINE_UNHEARD = "line unheard"   # ONLINE-LINE: an online title's video says something else there
 # #817 (PROVISIONAL words): Anki Miner's own answer for the word in the episodes tried, said in TRIED's place — its
 # dictionary has no entry for it, or it couldn't find it in its line (`ledger.LEFT_WHY`'s words on the card)
 NO_DEFINITION, NOT_FOUND = "no_definition", "not_found"
@@ -84,19 +91,42 @@ GONE = "That swap can't be undone now."
 ALREADY = "That swap is undone already."
 NOT_MADE = "That swap's card isn't made yet."
 KEPT = "The new card stays: you've studied or changed it."
+NOT_SWAPPED = "That card was made from this line already: nothing to undo."   # SWAP-KEEP dup-a (PROVISIONAL words)
 # FS-1 (the full Swap, 3.1; SCOPE.md § 8, Sonic 2026-11-23): a swap's kind, decided when its job is made (`_kind_of`)
 IN_PLACE, NEW_CARD = "in place", "new card"
+# SWAP-FALLBACK (the lead, 2026-12-14): `write_in_place`'s answer when render's note can't be written (no sentence, a
+# clip it didn't hand over) — a failed render, tried again as any batch, never a new card (never a row's kind)
+RENDER_AGAIN = "render again"
 SETTING = "swap_in_place"       # settings.json: True = *Same card, new sentence*; False = *A new card* (True the default since 3.0.18)
 MARK = "（前の文）"               # before a kept translation of the old line, until Piyo writes the new one's (decision 2)
 CHANGED = "This card changed since the swap: nothing was undone."
 HAND_EDITED = "its sentence was changed by hand: a new card instead"     # decision 5 (the row's why, said once)
-NOT_CONNECTS = "Surasura didn't make that card: a new card instead"     # decision 6
+NOT_CONNECTS = "Surasura didn't make that card: a new card instead"     # decision 6 (answered *A new card*)
+# *Cards Surasura didn't make* (`NOT_OURS`): what a swap does to a card Surasura didn't make. SWAP-KEEP (Sonic
+# 2026-12-17) retired SWAP-ASK's *Ask* (its ask on *Needs you*): the setting alone decides
+NOT_OURS = "swap_not_ours"      # settings.json: SUSPEND (the default) · SAME
+ASK, SAME, NEW = "ask", "same", "new"   # (ASK / NEW: values from before, read as SUSPEND; NEW and SAME also a swap's
+#                                         `answer` given on SWAP-ASK's card, still honoured by `_kind_of`)
+SUSPEND = "suspend"             # SWAP-KEEP (Sonic 2026-12-17): ⏸ a new card, the old one suspended (Undo brings it back)
+NOT_OURS_CHOICES = (SUSPEND, SAME)      # the catalog row's options (`test_the_rows_choices_are_swaps_own…`)
+KEEP_PREFIX = "keep-"           # SWAP-KEEP: an ✎ write's kept folder on a card Surasura didn't make, never purged
+SNAPSHOT = "snapshot.json"      # ... with the note's every field and tag as read before the write (its dated copy)
+ONLY_NEW = "ask-new"            # SWAP-ASK's `answer` while it asked when only a new card could be made (its note type)
+WAITING_ANSWER = (ASK, ONLY_NEW)    # a swap SWAP-ASK held for an answer: decided by the setting at its next look
+NOT_FITS = "its note type isn't the one Surasura's cards are made in: a new card instead"
 WORD_EDITED = "its word was changed by hand: a new card for the word, that card left as it is"   # CONNECT-KEYS
 NO_RENDER = "Update Anki Miner to keep the same card: a new card instead"      # decision 12
+# SWAP-KEEP s0: a new card where the setting says the same card always says why (PROVISIONAL words)
+PUT_AWAY = "you suspended its card: a new card, that one left as it is"      # PRESS-POWER (PROVISIONAL words)
+CARD_GONE = "its card is gone from Anki: a new card instead"
+NO_SENTENCE_FIELD = "its note type has no sentence field: a new card instead"
+# SWAP-KEEP dup-a: an *Add now* whose word was carded from the very line pressed — the ask is done with that card
+CARDED = "its card was made from this line already"
 # AM-FIX 2 (the lead's ruling 2, 2026-11-23): an old card of Connect's note type with an Anki Miner without `render`
 # (3.5-3.10): its `mine` refuses the card as the old card's duplicate, so the swap waits on this, said once (`runner`)
 UPDATE_TO_SWAP = "Update Anki Miner to swap this card's sentence"
 NOT_APPLIED = "Close the card in Anki's editor: Surasura rewrites it after."
+MEND_ANSWERED = "Already answered · nothing changed"     # SWAP-KEEP s4: the mend pressed twice
 TOO_OLD = "That swap is too old to undo: its old clip and picture were kept 30 days."     # decision 7
 KEPT_DIR = "swap-kept"          # in Connect's folder: an in-place swap's old media, one folder a write (decision 7)
 # The sentence side (SCOPE § 1): the only roles an in-place swap writes — everything else of the note is the word's or
@@ -106,7 +136,8 @@ TRANSLATIONS = ("sentence_translation",)
 HINT = "Hint"                   # Lapis: the 翻訳 toggle (`card_translations.HINT`)
 FURIGANA = "SentenceFurigana"   # the layout's sentence furigana (AJT's colours): emptied, Backfill's ふりがな refills it
 # Anki Miner's source line (`<title> - 02 @ 00:17:27`): the source field is rewritten only while it holds one (decision 4)
-MINER_SOURCE = re.compile(r"^[^<>\[\]]* @ \d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?\s*$")
+# — one line, no markup; a title's brackets are its own (a release group's `[SubsPlease]`, a YouTube id: RR-FIX review B4)
+MINER_SOURCE = re.compile(r"^[^<>\r\n]* @ \d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?[ \t]*$")
 
 _SQL = """CREATE TABLE IF NOT EXISTS swaps (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -150,6 +181,14 @@ def ensure(ledger):
         ledger.conn.execute("ALTER TABLE swaps ADD COLUMN card_word TEXT")
     if "page_line" not in have:  # JOURNEY-PENDING: the line's key as the journey page sent it (its pending mark)
         ledger.conn.execute("ALTER TABLE swaps ADD COLUMN page_line TEXT")
+    if "answer" not in have:     # SWAP-ASK: a card Surasura didn't make — WAITING_ANSWER while asked, then SAME / NEW
+        ledger.conn.execute("ALTER TABLE swaps ADD COLUMN answer TEXT")
+    if "next_line" not in have:  # ASK-MOVE: the line pressed since Connect made this ask's job (JSON; `_move`)
+        ledger.conn.execute("ALTER TABLE swaps ADD COLUMN next_line TEXT")
+    if "pressed_at" not in have:    # ASK-MOVE-2: the newest press on the ask (ms): one kept while Surasura was closed is older
+        ledger.conn.execute("ALTER TABLE swaps ADD COLUMN pressed_at INTEGER")
+    ledger.conn.execute("CREATE TABLE IF NOT EXISTS chosen_lines (language TEXT NOT NULL, word TEXT NOT NULL, line_id TEXT "
+                        "NOT NULL, page_line TEXT, line TEXT, at INTEGER NOT NULL, PRIMARY KEY (language, word))")
 
 
 def _now():
@@ -171,9 +210,12 @@ def new_cards(ledger, language, note_ids):
 def asked_first(language, db_path=None):
     """The new notes of the made *Add now* asks (journey v3 D3: `BY_ADD_NOW`, the journey's pick for a word with no
     card), in the order they were asked (the swaps' `id`), each once -> [note id]: Junban's order puts their cards
-    first (`modules/junban`, `plan(asked=)`). An undone ask is none. Read-only as `ledger.listed_of` (never made, no
+    first (`modules/junban`, `plan(asked=)`) — but one of a pre-studied episode, which takes its place in that round
+    (PRESTUDY-ORDER: a press chooses the sentence, not the place). An undone ask is none. Read-only as `ledger.listed_of` (never made, no
     schema written, no write lock); [] with no ledger, one from a newer Surasura (never read, as `TooNew` says) or
-    before any swap was asked; raises sqlite3.Error when it can't be read just now (busy, locked)."""
+    before any swap was asked; raises sqlite3.Error when it can't be read just now (busy, locked).
+    PRESS-POWER: an ask whose job made its card counts from that moment, its job still open: the job's own re-order
+    (`runner._order`) runs before `_finish` marks the ask made, and would place every card asked but the last one's."""
     import sqlite3
     from pathlib import Path
     from app.connect import ledger as ledger_mod
@@ -188,11 +230,14 @@ def asked_first(language, db_path=None):
         schema = conn.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone()
         if schema and str(schema[0]).isdigit() and int(schema[0]) > ledger_mod.SCHEMA:
             return []
-        rows = conn.execute("SELECT new_note FROM swaps WHERE language = ? AND by = ? AND state = ? AND new_note IS "
-                            "NOT NULL ORDER BY id", (language, BY_ADD_NOW, MADE)).fetchall()
+        rows = conn.execute(
+            "SELECT CASE s.state WHEN ? THEN s.new_note ELSE (SELECT o.note_id FROM outcomes o WHERE o.job_id = s.job_id "
+            "AND o.outcome = 'made' AND o.word = s.word ORDER BY o.rowid DESC LIMIT 1) END FROM swaps s WHERE "
+            "s.language = ? AND s.by = ? AND s.state IN (?, ?) ORDER BY s.id",
+            (MADE, language, BY_ADD_NOW, MADE, QUEUED)).fetchall()
     finally:
         conn.close()
-    return list(dict.fromkeys(int(n) for (n,) in rows))
+    return list(dict.fromkeys(int(n) for (n,) in rows if n is not None))
 
 
 MADE_READ = 50                  # `journey_asks`: the newest made asks read back at most (a page's render is newer
@@ -203,7 +248,9 @@ def journey_asks(language, since_ns=None, db_path=None):
     """The journey page's asks (⇄ `BY_JOURNEY`, *Add now* `BY_ADD_NOW`; JOURNEY-PENDING), read back for its marks ->
     [{"id", "word" (the card's word as the page sent it: `card_word` once Swap asks by another key), "line" (the key
     the page sent, `page_line`; an ask from before it: its `line_id`), "line_id", "item_id", "state", "why",
-    "job_state", "job_reason" (Connect's job for it, once queued: its step, its wait in Connect's words)}], oldest
+    "job_state", "job_reason" (Connect's job for it, once queued: its step, its wait in Connect's words), "next" (set
+    while the learner moved it to another line than its job's: "line" is that one's), "making" (its job's batch is at
+    Anki Miner, or was)}], oldest
     first: every one still open (asked · queued · waits) and the newest made since `since_ns` (the page's render, ns,
     to the ledger's whole second — one made in the render's own second is read too, its card's line the same; None:
     the newest `MADE_READ`; a later write to a made ask, its tag, reads it again: still the line it was made from). Dropped and undone asks are none. Read-only as `asked_first`; [] with no ledger,
@@ -225,21 +272,91 @@ def journey_asks(language, since_ns=None, db_path=None):
         have = {r[1] for r in conn.execute("PRAGMA table_info(swaps)")}     # each ALTER of `ensure` is its own
         word = "COALESCE(s.card_word, s.word)" if "card_word" in have else "s.word"
         line = "COALESCE(s.page_line, s.line_id)" if "page_line" in have else "s.line_id"
-        cols = (f"SELECT s.id, {word}, {line}, s.line_id, s.item_id, s.state, s.why, j.state, j.reason FROM swaps s "
-                "LEFT JOIN jobs j ON j.id = s.job_id WHERE s.language = ? AND s.by IN (?, ?) AND s.line_id IS NOT NULL")
+        pressed = "s.next_line" if "next_line" in have else "NULL"
+        # (a review flag's ask the learner moved to a line of the page's has that line's key: marked as any)
+        mine = "(s.by IN (?, ?, ?)" + (" OR s.page_line IS NOT NULL)" if "page_line" in have else ")")
+        cols = (f"SELECT s.id, {word}, {line}, s.line_id, s.item_id, s.state, s.why, j.state, j.reason, {pressed}, "
+                "EXISTS (SELECT 1 FROM batches b WHERE b.job_id = s.job_id AND b.state != 'refused') FROM swaps s "
+                f"LEFT JOIN jobs j ON j.id = s.job_id WHERE s.language = ? AND {mine} AND s.line_id IS NOT NULL")
         rows = conn.execute(cols + " AND s.state IN (?, ?, ?) ORDER BY s.id",
-                            (language, BY_JOURNEY, BY_ADD_NOW, ASKED, QUEUED, WAITS)).fetchall()
+                            (language, BY_JOURNEY, BY_ADD_NOW, BY_CHOSEN, ASKED, QUEUED, WAITS)).fetchall()
         try:                            # (the ledger's UTC seconds; a time past what a date holds: none made since)
             since = "" if since_ns is None else datetime.datetime.fromtimestamp(
                 since_ns / 1e9, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         except (ValueError, OverflowError, OSError):
             since = "~"
         made = conn.execute(cols + " AND s.state = ? AND s.updated_at >= ? ORDER BY s.id DESC LIMIT ?",
-                            (language, BY_JOURNEY, BY_ADD_NOW, MADE, since, MADE_READ)).fetchall()
+                            (language, BY_JOURNEY, BY_ADD_NOW, BY_CHOSEN, MADE, since, MADE_READ)).fetchall()
     finally:
         conn.close()
-    names = ("id", "word", "line", "line_id", "item_id", "state", "why", "job_state", "job_reason")
-    return [dict(zip(names, r)) for r in sorted(rows + made)]
+    names = ("id", "word", "line", "line_id", "item_id", "state", "why", "job_state", "job_reason", "next", "making")
+    out = [dict(zip(names, r)) for r in sorted(rows + made, key=lambda r: r[0])]
+    for r in out:
+        if r["next"]:                       # ASK-MOVE: the line the learner moved the ask to is the word's one mark
+            pressed = json.loads(r["next"])
+            r["line"] = pressed.get("page_line") or pressed["line_id"]
+    return [r for r in out if r["line"]]    # (taken back, its job not let go yet: no mark)
+
+
+def in_place_words(language, db_path=None):
+    """OPEN 67 a (Sonic 2026-12-19; RR-1219 § 1): the words a swap made in place -> {(word, reading)} — the card kept
+    its note, rewritten with a new sentence (`write_in_place`), and is back in reviews, so its word has a card though
+    it is in no backlog (a studied card) and a flag's swap left it *Still learning* (`review_loop`): the journey reads
+    them as carded. Every MADE swap of kind IN_PLACE in `language`, whoever asked it; an undone one is none. Read-only
+    as `journey_asks`; set() with no ledger, one from a newer Surasura, or none made; raises sqlite3.Error when it
+    can't be read just now."""
+    return {(str(w), str(r or "")) for w, r in _read_in_place(
+        language, "SELECT word, reading FROM swaps WHERE language = ? AND kind = ? AND state = ?", (MADE,), db_path)}
+
+
+def in_place_cards(language, db_path=None):
+    """KNOWN-AGAIN: the cards a swap wrote a new sentence on, whoever asked it (the loop's flag or the journey's ⇄) ->
+    {note: (its word as the card writes it, its card or None, when it was written, ms)}, the newest write per note. From
+    the write itself, not from *made* (the look after it): the card holds the new sentence from then on. One undone, or
+    a write Anki didn't keep, is none. A journey ⇄ names no card (`make_card`). Read as `in_place_words`."""
+    from app.connect import sentence_audio
+    out = {}
+    for word, card_word, note, card, value in _read_in_place(
+            language, "SELECT s.word, s.card_word, s.old_note, s.old_card, m.value FROM swaps s JOIN meta m ON m.key = "
+            "? || s.wrote WHERE s.language = ? AND s.kind = ? AND s.state != ? AND s.old_note IS NOT NULL ORDER BY s.id",
+            (UNDONE,), db_path, (sentence_audio.RECORD,)):
+        try:
+            rec = json.loads(value)
+            if rec.get("state") == sentence_audio.UNDONE:
+                continue
+            at = datetime.datetime.strptime(rec["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+        except (ValueError, TypeError, KeyError, AttributeError):
+            continue
+        ms = int(at.timestamp()) * 1000
+        if note not in out or ms > out[note][2]:
+            out[note] = (card_word or word, card, ms)
+    return out
+
+
+def _read_in_place(language, sql, after, db_path=None, first=()):
+    """The rows of `sql` (its values: `first`, the language, IN_PLACE, `after`), read-only as `in_place_words` says."""
+    import sqlite3
+    from pathlib import Path
+    from app.connect import ledger as ledger_mod
+    db_path = db_path or ledger_mod.path()
+    if not os.path.exists(db_path):
+        return []
+    conn = sqlite3.connect(Path(os.path.abspath(db_path)).as_uri() + "?mode=rw", uri=True, timeout=2.0)
+    try:
+        conn.execute("PRAGMA query_only=ON")
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'swaps'").fetchone():
+            return []
+        schema = conn.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone()
+        if schema and str(schema[0]).isdigit() and int(schema[0]) > ledger_mod.SCHEMA:
+            return []
+        have = {r[1] for r in conn.execute("PRAGMA table_info(swaps)")}
+        if "kind" not in have:
+            return []                       # (before FS-1 every swap made a new card)
+        if "card_word" not in have:         # (a ledger from before SWAP-FIX, Connect not started since)
+            sql = sql.replace("s.card_word", "NULL")
+        return conn.execute(sql, (*first, language, IN_PLACE, *after)).fetchall()
+    finally:
+        conn.close()
 
 
 def _rows(ledger, where, params=()):
@@ -260,6 +377,12 @@ def _update(conn, swap_id, **values):
                  list(values.values()) + [swap_id])
 
 
+def pressed(row):
+    """Did the learner press this ask's line on the journey (⇄, *Add now*; a review's ask moved there)? Its card holds
+    that sentence, or none is made and the page says why (CARD-SENT) — never another line in its place."""
+    return bool(row.get("line_id")) and (row.get("by") in (BY_JOURNEY, BY_ADD_NOW, BY_CHOSEN) or bool(row.get("page_line")))
+
+
 def _same_word(a, b):
     """Two swaps of one word: the same lemma, and the same reading where both say one (生 なま is not 生 せい), in
     either kana (a reading Swap read from the old line is the tokenizer's katakana: SWAP-FIX)."""
@@ -273,6 +396,15 @@ def line_id(item_id, start_s):
     return f"{int(item_id)}:{int(round(float(start_s) * 1000))}"
 
 
+def say_why(ledger, swap_id, why):
+    """ONLINE-LINE: why an ask can't go yet, known at the press (None: nothing known) — kept while it is only ASKED: once
+    Connect has a job for it, the job's own reason is the one said (`door_routes.swaps_state`)."""
+    with ledger.transaction():
+        if ledger.conn.execute("SELECT 1 FROM swaps WHERE id = ? AND state = ? AND why IS NOT ?",
+                               (swap_id, ASKED, why)).fetchone():
+            _update(ledger.conn, swap_id, why=why)
+
+
 def _parse_line_id(text):
     m = re.fullmatch(r"\s*(\d+):(\d+)\s*", str(text or ""))
     return (int(m.group(1)), int(m.group(2))) if m else None
@@ -281,8 +413,9 @@ def _parse_line_id(text):
 # BOOK-PLAY ⇄ (3.0.22): a book's line is its part's item and its text — a time names no line in a book whose audiobook
 # is split in files (each file's times start at 0) —, so its ask carries `b<item>` as its line id and the text as its
 # line (`make_card`'s `line`); Swap's look finds it again by both (`book_line`), and Connect's job on the part makes its
-# card with the narrator's clip as every lined-up book's card (`lineup.split`).
-BOOK_UNLINED, BOOK_UNSAID = "book unlined", "book unsaid"
+# card as every card of a book: the narrator's clip where its line-up says the line (`lineup.split`), else the book's
+# sentence card, its sound Card sound's (BOOK-LINE).
+BOOK_GONE = "book line gone"
 
 
 def book_line_id(item_id):
@@ -295,33 +428,45 @@ def _parse_book_id(text):
 
 
 def book_line(steps, language, item_id, text):
-    """BOOK-PLAY ⇄: the line `text` of the library's item `item_id` as a book's line -> (item id, text) when the item
-    is a part of a book (or a text: `library.waits_for` "books") whose paired audiobook's line-up is usable now and says
-    the line (`lineup.reach` / `said`, Kyou-PB's own gate: the line-up's cues read once a process, by their files'
-    stamps; its own timed subtitle first, as Connect's pick: `runner.own_lineup`); BOOK_UNLINED when no audiobook is
-    paired with its book or its line-up isn't usable now; BOOK_UNSAID when
-    the line-up doesn't say that line; None when the item isn't a book's (a subtitle's line: its time finds it) or is
-    gone. One store read (the item, then the audiobook records: `library.paired_parts`); a busy store raises
-    `runner.Wait`, as the line's every store read does."""
-    from app.connect import library, lineup, runner
-    with steps._open(language) as store:
-        item = store.item(item_id)
-        if item is None or library.waits_for(item) != "books":
-            return None
-        part = library.paired_parts(store).get(item_id)
-    if part is None:
-        return BOOK_UNLINED
+    """BOOK-PLAY ⇄: the line `text` of the library's item `item_id` as a book's line -> (item id, the line as the
+    book's file writes it) when the item is a part of a book or a text (`library.waits_for` "books") and its text holds
+    the line; BOOK_GONE when it doesn't now; None when the item isn't a book's (a subtitle's line: its time finds it)
+    or is gone. Never a look at its audiobook (BOOK-LINE): none, one not lined up yet or one that doesn't say the line
+    makes a card all the same, as Connect's own job on the part does — what its sound is cut from is the job's
+    question. One store read, then the part's own text; a busy store, or the part's file held open by another program,
+    raises `runner.Wait`, as the line's every store read does."""
+    from app.connect import library, runner
+    with runner._held():
+        with steps._open(language) as store:
+            item = store.item(item_id)
+            if item is None or library.waits_for(item) != "books":
+                return None
+        path = steps.subtitle(language, {"id": 0, "item_id": item_id})
     try:
-        own = runner.own_lineup(language, library.paired_audiobook(part[1], part[2], part[0]),
-                                lambda: steps._settings(language).get("connect_trust_timing") is True) \
-            if runner.one_file(part[2]) else None
-    except Exception as e:                      # (its own subtitle unreadable now: the line-up as written, as before)
-        log.info("Swap: a book's own subtitle couldn't be looked at (%r)", e)
-        own = None
-    found = lineup.reach(part[2], own=own)
-    if not isinstance(found, lineup.Reach):
-        return BOOK_UNLINED
-    return (item_id, text) if lineup.said(found, text) else BOOK_UNSAID
+        line = _written(path, language, text) if path and os.path.isfile(path) else None
+    except OSError as e:                        # (its file held open just now: no line gone, never another line)
+        log.info("Swap: a book's file couldn't be read just now (%r)", e)
+        raise runner.Wait(runner.LIBRARY_BUSY) from None
+    return (item_id, line) if line else BOOK_GONE
+
+
+def _written(path, language, text):
+    """The line `text`, as the page shows it, in the book's or text's file as the file writes it — spaces and line
+    breaks aside, in the learner's Chinese script too (the pick compares an ask with the file's own writing) -> the
+    line, or None when the file doesn't hold it (the pick's own test last: `sentences.norm_line`)."""
+    from app import analyzer, settings_manager, zh_script
+    body = analyzer.extract_text(str(path), language) or ""
+    script = zh_script.effective(language, settings_manager.load_settings().get("zh_script"))
+    keep = [i for i, ch in enumerate(body) if not ch.isspace()]
+    want = "".join(str(text or "").split())
+    for shown in dict.fromkeys((body, zh_script.convert(body, script))):    # (length-preserving: one place in both)
+        at = "".join([shown[i] for i in keep]).find(want) if want else -1
+        if at >= 0:
+            return re.sub(r"\s*\n\s*", "" if language == "ja" else " ", body[keep[at]:keep[at + len(want) - 1] + 1])
+        line = sentences.norm_line(text)
+        if len(line) >= 2 and line in sentences.norm_line(shown):
+            return text
+    return None
 
 
 # --------------------------------------------------------------------------- #
@@ -361,7 +506,7 @@ def word_state(language, word, reading=None):
 # The one maker
 # --------------------------------------------------------------------------- #
 def make_card(language, word, reading=None, old_note=None, old_card=None, line_id=None, by=BY_SWAP, ref=None,
-              ledger=None, wake=True, state_of=None, line=None, page_line=None):
+              ledger=None, wake=True, state_of=None, line=None, page_line=None, open_ask=False, at=None):
     """**A new card for this word from another line** — the one function the swap queue (`look`) and Kyou-DW's *Bad
     card* call. `old_note` / `old_card`: the card it replaces (its line is never used; a deleted one's line too, from
     Connect's record); `line_id`: the line the learner picked (`line_id()`'s form), else Swap picks; `ref`: the swap
@@ -371,7 +516,11 @@ def make_card(language, word, reading=None, old_note=None, old_card=None, line_i
     False). `state_of`: `states`' tester.
     `line`: a book's line's text, with its `book_line_id` (BOOK-PLAY ⇄: the line is found again by both).
     `page_line`: the line's key as the journey page sent it (JOURNEY-PENDING: `journey_asks` hands it back, so the
-    page finds the line it marked pending even where the door turned its key into a time or a book's id)."""
+    page finds the line it marked pending even where the door turned its key into a time or a book's id).
+    `open_ask` (the journey's presses): the word's ask still open, looked for in the write's own transaction, takes the
+    line pressed (`_move`: the newest press wins) and is the answer (`new` False), nothing recorded beside it: two
+    presses at once (a double click, two tabs) end on one ask. It takes the word's chosen line's place (`choose`): an ask or
+    a choice, never both. `at`: when it was pressed (ms; now when None)."""
     from app.connect import ledger as ledger_mod
     own = ledger is None
     ledger = ledger or ledger_mod.Ledger()
@@ -390,11 +539,17 @@ def make_card(language, word, reading=None, old_note=None, old_card=None, line_i
                        by)
         now = _now()
         with ledger.transaction():
+            if open_ask:
+                open_ = open_ask_of(ledger, language, str(word))
+                if open_ is not None:
+                    return _move(ledger, open_, line_id, line, page_line, at)
+                ledger.conn.execute("DELETE FROM chosen_lines WHERE language = ? AND word = ?", (language, str(word)))
             cur = ledger.conn.execute(
                 "INSERT INTO swaps (language, word, reading, old_note, old_card, line_id, ref, by, state, why, at, "
-                "updated_at, line, page_line) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "updated_at, line, page_line, pressed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (language, str(word), str(reading or ""), _int(old_note), _int(old_card), line_id,
-                 None if ref is None else str(ref), by, DROPPED if why else ASKED, why, now, now, line, page_line))
+                 None if ref is None else str(ref), by, DROPPED if why else ASKED, why, now, now, line, page_line,
+                 None if line_id is None else at or _now_ms()))     # (an ask that names no line is no press on one)
             swap_id = cur.lastrowid
     finally:
         if own:
@@ -408,6 +563,244 @@ def make_card(language, word, reading=None, old_note=None, old_card=None, line_i
         except Exception:
             log.info("Swap: Connect wasn't woken (it reads the ask at its next look)", exc_info=True)
     return {"id": swap_id, "state": DROPPED if why else ASKED, "why": why, "new": True}
+
+
+# --------------------------------------------------------------------------- #
+# ASK-MOVE: one word, one chosen sentence — the word's open ask owns it, and the newest press moves it
+# --------------------------------------------------------------------------- #
+MOVED_ON = "another sentence was picked for its word"       # why Connect let a swap's job go
+TAKEN_BACK = "taken back"               # the page's Undo, before the card was made: the ask's why
+
+
+def open_ask_of(ledger, language, word):
+    """The word's open ask that its card will come from -> its row, or None: the one Connect has a job for, else the
+    first asked, else one that waits. Found by the card's spelling too (Swap renamed it: 塊 -> 固まり)."""
+    rows = _rows(ledger, "language = ? AND (word = ? OR card_word = ?) AND state IN (?, ?, ?)",
+                 (language, word, word, ASKED, QUEUED, WAITS))
+    return min(rows, key=lambda r: ((QUEUED, ASKED, WAITS).index(r["state"]), r["id"]), default=None)
+
+
+def move_ask(ledger, language, word, line_id, line=None, page_line=None, at=None, by=None):
+    """The word's open ask takes the line pressed, in one write (`_move`) -> `make_card`'s answer, or None when the word
+    has none open. Connect is woken when it moved. `by`: a press that asks for the card (⇄, *Add now*) on an ask only a
+    chosen line made (BY_CHOSEN) makes it the learner's own."""
+    with ledger.transaction():
+        row = open_ask_of(ledger, language, word)
+        got = None if row is None else _move(ledger, row, line_id, line, page_line, at)
+        if row is not None and by and row["by"] == BY_CHOSEN:
+            _update(ledger.conn, row["id"], by=by)
+    if got and got["moved"]:
+        _wake()
+    return got
+
+
+def _wake():
+    try:
+        from app.connect import kick
+        kick.wake()
+    except Exception:
+        log.info("Swap: Connect wasn't woken (it reads the ask at its next look)", exc_info=True)
+
+
+def _now_ms():
+    return int(time.time() * 1000)
+
+
+def pressed_at(ledger, language, word):
+    """The newest press on the word's asks or its chosen line (ms), or None: a press kept while Surasura was closed that
+    is older never writes over it (`door_routes`)."""
+    got = ledger.conn.execute(
+        "SELECT MAX(at) FROM (SELECT MAX(pressed_at) AS at FROM swaps WHERE language = ? AND (word = ? OR card_word = ?) "
+        "UNION ALL SELECT at FROM chosen_lines WHERE language = ? AND word = ?)", (language, word, word) + (language, word))
+    return got.fetchone()[0]
+
+
+def choose(ledger, language, word, line_id, line=None, page_line=None, at=None):
+    """ASK-MOVE-2: the sentence lit on the page is the one the word's card will take -> {"chosen": True, "moved",
+    "after"}. An open ask moves to it (`_move`); with none it is kept beside the asks (`chosen_lines`), never one: no job,
+    no wake and no card for a word Connect wouldn't have mined (`take_chosen` reads it when Connect sends the word)."""
+    with ledger.transaction():              # (one write: an ask Connect makes meanwhile is moved, never a choice beside it)
+        row = open_ask_of(ledger, language, word)
+        got = None if row is None else _move(ledger, row, line_id, line, page_line, at)
+        if row is None:
+            ledger.conn.execute("INSERT INTO chosen_lines (language, word, line_id, page_line, line, at) VALUES (?, ?, ?, ?, "
+                                "?, ?) ON CONFLICT (language, word) DO UPDATE SET line_id = excluded.line_id, page_line = "
+                                "excluded.page_line, line = excluded.line, at = excluded.at WHERE excluded.at >= at",
+                                (language, word, line_id, page_line, line, at or _now_ms()))
+    if got and got["moved"]:
+        _wake()
+    return {"chosen": True, "moved": bool(got and got["moved"]), "after": bool(got and got["after"])}
+
+
+def chosen(language, db_path=None):
+    """The kept choices (`choose`) -> [{"word", "line" (the key the page sent)}]. Read-only as `journey_asks`: [] with no
+    ledger, one from a newer Surasura or before any line was chosen; raises sqlite3.Error when it can't be read just now."""
+    import sqlite3
+    from pathlib import Path
+    from app.connect import ledger as ledger_mod
+    db_path = db_path or ledger_mod.path()
+    if not os.path.exists(db_path):
+        return []
+    conn = sqlite3.connect(Path(os.path.abspath(db_path)).as_uri() + "?mode=rw", uri=True, timeout=2.0)
+    try:
+        conn.execute("PRAGMA query_only=ON")
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chosen_lines'").fetchone():
+            return []
+        schema = conn.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone()
+        if schema and str(schema[0]).isdigit() and int(schema[0]) > ledger_mod.SCHEMA:
+            return []
+        rows = conn.execute("SELECT word, COALESCE(page_line, line_id) FROM chosen_lines WHERE language = ? ORDER BY at",
+                            (language,)).fetchall()
+    finally:
+        conn.close()
+    return [{"word": word, "line": line} for word, line in rows]
+
+
+def take_chosen(ledger, language, words):
+    """Connect is about to send `words` ([(word, reading)]): each one the learner chose a line for becomes an ask from
+    exactly that line (BY_CHOSEN; the choice gone in the same write), and one whose ask from a line is still open is left
+    to it, one that waits (its line gives no card, said on the page) too -> {(word, reading): its item id}: the words the
+    job leaves out. One maker for a chosen sentence, so it is the one on the card, or the page says why not: never
+    another line in silence. (A word with two readings here: one ask, its reading read from the sentence.)"""
+    out, names = {}, [word for word, _reading in words]
+    with ledger.transaction():
+        kept = {r[0]: r[1:] for r in ledger.conn.execute(
+            "SELECT word, line_id, page_line, line, at FROM chosen_lines WHERE language = ?", (language,))}
+        asked = {word: r["line_id"] for r in _open_asks(ledger, language) for word in (r["word"], r["card_word"])}
+        for word, reading in words:
+            line_id = asked.get(word)
+            if line_id is None and word in kept:
+                line_id, page_line, line, at = kept[word]
+                now = _now()
+                ledger.conn.execute(
+                    "INSERT INTO swaps (language, word, reading, line_id, line, page_line, by, state, at, updated_at, "
+                    "pressed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (language, word, (reading or "") if names.count(word) == 1 else "", line_id, line, page_line, BY_CHOSEN,
+                     ASKED, now, now, at))
+                asked[word] = line_id
+            if line_id is not None:
+                ledger.conn.execute("DELETE FROM chosen_lines WHERE language = ? AND word = ?", (language, word))
+                out[(word, reading)] = _parse_book_id(line_id) if _parse_book_id(line_id) is not None else (
+                    _parse_line_id(line_id) or (None,))[0]
+    return out
+
+
+def asked_words(ledger, language):
+    """The words every job leaves to their own ask now (`take_chosen`'s rule) -> {word}: once taken back, `level.relook`
+    has their episode's own job make their card."""
+    ensure(ledger)
+    return {word for r in _open_asks(ledger, language) for word in (r["word"], r["card_word"])}
+
+
+def _open_asks(ledger, language):
+    """The asks from a line that hold their word from every job (no old card named: a new word's)."""
+    return [r for r in _rows(ledger, "language = ? AND state IN (?, ?, ?) AND line_id IS NOT NULL AND old_note IS NULL",
+                             (language, ASKED, QUEUED, WAITS)) if r["state"] != WAITS or pressed(r)]
+
+
+def has_card(ledger, language, word):
+    """Has Connect made `word` a card that may still be in Anki (`old_card_of`)? Its own record first: the sync's words
+    are read only for a word it made one for."""
+    return ledger.conn.execute(
+        "SELECT 1 FROM outcomes o JOIN jobs j ON j.id = o.job_id WHERE j.language = ? AND o.word = ? AND o.outcome = 'made' "
+        "AND o.note_id IS NOT NULL LIMIT 1", (language, word)).fetchone() is not None \
+        and old_card_of(ledger.conn, language, word) is not None
+
+
+def _chosen_carded(ledger, language):
+    """The kept choices whose word Connect made a card for meanwhile (chosen while its episode's batch ran): each is an ask
+    now, so that card gets the sentence, as one moved while its card was being made (`_carded_since`) -> [(word, "")]."""
+    return [(word, "") for word, in ledger.conn.execute("SELECT word FROM chosen_lines WHERE language = ?", (language,)).fetchall()
+            if has_card(ledger, language, word)]
+
+
+def _move(ledger, row, line_id, line, page_line, at=None):
+    """(The caller holds the transaction.) The open ask `row` takes the line pressed -> {"id", "state", "why", "new":
+    False, "moved", "after"}. Not started yet: its line is the new one, its tries begin again. Connect has a job for it:
+    the line is kept beside it (`next_line`) and Connect, the one writer of its jobs, takes it (`take_next`) before
+    anything reaches Anki Miner; past that (`after`) the card is made, then swapped to it (`_finish`). The line it has
+    already, or none (an ask for any line): nothing moves."""
+    def key(at):                            # (a book's lines share one id, an online title's in one second too: its
+        return at["line_id"], at.get("line") if line is not None else None      # text, kept with those alone, tells them apart)
+    out = {"id": row["id"], "state": row["state"], "why": None, "new": False, "moved": False, "after": False}
+    if line_id is None or at is not None and at < (row["pressed_at"] or 0):     # (two pages at one moment: the newest press)
+        return out
+    _update(ledger.conn, row["id"], pressed_at=at or _now_ms())
+    pressed = {"line_id": line_id, "line": line, "page_line": page_line}
+    queued = row["state"] == QUEUED
+    now = json.loads(row["next_line"]) if queued and row.get("next_line") else row
+    if key(pressed) == key(now):
+        if page_line and now is row and page_line != row.get("page_line"):
+            _update(ledger.conn, row["id"], page_line=page_line)    # (the same line under a newer page's key)
+        return out
+    if not queued:
+        _update(ledger.conn, row["id"], state=ASKED, why=None, tried=None, tried_at=None, item_id=None, next_line=None,
+                **pressed)
+        return dict(out, state=ASKED, moved=True)
+    back = key(pressed) == key(row)         # the line its job is for, pressed again: the later choice goes
+    _update(ledger.conn, row["id"], next_line=None if back else json.dumps(pressed, ensure_ascii=False))
+    return dict(out, moved=True, after=not back and _making(ledger, row["job_id"]))
+
+
+def take_back(ledger, language, word, line_id):
+    """The page's Undo of an ask whose card isn't made: the word's open ask, still on the line pressed, goes (DROPPED,
+    TAKEN_BACK) -> True; one Connect has a job for goes through `take_next`, as a moved one (`next_line` with no line).
+    False: its card is being made or is made, it was moved since, or it isn't the page's own (a review flag's)."""
+    with ledger.transaction():
+        row = open_ask_of(ledger, language, word)
+        if row is None or row.get("ref") is not None or row["by"] not in (BY_JOURNEY, BY_ADD_NOW):
+            return False
+        now = json.loads(row["next_line"]) if row.get("next_line") else row
+        if line_id not in (now.get("page_line"), now["line_id"]) or _making(ledger, row["job_id"]):
+            return False
+        if row["state"] == QUEUED:
+            _update(ledger.conn, row["id"], next_line=json.dumps({"line_id": None}))
+        else:
+            _update(ledger.conn, row["id"], state=DROPPED, why=TAKEN_BACK, job_id=None)
+    return True
+
+
+def _making(ledger, job_id):
+    """Has the job sent anything to Anki Miner (a batch it didn't refuse)? Until then it can be let go."""
+    return job_id is not None and any(b["state"] != "refused" for b in ledger.batches(job_id))
+
+
+def _take_line(ledger, swap_id):
+    """(The caller holds the transaction.) The ask goes on from the line pressed since its job was made, as if just
+    asked -> False when there is none."""
+    got = ledger.conn.execute("SELECT next_line FROM swaps WHERE id = ?", (swap_id,)).fetchone()
+    if not got or not got[0]:
+        return False
+    if json.loads(got[0])["line_id"] is None:                   # taken back (`take_back`): no card is asked any more
+        _update(ledger.conn, swap_id, state=DROPPED, why=TAKEN_BACK, job_id=None, next_line=None)
+        return True
+    _update(ledger.conn, swap_id, state=ASKED, why=None, job_id=None, item_id=None, tried=None, tried_at=None,
+            next_line=None, **json.loads(got[0]))
+    return True
+
+
+def take_next(ledger, job):
+    """Connect, before a swap's job starts and before its batch: the learner picked another line for the word meanwhile
+    -> True: the job let go (`MOVED_ON`; its own troubles with it, never the episode's own job beside it) and the ask on
+    the new line, in one write.
+    False: nothing newer, or its card is being made (`_finish` swaps it after)."""
+    from app.connect import ledger as ledger_mod
+    ensure(ledger)
+    with ledger.transaction():
+        rows = _rows(ledger, "job_id = ? AND state = ? AND next_line IS NOT NULL", (job["id"], QUEUED))
+        if not rows or _making(ledger, job["id"]):
+            return False
+        if not ledger.drop(job["language"], job["item_id"], MOVED_ON, job_id=job["id"]):    # (a step it stood in when
+            #                                                                                 Connect ended)
+            ledger.set_state(job["id"], ledger_mod.DROPPED, reason=MOVED_ON)
+        return _take_line(ledger, rows[-1]["id"])
+
+
+def _moved_since(ledger, row):
+    """(The caller holds the transaction.) Did the learner move the ask to another line since `row` was read?"""
+    now = ledger.conn.execute("SELECT line_id, page_line, line, state FROM swaps WHERE id = ?", (row["id"],)).fetchone()
+    return now is None or now[3] == DROPPED or tuple(now[:3]) != (row.get("line_id"), row.get("page_line"),
+                                                                  row.get("line"))
 
 
 def _int(value):
@@ -438,12 +831,12 @@ def _queue_made(language, ref, note):
 # --------------------------------------------------------------------------- #
 # The line (the one seam until Kantan-SD's picker)
 # --------------------------------------------------------------------------- #
-def choose_line(language, word, avoid=(), reachable=None, skip_items=(), reading=None):
+def choose_line(language, word, avoid=(), reachable=None, skip_items=(), reading=None, used=None):
     """The word's other line -> (item id, line text), or None: **only the one picker's** (Kantan-SD's
     `sentences.choose`, over Generate's list, the one source of a word's sentences) — never one `sentences.same_line` finds in
     `avoid`, never an item of `skip_items`, only one `reachable(item id)` says Connect can cut. Swap has no ranking or
     search of its own: no picker yet, or nothing it offers, is None (the swap waits, as for a word with one line)."""
-    return _chosen(language, {(word, reading or "")}, avoid, None, set(skip_items or ()), reachable)
+    return _chosen(language, {(word, reading or "")}, avoid, None, set(skip_items or ()), reachable, used)
 
 
 def _picker():
@@ -452,7 +845,7 @@ def _picker():
     return sentences
 
 
-def _chosen(language, keys, avoid, files, bad, reachable):
+def _chosen(language, keys, avoid, files, bad, reachable, used=None):
     """The picker's best line for the word -> (item id, text), or None (no picker, nothing it can offer, an error)."""
     picker = _picker()
     if picker is None:
@@ -466,25 +859,33 @@ def _chosen(language, keys, avoid, files, bad, reachable):
         runs = {}
     # The score's line first, one asked (every line returned is read); one it can't use (a file outside the library:
     # no item) -> asked again for the picker's TOP, as before. Today's path answers whole the first time
-    for top in (1, sentences.TOP):
+    # ONE-LINE (Sonic, 2026-12-17): never a line another card of Connect's holds (`ledger.used_lines`: read here once,
+    # or handed in by a caller asking for many words)
+    if used is None:
+        from app.connect import ledger as ledger_mod
+        used = ledger_mod.used_lines(language)
+    fallback = None                     # CONNECT-IPLUS1: the picker's first usable line, taken only when no line has
+    for top in (1, sentences.TOP):      # no other new word (the picker's count) — the TOP ask looks for one too
         try:
             ranked = picker.choose(language, sorted(keys), never={k: set(avoid) for k in keys}, files=files,
-                                   reach=reach, top=top, **({"runs": runs} if runs else {}))
+                                   reach=reach, top=top, used=used, **({"runs": runs} if runs else {}))
         except Exception:
             log.info("Swap: the sentence picker didn't answer for a word; the swap waits", exc_info=True)
-            return None
+            return fallback
         for key in sorted(keys):
             for c in ranked.get(key) or ():
                 if c.item_id is not None and c.item_id not in bad and not sentences.same_line(c.text, avoid):
-                    return c.item_id, c.text
+                    if not c.others:
+                        return c.item_id, c.text
+                    fallback = fallback or (c.item_id, c.text)
         if not any(getattr(c, "cost", None) is not None for key in keys for c in ranked.get(key) or ()):
-            return None                 # (not the score's: nothing more to ask for)
-    return None
+            return fallback             # (not the score's: nothing more to ask for)
+    return fallback
 
 
 def _resolve_line_id(steps, language, text, word=None, line=None):
     """The learner's picked line -> (item id, its text), or None when it no longer exists (the item gone, its subtitle
-    gone or re-timed past it; a book's line its audiobook's line-up no longer says). `word`: the word it was picked
+    gone or re-timed past it; a line no longer in the book's text). `word`: the word it was picked
     for (`line_cue`); `line`: a book's line's text (its id `b<item>`: `book_line`)."""
     book = _parse_book_id(text)
     if book is not None:
@@ -500,7 +901,47 @@ def _resolve_line_id(steps, language, text, word=None, line=None):
             return None
         return got if isinstance(got, tuple) else None
     got = line_cue(steps, language, text, word)
+    if got is None and line and _parse_line_id(text):      # an online title's line, kept with the page's sentence
+        from app.connect import runner
+        try:
+            found = online_line(steps, language, _parse_line_id(text)[0], line)
+            return found and found[:2]
+        except runner.Wait:
+            raise
+        except Exception:
+            log.info("Swap: a picked transcript line couldn't be read", exc_info=True)
+            return None
     return (got[0], got[1].text) if got else None
+
+
+def online_line(steps, language, item_id, text):
+    """ONLINE-LINE: the sentence `text` as an online title's line (a YouTube or bilibili transcript: `online.is_online`)
+    -> (item id, `text`, its start in ms: the transcript keeps whole seconds), None when the item isn't one (Netflix and
+    Disney+ keep the time path: their lines are the file's own cues), or its transcript doesn't say it now. The page's own
+    reader of its times (`cues.timeline`). Connect's job finds where the video says it (`online.heard_at`). A busy store
+    raises `runner.Wait`."""
+    from app import cues, settings_manager, zh_script
+    from app.connect import online
+    with steps._open(language) as store:
+        item = store.item(item_id)
+    if not text or not online.is_online(item) or item["source_type"] in online.BROWSER_SITES:
+        return None
+    path = steps.subtitle(language, {"id": 0, "item_id": item_id})
+    if not path or not os.path.isfile(path):
+        return None
+    script = zh_script.effective(language, settings_manager.load_settings().get("zh_script"))
+    found = cues.timeline(path, language, script).line(text)
+    return None if found is None else (item_id, text, found[0])
+
+
+def _read_now(steps, language, text):
+    """Raises when the file of the line id `text` can't be read just now (the library busy, the file held open): its
+    line isn't gone then, and the ask stays for the next look."""
+    got = _parse_line_id(text)
+    path = steps.subtitle(language, {"id": 0, "item_id": got[0] if got else _parse_book_id(text)})
+    if path and os.path.isfile(path):
+        with open(path, "rb"):
+            pass
 
 
 def line_cue(steps, language, text, word=None):
@@ -591,6 +1032,16 @@ def _old_lines(ledger, row, anki=None):
     return out
 
 
+def _line_now(ledger, note, lines):
+    """The line the card `note` holds now, for a line the learner picked: Connect's newest record of it (an in-place
+    swap's; its Undo gives the one before back) -> [line]; `lines` (`_old_lines`) for a card Connect didn't make. A line
+    the card left is the learner's to pick again; Swap itself never goes back to one (`_avoid`)."""
+    got = None if note is None else ledger.conn.execute(
+        "SELECT sentence FROM outcomes WHERE note_id = ? AND outcome = 'made' AND sentence IS NOT NULL ORDER BY job_id DESC, "
+        "rowid DESC LIMIT 1", (int(note),)).fetchone()
+    return [got[0]] if got and got[0] else lines
+
+
 def _avoid(ledger, row, anki=None):
     """Every line the swap's new card must not be cut from: its old card's, those of the other asks of the same word
     still open (one new card serves them all), and every line a made swap of the word moved away from (Kyou-DW 3: a
@@ -643,6 +1094,10 @@ def look(steps, ledger, language, store_id=None, anki=None, files=None):
             out["dropped"] += int(got["new"] and got["state"] == DROPPED)
         except Exception:
             log.warning("Swap: a swap queue entry wasn't read (%s)", entry.get("id"), exc_info=True)
+    try:
+        take_chosen(ledger, language, _chosen_carded(ledger, language))
+    except Exception:
+        log.warning("Swap: the sentences chosen for words with a card weren't read this look", exc_info=True)
     count = files                           # the library's file count, read once a look (when a wait needs it)
     generated = False                       # ... and the last Generate's time (one stat a look, NEEDS-FIX)
     for row in _rows(ledger, "language = ? AND state IN (?, ?)", (language, ASKED, WAITS)):
@@ -661,6 +1116,7 @@ def look(steps, ledger, language, store_id=None, anki=None, files=None):
     if out["made"]:
         _follow(ledger, language, _entries(language))  # a swap taken back while its job ran: never tagged
     _tag_waiting(ledger, language, anki, flag=_swap_flag)
+    _find_pairs(ledger, language, anki)
     return out
 
 
@@ -683,7 +1139,7 @@ def _purge_kept():
         if os.path.isdir(folder) and time.time() - _PURGED.get(folder, 0) >= PURGE_EVERY_S:
             _PURGED[folder] = time.time()           # a 30-day clock needs no look every few minutes
             from app import path_utils
-            path_utils.cleanup_trash_async(folder)
+            path_utils.cleanup_trash_async(folder, keep_prefix=KEEP_PREFIX)    # SWAP-KEEP: ✎'s kept for good
     except Exception:
         log.info("Swap: the kept copies weren't looked at this time", exc_info=True)
 
@@ -779,12 +1235,17 @@ def due(ledger, language):
         refs = set()
     if not ledger.conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'swaps'").fetchone():
         return bool(refs)                   # nothing asked yet: only the queue's entries
+    ensure(ledger)
     rows = ledger.conn.execute("SELECT ref, state, tried_at, tried_files FROM swaps WHERE language = ?",
                                (language,)).fetchall()
     if refs - {str(ref) for ref, _s, _t, _f in rows if ref is not None}:
         return True
-    if any(state == ASKED for _r, state, _t, _f in rows):
+    if any(state == ASKED for _r, state, _t, _f in rows) or _chosen_carded(ledger, language):
         return True
+    for (job_id,) in ledger.conn.execute("SELECT job_id FROM swaps WHERE language = ? AND state = ? AND next_line IS "
+                                         "NOT NULL", (language, QUEUED)).fetchall():
+        if not _making(ledger, job_id):     # ASK-MOVE: moved to another line while its job waits (parked: no video)
+            return True
     waits = [{"tried_at": t, "tried_files": f} for _r, state, t, f in rows if state == WAITS]
     if not waits:
         return False
@@ -792,8 +1253,116 @@ def due(ledger, language):
     return any(_due(row, None, generated) for row in waits)
 
 
+def old_card_of(conn, language, word, current=None):
+    """The card a press on `word` swaps — SWAP-KEEP, one rule for the journey's door (`door_routes._asked`) and
+    `_start` (dup-a) -> its note id, or None: the newest card Connect made for the word that may still be in Anki
+    (`deleted._newer_cards`: a card edited to another word is that word's); else (s2) the newest note the known sync
+    reads as the word — a card of the learner's own, or another tool's — that Connect didn't make: the same letters,
+    or in Japanese the same kana (`anki_match.fold_kana`). Connect's own card always wins. `current`: the sync's read
+    (`anki_sync.note_words`, read here when None); no Anki call."""
+    from app import anki_match
+    from app.connect import deleted
+    if current is None:
+        from app import anki_sync
+        current = anki_sync.note_words(language)
+    notes = deleted._newer_cards(conn, language, {word}, current).get(word)
+    if notes:
+        return max(notes)
+    fold = anki_match.fold_kana if language == "ja" else (lambda w: w)
+    key = fold(word)
+    own = sorted((n for n, w in (current or {}).items() if w == word or fold(w) == key), reverse=True)  # vet: ok — one pass over the sync's notes, only for a press with no card of Connect's
+    if not own:
+        return None
+    made = {int(r[0]) for r in conn.execute(
+        f"SELECT note_id FROM outcomes WHERE outcome = 'made' AND note_id IN ({','.join('?' * len(own[:500]))})",
+        own[:500])} if deleted._has(conn, "outcomes") else set()
+    return next((n for n in own if n not in made), None)
+
+
+def _carded_since(steps, ledger, language, row, anki, out):
+    """SWAP-KEEP dup-a: an *Add now* (or a ⇄ the door found no card for) whose word has a card now — made by a job after
+    the press (its queued episode's), or the learner's own — is never a second card: on the card's own line the ask
+    is done with that card (MADE, CARDED: no job, nothing to tag or undo); on another line it is a ⇄ on that card
+    (`old_note`, by the journey: the setting decides, in place or one out, one in). -> the row to start, or None
+    (done, or the card's line can't be read now: the next look)."""
+    note = old_card_of(ledger.conn, language, row["word"])
+    if note is None:
+        return row
+    lines = _old_lines(ledger, {"old_note": note}, anki)
+    if lines is None:
+        return None
+    picked = _resolve_line_id(steps, language, row["line_id"], row["word"], row.get("line")) \
+        if row.get("line_id") else None
+    if picked is not None and lines and sentences.same_line(picked[1], _line_now(ledger, note, lines)):
+        with ledger.transaction():
+            if _moved_since(ledger, row):
+                return None                 # ASK-MOVE: another line pressed meanwhile: the next look reads it
+            _update(ledger.conn, row["id"], state=MADE, why=None, new_note=note, item_id=picked[0], line=picked[1],
+                    kind=NEW_CARD, kind_why=CARDED, tagged=1, job_id=None)
+        _queue_made(language, row["ref"], note)
+        out["made"] += 1
+        return None
+    _set(ledger, row["id"], old_note=note, by=BY_JOURNEY, avoid=None, tried=None)     # (its lines read again; the
+    return dict(row, old_note=note, by=BY_JOURNEY, avoid=None, tried=None)             # episodes refused as twins: again)
+
+
+def _made_before(ledger, language, row, anki, out):
+    """LEDGER-ASIDE: an ask from before a damaged ledger was set aside may have its card already, with no record of it
+    (the ledger broke as the card was made) — and Anki takes a swap's second card. A card of Connect's for the word, made
+    since the ask (a note's id is when it was made), is the ask's: the swap is done with it. -> True when it isn't to be
+    started now (done, or Anki can't be read: the next look). No Anki call for any other ask."""
+    from app.connect import deleted, runfile
+    from app.connect.ledger import ASIDE_AT
+    aside = _meta(ledger, ASIDE_AT)
+    if not aside:
+        return False
+    asked = _utc(row["at"])
+    if row.get("ref"):                  # its record lost, a flag's ask is read from the queue again, as new
+        asked = min([asked] + [_utc(e["queued"]) for e in [(_entries(language) or {}).get(str(row["ref"]))]
+                               if e and e.get("queued")])
+    if asked > _utc(aside):
+        return False
+    if anki is None:
+        return True
+    since = int(asked.timestamp() * 1000)
+    try:
+        from app import settings_manager
+        read = tidy.card_word_of(settings_manager.load_settings(), language)
+        new = sorted(n for n in anki.find_notes(f'"tag:{runfile.TAG_PREFIX}*"') if n >= since and n != row.get("old_note"))
+        infos = [n for n in anki.notes(new) or () if isinstance(n, dict) and n.get("noteId")] if new else []
+    except Exception:
+        log.info("Swap: Anki couldn't be looked in for swap %s's card", row["id"], exc_info=True)
+        return True
+    words = [w for w in (row["word"], row.get("card_word")) if w]
+    note = next((int(n["noteId"]) for n in infos for now in [read(n)] if now and any(     # vet: ok — one or two words
+        now == w or deleted._same_word(now, w, None, row.get("reading"), language) for w in words)), None)
+    if note is None:
+        return False
+    # (no old card on record: it may be its episode's own card, never this ask's Undo to delete, as `_carded_since`)
+    own = {} if row.get("old_note") else {"kind_why": CARDED, "tagged": 1}
+    with ledger.transaction():
+        if _moved_since(ledger, row):
+            return True
+        _update(ledger.conn, row["id"], state=MADE, why=None, new_note=note, kind=NEW_CARD, job_id=None, **own)
+    _queue_made(language, row["ref"], note)
+    out["made"] += 1
+    return True
+
+
+def _utc(text):
+    """The ledger's stamp (UTC, `Z`) or the swap queue's (this PC's own time), to the second."""
+    at = datetime.datetime.fromisoformat(text[:19])
+    return at.replace(tzinfo=datetime.timezone.utc) if text.endswith("Z") else at.astimezone(datetime.timezone.utc)
+
+
 def _start(steps, ledger, language, row, store_id, anki, out, count=None, state_of=None):
     from app.connect import ledger as ledger_mod
+    if _made_before(ledger, language, row, anki, out):
+        return
+    if not row.get("old_note") and row.get("by") in (BY_ADD_NOW, BY_JOURNEY, BY_CHOSEN):
+        row = _carded_since(steps, ledger, language, row, anki, out)
+        if row is None:
+            return
     state_of = state_of or states(language)
     own = json.loads(row["avoid"]) if row.get("avoid") else None
     if own is None:
@@ -831,9 +1400,20 @@ def _start(steps, ledger, language, row, store_id, anki, out, count=None, state_
     asked_at = time.time()                  # (before the picker reads the list: a Generate meanwhile is newer, `_due`)
     picked = _resolve_line_id(steps, language, row["line_id"], row["word"], row.get("line")) \
         if row.get("line_id") else None
-    if picked is not None and (sentences.same_line(picked[1], avoid) or picked[0] in tried):
+    refused = None
+    if pressed(row):                        # CARD-SENT: the line pressed, or no card and why
+        if picked is None:
+            _read_now(steps, language, row["line_id"])      # (raises while it can't be read: the next look)
+            refused = LINE_GONE
+        elif sentences.same_line(picked[1], _line_now(ledger, row.get("old_note"), own)):
+            refused = LINE_OWN
+        elif tried.count(picked[0]) >= TRIES:
+            refused = _line_why(ledger, language, row, picked[0])
+        else:                               # (a line an earlier swap of the word left: the press wants it again)
+            avoid = [x for x in avoid if not sentences.same_line(picked[1], [x])]
+    elif picked is not None and (sentences.same_line(picked[1], avoid) or picked[0] in tried):
         picked = None                       # never the old card's line, even picked
-    if picked is None:
+    if picked is None and refused is None:
         def reachable(item):
             job = {"id": 0, "item_id": item, "kind": ledger_mod.SWAP}
             try:
@@ -841,12 +1421,17 @@ def _start(steps, ledger, language, row, store_id, anki, out, count=None, state_
             except Exception:
                 return False
         picked = choose_line(language, row["word"], avoid, reachable, skip_items=tried, reading=row.get("reading"))
-    if picked is None:                      # (why, said per word on Needs you: the picker's own answer, NEEDS-FIX)
-        why = sentences.why_none(language, (row["word"], row.get("reading") or ""), avoid, tried)
+    if picked is None or refused:           # (why, said per word on Needs you: the picker's own answer, NEEDS-FIX)
+        why = refused or sentences.why_none(language, (row["word"], row.get("reading") or ""), avoid, tried)
         if why == TRIED:
             why = _tried_why(ledger, language, row, tried)
-        _set(ledger, row["id"], state=WAITS, why=why, avoid=json.dumps(avoid, ensure_ascii=False),
-             tried_at=asked_at, tried_files=count if count is not None else _file_count(language))
+        files = count if count is not None else _file_count(language)
+        with ledger.transaction():
+            if _moved_since(ledger, row):
+                return                      # ASK-MOVE: another line pressed meanwhile: the next look starts from it
+            _update(ledger.conn, row["id"], state=WAITS, why=why,
+                    avoid=json.dumps(own if refused else avoid, ensure_ascii=False), tried_at=asked_at,
+                    tried_files=files)
         out["waits"] += 1
         return
     item_id, text = picked
@@ -855,11 +1440,14 @@ def _start(steps, ledger, language, row, store_id, anki, out, count=None, state_
         return                              # the old card can't be read now: the next look decides
     turned = _as_add_now(row) if kind_why == WORD_EDITED else {}
     with ledger.transaction():              # the job and its swap together: a job of kind swap never without its record
+        if _moved_since(ledger, row):
+            return                          # ASK-MOVE: another line pressed meanwhile: the next look starts from it
         job_id = ledger.queue_swap(language, item_id, row["word"], row.get("reading") or "", row["at"],
                                    store_id=store_id)
         if job_id is not None:
             _update(ledger.conn, row["id"], state=QUEUED, why=None, item_id=item_id, line=text, job_id=job_id,
-                    avoid=json.dumps(avoid, ensure_ascii=False), kind=kind, kind_why=kind_why, **turned)
+                    avoid=json.dumps(avoid, ensure_ascii=False), kind=kind, kind_why=kind_why, **turned,
+                    **({"answer": None} if row.get("answer") in WAITING_ANSWER else {}))  # SWAP-KEEP: the setting's
     if job_id is None:
         return                              # the episode has an open job: tried again after it
     out["queued"] += 1
@@ -874,6 +1462,26 @@ def in_place_on(settings=None):
         settings = settings_manager.load_settings()
     value = (settings or {}).get(SETTING)
     return value if isinstance(value, bool) else settings_manager.DEFAULT_SETTINGS[SETTING] is True
+
+
+def not_ours(settings=None):
+    """The learner's *Cards Surasura didn't make* (`NOT_OURS`) -> SUSPEND (the default, SWAP-KEEP: a new card, theirs
+    suspended) or SAME (✎ edited in place). A saved "new" or "ask" (SWAP-ASK's, retired by SWAP-KEEP) and anything not
+    one of `NOT_OURS_CHOICES` read as SUSPEND: never SAME unpicked."""
+    from app import settings_manager
+    if settings is None:
+        settings = settings_manager.load_settings()
+    value = (settings or {}).get(NOT_OURS)
+    return value if value in NOT_OURS_CHOICES else SUSPEND
+
+
+def _ours_type(ledger, language):
+    """The newest note Connect made in `language` (the ledger's `outcomes`) -> its id, or None: its note type is the
+    one Connect's cards are made in (Anki Miner's, `fields.Mapping.note_type`), read with the old card in one call."""
+    got = ledger.conn.execute("SELECT o.note_id FROM outcomes o JOIN jobs j ON j.id = o.job_id WHERE j.language = ? "
+                              "AND o.outcome = 'made' AND o.note_id IS NOT NULL ORDER BY o.rowid DESC LIMIT 1",
+                              (language,)).fetchone()
+    return int(got[0]) if got and got[0] is not None else None
 
 
 def _sentence_of(info):
@@ -892,32 +1500,70 @@ def _kind_of(ledger, row, anki, settings=None):
     """The swap's kind when its job is made (decision 10: a waiting swap follows the setting then) -> (kind, why):
     IN_PLACE only with the setting on, for the loop's flag or the journey's ⇄ (a *Bad card*'s card is gone: decision
     11; *Add now* has none), on a card Connect made (decision 6) whose sentence still holds Connect's line (`same_line`
-    against its record: a card changed there by hand gets a new card, decision 5); else NEW_CARD with why. (None,
-    None) while Anki can't be read now (the next look decides)."""
+    against its record: a card changed there by hand gets a new card, decision 5); else NEW_CARD with why. A card
+    Connect didn't make (FS-1): the swap's own `answer` given on SWAP-ASK's card (retired), else *Cards
+    Surasura didn't make* (`not_ours`) — SUSPEND / NEW (⏸, SWAP-KEEP): a new card, NOT_CONNECTS (the old one suspended
+    once it is made: `_tag_waiting`); SAME (✎): in place when its note type is the one Connect's cards are made in
+    (else NOT_FITS: ⏸). A new card where the setting says the
+    same card always says why (s0: CARD_GONE, NO_SENTENCE_FIELD …). (None, None) while Anki can't be read now (the
+    next look decides)."""
     if not in_place_on(settings) or row.get("by") not in (BY_SWAP, BY_JOURNEY) or not row.get("old_note"):
         return NEW_CARD, None
     made = [r[0] for r in ledger.conn.execute("SELECT sentence FROM outcomes WHERE note_id = ? AND outcome = 'made' "
                                               "AND sentence IS NOT NULL", (int(row["old_note"]),)) if r[0]]
-    if not made:
-        return NEW_CARD, NOT_CONNECTS
+    choice = None
+    if not made:                            # FS-1: the swap's own answer (from before), else the setting's
+        choice = row.get("answer") if row.get("answer") in (SAME, NEW) else not_ours(settings)
+        if choice in (NEW, SUSPEND):
+            return NEW_CARD, NOT_CONNECTS   # ⏸ (SWAP-KEEP): the new card made, `_tag_waiting` suspends this one
     if anki is None:
         return None, None
+    ours = _ours_type(ledger, row.get("language")) if not made else None
     try:
-        info = next((n for n in anki.notes([int(row["old_note"])]) or () if isinstance(n, dict) and n.get("noteId")),
-                    None)
+        got = [n for n in anki.notes([int(row["old_note"])] + ([ours] if ours else [])) or ()
+               if isinstance(n, dict) and n.get("noteId")]
     except Exception:
         log.info("Swap: the old card couldn't be read to choose the swap's kind", exc_info=True)
         return None, None
+    info = next((n for n in got if int(n["noteId"]) == int(row["old_note"])), None)
     if info is None:
-        return NEW_CARD, None               # deleted since the flag: nothing to rewrite
+        return NEW_CARD, CARD_GONE          # deleted since the flag: nothing to rewrite (s0: said)
     if _another_word(ledger, row, info, settings):
         return NEW_CARD, WORD_EDITED        # edited to another word in Anki: never written over (nor taken: `_start`)
+    try:                                    # a ⇄ on a card the learner put away: rewritten in place it would stay
+        away = row.get("by") == BY_JOURNEY and put_away(anki, info, settings)      # suspended, never met — and
+    except Exception:                       # Surasura never un-suspends it by itself
+        log.info("Swap: the old card's state couldn't be read", exc_info=True)
+        return None, None
+    if away:
+        return NEW_CARD, PUT_AWAY
     now = _sentence_of(info)
     if now is None:
-        return NEW_CARD, None               # a note type with no sentence field: not one Swap rewrites
+        return NEW_CARD, NO_SENTENCE_FIELD  # a note type with no sentence field: not one Swap rewrites (s0: said)
+    if not made:
+        # rewritten in place only in the note type Connect's cards are made in (its fields are the ones the writer
+        # names: `write_in_place` holds the same rule against the run's own mapping); none made yet: the write decides
+        model = next((n.get("modelName") for n in got if ours and int(n["noteId"]) == ours), None)
+        fits = model is None or info.get("modelName") == model
+        return (IN_PLACE, None) if fits else (NEW_CARD, NOT_FITS)
     if not sentences.same_line(now, made):
         return NEW_CARD, HAND_EDITED
     return IN_PLACE, None
+
+
+def put_away(anki, info, settings=None):
+    """PRESS-POWER: did the learner put the note's card away — every card of it suspended with no flag (Sonic's table,
+    2026-12-20: a bad sentence, so a new card may come)? Never one Surasura suspended or a leech (the known sync's own
+    tags, `known_signal._never`, and a made swap's `SWAP_TAG`: it may come back by itself or by an Undo), nor a
+    flagged one (the review loop's Ignore, Swap)."""
+    from app.connect import known_signal
+    never = {t[len("-tag:"):].lower() for t in known_signal._never(settings) if t.startswith("-tag:")}
+    never.add(SWAP_TAG)
+    if any(tag.lower() == t or tag.lower().startswith(t + "::") for tag in info.get("tags") or () for t in never):
+        return False
+    cards = [c for c in (anki.cards([int(c) for c in info.get("cards") or ()]) if info.get("cards") else ()) or ()
+             if isinstance(c, dict) and c.get("cardId")]
+    return bool(cards) and all(c.get("queue") == -1 and not c.get("flags") for c in cards)
 
 
 def _another_word(ledger, row, info, settings=None):
@@ -951,7 +1597,7 @@ def _another_word(ledger, row, info, settings=None):
 def _as_add_now(row):
     """A swap whose old card is another word now (`_another_word`) -> the record's values that make it what the learner
     would have pressed had the door known: a journey ⇄ is *Add now* for the word (no old card: never suspended or
-    tagged, and Junban puts its card first, `asked_first`); the loop's flag stays that card's (the learner flagged it)."""
+    tagged, and Junban places its card as an ask's, `asked_first`); the loop's flag stays that card's (the learner flagged it)."""
     return {"by": BY_ADD_NOW, "old_note": None, "old_card": None} if row.get("by") == BY_JOURNEY else {}
 
 
@@ -977,19 +1623,41 @@ def new_card_row(ledger, job_id):
     return rows[-1] if rows else None
 
 
+# RR-FIX (A; Sonic's yes, 2026-12-10, a tester's Migaku `Notes` copied onto every swap's new card): the fields a new
+# card beside its old one takes from it — those the card layout names (`Anki_Card_Layout_Spec.md` § 2 and § 6, the
+# Lapis note type's) and every field Connect's mapping names (`_twin_keeps`). A field of the learner's own (`Notes`,
+# `MigakuCardId`) stays on the old card only.
+LAYOUT_FIELDS = frozenset((
+    "Expression", "ExpressionFurigana", "ExpressionReading", "ExpressionAudio", "SelectionText", "MainDefinition",
+    "DefinitionPicture", "Sentence", "SentenceFurigana", "SentenceAudio", "Picture", "Glossary", "Hint",
+    "IsWordAndSentenceCard", "IsClickCard", "IsSentenceCard", "IsAudioCard", "PitchPosition", "PitchCategories",
+    "Frequency", "FreqSort", "MiscInfo", "Patterns", "ExampleSentences"))
+
+
+def _twin_keeps(mapping):
+    named = {mapping.word, mapping.sentence, mapping.source, mapping.frequency_sort, mapping.quiet_mark,
+             mapping.sound_mark} | set((mapping.fields or {}).values())
+    return LAYOUT_FIELDS | {n for n in named if n}
+
+
 def twin_fields(info, rendered, mapping):
     """AM-FIX: the simple swap's new card, made beside its old card of the same note type (`add_new_card`) -> {field:
-    value}: the old card's own fields — its word side (the word, its reading, definitions, word audio, pitch, with
-    their media already in Anki) — with the sentence side `render` gave for the new line (`new_fields`, the full Swap's
-    allow-list), the translation render's or none (never the old line's behind `MARK`), and the source render's (the
-    new line's episode)."""
-    out = _values(info)
+    value}: the old card's own fields the layout or Connect's mapping names (`_twin_keeps`; any other field empty) —
+    its word side (the word, its reading, definitions, word audio, pitch, with their media already in Anki) — with the
+    sentence side `render` gave for the new line (`new_fields`, the full Swap's allow-list), the translation render's
+    or none (never the old line's behind `MARK`), and the source render's (the new line's episode) where the old card
+    held Anki Miner's source line or nothing (never over a ヒント)."""
+    keeps, have = _twin_keeps(mapping), _values(info)
+    out = {k: (v if k in keeps else "") for k, v in have.items()}
     out.update(new_fields(info, rendered, mapping))
     for name in {mapping.fields.get(r) for r in TRANSLATIONS} | {HINT}:
         if name and name in out and out[name].startswith(MARK):
             out[name] = ""
     source = mapping.source
-    if source and source in out and str(rendered.get(source) or "").strip():
+    # RR-FIX (the MiscInfo guard; Sonic's yes, 2026-12-10): only over Anki Miner's own source line or nothing — never
+    # over a ヒント /anki-miscinfo wrote there (the new card keeps it, as `new_fields`' own rule, decision 4)
+    if source and source in out and str(rendered.get(source) or "").strip() and (
+            not str(have.get(source) or "").strip() or MINER_SOURCE.match(have.get(source) or "")):
         out[source] = str(rendered[source])
     return out
 
@@ -1032,6 +1700,9 @@ def add_new_card(anki, info, rendered, mapping, tags):
         mine = tags[0] if tags else ""
         before = [int(n) for n in (anki.find_notes(f'"tag:{mine}"') if mine else ()) or ()
                   if int(n) != int(info.get("noteId") or 0)]
+        word = values.get(mapping.word)             # (an episode's job tags all its cards: this word's alone)
+        before = [int(n["noteId"]) for n in (anki.notes(before) if before else ()) or ()
+                  if isinstance(n, dict) and n.get("noteId") and _values(n).get(mapping.word) == word]
         if before:
             return before[0]                        # an earlier try's note: its answer was lost, never a second card
         stored = []
@@ -1056,7 +1727,8 @@ def add_new_card(anki, info, rendered, mapping, tags):
 
 
 def fall_back(ledger, row, why):
-    """An in-place swap that can't rewrite its card makes a new card instead, said once (`why`: decisions 5, 6, 12)."""
+    """An in-place swap that can't rewrite its card makes a new card instead, said once (`why`: decisions 5, 6, 12, the
+    word or note type; none when the card is gone) — never for a failed render (SWAP-FALLBACK: that is tried again, `runner.Steps.swap_in_place`)."""
     _set(ledger, row["id"], kind=NEW_CARD, kind_why=why)
 
 
@@ -1069,8 +1741,9 @@ def new_fields(info, rendered, mapping):
     value}: the sentence, its audio and picture (render's; a field render left out is emptied — a book's line has no
     picture); the sentence furigana emptied (Backfill's ふりがな refills it; AJT's colours of the old line never stay
     under a new sentence); the translation render's when it gives one, else the old one kept behind `MARK`; the source
-    field only while it holds what Anki Miner wrote (`MINER_SOURCE`, decision 4). Never another field: the word's side,
-    pitch, パターン / 例文, a ヒント, `Is*Card` (an allow-list)."""
+    field only while it holds what Anki Miner wrote (`MINER_SOURCE`), else a ヒント there kept behind `MARK`
+    (Sonic's 54 a: never rewritten, never cleared). Never another field: the word's side, pitch, パターン / 例文,
+    `Is*Card` (an allow-list)."""
     have = _values(info)
     out = {}
     for role in SENTENCE_SIDE:
@@ -1092,7 +1765,20 @@ def new_fields(info, rendered, mapping):
     if source and source in have and source not in out and MINER_SOURCE.match(have[source] or "") \
             and str(rendered.get(source) or "").strip():
         out[source] = str(rendered[source])
+    elif source and source in have and source not in out and have[source].strip() \
+            and not MINER_SOURCE.match(have[source]) and not have[source].startswith(MARK):
+        # FRICTION-SETTINGS (Sonic's 54 a, 2026-12-18): a ヒント written for the old line is kept behind `MARK`, as the
+        # old translation is, so the hint run (/anki-miscinfo, the AI card fill: `hint_waits`) finds it first and
+        # writes it fresh. Swap never writes its own words there (the 12-10 guard): the learner's text, marked
+        out[source] = MARK + have[source]
     return out
+
+
+def hint_waits(value):
+    """Does a ヒント field's `value` wait for the hint run — empty, or the old line's kept behind `MARK` by a swap
+    (`new_fields`)? The one rule the hint run's pickers read (FRICTION-SETTINGS, Sonic's 54 a)."""
+    value = str(value or "").strip()
+    return not value or value.startswith(MARK)
 
 
 def first_met_tag(ledger, note, open_store):
@@ -1135,8 +1821,9 @@ def write_in_place(anki, ledger, row, rendered, mapping, keep_dir, learned=None,
     """The in-place swap's one write (the field writer's replace mode, `sentence_audio.replace`): the old card's
     sentence side rewritten from `render`'s note (`rendered` {"fields", "files"}), only while each field still holds
     what was read here, its old media kept in `keep_dir` first, tagged `SWAP_TAG` -> (IN_PLACE, the note id), or
-    (NEW_CARD, why) when the card can't be rewritten (gone, its sentence changed by hand since the look), or (None,
-    NOT_APPLIED) when Anki didn't keep the write (the note open in its editor: tried again). `learned`: the card's
+    (NEW_CARD, why) when the card can't be rewritten (gone, its sentence changed by hand since the look), (None,
+    NOT_APPLIED) when Anki didn't keep the write (the note open in its editor: tried again), or (RENDER_AGAIN, None)
+    when render's note can't be written (no sentence, a clip it didn't hand over: rendered again). `learned`: the card's
     first-episode tag (`first_met_tag`), put on with the write at its first in-place swap only (a card made before
     TAGS-118), and taken off by that swap's Undo (the writer's record holds it). `sentence` (TAGS-118): the sentence
     tag of the episode the new line is cut from (`runfile.card_tags`), put on with the write, every other sentence tag
@@ -1150,12 +1837,15 @@ def write_in_place(anki, ledger, row, rendered, mapping, keep_dir, learned=None,
         sentence_audio.settle(writer, ledger, row["wrote"])     # a write a kill or an error stopped: put back first
     info = next((n for n in writer.notes([note]) or () if isinstance(n, dict) and n.get("noteId")), None)
     if info is None:
-        return NEW_CARD, None
+        return NEW_CARD, CARD_GONE
     if _another_word(ledger, row, info):
         return NEW_CARD, WORD_EDITED
     made = [r[0] for r in ledger.conn.execute("SELECT sentence FROM outcomes WHERE note_id = ? AND outcome = 'made' "
                                               "AND sentence IS NOT NULL", (note,)) if r[0]]
-    if not sentences.same_line(_sentence_of(info) or "", made):
+    if not made:                            # SWAP-ASK: a card Connect didn't make, answered *Same card*: only in the
+        if info.get("modelName") != mapping.note_type:  # note type the run's fields are named in (AM-FIX's own rule)
+            return NEW_CARD, NOT_FITS
+    elif not sentences.same_line(_sentence_of(info) or "", made):
         return NEW_CARD, HAND_EDITED
     new = new_fields(info, rendered.get("fields") or {}, mapping)
     have = _values(info)
@@ -1163,8 +1853,10 @@ def write_in_place(anki, ledger, row, rendered, mapping, keep_dir, learned=None,
     files.update(rendered.get("named") or {})          # the line's names (`media_names.by_line`): what is stored
     named = [m for v in new.values() for m in sentence_audio.media_in(v)]
     if not str(new.get(mapping.fields.get("sentence")) or "").strip() or             any(m not in files or not os.path.isfile(files[m]) for m in named):
-        return NEW_CARD, None                   # render gave no sentence, or a clip it didn't hand over: never written
+        return RENDER_AGAIN, None               # render gave no sentence, or a clip it didn't hand over: never written
     media = {m: files[m] for m in named}
+    if not made:                            # SWAP-KEEP ✎ on a card Surasura didn't make: its backup kept for good
+        keep_dir = _keep_for_good(keep_dir, note, info)
     first = (learned,) if learned and _first_in_place(ledger, row, info) else ()
     first += (sentence,) if sentence else ()
     try:
@@ -1184,13 +1876,31 @@ def write_in_place(anki, ledger, row, rendered, mapping, keep_dir, learned=None,
     if why == sentence_audio.NOT_APPLIED:
         _set(ledger, row["id"], wrote=None)     # its record closed undone: nothing of it on the card
         return None, NOT_APPLIED
-    return NEW_CARD, HAND_EDITED if why == sentence_audio.CHANGED else None
+    return NEW_CARD, {sentence_audio.CHANGED: HAND_EDITED, sentence_audio.GONE: CARD_GONE}.get(why, NO_SENTENCE_FIELD)
+
+
+def _keep_for_good(keep_dir, note, info):
+    """SWAP-KEEP: the kept folder of an ✎ write on a card Surasura didn't make — `<keep_dir>/keep-<note>-<time>/`, which
+    `_purge_kept` never purges (its Undo is never TOO_OLD) — with the note's every field and tag as read before the
+    write (`SNAPSHOT`: its dated copy; `path_utils.backup_to_trash` copies files, not Anki's notes), written first.
+    -> the folder (the write's `keep_dir`). Raises OSError: no write without its backup."""
+    folder = os.path.join(keep_dir, f"{KEEP_PREFIX}{int(note)}-{datetime.datetime.now():%Y%m%d-%H%M%S-%f}")
+    os.makedirs(folder, exist_ok=True)
+    snap = {"noteId": int(note), "modelName": info.get("modelName"), "fields": _values(info),
+            "tags": list(info.get("tags") or ()), "at": _now()}
+    tmp = os.path.join(folder, SNAPSHOT + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(snap, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, os.path.join(folder, SNAPSHOT))
+    return folder
 
 
 def _finish(ledger, language, row, out, state_of=None, anki=None):
     from app.connect.ledger import OPEN
     job = ledger.job_by_id(row["job_id"]) if row.get("job_id") else None
     if job is not None and job.get("state") in OPEN:
+        if row.get("next_line"):
+            take_next(ledger, job)          # ASK-MOVE: its job let go; this look asks again from the newer line
         return
     note = None
     if job is not None:
@@ -1203,6 +1913,12 @@ def _finish(ledger, language, row, out, state_of=None, anki=None):
         twins = [row]
         for r in _rows(ledger, "language = ? AND word = ? AND state IN (?, ?) AND id != ?",
                        (language, row["word"], ASKED, WAITS, row["id"])):
+            if pressed(r) and r["line_id"] != row.get("line_id"):
+                if _same_word(r, row) and row.get("kind") != IN_PLACE:      # its line is still to come: this card's ⇄ now
+                    with ledger.transaction():
+                        if _rows(ledger, "id = ? AND state IN (?, ?)", (r["id"], ASKED, WAITS)):    # (not taken back since)
+                            _update(ledger.conn, r["id"], state=ASKED, why=None, old_note=note, by=BY_JOURNEY, avoid=None)
+                continue
             if row.get("kind") == IN_PLACE and r.get("old_note") != row.get("old_note"):
                 continue                    # an in-place card is its own old card's: never another card's swap
             lines = json.loads(r["avoid"]) if r.get("avoid") else _old_lines(ledger, r, anki)
@@ -1211,8 +1927,14 @@ def _finish(ledger, language, row, out, state_of=None, anki=None):
         for r in twins:
             own = {"kind_why": row.get("kind_why")} if r["id"] == row["id"] else {}
             own["wrote"] = row.get("wrote")             # a twin of an in-place swap (the same card): one write, one Undo
-            _set(ledger, r["id"], state=MADE, why=None, new_note=note, job_id=row["job_id"], item_id=row["item_id"],
-                 line=row["line"], kind=row.get("kind"), **own)
+            with ledger.transaction():
+                if r["id"] != row["id"] and _moved_since(ledger, r):
+                    continue                # ASK-MOVE: a line pressed on that ask meanwhile: its own card's, next look
+                later = ledger.conn.execute("SELECT next_line FROM swaps WHERE id = ?", (r["id"],)).fetchone()[0]
+                _update(ledger.conn, r["id"], state=MADE, why=None, new_note=note, job_id=row["job_id"],
+                        item_id=row["item_id"], line=row["line"], kind=row.get("kind"), next_line=None, **own)
+                if later and json.loads(later)["line_id"]:      # ASK-MOVE: pressed while the card was made: now a ⇄ of that very card
+                    _ask_after(ledger.conn, r, note, json.loads(later))
             _queue_made(language, r["ref"], note)
             out["made"] += 1
         return
@@ -1225,11 +1947,26 @@ def _finish(ledger, language, row, out, state_of=None, anki=None):
     # no card cut from that episode (its lines were the old card's, sung, unsure; the job failed or was dropped):
     # another episode next look — after TRIES of them, the ask waits
     tried = (json.loads(row["tried"]) if row.get("tried") else []) + [row["item_id"]]
-    state = WAITS if len(tried) >= TRIES else ASKED
-    _set(ledger, row["id"], state=state, why=_tried_why(ledger, language, row, tried) if state == WAITS else None,
-         tried=json.dumps(tried),
-         job_id=None, tried_at=time.time() if state == WAITS else None)
+    # (a line pressed: that line again at a later look, TRIES in all, and why it has no card said from the first)
+    state = WAITS if len(tried) >= TRIES or pressed(row) else ASKED
+    why = _line_why(ledger, language, row, row["item_id"]) if pressed(row) else \
+        _tried_why(ledger, language, row, tried) if state == WAITS else None
+    with ledger.transaction():
+        if _take_line(ledger, row["id"]):   # ASK-MOVE: a newer line pressed: that one next, none of the old one's tries
+            return                          # (in the write that counts them: a press comes before it or after it)
+        _update(ledger.conn, row["id"], state=state, why=why, tried=json.dumps(tried), job_id=None,
+                tried_at=time.time() if state == WAITS else None)
     out["waits"] += int(state == WAITS)
+
+
+def _ask_after(conn, row, note, pressed):
+    """The line pressed while `row`'s card was being made: a journey ⇄ of that card (`note`), asked in the write that
+    records it made, so the press is never lost and the word keeps one card."""
+    now = _now()
+    conn.execute("INSERT INTO swaps (language, word, reading, old_note, line_id, line, page_line, by, state, at, "
+                 "updated_at, card_word) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 (row["language"], row["word"], row.get("reading") or "", note, pressed["line_id"], pressed["line"],
+                  pressed["page_line"], BY_JOURNEY, ASKED, now, now, row.get("card_word")))
 
 
 def _tried_why(ledger, language, row, tried):
@@ -1245,6 +1982,23 @@ def _tried_why(ledger, language, row, tried):
     if NO_DEFINITION in said or any(w == word for w, _r in ledger.uncardable(language)):
         return NO_DEFINITION
     return NOT_FOUND if NOT_FOUND in said else TRIED
+
+
+def _line_why(ledger, language, row, item_id):
+    """CARD-SENT: why Connect made no card from the line pressed (its job on `item_id`): Anki Miner's answer
+    (`_tried_why`), else the newest pick's own (`pick.REASONS`: the line gone, or another word's card's), else
+    LINE_FAILED."""
+    from app.connect import pick
+    why = _tried_why(ledger, language, row, [item_id])
+    if why != TRIED:
+        return why
+    got = ledger.conn.execute("SELECT id FROM jobs WHERE language = ? AND item_id = ? AND kind = 'swap' ORDER BY id DESC "
+                              "LIMIT 1", (language, item_id)).fetchone()
+    said = {w.get("why") for w in ((ledger.picked(got[0]) or {}) if got else {}).get("left") or ()
+            if w.get("word") == row["word"]}
+    return next((ours for reason, ours in (("line-gone", LINE_GONE), ("line-taken", LINE_TAKEN), ("only-line", LINE_OWN),
+                                               ("line-unheard", LINE_UNHEARD))
+                 if pick.REASONS[reason] in said), LINE_FAILED)
 
 
 def _tag_waiting(ledger, language, anki, flag=None):
@@ -1300,13 +2054,13 @@ def _take_old(anki, ledger, rows, infos):
     """The old cards of made swaps out of reviews (one out, one in: a journey ⇄'s, and the loop's flag with *A new
     card*, SWAP-GREEN c), under the caller's write lock: each row's cards in reviews now are added to its record first
     (`took`: a retry after a failed write keeps the cards it suspended), then suspended through Junban's door — one
-    cardsInfo and one suspend for every row of the look. A card the learner had suspended isn't taken, so Undo leaves
-    it so (the loop's flagged card itself excepted: its Undo puts it back to study, as before)."""
+    cardsInfo and one suspend for every row of the look. A card the learner had suspended or buried isn't taken, so
+    Undo leaves it as it was (the swap's own Undo gives back only `took`: lead ruling (a), SWAP-KEEP 12-17)."""
     cards_of = {int(n["noteId"]): [int(c) for c in n.get("cards") or ()] for n in infos}
     wanted = sorted({c for r in rows for c in cards_of.get(int(r["old_note"] or 0), ())})
     in_reviews = {int(c["cardId"]) for c in (anki.cards(wanted) if wanted else [])
-                  if isinstance(c, dict) and c.get("cardId") and c.get("queue") != -1}
-    out = set()
+                  if isinstance(c, dict) and c.get("cardId") and int(c.get("queue") or 0) >= 0}   # (suspended -1,
+    out = set()                         # buried -2 / -3: the learner's — a suspend there would drop the bury for good)
     for row in rows:
         now = in_reviews & set(cards_of.get(int(row["old_note"] or 0), ()))
         took = sorted(set(_took(row)) | now)
@@ -1372,8 +2126,10 @@ class AnkiSwap(tidy.AnkiConnectTidy):
 def undo(anki, ledger, language, swap_id, open_store=None, ours=None, flag=GREEN):
     """One swap undone -> {"undone": True, "word"}: the new card removed with a backup (`tidy.run`, why "swap": a card
     you studied or changed stays — moved to a deck of your own too — `tidy.Refused`, and nothing here changes), then
-    the old card back to study (unsuspended, its Swap flag off — `flag`, the learner's pick — `SWAP_TAG` gone; a
-    journey ⇄'s: only the cards its press took, no flag; while another made swap keeps it out, none: `_old_back`), then
+    the old card as the swap found it (the loop's flagged card and the cards it took unsuspended, never another the
+    learner had suspended or buried;
+    its Swap flag off — `flag`, the learner's pick — `SWAP_TAG` gone; a journey ⇄'s: no flag; while another made
+    swap keeps it out, none: `_old_back`), then
     the swap `undone` in the queue and the ledger together (the queue's write fails: neither changes, and a retry
     finishes it — the new card isn't deleted twice). `ours`: the deck Surasura shows for the language's new cards (`fields.surasura_deck`), handed to
     Tidy as an ordinary tidy hands it — a card with no home on record is Surasura's only there. Refused (`Refused`)
@@ -1392,6 +2148,8 @@ def undo(anki, ledger, language, swap_id, open_store=None, ours=None, flag=GREEN
         raise tidy.Refused(ALREADY)
     if row["state"] != MADE or not row.get("new_note") or (entry or {}).get("state") == swap_queue.DROPPED:
         raise tidy.Refused(NOT_MADE)
+    if row.get("kind_why") == CARDED:
+        raise tidy.Refused(NOT_SWAPPED)     # dup-a: the card its line already had — never deleted by this Undo
     if entry is not None and entry.get("state") == swap_queue.WAITING:
         _queue_made(language, row["ref"], row["new_note"])  # the queue's made write had failed: it takes it first
     if row.get("kind") == IN_PLACE:
@@ -1413,11 +2171,11 @@ def undo(anki, ledger, language, swap_id, open_store=None, ours=None, flag=GREEN
         still = _rows(ledger, "language = ? AND old_note = ? AND state = ? AND id != ?",
                       (language, row["old_note"], MADE, row["id"]))
         journey = [r for r in still if r.get("by") == BY_JOURNEY]
-        took = _took(row) if row.get("by") == BY_JOURNEY else None
-        back = _old_back(anki, row, keep_tag=bool(still), flag=flag, took=took,
-                         hold=bool(still) if took is not None else bool(journey),
-                         also=set(_took(row)) - {c for r in still for c in _took(r)} if row.get("by") == BY_SWAP
-                         else ())       # a card another made swap took stays out: its own Undo gives it back
+        loop = row.get("by") != BY_JOURNEY      # the loop's moves (its flag, Bad card): the move's card + `took`
+        took = sorted(set(_took(row)) - {c for r in still for c in _took(r)}) if loop else _took(row)
+        back = _old_back(anki, row, keep_tag=bool(still), flag=flag, took=took,   # a card another made swap took
+                         hold=bool(journey) if loop else bool(still), unflag=loop, move=loop)  # stays out: its own
+        #                                                                         Undo gives it back
         with ledger.transaction():      # under the lock (a look never tags it again), the queue's write inside the
             _update(ledger.conn, row["id"], state=UNDONE)       # ledger's: either fails, neither changes
             if journey and back:        # a journey ⇄ still holds the old card out: these go back with its Undo
@@ -1504,23 +2262,27 @@ def _took(row):
     return [int(c) for c in json.loads(row["took"])] if row.get("took") else []
 
 
-def _old_back(anki, row, keep_tag=False, flag=GREEN, took=None, hold=False, also=()):
-    """The old card back as the swap found it, `SWAP_TAG` gone -> the suspended cards it puts back. The loop's move
-    (`took` None) took it out of reviews: unsuspended, its Swap flag off — and `also`, the cards Swap took with *A new
-    card* (SWAP-GREEN c), unsuspended too. A journey ⇄ (`took`: the cards its press suspended) gets back only those, no
-    flag changed: a card the learner had put away stays so. `hold`: another made swap still keeps the card out (its
-    Undo puts them back: `undo` hands a journey ⇄ the list), so none unsuspended."""
+def _old_back(anki, row, keep_tag=False, flag=GREEN, took=None, hold=False, unflag=None, move=False):
+    """The old card back as the swap found it, `SWAP_TAG` gone -> the suspended cards it puts back. `took` None (an
+    in-place swap from the loop's flag, at its look: its new sentence wants study): the card back in reviews. An Undo hands
+    `took`, the cards the swap suspended (recorded before it acted): only those come back — any other card of the note
+    the learner had suspended or buried stays as it was (lead ruling (a), SWAP-KEEP 12-17) — and with `move` the
+    loop's card itself (`old_card`; a Bad card's: its note's): Suspend + Green's suspend was the move, so its Undo puts
+    it back to study (SWAP-GREEN c, a).
+    `unflag` (default: `took` None; the loop's Undo too): its Swap flag off. `hold`: another made
+    swap still keeps the card out (its Undo puts them back: `undo` hands a journey ⇄ the list), so none unsuspended."""
     cards = [int(row["old_card"])] if row.get("old_card") else []
     if row.get("old_note") and not cards:
         for info in anki.notes([int(row["old_note"])]) or ():
             cards = [int(c) for c in info.get("cards") or ()]
     own = set(cards)
-    extra = sorted({int(c) for c in also or ()} - own) if took is None else []
+    extra = sorted({int(c) for c in took or ()} - own)      # (a card the swap took beside the one on record)
     infos = [c for c in (anki.cards(cards + extra) if cards or extra else [])
              if isinstance(c, dict) and c.get("cardId")]
-    back = [int(c["cardId"]) for c in infos if c.get("queue") == -1 and (took is None or int(c["cardId"]) in took)]
+    back = [int(c["cardId"]) for c in infos if c.get("queue") == -1 and (
+        took is None or int(c["cardId"]) in took or (move and int(c["cardId"]) in own))]
     flagged = [int(c["cardId"]) for c in infos if c.get("flags") == flag and int(c["cardId"]) in own] \
-        if took is None else []
+        if (took is None if unflag is None else unflag) else []
     if back and not hold:
         anki.unsuspend(back)
     if flagged:
@@ -1559,6 +2321,232 @@ def act_undo(settings, language, swap_id):
 
 
 # --------------------------------------------------------------------------- #
+# The mend (SWAP-KEEP s4, Sonic 2026-12-17): the pairs earlier swaps left — a new card beside an old one still in
+# reviews, from before the old card was taken (JOURNEY_TAKES_OLD, LOOP_TAKES_OLD) — put away once, on the learner's
+# press only (*Needs you*), each older card suspended as `_take_old` does (recorded in `took` first, so the swap's own
+# Undo and the mend's *Undo all* give back only what it took; a card the learner suspended is never taken). Answered
+# once — the press or its ✕ — it is never asked again (`MEND_DONE`). Under either *Cards Surasura didn't make*.
+# --------------------------------------------------------------------------- #
+MEND_FOUND = "swap_mend:"       # the ledger's meta + language: {"rows": [the made rows looked at], "ids": [the pairs]}
+MEND_DONE = "swap_mend_done:"   # ... {"answer": MENDED / MEND_NO / MEND_BACK, "ids": [the rows it took], "at"}
+MENDED, MEND_NO, MEND_BACK = "mended", "dismissed", "undone"
+MENDING = "mending"             # the press's rows recorded, their suspend not yet answered: a press again finishes them
+
+
+def _meta(ledger, key):
+    got = ledger.conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    try:
+        return json.loads(got[0]) if got else None
+    except ValueError:
+        return None
+
+
+def _set_meta(ledger, key, value):
+    if value is None:
+        ledger.conn.execute("DELETE FROM meta WHERE key = ?", (key,))
+    else:
+        ledger.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                            (key, json.dumps(value, ensure_ascii=False)))
+
+
+def _pair_rows(ledger, language):
+    """The made swaps that left a pair: a new card (kind NEW_CARD, or none: made before FS-1) from the loop's flag or
+    the journey's ⇄, its old card tagged and never taken (`took` NULL), its new card on record — never one edited to
+    another word since (WORD_EDITED: two words, not a pair) nor dup-a's card made from its own line (CARDED)."""
+    return _rows(ledger, "language = ? AND state = ? AND (kind IS NULL OR kind = ?) AND by IN (?, ?) AND took IS NULL "
+                 "AND tagged = 1 AND old_note IS NOT NULL AND new_note IS NOT NULL AND new_note != old_note "
+                 "AND (kind_why IS NULL OR kind_why NOT IN (?, ?))",
+                 (language, MADE, NEW_CARD, BY_SWAP, BY_JOURNEY, WORD_EDITED, CARDED))
+
+
+def _find_pairs(ledger, language, anki):
+    """The look's part of the mend: once its rows change (and never once answered), the pairs whose old card still has
+    a card in reviews and whose new card is still in Anki — one notesInfo and one cardsInfo — recorded for *Needs
+    you* (`MEND_FOUND`). Nothing to look at, or Anki closed: no Anki call. Never raises."""
+    try:
+        if anki is None or _meta(ledger, MEND_DONE + language) is not None:
+            return
+        rows = _pair_rows(ledger, language)
+        ids = [r["id"] for r in rows]
+        found = _meta(ledger, MEND_FOUND + language)
+        found = found if isinstance(found, dict) else None    # (a value of another shape: looked at again)
+        if (found or {}).get("rows") == ids or (not rows and found is None):
+            return                          # nothing new since the last look: no Anki read (S19)
+        pairs = []
+        if rows:
+            notes = sorted({int(r["old_note"]) for r in rows} | {int(r["new_note"]) for r in rows})
+            infos = {int(n["noteId"]): n for n in anki.notes(notes) or () if isinstance(n, dict) and n.get("noteId")}
+            def of(note):
+                return {int(c) for c in (infos.get(int(note)) or {}).get("cards") or ()}
+            cards = sorted({c for r in rows for c in of(r["old_note"]) | of(r["new_note"])})
+            live = {int(c["cardId"]) for c in (anki.cards(cards) if cards else []) or ()
+                    if isinstance(c, dict) and c.get("cardId") and c.get("queue") != -1}
+            pairs = [r["id"] for r in rows if live & of(r["old_note"]) and live & of(r["new_note"])]   # (both in
+            #                                     reviews: never the word's only card in reviews)
+        with ledger.transaction():
+            _set_meta(ledger, MEND_FOUND + language, {"rows": ids, "ids": pairs})
+    except Exception:
+        log.info("Swap: the pairs weren't looked for this time", exc_info=True)
+
+
+def pairs_of(conn, language):
+    """*Needs you*'s mend line: [{"id", "word"}] — the pairs the look found, each still a pair on record (made, never
+    taken since), while the mend is unanswered; read-only on `conn`."""
+    try:
+        values = {k: json.loads(v) for k, v in conn.execute(
+            "SELECT key, value FROM meta WHERE key IN (?, ?)", (MEND_FOUND + language, MEND_DONE + language))}
+        done, found = values.get(MEND_DONE + language), values.get(MEND_FOUND + language)
+        mending = isinstance(done, dict) and done.get("answer") == MENDING
+        if done is not None and not mending:
+            return []                       # answered
+        ids = [int(i) for i in ((done if mending else found) or {}).get("ids") or ()]
+    except (ValueError, TypeError, AttributeError):
+        return []
+    if not ids:
+        return []
+    shown = "COALESCE(card_word, word)" if "card_word" in {r[1] for r in conn.execute("PRAGMA table_info(swaps)")} \
+        else "word"
+    marks = ",".join("?" * len(ids))
+    return [{"id": r[0], "word": r[1]} for r in conn.execute(
+        f"SELECT id, {shown} FROM swaps WHERE language = ? AND state = ? "
+        f"{'' if mending else 'AND took IS NULL '}AND id IN ({marks}) ORDER BY id", [language, MADE, *ids])]
+
+
+def mend(anki, ledger, language, ids, keep_dir):
+    """The mend's press -> {"words": how many swaps it took, "cards": how many cards it suspended}: under Anki's write
+    lock and never while you review, the pairs `ids` names that are still pairs (both notes in Anki) — their cards kept
+    first (`keep_dir/keep-mend-<language>-<time>/snapshot.json`; OSError: nothing written) — then `_take_old` (their
+    `took` recorded, then one suspend), then the answer recorded (`MEND_DONE`; MENDING in between, so a suspend Anki
+    refused is finished by the next press on the same line). Answered already: tidy.Refused."""
+    ensure(ledger)
+    done = _meta(ledger, MEND_DONE + language)
+    mending = isinstance(done, dict) and done.get("answer") == MENDING
+    if done is not None and not mending:
+        raise tidy.Refused(MEND_ANSWERED)
+    want = {int(i) for i in ids or ()}
+    with anki.writer(VERB):
+        if anki.reviewing():
+            raise tidy.Reviewing()
+        rows = [r for r in _pair_rows(ledger, language) if r["id"] in want]
+        if mending:                         # a press whose suspend failed: its own rows again (`took` set already)
+            again = {int(i) for i in done.get("ids") or ()} & want
+            rows += [r for r in _rows(ledger, "language = ? AND state = ?", (language, MADE)) if r["id"] in again]
+        notes = sorted({int(r["old_note"]) for r in rows} | {int(r["new_note"]) for r in rows})
+        got = {int(n["noteId"]): n for n in (anki.notes(notes) if notes else []) or ()
+               if isinstance(n, dict) and n.get("noteId")}
+        new = sorted({int(c) for r in rows for c in (got.get(int(r["new_note"])) or {}).get("cards") or ()})
+        live = {int(c["cardId"]) for c in (anki.cards(new) if new else []) or ()
+                if isinstance(c, dict) and c.get("cardId") and c.get("queue") != -1}
+        rows = [r for r in rows if int(r["old_note"]) in got and live & {   # (its new card deleted or out of reviews
+            int(c) for c in got.get(int(r["new_note"]), {}).get("cards") or ()}]   # since: no pair, nothing taken)
+        infos = [got[n] for n in sorted({int(r["old_note"]) for r in rows})]
+        folder = os.path.join(keep_dir, f"{KEEP_PREFIX}mend-{language}-{datetime.datetime.now():%Y%m%d-%H%M%S-%f}")
+        os.makedirs(folder, exist_ok=True)
+        snap = {"language": language, "at": _now(), "swaps": [{k: r.get(k) for k in (
+            "id", "word", "by", "old_note", "old_card", "new_note")} for r in rows],
+            "notes": [{"noteId": int(n["noteId"]), "cards": [int(c) for c in n.get("cards") or ()]} for n in infos]}
+        tmp = os.path.join(folder, SNAPSHOT + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(snap, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, os.path.join(folder, SNAPSHOT))
+        taken = set()
+        if rows:
+            with ledger.transaction():      # recorded before Anki is written: a suspend that fails is finished later
+                _set_meta(ledger, MEND_DONE + language, {"answer": MENDING, "ids": [r["id"] for r in rows],
+                                                        "at": _now()})
+            _take_old(anki, ledger, rows, infos)
+            taken = {c for r in rows for c in _took(r)}
+        with ledger.transaction():
+            _set_meta(ledger, MEND_DONE + language, {"answer": MENDED, "ids": [r["id"] for r in rows], "at": _now()})
+    return {"words": sum(1 for r in rows if _took(r)), "cards": len(taken)}
+
+
+def mend_undo(anki, ledger, language):
+    """The mend's *Undo all* -> how many cards came back: the cards it took (`took`) that are still suspended,
+    unsuspended in one call — never one another made swap holds out; no flag, and the tag stays (the swaps are still
+    made) — and their `took` cleared (the swaps as they were). A swap undone since is left (its own Undo gave them
+    back). Still never asked again (`MEND_BACK`)."""
+    ensure(ledger)
+    done = _meta(ledger, MEND_DONE + language) or {}
+    if done.get("answer") != MENDED:
+        raise tidy.Refused(MEND_ANSWERED)
+    ids = {int(i) for i in done.get("ids") or ()}
+    with anki.writer(VERB):
+        if anki.reviewing():
+            raise tidy.Reviewing()
+        rows = [r for r in _rows(ledger, "language = ? AND state = ?", (language, MADE)) if r["id"] in ids]
+        held = {c for r in _rows(ledger, "language = ? AND state = ? AND took IS NOT NULL", (language, MADE))
+                if r["id"] not in ids for c in _took(r)}
+        took = sorted({c for r in rows for c in _took(r)} - held)
+        back = [int(c["cardId"]) for c in (anki.cards(took) if took else []) or ()
+                if isinstance(c, dict) and c.get("cardId") and c.get("queue") == -1]
+        if back:
+            anki.unsuspend(back)
+        with ledger.transaction():
+            for r in rows:
+                _update(ledger.conn, r["id"], took=None)
+            _set_meta(ledger, MEND_DONE + language, dict(done, answer=MEND_BACK, at=_now()))
+    return len(back)
+
+
+def mend_answer(ledger, language, answer):
+    """The mend's ✕ (`MEND_NO`: never asked again, nothing in Anki) or its Undo (None: asked again) -> True when it
+    changed; a mend pressed meanwhile stays answered."""
+    ensure(ledger)
+    done = _meta(ledger, MEND_DONE + language)
+    if (done or {}).get("answer") not in (None, MEND_NO) or (done is None) == (answer is None):
+        return False
+    with ledger.transaction():
+        _set_meta(ledger, MEND_DONE + language, None if answer is None else {"answer": MEND_NO, "at": _now()})
+    return True
+
+
+def _with_anki(settings, language, fn):
+    """`fn(anki, ledger)` on Swap's Anki and Connect's ledger, the window's way (`act_undo`'s): Anki's refusals and
+    waits -> {"why": plain words}."""
+    from app import anki_connect, locks
+    from app.connect.ledger import Ledger, TooNew, path
+    from app.connect.undo import NO_ANKI, NO_LEDGER, Reviewing
+    if os.environ.get("SURASURA_NO_ANKI_SYNC"):
+        return {"why": NO_ANKI}
+    if not os.path.exists(path()):
+        return {"why": NO_LEDGER}
+    try:
+        with Ledger() as ledger:
+            return fn(AnkiSwap(anki_connect.address(settings)), ledger)
+    except tidy.Refused as e:
+        return {"why": e.say}
+    except Reviewing:
+        return {"why": anki_connect.REVIEWING}
+    except locks.Busy as e:
+        return {"why": anki_connect.busy_message(e)}
+    except anki_connect.AnkiError as e:
+        return {"why": f"Anki didn't answer ({e})."}
+    except TooNew as e:
+        return {"why": str(e)}
+
+
+def act_mend(settings, language, ids):
+    """*Needs you*'s mend press -> `mend`'s {"words", "cards"}, or {"why"}; a disk or ledger error raises to the press."""
+    return _with_anki(settings, language, lambda anki, ledger: mend(anki, ledger, language, ids, kept_folder()))
+
+
+def act_mend_undo(settings, language):
+    """The mend's toast *Undo all* -> {"back": how many cards}, or {"why"}."""
+    got = _with_anki(settings, language, lambda anki, ledger: mend_undo(anki, ledger, language))
+    return got if isinstance(got, dict) else {"back": got}
+
+
+def act_mend_answer(language, answer):
+    """The mend's ✕ (`MEND_NO`) or its Undo (None) -> True when it changed; no Anki."""
+    from app.connect.ledger import Ledger, path
+    if not os.path.exists(path()):
+        return False
+    with Ledger() as ledger:
+        return mend_answer(ledger, language, answer)
+
+
+# --------------------------------------------------------------------------- #
 # Read-only: the pick's spec, the window's record
 # --------------------------------------------------------------------------- #
 def spec_of(job_id, language):
@@ -1576,14 +2564,19 @@ def spec_of(job_id, language):
         if (conn.execute("SELECT kind FROM jobs WHERE id = ? AND language = ?", (job_id, language)).fetchone()
                 or (None,))[0] != ledger_mod.SWAP:
             return None
-        row = conn.execute("SELECT word, reading, avoid, line, by FROM swaps WHERE job_id = ? AND language = ? "
-                           "ORDER BY id DESC LIMIT 1", (job_id, language)).fetchone()
+        have = {r[1] for r in conn.execute("PRAGMA table_info(swaps)")}     # each ALTER of `ensure` is its own
+        page = "page_line" if "page_line" in have else "NULL"
+        row = conn.execute(f"SELECT word, reading, avoid, line, by, line_id, {page} FROM swaps WHERE job_id = ? AND "
+                           "language = ? ORDER BY id DESC LIMIT 1", (job_id, language)).fetchone()
     finally:
         conn.close()
     if row is None:
         return {"word": "", "reading": "", "avoid": [], "line": None}     # a swap job with no record: nothing to send
-    word, reading, avoid, line, by = row
+    word, reading, avoid, line, by, line_id_, page_line = row
     return {"word": word, "reading": reading or "", "avoid": json.loads(avoid) if avoid else [], "line": line,
+            # CARD-SENT: a line pressed on the journey: its card holds the sentence the page showed, no line more
+            "pressed": bool(line) and pressed({"by": by, "line_id": line_id_, "page_line": page_line}),
+            **({"at": _parse_line_id(line_id_)[1]} if _parse_line_id(line_id_) else {}),    # ONLINE-LINE (`online.heard_at`)
             "known": swaps_known(by)}       # SWAP-FIX: the pick sends a known word only where Swap kept its ask
 
 
@@ -1591,22 +2584,25 @@ def status_of(conn, language, newest=5):
     """The window's record (Connect's status, *Needs you*): {"made": [{"id", "word", "at", "kind", "kind_why", "by"}]
     (the newest made swaps not undone, newest first; `by` who asked: the flag, the journey, *Bad card* — FS-2's words),
     "waits": [{"id", "word", "why"}] (the asks with no other line, each with why: `sentences.why_none`'s, TRIED, or
-    NO_LINE from before NEEDS-FIX)} — read-only on `conn`."""
+    NO_LINE from before NEEDS-FIX), "pairs": [{"id", "word"}] (SWAP-KEEP s4: the mend's pairs, `pairs_of`)} —
+    read-only on `conn`."""
     try:
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'swaps'").fetchone():
-            return {"made": [], "waits": []}
+            return {"made": [], "waits": [], "pairs": []}
         have = {r[1] for r in conn.execute("PRAGMA table_info(swaps)")}     # each ALTER of `ensure` is its own
         kinds = ", ".join(c if c in have else "NULL" for c in ("kind", "kind_why"))
         shown = "COALESCE(card_word, word)" if "card_word" in have else "word"     # the card's word as written
         made = [{"id": r[0], "word": r[1], "at": r[2], "kind": r[3] or NEW_CARD, "kind_why": r[4], "by": r[5]}
                 for r in conn.execute(
             f"SELECT id, {shown}, updated_at, {kinds}, by FROM swaps WHERE language "
-            "= ? AND state = ? ORDER BY id DESC LIMIT ?", (language, MADE, int(newest)))]
+            "= ? AND state = ? AND by != ? " + ("AND kind_why IS NOT ? " if "kind_why" in have else "") + "ORDER BY id DESC LIMIT ?",
+            (language, MADE, BY_CHOSEN) + ((CARDED,) if "kind_why" in have else ()) + (int(newest),))]    # dup-a's done: no swap
         waits = [{"id": r[0], "word": r[1], "why": r[2]} for r in conn.execute(
             f"SELECT id, {shown}, why FROM swaps WHERE language = ? AND state = ? ORDER BY id", (language, WAITS))]
+        pairs = pairs_of(conn, language)
     except Exception:
-        return {"made": [], "waits": []}
-    return {"made": made, "waits": waits}
+        return {"made": [], "waits": [], "pairs": []}
+    return {"made": made, "waits": waits, "pairs": pairs}
 
 
 # --------------------------------------------------------------------------- #
@@ -1649,7 +2645,8 @@ def _report_rows(language):
         schema = conn.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone()
         if schema and str(schema[0]).isdigit() and int(schema[0]) > ledger_mod.SCHEMA:
             return {}, [], {}
-        cur = conn.execute("SELECT * FROM swaps WHERE language = ? AND by != ? ORDER BY id", (language, BY_ADD_NOW))
+        cur = conn.execute("SELECT * FROM swaps WHERE language = ? AND by NOT IN (?, ?) ORDER BY id",
+                           (language, BY_ADD_NOW, BY_CHOSEN))
         names = [d[0] for d in cur.description]
         rows = [dict(zip(names, r)) for r in cur.fetchall()]
         olds = {}

@@ -163,7 +163,8 @@ def test_a_lost_copy_is_never_put_back_from_a_version_and_the_rebuild_keeps_the_
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_a_video_renamed_after_pairing_is_found_by_its_size_and_content(language):
     """A20: `<show> - 05.mkv` renamed `<show> S01E05.mkv` after its subtitle was paired — the next look finds it beside
-    the subtitle (same size, same content key) and records it on the origin; no new item."""
+    the subtitle (same size, same content key) and records it on the origin; no new item for it — episode 4's video
+    beside it, of the same size, has no subtitle: it waits (FINISHED-VIDEOS Q5), never episode 5's."""
     store, data_dir = _empty(language)
     a = _SHOWS[language][1]
     src = _drive("driveA")
@@ -180,7 +181,9 @@ def test_a_video_renamed_after_pairing_is_found_by_its_size_and_content(language
         result = _look(store, language, root, full=True)
         record = _record(store, sub)
         assert record["video_path"] == os.path.abspath(new) and record["video_key"] == key
-        assert (result["added"], _items(store)) == (0, 1)
+        assert (result["added"], _items(store)) == (1, 2)
+        assert [(e["physical_path"], av) for _i, e, av in store.ordered("arrivals")] == \
+            [(f"Library/{a}/{a} - 04.mkv", "waiting")]
 
 
 @pytest.mark.parametrize("language", LANGUAGES)

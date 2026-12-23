@@ -344,6 +344,11 @@ def test_one_card_a_line_per_show_and_only_while_a_way_is_here():
     assert not [e for e in service.entries(view) if e.kind == service.NO_SUBS]
     more = _view(_row(1, "Frieren", [_ep(None, id=1), _ep(None, id=2), _ep(None, id=6)]))
     (again,) = [e for e in service.entries(more, no_subs={"make": True}) if e.kind == service.NO_SUBS]
+    # KNOWN-SMALL: hato's run failed (no connection, no key): the row said so, the card about the same videos didn't
+    failed = _view(_row(1, "Frieren", [_ep((no_subs.FAILED, 1.0), id=1), _ep(None, id=2)]))
+    (told,) = [e for e in service.entries(failed, no_subs={"make": True}) if e.kind == service.NO_SUBS]
+    assert told.say == f"{view_rows.STRINGS['subs_failed']}. {service.STRINGS['no_subs_say_make']}"
+    assert view_rows.STRINGS["subs_failed"] not in card.say + again.say
     assert again.key != card.key, "a new waiting video brings the card back after *Not now*"
 
 
@@ -1089,7 +1094,7 @@ def test_fresh_u_a_run_that_never_got_its_turn_leaves_no_next_in_line_behind(tmp
             return _Proc([{"type": "progress", "phase": "waiting", "stage": "waiting"}], [], command)
         no_subs.find(store, "ja", {no_subs.SETTING: True}, popen=started)
         assert seen == [[no_subs.QUEUED, no_subs.MAKING]]
-        assert no_subs.note(rels[0], "ja") is None and no_subs.note(rels[1], "ja") == no_subs.MAKING
+        assert no_subs.note(rels[0], "ja") == no_subs.FAILED and no_subs.note(rels[1], "ja") == no_subs.MAKING
     finally:
         store.__exit__(None, None, None)
 
@@ -1175,7 +1180,7 @@ def test_fresh_u_a_video_made_from_its_audio_while_it_waited_keeps_saying_so_whe
         no_subs.find(store, "ja", {no_subs.SETTING: True}, popen=started)
         side.join(20)
         assert said == [[no_subs.LOOKING, no_subs.MAKING, no_subs.NO_SPEECH]]
-        assert no_subs.note(rels[1], "ja") == no_subs.MAKING and no_subs.note(rels[0], "ja") is None
+        assert no_subs.note(rels[1], "ja") == no_subs.MAKING and no_subs.note(rels[0], "ja") == no_subs.FAILED
         assert no_subs.note(rels[2], "ja") == no_subs.NO_SPEECH, "never offered for Make again"
     finally:
         for r in runs:

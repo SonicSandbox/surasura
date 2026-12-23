@@ -21,6 +21,7 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
 import sys
 import time
 
@@ -76,6 +77,15 @@ def _store_write(write, wait):
         except library_store.StoreReadOnly:
             raise CliError("failed", "Surasura's library can't be written just now. Open Surasura to see why.") \
                 from None
+
+
+def _read_new(lang, loaded):
+    """CLOSED-1: the drop's words read now, with no window open (`indexer.wake`); never fails the verb."""
+    try:
+        from app import indexer
+        indexer.wake(lang, loaded)
+    except Exception:
+        contract.log.exception("The new file isn't read yet; the next open does")
 
 
 def _kick(loaded):
@@ -290,6 +300,7 @@ def register_record(record, lang, *, backfill=False, wait=0.0, loaded=None):
                     out["tier"], out["position"] = store.place_of(done.file_id)
             from app.connect import inbox
             work = inbox.pending(store)
+    _read_new(lang, loaded)
     if work:
         _kick(loaded)       # also on a retry: a crash after the commit never leaves the drop unread
     return out
@@ -426,18 +437,22 @@ def connect(args):
     if settings_manager.paused(loaded, "miner"):          # Mado-PZ: paused until the learner's click resumes it
         return {"skipped": PAUSED}
     from app import locks
-    from app.connect import inbox, kick, library
+    from app.connect import inbox, kick, ledger_aside, library
     from app.path_utils import get_user_files_path
     languages = [lang for lang in LANGUAGES if os.path.isdir(get_user_files_path(lang))]
     if not languages:
         raise CliError("not-set-up", "Surasura isn't set up yet. Open Surasura once to set it up.")
     from app.connect.ledger import Ledger, TooNew
+    written = ledger_aside.last_write()
     try:
         Ledger().close()                    # a ledger a newer Surasura wrote: refused, said so (both paths)
     except TooNew as e:
         raise CliError("needs-you", str(e), ask="Update Surasura") from None
+    except sqlite3.DatabaseError as e:
+        if not ledger_aside.damaged(e):
+            raise                           # (damaged: set aside below, under Connect's lock)
     if not args.consume_only:
-        return _loop(loaded, languages, getattr(args, "looks", None))
+        return _loop(loaded, languages, getattr(args, "looks", None), written)
     out = {lang: {"queued": [], "dropped": [], "reconciled": False, "read": 0, "missed": []} for lang in languages}
     rounds = 0
     while rounds < ROUNDS:
@@ -449,6 +464,11 @@ def connect(args):
             break                                               # another Connect took over: it reads the rest
         rounds += 1
         with held:
+            if rounds == 1:
+                try:
+                    ledger_aside.heal(languages, written=written)
+                except TooNew as e:
+                    raise CliError("needs-you", str(e), ask="Update Surasura") from None
             try:                            # SORT-BAR: and "mining now" while it writes the inbox's jobs
                 mining = locks.take(kick.MINING, "Connect reading its inbox", wait=1.0)
             except locks.Busy:
@@ -491,12 +511,12 @@ def _woken_since(summary):
     return kick.wake_stamp() != summary["wake_seen"]
 
 
-def _loop(loaded, languages, looks=None):
+def _loop(loaded, languages, looks=None, written=None):
     """P2.4: Connect's loop under its one lock (a second Connect answers `skipped`), the cycle collector paused while
     it runs (`batch_gc`); a kick that came while it held the lock is read by the next one, started before this exits —
     and a run stopped for a newer build in the program folder starts that build's Connect (Haya-CL)."""
     from app import batch_gc, locks
-    from app.connect import kick, runner
+    from app.connect import kick, ledger_aside, runner
     from app.connect.ledger import TooNew
     try:
         held = locks.take(kick.LOCK, "Connect", wait=1.0)
@@ -506,7 +526,13 @@ def _loop(loaded, languages, looks=None):
     try:
         try:
             with held:
-                summary = batch_gc.without_cycle_collection(runner.run)(loaded, languages, looks=looks)
+                ledger_aside.heal(languages, written=written)       # LEDGER-ASIDE: a damaged ledger never stops a start
+                try:
+                    summary = batch_gc.without_cycle_collection(runner.run)(loaded, languages, looks=looks)
+                except sqlite3.DatabaseError as e:  # damaged under the run: once more, on the new one
+                    if not ledger_aside.damaged(e) or ledger_aside.heal(languages, full=True) is None:
+                        raise
+                    summary = batch_gc.without_cycle_collection(runner.run)(loaded, languages, looks=looks)
         except TooNew as e:
             raise CliError("needs-you", str(e), ask="Update Surasura") from None
         if summary.get("stopped") == runner.REPLACED:
@@ -547,18 +573,53 @@ def _level(store, lang, loaded):
     newly listed words of the episodes already mined, top 20 first, as `level` jobs; None when there's no list of it
     to read (another language's, none yet, a Generate writing it)."""
     from app.connect import level
+    from app import settings_manager
+    held = settings_manager.prestudied_only(loaded)
+    if held:
+        try:                    # PRESTUDY-NEW: the words stepped onto whose top-up a busy ledger or an open job held
+            level.top_up_seen(store, None, lang)
+        except Exception as e:  # left owed for the next look
+            contract.log.info("Connect: the pre-studied words stepped onto weren't topped up now (%s): %s", lang, e)
     try:
         read = _read_list(lang)
         if read is None:
             return None
         signature, listed, file_words = read
-        return level.check(store, lang, listed, signature, file_words)
+        waiting = None
+        if held:                                        # PRESTUDY-NEW: a raise names no word waiting for a look
+            waiting = {k for keys in store.prestudy_waiting().values() for k in keys}
+        got = level.check(store, lang, listed, signature, file_words, waiting=waiting)
+        # SPOILER-SAFE (D1): the words that waited for a sentence from what you've watched, made once their episode's
+        # lines are let in — a watched mark moves no list, so on every look, whatever `check` did
+        try:
+            from app.connect import ledger as book, sentences
+            mode = sentences.spoilers_of(loaded)
+            let_in = None if mode == sentences.ALLOWED else sentences.spoiler_items(
+                lang, sentences.ai_voice(loaded, lang), mode)
+            own = book.Ledger()
+            try:
+                got["unwaited"] = level.unwait(store, lang, own, listed, let_in)
+            finally:
+                own.close()
+        except Exception as e:  # (the safe set unread: nothing let in — they wait for the next look)
+            got["unwaited_error"] = f"{type(e).__name__}: {e}"
+        # PRESTUDY-MINE: the words left out until something moved (their line's other word learned, a line free again)
+        try:
+            from app.cli import verbs
+            from app.connect import ledger as book
+            with book.Ledger() as own:
+                got["relooked"] = level.relook(store, lang, own, listed,
+                                               verbs.relook_stamp(loaded, lang, signature, own),
+                                               lambda: verbs.relook_facts(loaded, lang))
+        except Exception as e:  # (looked at again at the next look: nothing was recorded)
+            got["relooked_error"] = f"{type(e).__name__}: {e}"
+        return got
     except Exception as e:      # a busy ledger, a store that can't be read: this look is skipped, never the run
         return {"error": f"{type(e).__name__}: {e}"}
 
 
 def _read_list(lang):
-    """(the run signature, the list's keys {(Word, Reading)}, `file_words.json`) of the last Generate, read under
+    """(the run signature, the list {(Word, Reading): its place}, `file_words.json`) of the last Generate, read under
     `results` (a Generate writing them is waited for 5 s, then left to the next look) — or None."""
     from app.cli import verbs
     try:
@@ -583,7 +644,10 @@ def _read_list(lang):
         return None
     if not isinstance(file_words, dict):
         file_words = {}
-    return signature, {(row.get("Word", ""), row.get("Reading", "")) for row in rows}, file_words
+    listed = {}                                     # {key: its place}, as the pick reads it (`verbs._listed`)
+    for row in rows:
+        listed.setdefault((row.get("Word", ""), row.get("Reading", "")), len(listed))
+    return signature, listed, file_words
 
 
 def _pending(lang):

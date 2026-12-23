@@ -255,7 +255,7 @@ def test_a_first_render_writes_the_lines_memo_once_and_the_rail_reads_connects_s
     monkeypatch.setattr(gen, "RESULTS_DIR", str(results))
     monkeypatch.setattr(gen, "_load_source_map", lambda: source_map)
     monkeypatch.setattr(gen, "_line_media", lambda language, rels, memo=None, **_: (media, []))
-    monkeypatch.setattr(jr, "nothing_new", lambda language, path=None: {2})
+    monkeypatch.setattr(jr, "connect_stones", lambda language, path=None: ({2}, {}))
     writes = []
     real_save = gen.AnchorFinder.save_memo
     monkeypatch.setattr(gen.AnchorFinder, "save_memo", lambda self: writes.append(1) or real_save(self))
@@ -301,8 +301,8 @@ def _facts(cards):
 @pytest.mark.parametrize("language", ["ja", "zh"])
 def test_a_file_mined_with_nothing_new_is_raw_on_the_rail_as_in_the_window(tmp_path, language):
     path = _nothing_ledger(tmp_path, language)
-    nothing = jr.nothing_new(language, path)
-    assert nothing == {2}
+    nothing, pressed = jr.connect_stones(language, path)
+    assert (nothing, pressed) == ({2}, {})
     out = jr.build(language, [], [], facts=_facts({1: 3}), pitch=_NoPitch(), nothing=nothing)
     eps = {e[0]: e[9] for e in out.head["eps"]}
     # the window's stone for Ep 2: its row's status is Connect's NOTHING item, read by the same rule
@@ -312,13 +312,13 @@ def test_a_file_mined_with_nothing_new_is_raw_on_the_rail_as_in_the_window(tmp_p
 
 
 def test_no_ledger_or_a_newer_one_draws_no_status(tmp_path):
-    assert jr.nothing_new("ja", str(tmp_path / "absent.sqlite")) == set()
+    assert jr.connect_stones("ja", str(tmp_path / "absent.sqlite")) == (set(), {})
     path = _nothing_ledger(tmp_path, "ja")
     import sqlite3
     conn = sqlite3.connect(path)
     conn.execute("UPDATE meta SET value = ? WHERE key = 'schema'", (str(99),))
     conn.commit()
     conn.close()
-    assert status.nothing("ja", path) == [] and jr.nothing_new("ja", path) == set()
+    assert status.nothing("ja", path) == [] and jr.connect_stones("ja", path) == (set(), {})
     out = jr.build("ja", [], [], facts=_facts({}), pitch=_NoPitch())        # no status handed in: as before
     assert [e[9] for e in out.head["eps"]] == ["rock", "rock", "rock"]

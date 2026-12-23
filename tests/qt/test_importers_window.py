@@ -22,7 +22,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
 from app import anki_db_import, extract, settings_manager
-from app.path_utils import get_data_path, get_settings_path, get_user_files_path
+from app.path_utils import get_data_path, get_settings_path, get_user_files_path, read_text
 from app.qt import confirm, importers, shell, strings, windows
 from app.services import tools
 from tests.qt.conftest import wait_until
@@ -30,6 +30,7 @@ from tests.qt.test_wiring import problems
 
 RES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "Test Resources")
 DECK = os.path.join(RES, "ja", "testAnki.apkg")
+NEWER_DECK = os.path.join(RES, "ja", "testAnki2.apkg")      # (collection.anki21b: what Anki exports today)
 MIGAKU = os.path.join(RES, "ja", "MigakuDb.db")
 SECRET = "jiten-secret-key-123"
 
@@ -180,13 +181,15 @@ def test_a_file_that_isnt_a_deck_is_said_and_nothing_is_read(main, runs, tmp_pat
     assert w.status.text() == strings.APKG_NOT_A_DECK and w.deck is None and not w.go.isEnabled()
 
 
-def test_the_real_child_imports_a_real_deck_into_known_words(main):
-    """End to end: the window's argv through the real runner and the source map (`python app/anki_db_import.py`)."""
+@pytest.mark.parametrize("deck", [DECK, NEWER_DECK], ids=["older format", "newer format"])
+def test_the_real_child_imports_a_real_deck_into_known_words(main, deck):
+    """End to end: the window's argv through the real runner and the source map (`python app/anki_db_import.py`). Both
+    formats Anki exports: the newer one's field names failed to read on the SQLite the program ships, 3.0.0 to 3.0.28."""
     _known(CURRENT)
     w = importers.open_deck(main)
-    w.choose(DECK)
+    w.choose(deck)
     assert wait_until(lambda: w.deck is not None)
-    w.start(DECK, w.deck.default, "ja")
+    w.start(deck, w.deck.default, "ja")
     assert wait_until(lambda: not w.busy(), timeout=120)
     assert w.status.text().startswith(strings.APKG_DONE.split("{")[0]), w.status.text()
     with open(os.path.join(get_user_files_path("ja"), "KnownWord.json"), encoding="utf-8") as f:
@@ -437,7 +440,7 @@ def test_a_plan_read_for_one_language_is_never_asked_in_the_other(main, runs, mo
     from app import importers_view
     plans = []
 
-    def run_in_worker(fn, *a, then=None, failed=None):
+    def run_in_worker(fn, *a, then=None, failed=None, pressed=False):
         if getattr(fn, "__self__", None) is main.services:   # (the window's own language switch: same bridge, W3.2)
             return fn(*a)
         plans.append((fn(*a), then))
@@ -998,7 +1001,7 @@ def test_extract_is_off_while_its_name_is_checked_and_runs_what_was_clicked(main
     file, split, section and language of the click."""
     checks = []
     monkeypatch.setattr(importers.bridge, "run_in_worker",
-                        lambda fn, *a, then=None, failed=None: checks.append((fn(*a), then)))
+                        lambda fn, *a, then=None, failed=None, pressed=False: checks.append((fn(*a), then)))
     w = importers.open_extract(main)
     src = _text(tmp_path)
     w.path.setText(src)
@@ -1073,6 +1076,28 @@ def test_the_real_extract_child_adds_its_parts_to_the_library(main, tmp_path, mo
         store.close()
 
 
+def test_the_real_extract_child_adds_a_newer_decks_field_to_the_library(main, monkeypatch):
+    from tests.test_library_store_support import library, write_manifest
+    monkeypatch.setenv(extract.NO_HELPER_ENV, "1")      # the child's detached helper would outlive this test's folders
+    from app import library_store as ls
+    data_dir, user_files_dir, doc = library("ja", shows=1, episodes=2, loose=0)
+    write_manifest(user_files_dir, doc)
+    assert ls.maintain("ja", data_dir, user_files_dir) == ls.EXIT_DONE
+    w = importers.open_extract(main)
+    w.path.setText(NEWER_DECK)
+    w.choose(NEWER_DECK)
+    assert wait_until(lambda: w.deck is not None)
+    w.field.setCurrentText("front")
+    w.understand.setChecked(True)
+    w.go.click()
+    assert wait_until(lambda: w.busy(), timeout=10)
+    assert wait_until(lambda: not w.busy(), timeout=120)
+    assert w.status.text().startswith("Extracted"), w.status.text()
+    texts = [read_text(os.path.join(folder, name), "ja") for folder, _d, names in os.walk(data_dir)
+             for name in names if name.endswith(".txt")]
+    assert any("ぶらぶら" in text for text in texts), "the deck's front field is a text of the library"
+
+
 def test_a_disabled_primary_button_looks_disabled(main):
     """The capture showed Extract looking live with the "I understand" tick off: the primary rule outranked the plain
     `:disabled` one. A disabled primary now paints on the raised ground, not the iris."""
@@ -1115,11 +1140,15 @@ def test_an_empty_jiten_account_asks_nothing_and_removes_the_fetched_cards(main,
 
 def test_a_deck_read_that_lands_after_another_choice_is_dropped(main, runs, tmp_path):
     w = importers.open_deck(main)
+    landed = []                                                 # the deck's read came back (read or failed)
+    read, unread = w._read, w._unread
+    w._read = lambda path, deck: (landed.append(path), read(path, deck))
+    w._unread = lambda path, error: (landed.append(path), unread(path, error))
     w.choose(DECK)
     text = tmp_path / "本文.txt"
     text.write_text("吾輩は猫である。", encoding="utf-8")
     w.choose(str(text))                                         # chosen before the deck's read came back
-    QTest.qWait(1500)
+    assert wait_until(lambda: landed == [DECK], 10)             # waited for, never a fixed pause (tests/FLAKES.md)
     assert w.deck is None and not w.go.isEnabled() and w.status.text() == strings.APKG_NOT_A_DECK
 
 

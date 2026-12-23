@@ -36,6 +36,19 @@ NAME = "メロンベンチ"
 NAME_LINES = ("メロンベンチで待ち合わせよう。", "メロンベンチの前に集合ね。", "今日もメロンベンチに座った。")
 
 
+@pytest.fixture(autouse=True)
+def _chinese_layer_off(request, monkeypatch):
+    """These tests are the store's moves (counted, kept, set aside, renamed), compared with a store that holds other
+    evidence or none of the table's history. A show's own names and terms (logic.names_zh_terms, NAMES-ZH-1) joins by
+    that evidence — 闰土 in 从百草园 joins only while 故乡, set aside, still counts as evidence — so a Chinese count
+    compared that way moves with the table, as it would in Japanese with a library name both files hold (the Japanese
+    files here hold none). Off for Chinese here; the table's own store behaviour is tests/test_names_zh.py's."""
+    params = getattr(getattr(request.node, "callspec", None), "params", {})
+    if params.get("language") == "zh":
+        from app import analyzer
+        monkeypatch.setitem(analyzer.LOGIC, "names_zh_terms", False)
+
+
 def _cues(name):
     """The cue texts of a real subtitle in tests/Test Resources/ja, in order."""
     with open(os.path.join(RES, name), encoding="utf-8") as f:
@@ -130,11 +143,16 @@ def test_a_file_moves_counted_aside_kept_and_back_with_no_tokenizing(language, t
 
     assert store.needs_reconcile([a, b, c], kept=[d], aside=[]) is True
     store.reconcile([a, b, c], tok, kept=[d], aside=[])                  # put back: counted again
-    assert tok.calls == [] and _everything_counted(store, language) == all_three
+    assert tok.calls == []
+    # The Chinese table's flip guard keeps the moves' history (NAMES-ZH-1): the counts only, for Chinese.
+    assert (_counts_only(store, language) == {k: v for k, v in all_three.items() if k != "names"} if language == "zh"
+            else _everything_counted(store, language) == all_three)
 
     store.reconcile([a, b], tok, kept=[d], aside=[c])                    # watched again...
     store.reconcile([a, b, c], tok, kept=[d], aside=[])                  # ...and un-marked
-    assert tok.calls == [] and _everything_counted(store, language) == all_three
+    assert tok.calls == []
+    assert (_counts_only(store, language) == {k: v for k, v in all_three.items() if k != "names"} if language == "zh"
+            else _everything_counted(store, language) == all_three)       # (Chinese: the flip guard, as above)
     assert store.needs_reconcile([a, b, c], kept=[d], aside=[]) is False
     # A set-aside file's text is kept as a kept one's, from its first read (W-1b): c's, set aside above, and d's.
     assert set(_kept_text(store).held()) == {ti._norm(c), ti._norm(d)}

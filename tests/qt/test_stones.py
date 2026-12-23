@@ -284,11 +284,13 @@ def test_a_stone_variant_is_the_string_plans_one_hash():
 # --- J-STONES (3.0.19; journey v3 SPEC §2.4): pre-studied's add, baked in the same sheet ---------------------------- #
 
 def test_the_sheet_holds_the_add_for_every_single_group_and_ore(qapp):
-    """One add per single (state × variant × size), one per cut group and ore picture, and the sparkle alone."""
+    """One add per single (state × variant × size) and its twin with the lit core (PRESTUDY-NEW), one per cut group
+    and ore picture, and the sparkle alone."""
     sheet = stones.build(1.0, "M")
     pres = [w for w in sheet.entries if w[0] == "pre"]
     singles = [w for w in pres if w[1] in stones.STATES]
-    assert len(singles) == 3 * stones.VARIANTS * 3
+    assert len([w for w in singles if len(w) == 4]) == 3 * stones.VARIANTS * 3
+    assert sorted(w[:4] for w in singles if w[-1] == "core") == sorted(w for w in singles if len(w) == 4)
     assert len([w for w in pres if w[1] == "group"]) == 3 and len([w for w in pres if w[1] == "ore"]) == 4 * 4 * 2
     assert ("pre", "spark") in sheet.entries
 
@@ -302,9 +304,10 @@ def test_the_add_leaves_the_stones_box_where_it_was_and_hangs_its_sparkle_outsid
         for v in range(stones.VARIANTS):
             for size in stones.SIZES:
                 stone = sheet.rect_of(("stone", state, "emerald", v, size), QPointF(100, 100))
-                add = sheet.rect_of(("pre", state, v, size), QPointF(100, 100))
-                assert add.left() >= stone.left() - 1 / dpr and add.bottom() <= stone.bottom() + 1 / dpr
-                assert add.right() > stone.right() and add.top() < stone.top(), (state, v, size)
+                for add in (("pre", state, v, size), ("pre", state, v, size, "core")):     # PRESTUDY-NEW's twin too
+                    add = sheet.rect_of(add, QPointF(100, 100))
+                    assert add.left() >= stone.left() - 1 / dpr and add.bottom() <= stone.bottom() + 1 / dpr
+                    assert add.right() > stone.right() and add.top() < stone.top(), (state, v, size)
 
 
 def test_the_add_is_drawn_on_the_stone_never_instead_of_it(qapp):
@@ -342,4 +345,113 @@ def test_the_geometry_imports_without_qt():
     proc = subprocess.run([sys.executable, "-c", probe], cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
     assert proc.returncode == 0, proc.stderr[-2000:]
     total, pre = (int(x) for x in proc.stdout.split())
-    assert pre == 3 * stones.VARIANTS * 3 + 3 + 32 + 1 and total > pre
+    assert pre == 2 * 3 * stones.VARIANTS * 3 + 3 + 32 + 1 and total > pre     # each single's add and its lit twin
+
+
+# --- PERF-FIX: a display list painted again at its scale comes from one picture ------------------------------------ #
+# Stats' stones (`stats_parts.stone` → `paint_ops`) rebuilt every facet's polygon on every paint: 1,728 polygons for a
+# Stats paint, 170 ms of the tab's first view; the laptop held 1.0–2.2 s there (the probe's register, row 2).
+def _route_stone(state="cut", seed=3):
+    from app.qt import settings_frame as frame
+    return frame._stone(state, seed)[0]                 # (the list Stats, the route and setup paint: made once)
+
+
+def _painted(ops, dpr=2.5, centre=(30.5, 31.25), k=1.9, rotate=0.0, opacity=1.0):
+    """`ops` painted as `stats_parts.stone` paints a stone (translated to its centre, scaled), into a 64 × 64 logical
+    image at `dpr` on the room's ground. -> its RGB array."""
+    image = QImage(round(64 * dpr), round(64 * dpr), QImage.Format.Format_ARGB32_Premultiplied)
+    image.setDevicePixelRatio(dpr)
+    image.fill(0xFF1B1D24)
+    p = QPainter(image)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setOpacity(opacity)
+    p.translate(QPointF(*centre))
+    p.rotate(rotate)
+    p.scale(k, k)
+    stones.paint_ops(p, ops)
+    p.end()
+    return rgb_array(image)
+
+
+def _count_paints(monkeypatch):
+    painted = []
+    real = stones._paint
+    monkeypatch.setattr(stones, "_paint", lambda p, ops: (painted.append(p.device()), real(p, ops))[1])
+    return painted
+
+
+@pytest.mark.parametrize("state, seed", [("cut", 3), ("ring", 1), ("rock", 7)])
+def test_a_list_painted_again_at_its_scale_is_drawn_from_one_picture_that_looks_as_painted(qapp, monkeypatch,
+                                                                                            state, seed):
+    """The first paint at a scale paints the list as it is; the second makes its picture once (in device pixels); the
+    third and after build nothing — and each is the list painted with its origin on the nearest device pixel (here
+    30.5 × 2.5 = 76.25 → 76, 31.25 × 2.5 = 78.125 → 78: ≤ ½ a device pixel), to a level or two of rounding."""
+    ops = _route_stone(state, seed)
+    painted = _count_paints(monkeypatch)
+    first = _painted(ops)
+    assert len(painted) == 1                             # as it is
+    second = _painted(ops)
+    assert len(painted) == 2 and isinstance(painted[1], QImage)      # ... its picture made (into its own image)
+    for _ in range(5):
+        again = _painted(ops)
+    assert len(painted) == 2                             # every paint after: the picture, no polygon made
+    ground = np.array([0x1B, 0x1D, 0x24])
+    assert (np.abs(first.astype(int) - ground).max(axis=2) > 24).sum() > 1000      # (a stone: a rock ~1,700 px)
+    stones.clear()
+    snapped = _painted(ops, centre=(76 / 2.5, 78 / 2.5))  # (cleared: painted as it is, at the whole pixel)
+    for shown in (second, again):
+        assert np.abs(shown.astype(int) - snapped.astype(int)).max() <= 3
+
+
+def test_a_turned_or_faded_painter_and_a_new_scale_paint_the_list_as_it_is(qapp, monkeypatch):
+    """A picture is only ever blitted 1:1: a painter turned or faded paints the list itself every time, and a scale not
+    painted before paints it itself first (a stone growing in a motion never makes a picture a frame)."""
+    ops = _route_stone()
+    painted = _count_paints(monkeypatch)
+    for _ in range(3):
+        _painted(ops, rotate=12)
+        _painted(ops, opacity=0.5)
+    assert len(painted) == 6 and stones._PICTURES == {}
+    for k in (1.0, 1.1, 1.2, 1.3):                       # (a motion's frames: each scale new)
+        _painted(ops, k=k)
+    assert len(painted) == 10 and stones._PICTURES == {}
+    _painted(ops, dpr=1.5)
+    _painted(ops, dpr=1.5)
+    _painted(ops, dpr=1.5)
+    assert len(painted) == 12 and len(stones._PICTURES) == 1   # at its own ratio: its own picture
+
+
+def test_a_painter_blending_another_way_paints_the_list_as_it_is(qapp, monkeypatch):
+    """A picture is drawn over the ground as the list would be (source over): a painter set to blend another way
+    (adding light, a mask's destination-in) paints the list itself, every time."""
+    ops = _route_stone("ring", 1)
+    painted = _count_paints(monkeypatch)
+    image = QImage(160, 160, QImage.Format.Format_ARGB32_Premultiplied)
+    image.setDevicePixelRatio(2.5)
+    for mode in (QPainter.CompositionMode.CompositionMode_Plus, QPainter.CompositionMode.CompositionMode_DestinationIn):
+        for _ in range(3):
+            p = QPainter(image)
+            p.setCompositionMode(mode)
+            p.translate(QPointF(30.5, 31.25))
+            p.scale(1.9, 1.9)
+            stones.paint_ops(p, ops)
+            p.end()
+    assert len(painted) == 6 and stones._PICTURES == {}
+
+
+def test_the_pictures_kept_stay_within_their_count_and_bytes_oldest_first_and_clear_drops_them(qapp, monkeypatch):
+    monkeypatch.setattr(stones, "PICTURES_KEPT", 3)
+    lists = [_route_stone("cut", seed) for seed in range(1, 6)]
+    for ops in lists:
+        _painted(ops)
+        _painted(ops)
+    assert len(stones._PICTURES) == 3 and len(stones._SEEN) <= 3
+    kept = [entry[0] for entry in stones._PICTURES.values()]
+    assert kept == lists[2:]                             # the oldest went first
+    assert stones._picture_bytes[0] == sum(entry[1].sizeInBytes() for entry in stones._PICTURES.values())
+    monkeypatch.setattr(stones, "PICTURES_BYTES", 1)     # (over its bytes: the newest alone stays)
+    _painted(lists[0])
+    _painted(lists[0])
+    assert list(stones._PICTURES.values())[0][0] is lists[0] and len(stones._PICTURES) == 1
+    stones.clear()
+    assert stones._PICTURES == {} and stones._SEEN == {} and stones._picture_bytes[0] == 0

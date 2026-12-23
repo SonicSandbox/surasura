@@ -36,6 +36,9 @@ import threading
 import time
 from collections import namedtuple
 
+from app.services import window_idle
+from app.services.window_idle import T1, T2, TierError
+
 QUEUED, WAITING, RUNNING, CANCELLING, DONE, FAILED = "queued", "waiting", "running", "cancelling", "done", "failed"
 LIVE = (QUEUED, WAITING, RUNNING, CANCELLING)
 QUIT_CHOICES = ("wait", "cancel", "detach")
@@ -45,6 +48,9 @@ QUIT_LOOK = 0.05            # at quit, how often a job waited for is asked again
 RESOURCES = {
     "generate": {"token-store", "results"},
     "indexer": {"token-store"},
+    # YARDSTICK (option D): the grammar step after a Japanese Generate (`chores.grammar`): it writes the token store's
+    # grammar rows a batch at a time; a Generate asked stops it (`chores._yield_grammar`), so it never runs beside one
+    "grammar": {"token-store"},
     "sentence-corpus": {"token-store"},
     "anki-sync": {"known-words"},
     "junban": {"anki-writer"},
@@ -86,6 +92,40 @@ RESOURCES = {
     # add-ons folder while Anki is closed — touches no file the others write; its route's own lock keeps one at a time
     "ankiconnect-install": set(),
 }
+
+# The interaction hierarchy (HIER-DECLARE, K3; window_idle's declarations): the tier each kind's work starts at — T1
+# what the learner looks at, T2 behind the scenes. A user's press of a T2 kind is still T2 here: whether a request was
+# pressed is the scheduler's (`gentle.press`, a job's `automatic`), never a second tier. Every kind a job is asked
+# for has a row (`tier_of`): RESOURCES' keys and the ones listed beside them only — the finished works' copy
+# (`services.finished_import`), Connect's two waits as the bar mirrors them (`services.status`) and the Tk dashboard's
+# children (`main._CHILD_KINDS`' "child"), the bar's kinds no job asks for yet (`phase.KINDS`), and the scheduler's kinds
+# that have no job (`gentle.BACKGROUND`'s).
+TIERS = {
+    **{kind: T2 for kind in RESOURCES},
+    # an update, an install or the start's look at Anki: the learner is watching it, its sheet or its wizard page
+    "update": T1, "anki-miner-install": T1, "anki-miner-setup": T1, "ankiconnect-install": T1, "anki-session": T1,
+    "finished-import": T2,
+    "mine-wait": T2, "mine-anki": T2,
+    "child": T2,
+    # the bar's two folder kinds (`phase.KINDS`, asked of Kura: the folder looks, the drop's copies) — no job asks
+    # for them yet, the bar draws them already
+    "library-look": T2, "library-copy": T2,
+    # the scheduler's own kinds, held through `gentle.hold` / `wait_turn` with no registry job: behind the scenes
+    "covers": T2, "hato-update": T2, "ytdlp-update": T2,
+}
+
+
+def tier_of(kind):
+    """The tier `kind`'s work starts at (`TIERS`). An unknown kind is T2 in production; in strict runs it is a
+    violation and raises TierError — called first in `submit` / `record`, before any job is made."""
+    try:
+        return TIERS[kind]
+    except KeyError:
+        window_idle.violation(f"job kind {kind!r} has no tier (jobs.TIERS)", f"job:{kind}")
+        if window_idle.strict():
+            raise TierError(f"job kind {kind!r} has no tier: add it to jobs.TIERS") from None
+        return T2
+
 
 Progress = namedtuple("Progress", "step done total")
 JobView = namedtuple("JobView", "id kind label state reason message progress started_at ended_at automatic on_quit "
@@ -171,6 +211,10 @@ class Job:
         self.needs = None               # why it waits on the user (a waiting or ended job), else None
         self.cause = cause              # why it started by itself (`causes.Cause`), else None
         self.ended = threading.Event()
+        # its dispatch (window_idle: the hierarchy's id, carried into the thread its start makes; in strict runs the
+        # ledger's enqueue → start → terminal for the registry as a queue, K3-DELTA D2 / D5)
+        self.dispatch = window_idle.enqueue(f"job:{kind}", tier_of(kind), "registry", job=job_id,
+                                            pressed=not automatic)
 
     def view(self):
         return JobView(self.id, self.kind, self.label, self.state, self.reason, self.message, self.progress_now,
@@ -217,6 +261,13 @@ class Job:
         self._registry._finishes(self)
 
 
+def _started(job):
+    """(Strict.) The job's dispatch record: started now (the registry as a queue)."""
+    r = job.dispatch.record
+    if r is not None:
+        r["start"] = time.monotonic()
+
+
 class JobRegistry:
     def __init__(self, keep_ended=20):
         self._lock = threading.RLock()
@@ -234,6 +285,7 @@ class JobRegistry:
         """A gated job: `start(job)` is called (at once, or when the table allows) to begin the work; `cancel(job)`
         to ask a running one to stop; `cause`: why an automatic one was asked for (`causes.Cause`). -> the Job (a
         user's request that absorbed a queued automatic one is still a new Job; the automatic one ends, cancelled)."""
+        tier_of(kind)                       # (strict: an undeclared kind raises here, before anything is made)
         if on_quit not in QUIT_CHOICES:
             raise ValueError(f"on_quit must be one of {QUIT_CHOICES}")
         absorbed = []
@@ -246,6 +298,7 @@ class JobRegistry:
                         other.state, other.cancelled, other.reason = DONE, True, "joined your request"
                         other.ended_at = time.time()
                         absorbed.append(other)
+                        window_idle.settle(other.dispatch, "superseded")
             self._jobs.append(job)
         for other in absorbed:
             other.ended.set()
@@ -257,10 +310,12 @@ class JobRegistry:
         """A job its owner started already (a child process): listed as running, never held back nor holding a gated
         job back. With a `reason` (or `needs`): listed as waiting — its owner's own wait (Connect's queued episode, one
         not timed to its video) — until `resume()`. `cause`: as `submit`'s."""
+        tier_of(kind)                       # (strict: an undeclared kind raises here, before anything is made)
         with self._lock:
             job = Job(self, next(self._ids), kind, label, automatic, on_quit, None, cancel, gated=False,
                       cause=cause)
             job.state, job.started_at = RUNNING, time.time()
+            _started(job)
             if reason or needs:
                 job.state, job.reason, job.needs = WAITING, reason or needs, needs
             self._jobs.append(job)
@@ -291,6 +346,12 @@ class JobRegistry:
         with self._lock:
             self._gates.append((check, automatic))
         self._schedule()
+
+    def gate_holds(self, job):
+        """HIER-P1 M7: a gate held `job` at the last schedule (a paused circle, the quit's hold) — not a job it waits
+        for in the order asked."""
+        with self._lock:
+            return job in self._gate_held
 
     def reschedule(self):
         """A gate opened: start what it held (in the order asked for)."""
@@ -344,12 +405,16 @@ class JobRegistry:
                     return other                  # the order asked for — but a user's job never waits on an automatic one
         return None
 
-    def _held(self, job):
+    def _held(self, job, faults=None):
         for check, automatic in self._gates:
             if automatic and not job.automatic:
                 continue
             try:
                 reason = check(job.kind)
+            except TierError as e:              # (strict: kept to raise once the schedule settled every job, M9)
+                if faults is not None:
+                    faults.append(e)
+                reason = None
             except Exception:
                 reason = None
             if reason:
@@ -357,18 +422,19 @@ class JobRegistry:
         return None
 
     def _schedule(self):
-        to_start = []
+        to_start, faults = [], []
         with self._lock:
             earlier = []
             waiting = [j for j in self._jobs if j.gated and j.state in (QUEUED, WAITING)]
-            self._gate_held = {j for j in waiting if j.automatic and self._held(j)}
+            self._gate_held = {j for j in waiting if j.automatic and self._held(j, faults)}
             for job in waiting:
-                held = self._held(job)
+                held = self._held(job, faults)
                 blocker = None if held else self._blocker(job, earlier)
                 if held:
                     job.state, job.reason = WAITING, held
                 elif blocker is None:
                     job.state, job.reason, job.started_at = RUNNING, None, time.time()
+                    _started(job)
                     to_start.append(job)
                 else:
                     job.state = WAITING
@@ -377,9 +443,17 @@ class JobRegistry:
         self._notify()
         for job in to_start:
             try:
-                job._start(job)
+                with window_idle.serving(job.dispatch):
+                    job._start(job)                   # (a thread it makes through window_idle.thread: this job's)
             except Exception as e:                    # a start that fails is a failed job, never a stuck one
-                self._end(job, FAILED, f"couldn't start: {e}")
+                if isinstance(e, TierError):
+                    faults.append(e)
+                try:
+                    self._end(job, FAILED, f"couldn't start: {e}")
+                except TierError as nested:           # (strict: the next schedule's own raise — kept, the loop goes on)
+                    faults.append(nested)
+        if faults and window_idle.strict():
+            raise faults[0]                           # (every job settled first: the rest of the batch started, M9)
 
     def _finishes(self, job):
         with self._lock:
@@ -415,6 +489,7 @@ class JobRegistry:
             job.needs = needs
             job.cancelled = (job.cancelled or cancelled) and not completed
             self._trim()
+        window_idle.settle(job.dispatch, "cancelled" if job.cancelled else "done" if state == DONE else "failed")
         job.ended.set()
         self._schedule()
 
@@ -425,6 +500,7 @@ class JobRegistry:
                 job.state, job.cancelled, job.ended_at = DONE, True, time.time()
                 job.reason = None
                 ended = True
+                window_idle.settle(job.dispatch, "cancelled")
             elif job.state == RUNNING:
                 job.state, job.cancelled = CANCELLING, True
                 call, ended = job._cancel, False

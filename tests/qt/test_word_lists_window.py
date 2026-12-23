@@ -178,9 +178,10 @@ def test_there_is_no_blacklist_tab_and_a_blacklist_not_merged_yet_is_never_shown
 def test_reading_the_same_words_again_repaints_nothing(main):
     _put("冒険\n")
     w = _open(main)
-    before = w.list_paints
+    before, busy = w.list_paints, set(bridge._pending)
     w.read()
-    QTest.qWait(200)
+    mine = bridge._pending - busy
+    assert mine and wait_until(lambda: not mine & bridge._pending, 5)    # the read answered (waited for: FLAKES.md)
     assert w.list_paints == before
 
 
@@ -202,7 +203,7 @@ def test_a_click_on_the_word_not_the_mark_takes_nothing_off(main, calls):
     rect = w.list.visualRect(w.shown.index(0, 0))
     QTest.mouseClick(w.list.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
                      QPoint(rect.left() + 4, rect.center().y()))
-    QTest.qWait(100)
+    QTest.qWait(100)        # a window, kept on purpose: a click on the word must take nothing off
     assert [c for c in calls if c[0] == "remove"] == [] and _text(path) == "冒険\n毎日\n"
 
 
@@ -221,7 +222,7 @@ def test_backspace_takes_nothing_off(main, calls):
     w = _open(main)
     w.list.setCurrentIndex(w.shown.index(0, 0))
     QTest.keyClick(w.list, Qt.Key.Key_Backspace)
-    QTest.qWait(100)
+    QTest.qWait(100)        # a window, kept on purpose: Backspace must take nothing off
     assert [c for c in calls if c[0] == "remove"] == [] and _text(path) == "冒険\n毎日\n"
     assert _card(w) is None
 
@@ -274,7 +275,7 @@ def test_a_known_words_row_is_taken_off_only_after_the_question(main, calls, kno
     QTest.keyClick(w.list, Qt.Key.Key_Delete)
     card = _card(w)
     assert card is not None and "良い" in card.title.text() and card.default is card.no
-    QTest.qWait(100)
+    QTest.qWait(100)        # a window, kept on purpose: nothing is taken off before the question's Yes
     assert [c for c in calls if c[0] == "remove"] == [] and _ignored(known_file, "良い")
     card.yes.click()
     # Waited on through the window (its read after the write), never by opening the file while it is replaced.
@@ -293,7 +294,7 @@ def test_no_on_the_known_words_question_changes_nothing(main, calls, known_file)
     assert card is not None
     QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Escape)
     assert card.answer is False and w.isVisible()
-    QTest.qWait(100)
+    QTest.qWait(100)        # a window, kept on purpose: Esc must take nothing off
     assert [c for c in calls if c[0] == "remove"] == []
     with open(known_file, "rb") as f:
         assert f.read() == old
@@ -311,7 +312,7 @@ def test_a_switch_with_the_known_words_question_open_drops_it(main, calls, known
         yes.click()
     except RuntimeError:
         pass
-    QTest.qWait(100)
+    QTest.qWait(100)        # a window, kept on purpose: a Yes from a list it left must take nothing off
     assert [c for c in calls if c[0] == "remove"] == [] and _ignored(known_file, "良い")
 
 
@@ -329,7 +330,7 @@ def test_a_name_has_no_mark_and_is_never_taken_off(main, calls, monkeypatch):
     w = _open(main)
     assert _rows(w) == [s.WORD_LISTS_MARK_NAMES.format(word="スドウ")]
     _click_mark(w, 0)
-    QTest.qWait(100)
+    QTest.qWait(100)        # a window, kept on purpose: a name's row must take nothing off
     assert [c for c in calls if c[0] == "remove"] == []
 
 
@@ -503,3 +504,29 @@ def test_a_mark_pressed_while_a_write_runs_is_greyed_not_silently_dropped(main, 
     assert wait_until(lambda: not w.busy() and _rows(w) == ["毎日", "ストレート"])
     assert len([c for c in calls if c[0] == "remove"]) == 1
     assert delegate.mark_colour(option) == active and w.add_button.isEnabled() and w.add_field.isEnabled()
+
+
+def test_known_tab_folds_sentence_rows_under_the_fold_and_counts_words(main, ja_resources_dir):
+    # KNOWN-COUNT: a sentence an "Also read" field synced is no word: not a row of the Known tab, the count is the
+    # known-words figure (never the sentence), and ⁂ shows the sentences at the list's end — then folds them away.
+    from app import anki_sync
+    sentence = "私は昨日駅で友達に会いました。"                 # tests/Test Resources/ja/sentence_words.txt
+    with open(os.path.join(ja_resources_dir, "sentence_words.txt"), encoding="utf-8") as f:
+        assert sentence in f.read().splitlines()
+    folder = path_utils.get_user_files_path("ja")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "KnownWord.json"), "w", encoding="utf-8") as f:
+        json.dump({"words": [{"dictForm": t, "knownStatus": "KNOWN", "hasCard": 1, "source": anki_sync.SOURCE}
+                             for t in ("友達", "勘違い", sentence)]}, f, ensure_ascii=False)
+    w = _open(main, "known")
+    assert _rows(w) and sentence not in " ".join(_rows(w)), "the sentence is no row while folded"
+    assert w.fold.isVisible() and w.fold.text() == s.WORD_LISTS_SENTENCES.format(n=1) and w.fold.toolTip()
+    assert w.count.text() == s.WORD_LISTS_COUNT.format(n=anki_sync.count_known("ja"))
+    w.fold.click()
+    assert any(sentence in row for row in _rows(w)), "opened: the sentence shown"
+    assert w.count.text() == s.WORD_LISTS_COUNT.format(n=3)
+    w.fold.click()
+    assert not any(sentence in row for row in _rows(w)), "folded away again"
+    w.show_kind("ignore")
+    assert wait_until(lambda: w.entries is not None)
+    assert not w.fold.isVisible(), "the fold is the Known tab's alone"

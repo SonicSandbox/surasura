@@ -1290,7 +1290,7 @@ def test_the_numbers_at_the_drop_come_within_50_ms_on_20000_files_and_equal_a_re
     assert times[len(times) // 2] <= 50, times
     referee = _engine_from_scratch(plan_file, seed)
     _v, table = numbers()
-    for item, (_k, _c, n_new) in table.items():
+    for item, (_k, _c, n_new, *_) in table.items():
         f = referee._f_of.get(item)
         if f is not None and referee._pos[f] is not None:
             assert n_new == referee._n_new[f], item
@@ -1452,7 +1452,7 @@ def test_figures_handed_over_after_the_first_load_answered_are_never_kept(tmp_pa
     numbers.seed({r["id"]: (1, 2, 998) for r in analysed})              # the start's: the first load answers them
     numbers.load()
     assert numbers.idle(30) and numbers.why() is None
-    before = {i: n for i, (_k, _c, n) in numbers()[1].items()}
+    before = {i: n for i, (_k, _c, n, *_) in numbers()[1].items()}
     assert 998 not in before.values()
     numbers.seed({r["id"]: (1, 2, 999) for r in analysed})              # too late: ignored
     verdict[0] = "known words changed"
@@ -1460,7 +1460,7 @@ def test_figures_handed_over_after_the_first_load_answered_are_never_kept(tmp_pa
     os.utime(path, ns=(time.time_ns() + 10 ** 9, time.time_ns() + 10 ** 9))
     numbers.resync()
     assert numbers.idle(30) and numbers.why() == "stale: known words changed"
-    assert {i: n for i, (_k, _c, n) in numbers()[1].items()} == before and isinstance(numbers()[1], M.Kept)
+    assert {i: n for i, (_k, _c, n, *_) in numbers()[1].items()} == before and isinstance(numbers()[1], M.Kept)
     numbers.close()
 
 
@@ -1568,7 +1568,7 @@ def test_an_arrival_dropped_into_now_resyncs_quietly_and_every_row_keeps_its_new
     assert numbers.idle(30) and numbers.why().startswith("stale:")
     assert "isn't in the order" not in capsys.readouterr().out
     assert numbers()[1] == before and isinstance(numbers()[1], M.Kept) and numbers.version == v + 1   # nothing blanked
-    assert numbers.changed(v) == {i for i, (_k, _c, n) in before.items() if n is not None}
+    assert numbers.changed(v) == {i for i, (_k, _c, n, *_) in before.items() if n is not None}
     assert said == ["N new (ja): follows the order", f"N new (ja): {numbers.why()}"]
     write_plan(path, [arrival["rel_path"]] + [r["rel_path"] for r in analysed], ["now"] + [r["tier"] for r in analysed],
                n_words=400, language="ja")                           # the Generate after the drop
@@ -1590,17 +1590,17 @@ def test_a_new_plan_read_stale_keeps_the_last_new_counts_until_one_can_be_follow
     numbers = M.Numbers(seed.opener, "ja", plan_file=path, check=lambda plan, store: verdict[0])
     numbers.load()
     assert numbers.idle(30) and numbers.why() is None
-    before = {i: n for i, (_k, _c, n) in numbers()[1].items()}
+    before = {i: n for i, (_k, _c, n, *_) in numbers()[1].items()}
     verdict[0] = "known words changed"
     write_plan(path, [r["rel_path"] for r in analysed], [r["tier"] for r in analysed], n_words=300, seed=9)
     os.utime(path, ns=(time.time_ns() + 10 ** 9, time.time_ns() + 10 ** 9))
     numbers.resync()
     assert numbers.idle(30) and numbers.why() == "stale: known words changed"
-    assert {i: n for i, (_k, _c, n) in numbers()[1].items()} == before and isinstance(numbers()[1], M.Kept)
+    assert {i: n for i, (_k, _c, n, *_) in numbers()[1].items()} == before and isinstance(numbers()[1], M.Kept)
     numbers.close()
     fresh = M.Numbers(seed.opener, "ja", plan_file=path, check=lambda plan, store: "known words changed")
     fresh.load()
-    assert fresh.idle(30) and all(n is None for _k, _c, n in fresh()[1].values())
+    assert fresh.idle(30) and all(n is None for _k, _c, n, *_ in fresh()[1].values())
     fresh.close()
 
 
@@ -5745,3 +5745,26 @@ def journal_gone(path):
         return False
     except FileNotFoundError:
         return True
+
+
+def test_wl5_held_new_counts_what_the_rows_n_new_counts_and_its_stamp_moves_with_a_mark_never_with_a_move(tmp_path):
+    """WL-5: *Best to mine next*'s count is the rows' rule (`Engine.held_new`, as if each title were at the top of
+    Current): a title's three files together hold the word card's new + learned-on-the-way words; a move keeps the
+    stamp (nothing is walked again), a word marked known gives a new one; no plan read, no count."""
+    seed, analysed, path = _small(tmp_path)
+    numbers = M.Numbers(seed.opener, "ja", plan_file=path)
+    ids = [r["id"] for r in analysed[:3]]
+    assert numbers.held_new([ids]) is None                                 # not read yet
+    numbers.load()
+    assert numbers.idle(30) and numbers.why() is None
+    stamp, _data_dir, (files,) = numbers.held_new([ids])
+    words = numbers.words(ids)
+    assert sum(n for _i, _rel, n in files) == len(words.new) + len(words.before)
+    assert [i for i, _rel, _n in files] == ids and [rel for _i, rel, _n in files] == [r["rel_path"] for r in analysed[:3]]
+    assert numbers.held_new([[]])[2] == [[]] and numbers.held_new([])[0] == stamp
+    lemma = (words.new or words.before)[0].word
+    numbers.leave_out({lemma})
+    assert numbers.idle(30)
+    marked, _d, (after,) = numbers.held_new([ids])
+    assert marked != stamp and sum(n for *_x, n in after) < sum(n for *_x, n in files)
+    numbers.close()

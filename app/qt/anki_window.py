@@ -30,9 +30,9 @@ from PyQt6.QtCore import QEvent, QObject, Qt, QTimer
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton,
                              QToolButton, QWidget)
 
-from app import anki_connect, anki_sync, theme
+from app import anki_connect, ankiconnect_addon, anki_sync, theme
 from app import anki_window as AW
-from app.qt import applog, bridge, confirm, strings, style, windows
+from app.qt import addon_steps, applog, bridge, confirm, strings, style, windows
 from app.qt import press as qpress
 from app.services import jobs as jobs_module
 
@@ -79,9 +79,11 @@ class AnkiWindow(windows.SecondaryWindow):
         self._probing = False
         self._shift = False
         self._known = None
+        self._known_asked = 0             # the newest read of the numbers (`refresh_known`)
         self._automation_seq = None
         self._deck_key = self._add_key = self._field_key = None       # what each part shows now (S19)
         self.job = None                   # the window's job under way, and the line it shows while it runs
+        self._synced = None               # the last *Sync now*'s line and its cards checked (`_show_known`)
         self._job_line = None
         self._job_state = None
         self.deck_paints = self.add_paints = self.field_paints = 0
@@ -137,8 +139,8 @@ class AnkiWindow(windows.SecondaryWindow):
                 "fields": self.chosen(), "suspended": self.suspended}
 
     # --- building ----------------------------------------------------------------------------------------------- #
-    def _button(self, text, tip, slot, parent=None, kind=None, name=None):
-        b = QPushButton(text, parent or self)
+    def _button(self, text, tip, slot, parent=None, kind=None, name=None, glyph=False):
+        b = (style.GlyphButton if glyph else QPushButton)(text, parent or self)     # glyph: ⟳, as *Needs you*'s
         b.setToolTip(tip)
         b.setAccessibleName(name or text)
         b.setFocusPolicy(Qt.FocusPolicy.TabFocus)
@@ -182,9 +184,21 @@ class AnkiWindow(windows.SecondaryWindow):
         self.state.setAccessibleName(strings.ANKI_STATE_NAME)
         head.addWidget(self.state)
         self.btn_recheck = self._button(strings.ANKI_RECHECK, strings.ANKI_RECHECK_TIP, self.refresh_connection,
-                                        name=strings.ANKI_RECHECK_NAME)
+                                        name=strings.ANKI_RECHECK_NAME, glyph=True)
         head.addWidget(self.btn_recheck)
         self.body.addLayout(head)
+        # UXC 4 (FRICTION-SETTINGS, PROVISIONAL): Settings' connection part — AnkiConnect missing: *Copy code* + the
+        # steps (`AddonSteps`); Anki closed: *▶ Open Anki* (`open_anki.for_you`); either way the look again by itself
+        self.btn_open_anki = self._button(strings.ANKI_OPEN, strings.ANKI_OPEN_TIP, self.open_anki)
+        self.btn_open_anki.setVisible(False)
+        head.insertWidget(head.indexOf(self.btn_recheck), self.btn_open_anki)
+        url = lambda: anki_connect.address(self._settings())                  # noqa: E731
+        self.addon_steps = addon_steps.AddonSteps(lambda text, tip: self._button(text, tip, lambda: None),
+                                                  "windowline", self.say, self, url=url,
+                                                  checked=self.refresh_connection,
+                                                  timer=addon_steps.ticker(self.shell))
+        self.body.addWidget(self.addon_steps)
+        self.watch = addon_steps.Watch(self.state, addon_steps.ticker(self.shell), url, self.refresh_connection)
 
         # the decks
         self.body.addWidget(self._label("windowline", strings.ANKI_DECKS))
@@ -466,6 +480,7 @@ class AnkiWindow(windows.SecondaryWindow):
             return
         kind, detail = AW.connection(probe.report)
         self._connected = kind == "connected"
+        self._paint_addon(probe.report)
         if self._connected:
             self._paint_state("connected", strings.ANKI_STATE_CONNECTED)
             self.state.setToolTip(strings.ANKI_STATE_TIP_VERSION.format(version=detail) if detail
@@ -481,8 +496,35 @@ class AnkiWindow(windows.SecondaryWindow):
         else:
             self._paint_state("closed", strings.ANKI_STATE_CLOSED)
             self.state.setToolTip(detail or strings.ANKI_CLOSED_LINE)
-            self.say(detail if kind == "problem" else strings.ANKI_CLOSED_LINE)
+            if kind == "problem" or not ankiconnect_addon.needs_addon(probe.report):
+                self.say(detail if kind == "problem" else strings.ANKI_CLOSED_LINE)
         self._render()
+
+    def _paint_addon(self, report):
+        """UXC 4: the connection part as Settings' row paints it (`settings_live._paint_anki`): the add-on's steps
+        while an Anki seen didn't answer (`needs_addon`; can't tell: *Open Anki* first), *▶ Open Anki* while none
+        runs, and the look again by itself (`Watch`) until Anki answers."""
+        report = report or {}
+        steps = ankiconnect_addon.needs_addon(report)
+        if steps:
+            self.addon_steps.set_unsure(report.get("running") is None)
+        elif report.get("ok"):
+            addon_steps.answered()                        # an install's done line goes: AnkiConnect is in
+        self.addon_steps.want(steps)
+        closed = not report.get("ok") and report.get("running") is False
+        self.btn_open_anki.setVisible(closed)
+        self.watch.arm(steps or closed, report.get("running", False))
+
+    def open_anki(self):
+        """*▶ Open Anki*: Anki started on the cards' profile on a worker (the press never waits for it); the Watch
+        looks again by itself once it answers."""
+        from app.connect import open_anki
+
+        def started(got):
+            if got is False:
+                self.say(strings.ANKI_OPEN_FAILED)
+        qpress.run(self.btn_open_anki, "anki:open", open_anki.for_you, self._settings(), win=self,
+                   then=self.alive(started), failed=self.alive(lambda info: self.say(strings.ANKI_OPEN_FAILED)))
 
     def _scope_changed(self):
         """A deck added or removed, or a field changed here: saved, then Anki read for the new scope."""
@@ -559,12 +601,17 @@ class AnkiWindow(windows.SecondaryWindow):
 
     # --- the numbers -------------------------------------------------------------------------------------------- #
     def refresh_known(self):
+        """The numbers read again on a worker: only the newest read's answer is shown (KNOWN-STALE: an older one held
+        up landed last, and the count from before stood)."""
         language = self.language
-        bridge.run_in_worker(AW.known_view, language, then=self.alive(lambda known: self._show_known(known, language)),
+        self._known_asked += 1
+        asked = self._known_asked
+        bridge.run_in_worker(AW.known_view, language,
+                             then=self.alive(lambda known: self._show_known(known, language, asked)),
                              failed=lambda info: applog.log("anki", f"the known words couldn't be read: {info[0]}"))
 
-    def _show_known(self, known, language):
-        if language != self.language:
+    def _show_known(self, known, language, asked):
+        if language != self.language or asked != self._known_asked:
             return
         self._known = known
         self._set_label(self.total, f"{known.total:,}")
@@ -576,7 +623,14 @@ class AnkiWindow(windows.SecondaryWindow):
         if when is not None and not self.status.text():
             unit, n = when
             ago = strings.ANKI_AGO["day" if unit == "days" and n == 1 else unit].format(n=n)
-            self.say(strings.ANKI_LAST.format(ago=ago, n=known.last_added))
+            line, moved = strings.ANKI_LAST.format(ago=ago), strings.moved_words(known.moved)
+            self.say(f"{line} · {moved}" if moved else line)
+        elif self._synced is not None and self.status.text() == self._synced[0] and known.moved is not None:
+            # its new sentences' words read a moment after it: the line under the count keeps saying how far it moved
+            line = strings.ANKI_SYNCED.format(moved=strings.moved_words(known.moved), scanned=self._synced[1])
+            if line != self._synced[0]:
+                self._synced = (line, self._synced[1])
+                self.say(line)
 
     def _automation_state(self, state):
         """The automatic sync wrote this language's known words: the numbers read again (the Tk `refresh_known`). A
@@ -660,7 +714,7 @@ class AnkiWindow(windows.SecondaryWindow):
         if kind == "restored":
             return strings.ANKI_RESTORED.format(**n)
         if kind == "synced":
-            return strings.ANKI_SYNCED.format(**n)
+            return strings.ANKI_SYNCED.format(moved=strings.moved_words(n["moved"]), scanned=n["scanned"])
         return ""
 
     def _closed_line(self, label, result):
@@ -677,8 +731,10 @@ class AnkiWindow(windows.SecondaryWindow):
         self.job = None
         line = line if line is not None else self._result_line(result)
         self.say(line)
-        if result is not None and not result.error and result.mode in ("delta", "full") and result.added > 0:
-            self._set_label(self.delta, strings.ANKI_DELTA.format(n=result.added))
+        moved = None if result is None or result.mode not in ("delta", "full") else result.moved
+        self._synced = None if moved is None else (line, result.scanned)
+        if moved:
+            self._set_label(self.delta, strings.ANKI_DELTA[1 if moved > 0 else -1].format(n=abs(moved)))
             self._flash.start(FLASH_MS)
         if result is not None and result.total_known:
             self._set_label(self.total, f"{result.total_known:,}")
@@ -805,7 +861,7 @@ def replace_body(dry):
     """The Replace confirmation's body: now → after, what Anki brings, the Graduates' words kept and the words ignored
     in Migaku no longer ignored, each line only when there are any (IK-44)."""
     lines = [strings.ANKI_REPLACE_HEAD.format(now=dry.total_known, after=dry.total_after),
-             strings.ANKI_REPLACE_ANKI.format(n=dry.added)]
+             strings.ANKI_REPLACE_ANKI.format(n=dry.from_anki)]
     for n, words in ((dry.kept_graduated, strings.ANKI_REPLACE_GRADUATED),
                      (dry.dropped_ignored, strings.ANKI_REPLACE_IGNORED)):
         if n:

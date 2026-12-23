@@ -419,7 +419,8 @@ class HelpCard(motion.Overlay):
         off, show_after = help_cards.live(card_id, on, shown)
         if off:
             line = strings.HELP_CARDS_OFF.get(card_id, line)
-        self.target = (help_cards.OFF_SETTINGS if not switch else "automation") if off else card.settings
+        # (C7: with the switch on, off is an old file's D29 — all five paused, resumed at the strip: no settings row)
+        self.target = (help_cards.OFF_SETTINGS if not switch else None) if off else card.settings
         self.setAccessibleName(title)
         self.title.setText(title)
         said = causes_service.said(cause, None, strings.HELP_CAUSE_WHY, strings.HELP_CAUSE_WHY_AT) \

@@ -125,7 +125,7 @@ def test_a_closed_window_hears_no_switch(main):
     w.close()
     QApplication.processEvents()
     _switch(main, "zh")
-    QTest.qWait(300)
+    QTest.qWait(300)        # a window, kept on purpose: a closed window must hear nothing of the switch
     assert reads == []
 
 
@@ -202,11 +202,17 @@ def test_with_the_settings_tab_open_a_door_follows_the_language_and_a_switch(mai
 
 def test_a_settings_write_that_changes_no_door_repaints_none(main, monkeypatch):
     jiten = windows.Opener("jiten", "Jiten", "Japanese only", lambda s, lang: lang == "ja", lambda s: None)
+    # The modules looked for afresh and their answer waited for before counting: the look is once per process, and
+    # its answer shows every door whose module is here, a repaint this write didn't cause (alone in a process the
+    # answer came inside the window below: 10 paints, not 6 - train 127's --stress-changed)
+    monkeypatch.setattr(windows, "_FOUND", {})
+    monkeypatch.setattr(windows, "_LOOKING", set())
     main.show_tab("settings")
     row = _doors(monkeypatch, main, [jiten])
+    assert wait_until(lambda: {op.module for op in windows.OPENERS if op.module} <= set(windows._FOUND))
     before = row.paints
     main.services.settings.set({"enable_no_door_w34": True})           # an enable_ key no door changes with
-    QTest.qWait(400)
+    QTest.qWait(400)        # a window, kept on purpose: a write no door changes with must repaint none
     main.show_tab("current")
     main.show_tab("settings")                                          # the page shown again: nothing changed
     assert row.paints == before
@@ -238,6 +244,52 @@ def test_the_modules_are_looked_for_once_and_never_on_the_windows_thread(main, m
     again = windows.launchers(main, main.page_widgets["settings"])     # a row made after the look ended: no new look
     assert not wait_until(lambda: len(looks) > seen, timeout=1.0)          # (a second look would run on a worker)
     assert again.buttons["ghost"].isHidden()
+
+
+def _first_look_over(main):
+    """The window's own look (asked by its first frame, a 0 ms timer after the paint) over: a test's reset of the
+    look is never filled by it afterwards."""
+    assert wait_until(lambda: main._first_painted)
+    for _ in range(5):
+        QApplication.processEvents()                                   # its `_frame_flushed` ran
+    assert wait_until(lambda: not windows._LOOKING)
+
+
+def test_a_look_that_failed_is_asked_again_never_stuck_as_looking(main, monkeypatch):
+    # YT-DOOR: a look whose worker failed left its modules in `_LOOKING` for the whole session, so no later look asked
+    # for them again and + Add's YouTube entry stayed out until the next start. A failed look lets them go.
+    _first_look_over(main)
+    monkeypatch.setattr(windows, "_FOUND", {})
+    monkeypatch.setattr(windows, "_LOOKING", set())
+    real = windows.module_present
+    broken = [True]
+
+    def present(name):
+        if broken[0]:
+            raise RuntimeError("the modules' folder couldn't be read")
+        return real(name)
+    monkeypatch.setattr(windows, "module_present", present)
+    windows.look()
+    assert wait_until(lambda: not windows._LOOKING), "a failed look kept its modules as being looked for"
+    assert windows._FOUND == {}
+    broken[0] = False
+    windows.look()                                                     # the next asker (Settings, Anki, setup)
+    assert wait_until(lambda: "youtube_downloader" in windows._FOUND)
+
+
+def test_the_settings_pages_look_failing_still_finds_the_doors_modules(main, monkeypatch):
+    # YT-DOOR: the Settings page looks for the doors' modules beside its tools (hato, Anki Miner); its worker failing
+    # there left the doors as being looked for, and the window's own look then skipped them for the session.
+    from app.qt import settings_page
+    _first_look_over(main)
+    monkeypatch.setattr(windows, "_FOUND", {})
+    monkeypatch.setattr(windows, "_LOOKING", set())
+
+    def failing(_settings):
+        raise RuntimeError("hato's look broke")
+    monkeypatch.setattr(settings_page, "_tools_found", failing)
+    main.show_tab("settings")                                          # the page made: its own look asks first
+    assert wait_until(lambda: "youtube_downloader" in windows._FOUND, 10), "the doors' modules never looked for"
 
 
 def test_a_close_the_window_refuses_leaves_it_open_and_the_only_one_of_its_kind(main):

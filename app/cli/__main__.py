@@ -7,7 +7,7 @@ import os
 import sys
 
 from app import tools_entry
-from app.cli import connect_verbs, contract, verbs
+from app.cli import connect_verbs, contract, phone_verb, verbs
 
 
 class _Parser(argparse.ArgumentParser):
@@ -58,6 +58,7 @@ def _listen(args):
 VERBS = {
     "_selftest": (_selftest_args, _selftest, False),
     "_listen": (_listen_args, _listen, False),            # Piyo-LR: a listening round's maker
+    "phone": (phone_verb.verb_args, phone_verb.verb, False),   # Piyo on the phone, without the window
     "status": (verbs.status_args, verbs.status, True),
     "list": (verbs.list_args, verbs.list_words, True),
     "known": (verbs.known_args, verbs.known, True),
@@ -87,6 +88,9 @@ ANSWER_WHILE_UPDATING = {"status", "logs", "--version"}
 
 # The verbs that write nothing in the library: no write check first (3.0.1, Controlled folder access; `blocked`).
 READS_ONLY = {"status", "list", "logs", "_selftest", "--version"}
+
+# The verbs that open no token store: no store's schema looked at first (`_store_languages`).
+NO_TOKEN_STORE = {"logs"}
 
 
 def _parser():
@@ -132,6 +136,20 @@ def _refresh_tools_entry(verb):
         contract.log.exception("surasura.json (the shared tools file) wasn't refreshed")
 
 
+def _store_languages(args):
+    """The languages whose token store the verb may open, for `contract.check_token_stores`: its `--lang`, else the
+    language Surasura is set to (`verbs.language`, as the verb reads it); every language for a verb without one
+    (Connect runs each set-up language) and for `register` without one (its record names the language); none for a
+    verb that opens no store."""
+    if args.verb in NO_TOKEN_STORE:
+        return ()
+    if not hasattr(args, "lang") or (args.verb == "register" and not args.lang):
+        return verbs.LANGUAGES
+    if args.lang:
+        return (args.lang,)
+    return (verbs.language(args, verbs.settings()),)
+
+
 def _hold_running(kind):
     """The call's running mark (Fresh library, P13: what *Start over completely* waits for) -> True when held. A Start
     over or Put back running: waited for, then `busy` (nothing of the profile is read while it moves). A mark that
@@ -169,6 +187,11 @@ def _check_folder_access(verb):
 def main(argv=None, out=None):
     """Run one call; returns its exit code. `out` replaces stdout (tests)."""
     argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["piyo-hook"]:
+        # Piyo's Claude Code hooks (app/piyo_hooks.py, PIYO-FLUENT s3): stdin and stdout are the hook's, never the
+        # JSON channel; no running mark (a hook is a moment, and never waits on Surasura).
+        from app import piyo_hooks
+        return piyo_hooks.main(argv[1:])
     if argv[:1] == ["mcp"]:
         # The MCP server (app/cli/mcp_server.py) owns stdout as its wire: no JSON channel, no swapped stdout. Its
         # running mark is held while it serves.
@@ -213,7 +236,7 @@ def main(argv=None, out=None):
             _refresh_tools_entry(verb)
             if args.version:
                 return _version(args)
-            contract.check_token_stores()
+            contract.check_token_stores(_store_languages(args))
             _check_folder_access(verb)
             return VERBS[args.verb][1](args)
 
@@ -227,7 +250,8 @@ def main(argv=None, out=None):
 
 
 if __name__ == "__main__":
-    from app import build_info, child_io
+    from app import build_info, child_io, path_utils
+    path_utils.refuse_real_profile()    # a lane copy never runs on the real profile (TOOLS-1205)
     child_io.guard_std_streams()        # Haya-CL 3.0.17: a caller that has gone never makes a JSON line raise
     build_info.hold_running_mutex()     # frozen: <data name>.Running while it runs (the installer waits for it)
     sys.exit(main())

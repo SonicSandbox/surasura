@@ -68,7 +68,8 @@ def enabled(settings):
 def moment(settings):
     """What the automatic steps act on, as one key — or None when it can't be read (no deck, Anki closed or busy):
     the nominated deck's new cards (their ids: a card made, studied, suspended or moved changes it), the order list
-    the reorder follows (its file's stamp: a Generate or a re-plan writes it) and 順's own settings. The window's focus
+    the reorder follows (its file's stamp: a Generate or a re-plan writes it), the pre-studied rounds (PRESTUDY-ORDER:
+    a mark moves cards already made) and 順's own settings. The window's focus
     asks it (`AutoJunban`): a key the last run already saw means nothing has moved for the steps to act on, so no job
     starts and Anki is not written. One read of Anki (`findCards`), the same query the reorder gathers with. Never raises."""
     import hashlib
@@ -89,7 +90,9 @@ def moment(settings):
     except (OSError, ValueError):
         stamp = None
     own = sorted((k, repr(v)) for k, v in settings.items() if str(k).startswith("junban_"))
-    return hashlib.sha256(json.dumps([decks, cards, stamp, own], default=str).encode("utf-8")).hexdigest()
+    rounds = ([sorted(words) for words in reposition.prestudied_rounds(reposition._language(settings))]
+              if connect.preview_on(settings) else [])
+    return hashlib.sha256(json.dumps([decks, cards, stamp, own, rounds], default=str).encode("utf-8")).hexdigest()
 
 
 def window_open():
@@ -132,7 +135,8 @@ def run_quietly(settings, list_current=None, job=None, settled=None):
     Returns one line for the dashboard's log, or `""` when there is nothing worth saying. Never raises.
 
     `list_current` is the dashboard's answer to "would Generate compute anything new?"
-    (`app.main.journey_is_current`) — the reorder waits on False; the Backfill does not read the list.
+    (`app.main.journey_is_current`) — the reorder waits on False; the Backfill doesn't: its 例文 reads the list whole, in one
+    read (`backfill.list_index`), whichever list is there.
     `job`: the caller's `spaced.Job`, or None (`reorder`).
     `settled`: a list, or None; each step run appends whether it reached Anki and finished (True: it ran, every card
     already in place included, or it needs a deck) or said "not now" / failed (False) — the window's focus keeps

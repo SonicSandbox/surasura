@@ -157,7 +157,7 @@ def _store_path(lang):
 def _empty(lang):
     return {"line": "Up to date", "state": "idle", "jobs": [], "needs": [], "unseen": 0, "undo": [],
             "shelf": {"on_shelf": 0, "runs": [], "swap_ins": 0}, "made_today": 0, "updating": False, "failed": [],
-            "nothing": [], "tidied": None, "tidy_unsaved": None,
+            "nothing": [], "waits": [], "tidied": None, "tidy_unsaved": None,
             "deleted": {"asked": [], "known": 0, "ignored": 0, "old": []},
             "swaps": {"made": [], "waits": []}}
 
@@ -224,7 +224,8 @@ def _language(conn, lang, is_running, words):
                            f"ORDER BY j.updated_at DESC, j.id DESC LIMIT ?", (lang,) + FINISHED_WITH_CARDS + (UNDO_SHOWN,))
     needs = _needs(conn, lang)
     failed = _failed(conn, lang)
-    nothing = _nothing(conn, lang)
+    waiting = book.waiting_of(conn, lang)       # SPOILER-SAFE: read once, for `_nothing` and `_waits`
+    nothing = _nothing(conn, lang, waiting)
     topped = _topped(conn, lang)
     items = _items(lang, {j["item_id"] for j in open_jobs} | {u["item_id"] for u in undoable}
                    | {n["item_id"] for n in needs if n["item_id"] is not None})
@@ -248,6 +249,8 @@ def _language(conn, lang, is_running, words):
                                   and book.stoppable(job["state"], job.get("resume"), job.get("progress"))
                                   and conn.execute("SELECT 1 FROM meta WHERE key = ?",
                                                    (f"{book.STOP}{int(job['id'])}",)).fetchone() is not None)}
+        if entry["kind"] == book.SWAP:     # RR-FIX (B): the row names a Swap's one word (`queue_swap`'s)
+            entry["word"] = next(iter(book._words(job.get("words")) or ()), ("",))[0] or None
         if words:
             entry["not_made_words"] = _rows(conn, "SELECT word, reading, outcome FROM outcomes WHERE job_id = ? AND "
                                                   "outcome != 'made' ORDER BY rowid", (job["id"],))
@@ -257,13 +260,17 @@ def _language(conn, lang, is_running, words):
     # A2: between two of one look's episodes — never while Connect's own Generate runs (*updating your list* says so)
     _turns(rec["jobs"], is_running, f"working:{lang}" in marks and f"generating:{lang}" not in marks)
 
+    swapping = _swap_jobs(conn, {n.get("job_id") for n in needs if n["kind"] == "error"})   # (only errors fold)
     rec["needs"] = [{"id": n["id"], "kind": n["kind"], "say": n["say"], "item": n["item_id"],
                      "title": items.get(n["item_id"], {}).get("title") if n["item_id"] is not None else None,
-                     "at": n["at"], "seen_at": n.get("seen_at")} for n in reversed(needs)]
+                     "at": n["at"], "seen_at": n.get("seen_at"),
+                     "swap": n.get("job_id") in swapping} for n in reversed(needs)]   # SWAP-ASK: one card a cause
     rec["unseen"] = sum(1 for n in needs if not n.get("seen_at"))
     rec["skipped"] = _skipped(conn, lang)       # T2 (alpha 2's try): refusals you dismissed — no waiting episode
     rec["failed"] = failed                      # Mattias #5: parts Anki Miner stopped on — the rows' *Try again*
     rec["nothing"] = nothing                    # Kura-NT: parts mined with nothing new to make — *Nothing new to mine*
+    rec["waits"] = _waits(conn, lang, waiting)  # SPOILER-SAFE (D1): words that wait for what you've watched
+    rec["pressed"] = _pressed(conn, lang)       # MINED-BY-PRESS: episodes never mined that hold a card all the same
     rec["topped"] = topped                      # SWAP-WHEN: a *Mine the new words* press that made nothing — the same
     rec["undo"] = [{"job": u["id"], "item": u["item_id"], "title": items.get(u["item_id"], {}).get("title"),
                     "kind": u["kind"] or "mine", "made": u["made"], "at": u["updated_at"],
@@ -289,38 +296,59 @@ def _language(conn, lang, is_running, words):
 
 def _failed(conn, lang):
     """Mattias's field report (3.0.0, #5): the items whose newest job — a first mining or an ask's; a level raise mines
-    only an item's newly listed words, so it says nothing of the rest — ended `failed` (Anki Miner stopped twice on its
+    only an item's newly listed words, a press its one, so they say nothing of the rest — ended `failed` (Anki Miner stopped twice on its
     batch: `runner._fail_mining`) and that no open job holds: [{"job", "item", "made", "words", "reason"}], the newest
     first. A new try (an ask's job) is the item's open job, then its newest: no longer named."""
     marks = ",".join("?" * len(book.OPEN))
     rows = _rows(conn, "SELECT j.id, j.item_id, j.reason, j.picked, (SELECT COUNT(*) FROM outcomes o WHERE o.job_id = "
                        "j.id AND o.outcome = 'made') AS made FROM jobs j WHERE j.language = ? AND j.state = 'failed' "
                        "AND j.id = (SELECT MAX(k.id) FROM jobs k WHERE k.language = j.language AND k.item_id = "
-                       "j.item_id AND k.kind != ?) AND NOT EXISTS (SELECT 1 FROM jobs k WHERE k.language = "
+                       "j.item_id AND k.kind NOT IN (?, ?)) AND NOT EXISTS (SELECT 1 FROM jobs k WHERE k.language = "
                        f"j.language AND k.item_id = j.item_id AND k.state IN ({marks})) ORDER BY j.id DESC",
-                 (lang, book.LEVEL) + book.OPEN)
+                 (lang,) + book.NOT_ITS_OWN + book.OPEN)
     return [{"job": r["id"], "item": r["item_id"], "made": r["made"], "words": len(_picked_words(r["picked"])),
              "reason": r["reason"]} for r in rows]
 
 
-def _nothing(conn, lang):
+def _nothing(conn, lang, waiting=None):
     """Kura-NT (based on Mattias's #454, his 3.0.10 report): the items whose newest job — a first mining or an ask's,
-    never a level raise's (it mines only an item's newly listed words) — ended `done` with no word to make a card from
+    never a level raise's nor a press's (`ledger.NOT_ITS_OWN`: each mines only its own words) — ended `done` with no word to make a card from
     (`runner.NO_WORDS`: every word it holds has a card in Anki already, one an earlier episode of the same run made
     too), that no open job holds, and of which no job ever made a card (one that did and holds none now had its cards
     deleted: *No cards in Anki* stays true): [item id], the newest first. Its row read *No cards in Anki* — "cards you
     deleted" — when none was ever made. One pass over the language's jobs (grouped, never a look per job: such parts
     are common in a library of familiar shows, and a per-job look was 14 s over 5,000 of them; the record is read at
-    every stamp that moved)."""
+    every stamp that moved). SPOILER-SAFE: never an item whose words wait for a sentence from what you've watched
+    (`waiting`: `ledger.waiting_of`'s answer, read here when None) — Anki had nothing: they wait for you (`_waits`)."""
     from app.connect import runner
     marks = ",".join("?" * len(book.OPEN))
+    waiting = book.waiting_of(conn, lang) if waiting is None else waiting
     return [r["item_id"] for r in _rows(
-        conn, "SELECT j.item_id FROM jobs j JOIN (SELECT MAX(id) AS id FROM jobs WHERE language = ? AND kind != ? "
+        conn, "SELECT j.item_id FROM jobs j JOIN (SELECT MAX(id) AS id FROM jobs WHERE language = ? AND kind NOT IN (?, ?) "
               "GROUP BY item_id) n ON j.id = n.id WHERE j.state = 'done' AND j.reason = ? AND j.item_id NOT IN "
               f"(SELECT item_id FROM jobs WHERE language = ? AND state IN ({marks})) AND j.item_id NOT IN "
               "(SELECT k.item_id FROM jobs k JOIN outcomes o ON o.job_id = k.id AND o.outcome = 'made' WHERE "
               "k.language = ?) ORDER BY j.id DESC",
-        (lang, book.LEVEL, runner.NO_WORDS, lang) + book.OPEN + (lang,))]
+        (lang,) + book.NOT_ITS_OWN + (runner.NO_WORDS, lang) + book.OPEN + (lang,)) if r["item_id"] not in waiting]
+
+
+def _waits(conn, lang, waiting=None):
+    """SPOILER-SAFE (D1): [[item id, n], …] — each item with `n` words waiting for a sentence from
+    what you've watched (`ledger.waiting_of`; `waiting` its answer, read here when None), by item id: the episode's one
+    line (the feed's `WAITS`)."""
+    waiting = book.waiting_of(conn, lang) if waiting is None else waiting
+    return [[item_id, len(keys)] for item_id, keys in sorted(waiting.items())]
+
+
+def _pressed(conn, lang):
+    """MINED-BY-PRESS: [[item id, n], …] — the episodes no job of their own finished mining (`ledger.MINED`) that hold `n`
+    cards made one by one from them (a press's, a Best sentence's: `ledger.NOT_ITS_OWN`), by item id. One holding no
+    other card isn't mined (`stone_plan.not_mined`): its row, its stone and its *Mine now* say so."""
+    return [[r["item_id"], r["n"]] for r in _rows(
+        conn, "SELECT j.item_id, COUNT(DISTINCT o.note_id) AS n FROM jobs j JOIN outcomes o ON o.job_id = j.id AND "
+              "o.outcome = 'made' AND o.note_id IS NOT NULL WHERE j.language = ? AND j.kind IN (?, ?) AND j.state != "
+              f"'undone' AND j.item_id NOT IN (SELECT item_id FROM jobs WHERE language = ? AND {book.MINED}) GROUP BY "
+              "j.item_id ORDER BY j.item_id", (lang,) + book.NOT_ITS_OWN + (lang,))]
 
 
 def _topped(conn, lang):
@@ -343,25 +371,30 @@ def _topped(conn, lang):
 
 
 def nothing(language, path=None):
-    """One language's `nothing` alone (`_nothing`: the items mined with nothing new to make) in one read-only look,
-    for a reader that needs no more of the record — the journey's rail (J-TIMES), whose stones are the window's
-    (`stone_plan.state_of`). [] with no ledger, one a newer Surasura made, or one that can't be read just now."""
+    """One language's `nothing` alone (`stones`), the items mined with nothing new to make."""
+    return stones(language, path)[0]
+
+
+def stones(language, path=None):
+    """One language's (`nothing`, `pressed`) alone (`_nothing`, `_pressed`) in one read-only look, for a reader that needs
+    no more of the record — the journey's rail (J-TIMES), whose stones are the window's
+    (`stone_plan.state_of`). ([], []) with no ledger, one a newer Surasura made, or one that can't be read just now."""
     path = path or book.path()
     if not os.path.exists(path):
-        return []
+        return [], []
     try:
         conn = sqlite3.connect(pathlib.Path(path).as_uri() + "?mode=ro", uri=True, timeout=2.0, isolation_level=None)
     except sqlite3.Error:
-        return []
+        return [], []
     try:
         conn.execute("PRAGMA query_only=1")
         try:
             schema = int((conn.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone() or ["0"])[0])
         except (ValueError, TypeError):
-            return []
-        return [] if schema > book.SCHEMA else _nothing(conn, language)
+            return [], []
+        return ([], []) if schema > book.SCHEMA else (_nothing(conn, language), _pressed(conn, language))
     except sqlite3.Error:
-        return []
+        return [], []
     finally:
         conn.close()
 
@@ -418,6 +451,9 @@ def _progress(job):
             got = _saved(job)
             if isinstance(got, dict) and got.get("step") == LISTENING[0]:
                 doing = LISTENING[1]
+                at = got.get("at")      # RR-FIX (B): when it began (the runner's `listening`), for the row's minutes
+                if isinstance(at, (int, float)) and not isinstance(at, bool):
+                    return {"percent": percent, "doing": doing, "listening_at": at}
         return {"percent": percent, "doing": doing}
     try:
         got = json.loads(job.get("progress") or "null")
@@ -482,6 +518,16 @@ def _needs(conn, lang):
         return []
     return [dict(r, seen_at=None) for r in _rows(conn, "SELECT * FROM needs WHERE language = ? AND seen = 0 "
                                                        "ORDER BY id", (lang,))]
+
+
+def _swap_jobs(conn, ids):
+    """SWAP-ASK: the swap jobs among `ids` (the needs' jobs; one read) -> set of ids — *Needs you* folds several swaps
+    stopped by one cause into one card (`services.needs.entries`)."""
+    ids = sorted(int(i) for i in ids if i is not None)
+    if not ids or not _has(conn, "jobs", "kind"):
+        return set()
+    marks = ",".join("?" * len(ids))
+    return {r[0] for r in conn.execute(f"SELECT id FROM jobs WHERE kind = ? AND id IN ({marks})", [book.SWAP, *ids])}
 
 
 def _skipped(conn, lang):
@@ -590,7 +636,7 @@ def _line(conn, lang, rec, open_jobs, items, is_running, need_says=()):
         first = sorted(open_jobs, key=lambda j: (items.get(j["item_id"], {}).get("place", (9, 0.0)), j["id"]))[0]
         if first.get("reason"):
             return (NEEDS_YOU_LINE if first["reason"] in need_says else first["reason"]), "waiting"
-        n = len(open_jobs)
+        n = len({j["item_id"] for j in open_jobs})      # (an episode's own job and a press's beside it: one)
         noun = "episode waits" if n == 1 else "episodes wait"
         # Connect running: it comes to them at its next look (`runner.LOOK_EVERY_S`; the strip's `feed.NEXT_LOOK`),
         # else at its next start (alpha 3 intent keeper #8: the two lines never disagree) — and between two of one
@@ -655,12 +701,14 @@ def mark_seen(ids, path=None):
 
 
 def dismiss(need_id, path=None):
-    """*Dismiss*: the entry leaves the list -> True when it did."""
+    """*Dismiss*: the entry leaves the list -> True when it did. `need_id` may be several (SWAP-ASK: one card for
+    several swaps stopped by one cause dismisses each of them)."""
     path = path or book.path()
     if not os.path.exists(path):
         return False
+    ids = need_id if isinstance(need_id, (list, tuple)) else (need_id,)
     with book.Ledger(path) as ledger:
-        return ledger.dismiss(need_id)
+        return any([ledger.dismiss(i) for i in ids])
 
 
 # --------------------------------------------------------------------------- #

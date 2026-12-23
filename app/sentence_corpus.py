@@ -35,6 +35,7 @@ PER_FILE = 2
 # top side only: no line is too short (SPEC § 4.6, `length_range`).
 LENGTH_LEEWAY = 5
 PROGRESS_EVERY = 100
+RUN_LOOK = 30               # `any_said` reads the sentences of a run's files when they are this few
 TERMS_PER_BANK = 10000       # what the installed dictionaries use; Yomitan reads any number of banks
 MAX_SPELLINGS = 3
 
@@ -740,10 +741,40 @@ def has_sources(language):
 
 def library_files(language):
     """The library as `build` lists it, in order: Generate's files (a missing item still counts, its cached
-    sentences), then what is set aside as reference (Finished, watched episodes). Stats every file: a worker's call."""
+    sentences), then what is set aside as reference (Finished, watched episodes). Stats every file: a worker's call.
+    Only the files the learner's *Spoilers* lets a sentence come from (`connect.sentences.spoiler_filter`; at Allowed,
+    every one): the library search, Piyo and Backfill's 例文 read it here."""
     from app import analyzer
+    from app.connect.sentences import spoiler_filter
     counted, aside = analyzer.resolve_sentence_files(language)
-    return counted + (aside or [])
+    return spoiler_filter(language, counted + (aside or []))
+
+
+def any_said(language, wanted, runs=()):
+    """May any file of the library hold a sentence for one of `wanted` ((lemma, reading)) or of `runs`? False: a pass
+    over whatever files (`files_holding`, then `collect`) would find none — asked before the library is listed. A word
+    no file ever said (`TokenStore.said`), or none holds now; a run whose words no one sentence has together, when the
+    files holding them all are few (RUN_LOOK) — more: True, unread, as the pass reads its first files anyway."""
+    from app import token_index
+    store = token_index.open_store(language)
+    try:
+        keys, runs = store.said(wanted, runs)
+        if store.counted(keys):
+            return True
+        if not keys and not runs:
+            return False
+        if len(keys) + len(runs) >= token_index.HOLDING_SET_AT:
+            return True                     # (many: this look would be as long as the pass's own)
+        held = store.holding(store.files(), keys=keys, runs=runs, most=RUN_LOOK + 1)
+        if not held or keys or len(held) > RUN_LOOK or any(len(run) == 1 for run in runs):
+            return bool(held)
+        starts = {}
+        for n, run in enumerate(runs):
+            starts.setdefault(run[0], []).append((n, tuple(run)))
+        return any(True for path in held for text, tokens in store.file_tokens(path)
+                   for _found in _phrases_in(tokens, starts, text))
+    finally:
+        store.close()
 
 
 def files_holding(language, files, wanted, runs=(), most=None):
@@ -751,13 +782,15 @@ def files_holding(language, files, wanted, runs=(), most=None):
     reading)) or every word of one of `runs` (a phrase's lemmas) — `TokenStore.holding`, a look at each file's counts:
     a pass of `best_for` over only these finds the same sentences, its ranking being each sentence's own. `most`: each
     word's or run's first `most` such files only (the library's order: what the learner reads now first), so its
-    lines are the best of those. A file not indexed yet holds nothing here."""
+    lines are the best of those. A file not indexed yet holds nothing here. A word no file ever said is left out first
+    (`TokenStore.said`): looked for, it would open every file, and keep the others' `most` from ending the look."""
     from app import token_index
     if not files or not (wanted or runs):
         return []
     store = token_index.open_store(language)
     try:
-        return store.holding(files, keys=set(wanted or ()), runs=list(runs or ()), most=most)
+        keys, runs = store.said(set(wanted or ()), runs or ())
+        return store.holding(files, keys=keys, runs=runs, most=most) if keys or runs else []
     finally:
         store.close()
 
@@ -789,6 +822,10 @@ def best_for(language, wanted, progress=None, young=None, phrases=None, prefer=N
         return {}
     store = token_index.open_store(language)
     try:
+        # *Spoilers*: the dictionary's sentences only from what the learner lets in (the indexer's lists above are
+        # the whole library's: a file not let in is still indexed, never shown)
+        from app.connect.sentences import spoiler_filter
+        files = spoiler_filter(language, files, settings)
         words = collect(files, store.file_tokens, language, known_sets(language, store, settings),
                         length_range(settings), progress=progress, wanted=set(wanted or ()),
                         young=set(young or ()), phrases=phrases, prefer=prefer, library=library_counts(language),
@@ -847,6 +884,10 @@ def build(language, save_path, progress=print, show_source=False):
             progress(f"Your library is being indexed right now ({e}); using what is ready — files "
                      "added in the last few minutes may be missing.")
 
+        # *Spoilers*: the dictionary's sentences only from what the learner lets in (the indexer's lists above are
+        # the whole library's: a file not let in is still indexed, never shown)
+        from app.connect.sentences import spoiler_filter
+        files = spoiler_filter(language, files, settings)
         words = collect(files, store.file_tokens, language, known_sets(language, store, settings),
                         window, progress=progress, library=library_counts(language),
                         singles=bool(settings.get("exclude_single", True)))

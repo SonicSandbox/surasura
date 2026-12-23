@@ -423,6 +423,22 @@ def test_audio_an_audiobook_alone_never_finishes_by_itself_heard_or_not():
         assert drag.all_n(row) == 1
 
 
+def test_joining_a_finished_book_part_does_not_check_every_other_titles_files(monkeypatch):
+    """Done decides the join on the GUI thread. A different title's chapters cannot affect the next part."""
+    first = _book("p1", 1, 1, _eps(1, 3))
+    other = _row("p2", 2, 2, _eps(1, 24, watched=False, start_id=10), index=1)
+    second = _book("p3", 1, 3, _eps(4, 2, watched=False, start_id=4) + (_audio(6),), index=2)
+    heard_only = view_rows.heard_only
+
+    def check(episodes):
+        assert episodes is not other.episodes
+        return heard_only(episodes)
+
+    monkeypatch.setattr(view_rows, "heard_only", check)
+    verdict = drag.when_done(_view([first, other, second]), first, NOW)
+    assert verdict[:4] == ("join", [3, 1], True, [1, 2, 3, 4, 5, 6])
+
+
 def test_audio_the_part_holding_the_audiobook_is_still_the_next_part_joined_to():
     """R1: the book split in Current, its audiobook in the later part — the first part joins it (the audiobook's lack
     of a number never makes it "before")."""
@@ -498,6 +514,28 @@ def test_audio_a_row_of_its_audiobook_alone_is_never_a_splits_first_part_so_fini
     assert not drag.any_split_first([book, alone], {"p1"})
 
 
+def test_a_mixed_mark_checks_the_groups_remaining_files_once(world, monkeypatch):
+    """A and part of B were marked. Checking B then A must not rebuild and scan the group for each mark."""
+    from tests.qt.test_drag import SHOW_A, _show_group
+    seed, win, writer = world(apply=False)
+    row = _show_group(win, a_watched=0, b_watched=0)
+    a = [e for e in row.episodes if e.show == SHOW_A]
+    b = [e for e in row.episodes if e.show != SHOW_A]
+    asked, writes = [], []
+    to_finish = view_rows.to_finish
+
+    def read(episodes):
+        asked.append(len(episodes))
+        return to_finish(episodes)
+
+    monkeypatch.setattr(view_rows, "to_finish", read)
+    # Stop at the writer handoff: the optimistic paint does its own read of the marked row.
+    monkeypatch.setattr(win.moves, "_give", lambda ticket, *args, **kw: writes.append(ticket.text))
+    win.moves.done_many(row, a + b[:1])
+    assert writes == [strings.DONE_SHOW_IN_GROUP.format(show=SHOW_A, n=len(a))]
+    assert asked == [len(row.episodes)]
+
+
 def test_audio_a_book_in_a_group_finishes_its_show_though_its_audiobook_waits():
     """Review B3 (LM11b G5 in a group): a book with its audiobook beside another show still waiting — the book's last
     chapter offers *Move {show} to Finished* (its ids with the audiobook); another show's waiting audiobook is never
@@ -551,9 +589,9 @@ def test_fresh_u_the_first_marks_offer_says_its_words_left_the_list_once_per_lib
     labels = [b.text() for b in win.toasts.card.buttons]
     assert strings.DONE_MOVE_FINISHED in labels and strings.DONE_KEEP in labels
     asked = []
-    win.open_setting = asked.append
+    writer.set_options = lambda **kw: asked.append(kw) or 1         # UXDEBT-WINDOW 11: the option, at once
     next(b for b in win.toasts.card.buttons if b.text() == strings.DONE_KEEP).click()
-    assert asked == ["keep_watched"]
+    assert asked == [{"keep_watched": True}]
     assert wait_until(lambda: any(h.startswith("keep_watched:") for h in
                                   win.services.settings.get().get("hints_seen") or ()), 3)
     other = offering(3)

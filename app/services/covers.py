@@ -104,8 +104,8 @@ def rows_for(store, work_ids, chunk=500):
     from app.library_store import FEED_ITEM_FIELDS, FEED_WORK_FIELDS
     ids = sorted({int(w) for w in work_ids if w is not None})
     items, works = [], []
-    work_cols = ", ".join(FEED_WORK_FIELDS)
     with store._reading():
+        work_cols = store.feed_work_cols()
         item_cols = store.feed_item_cols()
         for at in range(0, len(ids), chunk):
             part = ids[at:at + chunk]
@@ -515,7 +515,7 @@ def image_path(language, work, data_dir=None):
     return None
 
 
-_ONLINE = ("anilist", "tmdb", "youtube")
+_ONLINE = ("anilist", "tmdb", "youtube", "bilibili")
 
 
 def _may_write(work):

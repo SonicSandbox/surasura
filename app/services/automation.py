@@ -41,6 +41,7 @@ from collections import namedtuple
 from app.services import causes
 from app.services import generate as generate_module
 from app.services import jobs as jobs_module
+from app.services import window_idle
 
 SYNC_EVERY = 300.0          # _maybe_anki_sync: FocusIn fires for every widget, so 5 minutes, not a debounce
 GENERATE_EVERY = 600.0      # _maybe_auto_generate: at most every 10 minutes
@@ -68,14 +69,21 @@ WHY_JUNBAN_GENERATE = "Generate ended, and Re-order after Generate is on"
 WHY_BACKLOG = "Generate reads Anki's new cards"
 LANGUAGES = {"ja": "Japanese", "zh": "Chinese"}
 
-State = namedtuple("State", "sync language added known message junban seq shows payoff", defaults=(None, None))
+State = namedtuple("State", "sync language added known message junban seq shows payoff withdrawn moved",
+                   defaults=(None, None, None, None))
 #   shows (Michi-C): the shows behind the backlog's last offer, as a short digest — a new one asks *Needs you* again
 #   payoff (Kyou-LR): the review loop's last sync that moved something — (language, sync id, known, swap, ignored) —
 #   the window's *From your phone* toast, once, with its Undo (`Automation.undo_payoff`)
+#   withdrawn (KNOWN-COUNT): the one-time pass that withdrew the rows of cards you suspended, swapped or edited —
+#   (language, its stamp, rows) — the window's toast, once, with its Undo (`Automation.undo_withdrawn`)
+#   moved (SYNC-PLUS-N): how far the last sync moved `known` (`anki_sync.moved_since_sync`), None: no number to say
 # What `level` reads (IK-28): only a write of one of these reads the token store again for the bar's level chip — and
 # what the band previews behind Automatic's band read besides (BRIDGE-2): Ignore names' names, the phrase rows.
 LEVEL_KEYS = ("logic.selection", "logic.names_recurring", "logic.names_kanji", "logic.names_work_terms", "zh_script",
               "logic.ignore_names", "logic.phrase_rows")
+# What `choice` reads from the settings (WL-4): a write of one of these reads the chip's mode again (the list's file
+# moving is told by its writer, Settings' *Your word list* row)
+CHOICE_KEYS = ("strategy", "strategy_by_language", "sentence_target", "sentence_target_by_language")
 
 
 def start_timer(delay, call):
@@ -87,10 +95,14 @@ def start_timer(delay, call):
 
 
 class Worker:
-    """One thread that runs a service's calls in the order asked: `put` returns at once."""
+    """One thread that runs a service's calls in the order asked: `put` returns at once. `tier`: the tier of the
+    work it runs, declared once at its making (the interaction hierarchy, `window_idle`; K3-DELTA D5) — None for a
+    queue still listed in tests/tiers_pending.py. Each call is one dispatch: in strict runs the ledger matches its
+    enqueue → start → terminal (done, failed, closed, rejected) by its id (K3-DELTA D2)."""
 
-    def __init__(self, name):
+    def __init__(self, name, tier=None):
         self.name = name
+        self.tier = tier
         self._queue = queue.Queue()
         self._lock = threading.Lock()
         self._thread = None
@@ -98,13 +110,15 @@ class Worker:
 
     def put(self, call, *args):
         """Queue `call(*args)`. False once closed."""
+        d = window_idle.enqueue(call, self.tier, self.name)
         with self._lock:
             if self._closed:
+                window_idle.settle(d, "rejected")
                 return False
             if self._thread is None:
                 self._thread = threading.Thread(target=self._loop, name=self.name, daemon=True)
                 self._thread.start()
-            self._queue.put((call, args))
+            self._queue.put((call, args, d))
         return True
 
     def idle(self, timeout=None):
@@ -132,9 +146,10 @@ class Worker:
             try:
                 if item is None:
                     return
-                call, args = item
+                call, args, d = item
                 try:
-                    call(*args)
+                    with window_idle.dispatch(queued=d):
+                        call(*args)
                 except Exception as e:                # one duty's fault never stops the others
                     print(f"{self.name}: {e}")
             finally:
@@ -202,6 +217,26 @@ def level(settings, language, words=False):
         return band, automatic
     n = ((previews or {}).get(band) or {}).get("word_count") if automatic else None
     return band, automatic, int(n) if isinstance(n, (int, float)) else None
+
+
+def choice(settings, language):
+    """What picks `language`'s words, as the level chip, its menu and Settings' readout say it (WHITELIST WL-4): (mode,
+    n) — ("freq", None) the level; ("coverage", its target %); ("list", how many of the list's words are left to learn
+    here — None until a Generate of this language made its library map, or while the list can't be read). The mode is
+    `settings_manager.picks`' (a list chosen with no file is the level). Reads the disk: a worker's call."""
+    import sqlite3
+
+    from app import settings_manager, word_list
+    mode = settings_manager.picks(settings, language)
+    if mode == "coverage":
+        return mode, settings_manager.sentence_target(settings, language)     # % of sentences (COVERAGE-SENT)
+    if mode != "list":
+        return "freq", None
+    try:
+        found = word_list.line(language, settings)
+    except (OSError, ValueError, sqlite3.Error):    # (the token store locked or broken: the known test's)
+        found = None                                # (Generate says why: it refuses an unreadable list)
+    return mode, len(found.cells.learn) if found is not None and found.cells is not None else None
 
 
 def _level(settings, language):
@@ -338,11 +373,15 @@ class AutoSync:
             if loop:                                # your phone's moves: the toast's line, once (its sync id)
                 o.publish(payoff=(language, loop.get("sync"), loop.get("known", 0), loop.get("swap", 0),
                                   loop.get("ignored", 0)))
-            o.publish(sync=SYNCED, added=result.added, known=result.total_known, message=None)
+            o.publish(sync=SYNCED, added=result.added, known=result.total_known, message=None,
+                      moved=getattr(result, "moved", None))
             if language != o.language:          # switched as it was said: the open language's count, read after it
                 o.worker.put(o._read_known)
         else:
-            o.publish(sync=SYNCED, added=result.added, message=None)     # its count is another language's (D31)
+            o.publish(sync=SYNCED, added=result.added, message=None, moved=None)     # its count is another language's (D31)
+        if not closed and result is not None and not result.error and getattr(result, "withdraw_undo", None):
+            # the one-time pass, whichever language it read (it is made once): its toast, with its Undo
+            o.publish(withdrawn=(language, result.withdraw_undo, result.withdrawn))
         if result is not None:
             o.worker.put(self.result, result, language)
             if not result.error:
@@ -370,7 +409,8 @@ class AutoSync:
         if result.error:
             print(f"Anki sync: {result.error}")
             return
-        if result.added > 0 or result.mode in ("replace", "restore"):
+        if (result.added > 0 or getattr(result, "withdrawn", 0) or getattr(result, "restored", 0)
+                or result.mode in ("replace", "restore")):
             if not o.generate.known_words_changed(language) and o.index is not None:
                 o.index()
             o.recheck()
@@ -475,6 +515,10 @@ class AutoGenerate:
         wait = GENERATE_EVERY - (now - self._last)
         if wait > 0:
             self._arm(wait)             # only the limit is in the way: one alarm, replaced, never stacked
+            return False
+        from app.services import journey
+        if journey.anki_reviewing(settings):
+            self._arm(journey.REVIEW_LOOK_S)    # REVIEW-LAG: you review in Anki — one Generate once you stop
             return False
         self._last = now
         self.pending = False            # this run includes them (run_analyzer clears it as it starts)
@@ -656,8 +700,9 @@ class Automation:
         self.lock = threading.RLock()
         self.closed = False
         self.held = None                # the window's: `held()` True while the setup wizard is up (no quiet Generate)
-        self.worker = Worker("automation")
+        self.worker = Worker("automation", tier=window_idle.T2)
         self._state = State(IDLE, self.language, 0, None, None, None, 0)
+        self._told = 0                  # the counts a sync's end told (`publish`): a read begun before one is dropped
         self._subscribers = []
         self._deliver = threading.RLock()
         self._start_timer = None
@@ -712,8 +757,9 @@ class Automation:
         self.worker.put(self.generate.maybe)
 
     def known_changed(self):
-        """A known-words import ended having written (W3.4 row 2: the deck, Migaku, Jiten): the bar's count read again
-        and the journey asked again. Any thread; returns at once. Nothing once closed."""
+        """A known-words import ended having written (W3.4 row 2: the deck, Migaku, Jiten), or the indexer ended (it
+        works out the figure's sentence words, KNOWN-COUNT): the bar's count read again and the journey asked again.
+        Any thread; returns at once. Nothing once closed."""
         if self.closed:
             return
         self.worker.put(self._read_known)
@@ -751,6 +797,30 @@ class Automation:
                 self.recheck()
             if then is not None:
                 then(answer)
+        if self.closed or not self.worker.put(work):
+            if then is not None:
+                then(None)
+
+    def undo_withdrawn(self, language, at, then=None):
+        """The one-time pass's toast's Undo (KNOWN-COUNT): the rows it withdrew put back and kept
+        (`anki_sync.undo_withdrawn`), then the known words read again (a Generate, or the indexer) and the journey asked
+        again. `then(n)` on the worker: the rows put back (0: none left to put back), or None when it failed. Any
+        thread; returns at once."""
+        def work():
+            back = None
+            try:
+                from app import anki_sync
+                back = anki_sync.undo_withdrawn(language, at)
+                if back:
+                    self._read_known()
+                    if not self.generate.known_words_changed(language) and self.index is not None:
+                        self.index()
+                    self.recheck()
+            except Exception as e:
+                print(f"{self.worker.name}: the withdrawn rows' Undo failed: {e}")
+            finally:
+                if then is not None:
+                    then(back)
         if self.closed or not self.worker.put(work):
             if then is not None:
                 then(None)
@@ -850,9 +920,15 @@ class Automation:
         """A job's own thread (started by the registry's `start`, which must return at once)."""
         threading.Thread(target=call, args=args, name="automation-job", daemon=True).start()
 
-    def publish(self, **changes):
-        """A new state when something in it changed (S19), delivered one at a time and only while it is the newest."""
+    def publish(self, counted=None, **changes):
+        """A new state when something in it changed (S19), delivered one at a time and only while it is the newest.
+        `counted` (`_read_known`): the `_told` its read began at -> False, nothing published, when a sync's end told
+        its own count since."""
         with self.lock:
+            if counted is not None and counted != self._told:
+                return False
+            if counted is None and "known" in changes:
+                self._told += 1
             fresh = self._state._replace(**changes)
             if fresh._replace(seq=self._state.seq) == self._state:
                 return
@@ -870,20 +946,28 @@ class Automation:
                     print(f"Automation: a listener failed: {e}")
 
     def _read_known(self):
-        language = self.language
-        try:
-            from app import anki_sync
-            known = anki_sync.count_known(language)
-        except Exception as e:
-            print(f"Automation: the known words couldn't be counted: {e}")
-            return
-        self.publish(language=language, known=known)
+        """(The worker.) The known words counted, and told. A sync that ended while they were (its own thread:
+        `AutoSync.ended`) told a newer count: this one is dropped and they are counted again (KNOWN-STALE)."""
+        while True:
+            told, language = self._told, self.language
+            try:
+                from app import anki_sync
+                known = anki_sync.count_known(language)
+                moved = anki_sync.moved_since_sync(language, known)
+            except Exception as e:
+                print(f"Automation: the known words couldn't be counted: {e}")
+                return
+            if self.publish(counted=told, language=language, known=known, moved=moved) is not False:
+                return
 
     def _ended(self, run, outcome):
-        """A Generate ended (the controller's `on_end`): 順 forced after one that wrote the list (the Tk Generate's
-        `on_complete`), and a waiting automatic Generate asked again."""
+        """A Generate ended (the controller's `on_end`): the known-words count read again (its read of the known words
+        worked out the figure's sentence words, as the indexer's does; one that ran for a sync's words has no indexer
+        after it), 順 forced after one that wrote the list (the Tk Generate's `on_complete`), and a waiting automatic
+        Generate asked again."""
         if self.closed:
             return
+        self.worker.put(self._read_known)
         if outcome == "current":
             self.worker.put(self.junban.maybe, True, causes.Cause(WHY_JUNBAN_GENERATE, time.time(), "junban"))
         self.worker.put(self.generate.ended, run.language, outcome, getattr(run.job, "started_at", None))

@@ -10,15 +10,21 @@ JSON lines on stdin, one answer line each on stdout (UTF-8):
             "known", "counted", "exact", "moved", "record", "pick", "cached"}     (`arrivals.estimate`, `pick_words`)
            with no plan for this language yet: {"exact": false, "reason": "no-plan", "known_pct", …} (the numbers a
            plan isn't needed for)
+    {"id": 3, "op": "study", "path", "title", "scope"} -> {"elements", "words", …}: ▶ *Study this now*'s page
+                                  data for one title (鵜 Ukai, UKAI-SCORE; `Worker.study`), or {"reason"}
     {"id": 2, "op": "reload"}  -> the view built again          {"op": "stats"} -> what it has worked out, its memory
     {"op": "quit"}             -> it answers, then ends
+    {"id": 4, "op": "warm", "idle": 600} -> {"id": 4, "op": "warm"}: nothing worked out, it only stays (HIER-P1)
+
+Any request may carry `"idle"`: the seconds it stays after it without a request, when longer than its own idle minutes
+(HIER-P1: while 鵜 Ukai is in use the client keeps it warm, so an arrival Ukai adds never pays its cold start).
 
 `placed`: the files placed since the plan, in the order placed — each counted in with this one by the gates, and in
 the order *N new* reads (a bare path, or a tier of None: after its folder's last item, else the top of NOW; anchors are
 data-folder-relative ids, as the plan names its files). A request it can't answer gets {"id", "error"}.
 
 It ends when its input closes (its parent died), on "quit", and after `IDLE_SECONDS` without a request (Sonic, E2.2-2;
-`--idle-seconds` for a test). It reloads the view by itself when the plan file's run signature or the known words
+`--idle-seconds` for a test), or the last request's `"idle"` when that is longer. It reloads the view by itself when the plan file's run signature or the known words
 change, and when the settings or the word lists change what a run reads (the analyzer's arguments read again from the
 settings, unless the command line gave them; a new tokenizer then). A view whose known words, word lists, settings,
 arguments, frequency lists or engine aren't the plan's (`order_free_parts`) answers nothing as exact ("stale"): the next
@@ -38,6 +44,7 @@ import threading
 from collections import OrderedDict
 
 IDLE_SECONDS = 120              # Sonic (E2.2-2): "could even be after 1-2 minutes"
+WARM_CAP_S = 3600.0             # HIER-P1: the longest a request may keep it (a client's mistake never holds it for ever)
 KEEP = 64                       # answers (and arrivals read) kept, newest last
 # The run signature's parts a view must share with its plan for an answer to be exact (`plan_rules.part_digests`; the
 # files are the arrivals' own business, the remembered band the band gate's).
@@ -89,6 +96,7 @@ class Worker:
         self.plan_stat = self.known_sig = self.inputs = None
         self.reads, self.answers = OrderedDict(), OrderedDict()
         self.counts = {"views": 0, "reads": 0, "estimates": 0}
+        self._pitch = None                          # the journey's readings, made at the first ▶ (`study`)
 
     # --- the view ------------------------------------------------------------------------------------------------ #
     def _read_settings(self):
@@ -243,15 +251,25 @@ class Worker:
         if signature is not None and analyzer.read_run_stamp(analyzer.RESULTS_DIR) != signature \
                 and locks.in_use("results"):
             return None
-        out = {}
+        from app import journey_render
+        out, said, sources = _Listed(), {}, {}
         try:
             with open(os.path.join(analyzer.RESULTS_DIR, "priority_learning_list.csv"), encoding="utf-8-sig",
                       newline="") as f:
                 for row in list_reader(f):
-                    out.setdefault((row.get("Word", ""), row.get("Reading", "")), len(out))
+                    key = (row.get("Word", ""), row.get("Reading", ""))
+                    if key in out:
+                        continue
+                    out[key] = len(out)
+                    # (FRICTION-UKAI) ▶'s page shows each word's sentences from this Generate too: kept in the same one
+                    # read, its sources' names shared (`study_rows`)
+                    lines = journey_render.sentences_of(row, 0)
+                    if lines:
+                        said[key] = tuple((text, sources.setdefault(rel, rel)) for text, rel in lines)
         except (OSError, ValueError, csv.Error) as e:   # unreadable or damaged: the pick ranks by nothing listed
             print(f"arrivals worker: the list couldn't be read: {e}", file=sys.stderr)
-            out = {}
+            out, said = _Listed(), {}
+        out.said = said
         return out
 
     def _list_of(self, warm):
@@ -329,7 +347,7 @@ class Worker:
             total, baseline = rec["prog"][0], rec["prog"][1]
             out = {"words": [], "n_new_top": None, "n_new_after_show": None, "after": None,
                    "known_pct": round(baseline / total * 100, 2) if total else None, "known": baseline,
-                   "counted": total, "exact": False, "moved": [], "reason": "no-plan", "record": None, "pick": None}
+                   "counted": total, "ks": rec.get("ks"), "exact": False, "moved": [], "reason": "no-plan", "record": None, "pick": None}
         else:
             out = arrivals.estimate(warm["view"], warm["gates"], warm["order"], rec, self._rel(path), placed)
             out["pick"] = picked
@@ -342,20 +360,173 @@ class Worker:
             self.answers.popitem(last=False)
         return dict(out, cached=False)
 
+    def study(self, request):
+        """鵜 Ukai's ▶ *Study this now* (UKAI-SCORE §8): the journey page's data for one title, as if it were first in
+        NOW — `journey_render.build` over this file's estimate (its new words, the same as the score's) with, for each
+        word, the line its card would be cut from (the pick's: the i+1 line first) and its next lines here. Read from
+        the answers kept (the score asked this file already: nothing is worked out again) and the page's own tables;
+        **writes nothing** — the door's thread writes the page. `scope`: the head's `scope` (SHAPE 1.4) the request
+        names ({"kind": "study", "site", "video", "title", "url", "in_library", "item"}). -> {"elements": the page's
+        data elements as text (`journey_render.elements`), "words", "n_new_top", "known_pct", "known", "counted", "ks"}
+        or {"reason": "no-plan"} (no Generate yet) / {"reason": "none"} (no new word)."""
+        from app import cues, journey_render, settings_manager
+        path = request["path"]
+        est = self.estimate({"path": path, "placed": []})
+        if est.get("reason") == "no-plan":
+            return {"reason": "no-plan"}
+        if not est.get("words"):
+            return {"reason": "none"}
+        warm = self.current()
+        _key, (rec, picked) = self._read(path, warm)
+        view = warm["view"]
+        if str(path).lower().endswith(cues.SUBTITLES):
+            lines = cues.read(path, self.language)
+        else:                                       # a downloader's transcript: its sidecar's timed lines
+            lines = cues._transcript(path, self.language)[0]
+            if picked is None and lines and warm["order"]:
+                try:
+                    picked = arrivals_pick(view, lines, self._list_of(warm), self.send_grammar)
+                except Exception as e:              # the page still shows the words, with their first lines
+                    print(f"arrivals worker: no pick for {os.path.basename(path)}: {e}", file=sys.stderr)
+        facts = study_facts(request.get("facts"))
+        title = request.get("title") or os.path.basename(path)
+        listed = self._list_of(warm)
+        rows = study_rows(est, rec, view, picked, lines, title,
+                          facts.items[facts.order[0]]["rel_path"].replace("\\", "/") if facts else None,
+                          said=getattr(listed, "said", None))
+        priority = sorted(({"Word": r["Word"], "Reading": r["Reading"]} for r in rows),
+                          key=lambda r: listed.get((r["Word"], r["Reading"]), len(listed)))
+        try:
+            settings = settings_manager.load_settings()
+        except Exception:
+            settings = {}
+        if self._pitch is None:
+            self._pitch = journey_render.Pitch(self.language)
+        out = journey_render.build(self.language, rows, [{"File": title, "Path": rows[0]["Source Path"]}], priority,
+                                   facts=facts, settings=settings, pitch=self._pitch)
+        scope = dict(request.get("scope") or {}, kind="study", words=len(rows), new=est.get("n_new_top"),
+                     pct=est.get("known_pct"), known=est.get("known"), counted=est.get("counted"), ks=est.get("ks"),
+                     exact=bool(est.get("exact")),
+                     times={f'{r["Word"]}\t{r["Reading"]}': r.pop("_times") for r in rows})
+        out.head["scope"] = scope
+        out.head["minor"] = journey_render.SHAPE_SCOPE
+        return {"elements": "".join(journey_render.elements(out)), "words": len(rows),
+                **{k: est.get(k) for k in ("n_new_top", "known_pct", "known", "counted", "ks")}}
+
     def answer(self, request):
         op = request.get("op")
         out = {"id": request.get("id"), "op": op}
         if op == "estimate":
             out["path"] = request.get("path")
             out.update(self.estimate(request))
+        elif op == "study":
+            out["path"] = request.get("path")
+            out.update(self.study(request))
         elif op == "reload":
             warm = self.current(force=True)
             out["plan"] = warm["signature"] is not None
         elif op == "stats":
             out.update(self.counts, memory=_memory(), plan=self.warm is not None and self.warm["signature"] is not None)
-        elif op != "quit":
+        elif op not in ("quit", "warm"):
             out["error"] = f"unknown op {op!r}"
         return out
+
+
+class _Listed(dict):
+    """{(Word, Reading): its place on the list} (`Worker._listed`), and `said`: {(Word, Reading): ((sentence, its
+    source), …)} — the list's own sentences of each word, as the journey shows them (`journey_render.sentences_of`)."""
+    said = None
+
+
+def arrivals_pick(view, lines, listed, send_grammar):
+    from app import arrivals
+    return arrivals.pick_cues(view, lines, listed, send_grammar)
+
+
+STUDY_LINES = 3                 # the lines a word shows on ▶'s page: the pick's, then its next ones in the title
+
+
+def study_facts(given):
+    """▶'s one library item's facts (`modules.ukai.study._item_facts`' JSON) as `journey_render.StoreFacts` with that
+    item alone, or None (a title outside the library, or facts unreadable): the page's episode is then the journey's
+    own — its id, so its stone presses and its pre-studied mark shows (the lead's ruling, 12-17)."""
+    from app import journey_render
+    try:
+        row = dict(given["item"])
+        item = row["id"]
+        if item is None or not row.get("rel_path"):
+            return None
+        work = given.get("work")
+        pre, seen = given.get("pre"), given.get("seen")
+        return journey_render.StoreFacts(
+            {item: row}, {work["id"]: work} if work else {}, [item], {item: given["cards"]} if given.get("cards") else {},
+            {item: tuple(pre)} if pre else {}, {}, "", None, None,
+            {item: (frozenset(map(tuple, seen[0])), frozenset(map(tuple, seen[1])))} if pre and seen else
+            ({} if pre and seen == [] else None))
+    except (KeyError, TypeError, ValueError, IndexError):
+        return None
+
+
+def study_rows(est, rec, view, picked, lines, title, source=None, said=None):
+    """▶'s rows, one per new word of the estimate (`est["words"]`, the score's), as the journey's list rows read:
+    `Word`, `Reading`, `Orth`, its uses here, `Src 1…` = the title, `Context 1` = the line its card would be cut from
+    (the pick's; a word the pick didn't offer — its line taken, too long — its first line met), `Context 2–3` its next
+    lines here; `_times`: each line's start, seconds (the page's ▶ watch-it-there: the head's `scope.times`,
+    "<Word>\t<Reading>" -> [s, …] in the `Context n` order). Lines are the title's cues
+    (`lines`), found by the word's spellings in this file (the record's `spc`) or its listed form. `source`: the
+    library item's path from the data folder (its episode's key on the page), else the title.
+
+    FRICTION-UKAI (Sonic 12-19: "the other sentences that we've already gotton from the generate … extremely fast"):
+    `said` — the last Generate's sentences of each word, as its list keeps them (`_Listed.said`, read with the list,
+    already spoiler-filtered by the run) — come after the line its card would be cut from, each with its own source
+    and no time here (not from this video); then this title's next lines. The page shows the journey's count of them
+    (`sentences_of`). One dict look per word: nothing read here."""
+    name = title
+    where = source or title
+    spc = rec.get("spc") or {}
+    index = getattr(view, "index", {}) or {}
+    offered = {(w.get("word"), w.get("reading")): w for w in (picked or {}).get("words") or ()}
+    texts = [(c.text, c.start / 1000.0) for c in lines] if lines else []
+    rows = []
+    for (word, reading), uses in zip(est["words"], est.get("uses") or [None] * len(est["words"])):
+        k = index.get((word, reading))
+        spellings = {word}
+        for table in spc.get(k) or () if k is not None else ():
+            spellings.update(s for s in table if s)
+        found = [(t, at) for t, at in texts if any(s in t for s in spellings)]
+        first = offered.get((word, reading))
+        chosen = []                             # (text, its start here or None, its source)
+        if first and first.get("line_text"):
+            chosen.append((first["line_text"], float(first.get("line_start") or 0), where))
+        elif found:
+            chosen.append((found[0][0], found[0][1], where))
+        for t, rel in (said or {}).get((word, reading)) or ():
+            if all(t != c[0] for c in chosen):
+                chosen.append((t, None, rel))
+        own = 0
+        for t, at in found:
+            if own >= STUDY_LINES - 1:
+                break
+            if all(t != c[0] for c in chosen):
+                chosen.append((t, at, where))
+                own += 1
+        row = {"Source File": name, "Source Path": where, "Word": word, "Reading": reading,
+               "Orth": (first or {}).get("orth") or word, "Occurrences (File)": uses or 0,
+               "Occurrences": uses or 0, "_times": [None if at is None else round(at, 1) for _t, at, _r in chosen]}
+        for n, (t, _at, rel) in enumerate(chosen, 1):
+            row[f"Context {n}"] = t
+            row[f"Src {n}"] = name if rel == where else rel
+        rows.append(row)
+    return rows
+
+
+def stay_after(request, idle_seconds):
+    """HIER-P1: how long the worker waits for its next request after `request` — its own idle minutes, or the
+    request's `"idle"` when longer (the client keeps it warm while 鵜 Ukai is in use); a bad value is never trusted."""
+    asked = request.get("idle")
+    if isinstance(asked, bool) or not isinstance(asked, (int, float)) or not asked == asked:
+        return idle_seconds                         # (a bool, a string, NaN: its own minutes)
+    return max(idle_seconds, float(min(asked, WARM_CAP_S)))    # (capped before float: a huge int never overflows)
 
 
 def main(argv=None, before_exit=None):
@@ -408,9 +579,10 @@ def _loop(argv):
         worker.current()                            # warm before the first request (cold start)
     except Exception as e:
         print(f"arrivals worker: the view couldn't be built yet: {e}", file=sys.stderr)
+    idle = ours.idle_seconds
     while True:
         try:
-            raw = lines.get(timeout=ours.idle_seconds)
+            raw = lines.get(timeout=idle)
         except queue.Empty:
             return 0                                # idle: memory back to the system
         if raw is None:
@@ -422,6 +594,7 @@ def _loop(argv):
         except (ValueError, UnicodeDecodeError) as e:
             send({"id": None, "error": f"bad request: {e}"})
             continue
+        idle = stay_after(request, ours.idle_seconds)
         try:
             answer = worker.answer(request)
         except Exception as e:                      # one arrival it can't read never ends the worker

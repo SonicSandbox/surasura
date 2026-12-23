@@ -181,13 +181,13 @@ def test_chinese_cards_wait_for_anki_miner_3_12_and_nothing_is_sent_to_an_older_
 
 
 def test_the_word_audio_row_shows_for_chinese_with_connect_on_only_and_is_off_by_default():
-    """Settings › Anki & mining: *Word audio from Google* (its one line names Google) — a Chinese learner's with
+    """Settings › Card look (S2; was Anki & mining): *Word audio from Google* (its one line names Google) — a Chinese learner's with
     Connect on; never Japanese's (its word audio is Anki Miner's own); off as shipped."""
     from app import settings_manager
     from app.qt import settings_catalog as catalog
     from app.qt import settings_strings
     row = catalog.ROW["connect_zh_word_audio"]
-    assert row.keys == ("connect_zh_word_audio",) and row.section == "anki"
+    assert row.keys == ("connect_zh_word_audio",) and row.section == "card"
     assert row.when({"connect_enabled": True}, "zh", set()) and not row.when({"connect_enabled": True}, "ja", set())
     assert not row.when({"connect_enabled": False}, "zh", set())
     assert "Google" in settings_strings.ROWS["connect_zh_word_audio"][1], "the one line says where the word goes"

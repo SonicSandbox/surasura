@@ -181,7 +181,9 @@ def test_the_score_module_imports_nothing_heavy_at_its_top():
         tree = ast.parse(f.read())
     top = {alias.name.split(".")[0] for node in tree.body if isinstance(node, ast.Import) for alias in node.names}
     top |= {node.module.split(".")[0] for node in tree.body if isinstance(node, ast.ImportFrom)}
-    assert top <= {"os", "math", "collections"}, top
+    # threading + logging (RR-FIX NUMPY-ONCE: numpy's one-thread door, its lock made once at import, and its failure
+    # told once): the standard library's own, already loaded in every Surasura process — never heavy
+    assert top <= {"os", "math", "collections", "threading", "logging"}, top
 
 
 # --- every term alone -------------------------------------------------------------------------------------------------- #

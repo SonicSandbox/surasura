@@ -134,7 +134,7 @@ def test_first_only_reads_each_links_own_video_or_its_playlists_first_and_turns_
                            lang="Japanese", log=log.append, first_only=True)
     # Mado-Q: a video's link in a playlist is read as its list (its place known), once, when the list holds it
     assert probed == [(VIDEO, True), (IN_LIST, False), (PLAYLIST, True)], "a video's own link: one read each"
-    assert "  ! not a YouTube or bilibili.tv link: https://example.com/video/1" in log and summary["errors"] == 1
+    assert "  ! not a YouTube or bilibili link: https://example.com/video/1" in log and summary["errors"] == 1
     got = sorted(u for urls, _t in buckets for u in urls)
     assert got == sorted([VIDEO] + ["https://www.youtube.com/watch?v=podcast0001"] * 2)   # one video each (X)
     assert not any("(playlist)" in t for _u, t in buckets), "no playlist folder: each is one video"
@@ -165,9 +165,10 @@ def test_first_video_of_an_empty_playlist_is_none():
 @pytest.mark.parametrize("message, plain", [
     ("ERROR: [youtube] x: Unable to download webpage: <urlopen error [Errno 11001] getaddrinfo failed>",
      "YouTube couldn't be reached: check your internet connection"),
-    ("ERROR: [youtube] x: HTTP Error 429: Too Many Requests", core.RATE_LIMITED),
+    # (HOLD-WHY) a 429 is one request turned away: that video's own wait, never every download's hold
+    ("ERROR: [youtube] x: HTTP Error 429: Too Many Requests", core.VIDEO_BUSY),
     # (A8B-6) yt-dlp's 429 comes inside "Unable to download webpage": a refusal, never "offline"
-    ("ERROR: [youtube] x: Unable to download webpage: HTTP Error 429: Too Many Requests", core.RATE_LIMITED),
+    ("ERROR: [youtube] x: Unable to download webpage: HTTP Error 429: Too Many Requests", core.VIDEO_BUSY),
     (BOT, core.RATE_LIMITED),
     ("ERROR: [youtube] x: Private video. Sign in if you've been granted access", "the video is private or no longer there"),
     ("ERROR: Unsupported URL: https://example.com/", "that isn't a YouTube or bilibili.tv link"),
@@ -181,7 +182,7 @@ def test_plain_reason(message, plain):
 def test_is_supported():
     assert core.is_supported(VIDEO) and core.is_supported(IN_LIST) and core.is_supported("https://youtu.be/lecture0001")
     assert core.is_supported("https://www.bilibili.tv/en/video/2009506988")
-    assert not core.is_supported("https://www.bilibili.com/video/BV1xx411c7mD")
+    assert core.is_supported("https://www.bilibili.com/video/BV1xx411c7mD")      # (BILIBILI) read signed in
     assert not core.is_supported("https://example.com/watch?v=lecture0001") and not core.is_supported("")
 
 

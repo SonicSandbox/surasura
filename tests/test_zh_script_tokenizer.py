@@ -221,7 +221,9 @@ def test_indexer_builds_the_same_tokenizer_a_run_does(zh_library):
 
     with patch.object(analyzer, "ChineseTokenizer", side_effect=spy):
         _run_indexer(zh_library)
-    assert built and all(k == {"reinforce_segmentation": True, "script": "t"} for k in built), built
+    # The token store's own tokenizer records the library's runs instead of joining them (library=False, NAMES-ZH-1).
+    assert built and all(dict(k, library=False) == {"reinforce_segmentation": True, "script": "t", "library": False}
+                         for k in built), built
 
     store = ti.open_store("zh")
     try:

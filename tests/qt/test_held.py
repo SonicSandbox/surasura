@@ -125,8 +125,11 @@ def test_the_window_starts_its_watcher_with_its_first_frames_duties(opened, monk
     win.start_duties()
     assert win.held.on
     assert wait_until(lambda: any(t.name == "held" for t in threading.enumerate()), 2)
+    # The window's own bar poll beats too (every POLL_MS, on this thread): one may land inside the wait above on a slow
+    # runner. So the test counts the beat it makes itself, read with no event loop between (TOOLS-SWEEP, FLAKES.md).
+    before = win.held.beats
     win._poll_status()
-    assert win.held.beats == 1
+    assert win.held.beats == before + 1
 
 
 class _Clock:

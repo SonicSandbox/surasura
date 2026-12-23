@@ -296,3 +296,52 @@ def test_a_numbers_load_ending_before_the_reader_look_ends_leaves_the_collector_
     assert seen["on_after_load"] is False, "still paused for the reader's build after the numbers' load ended"
     assert seen["runs"] == 0, f"{seen['runs']} collections in the rest of the reader's build"
     assert _wait(gc.isenabled, 5), "on again once both are done"
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_paused_read_pays_one_full_collection_at_its_end_and_freezes_nothing(monkeypatch, language):
+    """`run_paused` (Stats' JLPT section, STATS-LAG): the full collections a read of real word lists set off walked
+    every object it was about to let go of, or fell in the learner's next press. None runs while it reads; one, at its
+    end, once those are gone; the collector on again even when the read fails; nothing frozen, so nothing is kept that
+    a later read lets go of. While another build holds the pause, that build is never walked here."""
+    monkeypatch.setattr(library_reader, "_PAUSES", [0])
+    runs, ended, threshold, frozen = [], [], gc.get_threshold(), gc.get_freeze_count()
+
+    def cb(phase, info):
+        if phase == "start":
+            runs.append((info["generation"], bool(ended)))
+
+    def read(fail=False):
+        kept = [list(word) for word in _real_words(language)]
+        ended.append(True)
+        if fail:
+            raise OSError("the file is held open")
+        return kept
+    assert gc.isenabled()
+    gc.set_threshold(50, 1, 1)
+    gc.callbacks.append(cb)
+    try:
+        def counted(*args):
+            del runs[:], ended[:]                           # (what ran before the pause is not the read's)
+            return read(*args)
+        kept = library_reader.run_paused(counted)
+        first = list(runs)
+        with pytest.raises(OSError):
+            library_reader.run_paused(counted, True)
+        failed = list(runs)
+        assert gc.isenabled() and library_reader._PAUSES == [0]
+        assert library_reader.pause_gc()                    # another build under way
+        library_reader.run_paused(counted)
+        beside = list(runs)
+        assert not gc.isenabled(), "still that build's pause"
+        library_reader.resume_gc()
+    finally:
+        gc.callbacks.remove(cb)
+        gc.set_threshold(*threshold)
+        if not gc.isenabled():
+            gc.enable()
+    assert len(kept) > 100
+    for seen in (first, failed):
+        assert seen and seen[0] == (2, True), f"the first collection is the full one, after the read: {seen[:3]}"
+    assert beside == [], "another build's objects are its own to walk"
+    assert gc.get_freeze_count() == frozen

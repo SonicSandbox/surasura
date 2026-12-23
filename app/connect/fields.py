@@ -22,20 +22,31 @@ from collections import namedtuple
 # type is the audio card — the sentence card's mark a mine with no sound makes instead (`runfile.config`'s `quiet`),
 # or "" when the note type has none; None: any other card type, every mine keeps it. `sound_mark` (AUDIO-FILL): the
 # audio card's own mark field beside it (Card sound turns a card's type to follow its sound: decision 4), else None.
+# `default_marks` (CARD-BUILD): the profile holds no card type — the (audio card's, sentence card's) mark fields its
+# mark map names, for Surasura's default (`DEFAULT_CARD`), else None; `card_type`: the type this run makes of
+# Surasura's own — `DEFAULT_CARD` once Anki's note type is known to hold its mark (`with_note_fields`), else None (the
+# profile's own).
 Mapping = namedtuple("Mapping", "deck note_type fields word sentence source frequency_sort own_deck quiet_mark "
-                     "sound_mark", defaults=(None, None, None))
+                     "sound_mark default_marks card_type", defaults=(None, None, None, None, None))
 
 # BOOK-CARD (3.0.19; the lead's lean (a), PROVISIONAL until Sonic's § 96 — (b), the plain word card, would be ""): a
 # card mined from a book or a text with no audiobook lined up has no sentence audio, so under the learner's audio card
 # that mine alone makes the sentence card. Anki Miner's card-type ids (its `config.card_type`); the learner's setting
 # is never changed (the run's `config` is for that run only)
 AUDIO_CARD, SENTENCE_CARD = "audio", "sentence"
+# CARD-BUILD (Sonic 12-19, CARD-PICK 2: Audio by default, yielding to Anki Miner's setting): where the profile holds no
+# card type — "" is Anki Miner's own start (3.14.0 `config.py` `card_type: … = ""`, the setup wizard keeps it,
+# `pages.py`) and its *None (disabled)* item alike — a Connect run makes the audio card, in that run's `config` alone
+# (`runfile.config`): the profile is never written, so any type it holds (audio, sentence, Word + Sentence, Click)
+# always wins. Only where Anki's note type holds the audio card's mark field: Anki Miner refuses a run whose mark
+# field is missing. Settings › Card lights it for such a profile (`anki_miner_setup.shown_type`).
+DEFAULT_CARD = AUDIO_CARD
 
 
 # Where each of these is set right: Surasura's own *Finish its setup* (A4M1-2b), never Anki Miner's window — offered
 # only with an Anki Miner whose settings-import (Z-3) sets it (A5F3: `pointer`), else Surasura's update
-FINISH = "Surasura sets it: Settings → Anki & mining → Finish its setup…"
-UPDATE = "Update Anki Miner from Surasura (Settings → Anki & mining): then Surasura sets it for you."
+FINISH = "Surasura sets it: Settings → Tools → Finish its setup…"
+UPDATE = "Update Anki Miner from Surasura (Settings → Tools): then Surasura sets it for you."
 UNREAD = ("Check again in a moment; if it keeps happening, update Anki Miner from Surasura (Settings → Anki & "
           "mining).")
 
@@ -80,7 +91,22 @@ def from_export(export, language="ja", do=FINISH):
         raise NeedsYou("Anki Miner doesn't say which field holds the word. " + do)
     return Mapping(deck, note_type, fields, fields["word"], fields.get("sentence"), fields.get("source"),
                    fields.get("frequency_sort"), quiet_mark=_quiet_mark(settings, fields),
-                   sound_mark=_sound_mark(settings, fields))
+                   sound_mark=_sound_mark(settings, fields), default_marks=_default_marks(settings, fields))
+
+
+def _default_marks(settings, mapped):
+    """CARD-BUILD: `Mapping.default_marks` from the export's `settings` — while the profile holds no card type, the
+    audio card's mark field and the sentence card's ("" for none) as its mark map names them; None for a profile with
+    a type of its own (it wins), no map, no audio card's mark, or a mark a mapped field fills (written twice: refused)."""
+    if str(settings.get("card_type") or ""):
+        return None
+    marks = settings.get("card_type_marker_fields")
+    if not isinstance(marks, dict):
+        return None
+    audio, sentence = marks.get(AUDIO_CARD), marks.get(SENTENCE_CARD)
+    if not isinstance(audio, str) or not audio.strip() or audio in mapped.values():
+        return None
+    return audio, sentence if isinstance(sentence, str) else ""
 
 
 def _quiet_mark(settings, mapped):
@@ -115,7 +141,15 @@ def marks(mapping):
 def with_note_fields(mapping, model_fields):
     """BOOK-CARD: `mapping` with its sentence card's mark none ("") when Anki's note type (`model_fields`) has no field
     for it — Anki Miner refuses a run whose card type's mark the note type lacks (its preflight asks for the field);
-    `model_fields` None (not read): `mapping` as it is."""
+    `model_fields` None (not read): `mapping` as it is. CARD-BUILD: a profile with no card type makes the audio card
+    (`DEFAULT_CARD`, `card_type`) only here, once the note type is known to hold the audio card's mark field — its
+    sentence and sound marks then as under a profile on the audio card; never on a note type not read."""
+    default = getattr(mapping, "default_marks", None)
+    if default and model_fields is not None and default[0] in model_fields:
+        audio, sentence = default
+        as_audio = {"card_type": AUDIO_CARD, "card_type_marker_fields": {AUDIO_CARD: audio, SENTENCE_CARD: sentence}}
+        mapping = mapping._replace(card_type=DEFAULT_CARD, quiet_mark=_quiet_mark(as_audio, mapping.fields),
+                                   sound_mark=_sound_mark(as_audio, mapping.fields))
     if mapping.quiet_mark and model_fields is not None and mapping.quiet_mark not in model_fields:
         mapping = mapping._replace(quiet_mark="")
     if getattr(mapping, "sound_mark", None) and model_fields is not None and mapping.sound_mark not in model_fields:

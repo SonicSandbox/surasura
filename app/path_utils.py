@@ -85,7 +85,16 @@ def data_name():
 
 def _local_base():
     """The per-user LOCAL base folder (never roams, never redirected to a network share), one for every system:
-    Windows %LOCALAPPDATA%, macOS ~/Library/Application Support, Linux $XDG_DATA_HOME (else ~/.local/share)."""
+    Windows %LOCALAPPDATA%, macOS ~/Library/Application Support, Linux $XDG_DATA_HOME (else ~/.local/share). A lane
+    copy's run on the real profile raises here (`real_profile_refusal`)."""
+    if _LANE_COPY:                  # a frozen program or a checkout without the mark: this one bool
+        _refuse_here()
+    return _local_base_unchecked()
+
+
+def _local_base_unchecked():
+    """`_local_base` without the lane-copy refusal: for the test harness alone, which names the true roots (to watch
+    them, never to open them) before it moves the bases."""
     if sys.platform == "win32":
         return os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
     if sys.platform == "darwin":
@@ -95,7 +104,15 @@ def _local_base():
 
 def _roaming_base():
     """The per-user base folder that survives updates and reinstalls (and roams on Windows): %APPDATA%, else
-    $XDG_DATA_HOME (else ~/.local/share) — 2.x's rule, macOS included."""
+    $XDG_DATA_HOME (else ~/.local/share) — 2.x's rule, macOS included. A lane copy's run on the real profile raises
+    here (`real_profile_refusal`)."""
+    if _LANE_COPY:                  # a frozen program or a checkout without the mark: this one bool
+        _refuse_here()
+    return _roaming_base_unchecked()
+
+
+def _roaming_base_unchecked():
+    """`_roaming_base` without the lane-copy refusal: for the test harness alone (`_local_base_unchecked`)."""
     if sys.platform == "win32":
         return os.environ.get("APPDATA") or os.path.expanduser("~")
     return os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
@@ -110,6 +127,75 @@ def _absolute(value):
     if not isinstance(value, str) or not value.strip() or not os.path.isabs(value.strip()):
         return None
     return os.path.normpath(value.strip())
+
+
+# --- A lane copy never runs on the real profile (TOOLS-1205) ------------------------------------------------------ #
+# A development copy made by the developer's copy tools carries LANE_COPY_MARK in its .git folder. Started from source
+# there with this user's own per-user bases, a run (a drill, app_entry.py, surasura-cli, a screenshot run) is refused:
+# at its start (`refuse_real_profile`), and, run by hand (outside with-lock.sh), wherever it would reach the real
+# Houseki folders (`_local_base` / `_roaming_base`), before anything there is opened (2026-12-08: a drill run beside
+# the real profile). Never a frozen program, a checkout without the mark, or a pytest run (the test harness moves the
+# bases and guards the real roots).
+LANE_COPY_MARK = "surasura-lane-copy"
+_LANE_COPY = not is_frozen() and os.path.isfile(
+    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".git", LANE_COPY_MARK))
+_BASE_NAMES = ("APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME", "USERPROFILE", "HOME", "HOMEDRIVE", "HOMEPATH")  # ~ too
+_REAL_PROFILE = {}      # the bases' values (_BASE_NAMES) -> whether they name this user's own: read once per value set
+
+
+def names_the_real_profile(environ=None):
+    """True when a base is unset, empty or this user's own (the Houseki roots are then the real ones): Windows
+    %APPDATA% / %LOCALAPPDATA% against ~\\AppData\\Roaming / ~\\AppData\\Local, elsewhere XDG_DATA_HOME against
+    ~/.local/share. `environ`: os.environ when None."""
+    environ = os.environ if environ is None else environ
+    home = os.path.expanduser("~")
+    if sys.platform == "win32":
+        pairs = (("APPDATA", ("AppData", "Roaming")), ("LOCALAPPDATA", ("AppData", "Local")))
+    else:
+        pairs = (("XDG_DATA_HOME", (".local", "share")),)
+    for name, parts in pairs:
+        value = environ.get(name)
+        if not value or _same_folder(value, os.path.join(home, *parts)):
+            return True
+    return False
+
+
+def real_profile_refusal(environ=None):
+    """The text a source run in a lane copy is refused with when its per-user bases are this user's own, else None.
+    `environ`: os.environ when None."""
+    environ = os.environ if environ is None else environ
+    if not _LANE_COPY or "PYTEST_CURRENT_TEST" in environ:
+        return None
+    key = tuple(environ.get(name) for name in _BASE_NAMES)
+    real = _REAL_PROFILE.get(key)
+    if real is None:
+        real = _REAL_PROFILE[key] = names_the_real_profile(environ)
+    if not real:
+        return None
+    return ("refused: Surasura started from source in a lane copy with the real %APPDATA% / %LOCALAPPDATA%, where "
+            "it would open the real Houseki folders. Point APPDATA, LOCALAPPDATA and XDG_DATA_HOME at a throwaway "
+            "folder first (`source` the mutants env.sh, the amn one; a drill's runner gives the drill its own).")
+
+
+def refuse_real_profile():
+    """Stop the run here, its text on stderr and exit 4, when `real_profile_refusal` names one: the start of
+    app_entry.py, surasura-cli and every live drill."""
+    text = real_profile_refusal()
+    if text:
+        print(text, file=sys.stderr, flush=True)
+        sys.exit(4)
+
+
+def _refuse_here():
+    """Raise when `real_profile_refusal` names one: nothing under the real per-user bases is named, so none opened.
+    Its callers ask only in a lane copy (`_LANE_COPY`). Not inside a with-lock.sh ticket (GITBASH set for its command):
+    the lock tool's scripts read the real roots on purpose, read only (the parsing scorecard's installed パターン
+    databases); the program, surasura-cli and every drill still stop at their start (`refuse_real_profile`)."""
+    if os.environ.get("GITBASH"):
+        return
+    text = real_profile_refusal()
+    if text:
+        raise RuntimeError(text)
 
 
 def _read_library_note(path, program):
@@ -517,8 +603,9 @@ _YOUTUBE_ID_RE = re.compile(r"\[([A-Za-z0-9_-]{11})\][\s_()\-.\d]*$")
 
 # bilibili.tv transcripts end "[bilibili-<episode id>]", same trailing-noise allowance. The ids are
 # bare digits, and a bare bracketed number is far too common to trust ("[20240101]", fansub CRCs),
-# hence the explicit prefix the downloader writes.
-_BILIBILI_ID_RE = re.compile(r"\[bilibili-(\d+)\][\s_()\-.\d]*$")
+# hence the explicit prefix the downloader writes. bilibili.com's (BILIBILI, 3.0.27): its video's BV id, "BV" and ten
+# letters or digits, "_p<N>" for a part of a multi-part video; a bangumi episode's is digits, as bilibili.tv's.
+_BILIBILI_ID_RE = re.compile(r"\[bilibili-(\d+|BV[0-9A-Za-z]{10}(?:_p\d+)?)\][\s_()\-.\d]*$")
 
 # Netflix's and Disney+'s subtitles 鵜 Ukai sent (`modules/ukai/subtitles.py`, #474 by mattias) end "[netflix-<id>]" /
 # "[disneyplus-<id>]" the same way: the site's name first, never a bare id.
@@ -706,31 +793,47 @@ TRASH_DAYS = 30                 # a file in a data folder's .trash is purged thi
                                 # its move: `restart_trash_clock`); the Removed list counts the days left by it
 
 
-def cleanup_trash_async(trash_path):
-    """Prunes files in the given trash directory that are older than 30 days asynchronously."""
+def cleanup_trash_async(trash_path, keep_prefix=None):
+    """Prunes files in the given trash directory that are older than 30 days asynchronously. `keep_prefix`: a folder
+    directly inside it whose name starts with it is never pruned (SWAP-KEEP: Swap's backups kept for good)."""
     def run_cleanup():
         try:
-            if not os.path.exists(trash_path):
-                return
-            now = time.time()
-            cutoff = now - (TRASH_DAYS * 24 * 60 * 60)
-            for root, dirs, files in os.walk(trash_path, topdown=False):
-                for name in files:
-                    filepath = os.path.join(root, name)
-                    try:
-                        if os.path.getmtime(filepath) < cutoff:
-                            os.remove(filepath)
-                    except: pass
-                for name in dirs:
-                    dirpath = os.path.join(root, name)
-                    try:
-                        if not os.listdir(dirpath):
-                            os.rmdir(dirpath)
-                    except: pass
+            cleanup_trash(trash_path, keep_prefix)
         except Exception as e:
             print(f"Trash cleanup error: {e}")
 
     threading.Thread(target=run_cleanup, daemon=True).start()
+
+
+def cleanup_trash(trash_path, keep_prefix=None):
+    """`cleanup_trash_async`'s prune, on the caller's thread."""
+    try:
+        if not os.path.exists(trash_path):
+            return
+        now = time.time()
+        cutoff = now - (TRASH_DAYS * 24 * 60 * 60)
+
+        def kept(path):     # a path inside a top folder named `keep_prefix…` (or that folder itself)
+            top = os.path.relpath(path, trash_path).split(os.sep)[0]
+            return bool(keep_prefix) and top not in (".", "..") and top.startswith(keep_prefix)
+
+        for root, dirs, files in os.walk(trash_path, topdown=False):
+            if kept(root):
+                continue
+            for name in files:
+                filepath = os.path.join(root, name)
+                try:
+                    if os.path.getmtime(filepath) < cutoff:
+                        os.remove(filepath)
+                except: pass
+            for name in dirs:
+                dirpath = os.path.join(root, name)
+                try:
+                    if not kept(dirpath) and not os.listdir(dirpath):
+                        os.rmdir(dirpath)
+                except: pass
+    except Exception as e:
+        print(f"Trash cleanup error: {e}")
 
 
 def restart_trash_clock(path):
@@ -751,7 +854,7 @@ def restart_trash_clock(path):
             pass
 
 
-def backup_to_trash(path, move=False):
+def backup_to_trash(path, move=False, into=None):
     """Keep a dated copy of a user-data file in the `.trash` folder beside it, before it is replaced.
 
     `KnownWord.json` -> `.trash/KnownWord.<YYYYmmdd-HHMMSS>.json` (`-1`, `-2`, ... if that name is
@@ -765,14 +868,18 @@ def backup_to_trash(path, move=False):
     A copy is whole or absent: it is written under a short `.part` name of this writer's own, flushed to
     disk and checked, and only then renamed to its dated name. Written in place, a copy cut off part way
     (the store's helper ended by Stop and quit, a crash, a power cut) left a short file that looked like a
-    good backup; now it can leave only a `.part`, which nothing reads."""
+    good backup; now it can leave only a `.part`, which nothing reads.
+
+    `into` (YT3): the folder whose `.trash` keeps it, when that isn't the file's own (a heard video's machine
+    transcript waits in the local data folder; its copy sits beside the transcript that replaced it). With `move`, the
+    file is copied, checked and only then removed — the two folders may be on two drives, where a rename can't go."""
     if not os.path.isfile(path):
         return None
-    trash = os.path.join(os.path.dirname(path), ".trash")
+    trash = os.path.join(into if into is not None else os.path.dirname(path), ".trash")
     os.makedirs(trash, exist_ok=True)
     stem, ext = os.path.splitext(os.path.basename(path))
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    if move:
+    if move and into is None:
         return _rename_dated(path, trash, stem, stamp, ext)
     import tempfile
     fd, part = tempfile.mkstemp(prefix=".", suffix=".part", dir=trash)
@@ -784,13 +891,16 @@ def backup_to_trash(path, move=False):
         with open(path, "rb") as a, open(part, "rb") as b:
             if a.read() != b.read():
                 raise OSError("the backup copy did not match the original")
-        return _rename_dated(part, trash, stem, stamp, ext)
+        kept = _rename_dated(part, trash, stem, stamp, ext)
     except BaseException:
         try:
             os.remove(part)
         except OSError:
             pass
         raise
+    if move:
+        os.remove(path)
+    return kept
 
 
 def _rename_dated(src, trash, stem, stamp, ext):
@@ -847,9 +957,18 @@ PARTS = (
     ("install", PROFILE_JOURNAL, "journal", STAYS, STAYS),
     ("install", PROFILE_JOURNAL + ".tmp", "journal", STAYS, STAYS),
     ("install", BACKUPS, "backups", STAYS, STAYS),
+    ("install", "ukai", "ukai_folder", STAYS, STAYS),           # UKAI-SETUP: the folder the browser loads Ukai from:
+    ("install", "ukai.json*", "ukai_folder", STAYS, STAYS),     # the program's own, with its record, its lock and
+    ("install", "ukai.lock", "ukai_folder", STAYS, STAYS),      # a swap's two names (`app/services/ukai_setup.py`)
+    ("install", "ukai.new", "ukai_folder", STAYS, STAYS),
+    ("install", "ukai.old*", "ukai_folder", STAYS, STAYS),
+    ("install", "piyo-plugin", "piyo_plugin", STAYS, STAYS),    # ADAPT-991: Piyo's plugin for Claude Code / Codex: the
+                                                                 # program's own (names its CLI; their marketplace reads it)
     ("install", "connect", "connect", MOVES, PART),              # Connect's ledger, whitelist, known signal, folder times
+    ("install", "indexing", "window_state", MOVES, STAYS),     # CLOSED-1: what was asked to be read (`indexer.owe`)
     ("install", "window_state.json", "window_state", MOVES, STAYS),
     ("install", "guide.json", "window_state", MOVES, STAYS),     # the feature guide's state: one of the window's files
+    ("install", "settings_route.json", "window_state", MOVES, STAYS),   # S4: the settings route's progress (settings_walk)
     ("install", "window_cache_*.json", "window_cache", MOVES, STAYS),
     ("install", "window_pending_*.json", "window_pending", MOVES, STAYS),
     ("install", "needs_seen_*.json", "needs_seen", MOVES, STAYS),
@@ -857,6 +976,7 @@ PARTS = (
     ("install", "journey", "journey_own_memo", MOVES, STAYS),   # JOURNEY-SPEED: the page's own-dictionary answers (own_dicts.Memo)
     ("install", "airing_*.json", "airing", MOVES, STAYS),        # AniList's answers, kept as covers are
     ("install", "card_chip_*.json*", "card_chip", MOVES, STAYS),  # Michi-CK2: the ✓'s studied words + last answers
+    ("install", "settings_examples_*.json", "window_cache", MOVES, STAYS),   # S6: Settings' example lines, kept until the next Generate
     ("install", "settings_import.json", "settings_import", MOVES, STAYS),
     ("install", "backlog_shows_*.json", "junban_backlog_shows", MOVES, STAYS),
     ("install", "anki-miner-install", "staging", MOVES, STAYS),
@@ -865,6 +985,9 @@ PARTS = (
     ("install", "irodori-queue-*.json", "ai_audio_queue", MOVES, STAYS),     # Iro-AA: the book cards waiting for AI audio
     ("install", "irodori-runs-*.json", "ai_audio_runs", MOVES, STAYS),       # ... each run's Undo (with Connect's ledger)
     ("install", "irodori-heard", "ai_audio_listen", STAYS, STAYS),   # Iro-P: one listen-back's clips for Anki Miner, removed after
+    ("install", "youtube", "youtube_hearing", MOVES, STAYS),     # Michi-YT3: machine-captioned videos waiting to be heard
+    ("install", "ukai", "ukai_scratch", STAYS, STAYS),           # UKAI-SCORE: Ukai's scored lines and ▶ pages, swept by age;
+                                                                 # FRICTION-UKAI: held.json, links kept through YouTube's wait
     ("roaming", "settings.json", "settings", MOVES, STAYS),      # installed: here; portable: in the library folder
     ("roaming", "telemetry_id.json", "telemetry_id", STAYS, STAYS),     # P7: one install counts once
     ("roaming", "telemetry_url.json", "telemetry_url", STAYS, STAYS),   # stays with the id
@@ -879,8 +1002,10 @@ PARTS = (
     ("roaming", "report_sent", "reports", MOVES, STAYS),         # the sent zips, kept 90 days
     ("roaming", "report_send.json", "report_send", MOVES, STAYS),    # the Discord name and sender code: as settings
     ("roaming", "youtube_rest_*.json", "youtube_rest", MOVES, STAYS),
+    ("roaming", "youtube_hearing_*.json*", "youtube_hearing", MOVES, STAYS),   # ... their queue, in order
     ("roaming", "youtube_hold.json*", "youtube_hold", STAYS, STAYS),    # Yt-B: YouTube's answer to this computer
     ("roaming", "ukai_keystore.json*", "ukai_pairing", STAYS, STAYS),   # UKAI-S1: 鵜 Ukai's pairing (its token)
+    ("roaming", "piyo_phone_keystore.json*", "piyo_phone_link", STAYS, STAYS),   # Piyo's phones: the link and its key
     ("local", "library.json", "library_note", STAYS, STAYS),     # P8: the installer's and the start gate's notes
     ("local", "installs.json", "installs_note", STAYS, STAYS),
     ("local", "installs.lock", "installs_note", STAYS, STAYS),
@@ -896,6 +1021,7 @@ PARTS = (
     ("local", "libraries", "libraries", STAYS, STAYS),           # every install's stores: only this one's move (below)
     ("index", "token_store_*", "token_store", MOVES, STAYS),
     ("index", "library_*", "libraries", STAYS, STAYS),           # the stores' test folder: only this install's move
+    ("index", "watch_time_*", "libraries", STAYS, STAYS),        # 鵜 Ukai's watch-time log beside them: as its store
     ("index", BACKUPS, "backups", STAYS, STAYS),
     ("library", "User Files", "user_files", MOVES, PART),        # known words, lists, the manifest, its own backups
     ("library", "data", "data", MOVES, PART),
@@ -920,9 +1046,11 @@ def profile_places():
 
 
 def _store_files():
-    """This install's library stores' file names (`library_store.library_db_path`, one per language)."""
+    """This install's library stores' file names (`library_store.library_db_path`, one per language), and 鵜 Ukai's
+    watch-time log beside each (`library_store.watch_log_path`): it goes where its store goes."""
     from app import library_store
-    return [os.path.basename(library_store.library_db_path(lang, get_data_path(lang))) for lang in ("ja", "zh")]
+    return [os.path.basename(where(lang, get_data_path(lang))) for lang in ("ja", "zh")
+            for where in (library_store.library_db_path, library_store.watch_log_path)]
 
 
 def _rule(place, name):

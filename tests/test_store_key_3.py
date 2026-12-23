@@ -110,7 +110,7 @@ def _moved(root, language):
 def test_a_generate_reads_no_store_settings_or_names_twice_for_the_journey_and_its_ignore_set(tmp_path, language):
     # why: the journey page's known words are the run's own (handed down: no store of its own, no key worked out
     # again), and the run's ignore set reads the names from the run's open store with the run's settings — no fresh
-    # connection, no settings.json read, the names list parsed once. Chinese has no names: no read, before as after;
+    # connection, no settings.json read, the names list parsed once (Chinese too since NAMES-ZH-1);
     # its journey opened a store too. KnownWord.json moved first, so the known-words read misses (the costly case).
     root = str(tmp_path / "root")
     case = f"rp2-{language}"
@@ -123,10 +123,10 @@ def test_a_generate_reads_no_store_settings_or_names_twice_for_the_journey_and_i
     assert got["journey_settings"] == 0 and got["journey_parses"] == 0, "the journey page: no key worked out again"
     assert got["names_opens"] == 0, "the ignore set: the run's open store, no fresh connection"
     assert got["names_settings"] == 0, "the ignore set: the run's one settings read (ONE-READ), none of its own"
-    assert got["names_parses"] == (1 if language == "ja" else 0), "the names list: parsed once"
+    assert got["names_parses"] == 1, "the names list: parsed once (Chinese too since NAMES-ZH-1)"
     # the arrivals view reads its ignore set's names through the store it is handed, too
     got = _counted(root, language, "arrivals")
-    assert (got["names_opens"], got["names_parses"]) == (0, 1 if language == "ja" else 0), "arrivals: its store"
+    assert (got["names_opens"], got["names_parses"]) == (0, 1), "arrivals: its store"
 
 
 def _store_with_names(tmp_path, words):
@@ -175,7 +175,6 @@ def test_a_held_store_is_read_for_the_names_parsed_once_while_its_text_is_the_sa
         store.set_meta("names_words", json.dumps(["ヒナ"], ensure_ascii=False))
         assert ti.ignored_names("ja", ON, store) == ["ヒナ"], "new names stored: read again"
         assert ti.ignored_names("ja", {"logic": {"ignore_names": False}}, store) == [], "the switch off: none"
-        assert ti.ignored_names("zh", ON, store) == [], "Chinese: none"
 
         monkeypatch.setattr(ti, "_read_meta", lambda language, key: ["ヒナ", "フレッシュ"] if key == "names_words" else None)
         broken = ti.Store.__new__(ti.Store)             # a store that can't be read (closed): the fresh read, as before
@@ -248,7 +247,7 @@ def test_connects_known_read_and_the_rarity_preview_read_the_names_through_their
         elsewhere.close()
         monkeypatch.setattr(ti, "store_path_for", lambda lang: str(tmp_path / "elsewhere.db"))
         count = _Opens(monkeypatch)
-        names = {"スドウ"} if language == "ja" else set()
+        names = {"スドウ"}     # each language reads its own store's names (Chinese since NAMES-ZH-1)
         assert sc.known_sets(language, store, settings)[2] & {"スドウ", "フレッシュ"} == names
         assert ti.preview_lists(store, language, os.path.dirname(path))["ignore_set"] & {"スドウ", "フレッシュ"} == names
         assert count.opens == 0, "the names through the held store"

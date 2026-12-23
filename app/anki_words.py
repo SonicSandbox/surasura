@@ -25,6 +25,11 @@ LAPSES_MOST = 10                        # lapses are read 1 to 9 apiece, then "1
 # `prop:d`, 0 to 1; an Anki before FSRS refuses the search and it counts as none) or SM-2's ease (`prop:ease`).
 HARD_D = (0.5, 0.6, 0.7, 0.8, 0.9)
 HARD_EASE = (2.2, 1.9, 1.6)
+# Today's new cards still waiting (`waiting_today`): read with cardsInfo only once a deck's new cards are this few,
+# else narrowed first by position (Anki's `prop:pos`), in POSITION_STEPS steps a request
+FEW_NEW = 300
+POSITION_STEPS = 16
+POSITION_MOST = 2 ** 31 - 1
 
 # Where a round's words come from in Anki (Sonic's list, 2026-11-14: the names PROVISIONAL — a rename is one key here;
 # every tool text, choice and message is made from this table): name -> `short`, the tools' words for it; `what`, the
@@ -35,10 +40,11 @@ SOURCES = {
                    "none": "No card in the learner's Anki decks is a leech or has been forgotten yet",
                    "rule": "These are words the learner keeps forgetting in Anki: use each one more than once, in "
                            "easy sentences, so it sticks."},
-    "today": {"short": "the words they learned today: new in Anki today, as Anki counts the day",
-              "what": "the cards the learner learned in Anki today",
-              "none": "The learner hasn't learned a new word in Anki today yet",
-              "rule": "These are words the learner met for the first time in Anki today: use each one more than once."},
+    "today": {"short": "the words learned today: Anki's new cards today, studied or waiting",
+              "what": "the learner's new cards of the day in Anki",
+              "none": "Anki has no new card for the learner today",
+              "rule": "These are the learner's new words of the day in Anki (studied_today: met there already, or "
+                      "still waiting there today): use each one more than once."},
     "known": {"short": "the cards they know well (mature in Anki)",
               "what": "the learner's well-known Anki cards",
               "none": "No card in the learner's Anki decks is mature yet (a 21-day interval)",
@@ -152,6 +158,83 @@ def read(url, decks):
     return Reading(notes, today_known, before)
 
 
+def _first_by_position(url, base, need):
+    """Card ids of `base`'s new cards, narrowed to the first `need` or more by position (Anki's `prop:pos<=n`), each
+    request a `multi` of POSITION_STEPS; at most FEW_NEW once narrowed as far as positions allow. Raises AnkiError
+    (a refused search too: an Anki without `prop:pos`)."""
+    lo, hi, ids = 0, POSITION_MOST, None
+    for _round in range(8):
+        points = sorted({lo + (hi - lo) * k // POSITION_STEPS for k in range(1, POSITION_STEPS + 1)})
+        replies = anki_connect.multi([{"action": "findCards", "params": {"query": f"{base} prop:pos<={p}"}}
+                                      for p in points], url)
+        found = []
+        for p, reply in zip(points, replies):
+            if not (isinstance(reply, dict) and reply.get("error") is None and isinstance(reply.get("result"), list)):
+                raise anki_connect.refusal("findCards", (reply.get("error") if isinstance(reply, dict) else None)
+                                           or "no answer")
+            found.append((p, anki_connect._int_ids(reply["result"])))
+        at = next((n for n, (_p, got) in enumerate(found) if len(got) >= need), len(found) - 1)
+        ids = found[at][1]
+        lo, hi = (found[at - 1][0] if at else lo), found[at][0]
+        if len(ids) <= FEW_NEW or hi - lo <= POSITION_STEPS:
+            break
+    return ids or []
+
+
+def waiting_today(url, decks, skip=()):
+    """The note ids of the new cards Anki still shows today, in its queue order (Piyo, 2026-12-15: "today" had only
+    the cards already studied — none at 0 of 12 done): per chosen deck (a deck inside another chosen one is read
+    with it), its New cards a day (`getDeckConfig`) less its cards first studied today (`introduced:1`), that many of
+    its new cards (not suspended or buried) by position, a note once (its siblings) and never one in `skip`. Reads
+    only (never `getDeckStats`: AnkiConnect makes a deck it doesn't find). None when this Anki can't say (a search
+    refused); AnkiError when it is closed or busy."""
+    chosen = anki_sync._clean_decks(decks)
+    have = set(anki_connect.deck_names(url))
+    chosen = [d for d in chosen if d in have and not any(d.startswith(o + "::") for o in chosen if o != d)]
+    out, taken = [], set(skip)
+    for deck in chosen:
+        config = anki_connect.invoke("getDeckConfig", url, deck=deck)
+        new = config.get("new") if isinstance(config, dict) else None
+        per_day = new.get("perDay") if isinstance(new, dict) else None
+        if not isinstance(per_day, int) or isinstance(per_day, bool) or per_day <= 0:
+            continue
+        term = f'deck:"{anki_connect.escape_query(deck)}"'
+        base = f"{term} is:new -is:suspended -is:buried"
+        replies = anki_connect.multi([{"action": "findCards", "params": {"query": f"{term} introduced:1"}},
+                                      {"action": "findCards", "params": {"query": base}}], url)
+        lists = []
+        for reply in replies:
+            if not (isinstance(reply, dict) and reply.get("error") is None and isinstance(reply.get("result"), list)):
+                refused = anki_connect.refusal("findCards", (reply.get("error") if isinstance(reply, dict) else None)
+                                               or "no answer")
+                if anki_connect.is_busy(refused):
+                    raise refused
+                return None
+            lists.append(anki_connect._int_ids(reply["result"]))
+        left = per_day - len(lists[0])
+        ids = lists[1]
+        if left <= 0 or not ids:
+            continue
+        if len(ids) > FEW_NEW:
+            try:
+                ids = _first_by_position(url, base, left * 2)       # two cards of a note: twice as many
+            except AnkiError as e:
+                if anki_connect.is_busy(e) or e.kind == "offline":
+                    raise
+                return None
+        cards = sorted(anki_connect.cards_info(url, ids), key=lambda c: (c.get("due", 0), c.get("ord", 0)))
+        for card in cards:
+            note_id = card.get("note")
+            if note_id in taken or not isinstance(note_id, int):
+                continue
+            taken.add(note_id)
+            out.append(note_id)
+            left -= 1
+            if left <= 0:
+                break
+    return out
+
+
 def ranked(reading, source):
     """The note ids `source` (SOURCES) practises, in its order: struggling — Anki's leeches first, then the most
     lapses, then the hardest, then the newest note; today — the notes learned today, the newest first; known —
@@ -195,7 +278,8 @@ def _scope(settings, language):
 def practise(language, source, limit, settings):
     """`source`'s words for a practice round, at most `limit`: [{"word", "note", "lapses", "leech"}], in its order
     (`ranked`); [] when the source has no card; None when the source is `today` and this Anki can't say (too old for
-    `introduced:`). `today` drops a word another note of which was studied before today (a word mined twice): those
+    `introduced:`). `today` is the day's new cards: those first studied today, then those Anki still shows today
+    (`waiting_today`), each with `studied_today`. `today` drops a word another note of which was studied before today (a word mined twice): those
     notes' words are read only when today has a word. Raises NoDecks, NoneStudied (no studied card in the decks at
     all), NoWords (cards, but no word in any) or AnkiError (Anki closed, busy, a search refused)."""
     if source not in SOURCES:
@@ -207,8 +291,13 @@ def practise(language, source, limit, settings):
     if source == "today" and not reading.today_known:
         return None
     note_ids = ranked(reading, source)
-    if source == "today":                   # every word of today's few notes, then those older notes say again
-        found = words(url, note_ids, fields, language, len(note_ids))
+    studied = set(note_ids)
+    if source == "today":                   # every word of today's few notes, then those still waiting today; then
+        found = words(url, note_ids, fields, language, len(note_ids))     # those older notes say again
+        waiting = waiting_today(url, decks, skip=set(note_ids) | set(reading.before))
+        if waiting:
+            have = {word for word, _note in found}
+            found += [(w, n) for w, n in words(url, waiting, fields, language, len(waiting)) if w not in have]
         if found and reading.before:
             older = {word for word, _note in words(url, sorted(reading.before), fields, language, len(reading.before),
                                                    chunk=250)}
@@ -222,8 +311,11 @@ def practise(language, source, limit, settings):
         raise NoWords("no word in the cards' word field")
     out = []
     for word, note_id in found:
-        standing = reading.notes[note_id]
-        out.append({"word": word, "note": note_id, "lapses": standing.lapses, "leech": standing.leech})
+        standing = reading.notes.get(note_id) or Standing(note_id)     # a card still waiting: never studied
+        row = {"word": word, "note": note_id, "lapses": standing.lapses, "leech": standing.leech}
+        if source == "today":
+            row["studied_today"] = note_id in studied
+        out.append(row)
     return out
 
 

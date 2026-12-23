@@ -10,11 +10,13 @@ from app import locks, plan_rules
 from app.path_utils import get_settings_path, read_text
 
 # *Length* (logic.context min_chars / preferred_max_chars, the length a learner likes best: the sentence choice's zone,
-# its spec § 4.6): its default's one home — every reader's fall-back asks `sentence_length_default()`. 14–25 once the
-# sentence table is on (plan_rules.SENTENCE_TABLE >= 1); 10–50 before, which a saved file may still hold unchosen
-# (`load_settings` reads it as today's; a learner's own pick carries `sentence_length_chosen`).
+# its spec § 4.6): its default's one home — every reader's fall-back asks `sentence_length_default()`. 14–30 (Medium,
+# the Settings revamp S7) once the sentence table is on (plan_rules.SENTENCE_TABLE >= 1); 10–50 before. A saved file
+# may still hold an earlier default unchosen (`OLD_SENTENCE_LENGTHS`: 10–50, and 14–25 until S7): `load_settings`
+# reads it as today's; a learner's own pick carries `sentence_length_chosen`.
 OLD_SENTENCE_LENGTH = (10, 50)
-SENTENCE_LENGTH = (14, 25)
+OLD_SENTENCE_LENGTHS = (OLD_SENTENCE_LENGTH, (14, 25))
+SENTENCE_LENGTH = (14, 30)
 SENTENCE_LENGTH_CHOSEN = "sentence_length_chosen"
 
 
@@ -33,14 +35,26 @@ DEFAULT_SETTINGS = {
     # language not named reads `strategy` above, which stays every language's default and the only value an older
     # build reads — "list" is never written there. Read through `picks()`. Never in a signature (the args carry it).
     "strategy_by_language": {},
+    # Retired (COVERAGE-SENT, 3.0.27): Coverage %'s old target, a share of the WORDS — never written by this build, kept
+    # for an older build (the only target it reads) and read once, by the move (`coverage_target`, analyzer's
+    # `coverage_move`)
     "target_coverage": 90,
-    # Coverage %'s target, one language's own (WHITELIST Q7: the choice is per language, so its number is too):
-    # {lang: 1-100}; a language not named reads `target_coverage` above (every language's until it has its own, and
-    # the only value an older build reads). Read through `coverage_target()`. Never in a signature (the args carry it).
     "target_coverage_by_language": {},
+    # Coverage %'s target since 3.0.27 (COVERAGE-SENT, Sonic 12-09): the share of SENTENCES with no new word, 1-100,
+    # one language's own ({lang: n}), else `sentence_target` (every language's until it has its own). Read through
+    # `sentence_target()`. Never in a signature (the args carry it).
+    "sentence_target": 80,
+    "sentence_target_by_language": {},
+    # State: each language's word target moved over ({lang: [words %, sentences %]}), written once by the move's run
+    # (analyzer's `save_coverage_move`): never moved again, and the window's one-time note
+    "coverage_moved": {},
     "split_length": 3000,
     # how an EPUB is cut into parts when it is added: "chapters" (its TOC's, else its heading lines') or "even"
     "split_books_by": "chapters",
+    # Which score each episode shows (Settings → Content, *Each episode's score*; COMPREHENSION-1, Sonic 12-04): "words"
+    # (Known words, the share of its words known) or "sentences" (Known sentences); the other is on the hover. Both are
+    # always counted: the window and the journey repaint, never a Generate or a redraw
+    "known_score": "words",
     # What ▶ opens a video or an EPUB with (Settings → Content, *Videos open in* / *Books open in*; Sonic 2026-11-05,
     # the mock's rows): "default" — the program Windows opens it with — or "program", the one chosen there
     # (`open_video_program` / `open_book_program`: its path, kept when "default" is picked again). YouTube always opens
@@ -50,10 +64,10 @@ DEFAULT_SETTINGS = {
     "open_video_program": "",
     "open_book": "default",
     "open_book_program": "",
-    # When you finish something (Settings → Content; the mock's *When something is finished*, N7): "ask" — the toast
-    # asks *Keep* or *Leave its new cards out of your order* (D14) — or always "keep", or always "out" (the toast then
-    # says so, its Undo takes both back). Read by `finish_cards()`. Never in a signature.
-    "finish_cards": "ask",
+    # When you finish something (Settings → Content; the mock's *When something is finished*, N7): "keep" — its cards
+    # stay, the toast's one button *⏸ Leave its cards out* (FRICTION-WINDOW L5, 54 b: *Ask each time* and *Keep*
+    # retired) — or "out" (the toast says so, its Undo takes both back). Read by `finish_cards()`. Never in a signature.
+    "finish_cards": "keep",
     "target_language": "ja",
     # Chinese only: read the whole library as "s" (Simplified) or "t" (Traditional); "asis" leaves
     # every file's script as written. Files are never converted on disk (app/zh_script.py).
@@ -68,6 +82,7 @@ DEFAULT_SETTINGS = {
     "add_graduated_words": True,
     "update_check_enabled": True,  # ask GitHub at start whether a new version is out (off: no request at all)
     "auto_update_enabled": True,   # one-click in-place updates for minor releases
+    "update_test_versions": False,  # 🧪 Test versions: pre-releases offered too (BETA-CHANNEL; read with the check on)
     "skipped_version": "",          # a version the user skipped — never offered again
     # Per-sentence source badge in the report: "off" | "icon" | "filename" | "full".
     # Presentation only — it never changes the analysis, just how each example sentence is labelled.
@@ -109,7 +124,7 @@ DEFAULT_SETTINGS = {
     # `source_display`, `logic.context.max_contexts`). Unused until the cut-over (J-CUT). Look settings, applied in the
     # page — never in a signature (analyzer._NON_ANALYSIS_SETTINGS): *Pitch and tones* "shown" · "hidden" (until F);
     # *Word size* / *Sentence size* "s" · "m" · "l"; *Keys* "qwerty" · "dvorak" · the learner's own {action: key};
-    # *Where you'll first meet it* (the sentence you first meet the word in, its own marked line) shown or not. A data
+    # *Where you'll first meet it* (the sentence you first meet the word in, its own line) shown or not. A data
     # setting, the render's (never a run's): *Meanings* "en" (JMdict / CC-CEDICT) · "yours_en" (yours, then English) · "yours"
     # (J-CUT puts it in the render signature with the render that reads it); no default here (None: not chosen), so
     # `journey_settings.meanings_unchosen` reads Yours, then English once Anki Miner's dictionaries are found and a
@@ -122,6 +137,10 @@ DEFAULT_SETTINGS = {
     "journey_keys": "qwerty",
     "journey_first_meeting": True,
     "journey_focus_desk": "keep",
+    # *Meaning size* (DEF-SIZE, PROVISIONAL): a word's meanings in % of today's size — the journey's Meaning pane and
+    # kanji hover, Settings' picture, the Stats page's word card; 90 · 100 · 115 · 130 · 150 · 175 · 200
+    # (`journey_settings.MEANING_SIZES`), a look applied where it is drawn (never a run's or a render's)
+    "meaning_size": 100,
     # Surasura Connect's preview switch (P2.1; docs/agent instructions/3.0/P1.5-connect/): off until the user turns it
     # on (2.x: an opt-in preview); with it off, `register` writes nothing. `placing_rules` = {source: target}: where a
     # program's drop goes instead of waiting in New arrivals (3.0 only, the store's `arrivals_on`; ✅ Q2-3, RD-S16:
@@ -201,10 +220,36 @@ DEFAULT_SETTINGS = {
     # the learner resumes it — kept across a restart, never resumed by itself. Read through `paused(settings)`. This
     # PC's state, not a choice: never exported (`settings_io`). Never in a signature.
     "paused": [],
+    # WL-5: *Best to mine next*'s switch, remembered — "whole" (*Whole show*, the default) or "next" (*Next 2 hours*). The
+    # window's look, read only by `app/qt/best_next.py`. Never in a signature.
+    "best_next_view": "whole",
     # Keep practice rounds (A6, H9; Settings → Connections; app/practice_rounds.py): the practice server keeps each round
     # in User Files/<lang>/practice/ so the learner can do it again, and what they ask to keep is read back to later
     # rounds. On by default (PROVISIONAL A6P-6): nothing leaves; off, nothing is saved or read back. Never in a signature.
     "practice_keep_rounds": True,
+    "piyo_phone": False,            # Piyo on the phone (app/piyo_phone): nothing listens until it is on
+    # 鵜 Ukai's options Surasura can decide (UKAI-YT-AUTO; Settings → Connections, Ukai's rows; PROVISIONAL): "ukai" =
+    # Ukai's own box decides (hello says null), "on" / "off" = Surasura's say (hello's true / false). *Record by
+    # itself* (`auto_record`) and *Add YouTube videos I open* (`youtube_add`, Y6: off by default, Ukai's own box off
+    # too). Never in a signature.
+    "ukai_auto_record": "ukai",
+    "ukai_youtube_add": "ukai",
+    # UKAI-SYNC-2WAY: *% on the icon* (Ukai's `badge`, on in Ukai by default) the same way, and each option's last
+    # change time (ms since 1970; 0 = not changed since v6), written by its Settings row or Ukai's post: the newer
+    # change wins on either side (`modules/ukai/say.py`). Never in a signature.
+    "ukai_badge": "ukai",
+    "ukai_auto_record_at": 0, "ukai_youtube_add_at": 0, "ukai_badge_at": 0,
+    # Y4, the short-watch rule: a YouTube video Ukai added by itself and watched less than this many minutes goes to
+    # Removed (`modules/ukai/youtube.py` `short_watch`); 0 = never. On by default (2 minutes). Never in a signature.
+    "ukai_short_watch_minutes": 2,
+    # UKAI-WATCH-FIRST (Sonic 12-18, on by default — PROVISIONAL): a video he studied with ▶ Study this now and then
+    # watched to its end (Ukai's finish rule, `modules/ukai/study.py` FINISH_REACH / FINISH_COVERED) is marked ✓ Done
+    # and its cards go first in Anki (the pin), one Undo. Off: it stays as it went in. Never in a signature.
+    "ukai_watch_first": True,
+    # UKAI-SETUP (3.0.28, the lead's ruling): the learner pressed *Add Ukai to your browser* (Tools › Ukai): only then
+    # (or with a pairing on record) does the door listen for Ukai on 127.0.0.1 (`app/door.py`); *Forget Ukai* sets it
+    # back. Off by default: nothing listens for a learner who never chose Ukai. Never in a signature.
+    "ukai_chosen": False,
     # The version whose setup pages the learner has seen (the setup wizard, WZ-8): "" never — a profile set up in 2.x
     # sees 3.0's wizard once. Never in a signature.
     "setup_seen": "",
@@ -282,6 +327,12 @@ DEFAULT_SETTINGS = {
     # holding `swap_in_place: false` with no pick is a first save's old default, read as today's (`load_settings`), so
     # decision 1's flip reaches every install that never picked. State: no row, no signature.
     "swap_in_place_chosen": False,
+    # SWAP-KEEP (Sonic 2026-12-17; PROVISIONAL words): a swap on a card Surasura didn't make — "suspend" (⏸ the
+    # default: a new card, theirs suspended, Undo brings it back) or "same" (✎ rewritten in place, its reviews kept, its
+    # old values kept for good). SWAP-ASK's saved "new" and "ask" (its *Ask*, retired) read as "suspend"
+    # (`load_settings`; nothing rewritten until a pick). Read through `swap.not_ours` when a swap's job is made; never
+    # in a signature.
+    "swap_not_ours": "suspend",
     "logic": {
         # D29 (3.0): the automation's switch. Off stops exactly three things: the re-order host (Anki re-ordered as
         # you move, with its AnkiWeb sync), the journey keeper's background Generate and AutoJunban's re-order. The
@@ -309,6 +360,10 @@ DEFAULT_SETTINGS = {
         "names_recurring": True,
         "names_kanji": True,
         "names_work_terms": True,
+        # A show's own names and terms (Settings -> Language & Parsing), Chinese only (NAMES-ZH-1): a run of single
+        # characters the library keeps using together is one word (阿 + 兹 + 克 -> 阿兹克, 魔 + 药 -> 魔药; app/names.py
+        # § Chinese) — from the library's own table, applied as the cache is read: flipping it needs only a Generate.
+        "names_zh_terms": True,
         # Phrases and titles as one word (Settings -> Language & Parsing), Japanese only: a dictionary compound that
         # is a phrase pattern (予想通り, こと自体), 元 + a noun (元首相) or a title (もののけ姫) is one word; off, it counts
         # as its parts (予想 + 通り). Other dictionary compounds are one word either way. It changes what a run
@@ -328,7 +383,8 @@ DEFAULT_SETTINGS = {
         # lemmas joined); not in the token store's build signature — tokenizing doesn't change, so flipping it needs
         # only a Generate. Off, every output is what it was without it.
         "phrase_rows": True,
-        # Ignore names (Settings -> Language & Parsing), Japanese only, off: a learner learns names too. On, the
+        # Ignore names (Settings -> Language & Parsing), both languages (Chinese since NAMES-ZH-1), off: a learner
+        # learns names too. On, the
         # library's names (app/names.py) are ignored words everywhere — off the list, never an unknown in a sentence
         # (token_index.ignored_names). It changes what a run counts: in the run signature (never
         # _NON_ANALYSIS_SETTINGS). The token store always records which words are names, so flipping it needs only a
@@ -339,6 +395,20 @@ DEFAULT_SETTINGS = {
         # what a run counts: in the run signature (never _NON_ANALYSIS_SETTINGS); not in the token store's build
         # signature — the store keeps every sentence's line either way, so flipping it needs only a Generate.
         "count_song_lyrics": False,
+        # Sentences from (Settings -> Sentences, More options; SOURCE-PREF), both languages: {kind: "more" | "less"}, the
+        # kinds of content a card's sentence leans to (`sentence_score.KINDS`: a title's *What is it?*, "video" for
+        # untyped) — only the lines not Normal are saved, so {} is all Normal and every output is what it was without
+        # it. It changes which lines a level-2 Generate's journey shows: in the run signature only while it holds a
+        # line (`settings_signature`: {} signs as left out), never in the token store's build signature.
+        "sentence_sources": {},
+        # Spoken words count double (the same place), Japanese only, off: a spoken word's lean (`spoken_words`) counts
+        # twice. Signed only while it is on (the page greys it while every line is Normal: it changes nothing then).
+        "sentence_sources_spoken": False,
+        # Spoilers (Settings -> Sentences; SPOILER-SAFE), both languages: how far past what the learner has watched a
+        # chosen sentence may come from — "allowed" (every file: today), "next" (what you've watched and the next
+        # episode of each show you've started), "none" (only what you've watched). Read by every chooser through
+        # `connect.sentences.spoilers_of`; in the run signature only while it isn't "allowed".
+        "spoilers": "allowed",
         "weights": {
             "_comment": "Multipliers for word scores based on folder. Higher = more important.",
             "high": 10,
@@ -429,8 +499,8 @@ _OLD_ZH_BOUNDARIES = "\u3002\uff01\uff1f!?\n\uff1b;\u2026\u2026"
 
 def _read_length(settings, held):
     """E-LENGTH (spec § 4.6), only once the sentence table is on: *Length* as the file `held` (settings.json's dict)
-    says it — a pair it doesn't hold is today's default, and the old default saved unchosen (exactly 10 and 50 with no
-    `sentence_length_chosen`: a first save wrote every default) reads as today's; any other pair is the learner's
+    says it — a pair it doesn't hold is today's default, and an old default saved unchosen (exactly 10 and 50, or 14
+    and 25, with no `sentence_length_chosen`: a first save wrote every default) reads as today's; any other pair is the learner's
     own, kept. Read so, never written (settings criteria 11). At level 0 nothing changes."""
     if plan_rules.SENTENCE_TABLE < 1:
         return
@@ -441,12 +511,12 @@ def _read_length(settings, held):
         return
     own = own if isinstance(own, dict) else {}
     low, high = sentence_length_default()
-    unchosen = (own.get("min_chars"), own.get("preferred_max_chars")) == OLD_SENTENCE_LENGTH
+    unchosen = (own.get("min_chars"), own.get("preferred_max_chars")) in OLD_SENTENCE_LENGTHS
     if unchosen and not held.get(SENTENCE_LENGTH_CHOSEN):
         own = {}
     def number(value):
         return isinstance(value, int) and not isinstance(value, bool)
-    # an end the file holds past the default's other end pulls it along (14–25 is narrower than 10–50: a held low end
+    # an end the file holds past the default's other end pulls it along (14–30 is narrower than 10–50: a held low end
     # of 30 must not sit above a high end of 25); a held value that isn't a number is left to its readers, as today
     if "min_chars" not in own:
         held_high = own.get("preferred_max_chars")
@@ -498,6 +568,10 @@ def load_settings(strict: bool = False) -> Dict[str, Any]:
             # FS-2: *Swap gives* saved off without a pick (a first save wrote every default) reads as today's default
             if user_settings.get("swap_in_place") is False and not user_settings.get("swap_in_place_chosen"):
                 settings["swap_in_place"] = DEFAULT_SETTINGS["swap_in_place"]
+            # SWAP-KEEP: SWAP-ASK's *A new card* is ⏸ *Suspend it* (the one it always was since SWAP-GREEN c), and its
+            # *Ask* (retired) reads as the default, read here
+            if user_settings.get("swap_not_ours") in ("new", "ask"):
+                settings["swap_not_ours"] = "suspend"
             # Kantan-B3: the old default of *Count as known in Anki*, saved without a pick (a first save wrote every
             # default), reads as today's default; a learner's own pick carries `known_from_anki_chosen`
             if user_settings.get("known_from_anki") == ["suspended"] and not user_settings.get("known_from_anki_chosen"):
@@ -863,6 +937,26 @@ class SettingsWriter:
                     pass
 
 
+# UKAI-SYNC-2WAY: Ukai's three options are kept the same in Ukai (`modules/ukai/say.py`, the newer change winning), so
+# every change of one in Surasura writes its time beside it (`<key>_at`): a Settings row's pick, its Undo, *Reset
+# section*, an import.
+UKAI_SYNCED = ("ukai_badge", "ukai_auto_record", "ukai_youtube_add")
+
+
+def ukai_stamped(before, changes):
+    """`changes` (a new dict) with the time of the change (ms since 1970) beside each of Ukai's options in it whose
+    value differs from `before`'s — never at or below the time `before` holds, so a clock set back still makes the
+    newer change. A time already in `changes` for such an option is replaced: an Undo's is the old one."""
+    out = dict(changes)
+    now = int(time.time() * 1000)
+    for key in UKAI_SYNCED:
+        if key in out and out[key] != before.get(key):
+            held = before.get(key + "_at")
+            held = held if isinstance(held, int) and not isinstance(held, bool) else 0
+            out[key + "_at"] = max(now, held + 1)
+    return out
+
+
 def automation(settings) -> bool:
     """D29's switch (`logic.automation`): on unless the logic block says False — a missing or malformed block reads
     on. Takes a settings dict or a window's frozen copy of one."""
@@ -879,10 +973,24 @@ def paused(settings, circle=None):
     `circle` whether that one is. One model for what runs by itself: D29's switch (`automation`) is the master — off,
     nothing does; a pause is the quick, temporary hold on one circle's work, over each automation's own switch, which
     it never changes. A missing or malformed value reads as nothing paused. Takes a settings dict or a window's frozen
-    copy of one."""
+    copy of one. FRICTION-SETTINGS (C7, 2026-12-18): *Run things by themselves* is not shown — *Pause all* is the one
+    switch — so a file whose D29 is off reads as every circle paused (the strip says so; its resume clears both:
+    `pause_writes`)."""
+    if not automation(settings):
+        names = frozenset(PAUSABLE)
+        return names if circle is None else circle in names
     held = settings.get("paused") if hasattr(settings, "get") else None
     names = frozenset(c for c in held if c in PAUSABLE) if isinstance(held, (list, tuple)) else frozenset()
     return names if circle is None else circle in names
+
+
+def pause_writes(settings, circles):
+    """C7: what a press at the strip writes for the circles paused now — `paused`, and D29 turned back on when an old
+    file held it off (it read as all five paused: any resume is the learner's own, so the master switch goes)."""
+    changes = {"paused": sorted(c for c in circles if c in PAUSABLE)}
+    if not automation(settings):
+        changes["logic.automation"] = True
+    return changes
 
 
 def placing_rules(held=None) -> Dict[str, Any]:
@@ -981,18 +1089,48 @@ def picks(settings, language) -> str:
     return value if value in STRATEGIES else "freq"
 
 
+SENTENCE_TARGET = 80        # Coverage %'s default (Sonic 12-09: 80 % of sentences with no new word)
+
+
+def sentence_target(settings, language):
+    """Coverage %'s target for `language` (COVERAGE-SENT): the share of sentences with no new word, 1-100 — the
+    language's own number in `sentence_target_by_language`, else the top-level `sentence_target`, each a whole number
+    1-100 (a hand-edited 0, 101, "80", 92.5 or true is none), else 80. Takes a settings dict, a frozen copy, or None."""
+    get = settings.get if hasattr(settings, "get") else (lambda _key: None)
+    own = get("sentence_target_by_language")
+    for value in (own.get(language) if hasattr(own, "get") else None, get("sentence_target")):
+        if is_target(value):
+            return value
+    return SENTENCE_TARGET
+
+
+def is_target(value) -> bool:
+    """A Coverage % target as settings.json may hold one: a whole number 1-100 (not a bool, "80" or 92.5)."""
+    return value.__class__ is int and 0 < value <= 100
+
+
+def coverage_move_open(settings, language) -> bool:
+    """Whether `language`'s word target may still be moved over (COVERAGE-SENT, once): no sentence target of its own is
+    saved (a value that is no target — a hand-edited null, "abc", 0 — is none, as `sentence_target` reads it) and
+    `coverage_moved` holds none for it. Takes a settings dict, a frozen copy, or None (True)."""
+    get = settings.get if hasattr(settings, "get") else (lambda _key: None)
+    own, moved = get("sentence_target_by_language"), get("coverage_moved")
+    return not ((hasattr(own, "get") and is_target(own.get(language)))
+                or (hasattr(moved, "get") and moved.get(language) is not None))
+
+
 def coverage_target(settings, language):
-    """Coverage %'s target for `language` (WHITELIST Q7): the language's own number in `target_coverage_by_language`
+    """Retired (COVERAGE-SENT): Coverage %'s old WORD target, read by the move alone (`analyzer.coverage_move`).
+    Coverage %'s target for `language` (WHITELIST Q7): the language's own number in `target_coverage_by_language`
     (a whole number 1-100: the run's `--target-coverage` takes an int; a hand-edited "80", 92.5 or true is none), else
-    the top-level `target_coverage` (90 when unset), as a run read it before. Takes a settings dict, a frozen copy, or
-    None (90)."""
+    the top-level `target_coverage` held to the same check, else 90 (unset, or hand-edited to 0, 101, "80" …). Takes a
+    settings dict, a frozen copy, or None (90)."""
     get = settings.get if hasattr(settings, "get") else (lambda _key: None)
     own = get("target_coverage_by_language")
-    value = own.get(language) if hasattr(own, "get") else None
-    if value.__class__ is int and 0 < value <= 100:
-        return value
-    value = get("target_coverage")
-    return 90 if value is None else value
+    for value in (own.get(language) if hasattr(own, "get") else None, get("target_coverage")):
+        if value.__class__ is int and 0 < value <= 100:
+            return value
+    return 90
 
 
 def mine_mode(settings, language=None) -> str:
@@ -1004,15 +1142,15 @@ def mine_mode(settings, language=None) -> str:
     return "unknown" if connect_every_word(settings) else "list"
 
 
-FINISH_CARDS = ("ask", "keep", "out")
+FINISH_CARDS = ("keep", "out")
 
 
 def finish_cards(settings) -> str:
-    """*When you finish something* (`finish_cards`) as every finish reads it: "ask", "keep" or "out"; absent, a
-    hand-edited value no choice names, or no settings: "ask" (the toast's question, as before the setting). Takes a
+    """*When you finish something* (`finish_cards`) as every finish reads it: "keep" or "out"; absent, a hand-edited
+    value no choice names, an older "ask" (54 b retired it: the toast asks no more) or no settings: "keep". Takes a
     settings dict, a window's frozen copy, or None."""
     value = settings.get("finish_cards") if hasattr(settings, "get") else None
-    return value if value in FINISH_CARDS else "ask"
+    return value if value in FINISH_CARDS else "keep"
 
 
 def update_check_on(settings) -> bool:
@@ -1021,6 +1159,15 @@ def update_check_on(settings) -> bool:
     copy, or None (on). The test switch `SURASURA_NO_UPDATE_CHECK` is each caller's own, as before."""
     value = settings.get("update_check_enabled", True) if hasattr(settings, "get") else True
     return value is not False
+
+
+def update_test_versions_on(settings) -> bool:
+    """🧪 *Test versions* (Settings → App, under *Updates*; off by default): is a pre-release (a beta) offered too — the
+    releases' list read in place of the latest release (`update_checker.get_update_info(test_versions=True)`). True
+    only while *Check for updates* is on as well; a settings dict, a window's frozen copy or None (off)."""
+    if not hasattr(settings, "get") or not update_check_on(settings):
+        return False
+    return settings.get("update_test_versions", False) is True
 
 
 def get_default_settings() -> Dict[str, Any]:

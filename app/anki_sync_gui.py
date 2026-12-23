@@ -130,6 +130,13 @@ def ask(parent, message, details=None, yes="Replace", no="Cancel"):
         return bool(messagebox.askyesno(TITLE, text, parent=parent))
 
 
+def _moved(n):
+    """How far a sync moved the known-words count, in words ("" with no number: None)."""
+    if not n:
+        return "" if n is None else "no change"
+    return f"{'+' if n > 0 else '−'}{abs(n):,} word{'s' if abs(n) != 1 else ''}"
+
+
 def _ago(iso):
     """'just now' / '4 min ago' / '3 h ago' / '2 days ago' for a stored ISO timestamp."""
     try:
@@ -677,8 +684,8 @@ class AnkiSyncGui(tk.Toplevel):
         elif self.lnk_restore.winfo_ismapped():
             self.lnk_restore.pack_forget()
         if state.get("last_sync") and not self.result_var.get():
-            added = state.get("last_added") or 0
-            self._set_result(f"Last synced {_ago(state['last_sync'])} · +{added:,} word{'s' if added != 1 else ''}")
+            moved = _moved(anki_sync.moved_since_sync(self.language, total, state))
+            self._set_result(f"Last synced {_ago(state['last_sync'])}" + (f" · {moved}" if moved else ""))
 
     def _show_backlog(self, count):
         """Shows "398 new cards in your backlog" under the total — nothing when none has been read."""
@@ -690,10 +697,10 @@ class AnkiSyncGui(tk.Toplevel):
             self.backlog_var.set("")
             self.lbl_backlog.pack_forget()
 
-    def _flash_delta(self, added):
-        if added <= 0:
+    def _flash_delta(self, moved):
+        if not moved:
             return
-        self.delta_var.set(f"+{added:,}")
+        self.delta_var.set(f"{'+' if moved > 0 else '−'}{abs(moved):,}")
         if not os.environ.get("SURASURA_NO_UI_TIMERS"):
             self.after(5000, lambda: self.winfo_exists() and self.delta_var.set(""))
 
@@ -829,7 +836,7 @@ class AnkiSyncGui(tk.Toplevel):
         self._set_result("")
         # Left as 2.5 had it (its numbers, no line for the Migaku-ignored words a replace drops): the Tk dashboard
         # retires in 3.0, and the Qt window (app/qt/anki_window.py) states the true numbers (AD-2 / IK-4).
-        message = (f"Your known words will go from {dry.total_known:,} to {dry.added:,} "
+        message = (f"Your known words will go from {dry.total_known:,} to {dry.from_anki:,} "
                    f"(from Anki only).")
         details = ("Words from Migaku, Jiten or earlier imports will be removed. Your current list "
                    "is backed up first, and you can put it back with Restore previous.")
@@ -873,15 +880,15 @@ class AnkiSyncGui(tk.Toplevel):
             self._set_result(result.error, ERROR)
         else:
             if result.mode == "replace":
-                text = f"Replaced: your known words are now the {result.added:,} from Anki."
+                text = f"Replaced: your known words are now the {result.from_anki:,} from Anki."
             elif result.mode == "restore":
                 text = "Restored your previous known words."
             else:
-                words = f"+{result.added:,} word{'s' if result.added != 1 else ''}"
+                words = _moved(result.moved or 0)
                 text = f"Synced just now · {words} · {result.scanned:,} card{'s' if result.scanned != 1 else ''} checked"
-            self._set_result(text, SECONDARY if (result.added or result.mode != "delta") else MUTED)
+            self._set_result(text, SECONDARY if (result.moved or result.mode != "delta") else MUTED)
             if result.mode not in ("replace", "restore"):
-                self._flash_delta(result.added)
+                self._flash_delta(result.moved or 0)
         self._show_known(result.total_known, state, backlog)
         if self.app is not None and hasattr(self.app, "_on_anki_sync_result"):
             try:

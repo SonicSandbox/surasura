@@ -62,11 +62,12 @@ def _ole32():
     return ctypes.windll.ole32
 
 
-def open_with_program(program, path):
+def open_with_program(program, path, args=None):
     """(A worker.) `path` handed to the program the user chose in Settings (*Videos open in* / *Books open in*:
     `play.program_for`) as its one argument — no shell, nothing else on its command line (a macOS .app through `open
-    -a`). Raises OSError, in the bar's words, when the program isn't there any more, isn't a program ▶ may start
-    (`play.program_allowed`: on Windows an .exe or .com) or couldn't start."""
+    -a`). `args` (NEEDS-PLAY): the whole command line `play.player_args` made for that program instead (the video, its
+    subtitle, where to start). Raises OSError, in the bar's words, when the program isn't there any more, isn't a
+    program ▶ may start (`play.program_allowed`: on Windows an .exe or .com) or couldn't start."""
     name = os.path.basename(program.rstrip("\\/")) or program
     if not play.program_allowed(program):
         raise OSError(strings.PLAY_NOT_A_PROGRAM.format(program=name))
@@ -74,8 +75,57 @@ def open_with_program(program, path):
     if not (os.path.isdir(program) if app else os.path.isfile(program)):
         raise OSError(strings.PLAY_NO_PROGRAM.format(program=name))
     import subprocess
-    subprocess.Popen(["open", "-a", program, path] if app else [program, path], close_fds=True,
+    subprocess.Popen(["open", "-a", program, path] if app else (args or [program, path]), close_fds=True,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def play_file(settings, path, media=None, subtitle=None, start=None):
+    """(A worker.) ▶'s open — the one opener (an episode's ▶, a timing line's *Play*: NEEDS-PLAY): `path` in the
+    program Settings names (*Videos open in* / *Books open in*: `play.program_for`), else the system's. Asked for a
+    `subtitle` / a `start` (whole seconds), they go to that program — or to the one Windows opens the file with
+    (`system_player`) — when it is a player that takes them (`play.player_args`); any other opens the file plainly.
+    -> True when the player was told what was asked (nothing asked: True), False when it opened plainly."""
+    program = play.program_for(settings, path, media)
+    asked = subtitle is not None or start is not None
+    if asked:
+        player = program or system_player(path)
+        args = play.player_args(player, path, subtitle, start) if player else None
+        if args is not None:
+            open_with_program(player, path, args)
+            return True
+    if program:
+        open_with_program(program, path)
+    else:
+        qpress.open_now(path)
+    return not asked
+
+
+def system_player(path):
+    """(A worker.) NEEDS-PLAY: the program Windows opens `path` with (its type's association, `AssocQueryStringW`'s
+    executable), or None — off Windows, no association, or one with no program of its own (a Store app's)."""
+    ext = os.path.splitext(path)[1]
+    if sys.platform != "win32" or not ext:
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        size = wintypes.DWORD(1024)
+        out = ctypes.create_unicode_buffer(size.value)
+        if _shlwapi().AssocQueryStringW(0, ASSOCSTR_EXECUTABLE, ext, None, out, ctypes.byref(size)) != 0:
+            return None
+    except (OSError, AttributeError, ValueError):
+        return None
+    found = out.value
+    return found if found and os.path.isfile(found) else None
+
+
+ASSOCSTR_EXECUTABLE = 2         # shlwapi's ASSOCSTR: the .exe an association runs
+
+
+def _shlwapi():
+    """Windows' shell light-weight library (a seam: the tests answer for it)."""
+    import ctypes
+    return ctypes.windll.shlwapi
 
 
 def open_with_system(path):
@@ -238,11 +288,7 @@ class Page(QWidget):
             return path
 
         def opener(path):
-            program = play.program_for(settings, path, media)    # Settings' *Videos open in* / *Books open in*
-            if program:
-                open_with_program(program, path)
-            else:
-                qpress.open_now(path)
+            play_file(settings, path, media)                      # Settings' *Videos open in* / *Books open in*
 
         def opened(path):
             if path is None:

@@ -17,6 +17,9 @@ logger = logging.getLogger(__name__)
 
 _USER_AGENT = "Surasura-Readability-Analyzer"
 _LATEST_RELEASE_API = "https://api.github.com/repos/{repo}/releases/latest"
+# 🧪 Test versions (BETA-CHANNEL): the releases' list, pre-releases with them — the same host and limit
+# as releases/latest, read instead of it only while the tick is on (`get_update_info(test_versions=True)`).
+_LIST_RELEASES_API = "https://api.github.com/repos/{repo}/releases?per_page=20"
 _RELEASES_PAGE = "https://github.com/{repo}/releases/latest"
 # When the API's answer fails (its hourly limit per address, a 5xx, the network, a bad answer): ONCE, the latest
 # release's own download link for update.json (not under the API's limit; same host, same moment), then the release's
@@ -37,6 +40,15 @@ PUBLIC_KEYS = (
     bytes.fromhex("c3a26bfe345033b3ccf0f25009826f694a9319d7fcb80bdbbc716928e4664bdb"),   # 2026-10-12
 )
 TEST_PUBKEY_ENV = "SURASURA_UPDATE_TEST_PUBKEY"
+# 🔥 Previews (BETA-CHANNEL): a branch's build for the developer's own PCs, never published. The switch is this environment
+# variable, set once per PC by the feed's own *Turn previews on here.cmd* (never settings.json: never exported, never
+# in Settings); the feed, a folder both PCs sync, holds a release as `_local_release` reads one. It is read in a release
+# build too, and trusted only when signed by one of PREVIEW_KEYS — its own key, never PUBLIC_KEYS, and never trusted
+# for an answer from GitHub, so a preview can't pass for a release nor a release for a preview.
+PREVIEW_FEED_ENV = "SURASURA_PREVIEW_FEED"
+PREVIEW_KEYS = (                                   # the private half: the keystore's surasura-preview-signing-key.txt
+    bytes.fromhex("7eaa5da7db2ef3671ebdc70d8476294778ba519fc86a8e33e05695f600966ca9"),   # 2026-12-18
+)
 SIGNATURE_ASSET = "update.json.sig"
 _SIGNATURE_LIMIT = 1024
 
@@ -153,6 +165,8 @@ class UpdateInfo:
     package: Optional[dict] = None     # {parts[{name, asset, sha256, size}], files[{path, sha256, size, part}], ...}
     signed: bool = False               # update.json.sig verified against a trusted key
     assets: Optional[dict] = None      # every asset of the release: lower-cased name -> download URL (3.x's parts)
+    channel: str = "stable"            # "stable" · "beta" (a GitHub pre-release) · "preview" (the feed): BETA-CHANNEL
+    data_formats: Optional[dict] = None   # update.json's: its formats on disk by number (`app/data_formats.py`)
 
 
 # ---------------------------------------------------------------------------
@@ -211,7 +225,8 @@ def check_for_updates(current_version: str, repo: str = "SonicSandbox/surasura")
     return None
 
 
-def get_update_info(repo: str = "SonicSandbox/surasura", timeout: int = 10, failure=None) -> Optional[UpdateInfo]:
+def get_update_info(repo: str = "SonicSandbox/surasura", timeout: int = 10, failure=None,
+                    test_versions: bool = False) -> Optional[UpdateInfo]:
     """
     Fetch the latest release and resolve it into an UpdateInfo.
 
@@ -223,11 +238,24 @@ def get_update_info(repo: str = "SonicSandbox/surasura", timeout: int = 10, fail
 
     The API's answer failing (not a 404: no release) is tried once more by the release's download link
     (`_download_link_release`); both failing, None — and `failure` (a list, when given) gets the CheckFailure.
+
+    `test_versions` (🧪 Test versions): the releases' list first, its newest non-draft release taken, pre-release or
+    not (`newest_release`: a beta older than the stable is never chosen over it); the list failing or empty, today's
+    read as above. Its `channel` is "beta" for a pre-release.
     """
     local = _local_source()
     raw = None
+    data = None
+    if test_versions and not local:
+        try:
+            data = newest_release(_http_json(_LIST_RELEASES_API.format(repo=repo), timeout=timeout))
+        except Exception as e:
+            _log_error(f"the releases' list failed ({describe_failure(e).detail}): reading the latest release")
+            data = None
     try:
-        data = _local_release(local) if local else _http_json(_LATEST_RELEASE_API.format(repo=repo), timeout=timeout)
+        if data is None:                              # (the list's answer, when the tick found one, is the release)
+            data = _local_release(local) if local else _http_json(_LATEST_RELEASE_API.format(repo=repo),
+                                                                  timeout=timeout)
         if data is not None and not (isinstance(data, dict) and version_string(str(data.get("tag_name") or ""))):
             raise ValueError("the release's answer names no version")
         error = None
@@ -253,7 +281,30 @@ def get_update_info(repo: str = "SonicSandbox/surasura", timeout: int = 10, fail
 
     if not data:
         return None
+    return _resolve(data, raw, repo, local, timeout)
 
+
+def newest_release(releases):
+    """The releases' list (GitHub's `/releases`) -> its release of the highest version that isn't a draft and names
+    one, pre-release or not; None when there is none (or the answer isn't a list)."""
+    if not isinstance(releases, list):
+        return None
+    best = None
+    for release in releases:
+        if not isinstance(release, dict) or release.get("draft"):
+            continue
+        version = version_string(str(release.get("tag_name") or ""))
+        if not version or not re.fullmatch(r"v?\d+(\.\d+)*", str(release.get("tag_name") or "").strip()):
+            continue
+        if best is None or parse_version(version) > parse_version(version_string(str(best.get("tag_name")))):
+            best = release
+    return best
+
+
+def _resolve(data, raw, repo, local, timeout, keys=None):
+    """A release's answer (`data`: GitHub's, or `_local_release`'s) and update.json's text when already read (`raw`)
+    -> the UpdateInfo, or None for one that names no version. `keys`: the only keys that may sign it (the preview
+    feed's), else `_trusted_keys(local)`."""
     tag = data.get("tag_name") or ""
     version = version_string(tag)
     if not version:
@@ -286,6 +337,7 @@ def get_update_info(repo: str = "SonicSandbox/surasura", timeout: int = 10, fail
         notes_url=html_url,
         full_url=full_url or html_url,
         app_package_url=app_url,
+        channel="preview" if keys is not None else ("beta" if data.get("prerelease") is True else "stable"),
     )
 
     if manifest_url:
@@ -303,6 +355,9 @@ def get_update_info(repo: str = "SonicSandbox/surasura", timeout: int = 10, fail
                 if manifest_version:
                     info.version = manifest_version
                 installer = manifest.get("installer")
+                if isinstance(manifest.get("data_formats"), dict):
+                    info.data_formats = {k: v for k, v in manifest["data_formats"].items()
+                                         if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool)}
                 if info.update_type == "installer" and isinstance(installer, dict):
                     info.installer = installer
                     info.installer_url = urls.get(str(installer.get("asset") or "").lower())
@@ -317,9 +372,9 @@ def get_update_info(repo: str = "SonicSandbox/surasura", timeout: int = 10, fail
                     # gives the same bytes), then the package, read only when signed.
                     info.format = 2
                     info.assets = urls
-                    info.signed = _signature_ok(raw.encode("utf-8"), urls.get(SIGNATURE_ASSET), local, timeout)
+                    info.signed = _signature_ok(raw.encode("utf-8"), urls.get(SIGNATURE_ASSET), local, timeout, keys)
                     info.package = _read_package(manifest.get("package"), urls) if info.signed else None
-                if info.signed and not local:
+                if info.signed and not local and keys is None:
                     _keep_telemetry_url(manifest.get(TELEMETRY_URL_KEY))
         except Exception as e:
             # Fail closed: unreadable manifest => manual full update only.
@@ -430,9 +485,10 @@ def _trusted_keys(local):
     return keys
 
 
-def _signature_ok(data, sig_url, local, timeout=10):
-    """Is update.json.sig a valid signature of `data` (the manifest's bytes) by a trusted key? Never raises: a
-    missing, oversized or unreadable signature, or no trusted key at all, is False."""
+def _signature_ok(data, sig_url, local, timeout=10, keys=None):
+    """Is update.json.sig a valid signature of `data` (the manifest's bytes) by a trusted key (`keys`, else
+    `_trusted_keys(local)`)? Never raises: a missing, oversized or unreadable signature, or no trusted key at all, is
+    False."""
     if not sig_url:
         return False
     try:
@@ -442,7 +498,44 @@ def _signature_ok(data, sig_url, local, timeout=10):
         return False
     if not signature or len(signature) != 64:
         return False
-    return any(ed25519.verify(key, data, signature) for key in _trusted_keys(local))
+    trusted = [bytes(k) for k in keys] if keys is not None else _trusted_keys(local)
+    return any(ed25519.verify(key, data, signature) for key in trusted)
+
+
+def preview_info(timeout=10):
+    """🔥 The preview feed's release (PREVIEW_FEED_ENV's folder) -> an UpdateInfo, channel "preview", or None: no
+    switch, no such folder, an unreadable one, or one not whole yet — a part its update.json names missing or of
+    another size (both PCs sync the feed: its update.json can come before its parts). Trusted only when signed by one
+    of PREVIEW_KEYS (`_resolve`'s `keys`); unsigned or signed by another key it is told only, never installed — so
+    never offered at all. Never raises."""
+    folder = os.environ.get(PREVIEW_FEED_ENV)
+    if not folder or not os.path.isdir(folder):
+        if folder:
+            _app_log(f"the preview feed {folder} is not a folder here: no preview")
+        return None
+    try:
+        data = _local_release(folder)
+        with open(os.path.join(folder, "update.json"), "r", encoding="utf-8") as f:
+            raw = f.read()
+        manifest = json.loads(raw)
+        parts = ((manifest.get("package") or {}).get("parts") or []) if isinstance(manifest, dict) else []
+        for part in parts:
+            path = os.path.join(folder, os.path.basename(str(part.get("asset") or "")))
+            if not os.path.isfile(path) or os.path.getsize(path) != part.get("size"):
+                _app_log(f"the preview feed's {part.get('asset')} isn't whole yet: no preview for now")
+                return None
+        notes = os.path.join(folder, "NOTES.md")
+        if os.path.isfile(notes):
+            data["html_url"] = Path(os.path.abspath(notes)).as_uri()
+        info = _resolve(data, raw, "", folder, timeout, keys=PREVIEW_KEYS)
+    except Exception as e:
+        _app_log(f"the preview feed couldn't be read ({type(e).__name__}: {e}): no preview")
+        return None
+    if info is None or not info.signed or info.package is None:
+        if info is not None:
+            _app_log(f"the preview feed's v{info.version} isn't signed by the preview key: not offered")
+        return None
+    return info
 
 
 def _is_sha256(value):

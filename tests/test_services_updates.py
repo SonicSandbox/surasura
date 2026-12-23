@@ -469,6 +469,9 @@ def test_start_returns_at_once_and_never_twice(world, monkeypatch):
     assert svc.start() is False
     assert h.until(lambda: svc.state().state == U.DOWNLOADING, seconds=10)
     assert svc.start() is False
+    # why (S12): the state reads DOWNLOADING before the download's own thread calls the stage — wait for that call,
+    # then hold that it came once (a second *Update now* would add one)
+    assert h.until(lambda: world.stage.calls == [NEWER], seconds=10)
     assert len(registry.live("update")) == 1 and world.stage.calls == [NEWER]
 
 
@@ -1289,3 +1292,501 @@ def test_the_teardown_waits_for_a_turn_of_the_wait_list_still_scanning_after_a_c
         assert settled.wait(30) and _update_threads() == []
     finally:
         release.set()
+
+
+# --- BETA-CHANNEL: 🧪 test versions, 🔥 previews, the copy before, ↩ Back ------------------------------------------ #
+from app import data_formats              # noqa: E402 (this section's own)
+from app import update_snapshot           # noqa: E402
+
+BACK_TO = "3.0.1"                         # the version kept before this one (older than any __version__ here)
+
+
+def _beta(version=NEWER, channel="beta", formats=None):
+    info = _app_release(version)
+    info.channel, info.data_formats = channel, formats
+    return info
+
+
+class Snap:
+    """`update_snapshot.keep` / `record` recorded in the world's log (or `keep` raising `error`)."""
+
+    def __init__(self, world, monkeypatch, error=None):
+        self.error = error
+        monkeypatch.setattr(update_snapshot, "keep", self._keep)
+        monkeypatch.setattr(update_snapshot, "record", lambda *a, **k: world.log.append(("record",) + a[:3]))
+        monkeypatch.setattr(update_snapshot, "forget", lambda: world.log.append("forget"))
+        self.world = world
+
+    def _keep(self, from_version, to_version, channel, newer=()):
+        self.world.log.append(("keep", from_version, to_version, channel, tuple(newer)))
+        if self.error is not None:
+            raise self.error
+        return "Backups/before-" + to_version
+
+
+def test_the_test_versions_tick_is_passed_to_the_check_only_with_the_check_on(world, monkeypatch):
+    """🧪 *Test versions* asks the releases' list (`test_versions=True`) only while it is on; off (the default), the
+    check is today's, byte for byte."""
+    asked = []
+    monkeypatch.setattr(update_checker, "get_update_info", lambda *a, **k: (asked.append(k.get("test_versions")),
+                                                                          world.release)[1])
+    world.service(FakeSettings({"update_test_versions": True})).check(now=True)
+    world.service(FakeSettings({})).check(now=True)
+    world.service(FakeSettings({"update_test_versions": "yes"})).check(now=True)     # only True turns it on
+    assert asked == [True, False, False]
+
+
+@pytest.mark.parametrize("github, preview, offered", [
+    (NEWER, "99.1", "99.1"),               # the feed's newer than GitHub's: the preview
+    (NEWER, "98.5", NEWER),                # GitHub's newer: GitHub's
+    (None, "99.1", "99.1"),                # GitHub has nothing (or is offline): the feed still answers
+    (None, "0.0.1", None),                 # a preview below this version: never offered (nothing downgrades)
+    (NEWER, None, NEWER),                  # no feed (no switch, half synced, unsigned): GitHub's
+    (NEWER, NEWER, NEWER),                 # the same version from both: GitHub's own release, never the feed's
+])
+def test_a_preview_is_offered_only_when_newer_than_both_github_and_this_version(world, monkeypatch, github, preview,
+                                                                                offered):
+    world.release = _app_release(github) if github else OSError("getaddrinfo failed")
+    monkeypatch.setattr(update_checker, "preview_info",
+                        lambda timeout=10: _beta(preview, "preview") if preview else None)
+    svc = world.service()
+    svc.check(now=True)
+    s = svc.state()
+    assert (s.version or None if s.state == U.AVAILABLE else None) == offered
+    if offered is not None:
+        assert s.body.startswith(U.PREVIEW_LINE) is (offered == preview and github != preview)
+
+
+def test_the_sheet_names_a_test_version_and_warns_when_it_moves_a_data_format(monkeypatch):
+    """The sheet's first line says what kind of version it is; a test version moving a **data** format (the library
+    store's schema) says ↩ Back can't undo it instead of promising it; a cache number moving says nothing (one
+    re-read); a stable release's words are today's."""
+    now = {"library_store": 5, "library_copy": 1, "connect_ledger": 2, "word_store": 3, "engine": 70}
+    monkeypatch.setattr(data_formats, "current", lambda: dict(now))
+    plain = U.body("APP", _app_release())
+    assert U.body("APP", _beta()) == U.TEST_LINE + "\n" + plain
+    assert U.body("APP", _beta(channel="preview")) == U.PREVIEW_LINE + "\n" + plain
+    assert U.body("APP", _beta(formats={**now, "engine": 71, "word_store": 4})) == U.TEST_LINE + "\n" + plain
+    warned = U.body("APP", _beta(formats={**now, "library_store": 6}))
+    assert warned == "🧪 Test version\n" + U.FORMAT_LINE + "\n" + plain and "stays one press away" not in warned
+    stable = _app_release()
+    stable.data_formats = {**now, "library_store": 6}
+    assert U.body("APP", stable) == plain                       # (a stable release offers no ↩ Back: no warning)
+
+
+def test_a_test_update_keeps_a_copy_of_the_library_after_its_locks_and_before_the_hand_over(world, monkeypatch):
+    """The copy is made with the library's locks held (nothing writes the stores) and before the install note and the
+    swap; the way back is recorded with what moved."""
+    now = {"library_store": 5, "engine": 70}
+    monkeypatch.setattr(data_formats, "current", lambda: dict(now))
+    world.release = _beta(formats={"library_store": 6, "engine": 71})
+    Snap(world, monkeypatch)
+    svc = world.offered(world.service())
+    assert svc.start()
+    assert h.until(lambda: world.quits, seconds=10)
+    tail = world.log[world.log.index("hold library"):]
+    assert tail == ["hold library", ("keep", __version__, NEWER, "beta", (("library_store", 5, 6),)),
+                    ("record", __version__, NEWER, "beta"), "install note", ("arm", NEWER, None), "quit"]
+
+
+def test_a_stable_update_keeps_no_copy(world, monkeypatch):
+    Snap(world, monkeypatch)
+    svc = world.offered(world.service())
+    assert svc.start()
+    assert h.until(lambda: world.quits, seconds=10)
+    assert not [e for e in world.log if isinstance(e, tuple) and e[0] in ("keep", "record")]
+
+
+def test_a_stable_update_forgets_the_old_way_back_only_once_armed(world, monkeypatch):
+    """A stable update (or ↩ Back) makes the beta's way back stale, so back.json goes — but only once the swap is
+    armed: one that fails to arm leaves the learner on the beta, and its ↩ Back must still be there (review s3)."""
+    Snap(world, monkeypatch)                              # (its forget is logged)
+    world.arm_error = OSError("the updater couldn't be started")
+    svc = world.offered(world.service())
+    assert svc.start()
+    assert h.until(lambda: svc.state().state == U.FAILED, seconds=10)
+    assert "forget" not in world.log and not world.quits and _lock_is_free()
+    world.arm_error = None
+    svc = world.offered(world.service())
+    assert svc.start()
+    assert h.until(lambda: world.quits, seconds=10)
+    assert world.log.count("forget") == 1
+
+
+def test_a_copy_that_cant_be_made_stops_the_update_and_lets_go_of_everything(world, monkeypatch):
+    """Disk full (or a locked file) while the copy is made: no swap, the library's locks, the update lock and the held
+    children all let go, the download discarded, and the sheet says nothing changed."""
+    world.release = _beta()
+    Snap(world, monkeypatch, error=OSError("No space left on device"))
+    held = object()
+    world.library = [held]
+    svc = world.offered(world.service())
+    assert svc.start()
+    assert h.until(lambda: svc.state().state == U.FAILED, seconds=10)
+    s = svc.state()
+    assert s.message.startswith("Couldn't keep a copy of your library first: No space left on device. Nothing changed.")
+    assert ("release library", held) in world.log and "discard" in world.log
+    assert not [e for e in world.log if isinstance(e, tuple) and e[0] in ("arm", "record")] and world.quits == []
+    assert _lock_is_free() and not updater.children_held()
+    assert svc.failures()[0].text == s.message
+
+
+def _back_world(world, monkeypatch, marker=None):
+    monkeypatch.setattr(updater, "previous_version", lambda: BACK_TO)
+    monkeypatch.setattr(update_snapshot, "back_version", lambda current, previous: previous)
+    stage = Stage(marker=marker or {"target_version": BACK_TO, "targets": [], "from_version": __version__})
+    monkeypatch.setattr(updater, "prepare_go_back", lambda progress_cb=None, window=True: stage(
+        UpdateInfo(version=BACK_TO), progress_cb))
+    Snap(world, monkeypatch)
+    return stage
+
+
+def test_back_goes_the_updates_own_way_and_skips_the_version_it_leaves(world, monkeypatch):
+    """↩ Back: the updater's Go back staged (never a download), the wait list, the library's locks, then this version
+    skipped (so the older one never offers it again by itself) and the hand-over; no copy is made for it."""
+    _back_world(world, monkeypatch)
+    world.children = [{"pid": 4242, "name": "Content Manager", "stop": lambda: None}]
+    settings = FakeSettings({"skipped_version": "2.0"})
+    registry = JobRegistry()
+    svc = world.service(settings, registry=registry)
+    assert svc.back_version() == BACK_TO
+    seen = _states(svc)
+    assert svc.go_back() is True
+    assert svc.go_back() is False                               # never twice
+    assert svc.start() is False                                 # nor *Update now* beside it
+    assert h.until(lambda: svc.state().state == U.WAITING, seconds=10)
+    s = svc.state()
+    assert (s.back, s.version, s.cls, s.body) == (True, BACK_TO, "BACK", "")
+    assert [j.kind for j in registry.live()] == ["update"] and "v" + BACK_TO in registry.live()[0].label
+    world.children = []
+    assert h.until(lambda: world.quits, seconds=10)
+    tail = world.log[world.log.index("hold library"):]
+    assert tail == ["hold library", "install note", ("arm", BACK_TO, None), "forget", "quit"]   # (armed: forgotten)
+    assert settings.calls == [{"skipped_version": __version__}] and "check" not in world.log
+    assert all(x.back for x in seen if x.state in (U.DOWNLOADING, U.WAITING, U.READY))
+
+
+def test_back_that_cant_start_the_swapper_puts_the_skip_back(world, monkeypatch):
+    _back_world(world, monkeypatch)
+    world.arm_error = OSError("access denied")
+    settings = FakeSettings({"skipped_version": "2.0"})
+    svc = world.service(settings)
+    assert svc.go_back()
+    assert h.until(lambda: svc.state().state == U.FAILED, seconds=10)
+    assert settings.calls == [{"skipped_version": __version__}, {"skipped_version": "2.0"}]
+    assert _lock_is_free() and not updater.children_held()
+
+
+def test_back_whose_kept_version_cant_be_staged_says_so_and_lets_go(world, monkeypatch):
+    stage = _back_world(world, monkeypatch)
+    stage.error = updater.UpdateError("there is no earlier version to go back to")
+    svc = world.service()
+    assert svc.go_back()
+    assert h.until(lambda: svc.state().state == U.FAILED, seconds=10)
+    assert svc.state().message.startswith("Couldn't go back: there is no earlier version to go back to. Nothing "
+                                          "changed.")
+    assert _lock_is_free() and not updater.children_held() and world.quits == []
+
+
+def test_no_way_back_no_go_back_and_a_cancel_returns_to_the_offer(world, monkeypatch):
+    """No record (a stable update, a data format moved, the kept version gone): no door, `go_back` False. A cancelled
+    ↩ Back gives the offer that was on the sheet its words back."""
+    monkeypatch.setattr(updater, "previous_version", lambda: None)
+    svc = world.offered(world.service())
+    assert svc.back_version() == "" and svc.go_back() is False
+    stage = _back_world(world, monkeypatch)
+    stage.gate.clear()
+    assert svc.go_back()
+    assert h.until(lambda: svc.state().state == U.DOWNLOADING, seconds=10)
+    assert svc.cancel()
+    s = svc.state()
+    assert (s.state, s.version, s.back) == (U.AVAILABLE, NEWER, False)
+    stage.gate.set()
+
+
+def test_back_version_never_raises(world, monkeypatch):
+    def broken():
+        raise OSError("the update folder is gone")
+    monkeypatch.setattr(updater, "previous_version", broken)
+    assert world.service().back_version() == ""
+
+
+# --- BETA-AUTO: with 🧪 on, a 🔥 preview is copied quietly and goes in when the window closes ------------------------ #
+# What a wrong answer would cost: a stable release installed unasked; an install armed while a program still runs, or
+# with no copy of the library first; a closing window stuck on Piyo's MCP server (the laptop's alpha waited on one), or
+# one that ends a program that isn't Piyo's; a failure that loops, or leaves the update lock held for the next start.
+PREVIEW = "99.1"
+
+
+class QuietStage:
+    """`updater.prepare_update` for the quiet copy: records `window`, returns a marker whose stage is a real folder
+    (`install_on_close` arms only a stage still there), or raises `error`."""
+
+    def __init__(self, folder, error=None):
+        self.folder, self.error, self.windows = folder, error, []
+
+    def __call__(self, info, progress_cb=None, window=True):
+        self.windows.append(window)
+        if self.error is not None:
+            raise self.error
+        staged = os.path.join(self.folder, "stage-" + info.version)
+        os.makedirs(staged, exist_ok=True)
+        return {"format": updater.FOLDER_FORMAT, "target_version": info.version, "kind": "folder", "staged": staged,
+                "window": window}
+
+
+@pytest.fixture
+def quiet(world, monkeypatch, tmp_path):
+    """The world with the feed's 🔥 PREVIEW newer than GitHub's answer (none), the quiet stage, the snapshot recorded."""
+    world.release = None
+    monkeypatch.setattr(update_checker, "preview_info", lambda timeout=10: _beta(PREVIEW, "preview"))
+    world.quiet = QuietStage(str(tmp_path))
+    monkeypatch.setattr(updater, "prepare_update", world.quiet)
+    world.snap = Snap(world, monkeypatch)
+    return world
+
+
+TICK_ON = {"update_test_versions": True}
+
+
+def _quiet_threads_done():
+    return h.until(lambda: not [n for n in _update_threads() if n == "update-stage-quiet"], seconds=10)
+
+
+def test_a_preview_with_test_versions_on_is_copied_quietly_never_offered_and_goes_in_at_the_close(quiet):
+    """(a)(b): no offer, no sheet, no click — the copy made headless (no splash, no new window after the swap), then
+    at the close: the library's locks, the copy kept first, the swapper armed with that stage; the window's own
+    `on_quit` never called (it is closing already) and the update lock left held until the process ends."""
+    svc = quiet.service(FakeSettings(TICK_ON))
+    seen = _states(svc)
+    assert svc.check(now=True)
+    assert _quiet_threads_done() and svc._ready is not None
+    assert svc.state().state == U.NONE and not any(s.state == U.AVAILABLE for s in seen)
+    assert quiet.quiet.windows == [False]
+    assert svc.install_on_close(wait=1.0, poll=FAST) == "installed"
+    log = [e for e in quiet.log if e != "check"]
+    assert log == ["hold library", ("keep", __version__, PREVIEW, "preview", ()),
+                   ("record", __version__, PREVIEW, "preview"), "install note", ("arm", PREVIEW, "folder")]
+    assert not quiet.quits
+    quiet.locks.clear()                          # (the world's own list let go: only the service may keep it held)
+    import gc
+    gc.collect()
+    assert not _lock_is_free()                   # held until this process ends: the swap comes after
+    lock, _held = svc._kept
+    quiet.locks.append(lock)                     # (the teardown lets it go)
+    assert svc._ready is None and svc.install_on_close(wait=0.1, poll=FAST) == "none"
+
+
+@pytest.mark.parametrize("channel", ["stable", "beta"])
+def test_a_stable_release_or_a_github_beta_still_asks_with_test_versions_on(quiet, monkeypatch, channel):
+    """(c): the stable channel asks first, as today — and a 🧪 beta from GitHub too (only previews go in by
+    themselves, PROVISIONAL); nothing is copied and the close puts nothing in."""
+    monkeypatch.setattr(update_checker, "preview_info", lambda timeout=10: None)
+    quiet.release = _beta(NEWER, channel)
+    svc = quiet.offered(quiet.service(FakeSettings(TICK_ON)))
+    assert svc.state().version == NEWER
+    assert _quiet_threads_done() and svc._ready is None and quiet.quiet.windows == []
+    assert svc.install_on_close(wait=0.1, poll=FAST) == "none"
+    assert not any(isinstance(e, tuple) and e[0] in ("arm", "keep") for e in quiet.log) and _lock_is_free()
+
+
+def test_a_preview_with_test_versions_off_is_offered_as_before(quiet):
+    """🧪 off: the feed's preview is asked about (BETA-CHANNEL's sheet), never copied quietly."""
+    svc = quiet.offered(quiet.service(FakeSettings({})))
+    assert svc.state().version == PREVIEW and svc.state().body.startswith(U.PREVIEW_LINE)
+    assert _quiet_threads_done() and quiet.quiet.windows == [] and svc.install_on_close(wait=0.1) == "none"
+
+
+def test_a_preview_whose_install_failed_before_is_asked_about_never_tried_quietly_again(quiet, monkeypatch):
+    """Never a loop: a version whose in-place update failed is a download (FULL) — asked about, not copied again."""
+    monkeypatch.setattr(updater, "failed_version", lambda settings=None: PREVIEW)
+    svc = quiet.offered(quiet.service(FakeSettings(TICK_ON)))
+    assert svc.state().cls == "FULL"
+    assert _quiet_threads_done() and quiet.quiet.windows == []
+
+
+def test_a_failed_copy_is_logged_leaves_this_version_and_the_next_check_tries_again(quiet, monkeypatch):
+    """A copy that fails (a part missing mid-sync, a full disk) changes nothing and holds nothing: the close puts
+    nothing in; the next check copies it again."""
+    logged = []
+    monkeypatch.setattr(path_utils, "write_app_log", logged.append)
+    quiet.quiet.error = updater.UpdateError("checksum mismatch — the app part is corrupted or tampered")
+    svc = quiet.service(FakeSettings(TICK_ON))
+    svc.check(now=True)
+    assert _quiet_threads_done() and svc._ready is None and _lock_is_free()
+    assert any("couldn't be copied for the close" in line for line in logged)
+    assert svc.install_on_close(wait=0.1, poll=FAST) == "none"
+    quiet.quiet.error = None
+    svc.check(now=True)
+    assert _quiet_threads_done() and svc._ready is not None
+    assert quiet.quiet.windows == [False, False]
+
+
+def test_check_again_on_a_quiet_preview_says_so_and_never_opens_a_sheet(quiet):
+    """Settings' *Check again* opens the update's sheet on "found": a preview that goes in at the close is "quiet"."""
+    svc = quiet.service(FakeSettings(TICK_ON))
+    assert svc.check_again() == "quiet"
+    assert _quiet_threads_done() and svc.state().state == U.NONE
+    from app.qt import settings_strings
+    assert settings_strings.UPDATE_CHECK_LINES["quiet"]
+
+
+def test_a_newer_preview_still_copying_at_the_close_puts_nothing_in(quiet, monkeypatch):
+    """A second check found a newer preview while the first one's copy was ready: the newer copy discards the older
+    folder first, so the close never arms either until the copy is whole (the next close)."""
+    svc = quiet.service(FakeSettings(TICK_ON))
+    svc.check(now=True)
+    assert _quiet_threads_done() and svc._ready is not None
+    gate, entered = threading.Event(), threading.Event()
+    real = quiet.quiet
+
+    def slow(info, progress_cb=None, window=True):
+        entered.set()
+        assert gate.wait(10)
+        return real(info, progress_cb, window)
+    monkeypatch.setattr(updater, "prepare_update", slow)
+    monkeypatch.setattr(update_checker, "preview_info", lambda timeout=10: _beta("99.2", "preview"))
+    svc.check(now=True)
+    assert entered.wait(10) and svc._ready is None
+    assert svc.install_on_close(wait=0.1, poll=FAST) == "staging" and _lock_is_free()
+    gate.set()
+    assert _quiet_threads_done() and svc._ready[0].version == "99.2"
+    assert svc.install_on_close(wait=0.1, poll=FAST) == "installed"
+
+
+def test_test_versions_turned_off_after_the_copy_puts_nothing_in(quiet):
+    settings = FakeSettings(TICK_ON)
+    svc = quiet.service(settings)
+    svc.check(now=True)
+    assert _quiet_threads_done() and svc._ready is not None
+    settings.values["update_test_versions"] = False
+    assert svc.install_on_close(wait=0.1, poll=FAST) == "off" and _lock_is_free() and svc._ready is None
+
+
+def test_a_version_already_copied_is_not_copied_again(quiet):
+    svc = quiet.service(FakeSettings(TICK_ON))
+    svc.check(now=True)
+    assert _quiet_threads_done()
+    svc.check(now=True)
+    assert _quiet_threads_done() and quiet.quiet.windows == [False]
+
+
+def test_a_program_still_running_at_the_close_is_never_stopped_and_the_second_close_installs(quiet):
+    """Another Surasura window (or a command line hato started) still running after the wait: this close gives up —
+    nothing stopped, nothing armed, every lock let go — and the next close puts it in."""
+    stopped = []
+    quiet.children = [{"pid": 4242, "name": "Another Surasura window", "stop": lambda: stopped.append(4242)}]
+    svc = quiet.service(FakeSettings(TICK_ON))
+    svc.check(now=True)
+    assert _quiet_threads_done() and svc._ready is not None
+    assert svc.install_on_close(wait=0.1, poll=FAST) == "busy"
+    assert not stopped and _lock_is_free() and not any(isinstance(e, tuple) and e[0] == "arm" for e in quiet.log)
+    quiet.children = []
+    assert svc.install_on_close(wait=0.1, poll=FAST) == "installed"
+
+
+def test_the_copy_failing_at_the_close_changes_nothing_and_the_second_close_tries_again(quiet, monkeypatch):
+    """User data is sacred: no copy, no install — the library's locks and the update lock let go."""
+    quiet.snap.error = OSError(28, "No space left on device")
+    monkeypatch.setattr(updater, "write_report", lambda *a, **k: "report.txt")
+    svc = quiet.service(FakeSettings(TICK_ON))
+    svc.check(now=True)
+    assert _quiet_threads_done()
+    quiet.library = [["library lock"]]
+    assert svc.install_on_close(wait=0.1, poll=FAST) == "no copy"
+    assert ("release library", ["library lock"]) in quiet.log and _lock_is_free()
+    assert not any(isinstance(e, tuple) and e[0] in ("arm", "record") for e in quiet.log)
+    quiet.snap.error = None
+    assert svc.install_on_close(wait=0.1, poll=FAST) == "installed"
+
+
+def test_the_updater_failing_to_start_at_the_close_lets_everything_go(quiet, monkeypatch):
+    quiet.arm_error = OSError("updater.exe is missing")
+    monkeypatch.setattr(updater, "write_report", lambda *a, **k: "report.txt")
+    svc = quiet.service(FakeSettings(TICK_ON))
+    svc.check(now=True)
+    assert _quiet_threads_done()
+    quiet.library = [["library lock"]]
+    assert svc.install_on_close(wait=0.1, poll=FAST) == "no updater"
+    assert ("release library", ["library lock"]) in quiet.log and _lock_is_free() and svc._ready is not None
+
+
+def test_the_librarys_upkeep_at_the_close_waits_for_the_next_one(quiet):
+    svc = quiet.service(FakeSettings(TICK_ON))
+    svc.check(now=True)
+    assert _quiet_threads_done()
+    quiet.library = [None]
+    assert svc.install_on_close(wait=0.1, poll=FAST) == "upkeep" and _lock_is_free()
+    assert not any(isinstance(e, tuple) and e[0] == "keep" for e in quiet.log)
+
+
+def test_a_stage_gone_before_the_close_is_never_armed(quiet):
+    import shutil
+    svc = quiet.service(FakeSettings(TICK_ON))
+    svc.check(now=True)
+    assert _quiet_threads_done()
+    shutil.rmtree(svc._ready[1]["staged"])
+    assert svc.install_on_close(wait=0.1, poll=FAST) == "gone" and _lock_is_free() and svc._ready is None
+
+
+def test_update_now_or_back_drops_the_quiet_copy_and_an_armed_update_is_left_alone(quiet, monkeypatch):
+    """↩ Back (or *Update now*) under way: its own path hands over; the close never arms the quiet copy over it."""
+    svc = quiet.service(FakeSettings(TICK_ON))
+    svc.check(now=True)
+    assert _quiet_threads_done() and svc._ready is not None
+    monkeypatch.setattr(update_snapshot, "back_version", lambda current, previous: BACK_TO)
+    monkeypatch.setattr(updater, "prepare_go_back", lambda progress_cb=None, window=True: {"target_version": BACK_TO})
+    assert svc.go_back()
+    assert svc._ready is None
+    assert svc.install_on_close(wait=0.1, poll=FAST) in ("none", "another update")
+
+
+def test_a_fault_nobody_foresaw_at_the_close_never_raises(quiet, monkeypatch):
+    svc = quiet.service(FakeSettings(TICK_ON))
+    svc.check(now=True)
+    assert _quiet_threads_done()
+    monkeypatch.setattr(updater, "hold_library_locks", lambda languages=("ja", "zh"): 1 / 0)
+    assert svc.install_on_close(wait=0.1, poll=FAST) == "broke" and _lock_is_free()
+
+
+def test_piyos_mcp_server_steps_aside_by_itself_once_the_close_holds_the_update_lock(quiet):
+    """The laptop's finding: a Claude thread's `surasura-cli mcp` held the install. The close takes the update lock;
+    the server's own look (`mcp_server.step_aside` with its real `why_step_aside`: `library_store.update_staged`)
+    sees it, finishes, and ends — the close never stops it and is never stuck on it."""
+    from app.cli import mcp_server
+    gone, stopped = threading.Event(), []
+    mcp = {"pid": 5150, "name": "Surasura's command line", "stop": lambda: stopped.append(5150)}
+    quiet.children = []
+    real = quiet._children
+    quiet._children = lambda active: ([] if gone.is_set() else [dict(mcp)]) + real(active)
+    svc = quiet.service(FakeSettings(TICK_ON))
+    svc.check(now=True)
+    assert _quiet_threads_done() and svc._ready is not None
+    calls, over = mcp_server.Calls(), threading.Event()
+    # The server's real look, until the test is over (a red never leaves it looking after the test root is gone).
+    why = lambda: "the test is over" if over.is_set() else mcp_server.why_step_aside()   # noqa: E731
+    server = threading.Thread(target=mcp_server.step_aside,
+                              kwargs={"why": why, "calls": calls, "every": 0.05,
+                                      "sleep": lambda s: time.sleep(min(s, 0.05)), "end": gone.set},
+                              name="mcp-step-aside-test", daemon=True)
+    server.start()
+    try:
+        assert not gone.wait(0.3)                # no update yet: Piyo serves on (several looks)
+        assert svc.install_on_close(wait=10.0, poll=FAST) == "installed"
+        assert gone.is_set() and calls.leaving and not stopped
+    finally:
+        over.set()
+        server.join(5)
+
+
+@pytest.mark.parametrize("back", [BACK_TO, ""])
+def test_an_update_that_landed_carries_back_s_version_for_the_next_starts_toast(world, monkeypatch, back):
+    """The 🔥 toast's ↩ Back (BETA-AUTO) needs the version without a file read on the window's thread: `reconcile`
+    reads it on its worker and the state carries it (`back_to`), kept through later states; none → ""."""
+    monkeypatch.setattr(updater, "consume_result", lambda: {"status": "success", "from": BACK_TO, "to": __version__})
+    monkeypatch.setattr(update_snapshot, "back_version", lambda current, previous: back)
+    svc = world.service()
+    assert svc.reconcile() == "ok"
+    assert svc.state().back_to == back and svc.state().updated == __version__
+    svc.check(now=True)                                  # a later state (an offer) keeps it
+    assert svc.state().back_to == back

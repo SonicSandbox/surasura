@@ -17,6 +17,7 @@ from PyQt6.QtGui import QMouseEvent, QWheelEvent
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QWidget
 
+from app.qt.settings_tools import open_tool
 from app import settings_manager
 from app.qt import bridge, motion, windows
 from app.qt import settings_controls as sc
@@ -40,6 +41,17 @@ def page(qapp, tmp_path_factory):
         mode.set_setting(was)
 
 
+
+@pytest.fixture
+def level_picks(page):
+    """WL-4 (WHITELIST § 3.3): the page's *Choose words by* is Coverage %, which greys the level slider — a test that
+    drives the slider has the level pick for its length (another window's write), then Coverage % back."""
+    page.store_.outside({"strategy": "freq"})
+    wc.settle()
+    yield
+    page.store_.outside({"strategy": "coverage"})
+    wc.settle()
+
 @pytest.fixture(autouse=True)
 def _at_rest(page, monkeypatch):
     wc.home(monkeypatch, "settings")
@@ -51,6 +63,8 @@ def _at_rest(page, monkeypatch):
     monkeypatch.setattr(settings_manager, "save_keys", refused)
     if page.search.edit.text():
         page.search.edit.setText("")
+    if page.side != "settings":                       # (S3: a test on Tools' own screen leaves it; the page is shared)
+        page.set_side("settings")
     page.store_.land()
     page.scroll.verticalScrollBar().setValue(0)
     wc.pointer_away(page.scroll)
@@ -59,7 +73,8 @@ def _at_rest(page, monkeypatch):
     wc.settle()
 
 
-QUIET = "anki_sync_auto"            # a switch whose change shows and hides no other row
+QUIET = "count_song_lyrics"         # a switch in sight whose change shows and hides no other row (S2: *Sync by
+                                    # itself*, the one before, is Known words' fold's)
 
 
 def _in_view(page, widget):
@@ -102,6 +117,7 @@ def test_r0_a_write_landing_with_the_values_already_shown_paints_nothing(page):
 
 
 # --- R4: a switch repaints its row, and only what it reveals ----------------------------------------------------- #
+@wc.counts("app/qt/settings_page.py:SettingsPage", "press")
 def test_r4_a_switch_that_reveals_nothing_repaints_only_inside_its_own_row(page):
     """A switch's click: its own row repainted, nothing else on the page, no layout pass, no widget made."""
     view = _quiet_toggle(page)
@@ -121,31 +137,35 @@ def test_r4_a_switch_that_reveals_nothing_repaints_only_inside_its_own_row(page)
 
 def test_r4_r1_a_sections_switch_repaints_nothing_above_itself_and_lays_the_page_out_once(page):
     """*Junban* off hides its section's rows (on brings them back): the page below the switch repaints, nothing
-    above it — but what the switch reveals beside it: the nav from its section's *Backfill* button down (it goes or
-    comes, the ones under it move) and the scroll bar (the page's length changed); one layout pass at most; no widget made or
-    deleted (rows are hidden, never rebuilt). (found.md F1: the page's paused layouts resumed deepest first laid every
-    slab out twice, and the body, its column and the slabs repainted whole as they resized.)"""
+    above it — but the scroll bar (the page's length changed); one layout pass at most; no widget made or deleted
+    (rows are hidden, never rebuilt; S2: Junban's rows sit in Tools and Card look, so no nav button goes with them;
+    S3: Tools on its own screen, so Card look's rows it hides are on the other one and nothing above the switch moves).
+    (found.md, its first finding: the page's paused layouts resumed deepest first laid every slab out twice, and the
+    body, its column and the slabs repainted whole as they resized.)"""
+    open_tool(page, "card_order")                         # (S13: its rows in its tool's panel, opened)
+    size = page.size()
+    page.resize(size.width(), 1500)       # (S13: the panel ends the page; tall, so no scroll clamps as it shortens)
+    wc.settle()
     view = _in_view(page, page.rows["enable_junban"])
+    tile = wc.rect_in_window(page.slabs["tools"].tiles["card_order"])     # its On / Off: the one paint above
     toggle = view.controls[0]
     unit = wc.one_pass(page.body, page)
     top = wc.rect_in_window(view).top()
     below = QRect(0, top, page.width(), page.height() - top)
-    shown = page.nav["backfill"]                          # the nav button the switch takes away and brings back
-    assert shown.isVisible()
-    panel, at = wc.rect_in_window(page.nav_panel), wc.rect_in_window(shown).top()
-    nav = QRect(panel.left(), at, panel.width(), panel.bottom() - at + 1)    # it and the buttons under it
     bar = wc.rect_in_window(page.scroll.verticalScrollBar())
     try:
         for _ in range(2):                                                 # off, then on again: both measured
             with wc.measure(page) as w:
                 change(toggle, not toggle.value())
-            assert w.paints_outside_rect(below, nav, bar) == [], w.report()
+            assert w.paints_outside_rect(below, bar, tile) == [], w.report()
             assert w.most_moved()[0] <= wc.MOVES_PER_PASS, w.report()
             assert w.hints <= unit * wc.PASS_SLACK, (unit, w.report())
             assert w.created == 0 and w.deleted == 0, w.report()
     finally:
         if not toggle.value():
             change(toggle, True)
+        page.resize(size)
+        page.slabs["tools"].open(None)
         wc.settle()
 
 
@@ -158,9 +178,9 @@ def test_r1_r4_more_options_lays_the_page_out_once_and_repaints_nothing_above_it
     from app.qt import settings_catalog as catalog
     bar = wc.rect_in_window(page.scroll.verticalScrollBar())
     # Mado-LT (3.0.18): the first fold was Known words' (one row, *Count as known in Anki*, now the ✓ Known move card in
-    # the open). Measured as before: the first fold of one row. (Anki & mining's ten: the test after this one.)
-    section = next(s for s, slab in page.slabs.items() if not slab.more_row.isHidden() and s not in page.folds()
-                   and len([r for r in catalog.rows(s) if r.adv and r.id in page.rows]) == 1)
+    # the open). Measured as before: the smallest fold (S2: Card line's two). (Ahead's, the longest: the test after.)
+    section = min((s for s, slab in page.slabs.items() if not slab.more_row.isHidden() and s not in page.folds()),
+                  key=lambda s: len([r for r in catalog.rows(s) if r.adv and r.id in page.rows]))
     more = _in_view(page, page.slabs[section].more)
     unit = wc.one_pass(page.body, page)
     try:
@@ -178,28 +198,28 @@ def test_r1_r4_more_options_lays_the_page_out_once_and_repaints_nothing_above_it
         wc.settle()
 
 
-def test_r1_r4_anki_and_minings_more_options_repaints_nothing_above_its_button(page):
-    """The same rule on Anki & mining's fold, the page's longest. Mado-LT 4: it repainted above its button — its *Sync
-    Anki after tomorrow's cards change* set its three choices side by side, wider than the page's view, so opening the
-    fold widened the whole page (every row laid and painted again, its right edge cut off). Measured on Windows' own
-    fonts it happened at Large text with a held fourth choice (`test_settings_page_fixes`); the suite's wider font shows
-    it with the three. The row is a list now: never wider than its longest choice."""
+def test_r1_r4_aheads_more_options_repaints_nothing_above_its_button(page):
+    """The same rule on Ahead's fold, the page's longest (Anki & mining's before S2). Mado-LT 4: it repainted above its
+    button — its *Sync Anki after tomorrow's cards change* set its three choices side by side, wider than the page's
+    view, so opening the fold widened the whole page (every row laid and painted again, its right edge cut off).
+    Measured on Windows' own fonts it happened at Large text with a held fourth choice (`test_settings_page_fixes`); the
+    suite's wider font shows it with the three. The row is a list now: never wider than its longest choice."""
     bar = wc.rect_in_window(page.scroll.verticalScrollBar())
-    more = _in_view(page, page.slabs["anki"].more)
-    assert "anki" not in page.folds()
+    more = _in_view(page, page.slabs["ahead"].more)
+    assert "ahead" not in page.folds()
     unit = wc.one_pass(page.body, page)
     try:
         for _ in range(2):                                                 # open, then close: both measured
             top = wc.rect_in_window(more).top()
             below = QRect(0, top, page.width(), page.height() - top)
             with wc.measure(page) as w:
-                page.fold("anki")
+                page.fold("ahead")
             assert w.paints_outside_rect(below, bar) == [], w.report()
             assert w.hints <= unit * wc.PASS_SLACK, (unit, w.report())
             assert w.created == 0 and w.deleted == 0, w.report()
     finally:
-        if "anki" in page.folds():
-            page.fold("anki")
+        if "ahead" in page.folds():
+            page.fold("ahead")
         wc.settle()
 
 
@@ -260,6 +280,12 @@ def test_r1_a_search_keystroke_lays_the_page_out_once_whatever_it_shows_or_hides
     wc.settle()
     with wc.measure(page) as w:
         page.search.edit.setText(typed)
+    # why (S12): a search shows the folds' rows too, so the page it lands on can hold twice the rows at rest (*an*:
+    # one pass at rest ~1840 hints, one where it lands ~4250, the keystroke ~3050) — once means one pass of the bigger
+    wc.settle()
+    # (accepted, the lead 2026-12-16: a keystroke may cost one pass of the page it lands on — so two passes of a
+    # small resting page can hide under it; the bound is one pass of the bigger, not one of each)
+    unit = max(unit, wc.one_pass(page.body, page))
     assert w.most_moved()[0] <= SEARCH_MOVES, w.report()
     assert w.hints <= unit * wc.PASS_SLACK, (unit, w.report())
     vp = page.scroll.viewport()
@@ -268,6 +294,7 @@ def test_r1_a_search_keystroke_lays_the_page_out_once_whatever_it_shows_or_hides
 
 
 # --- R2: a wheel notch paints the strip it uncovers --------------------------------------------------------------- #
+@wc.counts("app/qt/settings_page.py:SettingsPage", "scroll")
 def test_r2_a_wheel_notch_paints_only_the_strip_it_uncovers_and_the_scroll_bar(page):
     """A notch moves what is on screen and paints only the strip that comes in (the body is opaque, a9.1) — plus
     the scroll bar, whose handle moved."""
@@ -287,7 +314,8 @@ def test_r2_a_wheel_notch_paints_only_the_strip_it_uncovers_and_the_scroll_bar(p
 
 
 # --- R4: the level slider's release ------------------------------------------------------------------------------ #
-def test_r4_the_level_sliders_release_repaints_its_own_row_and_lays_nothing_out(page):
+@wc.counts("settings › level", "press")
+def test_r4_the_level_sliders_release_repaints_its_own_row_and_lays_nothing_out(page, level_picks):
     """A band chosen by a press and release on the slider: the slider's row repaints (its gems settle frozen), and the
     rest of the page doesn't; no layout pass, nothing made."""
     view = _in_view(page, page.rows["level"])
@@ -319,6 +347,7 @@ def test_r4_the_level_sliders_release_repaints_its_own_row_and_lays_nothing_out(
 def test_r4_a_choice_clicked_on_another_value_repaints_only_inside_its_own_row(page):
     """A Choice pressed on another of its values (the row's *split books by* choice, which reveals nothing): the
     choice shows the new value, its own row alone repaints, no layout pass, no widget made."""
+    page.fold("library")                                                  # (S2: the row is Library's fold's)
     view = _in_view(page, page.rows["split_books_by"])
     choice = view.controls[0]
     assert isinstance(choice, sc.Choice)
@@ -335,6 +364,7 @@ def test_r4_a_choice_clicked_on_another_value_repaints_only_inside_its_own_row(p
         assert w.created == 0, w.report()
     finally:
         QTest.mouseClick(choice, Qt.MouseButton.LeftButton, pos=choice._rects()[back].center().toPoint())   # put back, unmeasured
+        page.fold("library")
         wc.settle()
 
 
@@ -405,7 +435,7 @@ def test_r5_a_select_menu_opened_closed_and_opened_again_makes_no_widget(page):
 
 
 # --- R4: the level slider by an arrow key ------------------------------------------------------------------------ #
-def test_r4_a_level_sliders_arrow_key_repaints_its_own_row_and_lays_nothing_out(page):
+def test_r4_a_level_sliders_arrow_key_repaints_its_own_row_and_lays_nothing_out(page, level_picks):
     """An arrow key moves the level slider one band: the slider's row repaints (what it shows of the new band), and
     the rest of the page doesn't; no layout pass, nothing made."""
     view = _in_view(page, page.rows["level"])
@@ -433,11 +463,11 @@ def test_r3_a_folders_cross_removes_that_folder_alone_and_repaints_only_inside_i
     row repainted, nothing above it, no widget made. (Mado-LT 5: since *Sync Anki after…* is a list the page is
     narrower, and the two folders wrap: the row loses a line, what is under it moves up and repaints. Before, every row
     above it in view repainted too: the slab's boxes, laid out inside their old height, handed the slack to a row.)"""
-    opened = "anki" not in page.folds()
+    opened = "ahead" not in page.folds()
     tablets = before = None
     try:
         if opened:
-            page.fold("anki")                                              # (the folders list sits behind More options)
+            page.fold("ahead")                                              # (the folders list sits behind More options)
             wc.settle()
         view = _in_view(page, page.rows["connect_video_folders"])
         tablets = view.controls[0]
@@ -463,8 +493,8 @@ def test_r3_a_folders_cross_removes_that_folder_alone_and_repaints_only_inside_i
     finally:
         if tablets is not None and before is not None:
             change(tablets, before)                                        # put back, unmeasured
-        if opened and "anki" in page.folds():
-            page.fold("anki")
+        if opened and "ahead" in page.folds():
+            page.fold("ahead")
         wc.settle()
 
 
@@ -504,6 +534,7 @@ def test_r4_a_placing_rule_picked_repaints_only_inside_its_own_row(qapp, tmp_pat
         own, store = make_page(dict(ALL_ON, placing_rules=rules), "ja")
         try:
             rows = sr.attach(own)
+            own.fold("library")                                          # (S11: the editor is Library's fold's)
             wc.settle()
             view = _in_view(own, own.rows[sr.ROW_ID])
             others = {s: line.select.value() for s, line in rows.lines.items() if s != channel}
@@ -524,10 +555,10 @@ def test_r4_a_placing_rule_picked_repaints_only_inside_its_own_row(qapp, tmp_pat
 
 # --- R5: a reveal of a row (a search link) ---------------------------------------------------------------------- #
 def test_r5_a_reveal_scrolls_the_page_to_the_row_washes_it_and_makes_no_widget(page, monkeypatch):
-    """A reveal of the Known words row (a search link) after an earlier reveal: the page scrolls from the top to put
+    """A reveal of Known words' first row (a search link; its picture since S5) after an earlier reveal: the page scrolls from the top to put
     the row at its top third and washes it (the wash rises, then ends at 0); no widget is made. (Paint containment is
     not pinned here: the page itself repaints as the scroll area glides.)"""
-    row = page.rows["known_road"]
+    row = page.rows["know_picture"]                                  # S5: the chapter's picture leads it
     levels = []
     real_set_wash = row.set_wash
     monkeypatch.setattr(row, "set_wash", lambda v: (levels.append(v), real_set_wash(v))[1])

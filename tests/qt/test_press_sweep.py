@@ -38,7 +38,7 @@ def handed(monkeypatch):
     """`bridge.run_in_worker` replaced from here on: each hand-over recorded with what showed at that moment."""
     calls = _Calls()
 
-    def stub(fn, *args, then=None, failed=None, pool=None):
+    def stub(fn, *args, then=None, failed=None, pool=None, pressed=False):
         calls.append(type("Handed", (), dict(fn=fn, args=args, then=then, failed=failed,
                                              look=calls.look() if calls.look is not None else None)))
     monkeypatch.setattr(qpress.bridge, "run_in_worker", stub)

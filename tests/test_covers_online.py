@@ -1077,3 +1077,44 @@ def test_a_candidates_search_that_didnt_answer_raises_and_one_that_found_nothing
     anilist.down = True
     with pytest.raises(O.LookupFailed):
         f.candidates(want(1, "星送りのリーフェン"))
+
+
+# --- FINISHED-ROWS (Sonic's Finished, 12-13): a release's range in the name, a source folder's own name ---------------- #
+@pytest.mark.parametrize("name, cleaned", [
+    ("Arashikabe no Kyohei S1 (01-13)", "Arashikabe no Kyohei S1"),
+    ("Arashikabe no Kyohei S3 (01-13) (Webrip)", "Arashikabe no Kyohei S3"),
+    ("嵐壁の巨兵 (01~12)", "嵐壁の巨兵"),
+    ("Arashikabe no Kyohei (Ep 01-24)", "Arashikabe no Kyohei"),
+    ("星送りのリーフェン (2023)", "星送りのリーフェン"),           # a year in brackets is still the gate's year
+    ("Steins;Gate 0", "Steins;Gate 0"),
+])
+def test_a_releases_episode_range_and_tag_in_brackets_leave_the_cleaned_name(name, cleaned):
+    """The Finished import's `<show> S1 (01-13) (Webrip)` folder was asked as `<show> S1 (01-13)`, which no AniList
+    title is: the gate refused every answer and the row kept its generated cover."""
+    assert O.clean_title(name)[0] == cleaned
+
+
+def test_a_title_its_files_name_otherwise_is_asked_once_by_its_source_folders_own_name(anilist):
+    """`Go-toubun no Hanayome - 01.mkv` in a source folder `5-toubun no Hanayome`: the files' name finds no sure
+    answer, so the folder its originals sit in alone is asked once, and AniList's own title of it lands."""
+    pen = Pen()
+    anilist.add(900303, "5-nin no Hoshiokuri", search="5-nin no Hoshiokuri")
+    f = fetcher(pen, anilist)
+    w = want(7, "Go-nin no Hoshiokuri")._replace(own_folders=(r"S:\Video\Anime\5-nin no Hoshiokuri",))
+    assert f.want([w]) == 1 and f.run_once() == 1
+    assert [b["variables"] for b, _h in anilist.posts] == [{"search": "Go-nin no Hoshiokuri"},
+                                                            {"search": "5-nin no Hoshiokuri"}]
+    assert [(c[0], c[1], c[2]) for c in pen.covers] == [(7, "anilist", "900303")]
+
+
+@pytest.mark.parametrize("folders", [
+    (),                                                          # no folder of its own (beside other titles' files)
+    (r"S:\Video\Anime\Go-nin no Hoshiokuri",),                  # the same name: nothing new to ask
+    (r"S:\Video\Anime\Go-nin no Hoshiokuri\Season 2",),         # a season folder says no show
+])
+def test_no_third_search_without_a_folder_of_another_name(anilist, folders):
+    """Only a folder of its own that names another show is asked: never a second request for the same name, nor
+    `Season 2` (the show's folder is the next own folder, when the title has it)."""
+    f = fetcher(Pen(), anilist)
+    assert f.want([want(8, "Go-nin no Hoshiokuri")._replace(own_folders=folders)]) == 1 and f.run_once() == 0
+    assert [b["variables"] for b, _h in anilist.posts] == [{"search": "Go-nin no Hoshiokuri"}]

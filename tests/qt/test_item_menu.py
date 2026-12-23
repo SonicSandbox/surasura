@@ -13,6 +13,7 @@ What a wrong answer would cost a learner:
   * an entry with no tooltip, or a seam that never shows where the hand is.
 """
 import os
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -58,6 +59,9 @@ class ItemWriter(FakeWriter):
 
     def set_media_type(self, work_ids, media_type, label=None):
         return self._put("set_media_type", [], label, work_ids=list(work_ids), media_type=media_type)
+
+    def set_seen_before(self, work_ids, on, label=None):
+        return self._put("set_seen_before", [], label, work_ids=list(work_ids), on=on)
 
     def remove(self, ids, label=None):
         return self._put("remove", ids, label)
@@ -303,6 +307,29 @@ def test_what_is_it_offers_every_store_type_the_rows_own_checked_and_sets_it_for
     assert calls(writer, "set_media_type")[-1][2]["media_type"] is None
 
 
+@pytest.mark.parametrize("spoilers", ["none", "next"])
+def test_seen_it_before_is_offered_only_while_spoilers_filters_ticked_by_the_row_and_sets_its_title(world, spoilers):
+    # why: SPOILER-SAFE (Q4) — the entry means something only while *Spoilers* filters (at Allowed every sentence may
+    # be used: no entry); it sits beside *What is it?*, ticked by the title's mark, and its press turns the mark over
+    # for the title through the writer, with its toast (its Undo) at once
+    _seed, win, writer = world()
+    a, _b = split_parts(win)
+    row = rows_of(win)[a]
+    assert "seen" not in names(win.items.entries(row)), "Allowed: no entry"
+    win.services.settings.set({"logic.spoilers": spoilers})
+    assert win.services.settings.flush(5)
+    entries = win.items.entries(row)
+    assert names(entries)[names(entries).index("type") + 1] == "seen"
+    seen = next(e for e in entries if e.name == "seen")
+    assert (seen.label, seen.tip, seen.checked, seen.ok) == (strings.ITEM_MENU["seen"] + (False, True))
+    assert next(e for e in win.items.entries(row._replace(seen=True)) if e.name == "seen").checked is True
+    win.items.menu_pick(row, "seen")
+    assert calls(writer, "set_seen_before") == [("set_seen_before", [], {"work_ids": [row.work_id], "on": True})]
+    assert wait_until(lambda: win.toasts.card.message == strings.ITEM_SEEN_ON.format(title=row.title), 5)
+    win.items.menu_pick(row._replace(seen=True), "seen")
+    assert calls(writer, "set_seen_before")[-1][2]["on"] is False
+
+
 # --- ✂ Split here: the seam and ⋯ -------------------------------------------------------------------------------------- #
 def test_an_opened_part_has_a_seam_between_each_two_episodes_and_a_closed_one_none(world):
     _seed, win, _w = world()
@@ -474,7 +501,7 @@ def test_a_part_held_over_the_other_part_holds_the_rows_still_and_outlines_it(wo
     move_global(win, to)
     settle()
     assert win.moves.running.target[0] == "list" and lst.join_key is None, "no hold yet: a move"
-    rest()
+    rest(win)
     d = win.moves.running
     assert d.target == ("join", rs[a].key) and lst.join_label == strings.JOIN_LABEL == "Join as one show"
     parting = d.parting
@@ -501,7 +528,7 @@ def test_the_drop_on_the_other_part_joins_them_opens_the_result_and_toasts_with_
     lift(win, b)
     to = middle_point(win, a)
     move_global(win, to)
-    rest()
+    rest(win)
     release_global(win, to)
     assert calls(writer) == [("join", [], {"piece_ids": [rs[a].piece_id, rs[b].piece_id], "ahead": False})]
     assert lst_of(win).join_key is None and win.moves.running is None
@@ -526,7 +553,7 @@ def test_a_parts_top_and_bottom_edges_place_it_beside_the_other_part_never_join(
     lift(win, b)
     for frac in (0.1, 0.9):                                          # its top edge (the gap's half), its bottom edge
         move_global(win, slab_point(win, a, frac))
-        rest()
+        rest(win)
         assert win.moves.running.target[0] == "list" and lst_of(win).join_key is None, frac
     win.moves.cancel()
     assert writer.calls == []
@@ -589,16 +616,16 @@ def test_a_quick_release_over_a_rows_middle_without_the_hold_inserts_and_never_j
     settle()
     assert win.moves.running.target[0] == "list"
     release_global(win, to)                                          # let go at once
-    rest()                                                           # (the hold's timer finds no drag)
+    rest(win)                                                           # (the hold's timer finds no drag)
     assert "join" not in [c[0] for c in writer.calls] and win.moves.running is None and lst_of(win).join_key is None
-    QTest.qWait(theme_swallow())
+    swallow_over(win)
     b2, a2 = two_shows(win)
     rs = rows_of(win)
     lift(win, b2)
     to = slab_point(win, a2, 0.6)
     move_global(win, to)
     release_global(win, to)
-    rest()
+    rest(win)
     assert calls(writer)[-1][0] == "move" and calls(writer)[-1][2]["after_id"] == rs[a2].episodes[-1].id   # below it
     assert "join" not in [c[0] for c in writer.calls]
 
@@ -614,8 +641,8 @@ def test_a_hold_where_the_gap_opens_under_the_hand_never_joins_and_places_it_abo
     lift(win, b)
     to = slab_point(win, a, 0.4)
     move_global(win, to)
-    rest()
-    rest()
+    rest(win)
+    rest(win)
     d = win.moves.running
     assert d.target == ("list", a) and lst_of(win).join_key is None and d.parting.target(a) != 0
     release_global(win, to)
@@ -628,9 +655,9 @@ def test_a_hold_shorter_than_the_threshold_shows_no_label(world):
     lst = lst_of(win)
     lift(win, b)
     move_global(win, middle_point(win, a))
-    QTest.qWait(item_menu.JOIN_REST_MS - 250)
+    QTest.qWait(item_menu.JOIN_REST_MS - 250)        # a window, kept on purpose: short of the hold, no label may show
     assert win.moves.running.target[0] == "list" and lst.join_key is None
-    rest()
+    rest(win)
     assert lst.join_key == rows_of(win)[a].key
     win.moves.cancel()
     assert writer.calls == []
@@ -644,7 +671,7 @@ def test_the_hold_counts_only_if_the_row_is_still_under_the_hand_as_it_ends(worl
     lift(win, b)
     move_global(win, slab_point(win, a, 0.6))
     win.moves.running.at = slab_point(win, a, 0.4)                   # (no move: the gap's half now under the hand)
-    rest()
+    rest(win)
     assert lst_of(win).join_key is None and win.moves.running.target[0] == "list"
     win.moves.cancel()
     assert writer.calls == []
@@ -657,7 +684,7 @@ def test_held_the_whole_middle_keeps_the_join_and_moving_off_it_lets_go_then_a_r
     lst = lst_of(win)
     lift(win, b)
     move_global(win, slab_point(win, a, 0.6))
-    rest()
+    rest(win)
     assert lst.join_key == rs[a].key
     move_global(win, slab_point(win, a, 0.35))                       # the rows are still: its whole middle holds it
     settle()
@@ -685,7 +712,7 @@ def test_reduced_motion_holds_and_joins_the_same(world):
         to = middle_point(win, a)
         move_global(win, to)
         assert win.moves.running.parting.springs == {}
-        rest()
+        rest(win)
         assert lst_of(win).join_key == rs[a].key
         release_global(win, to)
         assert calls(writer) == [("join", [], {"piece_ids": [rs[a].piece_id, rs[b].piece_id], "ahead": False})]
@@ -700,27 +727,14 @@ def _card_open(items):
     return q is not None and q.isVisible()
 
 
-def test_remove_asks_first_naming_its_files_and_esc_cancels_with_nothing_written(world):
+def test_remove_of_one_title_sends_its_files_to_the_trash_at_once_with_a_toast_and_undo(world):
+    """FRICTION-WINDOW L8: one title asks nothing (the trash keeps it 30 days, the toast its Undo and Put back);
+    a whole book and many picks still ask first."""
     _seed, win, writer = world()
     row = rows_of(win)[4]
     win.items.menu_pick(row, "remove")
-    assert wait_until(lambda: _card_open(win.items), 5)
-    q = win.items.question
-    assert q.title.text() == strings.ITEM_REMOVE_ASK.format(title=row.title)
-    assert q.yes.text() == strings.ITEM_REMOVE_YES.format(n=len(row.episodes))
-    assert q.default is q.no                                         # Cancel is the default: Enter never removes
-    QTest.keyClick(QApplication.focusWidget() or q, Qt.Key.Key_Escape)
-    assert wait_until(lambda: win.items.question is None, 5)
-    settle()
-    assert writer.calls == []
-
-
-def test_remove_yes_sends_its_files_to_the_trash_with_a_toast_and_undo(world):
-    _seed, win, writer = world()
-    row = rows_of(win)[4]
-    win.items.menu_pick(row, "remove")
-    assert wait_until(lambda: _card_open(win.items), 5)
-    win.items.question.yes.click()
+    assert wait_until(lambda: calls(writer, "remove"), 5)
+    assert not _card_open(win.items)
     assert calls(writer, "remove") == [("remove", drag.ids_of(row), {})]
     assert wait_until(lambda: win.toasts.card.message == strings.ITEM_REMOVED.format(title=row.title), 5)
     assert wait_until(lambda: not win.moves.tickets, 5)
@@ -784,13 +798,16 @@ def two_shows(win):
     return b, a
 
 
-def rest():
-    QTest.qWait(item_menu.JOIN_REST_MS + 150)
+def rest(win):
+    """The hand held still on a row: until the hold's timer has fired or stopped (a join shows, or nothing does) —
+    waited for, never a fixed pause (tests/FLAKES.md). Where no hold runs, at once."""
+    QApplication.processEvents()
+    assert wait_until(lambda: not win.items._rest.isActive(), 5), "the hold's timer never ended"
 
 
-def theme_swallow():
-    from app import theme
-    return theme.MOTION["click-swallow-after-drag"] + 30
+def swallow_over(win):
+    """A press right after a drop is swallowed (`click-swallow-after-drag`): waited out, never a fixed pause."""
+    assert wait_until(lambda: time.monotonic() >= win.moves._swallow_until and not win.moves._filtering, 5)
 
 
 def as_group(win, i, other_work=987654):
@@ -816,7 +833,7 @@ def test_G2_another_show_is_outlined_drop_to_group_only_after_the_hand_rests_and
     move_global(win, to)
     settle()
     assert win.moves.running.target[0] == "list" and lst.join_key is None, "no rest yet: a move, a gap opens"
-    rest()
+    rest(win)
     d = win.moves.running
     assert d.target == ("join", rs[a].key) and lst.join_key == rs[a].key
     assert lst.join_label == strings.JOIN_GROUP_LABEL
@@ -827,12 +844,12 @@ def test_G2_another_show_is_outlined_drop_to_group_only_after_the_hand_rests_and
     move_global(win, to)                                             # back on it: its rest starts again
     settle()
     assert lst.join_key is None
-    rest()
+    rest(win)
     assert lst.join_key == rs[a].key
     QTest.keyClick(win, Qt.Key.Key_Escape)
     settle()
     assert win.moves.running is None and lst.join_key is None
-    QTest.qWait(theme_swallow())
+    swallow_over(win)
     lift(win, b)                                                     # a new drag: never groups at once
     move_global(win, to)
     settle()
@@ -850,7 +867,7 @@ def test_G2_the_same_shows_other_part_waits_for_the_hold_too_then_reads_join_as_
     move_global(win, middle_point(win, a))
     settle()
     assert win.moves.running.target[0] == "list" and lst.join_key is None
-    rest()
+    rest(win)
     assert win.moves.running.target == ("join", rows_of(win)[a].key) and lst.join_label == strings.JOIN_LABEL
     win.moves.cancel()
     assert writer.calls == []
@@ -863,7 +880,7 @@ def test_G2_a_passing_drop_on_another_show_reorders_and_never_groups(world):
     to = middle_point(win, a)
     move_global(win, to)
     release_global(win, to)                                          # let go at once: no rest
-    rest()                                                           # (the rest's timer, if any, finds no drag)
+    rest(win)                                                           # (the rest's timer, if any, finds no drag)
     assert [c[0] for c in writer.calls] == ["move"]
     assert win.moves.running is None and lst_of(win).join_key is None
 
@@ -875,7 +892,7 @@ def test_G2_a_rested_drop_on_another_show_is_one_group_join_target_first_opened_
     lift(win, b)
     to = middle_point(win, a)
     move_global(win, to)
-    rest()
+    rest(win)
     release_global(win, to)
     assert calls(writer) == [("join", [], {"piece_ids": [rs[a].piece_id, rs[b].piece_id], "ahead": False,
                                            "how": "group"})]
@@ -896,7 +913,7 @@ def test_G2_a_part_dropped_on_a_group_led_by_its_own_show_waits_for_the_rest_and
     move_global(win, to)
     settle()
     assert win.moves.running.target[0] == "list" and lst.join_key is None
-    rest()
+    rest(win)
     assert lst.join_key == group.key and lst.join_label == strings.JOIN_GROUP_LABEL
     release_global(win, to)
     assert calls(writer) == [("join", [], {"piece_ids": [group.piece_id, rows_of(win)[b].piece_id], "ahead": False,
@@ -931,7 +948,7 @@ def test_G2_IK2_a_rested_drop_on_an_opened_groups_episode_lands_after_it_in_one_
     move_global(win, at)
     settle()
     assert win.moves.running.target[0] == "list"                     # passing: a move, as before
-    rest()
+    rest(win)
     assert win.moves.running.target == ("join", group.key)
     release_global(win, at)
     assert calls(writer) == [("move", list(drag.ids_of(dragged)), {"tier": group.tier, "before_id": None,
@@ -947,7 +964,7 @@ def test_G2_IK2_a_rested_drop_on_an_opened_groups_last_episode_is_the_group_join
     dragged = rows_of(win)[b]
     lift(win, b)
     move_global(win, at)
-    rest()
+    rest(win)
     release_global(win, at)
     assert calls(writer) == [("join", [], {"piece_ids": [group.piece_id, dragged.piece_id], "ahead": False,
                                            "how": "group"})]
@@ -1111,21 +1128,14 @@ def test_G3_IK6_same_show_as_lists_each_other_show_once_from_current_goal_finish
     assert _same_show(win, group) is None
 
 
-def test_G3_same_show_as_asks_first_cancel_is_the_default_and_writes_nothing_yes_is_one_titles_merge(world):
+def test_G3_same_show_as_is_one_press_one_titles_merge_with_its_toasts_undo(world):
+    """FRICTION-WINDOW L7: the same merge as *Join {title}* (Kura-HJ), the same habit — no question, its toast's Undo."""
     _seed, win, writer = world()
     b, _a = two_shows(win)
     row = rows_of(win)[b]
     show = _same_show(win, row).children[0].payload
     win.items.menu_pick(row, "same-show", show)
-    card = win.items.question
-    assert card.title.text() == strings.ITEM_SAME_SHOW_ASK.format(b=row.title, a=show.title)
-    assert card.body.text() == strings.ITEM_SAME_SHOW_BODY.format(b=row.title, a=show.title)
-    assert card.yes.text() == strings.ITEM_SAME_SHOW_YES and card.no.text() == strings.CONFIRM_NO
-    assert card.default is card.no
-    card.no.click()
-    assert writer.calls == []
-    win.items.menu_pick(row, "same-show", show)
-    win.items.question.yes.click()
+    assert getattr(win.items, "question", None) is None
     # the titles alone — the picked show (A) keeps its name, nothing moves, no piece named
     assert calls(writer) == [("merge_works", [], {"keep_id": show.work_id, "other_ids": [row.work_id]})]
     text = strings.ITEM_SAME_SHOW_DONE.format(b=row.title, a=show.title)
@@ -1181,8 +1191,7 @@ def test_same_show_as_with_many_shows_pages_with_more_so_each_page_fits_the_wind
         assert reached == [strings.ITEM_SAME_SHOW_PICK.format(title=s.title, where=s.where) for s in many]
         last = [a for a in pages[-1].actions() if a.menu() is None][-1]
         last.trigger()
-        assert win.items.question is not None and writer.calls == [], "the last show still asks first"
-        win.items.question.no.click()
+        assert wait_until(lambda: calls(writer, "merge_works"), 5), "the last show: one press (L7)"
         m.close()
     finally:
         style.apply(qapp, theme_name, old_size, language)
@@ -1666,8 +1675,7 @@ def test_real_store_remove_sends_the_files_to_the_trash_and_undo_brings_them_bac
     ids = drag.ids_of(row)
     rels = [store.item(x)["rel_path"] for x in ids]
     win.items.menu_pick(row, "remove")
-    assert wait_until(lambda: _card_open(win.items), 5)
-    win.items.question.yes.click()
+    assert not _card_open(win.items), "FRICTION-WINDOW L8: one title, no question — the toast's Undo"
     assert wait_until(lambda: all(store.item(x) is None for x in ids), 5)
     data = path_utils.get_data_path("ja")
     assert not any(os.path.exists(os.path.join(data, *r.split("/"))) for r in rels)      # in the trash
@@ -2076,7 +2084,7 @@ def _rest_and_drop(win, b, a):
     lift(win, b)
     to = middle_point(win, a)
     move_global(win, to)
-    rest()
+    rest(win)
     assert win.moves.running.target[0] == "join"
     release_global(win, to)
 
@@ -2108,7 +2116,7 @@ def test_real_store_G2_two_shows_rested_and_dropped_are_one_group_row_and_undo_a
     win.toasts.card.buttons[0].click()                               # the toast's Undo
     assert wait_until(lambda: _state(store) == before, 5)
     assert wait_until(lambda: [r.key for r in rows_of(win)] == keys, 5)
-    QTest.qWait(theme_swallow())
+    swallow_over(win)
     b, a = two_shows(win)
     _rest_and_drop(win, b, a)
     assert wait_until(lambda: len({store.item(i)["piece_id"] for i in ids}) == 1, 5)
@@ -2182,7 +2190,7 @@ def test_real_store_G3_same_show_as_makes_one_title_and_one_undo_makes_two(real)
     show = next(c.payload for c in _same_show(win, row).children if c.payload.key in [r.key for r in rows_of(win)])
     before = _state(store)
     win.items.menu_pick(row, "same-show", show)
-    win.items.question.yes.click()
+    assert win.items.question is None, "FRICTION-WINDOW L7: one press, the toast's Undo — no question"
     assert wait_until(lambda: {store.item(i)["work_id"] for i in drag.ids_of(row)} == {show.work_id}, 5)
     assert wait_until(lambda: win.toasts.card.message == strings.ITEM_SAME_SHOW_DONE.format(b=row.title,
                                                                                            a=show.title), 5)
@@ -2203,7 +2211,7 @@ def test_real_store_G3_same_show_as_refused_by_anilist_says_why_in_the_bar_and_c
     say = win.say
     monkeypatch.setattr(win, "say", lambda text: (said.append(text), say(text)))
     win.items.menu_pick(row, "same-show", show)
-    win.items.question.yes.click()
+    assert win.items.question is None, "FRICTION-WINDOW L7: one press, the toast's Undo — no question"
     assert wait_until(lambda: any(ls.TITLES_APART["anilist_id"] in t for t in said), 5)
     assert wait_until(lambda: not win.moves.tickets, 5)
     assert _state(store) == before
@@ -2447,7 +2455,7 @@ def test_real_store_same_show_as_a_show_elsewhere_makes_one_title_and_moves_no_f
     assert show is not None, f"{where}'s show offered"
     said = _said(win, monkeypatch)
     win.items.menu_pick(row, "same-show", show)
-    win.items.question.yes.click()
+    assert win.items.question is None, "FRICTION-WINDOW L7: one press, the toast's Undo — no question"
     assert wait_until(lambda: {store.item(i)["work_id"] for i in mine} == {other.work_id}, 5), "made one show"
     assert {i: (store.item(i)["tier"], store.item(i)["ord"], store.item(i)["piece_id"]) for i in mine} == before
     assert store._work_row(other.work_id)["title"] == name, "A keeps its name"
@@ -2469,7 +2477,7 @@ def test_real_store_same_show_in_current_is_one_call_nothing_moves_and_undo_make
     real_merge = w.merge_works
     w.merge_works = lambda *a, **k: (given.append((a, k)), real_merge(*a, **k))[1]
     win.items.menu_pick(row, "same-show", show)
-    win.items.question.yes.click()
+    assert win.items.question is None, "FRICTION-WINDOW L7: one press, the toast's Undo — no question"
     assert wait_until(lambda: {store.item(i)["work_id"] for i in mine} == {other.work_id}, 5)
     assert [g[0] for g in given] == [(other.work_id, [row.work_id])], "one call, A kept"
     assert {t: store.ids(t) for t in ("now", "soon", "goal")} == order
@@ -2493,7 +2501,7 @@ def test_real_store_same_show_the_ids_refuse_says_why_in_the_bar_and_toasts_noth
     show = next(c.payload for c in _same_show(win, row).children if c.payload.work_id == other.work_id)
     said = _said(win, monkeypatch)
     win.items.menu_pick(row, "same-show", show)
-    win.items.question.yes.click()
+    assert win.items.question is None, "FRICTION-WINDOW L7: one press, the toast's Undo — no question"
     assert wait_until(lambda: any(ls.TITLES_APART["anilist_id"] in t for t in said), 5), said
     assert wait_until(lambda: not win.moves.tickets, 5)
     settle(200)
@@ -2604,7 +2612,7 @@ def test_G2_a_rest_on_a_stale_finished_row_is_never_a_group_target(world):
     lift(win, b)
     to = middle_point(win, a)
     move_global(win, to)
-    rest()
+    rest(win)
     assert win.moves.running.target[0] == "list" and lst_of(win).join_key is None
     win.moves.cancel()
     assert writer.calls == []
@@ -2623,7 +2631,7 @@ def test_dragged_down_a_hold_joins_on_the_upper_middle_where_the_row_stays_never
     move_global(win, slab_point(win, b, frac))
     settle()
     assert win.moves.running is not None                             # the drag is live, so the hold below is the rule's
-    rest()
+    rest(win)
     if joins:
         assert lst_of(win).join_key == rs[b].key
     else:
@@ -2639,14 +2647,14 @@ def test_leaving_the_middle_lets_the_hold_go_and_coming_back_needs_a_new_hold(wo
     b, a = two_shows(win)
     lift(win, b)
     move_global(win, slab_point(win, a, 0.6))
-    rest()
+    rest(win)
     assert lst_of(win).join_key == rows_of(win)[a].key
     move_global(win, slab_point(win, a, 0.9))
     settle()
     move_global(win, slab_point(win, a, 0.6))
     settle()
     assert lst_of(win).join_key is None and win.moves.running.target[0] == "list"
-    rest()
+    rest(win)
     assert lst_of(win).join_key == rows_of(win)[a].key
     win.moves.cancel()
     assert writer.calls == []
@@ -2659,8 +2667,7 @@ def test_B4_the_removes_toast_names_removed_and_its_door_opens_the_list(world):
     _seed, win, writer = world()
     row = rows_of(win)[4]
     win.items.menu_pick(row, "remove")
-    assert wait_until(lambda: _card_open(win.items), 5)
-    win.items.question.yes.click()
+    assert not _card_open(win.items), "FRICTION-WINDOW L8: one title, no question — the toast's Undo"
     assert wait_until(lambda: win.toasts.card.message == strings.ITEM_REMOVED.format(title=row.title), 5)
     assert "in Removed for 30 days" in win.toasts.card.message
     door = next(b for b in win.toasts.card.buttons if b.isVisibleTo(win.toasts.card)

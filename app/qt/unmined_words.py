@@ -64,19 +64,11 @@ def read(store, item_ids=None, shown=SHOWN):
     return entries
 
 
-def left_out(language, item_ids, store=None):
-    """(A pool thread's.) The words of the episode Connect couldn't make a card for, each with why
-    (`ledger.left_of`): [{"word", "why"}] — never one with a card from Connect now (made since, from another
-    episode: `store`'s made words), none when Connect's records can't be read just now (never the window's whole list
-    unreadable for it)."""
-    from app.connect import ledger, library
-    try:
-        found = ledger.left_of(language, tuple(item_ids))
-        carded = library.made_words_for(store, {"kind": ledger.ASKED}) if store is not None else set()
-    except Exception as e:
-        print(f"Unmined words: Connect's record couldn't be read: {e!r}")
-        return []
-    return [w for item_id in item_ids for w in found.get(item_id) or () if w["word"] not in carded]
+def left_out(language, item_ids, store=None, read_list=None):
+    """(A pool thread's.) The words of the episode with no card from it, each with why: [{"word", "why"}]
+    (`level.left_rows`, the one rule: the journey's end card reads it too)."""
+    from app.connect import level
+    return [{"word": row["word"], "why": row["why"]} for row in level.left_rows(language, item_ids, store, read_list)]
 
 
 def from_words(entry):

@@ -157,6 +157,9 @@ def test_every_output_is_byte_identical_with_and_without_the_flag(lang):
     # 13, and since the journey v3 cut-over (J-CUT) the page's counts (plan_counts.bin) and its word memo; and the
     # level's own (`_level_outputs`)
     extra = _level_outputs()
+    if lang == "ja":                    # (YARDSTICK: a Japanese Generate keeps its clear lines for the grammar table)
+        from app import jlpt
+        extra = set(extra) | {jlpt.CLEAR_FILE}
     assert len(without) == 15 + len(extra) and {"plan_counts.bin", "journey_words.json"} | extra <= set(without),         sorted(without)
 
 

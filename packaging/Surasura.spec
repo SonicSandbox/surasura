@@ -62,6 +62,7 @@ enable_koe = modules.get("koe") is True
 enable_reels = modules.get("reels") is True
 enable_junban = modules.get("junban") is True
 enable_irodori = modules.get("irodori") is True
+enable_ukai = modules.get("ukai") is True
 
 # The Immersion Architect (悟) is deprecated (RD-D9) and out of every build from 2.5 on; shelved in 3.0.18 (its folder
 # is no longer in the tree). Excluded still, so a restored folder can't reach a build. Revival steps:
@@ -69,7 +70,7 @@ enable_irodori = modules.get("irodori") is True
 print("BUILD CONFIG: Excluding Immersion Architect module (sunset, RD-D9)")
 excluded_modules.append('modules.immersion_architect')
 
-# YouTube Downloader (transcripts and the preview both live in modules.youtube_downloader): bundled when the build
+# YouTube Downloader (the transcripts; the preview retired in 3.0.28): bundled when the build
 # config names it; its runtime toggles still hide it from a user who hasn't turned it on.
 if not enable_youtube:
     print("BUILD CONFIG: Excluding YouTube Downloader module (build_config: youtube_downloader off)")
@@ -105,6 +106,14 @@ if not enable_irodori:
     print("BUILD CONFIG: Irodori module off or not present - excluding")
     excluded_modules.append('modules.irodori')
 
+# 鵜 Ukai's half (`modules/ukai`, public since 3.0; UKAI-SETUP 3.0.28): the door's paired routes for the browser extension. Bundled
+# when the build config names it and its folder is there; the door looks for it by name (`door.ukai_on`: find_spec).
+ukai_dir = os.path.join(project_root, 'modules', 'ukai')
+enable_ukai = enable_ukai and os.path.isdir(ukai_dir)
+if not enable_ukai:
+    print("BUILD CONFIG: Ukai module off or not present - excluding")
+    excluded_modules.append('modules.ukai')
+
 
 # -----------------------------------------------------------------------------
 # PYINSTALLER CONFIG
@@ -117,6 +126,9 @@ datas = [
     # Bundle sample content as a RESOURCE (get_resource('samples')) so 'Test with samples' can seed
     # it on demand. The program folder ships no library (S3.1 D15): the library's data/ tiers start empty.
     (os.path.join(project_root, 'samples'), 'samples'),
+    # 鵜 Ukai's learner build + its record (UKAI-SETUP, 3.0.28: scripts/vendor_ukai.py): *Set up Ukai* copies it to a
+    # folder that stays the same across updates (app/services/ukai_setup.py), the one the browser loads.
+    (os.path.join(project_root, 'vendor'), 'vendor'),
     (os.path.join(project_root, '.env'), '.')
 ]
 binaries = []
@@ -217,9 +229,10 @@ if enable_irodori:
     hiddenimports += ['modules.irodori.' + m for m in ('runtime', 'server', 'voice', 'make', 'queue', 'writer',
                                                        'listen', 'hear', 'setup', 'sound', 'qt_setup')]
 
-# The transcripts preview's scoring child (`youtube_preview`, app_entry.py): the 3.0 window runs it as its own process.
-if enable_youtube:
-    hiddenimports.append('modules.youtube_downloader.preview')
+# Ukai's half: reached only from inside functions (the window's shell) and by name (`door.ukai_on`'s find_spec), so
+# every module of it is named (its tests never ship).
+if enable_ukai:
+    hiddenimports += [m for m in package_modules('modules.ukai') if not m.startswith('modules.ukai.tests')]
 
 tmp_ret = collect_all('unidic_lite')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]

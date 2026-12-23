@@ -368,23 +368,15 @@ def test_a_real_mine_call_sends_the_cuts_and_anki_miner_and_its_child_run_at_the
 
 
 # --- Settings --------------------------------------------------------------------------------------------------------- #
-def test_the_pace_row_is_one_choice_under_more_options_with_connect_on():
-    """SETTINGS-PASS: *Clips cut at once* (1–6 and "Automatic · 1 here") and Beta's *Run Anki Miner at low priority*
-    became one row, *While cards are made*: Quiet · Automatic · Fast, the battery rule in its ?, no number on a choice."""
+def test_the_pace_is_not_shown_and_its_one_key_still_reads_automatic_by_default():
+    """FRICTION-SETTINGS (PROVISIONAL): *While cards are made* is not shown — a default only (`NOT_SHOWN`, with its
+    reason); `connect_card_pace` stays the one key, read as before (Automatic by default; settings.json's own pick)."""
     from app import settings_manager
     from app.qt import settings_catalog as catalog
-    from app.qt import settings_strings
-    row = catalog.ROW["connect_card_pace"]
-    assert row.kind == "choice" and row.keys == ("connect_card_pace",) and row.section == "anki" and row.adv
-    assert row.when({"connect_enabled": True}, "ja", set()) and row.when({"connect_enabled": True}, "zh", set())
-    assert not row.when({"connect_enabled": False}, "ja", set())
+    assert "connect_card_pace" not in catalog.ROW and catalog.NOT_SHOWN["connect_card_pace"]
     assert settings_manager.DEFAULT_SETTINGS["connect_card_pace"] == "auto"
-    choices = catalog.options(row, {}, "ja")
-    assert [(v, label) for v, label, _line in choices] == [("quiet", "Quiet"), ("auto", "Automatic"), ("fast", "Fast")]
-    label, help_, tip, words = settings_strings.ROWS["connect_card_pace"]
-    assert label == "While cards are made" and "battery" in help_ and tip and len(tip.split()) <= 12
-    assert not any(ch.isdigit() for _v, label, _l in choices for ch in label), "no PC's number on a choice"
-    assert {"clips", "priority"} <= set(words.split()), "search finds it by the old rows' words"
+    assert settings_manager.card_pace({}) == "auto"
+    assert settings_manager.card_pace({"connect_card_pace": "quiet"}) == "quiet"
 
 
 def test_the_two_old_rows_are_gone_and_their_keys_are_retired():
@@ -397,16 +389,13 @@ def test_the_two_old_rows_are_gone_and_their_keys_are_retired():
 
 
 @pytest.mark.parametrize("pick", ["quiet", "fast", "auto"])
-def test_the_pace_row_writes_its_one_key_and_never_the_old_ones(pick):
-    """Settings criteria 11: one key, one write — a pick writes `connect_card_pace` alone, the old keys left as they
-    are (read only while it is unset); the value already shown writes nothing."""
-    from app.qt import settings_catalog as catalog
-    row = catalog.ROW["connect_card_pace"]
-    old = {"connect_clip_cuts": 6, "connect_low_priority": False}        # an old pick of 6 reads as Fast
-    changes, update = catalog.change(row, old, "ja", pick)
-    assert update is None
-    assert changes == ({} if pick == "fast" else {"connect_card_pace": pick})
-    assert catalog.value(row, old, "ja") == "fast", "the old pick shows as its choice before any press"
+def test_the_pace_reads_its_one_key_and_the_old_pick_only_while_it_is_unset(pick):
+    """Settings criteria 11, with the row not shown: `connect_card_pace` wins; an old pick of 6 cuts reads as Fast
+    only while it is unset."""
+    from app import settings_manager
+    old = {"connect_clip_cuts": 6, "connect_low_priority": False}
+    assert settings_manager.card_pace(old) == "fast", "the old pick still reads as its choice"
+    assert settings_manager.card_pace(dict(old, connect_card_pace=pick)) == pick
 
 
 def test_none_of_the_three_is_in_a_runs_signature():

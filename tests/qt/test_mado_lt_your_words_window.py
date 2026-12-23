@@ -9,6 +9,7 @@ the file touched from the window's thread (a freeze); the other language's words
 import json
 import os
 import shutil
+import sys
 
 import pytest
 
@@ -340,79 +341,120 @@ def _step(own_ms, fn, *args):
     return own_ms() - t0
 
 
-def _after(w, own_ms, paints):
-    """The steps the event loop runs after a change, each timed alone on the window's thread's own clock: the window's
-    layout (a line shown or hidden, the count's width) and the view's delayed layout of its rows (it asks `index()` of
-    every row) -> their times; then the next paint, its time put in `paints` with the rows it drew. Then anything else
-    posted, untimed."""
+def _after(w, own_ms, paints, measure=_step):
+    """The steps the event loop runs after a change, each measured alone (`_step`: the window's thread's own clock): the
+    window's layout (a line shown or hidden, the count's width) and the view's delayed layout of its rows (it asks
+    `index()` of every row) -> their measures; then the next paint, its own put in `paints` with the rows it drew. Then
+    anything else posted, unmeasured."""
     from PyQt6.QtCore import QEvent
-    steps = [_step(own_ms, QApplication.sendPostedEvents, None, QEvent.Type.LayoutRequest.value),
-             _step(own_ms, w.list.doItemsLayout)]
+    steps = [measure(own_ms, QApplication.sendPostedEvents, None, QEvent.Type.LayoutRequest.value),
+             measure(own_ms, w.list.doItemsLayout)]
     drawn = len(paints["rows"])
-    paints["ms"].append(_step(own_ms, w.list.viewport().repaint))
+    paints["ms"].append(measure(own_ms, w.list.viewport().repaint))
     paints["drawn"].append(len(paints["rows"]) - drawn)
     QApplication.processEvents()
     return steps
 
 
-def test_ten_thousand_known_words_open_search_and_mark_in_steps_under_4_ms(main, ja_resources_dir, monkeypatch):
-    """A learner with a few years of Anki knows this many words: the Known tab on the Migaku export (11,582 entries,
-    10,020 known) opens, answers a search keystroke and shows a ✓'s ○ each in steps under the Qt guide's 4 ms on the
-    window's thread (its own CPU time: never the time a worker or another process took meanwhile) — the rows made as
-    they come into view, never one item per word in the answer's step (~140 ms before). A paint draws the rows in view
-    only, as many at 10,000 words as at 4: its time is the delegate's, the list's size never in it (printed, not held
-    to the 4 ms here: under a loaded machine 15 rows' text reads up to ~5 ms, before this change as after)."""
-    from tests.qt.test_guide import _own_ms, _speed
-    own_ms = _own_ms()
-    budget = 4.0 * _speed(own_ms)                                           # 4 ms here; scaled on a slower machine
+ROUNDS = 3              # the windows a step is timed in (the least kept): each one's first press is a first press
+
+
+def _calls(_own_ms, fn, *args):
+    """How many functions `fn` calls on this thread, Python's and C's: its work, the same on any machine."""
+    n = [0]
+
+    def seen(_frame, event, _arg):
+        n[0] += event in ("call", "c_call")
+    before = sys.getprofile()
+    sys.setprofile(seen)
+    try:
+        fn(*args)
+    finally:
+        sys.setprofile(before)
+    return n[0]
+
+
+def _steps(main, monkeypatch, measure, own_ms, nth):
+    """A fresh window on the ten thousand words: opened, searched, one ✓ pressed (the `nth` round's own word), each step
+    on the window's thread measured by `measure` -> ({moment: [each step's measure]}, the paints, the rows in view)."""
     steps = {"open": [], "keystroke": [], "press": []}
     paints = {"ms": [], "drawn": [], "rows": []}
     moment = ["open"]
     real_show, real_marked, real_paint = WordListsWindow._show, WordListsWindow._marked, _RemoveDelegate.paint
 
-    def timed(real):
+    def measured(real):
         def step(self, *a, **k):
-            t0 = own_ms()
-            try:
-                return real(self, *a, **k)
-            finally:
-                steps[moment[0]].append(own_ms() - t0)
+            steps[moment[0]].append(measure(own_ms, lambda: real(self, *a, **k)))
         return step
 
     def paint(self, painter, option, index):
         paints["rows"].append(index.row())
         return real_paint(self, painter, option, index)
-    monkeypatch.setattr(WordListsWindow, "_show", timed(real_show))
-    monkeypatch.setattr(WordListsWindow, "_marked", timed(real_marked))
-    monkeypatch.setattr(_RemoveDelegate, "paint", paint)
+    with monkeypatch.context() as patched:
+        patched.setattr(WordListsWindow, "_show", measured(real_show))
+        patched.setattr(WordListsWindow, "_marked", measured(real_marked))
+        patched.setattr(_RemoveDelegate, "paint", paint)
+        w = _open(main)
+        assert w.model.rowCount() == 10020 and len(steps["open"]) == 1      # the answer's own step, measured
+        steps["open"] += _after(w, own_ms, paints, measure)
+        in_view = w.list.viewport().height() // w.list.sizeHintForRow(0) + 2   # (a row cut at each edge)
+        finds = [w.shown.index(i, 0).data(FIND).casefold() for i in range(10020)]
+
+        moment[0] = "keystroke"
+        for text in ("ち", "ちょ", "", "灯", "zz"):                          # narrowing, cleared, a kanji, nothing
+            steps["keystroke"].append(measure(own_ms, w.search.setText, text))
+            steps["keystroke"] += _after(w, own_ms, paints, measure)
+            assert w.shown.rowCount() == sum(text in find for find in finds)  # every word it holds, and only those
+        assert w.count.text() == "0 of 10020 words"
+        w.search.clear()
+
+        moment[0] = "press"
+        row = 5000 + nth                                                   # a row deep in the list
+        word = w.shown.index(row, 0).data(WORD)
+        assert w.shown.index(row, 0).data(SOURCE) == "known"
+        w.list.scrollTo(w.shown.index(row, 0))
+        _after(w, own_ms, paints, measure)                                 # (the scroll's own: not the press)
+        steps["press"].append(measure(own_ms, w.mark_known_row, word))
+        assert w.shown.index(row, 0).data(SOURCE) == "learning"            # its ○ at once
+        steps["press"] += _after(w, own_ms, paints, measure)
+        assert wait_until(lambda: not w.busy() and word in w.cleared, 30)  # the answer's step measured …
+        steps["press"] += _after(w, own_ms, paints, measure)               # … and its line
+        w.close()
+    assert windows.opened(main, "word-lists") is None                      # (the next round's window is its own)
+    return steps, paints, in_view
+
+
+def test_ten_thousand_known_words_open_search_and_mark_in_steps_under_4_ms(main, ja_resources_dir, monkeypatch):
+    """A learner with a few years of Anki knows this many words: the Known tab on the Migaku export (11,582 entries,
+    10,020 known) opens, answers a search keystroke and shows a ✓'s ○ each in steps under the Qt guide's 4 ms on the
+    window's thread — the rows made as they come into view, never one item per word in the answer's step (~140 ms
+    before). A paint draws the rows in view only, as many at 10,000 words as at 4: its time is the delegate's, the
+    list's size never in it (printed, not held to the 4 ms here: under a loaded machine 15 rows' text reads up to
+    ~5 ms, before this change as after).
+
+    Held twice (FLAKES.md). **Its work, counted:** no step calls anything once per word — a count the machine never
+    moves; it holds a window's first press too, where a map of every word made on this thread went over the 4 ms on
+    GitHub. **Its time:** the thread's own, each step the least of ROUNDS windows' (one reading carries what else
+    slowed that thread's clock; a step that grew is as slow in every window)."""
+    from tests.qt.test_guide import _own_ms, _speed
     shutil.copyfile(os.path.join(ja_resources_dir, "KnownWord.json"), _write("ja", []))
-    w = _open(main)
-    assert w.model.rowCount() == 10020 and len(steps["open"]) == 1          # the answer's own step, timed
-    steps["open"] += _after(w, own_ms, paints)
-    in_view = w.list.viewport().height() // w.list.sizeHintForRow(0) + 2   # (a row cut at each edge)
-    finds = [w.shown.index(i, 0).data(FIND).casefold() for i in range(10020)]
+    calls, _paints, _in_view = _steps(main, monkeypatch, _calls, None, 0)
+    most = {name: max(took) for name, took in calls.items()}
+    print("Mado-LT 6 most calls in a step:", most, calls)
+    assert all(n < 10020 / 4 for n in most.values()), most
 
-    moment[0] = "keystroke"
-    for text in ("ち", "ちょ", "", "灯", "zz"):                              # narrowing, cleared, a kanji, nothing
-        steps["keystroke"].append(_step(own_ms, w.search.setText, text))
-        steps["keystroke"] += _after(w, own_ms, paints)
-        assert w.shown.rowCount() == sum(text in find for find in finds)  # every word it holds, and only those
-    assert w.count.text() == "0 of 10020 words"
-    w.search.clear()
-
-    moment[0] = "press"
-    word = w.shown.index(5000, 0).data(WORD)                               # a row deep in the list
-    w.list.scrollTo(w.shown.index(5000, 0))
-    _after(w, own_ms, paints)                                              # (the scroll's own: not the press)
-    steps["press"].append(_step(own_ms, w.mark_known_row, word))
-    assert w.shown.index(5000, 0).data(SOURCE) == "learning"               # its ○ at once
-    steps["press"] += _after(w, own_ms, paints)
-    assert wait_until(lambda: not w.busy() and word in w.cleared, 30)      # the answer's step timed …
-    steps["press"] += _after(w, own_ms, paints)                            # … and its line
-    assert 0 < max(paints["drawn"]) <= in_view, (paints["drawn"], in_view)  # only ever the rows in view
-    worst = {name: round(max(took), 2) for name, took in steps.items()}
+    own_ms = _own_ms()
+    budget = 4.0 * _speed(own_ms)                                           # 4 ms here; scaled on a slower machine
+    rounds = []
+    for nth in range(1, ROUNDS + 1):
+        steps, paints, in_view = _steps(main, monkeypatch, _step, own_ms, nth)
+        assert 0 < max(paints["drawn"]) <= in_view, (paints["drawn"], in_view)     # only ever the rows in view
+        rounds.append(steps)
+    least = {name: [min(took) for took in zip(*(r[name] for r in rounds), strict=True)] for name in rounds[0]}
+    worst = {name: round(max(took), 2) for name, took in least.items()}
     print("Mado-LT 6 worst step, ms:", worst, "budget", round(budget, 2), "paint, ms:", round(max(paints["ms"]), 2),
-          "rows drawn", max(paints["drawn"]), {name: [round(took, 2) for took in took_all] for name, took_all in steps.items()})
+          "rows drawn", max(paints["drawn"]), "worst of any window:",
+          {name: round(max(max(r[name]) for r in rounds), 2) for name in worst})
     assert all(took < budget for took in worst.values()), (worst, budget)
 
 
@@ -497,3 +539,19 @@ def test_the_delegate_reads_each_rows_mark_and_text_from_the_lists_own_model(qap
     view.viewport().repaint()
     assert marked == ["冒険", "良い"]                                          # the name: no mark
     view.close()
+
+
+def test_a_set_phrase_reads_as_its_spelling_and_is_found_by_it_never_shown_as_its_key(main):
+    # KOTOBA-32 finds 1 + 2: a phrase marked from the journey is its key in the files (良く遣るた); the row, its tip, the
+    # search and the status line say よくやった — the key is only what the window writes back
+    _write("ja", JA + [_entry("良く遣るた", anki_sync.MARKED_SOURCE, "2026-11-23T08:00:00", "よくやった", has_card=0)])
+    w = _open(main)
+    assert _shown(w)[0] == ("良く遣るた", "known")
+    index = w.shown.index(0, 0)
+    assert index.data(Qt.ItemDataRole.DisplayRole) == "よくやった   · marked in Surasura"
+    assert index.data(Qt.ItemDataRole.ToolTipRole).startswith("よくやった: known since")
+    w.search.setText("よくやった")
+    assert _shown(w) == [("良く遣るた", "known")]
+    from app.qt.word_lists_window import _line, _marked_line
+    assert "よくやった" in _marked_line(None, {"良く遣るた": ("learning",)}, {"良く遣るた": ("learning", False)}, w.spelled)
+    assert "良く遣るた" not in _line(word_lists.Change(done=["良く遣るた"]), False, w.spelled)

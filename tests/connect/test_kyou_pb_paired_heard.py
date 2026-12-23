@@ -186,7 +186,7 @@ def test_a_paired_books_line_up_is_read_only_for_its_parts_asked_and_its_cues_on
     store, lines = book["store"], _lines("ja")
     _lined(book, lines[:5])
     reads, srt = [], lineup.srt_cues
-    monkeypatch.setattr(lineup, "srt_cues", lambda path: reads.append(path) or srt(path))
+    monkeypatch.setattr(lineup, "srt_cues", lambda path, *rows: reads.append(path) or srt(path, *rows))
     with store:
         other = store.item(_parts(store, book["other_epub"])[0])["rel_path"]
         mine = store.item(_parts(store, book["epub"])[0])["rel_path"]

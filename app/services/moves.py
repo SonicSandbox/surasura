@@ -3156,6 +3156,7 @@ class Numbers:
                 total, baseline = line["prog"][0], line["prog"][1]
                 ks = line.get("ks")                 # COMPREHENSION-1: *Known sentences*' figures (None: not counted)
                 counts[item] = (baseline, total, None, tuple(ks) if ks else None)
+        moved = _order_version(store)               # (read before the order: the order read is at least this far)
         order = self._order(store)                  # read once a load: the staleness check and the engine share it
         why = self._stale(plan, store, ids, order)
         if why is not None:
@@ -3170,9 +3171,8 @@ class Numbers:
             #                                         plan's Generate read them (FIRST-START), out of it at once
             if marked:
                 eng.leave_out(marked)
-            now = self._order(store)                # a row moved and saved meanwhile: its order, never the one before it
-            if now != order:
-                eng._numbers(now, pause=pause)
+            if _order_version(store) != moved:      # a row moved and saved meanwhile: its order, never the one before it
+                eng._numbers(self._order(store), pause=pause)
         except plan_engine.PlanError as e:
             self._set(None, self._kept(counts), f"stale: {e}", key)
             return

@@ -13,6 +13,8 @@ import sys
 
 import pytest
 
+from tests.qt.test_yardstick_loanwords import library  # noqa: F401  (a real episode in a real token store)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROBE = os.path.join(HERE, "bench_gestures.py")
 
@@ -66,6 +68,35 @@ def test_the_meters_count_something_and_a_search_keystroke_makes_no_widget(count
 def test_the_settled_window_paints_nothing(counted):
     # idle-late: every start-up chore done, nothing moving — a paint here is a timer or a spinner left running
     assert counted["gestures"]["idle-late"]["counts"].get("paint", 0) == 0
+
+
+@windows
+def test_a_level_press_is_measured_with_the_pointer_off_the_words(library, tmp_path):  # noqa: F811
+    # the hover left the pointer on a word 200 ms before the level presses: the word's rest fell due in the first one,
+    # and its read (the whole library searched for one word) was written down as the press's own stall. A learner's
+    # pointer is on the bars by then: no press reads a word, and a rest still does
+    from app import jlpt, path_utils, token_index
+    root = os.environ["SURASURA_TEST_ROOT"]
+    os.makedirs(os.path.join(root, "index"), exist_ok=True)     # the child's own store (this process's is set aside)
+    token_index.reconcile_language("ja", [os.path.join(path_utils.get_data_path("ja"), "HighPriority", "episode.srt")],
+                                   os.path.join(root, "index", "token_store_ja.db"))
+    found = jlpt.read("ja").counts                        # the episode's words, all known: no level has one coming up,
+    with open(library, "w", encoding="utf-8") as f:       # so the grid shows every word and the hover ends on one
+        json.dump({"words": [{"dictForm": w.key[0], "secondary": "", "knownStatus": "KNOWN", "language": "ja"}
+                             for w in jlpt.words() if w.key in found]}, f, ensure_ascii=False)
+    env = {k: v for k, v in os.environ.items() if k not in ("SURASURA_TEST_ROOT", "SURASURA_NO_UI_TIMERS")}
+    out = tmp_path / "stats.json"
+    proc = subprocess.run([sys.executable, PROBE, "--offscreen", "--mode", "counted", "--reps", "1", "--only", "stats",
+                           "--profile", root, "--timeout", "150", "--json", str(out)],
+                          env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+    assert out.exists(), proc.stdout[-2000:] + proc.stderr[-2000:]
+    with open(out, encoding="utf-8") as f:
+        got = json.load(f)["results"][0]
+    assert not got.get("error") and not got.get("timed_out"), got.get("error")
+    assert {"jlpt-level", "jlpt-rest"} <= set(got["gestures"]), (list(got["gestures"]), got["skipped"])
+    counts = {name: got["gestures"][name]["counts"] for name in ("jlpt-level", "jlpt-rest")}
+    assert counts["jlpt-rest"].get("worker:look", 0) > 0, "the count sees a word read"
+    assert counts["jlpt-level"].get("worker:look", 0) == 0
 
 
 class _Clock:

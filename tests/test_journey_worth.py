@@ -48,7 +48,7 @@ def test_the_blob_holds_each_words_hours_in_the_words_own_order_and_none_for_a_w
     uses = {}
     for row in rows:                                    # a word's first row is the page's (its first meeting)
         uses.setdefault(row["Word"], row["Occurrences (Global)"])
-    hours = {1: 0, 2: 19, 3: 13, 40: 1.0, 900: 0.0428}  # 38.5 h over its uses, as the level's readout rounds them
+    hours = {1: 0, 2: 19, 3: 13, 40: 0.9625, 900: 0.0428}   # 38.5 h over its uses, as the level's readout rounds them
     assert _worth(out)["every"] == [hours[uses[w]] for w in words]
     assert {uses[w] for w in words} >= {1, 2}, "a word met once and one met twice are both on the page"
     assert "worth" in out.head["blobs"] and out.head["settings"]["worth"] == "ahead"

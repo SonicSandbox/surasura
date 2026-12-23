@@ -353,7 +353,8 @@ def test_reset_journey_leaves_meanings_unchosen_so_it_follows_anki_miners_dictio
 def test_export_and_import_carry_the_pages_settings(tmp_path, old_ja):
     old_ja.update(journey_pitch="hidden", journey_meanings="yours_en", journey_word_size="s",
                   journey_sentence_size="l", journey_keys={"known": "j", "ignore": "k"}, journey_first_meeting=False,
-                  theme="Modern Light", source_display="hover", journey_focus_desk="hide", meaning_size=130)
+                  theme="Modern Light", source_display="hover", journey_focus_desk="hide", meaning_size=130,
+                  journey_word_worth="hours")
     old_ja["logic"]["context"]["max_contexts"] = 0
     _install(old_ja)
     out = tmp_path / "設定.json"

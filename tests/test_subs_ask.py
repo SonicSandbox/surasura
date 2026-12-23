@@ -287,6 +287,8 @@ def _two_shows(language, tier):
     if tier.startswith("now"):
         store.move(ids[0] + (ids[1] if tier == "now" else []), "now")
     reader = library_reader.LibraryReader(ls.StoreOpener(language, data_dir, store.user_files_dir), language)
+    cards = {0: 1}                                       # (a card of another file: Finished is kept whole between views
+    reader._card_counts = lambda _store: cards           # only in a library that has one)
     return store, reader, ids, looks
 
 

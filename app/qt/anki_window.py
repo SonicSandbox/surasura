@@ -321,6 +321,7 @@ class AnkiWindow(windows.SecondaryWindow):
         for i in reversed(range(self.deck_list.count())):     # a deck taken out: its row goes, no other is made again
             if self.deck_list.item(i).data(Qt.ItemDataRole.UserRole) not in self.decks:
                 self.deck_list.takeItem(i)
+                self.deck_list.selectionModel().clear()       # (Qt picks its neighbour: a held Delete would take it)
         kept = [self.deck_list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.deck_list.count())]
         if kept != list(self.decks[:len(kept)]):
             self.deck_list.clear()

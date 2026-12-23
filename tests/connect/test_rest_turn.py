@@ -309,8 +309,10 @@ def test_an_update_check_that_asks_every_five_minutes_takes_no_turn():
     G.hold("covers")
     w.look(G.HOLD_MAX_S + 2, each=lambda: (G.hold("covers"), G.hold("hato-update")))
     mining.finish()
-    w.look(G.REST_ASK_S + 5)
-    assert w.g._at_turn is None and "hato-update" not in w.g._served
+    w.later()
+    assert G.hold("covers") is None                 # its round is short
+    w.look(G.REST_GRACE_S + 2)
+    assert not _marked(), "covers are through: Connect goes on, no turn for an update that asks again in minutes"
 
 
 def test_a_press_in_the_gap_goes_at_once_and_a_generate_goes_before_the_rest():

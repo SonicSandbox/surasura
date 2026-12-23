@@ -88,7 +88,7 @@ def test_every_x_hours_is_the_levels_own_figure_for_the_same_count(uses, timed):
              "lengths": {"timed_seconds": timed * 3600, "untimed_spoken": 0, "chars": 36_000}}
     level = word_selection.preview(freqs, "native", {"native": uses / 4}, library_hours=word_selection.library_hours(freqs["lengths"]))
     every = jr.worth_table([(0, {"Occurrences": uses})], word_selection.library_hours(freqs["lengths"]), None, {})["every"][0]
-    assert _page_says(every) == _level_says(level)
+    assert every > 0 and _page_says(every) == _level_says(level)      # (0 is the page's *no figure*)
 
 
 def test_a_word_of_one_title_is_told_from_one_met_across_the_library():

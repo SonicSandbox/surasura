@@ -5925,3 +5925,33 @@ def test_a_row_moved_while_a_new_plan_is_read_has_its_numbers_at_once(tmp_path, 
     assert numbers._engine._order == plain._engine._order
     plain.close()
     numbers.close()
+
+
+def test_the_check_of_a_new_plan_lets_a_save_go_first_between_its_steps(monkeypatch):
+    # Why: it stats every file of the library, about half the numbers' read of a new plan
+    from app import analyzer
+    from app.services import window_idle
+    steps = []
+    monkeypatch.setattr(window_idle, "step_aside", lambda: steps.append("pause"))
+    for name in ("resolve_found_files", "run_signature_parts", "read_run_stamp"):
+        monkeypatch.setattr(analyzer, name, lambda *a, _n=name, **kw: steps.append(_n))
+    monkeypatch.setattr(analyzer, "aside_files", lambda *a: ())
+
+    class Store:
+        def schedule(self, with_aside):
+            steps.append("schedule")
+
+        def versions(self):
+            return {"epoch": 7}
+    assert M.plan_inputs("ja", {}, Store())[1:] == (None, None, 7)
+    assert steps == ["schedule", "pause", "resolve_found_files", "pause", "run_signature_parts", "pause", "read_run_stamp"]
+
+
+def test_the_journeys_read_of_a_new_plan_pauses_a_short_time_in_all(tmp_path, monkeypatch):
+    # Why: the numbers may be waiting for this very read (one plan for both): its pauses come on top of theirs
+    from app.services import journey, window_idle
+    _seed, _analysed, path = _small(tmp_path)
+    most, paused = [], []
+    monkeypatch.setattr(window_idle, "pacer", lambda most_s=None: (most.append(most_s), lambda: paused.append(1))[1])
+    assert journey._load_plan(path) is not None
+    assert paused and most[0] is not None and most[0] <= 0.25

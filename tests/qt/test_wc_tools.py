@@ -131,8 +131,9 @@ def test_a_panels_rows_have_their_height_in_the_turn_it_opens(page):
         slab.open(None)
         wc.rest(60)
         slab.open(tool)
-        if slab.opened != tool:                                   # (tsubasa: no panel)
+        if tool == "tsubasa":                                     # (nothing to open)
             continue
+        assert slab.opened == tool
         for row in panel.shown_rows():
             if row.isVisible() and row.hasHeightForWidth():
                 seen += 1

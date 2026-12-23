@@ -79,7 +79,7 @@ HEAD_SETTINGS = {
     "keys": "journey_keys",                         # or the learner's own map {action: key}
     "first_meeting": "journey_first_meeting",       # the page marks the shown line from the word's own episode (J-PAGE 5)
     "focus_desk": "journey_focus_desk",             # Focus keeps the meaning column, or hides it (JOURNEY-FIX)
-    "worth": "journey_word_worth",                  # the figure beside a word (J-WORTH): ×N ahead, per million, every N hours
+    "worth": "journey_word_worth",                  # *How often it comes up* (J-WORTH): ×N, or every X hours beside it
     "meaning_size": "meaning_size",                 # the meanings' size, % (DEF-SIZE): a look, the page's own
 }
 
@@ -1233,13 +1233,12 @@ def _plan_ks(plan, by_name=None):
         return None
 
 
-def _titles_met(plan, eps, names, kw, by_name):
-    """How many of the library's titles each page word is met in -> (a list, one number a word; the titles read), from
-    the plan's per-file keys (`names` / `by_name` / `kw` as `_ahead`'s; a title is the episode's show, `ep[3]`): a word
-    of one title is that story's, however often it comes up there. (None, 0) without a plan. A title's files are
-    folded into one set, so each of its words counts once: every key of every file touched once."""
+def _one_title(plan, eps, names, kw, by_name):
+    """Which page words the library has in one title only -> a list, 1 or 0 a word, from the plan's per-file keys (`names` /
+    `by_name` / `kw` as `_ahead`'s; a title is the episode's show, `ep[3]`): such a word is that story's, however often
+    it comes up there. None without a plan. A title's files are folded into one set, so each of its words counts once."""
     if plan is None or kw is None:
-        return None, 0
+        return None
     try:
         keys_of = getattr(plan.per_file, "keys_of", None)       # the counts table's: a slice, no line made
         files = {}
@@ -1257,35 +1256,31 @@ def _titles_met(plan, eps, names, kw, by_name):
                     line = plan.per_file[f]
                     seen.update(line["main"][0::2], line["ph"][0::2])
             met.update(seen)
-        return [met[k] if k >= 0 else 0 for k in kw], len(files)
+        return [int(k >= 0 and met[k] == 1) for k in kw]
     except Exception:
-        return None, 0
+        return None
 
 
-def worth_table(words, stats, hours, titles, settings):
-    """The "worth" blob (J-WORTH): what *How often it comes up* shows beside a word, for every page word — "n" its uses
-    in the counted library (the list's `Occurrences`), "t" the titles it is met in (`_titles_met`; left out unread) —
-    with the library's own totals: "tokens" its words, "hours" its real hours (`library_hours_of`; None unread),
-    "titles" its titles, "alone" how many a library needs before *one title* says something of the word (文's own
-    `modality.min_library_series`), "bands" the level's floors, commonest first (`bands_ppm`: Common … Rare), which
-    the page's bars step at. The page divides: n / tokens is per million, hours / n the hours between two meetings —
-    the level's own *every N h* (`word_selection.preview`), so the two never disagree. None when the run's files say
-    no word count (a ▶ page of one title): the page then shows ×N."""
-    from app import modality, word_selection
-    tokens = sum(int(_num(s.get("Total Words"))) for s in stats)
-    if tokens <= 0 or not words:
+def worth_table(words, hours, one, settings):
+    """The "worth" blob (J-WORTH): *Every X hours*, for every page word — "every" the library's hours between two meetings of
+    it, by the level's own rule (`word_selection.every_hours` over the list's `Occurrences`) and rounded as its readout
+    says them (whole from 10, one decimal from 1; under 1 the page says minutes), 0 for a word under *min_count*: met
+    once, no rate can be said of it — and "one" which are in one title only (`_one_title`; left out unread). None when
+    the library's `hours` aren't known (`library_hours_of`; a ▶ page of one title never has them): no figure is shown."""
+    from app import word_selection
+    if not words or not hours or hours <= 0:
         return None
     logic = settings.get("logic") if isinstance(settings.get("logic"), dict) else {}
-    part = lambda name: logic.get(name) if isinstance(logic.get(name), dict) else {}      # noqa: E731
-    bands = part("selection").get("bands_ppm")
-    bands = {**word_selection.DEFAULT_BANDS_PPM, **(bands if isinstance(bands, dict) else {})}
-    met, count = titles
-    out = {"tokens": tokens, "hours": round(hours, 2) if hours and hours > 0 else None, "titles": count,
-           "alone": part("modality").get("min_library_series", modality.DEFAULT_MIN_LIBRARY_SERIES),
-           "bands": [_num(bands[b]) for b in ("common", "occasional", "uncommon", "rare")],
-           "n": [int(_num(row.get("Occurrences (Global)", row.get("Occurrences")))) for _e, row in words]}
-    if met is not None:
-        out["t"] = met
+    selection = logic.get("selection") if isinstance(logic.get("selection"), dict) else {}
+    least = max(1, _num(selection.get("min_count"), word_selection.DEFAULT_MIN_COUNT))
+    uses = [_num(row.get("Occurrences (Global)", row.get("Occurrences"))) for _e, row in words]
+    shown = {}                                  # {uses: its figure}: each count worked out once
+    for n in set(uses):
+        h = word_selection.every_hours(hours, n) if n >= least else None
+        shown[n] = 0 if h is None else round(h) if h >= 10 else round(h, 1 if h >= 1 else 4)
+    out = {"every": [shown[n] for n in uses]}
+    if one is not None:
+        out["one"] = one
     return out
 
 
@@ -1484,7 +1479,7 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
     (`connect_stones`): their stones, `silent` the shown lines no audio is
     heard from, {(Src, Context)} (`silent_lines`: each such line's 5th field is 1, the page's mark); `swapped` the words
     whose card a swap rewrote in place, {(Word, Reading)} (`swap.in_place_words`: on a card though in no backlog);
-    `hours` the library's real hours (`library_hours_of`; None: unread, the page then has no *every N hours*)."""
+    `hours` the library's real hours (`library_hours_of`; None: unread, the page then has no *Every X hours*)."""
     settings = settings or {}
     logic = settings.get("logic") if isinstance(settings.get("logic"), dict) else {}
     shown_settings = page_settings(settings)
@@ -1607,7 +1602,7 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
     ready_list = _ready_list(new_words, eps, names)
     del new_words
     pn, pre_write = prestudy(eps, words, facts if facts else None)      # PRESTUDY-NEW: the words waiting for a look
-    worth = worth_table(words, stats, hours, _titles_met(plan, eps, names, kw, plan_files), settings)     # J-WORTH
+    worth = worth_table(words, hours, _one_title(plan, eps, names, kw, plan_files), settings)     # J-WORTH
     worth = _gz(worth) if worth else None       # (packed here: the plan's names go next)
     del names
     del plan_files

@@ -730,7 +730,7 @@ ROWS = (
     _row("journey_meanings", "journey", "choice", ("journey_meanings",), options=J.CHOICES["journey_meanings"]),
     _row("journey_source", "journey", "choice", ("source_display",),
          options=tuple(J.stored("source_display", v) for v in J.CHOICES["source_display"])),
-    # J-WORTH (PROVISIONAL): the figure beside a word; its three names say it, so a plain row, in the fold
+    # J-WORTH: ×N, or every X hours beside it; the names say it and ×N suits most, so a plain row, in the fold
     _row("journey_word_worth", "journey", "choice", ("journey_word_worth",), options=J.CHOICES["journey_word_worth"],
          adv=True),
     _row("journey_theme", "journey", "choice", ("theme",),

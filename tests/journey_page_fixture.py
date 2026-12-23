@@ -318,10 +318,9 @@ def build(lang="ja", n_eps=40, seed=7, words_per_ep=None, sentences=3, meanings=
         (0 if e[10] & 8 else max(e[7], 1), -e[6], k) for k, e in enumerate(eps) if not e[10] & 3)[:5]]
     parts = {"head": head, "chunks": chunks, "meanings": meanings, "kanji": kanji, "yours": yours, "stones": {}}
     if worth is not None:
-        head["blobs"].append("worth")       # uses from 1 to 2,000 in 777 real hours; every fifth word one title's
-        parts["worth"] = {"tokens": 4_054_133, "hours": 777.22, "titles": len(shows), "alone": min(10, len(shows)),
-                          "bands": [150, 25, 10, 4], "n": [(2000, 640, 120, 23, 5, 1)[w % 6] for w in range(total)],
-                          "t": [1 if w % 5 == 0 else 2 + w % 4 for w in range(total)]}
+        head["blobs"].append("worth")       # a word met every few minutes to once in 777 hours, and one met once (no figure);
+        parts["worth"] = {"every": [(0.3886, 1.2, 6.5, 34, 1155, 0)[w % 6] for w in range(total)],     # every fifth: one title's
+                          "one": [int(w % 5 == 0) for w in range(total)]}
     return parts
 
 

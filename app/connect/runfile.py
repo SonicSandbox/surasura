@@ -234,7 +234,7 @@ def word_requests(words, features=(), book=False, app=None):
     seconds and its expansion, always sent (IS:260). Where Anki Miner makes a word from its line (Z-2), the entry also
     carries the word as this line writes it (`surface`, when it differs: 借り for 借りる, a set phrase's own words), and,
     for a word Anki Miner may not find by itself (pick's `predicted_class`: a set phrase, a word only Surasura joins, a
-    kana-only word, a name, grammar), the reading its card front is said with here (`front_reading`: hiragana, as Anki
+    kana-only word, a name, grammar, a word read as the dictionary reads it: かじ), the reading its card front is said with here (`front_reading`: hiragana, as Anki
     Miner writes readings), so a word made from its line is Surasura's word. 3.7 puts an entry's reading on a word it
     finds itself too, over its own reading and the fixes it makes to UniDic's (仏 ほとけ, not ふつ): so a word it is
     expected to find goes without one.

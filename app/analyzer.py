@@ -335,7 +335,7 @@ ENSURE_AUDIO_EXAMPLE = False
 #     SCHEMA_VERSION; the known cache reads again (`token_index.KNOWN_READING` 2).
 # 76: a word of one JMdict entry the tagger reads another way than the dictionary, where the dictionary itself speaks
 #     against the tagger's reading, is read as the dictionary reads it (§ The dictionary's reading; app/reading_data.py,
-#     178 words): 鍛冶 is カジ, never タンヤ; 欠片's two rows (ケッペン, カケラ) are one. SCHEMA_VERSION 46, the known cache
+#     176 words): 鍛冶 is カジ, never タンヤ; 欠片's two rows (ケッペン, カケラ) are one. SCHEMA_VERSION 46, the known cache
 #     reads again (`token_index.KNOWN_READING` 3).
 ENGINE_REVISION = 76
 COVERAGE_SENTENCES_REV = 66    # the revision from which Coverage % counts sentences (a plan before it counted words)

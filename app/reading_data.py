@@ -2,8 +2,8 @@
 
 Regenerate with:  python scripts/build_reading_data.py   (after build_one_kanji_data.py and build_name_data.py)
 
-Revision: 2026-12-22-0170e131
-  READINGS  178 words -> {spelling: [the tagger's reading, the dictionary's]} (katakana): a word of one JMdict entry
+Revision: 2026-12-22-eab3352a
+  READINGS  176 words -> {spelling: [the tagger's reading, the dictionary's]} (katakana): a word of one JMdict entry
             whose reading there the tagger doesn't give, though UniDic holds it, where the dictionary itself speaks
             against the tagger's — 鍛冶 is カジ, never タンヤ (the rule: scripts/build_reading_data.py). The tagger reads
             the word so (app/analyzer.py § The dictionary's reading).
@@ -16,9 +16,9 @@ the first reading of the words the tokenizer reads otherwise are kept (no glosse
 licence.
 """
 
-REVISION = "2026-12-22-0170e131"
+REVISION = "2026-12-22-eab3352a"
 JMDICT_CREATED = "2026-09-28"
-COUNT = 178
+COUNT = 176
 
 _READINGS = {
     "上底": ["ジョウテイ", "アゲゾコ"],
@@ -55,7 +55,6 @@ _READINGS = {
     "唐土": ["トウド", "モロコシ"],
     "唐木": ["トウボク", "カラキ"],
     "唐紅": ["トウベニ", "カラクレナイ"],
-    "回らす": ["マワラス", "メグラス"],
     "土焼き": ["ドヤキ", "ツチヤキ"],
     "土竜": ["ムグラモチ", "モグラ"],
     "地代": ["ジダイ", "チダイ"],
@@ -136,7 +135,6 @@ _READINGS = {
     "白梅": ["ハクバイ", "シラウメ"],
     "白鳩": ["シラハト", "シロハト"],
     "睡気": ["スイキ", "ネムケ"],
-    "睨める": ["ニラメル", "ネメル"],
     "瞿麦": ["クバク", "ナデシコ"],
     "石敷": ["セキフ", "イシジキ"],
     "石文": ["セキブン", "イシブミ"],

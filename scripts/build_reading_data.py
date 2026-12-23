@@ -18,7 +18,8 @@ The rule (each step's count goes to the console). A JMdict kanji spelling the ta
                    spells with it while the first one is (鍛冶屋, 刀鍛冶).
   R4 the guards    never a one-kanji word at a reading the list can't offer (app/one_kanji_data.py: 鉱, 邑), never a
                    reading that is a person's name (本田 ほんだ), never one the word's own longer form says (無性に
-                   むしょうに).
+                   むしょうに), never a reading that is another verb's own form, said that verb's way: まわらす is 回る's
+                   causative, にらめる 睨む's potential (逆立つ is さかだつ, so さかたてる is no form of it: it moves).
 
 Run it after scripts/build_one_kanji_data.py and build_name_data.py. The tagger is read without this table. Rebuilding
 changes cached tokenization: the analyzer's ENGINE_REVISION, token_index's SCHEMA_VERSION and KNOWN_READING and the
@@ -52,6 +53,8 @@ JMDICT = os.path.join(LISTS, "JMdict_e.gz")
 OLD = frozenset(("ok", "ik"))                       # out of date, irregular
 AGAINST = OLD | {"rk", "sk"}                        # ... rare, search only
 _VOICED = dict(zip("かきくけこさしすせそたちつてとはひふへほ", "がぎぐげござじずぜぞだじずでどばびぶべぼ"))
+
+_GODAN = ("わうえ", "かくけ", "がぐげ", "さすせ", "たつて", "なぬね", "ばぶべ", "まむめ", "らるれ")   # 買わす 買う 買える
 
 
 def _katakana(text):
@@ -105,6 +108,19 @@ def _votes(entries, words):
     return votes
 
 
+def _another_verbs_form(s, mine, tagger):
+    """Whether `s` at the tagger's reading `mine` is another verb's own form: 回らす マワラス, the causative of 回る
+    マワル; 睨める ニラメル, the potential of 睨む ニラム."""
+    row = next((r for r in _GODAN if s[-1:] == "す" and s[-2:-1] == r[0] or s[-1:] == "る" and s[-2:-1] == r[2]), None)
+    if row is None:
+        return False
+    verb = s[:-2] + row[1]
+    nodes = list(tagger(verb))
+    if len(nodes) != 1 or nodes[0].feature.pos1 != "動詞" or nodes[0].feature.lemma != verb:
+        return False
+    return norm(mine) == norm(nodes[0].feature.lForm)[:-1] + s[-2:]
+
+
 def build(entries, tagger, jpdb, unidic, one_kanji, names, log):
     """{spelling: [the tagger's reading, the dictionary's]} (§ The rule). `jpdb`: {spelling: {reading: rank}}."""
     import jmdict_flags
@@ -153,6 +169,8 @@ def build(entries, tagger, jpdb, unidic, one_kanji, names, log):
         if len(s) == 1 and (s, first) not in one_kanji:
             continue
         if own in names.get(s, ()) or any(r == own + tail for tail, r in longer[s]):
+            continue
+        if _another_verbs_form(s, mine, tagger):
             continue
         out[s] = [mine, first]
     log(f"  R4 past the guards: {len(out):,}")

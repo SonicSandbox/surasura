@@ -27,6 +27,7 @@ def _read(tokenizer, text):
     ("下品でくだらない冗談だ。", "下品", "ゲヒン"),
     ("血が迸った。", "迸る", "ホトバシル"),
     ("落書きを擦り消した。", "擦り消す", "スリケス"),        # (the new reading is the old one's own end)
+    ("逆立てた黒髪が揺れる。", "逆立てる", "サカダテル"),    # (逆立つ is さかだつ: さかたてる is no form of it)
 ])
 def test_a_word_is_read_as_the_dictionary_reads_it(tokenizer, text, word, reading):
     assert _read(tokenizer, text)[word] == reading
@@ -39,6 +40,8 @@ def test_a_word_is_read_as_the_dictionary_reads_it(tokenizer, text, word, readin
     ("明日は雨が降るらしい。", "明日", "アス"),              # both readings are standard
     ("早急に手を打つ。", "早急", "サッキュウ"),
     ("本田さんが来た。", "ホンダ", "ホンダ"),                # a person's name
+    ("地元を回らされてる。", "回らす", "マワラス"),          # 回る's own form, "made to go around": never めぐらす
+    ("入り込んで睨め競かよ。", "睨める", "ニラメル"),        # 睨む's, never ねめる
 ])
 def test_a_reading_the_dictionary_does_not_speak_against_stays(tokenizer, text, word, reading):
     assert _read(tokenizer, text)[word] == reading
@@ -63,7 +66,7 @@ def test_every_table_keyed_by_a_reading_says_the_new_one():
     assert not old & {pair for entry in phrases.load().entries for pair in zip(entry.key, entry.readings)}
     parts = analyzer.compound_parts()
     assert parts[("悪逆無道", "アクギャクムドウ")][1] == ("無道", "ムドウ", True)
-    assert parts[("睨めつける", "ネメツケル")][0] == ("睨める", "ネメル", True)        # a verb says its stem
+    assert parts[("睨めつける", "ネメツケル")][0] == ("睨める", "ニラメル", False)     # 睨む's own form: as before
     assert parts[("バンドウイルカ", "バンドウイルカ")][0] == ("半道", "ハンミチ", None)   # and never says はんみち
 
 

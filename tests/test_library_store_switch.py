@@ -519,6 +519,9 @@ def test_2_5_needs_no_new_runtime():
     assert len(tsubasa) == 1
     # And mcp (approved 2026-10-28, P-3) for the 3.0 practice server: only `surasura-cli mcp` imports it.
     practice = ["mcp==2.3.0"]
+    # And cryptography (approved 2026-12-22, PHONE-1), which mcp already brings: Piyo on the phone's certificate
+    # (`app/piyo_phone/link.py`) is the only code that imports it.
+    practice += ["cryptography==50.0.2"]
     assert [l for l in lines if l not in REQUIREMENTS_2_4_0 and l not in window + tsubasa + practice] == ["zstandard"]
     assert all(l in lines for l in REQUIREMENTS_2_4_0)
     import ast

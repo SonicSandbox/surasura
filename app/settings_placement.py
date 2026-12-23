@@ -67,6 +67,7 @@ PLACED = {
     "open_book": "neither", "open_book_program": "neither",     # what ▶ opens an EPUB with (Content): never a run
     "finish_cards": "neither",               # When you finish something (Content): its cards' choice, never a run
     "practice_keep_rounds": "neither",       # A6: the practice server keeps its rounds, never a run
+    "piyo_phone": "neither",                 # Piyo on the phone: its listener, never a run
     "ukai_auto_record": "neither", "ukai_youtube_add": "neither",   # 鵜 Ukai's options, Surasura's say: never a run
     "ukai_badge": "neither", "ukai_auto_record_at": "neither", "ukai_youtube_add_at": "neither",
     "ukai_badge_at": "neither",              # UKAI-SYNC-2WAY: the icon's %, each option's change time: never a run

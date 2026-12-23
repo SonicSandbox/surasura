@@ -89,7 +89,7 @@ SITES = {
 OVERLAYS = {
     "add_menu.py:PasteCard", "arrivals.py:ArrivalsTray", "best_next.py:BestSheet", "confirm.py:Confirm",
     "duties.py:UpdateSheet", "finished.py:WhatIfCard", "frame.py:LevelPop", "goal_sheet.py:GoalSheet",
-    "guide.py:GuidePanel", "help_card.py:HelpCard", "search.py:Results",
+    "guide.py:GuidePanel", "help_card.py:HelpCard", "phone_card.py:PhoneCard", "search.py:Results",
     "settings_live.py:FormatPop", "settings_live.py:CreditsCard", "toast.py:ToastCard",
     "word_peek.py:WordPeek",
 }
@@ -509,9 +509,10 @@ def test_sweep_the_windows_cards_and_pops_open_in_place(sweep, world):
 @drives("settings_page.py:SettingsPage._glide", "settings_page.py:SettingsPage._wash",
         "settings_controls.py:_Vein.travel", "settings_controls.py:Toggle._toggle",
         "settings_controls.py:LevelSlider._press", "settings_controls.py:LevelSlider._settle",
-        "settings_controls.py:LevelSlider._key_to", "settings_live.py:FormatPop", "settings_live.py:CreditsCard")
+        "settings_controls.py:LevelSlider._key_to", "settings_live.py:FormatPop", "settings_live.py:CreditsCard",
+        "phone_card.py:PhoneCard")
 def test_sweep_settings_the_glide_jumps_the_wash_is_steady_and_every_control_lands_at_once(sweep):
-    from app.qt import settings_live
+    from app.qt import phone_card, settings_live
     from tests.qt.test_settings_controls import BANDS, ROAD, click, shown, spy
     from tests.qt.test_settings_controls import mouse as mouse_at
     from tests.qt.test_settings_page import ALL_ON, _at_third, make_page
@@ -547,7 +548,8 @@ def test_sweep_settings_the_glide_jumps_the_wash_is_steady_and_every_control_lan
     sweep.still()
     top = page.window()
     for pop in (settings_live.FormatPop(top, view, None, on_pick=lambda _f: None),
-                settings_live.CreditsCard(top, JA, "CC BY-SA 4.0")):
+                settings_live.CreditsCard(top, JA, "CC BY-SA 4.0"),
+                phone_card.PhoneCard(top, lambda: None, lambda _phone, _button: None)):
         pop.open()
         sweep.still()
         assert pop.isVisible() and motion.opening_of(pop) is None, type(pop).__name__

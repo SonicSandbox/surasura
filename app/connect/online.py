@@ -377,6 +377,9 @@ def line_alone(subtitle, line, at, folder):
     return out
 
 
+ASKS = (NOT_TICKED, BILIBILI_NOT_TICKED, BILIBILI_NO_LOGIN)      # what `_asks` says
+
+
 def _asks(site, settings):
     """What a title's site still asks of the learner before a download — its tick, its sign-in — in words, or None."""
     if site != BILIBILI_COM:
@@ -394,6 +397,25 @@ def still(why, settings):
     if why in (BILIBILI_NOT_TICKED, BILIBILI_NO_LOGIN):
         return _asks(BILIBILI_COM, settings())
     return why
+
+
+def let_go(why, settings):
+    """KNOWN-STALE: is `why` a tick's or a sign-in's reason, and nothing more asked by its site as `settings` stand?"""
+    return why in ASKS and still(why, lambda: settings) is None
+
+
+def pressed_waits(settings):
+    """KNOWN-STALE: does a card pressed on the journey (⇄, *Add now*) wait only for a tick or a sign-in given now? Its
+    job's reason once it has one, else the press's own (`swap.say_why`). Never raises: a ledger that can't be read
+    starts nothing (Connect's next start tries the press)."""
+    from app.connect import ledger, swap
+    try:
+        return any(let_go(row["job_reason"] if row["job_state"] in ledger.OPEN else
+                          row["why"] if row["state"] == swap.ASKED else None, settings)
+                   for lang in ("ja", "zh") for row in swap.journey_asks(lang))
+    except Exception:
+        log.info("Whether a press waits for the tick just given couldn't be read", exc_info=True)
+        return False
 
 
 def not_now(web, settings):

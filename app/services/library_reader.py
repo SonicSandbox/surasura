@@ -142,6 +142,23 @@ def resume_gc(frozen=False):
                 gc.enable()
 
 
+def run_paused(fn, *args):
+    """(STATS-LAG) `fn(*args)` on a worker with the collector paused, then one full collection before it is on again:
+    a read that parses files makes many objects it lets go of at its end, and each full collection they set off walked
+    them all under Python's lock (72-133 ms on two cores at 2,000 files) — or was left owing, and fell in the next
+    gesture (a level switch, a rest on a word: 26-72 ms). Here only what is left is walked, once, in the read's own
+    time. Nothing is frozen: what the window lets go of later is freed as ever. While another build holds the pause,
+    nothing is walked here (that build's objects would be too)."""
+    paused = pause_gc()
+    try:
+        return fn(*args)
+    finally:
+        if paused:
+            if _PAUSES[0] == 1:
+                gc.collect()
+            resume_gc()
+
+
 class _Kept(dict):
     """The cached rows' figures as the last session showed them faded (`moves.Kept`'s mark: the plan stood aside)."""
     kept = True

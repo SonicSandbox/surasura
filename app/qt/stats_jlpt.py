@@ -57,10 +57,18 @@ def settle():
         QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
 
 
-def _detail(language, settings):
+def _detail(language, settings, wanted=None):
     """(A worker.) What the open section draws: the library's JLPT read (`jlpt.read`: counts and the known tests), the
     study order's first files and the show each place is in (3B's names), the last Generate's grammar table and the
-    grammar points marked known."""
+    grammar points marked known. None, nothing read, when `wanted()` says a newer read was asked before this began."""
+    if wanted is not None and not wanted():
+        return None
+    from app.services import library_reader
+    return library_reader.run_paused(_read_detail, language, settings)
+
+
+def _read_detail(language, settings):
+    """(`_detail`'s read itself: the collector paused through it.)"""
     from app import jlpt
     from app.path_utils import get_user_file
     from app.services import grammar_marks, jlpt_words
@@ -74,7 +82,7 @@ def _detail(language, settings):
     # every level's cells here, once a read: a level switch on the window's thread makes none
     cells = {level: jlpt.cells(level, got.counts, got.known, got.aside, first) for level in jlpt.LEVELS} \
         if got is not None else {}
-    jlpt_words.warm()                                 # the panel's first rest finds its modules imported
+    jlpt_words.warm(language)                         # the panel's first rest finds its modules imported
     return {"read": got, "first": first, "shows": shows, "grammar": grammar, "cells": cells,
             "known_points": set(grammar_marks.known(language))}
 
@@ -1002,7 +1010,7 @@ class JlptSection(parts.Slab):
             self.detail = None                            # never another language's grid under this one's read
         if self.detail is None:
             parts.set_text(self.state, strings.JLPT_READING)
-        bridge.run_in_worker(_detail, language, _settings(self.page.shell),
+        bridge.run_in_worker(_detail, language, _settings(self.page.shell), lambda: asked == self.asked,
                              then=lambda got: self._landed(asked, language, got),
                              failed=lambda info: self._landed(asked, language, None))
 
@@ -1143,6 +1151,7 @@ class JlptSection(parts.Slab):
             return
         language = self.page.language if self.page is not None else "ja"
         bridge.run_in_worker(jlpt_words.look, language, cell.key, cell.word, cell.uses > 0, settings,
+                             lambda: self.panel.cell is not None and self.panel.cell.key == cell.key,
                              then=lambda got, key=cell.key: self._looked(key, got, mine, meanings),
                              failed=lambda _info, key=cell.key: self._looked(key, jlpt_words.Look("", []), mine,
                                                                              meanings, keep=False))
@@ -1150,8 +1159,9 @@ class JlptSection(parts.Slab):
     def _looked(self, key, got, mine, meanings=None, keep=True):
         """A read landed: kept only when it read under the *Meanings* the kept reads follow now (a change meanwhile:
         the next rest reads again) and only when it read (a failed read is shown empty, never kept: the next rest
-        tries again)."""
-        if sip.isdeleted(self):
+        tries again). None: never read, the panel had moved on (`look`'s `wanted`) — back on the word since, its own rest's read
+        is under way."""
+        if sip.isdeleted(self) or got is None:
             return
         if keep and meanings == self.looks_meanings:
             self.looks[key] = got

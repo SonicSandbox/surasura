@@ -139,6 +139,31 @@ def _kick(settings, store=None, videos=False):
     return kick.kick(settings, videos=True) if videos else kick.kick(settings)
 
 
+def kick_on_tick(service, win):
+    """KNOWN-STALE: YouTube's or bilibili's tick, or bilibili's sign-in, was written (`shell._settings_written`: landed):
+    Connect kicked on a worker, as a press does (`door_routes._start_connect`), when a card pressed on the journey waited
+    for it (`online.pressed_waits`) — with none, or while its site asks more, nothing starts: no tick downloads a video
+    by itself. One written while the last one's look still runs (the tick, then the sign-in) is looked at after it."""
+    def ended(_answer=None):
+        if getattr(win, "_ticked_again", False):
+            win._ticked_again = False
+            kick_on_tick(service, win)
+
+    def failed(info):
+        applog.log("settings", f"Connect's start: {info[0]}")
+        ended()
+    if qpress.run(None, "settings:connect_ticked", _kick_ticked, service, then=ended, failed=failed, win=win) is None:
+        win._ticked_again = True
+
+
+def _kick_ticked(service):
+    """(A worker.) `kick_on_tick`'s look and start."""
+    from app.connect import kick, online
+    settings = service.get()
+    if online.pressed_waits(settings):
+        kick.kick(settings)
+
+
 def _turned_on(before, after):
     """(A worker.) `resume.turned_on`, its failures in the log. A mark that failed stays as it was until Connect is
     turned on again (P4.1 WF, adversary N3: since F-2 no look sets the asks watermark)."""

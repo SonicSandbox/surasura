@@ -896,7 +896,7 @@ def _woken(steps, ledger, parked):
     waits on one — *Find its folder…*'s) lets the jobs parked on their video go again this run: a Connect running for
     other jobs tries them at its next look, never only at its next start. Any other kick (a *Mine now*, a placement,
     a setting) leaves them parked (S19: no stat of a dead share per episode per drag). -> whether it was kicked."""
-    from app.connect import kick
+    from app.connect import kick, online
     woke = _kicked(steps)
     if not woke:
         return False
@@ -916,6 +916,11 @@ def _woken(steps, ledger, parked):
         if not _circle_paused(steps, circle):
             for job_id in [j for j in parked if (ledger.job_by_id(j) or {}).get("reason") == reason]:
                 del parked[job_id]
+    for job_id in list(parked):             # KNOWN-STALE: a press's job whose tick or sign-in was given meanwhile (a title's
+        job = ledger.job_by_id(job_id) or {}                    # own, pressed by no one, waits for the next start)
+        if job.get("asked_at") and job.get("reason") in online.ASKS \
+                and online.let_go(job["reason"], steps._settings(job["language"])):
+            del parked[job_id]
     if woke != kick.VIDEOS:
         return True
     for job_id in [j for j in parked if no_video((ledger.job_by_id(j) or {}).get("reason"))]:

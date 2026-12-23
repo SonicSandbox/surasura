@@ -258,6 +258,24 @@ def test_the_route_says_the_known_count_a_worker_read_and_the_settings_answers(q
     assert "read_known" not in fakes.on_gui() and store.calls == []
 
 
+def test_a_count_told_meanwhile_is_never_taken_back_by_an_older_read(qapp, fakes, monkeypatch):
+    # why: Settings opened while a sync ended: its own read, begun before, landed last and the count stayed the old one
+    held, landed = threading.Event(), []
+    monkeypatch.setattr(live, "read_known", lambda *_a: (held.wait(10), fakes.calls.append(("read_known", False, ())),
+                                                         (2468, None))[2])
+    real = live.Live._known
+    monkeypatch.setattr(live.Live, "_known", lambda self, *a: (real(self, *a), landed.append(1))[0])
+    try:
+        fakes.calls.append(("read_known", False, ()))                        # (`make` waits for it: here it is held)
+        page, _store, _shell = make(fakes, SEEDED)
+        page.live._automation(automation_module.State("synced", "ja", 3, 2471, None, None, 7))
+        assert page.route.stones["know"].answer == "2,471"
+    finally:
+        held.set()
+    assert wait_until(lambda: landed)
+    assert page.live.facts["known"] == 2471 and page.route.stones["know"].answer == "2,471"
+
+
 def test_the_route_says_no_count_when_the_known_words_cant_be_read(qapp, fakes):
     # never a wrong number: a known-words read that fails leaves Known words' stone unsaid (its screen reader's
     # words say so), not a 0 or a stale count

@@ -7,7 +7,7 @@ import os
 import sys
 
 from app import tools_entry
-from app.cli import connect_verbs, contract, verbs
+from app.cli import connect_verbs, contract, phone_verb, verbs
 
 
 class _Parser(argparse.ArgumentParser):
@@ -58,6 +58,7 @@ def _listen(args):
 VERBS = {
     "_selftest": (_selftest_args, _selftest, False),
     "_listen": (_listen_args, _listen, False),            # Piyo-LR: a listening round's maker
+    "phone": (phone_verb.verb_args, phone_verb.verb, False),   # Piyo on the phone, without the window
     "status": (verbs.status_args, verbs.status, True),
     "list": (verbs.list_args, verbs.list_words, True),
     "known": (verbs.known_args, verbs.known, True),

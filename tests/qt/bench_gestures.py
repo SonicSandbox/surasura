@@ -1,7 +1,7 @@
 """The smoothness probe (2026-12-19): the gestures a learner makes, scripted, in the real window, and what
 each costs the window's thread — so a change shows its dropped frames before a release does.
 
-    python tests/qt/bench_gestures.py [--profile ROOT] [--scales 150] [--laptop] [--job none|mining]
+    python tests/qt/bench_gestures.py [--profile ROOT] [--scales 150] [--laptop] [--job none|mining|landing]
                                       [--mode timed|counted|profiled] [--only settings,stats,...] [--reps 3]
                                       [--tree REPO] [--json OUT.json] [--budgets [FILE]]
 
@@ -23,7 +23,9 @@ count budgets). A timed run goes through `locks/with-lock.sh timed --book <N>m �
 (the window's process on two physical cores at below-normal priority: a laptop-class share of this desktop); `--job
 mining` (a stand-in Connect / Anki Miner job: two CPU-bound children at below-normal priority — the app's children's
 class — on the same cores, a recorded `mine` job whose progress ticks 10 times a second through the registry, as the
-bottom bar hears a real one, and an in-process reader thread parsing twenty progress lines every 50 ms).
+bottom bar hears a real one, and an in-process reader thread parsing twenty progress lines every 50 ms); `--job landing` (what follows a Generate
+inside the window's own process, over and over: the numbers, the known words with the Stats bank, the counts, the
+journey keeper's look at the plan and the lists, the window's own looks; `landing-journey` and the like: one of them).
 
 **The profile:** `--profile ROOT` — a test root shaped like a learner's (a library store, a Generate's results/, known
 words: a synthetic library of a few thousand files), used in place as `SURASURA_TEST_ROOT` with APPDATA / LOCALAPPDATA inside it.
@@ -47,7 +49,7 @@ script itself is read from where it is, so the same gestures run on every build.
 **Cells** (`--cells OUT.json --library NAME --size N`; HIER-MEASURE): the run keeps the evidence that says whether its
 figures can be believed — the tree, settings and library it ran on, the cores, priority and hand-over read back inside
 the child, Windows' CPU counters at both ends of every repetition (the measured cores', this run's own processes', the
-load's), and per repetition one input timed to its right picture's paint and to its save — one cell a gesture, judged by
+load's, each of the window's threads by name), and per repetition one input timed to its right picture's paint and to its save — one cell a gesture, judged by
 `bench_validity.py`. A cell another program disturbed is measured once more. `--no-ticker`: the baseline, with no 1 ms
 timer and no forced Windows timer. `--lock-times`: who held a store while someone waited (`app/lock_times.py`).
 """
@@ -63,12 +65,14 @@ import tempfile
 import threading
 import time
 import uuid
+import weakref
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import bench_validity                                                    # noqa: E402
+JOBS = ("none", "mining", "landing") + tuple("landing-" + p for p in ("numbers", "known", "counts", "journey", "window"))
 BUDGETS = os.path.join(HERE, "gesture_budgets.json")
 FRAME_MS = 1000.0 / 60                          # a frame at 60 Hz
 WORD = "videos"                                 # six letters a learner types (Settings' names are English)
@@ -349,6 +353,58 @@ class Cores:
         self.mask = self.of(self.me)["mask"]
         self.load = {}                           # pid -> its handle, held: the number can't become another process's
         self.kind, self.born = None, {}
+        self.inside = ()                         # a load of the window's own threads (`landing`): their names
+        self.ended, self._gone, self._lock = {}, weakref.WeakSet(), threading.Lock()     # threads that ended: name -> cycles
+        self.rate = self._rate()
+        self._count_ends()
+
+    def cycles(self, native=None):
+        """A thread's CPU so far, in cycles (`native` None: this thread's); None once it is gone."""
+        n = self.c.c_uint64()
+        handle = self.k.OpenThread(0x800, False, native or threading.get_native_id())   # THREAD_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return None
+        ok = self.k.QueryThreadCycleTime(handle, self.c.byref(n))
+        self.k.CloseHandle(handle)
+        return n.value if ok else None
+
+    def _rate(self):
+        """Cycles a millisecond: the best of 20 short spins (a spin another program cut into reads low)."""
+        best = 0
+        for _ in range(20):
+            a, t = self.cycles(), time.perf_counter()
+            while time.perf_counter() - t < 0.002:
+                pass
+            b, t1 = self.cycles(), time.perf_counter()
+            best = max(best, (b - a) / ((t1 - t) * 1000))
+        return best
+
+    def _spent(self, name, cycles):
+        with self._lock:
+            self.ended[name] = self.ended.get(name, 0) + (cycles or 0)
+
+    def _count_ends(self):
+        """A thread's whole CPU kept under its name as it ends (`journey-landed` lives for one plan: gone before the next
+        read), and each of the pool's jobs under its function (Qt's own threads have no name)."""
+        from app.qt import bridge
+        run, job, cores = threading.Thread.run, bridge._Job._run, self
+
+        def ended(self):
+            try:
+                run(self)
+            finally:
+                spent = cores.cycles()
+                with cores._lock:
+                    cores.ended[self.name] = cores.ended.get(self.name, 0) + (spent or 0)
+                    cores._gone.add(self)
+
+        def did(self):
+            a, name = cores.cycles(), "pool: " + getattr(self.fn, "__qualname__", type(self.fn).__name__)
+            try:
+                job(self)
+            finally:
+                cores._spent(name, (cores.cycles() or 0) - (a or 0))
+        threading.Thread.run, bridge._Job._run = ended, did
 
     def of(self, handle):
         """{"mask", "priority", "born", "cpu"} of a process; born None once it has ended."""
@@ -377,7 +433,8 @@ class Cores:
             now = self.of(handle)
             procs.append({"pid": pid, "born": self.born[pid], "born_after": now["born"], "mask": now["mask"],
                           "priority": now["priority"]})
-        return {"kind": self.kind, "priority": "below", "cpu_only": True, "procs": procs}
+        return {"kind": self.kind, "priority": "below", "cpu_only": not self.inside, "inside": bool(self.inside),
+                "procs": procs}
 
     def read(self):
         n = os.cpu_count() or 1
@@ -389,34 +446,34 @@ class Cores:
         ours = (job[0] + job[1]) / 1e4 if self.k.QueryInformationJobObject(
             self.job, 1, self.c.byref(job), self.c.sizeof(job), None) else None
         cpu = [self.of(h)["cpu"] for h in self.load.values()]
-        threads, cycles = {}, self.c.c_uint64()
-        for t in threading.enumerate():
-            handle = self.k.OpenThread(0x800, False, t.native_id or 0)      # THREAD_QUERY_LIMITED_INFORMATION
-            if handle:
-                if self.k.QueryThreadCycleTime(handle, self.c.byref(cycles)):
-                    threads[f"{t.name}|{t.native_id}"] = cycles.value
-                self.k.CloseHandle(handle)
-        return {"at": time.perf_counter(), "busy": busy, "ours": ours, "load_ms": None if None in cpu else sum(cpu),
-                "threads": threads}
+        with self._lock:
+            threads = dict(self.ended)
+            live = [t for t in threading.enumerate() if t not in self._gone and not isinstance(t, threading._DummyThread)]
+            for t in live:
+                threads[t.name] = threads.get(t.name, 0) + (self.cycles(t.native_id) or 0 if t.native_id else 0)
+        threads = {k: v / self.rate for k, v in threads.items()}
+        load = None if None in cpu else sum(cpu)
+        if self.inside:
+            load = sum(threads.get(k, 0.0) for k in self.inside)
+        return {"at": time.perf_counter(), "busy": busy, "ours": ours, "load_ms": load, "threads": threads}
 
     def since(self, a):
         b = self.read()
         out = {k: None if a[k] is None or b[k] is None else b[k] - a[k] for k in ("busy", "ours", "load_ms")}
         out["ms"] = (b["at"] - a["at"]) * 1000
-        out["work"] = out["load_ms"]                        # (a load that is only CPU: its work is its CPU)
+        out["work"] = out["load_ms"]                        # (its work is its CPU, inside this window)
         out["threads"] = {k: v - a["threads"].get(k, 0) for k, v in b["threads"].items()}
         return out
 
     @staticmethod
     def shares(windows):
-        """The window's own threads, busiest first: {name: its share of their CPU} (Qt's own have no name here)."""
+        """The window's own threads, busiest first: {name: its CPU ms inside these windows}. A pool's job is counted
+        whole where it ends."""
         total = {}
         for w in windows:
             for k, v in w.pop("threads").items():
-                name = k.rsplit("|", 1)[0]
-                total[name] = total.get(name, 0) + v
-        whole = sum(total.values()) or 1
-        return {k: round(v / whole, 3) for k, v in sorted(total.items(), key=lambda kv: -kv[1])[:6] if v}
+                total[k] = total.get(k, 0) + v
+        return {k: round(v, 1) for k, v in sorted(total.items(), key=lambda kv: -kv[1])[:12] if v >= 0.1}
 
 
 def make_eye(app):
@@ -505,6 +562,83 @@ def start_job(services):
             except Exception:
                 pass
     end.pids = [p.pid for p in kids]
+    return end
+
+
+def start_landing(window, only=None):
+    """`--job landing`: what follows a Generate inside the window's own process, over and over — the same listeners the
+    controller tells (`GenerateController._tell_end`) and the window's own end (`ShellWindow._show_generate`), on the
+    library's own plan and lists, a new round as soon as the last is through. `only`: one piece of it
+    (`landing-journey`), to say which one costs. Left out: the grammar step's child, another process. -> its stop(),
+    with `threads` (whose CPU is the load's) and `rounds` (each round's ms)."""
+    import copy
+    import types
+    from PyQt6.QtCore import QObject, pyqtSignal
+    from app.services import journey
+    s = window.services
+    numbers, keeper = s.writer.numbers, s.replan.keeper
+    told = {type(getattr(c, "__self__", None)).__name__ for c in s.controller._end_listeners}
+    if told != {"Services", "Automation", "Chores", "JourneyKeeper"}:
+        raise RuntimeError(f"landing: a Generate's end is told to {sorted(told)}: its pieces here are out of date")
+    plan = journey._load_plan(keeper._path())
+    if plan is None or not journey._stamped(plan.header.get("run_signature")):
+        raise RuntimeError("landing: the profile holds no finished Generate")
+    before = copy.copy(plan)                         # the plan the run replaced: another run's, the same library
+    before.header = dict(plan.header, run_signature="before")
+    run = types.SimpleNamespace(language=s.language, quiet=True, job=types.SimpleNamespace(started_at=time.time()))
+
+    class Bell(QObject):
+        rung = pyqtSignal()
+
+    def ended_here():
+        window._check_journey()
+        window._read_level()
+        s.status.refresh_soon()
+        if window.needs_you is not None:
+            window.needs_you.generated()
+    bell = Bell()
+    bell.rung.connect(ended_here)
+
+    def new_plan():
+        with numbers._lock:
+            numbers._plan_key = None                 # a plan file it hasn't read
+        numbers.resync()
+        numbers.read_growth()
+
+    def landed():
+        with keeper._lock:
+            keeper._previous, keeper._handed = before, None
+        keeper._ended(run, "current")
+    chip = getattr(getattr(s.library, "chips", None), "_worker", None)
+    pieces = {"numbers": (new_plan, (numbers.worker,)), "known": (lambda: s._known_moved(s.language), (chip,)),
+              "counts": (lambda: s.automation._ended(run, "current"), (s.automation.worker,)),
+              "journey": (landed, ()), "window": (bell.rung.emit, ())}
+    if only is not None:
+        pieces = {only: pieces[only]}
+    stop, rounds = threading.Event(), []
+    short = ("journey-landed", "stats-bank")
+
+    def go():
+        while not stop.is_set():
+            t = time.perf_counter()
+            for piece, _workers in pieces.values():
+                piece()
+            while not stop.wait(0.02) and any(th.name in short for th in threading.enumerate()):
+                pass
+            for _piece, workers in pieces.values():
+                for w in workers:
+                    if w is not None:
+                        w.idle(60)
+            rounds.append(round((time.perf_counter() - t) * 1000))
+    # (named as the thread that tells a Generate's end, never the load's own CPU)
+    thread = threading.Thread(target=go, name="bench-landing", daemon=True)
+
+    def end():
+        stop.set()
+        thread.join(70)
+    end.threads = short + tuple(w.name for _p, ws in pieces.values() for w in ws if w is not None)
+    end.rounds, end.bell = rounds, bell
+    thread.start()
     return end
 
 
@@ -887,6 +1021,12 @@ def main_child(a):
             if cores is not None:
                 cores.watch("mining", state["stop_job"].pids)
             yield 1000
+        elif a.job != "none":
+            state["stop_job"] = start_landing(window(), a.job.partition("-")[2] or None)
+            if cores is not None:
+                cores.watch(a.job, ())
+                cores.inside = state["stop_job"].threads
+            yield 1000
         if not a.cells:
             meter.begin("idle")
             yield 2000
@@ -931,6 +1071,7 @@ def main_child(a):
             lock_times.write()
         if state["stop_job"] is not None:
             state["stop_job"]()
+            result["rounds"] = getattr(state["stop_job"], "rounds", None)
         result["gestures"] = meter.summary()
         w = window()
         result["dpr"] = w.devicePixelRatioF() if w is not None else None
@@ -1057,7 +1198,7 @@ def cells_of(a, r):
             out.append({"plan": dict(plan, gesture=name, windows=windows, acts=acts, saves=name == "move-key",
                                      motion=name == "move-key" or name.endswith("-scroll")),
                         "got": got, "load": r.get("load"), "windows": m.get("windows"), "acts": m.get("acts"),
-                        "gap_ms": m.get("gap_max_ms"), "threads": m.get("threads")})
+                        "gap_ms": m.get("gap_max_ms"), "threads": m.get("threads"), "rounds": r.get("rounds")})
     return out
 
 
@@ -1232,7 +1373,7 @@ def main(argv=None):
     ap.add_argument("--scales", default="150")
     ap.add_argument("--mode", default="timed", help="timed, counted, profiled (comma-separated: one child each)")
     ap.add_argument("--laptop", action="store_true", help="two physical cores, below-normal priority")
-    ap.add_argument("--job", default="none", choices=("none", "mining"))
+    ap.add_argument("--job", default="none", choices=JOBS)
     ap.add_argument("--only", help="these gestures only: " + ",".join(GESTURES))
     ap.add_argument("--reps", type=int, default=3)
     ap.add_argument("--offscreen", action="store_true", help="Qt's offscreen platform (no window on this desktop)")

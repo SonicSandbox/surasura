@@ -56,6 +56,27 @@ def test_a_believed_cell_passes_idle_and_loaded_and_says_its_figures():
         assert (j["outcome"], j["why"], j["first_ms"], j["saved_ms"]) == (v.PASSING, [], 40.0, 90.0)
 
 
+def _inside(work=300.0):
+    """A cell beside `landing`: the load is the window's own threads, so no process, and under half a core is no fault."""
+    cell = _cell("landing")
+    cell["load"].update(cpu_only=False, inside=True, procs=[])
+    cell["threads"] = {"journey-landed": 3 * work, "MainThread": 90.0}
+    for w in cell["windows"]:
+        w.update(load_ms=work, work=work)
+    return cell
+
+
+def test_a_load_inside_the_window_is_judged_by_the_cpu_its_threads_took_in_the_windows():
+    assert v.judge(_inside())["outcome"] == v.judge(_inside(40.0))["outcome"] == v.PASSING
+    idle = v.judge(_inside(0.0))
+    assert idle["outcome"] == v.INVALID and idle["why"] == ["V4: the load did nothing while the gestures ran"]
+    lost = _cell("mining")
+    lost["load"]["procs"] = []                              # another process' load with none watched is no evidence
+    assert v.judge(lost)["why"] == ["V4: the load has no process to watch"]
+    row = v.table([_cell(), _inside()]).splitlines()[3]
+    assert row.endswith("| journey-landed 900, MainThread 90 |")
+
+
 def _set(where, key, value):
     def do(cell):
         cell[where][key] = value
@@ -395,6 +416,41 @@ print(d["load_ms"] >= 300, d["ours"] >= 0.8 * d["load_ms"], d["busy"] >= 0.8 * d
 def test_the_counters_see_a_burning_child_and_keep_its_cpu_once_it_is_gone():
     proc = subprocess.run([sys.executable, "-c", _COUNT, HERE], capture_output=True, text=True, timeout=120)
     assert proc.stdout.split() == ["True", "True", "True", "True", "below", "None", "True"], proc.stdout + proc.stderr
+
+
+_THREADS = """
+import sys, threading, time
+sys.path[:0] = sys.argv[1:3]
+import bench_gestures as bench
+cores = bench.Cores()
+cores.watch("landing", ())
+cores.inside = ("journey-landed",)
+
+def burn(ms):
+    t = time.thread_time() + ms / 1000
+    while time.thread_time() < t:
+        pass
+
+def one(name, ms):
+    t = threading.Thread(target=burn, args=(ms,), name=name)
+    t.start()
+    t.join()
+first = cores.read()
+one("journey-landed", 300)                    # both born and gone between the two reads
+one("journey-landed", 300)
+one("another", 300)
+d = cores.since(first)
+kept = cores.since(first)["threads"]["journey-landed"]
+print(500 < d["load_ms"] < 900, d["work"] == d["load_ms"], 200 < d["threads"]["another"] < 500,
+      abs(kept - d["threads"]["journey-landed"]) < 1, d["ours"] >= 700, cores.loaded()["inside"],
+      cores.loaded()["cpu_only"])
+"""
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the counters are Windows'")
+def test_a_thread_that_came_and_went_between_two_reads_keeps_its_cpu_under_its_name():
+    proc = subprocess.run([sys.executable, "-c", _THREADS, HERE, ROOT], capture_output=True, text=True, timeout=120)
+    assert proc.stdout.split() == ["True"] * 6 + ["False"], proc.stdout + proc.stderr
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="the counters are Windows'")

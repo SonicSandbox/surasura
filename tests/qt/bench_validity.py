@@ -30,7 +30,7 @@ FLOOR_CORES = 0.5                               # a stand-in's CPU, at least (`c
 COUNTED_MS = 320                                # Windows counts CPU in 15.6 ms ticks: 20 of them read within 5 %
 FIRST_MS, SAVED_MS, FRAME_MS = 100.0, 1000.0, 1000.0 / 60    # the budgets: the first answer, the save, a frame
 # the booked set: libraries, cores, jobs, gestures (each with and without the probe's timer)
-BOOKED = (("lib2k", "lib20k"), ("all cores", "2 cores"), ("none", "mining"),
+BOOKED = (("lib2k", "lib20k"), ("all cores", "2 cores"), ("none", "mining", "landing"),
           ("tab-current", "tab-finished", "tab-settings", "settings-search-key", "current-scroll", "move-key"))
 RATIO, STEP_MS = 1.25, 4.0                      # busy against idle; a difference under one step (4 ms) is no finding
 
@@ -102,6 +102,8 @@ def _windows(plan, load, windows):
     if plan["job"] != "none":
         if not load or load.get("kind") != plan["job"]:
             return ["V4: the load asked for never ran"], 0.0, False
+        if not load["procs"] and not load.get("inside"):
+            wrong.append("V4: the load has no process to watch")        # (one of the window's own threads has none)
         for p in load["procs"]:
             if p["born"] is None or p["born"] != p["born_after"]:
                 wrong.append(f"V4: the load's process {p['pid']} went, or is another one's now")
@@ -248,14 +250,15 @@ def holders(records, shortest_ms=1.0):
 
 def table(cells):
     """Each gesture idle and busy, its outcome, and the job that costs it, by name, or "none" -> markdown."""
-    runs = {}
+    runs, threads = {}, {}
     for c in cells:
         p = c["plan"]
         key = (f"{p['library']} ({p['size']})", p["share"], p["gesture"], bool(p["ticker"]), p["job"])
         runs.setdefault(key, []).append(judge(c))
+        threads[key] = c.get("threads") or {}           # (its last run's: the busiest four, whose name says the holder)
     judged = {key: settle(js) for key, js in runs.items()}
-    lines = ["| library | cores | gesture | timer | job | first p95 | saved p95 | gap max | outcome | costs it | why |",
-             "|---|---|---|---|---|---|---|---|---|---|---|"]
+    lines = ["| library | cores | gesture | timer | job | first p95 | saved p95 | gap max | outcome | costs it | why | threads' CPU, ms |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for key in sorted(judged, key=lambda k: (k[:4], k[4] != "none", k[4])):
         j, job = judged[key], key[4]
         idle = judged.get(key[:4] + ("none",))
@@ -270,7 +273,8 @@ def table(cells):
                 both["blames"]]
         lines.append(f"| {key[0]} | {key[1]} | {key[2]} | {'yes' if key[3] else 'no'} | {job} | {j['first_ms']} | "
                      f"{j['saved_ms']} | {j['gap_ms']} | {outcome} | {blame} | "
-                     f"{'; '.join(why)[:240]} |")
+                     f"{'; '.join(why)[:240]} | "
+                     f"{', '.join(f'{k} {v:g}' for k, v in list(threads[key].items())[:4])} |")
     return "\n".join(lines)
 
 

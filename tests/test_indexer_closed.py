@@ -117,6 +117,23 @@ def test_a_drop_while_it_reads_is_read_before_it_leaves(library, monkeypatch):
     assert "new 1.txt" in _rows(lang) and runs == [lang, lang] and not indexer.owed(lang)
 
 
+def test_a_drop_during_the_reading_itself_stays_owed(library, monkeypatch):
+    """The run answers for what was asked before it listed the files, never for an ask that came while it read."""
+    lang, folder = library
+    _drop(lang, folder)
+    indexer.owe(lang)
+    real = token_index.Store.reconcile
+
+    def reconcile(self, *a, **k):
+        done = real(self, *a, **k)
+        _drop(lang, folder, 2)
+        indexer.owe(lang)
+        return done
+    monkeypatch.setattr(token_index.Store, "reconcile", reconcile)
+    indexer._index(lang)
+    assert "new 1.txt" not in _rows(lang) and indexer.owed(lang)
+
+
 def test_a_run_that_cannot_read_now_leaves_and_the_ask_stays(library, monkeypatch):
     lang, folder = library
     _drop(lang, folder)
@@ -254,7 +271,8 @@ def test_hatos_drop_asks_for_its_own_language(on, monkeypatch):
     assert code == 0 and asked == ["ja"]
 
 
-def test_a_close_hands_over_what_it_cut_and_a_drop_that_came_meanwhile(on, monkeypatch):
+@pytest.mark.parametrize("switched", [False, True])
+def test_a_close_hands_over_what_it_cut_and_a_drop_that_came_meanwhile(on, monkeypatch, switched):
     from app.services import chores as C
     from app.services.jobs import JobRegistry
     from tests.test_services_chores import _Popen, _Settings
@@ -264,8 +282,11 @@ def test_a_close_hands_over_what_it_cut_and_a_drop_that_came_meanwhile(on, monke
                       needed=lambda *a: True)
     try:
         chores.index(force=True)
+        if switched:                                                    # the learner switched library, then closed
+            chores.language_changed("zh")
         chores.halt()
-        indexer.owe("zh")                                               # a Chinese drop, the window open on Japanese
+        if not switched:
+            indexer.owe("zh")                                           # a Chinese drop, the window open on Japanese
         monkeypatch.setattr(indexer, "wake", lambda lang, settings, popen=None: asked.append(lang))
         chores.hand_over()
     finally:
@@ -303,3 +324,27 @@ def test_with_no_window_a_busy_computer_is_waited_for_but_never_for_ever():
     now[0] = 0.0
     gentle.alone(small=False, load=Load([None]), clock=lambda: now[0], sleep=sleep)
     assert now[0] == gentle.HOLD_MAX_S
+
+
+def test_with_no_window_a_small_computer_makes_its_cards_first():
+    from app.services import gentle
+
+    class Quiet:
+        def sample(self):
+            return 0.0
+    now = [0.0]
+    held = [locks.take("connect-mining", "making cards", owner="connect")]
+
+    def sleep(s):
+        now[0] += s
+        if now[0] >= 4 * gentle.LOAD_WINDOW_S and held:
+            held.pop().release()
+    try:
+        gentle.alone(small=False, load=Quiet(), clock=lambda: now[0], sleep=sleep)
+        assert now[0] == gentle.LOAD_WINDOW_S                           # a big one reads beside them
+        now[0] = 0.0
+        gentle.alone(small=True, load=Quiet(), clock=lambda: now[0], sleep=sleep)
+        assert now[0] == 4 * gentle.LOAD_WINDOW_S
+    finally:
+        for lock in held:
+            lock.release()

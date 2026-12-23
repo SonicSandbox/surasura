@@ -129,3 +129,19 @@ def test_a_close_while_an_update_goes_in_starts_nothing_and_the_drop_waits(windo
         assert indexer.owed("ja")
     finally:
         path_utils.release_lock(update)
+
+
+@pytest.mark.parametrize("install, handed", [(True, 1), (False, 0)])
+def test_a_restart_hands_nothing_over_the_new_window_reads_it(monkeypatch, install, handed):
+    from app.qt import shell
+    services, asked, order = shell.Services(), [], []
+
+    class Chores:
+        def hand_over(self):
+            asked.append(list(order))
+
+        def __getattr__(self, _name):
+            return lambda *a, **k: None
+    services.chores, services.started = Chores(), True
+    services.shutdown(release=lambda: order.append("claim let go"), install=install)
+    assert asked == [["claim let go"]] * handed

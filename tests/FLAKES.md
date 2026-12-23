@@ -41,6 +41,8 @@ be a real bug, so none is waved through with a longer timeout, a retry or a skip
 - **Before READY:** `python run_tests.py --stress-changed` runs every test the branch changed 20 times, with two
   core shards beside it as load: by test function (tests added or edited, and tests in a changed test file that use a
   changed helper, fixture or constant of their file, or app code the branch changed), not whole files.
+  Over five minutes it goes in parts, a ticket each: `--part I/N` runs some of the 20 repeats, `--list` says how many
+  parts to queue. All N parts green on one tree is the check; the last missing one says `[PASS]`.
 - **The same tests everywhere.** GitHub's runner runs the Tk window tests too. Only `SURASURA_SKIP_TK_TESTS=1` skips
   them.
 

@@ -133,19 +133,26 @@ _JMDICT_LOCK = threading.Lock()  # one reading of the list at a time, whichever 
 class Spellings:
     """A set of spellings kept as the sorted hashes of their text, looked up by bisection: a few MB for hundreds of
     thousands of spellings where a set of strings takes tens. The hashes are this process's own (made as the table is
-    read), so nothing is stored but the spellings."""
-    __slots__ = ("_keys",)
+    read), so nothing is stored but the spellings. Kept in PARTS parts by the hash's last bits, each sorted alone: one
+    sort of a whole table is one call that holds the interpreter's lock, and the window's thread, through it
+    (WORD-LOOK)."""
+    __slots__ = ("_parts",)
+    PARTS = 64              # a power of two
 
     def __init__(self, spellings):
-        self._keys = array("q", sorted(map(hash, spellings)))
+        parts, last = [[] for _ in range(self.PARTS)], self.PARTS - 1
+        for key in map(hash, spellings):
+            parts[key & last].append(key)
+        self._parts = [array("q", sorted(part)) for part in parts]
 
     def __contains__(self, text):
-        keys, key = self._keys, hash(text)
+        key = hash(text)
+        keys = self._parts[key & (self.PARTS - 1)]
         at = bisect_left(keys, key)
         return at < len(keys) and keys[at] == key
 
     def __len__(self):
-        return len(self._keys)
+        return sum(map(len, self._parts))
 
 
 class PersonNames:

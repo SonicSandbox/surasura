@@ -34,7 +34,11 @@ again every BATTERY_EVERY_S): on a **gentle** PC (a laptop, a small or unplugged
 - and the one held so is marked for Connect (GEN-YIELD, Sonic's A 2026-12-04: before, it waited for Connect's whole
   queue — after a remake, hours): GENERATE_WAITS held while a Generate waits for Connect's turn or runs, so Connect
   lets it in between two episodes (`runner.Steps.generate_waits`; never mid-episode, never mid-write) and goes on
-  once it is through.
+  once it is through;
+- and the rest gets a turn too (REST-TURN: before, it waited for Connect's whole queue): a kind mining has held for
+  HOLD_MAX_S asks for the same gap (the same mark, REST_VERB). Once Connect stopped between two episodes, the held kinds
+  go one at a time, the one served longest ago first, never beside mining (a press aside); the gap ends when they are
+  through, at REST_MAX_S (nothing new starts; the one at work may finish, until REST_END_S), or with the window.
 On **every** PC (a strong desktop runs the rest side by side as before):
 - the rest waits while the system's CPU is busy (`power.CpuLoad` over LOAD_WINDOW_S at or over `power.BUSY`, until it is under
   `power.QUIET`) — a hold for load alone lasts at most HOLD_MAX_S a kind (a PC always busy still gets its estimates).
@@ -87,6 +91,18 @@ HOLD_MAX_S = 300.0              # a kind held for load alone goes after this lon
 STEP_LOOK_S = 1.0               # how often a step held outside the registry asks again (`wait_turn`)
 GENERATE_WAITS = "generate-waits"   # GEN-YIELD: the mark Connect reads between two episodes (an `app.locks` name:
 #                                     the OS lets it go with the window, so a crash never leaves Connect held)
+GENERATE_VERB, REST_VERB = "Generate waiting for Connect", "The rest waiting for Connect"    # whose gap (`runner.gap_line`)
+# REST-TURN (PROVISIONAL): the gap mining gives the kinds it held for HOLD_MAX_S, counted from Connect's stop
+REST_MAX_S = 120.0              # nothing new starts after this: at most 2 minutes in 7 of card making
+REST_END_S = 300.0              # the one still at work then goes on beside mining (as one mining found running does)
+REST_ASK_S = 20.0               # a step that last asked longer ago waits no more (the slowest asks every 15 s: the
+#                                 store's helper)
+REST_SLOW = frozenset({"hato-update", "ytdlp-update"})      # … but these two ask every 5 min: a turn would pass unused
+REST_WAIT_MAX_S = 3600.0        # a gap asked this long ago ends whatever is seen (a mining job the window still shows
+#                                 when Connect has long stopped): the mark never holds Connect for good
+REST_GRACE_S = 5.0              # a turn is over this long after its last sign of work (between two estimates)
+REST_BACK_S = 30.0              # after the gap, nothing starts until mining shows again, or this long (Connect looks
+#                                 every 5 s, the window's look at it every 3 s)
 
 WINDOW_FIRST = "Waits for the window to finish opening"
 BOOT_MAX_S = 30.0               # the window's limit after its first frame: booted all the same (`ShellWindow`)
@@ -224,6 +240,16 @@ class Gentle:
         self._stepping = set()          # the STEPWISE kinds with a step in them now (`working`)
         self._mark = None               # GEN-YIELD: GENERATE_WAITS while a Generate waits for Connect or runs
         self._mark_failed = False       # its take failed (said once, until one goes through)
+        self._asked = {}                # REST-TURN: kind -> when a step of it was last held (`hold`)
+        self._mined = {}                # kind -> since when it waits while Connect mines
+        self._gap = False               # a gap asked of Connect, or under way
+        self._gap_since = 0.0           # when it was asked
+        self._gap_spent = 0.0           # how much of it the rest had (never while Connect or a Generate worked)
+        self._at_turn = None            # the kind let go in it, until `_turn_until` without a sign of work
+        self._turn_until = 0.0
+        self._served = {}               # kind -> when it last had a turn
+        self._back_until = None         # the gap over: nothing starts until mining shows again, or then
+        self._rest_looked = None
         self._reread = None             # FIRST-START: FILES · LIST · None (`reread`)
         self._reread_language = None
         self._reread_seen = False       # the stage's own job (the indexer, then a Generate) seen live
@@ -323,6 +349,7 @@ class Gentle:
         with self._lock:
             mark, self._mark = self._mark, None
             rereading, self._reread = self._reread, None
+            self._gap, self._back_until = False, None
         if mark is not None:
             mark.release()              # GEN-YIELD: a closed window never holds Connect
         if rereading is not None:
@@ -334,8 +361,14 @@ class Gentle:
         return self._reason(kind, self.registry.live())
 
     def hold(self, kind):
-        """`check` for a step outside the registry."""
-        return self._reason(kind, self.registry.live())
+        """`check` for a step outside the registry (REST-TURN: which asks again while it waits, a job is in the list)."""
+        reason = self._reason(kind, self.registry.live())
+        with self._lock:
+            if reason is None:
+                self._asked.pop(kind, None)
+            elif kind in BACKGROUND - REST_SLOW:
+                self._asked[kind] = self._clock()
+        return reason
 
     def _reason(self, kind, live):
         now = self._clock()
@@ -359,7 +392,8 @@ class Gentle:
                 return None
             if not self._window_up(now, settle=False):
                 return WINDOW_FIRST                     # booted first, on every PC
-            if self.busy:
+            turn = self.gentle and self._gap and self._at_turn == kind     # (its turn: it waited minutes already)
+            if self.busy and not turn:
                 since = self._held_since.setdefault(kind, now)
                 if now - since < HOLD_MAX_S:
                     return BUSY_NOW
@@ -369,7 +403,14 @@ class Gentle:
                 return None
             if not self._window_up(now, settle=True):
                 return WINDOW_FIRST                     # its settle (a gentle PC's)
-            return self._turn(kind, live, HEAVY, idle=STEPWISE - self._stepping)
+            held = self._turn(kind, live, HEAVY, idle=STEPWISE - self._stepping)
+            if held is None and (self._back_until is not None or self._gap
+                                 and (not turn or self._gap_spent >= REST_MAX_S)):
+                held = TURN.format(label=next((job.label for job in live if job.kind == self._at_turn != kind),
+                                              "Making cards"))
+            if held is None and turn:
+                self._turn_until = now + REST_GRACE_S
+            return held
 
     @staticmethod
     def _turn(kind, live, heavy, idle=()):
@@ -422,6 +463,7 @@ class Gentle:
         if now - self._battery_looked >= BATTERY_EVERY_S:
             self._read_machine()
         self._reconsider()
+        self._rest_step(now)
         self._mark_generate()
         self._reread_step(now)
 
@@ -461,27 +503,86 @@ class Gentle:
         self._told(new)
         self.registry.reschedule()
 
+    def _rest_step(self, now):
+        """REST-TURN (the watcher's look): since when mining holds each kind that still asks; the gap asked for once one
+        waited HOLD_MAX_S; in it (Connect stopped, no Generate at work) the next kind let go once the one before is
+        through; its end. A kind another gate holds too (a paused circle) can't use a turn: it counts for nothing."""
+        live = self.registry.live()
+        running = {job.kind for job in live if job.state in (jobs_module.RUNNING, jobs_module.CANCELLING)}
+        waiting = {job.kind for job in live if job.kind in BACKGROUND and job.automatic and job.kind not in running
+                   and not self.registry.held_elsewhere(job, self.check)}
+        line = None
+        with self._lock:
+            since, self._rest_looked = now - (self._rest_looked or now), now
+            before = (self._gap, self._at_turn, self._back_until)
+            if not self.gentle or self._reread is not None or self._stop.is_set():
+                self._gap, self._at_turn, self._back_until = False, None, None
+                self._mined.clear()
+            else:
+                here = waiting | {kind for kind, at in self._asked.items() if now - at <= REST_ASK_S}
+                if MINE in running:
+                    self._mined = {kind: self._mined.get(kind, now) for kind in here}
+                    self._back_until = None
+                elif not self._gap:
+                    self._mined.clear()
+                if self._back_until is not None and now >= self._back_until:
+                    self._back_until = None
+                if self._gap:
+                    line = self._gap_step(now, since, running, here)
+                elif any(now - at >= HOLD_MAX_S for at in self._mined.values()) \
+                        and self._turn(None, live, HEAVY - {MINE}, idle=STEPWISE - self._stepping) is None:
+                    # (another heavy job at work holds them too: Connect's stop would give them nothing)
+                    self._gap, self._gap_since, self._gap_spent = True, now, 0.0
+                    line = f"held {HOLD_MAX_S:.0f} s by card making, a turn asked of Connect: {', '.join(sorted(here))}"
+            changed = before != (self._gap, self._at_turn, self._back_until)
+        if line:
+            self._log(line)
+        if changed:
+            self.registry.reschedule()
+
+    def _gap_step(self, now, since, running, here):
+        """(Under the lock.) One look of the gap: whose turn it is, or its end -> the log's line then, else None."""
+        at = self._at_turn
+        working = at is not None and (at in self._stepping or (at in running and at not in STEPWISE))
+        if working:
+            self._turn_until = now + REST_GRACE_S
+        elif at is not None and now >= self._turn_until:
+            at = self._at_turn = None
+        free = not running & {MINE, GENERATE}
+        if free:
+            self._gap_spent += since
+        if self._gap_spent >= (REST_END_S if working else REST_MAX_S) or not (working or at or here) \
+                or now - self._gap_since >= REST_WAIT_MAX_S:
+            self._gap, self._at_turn, self._back_until = False, None, now + REST_BACK_S
+            self._mined.clear()
+            return f"the rest had its turn ({self._gap_spent:.0f} s): Connect goes on"
+        if at is None and here and free:
+            at = min(here, key=lambda kind: (self._served.get(kind, float("-inf")), self._mined.get(kind, now), kind))
+            self._at_turn, self._turn_until, self._served[at] = at, now + REST_ASK_S, now
+        return None
+
     def _mark_generate(self):
         """GEN-YIELD (RR-48HWFH cause 2; Sonic's A, 2026-12-04): on a gentle PC, a Generate held for Connect's turn
         (`_turn` against its mining job: the hold `_reason` gives) or one running is marked for Connect —
         GENERATE_WAITS held — so Connect lets it in at its next episode boundary; the mark goes when none waits for
         Connect or runs. The watcher's (never under the registry's lock: the jobs read first, then the lock taken or
         let go, only when the answer changed); a mark that can't be taken is logged once and asked again at the next
-        look (Connect then mines on as before: the Generate waits for its queue)."""
+        look (Connect then mines on as before: the Generate waits for its queue). REST-TURN: held for the rest's gap too."""
         live = self.registry.live()
         with self._lock:
-            gentle = self.gentle and not self._stop.is_set()
+            gentle, gap = self.gentle and not self._stop.is_set(), self._gap
         turn = self._turn(GENERATE, live, (MINE,)) if gentle else None
-        want = gentle and any(job.kind == GENERATE and (job.state in (jobs_module.RUNNING, jobs_module.CANCELLING)
-                                                        or (turn is not None and job.reason == turn))
-                              for job in live)
+        generate = gentle and any(job.kind == GENERATE and (job.state in (jobs_module.RUNNING, jobs_module.CANCELLING)
+                                                            or (turn is not None and job.reason == turn))
+                                  for job in live)
+        want = generate or gentle and gap
         with self._lock:
             if want == (self._mark is not None) or (want and self._stop.is_set()):
                 return
             try:
                 if want:
                     from app import locks
-                    self._mark = locks.take(GENERATE_WAITS, "Generate waiting for Connect", owner=self)
+                    self._mark = locks.take(GENERATE_WAITS, GENERATE_VERB if generate else REST_VERB, owner=self)
                 else:
                     mark, self._mark = self._mark, None
                     mark.release()
@@ -491,8 +592,8 @@ class Gentle:
                     self._log(f"the Generate's mark for Connect couldn't be set: {e!r}")
                 return
             self._mark_failed = False
-        self._log("a Generate waits or runs: Connect lets it in between two episodes" if want
-                  else "no Generate waits or runs: Connect goes on")
+        self._log("nothing waits for Connect: it goes on" if not want else
+                  f"{'a Generate waits or runs' if generate else 'the rest waits'}: Connect lets it in between two episodes")
 
     def _read_machine(self, first=False):
         self._battery_looked = self._clock()

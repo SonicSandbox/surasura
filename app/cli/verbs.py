@@ -1239,7 +1239,9 @@ def _counted(lang):
     held = _COUNTED.get("now")                          # one (stamp, answer) pair, replaced whole: two threads safe
     if held is None or held[0] != stamp:
         counts, floor = analyzer.library_counts(path, lang)
-        held = _COUNTED["now"] = (stamp, (counts, floor or 0) if counts is not None else (None, 0))
+        if counts is None:
+            return None, 0                              # (never kept: a read that failed is asked again)
+        held = _COUNTED["now"] = (stamp, (counts, floor or 0))
     return held[1]
 
 

@@ -189,6 +189,15 @@ def test_a_job_that_never_ends_gives_connect_its_turn_back_all_the_same():
     assert not _marked(), "but never for ever"
 
 
+def test_a_mining_job_the_window_never_sees_end_doesnt_hold_connect_for_good():
+    # why: Connect stopped at the mark, and the window's own look at it hangs (a dead network folder)
+    w = World()
+    w.held_long("indexer")
+    assert _marked()
+    w.look(G.REST_WAIT_MAX_S, step=5)
+    assert not _marked()
+
+
 def test_nothing_starts_between_the_gaps_end_and_connects_next_episode():
     w = World()
     mining, held = w.held_long("indexer", "library-maintain")
@@ -239,10 +248,12 @@ def test_a_step_that_stopped_asking_unmarks():
 
 def test_the_window_closing_or_the_plug_back_ends_the_gap_at_once():
     w = World()
-    w.held_long("indexer")
+    mining, held = w.held_long("indexer")
     assert _marked()
     w.g.close()
     assert not _marked()
+    mining.finish()
+    assert held["indexer"].state == jobs.RUNNING, "nothing of the gap is left behind"
     w.later()
     assert not _marked(), "a look after the close never takes it again"
 
@@ -259,8 +270,10 @@ def test_a_strong_pc_is_unchanged():
     mining = w.mining()
     held = {kind: w.ask(kind)[0] for kind in ("indexer", "library-maintain", "arrivals-ja")}
     assert len(w.at_work(held)) == 3, "beside mining, at once"
+    w.ask("grammar")                                # it waits for the indexer (they write one store), as ever
     w.look(G.HOLD_MAX_S * 3, step=5)
     assert not _marked() and mining.state == jobs.RUNNING
+    assert not [line for line in w.lines if "turn" in line]
 
 
 def test_a_kind_you_paused_never_stops_connect():
@@ -271,6 +284,33 @@ def test_a_kind_you_paused_never_stops_connect():
     w.ask("arrivals-ja")
     w.look(G.HOLD_MAX_S * 2, step=5)
     assert not _marked()
+
+
+def test_another_heavy_job_at_work_is_no_reason_to_stop_connect():
+    # why: an index that began before mining holds the rest itself: the gap would pass unused
+    w = World()
+    index, _ = w.ask("indexer")
+    assert index.state == jobs.RUNNING
+    mining = w.mining()
+    grammar, _ = w.ask("library-maintain")
+    w.look(G.HOLD_MAX_S * 2, step=5)
+    assert not _marked()
+    index.finish()
+    w.look(2)
+    assert _marked()
+    mining.finish()
+    w.later()
+    assert grammar.state == jobs.RUNNING
+
+
+def test_an_update_check_that_asks_every_five_minutes_takes_no_turn():
+    w = World()
+    mining = w.mining()
+    G.hold("covers")
+    w.look(G.HOLD_MAX_S + 2, each=lambda: (G.hold("covers"), G.hold("hato-update")))
+    mining.finish()
+    w.look(G.REST_ASK_S + 5)
+    assert w.g._at_turn is None and "hato-update" not in w.g._served
 
 
 def test_a_press_in_the_gap_goes_at_once_and_a_generate_goes_before_the_rest():
@@ -297,6 +337,8 @@ def test_a_press_in_the_gap_goes_at_once_and_a_generate_goes_before_the_rest():
     w.later()
     w.later()
     assert held["indexer"].state == jobs.RUNNING, "a long Generate takes nothing from the rest's turn"
+    w.look(10)
+    assert _marked()
 
 
 def test_an_episode_you_ask_for_in_the_gap_starts_nothing_beside_it():
@@ -320,9 +362,10 @@ def test_a_busy_computer_never_spends_the_gap_on_waiting():
     w = World()
     mining, held = w.held_long("indexer")
     w.g._load.share = 0.99
-    w.look(3)
+    w.look(G.LOAD_WINDOW_S + 3)
+    assert w.g.busy
     mining.finish()
-    w.look(G.LOAD_WINDOW_S)
+    w.look(2)
     assert w.g.busy and held["indexer"].state == jobs.RUNNING
 
 

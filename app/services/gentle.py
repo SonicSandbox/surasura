@@ -96,9 +96,12 @@ GENERATE_VERB, REST_VERB = "Generate waiting for Connect", "The rest waiting for
 REST_MAX_S = 120.0              # nothing new starts after this: at most 2 minutes in 7 of card making
 REST_END_S = 300.0              # the one still at work then goes on beside mining (as one mining found running does)
 REST_ASK_S = 20.0               # a step that last asked longer ago waits no more (the slowest asks every 15 s: the
-#                                 store's helper; hato's and yt-dlp's updates ask every 5 min and open no gap)
+#                                 store's helper)
+REST_SLOW = frozenset({"hato-update", "ytdlp-update"})      # … but these two ask every 5 min: a turn would pass unused
+REST_WAIT_MAX_S = 3600.0        # a gap asked this long ago ends whatever is seen (a mining job the window still shows
+#                                 when Connect has long stopped): the mark never holds Connect for good
 REST_GRACE_S = 5.0              # a turn is over this long after its last sign of work (between two estimates)
-REST_BACK_S = 15.0              # after the gap, nothing starts until mining shows again, or this long (Connect looks
+REST_BACK_S = 30.0              # after the gap, nothing starts until mining shows again, or this long (Connect looks
 #                                 every 5 s, the window's look at it every 3 s)
 
 WINDOW_FIRST = "Waits for the window to finish opening"
@@ -240,6 +243,7 @@ class Gentle:
         self._asked = {}                # REST-TURN: kind -> when a step of it was last held (`hold`)
         self._mined = {}                # kind -> since when it waits while Connect mines
         self._gap = False               # a gap asked of Connect, or under way
+        self._gap_since = 0.0           # when it was asked
         self._gap_spent = 0.0           # how much of it the rest had (never while Connect or a Generate worked)
         self._at_turn = None            # the kind let go in it, until `_turn_until` without a sign of work
         self._turn_until = 0.0
@@ -362,7 +366,7 @@ class Gentle:
         with self._lock:
             if reason is None:
                 self._asked.pop(kind, None)
-            elif kind in BACKGROUND:
+            elif kind in BACKGROUND - REST_SLOW:
                 self._asked[kind] = self._clock()
         return reason
 
@@ -525,8 +529,10 @@ class Gentle:
                     self._back_until = None
                 if self._gap:
                     line = self._gap_step(now, since, running, here)
-                elif any(now - at >= HOLD_MAX_S for at in self._mined.values()):
-                    self._gap, self._gap_spent = True, 0.0
+                elif any(now - at >= HOLD_MAX_S for at in self._mined.values()) \
+                        and self._turn(None, live, HEAVY - {MINE}, idle=STEPWISE - self._stepping) is None:
+                    # (another heavy job at work holds them too: Connect's stop would give them nothing)
+                    self._gap, self._gap_since, self._gap_spent = True, now, 0.0
                     line = f"held {HOLD_MAX_S:.0f} s by card making, a turn asked of Connect: {', '.join(sorted(here))}"
             changed = before != (self._gap, self._at_turn, self._back_until)
         if line:
@@ -545,7 +551,8 @@ class Gentle:
         free = not running & {MINE, GENERATE}
         if free:
             self._gap_spent += since
-        if self._gap_spent >= (REST_END_S if working else REST_MAX_S) or not (working or at or here):
+        if self._gap_spent >= (REST_END_S if working else REST_MAX_S) or not (working or at or here) \
+                or now - self._gap_since >= REST_WAIT_MAX_S:
             self._gap, self._at_turn, self._back_until = False, None, now + REST_BACK_S
             self._mined.clear()
             return f"the rest had its turn ({self._gap_spent:.0f} s): Connect goes on"
@@ -566,8 +573,8 @@ class Gentle:
             gentle, gap = self.gentle and not self._stop.is_set(), self._gap
         turn = self._turn(GENERATE, live, (MINE,)) if gentle else None
         generate = gentle and any(job.kind == GENERATE and (job.state in (jobs_module.RUNNING, jobs_module.CANCELLING)
-                                                        or (turn is not None and job.reason == turn))
-                              for job in live)
+                                                            or (turn is not None and job.reason == turn))
+                                  for job in live)
         want = generate or gentle and gap
         with self._lock:
             if want == (self._mark is not None) or (want and self._stop.is_set()):

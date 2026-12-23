@@ -9,15 +9,19 @@ laptop (two held kinds, or one beside mining); an episode cut in the middle; a p
 The registry and the scheduler are the real ones, their clock turned by the test; the mark is a real lock under the
 test's own root; Connect's side runs against `FakeSteps` (real words, ja and zh). Never a live Anki, never a real wait.
 """
+import queue
+import sys
+
 import pytest
 
 from app import locks
 from app.connect import feed, runner
 from app.connect.ledger import Ledger
-from app.services import covers_online
+from app.services import arrivals, covers_online
 from app.services import gentle as G
 from app.services import jobs
 from tests.connect.test_gen_yield import _World, _marked, _mined, _states, _steps
+from tests.test_arrivals_worker import _FIRST, _STEADY, _until
 
 MINING = G.TURN.format(label="Making cards")
 
@@ -442,3 +446,69 @@ def test_the_wait_is_a_plain_one_never_amber():
     rec = {"languages": {"ja": {"jobs": [{"item": 1, "job": 1, "state": "waiting", "reason": runner.REST_FIRST}]}}}
     item = feed.build(rec, "ja").items[1]
     assert (item.kind, item.tip) == (feed.WAITING, runner.REST_FIRST)
+
+
+# --- beside a paused circle (ARR-PAUSE) ------------------------------------------------------------------------------ #
+FILES = {"ja": [f"HighPriority/葬送のフリーレン/第{n:02d}話 旅立ちの章.srt" for n in range(1, 4)],
+         "zh": [f"HighPriority/漫长的季节/第{n:02d}集 桦林往事.srt" for n in range(1, 4)]}
+
+
+@pytest.mark.parametrize("when", ["at work", "waiting"])
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_new_arrivals_paused_in_the_gap_ends_it_and_the_resume_brings_every_number(monkeypatch, lang, when):
+    # why: a pause and the gap that each wait for the other would stop the cards for good; and a number the pause cut
+    # off that is answered with an error stays a dash. Paused while its files are counted in the gap, or while they
+    # wait behind the kind whose turn it is
+    monkeypatch.setattr(arrivals, "GRACE", 0.3)
+    w, held, got = World(), [], queue.Queue()
+    w.registry.gate(lambda kind: "paused" if held and kind == f"arrivals-{lang}" else None, automatic=True, pause=True)
+    client = arrivals.ArrivalsWorker(w.registry, lang, command=[sys.executable, "-c", _FIRST])
+
+    def counting():
+        return [job for job in w.registry.live() if job.kind == f"arrivals-{lang}"]
+    try:
+        mining = w.mining()
+        index = w.ask("indexer")[0] if when == "waiting" else None
+        w.later()
+        for path in FILES[lang]:
+            client.estimate(path, callback=got.put)
+        w.look(G.HOLD_MAX_S + 2)
+        assert _marked() and not client.running and got.empty()
+        mining.finish()                             # Connect stopped between two episodes
+        w.later()
+        answers = []
+        if when == "at work":
+            answers.append(got.get(timeout=30))
+            assert _until(lambda: client._attempt and len(client._attempt.sent) == 3, 30), "in the middle of the next"
+        else:
+            assert index.state == jobs.RUNNING and not client.running
+        held.append(True)                           # the circle's click: its gate, then its live job cancelled
+        for job in counting():
+            w.registry.cancel(job.id)
+        assert _until(lambda: not client.running and [job.state for job in counting()] == [jobs.WAITING], 30), "kept"
+        if index is not None:
+            index.finish()
+        spent = w.g._gap_spent
+        w.look(G.REST_ASK_S + G.REST_GRACE_S + 2)
+        assert not _marked() and w.g._gap_spent - spent < G.REST_MAX_S / 2, "the gap ends by itself, not at its limit"
+        assert got.empty() and not client.running, "no number, and no dash either"
+
+        mining = w.mining()                         # cards again, the circle still paused
+        w.look(G.HOLD_MAX_S * 2, step=5)
+        assert not _marked() and mining.state == jobs.RUNNING, "a paused circle asks for no turn"
+        client._command = [sys.executable, "-c", _STEADY]
+        held.clear()                                # the second click
+        w.registry.reschedule()
+        w.look(G.HOLD_MAX_S - 5)
+        assert not _marked() and got.empty() and not client.running, "never beside mining"
+        w.look(10)
+        assert _marked(), "held again as long, it asks again"
+        mining.finish()
+        w.later()
+        while len(answers) < 3:
+            answers.append(got.get(timeout=30))
+        assert [(a.get("path"), a.get("error")) for a in answers] == [(path, None) for path in FILES[lang]]
+        assert got.empty(), "each once"
+    finally:
+        client.stop()
+        w.registry.quit(timeout=5)

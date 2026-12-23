@@ -1,10 +1,11 @@
-"""KNOWN-AGAIN: a card whose sentence was swapped on the same card counts again at its next review after the swap.
+"""SWAP-KNOWN (was KNOWN-AGAIN): a studied card whose sentence was swapped on the same card: its word counts at the next
+sync, its new sentence at the next review after the swap.
 
-Why: Swap in place writes the new sentence on the old card, so the note is older than the Still learning its swap set, and
-the sync never read its word known again, however often it was reviewed. The other way round, a card whose rows the
-sync had withdrawn (its green flag seen) counted the moment the flag came off, its new sentence never studied. One rule
-for both: not at the swap, not at a review from before it — at the first review after it. A green flag still waiting
-and a suspended card stay out, reviewed or not (`test_known_follow.py` pins the marks themselves).
+Why: Swap in place writes the new sentence on the old card: the note is older than the Still learning its swap set, and
+the sync never read its word known again, however often it was reviewed. The word was studied on this very card, whose
+reviews the swap keeps: it is known as before. The new sentence was never studied: its words wait for the first review
+after the swap. A card never answered yet gives neither until its first review. A green flag still waiting and a
+suspended card stay out, reviewed or not (`test_known_follow.py` pins the marks themselves).
 
 Real sentences of tests/Test Resources/<lang>/; the fake AnkiConnect of tests/test_anki_sync.py; files in the test root.
 """
@@ -22,6 +23,7 @@ from app.connect.ledger import Ledger
 from app.services import word_marks
 from tests.test_anki_sync import URL, _ok
 from tests.test_known_follow import FIELDS, MarkedCollection, _row, _rows, _sync
+from tests.test_known_follow import _known as _generate_knows
 
 CARDS = {"ja": ("友達", "私は昨日駅で友達に会いました。", "彼は本を読んでいる。"),
          "zh": ("书", "我昨天在商店买了一本书。", "你吃饭了吗？")}
@@ -68,9 +70,9 @@ def _swap(fake, language, note, line, later=0):
     return at * 1000
 
 
-def _record(language, note, kind, new_note, at=None):
+def _record(language, note, kind, new_note, at=None, word=None):
     """A flag's swap of `note`'s card on record as made: the queue's entry and the ledger's row."""
-    word = CARDS[language][0]
+    word = word or CARDS[language][0]
     entry = swap_queue.add(language, word, note + CARD, note, "1")
     with Ledger() as ledger:
         got = swap.make_card(language, word, old_note=note, old_card=note + CARD, ref=entry["id"], ledger=ledger,
@@ -93,12 +95,14 @@ def _known(language):
     return anki_sync._known_keys(_rows(language))
 
 
-def _studied(language, how):
+def _studied(language, how, answered=True):
     """A studied card, then flagged green and read -> (the collection, its note). `how`: "learning" = its word turned
-    Still learning by the loop, as an older sync left it; "withdrawn" = its rows withdrawn as the flag was read."""
+    Still learning by the loop, as an older sync left it; "withdrawn" = its rows withdrawn as the flag was read.
+    `answered` False: never answered in Anki, only given a day by hand (no new card any more, yet never studied)."""
     word, line, _new = CARDS[language]
     fake = ReviewedCollection()
     note = fake.card(word, line)
+    fake.review(note, 1000, ease=3 if answered else 0)      # long before any swap
     _sync(fake, language)
     assert _known(language) == _keys(word, line)
     if how == "learning":
@@ -111,16 +115,17 @@ def _studied(language, how):
 
 @BOTH
 @pytest.mark.parametrize("how", ["learning", "withdrawn"])
-def test_a_word_swapped_on_its_own_card_counts_again_at_its_next_review(language, how):
+def test_a_word_swapped_on_its_own_card_counts_at_the_next_sync_its_new_sentence_at_the_next_review(language, how):
     word, old, new = CARDS[language]
     fake, note = _studied(language, how)
-    fake.review(note, 1000)                                 # long before the swap
     made = _swap(fake, language, note, new)
     result = _sync(fake, language)
-    assert _known(language) == set(), "swapped, not studied since: neither its word nor its new sentence"
-    assert not (result.added or result.restored)
-    _sync(fake, language)
-    assert _known(language) == set(), "a second look is no review"
+    assert _known(language) == _keys(word), "studied on this card: its word counts; its new sentence never was"
+    assert result.added + result.restored == 1 and result.moved == 1
+    fake.note(note)["edited"] = 9                           # days on: the sync no longer reads it as edited
+    result = _sync(fake, language)
+    assert _known(language) == _keys(word), "a second look is no review"
+    assert result.mode == "delta" and result.scanned == 0, "its word is read once, never at every sync"
 
     fake.review(note, made + 60_000)
     _sync(fake, language)
@@ -129,6 +134,140 @@ def test_a_word_swapped_on_its_own_card_counts_again_at_its_next_review(language
     assert _known(language) == _keys(word, new) and not (result.added or result.withdrawn)
     assert len(fake.asked_reviews()) == 3, "asked while it waits, never once it counts"
     assert result.mode == "delta" and result.scanned <= 1
+
+
+@BOTH
+@pytest.mark.parametrize("how", ["learning", "withdrawn"])
+def test_a_card_never_answered_counts_at_its_first_review_word_and_sentence(language, how):
+    word, _old, new = CARDS[language]
+    fake, note = _studied(language, how, answered=False)
+    made = _swap(fake, language, note, new)
+    result = _sync(fake, language)
+    assert _known(language) == set() and not (result.added or result.restored)
+    _sync(fake, language)
+    assert _known(language) == set()
+    fake.review(note, made + 60_000)
+    _sync(fake, language)
+    assert _known(language) == _keys(word, new)
+
+
+@BOTH
+def test_a_new_card_swapped_before_its_first_study_counts_then(language):
+    word, old, new = CARDS[language]
+    fake = ReviewedCollection()
+    note = fake.card(word, old, new=True)
+    fake.card(*CARDS["zh" if language == "ja" else "ja"][:2])
+    _sync(fake, language)
+    made = _swap(fake, language, note, new)
+    _sync(fake, language)
+    assert not _known(language) & _keys(word, old, new)
+    fake.note(note)["new"] = False
+    fake.review(note, made + 60_000)
+    _sync(fake, language)
+    assert _known(language) >= _keys(word, new) and anki_sync._norm(old) not in _known(language)
+
+
+@BOTH
+def test_the_first_sync_after_the_update_frees_the_words_the_old_rule_held(language):
+    # Why: an older version read the swapped card and left it waiting whole; nothing on the card changes any more.
+    word, _old, new = CARDS[language]
+    fake, note = _studied(language, "learning")
+    _swap(fake, language, note, new)
+    fake.refuse = True                                      # (as it left the list: word and sentence both held)
+    _sync(fake, language)
+    fake.refuse = False
+    fake.note(note)["edited"] = 9
+    state = anki_sync.load_state(language)
+    state.pop("swaps_worded")
+    anki_sync._save_state(language, state)
+    assert _known(language) == set()
+    result = _sync(fake, language)
+    assert result.mode == "delta" and result.moved == 1 and _known(language) == _keys(word)
+
+
+@BOTH
+@pytest.mark.parametrize("mark", [{"flag": 3}, {"suspended": True}, {"suspended": True, "flag": 3}])
+def test_a_studied_swap_flagged_again_or_suspended_before_its_review_doesnt_count(language, mark):
+    word, _old, new = CARDS[language]
+    fake, note = _studied(language, "learning")
+    _swap(fake, language, note, new)
+    _sync(fake, language)
+    assert _known(language) == _keys(word)
+    fake.note(note).update(mark)
+    _sync(fake, language)
+    assert _known(language) == set()
+    fake.note(note).update(flag=0, suspended=False)
+    _sync(fake, language)
+    assert _known(language) == _keys(word), "the mark taken off: its word again, its sentence still waits"
+
+
+@BOTH
+def test_still_learning_set_by_hand_after_the_swap_stands_before_its_review_too(language):
+    word, _old, new = CARDS[language]
+    fake, note = _studied(language, "learning")
+    made = _swap(fake, language, note, new)
+    _sync(fake, language)
+    assert word_marks.apply(language, [(word, "learning")]).done
+    _mark_at(language, made + 86_400_000)
+    for full in (False, True):
+        _sync(fake, language, full=full)
+        assert word not in _known(language)
+
+
+def test_a_card_whose_word_field_holds_a_sentence_waits_whole_for_its_review():
+    # Why: such a card has no word of its own: all it teaches is a sentence, and this one was never studied.
+    _word, old, new = CARDS["ja"]
+    fake = ReviewedCollection()
+    note = fake.card(old, old)
+    fake.review(note, 1000)
+    _sync(fake)
+    made = _swap(fake, "ja", note, new)
+    fake.edit(note, [("Expression", new), ("Sentence", new)])
+    _sync(fake)
+    assert _known("ja") == set()
+    fake.review(note, made + 60_000)
+    _sync(fake)
+    assert _known("ja") == _keys(new.strip("。"))
+
+
+@BOTH
+def test_a_card_anki_didnt_answer_for_gives_its_word_at_the_next_sync(language):
+    word, _old, new = CARDS[language]
+    fake, note = _studied(language, "learning")
+    _swap(fake, language, note, new)
+    with mock.patch.object(fake, "_info", lambda n: {}):
+        _sync(fake, language)
+    assert _known(language) == set()
+    fake.note(note)["edited"] = 9
+    _sync(fake, language)
+    assert _known(language) == _keys(word)
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_an_episode_with_a_swapped_word_can_be_ready_to_watch(language, tmp_path):
+    # Why: "ready" needs every word learned; a swapped word held back kept its episode from it (the report behind this).
+    from app import journey_render as jr
+    from tests import test_journey_ready as ready
+    word, line = ready.WORDS[language][3], ready.LINE[language]
+    fake = ReviewedCollection()
+    note = fake.card(word, line)
+    fake.review(note, 1000)
+    _sync(fake, language)
+
+    def last_episode():
+        learned = [3] if word in _generate_knows(language) else []
+        rows, plan, _w = ready._setup(language, str(tmp_path), learned=learned)
+        return ready._ready(jr.build(language, rows, facts=ready._facts(), plan=plan, pitch=ready._NoPitch()))[2]
+    assert last_episode()
+    assert word_marks.apply(language, [(word, "learning")]).done
+    fake.note(note)["flag"] = 3
+    _sync(fake, language)
+    assert not last_episode()
+    fake.edit(note, [("Expression", word), ("Sentence", CARDS[language][2])])
+    fake.note(note)["flag"] = 0
+    _record(language, note, swap.IN_PLACE, note, int(time.time()), word)
+    _sync(fake, language)
+    assert last_episode()
 
 
 @BOTH
@@ -144,6 +283,18 @@ def test_a_reviewed_swap_flagged_again_or_suspended_still_doesnt_count(language,
     fake.note(note).update(flag=0, suspended=False)         # the mark taken off: the review after the swap stands
     _sync(fake, language)
     assert _known(language) == _keys(word, new)
+
+
+def _mark_at(language, ms):
+    """The Still learning marks set at `ms` (a test runs in one second; a mark by hand comes days after its swap)."""
+    path = os.path.join(os.path.dirname(anki_sync._known_path(language)), anki_sync.KNOWN_FILE)
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    for w in data["words"]:
+        if isinstance(w.get("notKnown"), dict):
+            w["notKnown"]["ms"] = ms
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
 
 
 @BOTH
@@ -164,22 +315,15 @@ def test_still_learning_set_by_hand_after_the_swap_stands(language):
     fake.review(note, made + 60_000)
     _sync(fake, language)
     assert word in _known(language)
-    path = os.path.join(os.path.dirname(anki_sync._known_path(language)), anki_sync.KNOWN_FILE)
     assert word_marks.apply(language, [(word, "learning")]).done
-    with open(path, encoding="utf-8") as f:                 # the mark a day after the swap (this test runs in one second)
-        data = json.load(f)
-    for w in data["words"]:
-        if isinstance(w.get("notKnown"), dict):
-            w["notKnown"]["ms"] = made + 86_400_000
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False)
+    _mark_at(language, made + 86_400_000)
     fake.review(note, made + 90_000_000)
     _sync(fake, language, full=True)
     assert word not in _known(language), "his own word: only a new card or a Known move takes it back"
 
 
 @BOTH
-def test_a_swap_made_twice_waits_for_a_review_after_the_second(language):
+def test_a_swap_made_twice_keeps_its_word_and_its_sentence_waits_for_a_review_after_the_second(language):
     word, old, new = CARDS[language]
     fake, note = _studied(language, "withdrawn")
     made = _swap(fake, language, note, new)
@@ -190,7 +334,7 @@ def test_a_swap_made_twice_waits_for_a_review_after_the_second(language):
     _sync(fake, language)
     _swap(fake, language, note, old, later=100)
     _sync(fake, language)
-    assert _known(language) == set()
+    assert _known(language) == _keys(word)
     fake.review(note, made + 200_000)
     _sync(fake, language)
     assert _known(language) == _keys(word, old)
@@ -274,7 +418,7 @@ def test_an_odd_state_or_answer_stops_no_sync(odd):
     fake, note = _studied("ja", "learning")
     _swap(fake, "ja", note, new)
     state = anki_sync.load_state("ja")
-    state["swaps_studied"] = odd
+    state["swaps_studied"] = state["swaps_worded"] = odd
     anki_sync._save_state("ja", state)
     fake.log[note + CARD] = 5
     assert _sync(fake).error is None and _known("ja") == set()
@@ -309,14 +453,18 @@ def test_a_word_known_all_along_stays_known_when_its_line_is_changed_from_the_jo
 def test_a_day_set_by_hand_is_no_review_and_an_anki_that_cant_say_leaves_it_waiting(language, capsys):
     word, _old, new = CARDS[language]
     fake, note = _studied(language, "learning")
+    fake.refuse = True
     made = _swap(fake, language, note, new)
+    _sync(fake, language)
+    assert _known(language) == set(), "Anki can't say whether it was studied: neither counts"
+    fake.refuse = False
     fake.review(note, made + 60_000, ease=0)                # Anki's line for *Set due date* / *Reset*: nothing answered
     _sync(fake, language)
-    assert _known(language) == set()
+    assert _known(language) == _keys(word)
     fake.review(note, made + 70_000)
     fake.refuse = True
     result = _sync(fake, language)
-    assert result.error is None and _known(language) == set()
+    assert result.error is None and _known(language) == _keys(word)
     fake.refuse = False
     _sync(fake, language)
     assert _known(language) == _keys(word, new)
@@ -335,7 +483,9 @@ def test_replace_keeps_the_same_rule(language):
             result = anki_sync.replace(language, URL, ["TheBank"], FIELDS)
         assert result.error is None
         return _known(language)
-    assert replace() & _keys(word, new) == set()
+    assert replace() & _keys(word, new) == _keys(word), "its word was studied, its new sentence wasn't"
+    _sync(fake, language)
+    assert _known(language) & _keys(word, new) == _keys(word)
     fake.review(note, made + 60_000)
     assert replace() >= _keys(word, new)
 

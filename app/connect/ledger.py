@@ -797,7 +797,7 @@ class Ledger:
         other keeps the old one: no row goes. No SCHEMA bump: an older Surasura reads them as any pair."""
         try:
             from app import reading_data
-            table, revision = reading_data.readings(), reading_data.REVISION
+            revision = reading_data.REVISION
         except Exception:
             return
         row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (READ_AS,)).fetchone()
@@ -820,7 +820,7 @@ class Ledger:
             if held is not None:
                 if strength.get(held[1], 1) >= strength.get(said, 1):
                     continue
-                run("UPDATE outcomes SET reading = '' WHERE rowid = ?", (rowid,))
+                run("UPDATE outcomes SET reading = char(0) WHERE rowid = ?", (rowid,))     # (no word's: "" may be one)
                 run("UPDATE outcomes SET reading = ? WHERE rowid = ?", (was, held[0]))
             run("UPDATE outcomes SET reading = ? WHERE rowid = ?", (new, rowid))
 
@@ -832,7 +832,7 @@ class Ledger:
                     x["reading"] = now(x["word"], x["reading"])
             elif isinstance(x, list):
                 x = [reread(v) for v in x]
-                if len(x) == 2 and x[0] in table and isinstance(x[1], str):
+                if len(x) == 2 and isinstance(x[0], str) and isinstance(x[1], str):     # (two words are no pair)
                     x[1] = now(*x)
             return x
 

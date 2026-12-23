@@ -119,6 +119,32 @@ def test_no_skip_or_refusal_comes_back(tmp_path):
             assert ledger.picked(job)["left"][0]["reading"] == "ドウモウ"
 
 
+def test_a_job_of_two_words_and_a_word_kept_with_no_reading_open_as_any(tmp_path):
+    """A level job names its words as pairs: two of them are a list of two, no pair. And a swap's word may be kept with no
+    reading (""), beside the word's two others in one job: every row stays, the stronger answer under the pair."""
+    db = str(tmp_path / "ledger.sqlite")
+    with ledger_mod.Ledger(db) as ledger:
+        with ledger.transaction():
+            ledger.queue("ja", 1, "test", None)
+            job = ledger.job("ja", 1)["id"]
+            ledger.conn.execute("UPDATE jobs SET words = ?, picked = ? WHERE id = ?", (
+                json.dumps([["鍛冶", "タンヤ"], ["本", "ホン"]]),
+                json.dumps({"words": [{"word": "鍛冶", "reading": "タンヤ"}, {"word": "本", "reading": "ホン"}],
+                            "near": [["鍛冶", "タンヤ"], ["獰猛", "ネイモウ"]], "span": [[1.0, 2.0], [3.0, 4.0]]}), job))
+        ledger.start_batch(job, 1, "run")
+        with ledger.transaction():
+            ledger.record_outcomes(job, 1, [_outcome("鍛冶", "", "not_found"), _outcome("鍛冶", "タンヤ", "skipped"),
+                                            _outcome("鍛冶", "カジ", "uncertain")])
+            _old(ledger)
+    with ledger_mod.Ledger(db) as ledger:
+        assert ledger.job_by_id(job)["words"] == [("鍛冶", "カジ"), ("本", "ホン")]
+        picked = ledger.picked(job)
+        assert [w["reading"] for w in picked["words"]] == ["カジ", "ホン"] and picked["span"] == [[1.0, 2.0], [3.0, 4.0]]
+        assert picked["near"] == [["鍛冶", "カジ"], ["獰猛", "ドウモウ"]]
+        assert {(o["reading"], o["outcome"]) for o in ledger.outcomes(job)} == {
+            ("", "not_found"), ("カジ", "skipped"), ("タンヤ", "uncertain")}
+
+
 def test_a_swap_and_a_deleted_card_keep_their_word(tmp_path):
     """Both hold a pair of their own: read as the word's now, rows and answers as they were; the second open writes none."""
     db = str(tmp_path / "ledger.sqlite")

@@ -1765,12 +1765,17 @@ def test_with_no_store_the_numbers_say_so_and_ask_again(tmp_path):
 # --- the survivors of the first mutant run, each pinned ------------------------------------------------------------- #
 @pytest.fixture
 def long_lock_wait(monkeypatch):
-    """The store's write lock waited 1.5 s: an attempt still blocked when its 300 ms pass."""
-    real = ls._WriteLock.acquire
+    """The store's write lock gives a writer no answer while the event is clear: an attempt still blocked when its 300 ms
+    pass, however late a loaded machine's timer is."""
+    real, answer = ls._WriteLock.acquire, threading.Event()
+    answer.set()
 
     def acquire(self, timeout=ls.LOCK_TIMEOUT):
+        answer.wait(30)
         return real(self, min(timeout, 1.5))
     monkeypatch.setattr(ls._WriteLock, "acquire", acquire)
+    yield answer
+    answer.set()
 
 
 def _second_seen(language):
@@ -1785,14 +1790,17 @@ def test_a_write_still_waiting_at_300_ms_journals_the_queue_then_and_its_items_o
     w, heard = make_writer(retry=0.3)
     goal = lib.ids("goal")
     holder = LockHolder(lib.db)
+    long_lock_wait.clear()
     try:
         w.move([goal[6]], "goal")
         assert h.until(lambda: w.attempts >= 1)
         w.move([goal[7]], "goal")
-        assert h.until(lambda: len(journalled(lib.language)) == 2, seconds=1.2)     # before the 1.5 s answer
+        assert h.until(lambda: len(journalled(lib.language)) == 2)      # by the timer: the store hasn't answered yet
         assert journal(lib.language)["pending"][1].get("seen") is None
+        long_lock_wait.set()
         assert h.until(lambda: _second_seen(lib.language), seconds=8)
     finally:
+        long_lock_wait.set()
         holder.release()
     assert h.until(lambda: len(heard.saved) == 2)
 

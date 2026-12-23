@@ -65,6 +65,7 @@ _NOT_ORGS = {"personal"}            # `OneDrive - Personal`: the consumer folder
 _AFTER = r"(?![A-Za-z0-9])"
 _SEP = r"(?:\\x5c|\\u005c|%5c|%2f|\\+|/+)"
 _WORD = re.compile(r"[A-Za-z0-9]+")
+PIECE = 16 * 1024                   # characters one search reads at most (`_Matcher._pieces`)
 _LOCK_UNSAFE = re.compile(r"[^A-Za-z0-9_.-]")
 _ESCAPE = re.compile(r"\\x[0-9a-fA-F]{2}|%[0-9a-fA-F]{2}|\\u[0-9a-fA-F]{4}|\\U[0-9a-fA-F]{8}")
 _NUL_RUN = re.compile(rb"\x00{4,}")
@@ -190,6 +191,22 @@ class _Matcher:
         for i, home in enumerate(sorted(ident.homes, key=len, reverse=True)):   # (a longer one first)
             self.homes.append((_home_source(home, i), {f.casefold() for f in forms(_last_part(home))}))
         self._cache = {}
+        names = [f for f, _p, _c, _w in self.literals] + ident.homes
+        cuts = "".join(c for c in '"\n' if not any(c in n for n in names))
+        self._cut = re.compile(f"[{cuts}]") if cuts else None     # where a text may be cut (`_pieces`)
+
+    def _pieces(self, s):
+        """`s` in pieces of about PIECE characters, each ending at a `"` or a line's end: no name, path, email or
+        account number holds one, so nothing to scrub is ever cut in two. A search keeps Python's lock till its end:
+        over a 20,000-file library's whole word_stats.json (19 MB) one held the window ~4.5 s. No such place: longer."""
+        at = 0
+        while self._cut is not None and len(s) - at > PIECE:
+            m = self._cut.search(s, at + PIECE)
+            if m is None:
+                break
+            yield s[at:m.end()]
+            at = m.end()
+        yield s[at:] if at else s
 
     def _regex(self, s):
         low = s.casefold()
@@ -236,13 +253,17 @@ class _Matcher:
     def scrub(self, s):
         if not s:
             return s
+        return "".join([self._scrub(piece) for piece in self._pieces(s)])
+
+    def _scrub(self, s):
         rx = self._regex(s)
         return s if rx is None else rx.sub(self._place, s)
 
     def found(self, s):
         """Does `s` hold any of the strings (the placeholders aside)?"""
-        if not s:
-            return False
+        return bool(s) and any(self._found(piece) for piece in self._pieces(s))
+
+    def _found(self, s):
         s = _PLACEHOLDER.sub("\x00", s)
         rx = self._regex(s)
         return rx is not None and rx.search(s) is not None

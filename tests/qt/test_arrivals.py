@@ -14,6 +14,7 @@ What a wrong answer would cost a learner:
   * the inset and the tray repainted on every refresh (S19), or moving when nothing arrived.
 """
 import os
+import sys
 import threading
 import time
 
@@ -1795,3 +1796,44 @@ def test_B4_a_tray_removes_toast_carries_the_removed_door(world):
     door.click()
     assert wait_until(lambda: windows.opened(win, removed.WINDOW) is not None, 5)
     windows.opened(win, removed.WINDOW).close()
+
+
+# --- ARR-PAUSE: the circle's click, then its second one -------------------------------------------------------------- #
+_COUNTS = r"""
+import json, sys, time
+for line in sys.stdin.buffer:   # a number for each file, half a second after the one before
+    r = json.loads(line)
+    time.sleep(0.5)
+    sys.stdout.buffer.write((json.dumps({"id": r["id"], "op": r["op"], "path": r.get("path"), "n_new_top": 12,
+                                         "n_new_after_show": 4, "plan": "sig-1", "exact": True}) + "\n").encode())
+    sys.stdout.buffer.flush()
+"""
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_paused_circle_resumed_goes_on_counting_every_new_file_by_itself(world, monkeypatch, language):
+    """The report, through the window: New arrivals' circle clicked while its files are counted, clicked again — every
+    file's number comes without another press; clicked twice at rest, the next count still comes."""
+    from app.services import arrivals as client_module, phase
+    monkeypatch.setattr(client_module, "command_line", lambda *a, **k: [sys.executable, "-c", _COUNTS])
+    seed, win, _w = world(language, worker=FakeWorker(error="no plan yet"))
+    numbers, registry = win.arrival_numbers, win.services.registry
+    assert wait_until(lambda: len(numbers._failed) == 10, 10)
+    win.services.arrivals = None                                      # (the stub off: the window's own client)
+    live = lambda: [j for j in registry.live() if j.kind == f"arrivals-{language}"]     # noqa: E731
+    try:
+        numbers.want(tray_arrivals(win), force=True)
+        assert wait_until(lambda: len(numbers.estimates()) >= 1, 30)
+        win.set_paused({phase.ARRIVALS})
+        assert wait_until(lambda: [j.reason for j in live()] == [strings.PAUSED_HELD], 15)
+        assert len(numbers.estimates()) < 10, "paused: the rest waits"
+        win.set_paused(frozenset())
+        assert wait_until(lambda: len(numbers.estimates()) == 10, 30), "the numbers go on by themselves"
+        win.set_paused({phase.ARRIVALS})                              # the worker at rest
+        assert wait_until(lambda: not live(), 15)
+        win.set_paused(frozenset())
+        answers = numbers.answers
+        numbers.want(tray_arrivals(win), force=True)
+        assert wait_until(lambda: numbers.answers == answers + 10, 30)
+    finally:
+        win.arrivals_worker().stop()

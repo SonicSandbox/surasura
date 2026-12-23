@@ -104,7 +104,8 @@ class ArrivalsWorker:
         self._pressed = set()           # Haya-LD: the ids a press asked (never held for a turn) not answered yet
         self._wake = threading.Event()  # UKAI-FAST: a press asked (or the worker ended) — the turn's nap ends at once
         self._proc = None
-        self._closed = False
+        self._closed = False            # `stop` alone sets it: a pause or a *Stop* ends the attempt, never the client
+        self._dropped = set()           # ARR-PAUSE: the ids a plain *Stop* found waiting, answered as its worker ends
         self._warm_until = 0.0          # HIER-P1: Ukai (or a press) asked: each request keeps the worker until then
         self._stay_ends = 0.0           # ... the live worker's stay, as the last request told it
         self._owner = object()          # M6: this client, to the gate (a set of live press owners per kind)
@@ -216,10 +217,16 @@ class ArrivalsWorker:
     def _held(self, job):
         """HIER-P1 M7: the worker's job waits at a gate a press doesn't open (the circle paused at the bar; the quit's
         hold) — each press waiting on it is answered now with the gate's reason, nothing started for it; what the rest
-        asked waits for the gate as before. (The gentle scheduler's gate opens for a press: `_tell_gate` first.)"""
-        if job.state != jobs_module.WAITING or not self.registry.gate_holds(job):
+        asked waits for the gate as before. (The gentle scheduler's gate opens for a press: `_tell_gate` first.) So is a
+        press asked while a paused worker still ends (ARR-PAUSE)."""
+        if job.state == jobs_module.CANCELLING:
+            reason = self.registry.paused(job.kind)
+            if not reason:
+                return                              # (a plain *Stop*: the next worker answers it)
+        elif job.state == jobs_module.WAITING and self.registry.gate_holds(job):
+            reason = job.reason or "it waits"
+        else:
             return                                  # (one waiting for another job — an old client's — still goes)
-        reason = job.reason or "it waits"
         with self._lock:
             presses = sorted(rid for rid in self._pressed if rid in self._pending)
         for rid in presses:
@@ -320,6 +327,8 @@ class ArrivalsWorker:
         try:
             while not done.is_set():
                 rid = taken = self._take(LOOK_S)
+                if job.cancelled:
+                    done.wait()                     # ARR-PAUSE: it is ending: nothing more is sent to it
                 answered()
                 if rid is None:
                     continue
@@ -337,6 +346,8 @@ class ArrivalsWorker:
                     # its turn — never taken and put back again at once, which spun a core (found in train 53)
                     unsent = lambda: any(r not in sent for r in tuple(self._pressed))   # noqa: E731
                     gentle.wait_turn(kind, lambda: answered() or done.is_set() or job.cancelled or unsent(), nap)
+                    if job.cancelled:
+                        done.wait()
                     if done.is_set() or unsent():
                         attempt.held = done.is_set()    # (C0.5: ended while it waited its turn — an idle end, no fault)
                         if done.is_set():
@@ -423,7 +434,9 @@ class ArrivalsWorker:
         after an ordinary end (idle, its input closed) — a press's after a crash too (HIER-P1; once: a second end
         answers it), never after a stuck end (it would wait as long again) — else answered with an error. HIER-P1
         C0.5 / C0.8: what is answered is read with `_job`'s clearing (an ask after it is the next attempt's, never
-        failed here), and `BARREN_MAX` attempts in a row that answered nothing answer all they left."""
+        failed here), and `BARREN_MAX` attempts in a row that answered nothing answer all they left. ARR-PAUSE: one
+        cancelled (`_cancel`) is no fault: what a plain *Stop* found waiting is answered, the rest — a pause's, or asked
+        since — goes to the next worker, at once or with the resume."""
         sent = attempt.sent if attempt is not None else set()
         with self._lock:
             if self._attempt is attempt:
@@ -431,12 +444,13 @@ class ArrivalsWorker:
             self._proc = None
             self._job = None
             self._stay_ends = 0.0
-            stopping = self._closed or job.cancelled
+            stopping, cancelled = self._closed, job.cancelled
+            dropped, self._dropped = self._dropped, set()
             warms = [rid for rid, e in self._pending.items() if e[0].get("op") == "warm"]
             for rid in warms:               # HIER-P1: a stay asked of the worker that ended — none started for it
                 self._pending.pop(rid, None)
-            idle = attempt is not None and attempt.held and returncode == 0     # (ended as one waited its turn)
-            if attempt is None or attempt.answered or idle or not self._pending:
+            idle = attempt is not None and attempt.held and returncode == 0 and not cancelled   # (ended as one waited)
+            if attempt is None or attempt.answered or idle or cancelled or not self._pending:
                 self._barren = 0
             else:
                 self._barren += 1
@@ -452,20 +466,25 @@ class ArrivalsWorker:
             else:
                 for rid in lost:
                     entry = self._pending[rid]
+                    if cancelled and not attempt.stuck:
+                        if rid not in dropped:
+                            retry.append(rid)       # (its try isn't counted: the pause ended it)
+                        continue
                     again = returncode == 0 or (rid in self._pressed and message is None)   # (a press: after a crash)
                     if again and entry[2] < 1:
                         entry[2] += 1
                         retry.append(rid)
                 resent = set(retry)
-                doomed = [rid for rid in lost if rid not in resent]
+                doomed = [rid for rid in self._pending if rid in dropped or (rid in sent and rid not in resent)]
                 self._outbox.extendleft(reversed(retry))    # (first, in the order asked)
                 if retry:
                     self._more.notify()
-        ok = returncode == 0 or stopping
+        ok = returncode == 0 or stopping or cancelled
         if message is None and not ok:
             message = f"The arrivals worker stopped (exit code {returncode})."
         job.finish(ok=ok, message=None if ok else message, cancelled=job.cancelled)
-        why = "the arrivals worker was stopped" if stopping else message or "the arrivals worker ended before answering"
+        why = ("the arrivals worker was stopped" if stopping or cancelled
+               else message or "the arrivals worker ended before answering")
         for rid in doomed:
             self._fail(rid, why)
         if stopping or returncode is None or barren:
@@ -495,18 +514,31 @@ class ArrivalsWorker:
             self._ensure()
 
     def _cancel(self, job):
-        """The registry's cancel (the window quitting, or `stop`): close its input — it ends — and stop it if it
-        hasn't after GRACE seconds. Returns at once."""
+        """The registry's cancel (the window quitting, `stop`, the circle paused, its *Stop*): close the worker's input
+        — it ends — and stop it if it hasn't after GRACE seconds. Returns at once. ARR-PAUSE: it ends this worker,
+        never the client. Under a pause what was asked by itself is kept, and waits at the gate for the resume; after a
+        plain *Stop* it is answered as the worker ends (`_ended`). A press is answered now."""
+        paused = self.registry.paused(job.kind)
         with self._lock:
-            self._closed = True
+            waiting = set(self._pending) if self._closed or not paused else set()
+            now = {rid for rid in self._pressed if rid in self._pending}
             proc = self._proc
-        if proc is None:
-            if job.state == jobs_module.DONE:           # ended before it started: nothing runs
-                with self._lock:
-                    self._job = None
-                self._fail_all("the arrivals worker was stopped")
-            return                                      # starting: `_run` sees it and ends it as below
-        _end_soon(proc)
+            over = job.state == jobs_module.DONE        # ended before it started: nothing runs
+            if over and self._job in (job, True):
+                self._job = None
+            if over or self._job is not job:            # (or `_ended` settled this one already)
+                now |= waiting
+            else:
+                self._dropped = waiting - now
+        for rid in sorted(now):
+            self._fail(rid, "the arrivals worker was stopped")
+        if over:
+            with self._lock:
+                kept = bool(self._pending)
+            if kept:
+                self._ensure()                          # (a new job, at the pause's gate)
+        elif proc is not None:                          # (None: starting — `_run` sees it and ends it the same way)
+            _end_soon(proc)
 
     def _unpress(self, rid):
         """A press's request answered (or failed): the gate's way through closes with the last one."""

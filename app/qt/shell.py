@@ -195,7 +195,7 @@ class Services:
         # jobs wait in the registry, *paused*, until a click resumes them (a job you asked for never waits for it)
         from app import settings_manager
         self.paused = settings_manager.paused(self.settings.get())
-        self.registry.gate(self._pause_gate, automatic=True)
+        self.registry.gate(self._pause_gate, automatic=True, pause=True)
         if self.has_duties():
             self._provide()
 

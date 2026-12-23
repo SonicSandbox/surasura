@@ -278,6 +278,7 @@ class JobRegistry:
         self._version = 0                   # each change's number: a listener never hears an older one after a newer
         self._deliver = threading.RLock()
         self._gates = []                    # check(kind) -> why a gated job of that kind may not start now, or None
+        self._pauses = []                   # ... those that are a circle's pause (`paused`)
         self._gate_held = set()             # the automatic jobs a gate held at the last schedule (`_blocker` passes)
 
     # --- asking ------------------------------------------------------------------------------------------------- #
@@ -338,13 +339,16 @@ class JobRegistry:
             self._subscribers.append(callback)
 
     # --- holding ------------------------------------------------------------------------------------------------ #
-    def gate(self, check, automatic=False):
+    def gate(self, check, automatic=False, pause=False):
         """Hold gated jobs back while `check(kind)` names a reason (plain words; None lets it start) — the update's
         "no new work while it waits" (W3.5 row 1). `automatic`: asked of automatic jobs only (Mado-PZ: a paused
-        circle's — a job you asked for is never held by it). Asked under the registry's lock: a flag read, nothing
-        slower. A job already running is not stopped. After a gate opens, its owner calls `reschedule()`."""
+        circle's — a job you asked for is never held by it). `pause`: it is a circle's pause (`paused`). Asked under the
+        registry's lock: a flag read, nothing slower. A job already running is not stopped. After a gate opens, its
+        owner calls `reschedule()`."""
         with self._lock:
             self._gates.append((check, automatic))
+            if pause:
+                self._pauses.append(check)
         self._schedule()
 
     def gate_holds(self, job):
@@ -352,6 +356,13 @@ class JobRegistry:
         for in the order asked."""
         with self._lock:
             return job in self._gate_held
+
+    def paused(self, kind):
+        """ARR-PAUSE: why a circle's pause holds `kind` now, or None — for the owner of a job being cancelled: a pause's
+        cancel (what waited goes on at the resume) or a plain *Stop* (it is dropped). A busy computer's hold isn't one."""
+        with self._lock:
+            checks = tuple(self._pauses)
+        return next((reason for reason in (check(kind) for check in checks) if reason), None)
 
     def reschedule(self):
         """A gate opened: start what it held (in the order asked for)."""

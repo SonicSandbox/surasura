@@ -87,7 +87,8 @@ class Connection(sqlite3.Connection):
         try:
             done = execute(sql, *args)
         except sqlite3.Error:
-            mark(r, "gave_up")
+            mark(r, "got" if self.in_transaction else "gave_up")
+            self._open = r if self.in_transaction else None      # (refused, but the begin before it still holds)
             raise
         mark(r, "got")
         r["begun"] = r["got"]
@@ -103,6 +104,13 @@ class Connection(sqlite3.Connection):
 
     def execute(self, sql, *args):
         return self.cursor().execute(sql, *args)
+
+    def executemany(self, sql, *args):
+        return self.cursor().executemany(sql, *args)
+
+    def close(self):
+        super().close()
+        self._freed()
 
     def commit(self):
         super().commit()

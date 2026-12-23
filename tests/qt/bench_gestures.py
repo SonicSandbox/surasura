@@ -1036,7 +1036,7 @@ def cells_of(a, r):
             m = (r.get("gestures") or {}).get(name) or {}
             windows, acts = (n * a.reps for n in PER_REP[name])
             out.append({"plan": dict(plan, gesture=name, windows=windows, acts=acts, saves=name == "move-key",
-                                     motion=name.endswith("-scroll")),
+                                     motion=name == "move-key" or name.endswith("-scroll")),
                         "got": got, "load": r.get("load"), "windows": m.get("windows"), "acts": m.get("acts"),
                         "gap_ms": m.get("gap_max_ms"), "threads": m.get("threads")})
     return out

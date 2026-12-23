@@ -96,6 +96,7 @@ BROKEN = [
     ("V1", "awake at the save's 0.25 ms", _set("got", "awake_ms", 0.25)),
     ("V1", "a save at 1 ms", _set("got", "save_ms", [1.0])),
     ("V2", "a repetition counted twice", _twice),
+    ("V2", "an input never sent", lambda cell: cell["acts"].pop()),
     ("V2", "an old picture painted again", _old_paint),
     ("V2", "shown, then refused by the store", _each("acts", refused=True)),
     ("V2", "a save that wrote nothing", _each("acts", version_after=7, version=7)),
@@ -107,6 +108,9 @@ BROKEN = [
     ("V4", "its number is another process's now", _proc(born_after=901)),
     ("V4", "the load never ran", lambda cell: cell.update(load=None)),
     ("V4", "the load stalled", _each("windows", load_ms=0.0, work=0.0, busy=160.0, ours=150.0)),
+    ("V4", "the load nearly stopped, the cores free", _each("windows", load_ms=140.0, work=140.0, busy=300.0, ours=290.0)),
+    ("V4", "a load that works by the file, and did none", lambda cell: (
+        cell["load"].update(cpu_only=False), [w.update(work=0) for w in cell["windows"]])),
     ("V5", "a repetition with no window", lambda cell: cell["windows"].pop()),
     ("V5", "30 ms presses, all the load in their gaps", _each("windows", ms=30.0, busy=20.0, ours=20.0, load_ms=0.0,
                                                               work=0.0)),
@@ -142,6 +146,7 @@ def test_a_load_held_back_by_a_full_pair_of_cores_is_an_answer_and_is_said():
         w.update(busy=1380.0, ours=1375.0, load_ms=140.0, work=140.0)
     j = v.judge(cell)
     assert j["outcome"] == v.PASSING and j["starved"]
+    assert " | none: it was held back | " in v.table([_cell(), cell])
 
 
 def test_another_program_over_a_tenth_of_the_cores_is_suspect_and_twice_is_no_verdict():
@@ -150,9 +155,19 @@ def test_another_program_over_a_tenth_of_the_cores_is_suspect_and_twice_is_no_ve
         w["busy"] = w["ours"] + 0.12 * 1400
     j = v.judge(cell)
     assert j["outcome"] == v.SUSPECT
-    assert v.settle(j, v.judge(_cell()))["outcome"] == v.PASSING
-    again = v.settle(j, copy.deepcopy(j))
-    assert again["outcome"] == v.SUSPECT and "no verdict" in again["why"][-1]
+    quiet = v.judge(_cell())
+    assert v.settle([j])["outcome"] == v.SUSPECT and v.settle([j, quiet])["outcome"] == v.PASSING
+    for runs in ([j, copy.deepcopy(j)], [j, copy.deepcopy(j), quiet]):
+        assert v.settle(runs)["outcome"] == v.SUSPECT and "no verdict" in v.settle(runs)["why"][-1]
+
+
+def test_a_second_run_never_hides_a_worse_one_nor_another_library_of_the_name():
+    slow = _cell()
+    slow["acts"][0]["seen"] += 0.5
+    for cells in ([_cell(), slow], [slow, _cell()]):
+        row, = v.table(cells).splitlines()[2:]
+        assert f" | {v.SLOW} | " in row
+    assert len(v.table([_cell(), _cell(size=20000)]).splitlines()[2:]) == 2
 
 
 def test_a_burst_in_one_repetition_is_not_lost_in_the_average():
@@ -197,6 +212,7 @@ def test_a_pair_names_the_load_only_when_both_its_cells_are_believed():
     slower = dict(busy, first_ms=60.0)                       # under the budget, and half as slow again
     assert v.pair(idle, slower)["outcome"] == v.SLOW and v.pair(idle, slower)["blames"] is True
     assert v.pair(dict(idle, first_ms=2.0), dict(busy, first_ms=3.0))["blames"] is False     # a millisecond is noise
+    assert v.pair(idle, dict(busy, first_ms=46.0))["blames"] is False                        # 15 % is within 1.25x
     for bad in (v.INVALID, v.SUSPECT):
         assert v.pair(idle, dict(slower, outcome=bad))["blames"] is None
         assert v.pair(dict(idle, outcome=bad), busy)["outcome"] == bad
@@ -237,6 +253,10 @@ def test_a_wait_is_read_with_who_held_that_store_and_nobody_recorded_is_unknown(
     assert wait["owners"] == [("maintain (maintain, 2)", 150.0)]
     alone, = v.holders([window, other_store])
     assert alone["owners"] == [("unknown", None)]
+    # a save's long wait gives up at 0.1 s and asks again at once: one wait of 150 ms that got its turn, never two
+    twice = [_write("window-writer-ja", 0.05, None, None, gave_up=0.1), _write("window-writer-ja", 0.1001, 0.2, 0.21)]
+    wait, = v.holders([helper, *twice])
+    assert (wait["ms"], wait["busy"], wait["owners"]) == (150.0, False, [("maintain (maintain, 2)", 150.0)])
     gave_up = _write("window-writer-ja", 0.05, None, None, gave_up=5.05)
     assert v.holders([gave_up])[0]["busy"] is True
 
@@ -261,7 +281,15 @@ threads = [threading.Thread(target=owner, name="owner"), threading.Thread(target
 [t.join() for t in threads]
 store = token_index.open_store("ja", os.path.join(folder, "単語.db"))
 store._put_meta([("題名", "葬送のフリーレン")])
-store.close()
+conn = store.conn
+conn.executemany("INSERT INTO meta(key, value) VALUES(?, ?)", [("見出し", "一")])     # (Python begins this one)
+conn.commit()
+try:
+    conn.execute("INSERT INTO meta(key, value) VALUES(?, ?)", ("題名", "二"))          # refused, its begin still open
+except Exception:
+    conn.rollback()
+conn.execute("DELETE FROM meta WHERE key = ?", ("見出し",))
+store.close()                                                                            # (ended by the close)
 """
 
 
@@ -281,6 +309,7 @@ def test_the_lock_timing_names_the_owner_and_the_waiter_and_keeps_no_path_title_
     records = json.loads(text)
     wait = v.holders(records, shortest_ms=50)[0]
     assert "(waiter," in wait["waiter"] and "(owner," in wait["owners"][0][0] and wait["owners"][0][1] > 50
+    assert [r["db"] for r in records if r["thread"] == "MainThread"][-4:] == ["tokens"] * 4
     assert {r["db"] for r in records} == {"library", "tokens"}
     assert all(r["got"] and r["freed"] and r["freed"] >= r["got"] >= r["asked"] for r in records)
     kept = " ".join(str(r[k]) for r in records for k in ("db", "thread", "who"))

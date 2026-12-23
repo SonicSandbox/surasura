@@ -29,6 +29,9 @@ FOREIGN = 0.10                                  # another program's share of the
 FLOOR_CORES = 0.5                               # a stand-in's CPU, at least (`cores`: a load that is only CPU)
 COUNTED_MS = 320                                # Windows counts CPU in 15.6 ms ticks: 20 of them read within 5 %
 FIRST_MS, SAVED_MS, FRAME_MS = 100.0, 1000.0, 1000.0 / 60    # the budgets: the first answer, the save, a frame
+# the booked set: libraries, cores, jobs, gestures (each with and without the probe's timer)
+BOOKED = (("lib2k", "lib20k"), ("all cores", "2 cores"), ("none", "mining"),
+          ("tab-current", "tab-finished", "tab-settings", "settings-search-key", "current-scroll", "move-key"))
 RATIO, STEP_MS = 1.25, 4.0                      # busy against idle; a difference under one step (4 ms) is no finding
 
 
@@ -171,11 +174,13 @@ def judge(cell):
     return out
 
 
-def settle(first, again=None):
-    """V6's one repeat: a SUSPECT cell is measured once more and that run stands; twice SUSPECT is no verdict."""
-    if first["outcome"] != SUSPECT or again is None:
-        return first
-    return again if again["outcome"] != SUSPECT else dict(again, why=again["why"] + ["twice: no verdict"])
+def settle(runs):
+    """One cell's runs, in order, to one: a first SUSPECT is measured once more and that run stands (V6); twice is no
+    verdict, whatever came after. Any other second run never hides a worse one: the worst stands."""
+    rest = runs[1:] if len(runs) > 1 and runs[0]["outcome"] == SUSPECT else runs
+    if rest is not runs and rest[0]["outcome"] == SUSPECT:
+        return dict(rest[0], why=rest[0]["why"] + ["twice: no verdict"])
+    return max(rest, key=lambda j: RANK.index(j["outcome"]))
 
 
 def pair(idle, busy):
@@ -211,10 +216,22 @@ def holders(records, shortest_ms=1.0):
     """The lock timing's records (`app/lock_times.py`) -> each wait of `shortest_ms` or more with who held the store
     meanwhile: [{"db", "waiter", "ms", "busy", "owners": [(who, ms of the wait it held)]}], the longest first. Nobody
     recorded is "unknown", never "none": a process that was killed kept its records to itself."""
-    out = []
+    out, then, last = [], {}, {}
+    for r in sorted(records, key=lambda r: r["asked"]):
+        key = (r["db"], r["pid"], r["thread"])
+        before = last.get(key)
+        if before is not None and before["gave_up"] is not None and 0 <= r["asked"] - before["gave_up"] < 0.005:
+            then[id(before)] = r
+        last[key] = r
+    retried = {id(r) for r in then.values()}
     for w in records:
         end = w["got"] if w["got"] is not None else w["gave_up"]
-        if end is None or (end - w["asked"]) * 1000 < shortest_ms:
+        if end is None or id(w) in retried:
+            continue
+        busy = w["got"] is None
+        if id(w) in then:                           # a save's long wait asks twice (`Store._writing`): one wait
+            end, busy = then[id(w)]["got"] or then[id(w)]["gave_up"], then[id(w)]["got"] is None
+        if (end - w["asked"]) * 1000 < shortest_ms:
             continue
         owners = []
         for o in records:
@@ -224,19 +241,19 @@ def holders(records, shortest_ms=1.0):
             if held > 0:
                 owners.append((f"{o['who']} ({o['thread']}, {o['pid']})", round(held * 1000, 1)))
         out.append({"db": w["db"], "waiter": f"{w['who']} ({w['thread']}, {w['pid']})",
-                    "ms": round((end - w["asked"]) * 1000, 1), "busy": w["got"] is None,
+                    "ms": round((end - w["asked"]) * 1000, 1), "busy": busy,
                     "owners": sorted(owners, key=lambda o: -o[1]) or [("unknown", None)]})
     return sorted(out, key=lambda r: -r["ms"])
 
 
 def table(cells):
     """Each gesture idle and busy, its outcome, and the job that costs it, by name, or "none" -> markdown."""
-    judged = {}
+    runs = {}
     for c in cells:
         p = c["plan"]
-        key = (p["library"], p["share"], p["gesture"], bool(p["ticker"]), p["job"])
-        now = judge(c)
-        judged[key] = settle(judged[key], now) if key in judged else now
+        key = (f"{p['library']} ({p['size']})", p["share"], p["gesture"], bool(p["ticker"]), p["job"])
+        runs.setdefault(key, []).append(judge(c))
+    judged = {key: settle(js) for key, js in runs.items()}
     lines = ["| library | cores | gesture | timer | job | first p95 | saved p95 | gap max | outcome | costs it | why |",
              "|---|---|---|---|---|---|---|---|---|---|---|"]
     for key in sorted(judged, key=lambda k: (k[:4], k[4] != "none", k[4])):
@@ -249,10 +266,11 @@ def table(cells):
         else:
             both = pair(idle, j)
             outcome, why = both["outcome"], both["why"]
-            blame = {None: "unknown", False: "none", True: job}[both["blames"]]
+            blame = {None: "unknown", False: "none: it was held back" if j["starved"] else "none", True: job}[
+                both["blames"]]
         lines.append(f"| {key[0]} | {key[1]} | {key[2]} | {'yes' if key[3] else 'no'} | {job} | {j['first_ms']} | "
                      f"{j['saved_ms']} | {j['gap_ms']} | {outcome} | {blame} | "
-                     f"{'; '.join(why + (['the load was held back'] if j['starved'] else []))[:240]} |")
+                     f"{'; '.join(why)[:240]} |")
     return "\n".join(lines)
 
 
@@ -262,8 +280,7 @@ def main(argv=None):
         with open(path, encoding="utf-8") as f:
             cells += json.load(f)["cells"]
     print(table(cells))
-    plans = [c["plan"] for c in cells]
-    for line in missing(cells, *(sorted({p[k] for p in plans}) for k in ("library", "share", "job", "gesture"))):
+    for line in missing(cells, *BOOKED):            # (the whole set's axes, never the ones that happened to run)
         print("MISSING:", line)
     return 0
 

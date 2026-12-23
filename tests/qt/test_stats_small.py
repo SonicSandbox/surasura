@@ -258,8 +258,9 @@ def test_a_long_title_never_makes_the_board_wider_than_the_window_and_is_whole_i
 def test_the_board_folds_into_two_rows_when_the_window_gets_narrower_and_back(page):
     # Why: five tiles side by side held the board wide: once wide, it never folded, and the last tile was cut off
     win, board = page.window(), page.board
+    page.column.setMaximumWidth(3000)                       # (the test's font is wider than any real one)
     seen = []
-    for width in (1500, 1000, 1500):
+    for width in (2600, 1000, 2600):
         win.resize(width, 760)
         work_counts.settle()
         assert page.body.width() <= page.scroll.viewport().width(), width
@@ -270,7 +271,8 @@ def test_the_board_folds_into_two_rows_when_the_window_gets_narrower_and_back(pa
 
 
 # --- 5: what a press and a resize cost (R0 to R5) ------------------------------------------------------------------ #
-def test_a_level_press_draws_the_section_once_and_reads_no_level_twice(page, monkeypatch):
+def test_a_level_press_draws_its_level_once_and_its_read_landing_once_more(page, monkeypatch):
+    # Why: open at the old level, then switch = two draws; the section reads again at each open, and draws that read
     section = page.sections["jlpt"]
     page.open_section("jlpt")
     page.close_section()
@@ -278,10 +280,12 @@ def test_a_level_press_draws_the_section_once_and_reads_no_level_twice(page, mon
     draws, asks = [], []
     monkeypatch.setattr(section, "_draw", lambda real=section._draw: (draws.append(section.level), real())[1])
     monkeypatch.setattr(section, "_question", lambda real=section._question: (asks.append(section.level), real())[1])
+    reads = section.asked
     with work_counts.measure(page.window()) as w:
         QTest.mouseClick(page.board.c_levels, Qt.MouseButton.LeftButton, pos=_middle(page.board.c_levels, "N4"))
+        assert draws == asks == ["N4"], "the press alone"
         work_counts.settle()
-    assert draws[-1:] == asks[-1:] == ["N4"] and draws.count("N4") == 1 and asks.count("N4") == 1, (draws, asks)
+    assert section.asked == reads + 1 and draws in (["N4"], ["N4", "N4"]) and asks == ["N4"], (draws, asks)
     assert not [p for p in w.paints if p.widget is page.board.c_levels], "the tile it left is not painted again"
 
 

@@ -106,8 +106,8 @@ def test_a_drop_while_it_reads_is_read_before_it_leaves(library, monkeypatch):
     indexer.owe(lang)
     real, runs = indexer._index, []
 
-    def index(language):
-        real(language)
+    def index(language, fills):
+        real(language, fills)
         runs.append(language)
         if len(runs) == 1:                                              # a second drop finds this run at work
             _drop(lang, folder, 2)
@@ -288,7 +288,7 @@ def test_a_close_hands_over_what_it_cut_and_a_drop_that_came_meanwhile(on, monke
         if not switched:
             indexer.owe("zh")                                           # a Chinese drop, the window open on Japanese
         monkeypatch.setattr(indexer, "wake", lambda lang, settings, popen=None: asked.append(lang))
-        chores.hand_over()
+        C.hand_over(_Settings(), chores.left)
     finally:
         chores.registry.quit(5)
         chores.close(store=False)
@@ -302,7 +302,7 @@ def test_a_close_with_nothing_left_starts_nothing(on, monkeypatch):
     chores = C.Chores(JobRegistry(), _Settings(), "ja", update_staged=lambda: False)
     monkeypatch.setattr(indexer, "wake", lambda *a, **k: pytest.fail("woken for nothing"))
     chores.halt()
-    chores.hand_over()
+    C.hand_over(_Settings(), chores.left)
     chores.close(store=False)
 
 

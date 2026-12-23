@@ -964,6 +964,7 @@ PARTS = (
     ("install", "piyo-plugin", "piyo_plugin", STAYS, STAYS),    # ADAPT-991: Piyo's plugin for Claude Code / Codex: the
                                                                  # program's own (names its CLI; their marketplace reads it)
     ("install", "connect", "connect", MOVES, PART),              # Connect's ledger, whitelist, known signal, folder times
+    ("install", "indexing", "window_state", MOVES, STAYS),     # CLOSED-1: what was asked to be read (`indexer.owe`)
     ("install", "window_state.json", "window_state", MOVES, STAYS),
     ("install", "guide.json", "window_state", MOVES, STAYS),     # the feature guide's state: one of the window's files
     ("install", "settings_route.json", "window_state", MOVES, STAYS),   # S4: the settings route's progress (settings_walk)

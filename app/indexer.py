@@ -169,7 +169,7 @@ def _holding_indexer(run):
 # left, wakes this program with no window (`wake`); it reads what is new and leaves: no tray, no startup entry.
 # **Nothing asked is lost:** each ask is stamped first (`owe`), looked at after. A run writes down the stamp it answered
 # (`_index`, whoever started it) and looks again once its lock is let go; a window looks once its claim is let go
-# (`Chores.hand_over`). One such run a language; `indexer`'s lock keeps one index run at a time, as ever.
+# (`chores.hand_over`). One such run a language; `indexer`'s lock keeps one index run at a time, as ever.
 CLOSED_LOOK_S = 0.5             # how often a windowless run looks whether it must leave
 
 

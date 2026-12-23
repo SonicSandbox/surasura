@@ -1214,8 +1214,9 @@ class Services:
                 self.updates.install_on_close()
             except Exception as e:
                 applog.log("shell", f"the 🔥 install at quit: {e}")
-        if install and self.chores is not None and self.started:      # CLOSED-1: never on a restart (the new window
-            self.chores.hand_over()                       # reads them); nothing is started while an update goes in
+        if install:                                       # CLOSED-1: never on a restart (the new window reads them);
+            from app.services import chores               # a window closed before its duties began hands over too
+            chores.hand_over(self.settings, getattr(self.chores, "left", ()))
 
 
 def _junban_here():

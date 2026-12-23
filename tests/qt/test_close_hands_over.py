@@ -1,4 +1,4 @@
-"""A real window's close, from start to finish, with files left to read (`Chores.hand_over`, the last step of
+"""A real window's close, from start to finish, with files left to read (`chores.hand_over`, the last step of
 `Services.shutdown`): the window goes, then a run with no window reads them and leaves.
 
 What a wrong answer would cost: a drop that came while the window closed read by nobody; a run that starts while the
@@ -34,6 +34,15 @@ WINDOW = textwrap.dedent(f"""
         else:
             QTimer.singleShot(20, lambda: when_asked(probe))
     hud.Probe._finish = when_asked
+    from app import indexer
+    wake = indexer.wake
+
+    def told(language, settings):
+        proc = wake(language, settings)
+        with open(ask + "." + language, "w") as f:
+            f.write("nothing" if proc is None else "started")
+        return proc
+    indexer.wake = told
     from app.connect import power
     power.on_battery = lambda *a, **k: False
     sys.argv = [{ENTRY!r}]
@@ -119,14 +128,14 @@ def test_a_close_while_an_update_goes_in_starts_nothing_and_the_drop_waits(windo
     c.library("ja")
     indexer._index("ja")
     proc = window()
-    indexer.owe("ja")
+    indexer.owe("ja")                                   # (closed at once: before its background work began)
     os.makedirs(os.path.dirname(library_store.update_lock_path()), exist_ok=True)
     update = path_utils.try_lock(library_store.update_lock_path())
     try:
         window.close()
         assert proc.wait(60) == 0
-        time.sleep(1.0)
-        assert not locks.in_use(indexer.closed_lock("ja"))
+        with open(os.path.join(h.root(), "close.ja"), encoding="utf-8") as f:
+            assert f.read() == "nothing"
         assert indexer.owed("ja")
     finally:
         path_utils.release_lock(update)
@@ -135,14 +144,8 @@ def test_a_close_while_an_update_goes_in_starts_nothing_and_the_drop_waits(windo
 @pytest.mark.parametrize("install, handed", [(True, 1), (False, 0)])
 def test_a_restart_hands_nothing_over_the_new_window_reads_it(monkeypatch, install, handed):
     from app.qt import shell
-    services, asked, order = shell.Services(), [], []
-
-    class Chores:
-        def hand_over(self):
-            asked.append(list(order))
-
-        def __getattr__(self, _name):
-            return lambda *a, **k: None
-    services.chores, services.started = Chores(), True
+    from app.services import chores
+    services, asked, order = shell.Services(), [], []           # (closed before its duties were made: it hands over too)
+    monkeypatch.setattr(chores, "hand_over", lambda settings, left=(): asked.append(list(order)))
     services.shutdown(release=lambda: order.append("claim let go"), install=install)
     assert asked == [["claim let go"]] * handed

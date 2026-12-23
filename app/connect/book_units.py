@@ -13,6 +13,7 @@ and Chinese: follow it when that changes. Read only; the EPUB's own documents on
 """
 import bisect
 from collections import namedtuple
+import html
 import logging
 import re
 import unicodedata
@@ -22,13 +23,17 @@ log = logging.getLogger(__name__)
 CUTS_FROM = (3, 13, 0)              # the first Anki Miner that cuts a unit to the sentence named (its #148)
 SAMPLE = 40                         # lines looked up to tell whether these units are the text's (`fits`)
 
-# named: the sentence as its unit writes it; before / after: the letters the card holds around it (0, 0: it alone)
-Card = namedtuple("Card", "named before after size")
+# named: the sentence as its unit writes it; before / after: the letters the card holds around it (0, 0: it alone);
+# led: the dots the sentence starts with that Anki Miner can't put on its card (`Units.card`, put back by `led_in`)
+Card = namedtuple("Card", "named before after size led", defaults=("",))
 
 _SKIP = frozenset(("script", "style", "head", "rt", "rp", "img"))
 _BLOCKS = frozenset(("p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote", "section", "article", "td", "th",
                      "figure", "figcaption", "dt", "dd", "pre", "tr", "caption"))
 _WRAP = re.compile(r"[ \t]*\n[ \t]*")
+_TAGS = re.compile(r"<[^>]+>")
+_RUBY = re.compile(r"\[[^\]]*\]")                           # a furigana field's readings: 職人[しょくにん]
+_WRAPPED = re.compile(r"(?:\s*<(?:span|div)\b[^>]*>)*")      # what Anki Miner puts around a whole sentence, never its bold
 _ENDS = frozenset("。｡！？!?‼⁉⁇⁈")
 _RUN = _ENDS | frozenset("…‥．")
 _LEADS = "…‥． \u3000"                # what a sentence may be led in by that Anki Miner gives to the one before it
@@ -142,12 +147,12 @@ class Units:
     def card(self, line):
         """The `Card` made of the sentence `line`; None when no unit holds it (Anki Miner then cuts the card from
         wherever the word comes first). One led in by dots (……職人を呼べ。) is named without them where only that is cut
-        whole: Anki Miner ends the sentence before at its marks, these dots included."""
+        whole: Anki Miner ends the sentence before at its marks, these dots included. `led` keeps them."""
         got, bare = self._card(line), line.lstrip(_LEADS)
         if bare != line and (got is None or got.before or got.after):
             cut = self._card(bare)
             if cut is not None and not (cut.before or cut.after):
-                return cut
+                return cut._replace(led=line[:len(line) - len(bare)])
         return got
 
     def _card(self, line):
@@ -184,6 +189,26 @@ class Units:
         lines = [line for line in lines if letters(line)]
         sample = lines[::max(1, len(lines) // SAMPLE)]
         return bool(sample) and 2 * sum(self.card(line) is not None for line in sample) >= len(sample)
+
+
+def led_in(value, led, line):
+    """A card's sentence field `value` with the dots its sentence `line` starts with (`led`) put back in front of its text,
+    inside the span Anki Miner may hold it in; None when it needs none: they are there, or the field says something else
+    than the line (changed by hand, a longer cue)."""
+    from app.connect import lineup
+    text = html.unescape(_TAGS.sub("", value or ""))
+    if not led or text.lstrip().startswith(led.strip()) or not letters(line) or \
+            lineup.clean(line) not in (lineup.clean(text), lineup.clean(_RUBY.sub("", text))):
+        return None
+    at = _WRAPPED.match(value).end()
+    return value[:at] + led + value[at:]
+
+
+def led_fields(values, names, led, line):
+    """`led_in` over a note's sentence fields `names` ({field: value} in `values`) -> {field: its value now}, those that
+    change."""
+    out = {name: led_in(values.get(name), led, line) for name in names if name}
+    return {name: value for name, value in out.items() if value is not None}
 
 
 def of(path, language, hrefs=None, app=None):

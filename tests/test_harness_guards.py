@@ -248,6 +248,16 @@ def test_a_python_child_opening_a_page_its_way_is_refused_and_named_for_the_test
     assert all(f"pid {os.getpid()}" not in line and "test_a_python_child_opening" in line for line in lines), lines
 
 
+def test_a_pytest_run_that_began_as_a_child_still_refuses_qts_way_to_open_a_page():
+    # Why: such a run starts with the child's guard, which leaves Qt out; the harness then asks for the whole guard. A
+    # wrong answer: "already installed", and a nested run's window opens a real page on this desktop.
+    pytest.importorskip("PyQt6")
+    code = ("import open_guard; from PyQt6.QtGui import QDesktopServices as d; "
+            "was = hasattr(d.openUrl, '_open_guard'); open_guard.install(qt=True); print(was, d.openUrl._open_guard)")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    assert out.stdout.strip() == "False True", out.stdout + out.stderr
+
+
 OPEN_PROBE = "SURASURA_HARNESS_OPEN_PROBE"     # set only for the nested run below: its helper runs there alone
 
 

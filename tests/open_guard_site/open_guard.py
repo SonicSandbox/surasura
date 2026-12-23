@@ -140,8 +140,8 @@ def install(qt=True):
     """Every route refused and recorded, in this process. Safe to call twice. `qt`: PyQt6's route too (the pytest
     process; a child imports no Qt for it — a Qt window run as a test's child is out of its reach)."""
     import webbrowser
-    if getattr(webbrowser.open, "_open_guard", False):
-        return
+    if getattr(webbrowser.open, "_open_guard", False):      # a pytest run that began as a child has all but Qt's
+        return _install_qt() if qt else None
 
     def refuse(name):
         def opened(url, *a, **k):
@@ -166,8 +166,12 @@ def install(qt=True):
         __init__._open_guard = True
         subprocess.Popen.__init__ = __init__
 
-    if not qt:
-        return
+    if qt:
+        _install_qt()
+
+
+def _install_qt():
+    """PyQt6's route refused and recorded, when PyQt6 is installed. Safe to call twice."""
     try:
         from PyQt6.QtGui import QDesktopServices
     except Exception:

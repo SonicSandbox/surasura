@@ -137,6 +137,12 @@ def _lists(language):
     return found
 
 
+def grammar_words(language):
+    """Every grammar word of `language` by base form (particles, auxiliaries, prefixes, suffixes, sounds): the one list
+    for a reader of the token store's counts, which keep no part of speech (Stats' *The words you needed most*)."""
+    return _lists(language)[0]
+
+
 class LineWords:
     """One line's two numbers for each word in it: how many words besides the word it says, and where the word starts
     (in characters). Made once a line, from the token store's tokens (lemma, reading, surface, spelling) and its text;

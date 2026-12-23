@@ -1257,6 +1257,10 @@ GUARDS = {
      "test_every_start_in_the_app_is_declared_or_listed_and_no_listing_is_left_over"): ("app/", "modules/", "app_entry.py"),
     "tests/test_tiers_declared.py::test_the_registry_rows_and_the_guards_sites_are_one_list": ("app/", "modules/",
                                                                                                 "app_entry.py"),
+    # (COUNT-PAGES, 2026-12-22: every page, section and window has its counts — tests/qt/work_counts.py — or its row in
+    # tests/screens_pending.py.)
+    ("tests/test_screens_counted.py::"
+     "test_every_screen_the_app_can_open_has_its_counts_or_its_row"): ("app/", "modules/", "templates/", "tests/"),
 }
 
 GUARDS_BUDGET_S = 90

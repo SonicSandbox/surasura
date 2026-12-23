@@ -127,6 +127,7 @@ LEFT_TOP = "left the top 20"            # a job's reason once its episode left t
 # LEDGER-ASIDE (`ledger_aside`): a new ledger's marks — `jobs_lost:<lang>`: the damaged one's jobs couldn't be read, so the
 # next look at the inbox names the top 20's episodes with no cards; `aside_at`: when the damaged one was set aside
 JOBS_LOST, ASIDE_AT = "jobs_lost:", "aside_at"
+READ_AS = "read_as"             # meta: the readings table the kept pairs were last read by (`_read_again`)
 HELD_BACK = "held_back:"                # meta, `held_back:<lang>`: the gap that asks about those an older Surasura let pass
 _SCHEMA_SQL = (
     "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
@@ -772,6 +773,7 @@ class Ledger:
                 self.conn.execute(sql)
             self._swap_beside()
             self._needs_v4()
+            self._read_again()
             self.conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', ?)", (str(SCHEMA),))
             # this ledger's own name in its jobs' tags: a ledger made again never reuses a lost one's tags
             self.conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('uid', ?)", (uuid.uuid4().hex[:8],))
@@ -787,6 +789,65 @@ class Ledger:
         if row is not None and "kind" not in (row[0] or ""):
             self.conn.execute("DROP INDEX one_open_job")
         self.conn.execute(ONE_OPEN_JOB)
+
+    def _read_again(self):
+        """READING-RULE (inside the opening transaction): the pairs kept from before a word was read as the dictionary
+        reads it (`reading_data`: 鍛冶 タンヤ, now カジ) are its pairs now, once a table: a word skipped, refused or
+        carded stays so. Where one job holds both (欠片 ケッペン and カケラ), the stronger answer takes the pair and the
+        other keeps the old one: no row goes. No SCHEMA bump: an older Surasura reads them as any pair."""
+        try:
+            from app import reading_data
+            revision = reading_data.REVISION
+        except Exception:
+            return
+        row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (READ_AS,)).fetchone()
+        if row is not None and row[0] == revision:
+            return
+        now, run = reading_data.now, self.conn.execute
+        for name in ("deleted", "swaps", "listed"):
+            for rowid, word, was in run(f"SELECT rowid, word, reading FROM {name} WHERE language = 'ja'").fetchall() \
+                    if _has(self.conn, name) else ():
+                if now(word, was) != was:
+                    run(f"UPDATE OR REPLACE {name} SET reading = ? WHERE rowid = ?", (now(word, was), rowid))
+        strength = {"made": 3, "skipped": 2, "uncertain": 0, "not_attempted": 0}    # (any refusal: 1)
+        for rowid, job, word, was, said in run("SELECT o.rowid, o.job_id, o.word, o.reading, o.outcome FROM outcomes o "
+                                               "JOIN jobs j ON j.id = o.job_id WHERE j.language = 'ja'").fetchall():
+            new = now(word, was)
+            if new == was:
+                continue
+            held = run("SELECT rowid, outcome FROM outcomes WHERE job_id = ? AND word = ? AND reading = ?",
+                       (job, word, new)).fetchone()
+            if held is not None:
+                if strength.get(held[1], 1) >= strength.get(said, 1):
+                    continue
+                run("UPDATE outcomes SET reading = char(0) WHERE rowid = ?", (rowid,))     # (no word's: "" may be one)
+                run("UPDATE outcomes SET reading = ? WHERE rowid = ?", (was, held[0]))
+            run("UPDATE outcomes SET reading = ? WHERE rowid = ?", (new, rowid))
+
+        def reread(x):
+            """A job's words or pick, each pair in it as now: [word, reading] or {"word", "reading"}."""
+            if isinstance(x, dict):
+                x = {k: reread(v) for k, v in x.items()}
+                if isinstance(x.get("word"), str) and isinstance(x.get("reading"), str):
+                    x["reading"] = now(x["word"], x["reading"])
+            elif isinstance(x, list):
+                x = [reread(v) for v in x]
+                if len(x) == 2 and isinstance(x[0], str) and isinstance(x[1], str):     # (two words are no pair)
+                    x[1] = now(*x)
+            return x
+
+        for job, *texts in run("SELECT id, words, picked, skipped FROM jobs WHERE language = 'ja'").fetchall():
+            new = []
+            for text in texts:
+                try:
+                    old = json.loads(text) if text else None
+                    again = reread(old)
+                    new.append(text if again == old else json.dumps(again, ensure_ascii=False))
+                except ValueError:
+                    new.append(text)
+            if new != texts:
+                run("UPDATE jobs SET words = ?, picked = ?, skipped = ? WHERE id = ?", (*new, job))
+        run("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (READ_AS, revision))
 
     def _needs_v4(self):
         """SCHEMA 4's *Needs you* (inside the opening transaction): its columns, and one open entry per language +

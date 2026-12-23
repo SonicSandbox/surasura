@@ -21,6 +21,11 @@ What is counted, between the press and the window at rest again:
 - **widgets** created and deleted (every live widget tagged before the press: one without the tag after is new);
 - **reads** — the library reader's feed reads and views built (`LibraryReader.reads` / `.builds`), settings.json read
   from disk (`settings_manager.load_settings`) and the settings service's `get()`;
+- **the same thing read twice** (COUNT-PAGES, 2026-12-22) — each file the app opened to read, each question it asked a
+  database (its SQL with the values in) and each request it made (AnkiConnect's, any `urllib` one), by its identity:
+  one read twice in a press, with nothing written to it between, fails the test at the measure's end, both places
+  named (`_Reads`). A test that needs one says why: `measure(win, twice={"a part of its name": "why"})`. Not seen: a
+  file Qt opens itself (a picture, a font), a child process's reads or writes, a database opened before the file's tests began;
 - **events** — every event the application delivered: each one is a call into every app-wide filter written in Python
   (the shell's `AppFilter`, motion's finisher, the click-away watchers), so it is that work's count.
 
@@ -38,15 +43,27 @@ test):
 - R2 a scroll notch → the painted area at most the strip newly exposed (+ `STRIP_SLACK_PX` rows of pixels);
 - R3 a move → only the rows that changed repainted (the rows between the old place and the new one, never the list);
 - R4 a toggle → only its row and what it reveals (nothing above it, nothing outside its page repaints);
-- R5 opening an overlay → built once; a later open reuses it (no widget created the second time).
+- R5 opening an overlay → built once; a later open reuses it (no widget created the second time);
+- R6 one press, or one open → no file, question or request read twice.
+
+**Every screen has its counts**: a test says what it counts with `@counts("<screen>", "open", "press", "scroll")`, the
+names `tests/screen_sites.py` gives the pages, sections and windows it finds in the source; the guard
+(`tests/test_screens_counted.py`) fails on a screen with neither its counts nor a row in `tests/screens_pending.py`.
 """
+import functools
+import os
+import re
+import sqlite3
 import sys
+import threading
+import urllib.parse
+import urllib.request
 from collections import Counter, namedtuple
 from contextlib import contextmanager
 
 from PyQt6.QtCore import QEvent, QObject, QPoint, QRect
 from PyQt6.QtGui import QPainterPath, QRegion
-from PyQt6.QtWidgets import QAbstractItemDelegate, QApplication, QLayout, QWidget
+from PyQt6.QtWidgets import QAbstractItemDelegate, QAbstractScrollArea, QApplication, QLayout, QWidget
 
 PASS_SLACK = 1.5             # R1: a real pass asks up to ~1.3× the forced one (Settings' paused pass resumes its layouts
                              # deepest first, and the rows it shows ask their own); a pass laid twice is 2×, a pass
@@ -105,6 +122,204 @@ def settle(turns=30):
         QApplication.processEvents()
 
 
+# --- the same thing read twice (R6) --------------------------------------------------------------------------------- #
+_ROOT = os.path.normcase(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+_APP = tuple(os.path.join(_ROOT, top) + os.sep for top in ("app", "modules"))
+_TESTS = os.sep + "tests" + os.sep
+_WRITES = os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_TRUNC
+_CODE = (".py", ".pyc", ".pyd", ".dll")
+_ASKS = ("SELECT", "WITH", "VALUES")
+_CHANGES = ("INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "DROP", "ALTER")
+# Reads that are a safety's, never a press's waste: by the app function that makes them.
+SAFETY = {"app/path_utils.py backup_to_trash": "a dated copy of the learner's file, checked against it byte for byte"}
+_WRITING = re.compile(r"\)\s*(INSERT|UPDATE|DELETE|REPLACE)\b", re.I)      # (a WITH that ends in a write)
+_LIVE = []                                   # the measures counting now
+
+
+def _askers(most=3):
+    """The app's own places on this thread's stack, the nearest first (nothing: the test itself, or Qt's own)."""
+    frame, out = sys._getframe(1), []
+    while frame is not None and len(out) < most:
+        path = os.path.normcase(frame.f_code.co_filename)
+        if path.startswith(_APP) and _TESTS not in path[len(_ROOT):]:
+            out.append(f"{path[len(_ROOT) + 1:].replace(os.sep, '/')}:{frame.f_lineno} {frame.f_code.co_name}")
+        frame = frame.f_back
+    return out
+
+
+class _Reads:
+    """What one measure's app code read, each thing by its identity: ("file", path), ("question", database, SQL with
+    its values), ("request", method, address, body). `twice`: {identity: [the places of its first read, of its next,
+    …]}. A write to the file or the database starts its reads afresh (what was read before it is old)."""
+
+    def __init__(self):
+        self.places = {}
+        self.twice = {}
+        self.counts = Counter()
+        self._lock = threading.RLock()       # (a collection inside it may close a file, on this very thread)
+
+    def read(self, kind, *identity):
+        by = _askers()
+        if not by or " ".join((by[0].split(":")[0], by[0].split()[-1])) in SAFETY:
+            return
+        with self._lock:
+            self.counts[kind] += 1
+            key = (kind, *identity)
+            places = self.places.setdefault(key, [])
+            places.append(by)
+            if len(places) > 1:
+                self.twice[key] = list(places)
+
+    def wrote(self, kind, where):
+        with self._lock:
+            for key in [k for k in self.places if k[:2] == (kind, where)]:
+                del self.places[key]
+
+
+def _same(path):
+    return os.path.normcase(os.path.abspath(path))
+
+
+def _database(name):
+    """A database's path from what `sqlite3.connect` was given: a path, or a `file:` address with its options."""
+    name = os.fsdecode(name) if isinstance(name, (bytes, os.PathLike)) else str(name)
+    if name.startswith("file:"):
+        name = urllib.request.url2pathname(urllib.parse.urlsplit(name).path)
+    return name if name in ("", ":memory:") else _same(name)
+
+
+def _traced(conn, where):
+    """Every statement `conn` runs told to the measures counting then (nothing kept while none is)."""
+    def said(sql):
+        if not _LIVE:
+            return
+        text = sql.strip()
+        word = text[:10].split(None, 1)[0].upper() if text else ""
+        if word == "WITH" and _WRITING.search(text):
+            word = "UPDATE"
+        for w in list(_LIVE):
+            if word in _ASKS:
+                w.asked.read("question", where, text)
+            elif word in _CHANGES:
+                w.asked.wrote("question", where)
+    conn.set_trace_callback(said)
+
+
+def _hook(event, args):
+    if event == "open":
+        if not _LIVE:
+            return
+        path, mode, flags = (tuple(args) + (None, None, None))[:3]
+        if isinstance(path, (bytes, os.PathLike)):
+            path = os.fsdecode(path)
+        if not isinstance(path, str) or not path or path.lower().endswith(_CODE):
+            return
+        where = _same(path)
+        wrote = isinstance(flags, int) and flags & _WRITES or isinstance(mode, str) and set(mode) & set("wax+")
+        if not wrote and not os.path.isfile(where):
+            return                            # (the event comes before the open: nothing there, nothing read)
+        for w in list(_LIVE):
+            w.asked.wrote("file", where) if wrote else w.asked.read("file", where)
+    elif event == "os.rename" and _LIVE:      # (os.replace too: how the app lands a file it wrote beside it)
+        for w in list(_LIVE):
+            w.asked.wrote("file", _same(args[1]))
+
+
+_connect = sqlite3.connect
+
+
+@functools.wraps(_connect)
+def _connected(database, *args, **kwargs):
+    """`sqlite3.connect`, its connection told to the measures: one made in a count file's test (its fixtures too) or in
+    a measure, never another file's."""
+    conn = _connect(database, *args, **kwargs)
+    if _LIVE or "test_wc_" in os.environ.get("PYTEST_CURRENT_TEST", ""):
+        where = _database(database)
+        _traced(conn, where if where not in ("", ":memory:") else f"{where} {id(conn):x}")
+    return conn
+
+
+def _audit(event, args):
+    try:
+        _hook(event, args)
+    except (OSError, TypeError, ValueError, AttributeError):
+        pass                                 # (an odd path: not counted; an audit hook that raises stops the open)
+
+
+sys.addaudithook(_audit)                     # (it can't be taken away: quiet while nothing is measured)
+sqlite3.connect = _connected                 # (every caller says `sqlite3.connect(…)`)
+
+
+def _named(key):
+    kind, *what = key
+    return f"{kind} {' · '.join(str(w)[:200] for w in what)}"
+
+
+# --- the screens a measure saw (`counts`) ---------------------------------------------------------------------------- #
+_SEEN = []                                   # one `Saw` a measure, while a `counts` test runs
+_COUNTING = []                               # the `counts` tests running (a test may name two screens)
+Saw = namedtuple("Saw", "start shown wheel rolls")
+
+
+def _names(widget):
+    """What `tests/screen_sites.py` calls the screen(s) this widget is."""
+    out = [f"{c.__module__.replace('.', '/')}.py:{c.__name__}" for c in type(widget).__mro__ if _ours(c.__module__)]
+    section, tool = getattr(widget, "section", None), getattr(widget, "tool", None)
+    if "app/qt/settings_page.py:Slab" in out and hasattr(section, "id"):
+        out.append(f"settings › {section.id}")
+    elif "app/qt/settings_tools.py:Panel" in out:
+        out.append(f"tools › {tool}")
+    return out
+
+
+def _in_view():
+    """The screens in view: shown, and not scrolled or covered away by what holds them."""
+    return {n for w in QApplication.allWidgets() if w.isVisible() for n in _names(w) if not w.visibleRegion().isEmpty()}
+
+
+def _rolls():
+    """The screens holding, in view, something with room to scroll."""
+    out = set()
+    for w in QApplication.allWidgets():
+        if isinstance(w, QAbstractScrollArea) and w.isVisible() and w.verticalScrollBar().maximum() > 0:
+            while w is not None:
+                out.update(_names(w))
+                w = w.parentWidget()
+    return out
+
+
+def saw(screen, *moves):
+    """A measure made outside Qt (the journey page's, in its browser) says what it opened, pressed or scrolled."""
+    _SEEN.append(Saw({screen}, {screen} if "open" in moves else set(), {screen} if "scroll" in moves else set(), set()))
+
+
+def counts(screen, *moves, still=None):
+    """The test counts these moves ("open", "press", "scroll") of `screen`, named as `tests/screen_sites.py` names it:
+    how the guard knows each screen has its counts. `still`: why the screen has no scroll to count. What it says is
+    checked when the test passes: a measure had the screen in view (press), showed it (open), turned the wheel in
+    it (scroll); one that is `still` had nothing in view with room to scroll."""
+    def decorate(test):
+        @functools.wraps(test)
+        def run(*args, **kwargs):
+            if not _COUNTING:
+                _SEEN.clear()
+            _COUNTING.append(screen)
+            try:
+                test(*args, **kwargs)
+            finally:
+                _COUNTING.pop()
+            missing = {
+                "open": not any(screen in s.shown for s in _SEEN),
+                "press": not any(screen in s.start for s in _SEEN),
+                "scroll": not any(screen in s.wheel for s in _SEEN)}
+            wrong = [m for m in moves if missing[m]]
+            assert not wrong, f"{test.__name__} says it counts {screen}'s {', '.join(wrong)}: no measure of it did"
+            assert not still or not any(screen in s.rolls for s in _SEEN), \
+                f"{test.__name__} says {screen} has nothing to scroll ({still}); something in view does"
+        return run
+    return decorate
+
+
 _TAG = "_wc_seen"
 _TOKENS = __import__("itertools").count(1)
 
@@ -138,6 +353,8 @@ class Work(QObject):
         self.hints = 0
         self.created = self.deleted = 0
         self.reads = self.builds = 0
+        self.asked = _Reads()                # files, questions, requests, each by its identity (R6)
+        self.shown, self.wheeled = set(), set()      # the screens shown, and those the wheel turned in (`counts`)
         self.settings_reads = self.settings_gets = 0
         self.window_area = top.width() * top.height() if top is not None else 0
 
@@ -162,6 +379,12 @@ class Work(QObject):
             if t == _E.Move:
                 self.moves[id(obj)] += 1
                 self._moved[id(obj)] = obj
+        elif t == _E.Wheel and _COUNTING and obj.isWidgetType():
+            while obj is not None:
+                self.wheeled.update(_names(obj))
+                obj = obj.parentWidget()
+        elif t == _E.Show and _COUNTING and obj.isWidgetType():
+            self.shown.update(_names(obj))
         return False
 
     # --- what was counted -------------------------------------------------------------------------------------- #
@@ -254,7 +477,12 @@ class Work(QObject):
                 f"layout requests {sum(self.layout_requests.values())} (most {self.most_layouts()}) · "
                 f"hints {self.hints} · geometry {self.geometry} (most moved {self.most_moved()}) · widgets +{self.created} -{self.deleted} · "
                 f"reads {self.reads} builds {self.builds} · settings {self.settings_reads} file / "
-                f"{self.settings_gets} get · events {self.events}")
+                f"{self.settings_gets} get · asked {dict(self.asked.counts)} · events {self.events}")
+
+    def twice(self, but=()):
+        """What was read twice, a line each, with the places that read it; `but`: parts of the names left out."""
+        return [f"{_named(key)}\n" + "\n".join("    by " + " < ".join(by) for by in places)
+                for key, places in self.asked.twice.items() if not any(part in _named(key) for part in but)]
 
 
 def rect_in_window(widget):
@@ -276,9 +504,10 @@ def _within(w, ancestor):
 
 
 @contextmanager
-def measure(top=None, readers=(), settle_turns=30):
+def measure(top=None, readers=(), settle_turns=30, twice=None):
     """Count the work of the `with` block's press, then of the loop until the window rests (`settle`). `top`: the
-    top-level window the share is measured against; `readers`: the library readers whose reads are counted."""
+    top-level window the share is measured against; `readers`: the library readers whose reads are counted. The same
+    file, question or request read twice fails here (R6), unless `twice` names it: {a part of its name: why}."""
     from app import settings_manager
     from app.services import settings as settings_service
     app = QApplication.instance()
@@ -307,14 +536,24 @@ def measure(top=None, readers=(), settle_turns=30):
         return get(self)
     settings_manager.load_settings = counted_load
     settings_service.SettingsService.get = counted_get
+    asks = urllib.request.Request.__init__
+
+    def counted_ask(self, url, data=None, *a, **k):
+        asks(self, url, data, *a, **k)
+        w.asked.read("request", self.get_method(), self.full_url, data)
+    start = _in_view() if _COUNTING else set()
     token = next(_TOKENS)
     before = _tag_all(token)
     reads = [(r.reads, r.builds) for r in w.readers]
     app.installEventFilter(w)
+    _LIVE.append(w)
+    urllib.request.Request.__init__ = counted_ask
     try:
         yield w
         settle(settle_turns)
     finally:
+        _LIVE.remove(w)
+        urllib.request.Request.__init__ = asks
         app.removeEventFilter(w)
         settings_manager.load_settings = load
         settings_service.SettingsService.get = get
@@ -326,6 +565,10 @@ def measure(top=None, readers=(), settle_turns=30):
     for (r0, b0), r in zip(reads, w.readers):
         w.reads += r.reads - r0
         w.builds += r.builds - b0
+    if _COUNTING:
+        _SEEN.append(Saw(start, w.shown, w.wheeled, _rolls()))
+    again = w.twice(twice or ())
+    assert not again, "read twice in one press (nothing written to it between):\n" + "\n".join(again)
 
 
 def one_pass(widget, top=None):

@@ -73,6 +73,7 @@ def test_an_arrival_landing_repaints_the_inset_alone(screen):
     assert w.builds == 1 and w.created == 0, w.report()
 
 
+@wc.counts("app/qt/arrivals.py:ArrivalsTray", "open")
 def test_r5_the_tray_opened_again_makes_no_widget(screen):
     """The tray built at its first open; closed and opened again it makes no widget (R5) and lays nothing out."""
     seed, win, writer = screen
@@ -203,6 +204,7 @@ def _tray_with_two_rows(seed, win):
     return rs
 
 
+@wc.counts("app/qt/arrivals.py:ArrivalsTray", "press")
 def test_down_in_the_tray_repaints_only_the_two_rows_the_focus_moves_between(screen):
     """Down in the open tray moves the focus from one row to the next: only those two rows are painted afresh (each
     row's own section: the row and the spacing under it), nothing of the window outside them, and no view is built

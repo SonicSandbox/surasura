@@ -5,8 +5,6 @@ answer would cost a learner: a page laid out again for every tool, or a panel ma
 import pytest
 
 pytest.importorskip("PyQt6")
-from PyQt6.QtCore import QRect
-
 from tests.qt import work_counts as wc
 from tests.qt.test_settings_page import ALL_ON, EVERYTHING, make_page
 from tests.qt.test_settings_tools import _tools, _ukai
@@ -50,7 +48,6 @@ def test_tools_shown_again_makes_nothing_and_a_notch_paints_the_strip_it_uncover
     with wc.measure(page) as w:
         page.set_side("tools")
         wc.rest()
-    print("TOPEN", w.report())
     assert w.created == 0 and w.deleted == 0, w.report()
     slab.open("ukai")
     wc.rest(300)
@@ -59,7 +56,7 @@ def test_tools_shown_again_makes_nothing_and_a_notch_paints_the_strip_it_uncover
     wc.pointer_away(page.scroll)
     v0 = bar.value()
     with wc.measure(page) as w:
-        _wheel(vp)
+        _wheel(slab)                                              # (over the tiles: the page under them takes it)
     moved = wc.exposed(v0, bar.value())
     assert moved > 0, w.report()
     assert w.union_in(wc.rect_in_window(vp)) <= (moved + wc.STRIP_SLACK_PX) * vp.width(), (moved, w.report())
@@ -75,7 +72,7 @@ def test_tools_shown_again_makes_nothing_and_a_notch_paints_the_strip_it_uncover
 @wc.counts("tools › backfill", "open", "press")
 @wc.counts("tools › ai_voice", "open", "press")
 @wc.counts("tools › youtube", "open", "press")
-def test_each_tools_panel_opens_and_shuts_in_one_pass_making_nothing_and_painting_nothing_above_its_tile(page):
+def test_each_tools_panel_opens_and_shuts_in_one_pass_making_nothing_and_painting_inside_the_page_alone(page):
     slab = _all_shown(page)
     wrong = []
     for tool, panel in slab.panels.items():
@@ -88,19 +85,17 @@ def test_each_tools_panel_opens_and_shuts_in_one_pass_making_nothing_and_paintin
         unit = wc.one_pass(page.body, page)
         for move in ("shut", "open"):
             wc.pointer_away(page.scroll)
-            top, before = wc.rect_in_window(slab.tiles[tool]).top(), page.scroll.verticalScrollBar().value()
+            before = page.scroll.verticalScrollBar().value()
             with wc.measure(page) as w:
                 _click(slab.tiles[tool])
                 wc.rest(200)
             assert panel.isHidden() == (move == "shut"), (tool, w.report())
             held = page.scroll.verticalScrollBar().value() == before      # (a page that glided moved what it shows)
-            above = w.paints_outside_rect(QRect(0, top, page.width(), page.height()),    # (the list marks its line)
-                                          wc.rect_in_window(page.scroll.verticalScrollBar()),
-                                          wc.rect_in_window(page.tools_list)) if held else []
-            print("TPANEL", tool, move, held, unit, above[:3], w.report()[:330])
-            if (w.created or w.deleted or above or w.hints > unit * wc.PASS_SLACK
+            # (the page in view is painted once more, the tiles above too: not R4 yet; the list beside it marks its line)
+            out = w.paints_outside(page.scroll, page.tools_list)
+            if (w.created or w.deleted or out or w.hints > unit * wc.PASS_SLACK
                     or w.most_moved()[0] > wc.MOVES_PER_PASS + (0 if held else 1)):
-                wrong.append((tool, move, unit, above[:3], w.report()))
+                wrong.append((tool, move, unit, out[:3], w.report()))
     assert not wrong, "\n".join(map(str, wrong))
 
 

@@ -10,7 +10,6 @@ row leaves as its test comes (`@work_counts.counts`), none is added. A new scree
 
 PENDING = {
     "app/qt/add_menu.py:PasteCard": "open press scroll",
-    "app/qt/anki_window.py:AnkiWindow": "open scroll",
     "app/qt/arrivals.py:ArrivalsTray": "scroll",
     "app/qt/best_next.py:BestSheet": "open press scroll",
     "app/qt/confirm.py:Confirm": "open press scroll",
@@ -38,7 +37,6 @@ PENDING = {
     "app/qt/settings_live.py:FormatPop": "open press scroll",
     "app/qt/settings_page.py:SettingsPage": "open",
     "app/qt/settings_sources.py:FoldersWindow": "open press scroll",
-    "app/qt/settings_tools.py:ToolsSlab": "open press scroll",
     "app/qt/shell.py:ShellWindow": "open",
     "app/qt/sort_screen.py:LoadScreen": "open press scroll",
     "app/qt/sort_screen.py:SortScreen": "open scroll",
@@ -52,16 +50,6 @@ PENDING = {
     "app/qt/stats_page.py:StatsPage": "open press scroll",
     "app/qt/stats_piyo.py:PiyoSection": "open press scroll",
     "app/qt/toast.py:ToastCard": "open scroll",
-    "app/qt/unmined_words.py:UnminedWindow": "open press scroll",
-    "app/qt/wizard.py:CardsPage": "open press scroll",
-    "app/qt/wizard.py:KnownPage": "open press scroll",
-    "app/qt/wizard.py:LanguagePage": "open press scroll",
-    "app/qt/wizard.py:LevelPage": "open press scroll",
-    "app/qt/wizard.py:OrderPage": "open press scroll",
-    "app/qt/wizard.py:SetupWizard": "open press scroll",
-    "app/qt/wizard.py:ShowsPage": "open press scroll",
-    "app/qt/wizard.py:StartPage": "open press scroll",
-    "app/qt/wizard.py:WatchingPage": "open press scroll",
     "app/qt/word_lists_window.py:WordListsWindow": "open scroll",
     "app/qt/word_peek.py:WordPeek": "open press scroll",
     "modules/junban/qt_backfill.py:BackfillWindow": "open press scroll",
@@ -82,15 +70,6 @@ PENDING = {
     "settings › line": "press",
     "settings › spoil": "press",
     "settings › words": "press",
-    "templates/journey/page.html": "open press scroll",
-    "tools › ai_voice": "open press",
-    "tools › anki_miner": "open press",
-    "tools › backfill": "open press",
-    "tools › card_order": "open press",
-    "tools › hato": "open press",
-    "tools › piyo": "open press",
-    "tools › ukai": "open press",
-    "tools › youtube": "open press",
 }
 
 NEVER = {

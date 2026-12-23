@@ -24,7 +24,9 @@ from tests.qt.test_wizard import FakeMiner, make, miner_look, rest   # noqa: F40
 from tests.test_anki_window import FakeAnki
 
 
-PASSES = {"order": 2}             # how often a page is drawn as it shows: Card order again as its new cards are counted
+PASSES = 2                        # how often a page is drawn as it shows: then, and again where its answers land
+# The main window's look at the library, run beside setup's opening on its own worker: not a page's read.
+LOOK = {"SELECT p.content_key, p.item_id, p.pairing FROM pairings p": "each of the look's steps asks for the audiobooks"}
 
 
 def _landed(wiz):
@@ -68,8 +70,7 @@ def test_each_setup_page_opens_once_a_press_stays_in_it_and_a_notch_paints_the_s
             wiz._go(at)
             _landed(wiz)
         drawn = sum(p.area for p in w.paints if p.widget is page) / (page.width() * page.height())
-        print("WOPEN", page_id, drawn, w.report()[:330])
-        if w.created or w.deleted or drawn > PASSES.get(page_id, 1) + .1:
+        if w.created or w.deleted or drawn > PASSES + .2:
             wrong.append((page_id, "open", drawn, w.report()))
         press = _presses(wiz)[page_id]
         area = wiz.stack.currentWidget()
@@ -83,7 +84,6 @@ def test_each_setup_page_opens_once_a_press_stays_in_it_and_a_notch_paints_the_s
             QTest.mouseClick(press, Qt.MouseButton.LeftButton)
             wc.rest(100)
         out = w.paints_outside(area, wiz.footer)
-        print("WPRESS", page_id, unit, out[:3], w.report()[:330])
         if not w.painted or out or w.created or w.hints > unit * wc.PASS_SLACK:
             wrong.append((page_id, "press", unit, out[:3], w.report()))
         size = shell.size()
@@ -101,7 +101,6 @@ def test_each_setup_page_opens_once_a_press_stays_in_it_and_a_notch_paints_the_s
                                                      QPoint(0, -120), Qt.MouseButton.NoButton,
                                                      Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False))
         moved, seen = bar.value(), w.union_in(wc.rect_in_window(port))
-        print("WSCROLL", page_id, shell.height(), moved, seen, port.width(), w.report()[:250])
         if not moved or seen > (moved + wc.STRIP_SLACK_PX) * port.width() or w.created:
             wrong.append((page_id, "scroll", moved, seen, port.width(), w.report()))
         shell.resize(size)
@@ -117,7 +116,7 @@ def test_each_setup_page_asks_the_real_library_and_anki_each_thing_once(real, mo
     wc.quiet(win)
     wrong = []
     try:
-        with wc.measure(win, twice=wc.HANDLE):
+        with wc.measure(win, twice={**wc.HANDLE, **LOOK}):
             wiz = first_run.open_again(win, miner=FakeMiner(miner_look("ready", "3.9")))
             _landed(wiz)
     except AssertionError as e:

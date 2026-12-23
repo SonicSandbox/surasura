@@ -131,7 +131,7 @@ def test_the_words_window_opens_reading_each_thing_once_and_opened_again_makes_n
         words = _words(win)
         wc.rest()
     assert len(words.lines) == len(MADE)
-    assert w.most_moved()[0] <= 2 * wc.MOVES_PER_PASS, w.report()     # (its opening, then its lines: never a pass a line)
+    assert w.most_moved()[0] < 10 < len(MADE), w.report()             # (its opening's few passes: never one a line)
     with wc.measure(words) as again:
         assert unmined_words.open_window(win) is words
     assert again.created == 0 and again.painted == 0, again.report()

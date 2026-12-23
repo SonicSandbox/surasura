@@ -175,9 +175,11 @@ def read_scope(url, decks, suspended, chosen=(), language="ja"):
     for `decks`. Raises AnkiError."""
     if not decks:
         return {}, {}, []
-    models = anki_sync.models_in_scope(url, decks, suspended)
+    found = {}                                            # (the note types' studied notes, searched for once)
+    models = anki_sync.models_in_scope(url, decks, suspended, found)
     return (anki_sync.deck_study_counts(url, decks, suspended), models,
-            anki_sync.word_field_sentences(url, decks, suspended, list(chosen or ()), language, models))
+            anki_sync.word_field_sentences(url, decks, suspended, list(chosen or ()), language, models,
+                                           found=found))
 
 
 def known_view(language):

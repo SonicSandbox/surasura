@@ -42,7 +42,7 @@ def _notch(view):
 
 
 def _scrolled(view, top):
-    """One notch on `view` counted: at most the strip it exposed painted (R2), its bar's own strip beside it."""
+    """One notch on `view`, counted."""
     bar = view.verticalScrollBar()
     assert bar.maximum() > 0, "nothing to scroll"
     wc.pointer_away(view)
@@ -97,14 +97,13 @@ def test_a_deck_taken_out_makes_no_other_row_again(main, anki):
 
 
 @wc.counts("app/qt/anki_window.py:AnkiWindow", "scroll")
-def test_a_notch_in_the_decks_paints_the_strip_it_exposes(main, anki):
+def test_a_notch_in_the_decks_paints_inside_the_list_alone_and_makes_nothing(main, anki):
     _choose(main, decks=DECKS)
     win = _open(main)
     wc.rest()
     w = _scrolled(win.deck_list, win)
-    print("SCROLL", w.report(), w.paints_outside(win.deck_list), wc.rect_in_window(win.deck_list),
-          win.deck_list.verticalScrollBar().value())
-    assert w.paints_outside(win.deck_list) == [], w.report()
+    # (its rounded ground is see-through at the corners: Qt paints the whole small list again, never past it)
+    assert w.paints_outside(win.deck_list) == [] and w.created == 0 and w.hints == 0, w.report()
 
 
 # --- Words it won't mine again -------------------------------------------------------------------------------------- #
@@ -126,6 +125,8 @@ def _words(win):
 @wc.counts("app/qt/unmined_words.py:UnminedWindow", "open")
 def test_the_words_window_opens_reading_each_thing_once_and_opened_again_makes_nothing(real):
     _store, win, _writer = real("ja", before=_made)
+    win.looks.idle(10)                                                # (the main window's own first looks are in)
+    wc.quiet(win)
     with wc.measure() as w:
         words = _words(win)
         wc.rest()
@@ -158,5 +159,14 @@ def test_a_notch_in_the_words_paints_the_strip_it_exposes(real):
     _store, win, _writer = real("ja", before=_made)
     words = _words(win)
     wc.rest()
+    port, bar = words.body_scroll.viewport(), words.body_scroll.verticalScrollBar()
     w = _scrolled(words.body_scroll, words)
-    print("USCROLL", w.report(), wc.rect_in_window(words.body_scroll))
+    moved = bar.value()                                               # (from the top)
+    assert w.union_in(wc.rect_in_window(port)) <= (moved + wc.STRIP_SLACK_PX) * port.width(), (moved, w.report())
+    assert w.paints_outside(port, bar) == [] and w.created == 0, w.report()
+    shot = words.grab().toImage()                                     # its ground is the window's own, at the margin
+    at = words.body_scroll.mapTo(words, QPoint(0, 0))
+    ratio = shot.devicePixelRatio()
+    inside, margin = [shot.pixelColor(round(x * ratio), round((at.y() + words.body_scroll.height() - 2) * ratio)).name()
+                      for x in (at.x() + 1, 3)]
+    assert inside == margin, (inside, margin)

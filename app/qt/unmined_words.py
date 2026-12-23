@@ -57,9 +57,12 @@ def words_heard(shell):
 def read(store, item_ids=None, shown=SHOWN):
     """(A pool thread's.) The words, each with `from`: the file name of the episode that made it last (its first
     `shown` only) -> the store's list."""
-    entries = store.unmined_words(item_ids)
+    entries, items = store.unmined_words(item_ids), {}
     for entry in entries[:shown]:
-        item = store.item(entry["items"][0]) or {}
+        item_id = entry["items"][0]
+        if item_id not in items:                          # (an episode's words share it: read once)
+            items[item_id] = store.item(item_id) or {}
+        item = items[item_id]
         entry["from"] = os.path.splitext(os.path.basename(str(item.get("rel_path") or "")))[0]
     return entries
 

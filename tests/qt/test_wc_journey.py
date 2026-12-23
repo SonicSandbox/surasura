@@ -95,11 +95,12 @@ def test_the_journey_page_opens_presses_and_scrolls_redrawing_and_asking_only_wh
     _once(known["asked"])
     wc.saw("templates/journey/page.html", "press")
 
+    e.call("Emulation.setDeviceMetricsOverride", width=1280, height=300, deviceScaleFactor=1, mobile=False)
     box = e.evaluate("""(() => { const all = [...document.querySelectorAll('*')].filter((n) =>
-      n.scrollHeight > n.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(n).overflowY) && n.clientHeight > 80);
+      n.scrollHeight > n.clientHeight + 10 && /auto|scroll/.test(getComputedStyle(n).overflowY) && n.clientHeight > 60);
       const n = all.sort((a, b) => b.clientWidth - a.clientWidth)[0]; window.__box = n; if (!n) return null;
       const r = n.getBoundingClientRect(); window.__watch(); return [r.x + r.width / 2, r.y + r.height / 2, n.scrollTop]; })()""")
-    assert box, "nothing on the page scrolls at 420 px"
+    assert box, "nothing on the page scrolls at 300 px"
     e.call("Input.dispatchMouseEvent", type="mouseWheel", x=box[0], y=box[1], deltaX=0, deltaY=120)
     assert e.open_wait(f"window.__box.scrollTop > {box[2]}"), "the wheel turned nothing"
     turned = e.evaluate("window.__counted()")

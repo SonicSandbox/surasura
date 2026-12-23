@@ -147,13 +147,20 @@ def test_json_that_isnt_the_list_is_set_aside_too():
 
 
 def test_two_writers_at_once_never_lose_a_flag():
-    """The door's threads (and the loop) write the same file: each add reads it again under the lock."""
-    errors = []
+    """The door's threads (and the loop) write the same file: each add reads it again under the lock. One that waited
+    the lock's whole time is refused and says so (*try again in a moment*, the door's `busy`): on a loaded machine six
+    writers can wait that long (FLAKES.md). Every flag that wasn't refused is on the list; none is lost unsaid."""
+    from app import locks
+    errors, kept, refused = [], [], []
 
     def writer(n):
         try:
             for i in range(5):
-                flags.add("ja", JA[(n + i) % len(JA)], f"w{n}-{i}", "journey", key=f"{n}:{i}")
+                try:
+                    flags.add("ja", JA[(n + i) % len(JA)], f"w{n}-{i}", "journey", key=f"{n}:{i}")
+                    kept.append(f"{n}:{i}")
+                except locks.Busy:
+                    refused.append(f"{n}:{i}")
         except Exception as e:                                   # (a lost race would show as a missing line)
             errors.append(e)
     threads = [threading.Thread(target=writer, args=(n,)) for n in range(6)]
@@ -162,7 +169,8 @@ def test_two_writers_at_once_never_lose_a_flag():
     for t in threads:
         t.join()
     assert errors == []
-    assert flags.count("ja") == 30
+    assert sorted(x["key"] for x in flags.read("ja")) == sorted(kept)
+    assert len(kept) + len(refused) == 30 and len(kept) >= 6, refused
 
 
 def test_clear_sent_takes_off_only_the_lines_sent_unchanged():

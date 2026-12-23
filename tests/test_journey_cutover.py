@@ -257,7 +257,8 @@ def test_the_plans_count_tables_read_alone_are_the_whole_loads_and_a_damaged_or_
     whole, light = plan_engine.load(path, pools=False), plan_engine.counts(path)
     assert light.header == whole.header and light.keys == whole.keys
     assert light.files == [[entry[0]] for entry in whole.files] and len(light.files) > 1
-    assert light.per_file == [{k: line[k] for k in ("main", "ph", "prog")} for line in whole.per_file]
+    assert light.per_file == [{**{k: line[k] for k in ("main", "ph", "prog")}, "ks": line.get("ks")}
+                              for line in whole.per_file]
     assert any(line["main"] for line in light.per_file)
     # unzipped 1 or 64 bytes at a time: every line, the ones it skips unread among them, stands across a piece's end
     # (at 1, a piece's end falls in a line's first bytes too, before they tell whether it is read)
@@ -404,7 +405,7 @@ def test_the_journey_reads_the_counts_table_of_this_run_else_the_plans_stream(tm
                                    "zen-focus", "default", "modern-light"])
 def test_every_look_a_saved_zen_one_too_writes_the_v3_page(theme, tmp_path):
     # J-RETIRE (Sonic 2026-11-23): no look picks another page — a saved Zen look is Night, the page's default, read
-    # from settings.json as it is; Zen's template is gone, the preview's stays
+    # from settings.json as it is; Zen's template is gone, and the old page's too (WEBAPP-RETIRE, 3.0.29)
     from app import settings_manager
     results, patches = _empty_results(tmp_path)
     saved = dict(settings_manager.DEFAULT_SETTINGS, theme=theme)
@@ -415,7 +416,7 @@ def test_every_look_a_saved_zen_one_too_writes_the_v3_page(theme, tmp_path):
     assert head["lang"] == "ja" and "let globalData" not in html
     assert head["settings"]["theme"] == ("light" if theme in ("Modern Light", "modern-light") else "night")
     assert not os.path.exists(os.path.join(REPO, "templates", "zen_app.html"))
-    assert os.path.exists(os.path.join(REPO, "templates", "web_app.html")), "the YouTube preview's page stays"
+    assert not os.path.exists(os.path.join(REPO, "templates", "web_app.html"))
 
 
 def test_an_empty_results_folder_still_writes_the_page_its_empty_state_never_an_error(tmp_path):

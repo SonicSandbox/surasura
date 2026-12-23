@@ -437,7 +437,8 @@ def test_bulk_remove_all_asks_naming_the_count_esc_is_no_and_yes_removes_with_un
     assert wait_until(lambda: any(c[0] == "remove" for c in writer.calls), 5)
     assert [c for c in writer.calls if c[0] == "remove"] == [("remove", ids, {})]
     assert wait_until(lambda: win.toasts.card.isVisible() and writer.saved, 5)
-    assert win.toasts.card.base == strings.NEEDS_FORGOT.format(n=len(ids))
+    # UXDEBT-WINDOW 3: missing files' own line (the trash), never the deleted-cards one it was shadowed by
+    assert win.toasts.card.base == f"Forgot {len(ids):,} missing files · in the trash 30 days"
     win.toasts.card.buttons[0].click()                         # Undo puts them back
     assert wait_until(lambda: writer.undone and writer.undone[-1].op == "remove", 5)
 
@@ -499,8 +500,9 @@ def test_connects_kinds_call_their_callables_on_a_worker_and_a_missing_one_is_hi
                           "item": None, "seen_at": "2026-10-15T07:00:00Z", "at": "2026-10-15T07:00:00Z"}]}
     seed, win, writer, ny = world(connect=connect, connect_calls=calls)
     by_id = {e.data.get("need_id"): e for e in ny.entries if (e.data or {}).get("connect")}
-    assert {b.property("action") for b in ny.cards.buttons(by_id[11].key)} == {"check_again", "change_video",
-                                                                               "mine_anyway", "dismiss"}  # Kantan-B5
+    assert {b.property("action") for b in ny.cards.buttons(by_id[11].key)} == {"check_again", "play_timing",
+                                                                               "change_video", "mine_anyway",
+                                                                               "dismiss"}  # Kantan-B5, NEEDS-PLAY
     button(ny, by_id[11].key, "mine_anyway").click()
     assert wait_until(lambda: [g[0] for g in got] == ["mine_anyway", "kick"], 5)
     assert got[0][1] == ("ja", 11) and got[0][2] and got[1][2]      # on a worker, then Connect kicked
@@ -519,6 +521,8 @@ def test_connects_kinds_call_their_callables_on_a_worker_and_a_missing_one_is_hi
     assert names == {"leave_them", "make_cards"}                 # P4.1 L2 (4.1.12): *Make their cards* is set now
     # Connect without its *Mine anyway*: the button isn't there (never one that does nothing)
     ny.connect_calls["mine_anyway"] = None
+    # NEEDS-OK-LAG: the answered card leaves at once; this stand-in record still asks, so its next gather brings it back
+    assert wait_until(lambda: button(ny, by_id[11].key, "dismiss") is not None, 5)     # (`button` builds the hidden page)
     ny.rewire()
     assert button(ny, by_id[11].key, "mine_anyway") is None and button(ny, by_id[11].key, "dismiss") is not None
 
@@ -541,10 +545,10 @@ def test_not_timed_offers_check_again_first_and_its_press_checks_that_episode_on
                           "item": 3, "seen_at": None, "at": "2026-10-15T09:00:00Z"}]}
     seed, win, writer, ny = world(connect=connect, connect_calls=calls)
     entry = next(e for e in ny.entries if (e.data or {}).get("need_id") == 11)
-    assert [b.property("action") for b in ny.cards.buttons(entry.key)][:3] == ["check_again", "change_video",
-                                                                               "mine_anyway"]     # (Kantan-B5)
+    assert [b.property("action") for b in ny.cards.buttons(entry.key)][:4] == ["check_again", "play_timing",
+                                                                               "change_video", "mine_anyway"]   # (B5)
     b = button(ny, entry.key, "check_again")
-    assert b.text() == strings.NEEDS_ACTIONS["check_again"][0] and b.toolTip()
+    assert (b.text(), b.accessibleName()) == (strings.ANKI_RECHECK, "Check again") and b.toolTip()    # ⟳ (Sonic 12-08)
     b.click()
     assert wait_until(lambda: [g[0] for g in got] == ["check_again", "kick"], 5)
     assert got[0][1] == ("ja", 3) and got[0][2] and got[1][2]          # that episode, on a worker; then Connect kicked
@@ -897,6 +901,8 @@ def test_known_from_ankis_question_marks_them_known_or_leaves_them_on_a_worker(w
     assert got[0] == ("accept", "ja", True) and changed == [True]
     from app.services import press as press_service           # (round 8, A-5: a card's answers are one press — the
     monkeypatch.setattr(press_service, "LINGER_S", 0.0)      # question asked again later answers again)
+    # NEEDS-OK-LAG: the answered card leaves at once; this stand-in record still asks, so its next gather brings it back
+    assert wait_until(lambda: button(ny, entry.key, "leave_known") is not None, 5)
     button(ny, entry.key, "leave_known").click()
     assert wait_until(lambda: len(got) == 2, 5)
     assert got[1] == ("decline", "ja", True)
@@ -1286,3 +1292,29 @@ def test_the_anki_line_offers_install_ankiconnect_for_me_and_keeps_a_press_under
     ny._addon(card, box, type(entry)(**dict(entry._asdict(), data=dict(entry.data, steps=None))))
     assert card.steps.install_line.text() == I.RUNNING_LINE and card.steps.steps_row.isHidden()
     addon_steps.state().set(phase=None)
+
+
+def test_a_press_whose_two_views_read_alike_is_worked_out_once(world):
+    """COUNT-PAGES: a row sent to Goal gives the page two views, the window's own and then the store's, with the same
+    rows: the second one had everything gathered again (every file looked at, the same files read twice). What it could
+    break: a view that does differ while a gather is under way must still be gathered."""
+    seed, win, writer, ny = world(apply=True)
+    row = next(r for r in rows_of(win)[1:] if drag_free(r) and not any(e.missing for e in r.episodes))
+    ny.cards.flush()
+    gathers, asked = ny.gathers, ny._asked
+    win.moves.menu_pick(row, "goal")
+    assert wait_until(lambda: writer.saved and not win.moves.tickets and not ny._running
+                      and row.key not in [r.key for r in win.services.library.view().rows], 10)
+    for _ in range(20):
+        QApplication.processEvents()
+    assert (ny.gathers - gathers, ny._asked - asked) == (1, 1)
+    first = win.services.library.view()
+    ny._running, ny._gathering, ny._again = True, first, False                # a gather of these rows under way
+    try:
+        ny.view = first
+        ny.view_in(first._replace(rows=first.rows[1:]) if hasattr(first, "_replace")
+                   else __import__("dataclasses").replace(first, rows=first.rows[1:]))
+        assert ny._again, "a view with a row less, landing during a gather, was never gathered"
+    finally:
+        ny._running = ny._again = False
+        ny._gathering = None

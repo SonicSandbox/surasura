@@ -503,3 +503,20 @@ def test_words_in_reads_chinese_as_the_library_cuts_it(zh_resources_dir):
 
 def test_words_in_an_empty_text_finds_nothing():
     assert word_lists.words_in("", "ja") == [] and word_lists.words_in("  \n", "zh") == []
+
+
+# --- a set phrase is shown by its spelling, never its key (KOTOBA-32 finds 1 + 2) --------------------------------- #
+def test_a_phrase_hidden_or_marked_known_is_shown_by_its_spelling_never_its_key():
+    # why: the journey and the word card mark a set phrase by its row's Word — its lemmas joined, 良く遣るた for
+    # よくやった 'well done!', 見るに来る for 見に来る — and the list showed that key as written: a word no learner wrote
+    from app.services import word_marks
+    _put("冒険\n".encode("utf-8"))
+    word_marks.apply("ja", [("良く遣るた", "ignore"), ("見るに来る", "known")])
+    ignore = word_lists.read("ignore", "ja").entries
+    assert [(e.word, e.shown) for e in ignore if e.source == "list"] == [("冒険", None), ("良く遣るた", "よくやった")]
+    known = word_lists.read("known", "ja").entries
+    assert [(e.word, e.shown) for e in known] == [("見るに来る", "見に来る")]      # the key stays the identity
+    assert word_lists.remove("ignore", "ja", ["良く遣るた"]).done == ["良く遣るた"]
+    # Chinese has no set phrases: its words as written
+    _put("东西\n".encode("utf-8"), language="zh")
+    assert [e.shown for e in word_lists.read("ignore", "zh").entries] == [None]

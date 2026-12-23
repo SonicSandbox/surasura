@@ -21,6 +21,7 @@ answer a search and take a ✓ in steps under the Qt guide's 4 ms.
 """
 import bisect
 import functools
+import itertools
 import re
 import time
 
@@ -247,6 +248,9 @@ class WordListsWindow(SecondaryWindow):
         super().__init__(shell, s.WORD_LISTS_NAME, language)
         self.kind = s.WORD_LISTS_KINDS[0][0]
         self.entries = None                               # the list as last read (None: not read yet)
+        self.sentences = ([], [])                         # the Known tab's sentence rows and their search texts
+        self.figure = None                                # the Known tab's figure (`Listing.figure`; None: not read)
+        self.spelled = {}                                 # a set phrase's key -> its spelling, as its row shows it
         self.list_paints = 0                              # how many times the rows were rebuilt (S19)
         self.candidates = None                            # the chips as last found (None: none asked)
         self._asked = 0                                   # the newest read: an older answer is dropped
@@ -259,7 +263,7 @@ class WordListsWindow(SecondaryWindow):
         self.pending, self.sent, self.batch = {}, None, None
         self.writes = 0                                   # the mark writes made (a burst of presses: at most two)
         self._listing = 0                                 # a list write (Add, ✕) under way: marks wait for it
-        self._places = ({}, None)                         # {word: its place in `entries`}, for the entries it was made of
+        self._places = {}                                 # {word: its place in `entries`}, made with the read
         self._turned = {}                                 # Known: {word: its row's mark} turned since the newest read
         #                                                   that left with no mark write out (`_still_wanted`)
         pasting = self._pasting = [None]                  # the paste whose child is running (`word_lists.Paste`)
@@ -296,6 +300,12 @@ class WordListsWindow(SecondaryWindow):
         self.count.setObjectName("windowline")
         self.count.setTextFormat(Qt.TextFormat.PlainText)
         row.addWidget(self.count)
+        # KNOWN-COUNT: the sentences an "Also read" field synced are no words — folded under ⁂, shown in the list
+        # only when it is opened (PROVISIONAL)
+        self.fold = self._button(s.WORD_LISTS_SENTENCES.format(n=0), s.WORD_LISTS_SENTENCES_TIP, self._toggle_sentences,
+                                 row)
+        self.fold.setCheckable(True)
+        self.fold.setVisible(False)
         self.body.addLayout(row)
 
         self.model = _Words(self)                         # every entry; it shows the search's rows itself
@@ -335,6 +345,8 @@ class WordListsWindow(SecondaryWindow):
         self.add_button = qpress.room(self._button(s.WORD_LISTS_ADD, s.WORD_LISTS_ADD_TIP, self.add_typed, row))
         self.paste_button = self._button(s.WORD_LISTS_PASTE, s.WORD_LISTS_PASTE_TIP, self._toggle_paste, row)
         self.paste_button.setCheckable(True)
+        self.loans_button = self._button(s.WORD_LISTS_LOANS, s.WORD_LISTS_LOANS_TIP, self._toggle_loans, row)
+        self.loans_button.setCheckable(True)              # (YARDSTICK: Japanese only, `_loans_shown`)
         self.body.addLayout(row)
 
         self.text = QPlainTextEdit(self)
@@ -362,6 +374,32 @@ class WordListsWindow(SecondaryWindow):
         self.chips.setVisible(False)
         self.body.addWidget(self.chips)
         self.body.addLayout(row)
+
+        # *Loanwords…* (YARDSTICK, SPEC § 2.3): the library's katakana loanwords as chips — the easy ones kept, the
+        # tricky ones (made in Japan, another source language) dropped — marked known in one press; the window's
+        # *Undo* takes that press back (`undo_marks`). Read by `jlpt.read_loans` on a worker; nothing marked before it.
+        self.loans = None                                 # [jlpt.Loan] as last read (None: not read)
+        self.loans_undo = None                            # (language, undo id, n): the last loanword press, for Undo
+        self._loans_asked = 0
+        self._list_room = 0                               # the list's height when a sheet was first asked for (`_grow`)
+        self.loan_chips = QListWidget(self)
+        self.loan_chips.setObjectName("windowlist")
+        self.loan_chips.setFlow(QListView.Flow.LeftToRight)
+        self.loan_chips.setWrapping(True)
+        self.loan_chips.setResizeMode(QListView.ResizeMode.Adjust)
+        self.loan_chips.setSpacing(4)
+        self.loan_chips.setToolTip(s.WORD_LISTS_LOANS_CHIPS_TIP)
+        self.loan_chips.setAccessibleName(s.WORD_LISTS_LOANS_NAME)
+        self.loan_chips.itemChanged.connect(lambda _item: self._loans_kept_changed())
+        self.loan_chips.setVisible(False)
+        self.body.addWidget(self.loan_chips)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.loans_mark = qpress.room(self._button(s.WORD_LISTS_LOANS_MARK.format(n=0), s.WORD_LISTS_LOANS_MARK_TIP,
+                                                   self.mark_loans, row, "primary"))
+        self.loans_mark.setVisible(False)
+        self.body.addLayout(row)
+        self._loans_shown()
         self.read()
 
     def _button(self, label, tip, slot, row, kind=None):
@@ -391,12 +429,19 @@ class WordListsWindow(SecondaryWindow):
         """`made`: the entries as tuples and their search texts, made with the read on the worker (`_read`)."""
         if asked != self._asked:
             return                                        # read for a list or a language the window has left
-        entries, finds = made or _made(listing)
+        entries, finds = made[:2] if made else _made(listing)
+        self.sentences = tuple(made[2:4]) if made and len(made) > 3 else _made(listing, sentences=True)
+        by_word = made[4] if made and len(made) > 4 else _made_by_word(entries, self.sentences[0])
+        self.figure = listing.figure
+        if self.fold.isChecked() and self.sentences[0]:
+            entries, finds = entries + self.sentences[0], finds + self.sentences[1]
+        self._fold_shown()
         entries = self._still_wanted(entries)
         if entries != self.entries:                       # touched only when the words changed (S19)
             self._update_rows(entries, finds)
             self.entries = entries
             self.list_paints += 1
+        self._places, self.spelled = by_word
         self._count()
         lines = [line] if line else []
         if listing.error:
@@ -437,10 +482,36 @@ class WordListsWindow(SecondaryWindow):
 
     def _count(self):
         n, shown = len(self.model.entries), self.model.rowCount()
+        if self.kind == word_lists.KNOWN and self.figure is not None and shown == n and not self.fold.isChecked():
+            n = shown = self.figure                       # the known words as every figure counts them (KNOWN-COUNT)
         text = (s.WORD_LISTS_COUNT_SHOWN.format(shown=shown, n=n) if shown != n
                 else s.WORD_LISTS_COUNT_ONE if n == 1 else s.WORD_LISTS_COUNT.format(n=n))
         if self.count.text() != text:
             self.count.setText(text)
+
+    def _fold_shown(self):
+        """The ⁂ fold: on the Known tab while it holds sentences, its count and tip."""
+        n = word_lists.sentence_count(self.sentences[0]) if self.kind == word_lists.KNOWN else 0
+        self.fold.setVisible(n > 0)
+        if n:
+            label = s.WORD_LISTS_SENTENCES.format(n=n)
+            if self.fold.text() != label:
+                self.fold.setText(label)
+                self.fold.setAccessibleName(label)
+
+    def _toggle_sentences(self):
+        """⁂ pressed: the sentence rows shown at the list's end, or folded away again — no read (they came with it)."""
+        if self.entries is None or self.kind != word_lists.KNOWN:
+            return
+        folded = set(self.sentences[0])
+        words = [e for e in self.entries if e not in folded]
+        finds = [_find(*e).casefold() for e in words]
+        if self.fold.isChecked():
+            words, finds = words + self.sentences[0], finds + self.sentences[1]
+        self._update_rows(words, finds)
+        self.entries = words
+        self._count()
+        self._picked_changed()
 
     def _filter(self, text):
         """The search's rows shown; the current word stays current while the search still shows it."""
@@ -466,6 +537,9 @@ class WordListsWindow(SecondaryWindow):
                                    else QAbstractItemView.SelectionMode.SingleSelection)
         self.batch = None                                 # (its Undo is the Known tab's, for the rows it showed)
         self.entries = None
+        self.sentences, self.figure = ([], []), None
+        self.fold.setChecked(False)
+        self._fold_shown()
         self.model.fill([], [])
         self._count()
         self._picked_changed()
@@ -478,10 +552,12 @@ class WordListsWindow(SecondaryWindow):
         self._stop_paste()
         self.cleared, self.pending, self.batch, self._turned = {}, {}, None, {}   # (the switch waits for every
         #                                                                           write: none waits now)
+        self.loans, self.loans_undo = None, None
         self.entries = None
         self.model.fill([], [])
         self._picked_changed()
         self._clear_chips()
+        self._loans_shown()
         self.read()
 
     # --- writing ---------------------------------------------------------------------------------------------- #
@@ -515,7 +591,8 @@ class WordListsWindow(SecondaryWindow):
             self.question = None
             if yes and (kind, language) == (self.kind, self.language):
                 self.remove(word, "known")
-        self.question = confirm.ask(self, s.WORD_LISTS_KNOWN_REMOVE.format(word=word), s.WORD_LISTS_KNOWN_REMOVE_BODY,
+        self.question = confirm.ask(self, s.WORD_LISTS_KNOWN_REMOVE.format(word=self.spelled.get(word, word)),
+                                    s.WORD_LISTS_KNOWN_REMOVE_BODY,
                                     s.WORD_LISTS_KNOWN_REMOVE_YES, s.WORD_LISTS_KNOWN_REMOVE_YES_TIP,
                                     default_no=True, danger=True, on_answer=answered)
         return self.question
@@ -551,7 +628,11 @@ class WordListsWindow(SecondaryWindow):
         self._turn(changes)
 
     def undo_batch(self):
-        """*Undo*: the last write of many words put back as one — each row turned back at once, in one write."""
+        """*Undo*: the last write of many words put back as one — each row turned back at once, in one write. After a
+        loanword press: that press (`undo_marks`), whatever was marked since by another window."""
+        if self.loans_undo is not None:
+            self._undo_loans()
+            return
         batch, self.batch = self.batch, None
         changes = {}
         for word, back in batch or ():
@@ -596,10 +677,10 @@ class WordListsWindow(SecondaryWindow):
                   else "known") for word, (after, _written) in sent.items()]
         language = self.language
         if self.gone:                                     # closed while they waited: written all the same, the bar says
-            shell = self.shell                            # what was done (nothing left to paint)
+            shell, spelled = self.shell, self.spelled     # what was done (nothing left to paint)
             bridge.run_in_worker(services.mark_words, language, marks,
-                                 then=lambda result: say_in_bar(shell, _marked_line(*_answer(result), sent)),
-                                 failed=lambda info: say_in_bar(shell, _marked_line(*_answer(info[0]), sent)))
+                                 then=lambda result: say_in_bar(shell, _marked_line(*_answer(result), sent, spelled)),
+                                 failed=lambda info: say_in_bar(shell, _marked_line(*_answer(info[0]), sent, spelled)))
             return
         self.sent = sent
         self.writes += 1
@@ -616,7 +697,7 @@ class WordListsWindow(SecondaryWindow):
         put back with why; the marks pressed meanwhile go now; a write of many words holds its *Undo*."""
         error, done = _answer(result)
         self.sent = None
-        line = _marked_line(error, done, sent)
+        line = _marked_line(error, done, sent, self.spelled)
         if self.gone:                                     # the window closed meanwhile: the bar says what was done
             say_in_bar(self.shell, line)
             self._send()                                  # (and the marks pressed meanwhile still go)
@@ -640,6 +721,7 @@ class WordListsWindow(SecondaryWindow):
         if mine and done:
             self.batch = ([(word, "learning" if got[1] == "learning" else "known") for word, got in done.items()]
                           if len(done) > 1 else None)     # (one word: its ○ is its Undo)
+            self.loans_undo = None                        # (the Undo is the last write's)
         self._send()                                      # (before this one ends: a language switch waits for them)
         self.end_write(line)
         self._writing()
@@ -674,23 +756,21 @@ class WordListsWindow(SecondaryWindow):
                 self.picked_button.setAccessibleName(label)
         if self.picked_button.isVisible() != bool(n):
             self.picked_button.setVisible(bool(n))
-        undo = known and bool(self.batch)
+        undo = (known and bool(self.batch)) or self.loans_undo is not None
         if undo:
-            tip = s.WORD_LISTS_UNDO_TIP.format(n=len(self.batch))
+            tip = s.WORD_LISTS_UNDO_TIP.format(n=self.loans_undo[2] if self.loans_undo is not None else len(self.batch))
             if self.undo_button.toolTip() != tip:
                 self.undo_button.setToolTip(tip)
         if self.undo_button.isVisible() != undo:
             self.undo_button.setVisible(undo)
 
     def _row_of(self, word):
-        """The row of `word` in the list shown now (None: not there): one map per read, made at its first use."""
-        places, made_of = self._places
-        if made_of is not self.entries:
-            places = {}
-            for i, entry in enumerate(self.entries or ()):
-                places.setdefault(entry[0], i)
-            self._places = (places, self.entries)
-        return places.get(word)
+        """The row of `word` in the list shown now (None: not there), by the read's own map (`_made_by_word`): a press
+        never walks the list — but for a word it isn't true of now (a sentence folded away, or one marked and kept)."""
+        entries, at = self.entries or (), self._places.get(word)
+        if at is None or (at < len(entries) and entries[at][0] == word):
+            return at if entries else None
+        return next((i for i, entry in enumerate(entries) if entry[0] == word), None)
 
     def _set_rows(self, rows):
         """{at: entry}: those entries changed, their rows alone painted again (S19)."""
@@ -731,7 +811,7 @@ class WordListsWindow(SecondaryWindow):
         self.begin_write()
         self._listing += 1                                # (marks pressed meanwhile wait for it: `_written`)
         if qpress.run(control, "words:write", fn, *args, win=self,
-                      then=lambda change: self._written(kind, language, _line(change, adding)),
+                      then=lambda change: self._written(kind, language, _line(change, adding, self.spelled)),
                       failed=lambda info: self._written(kind, language,
                                                         s.WORD_LISTS_WRITE_FAILED.format(why=info[0]))) is None:
             self._listing -= 1
@@ -765,12 +845,15 @@ class WordListsWindow(SecondaryWindow):
     # --- pasted text -> chips --------------------------------------------------------------------------------- #
     def _toggle_paste(self):
         on = self.paste_button.isChecked()
-        if not on:
+        if on:
+            self._sheet_asked()
+        else:
             self._stop_paste()                            # hidden: the text isn't being read any more
         for w in (self.text, self.find_button):
             w.setVisible(on)
         self.chips.setVisible(on and bool(self.candidates))
         self.add_kept_button.setVisible(on and bool(self.candidates))
+        self._grow()
         if on:
             self.text.setFocus(Qt.FocusReason.OtherFocusReason)
 
@@ -828,6 +911,7 @@ class WordListsWindow(SecondaryWindow):
         on = self.paste_button.isChecked()
         self.chips.setVisible(on and bool(self.candidates))
         self.add_kept_button.setVisible(on and bool(self.candidates))
+        self._grow()
         self._kept_changed()
 
     def kept(self):
@@ -850,6 +934,149 @@ class WordListsWindow(SecondaryWindow):
         if self.gone:
             self._stop_paste()                            # closed mid-paste: its child killed
 
+    # --- loanwords (YARDSTICK) --------------------------------------------------------------------------------- #
+    def _loans_shown(self):
+        """*Loanwords…* only for Japanese (Chinese writes loanwords in characters: nothing to wave through)."""
+        ja = self.language == "ja"
+        self.loans_button.setVisible(ja)
+        if not ja and self.loans_button.isChecked():
+            self.loans_button.setChecked(False)
+        self._toggle_loans(read=False)
+
+    def _toggle_loans(self, read=True):
+        on = self.loans_button.isChecked()
+        if on and read:
+            self._sheet_asked()
+        self.loan_chips.setVisible(on and bool(self.loans))
+        self.loans_mark.setVisible(on and bool(self.loans))
+        self._grow()
+        if on and read:
+            self.read_loans()
+
+    def _sheet_asked(self):
+        """A sheet's press: the list's height now is the room it keeps while a sheet shows (`_grow`). Taken once: a sheet
+        closed and opened again finds the window grown already, and never grows it again. Not while maximised: a room
+        that size would grow the window to the screen's bottom once the learner sets it back."""
+        if not self._list_room and self.isVisible() and not (self.isMaximized() or self.isFullScreen()):
+            self.layout().activate()                      # (laid out first: a hidden line's room is the list's)
+            self._list_room = self.list.height()
+
+    def _grow(self):
+        """A sheet shown (the loanwords' or the pasted text's chips): the window grows to hold it, up to the screen's room
+        below it, so the word list keeps its rows (s6's shot at 150 %: squeezed to three) — the rows it had, not only
+        its own hint's: a window opened while *Reading…* showed, or made taller, gave the list more (FLAKE-YARDSTICK:
+        GitHub's 218 px back to 192). It never shrinks back (as *Library folders* and Sources grow)."""
+        if not self.isVisible():
+            return
+        self.layout().activate()
+        above_hint = max(0, self._list_room - self.list.sizeHint().height())
+        need = self.layout().sizeHint().height() + above_hint - self.height()
+        screen = self.screen()
+        room = screen.availableGeometry().bottom() - self.frameGeometry().bottom() if screen is not None else need
+        grow = min(need, room)
+        if grow > 0:
+            self.resize(self.width(), self.height() + grow)
+
+    def read_loans(self):
+        """The library's loanwords read on a worker (`jlpt.read_loans`); an older answer is dropped."""
+        from app import jlpt
+        self._loans_asked += 1
+        asked, language = self._loans_asked, self.language
+        self.say(s.WORD_LISTS_LOANS_READING)
+        bridge.run_in_worker(jlpt.read_loans, language,
+                             then=self.alive(lambda got: self._loans_read(asked, language, got)),
+                             failed=self.alive(lambda info: self._loans_read(asked, language, None)))
+
+    def _loans_read(self, asked, language, got):
+        if asked != self._loans_asked or language != self.language:
+            return                                        # asked again since, or the window left that language
+        self.loans = list(got or ())
+        self.say(s.WORD_LISTS_LOANS_UNREAD if got is None else "" if self.loans else s.WORD_LISTS_LOANS_NONE)
+        self.loan_chips.blockSignals(True)                # the marks, loaded: not a keep or drop
+        self.loan_chips.clear()
+        for loan in self.loans:
+            item = QListWidgetItem(loan.word)
+            item.setData(WORD, loan.word)
+            item.setToolTip(s.WORD_LISTS_LOAN[loan.kind].format(word=loan.word, uses=loan.uses))
+            item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked if loan.kind == "easy" else Qt.CheckState.Unchecked)
+            self.loan_chips.addItem(item)
+        self.loan_chips.blockSignals(False)
+        self._toggle_loans(read=False)
+        self._loans_kept_changed()
+
+    def loans_kept(self):
+        """The loanwords the press would mark known, most used first."""
+        return [self.loan_chips.item(i).data(WORD) for i in range(self.loan_chips.count())
+                if self.loan_chips.item(i).checkState() == Qt.CheckState.Checked]
+
+    def _loans_kept_changed(self):
+        n = len(self.loans_kept())
+        label = s.WORD_LISTS_LOANS_MARK_ONE if n == 1 else s.WORD_LISTS_LOANS_MARK.format(n=n)
+        if self.loans_mark.text() != label:
+            self.loans_mark.setText(label)
+            self.loans_mark.setAccessibleName(label)
+        self.loans_mark.setEnabled(n > 0)
+
+    def mark_loans(self):
+        """The kept loanwords marked known in one write (`Services.mark_words`: the list's own Known mark, its dated
+        copy of KnownWord.json first); the window's *Undo* takes this press back."""
+        services = getattr(self.shell, "services", None)
+        words = self.loans_kept()
+        if not words or services is None:
+            return
+        language = self.language
+        self.begin_write()
+        if qpress.run(self.loans_mark, "words:loans", services.mark_words, language, [(w, "known") for w in words],
+                      win=self, then=lambda result: self._loans_marked(language, result),
+                      failed=lambda info: self._loans_marked(language, info[0])) is None:
+            self.end_write()
+
+    def _loans_marked(self, language, result):
+        error, done = _answer(result)
+        line = (s.WORD_LISTS_WRITE_FAILED.format(why=error) if error
+                else s.WORD_LISTS_LOANS_DONE.format(n=len(done)))
+        self.end_write(line)
+        if self.gone:
+            say_in_bar(self.shell, line)
+            return
+        undo_id = getattr(result, "undo_id", None)
+        if done and undo_id is not None and language == self.language:
+            self.loans_undo, self.batch = (language, undo_id, len(done)), None
+        self.say(line)
+        if done and language == self.language:
+            self.read()                                   # the words now known (the Known tab), and the sheet again
+            if self.loans_button.isChecked():
+                self.read_loans()
+        self._picked_changed()
+
+    def _undo_loans(self):
+        services = getattr(self.shell, "services", None)
+        held, self.loans_undo = self.loans_undo, None
+        if services is None or held is None:
+            return
+        language, undo_id, _n = held
+        self.begin_write()
+        if qpress.run(None, "words:loans-undo", services.undo_marks, language, undo_id, win=self,
+                      then=lambda result: self._loans_undone(language, result),
+                      failed=lambda info: self._loans_undone(language, info[0])) is None:
+            self.loans_undo = held
+            self.end_write()
+        self._picked_changed()
+
+    def _loans_undone(self, language, result):
+        error, _done = _answer(result)
+        line = s.WORD_LISTS_WRITE_FAILED.format(why=error) if error else s.WORD_LISTS_LOANS_UNDONE
+        self.end_write(line)
+        if self.gone:
+            say_in_bar(self.shell, line)
+            return
+        self.say(line)
+        if language == self.language:
+            self.read()
+            if self.loans_button.isChecked():
+                self.read_loans()
+
     def _clear_chips(self):
         """The chips gone (the pasted text kept: Find words reads it again)."""
         self.candidates = None
@@ -862,29 +1089,46 @@ def _read(kind, language):
     """(on the worker) The list read, its entries as tuples and each one's search text: none made on the window's
     thread."""
     listing = word_lists.read(kind, language)
-    return (listing,) + _made(listing)
+    made = _made(listing) + _made(listing, sentences=True)
+    return (listing,) + made + (_made_by_word(made[0], made[2]),)
 
 
-def _made(listing):
-    entries = [tuple(e) for e in listing.entries]
+def _made(listing, sentences=False):
+    entries = [tuple(e) for e in (listing.sentences if sentences else listing.entries)]
     return entries, [_find(*e).casefold() for e in entries]
+
+
+def _made_by_word(entries, sentences):
+    """({word: its place in the list}, {word: its spelling, where it has one}), the sentences' places after the words'
+    (where ⁂ shows them)."""
+    places, spelled = {}, {}
+    for i, entry in enumerate(itertools.chain(entries, sentences)):
+        places.setdefault(entry[0], i)
+        if len(entry) > 5 and entry[5]:
+            spelled[entry[0]] = entry[5]
+    return places, spelled
 
 
 def _shown_reading(word, reading):
     return reading if reading and _hira(reading) != _hira(word) else ""          # (a word in kana: its own reading)
 
 
-def _find(word, source=None, reading=None, origin=None, created=None):
-    """What the search looks in: the word, and a known word's reading as its row shows it."""
-    shown = _shown_reading(word, reading) if origin is not None else ""
+def _find(word, source=None, reading=None, origin=None, created=None, spelled=None):
+    """What the search looks in: the word as its row shows it (a set phrase's spelling, and its key), and a known word's
+    reading as its row shows it."""
+    shown = _shown_reading(spelled or word, reading) if origin is not None else ""
+    word = f"{spelled} {word}" if spelled else word
     return f"{word} {shown}" if shown else word
 
 
 @functools.lru_cache(maxsize=1024)                      # (a row's face, made once while it is in view)
-def _face(word, source, reading=None, origin=None, created=None):
+def _face(word, source, reading=None, origin=None, created=None, spelled=None):
     """A row of the list, as the view asks for it: (text, tip, search text) — the word, marked by where it is held,
     with its tip. A Known tab's row (`origin` given): the word, its reading and where it came from; its tip says since
-    when it is known (or that it is Still learning)."""
+    when it is known (or that it is Still learning). `spelled`: a set phrase's spelling (`word_lists.Entry.shown`),
+    shown in place of `word`, its key (良く遣るた is よくやった)."""
+    find = _find(word, source, reading, origin, created, spelled)
+    word = spelled or word
     if origin is not None:
         shown = _shown_reading(word, reading)
         text = (s.WORD_LISTS_KNOWN_ROW if shown else s.WORD_LISTS_KNOWN_ROW_BARE).format(
@@ -901,7 +1145,7 @@ def _face(word, source, reading=None, origin=None, created=None):
         text, tip = s.WORD_LISTS_MARK_NAMES.format(word=word), s.WORD_LISTS_ROW_NAMES
     else:
         text, tip = word, s.WORD_LISTS_ROW_LIST
-    return text, tip.format(word=word), _find(word, source, reading, origin)
+    return text, tip.format(word=word), find
 
 
 def _date(ms):
@@ -923,8 +1167,10 @@ def _answer(result):
     return error, ({} if error else {d[0]: d for d in result.done})
 
 
-def _marked_line(error, done, sent):
-    """The status line for a write of marks: why it was refused; a word's own line; or how many words each way."""
+def _marked_line(error, done, sent, spelled=None):
+    """The status line for a write of marks: why it was refused; a word's own line; or how many words each way. A set
+    phrase is named by its spelling (`spelled`: key -> spelling), never its key."""
+    spelled = spelled or {}
     if error:
         return s.WORD_LISTS_WRITE_FAILED.format(why=error)
     parts = []
@@ -932,26 +1178,27 @@ def _marked_line(error, done, sent):
                              ("known", s.WORD_LISTS_N_KNOWN, s.WORD_LISTS_KNOWN_AGAIN)):
         words = [word for word in done if sent.get(word, (None,))[0] == after]   # vet: ok — two passes, one a mark
         if len(words) == 1:
-            parts.append(one.format(word=words[0]))
+            parts.append(one.format(word=spelled.get(words[0], words[0])))
         elif words:
             parts.append(many.format(n=len(words)))
     if not parts:                                         # nothing changed: each word was already as its row says
-        word = next(iter(sent)) if len(sent) == 1 else s.WORD_LISTS_N_WORDS.format(n=len(sent))
+        word = spelled.get(next(iter(sent)), next(iter(sent))) if len(sent) == 1 else \
+            s.WORD_LISTS_N_WORDS.format(n=len(sent))
         return s.WORD_LISTS_WRITE_FAILED.format(why=s.WORD_LISTS_UNCHANGED.format(word=word))
     return " · ".join(parts)
 
 
-def _line(change, adding):
-    """The status line for a `word_lists.Change`."""
+def _line(change, adding, spelled=None):
+    """The status line for a `word_lists.Change`; a set phrase named by its spelling (`spelled`), never its key."""
     if change.error:
         return change.error
-    parts = []
+    spelled, parts = spelled or {}, []
     if change.done:
         verb = s.WORD_LISTS_ADDED if adding else s.WORD_LISTS_REMOVED
-        parts.append(verb.format(words=", ".join(change.done)))
+        parts.append(verb.format(words=", ".join(spelled.get(w, w) for w in change.done)))
     if change.skipped:
         verb = s.WORD_LISTS_ALREADY if adding else s.WORD_LISTS_NOT_THERE
-        parts.append(verb.format(words=", ".join(change.skipped)))
+        parts.append(verb.format(words=", ".join(spelled.get(w, w) for w in change.skipped)))
     if change.backup:
         parts.append(s.WORD_LISTS_BACKUP)
     return " · ".join(parts)
@@ -960,3 +1207,13 @@ def _line(change, adding):
 def open_window(shell):
     """The door (`windows.OPENERS`' "word-lists"): one window per main window, raised when open."""
     return show(shell, "word-lists", WordListsWindow)
+
+
+def open_loans(shell):
+    """Setup's offer (YARDSTICK, the known-words page): Your words opened on its *Loanwords…* sheet (Japanese only:
+    for another language the window opens as it is)."""
+    w = open_window(shell)
+    if w is not None and w.loans_button.isVisibleTo(w) and not w.loans_button.isChecked():
+        w.loans_button.setChecked(True)
+        w._toggle_loans()
+    return w

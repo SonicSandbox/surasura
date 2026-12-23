@@ -102,7 +102,7 @@ def test_settings_and_the_help_cards_say_what_the_window_says():
     names = [t["title"].removesuffix(" (Settings)") for t in settings["topics"]]   # (New arrivals: the guide's too)
     assert names == [s.name for s in settings_catalog.SECTIONS if any(
         r.label and (r.help or r.tip) for r in settings_catalog.rows(s.id))]
-    anki = next(t for t in settings["topics"] if t["title"] == "Anki & mining")
+    anki = next(t for t in settings["topics"] if t["title"].removesuffix(" (Settings)") == "Known words")   # S2
     assert "- Connection: Through the free AnkiConnect add-on" in anki["text"]
     assert "{" not in anki["text"]                                       # a row's placeholders never shown raw
     cards = next(t for t in idx["topics"] if t["title"] == "In the window")

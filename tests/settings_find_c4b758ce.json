@@ -1,0 +1,2423 @@
+{
+"core/default/ja": {
+"anki": [
+"anki_connect_url",
+"anki_connection",
+"anki_miner",
+"anki_sync_delay_min",
+"connect_enabled",
+"export_sentence_list",
+"finish_cards",
+"journey_meanings",
+"known_from_anki",
+"known_road",
+"new_cards_a_day",
+"setup_anki",
+"setup_known",
+"split_length"
+],
+"audio": [
+"ensure_audio_example",
+"line_player"
+],
+"automatic": [
+"auto_max_words",
+"auto_update_enabled",
+"automation",
+"connect_enabled",
+"level",
+"setup_level"
+],
+"backfill": [],
+"book": [
+"chars_per_minute",
+"open_book",
+"paren_readings",
+"split_books_by",
+"split_length"
+],
+"card": [
+"anki_miner",
+"anki_sync_delay_min",
+"connect_enabled",
+"finish_cards",
+"keep_watched",
+"known_from_anki",
+"new_cards_a_day",
+"new_cards_from",
+"sentence_sources",
+"setup_mining",
+"study_order"
+],
+"card order": [],
+"chinese": [
+"journey_pitch",
+"target_language"
+],
+"cover": [
+"covers_download",
+"known_score",
+"remove_downloaded_covers",
+"strategy"
+],
+"coverage": [
+"known_score",
+"strategy"
+],
+"deck": [
+"new_cards_a_day",
+"setup_anki",
+"split_length"
+],
+"episode": [
+"connect_enabled",
+"count_song_lyrics",
+"hato",
+"journey_source",
+"keep_watched",
+"known_score",
+"library_folders",
+"line_player",
+"minutes_per_file",
+"placing_rules",
+"spoilers"
+],
+"export": [
+"export_frequency_list",
+"export_reading_words",
+"export_sentence_list",
+"sentence_dictionary",
+"settings_file"
+],
+"fill": [],
+"fill your cards": [],
+"flag": [
+"known_from_anki"
+],
+"folder": [
+"library_folders",
+"logs"
+],
+"furigana": [],
+"hato": [
+"hato",
+"placing_rules"
+],
+"ignore": [
+"ignore_names",
+"words_to_leave_out"
+],
+"import": [
+"known_import",
+"known_road",
+"settings_file",
+"setup_known",
+"strategy"
+],
+"known": [
+"known_from_anki",
+"known_road",
+"known_score",
+"setup_known",
+"words_to_leave_out"
+],
+"length": [
+"minutes_per_file",
+"sentence_length",
+"split_length"
+],
+"level": [
+"level",
+"setup_level",
+"strategy"
+],
+"names": [
+"ignore_names",
+"names_kanji",
+"names_katakana",
+"names_recurring"
+],
+"order": [
+"automation",
+"finish_cards",
+"fresh_library",
+"new_cards_from",
+"study_order"
+],
+"parsing": [
+"how_parsing_works"
+],
+"per day": [
+"new_cards_a_day"
+],
+"pitch": [
+"journey_pitch"
+],
+"sentence": [
+"export_sentence_list",
+"journey_first_meeting",
+"journey_sentence_size",
+"known_score",
+"line_player",
+"sentence_dictionary",
+"sentence_dictionary_source",
+"sentence_length",
+"sentence_sources",
+"sentences_per_word",
+"word_search_enabled"
+],
+"song": [
+"count_song_lyrics"
+],
+"spoiler": [
+"spoilers"
+],
+"suspend": [
+"finish_cards",
+"known_from_anki"
+],
+"swap": [],
+"tag": [
+"finish_cards"
+],
+"telemetry": [
+"telemetry_enabled"
+],
+"text size": [
+"text_size"
+],
+"theme": [
+"journey_theme"
+],
+"update": [
+"auto_update_enabled",
+"update_check_enabled"
+],
+"voice": [],
+"word list": [
+"data_credits",
+"strategy"
+],
+"youtube": [
+"covers_download",
+"placing_rules",
+"sentence_sources",
+"word_search_category"
+],
+"順": [
+"study_order"
+],
+"順 junban": []
+},
+"core/default/zh": {
+"anki": [
+"anki_connect_url",
+"anki_connection",
+"anki_miner",
+"anki_sync_delay_min",
+"connect_enabled",
+"export_sentence_list",
+"finish_cards",
+"journey_meanings",
+"known_from_anki",
+"known_road",
+"new_cards_a_day",
+"setup_anki",
+"setup_known",
+"split_length"
+],
+"audio": [
+"ensure_audio_example",
+"line_player"
+],
+"automatic": [
+"auto_max_words",
+"auto_update_enabled",
+"automation",
+"connect_enabled",
+"level",
+"setup_level"
+],
+"backfill": [],
+"book": [
+"chars_per_minute",
+"open_book",
+"split_books_by",
+"split_length"
+],
+"card": [
+"anki_miner",
+"anki_sync_delay_min",
+"connect_enabled",
+"finish_cards",
+"keep_watched",
+"known_from_anki",
+"new_cards_a_day",
+"new_cards_from",
+"sentence_sources",
+"setup_mining",
+"study_order"
+],
+"card order": [],
+"chinese": [
+"journey_pitch",
+"target_language",
+"zh_script"
+],
+"cover": [
+"covers_download",
+"known_score",
+"remove_downloaded_covers",
+"strategy"
+],
+"coverage": [
+"known_score",
+"strategy"
+],
+"deck": [
+"new_cards_a_day",
+"setup_anki",
+"split_length"
+],
+"episode": [
+"connect_enabled",
+"count_song_lyrics",
+"hato",
+"journey_source",
+"keep_watched",
+"known_score",
+"library_folders",
+"line_player",
+"minutes_per_file",
+"placing_rules",
+"spoilers"
+],
+"export": [
+"export_frequency_list",
+"export_reading_words",
+"export_sentence_list",
+"sentence_dictionary",
+"settings_file"
+],
+"fill": [],
+"fill your cards": [],
+"flag": [
+"known_from_anki"
+],
+"folder": [
+"library_folders",
+"logs"
+],
+"furigana": [],
+"hato": [
+"hato",
+"placing_rules"
+],
+"ignore": [
+"ignore_names",
+"words_to_leave_out"
+],
+"import": [
+"known_import",
+"known_road",
+"settings_file",
+"setup_known",
+"strategy"
+],
+"known": [
+"known_from_anki",
+"known_road",
+"known_score",
+"setup_known",
+"words_to_leave_out"
+],
+"length": [
+"minutes_per_file",
+"sentence_length",
+"split_length"
+],
+"level": [
+"level",
+"setup_level",
+"strategy"
+],
+"names": [
+"ignore_names",
+"names_zh_terms"
+],
+"order": [
+"automation",
+"finish_cards",
+"fresh_library",
+"new_cards_from",
+"study_order"
+],
+"parsing": [
+"how_parsing_works"
+],
+"per day": [
+"new_cards_a_day"
+],
+"pitch": [
+"journey_pitch"
+],
+"sentence": [
+"export_sentence_list",
+"journey_first_meeting",
+"journey_sentence_size",
+"known_score",
+"line_player",
+"sentence_dictionary",
+"sentence_dictionary_source",
+"sentence_length",
+"sentence_sources",
+"sentences_per_word"
+],
+"song": [
+"count_song_lyrics"
+],
+"spoiler": [
+"spoilers"
+],
+"suspend": [
+"finish_cards",
+"known_from_anki"
+],
+"swap": [],
+"tag": [
+"finish_cards"
+],
+"telemetry": [
+"telemetry_enabled"
+],
+"text size": [
+"text_size"
+],
+"theme": [
+"journey_theme"
+],
+"update": [
+"auto_update_enabled",
+"update_check_enabled"
+],
+"voice": [],
+"word list": [
+"data_credits",
+"strategy"
+],
+"youtube": [
+"covers_download",
+"placing_rules",
+"sentence_sources"
+],
+"順": [
+"study_order"
+],
+"順 junban": []
+},
+"core/full/ja": {
+"anki": [
+"anki_backlog_on_generate",
+"anki_connect_url",
+"anki_connection",
+"anki_decks",
+"anki_miner",
+"anki_sync_auto",
+"anki_sync_delay_min",
+"connect_anki_miner_profile",
+"connect_backlog_cap",
+"connect_card_pace",
+"connect_enabled",
+"connect_open_anki",
+"export_sentence_list",
+"finish_cards",
+"journey_meanings",
+"known_from_anki",
+"known_road",
+"new_cards_a_day",
+"setup_anki",
+"setup_known",
+"split_length",
+"swap_in_place",
+"unmined_words"
+],
+"audio": [
+"card_sound_add",
+"card_sound_remove_ai",
+"connect_sentence_dial",
+"connect_spot_every_episode",
+"ensure_audio_example",
+"line_player",
+"swap_in_place"
+],
+"automatic": [
+"anki_auto_generate",
+"anki_sync_auto",
+"auto_max_words",
+"auto_update_enabled",
+"automation",
+"connect_card_pace",
+"connect_enabled",
+"level",
+"mine_line",
+"setup_level"
+],
+"backfill": [],
+"book": [
+"card_sound_add",
+"chars_per_minute",
+"connect_sentence_dial",
+"open_book",
+"paren_readings",
+"split_books_by",
+"split_length"
+],
+"card": [
+"anki_backlog_on_generate",
+"anki_miner",
+"anki_sync_delay_min",
+"card_sound_add",
+"card_sound_remove_ai",
+"connect_anki_miner_profile",
+"connect_backlog_cap",
+"connect_card_pace",
+"connect_enabled",
+"connect_every_word",
+"connect_open_anki",
+"connect_prestudied_only",
+"connect_remake",
+"connect_send_grammar",
+"connect_sentence_dial",
+"connect_spot_every_episode",
+"connect_tidy",
+"connect_video_folders",
+"finish_cards",
+"keep_watched",
+"known_from_anki",
+"new_cards_a_day",
+"new_cards_from",
+"sentence_sources",
+"setup_mining",
+"study_order",
+"swap_in_place",
+"swap_not_ours",
+"unmined_words"
+],
+"card order": [],
+"chinese": [
+"journey_pitch",
+"target_language"
+],
+"cover": [
+"covers_download",
+"known_score",
+"remove_downloaded_covers",
+"strategy"
+],
+"coverage": [
+"known_score",
+"strategy"
+],
+"deck": [
+"anki_decks",
+"connect_remake",
+"new_cards_a_day",
+"setup_anki",
+"split_length"
+],
+"episode": [
+"card_sound_add",
+"connect_card_pace",
+"connect_enabled",
+"connect_prestudied_only",
+"connect_sentence_dial",
+"connect_spot_every_episode",
+"count_song_lyrics",
+"hato",
+"journey_source",
+"keep_watched",
+"known_score",
+"library_folders",
+"line_player",
+"minutes_per_file",
+"placing_rules",
+"spoilers"
+],
+"export": [
+"export_frequency_list",
+"export_reading_words",
+"export_sentence_list",
+"sentence_dictionary",
+"settings_file"
+],
+"fill": [
+"card_sound_add"
+],
+"fill your cards": [],
+"flag": [
+"known_from_anki",
+"loop_ignore_flag",
+"loop_swap_flag"
+],
+"folder": [
+"connect_video_folders",
+"library_folders",
+"logs"
+],
+"furigana": [],
+"hato": [
+"hato",
+"placing_rules"
+],
+"ignore": [
+"ignore_names",
+"loop_ignore_flag",
+"words_to_leave_out"
+],
+"import": [
+"known_road",
+"settings_file",
+"setup_known",
+"strategy"
+],
+"known": [
+"anki_auto_generate",
+"connect_every_word",
+"known_from_anki",
+"known_road",
+"known_score",
+"setup_known",
+"words_to_leave_out"
+],
+"length": [
+"minutes_per_file",
+"sentence_length",
+"split_length"
+],
+"level": [
+"connect_every_word",
+"level",
+"setup_level",
+"strategy"
+],
+"names": [
+"ignore_names",
+"names_kanji",
+"names_katakana",
+"names_recurring"
+],
+"order": [
+"automation",
+"finish_cards",
+"fresh_library",
+"new_cards_from",
+"study_order"
+],
+"parsing": [
+"how_parsing_works"
+],
+"per day": [
+"new_cards_a_day"
+],
+"pitch": [
+"journey_pitch"
+],
+"sentence": [
+"card_sound_add",
+"connect_remake",
+"connect_sentence_dial",
+"export_sentence_list",
+"journey_first_meeting",
+"journey_sentence_size",
+"known_score",
+"line_player",
+"loop_swap_flag",
+"sentence_dictionary",
+"sentence_dictionary_source",
+"sentence_length",
+"sentence_sources",
+"sentences_per_word",
+"swap_in_place",
+"word_search_enabled"
+],
+"song": [
+"count_song_lyrics"
+],
+"spoiler": [
+"spoilers"
+],
+"suspend": [
+"finish_cards",
+"known_from_anki",
+"loop_ignore_flag"
+],
+"swap": [
+"loop_swap_flag",
+"swap_in_place",
+"swap_not_ours"
+],
+"tag": [
+"finish_cards"
+],
+"telemetry": [
+"telemetry_enabled"
+],
+"text size": [
+"text_size"
+],
+"theme": [
+"journey_theme"
+],
+"update": [
+"auto_update_enabled",
+"update_check_enabled"
+],
+"voice": [
+"card_sound_remove_ai",
+"connect_sentence_dial"
+],
+"word list": [
+"data_credits",
+"strategy"
+],
+"youtube": [
+"covers_download",
+"placing_rules",
+"sentence_sources",
+"word_search_category"
+],
+"順": [
+"study_order"
+],
+"順 junban": []
+},
+"core/full/zh": {
+"anki": [
+"anki_backlog_on_generate",
+"anki_connect_url",
+"anki_connection",
+"anki_decks",
+"anki_miner",
+"anki_sync_auto",
+"anki_sync_delay_min",
+"connect_anki_miner_profile",
+"connect_backlog_cap",
+"connect_card_pace",
+"connect_enabled",
+"connect_open_anki",
+"export_sentence_list",
+"finish_cards",
+"journey_meanings",
+"known_from_anki",
+"known_road",
+"new_cards_a_day",
+"setup_anki",
+"setup_known",
+"split_length",
+"swap_in_place",
+"unmined_words"
+],
+"audio": [
+"card_sound_add",
+"connect_sentence_dial",
+"connect_spot_every_episode",
+"connect_zh_word_audio",
+"ensure_audio_example",
+"line_player",
+"swap_in_place"
+],
+"automatic": [
+"anki_auto_generate",
+"anki_sync_auto",
+"auto_max_words",
+"auto_update_enabled",
+"automation",
+"connect_card_pace",
+"connect_enabled",
+"level",
+"mine_line",
+"setup_level"
+],
+"backfill": [],
+"book": [
+"card_sound_add",
+"chars_per_minute",
+"connect_sentence_dial",
+"open_book",
+"split_books_by",
+"split_length"
+],
+"card": [
+"anki_backlog_on_generate",
+"anki_miner",
+"anki_sync_delay_min",
+"card_sound_add",
+"connect_anki_miner_profile",
+"connect_backlog_cap",
+"connect_card_pace",
+"connect_enabled",
+"connect_every_word",
+"connect_open_anki",
+"connect_prestudied_only",
+"connect_remake",
+"connect_send_grammar",
+"connect_sentence_dial",
+"connect_spot_every_episode",
+"connect_tidy",
+"connect_video_folders",
+"connect_zh_word_audio",
+"finish_cards",
+"keep_watched",
+"known_from_anki",
+"new_cards_a_day",
+"new_cards_from",
+"sentence_sources",
+"setup_mining",
+"study_order",
+"swap_in_place",
+"swap_not_ours",
+"unmined_words"
+],
+"card order": [],
+"chinese": [
+"connect_zh_word_audio",
+"journey_pitch",
+"target_language",
+"zh_script"
+],
+"cover": [
+"covers_download",
+"known_score",
+"remove_downloaded_covers",
+"strategy"
+],
+"coverage": [
+"known_score",
+"strategy"
+],
+"deck": [
+"anki_decks",
+"connect_remake",
+"new_cards_a_day",
+"setup_anki",
+"split_length"
+],
+"episode": [
+"card_sound_add",
+"connect_card_pace",
+"connect_enabled",
+"connect_prestudied_only",
+"connect_sentence_dial",
+"connect_spot_every_episode",
+"count_song_lyrics",
+"hato",
+"journey_source",
+"keep_watched",
+"known_score",
+"library_folders",
+"line_player",
+"minutes_per_file",
+"placing_rules",
+"spoilers"
+],
+"export": [
+"export_frequency_list",
+"export_reading_words",
+"export_sentence_list",
+"sentence_dictionary",
+"settings_file"
+],
+"fill": [
+"card_sound_add"
+],
+"fill your cards": [],
+"flag": [
+"known_from_anki",
+"loop_ignore_flag",
+"loop_swap_flag"
+],
+"folder": [
+"connect_video_folders",
+"library_folders",
+"logs"
+],
+"furigana": [],
+"hato": [
+"hato",
+"placing_rules"
+],
+"ignore": [
+"ignore_names",
+"loop_ignore_flag",
+"words_to_leave_out"
+],
+"import": [
+"known_road",
+"settings_file",
+"setup_known",
+"strategy"
+],
+"known": [
+"anki_auto_generate",
+"connect_every_word",
+"known_from_anki",
+"known_road",
+"known_score",
+"setup_known",
+"words_to_leave_out"
+],
+"length": [
+"minutes_per_file",
+"sentence_length",
+"split_length"
+],
+"level": [
+"connect_every_word",
+"level",
+"setup_level",
+"strategy"
+],
+"names": [
+"ignore_names",
+"names_zh_terms"
+],
+"order": [
+"automation",
+"finish_cards",
+"fresh_library",
+"new_cards_from",
+"study_order"
+],
+"parsing": [
+"how_parsing_works"
+],
+"per day": [
+"new_cards_a_day"
+],
+"pitch": [
+"journey_pitch"
+],
+"sentence": [
+"card_sound_add",
+"connect_remake",
+"connect_sentence_dial",
+"export_sentence_list",
+"journey_first_meeting",
+"journey_sentence_size",
+"known_score",
+"line_player",
+"loop_swap_flag",
+"sentence_dictionary",
+"sentence_dictionary_source",
+"sentence_length",
+"sentence_sources",
+"sentences_per_word",
+"swap_in_place"
+],
+"song": [
+"count_song_lyrics"
+],
+"spoiler": [
+"spoilers"
+],
+"suspend": [
+"finish_cards",
+"known_from_anki",
+"loop_ignore_flag"
+],
+"swap": [
+"loop_swap_flag",
+"swap_in_place",
+"swap_not_ours"
+],
+"tag": [
+"finish_cards"
+],
+"telemetry": [
+"telemetry_enabled"
+],
+"text size": [
+"text_size"
+],
+"theme": [
+"journey_theme"
+],
+"update": [
+"auto_update_enabled",
+"update_check_enabled"
+],
+"voice": [
+"connect_sentence_dial"
+],
+"word list": [
+"data_credits",
+"strategy"
+],
+"youtube": [
+"covers_download",
+"placing_rules",
+"sentence_sources"
+],
+"順": [
+"study_order"
+],
+"順 junban": []
+},
+"modules/default/ja": {
+"anki": [
+"anki_connect_url",
+"anki_connection",
+"anki_miner",
+"anki_sync_delay_min",
+"connect_enabled",
+"export_sentence_list",
+"finish_cards",
+"journey_meanings",
+"junban_write_freqsort",
+"known_from_anki",
+"known_road",
+"new_cards_a_day",
+"put_back",
+"setup_anki",
+"setup_cards",
+"setup_known",
+"split_length"
+],
+"audio": [
+"ai_audio",
+"ensure_audio_example",
+"line_player"
+],
+"automatic": [
+"auto_max_words",
+"auto_update_enabled",
+"automation",
+"connect_enabled",
+"junban_auto_actions",
+"junban_auto_backfill",
+"junban_auto_reorder",
+"level",
+"setup_level"
+],
+"backfill": [
+"backfill_furigana",
+"backfill_patterns",
+"backfill_pitch",
+"backfill_sentence",
+"junban_auto_backfill",
+"junban_backfill_cards",
+"junban_backfill_replace",
+"setup_cards"
+],
+"book": [
+"chars_per_minute",
+"open_book",
+"paren_readings",
+"split_books_by",
+"split_length"
+],
+"card": [
+"ai_audio",
+"anki_miner",
+"anki_sync_delay_min",
+"backfill_furigana",
+"backfill_pitch",
+"connect_enabled",
+"enable_junban",
+"finish_cards",
+"junban_auto_backfill",
+"junban_backfill_cards",
+"junban_chunk_size",
+"junban_off_list",
+"junban_phrases",
+"junban_scope",
+"junban_tag_markers",
+"keep_watched",
+"known_from_anki",
+"new_cards_a_day",
+"new_cards_from",
+"sentence_sources",
+"setup_cards",
+"setup_mining",
+"study_order"
+],
+"card order": [
+"enable_junban",
+"junban_auto_actions",
+"junban_auto_reorder",
+"junban_chunk_size",
+"junban_frequency_field",
+"junban_off_list",
+"junban_only_markers",
+"junban_phrases",
+"junban_scope",
+"junban_tag",
+"junban_tag_markers",
+"junban_write_freqsort",
+"junban_write_frequency",
+"put_back"
+],
+"chinese": [
+"journey_pitch",
+"target_language"
+],
+"cover": [
+"covers_download",
+"known_score",
+"remove_downloaded_covers",
+"strategy"
+],
+"coverage": [
+"known_score",
+"strategy"
+],
+"deck": [
+"junban_backfill_cards",
+"junban_scope",
+"new_cards_a_day",
+"setup_anki",
+"split_length"
+],
+"episode": [
+"connect_enabled",
+"count_song_lyrics",
+"hato",
+"journey_source",
+"keep_watched",
+"known_score",
+"library_folders",
+"line_player",
+"minutes_per_file",
+"placing_rules",
+"spoilers"
+],
+"export": [
+"export_frequency_list",
+"export_reading_words",
+"export_sentence_list",
+"sentence_dictionary",
+"settings_file"
+],
+"fill": [
+"backfill_furigana",
+"backfill_patterns",
+"backfill_pitch",
+"backfill_sentence",
+"junban_auto_backfill",
+"junban_backfill_cards",
+"junban_backfill_replace",
+"setup_cards"
+],
+"fill your cards": [
+"backfill_furigana",
+"backfill_patterns",
+"backfill_pitch",
+"backfill_sentence",
+"junban_auto_backfill",
+"junban_backfill_cards",
+"junban_backfill_replace"
+],
+"flag": [
+"junban_auto_actions",
+"known_from_anki"
+],
+"folder": [
+"library_folders",
+"logs"
+],
+"furigana": [
+"backfill_furigana"
+],
+"hato": [
+"hato",
+"placing_rules"
+],
+"ignore": [
+"ignore_names",
+"words_to_leave_out"
+],
+"import": [
+"known_import",
+"known_road",
+"settings_file",
+"setup_known",
+"strategy"
+],
+"known": [
+"known_from_anki",
+"known_road",
+"known_score",
+"setup_known",
+"words_to_leave_out"
+],
+"length": [
+"minutes_per_file",
+"sentence_length",
+"split_length"
+],
+"level": [
+"level",
+"setup_level",
+"strategy"
+],
+"names": [
+"ignore_names",
+"names_kanji",
+"names_katakana",
+"names_recurring"
+],
+"order": [
+"automation",
+"enable_junban",
+"finish_cards",
+"fresh_library",
+"junban_auto_actions",
+"junban_auto_backfill",
+"junban_auto_reorder",
+"junban_phrases",
+"junban_scope",
+"junban_tag_markers",
+"new_cards_from",
+"setup_cards",
+"study_order"
+],
+"parsing": [
+"how_parsing_works"
+],
+"per day": [
+"new_cards_a_day"
+],
+"pitch": [
+"backfill_pitch",
+"journey_pitch"
+],
+"sentence": [
+"ai_audio",
+"backfill_furigana",
+"backfill_sentence",
+"export_sentence_list",
+"journey_first_meeting",
+"journey_sentence_size",
+"known_score",
+"line_player",
+"sentence_dictionary",
+"sentence_dictionary_source",
+"sentence_length",
+"sentence_sources",
+"sentences_per_word",
+"word_search_enabled"
+],
+"song": [
+"count_song_lyrics"
+],
+"spoiler": [
+"spoilers"
+],
+"suspend": [
+"finish_cards",
+"junban_auto_actions",
+"known_from_anki"
+],
+"swap": [],
+"tag": [
+"finish_cards",
+"junban_auto_actions",
+"junban_off_list",
+"junban_tag",
+"junban_tag_markers"
+],
+"telemetry": [
+"telemetry_enabled"
+],
+"text size": [
+"text_size"
+],
+"theme": [
+"journey_theme"
+],
+"update": [
+"auto_update_enabled",
+"update_check_enabled"
+],
+"voice": [
+"ai_audio"
+],
+"word list": [
+"data_credits",
+"strategy"
+],
+"youtube": [
+"covers_download",
+"enable_youtube_preview",
+"enable_youtube_transcripts",
+"placing_rules",
+"sentence_sources",
+"word_search_category"
+],
+"順": [
+"enable_junban",
+"junban_auto_actions",
+"junban_auto_reorder",
+"junban_chunk_size",
+"junban_frequency_field",
+"junban_off_list",
+"junban_only_markers",
+"junban_phrases",
+"junban_scope",
+"junban_tag",
+"junban_tag_markers",
+"junban_write_freqsort",
+"junban_write_frequency",
+"put_back",
+"study_order"
+],
+"順 junban": [
+"enable_junban",
+"junban_auto_actions",
+"junban_auto_reorder",
+"junban_chunk_size",
+"junban_frequency_field",
+"junban_off_list",
+"junban_only_markers",
+"junban_phrases",
+"junban_scope",
+"junban_tag",
+"junban_tag_markers",
+"junban_write_freqsort",
+"junban_write_frequency",
+"put_back"
+]
+},
+"modules/default/zh": {
+"anki": [
+"anki_connect_url",
+"anki_connection",
+"anki_miner",
+"anki_sync_delay_min",
+"connect_enabled",
+"export_sentence_list",
+"finish_cards",
+"journey_meanings",
+"junban_write_freqsort",
+"known_from_anki",
+"known_road",
+"new_cards_a_day",
+"put_back",
+"setup_anki",
+"setup_cards",
+"setup_known",
+"split_length"
+],
+"audio": [
+"ensure_audio_example",
+"line_player"
+],
+"automatic": [
+"auto_max_words",
+"auto_update_enabled",
+"automation",
+"connect_enabled",
+"junban_auto_actions",
+"junban_auto_backfill",
+"junban_auto_reorder",
+"level",
+"setup_level"
+],
+"backfill": [
+"backfill_furigana",
+"backfill_patterns",
+"backfill_pitch",
+"backfill_sentence",
+"junban_auto_backfill",
+"junban_backfill_cards",
+"junban_backfill_replace",
+"setup_cards"
+],
+"book": [
+"chars_per_minute",
+"open_book",
+"split_books_by",
+"split_length"
+],
+"card": [
+"anki_miner",
+"anki_sync_delay_min",
+"backfill_furigana",
+"backfill_pitch",
+"connect_enabled",
+"enable_junban",
+"finish_cards",
+"junban_auto_backfill",
+"junban_backfill_cards",
+"junban_chunk_size",
+"junban_off_list",
+"junban_scope",
+"junban_tag_markers",
+"keep_watched",
+"known_from_anki",
+"new_cards_a_day",
+"new_cards_from",
+"sentence_sources",
+"setup_cards",
+"setup_mining",
+"study_order"
+],
+"card order": [
+"enable_junban",
+"junban_auto_actions",
+"junban_auto_reorder",
+"junban_chunk_size",
+"junban_frequency_field",
+"junban_off_list",
+"junban_only_markers",
+"junban_scope",
+"junban_tag",
+"junban_tag_markers",
+"junban_write_freqsort",
+"junban_write_frequency",
+"put_back"
+],
+"chinese": [
+"journey_pitch",
+"target_language",
+"zh_script"
+],
+"cover": [
+"covers_download",
+"known_score",
+"remove_downloaded_covers",
+"strategy"
+],
+"coverage": [
+"known_score",
+"strategy"
+],
+"deck": [
+"junban_backfill_cards",
+"junban_scope",
+"new_cards_a_day",
+"setup_anki",
+"split_length"
+],
+"episode": [
+"connect_enabled",
+"count_song_lyrics",
+"hato",
+"journey_source",
+"keep_watched",
+"known_score",
+"library_folders",
+"line_player",
+"minutes_per_file",
+"placing_rules",
+"spoilers"
+],
+"export": [
+"export_frequency_list",
+"export_reading_words",
+"export_sentence_list",
+"sentence_dictionary",
+"settings_file"
+],
+"fill": [
+"backfill_furigana",
+"backfill_patterns",
+"backfill_pitch",
+"backfill_sentence",
+"junban_auto_backfill",
+"junban_backfill_cards",
+"junban_backfill_replace",
+"setup_cards"
+],
+"fill your cards": [
+"backfill_furigana",
+"backfill_patterns",
+"backfill_pitch",
+"backfill_sentence",
+"junban_auto_backfill",
+"junban_backfill_cards",
+"junban_backfill_replace"
+],
+"flag": [
+"junban_auto_actions",
+"known_from_anki"
+],
+"folder": [
+"library_folders",
+"logs"
+],
+"furigana": [
+"backfill_furigana"
+],
+"hato": [
+"hato",
+"placing_rules"
+],
+"ignore": [
+"ignore_names",
+"words_to_leave_out"
+],
+"import": [
+"known_import",
+"known_road",
+"settings_file",
+"setup_known",
+"strategy"
+],
+"known": [
+"known_from_anki",
+"known_road",
+"known_score",
+"setup_known",
+"words_to_leave_out"
+],
+"length": [
+"minutes_per_file",
+"sentence_length",
+"split_length"
+],
+"level": [
+"level",
+"setup_level",
+"strategy"
+],
+"names": [
+"ignore_names",
+"names_zh_terms"
+],
+"order": [
+"automation",
+"enable_junban",
+"finish_cards",
+"fresh_library",
+"junban_auto_actions",
+"junban_auto_backfill",
+"junban_auto_reorder",
+"junban_scope",
+"junban_tag_markers",
+"new_cards_from",
+"setup_cards",
+"study_order"
+],
+"parsing": [
+"how_parsing_works"
+],
+"per day": [
+"new_cards_a_day"
+],
+"pitch": [
+"backfill_pitch",
+"journey_pitch"
+],
+"sentence": [
+"backfill_furigana",
+"backfill_sentence",
+"export_sentence_list",
+"journey_first_meeting",
+"journey_sentence_size",
+"known_score",
+"line_player",
+"sentence_dictionary",
+"sentence_dictionary_source",
+"sentence_length",
+"sentence_sources",
+"sentences_per_word"
+],
+"song": [
+"count_song_lyrics"
+],
+"spoiler": [
+"spoilers"
+],
+"suspend": [
+"finish_cards",
+"junban_auto_actions",
+"known_from_anki"
+],
+"swap": [],
+"tag": [
+"finish_cards",
+"junban_auto_actions",
+"junban_off_list",
+"junban_tag",
+"junban_tag_markers"
+],
+"telemetry": [
+"telemetry_enabled"
+],
+"text size": [
+"text_size"
+],
+"theme": [
+"journey_theme"
+],
+"update": [
+"auto_update_enabled",
+"update_check_enabled"
+],
+"voice": [],
+"word list": [
+"data_credits",
+"strategy"
+],
+"youtube": [
+"covers_download",
+"enable_youtube_preview",
+"enable_youtube_transcripts",
+"placing_rules",
+"sentence_sources"
+],
+"順": [
+"enable_junban",
+"junban_auto_actions",
+"junban_auto_reorder",
+"junban_chunk_size",
+"junban_frequency_field",
+"junban_off_list",
+"junban_only_markers",
+"junban_scope",
+"junban_tag",
+"junban_tag_markers",
+"junban_write_freqsort",
+"junban_write_frequency",
+"put_back",
+"study_order"
+],
+"順 junban": [
+"enable_junban",
+"junban_auto_actions",
+"junban_auto_reorder",
+"junban_chunk_size",
+"junban_frequency_field",
+"junban_off_list",
+"junban_only_markers",
+"junban_scope",
+"junban_tag",
+"junban_tag_markers",
+"junban_write_freqsort",
+"junban_write_frequency",
+"put_back"
+]
+},
+"modules/full/ja": {
+"anki": [
+"anki_backlog_on_generate",
+"anki_connect_url",
+"anki_connection",
+"anki_decks",
+"anki_miner",
+"anki_sync_auto",
+"anki_sync_delay_min",
+"connect_anki_miner_profile",
+"connect_backlog_cap",
+"connect_card_pace",
+"connect_enabled",
+"connect_open_anki",
+"export_sentence_list",
+"finish_cards",
+"journey_meanings",
+"junban_write_freqsort",
+"known_from_anki",
+"known_road",
+"new_cards_a_day",
+"put_back",
+"setup_anki",
+"setup_cards",
+"setup_known",
+"split_length",
+"swap_in_place",
+"unmined_words"
+],
+"audio": [
+"ai_audio",
+"card_sound_add",
+"card_sound_remove_ai",
+"connect_sentence_dial",
+"connect_spot_every_episode",
+"ensure_audio_example",
+"line_player",
+"swap_in_place"
+],
+"automatic": [
+"anki_auto_generate",
+"anki_sync_auto",
+"auto_max_words",
+"auto_update_enabled",
+"automation",
+"connect_card_pace",
+"connect_enabled",
+"junban_auto_actions",
+"junban_auto_backfill",
+"junban_auto_reorder",
+"level",
+"mine_line",
+"setup_level"
+],
+"backfill": [
+"backfill_furigana",
+"backfill_patterns",
+"backfill_pitch",
+"backfill_sentence",
+"junban_auto_backfill",
+"junban_backfill_cards",
+"junban_backfill_replace",
+"setup_cards"
+],
+"book": [
+"card_sound_add",
+"chars_per_minute",
+"connect_sentence_dial",
+"open_book",
+"paren_readings",
+"split_books_by",
+"split_length"
+],
+"card": [
+"ai_audio",
+"anki_backlog_on_generate",
+"anki_miner",
+"anki_sync_delay_min",
+"backfill_furigana",
+"backfill_pitch",
+"card_sound_add",
+"card_sound_remove_ai",
+"connect_anki_miner_profile",
+"connect_backlog_cap",
+"connect_card_pace",
+"connect_enabled",
+"connect_every_word",
+"connect_open_anki",
+"connect_prestudied_only",
+"connect_remake",
+"connect_send_grammar",
+"connect_sentence_dial",
+"connect_spot_every_episode",
+"connect_tidy",
+"connect_video_folders",
+"enable_junban",
+"finish_cards",
+"junban_auto_backfill",
+"junban_backfill_cards",
+"junban_chunk_size",
+"junban_off_list",
+"junban_order_all",
+"junban_own_tag",
+"junban_phrases",
+"junban_scope",
+"junban_tag_markers",
+"keep_watched",
+"known_from_anki",
+"new_cards_a_day",
+"new_cards_from",
+"sentence_sources",
+"setup_cards",
+"setup_mining",
+"study_order",
+"swap_in_place",
+"swap_not_ours",
+"unmined_words"
+],
+"card order": [
+"enable_junban",
+"junban_auto_actions",
+"junban_auto_reorder",
+"junban_chunk_size",
+"junban_frequency_field",
+"junban_off_list",
+"junban_only_markers",
+"junban_phrases",
+"junban_scope",
+"junban_tag",
+"junban_tag_markers",
+"junban_write_freqsort",
+"junban_write_frequency",
+"put_back"
+],
+"chinese": [
+"journey_pitch",
+"target_language"
+],
+"cover": [
+"covers_download",
+"known_score",
+"remove_downloaded_covers",
+"strategy"
+],
+"coverage": [
+"known_score",
+"strategy"
+],
+"deck": [
+"anki_decks",
+"connect_remake",
+"junban_backfill_cards",
+"junban_scope",
+"new_cards_a_day",
+"setup_anki",
+"split_length"
+],
+"episode": [
+"card_sound_add",
+"connect_card_pace",
+"connect_enabled",
+"connect_prestudied_only",
+"connect_sentence_dial",
+"connect_spot_every_episode",
+"count_song_lyrics",
+"hato",
+"journey_source",
+"keep_watched",
+"known_score",
+"library_folders",
+"line_player",
+"minutes_per_file",
+"placing_rules",
+"spoilers"
+],
+"export": [
+"export_frequency_list",
+"export_reading_words",
+"export_sentence_list",
+"sentence_dictionary",
+"settings_file"
+],
+"fill": [
+"backfill_furigana",
+"backfill_patterns",
+"backfill_pitch",
+"backfill_sentence",
+"card_sound_add",
+"junban_auto_backfill",
+"junban_backfill_cards",
+"junban_backfill_replace",
+"setup_cards"
+],
+"fill your cards": [
+"backfill_furigana",
+"backfill_patterns",
+"backfill_pitch",
+"backfill_sentence",
+"junban_auto_backfill",
+"junban_backfill_cards",
+"junban_backfill_replace"
+],
+"flag": [
+"junban_auto_actions",
+"known_from_anki",
+"loop_ignore_flag",
+"loop_swap_flag"
+],
+"folder": [
+"connect_video_folders",
+"library_folders",
+"logs"
+],
+"furigana": [
+"backfill_furigana"
+],
+"hato": [
+"hato",
+"placing_rules"
+],
+"ignore": [
+"ignore_names",
+"loop_ignore_flag",
+"words_to_leave_out"
+],
+"import": [
+"known_road",
+"settings_file",
+"setup_known",
+"strategy"
+],
+"known": [
+"anki_auto_generate",
+"connect_every_word",
+"known_from_anki",
+"known_road",
+"known_score",
+"setup_known",
+"words_to_leave_out"
+],
+"length": [
+"minutes_per_file",
+"sentence_length",
+"split_length"
+],
+"level": [
+"connect_every_word",
+"level",
+"setup_level",
+"strategy"
+],
+"names": [
+"ignore_names",
+"names_kanji",
+"names_katakana",
+"names_recurring"
+],
+"order": [
+"automation",
+"enable_junban",
+"finish_cards",
+"fresh_library",
+"junban_auto_actions",
+"junban_auto_backfill",
+"junban_auto_reorder",
+"junban_order_all",
+"junban_phrases",
+"junban_scope",
+"junban_tag_markers",
+"new_cards_from",
+"setup_cards",
+"study_order"
+],
+"parsing": [
+"how_parsing_works"
+],
+"per day": [
+"new_cards_a_day"
+],
+"pitch": [
+"backfill_pitch",
+"journey_pitch"
+],
+"sentence": [
+"ai_audio",
+"backfill_furigana",
+"backfill_sentence",
+"card_sound_add",
+"connect_remake",
+"connect_sentence_dial",
+"export_sentence_list",
+"journey_first_meeting",
+"journey_sentence_size",
+"known_score",
+"line_player",
+"loop_swap_flag",
+"sentence_dictionary",
+"sentence_dictionary_source",
+"sentence_length",
+"sentence_sources",
+"sentences_per_word",
+"swap_in_place",
+"word_search_enabled"
+],
+"song": [
+"count_song_lyrics"
+],
+"spoiler": [
+"spoilers"
+],
+"suspend": [
+"finish_cards",
+"junban_auto_actions",
+"junban_order_all",
+"known_from_anki",
+"loop_ignore_flag"
+],
+"swap": [
+"loop_swap_flag",
+"swap_in_place",
+"swap_not_ours"
+],
+"tag": [
+"finish_cards",
+"junban_auto_actions",
+"junban_off_list",
+"junban_own_tag",
+"junban_tag",
+"junban_tag_markers"
+],
+"telemetry": [
+"telemetry_enabled"
+],
+"text size": [
+"text_size"
+],
+"theme": [
+"journey_theme"
+],
+"update": [
+"auto_update_enabled",
+"update_check_enabled"
+],
+"voice": [
+"ai_audio",
+"card_sound_remove_ai",
+"connect_sentence_dial"
+],
+"word list": [
+"data_credits",
+"strategy"
+],
+"youtube": [
+"covers_download",
+"enable_youtube_preview",
+"enable_youtube_transcripts",
+"placing_rules",
+"sentence_sources",
+"word_search_category"
+],
+"順": [
+"enable_junban",
+"junban_auto_actions",
+"junban_auto_reorder",
+"junban_chunk_size",
+"junban_frequency_field",
+"junban_off_list",
+"junban_only_markers",
+"junban_phrases",
+"junban_scope",
+"junban_tag",
+"junban_tag_markers",
+"junban_write_freqsort",
+"junban_write_frequency",
+"put_back",
+"study_order"
+],
+"順 junban": [
+"enable_junban",
+"junban_auto_actions",
+"junban_auto_reorder",
+"junban_chunk_size",
+"junban_frequency_field",
+"junban_off_list",
+"junban_only_markers",
+"junban_phrases",
+"junban_scope",
+"junban_tag",
+"junban_tag_markers",
+"junban_write_freqsort",
+"junban_write_frequency",
+"put_back"
+]
+},
+"modules/full/zh": {
+"anki": [
+"anki_backlog_on_generate",
+"anki_connect_url",
+"anki_connection",
+"anki_decks",
+"anki_miner",
+"anki_sync_auto",
+"anki_sync_delay_min",
+"connect_anki_miner_profile",
+"connect_backlog_cap",
+"connect_card_pace",
+"connect_enabled",
+"connect_open_anki",
+"export_sentence_list",
+"finish_cards",
+"journey_meanings",
+"junban_write_freqsort",
+"known_from_anki",
+"known_road",
+"new_cards_a_day",
+"put_back",
+"setup_anki",
+"setup_cards",
+"setup_known",
+"split_length",
+"swap_in_place",
+"unmined_words"
+],
+"audio": [
+"card_sound_add",
+"connect_sentence_dial",
+"connect_spot_every_episode",
+"connect_zh_word_audio",
+"ensure_audio_example",
+"line_player",
+"swap_in_place"
+],
+"automatic": [
+"anki_auto_generate",
+"anki_sync_auto",
+"auto_max_words",
+"auto_update_enabled",
+"automation",
+"connect_card_pace",
+"connect_enabled",
+"junban_auto_actions",
+"junban_auto_backfill",
+"junban_auto_reorder",
+"level",
+"mine_line",
+"setup_level"
+],
+"backfill": [
+"backfill_furigana",
+"backfill_patterns",
+"backfill_pitch",
+"backfill_sentence",
+"junban_auto_backfill",
+"junban_backfill_cards",
+"junban_backfill_replace",
+"setup_cards"
+],
+"book": [
+"card_sound_add",
+"chars_per_minute",
+"connect_sentence_dial",
+"open_book",
+"split_books_by",
+"split_length"
+],
+"card": [
+"anki_backlog_on_generate",
+"anki_miner",
+"anki_sync_delay_min",
+"backfill_furigana",
+"backfill_pitch",
+"card_sound_add",
+"connect_anki_miner_profile",
+"connect_backlog_cap",
+"connect_card_pace",
+"connect_enabled",
+"connect_every_word",
+"connect_open_anki",
+"connect_prestudied_only",
+"connect_remake",
+"connect_send_grammar",
+"connect_sentence_dial",
+"connect_spot_every_episode",
+"connect_tidy",
+"connect_video_folders",
+"connect_zh_word_audio",
+"enable_junban",
+"finish_cards",
+"junban_auto_backfill",
+"junban_backfill_cards",
+"junban_chunk_size",
+"junban_off_list",
+"junban_order_all",
+"junban_own_tag",
+"junban_scope",
+"junban_tag_markers",
+"keep_watched",
+"known_from_anki",
+"new_cards_a_day",
+"new_cards_from",
+"sentence_sources",
+"setup_cards",
+"setup_mining",
+"study_order",
+"swap_in_place",
+"swap_not_ours",
+"unmined_words"
+],
+"card order": [
+"enable_junban",
+"junban_auto_actions",
+"junban_auto_reorder",
+"junban_chunk_size",
+"junban_frequency_field",
+"junban_off_list",
+"junban_only_markers",
+"junban_scope",
+"junban_tag",
+"junban_tag_markers",
+"junban_write_freqsort",
+"junban_write_frequency",
+"put_back"
+],
+"chinese": [
+"connect_zh_word_audio",
+"journey_pitch",
+"target_language",
+"zh_script"
+],
+"cover": [
+"covers_download",
+"known_score",
+"remove_downloaded_covers",
+"strategy"
+],
+"coverage": [
+"known_score",
+"strategy"
+],
+"deck": [
+"anki_decks",
+"connect_remake",
+"junban_backfill_cards",
+"junban_scope",
+"new_cards_a_day",
+"setup_anki",
+"split_length"
+],
+"episode": [
+"card_sound_add",
+"connect_card_pace",
+"connect_enabled",
+"connect_prestudied_only",
+"connect_sentence_dial",
+"connect_spot_every_episode",
+"count_song_lyrics",
+"hato",
+"journey_source",
+"keep_watched",
+"known_score",
+"library_folders",
+"line_player",
+"minutes_per_file",
+"placing_rules",
+"spoilers"
+],
+"export": [
+"export_frequency_list",
+"export_reading_words",
+"export_sentence_list",
+"sentence_dictionary",
+"settings_file"
+],
+"fill": [
+"backfill_furigana",
+"backfill_patterns",
+"backfill_pitch",
+"backfill_sentence",
+"card_sound_add",
+"junban_auto_backfill",
+"junban_backfill_cards",
+"junban_backfill_replace",
+"setup_cards"
+],
+"fill your cards": [
+"backfill_furigana",
+"backfill_patterns",
+"backfill_pitch",
+"backfill_sentence",
+"junban_auto_backfill",
+"junban_backfill_cards",
+"junban_backfill_replace"
+],
+"flag": [
+"junban_auto_actions",
+"known_from_anki",
+"loop_ignore_flag",
+"loop_swap_flag"
+],
+"folder": [
+"connect_video_folders",
+"library_folders",
+"logs"
+],
+"furigana": [
+"backfill_furigana"
+],
+"hato": [
+"hato",
+"placing_rules"
+],
+"ignore": [
+"ignore_names",
+"loop_ignore_flag",
+"words_to_leave_out"
+],
+"import": [
+"known_road",
+"settings_file",
+"setup_known",
+"strategy"
+],
+"known": [
+"anki_auto_generate",
+"connect_every_word",
+"known_from_anki",
+"known_road",
+"known_score",
+"setup_known",
+"words_to_leave_out"
+],
+"length": [
+"minutes_per_file",
+"sentence_length",
+"split_length"
+],
+"level": [
+"connect_every_word",
+"level",
+"setup_level",
+"strategy"
+],
+"names": [
+"ignore_names",
+"names_zh_terms"
+],
+"order": [
+"automation",
+"enable_junban",
+"finish_cards",
+"fresh_library",
+"junban_auto_actions",
+"junban_auto_backfill",
+"junban_auto_reorder",
+"junban_order_all",
+"junban_scope",
+"junban_tag_markers",
+"new_cards_from",
+"setup_cards",
+"study_order"
+],
+"parsing": [
+"how_parsing_works"
+],
+"per day": [
+"new_cards_a_day"
+],
+"pitch": [
+"backfill_pitch",
+"journey_pitch"
+],
+"sentence": [
+"backfill_furigana",
+"backfill_sentence",
+"card_sound_add",
+"connect_remake",
+"connect_sentence_dial",
+"export_sentence_list",
+"journey_first_meeting",
+"journey_sentence_size",
+"known_score",
+"line_player",
+"loop_swap_flag",
+"sentence_dictionary",
+"sentence_dictionary_source",
+"sentence_length",
+"sentence_sources",
+"sentences_per_word",
+"swap_in_place"
+],
+"song": [
+"count_song_lyrics"
+],
+"spoiler": [
+"spoilers"
+],
+"suspend": [
+"finish_cards",
+"junban_auto_actions",
+"junban_order_all",
+"known_from_anki",
+"loop_ignore_flag"
+],
+"swap": [
+"loop_swap_flag",
+"swap_in_place",
+"swap_not_ours"
+],
+"tag": [
+"finish_cards",
+"junban_auto_actions",
+"junban_off_list",
+"junban_own_tag",
+"junban_tag",
+"junban_tag_markers"
+],
+"telemetry": [
+"telemetry_enabled"
+],
+"text size": [
+"text_size"
+],
+"theme": [
+"journey_theme"
+],
+"update": [
+"auto_update_enabled",
+"update_check_enabled"
+],
+"voice": [
+"connect_sentence_dial"
+],
+"word list": [
+"data_credits",
+"strategy"
+],
+"youtube": [
+"covers_download",
+"enable_youtube_preview",
+"enable_youtube_transcripts",
+"placing_rules",
+"sentence_sources"
+],
+"順": [
+"enable_junban",
+"junban_auto_actions",
+"junban_auto_reorder",
+"junban_chunk_size",
+"junban_frequency_field",
+"junban_off_list",
+"junban_only_markers",
+"junban_scope",
+"junban_tag",
+"junban_tag_markers",
+"junban_write_freqsort",
+"junban_write_frequency",
+"put_back",
+"study_order"
+],
+"順 junban": [
+"enable_junban",
+"junban_auto_actions",
+"junban_auto_reorder",
+"junban_chunk_size",
+"junban_frequency_field",
+"junban_off_list",
+"junban_only_markers",
+"junban_scope",
+"junban_tag",
+"junban_tag_markers",
+"junban_write_freqsort",
+"junban_write_frequency",
+"put_back"
+]
+},
+"queries": [
+"anki",
+"deck",
+"known",
+"level",
+"sentence",
+"length",
+"spoiler",
+"names",
+"song",
+"furigana",
+"pitch",
+"flag",
+"suspend",
+"cover",
+"update",
+"telemetry",
+"folder",
+"audio",
+"card",
+"順",
+"backfill",
+"order",
+"theme",
+"text size",
+"hato",
+"youtube",
+"export",
+"import",
+"per day",
+"card order",
+"fill",
+"voice",
+"episode",
+"book",
+"parsing",
+"chinese",
+"tag",
+"swap",
+"ignore",
+"word list",
+"coverage",
+"automatic",
+"fill your cards",
+"順 junban"
+]
+}

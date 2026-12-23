@@ -51,3 +51,16 @@ def _isolate_library_store(tmp_path, monkeypatch):
     if os.path.isdir(src):
         shutil.copytree(src, str(root / "templates"))
     monkeypatch.setenv("SURASURA_TEST_ROOT", str(root))
+
+
+@pytest.fixture(autouse=True)
+def _own_held_links(tmp_path, monkeypatch):
+    """The links kept through YouTube's hold (`modules/ukai/held.py`, FRICTION-UKAI) are each test's own record, and
+    its timer never outlives the test."""
+    from modules.ukai import held
+    mine = held.Held(path=str(tmp_path / "held.json"))
+    monkeypatch.setattr(held, "_DEFAULT", mine)
+    yield mine
+    with mine._lock:
+        if mine._timer is not None:
+            mine._timer.cancel()

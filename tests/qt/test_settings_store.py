@@ -1,4 +1,4 @@
-"""Settings' store rows and *Set up again* (W3.3 P6; `app/qt/settings_store.py`), and the Connect watermarks a write that
+"""Settings' store rows (W3.3 P6; `app/qt/settings_store.py`), and the Connect watermarks a write that
 turns Connect on asks for (Michi's W-A7, the intent keeper's B2: `resume_connect`).
 
 What a wrong answer would cost: *Soon starts after* or *Mine automatically* written into settings.json (they are the
@@ -21,6 +21,7 @@ pytest.importorskip("PyQt6")
 from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtWidgets import QApplication
 
+from app.qt import settings_catalog as catalog
 from app.qt import settings_controls as sc
 from app.qt import settings_page as sp
 from app.qt import settings_store as store_rows
@@ -180,16 +181,17 @@ def test_a_new_view_repaints_only_a_line_that_moved(qapp):
         _close(page)
 
 
-def test_set_up_again_opens_the_wizard_over_the_window(qapp, monkeypatch):
+def test_walk_it_again_walks_the_page_and_never_opens_the_wizard(qapp, monkeypatch):
+    # S4: *Set up again* (the wizard over the window) is retired — *Walk it again* walks the route on the page; the
+    # first run keeps its own wizard (and Anki Miner's page and *Change folders…* still open it: `first_run.open_again`)
     from app.qt import first_run
     asked = []
     monkeypatch.setattr(first_run, "open_again", lambda shell, **kw: asked.append((shell, kw)) or "wizard")
-    page, rows, shell, _store = make({"soon_line": 25, "mine_line": 20, "arrivals_on": 1})
+    page, rows, _shell, _store = make({"soon_line": 25, "mine_line": 20, "arrivals_on": 1})
     try:
-        assert page.row("set_up_again") is not None and page.row("set_up_again").isVisibleTo(page)
-        rows.again.click()
-        assert asked == [(shell, {})]
-        assert rows.again.toolTip() and rows.again.accessibleName()
+        assert "set_up_again" not in catalog.ROW and not hasattr(rows, "again")
+        page.route.walk_button.click()
+        assert page.walk.chapter == catalog.ROUTE[0] and asked == []
     finally:
         _close(page)
 
@@ -208,20 +210,34 @@ def turned(monkeypatch):
     return calls, done
 
 
-def test_the_automation_row_turned_on_asks_for_connects_watermarks_on_a_worker(qapp, turned):
+def test_an_old_files_automation_off_reads_all_paused_and_its_resume_clears_it_and_asks_for_the_watermarks(
+        qapp, turned):
+    """FRICTION-SETTINGS C7 (2026-12-18): *Run things by themselves* is not shown — *Pause all* is the one switch. An
+    old file's D29 off reads as all five circles paused; resuming at the strip (all, or one) writes the pause and D29
+    back on in one write, and asks for Connect's watermarks on a worker, as the retired row's on did — nothing that
+    came while it was off is mined. A pause with D29 already on writes the pause alone."""
+    from types import SimpleNamespace
+    from app import settings_manager
+    from app.qt import shell
     calls, done = turned
-    data = dict(ALL_ON, logic={"automation": False})
-    page, _rows, _shell, store = make({"soon_line": 25, "mine_line": 20, "arrivals_on": 1}, data=data)
-    try:
-        view = page.rows["automation"]
-        change(view.controls[0], True)
-        assert store.calls[-1][0] == {"logic.automation": True}
+    off = dict(ALL_ON, logic={"automation": False}, paused=["miner"])
+    assert settings_manager.paused(off) == frozenset(settings_manager.PAUSABLE)
+    assert settings_manager.paused(off, "arrivals") is True
+    for resumed_to in (frozenset(), frozenset({"junban"})):
+        written = []
+        fake = SimpleNamespace(paused=settings_manager.paused(off),
+                               settings=SimpleNamespace(get=lambda: off, set=written.append))
+        done.clear()
+        assert shell.Services.set_paused(fake, resumed_to) == frozenset(settings_manager.PAUSABLE) - resumed_to
+        assert written == [{"paused": sorted(resumed_to), "logic.automation": True}]
         assert wait_until(done.is_set)
-        before, after, on_main = calls[0]
-        assert before["logic"]["automation"] is False and after["logic"]["automation"] is True
-        assert before["connect_enabled"] is True and on_main is False
-    finally:
-        _close(page)
+        before, after, on_main = calls[-1]
+        assert before["logic"]["automation"] is False and after["logic"]["automation"] is True and not on_main
+    on = dict(ALL_ON, logic={"automation": True})
+    written, asked = [], len(calls)
+    fake = SimpleNamespace(paused=frozenset(), settings=SimpleNamespace(get=lambda: on, set=written.append))
+    shell.Services.set_paused(fake, frozenset({"miner"}))
+    assert written == [{"paused": ["miner"]}] and len(calls) == asked, "a plain pause moves no watermark"
 
 
 def test_a_write_of_no_connect_key_asks_for_no_watermark(qapp, turned):
@@ -508,7 +524,8 @@ def test_W1_the_toggle_through_the_real_writer_is_one_command_and_its_undo_resto
     try:
         QTest.mouseClick(rows.keep, Qt.MouseButton.LeftButton)
         assert h.until(lambda: lib.store.meta().get("keep_watched") == 1)
-        assert w.idle(5) and [op for _c, op in changes] == ["set_options"]
+        # the writer tells `after_commit` after the command leaves its queue: idle alone can come first (FLAKES.md)
+        assert h.until(lambda: changes) and w.idle(5) and [op for _c, op in changes] == ["set_options"]
         lib.store.undo(changes[0][0])
         assert not lib.store.meta().get("keep_watched")
     finally:
@@ -525,16 +542,19 @@ def _turn_on(rows):
     QTest.keyClick(rows.side, Qt.Key.Key_Space)
 
 
-def test_side_the_row_sits_in_how_mining_runs_and_shows_the_librarys_choice(qapp):
+def test_side_the_row_sits_in_aheads_fold_after_keep_up_to_and_shows_the_librarys_choice(qapp):
     """In Anki & mining (Sonic: reuse what exists, sorted where it belongs) — since SETTINGS-PASS (3.0.22, PROVISIONAL)
     in *How mining runs*, after *When Anki is closed* (which shows are mined from is how mining runs; it stood under
     *New cards a day*); one switch named *Learn two shows at once* (on: Current's first two titles side by side; off:
     Current in order) — its explainer is the row's ?, never a visible line under it; a library without the option
-    reads off."""
+    reads off. (S2: Ahead's fold, after the pace — how mining runs; *Unmined words* went to Flags. FRICTION-SETTINGS:
+    the pace is not shown, so it follows *Keep up to*.)"""
     from app.qt import settings_catalog as catalog
-    anki = [row.id for row in catalog.ROWS if row.section == "anki"]
-    assert anki.index("new_cards_from") == anki.index("connect_open_anki") + 1
-    assert anki.index("mine_line") < anki.index("new_cards_from") < anki.index("unmined_words")
+    ahead = [row.id for row in catalog.ROWS if row.section == "ahead"]
+    assert ahead.index("new_cards_from") == ahead.index("connect_backlog_cap") + 1
+    assert "connect_card_pace" not in ahead
+    assert ahead.index("connect_open_anki") < ahead.index("mine_line") < ahead.index("new_cards_from")   # S10: the fold
+    assert catalog.ROW["new_cards_from"].adv and not catalog.ROW["connect_open_anki"].adv
     assert catalog.ROW["new_cards_from"].label == "Learn two shows at once"
     for options, value in ((dict(LINES, side_by_side=1), True), (dict(LINES), False),
                            (dict(LINES, side_by_side=0), False)):
@@ -613,7 +633,8 @@ def test_side_through_the_real_writer_the_store_weaves_and_its_undo_puts_it_back
     try:
         _turn_on(rows)
         assert h.until(lambda: lib.store.meta().get("side_by_side") == 1)
-        assert w.idle(5) and [op for _c, op in changes] == ["set_options"]
+        # the writer tells `after_commit` after the command leaves its queue: idle alone can come first (FLAKES.md)
+        assert h.until(lambda: changes) and w.idle(5) and [op for _c, op in changes] == ["set_options"]
         lib.store.undo(changes[0][0])
         assert not lib.store.meta().get("side_by_side")
     finally:

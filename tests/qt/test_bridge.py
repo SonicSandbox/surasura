@@ -336,6 +336,133 @@ def test_a_pool_job_starts_only_while_the_window_rests(qapp, monkeypatch):
         window_idle.rest()
 
 
+def test_a_pressed_pool_job_starts_at_once_while_the_window_is_busy(qapp, monkeypatch):
+    """HIER-P1 (every press first): a press's own work (`press.run` → `run_in_worker(pressed=True)`) never waits for
+    the window's rest — it was held up to `CAP_S` like background work. The automatic job beside it still waits."""
+    import time
+    from app.services import window_idle
+    from tests.qt.conftest import wait_until
+    monkeypatch.setattr(window_idle, "CAP_S", 5.0)
+    pressed, automatic = [], []
+    window_idle.busy()
+    try:
+        began = time.monotonic()
+        bridge.run_in_worker(lambda: "automatic", then=automatic.append)
+        bridge.run_in_worker(lambda: "pressed", then=pressed.append, pressed=True)
+        assert wait_until(lambda: pressed == ["pressed"], 3)
+        assert time.monotonic() - began < 1.0 and automatic == []     # (the window still busy)
+        window_idle.rest()
+        assert wait_until(lambda: automatic == ["automatic"], 5)
+    finally:
+        window_idle.rest()
+
+
+def test_a_pressed_job_never_queues_behind_background_jobs_holding_every_slot(qapp):
+    """HIER-P1 (the adversary's M3): skipping the rest's wait frees no slot — with every thread of the pool taken by
+    background work already running (a Stats gather, a cover decode), a press's job used to wait for one of them to
+    end. It now runs at once on a thread of its own, the pool's count back as it was after; an automatic job still
+    queues. Its runnable lives until it ran (a Python QRunnable collected early would crash the pool)."""
+    import gc
+    from PyQt6.QtCore import QThreadPool
+    from tests.qt.conftest import wait_until
+    pool = QThreadPool(qapp)                        # (parented: deleted on the main thread after its test)
+    pool.setMaxThreadCount(2)
+    hold = threading.Event()
+    running, pressed, queued = [], [], []
+    try:
+        for n in range(2):                              # (both slots taken by running background work)
+            bridge.run_in_worker(lambda n=n: running.append(n) or hold.wait(10), pool=pool)
+        assert wait_until(lambda: len(running) == 2, 5)
+        bridge.run_in_worker(lambda: "queued", then=queued.append, pool=pool)
+        gc.collect()
+        bridge.run_in_worker(lambda: "朝ごはん", then=pressed.append, pool=pool, pressed=True)
+        gc.collect()
+        assert wait_until(lambda: pressed == ["朝ごはん"], 3)
+        assert queued == []                             # (an automatic job still waits for a slot)
+    finally:
+        hold.set()
+    assert wait_until(lambda: queued == ["queued"], 5)
+    assert pool.waitForDone(5000) and pool.maxThreadCount() == 2 and pool.activeThreadCount() == 0   # (given back)
+    pool.deleteLater()
+
+
+def test_a_burst_of_presses_on_a_full_pool_is_lent_at_most_two_threads_and_gives_them_back(qapp):
+    """HIER-P1 (the v3 review's M10, as SPEC v4 narrows it): each pressed job that found every thread taken was lent
+    one more, so a burst of presses beside saturating background work grew the pool by one thread a press. At most
+    `BURST_MAX` (2) are lent at once — the rest of the burst waits first in the queue, before any automatic job —
+    and every one is given back as its job ends: the pool's count as it was."""
+    from PyQt6.QtCore import QThreadPool
+    pool = QThreadPool(qapp)                        # (parented: deleted on the main thread after its test)
+    pool.setMaxThreadCount(1)
+    hold, release = threading.Event(), threading.Event()
+    running, pressed, queued, peak = [], [], [], [0]
+
+    def press(n):
+        peak[0] = max(peak[0], pool.activeThreadCount())
+        release.wait(10)
+        return n
+    try:
+        bridge.run_in_worker(lambda: running.append(1) or hold.wait(10), pool=pool)    # (the one slot taken)
+        assert wait_until(lambda: running, 5)
+        bridge.run_in_worker(lambda: "queued", then=queued.append, pool=pool)
+        for n in range(10):
+            bridge.run_in_worker(press, n, then=pressed.append, pool=pool, pressed=True)
+        assert wait_until(lambda: pool.activeThreadCount() == 1 + bridge.BURST_MAX, 3)
+        threading.Event().wait(0.3)
+        assert pool.activeThreadCount() == 1 + bridge.BURST_MAX and pool.maxThreadCount() == 1 + bridge.BURST_MAX
+        release.set()
+        assert wait_until(lambda: sorted(pressed) == list(range(10)), 10)
+        assert queued == [] and peak[0] <= 1 + bridge.BURST_MAX     # (every press before the automatic job)
+    finally:
+        release.set()
+        hold.set()
+    assert wait_until(lambda: queued == ["queued"], 5)
+    assert pool.waitForDone(5000) and pool.maxThreadCount() == 1 and pool not in bridge._lent
+    pool.deleteLater()
+
+
+def test_a_behind_the_scenes_job_waits_behind_what_the_learner_looks_at(qapp):
+    """(TIER-DOOR) `tier=T2` runs after every T1 job waiting for a slot, though it was asked for first; a call that
+    names no tier (an old one) keeps its place with T1. A tier that isn't one stops the test that asks for it."""
+    from PyQt6.QtCore import QThreadPool
+    from app.services import window_idle
+    pool = QThreadPool(qapp)                        # (parented: deleted on the main thread after its test)
+    pool.setMaxThreadCount(1)
+    hold, ran = threading.Event(), []
+    try:
+        bridge.run_in_worker(hold.wait, 10, pool=pool)                                  # (the one slot taken)
+        bridge.run_in_worker(ran.append, "索引", pool=pool, tier=window_idle.T2)
+        bridge.run_in_worker(ran.append, "古い", pool=pool)
+        bridge.run_in_worker(ran.append, "単語", pool=pool, tier=window_idle.T1)
+    finally:
+        hold.set()
+    assert wait_until(lambda: len(ran) == 3, 5)
+    assert ran == ["古い", "単語", "索引"]
+    assert pool.waitForDone(5000)
+    with pytest.raises(window_idle.TierError):
+        bridge.run_in_worker(ran.append, "x", pool=pool, tier="soon")
+    assert [v[0] for v in window_idle.take_violations()] == ["tier 'soon' is not T0 / T1 / T2"]
+    pool.deleteLater()
+
+
+def test_press_run_hands_its_work_to_the_pool_as_a_press(qapp, monkeypatch):
+    """`press.run` (every pressed action's one door: ▶'s look, Generate, Open its folder…) asks the pool as a press;
+    `run_in_worker` alone stays automatic."""
+    from app.qt import press as qpress
+    asked = []
+    real = bridge.run_in_worker
+
+    def spy(fn, *args, **kw):
+        asked.append(kw.get("pressed", False))
+        return real(fn, *args, **kw)
+    monkeypatch.setattr(bridge, "run_in_worker", spy)
+    done = []
+    assert qpress.run(None, ("hier-p1", "a press"), lambda: "ok", then=done.append) is not None
+    from tests.qt.conftest import wait_until
+    assert wait_until(lambda: done == ["ok"], 5)
+    assert asked == [True]
+
+
 # --- Mado-SP: the Qt enums a worker uses, made on the GUI thread before the pool's first job ------------------------- #
 # PyQt6 makes a class's enums at their first look-up, and two threads looking at once can each make their own (the
 # loser's `QImage.Format` is then "unexpected type 'Format'"): a two-thread probe in fresh processes failed 7 of 150

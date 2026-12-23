@@ -25,6 +25,7 @@ from PyQt6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton, QVBoxL
 
 from app import theme
 from app.qt import freeze, motion, shell
+from tests.flake_lints import ROOT, _parse, _text
 
 JA = "今日は新しいエピソードを見た"
 
@@ -203,11 +204,16 @@ NOT_A_LOOK = {
 }
 
 
+def _rel(path):
+    """`path` from the top, with "/": flake_lints' key, so each file is read and parsed once a run (TOOLS-1205)."""
+    return os.path.relpath(path, ROOT).replace(os.sep, "/")
+
+
 def _frame_paced_timers(path):
     """(timer name or None, line) for each timer started with a literal interval of 1-99 ms in `path`."""
     import ast
     out = []
-    for node in ast.walk(ast.parse(open(path, encoding="utf-8").read())):
+    for node in ast.walk(_parse(ROOT, _rel(path))):
         if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                 and node.func.attr in ("setInterval", "start", "singleShot") and node.args):
             continue
@@ -231,7 +237,7 @@ def test_no_other_animation_engine_and_no_motion_literals_under_app_qt():
     assert any(p.endswith(os.path.join("qt", "drag.py")) for p in paths)
     for path in paths:
         name = os.path.basename(path)
-        text = open(path, encoding="utf-8").read()
+        text = _text(ROOT, _rel(path))
         code = re.sub(r'"""[\s\S]*?"""', "", text)           # docstrings may name what's banned
         code = re.sub(r"#.*", "", code)
         assert not banned.search(code), name
@@ -832,6 +838,7 @@ class _PaintCount(QObject):
 def test_each_lifted_frame_repaints_nothing_not_the_window_nor_what_is_under_it(clock, stage, lifted, monkeypatch):
     # S19: a frame moves and fades the lift window alone (the compositor blends it), so no paint of the window, of a
     # widget under the overlay, or of the lift's own paint and flush
+    from tests.qt.conftest import wait_until
     sibling = QWidget(stage)
     sibling.setGeometry(180, 100, 360, 180)            # under the card that opens over it
     sibling.show()
@@ -840,7 +847,7 @@ def test_each_lifted_frame_repaints_nothing_not_the_window_nor_what_is_under_it(
     opening = card.open()
     lift = opening.lift
     assert lift is not None
-    QTest.qWait(60)                                    # the show's own expose pass is over: count from here
+    QTest.qWait(60)        # a settle, kept: the show's own expose pass is over, count from here (no state says so)
     calls = []
 
     def counted(name, real):
@@ -854,13 +861,12 @@ def test_each_lifted_frame_repaints_nothing_not_the_window_nor_what_is_under_it(
     win_paints, sib_paints = _PaintCount(stage), _PaintCount(sibling)
     try:
         clock.advance(150)
-        QTest.qWait(60)                                # any posted paint is delivered
+        QTest.qWait(60)        # a window, kept on purpose: any posted paint is delivered; none may come
         assert 0.0 < lift.opacity() < 1.0              # mid-motion: the frames really ran
         assert win_paints.count == 0 and sib_paints.count == 0
         assert calls == []
         sibling.update()                               # contrast: the counter does see a real repaint
-        QTest.qWait(60)
-        assert sib_paints.count > 0
+        assert wait_until(lambda: sib_paints.count > 0, 5)                    # (waited for: tests/FLAKES.md)
     finally:
         win_paints.stop()
         sib_paints.stop()
@@ -1171,7 +1177,7 @@ def test_a_lift_is_painted_and_flushed_while_hidden_so_its_show_is_only_a_show(c
     o1 = card1.open()
     assert wait_until(lambda: o1._pieces is None, 2)
     lift = o1.lift
-    QTest.qWait(60)                                              # the show's expose, and anything it would ask for
+    QTest.qWait(60)        # a window, kept on purpose: the show's expose, and anything it would ask for; nothing more
     assert lift.isVisible() and calls == [("paint", False), ("paint", False), ("flush", False)]   # under, over
     lift.exposeEvent(QExposeEvent(QRegion(QRect(QPoint(), lift.size()))))   # exposed again, nothing changed
     assert calls == [("paint", False), ("paint", False), ("flush", False)]
@@ -1188,7 +1194,7 @@ def test_a_lift_is_painted_and_flushed_while_hidden_so_its_show_is_only_a_show(c
     o2 = card2.open()                                            # the kept lift shown again, at another size
     assert wait_until(lambda: o2._pieces is None, 2)
     assert o2.lift is lift and lift.isVisible()
-    QTest.qWait(60)
+    QTest.qWait(60)        # a window, kept on purpose: the show's expose, and nothing more
     assert calls == [("paint", False), ("paint", False), ("flush", False)]
     assert lift.store.size() == lift.size() == o2._size          # its store painted at the new size
 
@@ -1201,7 +1207,7 @@ def test_a_hidden_lift_paints_and_flushes_nothing(clock, stage, lifted, monkeypa
     # (the contrast).
     card = Card(stage, "up")
     lift = card.open().lift
-    QTest.qWait(60)                                              # the show's expose, past
+    QTest.qWait(60)        # a settle, kept: the show's expose, past, before the spies go in (no state says so)
     calls = []
     for name in ("paint", "flush"):
         real = getattr(motion._Lift, name)
@@ -1212,8 +1218,8 @@ def test_a_hidden_lift_paints_and_flushes_nothing(clock, stage, lifted, monkeypa
     assert calls == [("paint", True), ("flush", True)]
     clock.advance(400)                                           # the opening ends; its lift is given back, hidden
     assert wait_until(lambda: not lift.isVisible(), 2)
-    QTest.qWait(60)                                              # the hide's own expose
-    assert lift.opening is None and not lift.isExposed()
+    assert wait_until(lambda: not lift.isExposed(), 5)          # the hide's own expose (waited for: FLAKES.md)
+    assert lift.opening is None
     lift.exposeEvent(QExposeEvent(QRegion()))                    # and one more while hidden
     assert [c for c in calls if not c[1]] == []                  # nothing painted or flushed while hidden
 

@@ -128,7 +128,7 @@ def test_the_reading_verbs_open_every_store_read_only(generated, monkeypatch, ve
     assert spawned == [], "the store's helper was started"
 
 
-def test_a_schema_mismatch_is_refused_before_any_store_is_opened(generated, monkeypatch):
+def test_a_newer_schema_is_refused_before_any_store_is_opened(generated, monkeypatch):
     conn = sqlite3.connect(token_index.store_path_for("ja"))
     conn.execute(f"PRAGMA user_version={token_index.SCHEMA_VERSION + 1}")
     conn.close()
@@ -187,6 +187,37 @@ def test_known_reads_the_file_itself_when_the_cache_is_behind(generated):
     os.utime(path, (time.time() + 5, time.time() + 5))       # changed since the cache: it no longer matches
     code, lines = h.run_cli("known")
     assert code == 0 and h.answer(lines)["source"] == "computed" and h.answer(lines)["count"] > 1000
+
+
+def test_known_never_answers_from_an_older_stores_cache(generated):
+    # An older store passes the start check now (the writer builds it again): its known words were read by another
+    # schema's rules, so `known` reads it as not built — as the window's reader does (token_index.open_reader) — and
+    # reads KnownWord.json itself, leaving the store as it was.
+    path = token_index.store_path_for("ja")
+    conn = sqlite3.connect(path)
+    conn.execute(f"PRAGMA user_version={token_index.SCHEMA_VERSION - 1}")
+    conn.close()
+    before = _snapshot()
+    code, lines = h.run_cli("known")
+    assert code == 0 and h.answer(lines)["source"] == "computed" and h.answer(lines)["count"] > 1000
+    assert _snapshot() == before
+
+
+def test_an_older_store_is_built_again_by_the_next_generate(generated):
+    # What the start check leaves an older store to: the writer, here the command line's own Generate, builds it again
+    # at this schema and the run goes on (before, every verb was refused until the window opened that language).
+    path = token_index.store_path_for("ja")
+    conn = sqlite3.connect(path)
+    conn.execute(f"PRAGMA user_version={token_index.SCHEMA_VERSION - 1}")
+    conn.close()
+    code, lines = h.run_cli("generate")
+    assert code == 0 and h.answer(lines)["ran"] is True, lines
+    conn = sqlite3.connect(path)
+    try:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == token_index.SCHEMA_VERSION
+        assert conn.execute("SELECT COUNT(*) FROM files").fetchone()[0] > 0
+    finally:
+        conn.close()
 
 
 def test_known_with_an_unreadable_file_is_bad_data_and_leaves_it_untouched(generated):

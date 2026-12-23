@@ -38,9 +38,11 @@ if __name__ == "__main__":
     sys.exit(_one.main())
 
 from PyQt6 import sip
-from PyQt6.QtCore import QEvent, QObject, QPointF, QRect, QSize, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import (QFontMetrics, QFontMetricsF, QGuiApplication, QIcon, QKeySequence,
-                         QLinearGradient, QPainter, QShortcut)
+from PyQt6.QtCore import (QChildEvent, QDynamicPropertyChangeEvent, QEvent, QObject, QPointF, QRect, QSize, Qt, QTimer,
+                          QTimerEvent, pyqtSignal)
+from PyQt6.QtGui import (QFontMetrics, QFontMetricsF, QGuiApplication, QHideEvent, QHoverEvent, QIcon,
+                         QInputMethodQueryEvent, QKeySequence, QLinearGradient, QMoveEvent, QPainter, QPaintEvent,
+                         QResizeEvent, QShortcut, QShowEvent)
 from PyQt6.QtWidgets import (QApplication, QButtonGroup, QDialog, QHBoxLayout, QLabel, QMainWindow, QPushButton,
                              QSizePolicy, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
@@ -63,7 +65,7 @@ from app.services import standing as standing_service
 from app.services import window_idle
 from app.qt import covers as qcovers                      # --- W3.2 Q6: the titles' own pictures
 
-TABS = ("current", "finished", "needs", "settings")
+TABS = ("current", "finished", "stats", "needs", "settings")
 STATE_FILE = "window_state.json"
 STATE_VERSION = 1
 DEFAULT_SIZE = (1280, 800)
@@ -164,6 +166,7 @@ class Services:
         self.replan_heard = []                  # finish-pending: told each line the host says (its worker) — the
         #                                         window's drag controller's: a press waiting for its re-order ends
         #                                         with some
+        self.coverage_heard = []                # COVERAGE-SENT: told (language, words %, sentences %) by `_coverage_moved`
         self.words_heard = []                   # BRIDGE-2: told (language) each time a word list's write lands (any
         #                                         thread: `_words_marked`) — Settings' level numbers read again
         self.language = self.settings.get().get("target_language") or "ja"
@@ -176,6 +179,7 @@ class Services:
         self.restarted = False            # alpha 4 M6: this start is *Restart now*'s (`RESTARTED`): Anki isn't opened
         self._look_after_setup = False    # B-10: the start's look held while the setup wizard is up (AD-8)
         self._look_after_pause = False    # Kantan-G: the start's look held while Anki's circle is paused (its resume)
+        self._look_after_reread = False   # FIRST-START: the start's look held while every file is read again
         self._sync_owed = False           # the start's forced known-words sync, owed to the start's look (IK-2)
         self._session_lock = threading.Lock()
         self._session_running = False     # a session look under way (one at a time)
@@ -205,6 +209,44 @@ class Services:
         chips = getattr(library, "chips", None)
         if chips is not None and getattr(chips, "language", None) == language:
             chips.known_moved()
+        self._rebank_stats(language)
+
+    _bank_lock = threading.Lock()
+    _bank_running = False
+    _bank_again = False
+    _bank_language = None
+
+    def _rebank_stats(self, language):
+        """STATS-ADAPT round 3: the Stats tab's bank read again after a Generate or a sync (`stats.rebank`: only once
+        the learner has opened Stats), on its own thread — one at a time; asked again meanwhile, it reads once more
+        after. Never on the window's thread, never at a quit."""
+        if self.closing.is_set():
+            return
+        with self._bank_lock:
+            self._bank_language = language                # asked again meanwhile: the newest language is read
+            if self._bank_running:
+                self._bank_again = True
+                return
+            self._bank_running = True
+
+        def run():
+            from app.services import stats
+            while True:
+                with self._bank_lock:
+                    language = self._bank_language
+                try:
+                    if not self.closing.is_set():
+                        stats.rebank(language, self.settings.get(),
+                                     stats.live_numbers(getattr(self, "writer", None), language))
+                except Exception as e:
+                    applog.log("shell", f"the Stats bank after a Generate or a sync: {e!r}")
+                with self._bank_lock:
+                    if not self._bank_again:
+                        self._bank_running = False
+                        return
+                    self._bank_again = False
+
+        threading.Thread(target=run, name="stats-bank", daemon=True).start()
 
     def has_duties(self):
         return None not in (self.controller, self.updates, self.automation, self.chores)
@@ -225,8 +267,11 @@ class Services:
             chores = self.chores
             self.automation = automation_module.Automation(self.registry, self.controller, self.settings,
                                                            self.language, index=lambda: chores.index(force=True))
-            chores.on_indexed(lambda _language: self.automation.recheck())     # IK-10: asked again after the indexer
+            # IK-10: asked again after the indexer — and the known words counted again: it worked out the figure's
+            # sentence words (KNOWN-COUNT)
+            chores.on_indexed(lambda _language: self.automation.known_changed())
             chores.on_indexed(self._known_moved)                                 # CARD-LEFT: the ✓'s known words
+            self.controller.on_end(chores.after_generate)       # YARDSTICK: the grammar step after a Japanese list
         if self.replan is None:
             from app.services import replan_host as replan_module
             self.replan = replan_module.Replan(self.registry, self.controller, self.settings, self.language,
@@ -276,6 +321,27 @@ class Services:
             self._known_moved(self.language)    # (its own step, after the numbers': never in their way)
         except Exception as e:
             applog.log("shell", f"the card chip after a Generate: {e!r}")
+        try:                              # COVERAGE-SENT: a Generate that moved a word target over saved its sentence %
+            self._coverage_moved(_run, outcome)
+        except Exception as e:
+            applog.log("shell", f"the moved Coverage % after a Generate: {e!r}")
+
+    def _coverage_moved(self, run, outcome):
+        """(A Generate's thread.) COVERAGE-SENT: the run that moved a learner's word target over saved the sentence %
+        in settings.json itself (`analyzer.save_coverage_move`) — read again here, since every later Generate's args are
+        built from the settings in memory, and `coverage_heard` told once the file says so (the window's one-time note).
+        Only after a finished run of a language on Coverage % whose move is still open in memory: else nothing is read."""
+        from app import settings_manager
+        language = getattr(run, "language", None)
+        held = self.settings.get()
+        if (outcome != "current" or language is None or settings_manager.picks(held, language) != "coverage"
+                or not settings_manager.coverage_move_open(held, language)):
+            return
+        moved = self.settings.reload().get("coverage_moved")
+        found = moved.get(language) if isinstance(moved, dict) else None
+        if isinstance(found, (list, tuple)) and len(found) == 2:
+            for heard in list(self.coverage_heard):
+                heard(language, found[0], found[1])
 
     @staticmethod
     def _wake_connect():
@@ -467,12 +533,43 @@ class Services:
         """(Under the quit's lock.) The start's look — or, Anki's circle paused (Kantan-G, Sonic 2026-11-19: a pause
         stops all a circle runs by itself), none: no Anki opened, no AnkiWeb sync; it waits for the first focus look
         after the circle's resume (`_focus_look`). Connect is still kicked as the look's end would (Haya-CL): its own
-        Anki steps read the pause."""
+        Anki steps read the pause. While an update reads every file again (FIRST-START), the look, its sync and Connect's
+        kick are held whole and run at the re-read's end (`reread_changed`)."""
+        from app.services import gentle as gentle_module
+        if gentle_module.rereading() is not None:     # FIRST-START: the look, its sync and Connect's kick after the
+            self._look_after_reread = True            # whole re-read (`reread_changed`)
+            return
         if phase_service.ANKI in self.paused:
             self._look_after_pause = True
             threading.Thread(target=self._kick_connect, name="connect-kick", daemon=True).start()
             return
         self._opening_look(session)
+
+    def reread_changed(self, stage):
+        """(The scheduler's watcher; FIRST-START.) The whole re-read ended (`stage` None): the start's look it held —
+        Anki's look and sync, Connect's kick (B-10's and Kantan-G's way, on the settings as they are now) — then
+        everything a return to the window asks. Returns at once."""
+        if stage is not None:
+            return
+
+        def go():
+            with self._quit_lock:
+                held, self._look_after_reread = self._look_after_reread, False
+                if not held or not self.started or self.closing.is_set():
+                    held = False
+                if held and self.setup_open.is_set():
+                    self._look_after_setup = True     # the wizard up: its close runs the look (B-10, `setup_ended`)
+                    held = False
+                session = self._session_settings() if held else None
+                if session is not None:
+                    self._opening_look_unless_paused(session)
+                    held = False
+            if held and self._sync_owed:              # Connect switched off meanwhile: no look, the owed sync goes
+                self._sync_owed = False
+                self.automation.session_began(True)
+            if self.started and not self.closing.is_set():
+                self.activated()
+        threading.Thread(target=go, name="reread-ended", daemon=True).start()
 
     def _kick_connect(self):
         try:
@@ -807,9 +904,12 @@ class Services:
             self.closing.wait(0.1)
 
     def level(self):
-        """(A worker.) The level chip's (band, automatic, its list's words) (`automation.level`, Kantan-B1)."""
+        """(A worker.) The level chip's (band, automatic, its list's words) (`automation.level`, Kantan-B1), then what
+        picks the words and its number (`automation.choice`, WL-4: the language's own choice)."""
         from app.services import automation as automation_module
-        return automation_module.level(settings_service.thaw(self.settings.get()), self.language, words=True)
+        settings = settings_service.thaw(self.settings.get())
+        return (tuple(automation_module.level(settings, self.language, words=True))
+                + automation_module.choice(settings, self.language))
 
     def _close_duties(self):
         """The duties' close but the store's trigger (`_close_store`): their timers and workers, Koe, Connect's
@@ -913,8 +1013,14 @@ class Services:
         once `resumed` runs. -> the circles resumed by this call."""
         circles = frozenset(circles)
         before, self.paused = self.paused, circles
-        if circles != before:
-            self.settings.set({"paused": sorted(circles)})
+        if circles != before:          # (C7: an old file's D29 off read as all five paused — a resume clears it too,
+            from app import settings_manager    # and Connect's watermarks move as the retired row's on did: nothing
+            now = self.settings.get()           # that came while it was off is mined, `resume.turned_on`)
+            changes = settings_manager.pause_writes(now, circles)
+            if "logic.automation" in changes:
+                from app.qt import settings_store
+                settings_store.resume_connect(now, changes)
+            self.settings.set(changes)
         return before - circles
 
     def resumed(self, circles):
@@ -1057,14 +1163,15 @@ class Services:
                 applog.log("shell", f"the numbers at quit: {e}")
         return done
 
-    def shutdown(self, timeout=2.0, release=None):
+    def shutdown(self, timeout=2.0, release=None, install=True):
         """At quit, after the window is gone: nothing new starts and an update under way is cancelled first (nothing it
         held starts), the duties closed on a thread of their own (Koe's stop may wait; at most `QUIT_CLOSE_WAIT`),
         the library's reader stopped, jobs told (their `on_quit`: an Anki write finishes its batch within what is left
         of `QUIT_FINISH_WAIT` — E20, IK-22), pending settings written. Then `release()` — the single-instance claim: a
         new start opens its window from now on — and only then the store's close trigger, as the Tk `on_closing` runs
         it (seconds at 100k items), for at most `QUIT_STORE_WAIT`: no hung chore keeps a windowless process holding
-        the claim."""
+        the claim. Last, `install`, a 🔥 preview staged meanwhile goes in (`UpdateService.install_on_close`,
+        BETA-AUTO) — never when the window restarts itself (the swap would wait on the new start)."""
         self._stop_starting()
         began = time.monotonic()
         closer = threading.Thread(target=self._close_duties, name="duties-close", daemon=True)
@@ -1102,6 +1209,14 @@ class Services:
             if store.is_alive():
                 applog.log("shell", f"the store's close still runs after {QUIT_STORE_WAIT} s: quitting without it "
                                     f"(the store stays the truth; its copy is written at the next trigger)")
+        if install and self.updates is not None:          # BETA-AUTO: a 🔥 preview staged meanwhile goes in now
+            try:                                          # (anything short of it waits for the next close)
+                self.updates.install_on_close()
+            except Exception as e:
+                applog.log("shell", f"the 🔥 install at quit: {e}")
+        if install:                                       # CLOSED-1: never on a restart (the new window reads them);
+            from app.services import chores               # a window closed before its duties began hands over too
+            chores.hand_over(self.settings, getattr(self.chores, "left", ()))
 
 
 def _junban_here():
@@ -1179,6 +1294,15 @@ def fit_on_screens(rect, screens, default=DEFAULT_SIZE):
 
 
 # --- small parts ---------------------------------------------------------------------------------------------------- #
+def preview_number(version=None):
+    """A preview's own number, after its red gem in the header (`3.0.29.1` -> "1": `<published>.<n>`, BETA-CHANNEL),
+    else "" (a release, a beta, a source checkout's odd version)."""
+    if version is None:
+        from app import __version__ as version
+    parts = str(version).split(".")
+    return parts[3] if len(parts) == 4 and all(p.isdigit() for p in parts) else ""
+
+
 class Wordmark(QWidget):
     """*Surasura*, the second half in the iris (painted: a stylesheet has no gradient text)."""
 
@@ -1493,17 +1617,30 @@ def _import_settings():
         settings_page._warmed()
 
 
+def _choice_keys():
+    """The keys `automation.choice` reads (WL-4): a write of one reads the chip and the menu again."""
+    from app.services.automation import CHOICE_KEYS
+    return CHOICE_KEYS
+
+
 def settings_attaches():
     """The packages that fill Settings' slots, each with the rows whose slots it fills (`SettingsPage.attach_later`:
     run just before the first row of those rows' sections is built) -> [(attach, rows)], in this order: Connect's three
-    rows, the placing rules, the store's lines and *Set up again*, *Library folders* (SRC W1b), *Your settings* (a6),
+    rows, the placing rules, the store's lines, *Library folders* (SRC W1b), *Your settings* (a6),
     the AI voice's beta row (Iro-AA, when its module is here). A test runs each on a page and holds it to its rows."""
     from app.qt import settings_connect, settings_io, settings_rules, settings_sources, settings_store
+    from app.qt import settings_ch_cards, settings_ch_flags, settings_ch_sentences, settings_ch_shelf, settings_ch_words, settings_word_list
     attaches = [(settings_connect.attach, ("connect_enabled", "anki_miner", "new_cards_a_day")),
                 (settings_rules.attach, (settings_rules.ROW_ID,)),
-                (settings_store.attach, settings_store.LINES + ("keep_watched", "new_cards_from", "set_up_again")),
+                (settings_store.attach, settings_store.LINES + ("keep_watched", "new_cards_from")),
                 (settings_sources.attach, (settings_sources.ROW_ID, settings_sources.FRESH_ID)),
-                (settings_io.attach, (settings_io.ROW_ID,))]
+                (settings_io.attach, (settings_io.ROW_ID,)),
+                (settings_word_list.attach, (settings_word_list.ROW_ID,)),      # WL-4: *Your word list*
+                (settings_ch_shelf.attach, settings_ch_shelf.ROWS),             # S11: Your shelf's chapters
+                (settings_ch_words.attach, settings_ch_words.ROWS),             # S5: *Your words*' chapters
+                (settings_ch_sentences.attach, settings_ch_sentences.ROWS),     # S7: *Your sentences*' chapters
+                (settings_ch_cards.attach, (settings_ch_cards.PICTURE,)),   # S8 + 66 a (*front*: under the card)
+                (settings_ch_flags.attach, (settings_ch_flags.PICTURE, settings_ch_flags.SWAP_ROW))]   # S10: Ahead, Flags
     try:
         from modules.irodori import qt_settings
         attaches.append((qt_settings.attach, (qt_settings.ROW_ID,)))
@@ -1516,13 +1653,20 @@ class AppFilter(QObject):
     """The app's one event filter (a9.1): the tooltip bubble's (`tooltip.Tooltips`), then Esc and Back's
     (`EscapeRouter`) — the order they ran in as two filters (the one installed last runs first). Every event in the
     app passes an app-wide filter, each pass a call into Python: two were ~25 % of a Settings switch and of opening
-    the Settings tab (250 %). An event neither reads goes on at once."""
+    the Settings tab (250 %). An event neither reads goes on at once — most without being asked their type
+    (PERF-FIX): `event.type()` makes a Python enum (~0.5 µs), and 13–16k events pass a tab switch. An event whose
+    class carries no type either reads goes on (`_QUIET`), and so does a plain event or a hide (Leave, Hide,
+    WindowDeactivate, a deferred delete) while no bubble waits or shows: only the bubble reads those, and only then
+    (`_IDLE`)."""
 
     def __init__(self, tooltips, router, parent=None):
         super().__init__(parent)
         self.tooltips, self.router = tooltips, router
 
     def eventFilter(self, obj, event):
+        kind = type(event)
+        if kind in _QUIET or (kind in _IDLE and self.tooltips._target is None):
+            return False
         if event.type() not in _FILTERED:
             return False
         try:
@@ -1534,6 +1678,13 @@ class AppFilter(QObject):
 
 
 _FILTERED = tooltip.Tooltips.TYPES | EscapeRouter.TYPES
+# PERF-FIX: the event classes whose every type is one neither filter reads (a move, a paint, a resize, a show, a
+# child's add or polish, a timer, a property, an input-method ask, a hover) — 9,720 of 19,766 events over five tab
+# switches and a Settings search — and the two whose filtered types (Leave, Hide, WindowDeactivate, DeferredDelete)
+# only the bubble reads, and only while it waits or shows (another 9,962). A class not named here is asked its type.
+_QUIET = frozenset({QMoveEvent, QPaintEvent, QResizeEvent, QShowEvent, QChildEvent, QTimerEvent,
+                    QDynamicPropertyChangeEvent, QInputMethodQueryEvent, QHoverEvent})
+_IDLE = frozenset({QEvent, QHideEvent})
 
 
 class Central(QWidget):
@@ -1602,6 +1753,7 @@ class _Duties:
         self.update_state = self.generate_state = self.auto_state = None
         self.notice = self.junban_said = self.updated_said = None      # the lines toasted once (IK-23)
         self.payoff_said = None             # the review loop's last *From your phone* toasted (its sync, once)
+        self.withdrawn_said = None          # the rows-follow-their-card pass toasted (once)
         self.update_unseen = ()             # the update's failures not looked at yet (the bar's line: HR-23)
         self.update_applies = False         # W31A-1: the update chip has something to say (it then holds the slot)
         self.paints = {}                    # control -> how many times it was repainted (S19)
@@ -1700,6 +1852,11 @@ class ShellWindow(QMainWindow):
         self.bridge.jobs_changed.connect(self._jobs_changed)
         self.bridge.jobs_changed.connect(self.phase.set_jobs)
         self.bridge.jobs_changed.connect(self.hints.jobs)    # HC-3: the first card wait, the first background Generate
+        coverage_heard = getattr(services, "coverage_heard", None)      # COVERAGE-SENT: the move's one-time note
+        if coverage_heard is not None:
+            self._coverage_relay = bridge.Relay(self)
+            self._coverage_relay.said.connect(lambda value: self.hints.coverage_moved(*value))
+            coverage_heard.append(lambda *value: self._coverage_relay.call(value))
         self.phase.on_states = self.hints.strip              # ... and the first amber circle
         self.phase.set_jobs(services.registry.snapshot())
         self._library_needs = 0
@@ -1753,9 +1910,11 @@ class ShellWindow(QMainWindow):
         motion.clock().mode.set_setting(settings.get("app_motion"))
         motion.install_mode_filter(QApplication.instance())
         self.bridge.settings_written.connect(self._settings_written)
+        self.piyo_phone = None                        # Piyo on the phone (`start_phone`), once the window has painted
         self.toasts = toast.ToastHost(central)
         self.toasts.why_asked = self._why_asked           # help cards: a toast's *Why?* opens its card, the cause on top
         self.star_ask = star_ask.StarAsk(self)            # Surasura's star ask (once, when your own cards first land)
+        self._reread_wire()                               # FIRST-START: the getting-ready slab while every file is read
 
         # app-wide behaviour
         app = QApplication.instance()
@@ -1787,6 +1946,14 @@ class ShellWindow(QMainWindow):
             lst.words_keep.connect(lambda row, ep, rect: self.words.keep(word_peek.PeekHost.scope(row, ep), _at(rect)))
             lst.words_left.connect(self.words.left)
             lst.delegate.growth = self._growth_of                # Kura-GS: Up next's % hover, its growth line
+        try:                                                     # COMPREHENSION-1: the score each row paints
+            self.score_changed(services.settings.get().get("known_score"))
+        except Exception as e:                                   # (a settings read that fails: the words, as before)
+            applog.log("window", f"Known sentences: the setting couldn't be read: {e!r}")
+        try:                                                     # SPOILER-SAFE (B2): the dashed ✓ on the stones
+            self.spoilers_changed(services.settings.get())
+        except Exception as e:                                   # (a settings read that fails: none, as at Allowed)
+            applog.log("window", f"Spoilers: the setting couldn't be read: {e!r}")
         # --- W3.1a: the drag, the moves, Done and Undo (`drag.py`), given a writer beside the library ---------------- #
         self.moves = None
         if services.library is not None and services.writer is not None:
@@ -1823,6 +1990,21 @@ class ShellWindow(QMainWindow):
             self.dock.sheet_requested.connect(self.goal_sheet.toggle)
             self.register_overlay(self.goal_sheet)
         # --- end W3.2 Q2
+        # --- WL-5: *Best to mine next* — its link at the right end of Current's heading, shown only while *Word list*
+        # is chosen (`_show_level`), and its sheet; the figures from `services/density.py` on its own worker
+        self.best_next, self.best_link, self._best = None, None, None
+        current = self.page_widgets.get("current")
+        if self.moves is not None and hasattr(current, "head_row"):
+            from app.qt import best_next, bridge as qbridge
+            self.best_link = best_next.Link(current)
+            self.best_link.setVisible(False)
+            current.head_row.addWidget(self.best_link)
+            self.best_next = best_next.BestSheet(self, current, self.best_link)
+            self.best_link.clicked.connect(lambda _c=False: self.best_next.toggle())
+            self.register_overlay(self.best_next)
+            self._best_relay = qbridge.Relay(self.best_next)
+            self._best_relay.said.connect(self.best_next.set_ranked)
+        # --- end WL-5
         # --- W3.2 Q4: Finished's actions (`finished.py`): Put back, ⋯, *What if I added it back?*, the importer and
         # Explorer's files on the Finished tab — given a writer, as the moves are
         self.finished = None
@@ -1842,6 +2024,7 @@ class ShellWindow(QMainWindow):
         self.looks = None
         self.sources = ()                                 # the last look's sources ({id, path, on, items, reachable})
         self.sources_listed = False                       # ... once a listing of this library landed (none is news)
+        self.looks_failed = False                         # ... the last look ended with none (`folders_looked`)
         self._arrivals_view = None
         self._sources_relay = bridge.Relay(self)
         self._sources_relay.said.connect(self._sources_looked)
@@ -1921,7 +2104,24 @@ class ShellWindow(QMainWindow):
         names.setSpacing(0)
         names.setContentsMargins(0, 0, 0, 0)
         self.wordmark = Wordmark(header)
-        names.addWidget(self.wordmark)
+        # --- BETA-CHANNEL (Sonic 2026-12-18, OPEN 62 d; CARD-BUILD 12-19, CARD-PICK 3 A): a preview's red gem and its
+        # number on the name's line (*Surasura ◆ .N*, N its number past the release it builds on), so nothing else
+        # moves; no widget at all in any other build
+        self.preview_gem = None
+        number = preview_number()
+        if number:
+            from app import __version__
+            line = QHBoxLayout()
+            line.setContentsMargins(0, 0, 0, 0)
+            line.setSpacing(round(8 * theme.text_factor(style.current()[1])))
+            line.addWidget(self.wordmark)
+            self.preview_gem = frame.PreviewGem(number, __version__, header)
+            line.addWidget(self.preview_gem, 0, Qt.AlignmentFlag.AlignVCenter)
+            line.addStretch(1)
+            names.addLayout(line)
+        else:
+            names.addWidget(self.wordmark)
+        # --- end BETA-CHANNEL
         self.subline = SubLine(header)
         self.subline.setObjectName("wordsub")
         self.subline.setText(strings.LANGUAGE_NAMES.get(self.language, ""))
@@ -1995,6 +2195,8 @@ class ShellWindow(QMainWindow):
     def _page(self, name):
         if name == "settings":
             return self._settings_holder()
+        if name == "stats":
+            return self._stats_holder()
         if self.services.library is None or name not in screens.PAGES:
             return self._waiting_page(name)
         return screens.make_page(name, language=self.language)
@@ -2009,9 +2211,32 @@ class ShellWindow(QMainWindow):
         self.settings_page = None
         return page
 
+    # --- the Stats tab (the user's mock, 2026-12-17): mounted the first time its tab shows, as Settings ------------- #
+    def _stats_holder(self):
+        page = QWidget()
+        page.setObjectName("page-stats")
+        box = QVBoxLayout(page)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
+        self.stats_page = None
+        return page
+
+    def mount_stats(self):
+        """The Stats page in its tab (once), following the window's language from then on (`_show_switched` asks each
+        page's `set_language`: the holder hands it on). -> the page."""
+        if self.stats_page is not None:
+            return self.stats_page
+        from app.qt import stats_page
+        holder = self.page_widgets["stats"]
+        page = stats_page.StatsPage(self, self.language, parent=holder)
+        holder.layout().insertWidget(0, page, 1)          # above the bottom edge every page carries
+        holder.set_language = page.set_language
+        self.stats_page = page
+        return page
+
     def mount_settings(self):
         """The Settings page in its tab (once): the page, then the rows other packages fill — Connect's three, the
-        placing rules, the store's two lines and *Set up again* (`settings_store`), … (`settings_attaches`) — each
+        placing rules, the store's two lines (`settings_store`), … (`settings_attaches`) — each
         attached just before the first row of its sections is built (`attach_later`). -> the page."""
         if self.settings_page is not None:
             return self.settings_page
@@ -2081,6 +2306,7 @@ class ShellWindow(QMainWindow):
             if view.goal is not None:
                 sheet.set_goal(view.goal)
             sheet.view_shown(view)                  # --- end W3.2 Q2
+        self._best_ask(view)                        # --- WL-5: its figures, only while its link shows
         if moved:                                   # a view that changed no list paints nothing ahead
             self._warm_hidden_pages()
         star = getattr(self, "star_ask", None)      # Surasura's star ask: once, when your own cards first land
@@ -2187,6 +2413,57 @@ class ShellWindow(QMainWindow):
             self.open_arrivals()
         return True
     # --- end W3.2 Q1
+
+    # --- WL-5: *Best to mine next* ---------------------------------------------------------------------------------- #
+    def _best_shown(self, on):
+        """The link shown while *Word list* is chosen for this language; otherwise no link, no sheet and no provider
+        (nothing is counted for a learner who never sees it)."""
+        link = getattr(self, "best_link", None)
+        if link is None:
+            return
+        if link.isHidden() == bool(on):
+            link.setVisible(bool(on))
+        if on:
+            current = self.page_widgets.get("current")
+            self._best_ask(getattr(current, "view_model", None))
+            return
+        if self.best_next.isVisible():
+            self.best_next.close()
+        held, self._best = self._best, None
+        if held is not None:
+            held[1].close()
+        self.best_next.set_ranked(None)
+        self.best_next.counted = False
+
+    def _best_provider(self):
+        """The sheet's `density.Density` over the numbers the rows show; a language switch's new numbers make a new
+        one, the old one closed. None without numbers."""
+        given = getattr(self.services, "density", None)          # (a test's provider)
+        if given is not None:
+            return given
+        numbers = getattr(getattr(self.services, "writer", None), "numbers", None)
+        if numbers is None or not hasattr(numbers, "held_new"):
+            return None
+        held = self._best
+        if held is not None and held[0] is numbers:
+            return held[1]
+        from app.services.density import Density
+        provider = Density(numbers, self.language, settings=self.services.settings.get)
+        if held is not None:
+            held[1].close()
+        self._best = (numbers, provider)
+        return provider
+
+    def _best_ask(self, view):
+        """A view while the link shows: the ranks asked again (a move or a Done is a lookup there; a Generate or a
+        mark the one walk)."""
+        link = getattr(self, "best_link", None)
+        if view is None or link is None or link.isHidden():
+            return
+        provider = self._best_provider()
+        if provider is not None:
+            provider.ask(view, self._best_relay.call)
+    # --- end WL-5
 
     # --- W3.2 Q2: Goal's sheet at a title (Mado-SH) ------------------------------------------------------------ #
     def show_goal(self, work_id, found=None):
@@ -2516,6 +2793,8 @@ class ShellWindow(QMainWindow):
         self.add_stone.restyle()
         if self.dock is not None:                              # W3.1a: the dock's bar × the text size
             self.dock.apply_size()
+        if getattr(self, "stats_page", None) is not None:      # (made at its first open)
+            self.stats_page.restyle()
         duties = getattr(self, "duties", None)                 # (none yet on the first call)
         for part in (self.anki_mark, self.known) + ((duties.level,) if duties is not None else ()):
             part.updateGeometry()
@@ -2529,8 +2808,12 @@ class ShellWindow(QMainWindow):
             button.setChecked(True)
         if name == "settings":
             self.mount_settings()                              # W3.3 P7: made the first time it shows
+        elif name == "stats":
+            self.mount_stats()
         self.vein.go(button)                                   # W3.1a: the vein travels; the page is there at once
         self.pages.setCurrentWidget(self.page_widgets[name])
+        if getattr(self, "ready_screen", None) is not None:   # FIRST-START: the slab on the list tabs meanwhile
+            self._reread_show()
         if self.services.library is not None:                 # W2.2: the other tabs' first screens, ahead
             self._warm_hidden_pages()
         if name == "needs":                                    # looked at: its failures stop counting, stay listed
@@ -2539,6 +2822,80 @@ class ShellWindow(QMainWindow):
                 self.needs_you.opened()
             if self.duties is not None:                       # W3.5: the update's own
                 bridge.run_in_worker(self.services.updates.mark_seen)
+
+    # --- FIRST-START (3.0.29): the getting-ready slab while an update reads every file again ------------------------ #
+    def _reread_wire(self):
+        """The scheduler's re-read heard on this thread (`gentle.on_reread`); one already on (the check ran before the
+        window was built) shown at once. Nothing without a scheduler (a test's services, timers off)."""
+        self._reread = None
+        self._reread_anyway = False                       # *Open my list anyway ›* pressed: the list for this start
+        self._reread_began = None
+        self.ready_screen = None
+        gentle = getattr(self.services, "gentle", None)
+        if gentle is None:
+            return
+        from app.qt import getting_ready
+        self._reread_heard = getting_ready.Heard(self)
+        self._reread_heard.stage.connect(self._reread_stage)
+        gentle.on_reread(self._reread_heard.stage.emit)
+        stage = gentle.reread_stage()
+        if stage is not None:
+            self._reread_stage(stage)
+
+    def _reread_stage(self, stage):
+        """(The window's thread.) The re-read's stage: the slab made the first time, shown on the list tabs; its end
+        gives way to the list by itself, with a toast of how long it took."""
+        was, self._reread = self._reread, stage
+        if stage is not None and self.ready_screen is None:
+            self._reread_began = time.monotonic()
+            self._make_ready_screen()
+        if self.ready_screen is not None:
+            if stage is None:
+                self.ready_screen.stop()
+            else:
+                self.ready_screen.show_stage(stage)
+                self.ready_screen.start()
+        self._reread_show()
+        if stage is None and was is not None and self._reread_began is not None:
+            from app.qt import getting_ready
+            self.toasts.show(strings.READY_DONE.format(took=getting_ready.say_took(time.monotonic()
+                                                                                    - self._reread_began)))
+
+    def _make_ready_screen(self):
+        from app.qt import getting_ready
+        from app.services import setup_load
+        from app import __version__
+        chores = getattr(self.services, "chores", None)
+        log = chores.index_log() if chores is not None and hasattr(chores, "index_log") else None
+        since = time.time_ns()                            # an earlier run's log is never this one's count
+        self.ready_screen = getting_ready.GettingReady(__version__, count=lambda: setup_load.read_count(log, since),
+                                                       run=bridge.run_in_worker, parent=self.pages)
+        self.ready_screen.settings.connect(lambda: self._reread_to_side("settings"))
+        self.ready_screen.tools.connect(lambda: self._reread_to_side("tools"))
+        self.ready_screen.anyway.connect(self._reread_open_anyway)
+        self.pages.addWidget(self.ready_screen)
+
+    def _reread_to_side(self, side):
+        """*⚙ Settings* / *Tools* on the slab: the Settings page on that side (both work while the re-read runs)."""
+        self.show_tab("settings")
+        page = getattr(self, "settings_page", None)
+        if page is not None and hasattr(page, "set_side"):
+            page.set_side(side)
+
+    def _reread_open_anyway(self):
+        self._reread_anyway = True
+        self._reread_show()
+
+    def _reread_show(self):
+        """The slab in the list tabs' place while the re-read runs (not after *Open my list anyway ›*); Settings is
+        always Settings."""
+        if self.ready_screen is None:
+            return
+        tab = self.current_tab()
+        on = self._reread is not None and not self._reread_anyway and tab != "settings"
+        target = self.ready_screen if on else self.page_widgets.get(tab)
+        if target is not None and self.pages.currentWidget() is not target:
+            self.pages.setCurrentWidget(target)
 
     def current_tab(self):
         for name, b in self.tab_buttons.items():
@@ -2602,6 +2959,8 @@ class ShellWindow(QMainWindow):
             self.status_paints[self.anki_mark] = self.status_paints.get(self.anki_mark, 0) + 1
         if self.anki_mark.set_waiting(getattr(snap, "backlog", None)):     # W31A-2: *Anki · N waiting*
             self.status_paints[self.anki_mark] = self.status_paints.get(self.anki_mark, 0) + 1
+            if self.settings_page is not None:                             # S12: *Waiting at most*'s *N now*
+                self.settings_page.waiting_seen.emit(self.anki_mark.waiting)
         if self.duties is not None:
             self._paint_journey_dot()
         needs_page = self.page_widgets.get("needs")
@@ -2966,6 +3325,10 @@ class ShellWindow(QMainWindow):
                 refresh("connect")
         if {"connect_enabled", "logic.automation", "connect_anki_miner_path"} & set(keys or ()):
             self._path_repaint()                        # the cards step's press follows its switches (Mado-EZP)
+        if {"youtube_risk_acknowledged", "bilibili_risk_acknowledged", "bilibili_cookies"} & set(keys or ()):
+            from app.qt import settings_store           # ticked, wherever it was (`online._asks`): a card pressed on the
+            #                                             journey that waited for it is made now
+            settings_store.kick_on_tick(self.services.settings, self)
         if {"anki_sync_decks", "anki_sync_fields"} & set(keys or ()) and self.services.automation is not None:
             self.services.automation.decks_changed()    # *N waiting* read again for the decks now chosen (#SYQF6C)
         if self.duties is not None:
@@ -2990,6 +3353,10 @@ class ShellWindow(QMainWindow):
         if asked != self._d29_asked:
             return                                      # a newer read is on its way
         self._d29 = bool(on)
+        d = self.duties
+        if d is not None and d.generate_state is not None:          # FRICTION-WINDOW L2: Generate's look and the ▾
+            d.generate.show_state(d.generate_state, self._d29)      # follow the switch
+            self._paint_level()
         if self.duties is not None and self._status_snap is not None:
             self._paint_journey_dot()
 
@@ -3038,6 +3405,8 @@ class ShellWindow(QMainWindow):
         self._words_anki()                                 # Hover-W: Anki's standing read once, after the first paint
         if self.current_tab() == "settings":
             self.mount_settings()                             # W3.3 P7: the window came back on its Settings tab
+        elif self.current_tab() == "stats":
+            self.mount_stats()                                # ... or on its Stats tab
         from app.qt import first_run                          # W3.5 part 3: the setup wizard over the window, first run
         first_run.host(self)                                  # (never raises; nothing when setup is finished)
 
@@ -3173,7 +3542,7 @@ class ShellWindow(QMainWindow):
         d.journey_button = QToolButton(self.header)
         d.journey_button.setObjectName("headjourney")
         d.journey_button.setText(strings.HEADER_JOURNEY)
-        d.journey_button.setToolTip(strings.JOURNEY_NONE_TIP)
+        d.journey_button.setToolTip(strings.by_itself(self, strings.JOURNEY_NONE_TIP, strings.JOURNEY_NONE_TIP_AUTO))
         d.journey_button.setAccessibleName(strings.HEADER_JOURNEY_NAME)
         d.journey_button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         d.journey_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -3502,7 +3871,7 @@ class ShellWindow(QMainWindow):
             if not settings.get("connect_enabled"):
                 return (one("cards-on"),)                # EZ2-5: the consent itself (Mine now needs it, D29)
             if not settings_manager.connect_on(settings):
-                return (one("automation"),)              # D29: never turned on for you — its switch, in Settings
+                return (one("automation"),)              # D29 off (an old file): all five paused — C7's resume
             got = self._top_to_mine(first=PATH_LABEL_ROWS)
             return (one("mine", title=got[0].title) if got else one("mine-any"),)
         if step_id == "junban":
@@ -3576,7 +3945,9 @@ class ShellWindow(QMainWindow):
             return windows.launch(self, opener) if opener is not None else self.say(strings.GUIDE_NOT_HERE)
         if key == "yours":
             return self.pick_your_cards(control)
-        places = {"automation": "settings:automation", "loop": "settings:known_from_anki",
+        if key == "automation":                        # C7: an old file's D29 off reads as all five paused
+            return self.set_paused(frozenset())
+        places = {"loop": "settings:known_from_anki",
                   "audiobook": "tab:current@audiobook", "hato": "settings:hato", "piyo": "settings:practice_ai"}
         if key in places:
             return self.guide_show_me(places[key])
@@ -3648,6 +4019,32 @@ class ShellWindow(QMainWindow):
             bridge.run_in_worker(self.services.activated)   # the Tk <FocusIn>: the services keep their throttles
             self._look_for_anki()                           # Kantan-B1 (B3): Anki opened meanwhile?
             self._words_anki()                              # Hover-W: Anki's standing for the word card (throttled)
+
+    def score_changed(self, score):
+        """COMPREHENSION-1: `known_score` painted from now on — every page's rows, the word card's head and the open
+        journey repaint at once (both scores are on every row: no build, no Generate, no redraw)."""
+        for page in self.page_widgets.values():
+            lst = getattr(page, "list", None)
+            delegate = getattr(lst, "delegate", None)
+            if delegate is not None and hasattr(delegate, "set_score") and delegate.set_score(score):
+                lst.viewport().update()
+        card = getattr(self.words, "card", None)
+        if card is not None:
+            card.score = score if score in ("words", "sentences") else "words"
+            if card.isVisible():
+                card._relayout()
+                card.update()
+
+    def spoilers_changed(self, settings):
+        """SPOILER-SAFE (B2): *Spoilers* as `settings` hold it — every page's rows paint the dashed ✓ while it filters
+        (the stones counted as watched without their mark are on every row already: no build, no Generate)."""
+        from app.connect.sentences import ALLOWED, spoilers_of
+        on = spoilers_of(settings) != ALLOWED
+        for page in self.page_widgets.values():
+            lst = getattr(page, "list", None)
+            delegate = getattr(lst, "delegate", None)
+            if delegate is not None and hasattr(delegate, "set_spoilers") and delegate.set_spoilers(on):
+                lst.viewport().update()
 
     def _growth_of(self, item_id):
         """Kura-GS: an item's growth snapshots from the numbers the rows show (a language switch's new ones), or
@@ -3737,11 +4134,33 @@ class ShellWindow(QMainWindow):
         from app.services import ukai_pairing
         services = self.services
         routes = ukai.routes(writer=lambda: getattr(services, "writer", None), settings=services.settings.get,
-                             youtube=self.bridge.run_ukai_youtube)
+                             youtube=self.bridge.run_ukai_youtube,
+                             arrivals=lambda: getattr(self, "arrival_numbers", None),    # (UKAI-YT-AUTO-5)
+                             change=getattr(services.settings, "set_if", None),   # Ukai's changes (UKAI-SYNC-2WAY)
+                             services=lambda: services,     # ✓ Known from Ukai's words (FRICTION-UKAI)
+                             finished=self.bridge.run_ukai_finished)    # a video finished (UKAI-WATCH-FIRST)
         self.bridge.ukai_asked.connect(self._ukai_allow, Qt.ConnectionType.QueuedConnection)
         self.bridge.ukai_youtube.connect(self._ukai_youtube, Qt.ConnectionType.QueuedConnection)
+        self.bridge.ukai_finished.connect(self._ukai_finished, Qt.ConnectionType.QueuedConnection)
         self.ukai_pairing = ukai_pairing.Pairing(ask=self.bridge.ask_ukai, changed=self.bridge.ukai_changed)
         return self.ukai_pairing.extension(routes)
+
+    def ukai_chosen(self):
+        """(The door's starting thread.) Did the learner choose Ukai: *Add Ukai to your browser* pressed
+        (`ukai_chosen`), or a pairing on record (one made before that key)? Only then does the door listen for Ukai
+        (UKAI-SETUP: nothing listens for a learner who never chose it)."""
+        if self.services.settings.get().get("ukai_chosen"):
+            return True
+        pairing = getattr(self, "ukai_pairing", None)
+        return pairing is not None and pairing.paired() is not None
+
+    def want_ukai(self, on):
+        """(A worker: *Add Ukai to your browser*'s presses, True; *Forget Ukai*, False.) The learner's choice kept
+        (`ukai_chosen`, read at the next start) and said to the running door now (`door.want_ukai`: Ukai's listener
+        opened or closed)."""
+        from app import door
+        self.services.settings.set({"ukai_chosen": bool(on)})
+        door.want_ukai(on)
 
     def _ukai_allow(self, request):
         from app.qt import ukai_allow
@@ -3751,6 +4170,11 @@ class ShellWindow(QMainWindow):
         """Ukai's YouTube links (UKAI-S3), on this window's thread: the downloader runs them (`modules/ukai/qt_youtube`)."""
         from modules.ukai import qt_youtube
         qt_youtube.run(self, *job)
+
+    def _ukai_finished(self, job):
+        """Ukai saw a video finished (UKAI-WATCH-FIRST), on this window's thread: its commands, toast and Undo."""
+        from modules.ukai import qt_youtube
+        qt_youtube.finished(self, job)
 
     # --- Kotoba-K: Known / Ignore on the word card ----------------------------------------------------------------- #
     def _card_mark(self, marks):
@@ -3814,8 +4238,8 @@ class ShellWindow(QMainWindow):
             self._read_level()
             if s.replan is not None:
                 s.replan.level_changed()                    # W3.3 S3: the journey keeper hears a level key
-        elif "strategy" in keys or "target_coverage" in keys:
-            self._read_level()                              # W3.1b: the pop greys its slider in coverage mode
+        elif set(keys) & set(_choice_keys()):
+            self._read_level()                              # W3.1b / WL-4: the pop greys its slider, the chip names it
         read = set(keys) - {"logic.selection.band", "logic.selection.auto", "logic.selection.auto_max_words"}
         if read and (s.level_moved(read) or "exclude_single" in read or "logic.phrase_rows" in read):
             self._previews_moved()                          # W3.1b: a key the bands' numbers read (Settings' set)
@@ -3836,7 +4260,7 @@ class ShellWindow(QMainWindow):
     def _show_generate(self, state):
         d = self.duties
         before, d.generate_state = d.generate_state, state
-        d.generate.show_state(state)
+        d.generate.show_state(state, getattr(self, "_d29", True))   # FRICTION-WINDOW L2: calm while D29 runs it
         gen = d.module.gen                                 # W3.1a: its share on the header's hairline, its mark on ▾
         self._share = gen.percent(state) if state.state == gen.RUNNING else None
         self._paint_progress()
@@ -3975,11 +4399,22 @@ class ShellWindow(QMainWindow):
             if b.isEnabled() != exists:
                 b.setEnabled(exists)
                 b.setVisible(exists)                       # W3.1a: shown only while there is one to open
-                b.setToolTip(strings.JOURNEY_TIP if exists else strings.JOURNEY_NONE_TIP)
+                b.setToolTip(strings.JOURNEY_TIP if exists else
+                             strings.by_itself(self, strings.JOURNEY_NONE_TIP, strings.JOURNEY_NONE_TIP_AUTO))
                 if self._status_snap is not None:
                     self._paint_journey_dot()          # Fresh-U row 16: the dot only beside a journey
         if self.duties.pop.isVisible():
             self.duties.pop.place()
+
+    def _journey_coming(self):
+        """FRICTION-WINDOW L4: the journey keeper asked for its run now (`Services.journey_brought`: a look waiting for
+        its quiet time is taken at once) -> whether one is on its way (that look, or a background Generate that brings
+        it): only then does the bar promise *in a moment*. Never reopens the journey by itself (laptop fixes)."""
+        s = self.services
+        brought = getattr(s, "journey_brought", None)
+        if brought is None:
+            return False
+        return bool(brought("journey")) or _redraw_coming(s)
 
     def _open_journey(self, *_checked, asked=False, control=None, at=None, episode=None):
         """*Journey ↗* in the header — and (`asked`, W3.1a S5) Up Next's *N new
@@ -3993,17 +4428,18 @@ class ShellWindow(QMainWindow):
             if opened and self.duties is not None and self.duties.guide_panel is not None:
                 self._guide_moment("journey")       # the path's first step: the journey really opened
             if opened == JOURNEY_LACKS:             # JO-1: opened where it opens by itself; the bar says why
-                self.say(strings.JOURNEY_NOT_YET.format(ep=episode.label))
+                joins = self._journey_coming() if getattr(self, "_d29", False) else False
+                self.say((strings.JOURNEY_JOINS if joins else strings.JOURNEY_NOT_YET).format(ep=episode.label))
                 return
             if opened == JOURNEY_OLD_LOOK:          # a6 #5 (A6W-2): its new look waits for the Generate that's due
-                self.say(strings.JOURNEY_LOOK_LATER)
+                self.say(strings.by_itself(self, strings.JOURNEY_LOOK_LATER, strings.JOURNEY_LOOK_LATER_AUTO))
                 return
             if opened:
                 return
             if self.duties is not None:
                 self._show_journey(False)
             if asked:
-                self.say(strings.JOURNEY_NONE_TIP)
+                self.say(strings.by_itself(self, strings.JOURNEY_NONE_TIP, strings.JOURNEY_NONE_TIP_AUTO))
 
         def failed(info):
             self.say(strings.JOURNEY_FAILED.format(why=info[0]))
@@ -4030,6 +4466,10 @@ class ShellWindow(QMainWindow):
         if payoff and payoff != d.payoff_said:             # the review loop's *From your phone*, once a sync
             d.payoff_said = payoff
             self._show_payoff(payoff)
+        withdrawn = getattr(state, "withdrawn", None)
+        if withdrawn and withdrawn != d.withdrawn_said:     # the one-time pass's rows taken back, once
+            d.withdrawn_said = withdrawn
+            self._show_withdrawn(withdrawn)
         known = getattr(state, "known", None)
         self._known_road()
         if d.known.set_known(known, strings.BAR_KNOWN_TIP):     # W3.1a: the known corner (repainted on a change only)
@@ -4041,8 +4481,8 @@ class ShellWindow(QMainWindow):
         words = tip = ""
         if key is not None:
             words, tip = strings.BAR_ANKI[key], strings.BAR_ANKI_TIP[key]
-            if key == "synced" and state.added:
-                tip = strings.BAR_ANKI_TIP["synced-added"].format(n=state.added)
+            if key == "synced" and getattr(state, "moved", None):
+                tip = strings.BAR_ANKI_TIP["synced-moved"].format(moved=strings.moved_words(state.moved))
             elif key == "failed":
                 tip = tip.format(message=state.message or "")
         # W3.1a: the emerald, lit while Anki answers, dark when closed / failed / off — the words say which, in its
@@ -4130,14 +4570,18 @@ class ShellWindow(QMainWindow):
 
     def _show_level(self, level):
         from app import word_selection
-        band, automatic, words = (tuple(level) + (None,))[:3]
+        band, automatic, words, mode, n = (tuple(level) + (None,) * 3)[:5]
         name = word_selection.band_label(band) if band else ""
-        if automatic and name and words is not None:       # Kantan-B1 (B1): its list's size, the band in the menu
+        if mode == "list":                                  # WL-4 (his 8): the chip names the list, its tip the count
+            text = strings.BAR_LEVEL_LIST
+            tip = (strings.BAR_LEVEL_LIST_TIP.format(n=n) if n is not None else strings.BAR_LEVEL_LIST_NONE_TIP)
+        elif automatic and name and words is not None:     # Kantan-B1 (B1): its list's size, the band in the menu
             text = strings.BAR_LEVEL_AUTO_WORDS.format(words=words)
             tip = strings.BAR_LEVEL_AUTO_WORDS_TIP.format(words=words, band=name)
         elif automatic:
             text = strings.BAR_LEVEL_AUTO.format(band=name) if name else strings.BAR_LEVEL_AUTO_NONE
-            tip = strings.BAR_LEVEL_AUTO_TIP.format(band=name) if name else strings.BAR_LEVEL_AUTO_NONE_TIP
+            tip = strings.BAR_LEVEL_AUTO_TIP.format(band=name) if name else \
+                strings.by_itself(self, strings.BAR_LEVEL_AUTO_NONE_TIP, strings.BAR_LEVEL_AUTO_NONE_TIP_AUTO)
         else:
             text, tip = name, strings.BAR_LEVEL_TIP.format(band=name)
         d = self.duties
@@ -4147,9 +4591,11 @@ class ShellWindow(QMainWindow):
         waiting = bool(automatic and not band)             # Automatic with no numbers yet: no band to show (S16)
         if waiting:
             band = (((settings.get("logic") or {}).get("selection") or {}).get("band"))
-        coverage = settings.get("target_coverage") if settings.get("strategy") == "coverage" else None
-        d.pop.set_level(band, automatic, waiting=waiting, coverage=coverage)
+        coverage = n if mode == "coverage" else None       # WL-4: the language's own choice, read on the worker
+        word_list = (-1 if n is None else n) if mode == "list" else None
+        d.pop.set_level(band, automatic, waiting=waiting, coverage=coverage, word_list=word_list)
         self._paint_level()
+        self._best_shown(mode == "list")             # --- WL-5: the link only while *Word list* picks the words
 
     # W3.1b: the Level menu's slider, Automatic and readout
     def _level_write(self, value):
@@ -4228,8 +4674,8 @@ class ShellWindow(QMainWindow):
         (amber), stale, or the journey's sentences catching up (`frame.level_mark`); repainted only on a change."""
         d = self.duties
         gen, state = d.module.gen, d.generate_state
-        mark = frame.level_mark(state is not None and state.state == gen.FAILED,
-                                state is not None and state.state == gen.STALE,
+        stale = state is not None and state.state == gen.STALE and not getattr(self, "_d29", True)   # L2: it comes
+        mark = frame.level_mark(state is not None and state.state == gen.FAILED, stale,
                                 self._journey_owed())
         tip = (strings.LEVEL_TIP_MARK.format(level=d.level_tip, mark=strings.LEVEL_MARKS[mark]) if mark
                else strings.LEVEL_TIP.format(level=d.level_tip))
@@ -4255,6 +4701,23 @@ class ShellWindow(QMainWindow):
             automation.undo_payoff(language, sync_id, then=self._payoff_relay.call)
         self.toasts.show(strings.LOOP_PAYOFF.format(known=known, swap=swap, ignored=ignored),
                          undo=undo if automation is not None else None, tip=strings.LOOP_PAYOFF_TIP)
+
+    def _show_withdrawn(self, withdrawn):
+        """The one-time pass of rows following their card (KNOWN-COUNT): *↩ N known rows taken back* with *Undo* —
+        those rows put back and kept, on the automation's worker, its answer said in a toast. Whichever language's
+        sync made it: the pass is made once, so its Undo is never kept from the learner."""
+        language, at, n = withdrawn
+        automation = self.services.automation
+        if getattr(self, "_withdrawn_relay", None) is None:
+            self._withdrawn_relay = bridge.Relay(self)
+            self._withdrawn_relay.said.connect(
+                lambda back: self.toasts.show(strings.WITHDRAWN_UNDONE if back is not None
+                                              else strings.WITHDRAWN_UNDO_FAILED))
+
+        def undo():
+            automation.undo_withdrawn(language, at, then=self._withdrawn_relay.call)
+        self.toasts.show(strings.WITHDRAWN_PASS.format(n=n), undo=undo if automation is not None else None,
+                         tip=strings.WITHDRAWN_PASS_TIP)
 
     def _job_cause(self, kind):
         """The newest `kind` job's cause in the registry (help cards §5.2: a toast reads its job's record, never a copy
@@ -4295,13 +4758,29 @@ class ShellWindow(QMainWindow):
             self.open_update_sheet()                       # a critical release, once (the service says when)
         if state.updated and state.updated != d.updated_said:
             d.updated_said = state.updated                 # *Updated to v… ✓*, once (the Tk reconcile: IK-23)
-            self.toasts.show(strings.UPDATED.format(version=state.updated))
+            number = preview_number(state.updated)
+            panel = getattr(d, "guide_panel", None)
+            if number and panel is not None:               # BETA-AUTO: a 🔥 preview went in at the last close —
+                buttons = [(strings.PREVIEW_UPDATED_OPEN, strings.PREVIEW_UPDATED_TIP, panel.open)]   # its What's
+                if state.back_to:                          # new one press away, and ↩ Back while there is one
+                    buttons.append((strings.PREVIEW_UPDATED_BACK.format(version=state.back_to),
+                                    strings.PREVIEW_UPDATED_BACK_TIP, self._go_back_from_toast))
+                self.toasts.show(strings.PREVIEW_UPDATED.format(n=number), long=True, buttons=buttons)
+            else:
+                self.toasts.show(strings.UPDATED.format(version=state.updated))
         unseen = tuple(f.text for f in state.needs_you if not f.seen)
         if unseen != d.update_unseen:
             d.update_unseen = unseen
             self.services.status.refresh_soon()            # its newest unseen failure on, or off, the bar (HR-23)
         if d.cards.show_state(state, logs=bool(self._logs_folder)) or force_cards:
             self._paint_needs()
+
+    def _go_back_from_toast(self):
+        """The 🔥 toast's ↩ Back (BETA-AUTO): BETA-CHANNEL's `go_back` on a worker — the update's own path, its sheet's
+        wait and hand-over states."""
+        updates = self.services.updates
+        if updates is not None:
+            bridge.run_in_worker(updates.go_back)
 
     def open_update_sheet(self):
         d = self.duties
@@ -4457,7 +4936,7 @@ class ShellWindow(QMainWindow):
         """A language switch: that library's folders, looked at once (its own cadence); the last one's line goes."""
         self._open_looks(writer)
         self.sources = ()
-        self.sources_listed = False
+        self.sources_listed = self.looks_failed = False
         self.offline_hidden = set()
         self._show_offline()
         self._show_kept_out()
@@ -4509,13 +4988,16 @@ class ShellWindow(QMainWindow):
         """A look ended (its summary, if any, came first: the same worker, the same order)."""
         told, why = answer
         self._refresh_ended(why=None if told else (why or strings.REFRESH_NOT_LOOKED))
+        if not told:                                      # SUBS-ASK-2: a look that failed is one that is done
+            self.looks_failed = True
+            self._show_offline()
 
     def _sources_looked(self, summary):
         """A look's (an add's, a stop's) summary: the offline line, and Settings' row (`sources_seen`)."""
         if not isinstance(summary, dict) or summary.get("language", self.language) != self.language:
             return                                        # B2: a language left never paints over the one open
         self.sources = tuple(summary.get("sources") or ())
-        self.sources_listed = True
+        self.sources_listed, self.looks_failed = True, False
         self._refresh_ended()                             # round 8 row 45: Refresh's press, ended by its look
         self.offline_hidden = (self.offline_hidden | set(summary.get("kept_lines") or ())) & \
             standing_service.not_back(self.sources)       # round 8 row 54: a folder back lets its ✕ go
@@ -4563,6 +5045,21 @@ class ShellWindow(QMainWindow):
         shown = ((standing_service.offline_key(path), path, n)
                  for path, n in offline(self.sources, gone=getattr(self, "needs_you", None) is None))
         return [s for s in shown if s[0] not in self.offline_hidden]
+
+    def folders_looked(self):
+        """SUBS-ASK-2: may *Needs you* ask what a folder's look settles by itself (a file gone, a video missing, an
+        audiobook's book)? Once every folder being read had its look this run and none runs or waits — or the looks
+        failed, hang, or there are none here (a library the window can't open)."""
+        looks = self.looks
+        if looks is None:                                 # not made yet (the first frame), or never
+            return getattr(self.services.writer, "opener", None) is None
+        reading = getattr(looks, "reading", None)
+        if reading is None:
+            return True
+        if reading():                                     # (first: the look after one that failed is waited for too)
+            return False
+        return self.looks_failed or self.sources_listed and all(
+            r.get("looked", r.get("reachable") is not None) for r in self.sources if r.get("on", True))
 
     def _gone_shown(self):
         """T6: the looks' rows of the folders that are GONE whose *Needs you* card stands (not hidden by *Keep
@@ -4663,6 +5160,13 @@ class ShellWindow(QMainWindow):
                 self._when_booted(self._warm_settings)         # SETTINGS-OPEN 2: Settings' first open made lighter
         else:
             self.scan_covers()
+        # YT-DOOR: the doors' modules looked for (+ Add's *YouTube or bilibili…* reads them). Only Settings, the Anki
+        # window and setup asked before: a start on another tab left the entry out until one of them was opened.
+        from app.qt import windows
+        if self._framed:
+            self._when_booted(windows.look)
+        else:
+            windows.look()
         self._start_looks()                                    # --- SRC W1b: the first look after start (full)
 
     def _warm_settings(self):
@@ -4732,6 +5236,8 @@ class ShellWindow(QMainWindow):
                 self.tab_buttons[tab].setChecked(True)
                 self.pages.setCurrentWidget(self.page_widgets[tab])
                 self.vein.go(self.tab_buttons[tab], animate=False)     # W3.1a: there at once, not travelling
+                if getattr(self, "ready_screen", None) is not None:   # FIRST-START: the slab over a list tab, as a
+                    self._reread_show()                                # press of that tab would show it
             finally:
                 for b in self.tab_buttons.values():
                     b.blockSignals(False)
@@ -4914,6 +5420,12 @@ class ShellWindow(QMainWindow):
         held = getattr(self, "_title_words", None)        # --- Hover-W: the word card's worker and store reader go
         if held is not None:
             self._title_words = None
+            held[1].close()
+        held = getattr(self, "_best", None)               # --- WL-5: *Best to mine next*'s worker and store reader
+        if getattr(self, "best_link", None) is not None:
+            self.best_link.setVisible(False)              # (no view after this asks again: never a new worker)
+        if held is not None:
+            self._best = None
             held[1].close()
         qcovers.stop_scan()                               # --- W3.2 Q6: the disk scan stops between titles
         if getattr(self, "_fetcher", None) is not None:  # --- W3.2 L3: the online covers stop (between requests)
@@ -5121,9 +5633,28 @@ def open_services(settings=None, freeze_gc=False, **kw):
             from app.services import gentle as gentle_module
             services.gentle = gentle_module.Gentle(services.registry,
                                                    lambda: settings_service.thaw(settings.get())).attach()
+            services.gentle.on_reread(services.reread_changed)
+            threading.Thread(target=reread_check, args=(services.gentle, language, settings), name="reread-check",
+                             daemon=True).start()
         except Exception as e:
             applog.log("shell", f"the gentle scheduler: {e!r}")
     return services
+
+
+def reread_check(gentle, language, settings):
+    """(A thread, before the boot.) FIRST-START: the token store must be read whole (`token_index.whole_read_needed`:
+    an update's schema, or another tokenizer identity) → the scheduler's re-read (`Gentle.reread`). A read-only PRAGMA
+    and one meta row; the first writable open (the indexer's check, 1.5 s after the boot) drops an old schema's store,
+    and a store so emptied still answers yes. Never raises."""
+    try:
+        from app import token_index
+        from app.zh_script import effective
+        now = settings_service.thaw(settings.get())
+        script = effective(language, now.get("zh_script", "asis"))
+        if token_index.whole_read_needed(language, token_index.build_signature(language, script=script, settings=now)):
+            gentle.reread(language)
+    except Exception as e:
+        applog.log("shell", f"the re-read check: {e!r}")
 # --- end W3.2 P0 ---------------------------------------------------------------------------------------------------- #
 
 
@@ -5148,14 +5679,19 @@ SWITCH_INTERVAL_S = 0.001
 # `window_idle.LONG_S` while a page is built in slices (`window_idle.slice_ran`: Settings, the window never resting
 # between them; beside the start's ten busy workers the spin left it ~1 % of the lock — Settings 21 s to build instead
 # of 1.3 s). The start's own first stretch keeps the fine one (OPEN-GAP: at 1 ms the 20,000-file open's input waited
-# 0.7 s)
-AWAKE_SWITCH_INTERVAL_S = 0.00025
+# 0.7 s, against 0.2 — a cost Windows now pays). **None of it on Windows** (PERF-LOCATE, 2026-12-19): there the spin is every waiting thread's — the idle ones too,
+# each time a timed wait of theirs ends (gentle's, the held watcher's, the writer's, the door's) — and on a CPU that
+# has no core to spare (a laptop on battery, a mining job: Sonic's 1–5.8 s holds) the spinners take the cores from the
+# window's own thread, its stretch never ends, so it never rests and the fine hand-over stays: on a 2-core share a tab
+# shown held the window 6–21 s (the process burning 28–200 CPU-s, ~80 % in the kernel), at 1 ms 0.1–0.2 s. A busy
+# worker costs the window up to 1 ms a take there instead
+AWAKE_SWITCH_INTERVAL_S = SWITCH_INTERVAL_S if sys.platform == "win32" else 0.00025
 
 
 def prepare_process():
     """The window process's own settings: an exception escaping a slot is logged, never fatal (PyQt6 aborts
     otherwise); Python's lock changes hands every millisecond (`SWITCH_INTERVAL_S`; finer while the window is awake,
-    `wire_idle`)."""
+    off Windows: `wire_idle`)."""
     sys.excepthook = _log_unhandled
     sys.setswitchinterval(SWITCH_INTERVAL_S)
     wire_idle()
@@ -5168,8 +5704,9 @@ def wire_idle():
     """The window's idle for its process's background threads (`services.window_idle`): woken → busy, back to wait →
     idle — the event dispatcher's own signals, wired once a process (the writer, the reader and the numbers start a
     step only while the window rests, so a press's stretch never takes turns at Python's lock with them), and while it
-    is awake the lock comes back to it at once (`AWAKE_SWITCH_INTERVAL_S`) — but for a stretch that has run a page's
-    build slices (`window_idle.slice_ran`) and outlasted `window_idle.LONG_S`: that one hands it over as at rest."""
+    is awake the lock comes back to it at once (`AWAKE_SWITCH_INTERVAL_S`; on Windows every millisecond still) — but
+    for a stretch that has run a page's build slices (`window_idle.slice_ran`) and outlasted `window_idle.LONG_S`: that
+    one hands it over as at rest."""
     from PyQt6.QtCore import QAbstractEventDispatcher
     d = QAbstractEventDispatcher.instance()
     if d is None or any(x is d for x in _IDLE_WIRED):
@@ -5251,6 +5788,7 @@ def main(argv=None, after_gate=None):
     window.first_frame.connect(window.start_duties)  # W3.5: the duties after the first paint
     window.first_frame.connect(services.load_numbers)  # W3.2 P0: the plan's numbers after it too
     window.first_frame.connect(lambda: start_door(window))   # the journey's door (`app/door.py`), after it too
+    window.first_frame.connect(lambda: start_phone(window))  # Piyo on the phone (`app/piyo_phone`), after it too
     window.show_first()
     hud.mark("shown")
     try:
@@ -5258,8 +5796,10 @@ def main(argv=None, after_gate=None):
     finally:
         unwire_idle()                                     # (the loop has ended: the quit's saves never wait for it)
         stop_door()
+        stop_phone(window)
         try:
-            services.shutdown(release=instance.release)   # the claim goes before the store's close trigger
+            services.shutdown(release=instance.release,   # the claim goes before the store's close trigger
+                              install=not window.restart_asked)   # (a 🔥 preview waits for a close, not a restart)
         finally:
             instance.release()                            # (once: done already unless the quit failed before it)
             if window.restart_asked:                      # *Restart now* (`ShellWindow.restart`): the new start only
@@ -5296,14 +5836,23 @@ def start_door(window):
         try:
             from app import door
             from app.path_utils import get_user_file
-            extension = None
-            if door.EXTENSION_ON:               # 鵜 Ukai's class: off until Ukai 1.0 ships with it
+            extension, listen = None, False
+            if door.EXTENSION_ON:               # 鵜 Ukai's class (its listener only for a learner who chose Ukai)
                 try:
                     extension = window.ukai_extension()
+                    listen = extension is not None and window.ukai_chosen()
                 except Exception as e:          # (the journey's door opens all the same)
                     applog.log("shell", f"Ukai's pairing: {e!r}")
             door.start(routes, get_user_file("results"), on_error=lambda path, e: applog.log("door", f"{path}: {e!r}"),
-                       extension=extension)
+                       extension=extension, listen=listen, on_call=lambda line: applog.log("door", line))
+            if extension is not None:           # a press (or Forget) while it started: followed now
+                try:
+                    if window.ukai_chosen() != listen:
+                        door.want_ukai(not listen)
+                except Exception as e:
+                    applog.log("shell", f"Ukai's door: {e!r}")
+            if door.ukai_on():                  # 鵜 Ukai's folder brought to this program's Ukai (UKAI-SETUP), after the door
+                refresh_ukai()
             if _door_quit.is_set():             # (the quit came while it started, and waited past its join)
                 door.stop()
         except Exception as e:
@@ -5313,6 +5862,20 @@ def start_door(window):
     _door_starting = threading.Thread(target=run, name="journey-door-start", daemon=True)
     _door_starting.start()
     return _door_starting
+
+
+def refresh_ukai():
+    """(The door's starting thread.) The folder the learner's browser loads Ukai from, brought to the Ukai inside this
+    Surasura (`ukai_setup.refresh`: only once set up; a checked swap, the old one kept whole on any failure). Never
+    raises; logged when it changed something or failed."""
+    try:
+        from app.services import ukai_setup
+        done = ukai_setup.refresh()
+    except Exception as e:
+        done = f"failed: {e!r}"
+    if done not in ("absent", "same"):
+        applog.log("shell", f"Ukai's folder: {done}")
+    return done
 
 
 def stop_door():
@@ -5329,6 +5892,35 @@ def stop_door():
         door.stop()
     except Exception as e:
         applog.log("shell", f"the journey's door at quit: {e!r}")
+
+
+def start_phone(window):
+    """Piyo on the phone (`app/piyo_phone/service.py`), kept as `window.piyo_phone` for Settings' rows: listening only
+    while its switch is on and a phone may call, followed as it changes. Nothing at all in a Surasura that hasn't it. Never raises."""
+    try:
+        from app import piyo_phone
+        if not piyo_phone.available():
+            return None
+        from app.piyo_phone import service
+        phone = window.piyo_phone = service.Phone(window.services.settings.get, changed=window.bridge.tell_phone,
+                                                  on_call=lambda line: applog.log("phone", line))
+        window.services.settings.subscribe(lambda keys: phone.follow_soon()
+                                           if piyo_phone.SETTING in keys or "target_language" in keys else None)
+        phone.follow_soon()
+        return phone
+    except Exception as e:
+        applog.log("shell", f"Piyo on the phone: {e!r}")
+        return None
+
+
+def stop_phone(window):
+    """At quit: the listener closed (a call inside answered first, `server.Server.stop`)."""
+    phone = getattr(window, "piyo_phone", None)
+    if phone is not None:
+        try:
+            phone.close()
+        except Exception as e:
+            applog.log("shell", f"Piyo on the phone at quit: {e!r}")
 
 
 _door_starting = None               # J-DOOR: the door's start thread (`start_door`), joined at quit

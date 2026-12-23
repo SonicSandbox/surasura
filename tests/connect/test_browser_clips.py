@@ -508,12 +508,12 @@ def test_clips_are_taken_over_only_from_older_jobs_no_longer_open():
     assert runner._earlier_jobs(ledger, "ja", {"id": 476, "item_id": 2900}) == [470, 466]
 
 
-# --- off until Ukai 1.0 ---------------------------------------------------------------------------------------------- #
+# --- the build's switch off ----------------------------------------------------------------------------------------- #
 def test_while_ukai_is_off_a_netflix_item_is_no_online_title_for_connect(monkeypatch):
-    """`door.EXTENSION_ON` False (as shipped until Ukai 1.0): a Netflix or Disney+ item — only Ukai writes them, or a
-    file named `[netflix-<id>]` by hand — is what it was before this lane (a plain transcript: never handed to an
-    extension that isn't there, no folder made); on, it is Connect's online title, mined through Ukai. YouTube and
-    bilibili.tv are online either way."""
+    """`door.EXTENSION_ON` False (a build without Ukai; on since 3.0.28): a Netflix or Disney+ item — only Ukai
+    writes them, or a file named `[netflix-<id>]` by hand — is what it was before Ukai (a plain transcript:
+    never handed to an extension that isn't there, no folder made); on, it is Connect's online title, mined through
+    Ukai. YouTube and bilibili.tv are online either way."""
     for on in (False, True):
         monkeypatch.setattr(door, "EXTENSION_ON", on)
         assert online.is_online({"source_type": "netflix"}) is on

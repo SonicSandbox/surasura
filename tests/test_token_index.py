@@ -234,6 +234,20 @@ def test_reconcile_zh_real_text(tmp_path):
     store.close()
 
 
+@pytest.mark.parametrize("lang, text, word", [("ja", JA_ADVENTURE, "冒険"), ("zh", ZH_ADVENTURE, "冒险")])
+def test_a_files_counts_are_read_by_its_path_and_an_unknown_path_has_none(tmp_path, lang, text, word):
+    # Piyo's struggling words coming up read a file's counts alone: {key: n} as the store counted it, and None (never
+    # {}) for a path it never read, so the round can tell "holds nothing" from "not read yet".
+    f = tmp_path / f"adv_{lang}.txt"; _write(f, text)
+    store = ti.open_store(lang, path=_db(tmp_path))
+    store.reconcile([str(f)], ti.make_tokenizer(lang))
+    counts = store.file_counts(str(f))
+    assert counts and all("|" in key and n > 0 for key, n in counts.items())
+    assert sum(n for key, n in counts.items() if ti.split_key(key)[0] == word) >= 6
+    assert store.file_counts(str(tmp_path / "never.txt")) is None
+    store.close()
+
+
 def test_empty_library(tmp_path):
     tok = _counting_tokenizer("ja")
     store = ti.open_store("ja", path=_db(tmp_path))
@@ -1087,6 +1101,41 @@ def test_prepare_preview_decodes_ahead_and_changes_no_number(tmp_path, monkeypat
     ti.prepare_preview("zh", str(tmp_path / "missing"))
     monkeypatch.setattr(analyzer, "compound_parts", lambda: 1 / 0)
     ti.prepare_preview("ja", str(uf))
+
+
+@pytest.mark.parametrize("language, script, known, ignored, marked, reads", [
+    ("ja", "asis", "今夜", "冒険", "看板", ("今夜", "看板")), ("zh", "s", "電影", "冒險", "學習", ("电影", "学习"))])
+def test_the_known_words_without_a_tokenizer_are_parsed_once_a_change_of_the_file(tmp_path, monkeypatch, language,
+                                                                                  script, known, ignored, marked, reads):
+    """STATS-LAG: each open of Stats' JLPT section parsed the whole KnownWord.json again (3 MB, one call that holds
+    Python's lock, the window waiting), and once more for its ignored entries. One parse answers both, kept until the
+    file changes; a caller that adds to its set changes nobody else's; a file that won't read is never kept."""
+    from app import path_utils
+    monkeypatch.setattr(ti, "_IGNORED_ENTRIES", {})
+    monkeypatch.setattr(ti, "_KNOWN_APPROX", {}, raising=False)
+    parsed, real = [], path_utils.read_text
+    monkeypatch.setattr(path_utils, "read_text", lambda path, *a, **k: parsed.append(os.path.basename(path))
+                        or real(path, *a, **k))
+    uf, path = str(tmp_path), tmp_path / "KnownWord.json"
+
+    def write(*words):
+        path.write_text(json.dumps({"words": [{"dictForm": w, "knownStatus": s} for w, s in words]},
+                                   ensure_ascii=False), encoding="utf-8")
+    assert ti.preview_known_approx(uf, language, script) == set(), "no file yet"
+    path.write_text('{"words": [', encoding="utf-8")            # caught half written
+    assert ti.preview_known_approx(uf, language, script) == set()
+    write((known, "KNOWN"), (ignored, "IGNORED"))
+    del parsed[:]
+    got = ti.preview_known_approx(uf, language, script)
+    assert got == {reads[0]}
+    got.add("雨")
+    assert ti.preview_known_approx(uf, language, script) == {reads[0]}
+    assert ti._ignored_file_entries(uf, language) == [ignored] and parsed == ["KnownWord.json"], "one parse for both"
+    if script != "asis":
+        assert ti.preview_known_approx(uf, language) == {known}, "another script's answer is its own"
+    write((known, "KNOWN"), (ignored, "KNOWN"), (marked, "KNOWN"))
+    assert {reads[0], reads[1]} < ti.preview_known_approx(uf, language, script)
+    assert ti._ignored_file_entries(uf, language) == [], "taken off Ignore: read again with the file"
 
 
 def test_text_rebuilt_from_store_keeps_its_mtime_and_size_in_place(tmp_path):

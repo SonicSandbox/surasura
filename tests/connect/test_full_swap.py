@@ -400,7 +400,9 @@ def test_a_card_whose_sentence_was_changed_by_hand_gets_a_new_card_said_once(led
     assert (row["kind"], row["kind_why"], row["why"]) == (swap.NEW_CARD, swap.HAND_EDITED, None)
 
 
-def test_a_card_connect_did_not_make_is_never_rewritten(ledger, monkeypatch):
+def test_a_card_connect_did_not_make_answered_a_new_card_is_never_rewritten(ledger, monkeypatch):
+    # (FS-1: *Cards Surasura didn't make* decides — its ✎, and what SWAP-ASK left: tests/connect/test_swap_ask.py)
+    monkeypatch.setattr(swap, "not_ours", lambda settings=None: swap.NEW)
     anki = _card(Anki(), "ja")                                       # flagged green, but mined by hand
     _entry, row = _to_job(ledger, "ja", anki, monkeypatch)
     assert (row["kind"], row["kind_why"]) == (swap.NEW_CARD, swap.NOT_CONNECTS)
@@ -502,14 +504,14 @@ def test_a_hand_edit_between_the_look_and_the_write_falls_back_to_a_new_card(led
 
 
 def test_a_source_field_holding_a_hint_and_a_rendered_translation(ledger, tmp_path, monkeypatch):
-    """The source field holds the learner's ヒント, not Anki Miner's line: kept (decision 4). The new line comes with
+    """The source field holds the learner's ヒント, not Anki Miner's line: kept behind the mark (Sonic's 54 a). The new line comes with
     its own translation (a second subtitle track): it replaces the old one, no mark."""
     anki = _card(Anki(), "ja", misc="借りる＝to borrow（自分のメモ）")
     _made_by_connect(ledger, "ja")
     _entry, row = _to_job(ledger, "ja", anki, monkeypatch)
     swap.write_in_place(anki, ledger, row, _rendered(tmp_path, "ja", translation="May I borrow a pen?"), MAPPING,
                         str(tmp_path / "k"))
-    assert _value(anki, "MiscInfo") == "借りる＝to borrow（自分のメモ）"
+    assert _value(anki, "MiscInfo") == swap.MARK + "借りる＝to borrow（自分のメモ）"    # kept, marked (54 a)
     assert _value(anki, "Hint") == "May I borrow a pen?"
 
 
@@ -575,6 +577,31 @@ def test_the_swap_jobs_batch_renders_in_place_and_falls_back_to_mining_when_it_c
     assert runner._mine_batch(steps, ledger, "ja", {"id": 1, "kind": SWAP}, {}, [], 1) == {"outcomes": []}
     runner._mine_batch(steps, ledger, "ja", {"id": 2, "kind": "level"}, {}, [], 1)
     assert calls == [("in place", 4), ("in place", 4), ("mine",), ("mine",)]
+
+
+@pytest.mark.parametrize("supported,requested", [(False, True), (True, False), (True, True)])
+def test_sentence_only_is_negotiated_for_swaps(tmp_path, monkeypatch, supported, requested):
+    word, _old, other = CASES["ja"]
+    info = {"app": "3.13.0", "features": ["render", "word-from-line"]}
+    if supported:
+        info["features"].append("sentence-render")
+    monkeypatch.setattr(anki_miner, "preflight", lambda *a, **k: (info, "p1"))
+    sent = []
+
+    def api(path, args, **kwargs):
+        with open(args[1], encoding="utf-8") as f:
+            sent.append(json.load(f))
+        return {"ok": True, "runs": [{"run_id": "j7-1", "ok": True, "file": "render-001.json"}]}
+
+    monkeypatch.setattr(anki_miner, "api", api)
+    monkeypatch.setattr(anki_miner, "read_result", lambda *a: {"words": []})
+    words = [{"word": word, "reading": "", "line_start": 12.5, "line_text": other,
+              "line_expansion": [0, 0], "sent": [word]}]
+    anki_miner.render_line("am.exe", "ja", "j7", "ep.mkv", "ep.srt", words, MAPPING, "Surasura",
+                           str(tmp_path), sentence_only=requested)
+    assert sent[0].get("sentence_only") is (True if supported and requested else None)
+    w = sent[0]["episodes"][0]["words"][0]
+    assert "reading" not in w and w["line_start"] == 12.5
 
 
 def test_render_line_reads_render_rows_and_needs_render(tmp_path, monkeypatch):
@@ -767,11 +794,12 @@ def test_the_runner_hands_a_rewritten_card_to_the_record_and_to_backfill(ledger,
     monkeypatch.setattr(runner, "_through", lambda *a: None)
     monkeypatch.setattr(runner, "_blocked", lambda *a, **k: None)
     monkeypatch.setattr(runner, "_circle_paused", lambda *a: False)
-    monkeypatch.setattr(runner, "_queue_sound", lambda *a: None)
+    monkeypatch.setattr(runner, "_queue_sound", lambda led, lang_, ids, rewritten=(): seen.update(
+        sound=(list(ids), list(rewritten))))                                # (its old clip gone: the voice's first)
     monkeypatch.setattr(ledger, "undo_record", lambda jid: [900])
     runner._record_made(S(), ledger, lang, job, True)
     runner._fill(S(), ledger, lang, job)
-    assert seen == {"record": ({row["word"]: [900]}, None, [900]), "fill": ([900], [900])}
+    assert seen == {"record": ({row["word"]: [900]}, None, [900]), "fill": ([900], [900]), "sound": ([900], [900])}
 
 
 def test_the_swapped_cards_media_are_named_by_the_line_before_the_write_so_its_undo_still_works(
@@ -951,7 +979,8 @@ def test_a_write_anki_did_not_keep_leaves_no_new_clip_behind(ledger, tmp_path, m
 @pytest.mark.parametrize("broken", ["no sentence", "a clip it didn't hand over"])
 def test_a_render_with_no_sentence_or_a_missing_clip_is_never_written(ledger, tmp_path, monkeypatch, broken):
     """Render's note with an empty sentence, or naming a clip whose file it didn't hand over: never written over the
-    learner's card (its sentence blanked, or pointed at a clip that isn't there) — a new card instead."""
+    learner's card (its sentence blanked, or pointed at a clip that isn't there) — rendered again, never a new card
+    (SWAP-FALLBACK: `test_swap_fallback.py`)."""
     lang = "ja"
     word, old, _other = CASES[lang]
     monkeypatch.setattr(swap, "kept_folder", lambda: str(tmp_path / "swap-kept"))
@@ -963,7 +992,7 @@ def test_a_render_with_no_sentence_or_a_missing_clip_is_never_written(ledger, tm
         rendered["fields"]["Sentence"] = ""
     else:
         rendered["files"] = rendered["files"][1:]
-    assert swap.write_in_place(anki, ledger, row, rendered, MAPPING, swap.kept_folder()) == (swap.NEW_CARD, None)
+    assert swap.write_in_place(anki, ledger, row, rendered, MAPPING, swap.kept_folder()) == (swap.RENDER_AGAIN, None)
     assert _value(anki, "Sentence") == old.replace(word, f"<b>{word}</b>") and not swap.in_place_row(ledger, row["job_id"])["wrote"]
 
 
@@ -974,7 +1003,7 @@ def test_the_kept_copies_are_looked_at_twice_a_day_never_every_look(tmp_path, mo
     calls = []
     monkeypatch.setattr(swap, "kept_folder", lambda: str(folder))
     monkeypatch.setattr(swap, "_PURGED", {})
-    monkeypatch.setattr(path_utils, "cleanup_trash_async", lambda path: calls.append(path))
+    monkeypatch.setattr(path_utils, "cleanup_trash_async", lambda path, **k: calls.append(path))
     swap._purge_kept()
     swap._purge_kept()
     assert calls == [str(folder)]

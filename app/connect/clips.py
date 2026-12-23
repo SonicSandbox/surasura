@@ -78,7 +78,7 @@ OFF = "Cards made for you is off: turn it on in Connect to play this line."
 NO_MINER = "Anki Miner isn't installed: it cuts this line's audio."
 # (PROVISIONAL, J-CLIP 3: the words name where Connect's update offer is; no door route opens the window from the
 # page)
-OLD_MINER = ("This Anki Miner can't cut a line's audio: update it in Surasura's Settings → Connections → "
+OLD_MINER = ("This Anki Miner can't cut a line's audio: update it in Surasura's Settings → Tools → "
              "Anki Miner to play this line.")
 NO_LINE = "This line has no time in its file, so there's nothing to play."
 GONE = "Surasura can't find that line in its file now: the journey may be older than your library."

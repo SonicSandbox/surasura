@@ -53,8 +53,10 @@ re-key: one leaving row and one new path with the same name, size and modified t
 """
 
 import os
+import functools
 import json
 import hashlib
+import re
 import zlib
 import sqlite3
 import sys
@@ -63,6 +65,8 @@ from array import array
 from collections import Counter
 from itertools import chain
 from operator import itemgetter
+
+from app import lock_times
 
 # Bump when the on-disk SHAPE changes — or when the tokenizer would now produce DIFFERENT sentences
 # for the same file, since the cached blobs would otherwise keep serving the old split. A mismatched
@@ -161,7 +165,30 @@ from operator import itemgetter
 # v36 a transcript's unpunctuated stretches cut into sentences, two speakers' dash-led lines in one cue apart
 #    (analyzer.transcript_sentences, close_caption; ENGINE_REVISION 59): a v35 row holds such a video as one
 #    sentence — users rebuild once.
-SCHEMA_VERSION = 36
+# v37 Chinese names (ENGINE_REVISION 61): a run of single characters before 先生 / 小姐 … is one name, and each
+#    Chinese file records its name candidates (app/names.py § Chinese): a v36 row holds 阿 / 兹 / 克 for 阿兹克先生
+#    and no names column — users rebuild once. (36: SENTENCES-1.)
+# v38 the Chinese cut (ZH-CUT-1, ENGINE_REVISION 62): a v37 row holds 本书 for 三本书, 喝咖啡 and 十分高兴 whole —
+#    users rebuild once.
+# v39 each Chinese file's record keeps the lines its runs were said in ("l"; ZH-CUT-2, ENGINE_REVISION 63): a v38 row
+#    has none, so a line said in many files would still teach the show's table a word; and the cut's next round
+#    (a v38 row holds 本书 for 十几本书, 十分想念 and 看不到 whole) — users rebuild once.
+# v40 Japanese: 〜たげ after a verb is the suffix たげ, and a sound adverb of one mora said twice standing alone is a
+#    sound (KOTOBA-B, ENGINE_REVISION 64): a v39 row counts たげる and ぐぐ there — users rebuild once.
+# v42 each file's line words (`words`) are the row's last column, after `texts` and `ids`, and the walk reads them only
+#    where it uses them (LINEWORDS-WASTE): before them, every read of a file's tokens walked past their overflow pages
+#    (lib20k ~1.2 s of a Generate). Nothing is counted otherwise; an older row holds them in the old place — users rebuild
+#    once.
+# v43 a Japanese row break cuts the tagger's reading (analyzer § A row break; KOTOBA-ROWBREAK, ENGINE_REVISION 68):
+#    a v42 row holds 焦 + るな for 焦るな␣階段 — users rebuild once.
+# v44 a `transcribed` transcript is machine-made (`analyzer.AUTO_CAPTIONS`, ENGINE_REVISION 70; Michi-YT3): a v43 row
+#    read its names as a person's — users rebuild once.
+# v45 fansub ruby is no speech (caption_clean § Fansub ruby; KOTOBA-32, ENGINE_REVISION 71): a v44 row holds a
+#    Furigana-style reading's kana as words (くう, どう for 空洞) and a row's pieces cut apart (魔法 + 陣) — users
+#    rebuild once.
+# v46 a word is read as the dictionary reads it where the dictionary speaks against the tagger's reading (analyzer
+#    § The dictionary's reading, ENGINE_REVISION 76): a v45 row holds 鍛冶 as タンヤ — users rebuild once.
+SCHEMA_VERSION = 46
 
 # The form of each file's remembered share of the name tables' adjustments (meta names_adjust_files,
 # Store._names_adjust): a change here, or to how a share is computed, makes every file's share computed again.
@@ -439,9 +466,46 @@ CREATE TABLE IF NOT EXISTS lengths (    -- one file's length, as of its stamp
                                -- 2 (_UNREAD): the back-fill couldn't read it (counted as missing; read again next run)
 ) WITHOUT ROWID;
 """
+_GRAMMAR_TABLE = """
+CREATE TABLE IF NOT EXISTS grammar (    -- YARDSTICK: one file's JLPT grammar points, as of its stamp (a cache)
+    path TEXT PRIMARY KEY, mtime REAL, size INTEGER,
+    state TEXT,                -- what found them: the matcher's table and the tokenizer (`_grammar_state`)
+    hits BLOB                  -- zlib'd uint32s: the points, their offsets, their lines (`_grammar_blob`)
+);                             -- (a rowid table: its rows are big — a WITHOUT ROWID one read them 7x slower by path)
+"""
+# Which words a file may hold (PICK-SLOW): a Bloom filter of its counted lemmas, so a look for the files holding some
+# words (`Store.holding`) opens only the few it can't rule out. Derived from the file's `counts` alone and read only
+# while its whole stamp is the file's row's — path, mtime, size, tokens (`total`) and `build`, the tokenizer identity
+# that counted it (`_sieve_build`: a build from before this table re-reads files without writing here). No matching row
+# (a store from before, until the indexer's back-fill), or no `bits`: the file's counts are looked at, so a missing row
+# is only slower. Added at a store's next open like `lengths`: no version. The key holds the whole stamp, so
+# `sieves_missing` reads two indexes and no row; the rows are read whole, in their own order (a rowid table).
+_SIEVES_TABLE = """
+CREATE TABLE IF NOT EXISTS sieves (
+    path TEXT, mtime REAL, size INTEGER, total INTEGER, build INTEGER,     -- the file's row it was made from
+    bits BLOB,                 -- SIEVE_BITS bits a lemma (`_sieve`); NULL: never ruled out
+    PRIMARY KEY (path, mtime, size, total, build)
+);
+"""
 # `lengths.spoken` of a row the back-fill couldn't read (a source offline, a file held): the level counts it as missing
 # (today's number), `lengths_missing` doesn't (the index check never loops on it) and each indexer run reads it again.
 _UNREAD = 2
+# `grammar.hits`' shape (YARDSTICK): read at every Japanese Generate, a file's row is one zlib'd uint32 array, never JSON
+# (a JSON read a file was ~0.5 s of lib2k's warm Generate). A change of shape is in the rows' state: they are found again.
+_GRAMMAR_FORMAT = 2
+GRAMMAR_SURE = 1 << 31      # a line's top bit: the point is sure there (`jlpt.sentence_points`)
+
+
+def _grammar_blob(hits):
+    """`jlpt.file_points`' {point index: ([lines], [sure lines])} as `grammar.hits` keeps it: zlib'd uint32s — k, the k
+    points ascending, k + 1 offsets into the lines, then each point's lines (a sure line's top bit set)."""
+    points, offsets, lines = sorted(hits), [0], []
+    for index in points:
+        all_lines, sure = hits[index]
+        sure = set(sure)
+        lines.extend(no | GRAMMAR_SURE if no in sure else no for no in all_lines)
+        offsets.append(len(lines))
+    return zlib.compress(array("I", [len(points), *points, *offsets, *lines]).tobytes())
 # The rows the indexer's back-fill fills a pass (`backfill_lengths`): one write transaction each, the texts it decodes
 # let go between them.
 BACKFILL_BATCH = 500
@@ -458,12 +522,13 @@ CREATE TABLE IF NOT EXISTS files (     -- small columns first, the biggest last 
     aside INTEGER NOT NULL DEFAULT 0,   -- 1 with counted 0: set aside (W-1), never summed, the name tables' evidence
     counts BLOB,               -- zlib(json {"lemma|reading": n}) for O(delta) subtract
     bound  BLOB,               -- zlib(json {"lemma|reading": n}) — one-kanji words' uses as pieces (Japanese)
-    names  BLOB,               -- zlib(json app.names.Record data) — the file's name candidates (Japanese)
+    names  BLOB,               -- zlib(json app.names.Record data) — the file's name candidates (both languages)
     lines BLOB,                -- zlib(json [key << 2 | marks, ...]) — each sentence's line (app/song_lines.py)
-    words BLOB,                -- zlib(sentence_table.file_words): each line's two numbers' inputs, counted
-                               -- once while the sentence table is on (E-INDEX); NULL: the walk counts them
     texts BLOB,                -- the sentences' texts (`_encode_texts`)
-    ids BLOB                   -- the sentences' tokens as type ids (`_encode_ids`) — cached tokenization for Generate
+    ids BLOB,                  -- the sentences' tokens as type ids (`_encode_ids`) — cached tokenization for Generate
+    words BLOB                 -- zlib(sentence_table.file_words): each line's two numbers' inputs, counted
+                               -- once while the sentence table is on (E-INDEX); NULL: the walk counts them. Last
+                               -- (v42): a read of a file's tokens never walks past its overflow pages
 );
 -- What reconcile looks at for every file (G2): read from this index alone, never through a row's blobs.
 CREATE INDEX IF NOT EXISTS files_head ON files(path, mtime, size, total, counted, aside);
@@ -481,7 +546,7 @@ CREATE TABLE IF NOT EXISTS bound (      -- maintained rollup of the files' `boun
     PRIMARY KEY (lemma, reading)
 );
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
-""" + _SONGS_TABLE + _LENGTHS_TABLE
+""" + _SONGS_TABLE + _LENGTHS_TABLE + _GRAMMAR_TABLE + _SIEVES_TABLE
 
 
 def _statements(script):
@@ -499,7 +564,7 @@ def _statements(script):
 
 _HEAD_INDEX = "CREATE INDEX IF NOT EXISTS files_head ON files(path, mtime, size, total, counted, aside)"
 _REBUILD = ([f"DROP TABLE IF EXISTS {t}" for t in ("files", "types", "aggregate", "bound", "meta", "songs",
-                                                     "lengths")]
+                                                     "lengths", "grammar", "sieves")]
             + _statements(_SCHEMA))
 
 
@@ -521,6 +586,18 @@ def _schema_ready(conn):
     return True
 
 
+def _figure_text(conn):
+    """The known-words figure's row (`set_cached_known(figure=)`) of a store about to be built again, as stored — the
+    one row a build keeps: it is a count of words, no schema's tokens. None: no row, or no such table."""
+    try:
+        row = conn.execute("SELECT value FROM meta WHERE key='known_figure'").fetchone()
+    except sqlite3.OperationalError as e:
+        if "no such" in str(e).lower():
+            return None
+        raise
+    return row[0] if row else None
+
+
 def _ensure_schema(conn):
     """The schema, built when it is missing or old — inside BEGIN IMMEDIATE, the version looked at again inside the lock:
     two first opens (Generate and the indexer) both read user_version 0, and the second's drops, landing between the
@@ -532,8 +609,11 @@ def _ensure_schema(conn):
         conn.execute("BEGIN IMMEDIATE")
         try:
             if not _schema_ready(conn):
+                figure = _figure_text(conn)
                 for statement in _REBUILD:
                     conn.execute(statement)
+                if figure is not None:      # (the known-words figure's last read: no lower count until the next one)
+                    conn.execute("INSERT INTO meta(key, value) VALUES('known_figure', ?)", (figure,))
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             conn.commit()
         except BaseException:
@@ -575,7 +655,13 @@ def _add_counted(conn):
 
     def no_lengths():               # (the files' lengths, HOURS-REAL: a store made before them)
         return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lengths'").fetchone() is None
-    if not missing() and not no_head() and not no_songs() and not no_lengths():
+    def no_grammar():               # (the files' JLPT grammar, YARDSTICK: a store made before it)
+        return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='grammar'").fetchone() is None
+
+    def no_sieves():                # (which words a file may hold, PICK-SLOW: a store made before them)
+        return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sieves'").fetchone() is None
+    if not missing() and not no_head() and not no_songs() and not no_lengths() and not no_grammar() \
+            and not no_sieves():
         return
     conn.execute("BEGIN IMMEDIATE")
     try:
@@ -587,6 +673,10 @@ def _add_counted(conn):
             conn.execute(_SONGS_TABLE.strip())
         if no_lengths():
             conn.execute(_LENGTHS_TABLE.strip())
+        if no_grammar():
+            conn.execute(_GRAMMAR_TABLE.strip())
+        if no_sieves():
+            conn.execute(_SIEVES_TABLE.strip())
         conn.commit()
     except sqlite3.OperationalError as e:
         conn.rollback()
@@ -610,7 +700,7 @@ def open_store(language, path=None):
     os.makedirs(os.path.dirname(db_path), exist_ok=True)
 
     def _connect():
-        c = sqlite3.connect(db_path, timeout=5.0)
+        c = sqlite3.connect(db_path, timeout=5.0, **lock_times.CONNECT)
         try:
             # Before the switch to WAL: a new file's switch is a rollback-mode commit, and at the default FULL each
             # attempt fsyncs a journal — under a disk storm one attempt's wait could use the loop's whole 5 s.
@@ -673,6 +763,32 @@ def open_reader(language, path=None):
     if "aside" not in have:         # a store no writer has opened since the set-aside mark: read as it was (no column
         store._evidence = "counted = 1" if "counted" in have else "1"   # added here: a reader never writes)
     return store
+
+
+def whole_read_needed(language, signature, path=None):
+    """FIRST-START (3.0.29): must every file of `language` be read again — the store there, but built by another schema
+    (`PRAGMA user_version`; the first writable open drops it whole) or under another tokenizer identity than
+    `signature` (`build_signature`; none yet: a store the drop emptied, or a re-read a quit cut short — `reconcile` is one
+    transaction)? One PRAGMA and one meta row, read only: the store is never made, dropped nor written. False with no
+    store (a first install: setup's own load screen) or one that can't be read (the store's own heal)."""
+    db_path = path or store_path_for(language)
+    if not os.path.exists(db_path):
+        return False
+    try:
+        from pathlib import Path
+        c = sqlite3.connect(Path(os.path.abspath(db_path)).as_uri() + "?mode=rw", uri=True, timeout=5.0)
+    except sqlite3.Error:
+        return False
+    try:
+        c.execute("PRAGMA query_only=ON")
+        if c.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+            return True
+        row = c.execute("SELECT value FROM meta WHERE key='build_sig'").fetchone()
+        return row is None or row[0] != signature
+    except sqlite3.Error:
+        return False
+    finally:
+        c.close()
 
 
 # SQLite's primary result codes (Python 3.11's sqlite3.SQLITE_*), read from an error's `sqlite_errorcode`.
@@ -974,9 +1090,10 @@ class Walk:
     doesn't hold (a name join's, a file read without the store) get the run's own ids, `_RUN` up — never a store id,
     whatever another process adds to the vocabulary meanwhile."""
 
-    def __init__(self, store, classify):
+    def __init__(self, store, classify, words=True):
         np = self.np = _np()
         self.store, self.classify = store, classify
+        self.words = words              # read each file's kept line words (`Store.file_ids`): only when they are used
         self.types = [None]             # store type id -> token; read whole once (every file of a run is walked)
         if store is not None:
             one = {}.setdefault         # each string held once (a lemma is mostly its surface and orth: 20k 62 -> 25 MB)
@@ -1071,7 +1188,7 @@ class Walk:
         """A file of the store as the walk reads it (`WalkFile`), the name tables' joins made (`Store.file_ids`) and the
         sentences of `blank` (a set of sentence numbers: a show's song lines) holding no words; None when the store
         can't give it (not indexed, unreadable, no sentence): the caller reads it as tokens (`read`)."""
-        held = self.store.file_ids(path, self.intern) if self.store is not None else None
+        held = self.store.file_ids(path, self.intern, self.words) if self.store is not None else None
         if held is None:
             return None
         starts, ids, joined, texts, words = held
@@ -1177,6 +1294,26 @@ class WalkFile:
         by = np.bincount(self.cls, minlength=W_UNKNOWN + 1)
         return int(by[W_KNOWN:].sum()), int(by[W_KNOWN:W_NAMED + 1].sum())
 
+    def lines(self):
+        """The number of sentences holding a counted token (from W_KNOWN up, as `counted` counts them): one `reduceat`
+        over the file's classes, a sentence's "any" (COMPREHENSION-1: *Known sentences*' sentences), never a walk a
+        sentence. Empty sentences are left out first (reduceat reads an empty stretch as its next token)."""
+        np = self.walk.np
+        if not self.n or not len(self.cls):
+            return 0
+        heads = self.starts[:-1]
+        return int(np.count_nonzero(np.logical_or.reduceat(self.cls >= W_KNOWN, heads[heads < self.starts[1:]])))
+
+    def counted_lines(self):
+        """`lines`' sentences themselves: their numbers, ascending (an int array; `len` is `lines()`) — the clear lines
+        Generate's grammar table needs (YARDSTICK: those not left unclear by the walk)."""
+        np = self.walk.np
+        if not self.n or not len(self.cls):
+            return np.zeros(0, dtype=np.int64)
+        heads = self.starts[:-1]
+        filled = np.flatnonzero(heads < self.starts[1:])
+        return filled[np.logical_or.reduceat(self.cls >= W_KNOWN, heads[filled])]
+
     def counter(self):
         """Counter of every token's key, in the order first met (the walk's `file_token_cache`); `self.first` the same
         as two arrays, (key numbers, uses) — what the progressive pass reads (G5)."""
@@ -1220,6 +1357,9 @@ READINGS_CHUNK = 500               # lemmas per query of `Store.readings` (SQLit
 HOLDING_FIRST = 8                  # paths in `Store.holding`'s first query, doubled each query up to HOLDING_CHUNK
 HOLDING_CHUNK = 500                # paths per query of `Store.holding`, at most
 HOLDING_SET_AT = 40                # words asked at once from which `Store.holding` reads a file's counts into a set
+HOLDING_SIEVED_AT = 120            # paths `Store.holding` looks at before it asks the sieves which of the rest it can skip,
+                                   # HOLDING_CHUNK or more (a common word's `most` is met by then: never asked; the
+                                   # whole store's sieves cost about what 500 files' counts do at 20,000)
 
 
 class Store:
@@ -1282,6 +1422,26 @@ class Store:
         return {"timed_seconds": float(row[0] or 0), "untimed_spoken": int(row[1] or 0), "chars": int(row[2] or 0),
                 "missing": int(row[3] or 0)}
 
+    def lengths_by_path(self, paths):
+        """WL-5: each of `paths`' length (HOURS-REAL's facts, per file: `word_selection.file_hours` turns one into hours)
+        -> {path as given: (seconds, spoken, chars)} — `seconds` None for a file with no times, `spoken` 1 a spoken
+        file, 0 a read one; a path the store doesn't hold, or holds with no length for its stamp (a store from before,
+        until its back-fill) or one it couldn't read, is left out (the caller counts it as a file with no times). One
+        statement for every path: the files joined to their rows by the primary key."""
+        asked = {}
+        for p in paths:
+            asked.setdefault(_norm(p), p)
+        if not asked:
+            return {}
+        out = {}
+        for path, seconds, spoken, chars in self.conn.execute(
+                "SELECT f.path, l.seconds, l.spoken, l.chars FROM files f "
+                "JOIN lengths l ON l.path = f.path AND l.mtime = f.mtime AND l.size = f.size "
+                "WHERE f.path IN (SELECT value FROM json_each(?)) AND l.spoken != ?",
+                (json.dumps(list(asked)), _UNREAD)):
+            out[asked[path]] = (seconds, spoken, chars or 0)
+        return out
+
     def lengths_missing(self):
         """Does any row (counted, kept or set aside) lack a length for its stamp — the indexer's back-fill has work."""
         return self.conn.execute(_MISSING_LENGTHS + " LIMIT 1").fetchone() is not None
@@ -1335,6 +1495,90 @@ class Store:
             raise
         return len(found)
 
+    def _build_sig(self):
+        """The tokenizer identity the store's files were counted under, as `reconcile` keeps it (None: never said)."""
+        row = self.conn.execute("SELECT value FROM meta WHERE key='build_sig'").fetchone()
+        return row[0] if row else None
+
+    def sieves_missing(self):
+        """Does any row (counted, kept or set aside) lack a sieve for its stamp — the indexer's back-fill has work."""
+        return self.conn.execute(_MISSING_SIEVES + " LIMIT 1", (_sieve_build(self._build_sig()),)).fetchone() is not None
+
+    def backfill_sieves(self, stop=None):
+        """Make the sieves the store lacks (a store from before them) from each file's kept counts — no file read, no
+        tokenizer. The indexer's, never a Generate's: BACKFILL_BATCH files read and worked out, then written in one
+        short transaction, each only while its file's row still has that stamp; `stop()` is asked between two batches
+        (a Generate waits: `indexer.yielding`): what is written stays and the next run goes on from there, one batch at
+        least, so a Generate that waits for long (a quiet machine) never keeps it from ending. Every
+        file looked at gets its row (`_sieve` None: `bits` NULL), so `sieves_missing` turns false. Returns how many
+        files it looked at."""
+        sig = self._build_sig()
+        build = _sieve_build(sig)
+        keys = [r[0] for r in self.conn.execute(_MISSING_SIEVES + " ORDER BY f.rowid", (build,))]
+        done = 0
+        for i in range(0, len(keys), BACKFILL_BATCH):
+            if done and stop is not None and stop():
+                break
+            part = keys[i:i + BACKFILL_BATCH]
+            found = [(path, mtime, size, total, build, _sieve_of(blob)) for path, mtime, size, total, blob in
+                     self.conn.execute("SELECT path, mtime, size, total, counts FROM files WHERE path IN (%s)"
+                                       % ",".join("?" * len(part)), part)]
+            cur = self.conn.cursor()
+            cur.execute("BEGIN IMMEDIATE")
+            try:
+                if self._build_sig() != sig:        # counted anew under another identity meanwhile: that run's to write
+                    self.conn.rollback()
+                    break
+                held = {r[0]: r[1:] for r in cur.execute("SELECT path, mtime, size, total FROM files WHERE path IN (%s)"
+                                                         % ",".join("?" * len(part)), part)}
+                _write_sieves(cur, [row for row in found if held.get(row[0]) == row[1:4]])
+                self.conn.commit()
+            except Exception:
+                self.conn.rollback()
+                raise
+            done += len(part)
+        return done
+
+    def _may_hold(self, looks):
+        """What the sieves say of `looks` (lists of lemmas; None: can't be asked): {file key: the looks it may hold, a
+        bit each}. A file it doesn't name has no sieve for its row as it is now: it may hold any. {} when they can't be
+        read (a store no writer has opened since they came)."""
+        asked = [(1 << n, [_sieve_hashes(lemma) for lemma in look]) for n, look in enumerate(looks) if look is not None]
+        always = sum(1 << n for n, look in enumerate(looks) if look is None)
+        out = {}
+        try:
+            build = _sieve_build(self._build_sig())
+            stamps = {r[0]: r[1:] for r in self.conn.execute("SELECT path, mtime, size, total FROM files")}
+            for path, mtime, size, total, made, bits in self.conn.execute(
+                    "SELECT path, mtime, size, total, build, bits FROM sieves"):
+                if made != build or bits is None or stamps.get(path) != (mtime, size, total):
+                    continue
+                may, m = always, len(bits) * 8
+                for bit, words in asked:
+                    for h, g in words:
+                        for i in _SIEVE_ROUNDS:
+                            at = (h + i * g) % m
+                            if not bits[at >> 3] >> (at & 7) & 1:
+                                break
+                        else:
+                            continue
+                        break
+                    else:
+                        may |= bit
+                out[path] = may
+        except sqlite3.OperationalError:
+            return {}
+        return out
+
+    def counted(self, keys):
+        """Does a counted file hold one of `keys` ((lemma, reading))? The rollup's own rows: no file looked at."""
+        return any(self.conn.execute("SELECT 1 FROM aggregate WHERE lemma = ? AND reading IS ? LIMIT 1", key).fetchone()
+                   for key in keys)
+
+    def files(self):
+        """Every file's key — counted, kept and set aside — from the covering index alone."""
+        return [r[0] for r in self.conn.execute("SELECT path FROM files INDEXED BY files_head")]
+
     def counted_files(self):
         """The counted files' keys (normcase absolute paths), in the table's order."""
         return [r[0] for r in self.conn.execute("SELECT path FROM files WHERE counted = 1 ORDER BY rowid")]
@@ -1347,6 +1591,37 @@ class Store:
         """The set-aside files' keys (W-1): tokenized and cached, never counted, the name tables' evidence."""
         return [r[0] for r in self.conn.execute(f"SELECT path FROM files WHERE {_STATE} = 2 ORDER BY rowid")]
 
+    def file_counts(self, path):
+        """{key: count} of the file at `path` as this store counted it (`key` is `make_key(lemma, reading)`), or None
+        when the file isn't in the store, has no counts yet or a damaged blob: its counts blob, never its sentences (Piyo's struggling
+        words coming up in the journey; the title hover's `title_words.counts_of` reads the same)."""
+        row = self.conn.execute("SELECT counts FROM files WHERE path=?", (_norm(path),)).fetchone()
+        if not row or not row[0]:
+            return None
+        try:
+            return json.loads(zlib.decompress(row[0]).decode("utf-8"))
+        except (zlib.error, ValueError):          # a damaged blob: the file as unread, as `counts_of` reads it
+            return None
+
+    def said(self, keys=(), runs=()):
+        """(the `keys`, the `runs`) that some file may hold: a word no file ever said isn't in the vocabulary (`types`
+        holds every word a file counts, and only grows), so a look over the files' counts for it (`holding`) would open
+        every one and find nothing. A few lookups by the vocabulary's own index; order and duplicates kept."""
+        met = {}
+
+        def known(lemma, reading=None, whole=False):
+            at = (lemma, reading, whole)
+            if at not in met:
+                try:
+                    met[at] = "|" in lemma + (reading or "") or self.conn.execute(     # (a bar: `holding` decides)
+                        "SELECT 1 FROM types WHERE lemma = ?" + (" AND reading IS ?" if whole else "") + " LIMIT 1",
+                        (lemma, reading) if whole else (lemma,)).fetchone() is not None
+                except UnicodeEncodeError:                  # half a character: no text SQLite takes
+                    met[at] = True
+            return met[at]
+        return ([(lemma, reading) for lemma, reading in keys if known(lemma, reading, True)],
+                [run for run in runs if run and all(known(lemma) for lemma in run)])
+
     def holding(self, paths, keys=(), runs=(), most=None):
         """The `paths` (in their order) whose counted words hold one of `keys` ((lemma, reading)) or every lemma of one
         of `runs` (a several-word target) — a byte search of each file's counts blob, never its sentences: the cheap
@@ -1358,12 +1633,16 @@ class Store:
         HOLDING_SET_AT keys and runs or more asked, a file's counts are read once into its keys and lemmas (a look a
         word, not a search of the blob a word: that was 145 s for 1,000 words over 20,000 files) — the same answer as
         the byte search, which stays for few words, for a blob or word JSON writes with an escape (a backslash: then a
-        quote in it isn't a key's own) and for a blob not in the writer's shape."""
+        quote in it isn't a key's own) and for a blob not in the writer's shape.
+        PICK-SLOW: with few words asked, once HOLDING_SIEVED_AT paths are looked at and some are still open, the files
+        left are the ones the sieves can't rule out (`_may_hold`): a word in few files or none, or words never in one
+        file together, opened every file (20k: 2.3-2.9 s, 10 s cold)."""
+        keys, runs = list(keys), [run for run in runs if run]
         wanted = [[json.dumps(make_key(lemma, reading), ensure_ascii=False).encode("utf-8")] for lemma, reading in keys]
         looks = [[(True, make_key(lemma, reading))] for lemma, reading in keys]
         wanted += [[json.dumps(lemma, ensure_ascii=False)[:-1].encode("utf-8") + b"|" for lemma in run]
-                   for run in runs if run]
-        looks += [[(False, lemma) for lemma in run] for run in runs if run]
+                   for run in runs]
+        looks += [[(False, lemma) for lemma in run] for run in runs]
         plain = [all(b"\\" not in p for p in parts) and all(whole or "|" not in s for whole, s in look)
                  for parts, look in zip(wanted, looks)]
         by_set = len(wanted) >= HOLDING_SET_AT
@@ -1380,7 +1659,20 @@ class Store:
         found = [0] * len(wanted)
         open_ = len(wanted) if most is None or most > 0 else 0     # (keys and runs still under `most`)
         out, at, size = [], 0, HOLDING_FIRST
+        sieved = by_set                                 # (many words: nearly every file may hold one of them)
         while at < len(paths):
+            if not sieved and at >= HOLDING_SIEVED_AT and (most is None or open_ > 0) and len(paths) - at >= HOLDING_CHUNK:
+                sieved = True
+                may = self._may_hold([None if any("|" in lemma for lemma in look) else look     # (a bar: parts unclear)
+                                      for look in ([lemma] for lemma, _reading in keys)] + [
+                                     None if any("|" in lemma for lemma in run) else run for run in runs])
+                if may:
+                    still = sum(1 << n for n in range(len(wanted)) if most is None or found[n] < most)
+                    paths = [p for p in paths[at:]
+                             if (may[p] if p in may else may.get(_norm(p), still)) & still]
+                    at = 0
+                    if not paths:
+                        return out
             batch = paths[at:at + size]
             at, size = at + len(batch), min(size * 2, HOLDING_CHUNK)    # (a `most` caller stopping early reads few)
             normed = [_norm(p) for p in batch]
@@ -1596,30 +1888,33 @@ class Store:
         (`sentence_table.FileWords`, E-INDEX) — words None when the row keeps none (written while the sentence table
         was off, by a build before them, by another rule, or unreadable): the walk counts every line, as before. A
         sentence a name table joined is left to the walk (its tokens are not the indexed ones)."""
-        row = self.conn.execute("SELECT names, words, texts, ids FROM files WHERE path=?", (_norm(path),)).fetchone()
+        row = self.conn.execute("SELECT names, texts, ids, words FROM files WHERE path=?",   # (the row's order: read
+                                (_norm(path),)).fetchone()                                  # forward, never back)
         if not row:
             return [], None
         joined = set()
-        sentences = self._named(self._stored(row[2], row[3]), row[0], joined)
+        sentences = self._named(self._stored(row[1], row[2]), row[0], joined)
         words = None
-        if row[1]:
+        if row[3]:
             from app import sentence_table
             try:
-                words = sentence_table.read_file_words(zlib.decompress(row[1]), self.language, joined)
+                words = sentence_table.read_file_words(zlib.decompress(row[3]), self.language, joined)
             except zlib.error:
                 pass
         return sentences, words
 
-    def file_ids(self, path, intern):
+    def file_ids(self, path, intern, words=True):
         """The walk's read of a file (G1): (starts, ids, joined, texts, words) — `starts` / `ids` int32 arrays (sentence
         n's tokens are ids[starts[n]:starts[n + 1]]), with the library's name tables applied as `file_tokens` applies
         them: each join a splice, its token's id `intern(token)` (the run's own numbering for a token the store may not
         hold); `joined` the sentences a join changed; `texts` the row's texts blob (`_read_texts`); `words` as
-        `file_words` gives them. None when the file isn't indexed or its row can't be read (the walk reads
+        `file_words` gives them — None, never read, when `words` is False (the sentence table's workers read their
+        own: LINEWORDS-WASTE). None when the file isn't indexed or its row can't be read (the walk reads
         `file_words`). `names.chosen` reads only the spans and the sentences' count, so no token is decoded here."""
-        row = self.conn.execute("SELECT names, words, texts, ids FROM files WHERE path=?", (_norm(path),)).fetchone()
-        held = _ids_bytes(row[3]) if row and row[3] else None
-        if held is None or not row[2]:
+        row = self.conn.execute(f"SELECT names, texts, ids{', words' if words else ''} FROM files WHERE path=?",
+                                (_norm(path),)).fetchone()      # (the row's order: its blobs read forward, never back)
+        held = _ids_bytes(row[2]) if row and row[2] else None
+        if held is None or not row[1]:
             return None
         n, raw = held
         values = _from_int32s(raw)
@@ -1640,14 +1935,14 @@ class Store:
                 if by_sentence:
                     starts, ids = _spliced(starts, ids, by_sentence, intern)
                     joined.update(by_sentence)
-        words = None
-        if row[1]:
+        kept = None
+        if words and row[3]:
             from app import sentence_table
             try:
-                words = sentence_table.read_file_words(zlib.decompress(row[1]), self.language, joined)
+                kept = sentence_table.read_file_words(zlib.decompress(row[3]), self.language, joined)
             except zlib.error:
                 pass
-        return starts, ids, joined, row[2], words
+        return starts, ids, joined, row[1], kept
 
     def file_lines(self, paths):
         """{path: lines} of the files of `paths` the store holds: each sentence's [line key, marks]
@@ -1705,7 +2000,7 @@ class Store:
         mark = None
         if key is not None:
             state = self._songs_state(settings)
-            names = _digest(_names_reads(self.names_tables())) if self.language == "ja" else None
+            names = _digest(_names_reads(self.names_tables())) if self.language in ("ja", "zh") else None
             mark = json.dumps([key, state, names], ensure_ascii=False, separators=(",", ":"))
             if self.get_meta("songs_key") == mark:
                 paths, counted = [_norm(path) for path, numbers in songs.items() if numbers], set()
@@ -1754,7 +2049,7 @@ class Store:
         rolled back on a failure (a store locked by the indexer) and raised. `settings`: the run's one read."""
         state = self._songs_state_now = self._songs_state(settings)
         reads = switches = names = None
-        if self.language == "ja":
+        if self.language in ("ja", "zh"):
             reads, switches = _names_reads(self.names_tables()), _library_switches(self.language)
             names = _digest(reads)
         try:
@@ -1887,6 +2182,8 @@ class Store:
         ENGINE_REVISION: a share is the store's own counting of the lines (its tokens, `bound` pieces and language test,
         which SCHEMA_VERSION moves with), so a bump for another rule counts no song line again (RARITY-SONGS 2)."""
         state = [_SONG_SHARES, SCHEMA_VERSION, self.get_meta("build_sig")]
+        if self.language == "zh":
+            state += [list(_library_switches(self.language))]     # the Chinese names layer (app/names.py § Chinese)
         if self.language == "ja":
             on = phrase_rows_on(self.language, settings)
             state += [list(_library_switches(self.language)), on]
@@ -1962,7 +2259,7 @@ class Store:
     def _update_names_tables(self, cur, build_signature=None):
         """Compute the library's name tables from every file's recorded candidates (and the last tables, for the
         flip guard) and store them, with the library's names (`names.name_words`, for Ignore names) — after a
-        reconcile changed something. Japanese only. `build_signature`: the tokenizer identity the files were just
+        reconcile changed something. `build_signature`: the tokenizer identity the files were just
         read with (reconcile's), for `_names_adjust`'s per-file memory."""
         from app import analyzer, names
         row = cur.execute("SELECT value FROM meta WHERE key='names_tables'").fetchone()
@@ -1976,12 +2273,20 @@ class Store:
         rows = cur.execute(f"SELECT path, mtime, size, names, counted FROM files WHERE names IS NOT NULL AND "
                            f"{_EVIDENCE} ORDER BY rowid").fetchall()
         records = [_decode_counts(row[3]) for row in rows]
-        tables = names.compute_tables(records, previous, analyzer._sanitize_term)
+        if self.language == "zh":
+            # Chinese (app/names.py § Chinese): the show's names and terms; the names Ignore names hides are read off
+            # the vocabulary (one pass, set lookups), never off the table's joins.
+            tables = names.zh_tables(records, previous)
+            words = names.zh_name_words([row[0] for row in cur.execute("SELECT DISTINCT lemma FROM types")], tables)
+        else:
+            tables = names.compute_tables(records, previous, analyzer._sanitize_term)
+            words = None
         counted = [i for i, row in enumerate(rows) if row[4] == 1]
         adjust = self._names_adjust(cur, tables, [rows[i][:4] for i in counted], [records[i] for i in counted],
                                     build_signature)
-        for key, value in (("names_tables", tables), ("names_adjust", adjust),
-                           ("names_words", names.name_words(records, tables, analyzer._sanitize_term))):
+        if words is None:
+            words = names.name_words(records, tables, analyzer._sanitize_term)
+        for key, value in (("names_tables", tables), ("names_adjust", adjust), ("names_words", words)):
             value = json.dumps(value, ensure_ascii=False)
             cur.execute("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=?",
                         (key, value, value))
@@ -2009,6 +2314,8 @@ class Store:
         terms = spellings.get("w", ())
         combos = [(f"{r:d}{k:d}{t:d}", (bool(r), bool(k), bool(t)))
                   for r in (1, 0) for k in (1, 0) for t in (1, 0) if r or k or t]
+        if self.language == "zh":       # Chinese's one table sits in the terms place (`_library_switches`)
+            combos = [(combo, switches) for combo, switches in combos if combo == "001"]
         deltas = {combo: [Counter(), 0, Counter()] for combo, _switches in combos}
         if build_signature is None:
             row = cur.execute("SELECT value FROM meta WHERE key='build_sig'").fetchone()
@@ -2067,8 +2374,9 @@ class Store:
                         counts[(lemma, reading)] += sign
                         total += sign
             # A join takes its pieces away and gives each word beside it a new neighbour; no other word's place
-            # changes, so only those are asked again (a word's piece-ness is decided by its neighbours).
-            for s, joins in cuts.items():
+            # changes, so only those are asked again (a word's piece-ness is decided by its neighbours). Chinese keeps
+            # every word: no pieces.
+            for s, joins in (cuts.items() if self.language == "ja" else ()):
                 text, tokens = sentences[s]
                 pieces = alone.get(s)
                 if pieces is None:
@@ -2093,7 +2401,8 @@ class Store:
 
     def _names_entry(self):
         """What the name tables change with the switches set now (`_names_adjust`, one switch combination) — {} when all
-        are off, before the first index, or for Chinese. Parsed once while the stored value stays the same: a slider
+        are off or before the first index (Chinese's one table sits in the terms place). Parsed once while the stored
+        value stays the same: a slider
         refresh reads it twice (`word_counts`, `bound_counts`)."""
         combo = "".join("1" if on else "0" for on in _library_switches(self.language))
         if "1" not in combo:
@@ -2108,7 +2417,7 @@ class Store:
 
     def _names_adjustment(self):
         """({(lemma, reading): delta}, total delta) that the name tables make with the switches set now — ({}, 0) when
-        all are off, before the first index, or for Chinese."""
+        all are off or before the first index."""
         try:
             entry = self._names_entry()
             return {(l, r): n for l, r, n in entry.get("counts", ())}, int(entry.get("total", 0))
@@ -2141,22 +2450,28 @@ class Store:
         switches (a known 予想通り or 何様 is one word or two) — so any change reads the known words again. The switches
         are read fresh, as the build signature's are: the dashboard's check must see a change as the indexer it
         launches will. Each call reads settings.json and parses the name tables' blob, so a miss works it out once and
-        hands it to every step (`suffix=`: the lookup, the per-term cache, the write — STORE-KEY). "" for Chinese.
+        hands it to every step (`suffix=`: the lookup, the per-term cache, the write — STORE-KEY). Chinese: the
+        names layer's table stamp while logic.names_zh_terms is on, else "".
         `settings`: the caller's fresh read (a run's one, Connect's and Junban's at their start: ONE-READ), read
         instead of the file."""
-        if self.language != "ja":
+        if self.language not in ("ja", "zh"):
             return ""
         try:
             from app import settings_manager
             logic = settings_manager.loaded(settings)["logic"]
         except Exception:
             return ""
-        suffix = ""
+        reading = f"|reading={KNOWN_READING}"
+        if self.language == "zh":
+            # The Chinese names layer (app/names.py § Chinese): a known word is read with the table, while it's on.
+            stamp = (self.names_tables() or {}).get("stamp") if logic.get("names_zh_terms", True) else None
+            return f"{reading}|names=1:{stamp}" if stamp is not None else reading
+        suffix = reading
         switches = [bool(logic.get(k, True))
                     for k in ("names_katakana", "names_recurring", "names_kanji", "names_work_terms")]
         stamp = (self.names_tables() or {}).get("stamp") if any(switches[1:]) else None
         if switches != [True] * 4 or stamp is not None:
-            suffix = f"|names={''.join('1' if s else '0' for s in switches)}:{stamp}"
+            suffix = f"{suffix}|names={''.join('1' if s else '0' for s in switches)}:{stamp}"
         for key in ("phrases_and_titles", "pronoun_bases"):
             if not logic.get(key, True):
                 suffix = f"{suffix}|{key}=off"
@@ -2226,10 +2541,12 @@ class Store:
         self._put_meta((("known_terms", self._known_terms_value(script, terms, suffix)),))
 
     def set_cached_known(self, signature, known_tuples, known_lemmas, suffix=None, terms=None, script="asis",
-                         ignored=None):
+                         ignored=None, figure=None):
         """Keep a normalization for `signature` — and, given `terms`, the per-term cache with it, in the same
         transaction (one commit a miss; `suffix`: the miss's own `known_suffix`). `ignored`: (the file's own
-        `known_signature`, its IGNORED dictForms) from the miss's one parse, kept beside them (`cached_ignored`)."""
+        `known_signature`, its IGNORED dictForms) from the miss's one parse, kept beside them (`cached_ignored`).
+        `figure`: (the file's own `known_signature`, `anki_sync.figure_record`'s record) from the same read, kept
+        beside them (`cached_figure`: the known-words figure's sentence words, KNOWN-COUNT)."""
         if suffix is None:
             suffix = self.known_suffix()
         rows = [("known_sig", self._known_key(signature, suffix)),
@@ -2239,7 +2556,20 @@ class Store:
             rows.append(("known_terms", self._known_terms_value(script, terms, suffix)))
         if ignored is not None:
             rows.append(self._ignored_row(ignored))
+        if figure is not None:
+            rows.append(("known_figure", json.dumps(list(figure), ensure_ascii=False)))
         self._put_meta(rows)
+
+    def cached_figure(self, file_signature=None):
+        """(the record, fresh) the last read of the known words left for the figure (`set_cached_known(figure=)`;
+        `anki_sync.figure_record`): `fresh` while KnownWord.json is the file it read (`file_signature`, its
+        `known_signature` now). A stale record still answers — the figure stays near until the indexer reads the file
+        again (tier 2), never 0 for a moment. None: a store from before the row, or one that can't be read."""
+        try:
+            raw = self.get_meta("known_figure")
+        except Exception:
+            return None
+        return _figure_row(raw, lambda: file_signature)
 
     @staticmethod
     def _ignored_row(ignored):
@@ -2342,6 +2672,16 @@ class Store:
                 return True                 # can't tell: the reconcile looks
         return False
 
+    def unread_files(self, files, kept=None, forgotten=None, aside=None, **_more):
+        """How many listed files a reconcile would tokenize (new or changed): stat only, as `needs_reconcile`."""
+        rows = {r[0]: (r[1], r[2], r[3]) for r in self.conn.execute(f"SELECT path, mtime, size, {_STATE} FROM files")}
+        counted, put, held, _gone = self._listed(files, kept, {key: row[2] for key, row in rows.items()}, forgotten,
+                                                 aside)
+        listed = {**counted, **put, **held}
+        signatures = _signatures(listed.values())
+        return sum(1 for key, path in listed.items() if signatures[path] is not None
+                   and (key not in rows or rows[key][:2] != signatures[path]))
+
     # -- reconcile (delta, one transaction) ---------------------------------- #
     def _apply(self, cur, counts, table="aggregate"):
         cur.executemany(
@@ -2436,9 +2776,8 @@ class Store:
             # (None: gone, or vanished between listing and stat — its row stays as it is)
             found = _signatures(listed.values())
             signatures = {key: found[realpath] for key, realpath in listed.items()}
-            wipe, stored = False, None
+            wipe, stored = False, cur.execute("SELECT value FROM meta WHERE key='build_sig'").fetchone()
             if build_signature is not None:
-                stored = cur.execute("SELECT value FROM meta WHERE key='build_sig'").fetchone()
                 wipe = stored is not None and stored[0] != build_signature   # tokenizer identity changed -> full rebuild
 
             # The file moved (9a): a listed file the store lacks takes the row of a leaving one (or of a kept row no list
@@ -2462,6 +2801,8 @@ class Store:
                                                                      if len(keys) == 1) if len(olds.get(same, ())) == 1]
                 for old, key in pairs:
                     cur.execute("UPDATE files SET path=? WHERE path=?", (key, old))
+                    cur.execute("DELETE FROM sieves WHERE path=?", (key,))
+                    cur.execute("UPDATE sieves SET path=? WHERE path=?", (key, old))
                     existing[key] = existing.pop(old)
                     if existing[key]["counted"]:
                         changed = True              # the phrase table and matches follow the new path
@@ -2502,6 +2843,7 @@ class Store:
                 # (`types` stays: an id is never given to another token, so a reader holding ids or types read before
                 # the wipe never reads a wrong token; a new tokenizer's tokens are added beside the old ones)
                 cur.execute("DELETE FROM files")
+                cur.execute("DELETE FROM sieves")
                 cur.execute("DELETE FROM aggregate")
                 cur.execute("DELETE FROM bound")
                 existing, leaving, changed = {}, {}, True
@@ -2522,8 +2864,11 @@ class Store:
                 if row["counted"] != KEPT:
                     changed = True
                 cur.execute("DELETE FROM files WHERE path=?", (key,))
+                cur.execute("DELETE FROM sieves WHERE path=?", (key,))
 
             interner = None
+            build = _sieve_build(build_signature if build_signature is not None else stored[0] if stored else None)
+            sieves = []         # written BACKFILL_BATCH together: read whole, they shouldn't lie among the files' blobs
 
             def write(key, mtime, size, result, row, flag):
                 nonlocal changed, interner
@@ -2555,6 +2900,10 @@ class Store:
                      _encode_texts(sentences), _encode_ids(sentences, interner)),
                 )
                 _write_length(cur, key, mtime, size, result.get("length"), sentences)
+                sieves.append((key, mtime, size, total, build, _sieve(counts)))
+                if len(sieves) >= BACKFILL_BATCH:
+                    _write_sieves(cur, sieves)
+                    sieves.clear()
 
             # Adds / changes — reuse unchanged (fast path), tokenize only the delta; a flag that moved moves the counts.
             todo, by_hand = [], []
@@ -2619,12 +2968,13 @@ class Store:
                 if flag != COUNTED or signatures[key] is None:
                     _keep_batched(texts, keep_read, key, (text, facts, mtime, size))
             texts.put(keep_read)
+            _write_sieves(cur, sieves)
 
             self._apply(cur, delta)
             cur.execute("DELETE FROM aggregate WHERE count <= 0")  # prune emptied words
             self._apply(cur, pieces, "bound")
             cur.execute("DELETE FROM bound WHERE count <= 0")
-            if self.language == "ja" and (changed or cur.execute(
+            if self.language in ("ja", "zh") and (changed or cur.execute(
                     "SELECT 1 FROM meta WHERE key='names_tables'").fetchone() is None):
                 self._update_names_tables(cur, build_signature)
             if build_signature is not None and (stored is None or stored[0] != build_signature):   # S19: once
@@ -2774,6 +3124,105 @@ class Store:
                     yield len(sentences), sentences, None, None, None
                 else:
                     yield (*lines, listed[path])
+
+    def _grammar_state(self):
+        from app import jlpt_data
+        return json.dumps([jlpt_data.OPENJLPT, _digest(jlpt_data.GRAMMAR_FORMS), self.get_meta("build_sig"),
+                           _GRAMMAR_FORMAT])
+
+    def update_grammar(self, limit=None, batch=None):
+        """Find the JLPT grammar points in each counted and set-aside file's cached tokens (`jlpt.file_points`) and keep
+        them in `grammar` beside its row — once a file while it reads the same (its stamp, and the state: the forms'
+        table and the tokenizer's identity), so a change finds only the files it touched (YARDSTICK, SPEC § 6.3: ≈ 1.4 ms
+        a file, once; never inside a Generate's walk nor the indexer's: the background step after a Generate,
+        `jlpt.refresh`). Rows of files the store no longer holds go. `limit` files a call at most (None: all), kept
+        `batch` files a transaction (None: one) — a step stopped midway keeps what it found. -> the files it read.
+        Japanese only; a file that can't be read is left (the others found), a failure of the store leaves the rows as
+        they were from its batch on (never fatal)."""
+        if self.language != "ja":
+            return 0
+        done = 0
+        try:
+            from app import jlpt
+            state = self._grammar_state()
+            held = {row[0]: tuple(row[1:]) for row in self.conn.execute("SELECT path, mtime, size, state FROM grammar")}
+            files = self.conn.execute(f"SELECT path, mtime, size FROM files WHERE {_EVIDENCE}").fetchall()
+            todo = [(path, mtime, size) for path, mtime, size in files if held.get(path) != (mtime, size, state)]
+            gone = set(held) - {row[0] for row in files}
+            if limit is not None:
+                todo = todo[:limit]
+            if gone:
+                with self.conn:
+                    self.conn.executemany("DELETE FROM grammar WHERE path=?", [(path,) for path in gone])
+            step, failed = batch or max(len(todo), 1), 0
+            for at in range(0, len(todo), step):
+                rows = []
+                for path, mtime, size in todo[at:at + step]:
+                    try:
+                        hits = jlpt.file_points([tokens for _text, tokens in self.file_tokens(path)])
+                    except Exception as e:      # one file's tokens that can't be read: that file left, never the rest
+                        failed += 1
+                        if failed == 1:
+                            print(f"Warning: could not find the grammar points of a file: {e}")
+                        hits = {}               # kept as none found (its stamp): the same bytes never read better, so
+                                                # it isn't asked again (each start's step and fold) until it changes
+                    rows.append((path, mtime, size, state, _grammar_blob(hits)))
+                with self.conn:
+                    self.conn.executemany("INSERT OR REPLACE INTO grammar VALUES (?, ?, ?, ?, ?)", rows)
+                done += len(rows)
+            return done
+        except Exception as e:
+            print(f"Warning: could not find the grammar points: {e}")
+            return done
+
+    def grammar_arrays(self, paths):
+        """{path as asked: (points, offsets, lines)} — the grammar `update_grammar` kept for each of `paths` whose row is
+        current (its stamp and state), as `_grammar_blob` keeps it: three uint32 arrays (point k's lines are
+        `lines[offsets[k]:offsets[k + 1]]`, a sure line's top bit `GRAMMAR_SURE` set) — what Generate's tally reads, one
+        `frombuffer` a file. A file not found yet is left out (the table counts it unread until the background step
+        finds it: `jlpt.refresh`)."""
+        np = _np()
+        out = {}
+        asked = {}
+        for p in paths:
+            asked.setdefault(_norm(p), []).append(p)
+        for path, blob in self.conn.execute(
+                "SELECT g.path, g.hits FROM grammar g JOIN files f ON f.path = g.path AND f.mtime = g.mtime"
+                " AND f.size = g.size WHERE g.state = ? AND g.path IN (SELECT value FROM json_each(?))",
+                (self._grammar_state(), json.dumps(list(asked)))):
+            try:
+                a = np.frombuffer(zlib.decompress(blob), dtype=np.uint32)
+                k = int(a[0])
+            except (zlib.error, IndexError, TypeError, ValueError):
+                continue                # a damaged row: that file left out (unread), never the rest of its batch
+            found = (a[1:k + 1], a[k + 1:2 * k + 2], a[2 * k + 2:])
+            for p in asked[path]:
+                out[p] = found
+        return out
+
+    def grammar_hits(self, paths):
+        """`grammar_arrays` as `jlpt.file_points` gives it: {path as asked: {point index: ([lines], [sure lines])}}."""
+        out = {}
+        for p, (pts, offs, vals) in self.grammar_arrays(paths).items():
+            lines, sure = (vals & (GRAMMAR_SURE - 1)).tolist(), (vals >= GRAMMAR_SURE).tolist()
+            out[p] = {k: (lines[a:b], [no for no, s in zip(lines[a:b], sure[a:b]) if s])
+                      for k, a, b in zip(pts.tolist(), offs[:-1].tolist(), offs[1:].tolist())}
+        return out
+
+    def grammar_missing(self):
+        """Does a counted or set-aside file lack its current grammar row (a store from before YARDSTICK, a matcher or
+        tokenizer change)? The window's start asks (`chores`' grammar check), so the background step finds them
+        (Japanese only; False on any error)."""
+        if self.language != "ja":
+            return False
+        try:
+            state = self._grammar_state()
+            return self.conn.execute(
+                f"SELECT 1 FROM files f LEFT JOIN grammar g ON g.path = f.path AND g.mtime = f.mtime AND g.size = f.size"
+                f" AND g.state = ? WHERE {_EVIDENCE} AND g.path IS NULL"
+                f" LIMIT 1", (state,)).fetchone() is not None
+        except Exception:
+            return False
 
     def phrase_matches(self, paths):
         """{path: (its sentences, [sentence, start, end, index, ...])} — the set phrases the last index found in each
@@ -3253,20 +3702,36 @@ def read_names_tables(language):
     return _read_meta(language, "names_tables")
 
 
-def _read_meta(language, key):
-    """The JSON value `key` the language's store keeps in its meta table, read without writing anything — None when
-    there is no store or no such value."""
+def read_meta_text(language, key, any_schema=False):
+    """The text `key` the language's store keeps in its meta table, as written (`Store.set_meta`), read through a
+    `mode=ro` connection — None when there is no store, no such value, or a store of another schema: read as not built,
+    as `open_reader` reads it (SKEW-READERS; its values are that schema's, and the writer builds it again at its next
+    open) — but for `any_schema`, a value no schema decides (the figure's row, which that build keeps). Never writes,
+    never raises."""
     path = store_path_for(language)
-    if not os.path.exists(path):
+    if not os.path.isfile(path):
         return None
     try:
-        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5.0)
+        from pathlib import Path
+        conn = sqlite3.connect(Path(os.path.abspath(path)).as_uri() + "?mode=ro", uri=True, timeout=5.0)
         try:
+            if not any_schema and conn.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+                return None
             row = conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
         finally:
             conn.close()
-        return json.loads(row[0]) if row else None
-    except (sqlite3.Error, ValueError):
+        return row[0] if row else None
+    except sqlite3.Error:
+        return None
+
+
+def _read_meta(language, key):
+    """The JSON value `key` the language's store keeps in its meta table (`read_meta_text`), read without writing
+    anything — None when there is no store of this schema or no such value."""
+    text = read_meta_text(language, key)
+    try:
+        return json.loads(text) if text is not None else None
+    except ValueError:
         return None
 
 
@@ -3275,13 +3740,13 @@ def ignored_names(language, settings=None, store=None):
     learns names too, unless they choose not to): the lemmas the last index found to be people's names
     (app/names.py `name_words`), read without writing anything. Part of `ignored_entries`, so every ignore set holds
     them — the list, the Rarity slider and automatic rarity, Junban, 例文, the sentence dictionary, the YouTube
-    preview. [] with the switch off, for Chinese, and before the first index. The switch is read fresh, as the build
+    preview. [] with the switch off and before the first index. The switch is read fresh, as the build
     signature's are: the dashboard's slider must see a change as the next Generate will. `settings`: the ones a caller
     has just loaded (Connect's known words, `sentence_corpus.known_sets`: STORE-KEY 2; Generate's), read instead of the
     file; one with no `logic` reads the file. `store`: the caller's open token store for this language, read for the
     names (its parse kept: `Store.names_words`) — none, or one that can't be read: a read-only connection of its own,
-    opened fresh (STORE-KEY 3)."""
-    if language != "ja":
+    opened fresh (STORE-KEY 3). Chinese since NAMES-ZH-1 (app/names.py `zh_name_words`)."""
+    if language not in ("ja", "zh"):
         return []
     try:
         logic = settings.get("logic") if isinstance(settings, dict) else None
@@ -3300,12 +3765,14 @@ def ignored_names(language, settings=None, store=None):
 
 
 def _library_switches(language):
-    """(recurring, kanji, terms): which of the library's name tables apply — Japanese only, as the run's settings
-    say."""
-    if language != "ja":
+    """(recurring, kanji, terms): which of the library's name tables apply, as the run's settings say — Chinese's one
+    table in the terms place (logic.names_zh_terms: app/names.py § Chinese)."""
+    if language not in ("ja", "zh"):
         return (False, False, False)
     try:
         from app import analyzer
+        if language == "zh":
+            return (False, False, bool(analyzer.LOGIC.get("names_zh_terms", True)))
         return tuple(bool(analyzer.LOGIC.get(key, True))
                      for key in ("names_recurring", "names_kanji", "names_work_terms"))
     except Exception:
@@ -3749,25 +4216,69 @@ def kept_ignored_entries(path, language):
     return kept[0][1], kept[1]
 
 
+def known_figure_record(language, known_path):
+    """(the record, fresh) of `Store.cached_figure` for the KnownWord.json at `known_path`: its one meta row, read
+    through `read_meta_text`'s `mode=ro` connection (writes nothing, makes nothing; no tokenizer — surasura-cli's
+    reading verbs count through it and open every store read only), an older schema's too (before the store is built
+    again). A store that can't give it now (busy, set aside as damaged): the last one this process read, not fresh —
+    never a count without its sentence words for a moment. None: no row there, and none read by this process."""
+    store = store_path_for(language)
+    found = _figure_row(read_meta_text(language, "known_figure", any_schema=True), lambda: known_signature(known_path))
+    if found is None:
+        kept = _FIGURE_KEPT.get(store)
+        return (kept, False) if kept is not None else None
+    _FIGURE_KEPT[store] = found[0]
+    return found
+
+
+def _figure_row(raw, file_signature):
+    """(the record, fresh) from the figure's meta row as stored (`set_cached_known(figure=)`), `fresh` while it was
+    made from `file_signature()` — or None: no row, or one of another shape. Never raises."""
+    try:
+        if not raw:
+            return None
+        signature, record = json.loads(raw)
+        if not isinstance(record, dict):
+            return None
+        return record, signature == file_signature()
+    except Exception:
+        return None
+
+
+_FIGURE_KEPT = {}       # a token store's path -> the figure's record last read from it (`known_figure_record`)
 _IGNORED_ENTRIES = {}   # KnownWord.json's path -> (its signature, its IGNORED dictForms), for ignored_entries
+_KNOWN_APPROX = {}      # KnownWord.json's path -> ((its signature, the script), `preview_known_approx`'s answer)
+# How the analyzer reads a known term beyond the tokenizer and the settings (`known_suffix`): 1 = a sentence's speaker
+# label is no word of it (analyzer ENGINE_REVISION 74); 2 = a known katakana abbreviation makes none of its pieces known
+# (75); 3 = the dictionary's reading (76). Raised when that reading changes: every known cache reads again.
+KNOWN_READING = 3
 _KNOWN_READ = [None]    # ((the known cache's two values as stored), their tuples, their lemmas): Store.get_cached_known
 
 
 def preview_known_approx(user_files_dir, language, script="asis"):
     """Known lemmas WITHOUT the tokenizer (dictForm approximation), for preview_frequencies when the
     store's normalized known cache is stale — parsing KnownWord.json is the expensive bit on a big
-    library, so it's kept off the common (fresh-cache) path."""
+    library, so it's kept off the common (fresh-cache) path, and made once a change of the file: the answer is kept
+    by its `known_signature` (the parse is one call that holds Python's lock, the window's thread waiting: STATS-LAG),
+    and the same parse answers `_ignored_file_entries`. A file that won't read is never kept. A set of the caller's."""
     from app.path_utils import read_text
     from app.zh_script import convert
+    path = os.path.join(user_files_dir, "KnownWord.json")
+    signature = (language, known_signature(path))       # (before the read: a write during it is read next time)
+    kept = _KNOWN_APPROX.get(path)
+    if kept is not None and kept[0] == (signature, script):
+        return set(kept[1])
     known = set()
     try:
-        data = json.loads(read_text(os.path.join(user_files_dir, "KnownWord.json"), language))   # its own encoding
+        data = json.loads(read_text(path, language))    # its own encoding
         entries = data.get("words", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
         for e in entries:
             if e.get("knownStatus") == "KNOWN" or e.get("hasCard") == 1:
                 term = e.get("dictForm", "")
                 if term:
                     known.add(convert(term, script))
+        keep_ignored_entries(path, language, signature[1], data=data)
+        _KNOWN_APPROX[path] = ((signature, script), frozenset(known))
     except Exception:
         pass
     return known
@@ -3894,9 +4405,16 @@ def _free_memory_mb():
         return None
 
 
+EVERY_CORE_ENV = "SURASURA_EVERY_CORE"     # FIRST-START: the window's whole re-read, for that one indexer run
+
+
 def every_core():
     """K5 C4 (alpha 4): Settings' *Use every core* (`use_every_core`, off): the indexer's and a look's pools take every
-    logical CPU instead of half. Unreadable settings: off."""
+    logical CPU instead of half. Unreadable settings: off. FIRST-START (3.0.29): the indexer the window starts for a
+    whole re-read after an update takes every core whatever the setting says (EVERY_CORE_ENV in its environment: the
+    rest of Surasura waits for it), the learner's setting untouched."""
+    if os.environ.get(EVERY_CORE_ENV) == "1":
+        return True
     try:
         from app import settings_manager
         return bool(settings_manager.load_settings().get("use_every_core", False))
@@ -3987,6 +4505,59 @@ def _write_length(cur, key, mtime, size, length, sentences):
                 (key, mtime, size, chars, spoken, key, mtime, size))
 
 
+# The rows with no sieve for their stamp and the build they were counted under (`Store.sieves_missing`,
+# `backfill_sieves`): two covering indexes, no row of either table.
+_MISSING_SIEVES = ("SELECT f.path FROM files f WHERE NOT EXISTS (SELECT 1 FROM sieves s WHERE s.path = f.path "
+                   "AND s.mtime = f.mtime AND s.size = f.size AND s.total IS f.total AND s.build = ?)")
+SIEVE_BITS = 10                 # bits a lemma, _SIEVE_ROUNDS of them set: about 1 file in 100 not ruled out by chance
+_SIEVE_ROUNDS = range(5)
+_ESCAPED = re.compile(r'["\\\x00-\x1f]')       # what JSON writes with a backslash
+_SIEVE_FORMAT = 1               # raise it when `_sieve` or `_sieve_hashes` changes: every row is then missing
+
+
+def _sieve_build(build_sig):
+    """The number a sieve keeps for the tokenizer identity (`build_signature`) its file was counted under."""
+    return zlib.crc32(f"{_SIEVE_FORMAT}|{build_sig or ''}".encode("utf-8", "surrogatepass"))
+
+
+@functools.lru_cache(maxsize=65536)
+def _sieve_hashes(lemma):
+    """A lemma's two hashes, the same in every process: its bits are (h + i * g) % the sieve's length."""
+    n = int.from_bytes(hashlib.blake2b(lemma.encode("utf-8", "surrogatepass"), digest_size=8).digest(), "little")
+    return n & 0xFFFFFFFF, n >> 32 | 1
+
+
+def _sieve(counts):
+    """A file's sieve: the lemmas of its `counts` ({"lemma|reading": n}). None — the file is never ruled out — when
+    `Store.holding`'s byte search could find a word elsewhere: not the writer's shape, or a key JSON writes escaped."""
+    if not all("|" in key and type(n) is int for key, n in counts.items()) or _ESCAPED.search("".join(counts)):
+        return None
+    lemmas = {key.partition("|")[0] for key in counts}
+    bits = bytearray((len(lemmas) * SIEVE_BITS + 7) // 8 or 1)
+    m = len(bits) * 8
+    for lemma in lemmas:
+        h, g = _sieve_hashes(lemma)
+        for i in _SIEVE_ROUNDS:
+            at = (h + i * g) % m
+            bits[at >> 3] |= 1 << (at & 7)
+    return bytes(bits)
+
+
+def _sieve_of(blob):
+    """`_sieve` of a file's counts blob, or None when it can't be read as the writer's own."""
+    try:
+        counts = json.loads(zlib.decompress(blob)) if blob else None
+        return _sieve(counts) if isinstance(counts, dict) else None
+    except (zlib.error, ValueError, RecursionError):
+        return None
+
+
+def _write_sieves(cur, rows):
+    """Write (path, mtime, size, total, build, bits) rows, each in place of any its file had."""
+    cur.executemany("DELETE FROM sieves WHERE path=?", [(row[0],) for row in rows])
+    cur.executemany("INSERT INTO sieves(path, mtime, size, total, build, bits) VALUES(?,?,?,?,?,?)", rows)
+
+
 def _keep_batched(texts, held, key, value):
     """Hold one file's text to keep (`reconcile`); the held ones are written (`texts.put`) once there are
     KEPT_TEXT_BATCH, so a first index of thousands of set-aside files never holds all their text at once. The caller
@@ -4046,7 +4617,7 @@ def make_tokenizer(language, reinforce=False, script="asis"):
     analyzer.SANITIZE_JA = (language == "ja")
     # Japanese: each file as it reads alone, its name candidates recorded beside it (app/names.py) — the library's
     # tables are applied as the cache is read (`Store.file_tokens`), so a new table needs no re-tokenizing.
-    tok = analyzer.ChineseTokenizer(reinforce_segmentation=reinforce, script=script) \
+    tok = analyzer.ChineseTokenizer(reinforce_segmentation=reinforce, script=script, library=False) \
         if language == "zh" else analyzer.JapaneseTokenizer(library=False)
     has_lang, extract, bound_uses = analyzer.has_target_language, analyzer.extract_text, analyzer.bound_uses
     lemma_in_language = {}      # lemma -> has_lang(lemma), asked once per word: the count below runs on every token
@@ -4062,14 +4633,15 @@ def make_tokenizer(language, reinforce=False, script="asis"):
         text gives exactly what its file gave."""
         from app import names
         facts = facts or {}
-        record = names.Record() if language == "ja" else None
-        if record is not None:
-            record.auto = bool(facts.get("auto")) or facts.get("captions") in analyzer.AUTO_CAPTIONS
+        record = names.Record()
+        record.auto = bool(facts.get("auto")) or facts.get("captions") in analyzer.AUTO_CAPTIONS
+        if language == "zh":
+            # Chinese: each file's runs of single characters (app/names.py § Chinese), recorded as Japanese's candidates
+            sentences = list(tok.tokenize_sentences(text, names=record))
+        else:
             record.clues = facts.get("clues")      # the file's own name clues, kept with its record
             sentences = list(tok.tokenize_sentences(text, names=record, clues=record.clues) if record.clues
                              else tok.tokenize_sentences(text, names=record))
-        else:
-            sentences = list(tok.tokenize_sentences(text))
         counts, bound = Counter(), Counter()
         for s_text, s_tokens in sentences:
             for lemma, reading, surface, _orth in s_tokens:
@@ -4078,7 +4650,7 @@ def make_tokenizer(language, reinforce=False, script="asis"):
                     in_language = lemma_in_language[lemma] = has_lang(lemma, language)
                 if in_language or has_lang(surface, language):
                     counts[make_key(lemma, reading)] += 1
-            if record is not None:
+            if language == "ja":
                 for i in bound_uses(s_text, s_tokens):
                     bound[make_key(s_tokens[i][0], s_tokens[i][1])] += 1
         result = {"sentences": sentences, "counts": counts,
@@ -4093,8 +4665,8 @@ def make_tokenizer(language, reinforce=False, script="asis"):
                 result["words"] = sentence_table.file_words(sentences, language)
             except Exception:
                 pass
-        if record is not None:
-            result["names"] = record.data()
+        result["names"] = record.data()
+        if language == "ja":
             result["bound"] = bound
         return result
 

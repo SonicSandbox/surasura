@@ -203,7 +203,7 @@ def test_a_write_under_way_finishes_with_one_line_and_a_new_call_is_refused(monk
     calls = mcp_server.Calls()
     started, go, ended = threading.Event(), threading.Event(), threading.Event()
 
-    def saving(_state, round_id, lines, notes, language, results=None):
+    def saving(_state, round_id, lines, notes, language, results=None, *_end):    # (*_end: a round's end, s3)
         started.set()
         assert go.wait(10)
         return {"saved": round_id}
@@ -254,14 +254,15 @@ def test_the_tools_keep_their_schemas_and_writes_are_told_from_reads():
     tools = {t.name: t for t in anyio.run(listing)}
     start = tools["surasura_practice_start"]
     props = start.input_schema["properties"] if hasattr(start, "input_schema") else start.inputSchema["properties"]
-    assert set(props) == {"words", "role", "kind", "source", "language", "again"}
+    assert set(props) == {"words", "role", "kind", "source", "language", "again", "upcoming", "title", "batch"}
+    assert all(props[name].get("description") for name in ("upcoming", "title", "batch"))   # Piyo, 2026-12-01
     assert "Start a practice round" in start.description
     assert "Write your translations" in tools["surasura_write_translations"].description
     assert seen == [False, True]
     # the tools counted as writes: by their annotations, as the AI app's listing shows them
     writes = {name for name, t in tools.items() if t.annotations and t.annotations.read_only_hint is False}
-    assert writes == {"surasura_save_round", "surasura_send_report", "surasura_write_translations",
-                      "surasura_undo_translations",
+    assert writes == {"surasura_save_round", "surasura_profile", "surasura_send_report", "surasura_write_translations",
+                      "surasura_undo_translations", "surasura_today",       # last week's report (ADAPT-991 c)
                       "surasura_listening_round", "surasura_listening_status"}     # a round's own folder (Piyo-LR)
 
 

@@ -79,6 +79,8 @@ class PlacedEpisodeSteps(runner.Steps):
         plan = self.current(lang)
         self.picks.append({"kind": job.get("kind") or "mine", "item": job["item_id"],
                            "words": [(w["word"], w["reading"]) for w in got["words"]], "listed": plan.listed,
+                           "waiting": [(w["word"], w["reading"]) for w in got.get("not_offered") or ()
+                                       if w.get("reason") == "line-taken"],
                            "generate": plan.generate, "generates": len(self.generates)})
         return dict(got, profile="p1", anki_miner="3.7.0", absent=False)
 
@@ -120,11 +122,14 @@ def _place_on_top(store, item):
 
 def _referee_pick(language, path, listed=None):
     """What a pick of the episode makes after a full Generate first (today's path): the same pick, the last
-    Generate's list (`listed` None: the CSV), nothing made yet."""
+    Generate's list (`listed` None: the CSV), nothing made yet. -> (its words, the words it holds back only because
+    every line of theirs is another word's card: `line-taken`, CARDS-1213's one card per line)."""
     from types import SimpleNamespace
     ns = SimpleNamespace(lang=language, file=path, video=None, words=None, job="referee", wait=5.0, made=set(),
                          listed=listed)
-    return [(w["word"], w["reading"]) for w in verbs.pick(ns)["words"]]
+    got = verbs.pick(ns)
+    return ([(w["word"], w["reading"]) for w in got["words"]],
+            [(w["word"], w["reading"]) for w in got["not_offered"] if w.get("reason") == "line-taken"])
 
 
 def test_a_placed_new_episode_is_mined_before_its_generate_then_given_its_new_words(connect):
@@ -162,9 +167,13 @@ def test_a_placed_new_episode_is_mined_before_its_generate_then_given_its_new_wo
     from app.path_utils import get_data_path
     path = os.path.join(get_data_path("ja"), "GoalContent", EPISODE)     # a move is data: the file stays put
     with _patched(fake):
-        referee = _referee_pick("ja", path)
-    assert set(mine["words"]) <= set(referee), "the words picked before the Generate are a full Generate's"
-    assert set(mine["words"]) | set(level["words"]) == set(referee), "and with the level job, all of them"
+        referee, waiting = _referee_pick("ja", path)
+    # One card per line (CARDS-1213) is a pick's own: which word of a shared line gets it depends on the words asked
+    # with it, so a word the full pick holds back for a line (`line-taken`) is still one of its words here
+    assert set(mine["words"]) <= set(referee) | set(waiting), "the words picked before the Generate are a full Generate's"
+    made = set(mine["words"]) | set(level["words"])
+    assert made <= set(referee) | set(waiting) and \
+        set(referee) <= made | set(mine["waiting"]) | set(level["waiting"]), "and with the level job, all of them"
     assert BOUND not in referee
 
 
@@ -238,10 +247,12 @@ def test_in_chinese_too_a_new_file_alone_is_re_planned_and_its_pick_is_a_full_ge
     assert got.generate == "after" and got.reason == "new-files", got.reason
     from app.path_utils import get_data_path
     path = os.path.join(get_data_path("zh"), "GoalContent", "night_market.srt")
-    before = _referee_pick("zh", path, listed=got.listed)
+    before, held = _referee_pick("zh", path, listed=got.listed)
     assert before, "the episode holds words already on the Chinese list"
     store.close()
     zh_case._generate(root, "rp2-zh", "zh")              # the full Generate: the referee
-    after = _referee_pick("zh", path)
-    assert set(before) <= set(after), (sorted(set(before) - set(after)))
-    assert set(after) - set(before), "the Generate lists words only this episode holds: the level look's"
+    after, waiting = _referee_pick("zh", path)
+    # (a word held back for a line, `line-taken`, is still the pick's: one card per line, CARDS-1213)
+    eligible = set(after) | set(waiting)
+    assert set(before) <= eligible, (sorted(set(before) - eligible))
+    assert eligible - set(before) - set(held), "the Generate lists words only this episode holds: the level look's"

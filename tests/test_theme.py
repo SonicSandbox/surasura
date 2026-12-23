@@ -6,11 +6,14 @@ a mix the Qt shell paints differently from the browser's `color-mix(in oklab)`; 
 surface darker than what it lies on (the brief's first rule); a status colour (learned / heads-up / problem) or a gem's
 colour that stops meaning one thing.
 """
+import os
 import re
 
 import pytest
 
 from app import theme
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # The redesign's foundation brief (§3–4) and its reference page (list-r14m :651, :1742–1746, :1975; gem-kit.js :31),
 # copied verbatim: the module must equal them.
@@ -239,3 +242,97 @@ def test_a_generated_cover_is_the_mocks_gradient_for_its_titles_hue():
     assert theme.generated_cover("海辺の図书室") != (top, bottom)
     assert theme._hsl(0, 1.0, 0.5) == "#ff0000" and theme._hsl(120, 1.0, 0.25) == "#008000"
     assert theme.title_hue("") == 0 and 0 <= theme.title_hue("雷鸣之剑与见习魔女") < 360
+
+
+# --- The Settings revamp, S1 (TheForge 3.0/tracks/window/DESIGN-LANGUAGE.md § 2.3) --------------------------------- #
+# What a wrong answer would cost: a page built in S3 that drifts from the reference page Sonic ratified (r7, "all of
+# it"); a member's colour that isn't the brand's, or Torii's colour reaching the window before Torii is out; a word on
+# the card picture or in the fold too faint to read; a pitch accent a different colour in Settings than on the journey.
+
+# The reference page's px at the text size M (§ 2.3's tables), each read back through `font()` / `size()`.
+REVAMP_AT_M = {
+    ("font", "settings-question"): 24, ("font", "settings-route-head"): 19, ("font", "settings-row-name"): 15,
+    ("font", "settings-tile-name"): 16, ("font", "settings-tile-line"): 13.2, ("font", "settings-sample"): 20,
+    ("font", "settings-sample-wide"): 22, ("font", "settings-figure"): 27, ("font", "settings-count"): 34,
+    ("font", "settings-list-line"): 14.8, ("font", "settings-act"): 12, ("font", "settings-list-head"): 11.5,
+    ("font", "settings-fold-count"): 13.8,
+    ("size", "settings-list-w"): 240, ("size", "settings-column-max"): 960, ("size", "settings-row-min"): 58,
+    ("size", "settings-fold-row-min"): 44, ("size", "settings-find-w"): 330, ("size", "settings-find-h"): 42,
+    ("size", "settings-seg-h"): 38, ("size", "settings-tablet-h"): 36, ("size", "settings-route-stone"): 36,
+    ("size", "settings-route-stone-walk"): 26, ("size", "settings-card-picture-w"): 324,
+    ("size", "settings-list-line-h"): 31, ("size", "settings-help-ring"): 19, ("size", "settings-toggle-gem"): 28,
+    ("font", "settings-figure-caption"): 13.4, ("font", "settings-state"): 13.2, ("font", "settings-row-body"): 15,
+}
+
+
+@pytest.mark.parametrize("kind,name", sorted(REVAMP_AT_M))
+def test_the_revamps_type_and_sizes_are_the_reference_pages_at_medium_and_scale_with_the_text(kind, name):
+    """At M each token is the reference page's own px (within a rounding step); at L it is 1.3 / 1.15 of that."""
+    read = (lambda ts: theme.font(name, ts)[0]) if kind == "font" else (lambda ts: theme.size(name, ts))
+    assert read("M") == pytest.approx(REVAMP_AT_M[(kind, name)], abs=0.6), name
+    assert read("L") / read("M") == pytest.approx(1.3 / 1.15, rel=0.01)
+
+
+def test_the_revamps_spacing_is_the_reference_pages_at_medium():
+    """Spacing is stored at S like the sizes (the page multiplies by the text factor): × 1.15 = the page's px."""
+    at_m = {"settings-column-gap": 34, "settings-slab-gap": 16, "settings-chapter-gap": 22, "settings-row-gap": 18,
+            "settings-tile-gap": 12, "settings-fold-gap": 56}
+    for name, px in at_m.items():
+        assert theme.SPACING[name] * 1.15 == pytest.approx(px, abs=0.6), name
+    assert tuple(round(v * 1.15) for v in theme.SPACING["settings-slab-pad"]) == (28, 34)
+    assert tuple(round(v * 1.15) for v in theme.SPACING["settings-tile-pad"]) == (18, 20)
+
+
+def test_the_colours_the_page_shares_with_the_window_are_the_design_tables():
+    """§ 2.3 names today's tokens for the page's parts; if one drifts, the design table and the page disagree."""
+    c = theme.colours()
+    table = {"settings-nav": "#06090e", "settings-nav-lit": "#1a2a3a", "slab": "#0a0e15",
+             "settings-slab-tint": "#101721", "cut": "#05070c", "cut-wall-low": "#19212f", "raised": "#101621",
+             "settings-ink-chosen-line": "#bbc4d3", "settings-tablet": "#141b26", "settings-tablet-on": "#182534",
+             "toggle-lit": "#182a46", "toggle-lip": "#323e54", "gem-sapphire": "#4b8ff0", "emerald": "#3cc48f",
+             "accent": "#62b6f2", "warn": "#e7bf72", "ok": "#7fcf9f"}
+    assert {k: c[k] for k in table} == table
+    assert [hex_ for _, hex_ in theme.IRIS["night"]] == ["#36c9cf", "#4f9cf0", "#a98bff"]
+
+
+def test_every_word_on_the_fold_and_the_card_picture_reads():
+    """Words ≥ 4.5:1: the page's inks on the fold's darker ground, the big count on every slab, the card's ink and dim
+    on the card. The fold is darker than the slab it hangs from (it is lower), never lighter."""
+    c = theme.colours()
+    for ground in theme.SETTINGS_GROUNDS + ("cut",):
+        assert theme.contrast(c["settings-count"], c[ground]) >= 4.5, ground
+    for ink in ("ink", "ink-dim", "settings-ink-chosen-line", "accent"):
+        assert theme.contrast(c[ink], c["settings-fold"]) >= 4.5, ink
+    assert _lightness(c["settings-fold"]) < _lightness(c["slab"])
+    for ink in ("ink", "dim"):
+        assert theme.contrast(theme.CARD[ink], theme.CARD["ground"]) >= 4.5, ink
+
+
+def test_the_pitch_accents_are_the_journeys_and_each_reads_on_the_card():
+    """One colour per accent across the app: the journey page's own variables. Each is ≥ 3:1 on the card (a word in
+    one is drawn large; atamadaka is 4.0:1, so never as body text)."""
+    page = open(os.path.join(ROOT, "templates", "journey", "page.html"), encoding="utf-8").read()
+    for name, hex_ in theme.PITCH.items():
+        assert re.search(rf"--{name}:\s*{hex_}\b", page, re.I), name
+        assert theme.contrast(hex_, theme.CARD["ground"]) >= 3, name
+        small = theme.PITCH_TEXT[name]                          # as body text: every word of a card's sentence
+        assert theme.contrast(small, theme.CARD["ground"]) >= 4.5 and (small == hex_ or name == "atamadaka"), name
+
+
+def test_the_members_gems_are_the_brands_and_torii_never_reaches_the_window():
+    """Each member's light is its brand colour (hato's = its folder chip, tsubasa's = the iris's violet); its base is
+    darker and its edge lighter, as the stones draw them. Torii has no gem, no colour and no name in the theme
+    (Sonic, 2026-12-15: nothing that hints at it until it is out)."""
+    assert set(theme.SUITE) == {"hato", "piyo", "ukai", "tsubasa", "surasura"}
+    assert theme.SUITE["hato"][1] == theme.SOURCE_INK["hato"]
+    assert theme.SUITE["tsubasa"][1] == theme.IRIS["night"][-1][1]
+    assert theme.SUITE["piyo"][1] == "#54c072" and theme.SUITE["ukai"][1] == "#f5b73b"
+    assert theme.SUITE["surasura"][1] == "#4fc3e8"
+    for member, (base, light, edge) in theme.SUITE.items():
+        assert _lightness(base) < _lightness(light) < _lightness(edge), member
+        assert theme.contrast(light, theme.colours()["slab"]) >= 3, member
+
+
+def _lightness(hex_):
+    r, g, b, _a = theme.parse(hex_)
+    return theme.to_oklab(r, g, b)[0]

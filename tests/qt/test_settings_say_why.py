@@ -15,6 +15,8 @@ import pytest
 pytest.importorskip("PyQt6")
 from PyQt6.QtWidgets import QApplication
 
+from app.qt import settings_tools_strings as T
+from app.qt.settings_tools import TOOL_OF, open_tool
 from app.qt import settings_catalog as catalog
 from app.qt import settings_controls as sc
 from app.qt import settings_live as live
@@ -25,20 +27,22 @@ from tests.qt.test_settings_page import ALL_ON, _no_direct_save  # noqa: F401 (t
 
 CLOSED = {"ok": False, "version": None, "missing": [], "error": "Anki is not running", "running": False}
 OPEN = {"ok": True, "version": 6, "missing": [], "error": ""}
-WHY_SECTIONS = ("junban", "backfill")
+WHY_SECTIONS = ("card",)          # S2: Backfill's rows are Card look's; 順's are Tools' (no why line in a holding place)
 
 
 # --- the words (Qt-free) ------------------------------------------------------------------------------------------- #
-def test_the_two_sections_say_their_plain_name_first_and_the_modules_name_small():
-    assert S.SECTIONS["junban"] == "Card order" and S.SECTION_TAGS["junban"] == "順 Junban"
-    assert S.SECTIONS["backfill"] == "Fill your cards" and S.SECTION_TAGS["backfill"] == "Backfill"
-    assert set(S.SECTION_TAGS) == set(S.SECTION_WHY) == set(WHY_SECTIONS)        # a tag only with its why line
+def test_card_look_says_why_and_the_old_sections_names_and_tags_are_kept_for_search():
+    # S2: the chapters are r7's plain names (no module tag on a chapter); Backfill's what-you-get line went with its
+    # rows to Card look; *Card order* / *Fill your cards* and their tags stay, so search still finds their rows
+    assert S.TAGGED_NAMES == {"junban": "Card order", "backfill": "Fill your cards"}
+    assert S.SECTION_TAGS == {"junban": "順 Junban", "backfill": "Backfill"}
+    assert set(S.SECTION_WHY) == set(WHY_SECTIONS)
     for section_id in WHY_SECTIONS:
         assert S.SECTION_WHY[section_id] and "\n" not in S.SECTION_WHY[section_id]  # one line each
 
 
 def test_the_rows_say_their_plain_name_first_with_the_tools_name_small():
-    assert S.ROWS["practice_ai"][0] == "Practise with your AI" and S.ROW_TAGS["practice_ai"] == S.PRACTICE_NAME
+    assert S.ROWS["practice_ai"][0] == "Practice with your AI" and S.ROW_TAGS["practice_ai"] == S.PRACTICE_NAME
     assert S.ROWS["hato"][0] == "Subtitles for videos without them" and S.ROW_TAGS["hato"] == "hato"
     # Cards made for you is already its plain name (Kantan-B2's one name): no tag
     assert "connect_enabled" not in S.ROW_TAGS and "connect_needs_miner" not in S.ROW_TAGS
@@ -57,16 +61,18 @@ def test_no_needs_line_while_anki_is_unread_being_checked_or_answering(key):
     for section_id in WHY_SECTIONS:
         assert live.section_needs(section_id, key) is None
     assert live.section_needs("level", "closed") is None              # a section without a why line has no needs
+    assert live.section_needs("tools", "closed") is None
 
 
-def test_card_order_with_its_switch_off_needs_nothing_from_anki():
-    # (adversary r1 #9) the line would send the learner away from the one thing to do: turn 順 on
-    assert live.section_needs("junban", "closed", {"enable_junban": False}) is None
-    assert live.section_needs("junban", "closed", {"enable_junban": True}) == (S.NEEDS_ANKI, "anki_connection")
+def test_card_look_with_junbans_switch_off_needs_nothing_from_anki():
+    # (adversary r1 #9) the line would send the learner away from the one thing to do: turn 順 on (Card look's fills
+    # hide with its switch: S2)
+    assert live.section_needs("card", "closed", {"enable_junban": False}) is None
+    assert live.section_needs("card", "closed", {"enable_junban": True}) == (S.NEEDS_ANKI, "anki_connection")
 
 
 def test_show_me_names_where_it_goes():
-    assert live.where("anki_connection") == f"{S.SECTIONS['anki']} › {S.ROWS['anki_connection'][0]}"
+    assert live.where("anki_connection") == f"{S.SECTIONS['know']} › {S.ROWS['anki_connection'][0]}"
     assert S.SHOW_ME_TIP.format(where=live.where("anki_connection")).endswith("Connection")
 
 
@@ -74,10 +80,12 @@ def test_show_me_names_where_it_goes():
                                                ("backfill", "backfill"), ("fill your cards", "backfill")])
 def test_a_renamed_section_is_found_by_its_old_name_and_its_new_one(query, section_id):
     # a learner who knew "Junban" / "Backfill" finds the same rows by search, and so does one who reads the new name
-    # (adversary r1 #7: "card order" found nothing); the section's every row, not only the ones that say it
+    # (adversary r1 #7: "card order" found nothing); the section's every row, not only the ones that say it — since
+    # S2 its rows are spread over chapters, so the old section's rows are `WAS_IN`'s
     settings = dict(ALL_ON, target_language="ja")
     ctx = frozenset(catalog.MODULES)
-    rows = {r.id for r in catalog.rows(section_id) if catalog.visible(r, settings, "ja", ctx)}
+    rows = {r for r, was in catalog.WAS_IN.items() if was == section_id
+            and catalog.visible(catalog.ROW[r], settings, "ja", ctx)}
     assert rows and rows <= set(catalog.find(query, settings, "ja", ctx))
     assert not set(catalog.find("fill your cards", settings, "ja", ctx)) & {r.id for r in catalog.rows("level")}
 
@@ -92,13 +100,14 @@ def test_a_word_of_a_new_section_name_alone_never_floods_the_search_with_its_row
 
 
 # --- the page --------------------------------------------------------------------------------------------------------- #
-def test_the_two_slabs_show_the_plain_name_the_tag_and_the_why_line_and_no_other_slab_does(qapp, fakes):  # noqa: F811
+def test_card_look_shows_its_plain_name_and_why_line_no_tag_and_no_other_slab_does(qapp, fakes):  # noqa: F811
     page, store, shell = make(fakes, ALL_ON)
     for section in catalog.SECTIONS:
         slab = page.slabs[section.id]
-        assert slab.name.text() == section.name.upper()
+        # S3: a chapter's head is its question (App and Tools, with none, their name); no module tag on a chapter (S2)
+        head = T.HEAD if section.id == "tools" else S.QUESTIONS.get(section.id, section.name)   # (S13: the shelf's)
+        assert slab.name.text() == head
         if section.id in WHY_SECTIONS:
-            assert slab.tag.text() == S.SECTION_TAGS[section.id] and slab.tag.isVisibleTo(page)
             # Kantan-S2 (Sonic 2026-11-13: "I don't like subtitles"): what you get is behind the head's ?, never a
             # line in sight; nothing missing yet, so no line under the head at all
             assert slab.why.toolTip() == S.SECTION_WHY[section.id] and slab.why.isVisibleTo(page)
@@ -107,11 +116,9 @@ def test_the_two_slabs_show_the_plain_name_the_tag_and_the_why_line_and_no_other
             assert not slab.about.isVisibleTo(page)
             assert S.SECTION_WHY[section.id] not in _lines_in_sight(slab)
         else:
-            assert not slab.tag.isVisibleTo(page) and not slab.about.isVisibleTo(page)
+            assert not slab.about.isVisibleTo(page)
             assert not slab.why.isVisibleTo(page)
-    assert page.nav["junban"].text() == "Card order · 順" and page.nav["backfill"].text() == "Fill your cards"
-    assert page.nav["backfill"].accessibleName() == "Fill your cards · Backfill"          # the module's name heard
-    assert "Backfill" in page.nav["backfill"].toolTip() and "順 Junban" in page.slabs["junban"].name.accessibleName()
+    assert page.nav["card"].text() == "Card look" and page.nav["card"].accessibleName() == "Card look"
     assert store.calls == []                                                        # showing it writes nothing
 
 
@@ -133,7 +140,7 @@ def test_the_needs_line_comes_with_ankis_answer_show_me_reveals_the_connection_a
         assert isinstance(slab.show_me, sc.Door) and slab.show_me.text() == S.SHOW_ME
         assert slab.show_me.toolTip() == S.SHOW_ME_TIP.format(where=live.where("anki_connection"))
         slab.show_me.click()
-    assert revealed == ["anki_connection", "anki_connection"]
+    assert revealed == ["anki_connection"] * len(WHY_SECTIONS)
     fakes.probe = OPEN
     page.live.check()
     assert wait_until(lambda: not any(page.slabs[s].needs.isVisibleTo(page) for s in WHY_SECTIONS))
@@ -145,56 +152,56 @@ def test_a_sync_on_its_way_keeps_the_needs_line_no_flicker_at_each_sync(qapp, fa
     from app.services import automation as automation_module
     page, store, shell = make(fakes, ALL_ON)
     page.bridge.automation_changed.emit(automation_module.State("anki-closed", "ja", 0, None, "Anki is closed", None, 3))
-    assert wait_until(lambda: page.slabs["junban"].needs.isVisibleTo(page))
+    assert wait_until(lambda: page.slabs["card"].needs.isVisibleTo(page))
     page.bridge.automation_changed.emit(automation_module.State("syncing", "ja", 0, None, "", None, 3))
     QApplication.processEvents()
-    assert page.slabs["junban"].needs.isVisibleTo(page) and page.slabs["backfill"].needs.isVisibleTo(page)
+    assert page.slabs["card"].needs.isVisibleTo(page)
 
 
-def test_turning_junban_off_takes_card_orders_needs_line_away(qapp, fakes):  # noqa: F811
+def test_turning_junban_off_takes_card_looks_needs_line_away(qapp, fakes):  # noqa: F811
     page, store, shell = make(fakes, ALL_ON)
     fakes.probe = CLOSED
     page.live.check()
-    assert wait_until(lambda: page.slabs["junban"].needs.isVisibleTo(page))
+    assert wait_until(lambda: page.slabs["card"].needs.isVisibleTo(page))
     store.file["enable_junban"] = False
     page.bridge.settings_written.emit(["enable_junban"])
-    assert wait_until(lambda: page.slabs["junban"].needs_now is None)
-    assert not page.slabs["junban"].needs.isVisibleTo(page)
+    assert wait_until(lambda: page.slabs["card"].needs_now is None)
+    assert not page.slabs["card"].needs.isVisibleTo(page)
 
 
 def test_a_check_under_way_keeps_the_needs_line_as_it_was_no_jump(qapp, fakes):  # noqa: F811
     page, store, shell = make(fakes, ALL_ON)
     fakes.probe = CLOSED
     page.live.check()
-    assert wait_until(lambda: page.slabs["junban"].needs.isVisibleTo(page))
+    assert wait_until(lambda: page.slabs["card"].needs.isVisibleTo(page))
     page.live._checking = True                            # (as `check` leaves it while its look runs)
     page.live._paint_anki()
-    assert page.slabs["junban"].needs.isVisibleTo(page)
+    assert page.slabs["card"].needs.isVisibleTo(page)
     page.live._checking = False
 
 
 def test_a_slab_built_after_ankis_answer_gets_its_needs_line_as_it_is_built(qapp, fakes):  # noqa: F811
-    # the slabs are built in slices (a reveal may build Card order first): Anki's answer can come before the slab
-    # exists, so each row built in it paints its needs line from what is known — no wait for Anki's next answer
+    # the slabs are built in slices: Anki's answer can come before the slab exists, so each row built in it paints its
+    # needs line from what is known — no wait for Anki's next answer
     page, store, shell = make(fakes, ALL_ON)
     fakes.probe = CLOSED
     page.live.check()
-    assert wait_until(lambda: page.slabs["junban"].needs.isVisibleTo(page))
-    slab = page.slabs["backfill"]                         # the later slab alone not painted yet (Card order is)
+    assert wait_until(lambda: page.slabs["card"].needs.isVisibleTo(page))
+    slab = page.slabs["card"]                         # as if not painted yet
     slab.set_needs(None)
     assert not slab.needs.isVisibleTo(page)
-    page.live._built(catalog.rows("backfill")[0].id)
+    page.live._built("card_adds")
     assert slab.needs.isVisibleTo(page) and slab.needs_line.text() == S.NEEDS_ANKI
 
 
 def test_a_slab_not_shown_yet_still_takes_its_needs_line(qapp, fakes):  # noqa: F811
     # (mutant M21) a slab hidden (mid-build, or by a search) takes its line directly, so it is right when it shows
     page, store, shell = make(fakes, ALL_ON)
-    slab = page.slabs["backfill"]
+    slab = page.slabs["card"]
     slab.setVisible(False)
     fakes.probe = CLOSED
     page.live.check()
-    assert wait_until(lambda: page.slabs["junban"].needs_now is not None)
+    assert wait_until(lambda: page.slabs["card"].needs_now is not None)
     assert slab.needs_now == (S.NEEDS_ANKI, "anki_connection") and slab.needs_line.text() == S.NEEDS_ANKI
 
 
@@ -202,10 +209,10 @@ def test_show_me_really_lands_on_the_connection_row(qapp, fakes, monkeypatch):  
     page, store, shell = make(fakes, ALL_ON)
     fakes.probe = CLOSED
     page.live.check()
-    assert wait_until(lambda: page.slabs["backfill"].needs.isVisibleTo(page))
+    assert wait_until(lambda: page.slabs["card"].needs.isVisibleTo(page))
     washed, wash = [], page._wash
     monkeypatch.setattr(page, "_wash", lambda view: washed.append(view) or wash(view))
-    page.slabs["backfill"].show_me.click()
+    page.slabs["card"].show_me.click()
     QApplication.processEvents()
     assert washed == [page.rows["anki_connection"]]               # washed: the reveal's own mark (frozen motion
     #                                                               ends the wash at once, so it's caught as it starts)
@@ -220,16 +227,19 @@ def _lines_in_sight(widget):
 def test_the_rows_show_their_tag_and_their_what_you_get_line_behind_the_question_mark(qapp, fakes):  # noqa: F811
     page, store, shell = make(fakes, dict(ALL_ON, connect_enabled=False))
     for row_id, tag in S.ROW_TAGS.items():
+        open_tool(page, TOOL_OF[row_id])                  # (S13: every tagged row is a tool's, in its panel)
         view = page.rows[row_id]
         hidden = row_id == "ukai"           # (hidden while door.EXTENSION_ON is off: test_ukai_row shows its tag on)
         assert view.tag.text() == tag and (hidden or view.tag.isVisibleTo(page)), row_id
         assert view.label.text() == S.ROWS[row_id][0]
+    open_tool(page, "hato")
     hato = page.rows["hato"]                                                     # Kantan-S2: what you get behind its ?
     assert not hato.help.isVisibleTo(page) and hato.mark.isVisibleTo(page) and hato.mark.toolTip() == S.ROWS["hato"][1]
+    open_tool(page, "piyo")
     assert page.rows["practice_ai"].help.isVisibleTo(page)       # what goes to that AI's company: read before pressing
     assert page.live.parts["hato"]["mark"].accessibleName().startswith("hato:")   # (r1 #5) "not found" is hato's
     others = [v for r, v in page.rows.items() if r not in S.ROW_TAGS]
-    assert others and not any(v.tag.isVisibleTo(page) for v in others)
+    assert others and all(v.tag.isHidden() for v in others)       # (either side: hidden, not merely off-screen)
 
 
 def test_a_rows_tag_fits_in_its_words_width_so_the_label_wraps_and_never_runs_under_it(qapp, fakes):  # noqa: F811

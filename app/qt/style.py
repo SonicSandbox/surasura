@@ -10,16 +10,20 @@
   Fusion draws the arrows with it. **The dark colour scheme**, asked for on every apply: Windows 10's caption follows
   the scheme, not the palette (P-title, W2.1 row 0: the same dark palette under Light drew a white bar).
 - Set on the **QApplication**, never on a window: a dialog or a menu made later is themed too.
+- **A one-glyph button** (⟳ ▶ ✕: `GlyphButton`) draws its glyph's ink at one height (`icon-glyph`) on its middle,
+  whichever font the glyph comes from: ⟳ falls back to a symbol font that drew it smaller and lower (NEEDS-PLAY s3).
 
 No colour is spelled here (tests/qt/test_style.py reads this folder): every one comes from `app/theme.py`.
 """
+import math
 import time
 from functools import lru_cache
 
 from PyQt6 import sip
-from PyQt6.QtCore import QPointF, QRectF, Qt
-from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette, QPen
-from PyQt6.QtWidgets import QFrame, QProxyStyle, QStyle, QStyleFactory
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
+from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette, QPen, QTransform
+from PyQt6.QtWidgets import (QFrame, QProxyStyle, QPushButton, QStyle, QStyleFactory, QStyleOptionButton,
+                             QStylePainter)
 
 from app import theme
 
@@ -205,6 +209,18 @@ QScrollArea#goalsheetscroll {{ background: transparent; border: 0; }}
 QWidget#goalsheetbody {{ background: transparent; }}
 QToolButton#goalsheetclose, QToolButton#goaltilemore {{ color: {c['overlay-ink-dim']}; }}
 /* --- end W3.2 Q2 --- */
+/* --- WL-5: Best to mine next (best_next.py: its face, heading and rows are painted, as Goal's sheet's) --- */
+QScrollArea#bestnextscroll {{ background: transparent; border: 0; }}
+QWidget#bestnextbody {{ background: transparent; }}
+QToolButton#bestnextclose, QToolButton#bestnextmore {{ color: {c['overlay-ink-dim']}; }}
+QToolButton#bestnextview-whole, QToolButton#bestnextview-next {{ background: transparent; border: 0;
+  border-bottom: 2px solid transparent; color: {c['overlay-ink-dim']}; {font('body')} font-weight: 400; }}
+QToolButton#bestnextview-whole:hover, QToolButton#bestnextview-next:hover {{ color: {c['ink']}; }}
+QToolButton#bestnextview-whole:checked, QToolButton#bestnextview-next:checked {{ color: {c['ink']};
+  border-bottom: 2px solid {c['accent']}; }}
+QToolButton#bestnextview-whole:focus, QToolButton#bestnextview-next:focus {{ border: 2px solid {c['accent']};
+  border-radius: 6px; }}
+/* --- end WL-5 --- */
 QTabBar::tab {{ background: transparent; color: {c['ink-dim']}; border: 0; border-bottom: 2px solid transparent;
   padding: {px(10)} {px(14)} {px(9)} {px(14)}; {font('tab')} }}
 QTabBar::tab:selected {{ color: {c['ink']}; border-bottom: 2px solid {iris}; }}
@@ -308,6 +324,7 @@ QPushButton#windowlink {{ background: transparent; color: {c['ink-dim']}; border
   border-radius: 6px; padding: 0 {2 * room}px 0 2px; min-height: 0; text-decoration: underline; {font('body')}
   font-weight: 400; }}
 QPushButton#windowlink:hover {{ color: {c['ink']}; }}
+QPushButton#windowlink[plain="true"] {{ text-decoration: none; }}
 QPushButton#windowlink:focus {{ border-color: {c['accent']}; }}
 QLabel#confirmtitle {{ color: {c['ink']}; {font('dialog-title')} }}
 QLabel#confirmline {{ color: {c['ink-dim']}; {font('body')} font-weight: 400; }}
@@ -315,7 +332,7 @@ QLabel#confirmhead {{ color: {c['ink']}; {font('body')} font-weight: 600; }}
 QPushButton[kind="danger"] {{ background: {c['bad']}; color: {c['bad-type']}; border: 0; }}
 QPushButton[kind="danger"]:focus {{ border: 2px solid {c['ink']}; }}
 QScrollArea#foldersscroll, QWidget#foldersbody {{ background: transparent; border: 0; }}
-QScrollArea#secondaryscroll, QWidget#secondarybody {{ background: transparent; border: 0; }}
+QScrollArea#secondaryscroll {{ background: transparent; border: 0; }}
 QListWidget#windowlist {{ background: {c['bg']}; border-radius: {theme.RADII['button']}px; padding: {px(4)}; }}
 QLabel#ankistate {{ color: {c['ink-dim']}; {font('body')} font-weight: 600; }}
 QLabel#ankistate[state="connected"] {{ color: {c['ok']}; }}
@@ -359,12 +376,8 @@ QLabel#settingsaffix:disabled {{ color: {c['settings-ink-greyed']}; }}
 QWidget#settingspage {{ background: {c['content']}; }}
 QWidget#settingsnav {{ background: {c['settings-nav']}; }}
 QScrollArea#settingsscroll {{ background: {c['content']}; border: 0; }}
+QScrollArea#settingslistscroll, QWidget#settingslistbody {{ background: transparent; border: 0; }}
 QWidget#settingsbody {{ background: {c['content']}; }}
-QPushButton#settingsnavitem {{ background: transparent; color: {t['nav-unlit']}; border: 0; border-radius: 7px;
-  text-align: left; min-height: 0; padding: {px(6)} {px(9)}; {font('settings-nav')} }}
-QPushButton#settingsnavitem:hover {{ color: {t['nav-lit']}; border: 0; }}
-QPushButton#settingsnavitem:checked {{ background: {c['settings-nav-lit']}; color: {t['nav-lit']}; }}
-QPushButton#settingsnavitem:focus {{ border: 2px solid {c['accent']}; padding: {round(6 * f) - 2}px {round(9 * f) - 2}px; }}
 QWidget#settingsfind {{ background: {c['cut']}; border: 0; border-top: 1px solid {c['cut-wall-top']};
   border-bottom: 1px solid {c['cut-wall-low']}; border-radius: {theme.RADII['button']}px; }}
 QLineEdit#settingssearch {{ background: transparent; color: {t['search']}; border: 0; padding: 0;
@@ -374,24 +387,84 @@ QLabel#settingskbd {{ color: {t['kbd']}; border: 1px solid {c['line-hi']}; borde
 QWidget#settingsslab {{ background: {c['slab']}; border: 0; border-top: 1px solid {c['line-hi']};
   border-bottom: 1px solid {c['groove']}; border-radius: {theme.RADII['r']}px; }}
 QWidget#settingsslab[tint="true"] {{ background: {c['settings-slab-tint']}; }}
+/* the Stats tab (STATS-ADAPT, 2026-12-17): Settings' frame and words; its own names below */
+QLabel#statsname {{ color: {c['ink']}; {font('settings-row-body')} }}
+QLabel#statsdim {{ color: {c['ink-dim']}; {font('settings-row-body')} }}
+QLabel#statsfig {{ color: {c['ink-dim']}; {font('settings-state')} }}
+QLabel#statsfaint {{ color: {c['ink-faint']}; {font('settings-row-body')} }}
+QLabel#statshead {{ color: {t['group']}; {font('settings-act')} letter-spacing: 0.1em; }}
+QLabel#statstag {{ color: {c['ink-dim']}; border: 1px solid {c['line-hi']}; border-radius: {px(7)};
+  padding: {px(3)} {px(10)}; {font('settings-state')} }}
+QPushButton[kind="statschip"] {{ background: transparent; color: {c['ink-dim']}; border: 1px solid {c['line-hi']};
+  border-radius: {theme.RADII['settings-chip']}px; min-height: {px(theme.SIZES['settings-chip-h'])}; padding: 0 {px(10)};
+  {font('settings-state')} }}
+QPushButton[kind="statschip"]:hover {{ color: {c['ink']}; border-color: {c['accent']}; }}
+QPushButton[kind="statschip"]:checked {{ background: {c['settings-tablet-on']}; color: {c['ink']}; }}
+QPushButton[kind="statsrail"] {{ background: transparent; color: {c['ink-dim']}; border: 0; padding: 0 {px(8)};
+  {font('settings-state')} }}
+QPushButton[kind="statsrail"]:hover {{ color: {c['ink']}; }}
+QPushButton[kind="statsrail"]:checked {{ color: {c['ink']}; }}
+QPushButton[kind="statschip"]:focus {{ border: 2px solid {c['accent']}; padding: 0 {round(9 * f)}px; }}
+QTreeWidget#statstable {{ background: transparent; border: 0; color: {c['ink']}; {font('settings-row-body')} }}
+QTreeWidget#statstable::item {{ border-bottom: 1px solid {c['line']}; }}
+QTreeWidget#statstable::item:selected {{ background: {c['settings-nav-lit']}; color: {c['ink']}; }}
+QTreeWidget#statstable QHeaderView::section {{ background: transparent; color: {c['ink-dim']}; border: 0;
+  border-bottom: 1px solid {c['line-hi']}; padding: {px(6)} {px(10)}; {font('settings-state')} }}
 QLabel#settingshead {{ color: {t['label']}; {font('settings-head')} }}
 QLabel#settingslabel {{ color: {t['label']}; {font('settings-label')} }}
 QLabel#settingssublabel {{ color: {t['sub-label']}; {font('settings-label')} font-weight: 500; }}
-QLabel#settingslabel:disabled, QLabel#settingssublabel:disabled, QLabel#settingshelp:disabled {{
+QLabel#settingslabel:disabled, QLabel#settingssublabel:disabled, QLabel#settingshelp:disabled,
+QLabel#settingsvalue:disabled {{
   color: {t['greyed']}; }}
 QLabel#settingshelp {{ color: {t['help']}; {font('settings-help')} }}
 QLabel#settingsvalue {{ color: {t['value']}; {font('body')} font-weight: 400; }}
+QLabel#settingswarn {{ color: {c['warn']}; {font('settings-help')} }}
+QLabel#settingsnumber {{ color: {t['value']}; {font('settings-label')} font-weight: 700; }}
 QLabel#settingsgroup {{ color: {t['group']}; {font('group-label')}
   padding: {px(sp['settings-group'][0])} {px(sp['settings-group'][1])} {px(sp['settings-group'][2])} {px(sp['settings-group'][1])}; }}
 QLabel#settingshint {{ color: {t['hint']}; {font('body')} font-weight: 400; }}
-QLabel#settingsnavhead {{ color: {t['nav-head']}; {font('group-label')}
-  padding: {px(sp['settings-group'][0])} {px(9)} {px(sp['settings-group'][2])} {px(9)}; }}
 QPushButton#settingsmore {{ background: transparent; color: {t['more']}; border: 0; border-radius: 4px; min-height: 0;
   padding: 0; text-align: left; {font('settings-more')} }}
 QPushButton#settingsmore:hover {{ border: 0; }}
 QPushButton#settingsmore:focus {{ border: 2px solid {c['accent']}; padding: 0 2px; }}
 """
     # --- end W3.3
+    # --- The Settings revamp, S1 (DESIGN-LANGUAGE § 2.3): the roomy page's words and grounds, by name, for the frame
+    # (S3) and the chapters to take. No widget carries these names before S3, so nothing on screen changes yet.
+    rad = theme.RADII
+    rules += f"""
+QLabel#settingsquestion {{ color: {t['label']}; {font('settings-question')} }}
+QLabel#settingsroutehead {{ color: {t['label']}; {font('settings-route-head')} }}
+QLabel#settingsrowname {{ color: {t['label']}; {font('settings-row-name')} }}
+QLabel#settingsrowbody {{ color: {t['help']}; {font('settings-row-body')} }}
+QLabel#settingsstate {{ color: {t['help']}; {font('settings-state')} }}
+QLabel#settingsact {{ color: {t['group']}; {font('settings-act')} letter-spacing: 0.1em; }}
+QLabel#settingslisthead {{ color: {t['nav-head']}; {font('settings-list-head')} letter-spacing: 0.1em;
+  padding: {px(14)} 0 {px(3.5)} {px(9)}; }}
+QPushButton#settingslistline {{ background: transparent; color: {t['nav-unlit']}; border: 0;
+  border-radius: {rad['settings-list-line']}px; text-align: left; min-height: {px(theme.SIZES['settings-list-line-h'])};
+  padding: 0 {px(9)}; {font('settings-list-line')} }}
+QPushButton#settingslistline:hover {{ color: {t['nav-lit']}; border: 0; }}
+QPushButton#settingslistline:checked {{ background: {c['settings-nav-lit']}; color: {t['nav-lit']}; font-weight: 600; }}
+QPushButton#settingslistline:focus {{ border: 2px solid {c['accent']}; padding: 0 {px(9 - 2)}; }}
+QLabel#settingsfoldcount {{ color: {t['help']}; {font('settings-fold-count')} }}
+QWidget#settingsfold {{ background: {c['settings-fold']}; border: 0; border-top: 1px solid {c['line']}; }}
+QLabel#settingstilename {{ color: {t['unchosen']}; {font('settings-tile-name')} }}
+QLabel#settingstilename[chosen="true"] {{ color: {t['chosen']}; }}
+QLabel#settingstileline {{ color: {t['unchosen']}; {font('settings-tile-line')} }}
+QLabel#settingstileline[chosen="true"] {{ color: {t['chosen-line']}; }}
+QLabel#settingsfigure {{ color: {t['value']}; {font('settings-figure')} }}
+QLabel#settingsfigurecaption {{ color: {t['help']}; {font('settings-figure-caption')} }}
+QLabel#settingscount {{ color: {c['settings-count']}; {font('settings-count')} }}
+QPushButton#settingsswitch {{ background: transparent; color: {t['nav-unlit']}; border: 0; min-height: 0;
+  padding: {px(4)} 0 {px(7)} 0; {font('settings-row-name')} font-weight: 600; }}
+QPushButton#settingsswitch:hover {{ color: {t['nav-lit']}; border: 0; }}
+QPushButton#settingsswitch:checked {{ color: {t['nav-lit']}; }}
+QPushButton#settingsswitch:focus {{ border: 2px solid {c['accent']}; padding: {round(4 * f) - 2}px 0 {round(7 * f) - 2}px 0; }}
+QWidget#settingswalkfoot {{ background: transparent; border: 0; border-top: 1px solid {c['line']}; }}
+"""
+    # --- end the Settings revamp, S1 (S3: the *Settings · Tools* switch, above; S4: walking — the walked chapter's
+    # line lit in the live list, the foot's rule)
     # --- W3.2 Q1: New arrivals' tray (arrivals.py): its scroll and body on the tray's own face; its heading, ✕ and
     # *✓ All to Finished* in the overlay's ink
     rules += f"""
@@ -652,3 +725,64 @@ def styled(widget, name):
     widget.setObjectName(name)
     widget.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
     return widget
+
+
+def fit_ink(path, height, centre):
+    """`path` (a glyph's outline) scaled so its ink is `height` px tall, its ink's middle on `centre` (a QPointF):
+    one size and one middle for every glyph, whatever font drew it. -> a new QPainterPath (empty for no ink)."""
+    ink = path.boundingRect()
+    if ink.height() <= 0:
+        return QPainterPath()
+    k = height / ink.height()
+    t = QTransform.fromTranslate(centre.x(), centre.y())
+    t.scale(k, k)
+    t.translate(-ink.center().x(), -ink.center().y())
+    return t.map(path)
+
+
+class GlyphButton(QPushButton):
+    """A button that is one glyph (⟳ ▶ ✕): the stylesheet paints its frame, hover and focus as any button's; its glyph's
+    ink is drawn `icon-glyph` px tall on the button's middle, in the button's text colour (NEEDS-PLAY s3: ⟳ comes from
+    a fallback font that drew it smaller and lower than ▶ / ✕). Its text stays the glyph (the press arc measures it;
+    tests read it): its words are its accessible name and its tip's first words, set by the caller."""
+
+    def __init__(self, text, parent=None):
+        super().__init__(text, parent)
+        self._ink = None                    # (what it was fitted for, the fitted outline): fitted again when that changes
+
+    def _height(self):
+        return theme.size("icon-glyph", current()[1])
+
+    def sizeHint(self):
+        """A button around an `icon-glyph` square, as the style sizes any button around its words: every glyph button
+        one width, whatever each glyph's advance."""
+        opt = QStyleOptionButton()
+        self.initStyleOption(opt)
+        side = math.ceil(self._height())
+        return self.style().sizeFromContents(QStyle.ContentsType.CT_PushButton, opt,
+                                             QSize(side, max(side, self.fontMetrics().height())), self)
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
+    def ink(self):
+        """The glyph's outline as it is drawn, in the button's coordinates (tests, captures)."""
+        key = (self.text(), self.font().key(), self._height(), self.width(), self.height())
+        if self._ink is None or self._ink[0] != key:
+            path = QPainterPath()
+            path.addText(QPointF(0, 0), self.font(), self.text())
+            self._ink = (key, fit_ink(path, key[2], QRectF(self.rect()).center()))
+        return self._ink[1]
+
+    def paintEvent(self, _event):
+        p = QStylePainter(self)
+        opt = QStyleOptionButton()
+        self.initStyleOption(opt)
+        opt.text = ""
+        p.drawControl(QStyle.ControlElement.CE_PushButton, opt)     # the frame, hover, focus: the stylesheet's
+        group = QPalette.ColorGroup.Active if self.isEnabled() else QPalette.ColorGroup.Disabled
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(self.palette().color(group, QPalette.ColorRole.ButtonText))
+        p.drawPath(self.ink())
+        p.end()

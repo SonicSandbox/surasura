@@ -54,13 +54,13 @@ def test_without_a_weave_the_order_is_todays_row_for_row():
     assert _words(plain[1]) == ["魔法", "約束", "友達", "冒険", "図書館", "散歩"]
 
 
-def test_two_titles_take_turns_their_most_useful_word_first_and_the_one_left_goes_on():
-    """Equal split (answer 2) and impact = the word's place on the whole list (answer 3): A's 約束 (#3) before its 魔法
-    (#10), turn and turn about with B; B runs out after two, A takes the rest; title 3's 散歩 — the best word of all —
-    after the weave, as planned."""
+def test_two_titles_take_turns_each_its_next_word_met_and_the_one_left_goes_on():
+    """Equal split (answer 2), each title in the planned order (JUNBAN-ORDER, Sonic 12-09: the learner's own order,
+    here the journey's): A's 魔法 (file 1, #10) before its 約束 (file 2, #3), turn and turn about with B; B runs out
+    after two, A takes the rest; title 3's 散歩 — the best word of all — after the weave, as planned."""
     cards, groups = _scene()
     writes, stats = P.plan(cards, RANK, weave=groups)
-    assert _words(stats) == ["約束", "冒険", "友達", "図書館", "魔法", "散歩"]
+    assert _words(stats) == ["魔法", "冒険", "約束", "図書館", "友達", "散歩"]
     assert stats["woven"] == 5
     assert [row.weave[0] for row in stats["order"][:5]] == [0, 1, 0, 1, 0]
     assert stats["order"][5].weave is None
@@ -86,13 +86,13 @@ def test_any_number_of_groups_take_turns_one_each():
     cards, _groups = _scene()
     _writes, stats = P.plan(cards, RANK, weave=[[1, 2, 3], [4], [5, 6]])
     assert [row.weave[0] for row in stats["order"]] == [0, 1, 2, 0, 2, 0]
-    assert _words(stats) == ["約束", "冒険", "散歩", "友達", "図書館", "魔法"]
+    assert _words(stats) == ["魔法", "冒険", "図書館", "約束", "散歩", "友達"]
 
 
 def test_an_empty_group_weaves_nothing_for_it_and_the_other_goes_alone():
     cards, _groups = _scene()
     _writes, stats = P.plan(cards, RANK, weave=[[1, 2, 3], []])
-    assert _words(stats) == ["約束", "友達", "魔法", "冒険", "図書館", "散歩"]
+    assert _words(stats) == ["魔法", "約束", "友達", "冒険", "図書館", "散歩"]
 
 
 def test_a_card_both_titles_claim_goes_with_the_first():
@@ -104,14 +104,14 @@ def test_a_card_both_titles_claim_goes_with_the_first():
 
 def test_a_word_in_both_titles_takes_one_slot_and_its_twin_waits_after_the_turns():
     """Conditioned picks, Kyou-B's rule 1: B's own 約束 card is no pick of its own and takes no turn — B's turn still
-    goes to its next best word, 冒険 — and it waits after every turn (as a sibling card waits), so the day's slots go
+    goes to its next word, 図書館 — and it waits after every turn (as a sibling card waits), so the day's slots go
     to five different words; title 3's 散歩 after it, as planned."""
     cards, groups = _scene()
-    cards.append(_card(7, "約束", sort=(12,)))           # the same word, mined from title B's episode
+    cards.append(_card(7, "約束", sort=(10, 5)))         # the same word, mined from title B's episode (B's 2nd met)
     groups[1].append(7)
     _writes, stats = P.plan(cards, RANK, weave=groups)
-    assert _words(stats) == ["約束", "冒険", "友達", "図書館", "魔法", "約束", "散歩"]
-    assert [row.card_id for row in stats["order"][:2]] == [2, 4]
+    assert _words(stats) == ["魔法", "冒険", "約束", "図書館", "友達", "約束", "散歩"]
+    assert [row.card_id for row in stats["order"][:4]] == [1, 4, 2, 5]
     assert stats["order"][5].card_id == 7 and stats["order"][5].weave[0] == 1 and stats["woven"] == 6
 
 
@@ -122,8 +122,8 @@ def test_a_titles_own_second_card_of_a_word_still_follows_its_pick():
     cards.append(_card(7, "約束", sort=(2,)))             # a second 約束 card, mined from title A's episode
     groups[0].append(7)
     _writes, stats = P.plan(cards, RANK, weave=groups)
-    assert _words(stats)[:3] == ["約束", "約束", "冒険"]
-    assert [row.card_id for row in stats["order"][:2]] == [2, 7]
+    assert _words(stats)[:4] == ["魔法", "冒険", "約束", "約束"]
+    assert [row.card_id for row in stats["order"][2:4]] == [2, 7]
 
 
 # Kyou-B in both languages: real words of each (the scene's kind; tests/Test Resources' ja / zh vocabulary).
@@ -204,7 +204,7 @@ def test_pins_and_your_own_cards_stay_ahead_and_a_pinned_card_is_not_woven_again
     _writes, stats = P.plan(cards, RANK, pins=[[5]], weave=groups)
     assert _words(stats)[:2] == ["図書館", "眼鏡"]
     assert stats["order"][0].pinned == 0 and stats["order"][0].weave[0] == 1     # a member, lifted by its pin
-    assert _words(stats)[2:] == ["約束", "冒険", "友達", "魔法", "散歩"]
+    assert _words(stats)[2:] == ["魔法", "冒険", "約束", "友達", "散歩"]
 
 
 def test_a_clicked_off_card_a_known_one_and_a_review_card_are_never_woven():
@@ -214,7 +214,7 @@ def test_a_clicked_off_card_a_known_one_and_a_review_card_are_never_woven():
     groups[0] += [9, 10]
     _writes, stats = P.plan(cards, RANK, exclude=[2], weave=groups)
     words = _words(stats)
-    assert words[:4] == ["友達", "冒険", "魔法", "図書館"]
+    assert words[:4] == ["魔法", "冒険", "友達", "図書館"]
     assert words.index("散歩") < words.index("老婆") < words.index("約束"), "known last; the clicked-off card at the back"
     assert 10 not in {row.card_id for row in stats["order"]}
 

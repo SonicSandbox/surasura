@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The YouTube module's Qt windows (W3.4 row 4; `qt_window.py`: the transcript downloader; `qt_preview.py`: the
-preview against the library; the RUNBOOK's row 4, IK-2, IK-5, IK-15).
+"""The YouTube module's Qt window (W3.4 row 4; `qt_window.py`: the transcript downloader; the preview against the
+library retired, PREVIEW-RETIRE 3.0.28; the RUNBOOK's row 4, IK-2, IK-5, IK-15).
 
 What a wrong answer would cost: the risk acknowledgment written on open, by anything but the user's own tick, or
 reverted; Download before it is acknowledged; a file that was already in Processed handed to the library as new, or the
 new ones silently dropped; a long network run (the timestamp fill) started without asking with its count and time; a
-closed window that keeps downloading; the preview hidden because the add was refused; a playlist question that, once
-its window closed, leaves the run waiting forever; the preview's workspace left in %TEMP% after Esc (inv defect 4).
+closed window that keeps downloading.
 
 On the harness's terms (offscreen, one QApplication — the window tests' own `tests/qt/conftest.py` fixtures, imported
 here — the suite's temp SURASURA_TEST_ROOT, the network guard); yt-dlp is always faked.
@@ -34,8 +33,7 @@ import modules.youtube_downloader as yt  # noqa: E402
 from app.path_utils import get_data_path  # noqa: E402
 from modules.youtube_downloader import downloader as core  # noqa: E402
 from modules.youtube_downloader import downloader_view as view  # noqa: E402
-from modules.youtube_downloader import preview as pv  # noqa: E402
-from modules.youtube_downloader import qt_preview, qt_window, ytdlp_manager  # noqa: E402
+from modules.youtube_downloader import qt_window, ytdlp_manager  # noqa: E402
 from modules.youtube_downloader import qt_strings as S  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -99,7 +97,7 @@ def fake_ytdlp(monkeypatch):
     monkeypatch.setattr(ytdlp_manager, "ensure_available", lambda log: "yt-dlp.exe")
     calls = []
 
-    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None):
+    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, hearing=None):
         calls.append(dict(urls=urls, folder=folder, lang=lang, keep=keep_timestamps, channel=channel_first,
                           on_gui=threading.current_thread() is threading.main_thread()))
         for i, _u in enumerate(urls):
@@ -114,8 +112,9 @@ def test_the_downloader_is_wired_tipped_and_named(main):
     w = _downloader(main)
     found, walked = problems(w)
     # try a9.1: the risk tick, ⋯ and Download on the window; ⋯'s five items (Fill, Update, Open folder, Open the log,
-    # the risk tick), its two separators and its own menu action
-    assert walked == 11 and found == []
+    # the risk tick), its two separators and its own menu action; (BILIBILI) its bilibili.com sign-in menu: a
+    # separator, the menu and its action, its three sign-ins, a separator and its tick
+    assert walked == 18 and found == []
     assert w.windowTitle() == "Video Transcripts — Surasura" and w.parentWidget() is main
 
 
@@ -127,7 +126,7 @@ def test_the_window_is_condensed_one_way_in_one_action_and_the_rest_folded_into_
     from PyQt6.QtWidgets import QPushButton
     assert [b.text() for b in w.findChildren(QPushButton)] == [S.MORE, S.DOWNLOAD]
     items = [a for a in w.more_menu.actions() if not a.isSeparator()]
-    assert [a.text() for a in items] == [S.BACKFILL, S.UPDATE, S.OPEN_FOLDER, S.OPEN_LOG, S.RISK]
+    assert [a.text() for a in items] == [S.BACKFILL, S.UPDATE, S.OPEN_FOLDER, S.OPEN_LOG, S.RISK, S.BILIBILI_MENU]
     assert all(a.toolTip() and a.toolTip() != a.text() for a in items)
     assert w.help.toolTip() == S.HELP_TIP and w.help.accessibleName() == S.HELP_NAME
     assert w.more.toolTip() == S.MORE_TIP and w.more.accessibleName() == S.MORE_NAME
@@ -159,7 +158,7 @@ def test_a_run_shows_as_a_bar_its_count_and_each_transcript_by_its_name(main, mo
     gate, stage = threading.Event(), {"n": 0}
     title = names("ja")[3]
 
-    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None):
+    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, hearing=None):
         log("  … 2 of 5 videos read")
         stage["n"] = 1
         gate.wait(5)
@@ -287,7 +286,7 @@ def test_x_mid_download_tucks_it_into_its_icon_and_the_icons_stop_ends_the_run_b
     monkeypatch.setattr(ytdlp_manager, "ensure_available", lambda log: "yt-dlp.exe")
     seen = {"stops": [], "finished": threading.Event()}
 
-    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None):
+    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, hearing=None):
         for _ in range(500):                                         # "between videos": it asks each time
             seen["stops"].append(should_stop())
             if should_stop():
@@ -395,218 +394,19 @@ def test_the_modules_opener_opens_the_qt_window_and_keeps_one(main):
     assert w.on_complete == handed.append
 
 
-# ====================================================================================================================
-# The preview
-# ====================================================================================================================
-@pytest.fixture
-def run_preview(monkeypatch):
-    """`preview.run_preview` replaced: records each call, answers from `outcome` (a function of the call)."""
-    calls = []
-    box = {"outcome": lambda call: pv.Outcome(html="preview.html")}
-
-    def fake(url, lang, add_front, ask_playlist, status, should_stop=None, **_kw):
-        call = dict(url=url, lang=lang, add=add_front, ask=ask_playlist, status=status, stop=should_stop)
-        calls.append(call)
-        status(pv.LOOKING_UP)
-        return box["outcome"](call)
-    monkeypatch.setattr(pv, "run_preview", fake)
-    reports = []
-    monkeypatch.setattr(pv, "open_report", lambda path, app_mode=False: reports.append((path, app_mode)))
-    cleaned = []
-    monkeypatch.setattr(pv, "cleanup_workspace", lambda: cleaned.append(True))
-    return calls, box, reports, cleaned
-
-
-def _preview(main):
-    return qt_preview.open(main)
-
-
-def test_the_preview_is_wired_tipped_and_named(main):
-    w = _preview(main)
-    found, walked = problems(w)
-    assert walked == 2 and found == []                               # the add toggle and Preview
-    assert w.windowTitle() == "Preview Against Library — Surasura"
-    assert not w.add_front.isChecked() and "Current" in w.add_front.text()
-
-
-def test_enter_in_the_link_starts_a_preview_and_it_opens(main, run_preview):
-    calls, _box, reports, _c = run_preview
-    w = _preview(main)
-    w.link.setText(f"  {VIDEO} ")
-    QTest.keyClick(w.link, Qt.Key.Key_Return)
-    assert wait_until(lambda: not w.running and reports)
-    assert calls[0]["url"] == VIDEO and calls[0]["lang"] == "ja" and calls[0]["add"] is False
-    assert reports == [("preview.html", False)] and w.status.text() == S.PREVIEW_OPENED
-    assert main.sets == []                                           # the add choice is never saved
-
-
-def test_a_refused_add_still_opens_the_preview_and_says_why(main, run_preview):
-    calls, box, reports, _c = run_preview
-    box["outcome"] = lambda call: pv.Outcome(html="preview.html", note=pv.STORE_BUSY)
-    w = _preview(main)
-    w.add_front.click()
-    w.link.setText(VIDEO)
-    w.go.click()
-    assert wait_until(lambda: not w.running and reports)
-    assert calls[0]["add"] is True and w.status.text() == S.PREVIEW_NOT_ADDED.format(why=pv.STORE_BUSY)
-
-
-def test_an_added_transcript_is_named_in_the_line(main, run_preview):
-    _calls, box, reports, _c = run_preview
-    box["outcome"] = lambda call: pv.Outcome(html="preview.html", added=("a.txt",))
-    w = _preview(main)
-    w.add_front.click()
-    w.link.setText(VIDEO)
-    w.go.click()
-    assert wait_until(lambda: not w.running and reports)
-    assert w.status.text() == S.PREVIEW_ADDED.format(what=S.files(1))
-
-
-def test_an_error_opens_nothing_and_says_it(main, run_preview):
-    _calls, box, reports, _c = run_preview
-    box["outcome"] = lambda call: pv.Outcome(error=pv.ALREADY_IN_LIBRARY)
-    w = _preview(main)
-    w.link.setText(VIDEO)
-    w.go.click()
-    assert wait_until(lambda: not w.running)
-    assert reports == [] and w.status.text() == pv.ALREADY_IN_LIBRARY
-
-
-def _asking(box, answers):
-    def outcome(call):
-        answers.append(call["ask"](4))
-        return pv.Outcome(html="preview.html") if answers[-1] is not None else pv.Outcome()
-    box["outcome"] = outcome
-
-
-def test_the_playlist_question_esc_is_just_this_video(main, run_preview):
-    _calls, box, reports, _c = run_preview
-    answers = []
-    _asking(box, answers)
-    w = _preview(main)
-    w.link.setText(VIDEO + "&list=PLabcdefghijk")
-    w.go.click()
-    assert wait_until(lambda: _confirm(w) is not None)
-    card = _confirm(w)
-    assert "4 videos" in card.body.text() and card.yes.text() == S.PLAYLIST_FULL and card.no.text() == S.PLAYLIST_ONE
-    _esc()
-    assert wait_until(lambda: not w.running)
-    assert answers == [False] and reports
-
-
-def test_the_playlist_question_full_playlist(main, run_preview):
-    _calls, box, _reports, _c = run_preview
-    answers = []
-    _asking(box, answers)
-    w = _preview(main)
-    w.link.setText(VIDEO + "&list=PLabcdefghijk")
-    w.go.click()
-    assert wait_until(lambda: _confirm(w) is not None)
-    _confirm(w).yes.click()
-    assert wait_until(lambda: not w.running) and answers == [True]
-
-
-def test_closing_with_the_question_open_ends_the_run_and_cleans_the_workspace(main, run_preview):
-    calls, box, reports, cleaned = run_preview
-    answers = []
-    _asking(box, answers)
-    w = _preview(main)
-    w.link.setText(VIDEO + "&list=PLabcdefghijk")
-    w.go.click()
-    assert wait_until(lambda: _confirm(w) is not None)
-    w.close()
-    assert wait_until(lambda: answers == [None])
-    assert reports == [] and calls[0]["stop"]() is True
-
-
-def test_a_preview_finishing_after_its_window_closed_never_opens(main, run_preview, tmp_path):
-    calls, box, reports, _c = run_preview
-    release = threading.Event()
-    workspace = tmp_path / "ws_late"
-    workspace.mkdir()
-
-    def late(call):
-        release.wait(5)
-        return pv.Outcome(html=str(workspace / "preview.html"), workspace=str(workspace))
-    box["outcome"] = late
-    w = _preview(main)
-    w.link.setText(VIDEO)
-    w.go.click()
-    assert wait_until(lambda: calls)
-    w.close()
-    release.set()
-    assert wait_until(lambda: not workspace.exists())                # its own run removed it (AD4-3)
-    assert reports == []
-
-
-def test_esc_cleans_the_workspace(main, run_preview, tmp_path):
-    _calls, box, reports, _c = run_preview
-    workspace = tmp_path / "ws_esc"
-    workspace.mkdir()
-    box["outcome"] = lambda call: pv.Outcome(html=str(workspace / "preview.html"), workspace=str(workspace))
-    w = _preview(main)
-    w.link.setText(VIDEO)
-    w.go.click()
-    assert wait_until(lambda: not w.running and reports) and workspace.exists()
-    QTest.keyClick(w, Qt.Key.Key_Escape)
-    assert w.gone and wait_until(lambda: not workspace.exists())
-
-
-def test_no_list_asks_for_a_generate_and_previews_when_it_lands(main, run_preview, monkeypatch):
-    from app.services import generate as G
-    calls, box, reports, _c = run_preview
-    box["outcome"] = lambda call: (pv.Outcome(error=pv.NO_CACHE, generate=True) if len(calls) == 1
-                                   else pv.Outcome(html="preview.html"))
-    generated = []
-    monkeypatch.setattr(main.services, "generate", lambda: generated.append(True))
-    w = _preview(main)
-    w.add_front.click()
-    w.link.setText(VIDEO)
-    w.go.click()
-    assert wait_until(lambda: _confirm(w) is not None)
-    assert _confirm(w).body.text() == pv.NO_CACHE
-    _confirm(w).yes.click()
-    assert wait_until(lambda: generated) and w.status.text() == S.GENERATING
-    state = G.State(G.CURRENT, None, None, None, None, None, None, 1)
-    main.bridge.generate_changed.emit(state)                         # "current" before it ran: not this Generate's
-    QApplication.processEvents()
-    assert len(calls) == 1
-    main.bridge.generate_changed.emit(state._replace(state=G.RUNNING, seq=2))
-    main.bridge.generate_changed.emit(state._replace(seq=3))
-    assert wait_until(lambda: len(calls) == 2 and reports)
-    assert calls[1]["url"] == VIDEO and calls[1]["add"] is True
-
-
-def test_no_list_and_no_thanks_starts_nothing(main, run_preview, monkeypatch):
-    calls, box, _reports, _c = run_preview
-    box["outcome"] = lambda call: pv.Outcome(error=pv.OTHER_LANGUAGE, generate=True)
-    monkeypatch.setattr(main.services, "generate", lambda: pytest.fail("generated"))
-    w = _preview(main)
-    w.link.setText(VIDEO)
-    w.go.click()
-    assert wait_until(lambda: _confirm(w) is not None)
-    _esc()
-    assert w.status.text() == pv.OTHER_LANGUAGE and len(calls) == 1
-
-
-def test_the_modules_opener_opens_the_qt_preview(main):
-    w = yt.open_preview(main)
-    assert isinstance(w, qt_preview.PreviewWindow) and yt.open_preview(main) is w
-
-
 # --- no Tk ---------------------------------------------------------------------------------------------------------- #
-def test_both_windows_open_without_tkinter(tmp_path):
+def test_the_window_opens_without_tkinter(tmp_path):
     script = (
         "import json, sys\n"
         "from PyQt6.QtWidgets import QApplication\n"
         "from app.qt import shell\n"
         "app = QApplication(['yt-no-tk'])\n"
         "services = shell.Services(); win = shell.open_window(app, services); win.show()\n"
-        "import modules.youtube_downloader as yt, modules.youtube_downloader.preview\n"
-        "a = yt.open_downloader(win); b = yt.open_preview(win); app.processEvents()\n"
-        "print(json.dumps([type(a).__name__, type(b).__name__, sorted(m for m in sys.modules if 'tkinter' in m),\n"
+        "import modules.youtube_downloader as yt\n"
+        "a = yt.open_downloader(win); app.processEvents()\n"
+        "print(json.dumps([type(a).__name__, sorted(m for m in sys.modules if 'tkinter' in m),\n"
         "                  'app.analyzer' in sys.modules]))\n"
-        "a.close(); b.close(); win.close(); services.shutdown(0.5)\n"
+        "a.close(); win.close(); services.shutdown(0.5)\n"
         "shell.quiet_exit(workers_ms=5000, gone=(win,))\n")   # the app's own quit: the windows deleted and no pool
     #                                     worker left before Python's teardown (closed but left to it, the main window
     #                                     crashed the exit, 0xC0000005: junban's twin, 07fbcea; flakes-2026-11-05 #6)
@@ -617,9 +417,9 @@ def test_both_windows_open_without_tkinter(tmp_path):
     proc = subprocess.run([sys.executable, "-c", script], cwd=str(tmp_path), env=env, capture_output=True, text=True,
                           encoding="utf-8", errors="replace", timeout=180)
     assert proc.returncode == 0, proc.stderr[-3000:]
-    a, b, tk, analyzer = json.loads(proc.stdout.strip().splitlines()[-1])
-    assert (a, b, tk) == ("DownloaderWindow", "PreviewWindow", [])
-    assert analyzer is False                      # the preview's pipeline never loads the analyzer here (AD4-2)
+    a, tk, analyzer = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert (a, tk) == ("DownloaderWindow", [])
+    assert analyzer is False                      # the window never loads the analyzer (AD4-2)
 
 
 # ====================================================================================================================
@@ -633,7 +433,7 @@ def held_extract(monkeypatch):
     monkeypatch.setattr(ytdlp_manager, "ensure_available", lambda log: "yt-dlp.exe")
     box = {"release": threading.Event(), "obeys": True, "calls": [], "stops": []}
 
-    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None):
+    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, hearing=None):
         box["calls"].append(urls)
         n = len(box["calls"])
         log(f"  [ok] (manual) {names('ja')[0]}")
@@ -721,7 +521,7 @@ def _playlist_run(main, monkeypatch, spaced=0.0):
     monkeypatch.setattr(ytdlp_manager, "ensure_available", lambda log: "yt-dlp.exe")
     gate = threading.Event()
 
-    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None):
+    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, hearing=None):
         for i in range(6):
             log(f"  [ok] (manual) Tsubasa no Kitchen - {names('ja')[i]} [dQw4w9WgXc{i}].txt")
             time.sleep(spaced)
@@ -970,117 +770,6 @@ def test_open_the_log_before_any_run_says_there_is_none(main, opened):
     assert wait_until(lambda: w.status.text() == S.NO_LOG) and opened == []
 
 
-# ====================================================================================================================
-# The fix round (2026-10-14): the preview's scoring in a child, its fetch a job (AD4-2, IK-29, IK-31); a workspace per
-# run (AD4-3); nothing started on a thread at close (IK-28)
-# ====================================================================================================================
-_FAKE_SCORER = r'''
-import json, sys, time
-mode, out = sys.argv[1], sys.argv[sys.argv.index("--out") + 1]
-if mode == "hang":
-    time.sleep(60)
-open(out, "w", encoding="utf-8").write("<html></html>")
-print("@result " + json.dumps({"html": out}), flush=True)
-'''
-
-
-@pytest.fixture
-def real_pipeline(monkeypatch, tmp_path):
-    """The real `run_preview` and `Runs` behind the window: a cached list for Japanese, yt-dlp's lookup and download
-    faked, the scoring child a stand-in script (the analyzer must never be called in this process), the report
-    recorded."""
-    path = pv.library_index_path()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump({"settings": {"min_count": 2, "total_tokens": 1000, "language": "ja"}, "words": {}}, f)
-    monkeypatch.setattr(core, "_probe", lambda url, log: {"_type": "video", "id": "dQw4w9WgXcQ"})
-    monkeypatch.setattr(ytdlp_manager, "ensure_available", lambda log: "yt-dlp.exe")
-
-    def extract(urls, ws, lang, channel_first, log, should_stop=None):
-        with open(os.path.join(ws, f"{names('ja')[0]} [dQw4w9WgXcQ].txt"), "w", encoding="utf-8") as f:
-            f.write(names("ja")[1])
-    monkeypatch.setattr(core, "extract", extract)
-    monkeypatch.setattr(pv, "analyze_transcript", lambda *a: pytest.fail("scored in the window's process"))
-    script = tmp_path / "fake_scorer.py"
-    script.write_text(_FAKE_SCORER, encoding="utf-8")
-    box = {"mode": "ok", "reports": []}
-    monkeypatch.setattr(pv, "child_argv", lambda lang, out, transcripts, frozen=None: [str(script), box["mode"],
-                                                                                        "--out", out] + transcripts)
-    monkeypatch.setattr(pv, "open_report", lambda path, app_mode=False: box["reports"].append(path))
-    return box
-
-
-def test_the_windows_preview_fetches_in_a_job_and_scores_in_a_child(main, real_pipeline):
-    w = _preview(main)
-    w.link.setText(VIDEO)
-    w.go.click()
-    assert wait_until(lambda: not w.running and real_pipeline["reports"], timeout=60)
-    [report] = real_pipeline["reports"]
-    assert os.path.basename(report) == "preview.html" and w.status.text() == S.PREVIEW_OPENED
-    youtube = [v for v in main.services.registry.snapshot() if v.kind == "youtube"]
-    assert [v.state for v in youtube] == ["done", "done"] and all(v.on_quit == "cancel" for v in youtube)
-    assert youtube[1].pid                                            # the scoring was a process of its own
-
-
-def test_closing_while_the_child_scores_ends_it_and_removes_the_runs_workspace(main, real_pipeline, monkeypatch):
-    real_pipeline["mode"] = "hang"
-    made, real_new = [], pv.new_workspace
-    monkeypatch.setattr(pv, "new_workspace", lambda: made.append(real_new()) or made[-1])
-    w = _preview(main)
-    w.link.setText(VIDEO)
-    w.go.click()
-    assert wait_until(lambda: any(v.kind == "youtube" and v.pid for v in main.services.registry.live()), timeout=30)
-    w.close()
-    assert wait_until(lambda: not main.services.registry.live("youtube"), timeout=30)
-    assert wait_until(lambda: made and not os.path.exists(made[0]))      # removed by its own run as it ended
-    assert real_pipeline["reports"] == []
-    [scoring] = [v for v in main.services.registry.snapshot() if v.kind == "youtube" and v.pid]
-    assert scoring.cancelled
-
-
-def test_an_opened_previews_workspace_stays_until_its_window_closes(main, real_pipeline):
-    w = _preview(main)
-    w.link.setText(VIDEO)
-    w.go.click()
-    assert wait_until(lambda: not w.running and real_pipeline["reports"], timeout=60)
-    workspace = os.path.dirname(real_pipeline["reports"][0])
-    assert os.path.isfile(real_pipeline["reports"][0])
-    w.close()
-    assert wait_until(lambda: not os.path.exists(workspace))
-
-
-def test_a_run_that_opened_nothing_removes_its_workspace_at_once(main, run_preview, tmp_path):
-    _calls, box, _reports, _c = run_preview
-    workspace = tmp_path / "ws_failed"
-    workspace.mkdir()
-    box["outcome"] = lambda call: pv.Outcome(error=pv.NO_TRANSCRIPT, workspace=str(workspace))
-    w = _preview(main)
-    w.link.setText(VIDEO)
-    w.go.click()
-    assert wait_until(lambda: not w.running)
-    assert not workspace.exists() and not w.gone
-
-
-def test_closing_the_preview_starts_no_thread_and_imports_nothing(main, run_preview, tmp_path, monkeypatch):
-    # IK-28: a thread started (or a module imported) as the window closes could still be running Python as the app's
-    # process ends (the 0xC0000005 at exit).
-    _calls, box, _reports, _c = run_preview
-    workspace = tmp_path / "ws_opened"
-    workspace.mkdir()
-    box["outcome"] = lambda call: pv.Outcome(html=str(workspace / "preview.html"), workspace=str(workspace))
-    w = _preview(main)
-    w.link.setText(VIDEO)
-    w.go.click()
-    assert wait_until(lambda: not w.running)
-    started = []
-    real_start = threading.Thread.start
-    monkeypatch.setattr(threading.Thread, "start", lambda self: started.append(self.name) or real_start(self))
-    before = set(sys.modules)
-    w.close()
-    assert started == [] and set(sys.modules) == before
-    assert wait_until(lambda: not workspace.exists())                # the kept one goes on a pool worker
-
-
 def test_W32_2_the_done_line_links_to_the_new_arrivals_tray(main, fake_ytdlp, monkeypatch):
     # IK-L1-2: with a library (the tray there), the line says where the transcripts went and its link opens the tray
     trays = []
@@ -1111,26 +800,6 @@ def test_open_folder_paints_its_arc_before_the_folder_is_looked_for_and_opened(m
     assert wait_until(lambda: opened and not corner_turning(w))
 
 
-def test_preview_paints_its_arc_before_its_run_starts_and_is_never_greyed(main, run_preview, monkeypatch):
-    # *Preview* greyed with no words until the run's first step: its arc now turns from the press (painted before the
-    # run's thread starts) until the run ends; the steps' words come as before.
-    from tests.qt.press_handover import Paints, arc_turning
-    _calls, _box, reports, _c = run_preview
-    w = _preview(main)
-    assert QTest.qWaitForWindowExposed(w)
-    paints, seen, real = Paints(w.go), [], qt_preview.threading.Thread
-
-    def watched(*args, **kw):
-        seen.append((arc_turning(w.go), paints.n, w.go.isEnabled()))
-        return real(*args, **kw)
-    monkeypatch.setattr(qt_preview.threading, "Thread", watched)
-    w.link.setText(VIDEO)
-    w.go.click()
-    shown, painted, enabled = seen[0]
-    assert shown and painted >= 1 and enabled
-    assert wait_until(lambda: not w.running and reports and not arc_turning(w.go))
-
-
 # ====================================================================================================================
 # Alpha 8: setup's *YouTube* (`fetch_first`)
 # ====================================================================================================================
@@ -1140,7 +809,7 @@ def test_setups_fetch_runs_as_a_youtube_job_and_hands_back_its_files_and_why_not
     monkeypatch.setattr(ytdlp_manager, "ensure_available", lambda log: "yt-dlp.exe")
     seen = {}
 
-    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, first_only=False):
+    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, first_only=False, hearing=None):
         seen.update(urls=urls, lang=lang, keep=keep_timestamps, first=first_only,
                     on_gui=threading.current_thread() is threading.main_thread())
         with open(os.path.join(folder, f"{names('ja')[0]} [lecture0001].txt"), "w", encoding="utf-8") as f:
@@ -1170,7 +839,7 @@ def test_ukais_links_run_as_pasted_links_every_video_in_the_libraries_captions(m
     monkeypatch.setattr(ytdlp_manager, "ensure_available", lambda log: "yt-dlp.exe")
     seen = {}
 
-    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, first_only=False):
+    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, first_only=False, hearing=None):
         seen.update(urls=urls, lang=lang, keep=keep_timestamps, first=first_only,
                     on_gui=threading.current_thread() is threading.main_thread())
         with open(os.path.join(folder, f"{names(language)[0]} [lecture0001].txt"), "w", encoding="utf-8") as f:
@@ -1221,7 +890,7 @@ def rest_run(monkeypatch):
     box = {"calls": [], "write": 2, "say": [], "hold": None, "handed": [], "refuse": None, "quiet": [], "runs": 0}
 
     def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, new_only=False,
-                written=None):
+                written=None, hearing=None):            # (the rest's run hears as a pasted link's does: Michi-YT3)
         box["calls"].append((list(urls), new_only, threading.current_thread() is threading.main_thread()))
         log("  … 1 of 3 videos read")
         for i in range(box["write"]):
@@ -1530,3 +1199,285 @@ def test_a_fills_count_moves_the_bar_and_keeps_its_words_and_a_titles_bracket_is
     assert qt_window._COUNTED.match("[ok] 3 of 10 done [dQw4w9WgXcQ].txt") is None
     assert qt_window._WRITTEN.match("[ok] (Live) 歌枠 [dQw4w9WgXcQ].txt").group(1) == "(Live) 歌枠"
     assert qt_window._WRITTEN.match("[ok] (native auto) 朝ごはん [dQw4w9WgXcQ].txt").group(1) == "朝ごはん"
+
+
+# --- Michi-YT3: a machine-captioned video heard before it comes in (the window's half: `hear_waiting`) --------------- #
+HEARD_VID = "HeardVid001"
+
+
+@pytest.fixture
+def hearing_run(main, monkeypatch):
+    """A Download whose run holds one machine-captioned video (`hearing.Gate.hold`, as `_download_bucket` does), the
+    worker (`hearing.run`) faked to place each waiting video's words at its place, and the hand-over
+    (`windows.youtube_arrivals`) and the record's writes (`view.rest_update`) watched. `outcomes`: what each worker
+    run returns (DONE once they're gone); `hold`: an Event the next worker run waits on."""
+    from modules.youtube_downloader import hearing
+    monkeypatch.setattr(ytdlp_manager, "ensure_available", lambda log: "yt-dlp.exe")
+    box = {"runs": 0, "outcomes": [], "hold": None, "handed": [], "quiet": [], "records": [], "gates": []}
+    target = os.path.join(view.library_folder("ja"), "YouTube", "東京さんぽ",
+                          f"東京さんぽ - {names('ja')[2]} [{HEARD_VID}].txt")
+    box["target"] = target
+
+    def held(language=None):
+        info = {"id": HEARD_VID, "title": names("ja")[2], "webpage_url": f"https://www.youtube.com/watch?v={HEARD_VID}"}
+        return hearing.hold(language or "ja", info, f"{names('ja')[2]}\n\nCaptions: ja (native auto)\n\n\n{'-' * 60}\n"
+                            f"{names('ja')[3]}\n", {"video_id": HEARD_VID, "cues": []}, target)
+    box["held"] = held
+
+    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, hearing=None, **_k):
+        box["gates"].append(hearing)
+        if hearing is not None:                     # (the gate as the real run asks it: wanted, then held)
+            hearing.held += 1
+            held()
+            log(f"  [waits] (hearing) {os.path.basename(target)}")
+    monkeypatch.setattr(core, "extract", extract)
+
+    def run(language, settings, should_stop, on_placed, on_line=None, on_progress=None, on_battery=None):
+        box["runs"] += 1
+        if box["hold"] is not None:
+            while not box["hold"].wait(0.02):
+                if should_stop():
+                    return hearing.STOPPED
+        if box["outcomes"]:
+            return box["outcomes"].pop(0)
+        for entry in hearing.read(language):
+            os.makedirs(os.path.dirname(entry["target"]), exist_ok=True)
+            with open(entry["target"], "w", encoding="utf-8") as f:
+                f.write(names("ja")[4])
+            on_placed(entry["target"])
+            hearing._drop(language, entry["id"])
+        return hearing.DONE
+    monkeypatch.setattr(hearing, "run", run)
+
+    def arrivals(shell, then=None, quiet=False):
+        def complete(paths):
+            box["handed"].append(list(paths))
+            box["quiet"].append(quiet)
+            then(len(paths), 0, 0)
+        return complete
+    monkeypatch.setattr(windows, "youtube_arrivals", arrivals)
+    real = view.rest_update
+
+    def rest_update(language, *a, **k):
+        box["records"].append((list(k.get("unrouted") or (a[2] if len(a) > 2 else ())),
+                               list(k.get("routed") or (a[3] if len(a) > 3 else ()))))
+        return real(language, *a, **k)
+    monkeypatch.setattr(view, "rest_update", rest_update)
+    return box
+
+
+def test_a_downloads_held_video_is_heard_in_the_background_recorded_then_handed_over_once(main, hearing_run):
+    """The flow a learner walks through: Download → the video waits to be heard (never handed over as it is) → the
+    run's end starts one automatic `transcribe` job → its heard file is recorded unrouted (a quit before the hand-over
+    still hands it over at the next start), handed to New arrivals once, quietly, then recorded routed."""
+    w = _start_download(main)
+    assert wait_until(lambda: w.running is None)
+    assert hearing_run["gates"] and hearing_run["gates"][0] is not None, "the Download asked with its gate"
+    assert wait_until(lambda: hearing_run["handed"], 10)
+    assert wait_until(lambda: len(hearing_run["records"]) == 2, 5)
+    target = hearing_run["target"]
+    assert hearing_run["handed"] == [[target]] and hearing_run["quiet"] == [True]
+    assert hearing_run["records"] == [([target], []), ([], [target])], "unrouted first, then routed"
+    assert _rest("ja")["unrouted"] == []
+    assert hearing_run["runs"] == 1
+    assert wait_until(lambda: not qt_window._hearing(main), 3), "the job let go once it ended"
+
+
+def test_a_download_in_another_language_than_the_librarys_holds_nothing(main, hearing_run):
+    """Captions asked in another language than the library's would have their sound heard as the library's: no gate."""
+    w = _downloader(main, ack=True)
+    w.links.setPlainText(VIDEO)
+    w.caption.setCurrentIndex(w.caption.findData("English"))
+    w.download.click()
+    assert wait_until(lambda: w.running is None)
+    assert hearing_run["gates"] == [None]
+    QApplication.processEvents()
+    assert hearing_run["runs"] == 0 and not qt_window._hearing(main)
+
+
+@pytest.mark.parametrize("switches", [True, False])
+def test_each_start_hears_the_videos_left_waiting_whatever_the_switches(main, hearing_run, switches):
+    """A quit mid-hearing leaves the queue: the next start hears it (turned off meanwhile: `hearing.run` lets them in
+    with YouTube's captions) — its leftovers swept first, on a worker."""
+    from modules.youtube_downloader import hearing
+    main.services.settings.set({"enable_youtube_transcripts": switches, "youtube_risk_acknowledged": switches})
+    entry = hearing_run["held"]()
+    leftover = os.path.join(hearing.folder("ja"), entry["id"], f"{HEARD_VID}.webm")
+    open(leftover, "wb").close()
+    windows.resume_youtube(main)
+    assert wait_until(lambda: hearing_run["handed"], 10)
+    assert not os.path.exists(leftover) and hearing_run["handed"] == [[hearing_run["target"]]]
+
+
+def test_a_start_with_nothing_waiting_starts_no_job(main, hearing_run, monkeypatch):
+    """The start's worker looks at the queue (waited on, never a fixed time): nothing there -> no job at all."""
+    answers = []
+    real = yt.hearing_waiting
+    monkeypatch.setattr(yt, "hearing_waiting", lambda language: answers.append(real(language)) or answers[-1])
+    windows.resume_youtube(main)
+    assert wait_until(lambda: answers)
+    QApplication.processEvents()                        # (the answer's hand-back to the window)
+    assert not answers[0]
+    assert hearing_run["runs"] == 0 and not any(j.kind == qt_window.HEAR_KIND for j in main.services.registry._jobs)
+
+
+def test_a_video_held_while_the_job_runs_is_heard_once_it_ends(main, hearing_run):
+    """Review (YT3 s2): a second ask while a job runs starts nothing at once — but is looked at when the job ends, so a
+    video held after the job's last look at its queue never waits for the next start."""
+    hearing_run["hold"] = threading.Event()
+    hearing_run["held"]()
+    qt_window.hear_waiting(main, "ja")
+    assert wait_until(lambda: hearing_run["runs"] == 1)
+    assert qt_window.hear_waiting(main, "ja") is qt_window._hearing(main)["ja"], "one job a language"
+    hearing_run["outcomes"] = ["done"]                  # (its last look found nothing: the new video came after)
+    hearing_run["hold"].set()
+    hearing_run["hold"] = None
+    assert wait_until(lambda: hearing_run["handed"], 10)
+    assert hearing_run["runs"] == 2
+
+
+def test_a_busy_anki_miner_keeps_the_video_waiting_and_asks_again_later(main, hearing_run, monkeypatch):
+    """(The lead's ruling, 12-17) Anki Miner busy: the video stays held, the worker asked again HEAR_AGAIN_MS later."""
+    from modules.youtube_downloader import hearing
+    monkeypatch.setattr(qt_window, "HEAR_AGAIN_MS", 200)
+    hearing_run["outcomes"] = [hearing.BUSY]
+    hearing_run["held"]()
+    qt_window.hear_waiting(main, "ja")
+    assert wait_until(lambda: hearing_run["runs"] == 1)
+    QApplication.processEvents()
+    assert hearing_run["handed"] == [] and hearing.read("ja"), "held meanwhile"
+    assert wait_until(lambda: hearing_run["handed"], 10)
+    assert hearing_run["runs"] == 2 and not hearing.read("ja")
+
+
+# ====================================================================================================================
+# HOLD-WHY s3 (Sonic 2026-12-18: "they should have the ability to try again soon anyway. what we don't want is clutter
+# in the UI and too many options to pick"): what YouTube made wait is asked again by itself, once its wait is over
+# ====================================================================================================================
+@pytest.fixture
+def short_wait(monkeypatch):
+    """A video's wait of half a second, and its try right at its end (no button, no setting: the timer alone)."""
+    from app import youtube_hold
+    monkeypatch.setattr(youtube_hold, "VIDEO_S", 0.5)
+    monkeypatch.setattr(qt_window, "AGAIN_S", 0.0)
+    monkeypatch.setattr(ytdlp_manager, "ensure_available", lambda log: "yt-dlp.exe")
+    return youtube_hold
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_s3_ukais_video_youtube_turned_away_comes_in_by_itself_after_its_wait(main, short_wait, monkeypatch, language):
+    # why: "try it again later" left it to the learner; the wait is the video's own and short. One more run, only the
+    # videos not in yet (`new_only`), after the wait's end — never before it — and its transcript reaches New arrivals
+    calls, handed = [], []
+
+    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, first_only=False,
+                new_only=False, hearing=None):
+        calls.append((list(urls), new_only, time.time()))
+        if len(calls) == 1:
+            until = short_wait.back_off("lecture0001", said="ERROR: [youtube] lecture0001: HTTP Error 429")
+            log(f"  ! video lecture0001: {short_wait.video_words(until)}")
+            return
+        with open(os.path.join(folder, f"{names(language)[0]} [lecture0001].txt"), "w", encoding="utf-8") as f:
+            f.write(names(language)[1])
+    monkeypatch.setattr(core, "extract", extract)
+    monkeypatch.setattr(windows, "youtube_arrivals", lambda shell, **_k: handed.append)
+    ended = []
+    yt.fetch_links(main, ["https://www.youtube.com/watch?v=lecture0001"], language, lambda _l: None,
+                   lambda created, problems: ended.append(problems))
+    assert wait_until(lambda: ended, 10) and short_wait.soon(ended[0][0])
+    waits = short_wait._videos(short_wait._read(), 0)["lecture0001"]["until"]
+    assert wait_until(lambda: handed, 10), "asked again by itself"
+    assert len(calls) == 2 and calls[1][1] and calls[1][2] >= waits, "once, only what isn't in, after the wait"
+    assert [os.path.basename(p) for p in handed[0]] == [f"{names(language)[0]} [lecture0001].txt"]
+    assert not wait_until(lambda: len(calls) > 2, 1.0), "nothing more once it came"
+
+
+def test_s3_a_run_with_no_wait_that_ends_by_itself_is_never_asked_again(main, short_wait, monkeypatch):
+    # why: a private video (or no captions) stays so: never tried again by itself (the bot check's hold: below)
+    calls = []
+
+    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, first_only=False,
+                new_only=False, hearing=None):
+        calls.append(new_only)
+        log("  ! could not read https://www.youtube.com/watch?v=lecture0001: the video is private or no longer there")
+    monkeypatch.setattr(core, "extract", extract)
+    ended = []
+    yt.fetch_links(main, ["https://www.youtube.com/watch?v=lecture0001"], "ja", lambda _l: None,
+                   lambda created, problems: ended.append(problems))
+    assert wait_until(lambda: ended, 10)
+    assert not wait_until(lambda: len(calls) > 1, 1.5)
+
+
+def test_s3_a_playlists_rest_youtube_made_wait_goes_on_by_itself_after_the_wait_spending_no_try(main, rest_run,
+                                                                                               short_wait):
+    # why: the rest said "it goes on the next time Surasura starts" for a quarter hour's wait; now it goes on once the
+    # wait is over (no fruitless try counted: a wait, never the playlist's trouble), and the bar says when
+    def say(run):
+        if run == 1:
+            until = short_wait.back_off("RestVid0002", said="ERROR: [youtube] RestVid0002: HTTP Error 429")
+            return [f"  ! video RestVid0002: {short_wait.video_words(until)}"]
+        return []
+    rest_run["say"] = say
+    yt.bring_in_rest(main, "ja", [PLAYLIST])
+    assert wait_until(lambda: S.REST_SOON.split("{")[0] in main.bar_line.full(), 10)
+    assert "next time" not in main.bar_line.full()
+    assert wait_until(lambda: len(rest_run["calls"]) == 2, 10), "the rest asked again by itself"
+    assert rest_run["calls"][1][1], "only the videos not in yet"
+    assert wait_until(lambda: not os.path.exists(view.rest_path("ja")), 5)
+
+
+def test_s3_the_windows_own_download_youtube_turned_away_comes_in_by_itself_in_its_captions(main, short_wait,
+                                                                                            monkeypatch):
+    # why: the window said "try it again later"; now the video comes in by itself once its wait is over, in the
+    # captions the learner picked, into New arrivals
+    calls, handed = [], []
+
+    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, first_only=False,
+                new_only=False, hearing=None):
+        calls.append((list(urls), lang, new_only))
+        if len(calls) == 1:
+            log(f"  ! video dQw4w9WgXcQ: {short_wait.video_words(short_wait.back_off('dQw4w9WgXcQ'))}")
+            return
+        with open(os.path.join(folder, f"{names('ja')[0]} [dQw4w9WgXcQ].txt"), "w", encoding="utf-8") as f:
+            f.write(names("ja")[1])
+    monkeypatch.setattr(core, "extract", extract)
+    monkeypatch.setattr(windows, "youtube_arrivals", lambda shell, **_k: handed.append)
+    w = _downloader(main, ack=True)
+    w.links.setPlainText(VIDEO)
+    w.caption.setCurrentIndex(w.caption.findData("English"))
+    w.download.click()
+    assert wait_until(lambda: w.running is None, 10)
+    assert wait_until(lambda: handed, 10), "asked again by itself"
+    assert calls[1] == ([VIDEO], "English", True), "the same link, its captions, only what isn't in"
+
+
+def test_s3_a_video_wait_beside_the_bot_checks_hold_is_never_asked_again_by_itself(main, short_wait, monkeypatch):
+    # why (review s3 S4): the bot check's hold begun in the same run outlasts the video's wait; a try then would only
+    # meet the hold (or, after it, ask sooner than its steps)
+    calls = []
+
+    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, first_only=False,
+                new_only=False, hearing=None):
+        calls.append(new_only)
+        log(f"  ! video lecture0001: {short_wait.video_words(short_wait.back_off('lecture0001'))}")
+        log(f"  ! {short_wait.words(short_wait.hold())}")
+    monkeypatch.setattr(core, "extract", extract)
+    ended = []
+    yt.fetch_links(main, ["https://www.youtube.com/watch?v=lecture0001"], "ja", lambda _l: None,
+                   lambda created, problems: ended.append(problems))
+    assert wait_until(lambda: ended, 10)
+    assert not wait_until(lambda: len(calls) > 1, 1.5)
+
+
+def test_s3_the_windows_download_of_a_private_video_is_never_asked_again_by_itself(main, short_wait, monkeypatch):
+    # why (mutant P13b): only a wait that ends by itself is asked again; a private video stays so
+    calls = []
+
+    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, first_only=False,
+                new_only=False, hearing=None):
+        calls.append(new_only)
+        log(f"  ! could not read {VIDEO}: the video is private or no longer there")
+    monkeypatch.setattr(core, "extract", extract)
+    w = _start_download(main)
+    assert wait_until(lambda: w.running is None, 10)
+    assert not wait_until(lambda: len(calls) > 1, 1.5)

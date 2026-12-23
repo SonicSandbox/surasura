@@ -36,12 +36,17 @@ held by `tests/connect/test_lineup.py`; plan: `tracks/pipeline/work/AB/plan.md`)
 
 Light: the standard library; Anki Miner is called through `anki_miner`.
 """
+import array
 import bisect
 import difflib
 import hashlib
+import html
 import json
+import math
 import os
 import re
+import subprocess
+import sys
 import threading
 import time
 import unicodedata
@@ -67,6 +72,9 @@ GOOD = ("A", "B")               # AB-Q4: grades whose cues cut cards (C / D: ano
 OWN = "transcript"              # Kura-AB3: a line-up that is the audiobook's own timed subtitle (`own`), never graded
 TRIES = 3                       # a line-up that failed this many times running is given up (the book mined as it is)
 MIN_CHARS = 8                   # a sentence this long (clean characters) or longer is found inside a longer one
+BESIDE = 16                     # SHORT-LINE: a line's place is known by this many of the text's letters each side of it
+PLACE_RULE = 4                  # where `_first` / `span` put a line (LINEUP-NEAREST: 2; LINEUP-CUE: 3; PLAY-PLACE: 4);
+                                # a change places every line kept in the journey's memo again (`play.book_lines`' stamp)
 # AB-Q5 (PROVISIONAL): SAMPLES places through the subtitle, ONE line each (review B-13: a 30 s window passed a subtitle
 # 10 s off — one line's clip holds another line's words once it is off by more than about a line), each a line of
 # SAMPLE_CHARS clean characters or more (a short line is too little to hear); MATCHES of them heard at MATCH or more
@@ -78,7 +86,10 @@ MATCHES = 3
 SPOT_TIMEOUT = 20 * 60.0        # the spot-check's two calls, each (the model loads, three clips heard)
 MATCHED, NOT_MATCHED = "match", "no-match"
 
-Cue = namedtuple("Cue", "audio subtitle start end text unit", defaults=(None,))
+# `size` (LONGSENT-FIX): the cue's own characters as its card shows them (the subtitle's text, its markup out: `shown`,
+# its rows joined by the one space the card puts where a row breaks: `_ROW_BREAK`, CONNECT-28), the length *Never longer
+# than* reads (`split`); None where it isn't known (a cue made elsewhere: never sent as the book)
+Cue = namedtuple("Cue", "audio subtitle start end text unit size", defaults=(None, None))
 
 
 # --------------------------------------------------------------------------- #
@@ -360,15 +371,16 @@ def _blocks(text):
                 break
 
 
-def srt_cues(path):
-    """[(start, end, text)] of an SRT (Anki Miner's: UTF-8), in order; [] when it can't be read."""
+def srt_cues(path, rows=""):
+    """[(start, end, text)] of an SRT (Anki Miner's: UTF-8), in order, each cue's rows joined by `rows`; [] when it
+    can't be read."""
     try:
         with open(path, encoding="utf-8-sig", errors="replace") as f:
             text = f.read()
     except OSError:
         return []
-    return [(_seconds(*m.groups()[:4]), _seconds(*m.groups()[4:]), "".join(rows[1:]).strip())
-            for rows, m in _blocks(text)]
+    return [(_seconds(*m.groups()[:4]), _seconds(*m.groups()[4:]), rows.join(lines[1:]).strip())
+            for lines, m in _blocks(text)]
 
 
 def lines_only(subtitle, words, folder):
@@ -376,8 +388,10 @@ def lines_only(subtitle, words, folder):
     `line_start`, which `split` took from this file's cues — each block's timing and rows as the file writes them,
     numbered again -> its path. Anki Miner parses every cue of the subtitle it is handed before it looks for a word
     (its first stage): a one-file audiobook's .srt is the whole book's, so every part's run parsed the whole book (the
-    report: 4 words in 662 s). The same lines at the same times: the same cards and clips. No word's cue in it, a file
-    that isn't UTF-8, or a copy that can't be written: `subtitle` itself (sent whole, as before: slower, never wrong)."""
+    report: 4 words in 662 s). The same lines at the same times: the same cards and clips — a pressed word's cue says
+    its line alone (`split`'s `says`). No word's cue in it, a file that isn't UTF-8, or a copy that can't be written:
+    `subtitle` itself (sent whole, as before: slower, never wrong; a word with `says` isn't sent with it: `cut`)."""
+    says = {round(float(w["line_start"]), 3): w["says"] for w in words if w.get("says")}
     starts = {round(float(w["line_start"]), 3) for w in words if w.get("line_start") is not None}
     if not starts:
         return subtitle
@@ -390,7 +404,7 @@ def lines_only(subtitle, words, folder):
     for rows, m in _blocks(text):
         start = round(_seconds(*m.groups()[:4]), 3)
         if start in starts:
-            kept.append("\n".join(rows))
+            kept.append(f"{rows[0]}\n{says[start]}" if start in says else "\n".join(rows))
             found.add(start)
     dest = os.path.join(folder, os.path.basename(subtitle))
     if found != starts or os.path.abspath(dest) == os.path.abspath(subtitle):
@@ -410,6 +424,32 @@ def lines_only(subtitle, words, folder):
         return subtitle
 
 
+# L1 (LONGSENT-FIX s7): the subtitle markup Anki Miner strips before a card shows a line (its `clean_subtitle_text` /
+# `strip_subtitle_markup`, v3.14.0, in its order): \N \n a break first, then an ASS override block, \h, a WebVTT
+# timestamp, an HTML tag (a lone < kept), then an HTML entity read (&amp; -> &)
+_NEWLINE = re.compile(r"\\[nN]")
+_OVERRIDE = re.compile(r"\{\\[^}]*\}")
+_BREAK = re.compile(r"\\[nNh]")
+_STAMP = re.compile(r"<\d{2,}:\d{2}(?::\d{2})?\.\d{3}>")
+_TAG = re.compile(r"""</?[A-Za-z][A-Za-z0-9:-]*(?:\s+(?:[^<>"']|"[^"]*"|'[^']*')*)?\s*/?>""")
+# CONNECT-28 s1: where a cue's rows break, Anki Miner's card shows one space — it keeps the rows apart until it folds
+# each run of white space to one (`clean_subtitle_text` -> `collapse_whitespace`, v3.14.0): a row break with the spaces
+# at its rows' ends is one space on the card (a run inside a row is counted as it was: not a row's)
+_ROW_BREAK = re.compile(r"\s*\n\s*")
+
+
+def shown(text):
+    """A cue's text as its card shows it: the markup Anki Miner strips out (`<i>`, `{\\an8}`, a colour…), punctuation
+    and spaces kept — never part of the line's length (*Never longer than*) nor of the text it is matched by."""
+    if "\\" in text:
+        text = _BREAK.sub(" ", _OVERRIDE.sub("", _NEWLINE.sub(" ", text)))
+    if "<" in text:
+        text = _TAG.sub("", _STAMP.sub("", text))
+    if "&" in text:
+        text = html.unescape(text)
+    return text
+
+
 def clean(text):
     """The sync's normalisation: NFKC, letters and digits only (ruby, punctuation, spaces out)."""
     text = unicodedata.normalize("NFKC", str(text or ""))
@@ -426,8 +466,10 @@ def cues(state):
                 not os.path.isfile(f["audio_file"]) or not os.path.isfile(f["subtitle_file"]):
             continue
         units = f.get("units") or {}
-        for n, (start, end, text) in enumerate(srt_cues(f["subtitle_file"]), 1):
-            out.append(Cue(f["audio_file"], f["subtitle_file"], start, end, clean(text), units.get(str(n))))
+        for n, (start, end, rows) in enumerate(srt_cues(f["subtitle_file"], "\n"), 1):
+            text = shown(rows.replace("\n", "")).strip()     # L1: an own subtitle's markup counts for nothing (italics)
+            card = _ROW_BREAK.sub(" ", shown(rows).strip()) if "\n" in rows else text    # s1: a row break, one space
+            out.append(Cue(f["audio_file"], f["subtitle_file"], start, end, clean(text), units.get(str(n)), len(card)))
     return out
 
 
@@ -437,7 +479,8 @@ class Book:
     texts joined (a cue's text holds no separator: only letters and digits, `clean`) with each one's start, the cues
     of MIN_CHARS or longer by their first MIN_CHARS characters, and each unit's first cue. Built in one pass over the
     cues; then a card or a word costs a dict look, one or two `str.find` over the joined text (C speed) and a look a
-    MIN_CHARS window of its sentence — never a Python pass over the cues."""
+    MIN_CHARS window of its sentence — never a Python pass over the cues. `letters`: the texts with nothing between
+    them (made at the first `beside`)."""
 
     def __init__(self, found):
         self.found, self.n = list(found), MIN_CHARS
@@ -454,7 +497,7 @@ class Book:
             self.starts.append(at)
             texts.append(text)
             at += len(text) + 1
-        self.joined = "\n".join(texts)
+        self.joined, self.letters = "\n".join(texts), None
 
     def __len__(self):
         return len(self.found)
@@ -471,6 +514,27 @@ class Book:
         nxt = self.starts[k + 1] if k + 1 < len(self.starts) else len(self.joined)
         return k, self.joined.find(want, nxt) >= 0
 
+    def beside(self, want, sides):
+        """SHORT-LINE: the one cue saying the clean line `want` where the cues go on as the line's own text does
+        (`sides`: the clean letters [before, after] it): on both sides, else on one of BESIDE letters (the other's
+        passage skipped, or written otherwise) -> its index, or None: nowhere, at two places, over two cues."""
+        if self.letters is None:
+            self.letters = self.joined.replace("\n", "")
+
+        def only(before, after):                # where `want` starts there; None: not said, -1: at two places
+            said = before + want + after
+            at = self.letters.find(said) if len(said) >= self.n else -1
+            return None if at < 0 else -1 if self.letters.find(said, at + 1) >= 0 else at + len(before)
+        before, after = sides
+        at = only(before, after) if want else -1
+        if at is None:
+            one = {only(*side) for side in ((before, ""), ("", after)) if len("".join(side)) >= BESIDE} - {None}
+            at = one.pop() if len(one) == 1 else -1
+        if at < 0:
+            return None                         # (cue k's letters start at starts[k] - k: a separator a cue)
+        k = bisect.bisect_right(range(len(self.starts)), at, key=lambda n: self.starts[n] - n) - 1
+        return k if at + len(want) <= self.starts[k] - k + len(self.found[k].text) else None
+
     def inside(self, want):
         """The cues of MIN_CHARS or longer whose text sits inside `want` (each cue of a head `want` holds looked at
         once) -> {cue index}."""
@@ -484,12 +548,17 @@ class Book:
         return out
 
 
-def place(line_text, spelling, found, unit=None):
+def place(line_text, spelling, found, unit=None, sides=None):
     """The cue a word's card is cut from -> a Cue, or None (its sentence wasn't heard: the book's card, no clip). The
     book's unit the pick knows (`unit`, Anki Miner's own index: the sync's `cues[].index`) names it when its cue holds
     the word. Else its sentence (`line_text`) is a cue, or holds one / sits inside one (MIN_CHARS or longer: a short
     line is only ever its own cue), and that cue holds the word as written (`spelling`) — the one cue of the sentence
     that does (review B-14: two of its cues holding it, 人 in 人間 and in 人, is no answer): never a neighbour's clip.
+    The sentence's cues are the ones its ▶ plays (`_stretch`, LINEUP-CUT): short ones too, and those after a short one —
+    its long cues looked at first, its short ones only when none of those holds the word (`_holding`).
+    SHORT-LINE: `sides` (the pick's: the text's letters [before, after] the line) names its place first (`Book.beside`):
+    the speech a line under MIN_CHARS is said in, the right place of a line said twice. Where it names none, such a short
+    line has no cue (another place's 「はい」 is never its clip); a longer one is looked for as before.
     The book's first cue that answers decides, as a walk in the book's order would. `found`: the book's cues, or their
     `Book` (BOOK-ONCE: a caller placing many words builds it once, as `split` does)."""
     hold = clean(spelling)
@@ -499,66 +568,264 @@ def place(line_text, spelling, found, unit=None):
         if k is not None and (not hold or hold in book.found[k].text):
             return book.found[k]
     want = clean(line_text)
-    k = _first(book, want)
+    k = _first(book, want, sides)
     if k is None:
         return None
     cue = book.found[k]
-    if cue.text == want or (len(want) >= MIN_CHARS and want in cue.text):
+    if want in cue.text:                        # (a short line's cue is that line, or the one its sides name)
         return cue if not hold or hold in cue.text else None
-    holding = [c for c in _run(book, k, want) if not hold or hold in c.text]
-    return holding[0] if len(holding) == 1 else None
+    return _holding(_stretch(book, _near(book, want)[0]), hold)            # (k's place: `_first`'s answer)
 
 
-def _first(book, want):
-    """`place`'s look: the index of the book's first cue that is the clean line `want`, holds it (MIN_CHARS or longer)
-    or sits inside it (MIN_CHARS or longer), or None."""
+def letters_beside(text, at, end):
+    """SHORT-LINE: the letters [before, after] text[at:end], BESIDE a side (fewer at the text's ends) — `pick`'s `sides`
+    for a line whose place in its own text is known (the journey's ▶)."""
+    out = []
+    for step in (-1, 1):
+        n = 2 * BESIDE
+        while True:                             # (a row of marks holds no letter: a wider look, each twice the last)
+            piece = text[max(0, at - n):at] if step < 0 else text[end:end + n]
+            said = clean(piece)
+            if len(said) >= BESIDE or len(piece) < n:
+                break
+            n *= 2
+        out.append(said[-BESIDE:] if step < 0 else said[:BESIDE])
+    return out
+
+
+def known_place(book, want, sides):
+    """SHORT-LINE's one rule for a line whose neighbours are known (`sides`; none: (None, False)) -> (the index of the
+    one cue `Book.beside` names, or None; is that the whole answer?): a line under MIN_CHARS with no such place has no
+    cue, another place's 「はい」 is never its clip; a longer one is then looked for by its own words."""
+    if not sides:
+        return None, False
+    k = book.beside(want, sides)
+    return k, k is not None or len(want) < MIN_CHARS
+
+
+def _first(book, want, sides=None):
+    """`place`'s look: the index of the cue that says the clean line `want` -> an index or None. Its own place first,
+    where its `sides` are known (`known_place`); else by its words. LINEUP-NEAREST: the
+    book's first place that says it and nothing else — a cue that is it, or its cues in a row (a cue inside it,
+    MIN_CHARS or longer, with the cues around it saying the rest); else the first cue holding it (MIN_CHARS or longer:
+    the line with another's words); else, of the cues inside it, the one whose neighbours say the most of it
+    (`_near`), when one place does. Never a cue only because it comes first in the book — a name said alone chapters
+    before the line, another line that holds the line's words before the line's own cue —, and two places each saying
+    only the same part of it are no answer: no clip rather than another line's."""
     if not want:
         return None
-    firsts = []                                 # the first cue that is it or holds it, the first inside it
+    k, settled = known_place(book, want, sides)
+    if settled:
+        return k
+    whole = []                                  # the first cue that is it, the first of its cues in a row
     exact = book.by_text.get(want)
     if exact:
-        firsts.append(exact[0])
+        whole.append(exact[0])
+    best = _near(book, want)
+    if best and best[0][1] - best[0][0] == len(want):
+        whole.append(best[0][2][0])
+    if whole:
+        return min(whole)
     held = book.holders(want, more=False) if len(want) >= MIN_CHARS else None
     if held is not None:
-        firsts.append(held[0])
-    inside = book.inside(want)
-    if inside:
-        firsts.append(min(inside))
-    return min(firsts) if firsts else None
+        return held[0]
+    return best[0][2][0] if len(best) == 1 else None
 
 
-def _run(book, k, want):
-    """The line's cues in a row from cue `k` (one inside it): each next one inside `want` too, MIN_CHARS or longer."""
-    run, j = [book.found[k]], k + 1
-    while j < len(book.found):
-        nxt = book.found[j]
-        if not nxt.text or nxt.text not in want or len(nxt.text) < MIN_CHARS:
-            break
-        run.append(nxt)
-        j += 1
-    return run
+def _near(book, want):
+    """LINEUP-NEAREST: where the clean line `want` is said over cues -> the best places, in the book's order:
+    [(a, b, ks, lo, hi)] — the part of `want` its stretch says ([a, b)), the stretch's cues inside it (MIN_CHARS or
+    longer, in order: the first is `_first`'s answer) and its first and last cue (any length: `span` plays lo to hi; a
+    card is cut from one cue of lo..hi: `_stretch`). A stretch: a cue inside `want` (MIN_CHARS or longer) with the cues next
+    to it in its own audio file (any length) that go on saying `want`'s letters before and after it, in order. The best
+    say the most of it. A look per cue inside it (`Book.inside`) and each step a cue's letters: never a pass over the
+    book."""
+    found, places = book.found, {}
+    for k in sorted(book.inside(want)):
+        text, audio, at, top = found[k].text, found[k].audio, want.find(found[k].text), None
+        while at >= 0:                          # (each place the cue's letters sit in the line)
+            a, b, lo, hi = at, at + len(text), k, k
+            while lo > 0 and found[lo - 1].audio == audio and found[lo - 1].text and \
+                    want.endswith(found[lo - 1].text, 0, a):
+                lo -= 1
+                a -= len(found[lo].text)
+            while hi + 1 < len(found) and found[hi + 1].audio == audio and found[hi + 1].text and \
+                    want.startswith(found[hi + 1].text, b):
+                hi += 1
+                b += len(found[hi].text)
+            if top is None or b - a > top[1] - top[0]:
+                top = (a, b, lo, hi)
+            at = want.find(text, at + 1)
+        places.setdefault(top[2:], (top[0], top[1], [], top[2], top[3]))[2].append(k)    # (sorted: in order)
+    most = max((b - a for a, b, *_rest in places.values()), default=0)
+    return sorted((p for p in places.values() if p[1] - p[0] == most), key=lambda p: p[2][0])
 
 
-def span(line_text, found):
+def _stretch(book, p):
+    """A place of `_near`'s -> its cues, first to last, any length, in one audio file: what `span` plays and the cues a
+    card is cut from (LINEUP-CUT: a short cue between two long ones never ends the line's cues — a word said after one
+    is cut from its own cue, as the ▶ plays it)."""
+    return book.found[p[3]:p[4] + 1]
+
+
+def _holding(found, hold):
+    """The one cue of a sentence's cues (`found`, in order) a card for the clean word `hold` is cut from -> a Cue or
+    None — its cues MIN_CHARS or longer first, its short ones only when none of those holds it (a short first clause
+    never takes a word its sentence's long cue says too: 疲れた背中, then その背中が); two at either step is no answer (B-14,
+    never a guess). No word (`hold` empty): its one long cue (none: its one short one). Connect's pick (`place`) and *Add audio* / *Card sound*
+    (`add_audio.place`) both cut by it."""
+    for long in (True, False):                  # (two steps over one sentence's cues: a handful)
+        hits = [c for c in found if (len(c.text) >= MIN_CHARS) == long and (not hold or hold in c.text)]  # vet: ok
+        if hits:
+            return hits[0] if len(hits) == 1 else None
+    return None
+
+
+def span(line_text, found, hear=None, sides=None):
     """BOOK-PLAY (the journey's ▶ on a book's line): where the narrator says the book's line `line_text` -> (audio file,
     start, end) or None — `place`'s look with no word to hold: the cue that is the line or holds it, else the line's
-    own cues in a row (each inside it, MIN_CHARS or longer) from the first's start to the last's end, in the first's
-    audio file (a row never runs on into the next file). A line the line-up doesn't say (`said` False) has none.
-    `found`: the book's `Book` (built once for every line asked), or its cues."""
+    own cues in a row from the first's start to the last's end, in the first's audio file (a row never runs on into the
+    next file). LINEUP-CUE (Sonic, 2026-12-17, by ear): the line's whole cues around its run of long ones join it with
+    their own times (a short first clause cut at a comma, a short cue between: exact, no guess); a first (last) part said
+    in a cue it shares with the sentence before (after) starts where its letters fall in that cue, moved to the pause
+    there (`hear`, `pauses`), else at the letters' share alone. A line the line-up doesn't say (`said` False) has none.
+    PLAY-PLACE: `sides` (`letters_beside`: the letters beside it in its own text) — the cue its card is
+    cut from, as `place`.
+    `found`: the book's `Book` (built once for every line asked), or its cues. `hear(audio, start, end)` -> the pauses
+    heard there ([(start, end)] s), or None (nothing to hear with): `listener()`; None: the letters alone."""
     book = found if isinstance(found, Book) else Book(found)
     want = clean(line_text)
-    k = _first(book, want)
+    k = _first(book, want, sides)
     if k is None:
         return None
     cue = book.found[k]
-    if cue.text == want or (len(want) >= MIN_CHARS and want in cue.text):
+    if want in cue.text:
         return cue.audio, cue.start, cue.end
-    last = cue
-    for nxt in _run(book, k, want)[1:]:
-        if nxt.audio != cue.audio:
-            break
-        last = nxt
-    return cue.audio, cue.start, last.end
+    a, b, _ks, lo, hi = _near(book, want)[0]    # (`_first`'s place: the first of the best, its first cue `k`)
+    return cue.audio, _head(book, lo, want[:a], hear), _tail(book, hi, want[b:], hear)
+
+
+# A shared cue (LINEUP-CUE, Sonic's pick by ear, 2026-12-17: "d"): the letters' share of the cue (the line's part of
+# its time) is the estimate; the pause nearest the sentence's edge moves it there — the longest pause of PAUSE_MIN or
+# more within PAUSE_NEAR of it, inside the cue with the line's own speech beyond it, the clip starting PAUSE_LEAD before
+# that speech (ending PAUSE_LEAD after the line's last sound). No pause there, or nothing to hear with (Anki Miner's
+# ffmpeg missing): the estimate itself, no lead. Loudness only (no speech model): a frame VOICED_DB over the passage's
+# quiet floor (its FLOOR_PCT percentile) is speech.
+PAUSE_MIN = 0.15
+PAUSE_NEAR = 1.5
+PAUSE_LEAD = 0.05
+VOICED_DB = 15.0
+FLOOR_PCT = 10
+RATE, HOP = 16000, 160                          # 10 ms frames
+PAUSE_TIMEOUT = 5.0                             # one read (a few seconds of audio: ~0.2 s seen)
+
+
+def _head(book, lo, head, hear=None):
+    """`span`'s start for a line whose stretch of whole cues starts at cue `lo` and whose clean `head` (what is left of
+    it before) is the end of the cue before, in the same audio file (the shared cue); else cue `lo`'s start."""
+    c = book.found[lo - 1] if head and lo > 0 else None
+    if c is None or c.audio != book.found[lo].audio or not c.text.endswith(head):
+        return book.found[lo].start
+    guess = c.start + (c.end - c.start) * (len(c.text) - len(head)) / len(c.text)
+    # (the pause before the line's first sound, with speech after it inside the cue: never before the cue)
+    near = [g for g in _gaps(hear, c, guess) if g[1] < c.end - PAUSE_MIN]
+    return max(near, key=_long)[1] - PAUSE_LEAD if near else guess
+
+
+def _tail(book, hi, tail, hear=None):
+    """`span`'s end: `_head`'s look the other way (the line's `tail` the start of the cue after `hi`)."""
+    c = book.found[hi + 1] if tail and hi + 1 < len(book.found) else None
+    if c is None or c.audio != book.found[hi].audio or not c.text.startswith(tail):
+        return book.found[hi].end
+    guess = c.start + (c.end - c.start) * len(tail) / len(c.text)
+    near = [g for g in _gaps(hear, c, guess) if g[0] > c.start + PAUSE_MIN]
+    return max(near, key=_long)[0] + PAUSE_LEAD if near else guess
+
+
+def _long(gap):
+    return gap[1] - gap[0]
+
+
+def _gaps(hear, c, guess):
+    """The pauses heard in cue `c` within PAUSE_NEAR of `guess`, each cut to the cue, PAUSE_MIN or longer -> [(a, b)]."""
+    if hear is None:
+        return []
+    try:
+        heard = hear(c.audio, c.start, c.end) or ()
+        lo, hi = max(c.start, guess - PAUSE_NEAR), min(c.end, guess + PAUSE_NEAR)
+        cut = [(max(a, c.start), min(b, c.end)) for a, b in heard if b > lo and a < hi]
+        return [g for g in cut if g[1] - g[0] >= PAUSE_MIN]
+    except Exception:                           # (a damaged answer: the letters alone)
+        return []
+
+
+def pauses(samples, t0=0.0):
+    """The pauses in mono 16-bit `samples` (RATE a second) that start at `t0` s -> [(start s, end s)]: runs of 80 ms or
+    more of frames under the voiced line (the passage's FLOOR_PCT percentile loudness + VOICED_DB; 30 ms smoothing)."""
+    n = len(samples) // HOP
+    if not n:
+        return []
+    raw = []
+    for i in range(n):
+        frame = samples[i * HOP:(i + 1) * HOP]
+        raw.append(10 * math.log10(sum(x * x for x in frame) / (HOP * 32768.0 ** 2) + 1e-10))
+    e = [sum(raw[max(0, i - 1):i + 2]) / len(raw[max(0, i - 1):i + 2]) for i in range(n)]   # (the ends: their own two)
+    voiced = sorted(e)[min(n - 1, n * FLOOR_PCT // 100)] + VOICED_DB
+    out, run = [], None
+    for i, v in enumerate(x < voiced for x in e):
+        if v and run is None:
+            run = i
+        elif not v and run is not None:
+            if i - run >= 8:
+                out.append((t0 + run * HOP / RATE, t0 + i * HOP / RATE))
+            run = None
+    if run is not None and n - run >= 8:
+        out.append((t0 + run * HOP / RATE, t0 + n * HOP / RATE))
+    return out
+
+
+def listener(settings=None):
+    """`span`'s `hear` for the journey's ▶: the pauses in an audio file's stretch, read with Anki Miner's own ffmpeg
+    (`clips._binaries`: no ffmpeg of Surasura's own) a second either side for the quiet floor — looked for once, at
+    the first shared cue (a render with none never looks); each stretch read once (a cue shared by two lines: the
+    tail of one, the head of the next); None from it when Anki Miner isn't installed or the audio can't be read —
+    after a read that failed, none is tried again (a stuck ffmpeg costs one PAUSE_TIMEOUT, never one a line)."""
+    found, heard = [], {}
+
+    def hear(audio, start, end):
+        if not found:
+            found.append(_ffmpeg(settings))
+        if (audio, start, end) in heard or not found[0]:
+            return heard.get((audio, start, end))
+        lo = max(0.0, start - 1.0)
+        try:
+            raw = subprocess.run([found[0], "-v", "error", "-ss", f"{lo:.3f}", "-t", f"{end + 1.0 - lo:.3f}",
+                                  "-i", audio, "-vn", "-ac", "1", "-ar", str(RATE), "-f", "s16le", "-"],
+                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=PAUSE_TIMEOUT, check=True,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+        except (OSError, subprocess.SubprocessError):
+            found[0] = None
+            return None
+        samples = array.array("h")
+        samples.frombytes(raw[:len(raw) // 2 * 2])
+        if sys.byteorder != "little":
+            samples.byteswap()
+        heard[audio, start, end] = pauses(samples, lo)
+        return heard[audio, start, end]
+    return hear
+
+
+def _ffmpeg(settings=None):
+    """Anki Miner's bundled ffmpeg, or None."""
+    try:
+        from app.connect import anki_miner, clips
+        if settings is None:
+            from app import settings_manager
+            settings = settings_manager.load_settings()
+        found = clips._binaries(anki_miner.find(settings))
+        return found[0] if found else None
+    except Exception:
+        return None
 
 
 # Kyou-PB: what a paired book's usable line-up says, by `place`'s own rule for a line — its cues' clean texts (`lines`:
@@ -668,21 +935,64 @@ def said(found, line_text):
                for t in found.heads.get(want[i:i + MIN_CHARS], ()))
 
 
-def split(words, state):
+def crowded(cue, word):
+    """CARD-SENT: would the card cut from `cue` hold another new word? A cue can't be cut, so its card holds all it
+    says: more letters around the word's sentence than pick's `room` ([before, after]) allows reach a sentence with a
+    new word. A cue that is the sentence or a piece of it never; a word picked before `room` was kept is not judged."""
+    room, want = word.get("room"), clean(word.get("line_text"))
+    at = cue.text.find(want) if want and room else -1
+    # (a short line may be there twice, はい、はい: each side as wide as it can be, never too narrow)
+    return at >= 0 and (cue.text.rfind(want) > room[0] or len(cue.text) - at - len(want) > room[1])
+
+
+def split(words, state, cap=0):
     """A book's picked words cut from its line-up -> ({(audio, subtitle): [word, …]}, [the rest]): each word placed
     (`place`, its spelling as the line writes it) goes as its file's audio episode, its `line_start` the cue's start;
-    a word not placed, or every word of a line-up not `usable`, goes as the book."""
+    a word not placed, or every word of a line-up not `usable`, goes as the book. `cap` (*Never longer than*, the
+    learner's max_chars; 0 none; LONGSENT-FIX, Sonic's C2 12-11): a word whose own sentence (`line_text`) is within
+    it but whose cue runs past it (the cue is Anki Miner's whole unit, a 「…」 speech of several sentences) goes as
+    the book too — Anki Miner cuts that card to the sentence (#148), with no sentence audio. A sentence past the cap
+    itself keeps its clip (no shorter card as the book: the pick's own fallback). A cue that holds another new word
+    beside the word's sentence (`crowded`) is not used: that word goes as the book too (CARD-SENT).
+
+    CARD-DRILL: a line pressed on the journey (pick's `pressed`) is its card's whole text, as the page writes it. Its cue
+    keeps its times and says that line alone (`says`: the narrator's clip may say a few known words more, the text
+    never); a cue that holds only a piece of the line goes as the book."""
     groups, rest = {}, []
     found = Book(cues(state)) if usable(state) else []       # (indexed once for every word)
     for word in words:
         cue = place(word.get("line_text"), word.get("surface") or word.get("orth") or word.get("word"), found,
-                    word.get("unit_index")) if found else None
-        if cue is None:
+                    word.get("unit_index"), word.get("sides")) if found else None
+        if cue is None or crowded(cue, word) or (cap and cue.size is not None and word.get("line_text") and
+                                                 cue.size > cap >= len(word["line_text"])):
             rest.append(word)
             continue
+        says = {}
+        if word.get("pressed"):
+            if clean(word["line_text"]) not in cue.text:
+                rest.append(word)
+                continue
+            says = {"says": " ".join(word["line_text"].splitlines()).strip()}
         groups.setdefault((cue.audio, cue.subtitle), []).append(
-            dict(word, line_start=cue.start, line_end=cue.end, line_expansion=[0, 0], line_skip=[]))
+            dict(word, line_start=cue.start, line_end=cue.end, line_expansion=[0, 0], line_skip=[], **says))
     return groups, rest
+
+
+def cut(words, state, folder, cap=0):
+    """`split`, each file's words with the copy of its subtitle Anki Miner is handed (`lines_only`, one folder a file in
+    `folder`) -> ({(audio, that copy): [word, …]}, [the rest]). A word whose cue says its line alone (`says`) with no
+    such copy to write goes as the book (CARD-DRILL): the subtitle itself would put the whole speech on its card."""
+    groups, rest = split(words, state, cap=cap)
+    out, rest = {}, list(rest)
+    for n, ((audio, subtitle), ws) in enumerate(groups.items(), 1):
+        copy = lines_only(subtitle, ws, os.path.join(folder, str(n)))
+        if copy == subtitle:
+            back = {(w["word"], w.get("reading")) for w in ws if w.get("says")}
+            rest += [w for w in words if (w["word"], w.get("reading")) in back]
+            ws = [w for w in ws if not w.get("says")]
+        if ws:
+            out[(audio, copy)] = ws
+    return out, rest
 
 
 # --------------------------------------------------------------------------- #
@@ -807,6 +1117,33 @@ def release_kept(key):
     if not isinstance(video, str) or kept.get("stamp") is None or _stamp(video) != kept["stamp"]:
         return None
     return kept.get("verdict")
+
+
+def listen_key(video, subtitle, model, program=None):
+    """RR-FIX: a raw video's listen (tsubasa's `--vad`, `fit_check._listen`) -> its key in `spot.json`: `spot_key`'s
+    (the subtitle's bytes, the video's size and time), the whisper model's name and tsubasa's own file (its size and
+    time: an update listens again) — any of them changed, it is heard again. None when a file can't be read."""
+    key = spot_key(video, subtitle)
+    if not key:
+        return None
+    built = _stamp(program) if program else None
+    ear = "-".join(map(str, built)) if built else os.path.basename(str(program or ""))
+    return f"listen-{key}-{os.path.basename(str(model or ''))}-{ear}"
+
+
+def listen_kept(key):
+    """The kept answer of a listen (`keep_listen`) -> tsubasa's answer (a dict), or None."""
+    answer = _spot_entry(key).get("answer")
+    return answer if isinstance(answer, dict) else None
+
+
+def keep_listen(key, answer):
+    """Keep tsubasa's answer on a raw video's speech: minutes of listening, never asked twice for one episode."""
+    try:
+        _keep_spot(key, answer.get("outcome"), (), {"answer": answer})
+    except (OSError, ValueError, TypeError) as e:     # unwritable: listened to again next time
+        import logging
+        logging.getLogger("surasura-cli").info("Connect couldn't keep what it heard in a video (%s)", e)
 
 
 def spot_check(miner, language, profile, audio, subtitle, timeout=SPOT_TIMEOUT, offset=0.0):

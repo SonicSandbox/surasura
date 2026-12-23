@@ -156,6 +156,48 @@ def let_go_of_holds_left():
             idle.let_go(interval)
 
 
+# The interaction hierarchy's strict run (HIER-DECLARE, K3; TheForge 3.0 timing-inspector SPEC v4 § 1.1): every test
+# of the core suite keeps the ledger (`app/services/window_idle.py`) and counts its own thread starts
+# (`tests/tiers_reconcile.py`). A test ends failed for a violation kept while it ran, on any thread — a job kind with no
+# tier, a tier that isn't one, a thread started at an app site neither declared nor listed, a T2 step past its CPU. Work
+# a Worker or a declared thread was given and never ended is written down by the survey run (SURASURA_TIERS_SURVEY)
+# and fails only with SURASURA_TIERS_OPEN=fail: the s2 survey (3.0-dev 229679ed) found 175, every one a queue's own
+# shut step `close` puts last (the card chips', the source looks', the numbers', title words', density's) or a read
+# still running as its test ends — teardown timing, no work stranded; failing them would be a flake (HIER-DECLARE
+# s2). The registry's own jobs end with their test's registry: never listed.
+# A test that breaks one on purpose takes it (`take_violations`).
+os.environ.setdefault("SURASURA_TIERS_STRICT", str(os.getpid()))   # (this process only: `window_idle.strict`)
+_TIERS_LATE = []        # violations a thread of an earlier test kept after its end: the run fails for them, at its end
+
+
+@pytest.fixture(autouse=True)
+def _tiers_strict(request):
+    from app.services import window_idle
+    from tests import tiers_reconcile
+    _TIERS_LATE.extend(window_idle.take_violations())      # (never the next test's: whose they were is unknown)
+    window_idle.open_dispatches()
+    with tiers_reconcile.counting():
+        yield
+    broke = window_idle.take_violations()
+    left = [r for r in window_idle.open_dispatches() if r["queue"] != "registry"]
+    if not os.environ.get("SURASURA_TIERS_SURVEY") and os.environ.get("SURASURA_TIERS_OPEN") != "fail":
+        left = []
+    survey = os.environ.get("SURASURA_TIERS_SURVEY")     # (a whole run's list, written down instead of failed: K6's)
+    if not survey:
+        window_idle.take_slow()                             # (kept for a survey only: never grown run-long)
+    if survey:
+        with open(survey, "a", encoding="utf-8") as f:
+            f.writelines(f"violation\t{request.node.nodeid}\t{site}\t{what}\n" for what, site, _thread in broke)
+            f.writelines(f"slow\t{request.node.nodeid}\t{site}\t{what}\n"
+                         for what, site, _thread in window_idle.take_slow())
+            f.writelines(f"open\t{request.node.nodeid}\t{r['site']}\t{r['queue']}\n" for r in left)
+        broke, left = [], []
+    if broke or left:
+        pytest.fail("the interaction hierarchy's declarations broken (tests/test_tiers_declared.py):\n"
+                    + "\n".join(f"  {what} - at {site} (thread {thread})" for what, site, thread in broke)
+                    + "".join(f"\n  work left open: {r}" for r in left), pytrace=False)
+
+
 @pytest.fixture(autouse=True)
 def _replan_in_process(monkeypatch):
     """The fast re-plan preview's host in the test's own process (`replan_preview.open_host`), never a helper process:
@@ -214,6 +256,11 @@ def _isolate_user_data_root(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("SURASURA_TEST_ROOT", str(root))
 
 
+# One day for the whole run (`analyzer.drawn_day`, the redraw marker's day): a Generate's child and the test's own look
+# read it from here, so a run crossing midnight never reads two days (tests/FLAKES.md, the midnight tests). Set once, in
+# the environment, so every child a test starts inherits it.
+os.environ.setdefault("SURASURA_TEST_DAY", time.strftime("%Y-%m-%d"))
+
 
 @pytest.fixture(autouse=True)
 def _no_tools_entry_from_the_shell(monkeypatch):
@@ -223,6 +270,14 @@ def _no_tools_entry_from_the_shell(monkeypatch):
     the entry lands in <test root>/houseki-tools, and with neither tools_dir() raises under pytest."""
     monkeypatch.delenv("SURASURA_TOOLS_CLI", raising=False)
     monkeypatch.delenv("HOUSEKI_TOOLS_DIR", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_preview_feed_from_the_shell(monkeypatch):
+    """🔥 Previews' switch (`update_checker.PREVIEW_FEED_ENV`) is set once per PC by the feed's own *Turn previews on
+    here.cmd* (`setx`): a developer's shell carrying it would have every update check in a test read the real feed. A
+    test that wants a feed sets it itself."""
+    monkeypatch.delenv("SURASURA_PREVIEW_FEED", raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -440,6 +495,11 @@ _TIMES = {"path": os.environ.get("SURASURA_TEST_TIMES"), "files": {}}
 
 def pytest_sessionfinish(session, exitstatus):
     session_finish_guards(session)
+    if _TIERS_LATE:                 # (the interaction hierarchy: a violation kept after its test ended — the run fails)
+        print("\nthe interaction hierarchy's declarations broken after their test ended (tests/conftest.py):\n"
+              + "\n".join(f"  {what} - at {site} (thread {thread})" for what, site, thread in _TIERS_LATE),
+              file=sys.stderr)
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
     if not _TIMES["path"]:
         return
     try:
@@ -549,6 +609,49 @@ def pytest_runtest_logreport(report):
             _say_now(report)
     elif report.skipped:
         _PROF["outcome"].setdefault(report.nodeid, "skipped")
+
+
+def damaged_databases(folder):
+    """What SQLite says of every database under `folder`, read from copies: its size and header beside its -wal and -shm,
+    `integrity_check`, the threads alive -> text. For a test that met "malformed" (tests/FLAKES.md, the store file read
+    as malformed once on GitHub): the file is gone with its runner, so the failure itself has to say whether the
+    database was damaged or one read of it was."""
+    import sqlite3
+    import tempfile
+    said = [f"threads: {sorted(t.name for t in threading.enumerate())}", f"sqlite {sqlite3.sqlite_version}"]
+    for where, _folders, names in os.walk(folder):
+        for name in sorted(n for n in names if n.endswith((".db", ".sqlite"))):
+            path = os.path.join(where, name)
+            try:
+                sizes = {s or "db": os.path.getsize(path + s) for s in ("", "-wal", "-shm") if os.path.exists(path + s)}
+                with tempfile.TemporaryDirectory() as aside:
+                    copy = os.path.join(aside, "copy.db")
+                    for suffix in ("", "-wal"):
+                        if os.path.exists(path + suffix):
+                            shutil.copyfile(path + suffix, copy + suffix)
+                    with open(copy, "rb") as f:
+                        header = f.read(100).hex()
+                    conn = sqlite3.connect(copy)
+                    try:
+                        check = [r[0] for r in conn.execute("PRAGMA integrity_check(20)")]
+                    except sqlite3.DatabaseError as e:
+                        check = repr(e)
+                    finally:
+                        conn.close()
+                said.append(f"{path}\n  {sizes}\n  header {header}\n  integrity_check {check}")
+            except OSError as e:
+                said.append(f"{path}: {e!r}")
+    return "\n".join(said)
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    """A failure on a malformed database says what its files were (`damaged_databases`), before the test's folder goes."""
+    outcome = yield
+    report = outcome.get_result()
+    root = os.environ.get("SURASURA_TEST_ROOT")
+    if report.failed and root and call.excinfo is not None and "disk image is malformed" in str(call.excinfo.value):
+        report.sections.append(("the databases of a malformed read", damaged_databases(root)))
 
 
 def _say_now(report):

@@ -13,11 +13,11 @@ of the window around the pages, in the redesign's flat look.
 - **The vein** (`Vein`): an uneven iris line under the current tab, from a fixed set of pre-drawn shapes (seeded,
   cached per width × ratio), its two ends travelling on springs (`vein-lead` ω 34, `vein-tail` ω 22); Reduced motion
   jumps it.
-- **The footer's corner**: the emerald and *Anki · N waiting* (`AnkiMark`: lit while Anki answers, dark when it is
-  closed, failed or off; N the new cards waiting in Anki, once the sync saved a backlog; the AnkiWeb mark's words in its
-  hover) and the known number (`KnownCorner`: large and dim, a hairline under it toward the next 2,500, its progress in
-  the hover; a click syncs now, Q30). (The re-order's and Connect's quiet marks went in alpha 3: their lines are the
-  phase strip's 順 and Anki Miner hovers.)
+- **The footer's corner**: the emerald and *Anki · N waiting* (`AnkiMark`: the milestones' cut gem in emerald, lit
+  while Anki answers, the same gem unlit when it is closed, failed or off; N the new cards waiting in Anki, once the
+  sync saved a backlog; the AnkiWeb mark's words in its hover) and the known number (`KnownCorner`: large and dim, a
+  hairline under it toward the next 2,500, its progress in the hover; a click syncs now, Q30). (The re-order's and
+  Connect's quiet marks went in alpha 3: their lines are the phase strip's 順 and Anki Miner hovers.)
 - **The Goal dock** (`GoalDock`): Goal's bar (its lift kept: the edge and a short cached shadow, L14) with the loose hand
   of covers, greyed once into its picture; while a drag runs, three wells — Soon · Goal · Finished — that package F
   drives through `begin_drag` / `well_at` / `hover` / `end_drag` / `set_unlit`.
@@ -34,8 +34,8 @@ from PyQt6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PyQt6.QtWidgets import QApplication, QHBoxLayout, QLabel, QSizePolicy, QToolButton, QVBoxLayout, QWidget
 
-from app import theme
-from app.qt import motion, rows, shadow, strings, style
+from app import stone_shapes, theme
+from app.qt import motion, rows, shadow, stones, strings, style
 from app.qt import covers as qcovers                 # --- W3.2 Q6: the titles' own pictures
 
 F = theme.FRAME
@@ -55,8 +55,62 @@ def level_mark(failed, stale, journey_owed):
 
 
 def emerald_lit(key):
-    """The emerald is lit while Anki answers (syncing, synced); closed, failed and off are the dark emerald."""
+    """The emerald is lit while Anki answers (syncing, synced); closed, failed and off are the unlit emerald."""
     return key in ("syncing", "synced")
+
+
+ANKI_GEM_SEED = 1              # ANKI-GEM: which of the kit's cut stones the footer's emerald is (a compact, even one)
+PREVIEW_GEM_SEED = 5           # CARD-BUILD (Sonic 12-19, CARD-PICK 4): the preview's ruby, its own six-sided cut
+_GEMS = {}
+
+
+def unlit_rgb(rgb, kind="emerald"):
+    """A facet's colour on the unlit gem: drawn toward its kind's base (so a pale facet stays its colour, never grey),
+    then dimmed (`emerald-unlit`: the share toward the base, the brightness kept)."""
+    toward, keep = F["emerald-unlit"]
+    base = theme.parse(theme.GEM[kind][0])[:3]
+    return tuple(int(round((c + (b - c) * toward) * keep)) for c, b in zip(rgb, base))
+
+
+def gem(kind, seed, lit=True):
+    """One of the kit's cut gems (`stone_shapes.stone_ops("cut", …)`, the recipe the journey's and Stats' milestones
+    draw): `kind` its colour (`theme.GEM`: emerald, ruby, sapphire), `seed` its cut; unlit, the same faces with each
+    colour dimmed (`unlit_rgb`). Its display list, centre and height in the kit's units, made once a (kind, cut,
+    state). -> (ops, cx, cy, height)."""
+    key = (kind, seed, bool(lit))
+    if key not in _GEMS:
+        ops = tuple(stone_shapes.stone_ops("cut", kind, seed))
+        if not lit:                                     # the kit's cut stone holds fills and lines: colour at [2]
+            ops = tuple((op[0], op[1], unlit_rgb(op[2], kind)) + tuple(op[3:]) for op in ops)
+        pts = [pt for op in ops if op[0] == "fill" for pt in op[1]]
+        xs, ys = [pt[0] for pt in pts], [pt[1] for pt in pts]
+        _GEMS[key] = (ops, (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, max(ys) - min(ys))
+    return _GEMS[key]
+
+
+def anki_gem(lit=True):
+    """The footer's emerald (ANKI-GEM, Sonic 12-19: a green gem, lit or not): `gem` in the emerald, its cut
+    `ANKI_GEM_SEED`. -> (ops, cx, cy, height)."""
+    return gem("emerald", ANKI_GEM_SEED, lit)
+
+
+def preview_gem():
+    """The header's preview mark (CARD-BUILD, Sonic 12-19: a red gem in place of the 🔥): `gem` in the kit's ruby, its
+    own six-sided cut (`PREVIEW_GEM_SEED`), so its shape tells it from the Anki gem too. -> (ops, cx, cy, height)."""
+    return gem("ruby", PREVIEW_GEM_SEED)
+
+
+def paint_gem(p, x, mid, d, made):
+    """The one gem drawer (the footer's emerald, the header's ruby): `made` (`gem`'s answer) `d` high, centred in a
+    `d`-wide slot from `x`, its middle at `mid`."""
+    ops, gx, gy, gh = made
+    k = d / gh
+    p.save()
+    p.translate(x + d / 2, mid)
+    p.scale(k, k)
+    p.translate(-gx, -gy)
+    stones.paint_ops(p, ops)
+    p.restore()
 
 
 def milestone(n):
@@ -443,6 +497,7 @@ class LevelPop(motion.Overlay):
         self.level = None                                   # (band, automatic, waiting, coverage) shown
         self.waiting = False                                # Automatic on, its band not read yet
         self.coverage = None                                # the coverage target while the list follows it
+        self.word_list = None                               # WL-4: your word list's to-learn count while it picks
         self.previews = None                                # every band's numbers, or None (no store yet)
         self.paints = 0
         self.shadow = shadow.Follower(self, self.shadow_name)
@@ -455,19 +510,21 @@ class LevelPop(motion.Overlay):
         self.foot.insertWidget(0, widget)
         self.setTabOrder(widget, self.gear)
 
-    def set_level(self, band, automatic, waiting=False, coverage=None):
+    def set_level(self, band, automatic, waiting=False, coverage=None, word_list=None):
         """Show `band` (a key of `word_selection.BANDS_ORDER`; None or an unknown one leaves the slider where it is) and
         Automatic — no signal, no motion (showing is never a pick, S2). `waiting`: Automatic's band not read yet (the
         readout says so, never the band as written: S16). `coverage`: the list follows its coverage target (2.x's
-        coverage mode, where the band does nothing): the slider greyed, the readout names the target. -> True when
-        any of it changed."""
+        coverage mode, where the band does nothing): the slider greyed, the readout names the target. `word_list`
+        (WL-4): your word list picks the words — its to-learn count (-1 while it isn't read): greyed the same way, the
+        readout says so. -> True when any of it changed."""
         level = (band, bool(automatic), bool(waiting), coverage)
-        if level == self.level:
+        if level == self.level and word_list == self.word_list:
             return False
         self.level = level
-        self.waiting, self.coverage = bool(waiting), coverage
-        self.slider.setEnabled(coverage is None)
-        self.auto_toggle.setEnabled(coverage is None)       # Automatic does nothing in coverage mode either
+        self.waiting, self.coverage, self.word_list = bool(waiting), coverage, word_list
+        lit = coverage is None and word_list is None
+        self.slider.setEnabled(lit)
+        self.auto_toggle.setEnabled(lit)                    # Automatic does nothing in coverage or list mode either
         self.slider.set_named(not self.waiting)             # no band read yet: no band named (S16)
         if band in {k for k, _n in self.bands} and band != self.slider.value():
             if self.slider.busy():
@@ -494,10 +551,15 @@ class LevelPop(motion.Overlay):
     def _paint_readout(self):
         """The readout for the slider's band; repainted (and the pop placed again) only when its words changed."""
         preview = (self.previews or {}).get(self.slider.value())
-        if self.coverage is not None:
+        if self.word_list is not None:
+            text = (strings.LEVEL_POP_LIST.format(n=self.word_list) if self.word_list >= 0
+                    else strings.LEVEL_POP_LIST_NONE)
+            tip = strings.LEVEL_POP_LIST_TIP
+        elif self.coverage is not None:
             text, tip = strings.LEVEL_POP_COVERAGE.format(n=self.coverage), strings.LEVEL_POP_COVERAGE_TIP
         elif self.waiting:
-            text, tip = strings.LEVEL_POP_AUTO_WAITING, strings.BAR_LEVEL_AUTO_NONE_TIP
+            text, tip = strings.LEVEL_POP_AUTO_WAITING, strings.by_itself(
+                self.window(), strings.BAR_LEVEL_AUTO_NONE_TIP, strings.BAR_LEVEL_AUTO_NONE_TIP_AUTO)
         else:
             text, tip = level_readout(preview), None
         if text and tip is None:
@@ -754,10 +816,10 @@ class Vein(QWidget):
 
 # --- the footer's corner -------------------------------------------------------------------------------------------- #
 class AnkiMark(QWidget):
-    """The footer's Anki: the emerald — flat, a filled circle with one facet highlight, lit while Anki answers, the dark
-    emerald while it is closed, failed or off (its hover says which) — and *Anki*, or *Anki · N waiting* once the sync
-    has saved a backlog (W31A-2: the new cards waiting in Anki; `set_waiting`). The AnkiWeb mark's words live in its
-    hover. A status, no click (W3.3). Shown while it has something to say."""
+    """The footer's Anki: the emerald — the milestones' cut gem (`anki_gem`), lit while Anki answers, the same gem
+    unlit (its colours dimmed, `unlit_rgb`) while it is closed, failed or off (its hover says which) — and *Anki*, or
+    *Anki · N waiting* once the sync has saved a backlog (W31A-2: the new cards waiting in Anki; `set_waiting`). The
+    AnkiWeb mark's words live in its hover. A status, no click (W3.3). Shown while it has something to say."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -829,20 +891,45 @@ class AnkiMark(QWidget):
         f = theme.text_factor(style.current()[1])
         d = F["emerald"]
         x, mid = round(9 * f), self.height() / 2
-        if self.lit:
-            base, light = theme.GEM["emerald"][0], theme.GEM["emerald"][1]
-        else:
-            base, light = theme.FRAME_COLOURS["emerald-dark-base"], theme.FRAME_COLOURS["emerald-dark-light"]
-        r = d / 2
-        cx, cy = x + r, mid
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(style.qcolor(base))
-        p.drawEllipse(QPointF(cx, cy), r, r)
-        p.setBrush(_alpha(style.qcolor(light), F["emerald-facet-alpha"]))      # the one facet, lit from the top left
-        p.drawPolygon(QPolygonF([QPointF(cx - 0.62 * r, cy - 0.18 * r), QPointF(cx - 0.12 * r, cy - 0.74 * r),
-                                 QPointF(cx + 0.4 * r, cy - 0.46 * r), QPointF(cx - 0.04 * r, cy + 0.02 * r)]))
+        paint_gem(p, x, mid, d, anki_gem(self.lit))           # the gem `d` high, centred in its `d`-wide slot
         rows.TEXT.draw(p, x + d + round(6 * f), mid, self.text(), "foot-chip", self.width(), rows.c("ink-dim"),
                        elide=False)
+        p.end()
+
+
+class PreviewGem(QWidget):
+    """A preview build's mark on the name's line (CARD-BUILD, Sonic 12-19, CARD-PICK 3 A: *Surasura ◆ .1*, in place of
+    the 🔥 .N chip): the ruby (`preview_gem`, drawn by `paint_gem` as the footer's emerald is) and `.N`, the preview's
+    own number; its hover the version. Made only in a preview build (`shell.preview_number`); never lit or unlit."""
+
+    GAP = 5                     # between the gem and its number (the mock's 5 px)
+
+    def __init__(self, number, version, parent=None):
+        super().__init__(parent)
+        self.setObjectName("previewgem")
+        self.number = str(number)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.setToolTip(strings.PREVIEW_GEM_TIP.format(version=version))
+        self.setAccessibleName(strings.PREVIEW_GEM_NAME.format(n=self.number))
+        self.paints = 0
+
+    def text(self):
+        return strings.PREVIEW_GEM.format(n=self.number)
+
+    def sizeHint(self):
+        f = theme.text_factor(style.current()[1])
+        w = F["emerald"] + round(self.GAP * f) + rows.TEXT.metrics("chip").horizontalAdvance(self.text())
+        return QSize(w + 2, max(F["emerald"], round(20 * f)))
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        f = theme.text_factor(style.current()[1])
+        d, mid = F["emerald"], self.height() / 2
+        paint_gem(p, 0, mid, d, preview_gem())
+        rows.TEXT.draw(p, d + round(self.GAP * f), mid, self.text(), "chip", self.width(), rows.c("ink-dim"),
+                       elide=False)
+        self.paints += 1
         p.end()
 
 

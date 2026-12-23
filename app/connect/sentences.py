@@ -45,6 +45,7 @@ import threading
 import time
 import unicodedata
 from collections import namedtuple
+from collections.abc import Mapping
 from datetime import datetime, timezone
 
 log = logging.getLogger("surasura-cli")
@@ -183,6 +184,26 @@ def _heard_line(hear, line_text, ai):
     return hear
 
 
+def item_rows(store, only=None, titles=False):
+    """The library's items as `_library` reads them, in one read transaction — (id, rel_path, tier, watched, work_id,
+    parent_folder, source_type, media_type, anilist_id, tmdb_id, ord[, its work's title with `titles`]): every item, or
+    `only` these paths ([rel_path], either slash), 500 a query. The one place this read is written (S12: Settings'
+    examples ask it too, `settings_examples._kinds`)."""
+    query = ("SELECT i.id, i.rel_path, i.tier, i.watched, i.work_id, i.parent_folder, i.source_type, w.media_type, "
+             "w.anilist_id, w.tmdb_id, i.ord" + (", w.title" if titles else "") +
+             " FROM items i LEFT JOIN works w ON w.id = i.work_id")
+    with store._reading():
+        if only is None:
+            return store.conn.execute(query).fetchall()
+        asked = sorted({form for rel in only for form in (rel.replace("\\", "/"), rel.replace("/", "\\"))})
+        rows = []
+        for at in range(0, len(asked), 500):
+            batch = asked[at:at + 500]
+            rows += store.conn.execute(f"{query} WHERE i.rel_path IN ({','.join('?' * len(batch))})",
+                                       batch).fetchall()
+        return rows
+
+
 def _library(language, store=None, ai=False, only=None, scored=False):
     """{normalised path: (item id, context, how it is heard, a book or a text)} for the library's items, read once:
     the store's items, their show's dates (`seen_dates`), their own (`watched_dates`; a watched mark with no date and
@@ -193,8 +214,9 @@ def _library(language, store=None, ai=False, only=None, scored=False):
     of a few candidates asks, so its read follows them, not the library. `scored` (the score's moment, `_moment`): each
     value also says whether its date is only its show's — an unwatched episode of a started show, not Finished (the
     score's UNWATCHED) and, a paired book's, (its book's key, its audiobook's record: what `_heard_now` asks
-    `lineup.reach` again) — and an unread chapter of a started book takes no show date: its place alone (the lead's
-    ruling on OPEN 78 a, 2026-11-23)."""
+    `lineup.reach` again) and its title's kind (`_kinds`: *Sentences from*'s) — and an unread chapter of a started
+    book takes no show date: its place alone (the lead's ruling on OPEN 78 a, 2026-11-23) — and, for *Spoilers*
+    (`spoiler_files`), whether it is safe (`_safe`: you've watched it) and whether it is the next one you'll watch."""
     from app.connect import library, lineup
     from app.path_utils import get_data_path
     from app import library_store
@@ -211,26 +233,18 @@ def _library(language, store=None, ai=False, only=None, scored=False):
         dated = store.watched_dates()
         place = {item_id: n for n, item_id in enumerate(library.ahead(store))}
         paired = library.paired_parts(store)
+        before = store.seen_before_works() if scored else set()    # ⋯ *Seen it before* (`_safe`)
         root = get_data_path(language)
         # (the score's read, every file: a path from the folder's own join, the same string as os.path.join(root,
         # *parts) for parts that are neither empty nor a drive — the others take os.path.join itself)
         head = os.path.join(root, "x")[:-1] if scored else None
         out = {}
-        query = ("SELECT i.id, i.rel_path, i.tier, i.watched, i.work_id, i.parent_folder, i.source_type, w.media_type "
-                 "FROM items i LEFT JOIN works w ON w.id = i.work_id")
-        with store._reading():
-            if only is None:
-                rows = store.conn.execute(query).fetchall()
-            else:
-                asked = sorted({form for rel in only for form in (rel.replace("\\", "/"), rel.replace("/", "\\"))})
-                rows = []
-                for at in range(0, len(asked), 500):
-                    batch = asked[at:at + 500]
-                    rows += store.conn.execute(f"{query} WHERE i.rel_path IN ({','.join('?' * len(batch))})",
-                                               batch).fetchall()
+        rows = item_rows(store, only)
         now = datetime.now(timezone.utc)
+        kinds = _kinds(rows) if scored else {}
+        safe = _safe(rows, shows, place, before) if scored else {}
         reach = {}              # a paired book -> its line-up's reach (`lineup.reach`), read once for its parts asked
-        for item_id, rel, tier, watched, work, folder, source_type, media in rows:
+        for item_id, rel, tier, watched, work, folder, source_type, media, _anilist, _tmdb, _ord in rows:
             show = shows.get(library_store._show_of(item_id, work, folder)) or {}
             own_date = dated.get(item_id)
             seen = own_date or show.get("watched_at") or show.get("finished_at")
@@ -259,11 +273,79 @@ def _library(language, store=None, ai=False, only=None, scored=False):
                     reach[book[0]] = None
             got = reach.get(book[0]) if book is not None else None
             hear = got if isinstance(got, lineup.Reach) else heard(text, got is not None, ai)
-            out[key] = (item_id, context(seen, place.get(item_id), tier, now), hear, text) +                 ((show_only, book[:3:2] if book is not None else None) if scored else ())
+            out[key] = (item_id, context(seen, place.get(item_id), tier, now), hear, text) + (
+                (show_only, book[:3:2] if book is not None else None, kinds.get(work)) + safe.get(item_id, (False, False))
+                if scored else ())
         return out
     finally:
         if own:
             store.close()
+
+
+def _kinds(rows):
+    """{work id: its kind} for the titles of `_library`'s rows, in one pass over them: a title's stored type (*What is
+    it?*, or hato's), else the store's own guess over its items' source types and its AniList / TMDB id
+    (`library_store.media_type_guess`, read as `Store.media_type` reads it) — None: *Video*. Over the rows read: the
+    whole library's for the score (`_dates`)."""
+    from app.library_store import media_type_guess
+    from app.path_utils import infer_source_type
+    out, counts, ids = {}, {}, {}
+    for _id, rel, _tier, _watched, work, _folder, source_type, media, anilist, tmdb, _ord in rows:
+        if work is None or work in out:
+            continue
+        if media is not None:
+            out[work] = media
+            continue
+        ids[work] = (anilist, tmdb)
+        kind = infer_source_type(rel or "", declared=source_type)      # no type stamped (Reset): its extension
+        held = counts.setdefault(work, {})
+        held[kind] = held.get(kind, 0) + 1
+    for work, held in counts.items():
+        out[work] = media_type_guess(held, *ids[work])
+    return out
+
+
+_STUDY_TIERS = {"now": 0, "soon": 1, "goal": 2}     # a show's episodes in the order you meet them: tier, then the store's
+
+
+def _safe(rows, shows, place, before=frozenset()):
+    """*Spoilers* (`logic.spoilers`): {item id: (safe, next)} for `_library`'s rows, in one pass over them (SPOILER-SAFE;
+    SCOPE.md § 3). Safe = you've watched it: its watched mark (any tier), Finished (the `graduated` tier: a show's
+    other part still in Current is not), every episode of a title marked ⋯ *Seen it before* (`before`: its work ids,
+    Q4; no mark written), and — B2, a read rule (no mark written) — an episode of a started show before its newest
+    watched one, in the order you meet them (Current, Soon, Goal; the store's order in each). Pre-studied is never
+    watched.
+    Next = the next one you'll watch: each started show's first episode that isn't safe, and the first of the order
+    ahead (`library.ahead`, `place`: 0) — *Next episode only* lets their lines in too (PROVISIONAL: a show you haven't
+    started gives its first episode only when it is the very next)."""
+    from app import library_store
+    newest, by_show = {}, {}
+    for item_id, _rel, tier, watched, work, folder, *_rest, ord_ in rows:
+        show = library_store._show_of(item_id, work, folder)
+        at = _STUDY_TIERS.get(tier)
+        if at is not None:
+            spot = (at, ord_ if ord_ is not None else 0, item_id)
+            by_show.setdefault(show, []).append((spot, item_id, bool(watched)))
+            if watched and (show not in newest or spot > newest[show]):
+                newest[show] = spot
+    out = {}
+    for item_id, _rel, tier, watched, work, *_rest in rows:
+        out[item_id] = (bool(watched) or tier == "graduated" or work in before, False)
+    for show, items in by_show.items():
+        top = newest.get(show)
+        if top is not None:
+            for spot, item_id, _watched in items:
+                if spot < top:
+                    out[item_id] = (True, False)        # B2: before your newest watched episode
+        started = show in newest or bool((shows.get(show) or {}).get("finished"))
+        if started:
+            left = [(spot, item_id) for spot, item_id, _w in items if not out[item_id][0]]
+            if left:
+                out[min(left)[1]] = (False, True)
+    first = next((item_id for item_id, n in place.items() if n == 0), None)
+    if first is not None and first in out and not out[first][0]:
+        out[first] = (False, True)
+    return out
 
 
 def context_of(language, path, store=None):
@@ -594,7 +676,7 @@ def _table_files(language, words):
     return out
 
 
-def _from_list(language, kept, listed, here_key, never, young, files, reach, books, ai, store, window):
+def _from_list(language, kept, listed, here_key, never, young, files, reach, books, ai, store, window, used=()):
     """`choose` for the words that are rows of the list (`listed`: {key: its row}) -> {key: [Choice, …]}, at most TOP
     a word (and the mined episode's own line, when it is a candidate): each row's kept candidates (`_listed`) of a
     good length, in Best's order (`_rank`, then the list's own), each checked as it is taken — its file as the
@@ -699,7 +781,7 @@ def _from_list(language, kept, listed, here_key, never, young, files, reach, boo
                 is_here = at == here_key
                 if allowed is not None and at not in allowed:
                     continue
-                if same_line(row[plan_rules.TEXT], banned):
+                if same_line(row[plan_rules.TEXT], banned) or (used and norm_line(row[plan_rules.TEXT]) in used):
                     continue
                 hear = _heard_line(hear, row[plan_rules.TEXT], ai)
                 if not is_here and text_only and not (books and (hear is not SILENT or reach is None)):
@@ -853,9 +935,10 @@ def _seen_of(v, ai):
 
 
 def _seen(v, ai, seen, lineup):
+    kind = v[6] if len(v) > 6 else None
     if isinstance(v[2], lineup.Reach):
-        return seen(v[0], v[1], REAL, v[4], functools.partial(lineup.said, v[2]), heard(True, False, ai))
-    return seen(v[0], v[1], v[2], v[4])
+        return seen(v[0], v[1], REAL, v[4], functools.partial(lineup.said, v[2]), heard(True, False, ai), kind)
+    return seen(v[0], v[1], v[2], v[4], kind=kind)
 
 
 _HEARD = {}                 # ai -> (the kept dates' {path: Seen}, each paired book's answer, `_heard_now`'s answer)
@@ -949,6 +1032,89 @@ def read_ahead(language):
 _UNNAMED = {}               # ai -> how a file outside the store is heard (`_unnamed_of`)
 
 
+def source_levels(settings, language):
+    """The learner's *Sentences from* as the score's moment takes it (`Moment.levels`, `Moment.spoken`): the lines not
+    Normal (`logic.sentence_sources`) and, Japanese only, *Spoken words count double*'s test
+    (`logic.sentence_sources_spoken`: `spoken_words.is_spoken`) — (None, None) with every line Normal. Connect's card
+    and the level-2 list (`analyzer.ListSentences`) read it here, so the list shows what a card would get."""
+    from app import sentence_score
+    logic = (settings or {}).get("logic")
+    # (any mapping: the window's settings service hands out frozen ones, `services.settings.freeze`)
+    levels = sentence_score.lines_of(logic.get("sentence_sources") if isinstance(logic, Mapping) else None)
+    if not levels:
+        return None, None
+    spoken = None
+    if language == "ja" and logic.get("sentence_sources_spoken") is True:
+        from app import spoken_words
+        spoken = spoken_words.is_spoken
+    return levels, spoken
+
+
+# *Spoilers* (Settings › Sentences; SPOILER-SAFE, Sonic 2026-12-08): how far past what you've watched a chosen sentence
+# may come from — `logic.spoilers`, one of these, `ALLOWED` (today) by default; anything else reads ALLOWED
+ALLOWED, NEXT, NONE = "allowed", "next", "none"
+SPOILERS = (ALLOWED, NEXT, NONE)
+_SAFE = {}                  # (language, ai, mode) -> (`_dates`' answer it was worked out from, `spoiler_files`' answer)
+
+
+def spoilers_of(settings):
+    """The learner's *Spoilers* (`logic.spoilers`) -> ALLOWED, NEXT or NONE: the one reading of the setting (every
+    chooser, the run signature and the Settings page take it from here); a value it doesn't know is ALLOWED."""
+    from collections.abc import Mapping
+    logic = (settings or {}).get("logic")
+    mode = logic.get("spoilers") if isinstance(logic, Mapping) else None    # (the window's settings are frozen)
+    return mode if mode in SPOILERS else ALLOWED
+
+
+def spoiler_files(language, ai, mode):
+    """The files a chosen sentence may come from under *Spoilers* `mode` -> a frozenset of normalised paths (`_library`'s
+    keys): the safe ones (you've watched them: `_safe`) and, NEXT, the next one of each started show and the next of
+    the order ahead — None at ALLOWED (every file, as before). Worked out from Connect's kept dates (`_dates`: one read
+    of the store, kept while it is unchanged — a watched mark moves it), once per answer of theirs."""
+    if mode not in (NEXT, NONE):
+        return None
+    info = _dates(language, ai)[0]
+    hit = _SAFE.get((language, ai, mode))
+    if hit is not None and hit[0] is info:
+        return hit[1]
+    out = frozenset(at for at, v in info.items() if len(v) > 8 and (v[7] or (mode == NEXT and v[8])))
+    _SAFE[(language, ai, mode)] = (info, out)
+    return out
+
+
+def spoiler_items(language, ai, mode):
+    """`spoiler_files` as the store's item ids (a frozenset; None at ALLOWED) — Connect's look at the words that waited
+    (`level.unwait`). Kept beside it, once per `_dates` answer."""
+    if mode not in (NEXT, NONE):
+        return None
+    info = _dates(language, ai)[0]
+    hit = _SAFE.get((language, ai, mode, "items"))
+    if hit is not None and hit[0] is info:
+        return hit[1]
+    out = frozenset(v[0] for v in info.values() if len(v) > 8 and (v[7] or (mode == NEXT and v[8])))
+    _SAFE[(language, ai, mode, "items")] = (info, out)
+    return out
+
+
+def spoiler_filter(language, files, settings=None):
+    """`files` (paths, in their order) a sentence may come from under the learner's *Spoilers* — the doors that read a
+    list of files (`sentence_corpus.library_files`: the library search, Piyo, Backfill's 例文; `sentence_corpus.build`:
+    the sentence dictionary). ALLOWED: `files` as handed in; nothing read as safe
+    (no store, a failure): none of them."""
+    if settings is None:
+        from app import settings_manager
+        settings = settings_manager.load_settings()
+    mode = spoilers_of(settings)
+    if mode == ALLOWED or not files:
+        return files
+    try:
+        allowed = spoiler_files(language, ai_voice(settings, language), mode)
+    except Exception:
+        log.info("Connect: the spoiler-safe files weren't read (%s)", language, exc_info=True)
+        return []           # (never a spoiler: nothing it can't tell is safe)
+    return [f for f in files if os.path.normcase(os.path.abspath(f)) in allowed]
+
+
 def _unnamed_of(ai):
     """How a file outside the store is heard — a book or a text by its own extension -> REAL / AI_VOICE / SILENT: the
     moment's `unnamed`, one function for each `ai` (the score keeps its files' arrays while it is the same object)."""
@@ -962,7 +1128,8 @@ def _unnamed_of(ai):
     return got
 
 
-def _scored(language, keys, here_key, never, young, files, reach, books, ai, settings, only=None, top=TOP):
+def _scored(language, keys, here_key, never, young, files, reach, books, ai, settings, only=None, top=TOP,
+            spoilers=True, used=()):
     """`choose` for the keys that are rows of the table, by the score (`sentence_score.choose`: one cost a line, the
     lowest first; every line of the word, not a kept few) -> {key: [Choice, …]} at most `top` a word, plus the mined
     episode's own best line (`here_key`) when it is not among them; None at level 0 or with no table for `language`
@@ -983,13 +1150,22 @@ def _scored(language, keys, here_key, never, young, files, reach, books, ai, set
     from app.connect import library
     info, seen = _dates(language, ai)
     _lo, _hi, low, high = sentence_corpus.length_range(settings)
+    levels, spoken = source_levels(settings, language)
     moment = sentence_score.Moment(files=seen, young=dict(young or {}), known=known_since(language),
-                                   unnamed=_unnamed_of(ai))
+                                   unnamed=_unnamed_of(ai), levels=levels, spoken=spoken)
     rate = sentence_score.rates()
     hearing = {REAL: rate.heard_real, AI_VOICE: rate.heard_ai, SILENT: rate.heard_silent}
     inside = only
     if inside is None and files is not None:
         inside = list(files) + ([here_key] if here_key else [])
+    # *Spoilers*: None at Allowed (every file); `spoilers` False: `lines_in`'s (the cut's order inside one file chosen
+    # already — whether that file may give a line is the pick's to say)
+    allowed = spoiler_files(language, ai, spoilers_of(settings)) if spoilers else None
+    if allowed is not None:
+        inside = [at for at in inside if os.path.normcase(os.path.abspath(at)) in allowed] if inside is not None \
+            else allowed                # (the score makes a set of what it is handed: never sorted for it)
+        if here_key not in allowed:
+            here_key = None             # the mined episode is past what you've watched: never its line
     reached = {}
 
     def can_cut(at, item_id):
@@ -1001,7 +1177,14 @@ def _scored(language, keys, here_key, never, young, files, reach, books, ai, set
                 reached[spot] = False
         return reached[spot]
 
+    spent = {}                              # ONE-LINE: each line's text tested once a pick (the grow loop asks again)
+
     def as_choice(line):
+        if used:
+            if line.text not in spent:
+                spent[line.text] = norm_line(line.text) in used
+            if spent[line.text]:
+                return None                 # a line another card holds (asked for more, as a cut can't)
         at = os.path.normcase(os.path.abspath(line.file))
         placed = info.get(at)
         if placed is None:                  # outside the store (or none): a book or a text by its own extension
@@ -1073,7 +1256,8 @@ def lines_in(language, keys, path, *, young=None):
         settings = settings_manager.load_settings()
         here_key = os.path.normcase(os.path.abspath(path))
         got = _scored(language, keys, here_key, {}, young_weights(language) if young is None else dict(young), None,
-                      None, True, ai_voice(settings, language), settings, only=[here_key], top=GROW_MOST)
+                      None, True, ai_voice(settings, language), settings, only=[here_key], top=GROW_MOST,
+                      spoilers=False)
     except Exception:                       # never the cut's fault: its own rule
         log.info("Connect: the score's lines in a file weren't read (%s)", language, exc_info=True)
         return None
@@ -1081,7 +1265,7 @@ def lines_in(language, keys, path, *, young=None):
 
 
 def choose(language, keys, *, here=None, dial=None, never=None, young=None, files=None, reach=None, store=None,
-           books=True, top=TOP, runs=None):
+           books=True, top=TOP, runs=None, used=None):
     """The sentences each word's card can be cut from -> {(lemma, reading): [Choice, …]}, best first by the dial
     (the module's docstring); a word with no sentence: []. `keys`: [(lemma, reading)]; `here`: the episode's subtitle
     (Nearest: its lines first; Best: one candidate, kept on a tie); `dial`: NEAREST / BEST, None = the learner's
@@ -1105,7 +1289,9 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
     score's lines a word gets back at most (the card reads its first and the mined episode's own, Swap the first it can
     use: each asks for 1 — every line returned is read from the token store); the score's lines only. `runs`: {key:
     its lemmas} for keys that are several words (Swap's set phrase, `phrase_runs`) — the library search finds such a
-    key as that run of words, however each is inflected (`sentence_corpus.collect`'s `phrases`)."""
+    key as that run of words, however each is inflected (`sentence_corpus.collect`'s `phrases`). `used` (ONE-LINE,
+    Sonic 2026-12-17: `ledger.used_lines`, a set of `norm_line` texts): the lines Connect's cards hold now — never
+    any word's choice (a line that gave a card is never another word's sentence), each tested once by its text."""
     from app import settings_manager, sentence_corpus, analyzer, token_index
     keys = list(dict.fromkeys(tuple(k) for k in keys or ()))
     if not keys:
@@ -1117,16 +1303,32 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
     here_key = os.path.normcase(os.path.abspath(here)) if here else None
     ai = ai_voice(settings, language)
     out = {key: [] for key in keys}
+    allowed = None
+    if spoilers_of(settings) != ALLOWED:
+        # *Spoilers*: only lines of the files it lets in — the mined episode past them is no source (Nearest has none
+        # to give: Best, as the Settings page greys the dial), a `files` handed in is cut to them
+        try:
+            allowed = spoiler_files(language, ai, spoilers_of(settings))
+        except Exception:
+            log.info("Connect: the spoiler-safe files weren't read (%s)", language, exc_info=True)
+            allowed = frozenset()
+        if here_key not in allowed:
+            here_key = None
+        if files is not None:
+            files = [f for f in files if os.path.normcase(os.path.abspath(f)) in allowed]
     nearest = dial == NEAREST and here_key
     try:
         scored = _scored(language, keys, here_key, never, young, files, reach, books, ai, settings,
-                         only=[here_key] if nearest else None, top=top)
+                         only=[here_key] if nearest else None, top=top, used=used)
     except Exception:                       # the score's path never makes a pick worse than today's: today's
         log.info("Connect: the sentence score wasn't asked (%s)", language, exc_info=True)
         scored = None
     if scored:                              # (at level 0 None: nothing here runs)
-        got = {key: c for key, c in scored.items() if c or not nearest}  # Nearest: an episode it holds no line of
-        out.update(got)                                                   # is read as today
+        # a row with no line the score can use (Nearest: the episode holds none of the word; a line past the
+        # learner's Length, where media can't be cut, `never`) is read as a word that is no row is: the list and the
+        # library search below (CONNECT-28 s3: under Best it was the answer, no sentence at all)
+        got = {key: c for key, c in scored.items() if c}
+        out.update(got)
         keys = [key for key in keys if key not in got]
         if not keys:
             return out
@@ -1137,14 +1339,19 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
                   if k is not None}
         if listed:
             try:
-                out.update(_from_list(language, kept, listed, here_key, never, young, files, reach, books, ai, store,
-                                      sentence_corpus.length_range(settings)))
+                out.update(_from_list(language, kept, listed, here_key, never, young,
+                                      files if files is not None or allowed is None else sorted(allowed), reach,
+                                      books, ai, store, sentence_corpus.length_range(settings), used))
             except Exception as e:          # a plan damaged inside its tables: its words go to the library search
                 log.info("Connect: the list's sentences not read (%s): %s", language, e)
                 listed = {}
             keys = [key for key in keys if key not in listed]
             if not keys:
                 return out
+    left = set(keys)
+    runs = {tuple(key): tuple(run) for key, run in (runs or {}).items() if tuple(key) in left and run}
+    if not here_key and not sentence_corpus.any_said(language, keys, list(runs.values())):
+        return out                      # words no file ever said: the library isn't listed, no file opened
     if files is None:
         files = sentence_corpus.library_files(language)
     info = dict(_library(language, store, ai))
@@ -1167,8 +1374,6 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
     # so a word's eight kept sentences are the best-placed ones (`collect` keeps at most 8 a word, 2 a file)
     order = sorted(range(len(norm)), key=lambda n: (-info[norm[n]][1], norm[n] != here_key, n))
     ordered = [norm[n] for n in order]
-    left = set(keys)
-    runs = {tuple(key): tuple(run) for key, run in (runs or {}).items() if tuple(key) in left and run}
     if dial == NEAREST and here_key:
         holding = [here_key]
     else:
@@ -1205,7 +1410,7 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
         found = []
         for position, (rank, text, fidx, _surface) in enumerate(word.best.result() if word and word.best else ()):
             path = holding[fidx]
-            if same_line(text, never.get(key)):
+            if same_line(text, never.get(key)) or (used and norm_line(text) in used):
                 continue
             item_id, ctx, hear, text_only = info[path]
             hear = _heard_line(hear, text, ai)

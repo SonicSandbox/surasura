@@ -88,6 +88,8 @@ class FakeUpdates(_Duty):
     def open_download(self): self._record("updates.open_download")
     def mark_seen(self): self._record("updates.mark_seen")
     def quit(self): self._record("updates.quit")
+    def install_on_close(self): self._record("updates.install_on_close"); return "none"
+    def go_back(self): self._record("updates.go_back"); return True
 
 
 class FakeController(_Duty):
@@ -202,6 +204,8 @@ def world(qapp, tmp_path):
 ])
 def test_header_generate_shows_each_state(world, changes, text, look, enabled, bar, log):
     # W3.1a: Generate lives in the level ▾'s pop; its share while it runs is the header's hairline (no bar of its own)
+    world.win._d29_asked += 1                            # D29 off: the press-asking looks (L2's calm *soon*: its own test)
+    world.win._d29 = False
     world.controller.push(**changes)
     g = world.d.generate
     assert wait_until(lambda: g.button.text() == text)
@@ -280,6 +284,8 @@ def test_header_generate_sets_up_the_language_folders_first(world, monkeypatch):
 
 
 def test_header_generate_click_runs_through_the_controller(world):
+    world.win._d29_asked += 1                            # D29 off (FRICTION-WINDOW L2: only then the stale glow)
+    world.win._d29 = False
     world.controller.push(state=G.STALE)
     assert wait_until(lambda: world.d.generate.button.property("look") == "stale")
     world.d.generate.button.click()
@@ -299,7 +305,7 @@ def test_header_click_while_running_cancels_but_never_once_writing(world):
     world.controller.push(state=G.RUNNING, step="Writing your list", done=None, total=None)
     assert wait_until(lambda: not button.isEnabled())
     button.click()                                       # disabled: nothing asked
-    QTest.qWait(50)
+    QTest.qWait(50)                                      # window: a cancel would be asked by now
     assert len(world.controller.called("controller.cancel")) == 1
     world.controller.push(state=G.QUEUED)                # still waiting its turn: a click drops it
     assert wait_until(lambda: button.isEnabled() and button.text() == strings.GENERATE_QUEUED)
@@ -337,8 +343,8 @@ def test_header_the_journey_waits_for_a_journey_and_opens_on_a_worker(world, mon
                         lambda app_mode=False, file=None, item=None: opened.append((app_mode, threading.current_thread())) or True)
     world.start()
     journey = world.d.journey_button
-    QTest.qWait(50)
-    assert not journey.isEnabled() and journey.toolTip() == strings.JOURNEY_NONE_TIP
+    QTest.qWait(50)                                      # window: no journey file, so nothing may enable it
+    assert not journey.isEnabled() and journey.toolTip() in (strings.JOURNEY_NONE_TIP, strings.JOURNEY_NONE_TIP_AUTO)   # (D29: UX 6)
     assert journey.isHidden()                            # W3.1a: in the header only while there is one to open
     report.write_text("<html></html>", encoding="utf-8")
     world.controller.push(state=G.RUNNING, step="Writing the journey")
@@ -353,7 +359,7 @@ def test_header_the_journey_waits_for_a_journey_and_opens_on_a_worker(world, mon
 def test_header_start_asks_the_journey_and_starts_every_duty_once(world):
     world.start()
     world.win.start_duties()                             # a second first frame: nothing twice
-    QTest.qWait(50)
+    QTest.qWait(50)                                      # window: a second start would be logged by now
     for name in ("controller.check", "updates.begin", "automation.started", "chores.started"):
         assert world.log.count(name) == 1, name
 
@@ -404,6 +410,29 @@ def test_update_waiting_on_ankis_reorder_says_what_it_waits_for_never_restart(wo
     assert wait_until(lambda: mark.text() == strings.UPDATE_HANDING)
     world.updates.push(state=U.READY, programs=())
     assert wait_until(lambda: mark.text() == strings.UPDATE_HANDING)
+
+
+def test_back_says_going_back_to_its_version_in_the_chip_and_the_sheet_never_downloading(world):
+    """BETA-CHANNEL's ↩ Back (no download: the kept version's files are checked): the chip and the sheet say *going
+    back to v…* at each step — its title, its progress, its wait for running jobs — never *Downloading the update* or
+    *restarts to install*, which would read as a new version coming in."""
+    mark, sheet = world.d.update_mark, world.d.sheet
+    world.updates.push(state=U.DOWNLOADING, version="3.0.29", cls="BACK", back=True, done=40, total=100)
+    assert wait_until(lambda: mark.text() == strings.UPDATE_BACK_MARK.format(pct=40))
+    world.updates.push(state=U.DOWNLOADING, version="3.0.29", cls="BACK", back=True, done=None, total=None)
+    assert wait_until(lambda: mark.text() == strings.UPDATE_BACK_MARK_NO_PCT)
+    mark.click()
+    assert wait_until(lambda: sheet.isVisible())
+    assert sheet.title.text() == strings.UPDATE_BACK_TITLE.format(version="3.0.29")
+    assert sheet.body.text() == strings.UPDATE_BACK_LINE_NO_PCT.format(version="3.0.29")
+    world.updates.push(state=U.DOWNLOADING, version="3.0.29", cls="BACK", back=True, done=3, total=4)
+    assert wait_until(lambda: sheet.body.text() == strings.UPDATE_BACK_LINE.format(pct=75, version="3.0.29"))
+    world.updates.push(state=U.WAITING, version="3.0.29", cls="BACK", back=True,
+                       programs=(U.Program(1, "Content Manager", True),))
+    assert wait_until(lambda: sheet.body.text() == strings.UPDATE_BACK_WAITING_LINE.format(version="3.0.29"))
+    assert mark.toolTip() == strings.UPDATE_BACK_MARK_WAIT_TIP.format(version="3.0.29")
+    for said in (mark.text(), mark.toolTip(), sheet.title.text(), sheet.body.text()):
+        assert "download" not in said.lower() and "install" not in said.lower()
 
 
 def test_a_download_the_connection_let_down_offers_try_again_and_the_releases_page(world):
@@ -498,7 +527,7 @@ def test_update_esc_while_waiting_only_hides_the_sheet_and_the_wait_list_repaint
     assert sheet.buttons["stop-all"].isVisibleTo(sheet) and sheet.buttons["cancel"].isVisibleTo(sheet)
     rows, paints = list(sheet.program_rows), sheet.paints
     world.updates.push(state=U.WAITING, programs=programs)       # the same list again (a poll): nothing repainted
-    QTest.qWait(30)
+    QTest.qWait(30)                                      # window: a repaint would be delivered by now
     assert sheet.paints == paints and sheet.program_rows == rows
     stops[0].click()
     assert wait_until(lambda: world.updates.called("updates.stop"))
@@ -565,7 +594,7 @@ def test_update_a_critical_release_opens_the_sheet_once(world):
     sheet.close()                                        # Later / Esc: an offer is only closed
     assert not world.updates.called("updates.cancel")
     _offer(world, critical=True, open_now=False)         # asked again later: the service says it surfaced already
-    QTest.qWait(50)
+    QTest.qWait(50)                                      # window: the sheet may not open again
     assert not sheet.isVisible()
 
 
@@ -611,12 +640,12 @@ def test_bar_marks_show_the_automation_state_and_repaint_only_on_change(world):
     world.automation.push(sync=A.SYNCING)
     assert wait_until(lambda: d.anki.key == "syncing" and d.anki.lit)
     assert strings.BAR_ANKI["syncing"] in d.anki.toolTip()
-    world.automation.push(sync=A.SYNCED, added=3, known=12345)
+    world.automation.push(sync=A.SYNCED, added=6, moved=3, known=12345)
     assert wait_until(lambda: d.known.text() == "12,345 known" and d.anki.key == "synced" and d.anki.lit)
-    assert "3" in d.anki.toolTip()
+    assert strings.BAR_ANKI_TIP["synced-moved"].format(moved="+3 words") in d.anki.toolTip()
     painted = (d.paints[d.known], d.paints[d.anki])
     world.automation.push(junban="順: placed 20 cards")                         # nothing the marks show changed
-    QTest.qWait(30)
+    QTest.qWait(30)                                      # window: a repaint would be delivered by now
     assert (d.paints[d.known], d.paints[d.anki]) == painted
     world.automation.push(sync=A.CLOSED, message="Anki is closed")
     assert wait_until(lambda: d.anki.key == "anki-closed" and not d.anki.lit)    # the dark emerald, its hover says so
@@ -649,7 +678,7 @@ def test_a_click_on_the_known_count_syncs_now_or_opens_the_anki_window(world, mo
     if opens:
         assert wait_until(lambda: opened == ["anki"])
     else:
-        QTest.qWait(50)
+        assert wait_until(lambda: world.win._known_answered)       # the answer is in: it opened nothing
         assert opened == []
     if says is not None:
         assert wait_until(lambda: world.win.bar_line.full() == says)
@@ -690,7 +719,7 @@ def test_a_click_on_the_known_count_lights_its_hairline_at_once_fills_it_as_the_
     t = threading.Thread(target=then, args=(None,))                    # the automation's worker: it started
     t.start()
     t.join()
-    QTest.qWait(50)
+    assert wait_until(lambda: win._known_answered)                     # the answer is in
     assert d.known.working and d.known.work_share is None             # no share known: the glint along it
     job.progress("Reading your decks", 3, 12)
     assert wait_until(lambda: d.known.work_share == 25.0)             # the registry's share: the iris fills to it
@@ -1243,7 +1272,7 @@ def test_anki_says_n_waiting_from_the_syncs_backlog_and_just_anki_before_one(wor
     painted = world.win.status_paints.get(mark, 0)
     _ask(world, "backlog")                                                       # unchanged: not repainted
     assert wait_until(lambda: not world.status._refreshing)
-    QTest.qWait(30)
+    QTest.qWait(30)                                      # window: the refresh's repaint, if any, is delivered by now
     assert world.win.status_paints.get(mark, 0) == painted
     os.remove(path)
     _ask(world, "backlog")
@@ -1344,7 +1373,7 @@ def test_closing_while_an_anki_write_runs_keeps_the_window_with_one_line_until_i
     assert connect.state == "running" and write.state == "running"
     world.win.close()                                                           # a second close: nothing changes
     QTest.keyClick(world.win, Qt.Key.Key_Escape)                                # nor Esc
-    QTest.qWait(60)
+    QTest.qWait(60)                                      # window: a close or a second quit would come by now
     assert world.win.isVisible() and world.log.count("updates.quit") == 1
     assert world.win.bar_line.full() == strings.QUIT_FINISHING
     write.finish()
@@ -1365,7 +1394,7 @@ def test_nothing_new_starts_while_the_window_waits_for_an_anki_write(world, monk
     world.win.changeEvent(QEvent(QEvent.Type.ActivationChange))
     started = []
     held = world.registry.submit("indexer", C.INDEX_LABEL, lambda j: started.append(j), automatic=True)
-    QTest.qWait(100)
+    QTest.qWait(100)                                     # window: nothing asked may start
     assert not world.controller.called("controller.request")
     assert (len(world.automation.called("automation.activated")),
             len(world.chores.called("chores.activated"))) == activated
@@ -1473,7 +1502,7 @@ def test_closing_with_helpers_under_way_names_them_and_quit_leaves_them_running(
     assert card.default is card.no
     card.no.click()
     assert wait_until(lambda: not world.win.isVisible())
-    QTest.qWait(200)
+    QTest.qWait(200)                                     # window: a stop would reach the helper by now
     assert proc.poll() is None, "Quit leaves the helper running"
     _end(jobs)
 
@@ -1501,7 +1530,7 @@ def test_esc_on_the_sheet_is_quit(world, children):
     assert wait_until(lambda: QApplication.focusWidget() is world.win._detached_card.no)
     QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Escape)
     assert wait_until(lambda: not world.win.isVisible())
-    QTest.qWait(200)
+    QTest.qWait(200)                                     # window: a stop would reach the helper by now
     assert proc.poll() is None
     _end(jobs)
 
@@ -1590,7 +1619,7 @@ def test_the_sheet_never_stacks_on_a_card_already_open(world, children):
     QApplication.processEvents()
     world.win.close()
     card = _sheet(world)
-    QTest.qWait(100)
+    assert wait_until(lambda: first.answer is not None)               # dropped (its callback would come with it)
     assert first.answer is False and answers == []
     assert [c for c in world.win.findChildren(confirm.Confirm) if c.answer is None] == [card]
     assert wait_until(lambda: QApplication.focusWidget() is card.no)
@@ -1770,14 +1799,15 @@ def test_quit_lets_the_claim_go_before_the_stores_close_and_never_waits_on_a_hun
     assert took < 3.0
 
 
-def test_main_hands_its_claim_to_the_quit_before_the_stores_close_trigger(qapp, monkeypatch):
+@pytest.mark.parametrize("restart", [False, True])
+def test_main_hands_its_claim_to_the_quit_before_the_stores_close_trigger(qapp, monkeypatch, restart):
     """Main's order: `main` gives its single-instance claim to `shutdown`, which lets it go once the settings are
     written and before the store's close trigger (seconds at 100k items) — so a start meanwhile opens its window
     instead of giving up after `WAIT_FOR_FIRST_S` with none."""
     import sys
     from app import path_utils
     from app.qt import single
-    made, free = [], []
+    made, free, installs = [], [], []
 
     class Claim(single.SingleInstance):
         def __init__(self, *a, **k):
@@ -1785,7 +1815,8 @@ def test_main_hands_its_claim_to_the_quit_before_the_stores_close_trigger(qapp, 
             made.append(self)
 
     class QuittingServices:
-        def shutdown(self, timeout=2.0, release=None):
+        def shutdown(self, timeout=2.0, release=None, install=True):
+            installs.append(install)                        # BETA-AUTO: a close (no *Restart now*) may put a 🔥 in
             if release is not None:
                 release()                                   # the settings written: the claim goes here
             lock = path_utils.try_lock(made[0].lock_file)   # the store's close trigger: what a new start takes
@@ -1796,7 +1827,8 @@ def test_main_hands_its_claim_to_the_quit_before_the_stores_close_trigger(qapp, 
             pass
 
     class Window:
-        restart_asked = False                           # as the real window: no *Restart now* asked (text size)
+        restart_asked = restart                         # as the real window: *Restart now* asked or not (text size)
+        restart_move = False
 
         class first_frame:
             @staticmethod
@@ -1812,6 +1844,7 @@ def test_main_hands_its_claim_to_the_quit_before_the_stores_close_trigger(qapp, 
     monkeypatch.setattr(shell, "open_window", lambda app, services: Window())
     monkeypatch.setattr(shell, "connect_instance", lambda window, instance: None)
     monkeypatch.setattr(QApplication, "exec", lambda self: 0)
+    monkeypatch.setattr(shell, "relaunch", lambda argv, move=False: None)
     monkeypatch.delenv("SURASURA_SHELL_PROBE", raising=False)
     monkeypatch.delenv("SURASURA_HUD", raising=False)
     hook, interval = sys.excepthook, sys.getswitchinterval()
@@ -1822,6 +1855,7 @@ def test_main_hands_its_claim_to_the_quit_before_the_stores_close_trigger(qapp, 
         for claim in made:
             claim.release()
     assert len(made) == 1 and free == [True]
+    assert installs == [not restart]                    # BETA-AUTO: a close may put a 🔥 preview in, a restart never
 
 
 def test_junbans_line_and_the_update_that_landed_are_said_once(world, monkeypatch):
@@ -1838,8 +1872,40 @@ def test_junbans_line_and_the_update_that_landed_are_said_once(world, monkeypatc
     world.updates.push(state=U.NONE)
     world.automation.push(junban="順 (automatic): choose one deck")
     assert wait_until(lambda: len(said) == 3)
-    QTest.qWait(30)
+    QTest.qWait(30)                                      # window: no fourth toast
     assert said[2] == "順 (automatic): choose one deck" and len(said) == 3
+
+
+def test_a_preview_that_went_in_at_the_close_says_its_number_once_with_whats_new_one_press_away(world, monkeypatch):
+    """BETA-AUTO: the start after a 🔥 preview went in by itself says `🔥 .N — what's new` once (never the plain
+    *Updated to* line), its one button opening the guide's own What's new (each line's *Show me*)."""
+    said = []
+    monkeypatch.setattr(world.win.toasts, "show", lambda message, **kw: said.append((message, kw)))
+    opened = []
+    monkeypatch.setattr(world.win.duties.guide_panel, "open", lambda: opened.append(1))
+    world.updates.push(updated="99.0.0.3")
+    assert wait_until(lambda: len(said) == 1)
+    message, kw = said[0]
+    assert message == strings.PREVIEW_UPDATED.format(n="3") and kw.get("long") is True
+    (label, _tip, press), = kw["buttons"]
+    assert label == strings.PREVIEW_UPDATED_OPEN
+    press()
+    assert opened == [1]
+
+
+def test_the_preview_toast_offers_back_when_there_is_a_way_back_and_its_press_goes_back_off_the_window_thread(
+        world, monkeypatch):
+    """BETA-AUTO (the ruling's *Go back*): with ↩ Back's version in the state, the 🔥 toast's second button names it;
+    its press runs BETA-CHANNEL's `go_back` on a worker, never on the window's thread."""
+    said = []
+    monkeypatch.setattr(world.win.toasts, "show", lambda message, **kw: said.append((message, kw)))
+    world.updates.push(updated="99.0.0.3", back_to="99.0.0.2")
+    assert wait_until(lambda: len(said) == 1)
+    (_open, _t1, _p1), (label, _tip, press) = said[0][1]["buttons"]
+    assert label == strings.PREVIEW_UPDATED_BACK.format(version="99.0.0.2")
+    press()
+    assert wait_until(lambda: world.updates.called("updates.go_back"))
+    assert world.updates.threads["updates.go_back"] is not threading.main_thread()
 
 
 def test_the_level_is_read_again_only_after_what_it_reads(world, monkeypatch):
@@ -1852,7 +1918,7 @@ def test_the_level_is_read_again_only_after_what_it_reads(world, monkeypatch):
     assert wait_until(lambda: reads)
     before = len(reads)
     world.services.settings.set({"logic.context": {"count": 3}}, now=True)
-    QTest.qWait(80)
+    QTest.qWait(80)                                      # window: a write the level doesn't read reads nothing
     assert len(reads) == before
     world.services.settings.set({"logic.selection.band": "rare"}, now=True)
     assert wait_until(lambda: len(reads) == before + 1)
@@ -1924,7 +1990,7 @@ def test_closing_while_generate_writes_your_list_keeps_the_window_until_it_ends(
     world.win.close()
     assert world.win.isVisible()
     assert world.win.bar_line.full() == strings.QUIT_FINISHING_LIST
-    QTest.qWait(60)
+    QTest.qWait(60)                                      # window: the close may not cancel the writing run
     assert not run.job.cancelled and run.job.state == "running"
     run.feed(_line({"type": "result", "contract": 1, "ok": True, "ran": True}))
     run.ended(0)
@@ -1950,7 +2016,7 @@ def test_while_the_window_waits_at_quit_generate_and_the_update_sheet_are_off(wo
     assert not world.d.sheet.buttons["start"].isEnabled() and not world.d.sheet.buttons["skip"].isEnabled()
     assert not any(b.isEnabled() for b in card_starts)
     world.controller.push(state=G.STALE)                             # a new state never turns it back on
-    QTest.qWait(30)
+    QTest.qWait(30)                                      # window: the new state is delivered by now
     assert not world.d.generate.button.isEnabled()
     write.finish()
     assert wait_until(lambda: not world.win.isVisible())
@@ -2002,7 +2068,7 @@ def test_after_the_window_closed_a_duty_change_reaches_none_of_its_slots(world, 
                   G.State(G.STALE, None, None, None, None, None, None, 51)):
         for callback in list(world.controller.subscribers):
             callback(state)                                         # on this (the window's) thread, as at quit
-    QTest.qWait(80)
+    QTest.qWait(80)                                      # window: a look or a read would be asked by now
     assert reads == []
 
 

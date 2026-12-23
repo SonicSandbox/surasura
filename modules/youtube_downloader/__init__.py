@@ -5,8 +5,8 @@ Pulls clean .txt transcripts from YouTube into the active language's YouTube fol
 (one folder a channel; bilibili.tv's into Processed). Lazy-imported behind a settings toggle;
 the app runs normally if absent.
 
-This package owns its own settings (SETTINGS_DEFAULTS) and its launch entry points
-(open_downloader / open_preview), so the core app only needs thin, generic hooks —
+This package owns its own settings (SETTINGS_DEFAULTS) and its launch entry point
+(open_downloader), so the core app only needs thin, generic hooks —
 mirroring how the Immersion Architect module attaches.
 """
 
@@ -16,8 +16,17 @@ mirroring how the Immersion Architect module attaches.
 SETTINGS_DEFAULTS = {
     "enable_youtube_transcripts": True,   # shows the transcript downloader button — ON by default when
                                           # the module is bundled (users can turn it off in Settings)
-    "enable_youtube_preview": False,      # shows the "Preview against library" button + freq-map cache
+    # (`enable_youtube_preview` retired with the preview, PREVIEW-RETIRE 3.0.28: no default, so no window writes it
+    # back; a settings.json that still holds it is ignored — `analyzer.settings_signature` keeps it out of the run)
     "youtube_risk_acknowledged": False,   # one-time acknowledgment for the downloader
+    # (BILIBILI, 3.0.27) bilibili.com, signed in as the learner: a browser's name ("firefox") yt-dlp reads the sign-in
+    # from, or a cookies.txt file's place ("" = none chosen) — never a cookie or a password; and its own tick
+    "bilibili_cookies": "",
+    "bilibili_risk_acknowledged": False,
+    # (Michi-YT3, Sonic 2026-12-13: on by default) a YouTube video whose only captions are YouTube's automatic ones is
+    # heard by Anki Miner's speech model before it comes in — only with the risk tick and a speech model Anki Miner
+    # already has (for Japanese a large one); never downloads a model
+    "youtube_hear_auto": True,
 }
 
 
@@ -60,6 +69,24 @@ def risk_words():
     return qt_strings.RISK, qt_strings.RISK_TIP
 
 
+def links_asking(urls, settings):
+    """(BILIBILI s3) What setup's pasted links still ask before they are fetched — each link only its own site's:
+    "youtube" (a YouTube or bilibili.tv link: YouTube's tick, setup's own switch) and "bilibili.com" (a bilibili.com
+    link while bilibili's tick or a sign-in is missing: both set in the downloader's ⋯ › bilibili.com sign-in). -> a
+    set."""
+    import re
+    from modules.youtube_downloader import downloader
+    sites = set()
+    for url in urls:
+        link = downloader.link_in(url)
+        sites.add(downloader.site_of(link if re.match(r'^https?://', link, re.I) else f"https://{link}"))
+    asking = {"youtube"} if sites - {"bilibili.com"} else set()
+    access = downloader.bilibili_access(settings)
+    if "bilibili.com" in sites and not (access["acknowledged"] and access["cookies"]):
+        asking.add("bilibili.com")
+    return asking
+
+
 def fetch_first(shell, urls, language, said, ended):
     """(3.0, alpha 8) Setup's *YouTube*: each link's first video brought in, in the background (`qt_window.fetch_first`:
     `said(line)`, then `ended(created, problems)`, on the window's thread). -> the job."""
@@ -73,7 +100,44 @@ def fetch_links(shell, urls, language, said, ended):
     return qt_window.fetch_links(shell, urls, language, said, ended)
 
 
+def fetch_transcript(url, lang, folder, extract=None, ensure=None):
+    """(A worker; 鵜 Ukai's score, UKAI-SCORE §1.2 rung 3.) One YouTube video's caption text fetched into `folder` —
+    no video, no audio: yt-dlp made ready, then the downloader's own `extract` (paced and held by YouTube's bot check,
+    `app/youtube_hold.py`, like every YouTube run). The retired preview's `fetch_here`, re-homed (PREVIEW-RETIRE).
+    -> (the .txt paths, sorted; why there are none or None): why is "no-ytdlp", "held" (YouTube's hold is set: its
+    words are `youtube_hold.words`) or "no-captions"."""
+    import glob
+    import os
+    from modules.youtube_downloader import downloader as core
+    from modules.youtube_downloader import ytdlp_manager
+    extract = extract or core.extract
+    ensure = ensure or ytdlp_manager.ensure_available
+    quiet = lambda *_a: None                                    # noqa: E731  (the score says nothing in the bar)
+    if not ensure(quiet):
+        return [], "no-ytdlp"
+    processed = os.path.join(folder, "Processed")
+    os.makedirs(processed, exist_ok=True)
+    extract([url], processed, lang=core.LANG_BY_CODE.get(lang, core.DEFAULT_LANG), channel_first=True, log=quiet)
+    txts = sorted(glob.glob(os.path.join(folder, "**", "*.txt"), recursive=True))
+    if txts:
+        return txts, None
+    from app import youtube_hold
+    return [], "held" if youtube_hold.held(site=youtube_hold.YOUTUBE) else "no-captions"
+
+
 from modules.youtube_downloader.qt_strings import STOPPED  # noqa: E402  (3.0, alpha 8: a run's stop line, words only)
+
+
+def hear_waiting(shell, language):
+    """(Michi-YT3) The videos waiting to be heard, heard in the background (`qt_window.hear_waiting`). -> the job."""
+    from modules.youtube_downloader import qt_window
+    return qt_window.hear_waiting(shell, language)
+
+
+def hearing_waiting(language):
+    """(Michi-YT3, a worker at the window's start) Leftovers swept; are videos waiting to be heard?"""
+    from modules.youtube_downloader import qt_window
+    return qt_window.hearing_waiting(language)
 
 
 def playlist_link(url):
@@ -99,53 +163,3 @@ def bring_in_rest(shell, language, playlists=()):
 def _qt_host(host):
     """The 3.0 main window (it carries the window's services and its bridge), not a Tk host (which has a `root`)."""
     return not hasattr(host, "root") and hasattr(host, "services") and hasattr(host, "bridge")
-
-
-def open_preview(app):
-    """Open the 'preview against library' flow, running a full analysis first if there's no cache.
-
-    On 3.0 `app` may be the main window (Qt): the window is `qt_preview`'s, imported only here; it opens at once and
-    asks for a Generate itself when there is no list for its language yet."""
-    if _qt_host(app):
-        from modules.youtube_downloader import qt_preview
-        return qt_preview.open(app)
-    from tkinter import messagebox
-    try:
-        from modules.youtube_downloader import preview as yt_preview
-    except Exception as e:
-        messagebox.showerror("Error", f"Could not load the Preview module:\n{e}")
-        return
-    if yt_preview.has_library_cache():
-        _launch_preview_dialog(app)
-        return
-    # No cache yet: run a full analysis first, then open the preview when it's ready.
-    messagebox.showinfo("Preparing preview",
-                        "No analysis cache yet — running a full analysis first.\n"
-                        "The preview will open automatically when it's ready.")
-    app.run_analyzer()
-    _poll_preview_cache(app)
-
-
-def _poll_preview_cache(app, tries=0):
-    try:
-        from modules.youtube_downloader import preview as yt_preview
-    except Exception:
-        return
-    if yt_preview.has_library_cache():
-        _launch_preview_dialog(app)
-    elif tries < 600:  # poll up to ~10 minutes while the analysis runs
-        app.root.after(1000, lambda: _poll_preview_cache(app, tries + 1))
-
-
-def _launch_preview_dialog(app):
-    from tkinter import messagebox
-    try:
-        from modules.youtube_downloader.preview_gui import PreviewGui
-        win = getattr(app, "preview_window", None)
-        if win is None or not win.winfo_exists():
-            app.preview_window = PreviewGui(app.root, app=app)
-        else:
-            win.lift()
-    except Exception as e:
-        print(f"Error launching Preview: {e}")
-        messagebox.showerror("Error", f"Could not launch Preview:\n{e}")

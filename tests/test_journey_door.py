@@ -111,7 +111,12 @@ def _ms(ns):
 def test_every_route_name_of_the_spec_is_in_the_registry_and_nothing_else():
     # SPEC §3.3: the names are frozen; the page and every lane build against them
     assert set(journey_door.ROUTES) == {"words/mark", "words/undo", "episode/prestudied", "episode/undo", "line/flag",
-                                        "settings/set", "swap/queue", "card/make", "clip/cut", "word/audio"}
+                                        "settings/set", "swap/queue", "card/make", "clip/cut", "word/audio",
+                                        "episode/seen",       # PRESTUDY-NEW (3.0.27): a name added, none changed
+                                        "episode/cards",      # PRESTUDY-SHOW: what became of its cards
+                                        "find/words", "find/lines",   # J-FIND: the search beyond the page
+                                        "line/choose",        # ASK-MOVE-2 (3.0.29): a sentence chosen for a word's card
+                                        "study/cards"}        # UKAI-SCORE (3.0.29): ▶ Study this now's 🃏
     assert set(journey_door.routes(_app())) == set(journey_door.ROUTES) | {"hello", "state"}
 
 

@@ -46,7 +46,7 @@ SHAPES = ("row", "tile", "stack", "stand", "art")
 #   opened row's standing cover (each the picture filling its box, centred, its corners rounded) · art: a Current row's
 #   wide strip (from `art-focus` down, its fade to nothing baked in, as `rows.art`)
 _RADIUS = {"row": "cover-row", "tile": "cover-tile", "stack": "cover-stack", "stand": "cover-tile"}
-SHOWN = ("file", "user", "anilist", "tmdb", "youtube")      # the record's sources that name a picture
+SHOWN = ("file", "user", "anilist", "tmdb", "youtube", "bilibili")      # the record's sources that name a picture
 
 _held = OrderedDict()           # key -> (QPixmap, path, stat)
 _bytes = [0]
@@ -139,10 +139,11 @@ def _key(ref, shape, w, h, dpr):
     return (work, source, rel, path, shape, int(w), int(h), round(float(dpr), 3))
 
 
-def decoded(ref, w, h, dpr, shape="row", on_ready=None):
+def decoded(ref, w, h, dpr, shape="row", on_ready=None, online=True):
     """The title's own picture at (w × h, dpr) in `shape`, or None — the generated cover is the caller's meanwhile
-    (the decode is asked for; `on_ready()` runs once on the GUI thread when it lands). GUI thread."""
-    if ref is not None and _online["fetcher"] is not None:      # --- W3.2 L3: a title first painted is asked online
+    (the decode is asked for; `on_ready()` runs once on the GUI thread when it lands). `online` False: never asked
+    online (the Stats tab's covers: what is on disk only). GUI thread."""
+    if online and ref is not None and _online["fetcher"] is not None:   # --- W3.2 L3: a title first painted is asked online
         ask((ref,))
     if not showable(ref) or w <= 0 or h <= 0:
         return None
@@ -194,7 +195,8 @@ def _landed(key, out):
         return                                  # let go meanwhile (`clear`: another library)
     if out is None:
         _broken.add(key)
-        if key[1] in ("anilist", "youtube") and str(key[3] or "").startswith("cache:") and _online["fetcher"]:
+        if (key[1] in ("anilist", "youtube", "bilibili") and str(key[3] or "").startswith("cache:")
+                and _online["fetcher"]):
             ask((key[:4] + (False,),), gone=True)   # --- W3.2 L3 S3 / S4: its downloaded file went: asked again
     else:
         image, path, stat = out
@@ -674,7 +676,8 @@ def _askable(ref, gone=False):
     """What the cover record alone says: no cover, an unlocked generated one, or an online one whose file went (no
     path; or `gone`: the decoder found its cache file missing — the fetcher checks again on its worker)."""
     _w, source, _rel, path, locked = tuple(ref)[:5]
-    return not locked and (source in (None, "generated") or (source in ("anilist", "youtube") and (not path or gone)))
+    return not locked and (source in (None, "generated") or (source in ("anilist", "youtube", "bilibili")
+                                                           and (not path or gone)))
 
 
 def ask(refs, gone=False):

@@ -11,7 +11,9 @@ and gives each phrase the library meets as often as the list's cut-off asks a ro
 A phrase is found by its words' lemmas, so any form of it counts: 気がついた, 気が付いて and 気がつく are all 気が付く,
 and 目を輝かせて is 目を輝かせる. But a phrase that ends in a form of its own — もしかしたら's たら, そういうことなら's
 なら, never the dictionary form た or だ; ごめんなさい's なさい, ざまあみろ's みろ, 何にせよ's せよ, だけでなく's なく — is
-that form only: そういうことだ, 何にする and だけじゃない are other expressions (`fixed_form`). A phrase JMdict classes only as a pre-noun adjectival (ああいう, こういう, ひどすぎる — adj-pn) stands
+that form only: そういうことだ, 何にする and だけじゃない are other expressions (`fixed_form`). So is one whose spelling
+writes a word before its last as 無い's classical 〜き — 亡き父, 亡き者, 完膚なきまで — and with 亡 where it writes 亡き:
+僕じゃない父 and 穢れ無き者 'without' are no 亡き父 or 亡き者 'the dead' (`classical_naki`). A phrase JMdict classes only as a pre-noun adjectival (ああいう, こういう, ひどすぎる — adj-pn) stands
 only before a word of its own (ああいう人, ああいうの), never inflected: ああ言って is the words 'say so'
 (`before_a_noun`) — and one JMdict says is usually written in kana (そういった, どういう) only as written in kana:
 with the verb's kanji, そう言ったのは is 'that he said so'. At each place in a sentence the longest phrase wins and the
@@ -69,8 +71,16 @@ TE_AUXILIARIES = frozenset(("居る", "有る", "仕舞う", "置く"))
 # words again (a known sentence's phrases are known: analyzer.load_known_words, Store._known_key). 6: a phrase ending
 # in a form of its own is that form whatever its last word (`fixed_form`: ごめんなさい, 何にせよ, だけでなく), and
 # `spellings` writes such a match as it is and keeps the voicing the text gives its last word (いつもどおり). 7: a match
-# is also a use of each shorter phrase inside it (`_inside`: 身に余る光栄 of 身に余る), listed after it.
-MATCHER_VERSION = 7
+# is also a use of each shorter phrase inside it (`_inside`: 身に余る光栄 of 身に余る), listed after it. 8: a phrase whose
+# spelling ends in its last grammar word's dictionary form (鴨が葱を背負って来る: 来る) also ends as the text's kana
+# spelling of that form (しょってくる: `ends_as`), and a grammar expression inside a longer phrase never starts inside
+# another phrase found there (それはそうとして holds それはそうと, never として 'as': `_inside`). 9: a phrase whose
+# spelling writes an inner 無い as 〜き is 〜き in the text, with 亡 where the spelling has it (`classical_naki`: 僕じゃない父
+# and 穢れ無き者 are no 亡き父 / 亡き者). 10: `spellings` names a match whose last word is a potential or ra-nuki form
+# by that word's own dictionary form (顔を出せなかった is 顔を出す, not 顔を出せる: `_own_base`). 11: a phrase ending in a
+# form of its own is no match where its verb's potential is said in the potential's dictionary form (`as_potential`:
+# 安らかに眠れるの？ is no 安らかに眠れ, あっち行けるかな no あっち行け; 眠れない still is).
+MATCHER_VERSION = 11
 
 # Phrase.prenoun: a pre-noun adjectival JMdict says is usually written in kana (its "uk" on every sense).
 KANA_ONLY = 2
@@ -84,6 +94,7 @@ _HIRAGANA = {code: code - 0x60 for code in range(0x30A1, 0x30F7)}      # katakan
 _KANJI = re.compile(f"[{HAN}]")             # Unicode's Han (app/unicode_ranges.py)
 _KANA = re.compile("[ぁ-ゖァ-ヶ]")             # a kana letter: what an ending is spelled in
 _O_ROW = frozenset("おこごそぞとどのほぼぽもよろをょオコゴソゾトドノホボポモヨロヲョ")   # before う: a long vowel (そう)
+_NAKI = re.compile("[亡無な]き(?![ゃゅょ])")   # 無い's classical form as a spelling writes it, never なきゃ (`classical_naki`)
 
 
 def before_a_noun(phrase, tokens, start, end, text):
@@ -117,8 +128,9 @@ def fixed_form(phrase):
     another kana than the lemma's reading does — an imperative or a stem of its own (ごめんなさい: なさる as なさい,
     ざまあみろ, 何にせよ: する as せよ, 何でもあり), a continuative (だけでなく: ない as なく) — and each match then says
     whether that is a form of the word it ends in (`own_form`: 手間が省ける is the potential 省ける's dictionary form,
-    not 省く's). One ending in the dictionary form (目を輝かせる, 気に食わない, あっという間に, いい感じ — a noun) is the
-    phrase in any form, as a real word's are."""
+    not 省く's) and is no potential said in its own dictionary form (`as_potential`: 眠れる, not 安らかに眠れ). One
+    ending in the dictionary form (目を輝かせる, 気に食わない, あっという間に, いい感じ — a noun) is the phrase in any
+    form, as a real word's are."""
     last = phrase.readings[-1].translate(_HIRAGANA)
     if phrase.roles[-1] == GRAMMAR:
         return not phrase.display.endswith(last)
@@ -145,15 +157,53 @@ def own_form(phrase, base):
     return True
 
 
+def as_potential(phrase, last):
+    """Is a match's last word `last` (a token) its verb's potential or ra-nuki form said in that form's own dictionary
+    form (眠れる 'can sleep', 行ける 'can go')? Then it is no use of a phrase ending in a form of its own (`fixed_form`):
+    a godan verb's potential is its imperative + る (眠れ|る), which `own_form` would read as the phrase's word written
+    longer (万全を期す / 期する) — 安らかに眠れ 'rest in peace' and あっち行け 'go away' are never 'can sleep', 'can go'.
+    The potential's other forms (眠れない, 眠れます: the text writes 眠れ) still are, named as written. A potential is
+    told from a verb of its own and from a phrase spelled in the potential (手間が省ける) as `_own_base` tells it."""
+    return last[2] == last[3] and _own_base(last, phrase.display) != last[3]
+
+
 def ends_as(phrase, surface):
     """Does a match whose last word the text spells `surface` end as `phrase`'s own form does (`own_form`)? Grammar:
-    its spelling ends in `surface` (そういうことなら, never そういうことだ). Any other word: `surface` ends in the kana
-    the spelling ends in, katakana read as hiragana — the form is the ending, the kanji or kana before it the writer's
-    (あっち行け and あっちいけ; ちょい待ち, never ちょい待って)."""
+    its spelling ends in `surface` (そういうことなら, never そういうことだ) — or, where the spelling ends in that word's
+    dictionary form written in kanji (鴨が葱を背負って来る: 来る after て), `surface` is that form in kana (しょってくる;
+    never しょってきた). Any other word: `surface` ends in the kana the spelling ends in, katakana read as hiragana —
+    the form is the ending, the kanji or kana before it the writer's (あっち行け and あっちいけ; ちょい待ち, never ちょい待って)."""
     display = phrase.display
     if display.endswith(surface):
         return True
-    return phrase.roles[-1] != GRAMMAR and surface[-1:].translate(_HIRAGANA) == display[-1:].translate(_HIRAGANA)
+    if phrase.roles[-1] == GRAMMAR:
+        return (display.endswith(phrase.key[-1])
+                and surface.translate(_HIRAGANA) == phrase.readings[-1].translate(_HIRAGANA))
+    return surface[-1:].translate(_HIRAGANA) == display[-1:].translate(_HIRAGANA)
+
+
+def classical_naki(phrase):
+    """(place, 亡) — where `phrase` holds a word before its last that its spelling writes as 無い's classical 〜き (亡き,
+    なき, 無き: 亡き父, 亡き者, 完膚なきまで, 事なきを得る), and whether that spelling has 亡; None for any other phrase.
+    The tagger gives 亡き and the modern ない / なく one lemma, 無い, and the own-form check (`own_form`) reads only a
+    phrase's last word — so 亡き父 'my late father' was found in 僕じゃない父 'a father who isn't me' (decision
+    PHRASE-INNER-FORM). Decided once a phrase, with the trie (`_search`)."""
+    key = phrase.key
+    written = _NAKI.search(phrase.display) if "無い" in key[:-1] else None
+    if written is None:
+        return None
+    return key.index("無い"), written.group().startswith("亡")
+
+
+def as_naki(naki, surface):
+    """Does the text's word at a phrase's classical 無い (`classical_naki`'s `naki`), spelled `surface`, end in き as
+    that form does — katakana read as hiragana, never judged where it ends in anything but kana (a kanji: 無) — and
+    hold 亡 where the phrase's spelling does? ない, なく and なきゃ are other forms; 穢れ無き者 and 剣なき者 are
+    'without', never 亡き者 'the dead' (the price, accepted: a 亡き phrase written in kana — 我々なき後 — is lost with
+    them)."""
+    if naki[1] and "亡" not in surface:
+        return False
+    return not _KANA.match(surface[-1:]) or surface[-1:].translate(_HIRAGANA) == "き"
 
 
 class PhraseSet:
@@ -166,7 +216,7 @@ class PhraseSet:
         self.entries = []
         self._by_word = {}
         # made on the first search (Generate mostly reads the store's matches)
-        self._trie = self.firsts = self._fixed = self._nests = None
+        self._trie = self.firsts = self._fixed = self._nakis = self._nests = None
         same = {}                           # one string per lemma, reading and roles, however many phrases hold it
         for entry in entries:
             if not isinstance(entry, Phrase):
@@ -181,7 +231,7 @@ class PhraseSet:
 
     def _search(self):
         """The trie `find` walks — each phrase's lemmas, one level a word — the lemmas a phrase starts with, and
-        whether each phrase has a form of its own (`fixed_form`)."""
+        whether each phrase has a form of its own (`fixed_form`, and an inner one: `classical_naki`)."""
         if self._trie is None:
             trie = {}
             for index, entry in enumerate(self.entries):
@@ -190,18 +240,22 @@ class PhraseSet:
                     node = node.setdefault(lemma, {})
                 node[_END] = index
             self._fixed = [fixed_form(entry) for entry in self.entries]
+            self._nakis = [classical_naki(entry) for entry in self.entries]     # 17 of the 13,782 hold one
             # The shorter phrases inside each one (`_inside`), as the dictionary writes them: another phrase's words
             # in a row in its words, said in it too — the shorter one's reading, its last kana aside (a form of its
             # own there), in the longer one's (身に余る in 身に余る光栄, 痛い目に遭う in 痛い目に遭わせる; never どやる
             # 'look smug' in どうやって: the tagger reads どやる as どう + やる). None in a grammar expression (`_inside`).
-            # 582 of the 13,216 hold one.
+            # 728 of the 13,782 hold one.
             by_key = {entry.key: index for index, entry in enumerate(self.entries)}    # as the trie: the last wins
-            entries, none = self.entries, frozenset()      # one empty set for the 12,634 that hold none
+            entries, none = self.entries, frozenset()      # one empty set for the 13,054 that hold none
             self._nests = [none if entry.grammar else frozenset(
                 inner for a in range(len(entry.key)) for b in range(a + 1, len(entry.key) + (a > 0))
                 for inner in (by_key.get(entry.key[a:b]),)
                 if inner is not None and entries[inner].reading[:-1] in entry.reading) or none for entry in entries]
-            self._trie, self.firsts = trie, frozenset(trie)
+            # the trie last: `find` takes a built trie as the sign that the rest is built too (a second thread
+            # searching meanwhile — one set a process, `load` — met `firsts` still None when it came first)
+            self.firsts = frozenset(trie)
+            self._trie = trie
         return self._trie
 
     def __len__(self):
@@ -218,7 +272,9 @@ class PhraseSet:
     def find(self, tokens, text, places=None):
         """[(start, end, index)] — the phrases in one sentence: `tokens` are the analyzer's (lemma, reading, surface,
         orth), `text` the sentence they were read from. Longest first at each place, then on after it; a match that
-        ends in another form than the phrase's own (`fixed_form`), a pre-noun adjectival standing before no noun or
+        ends in another form than the phrase's own (`fixed_form`) or in its verb's potential said in that form's own
+        dictionary form (`as_potential`: 眠れる is no 安らかに眠れ) or writes its classical 無い in another
+        (`classical_naki`: 僕じゃない父 is no 亡き父), a pre-noun adjectival standing before no noun or
         written with a kanji where it is usually written in kana (`before_a_noun`), or a match whose surfaces are
         not one run of `text` (it stood across a mark the tokenizer dropped), is none, and the next shorter phrase at
         that place is tried. Most sentences hold no phrase's first word and are passed over in C.
@@ -271,12 +327,15 @@ class PhraseSet:
             if node is None:
                 break
             j += 1
-        fixed, entries = self._fixed, self.entries
+        fixed, nakis, entries = self._fixed, self._nakis, self.entries
         for end, index in reversed(ends):
             entry = entries[index]
-            last = tokens[end - 1]
-            if fixed[index] and own_form(entry, last[3]) and not ends_as(entry, last[2]):
-                continue                # そういうことだ is not そういうことなら, だけじゃない not だけでなく
+            last, naki = tokens[end - 1], nakis[index]
+            if (fixed[index] and (own_form(entry, last[3]) and not ends_as(entry, last[2])
+                                  or as_potential(entry, last))
+                    or naki and not as_naki(naki, tokens[i + naki[0]][2])):
+                continue                # そういうことだ is not そういうことなら, だけじゃない not だけでなく, じゃない父 not 亡き父,
+                                        # 眠れる 'can sleep' not 安らかに眠れ
             if (entry.prenoun or entry.grammar == AS_WRITTEN) and not before_a_noun(entry, tokens, i, end, text):
                 continue                # ああ言って is not ああいう, と言った not という
             if entry.grammar and end < n and lemmas[end] in TE_AUXILIARIES and entry.key[-1] == "て":
@@ -293,13 +352,20 @@ class PhraseSet:
         one inside an inner phrase found already (that one's own, in turn) — and those inside each of them: a use of
         the longer phrase is a use of each (身に余る光栄 of 身に余る, 痛い目に遭わせる of 痛い目に遭う, 痛い目 and 目に遭う,
         場合による of による). Two inside one may overlap (どうもありがとうございます: どうもありがとう and
-        ありがとうございます). A grammar expression gives none (`Phrase.grammar`: every word in it is the expression's
-        there — として is never a use of とする)."""
-        trie, nests, n = self._trie, self._nests, len(lemmas)
+        ありがとうございます) — but never a grammar expression starting inside another found there: its first word is
+        that phrase's (それはそうとして holds それはそうと, whose と is no として 'as'). A grammar expression gives none
+        (`Phrase.grammar`: every word in it is the expression's there — として is never a use of とする)."""
+        trie, nests, n, entries = self._trie, self._nests, len(lemmas), self.entries
         among, reach = nests[index], start          # reach: where the inner phrases found so far end
+        free = None                                 # `among` without its grammar expressions, made when first asked
         for p in range(start, end):
             node = trie.get(lemmas[p])
-            hit = None if node is None else self._longest(node, tokens, lemmas, p, end, text, n, among)
+            if node is not None and p < reach:
+                if free is None:
+                    free = frozenset(inner for inner in among if not entries[inner].grammar)
+                hit = self._longest(node, tokens, lemmas, p, end, text, n, free) if free else None
+            else:
+                hit = None if node is None else self._longest(node, tokens, lemmas, p, end, text, n, among)
             if hit is None or hit[0] <= reach:
                 continue                # none here, or inside one found already (its own walk)
             inner_end, inner = hit
@@ -342,9 +408,44 @@ def spellings(tokens, start, end, phrase):
     last = tokens[end - 1]
     head = "".join([token[2] for token in tokens[start:end - 1]])
     written = head + last[2]
-    if phrase.display.endswith(last[2]) or (fixed_form(phrase) and own_form(phrase, last[3])):
+    if _as_written(phrase, last):
         return written, written
-    return head + _voiced_as(last[3], last[2]), written
+    return head + _voiced_as(_own_base(last, phrase.display), last[2]), written
+
+
+def _as_written(phrase, last):
+    """Is a match ending in `last` named as written (`spellings`)?"""
+    return phrase.display.endswith(last[2]) or (fixed_form(phrase) and own_form(phrase, last[3]))
+
+
+def named_before(tokens, start, end, phrase):
+    """The name `spellings` gave this match before a potential form was named by its own verb (MATCHER_VERSION 10:
+    顔を出せる for 顔を出せなかった) — a card made then is still that phrase's — or None where the name is unchanged."""
+    last = tokens[end - 1]
+    if _as_written(phrase, last) or _own_base(last, phrase.display) == last[3]:
+        return None
+    return "".join([token[2] for token in tokens[start:end - 1]]) + _voiced_as(last[3], last[2])
+
+
+# A potential or ra-nuki form ends in an e-row kana + る (出せる, 張れる, 見れる); the u-row kana its own verb ends in.
+_E_TO_U = dict(zip("えけげせぜてでねべぺめれ", "うくぐすずつづぬぶぷむる"))
+
+
+def _own_base(token, display):
+    """The dictionary form `token` (lemma, reading, surface, dictionary form as written) names its phrase by: UniDic's
+    for that occurrence, but a potential or ra-nuki form's is another word's (出せる for 出せない, 見れる for 見れない)
+    — then its lemma's, as the text writes the stem (出す, 見る; だす in kana), the way a single word's card goes by its
+    lemma (`pick._by_lemma`: 行ける → 行く). Told apart from a verb of its own ending so (付ける, 割れる, いれる) by the
+    lemma's reading, which ends in the u-row kana and not in the form's own ending (ダス, not 出せる's せる). A phrase
+    the dictionary spells in that form itself keeps it (`display`: 手間が省ける, whose 省けた is 省く's potential)."""
+    base = token[3]
+    u = _E_TO_U.get(base[-2:-1]) if len(base) >= 2 and base[-1] == "る" else None
+    if u is None or token[0] == base or display.endswith(base[-2:]):
+        return base
+    reading = "".join(chr(ord(ch) - 0x60) if "ァ" <= ch <= "ヶ" else ch for ch in token[1] or "")
+    if not reading.endswith(u) or reading.endswith(base[-2:]):
+        return base
+    return base[:-2] + u
 
 
 def _voiced_as(base, surface):

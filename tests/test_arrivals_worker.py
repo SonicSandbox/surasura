@@ -463,6 +463,59 @@ sys.stdout.buffer.flush()
 """
 
 
+@pytest.mark.parametrize("case", list(SHOWS))
+def test_a_press_while_an_estimate_waits_its_turn_is_sent_at_once_not_at_the_next_look(library, case, monkeypatch):
+    """UKAI-FAST (measured: a press beside Connect's mining waited ~1 s): an automatic estimate waiting its turn naps
+    between the scheduler's looks (`gentle.STEP_LOOK_S`); a press asked meanwhile wakes it — sent and answered at
+    once, while the automatic one still waits. The real worker on a gentle PC with Connect's job live."""
+    from app.services import gentle, jobs
+    from app.services.arrivals import ArrivalsWorker
+    lib = library[case]
+    _client_env(monkeypatch, lib["root"])
+    monkeypatch.setattr(gentle, "STEP_LOOK_S", 5.0)     # (a look far apart: a press waiting for it shows)
+    monkeypatch.setattr(gentle, "SETTLE_S", 0.0)
+    registry = jobs.JobRegistry()
+    g = gentle.Gentle(registry, machine=lambda: (True, "8 logical CPUs"), load=type("Q", (), {"sample": lambda s: 0.0})(),
+                      log=lambda line: None).attach(watch=False)
+    g.ready()
+    client = ArrivalsWorker(registry, _language(case), args=_args(case))
+    got = queue.Queue()
+    try:
+        client.estimate(lib["paths"]["recap"], callback=got.put, pressed=True)      # the worker warm
+        assert "error" not in got.get(timeout=300)
+        mine = registry.record(jobs.CONNECT_KIND, "Connect: making cards")
+        held = queue.Queue()
+        client.estimate(lib["paths"]["late"], callback=held.put)                    # automatic: waits its turn
+        time.sleep(0.5)
+        assert held.empty()
+        began = time.monotonic()
+        client.estimate(lib["paths"]["late2"], callback=got.put, pressed=True)
+        answer = got.get(timeout=60)
+        took = time.monotonic() - began
+        assert "error" not in answer and answer["path"] == lib["paths"]["late2"]
+        assert took < 1.0, f"the press waited {took:.2f} s for the scheduler's next look"
+        assert mine.state == jobs.RUNNING
+        # (the held one went with it: the kind's way is open while a press waits — Haya-LD's rule, as before the wake)
+        assert "error" not in held.get(timeout=30)
+        # one asked after it waits its turn and naps between looks (a nap left awake by the press spins a core) …
+        looks, real_hold = [], gentle.hold
+        monkeypatch.setattr(gentle, "hold", lambda kind: looks.append(kind) or real_hold(kind))
+        held_after = queue.Queue()
+        client.estimate(lib["paths"]["late"], callback=held_after.put)
+        time.sleep(1.5)
+        assert held_after.empty() and 1 <= len(looks) <= 2, f"the held estimate looked {len(looks)} times in 1.5 s"
+        # … and its nap ends with its worker (stopped mid-nap: answered then, not at the next look 5 s on)
+        began = time.monotonic()
+        client.stop()
+        assert "error" in held_after.get(timeout=30)
+        assert time.monotonic() - began < 2.5, "the held estimate's nap outlived its worker"
+        mine.finish(ok=True)
+    finally:
+        g.close()
+        client.stop()
+        registry.quit(timeout=30)
+
+
 @pytest.mark.parametrize("mode", ["idle", "crash"])
 def test_a_request_the_ending_worker_never_answered(tmp_path, mode):
     """Taken by a worker that ended as it idled: sent once more to a new one, which answers. Held by one that crashed:
@@ -554,6 +607,633 @@ def test_a_worker_that_stops_answering_is_ended_and_its_requests_answered(monkey
     assert answer["id"] == 1 and "stopped answering" in answer["error"]
     assert _until(lambda: not client.running, 10)
     client.stop()
+
+
+# --- HIER-P1: the architecture review's blocker 2 — a press never lost, the gate told in order ---------------------- #
+
+_MUTE_ONCE = r"""
+import json, os, sys
+marker = sys.argv[1]
+first = not os.path.exists(marker)
+open(marker, "a").close()
+for line in sys.stdin.buffer:   # the first worker takes every request and answers none (stuck); the next answers each
+    if not first:
+        r = json.loads(line)
+        sys.stdout.buffer.write((json.dumps({"id": r["id"], "op": r["op"], "run": 2}) + "\n").encode())
+        sys.stdout.buffer.flush()
+"""
+
+_CRASH_ONCE = r"""
+import json, os, sys
+marker = sys.argv[1]
+line = sys.stdin.buffer.readline()
+if not os.path.exists(marker):
+    open(marker, "w").close()
+    sys.exit(3)                 # the first worker crashes on its first request; the next answers
+r = json.loads(line)
+sys.stdout.buffer.write((json.dumps({"id": r["id"], "op": r["op"], "run": 2}) + "\n").encode())
+sys.stdout.buffer.flush()
+"""
+
+
+def test_a_press_taken_from_the_queue_as_the_worker_is_found_stuck_is_sent_to_the_next_worker(tmp_path, monkeypatch):
+    """A request taken from the queue in the very look that found the worker stuck was in neither the queue nor the
+    sent set: the worker ended, what it was sent answered, and that one — a press — waited for ever, its press kept
+    on (every automatic estimate after it put back and taken again at once). It goes back in the queue: the next
+    worker answers it and the press ends."""
+    from app.services import arrivals as client_module, jobs
+    monkeypatch.setattr(client_module, "STUCK", 120.0)
+    registry = jobs.JobRegistry()
+    client = client_module.ArrivalsWorker(registry, "ja",
+                                          command=[sys.executable, "-c", _MUTE_ONCE, str(tmp_path / "first")])
+    looks, take = [], client._take
+
+    def turning(timeout):                # the second request taken: the first is found past STUCK as it is taken
+        rid = take(timeout)
+        if rid is not None:
+            looks.append(rid)
+        if rid == 2 and looks.count(2) == 1:
+            attempt = client._attempt
+            client_module.STUCK = 0.0    # (the watch's next look ends the worker, before this one is sent)
+            assert _until(attempt.done.is_set, 10)
+            client_module.STUCK = 120.0
+        return rid
+    client._take = turning
+    first, pressed = queue.Queue(), queue.Queue()
+    client.stats(callback=first.put)
+    try:
+        assert _until(lambda: client.running and 1 in looks, 30)
+        time.sleep(0.3)                                   # (the first one written)
+        client._ask({"op": "stats"}, pressed.put, pressed=True)
+        assert "stopped answering" in first.get(timeout=15)["error"]
+        assert pressed.get(timeout=15) == {"id": 2, "op": "stats", "run": 2}     # the next worker answered it
+        assert _until(lambda: not client._pressed, 5)
+    finally:
+        client.stop()
+
+
+@pytest.mark.parametrize("always", [False, True])
+def test_a_press_the_crashing_worker_held_is_asked_once_more_of_a_new_worker(tmp_path, always):
+    """A press's request held by a worker that crashed is sent once more to a new one (answered, not an error for a
+    worker's one-off crash); a second crash answers it with the error — once, never a loop of starts. (An automatic
+    one still gets the error at once: `test_a_request_the_ending_worker_never_answered`.)"""
+    from app.services import jobs
+    from app.services.arrivals import ArrivalsWorker
+    registry = jobs.JobRegistry()
+    marker = str(tmp_path / "first")
+    script, args = (_FAKE, [marker, "crash"]) if always else (_CRASH_ONCE, [marker])
+    client = ArrivalsWorker(registry, "ja", command=[sys.executable, "-c", script, *args])
+    got = queue.Queue()
+    client._ask({"op": "stats"}, got.put, pressed=True)
+    try:
+        answer = got.get(timeout=60)
+        if always:
+            assert answer["id"] == 1 and "exit code 3" in answer["error"]
+            assert [job.state for job in registry.snapshot()] == [jobs.FAILED, jobs.FAILED]
+        else:
+            assert answer == {"id": 1, "op": "stats", "run": 2}
+        assert _until(lambda: not client._pressed, 5)
+        time.sleep(0.5)
+        assert len(registry.snapshot()) == 2 and got.empty()     # (no third worker, one answer)
+    finally:
+        client.stop()
+
+
+def test_a_warm_asked_as_the_live_worker_ends_starts_no_worker():
+    """`keep_warm` saw a live worker, which ends before its `warm` is asked: the warm rides with no new worker (one is
+    never started for a stay alone — the review's R3)."""
+    from app.services import arrivals as client_module
+    started = []
+
+    class Registry:
+        def submit(self, *args, **kwargs):
+            started.append(args)
+            raise AssertionError("a worker started for a warm")
+    client = client_module.ArrivalsWorker(Registry(), "ja", command=[sys.executable, "-c", _MUTE])
+    client._proc = object()              # (live as `keep_warm` looked; ended before the warm is asked: no job)
+    assert client.keep_warm()
+    assert started == []
+    client._proc = None
+    client.stop()
+
+
+def test_a_last_answer_and_the_next_press_tell_the_gate_in_their_order(monkeypatch):
+    """A press's last answer turns the gate's way through off, and a press asked at that moment turns it on — each
+    told outside the client's lock, the off could land after the on (the gate kept the newest word), and the new
+    press waited behind the rest for nothing. Each word is numbered as the state it tells (s4, M6: told outside every
+    lock of the client): the newest word is on, whatever order they land in (the real gate keeps it: below)."""
+    from app.services import arrivals as client_module, gentle, jobs
+    told, inside, go = [], threading.Event(), threading.Event()
+
+    def press(kind, on, owner=None, word=None):
+        if not on and not inside.is_set():
+            inside.set()
+            go.wait(2)                   # (the last answer's off, between the client's lock and the gate)
+        told.append((word, on))
+    monkeypatch.setattr(gentle, "press", press)
+    client = client_module.ArrivalsWorker(jobs.JobRegistry(), "ja", command=[sys.executable, "-c", _MUTE])
+    ignore = lambda _answer: None        # noqa: E731
+    client._ask({"op": "stats"}, ignore, pressed=True, start=False)
+    off = threading.Thread(target=client._unpress, args=(1,))
+    off.start()
+    assert inside.wait(5)
+    on = threading.Thread(target=client._ask, args=({"op": "stats"}, ignore), kwargs={"pressed": True, "start": False})
+    on.start()
+    time.sleep(0.3)                      # (the next press asked meanwhile)
+    go.set()
+    off.join(5)
+    on.join(5)
+    try:
+        assert client._pressed == {2} and max(told)[1] is True, told
+    finally:
+        client.stop()
+
+
+# --- HIER-P1 s4: the request contract C0.5–C0.8 (the v3 review's B4; SPEC § 1.7) ----------------------------------- #
+
+_EOF_FIRST = r"""
+import json, os, sys
+starts, mode = sys.argv[1], sys.argv[2]
+with open(starts, "a", encoding="utf-8") as f:
+    f.write("start\n")
+with open(starts, encoding="utf-8") as f:
+    first = f.read().count("start") == 1
+if mode == "always" or first:
+    sys.exit(0)                 # ends before it reads anything: its input never taken
+for line in sys.stdin.buffer:
+    r = json.loads(line)
+    sys.stdout.buffer.write((json.dumps({"id": r["id"], "op": r["op"], "run": 2}) + "\n").encode())
+    sys.stdout.buffer.flush()
+"""
+_NO_PUMP = r"""
+import time
+time.sleep(60)                  # never reads its input: a long request fills the pipe and the write blocks
+"""
+_LONG_PATH = "吾輩は猫である。名前はまだ無い。" * 40000 + ".txt"      # (~2 MB as written: far past any pipe's buffer)
+
+
+def _kill_left(client):
+    """(A red run's leftover: the child a blocked write keeps alive is ended, so the test's end never hangs.)"""
+    proc = getattr(client, "_proc", None)
+    if proc is not None:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
+def _starts(path):
+    return path.read_text(encoding="utf-8").count("start") if path.exists() else 0
+
+
+@pytest.mark.parametrize("mode", ["once", "always"])
+def test_a_worker_that_ends_while_an_estimate_waits_its_turn_starts_again_only_with_that_turn(tmp_path, monkeypatch,
+                                                                                              mode):
+    """C0.5: a worker that ended while the writer held an estimate for its turn (a busy computer) had been sent
+    nothing — no retry charged — and the estimate still waiting started another at once, which ended the same way:
+    one start after another for as long as the turn stayed shut. No new worker starts until the turn comes; then one
+    that answers answers it (once), and two in a row that end before answering answer it with the error (always) —
+    three starts in all, never a fourth."""
+    from app.services import arrivals as client_module, gentle, jobs
+    turn_open = threading.Event()
+
+    def turn(kind, stopped, nap):
+        while not stopped() and not turn_open.is_set():
+            nap(0.05)
+    monkeypatch.setattr(gentle, "wait_turn", turn)
+    registry = jobs.JobRegistry()
+    starts = tmp_path / "starts.txt"
+    client = client_module.ArrivalsWorker(registry, "ja", command=[sys.executable, "-c", _EOF_FIRST, str(starts), mode])
+    got = queue.Queue()
+    try:
+        client.stats(callback=got.put)
+        assert _until(lambda: _starts(starts) == 1 and not client.running, 30)
+        time.sleep(1.5)
+        assert _starts(starts) == 1, f"{_starts(starts)} workers started while the turn was shut"
+        turn_open.set()
+        answer = got.get(timeout=60)
+        if mode == "once":
+            assert answer == {"id": 1, "op": "stats", "run": 2}
+        else:
+            assert answer["id"] == 1 and "ended before answering" in answer["error"]
+        time.sleep(1.0)
+        assert _starts(starts) == (2 if mode == "once" else 3) and got.empty() and not client._pending
+    finally:
+        turn_open.set()
+        client.stop()
+        registry.quit(timeout=30)
+
+
+def test_a_worker_that_ends_before_its_first_take_twice_answers_the_request_with_the_error(tmp_path):
+    """C0.5, the order forced: each worker ends before the writer takes its first request (the reader sees its end,
+    nothing sent, no retry charged). Two such attempts in a row answer the request with the error: two starts,
+    never a third."""
+    from app.services import jobs
+    from app.services.arrivals import ArrivalsWorker
+    registry = jobs.JobRegistry()
+    starts = tmp_path / "starts.txt"
+    client = ArrivalsWorker(registry, "ja", command=[sys.executable, "-c", _EOF_FIRST, str(starts), "always"])
+    take, firsts = client._take, set()
+
+    def after_its_end(timeout):          # each attempt's first take comes only once its worker has ended
+        attempt = client._attempt
+        if attempt is not None and attempt.number not in firsts:
+            firsts.add(attempt.number)
+            assert _until(attempt.done.is_set, 10)
+        return take(timeout)
+    client._take = after_its_end
+    got = queue.Queue()
+    try:
+        client.stats(callback=got.put)
+        answer = got.get(timeout=30)
+        assert answer["id"] == 1 and "ended before answering" in answer["error"]
+        time.sleep(1.0)
+        assert _starts(starts) == 2 and len(registry.snapshot()) == 2 and got.empty()
+    finally:
+        client.stop()
+        registry.quit(timeout=30)
+
+
+_ENDS_AT_RELOAD = r"""
+import json, sys
+with open(sys.argv[1], "a", encoding="utf-8") as f:
+    f.write("start\n")
+for line in sys.stdin.buffer:   # answers each request but a reload, at which it ends (exit 0) without answering
+    r = json.loads(line)
+    if r["op"] == "reload":
+        sys.exit(0)
+    sys.stdout.buffer.write((json.dumps({"id": r["id"], "op": r["op"]}) + "\n").encode())
+    sys.stdout.buffer.flush()
+"""
+
+
+def test_a_request_every_worker_ends_on_is_sent_once_more_though_the_worker_answered_others(tmp_path):
+    """C0.5's other bound: a worker that answered other requests made progress, so the run of attempts that answered
+    nothing never counts it — the request it ended on is still sent only once more, then answered with the error:
+    two starts, never a third."""
+    from app.services import jobs
+    from app.services.arrivals import ArrivalsWorker
+    registry = jobs.JobRegistry()
+    starts = tmp_path / "starts.txt"
+    client = ArrivalsWorker(registry, "ja", command=[sys.executable, "-c", _ENDS_AT_RELOAD, str(starts)])
+    got = queue.Queue()
+    try:
+        client.stats(callback=got.put)
+        assert got.get(timeout=30) == {"id": 1, "op": "stats"}
+        client.reload(callback=got.put)
+        answer = got.get(timeout=30)
+        assert answer["id"] == 2 and "ended before answering" in answer["error"]
+        time.sleep(1.0)
+        assert _starts(starts) == 2 and got.empty()
+    finally:
+        client.stop()
+        registry.quit(timeout=30)
+
+def test_a_request_that_cant_be_written_is_answered_and_the_worker_goes_on():
+    """C0.6: a request whose written form can't be made (its piece holds something that is no path) raised inside the
+    writer, after it was marked sent — the writer died, the worker's end was never settled, and every request after
+    it waited for ever. It is answered with why; the next request is written and answered by the same worker."""
+    from app.services import jobs
+    from app.services.arrivals import ArrivalsWorker
+    registry = jobs.JobRegistry()
+    client = ArrivalsWorker(registry, "ja", command=[sys.executable, "-c", _ECHO])
+    got = queue.Queue()
+    try:
+        bad = client.estimate("猫の事務所.txt", placed=1, piece=(object(),), callback=got.put)
+        good = client.stats(callback=got.put)
+        answers = {a["id"]: a for a in (got.get(timeout=30), got.get(timeout=30))}
+        assert "couldn't be asked" in answers[bad]["error"]
+        assert answers[good] == {"id": good, "op": "stats"}
+        assert len(registry.snapshot()) == 1 and client.running        # (the same worker)
+    finally:
+        client.stop()
+        registry.quit(timeout=30)
+
+
+def test_a_worker_that_stops_reading_is_found_stuck_though_the_write_to_it_is_blocked(monkeypatch):
+    """C0.7: the STUCK look lived on the writer, and a child that stopped reading its input blocks that writer inside
+    its write once the pipe is full — never found stuck, the press never answered. Its own watch finds it: the press
+    is answered with the error and the worker ended."""
+    from app.services import arrivals as client_module, jobs
+    monkeypatch.setattr(client_module, "STUCK", 1.0)
+    registry = jobs.JobRegistry()
+    client = client_module.ArrivalsWorker(registry, "ja", command=[sys.executable, "-c", _NO_PUMP])
+    got = queue.Queue()
+    try:
+        client.estimate(_LONG_PATH, callback=got.put, pressed=True)
+        answer = got.get(timeout=20)
+        assert answer["id"] == 1 and "stopped answering" in answer["error"]
+        assert _until(lambda: not client.running, 10) and not client._pressed
+    finally:
+        _kill_left(client)
+        client.stop()
+
+
+def test_stop_while_a_write_is_blocked_on_a_full_pipe_returns_at_once_and_ends_the_worker():
+    """C0.7: Stop closed the worker's input before it armed the kill — and a close waits for the write under way into
+    a full pipe: the window's Stop (its quit) hung for ever. The kill is armed first, the close runs apart: Stop
+    returns at once, the worker is ended after GRACE, the request answered."""
+    from app.services import arrivals as client_module, jobs
+    registry = jobs.JobRegistry()
+    client = client_module.ArrivalsWorker(registry, "ja", command=[sys.executable, "-c", _NO_PUMP])
+    got = queue.Queue()
+    try:
+        client.estimate(_LONG_PATH, callback=got.put)
+        assert _until(lambda: client.running, 30)
+        time.sleep(1.0)                                     # (the write under way, blocked on the full pipe)
+        stopping = threading.Thread(target=client.stop, daemon=True)
+        began = time.monotonic()
+        stopping.start()
+        stopping.join(1.0)
+        assert not stopping.is_alive(), "Stop waited on the blocked write"
+        assert "stopped" in got.get(timeout=client_module.GRACE + 10)["error"]
+        assert _until(lambda: not client.running, client_module.GRACE + 10)
+        assert time.monotonic() - began < client_module.GRACE + 10
+    finally:
+        _kill_left(client)
+
+
+def test_a_new_ask_while_a_failed_launch_is_settled_is_the_next_workers_and_answered_by_it(tmp_path):
+    """C0.8: a launch that failed cleared the client's job, then read what was waiting to fail it — a request asked
+    between the two (here: by a listener of the failed job's end) started the next worker and was failed with the
+    old one's error. Only what the failed launch held gets its error, once; the new ask is answered by the next."""
+    from app.services import jobs
+    from app.services.arrivals import ArrivalsWorker
+    registry = jobs.JobRegistry()
+    client = ArrivalsWorker(registry, "ja", command=[str(tmp_path / "no-such-program.exe")])
+    first, second, asked = queue.Queue(), queue.Queue(), []
+
+    def listener(snapshot):
+        if not asked and any(job.state == jobs.FAILED for job in snapshot):
+            asked.append(None)                              # (once: the ask's own job change calls this again)
+            client._command = [sys.executable, "-c", _ECHO]   # (the next start works)
+            asked[0] = client.stats(callback=second.put)
+    registry.subscribe(listener)
+    try:
+        client.stats(callback=first.put)
+        assert "couldn't start" in first.get(timeout=30)["error"]
+        assert second.get(timeout=30) == {"id": asked[0], "op": "stats"}
+        time.sleep(0.5)
+        assert first.empty() and second.empty()             # (each answered once)
+        assert [job.state for job in registry.snapshot()][:1] == [jobs.FAILED] and client.running
+    finally:
+        client.stop()
+        registry.quit(timeout=30)
+
+
+def test_an_error_in_the_writer_ends_its_worker_and_the_next_one_answers(monkeypatch):
+    """C0.6: anything unforeseen raised in the writer (here the turn's own wait) ends that worker and its end is still
+    settled — never a client holding a job that never finishes: the estimate it had taken goes to the next worker."""
+    from app.services import arrivals as client_module, gentle, jobs
+    raised, real_wait = [], gentle.wait_turn
+
+    def wait_turn(kind, stopped, sleep=None):
+        if not raised:
+            raised.append(kind)
+            raise RuntimeError("the scheduler went away")
+        return real_wait(kind, stopped, sleep)
+    monkeypatch.setattr(gentle, "wait_turn", wait_turn)
+    registry = jobs.JobRegistry()
+    client = client_module.ArrivalsWorker(registry, "ja", command=[sys.executable, "-c", _ECHO])
+    got = queue.Queue()
+    try:
+        client.stats(callback=got.put)
+        assert got.get(timeout=30) == {"id": 1, "op": "stats"}
+        assert raised and len(registry.snapshot()) == 2
+    finally:
+        client.stop()
+        registry.quit(timeout=30)
+
+# --- HIER-P1 s4: a press always settles (the v3 review's M7, its P1 part; the lead's scope ruling) ----------------- #
+
+def test_a_press_goes_before_held_estimates_without_moving_them_and_two_presses_keep_their_order(monkeypatch):
+    """M7: a press asked while an estimate waits its turn put that one back at the queue's end and took every other
+    waiting estimate through its turn and back before reaching the press (the queue rotated). The press is taken
+    first; the held one goes back to the front: one turn looked at, the rest untouched, their order kept."""
+    from app.services import arrivals as client_module, gentle, jobs
+    turn_open, entered = threading.Event(), []
+
+    def turn(kind, stopped, nap):                       # every automatic estimate waits until the turn opens
+        entered.append(kind)
+        while not stopped() and not turn_open.is_set():
+            nap(0.05)
+    monkeypatch.setattr(gentle, "wait_turn", turn)
+    registry = jobs.JobRegistry()
+    client = client_module.ArrivalsWorker(registry, "ja", command=[sys.executable, "-c", _ECHO])
+    got = queue.Queue()
+    try:
+        held = [client.stats(callback=got.put) for _ in range(3)]
+        assert _until(lambda: len(entered) == 1, 30)    # (the first held for its turn)
+        press = client._ask({"op": "stats"}, got.put, pressed=True)
+        assert got.get(timeout=30)["id"] == press
+        time.sleep(0.5)
+        assert len(entered) == 2, f"{len(entered)} turns looked at for one press"      # (the first, again)
+        presses = [client._ask({"op": "stats"}, got.put, pressed=True) for _ in range(2)]
+        assert [got.get(timeout=30)["id"] for _ in presses] == presses
+        time.sleep(0.3)
+        assert got.empty()                              # (the held ones still wait)
+        turn_open.set()
+        assert [got.get(timeout=30)["id"] for _ in held] == held
+    finally:
+        turn_open.set()
+        client.stop()
+        registry.quit(timeout=30)
+
+
+_SLOW_ECHO = r"""
+import json, sys, time
+for line in sys.stdin.buffer:   # answers each request a second after it came
+    r = json.loads(line)
+    time.sleep(1.0)
+    sys.stdout.buffer.write((json.dumps({"id": r["id"], "op": r["op"]}) + "\n").encode())
+    sys.stdout.buffer.flush()
+"""
+
+
+def test_an_estimate_waiting_its_turn_looks_again_at_each_answer_not_at_its_next_look(monkeypatch):
+    """M7: the turn's nap ended on a press or the worker's end only — an answer that came meanwhile (the estimate in
+    the worker done: its mark, which holds a gentle PC's other heavy work, can go) was seen at the next look, up to
+    `STEP_LOOK_S` later. Each answer ends the nap: the mark goes with the answer."""
+    from app.services import arrivals as client_module, gentle, jobs
+    monkeypatch.setattr(gentle, "STEP_LOOK_S", 5.0)
+    holds, marks = [], []
+
+    def hold(kind):                                     # the first estimate's turn open, every later one held
+        holds.append(kind)
+        return "busy" if len(holds) > 1 else None
+    monkeypatch.setattr(gentle, "hold", hold)
+    monkeypatch.setattr(gentle, "working", lambda kind, on: marks.append((on, time.monotonic())))
+    registry = jobs.JobRegistry()
+    client = client_module.ArrivalsWorker(registry, "ja", command=[sys.executable, "-c", _SLOW_ECHO])
+    first, second = queue.Queue(), queue.Queue()
+    try:
+        client.stats(callback=first.put)                # its turn open: sent, its mark on
+        assert _until(lambda: marks, 30)
+        client.stats(callback=second.put)               # held: a busy computer
+        assert _until(lambda: len(holds) >= 2, 10)
+        first.get(timeout=30)
+        answered_at = time.monotonic()
+        assert _until(lambda: any(not on for on, _ in marks), 10)
+        off = next(t for on, t in marks if not on)
+        assert off - answered_at < 1.0, f"the mark went {off - answered_at:.2f} s after the answer"
+        assert second.empty()
+    finally:
+        client.stop()
+        registry.quit(timeout=30)
+
+
+@pytest.mark.parametrize("first", ["press", "automatic"])
+def test_a_press_on_a_paused_worker_is_answered_at_once_and_starts_nothing(first):
+    """M7: the worker's job is automatic, so a circle paused at the bar holds it at the registry's gate — and a press
+    asked of it (Finished's *What if*, Ukai's figure) waited there with no answer. The press is answered at once with
+    the gate's reason and nothing starts; what was asked automatically waits for the resume, then is answered."""
+    from app.services import jobs
+    from app.services.arrivals import ArrivalsWorker
+    registry = jobs.JobRegistry()
+    paused = [True]
+    registry.gate(lambda kind: "paused" if paused[0] else None, automatic=True)
+    client = ArrivalsWorker(registry, "ja", command=[sys.executable, "-c", _ECHO])
+    auto, press = queue.Queue(), queue.Queue()
+    try:
+        if first == "automatic":
+            client.stats(callback=auto.put)
+        rid = client._ask({"op": "stats"}, press.put, pressed=True)
+        if first == "press":
+            client.stats(callback=auto.put)
+        answer = press.get(timeout=5)
+        assert answer["id"] == rid and "paused" in answer["error"]
+        time.sleep(0.3)
+        assert not client.running and [job.state for job in registry.snapshot()] == [jobs.WAITING]
+        assert not client._pressed and auto.empty()
+        paused[0] = False
+        registry.reschedule()
+        assert "error" not in auto.get(timeout=30)
+        assert press.empty()
+    finally:
+        client.stop()
+        registry.quit(timeout=30)
+
+
+def test_a_press_whose_worker_waits_for_another_job_of_its_kind_is_answered_by_it_not_at_once():
+    """M7's `_held` answers only a press a gate holds: a worker job waiting behind another of its kind (an old
+    client's, after a quick ja → zh → ja switch) starts once that one ends, and the press is answered by it."""
+    from app.services import jobs
+    from app.services.arrivals import ArrivalsWorker
+    registry = jobs.JobRegistry()
+    client = ArrivalsWorker(registry, "ja", command=[sys.executable, "-c", _ECHO])
+    got = queue.Queue()
+    try:
+        blocker = registry.submit("arrivals-ja", "Counting new arrivals", start=lambda job: None)  # (the old client's)
+        rid = client._ask({"op": "stats"}, got.put, pressed=True)
+        time.sleep(0.5)
+        assert got.empty() and not client.running       # (waits for the other job: never answered with its reason)
+        blocker.finish(ok=True)
+        assert got.get(timeout=30) == {"id": rid, "op": "stats"}
+    finally:
+        client.stop()
+        registry.quit(timeout=30)
+
+def test_an_answer_from_an_attempt_the_request_was_not_sent_to_is_dropped():
+    """M7: one id per request, sent again with a new attempt's number — an answer read by another attempt's reader is
+    never taken for it; the attempt it was sent to answers it."""
+    from app.services import arrivals as client_module, jobs
+    client = client_module.ArrivalsWorker(jobs.JobRegistry(), "ja")
+    got = []
+    client._pending[7] = [{"id": 7, "op": "stats"}, got.append, 1, 2]       # (sent again, to attempt 2)
+
+    class Ended:
+        def __init__(self):
+            self.stdout = [(json.dumps({"id": 7, "op": "stats"}) + "\n").encode()]
+
+        def wait(self):
+            return 0
+    client._read(client_module._Attempt(1, Ended()))
+    assert got == [] and 7 in client._pending
+    client._read(client_module._Attempt(2, Ended()))
+    assert got == [{"id": 7, "op": "stats"}] and 7 not in client._pending
+    client.stop()
+
+
+# --- HIER-P1 s4: the press gate by owner (the v3 review's M6) ------------------------------------------------------ #
+
+def _gentle(registry, slow=True):
+    from app.services import gentle
+    return gentle.Gentle(registry, machine=lambda: (slow, "2 logical CPUs"),
+                         load=type("Q", (), {"sample": lambda s: 0.0})(), log=lambda line: None).attach(watch=False)
+
+
+def test_a_press_inside_the_gates_own_publish_never_waits_on_itself():
+    """M6: the client held its own lock while it told the gate, and the gate's reschedule calls the registry's
+    listeners before it returns — a listener pressing the same client (a window answering a job's change with a
+    press) waited on that lock for ever. Nothing of the client is held while the gate is told."""
+    from app.services import jobs
+    from app.services.arrivals import ArrivalsWorker
+    registry = jobs.JobRegistry()
+    g = _gentle(registry)
+    client = ArrivalsWorker(registry, "ja", command=[sys.executable, "-c", _MUTE])
+    ignore, again = (lambda _answer: None), []
+
+    def listener(_snapshot):
+        if not again:                                   # (once: the press's own publish calls this again)
+            again.append(None)
+            again[0] = client._ask({"op": "stats"}, ignore, pressed=True, start=False)
+    registry.subscribe(listener)
+    try:
+        asking = threading.Thread(target=client._ask, args=({"op": "stats"}, ignore),
+                                  kwargs={"pressed": True, "start": False}, daemon=True)
+        asking.start()
+        asking.join(5)
+        assert not asking.is_alive(), "the press waited on its own publish"
+        assert again and client._pressed == {1, 2} and g.hold("arrivals-ja") is None
+    finally:
+        g.close()
+        if not asking.is_alive():
+            client.stop()
+
+
+def test_an_old_clients_late_off_never_clears_a_new_clients_press():
+    """M6: the gate kept one flag per kind, so a quick ja → zh → ja switch (an old Japanese client and a new one side
+    by side) let the old one's last answer, late, clear the new one's press: the new press held behind the rest. The
+    gate keeps each client's press: the kind is let through while any is on."""
+    from app.services import jobs
+    from app.services.arrivals import ArrivalsWorker
+    registry = jobs.JobRegistry()
+    g = _gentle(registry)                               # (not booted yet: every background kind waits)
+    clients = [ArrivalsWorker(registry, lang, command=[sys.executable, "-c", _MUTE]) for lang in ("ja", "zh", "ja")]
+    old_ja, zh, new_ja = clients
+    ignore = lambda _answer: None                       # noqa: E731
+    try:
+        assert g.hold("arrivals-ja") and g.hold("arrivals-zh")
+        for client in clients:
+            client._ask({"op": "stats"}, ignore, pressed=True, start=False)
+        old_ja._unpress(1)                              # (the old Japanese client's last answer, late)
+        assert g.hold("arrivals-ja") is None, "the old client's off cleared the new one's press"
+        new_ja._unpress(1)
+        assert g.hold("arrivals-ja") and g.hold("arrivals-zh") is None
+        zh._unpress(1)
+        assert g.hold("arrivals-zh")
+    finally:
+        g.close()
+        for client in clients:
+            client.stop()
+
+
+def test_the_gate_keeps_an_owners_newest_word_whatever_order_its_words_arrive_in():
+    """M6 on the real scheduler (the ordering test above stubs it): two words of one client that crossed on their way
+    — the newer on, then the older off — leave the press on; a newer off ends it."""
+    from app.services import jobs
+    registry = jobs.JobRegistry()
+    g = _gentle(registry)
+    owner = object()
+    try:
+        assert g.hold("arrivals-ja")
+        g.pressed("arrivals-ja", True, owner, 2)
+        g.pressed("arrivals-ja", False, owner, 1)       # (older: dropped)
+        assert g.hold("arrivals-ja") is None
+        g.pressed("arrivals-ja", False, owner, 3)
+        assert g.hold("arrivals-ja")
+    finally:
+        g.close()
 
 
 def test_stop_ends_a_worker_that_ignores_its_input_closing_and_answers_what_it_held():
@@ -1063,6 +1743,143 @@ def test_a_listener_that_raises_a_runtime_error_never_stops_the_reader():
         first = received.get(timeout=30)
         second = received.get(timeout=30)
         assert second["id"] != first["id"], "the reader still delivers the answer after a listener's RuntimeError"
+    finally:
+        client.stop()
+        registry.quit(timeout=30)
+
+
+# --- HIER-P1: warm while 鵜 Ukai is in use (`keep_warm`, a request's `"idle"`, the `warm` request) ----------------- #
+# A stand-in worker that answers each request with the request as it was written (its `"idle"` read back).
+_ASKED = r"""
+import json, sys
+for line in sys.stdin.buffer:
+    request = json.loads(line)
+    sys.stdout.buffer.write((json.dumps({"id": request["id"], "op": request["op"], "asked": request}) + "\n").encode())
+    sys.stdout.buffer.flush()
+"""
+
+
+def test_a_requests_stay_is_read_only_when_longer_than_its_own_and_sane():
+    """`stay_after`: a request's `"idle"` keeps the worker longer, never shorter than its own minutes, never past
+    `WARM_CAP_S`, and a value that isn't a number (a bool, a string, NaN) is never trusted."""
+    from app import arrivals_worker as w
+    assert w.stay_after({"op": "estimate", "idle": 600}, 120) == 600.0
+    assert w.stay_after({"op": "estimate", "idle": 30.5}, 120) == 120
+    assert w.stay_after({"op": "estimate"}, 120) == 120
+    for bad in (True, "600", None, float("nan"), -5, [600]):
+        assert w.stay_after({"op": "warm", "idle": bad}, 120) == 120, bad
+    assert w.stay_after({"op": "warm", "idle": float("inf")}, 120) == w.WARM_CAP_S
+    assert w.stay_after({"op": "warm", "idle": 10 ** 9}, 120) == w.WARM_CAP_S
+    assert w.stay_after({"op": "warm", "idle": 10 ** 400}, 120) == w.WARM_CAP_S    # (no float overflow)
+
+
+def test_a_request_asking_a_longer_stay_keeps_the_real_worker_past_its_idle_minutes(library):
+    """The real worker (`--idle-seconds 1`): a `warm` request with `"idle": 4` is answered (nothing worked out) and
+    keeps it past its own idle second, then it ends by itself — Ukai's next add finds it warm, never cold."""
+    root = library["rp2-ja"]["root"]
+    worker = _Worker(root, "ja", ["--idle-seconds", "1"])
+    answer = worker.ask({"id": 1, "op": "warm", "idle": 4})
+    asked = time.perf_counter()
+    assert answer == {"id": 1, "op": "warm"}
+    time.sleep(2.0)
+    assert worker.p.poll() is None                      # past its own idle second: still warm
+    assert worker.p.wait(timeout=30) == 0
+    assert time.perf_counter() - asked >= 3.5
+
+
+def _asked(got):
+    return got.get(timeout=30)["asked"]
+
+
+def test_while_ukai_is_in_use_each_request_carries_its_stay_and_a_live_worker_is_pinged_once(monkeypatch):
+    """`keep_warm` (Ukai's door, each figures poll): every request written from now on carries the stay left of
+    `WARM_S`; a live worker whose stay runs short is sent one `warm` request — not one per poll — and it is never held
+    for a turn (a laptop behind Connect's mining). With nobody asking it warm, a request carries no stay."""
+    from app.services import arrivals as client_module, gentle, jobs
+    turns = []
+
+    def busy_laptop(kind, stop, nap):                   # every automatic request waits until the worker ends
+        turns.append(kind)
+        while not stop():
+            nap(0.05)
+    registry = jobs.JobRegistry()
+    client = client_module.ArrivalsWorker(registry, "ja", command=[sys.executable, "-c", _ASKED])
+    got = queue.Queue()
+    try:
+        client.estimate("猫の事務所.txt", callback=got.put, pressed=True)      # a press: never held, warm from it
+        first = _asked(got)
+        assert first["op"] == "estimate" and first["idle"] >= client_module.WARM_S - 5
+        assert _until(lambda: client.running, 10)
+        monkeypatch.setattr(gentle, "wait_turn", busy_laptop)
+        assert client.keep_warm() is False              # its stay was told with the press: nothing to send
+        now = time.monotonic()
+        client._stay_ends = now + 10                    # (the stay told long ago: ten seconds of it left)
+        assert client.keep_warm() is True
+        assert client.keep_warm() is False and client.keep_warm() is False   # one ping, however often it is polled
+        warm = client._pending                          # (the ping's answer goes nowhere: `_nothing`)
+        assert _until(lambda: not warm, 10), "the warm request was answered though every turn is held"
+        assert turns == []
+    finally:
+        client.stop()
+        registry.quit(timeout=30)
+
+
+_ENDS_AT_WARM = r"""
+import json, os, sys
+with open(os.environ["HIER_P1_STARTS"], "a", encoding="utf-8") as f:
+    f.write("start\n")
+for line in sys.stdin.buffer:
+    request = json.loads(line)
+    if request["op"] == "warm":
+        sys.exit(0)                                     # (its idle minutes ran out just as the warm came)
+    sys.stdout.buffer.write((json.dumps({"id": request["id"], "op": request["op"]}) + "\n").encode())
+    sys.stdout.buffer.flush()
+"""
+
+
+def test_a_warm_the_ending_worker_never_answered_starts_no_worker(tmp_path, monkeypatch):
+    """A `warm` written as the worker's idle minutes ran out (it ended, exit 0, unanswered): never sent again to a new
+    worker — `keep_warm` starts none, and a retry would start one for nothing (the review's finding)."""
+    from app.services import arrivals as client_module, jobs
+    starts = tmp_path / "starts.txt"
+    monkeypatch.setenv("HIER_P1_STARTS", str(starts))
+    registry = jobs.JobRegistry()
+    client = client_module.ArrivalsWorker(registry, "ja", command=[sys.executable, "-c", _ENDS_AT_WARM])
+    got = queue.Queue()
+    try:
+        client.stats(callback=got.put)
+        assert got.get(timeout=30)["op"] == "stats"
+        assert _until(lambda: client.running, 10)
+        client._stay_ends = time.monotonic() + 10       # (its stay nearly out: the ping is due)
+        assert client.keep_warm() is True
+        assert _until(lambda: not client.running, 10)
+        time.sleep(0.5)
+        assert not client.running and not client._pending
+        assert starts.read_text(encoding="utf-8").count("start") == 1
+    finally:
+        client.stop()
+        registry.quit(timeout=30)
+
+
+def test_keep_warm_never_starts_a_worker_and_a_plain_request_carries_no_stay():
+    """Ukai polling with no worker running starts none (it may never add anything); a worker started later for an
+    arrival is told the stay all the same. Nobody asking warm: the request is written as before."""
+    from app.services import arrivals as client_module, jobs
+    registry = jobs.JobRegistry()
+    client = client_module.ArrivalsWorker(registry, "ja", command=[sys.executable, "-c", _ASKED])
+    got = queue.Queue()
+    try:
+        client.stats(callback=got.put)
+        assert "idle" not in _asked(got)                # nobody asked it warm
+        client.stop()
+        registry.quit(timeout=30)
+        registry = jobs.JobRegistry()
+        client = client_module.ArrivalsWorker(registry, "zh", command=[sys.executable, "-c", _ASKED])
+        assert client.keep_warm() is False
+        time.sleep(0.3)
+        assert registry.live() == () and not client.running
+        client.stats(callback=got.put)
+        assert _asked(got)["idle"] >= client_module.WARM_S - 5
     finally:
         client.stop()
         registry.quit(timeout=30)

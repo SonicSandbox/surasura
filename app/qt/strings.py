@@ -13,6 +13,7 @@ LANGUAGE_NAMES = {"ja": "日本語", "zh": "中文"}
 TABS = {
     "current": ("Current", "What you're working through now, in the order you'll meet it"),
     "finished": ("Finished", "What you've finished: a record, and still a source of sentences"),
+    "stats": ("Stats", "How far you've come: words, hours, cards and practice, for this language"),
     "needs": ("Needs you", "Something here waits for a look or a decision from you"),
     "settings": ("Settings", "Every setting, on one page"),
 }
@@ -26,7 +27,6 @@ CURRENT_HEADING = "Current"
 CURRENT_HEADING_TIP = "What you're working through, in the order you'll watch and read it"
 CURRENT_EMPTY = ("Nothing in Current yet", "What you'll watch and read next shows here, in order")
 FINISHED_HEADING = "Finished"
-FINISHED_HELP = "?"
 FINISHED_HELP_NAME = "About Finished"
 FINISHED_HELP_TIP = ("<b>A record of what you've worked through.</b> Your list is ordered by how often a word turns up "
                      "in what you're <i>going</i> to watch and read. You won't meet a finished show again, so its words "
@@ -47,7 +47,7 @@ FIN_MENU = {
     "cards": ("Its {n} cards in Anki", "What happens to its new cards"),
     "cards-none": ("Its cards in Anki", "What happens to its new cards"),
     # P4.1 L2 (TF fix 10, IK #6; W1.2: "unstudied cards suspended and tagged, never deleted"): what Anki sees
-    "cards-out": ("Leave its new cards out of your order",
+    "cards-out": ("Leave its cards out",                 # FRICTION-WINDOW L5 (54 b): the finish toast's words
                   "Its new cards leave your order: suspended in Anki and tagged, never deleted. Put back brings them "
                   "back"),
     "cards-in": ("Put them back in the order", "Its new cards come back into your order, unsuspended in Anki"),
@@ -68,11 +68,13 @@ FOLDER_GONE = {"up": "That folder is gone: opened the one above it",
 WHATIF_NAME = "What if you added {title} back"
 WHATIF_HEADING = "WHAT IF I ADDED IT BACK?"
 WHATIF_LINE = "At the top of Current it would bring {n} new words · {pct} known"
+WHATIF_LINE_SENTENCES = "At the top of Current it would bring {n} new words · {pct} of its sentences known"   # PROVISIONAL
 WHATIF_DASH = "—"
 WHATIF_PCT = "{pct} %"
 WHATIF_WORDS = "The first new words you'd meet: {words}"
 WHATIF_NO_WORDS = "No new words in it: you know every word of it on your list"
 WHATIF_NO_PLAN = "Generate once and it can count the new words too"
+WHATIF_NO_PLAN_AUTO = "Once your list is ready, it counts the new words too"     # UXDEBT-WINDOW 6: D29 on (PROVISIONAL)
 WHATIF_NONE = "Can't count it right now"
 WHATIF_PUT_BACK_TIP = "Put back: top of Current, cards in your order."
 WHATIF_JOURNEY = "Open your journey"
@@ -81,8 +83,9 @@ WHATIF_CLOSE_TIP = "Close: nothing moves (Esc)"
 WHATIF_CLOSE_NAME = "Close"
 FIN_IMPORT = "Add what you finished before…"
 FIN_IMPORT_TIP = "Add what you finished before Surasura. Its sentences can be your examples."
-FIN_IMPORT_FILES = ("Files…", "Choose subtitle or text files you finished")
-FIN_IMPORT_FOLDER = ("A folder…", "Choose a folder of what you finished (it keeps its name)")
+FIN_IMPORT_FILES = ("Files…", "Choose subtitles, texts or books (EPUB) you finished")   # (HELP-1213: books too)
+FIN_IMPORT_FOLDER = ("A folder…", "Choose a folder of what you finished: videos stay where they are, and their "
+                                   "subtitles are found")   # (FINISHED-VIDEOS, PROVISIONAL words)
 FIN_IMPORT_PICK = "Add what you finished before"
 FIN_IMPORT_STOP = "Stop adding"
 FIN_IMPORT_STOP_TIP = "Stop adding: what was copied goes to the trash."
@@ -92,8 +95,30 @@ FIN_IMPORT_NOTHING = "Nothing new to add: it's in Finished already"
 FIN_IMPORT_STOPPED = "Stopped: nothing was added"
 FIN_IMPORT_LATER = "Still saving what you finished before: it's added once the library can be saved"
 FIN_IMPORT_FAILED = "Couldn't add it to Finished: {why}"
+FIN_MINE_PART = "{title} · {ep}"                      # FRICTION-WINDOW L9: part of a row finished from a pick
 FIN_IMPORT_IN_LIBRARY = "{name} is in your library already: finish it from its row, with the choice for its cards"
 FIN_IMPORT_IN_LIBRARY_N = "{n} of these are in your library already: finish them from their rows"
+# HELP-1213 (PROVISIONAL words): Files…' filter, and what the import couldn't take — by its name, never "nothing new"
+FIN_IMPORT_FILTER = "Subtitles, texts and books ({patterns});;All files (*)"
+FIN_IMPORT_CANT = "Can't add {name}: {why}"
+# FINISHED-VIDEOS (PROVISIONAL words): a folder of videos is read where it is, into Finished; a video picked alone
+FIN_IMPORTED_WAITING = "Added {n} to Finished · {w} wait for subtitles"
+FIN_IMPORT_NONE_FOUND = "Nothing to add in {name}: no videos, subtitles or texts"
+FIN_IMPORT_VIDEO_FILE = "Add videos by their folder: A folder…"
+FIN_IMPORT_BUSY = "Still adding what you gave it before: drop {name} again once that's done"    # SUBS-ASK-2 (PROVISIONAL)
+FIN_IMPORT_READING = "Reading {name} into Finished…"
+FIN_IMPORT_NEXT = "Next in line: {name}"            # SUBS-ASK-2 (PROVISIONAL): a folder dropped while another is read
+# FINISHED-COPIES (PROVISIONAL words): Finished rows copied in before that found their videos in the folder read (▶:
+# their lines play), and a folder that couldn't be read — one plain line, the error in the log (Q6a, Sonic 12-17)
+FIN_IMPORT_PAIRED = "▶ {n} finished episodes found their videos"
+FIN_IMPORT_PAIRED_TOO = "{line} · ▶ {n} found their videos"
+FIN_IMPORT_UNREADABLE = "Couldn't read {name}: nothing was added"
+FIN_IMPORT_UNREADABLE_LEFT = "Couldn't read all of {name}"
+FIN_IMPORT_CANT_N = "Can't add {n} of these. The first, {name}: {why}"
+FIN_IMPORT_CANT_WHY = {"kind": "not a subtitle, text or book (EPUB)",
+                       "locked": "the book is locked by its shop (DRM)",
+                       "text": "it holds no text in this library's language",
+                       "empty": "no subtitles, texts or books in it"}
 # --- end W3.2 Q4
 # --- W3.2 Q8: the rest of Current's ⋯ (app/qt/item_menu.py), the ✂ seam and drop-to-join -------------------------- #
 ITEM_MENU = {
@@ -126,6 +151,10 @@ ITEM_MENU = {
     # Kura-HJ (Sonic 2026-11-19): a row that looks like a show already there ({title}: that show) — one press, Undo
     "join-show": ("Join {title}", "Make this part of {title}: it and its new episodes go into that show\n"
                                   "• Undo takes it back"),
+    # SPOILER-SAFE (Q4; PROVISIONAL words): a title you saw elsewhere — its sentences count as watched under *Spoilers*
+    # (only while it filters); nothing else changes
+    "seen": ("Seen it before", "You've seen it before: its sentences count as watched\n"
+                               "• Still mined; its marks stay as they are"),
 }
 # a submenu longer than a page (`item_menu.MENU_PAGE`) goes on in a submenu of its own, page by page
 MENU_MORE = ("More…", "The rest of this list")
@@ -148,12 +177,8 @@ ITEM_RENAME_BOOK_BODY = "Search still finds it by its old name."
 ITEM_RENAME_BOOK_YES_TIP = "Give the book this name"
 ITEM_RENAME_CLEARED = "{title} is named after its shows again"
 ITEM_SAME_SHOW_PICK = "{title} · {where}"
-ITEM_SAME_SHOW_PICK_TIP = "Make this part of {title} (asks first)"
-# the confirm's words as Sonic approved them (GW-1, 2026-10-21): {b} this row's show, {a} the one picked
-ITEM_SAME_SHOW_ASK = "Make {b} part of {a}?"
-ITEM_SAME_SHOW_BODY = "New episodes of {b} will go into {a}. Undo works until you close Surasura."
-ITEM_SAME_SHOW_YES = "Make one show"
-ITEM_SAME_SHOW_YES_TIP = "Make {b} part of {a}: one show from now on"
+ITEM_SAME_SHOW_PICK_TIP = "Make this part of {title}: one show from now on"   # FRICTION-WINDOW L7 (PROVISIONAL):
+# one press, its toast's Undo — as *Join {title}* (Kura-HJ); the confirm (GW-1) retired
 ITEM_SAME_SHOW_DONE = "{b} is now part of {a}"
 ITEM_GROUPED = "Grouped {n} into one row"
 ITEM_TYPES = {"anime": "Anime", "drama": "Drama", "movie": "Movie", "youtube": "YouTube", "podcast": "Podcast",
@@ -177,12 +202,8 @@ ITEM_RANGE_ONE = "Ep {a}"
 ITEM_RANGE_FILES = "{n} files"
 ITEM_PINNED = "{title}: its cards come first"
 ITEM_UNPINNED = "{title}: done with its cards"
-ITEM_REMOVE_ASK = "Remove {title}?"
-ITEM_REMOVE_BODY = "Its {n} files go to the trash for 30 days. Undo puts them back where they were."
-ITEM_REMOVE_BODY_ONE = "Its file goes to the trash for 30 days. Undo puts it back where it was."
-ITEM_REMOVE_YES = "Remove {n} files"
-ITEM_REMOVE_YES_ONE = "Remove 1 file"
-ITEM_REMOVE_YES_TIP = "Remove it; files go to the trash for 30 days."
+ITEM_SEEN_ON = "{title}: seen before, its sentences count as watched"          # SPOILER-SAFE (Q4; PROVISIONAL)
+ITEM_SEEN_OFF = "{title}: not seen before"
 ITEM_REMOVED = "{title} is in Removed for 30 days"     # Kantan-B4: + the toast's *Removed…*
 # Kura-AB5 (Sonic's yes, 11-20 report: a book in three rows took three Removes; PROVISIONAL words): the whole book
 ITEM_REMOVE_BOOK_ASK = "Remove 「{title}」?"
@@ -234,21 +255,18 @@ def store_reason(reason):
 
 
 PLAY_FAILED = "Couldn't open {name}: {why}"
-PLAY_NOT_A_PROGRAM = "{program} isn't a program ▶ can start (Settings › Content: choose its .exe)"
-PLAY_NO_PROGRAM = "{program} isn't there any more (Settings › Content › Videos open in / Books open in)"
+PLAY_NOT_A_PROGRAM = "{program} isn't a program ▶ can start (Settings › Library: choose its .exe)"
+PLAY_NO_PROGRAM = "{program} isn't there any more (Settings › Library › Videos open in / Books open in)"
 GOAL_ACCESSIBLE = "{name}: {line}"
 ROWS_PCT = "{pct}%"
-ROWS_MORE_CHIP = "+{n}"
+ROWS_FIN_PCT_TIP = "{pct}% known · counted before you finished it"     # FRICTION-WINDOW L1 (PROVISIONAL)
 ROWS_DOT = "·"
 ROWS_NEW_WORD = "new"
-ROWS_DASH = "—"
 ROWS_UP_NEXT = "UP NEXT"
 ROWS_SOURCE = {"hato": "Hato", "youtube": "YouTube", "anilist": "AniList"}
-ROWS_HERO_STATS = "{pct}% known · {n} new words"
 ROWS_HERO_STATS_NONE = "not analysed yet"
 ROWS_HERO_WATCHED = "✓ Watched it · finished with it? Press Done"   # Fresh-U row 5: every file watched, still here
 ROWS_HERO_WATCHED_MIX = "✓ Watched it"                               # … hato's mix never finishes (G3.2)
-ROWS_VERB = {"video": "Watch", "audio": "Listen", "EPUB": "Read", "file": "Open"}
 ROWS_NO_MEDIA_BUTTON = "No {word}"
 ROWS_NO_MEDIA_LINK_BUTTON = "No {word} · Link…"    # Kantan-B2 (AUDIT A3, finding 15; PROVISIONAL): Up Next's, a press
 ROWS_ONLINE_BUTTON = "Online"
@@ -256,9 +274,6 @@ ROWS_LOOKING_BUTTON = "Looking…"                   # R55-A: Up Next before the
 ROWS_STUDYING = "Studying its cards first"         # after a painted up arrow (G2.3 R3)
 ROWS_SIDE_PILL = "side by side"                    # Kyou-D (PROVISIONAL): the pill on the two titles side by side has on
 ROWS_STUDYING_TIP = "Its new cards go first in Anki until they're studied"
-ROWS_TICK_WATCHED = "Watched"
-ROWS_TICK_NOT = "Not watched yet"
-ROWS_MORE_CHIPS = "{n} more"
 ROWS_FAILURE_LINE = "Its details are in the logs (Settings › App › Folders › Logs)"
 # The string of stones, read out for a screen reader (W3.1a; `stone_plan.words`): "8 of 12 watched, 3 in Anki".
 STRING_WORDS = {
@@ -303,19 +318,25 @@ GENERATE_WAITING = "Waiting to start"
 GENERATE_TIP = "Build your list and journey from your library and known words.\n• Click to generate"
 GENERATE_CURRENT_TIP = "Your list is up to date.\n• Click to generate again anyway."
 GENERATE_STALE_TIP = "Something changed; your list is out of date.\n• Click to generate."
+# FRICTION-WINDOW L2 (PROVISIONAL): out of date while the automatic Generate is on (D29): it updates by itself
+GENERATE_SOON = "Generate · soon"
+GENERATE_SOON_TIP = "⏳ Your list updates by itself in a moment.\n• Click to update it now"
 GENERATE_QUEUED_TIP = "{line}\n• Click to cancel"
 GENERATE_RUNNING_TIP = "Generating your list: {step}\n• Click to stop before your list is written"
 GENERATE_WRITING_TIP = "Generating: {step}. It can't stop part-way and ends in a moment."
 GENERATE_FAILED_TIP = "Generate didn't finish: {message}\n• Click to try again"
-GENERATE_AUTO_TIP = "Generating by itself after new known words: {step}.\n• Click to run yours."
+GENERATE_AUTO_TIP = "Updating your list by itself: {step}.\n• Click to run yours."     # UXDEBT-WINDOW 2: any cause
 GENERATE_LOG = "Open the log"
 GENERATE_LOG_TIP = "The last Generate's log\n• Click: open it."
 GENERATE_PROGRESS_NAME = "Generate's progress"
 JOURNEY_TIP = "Your list with its sentences, in its own window.\n• Click to open."
 JOURNEY_NONE_TIP = "Your journey appears after your first Generate"
+JOURNEY_NONE_TIP_AUTO = "Your journey appears once your list is ready"          # UXDEBT-WINDOW 6: D29 on (PROVISIONAL)
 JOURNEY_FAILED = "Couldn't open your journey: {why}"
 JOURNEY_NOT_YET = "{ep} isn't in your journey yet: it comes in at the next Generate"    # JO-1 (Sonic 2026-10-24)
+JOURNEY_JOINS = "{ep} joins your journey in a moment"     # FRICTION-WINDOW L4 (PROVISIONAL): D29 on, the keeper asked
 JOURNEY_LOOK_LATER = "Your journey's new look shows after your next Generate"    # a6 #5, A6W-2 (PROVISIONAL)
+JOURNEY_LOOK_LATER_AUTO = "Your journey's new look shows once your list updates by itself"     # UXDEBT-WINDOW 6
 # The header's button beside the level ▾ (laptop fixes: the journey never opens by itself, only from here or a link)
 HEADER_JOURNEY = "Journey ↗"
 HEADER_JOURNEY_NAME = "Open your journey"
@@ -336,7 +357,7 @@ BAR_ANKI = {
 BAR_ANKI_TIP = {
     "syncing": "Reading the words you know from Anki",
     "synced": "Your known words are up to date with Anki",
-    "synced-added": "Known words are up to date with Anki: {n:,} new.",
+    "synced-moved": "Known words are up to date with Anki: {moved}.",
     "anki-closed": "Anki isn't open: the sync and Anki's re-order wait until it is",
     "failed": "The last sync from Anki didn't finish: {message}",
     "off": "Known words aren't read from Anki by itself: automatic sync is off.",
@@ -346,6 +367,13 @@ BAR_LEVEL_AUTO_NONE = "Auto"
 BAR_LEVEL_TIP = "Your level: your list holds the words at least as common as {band}"
 BAR_LEVEL_AUTO_TIP = "Your level, chosen for you: {band} now."
 BAR_LEVEL_AUTO_NONE_TIP = "Your level is chosen for you after your first Generate"
+BAR_LEVEL_AUTO_NONE_TIP_AUTO = "Your level is chosen for you once your list is ready"     # UXDEBT-WINDOW 6 (D29 on)
+
+
+def by_itself(win, pressed, auto):
+    """UXDEBT-WINDOW 6: the words for a step Surasura takes by itself while D29 (the automatic Generate) is on —
+    `auto` — else `pressed`, the Generate wording. `win`: the main window (its `_d29`, the journey dot's own flag)."""
+    return auto if getattr(win, "_d29", False) else pressed
 # Kantan-B1 (B1, Sonic ✅ 2026-11-12; PROVISIONAL): the list's size, never a band's name ("Native" to a beginner)
 BAR_LEVEL_AUTO_WORDS = "Auto · ≈{words:,} words"
 BAR_LEVEL_AUTO_WORDS_TIP = "Your level, chosen for you: ≈{words:,} words ({band})."
@@ -373,6 +401,19 @@ UPDATE_MARK_WAIT_TIP = "v{version} is downloaded; waiting for running jobs.\n•
 UPDATE_MARK_HANDING_TIP = "Surasura closes, the update installs, and Surasura opens again by itself"
 UPDATE_SHEET_TITLE = "Surasura v{version}"
 UPDATE_SHEET_CRITICAL = "Surasura v{version}: an important update"
+# A preview build's mark on the name's line (BETA-CHANNEL; CARD-BUILD, Sonic 12-19: the red gem, `frame.PreviewGem`,
+# in place of the 🔥 chip): its number after the gem, the version in its hover
+PREVIEW_GEM = ".{n}"
+PREVIEW_GEM_TIP = "Preview v{version}: ahead of the next release.\n• What's new: the ✦."
+PREVIEW_GEM_NAME = "Preview .{n}"
+# BETA-CHANNEL's ↩ Back (the update's own path, no download: this version's files are checked first)
+UPDATE_BACK_TITLE = "↩ Back to Surasura v{version}"
+UPDATE_BACK_LINE = "Getting v{version} ready… {pct} %"
+UPDATE_BACK_LINE_NO_PCT = "Getting v{version} ready…"
+UPDATE_BACK_MARK = "↩ Going back {pct} %"
+UPDATE_BACK_MARK_NO_PCT = "↩ Going back…"
+UPDATE_BACK_WAITING_LINE = "v{version} is ready. Surasura goes back by itself once these finish:"
+UPDATE_BACK_MARK_WAIT_TIP = "Going back to v{version}; waiting for running jobs.\n• Click to see."
 UPDATE_DOWNLOADING_LINE = "Downloading the update… {pct} %"
 UPDATE_DOWNLOADING_LINE_NO_PCT = "Downloading the update…"
 UPDATE_WAITING_LINE = "The update is downloaded. Surasura restarts by itself to install it once these finish:"
@@ -402,12 +443,25 @@ NEEDS_UPDATE_TITLE = "Install the update"
 NEEDS_UPDATE_LINE = "Surasura v{version} is ready to install"
 NEEDS_UPDATE_FAILED_TITLE = "The update didn't finish"
 UPDATED = "Updated to v{version} ✓"
+# BETA-AUTO: the start after a preview went in by itself at the close (PROVISIONAL: OPEN 71's words; CARD-BUILD: the
+# gem stays in the header, so the words say *Preview*, Sonic 12-19)
+PREVIEW_UPDATED = "Preview .{n} — what's new"
+PREVIEW_UPDATED_OPEN = "What's new"
+PREVIEW_UPDATED_TIP = "Each line's Show me takes you there."
+PREVIEW_UPDATED_BACK = "↩ Back to {version}"
+PREVIEW_UPDATED_BACK_TIP = "The program goes back; your words, cards and moves stay. A copy is in Backups."
 # The review loop's payoff (Kyou-LR; the WL mocks' 03-payoff-toast; PROVISIONAL): after a known-words sync that read
 # your moves in Anki — ✓ Known · ⇄ Swap · ✕ Ignore — once, with Undo (that sync's moves; your cards stay as they are)
 LOOP_PAYOFF = "From your phone: {known} known · {swap} to swap · {ignored} ignored"
 LOOP_PAYOFF_TIP = "Saved in Surasura: delete known and ignored cards in Anki freely."
 LOOP_UNDONE = "Put back: your phone's moves are undone"
 LOOP_UNDO_FAILED = "Couldn't undo your phone's moves just now."
+# Rows follow their card (KNOWN-COUNT; PROVISIONAL words): the one-time pass that withdrew the known rows of cards you
+# suspended, flagged green or edited — once, with Undo (those rows back, kept)
+WITHDRAWN_PASS = "↩ {n} words & sentences taken back: suspended, swapped, edited or deleted cards"
+WITHDRAWN_PASS_TIP = "Kept in your known words file, marked. Un-suspend or un-flag a card and its words come back."
+WITHDRAWN_UNDONE = "Put back: those rows count again"
+WITHDRAWN_UNDO_FAILED = "Couldn't put those rows back just now."
 
 # Closing while an Anki write runs (E20: it finishes its batch first, and a line says so) — the bar's one line, and
 # the reason a job asked for meanwhile waits.
@@ -453,8 +507,15 @@ LEVEL_POP_READ_HOURS = "≈{words} words · {coverage}% · every {hours} h"
 LEVEL_POP_READ_MINUTES = "≈{words} words · {coverage}% · every {minutes} min"
 LEVEL_POP_READ_NO_TIME = "≈{words} words · {coverage}%"
 LEVEL_POP_AUTO_WAITING = "Automatic picks your level after your first Generate"
-LEVEL_POP_COVERAGE = "Your list follows its coverage target: {n}%"
-LEVEL_POP_COVERAGE_TIP = "Level is off while coverage sets your list.\n• Settings › Level."
+LEVEL_POP_COVERAGE = "Your list follows its coverage target: {n}% of sentences"    # COVERAGE-SENT
+LEVEL_POP_COVERAGE_TIP = "Level is off while coverage sets your list.\n• 💬 Sentences with no new word.\n• Settings › Level."
+# WL-4 (WHITELIST § 3.2, his 8; PROVISIONAL): the menu and the chip while your word list picks the words
+LEVEL_POP_LIST = "Your word list picks your words: {n:,} to learn"
+LEVEL_POP_LIST_NONE = "Your word list picks your words"
+LEVEL_POP_LIST_TIP = "Level is off while your word list picks your words.\n• Settings › Level."
+BAR_LEVEL_LIST = "Word list"
+BAR_LEVEL_LIST_TIP = "Your word list picks your words: {n:,} to learn.\n• Settings › Level"
+BAR_LEVEL_LIST_NONE_TIP = "Your word list picks your words.\n• Settings › Level"
 LEVEL_POP_GEAR_NAME = "Level settings"
 LEVEL_POP_GEAR_TIP = "Level settings\n• Click to open them in Settings"
 FOOT_ANKI = "Anki"
@@ -564,9 +625,14 @@ TOP_UP_SHOW_TIP = ("Make cards for the words that joined your list since its epi
 TOP_UP_ASKED = {True: "{label}: its new words' cards come next",
                 False: "{n} episodes: their new words' cards come next"}
 TOP_UP_NOTHING = "Nothing new to mine: every word of it on your list has a card, or had one"
+# NOTHING-WHY (§ 58 d ⭐ 2026-11-22, a tester's report #PZW73B; PROVISIONAL words): the words with no card from it,
+# counted — Anki Miner turned them down, or their card is from another episode — listed in the ⋯'s window
+TOP_UP_NOTHING_WHY = "Nothing new to mine · {parts} — see ⋯"
+TOP_UP_TURNED = "{n} couldn't be made"
+TOP_UP_CARDED = "{n} carded elsewhere"
 TOP_UP_FAILED = "Its new words couldn't be asked for: {why}"
 UNMINED_ENTRY = "Words it won't mine again…"
-UNMINED_ENTRY_TIP = "This episode's words with no card: deleted, or ones it couldn't make"
+UNMINED_ENTRY_TIP = "This episode's words with no card from it: deleted, carded elsewhere, or ones it couldn't make"
 # Kantan-MA (a tester's report 2026-11-21: *Mine again* made no card and said nothing; PROVISIONAL words): the words of
 # an episode Connect couldn't make a card for, each with why (`ledger.left_of`)
 UNMINED_LEFT = "Not made from this episode"
@@ -627,6 +693,7 @@ ROWS_DONE_ALL_MIX_TIP = "Every file of it is watched"         # hato's mix never
 # nothing to learn (ignored words; in Japanese with the one-character rule on, の は を …) — so *37% known* beside
 # *0 known* misread; "won't need to learn" is true in both languages, with the rule on or off
 ROWS_HERO_KNOWN = "{pct}% of its words you won't need to learn · "     # (view_rows' "pct_hero" says it the same)
+ROWS_HERO_SENTENCES = "{pct}% of its sentences have no new word · "    # COMPREHENSION-1 (PROVISIONAL words)
 ROWS_HERO_PCT_TIP = ("The words you know, the words you ignore and, in Japanese, the small one-character words "
                      "(の, は, を…) with nothing to learn: together {pct}% of its words")
 ROWS_HERO_NEW_LINK = "{n} new words ↗"
@@ -676,8 +743,8 @@ WORDS_ALL_KNOWN_TIP = "Mark every New here word of this title known\n• Undo pu
 WORDS_ALL_UNDO = "Undo · {n} marked known"
 WORDS_ALL_UNDO_TIP = "Put back the words I know all of these marked"
 WORDS_MARK_FAILED = "Nothing was marked: {why}"
-ROWS_TOP_LINE_WHERE = "{tip}\n• Click to change it: Settings → Anki & mining"     # P4.1 L2 (row 4.1.14)
-ROWS_SOON_LINE_WHERE = "{tip}\nWhere Soon starts is a setting: Settings → Content"
+ROWS_TOP_LINE_WHERE = "{tip}\n• Click to change it: Settings → Ahead"     # P4.1 L2 (row 4.1.14)
+ROWS_SOON_LINE_WHERE = "{tip}\nWhere Soon starts is a setting: Settings → Library"
 ROWS_ACCESSIBLE_STRING = "{line} · {string}"
 
 # --- W3.1a footer (W31A-2): the cards waiting in Anki beside the emerald. (The re-order's and Connect's lines left
@@ -707,7 +774,6 @@ PHASE_FAILED = "Last: {what} — failed {time}: {why}"
 PHASE_FAILED_NOW = "Failed: {why}"
 PHASE_NEEDS = "Needs you: {why}"
 PHASE_ENDED_WAITING = "Last: {what} — stopped {time}: {why}"   # a7: it ended waiting, with nothing for you to decide
-PHASE_TIME = "%H:%M"
 # Help cards (HG-2, *Why?* first; spec §5.1): under a job Surasura started by itself, why it did; an ended one keeps
 # its cause on its *Last:* line. The time is `causes.when`'s (today 14:02 · yesterday 21:14 · Oct 30, 21:14).
 PHASE_WHY = "Why: {line}"
@@ -716,7 +782,7 @@ PHASE_LAST_WHY = "{last} · {line}"
 # try a9 #5 (Sonic: "How about an Icon for what is running at the right side to the left of Anki? … Like the windows
 # that you can still get back by clicking it"): the bottom bar's icons, one per open tool window (`app/qt/tool_icons.py`)
 TOOL_ICONS_NAME = "Open windows"
-TOOL_MARKS = {"junban": "順", "put-back": "戻", "backfill": "補", "youtube-downloader": "▶", "youtube-preview": "見",
+TOOL_MARKS = {"junban": "順", "put-back": "戻", "backfill": "補", "youtube-downloader": "▶",
               "koe": "声", "anki": "A", "report": "報", "frequency-lists": "頻", "sentence-dictionary": "辞",
               "word-lists": "除", "library-folders": "棚", "removed": "削"}    # else its name's first letter
 TOOL_WORKING = "Working"
@@ -728,7 +794,6 @@ TOOL_MENU_TIP = "Right-click: Show · Stop · Close"           # try a9.1: the i
 TOOL_SHOW = ("Show", "Bring the window back")
 TOOL_STOP = ("Stop", "Stop what it is doing — the window stays open")
 TOOL_CLOSE = ("Close", "Close the window — anything it is doing stops too")
-PHASE_PRESS = "• Click: its settings"         # the hover's last line, on a circle that has some (mouse or keys)
 # a7 (Sonic 2026-10-29): an amber circle's last line — what waits for your decision, and where a press takes you to it
 PHASE_PRESS_NEEDS = "• Click: decide it in Needs you"
 PHASE_PRESS_DECK = "• Click: pick your deck in 順's window"
@@ -742,7 +807,6 @@ PHASE_STARTING = "Starting…"                       # lit by a press whose job 
 # work is under way and can be seen somewhere — the title Anki Miner makes cards for, 順's window — opens there; its
 # right-click is the bottom bar's one icon menu (`tool_icons.menu_of`): *Show* · *Stop* (where a stop exists) ·
 # *Settings*
-PHASE_PRESS_SHOW = "• Click: see it"
 PHASE_MENU_TIP = "• Right-click: {items}"
 PHASE_SHOW = ("Show", "Go to where it is happening: the title Anki Miner is making cards for, or 順's window")
 PHASE_STOP = ("Stop", "Stop what it is doing now. Cards already made stay; one being written to Anki is finished first")
@@ -826,14 +890,14 @@ def yt_transcripts(n):
 DRAG_UP_NEXT = "{title} is up next"
 DRAG_PLACED = "{title} placed at #{n}"
 DRAG_PLACED_MINES = "{title} placed at #{n} · it mines itself"
-DRAG_SOON = "{title} → Soon · #{n}, after the first {files} files"
-DRAG_SOON_NO_COUNT = "{title} → Soon · #{n}"
+DRAG_SOON = "{title} → Soon"                     # FRICTION-WINDOW L11 (PROVISIONAL): no store count, no "#n"
 DRAG_SOON_SHOW = "{title} → Soon · with its show"     # Kura-SO: once saved in its show's episode order (never "#n")
 DRAG_GOAL = "{title} moved to Goal · its cards keep their place"
-DRAG_FINISHED = "{title} finished · its cards stay put"
-DRAG_KEEP = "Keep"
-DRAG_KEEP_TIP = "Keep its new cards in your order, as they are"
-DRAG_TAKE_OUT = "Leave its new cards out of your order"      # IK-1: Finished's ⋯ words, one name for one action
+# FRICTION-WINDOW L5 (54 b, Sonic 2026-12-18 "I would streamline this"): *✓ {title} finished*, its cards kept; one
+# button, *⏸ Leave its cards out* — none, and no cards line, when the title has no cards (a New arrivals title)
+DRAG_FINISHED = "✓ {title} finished"
+DRAG_TAKE_OUT = "⏸ " + FIN_MENU["cards-out"][0]              # IK-1: Finished's ⋯ words, one name for one action
+PICKS_TAKE_OUT = "⏸ Leave their cards out"                   # (many picks: PROVISIONAL)
 # P4.1 L2 (TF fix 10, IK #6)
 DRAG_TAKE_OUT_TIP = "Its new cards: suspended in Anki and tagged, never deleted. Undo brings them back."
 DRAG_TAKEN_OUT = "{title}: its new cards are out of your order"
@@ -841,8 +905,11 @@ ANKI_WAIT_GENERATE_FAILED = "Generate didn't finish, so Anki wasn't changed: {me
 ANKI_WAIT_GENERATE_STOPPED = "Generate was stopped, so Anki wasn't changed"     # ... a Generate stopped from the bar
 ANKI_WAIT_TIP = "Anki moves once its new order is ready"   # FP-1 (PROVISIONAL): the bar's arc, hovered — a finish
 # moves Anki in seconds (Haya-FN), a Put back after its Generate waits for one: words true for both
-DRAG_ADDED = "Added {name} at #{n} · analysed on the next Generate"
-DRAG_ADDED_N = "Added {count} files at #{n} · analysed on the next Generate"
+# FRICTION-WINDOW L3 (PROVISIONAL): while the automatic Generate is on (D29) it counts them by itself, in seconds
+DRAG_ADDED = "Added {name} at #{n} · counted in a moment"
+DRAG_ADDED_N = "Added {count} files at #{n} · counted in a moment"
+DRAG_ADDED_LATER = "Added {name} at #{n} · analysed on the next Generate"          # ... automation off
+DRAG_ADDED_N_LATER = "Added {count} files at #{n} · analysed on the next Generate"
 DRAG_GONE = "That item was removed"
 DRAG_REFUSED = "Your library can't be saved right now: {reason}"
 # W3.2 P0: a language switch, and a library that couldn't be opened
@@ -862,9 +929,8 @@ DONE_UPDATING_ALONE = "Updating your library… {title} follows once it's read"
 # un-mark
 DONE_LEFT = "✓ {ep} watched — its words left your list."
 DONE_KEEP = "Keep studying them"
-DONE_KEEP_TIP = "Opens Settings at Keep studying watched episodes"
-DONE_OK = "OK"
-DONE_OK_TIP = "Leave them off your list"
+DONE_KEEP_TIP = "Turns on Keep studying watched episodes · Undo turns it off"     # UXDEBT-WINDOW 11 (PROVISIONAL)
+DONE_KEPT = "✓ Keep studying watched episodes · on"                                 # its toast (PROVISIONAL)
 DONE_UNDONE_BACK = "{ep} not watched — its words are back."
 # --- end W-1
 # Surasura's star ask (Sonic 2026-10-31; `app/qt/star_ask.py`): once, ever, when cards from your own show first land
@@ -886,12 +952,15 @@ DONE_WHY_ASKING = "Still asking AniList whether it's airing"     # alpha 9 #JNFJ
 DONE_MOVE_FINISHED = "Move to Finished"
 DONE_MOVE_FINISHED_TIP = "Move it to Finished: a record of what you've worked through"
 # L6.3: what the last file's Done does by itself (its toast's Undo takes it back; the ✓ stays)
-DONE_FINISHED = "✓ {title} finished · its cards stay put"
+DONE_FINISHED = DRAG_FINISHED                      # (the same toast: FRICTION-WINDOW L5)
 DONE_JOINED = "✓ Joined to {line}"                 # a split's part, onto its next part in Current
 DONE_CAME_UP = "✓ {line} came up from Goal"        # its next part, up from Goal after it
 # Help cards (spec §5.2): the *Why?* of a toast for what Surasura did more than the press said — fixed rules, no time
 WHY_DONE = {
     "finish": "Last episode watched: the show moves to Finished. Its cards stay.",
+    # UXDEBT-WINDOW row 4: the Why? says what the toast says — *Leave them out*'s, and a title with no cards' (L5)
+    "finish_out": "Last episode watched: the show moves to Finished. Its new cards leave your order.",
+    "finish_bare": "Last episode watched: the show moves to Finished.",
     "joined": "A watched part of a split show joins its next part.",
     "came_up": "Its next part comes up from Goal after it",
 }
@@ -933,24 +1002,20 @@ TRAY_CLOSE = "✕"
 TRAY_CLOSE_NAME = "Close"
 TRAY_CLOSE_TIP = "Close the tray (Esc, Back or a click outside close it too)"
 TRAY_ALL_FINISHED = "✓ All to Finished"
-TRAY_ALL_FINISHED_TIP = "Record every watched arrival as finished\n• Then choose about their cards."
+TRAY_ALL_FINISHED_TIP = "Record every watched arrival as finished"     # (an arrival has no cards: L5, no choice)
 TRAY_ALL_TITLES = "{n} watched titles"
 TRAY_MINE_TOO = "Mine them too"
 TRAY_MINE_TOO_TIP = "Make cards from the already-watched arrivals as well"
 TRAY_ICON = {
     "top": ("Top", "Top · Add to the top of Current, the next thing you watch or read\n• An episode of a show "
                    "already there joins it in episode order"),           # Kura-EO (PROVISIONAL)
-    "finished": ("Finished", "Finished · Record it as finished: you've watched it already\n• Then choose whether its "
-                             "new cards stay"),
+    "finished": ("Finished", "Finished · Record it as finished: you've watched it already"),
 }
-TRAY_MORE_NAME = "More"
 TRAY_MORE_TIP = "More · Place it elsewhere, open its folder, or remove it"
 TRAY_MENU_NAME = "Where {title} goes"
-TRAY_NO_SHOW = "None of its show is in Current: Top of Current puts it there"                 # W3.2 fix round (N1)
 TRAY_MENU = {
     "top": ("Top of Current", "The top of Current: the next thing you watch or read. An episode of a show already "
                               "there joins it in episode order"),             # Kura-EO (PROVISIONAL)
-    "after-show": ("After its show", "Right after the episodes of its show already in Current"),
     "soon": ("Soon", "Soon: next in line in Current, after what's at its top"),
     "goal": ("Goal", "Goal: someday, in no order"),
     "finished": ("Finished", "Record it as finished: you've watched it already"),
@@ -972,7 +1037,6 @@ TRAY_SORT_ALL_TIP = ("Every new title large, one at a time: Current, Soon, Goal,
                      "• Anything you don't sort stays here")
 TRAY_PLACED = {
     "top": "{title} is at the top of Current",
-    "after-show": "{title} placed after its show",
     "soon": "{title} → Soon",
     "goal": "{title} moved to Goal",
 }
@@ -1010,7 +1074,6 @@ TRAY_PICKS_MENU = {
 # --- end A4
 # --- W3.2 Q2: Goal's sheet (goal_sheet.py) ------------------------------------------------------------------------ #
 GOAL_SHEET_NAME = "Goal: everything you'll get to someday"
-GOAL_SHEET_TIP = "Goal: someday, no order. Drag a title to Current, or use ⋯."
 GOAL_SHEET_CLOSE = "✕"
 GOAL_SHEET_CLOSE_NAME = "Close Goal"
 GOAL_SHEET_CLOSE_TIP = "Close Goal (Esc, or click anywhere outside it)"
@@ -1041,12 +1104,6 @@ GOAL_SOON_ALL = "{title} → Soon · #{n}"
 # Kura-SO (train 44's keeper, note 3): the same, once saved, when the store put it in its show's episode order there
 GOAL_SOON_SHOW = "{title} {first} → Soon · with its show · the rest stays in Goal"
 GOAL_SOON_ALL_SHOW = "{title} → Soon · with its show"
-GOAL_REMOVE_ASK = "Remove {title}?"
-GOAL_REMOVE_BODY = "Its {n} files go to the trash, kept for 30 days. Undo puts them back."
-GOAL_REMOVE_BODY_ONE = "Its file goes to the trash, kept for 30 days. Undo puts it back."
-GOAL_REMOVE_YES = "Remove {n} files"
-GOAL_REMOVE_YES_ONE = "Remove 1 file"
-GOAL_REMOVE_YES_TIP = "Trash them (30 days); the toast's Undo brings them back."
 GOAL_REMOVED = "{title} is in Removed for 30 days · {n} files"
 GOAL_REMOVED_ONE = "{title} is in Removed for 30 days"
 GOAL_FOLDER_FAILED = "Couldn't open the folder of {title}"
@@ -1060,6 +1117,141 @@ LAUNCHERS_NAME = "Windows that open from here until their Settings rows arrive"
 OPEN_FAILED = "{name} couldn't open: {why}"
 CONFIRM_NO = "Cancel"
 CONFIRM_NO_TIP = "Leave everything as it is (Esc does the same)"
+
+# The Stats tab (Sonic's feature 1, 2026-12-13; a main tab after the user's mock, 2026-12-17): read only
+STATS_SECTIONS = {"overview": "Overview", "media": "Media", "hours": "Hours",
+                  "words": "Words & cards", "piyo": "Piyo",
+                  "achievements": "Achievements", "jlpt": "JLPT"}                # the side menu, in order
+STATS_SECTIONS_NAME = "Stats sections"
+STATS_READING = "Reading your stats…"
+STATS_READ_FAILED = "Your stats couldn't be read: {why}"
+STATS_YOUR = "Your {language}"
+STATS_SINCE = "Your {language}, since {since}"
+STATS_HERO = "You know {pct} % of the words in what you're watching now"
+STATS_HERO_NONE = "Generate what's in Current to see how much of it you know"
+STATS_KNOWN = "Known words"
+STATS_GAIN = "+{n} this month"
+STATS_HOURS = "Hours watched"
+STATS_HOURS_VALUE = "≈ {h:.1f} h"
+STATS_PIYO = "Practice with Piyo"
+STATS_DAYS = "{n} days"
+STATS_DAY = "1 day"
+STATS_ROUNDS = ("{n} round", "{n} rounds")                    # (one, many): stats_parts.plural
+STATS_PIYO_OFF = "Off"
+STATS_CHART = "Known words over time"
+STATS_CHART_TIP = "{month}: {n} words"
+STATS_CHART_TIP_GAIN = "{month}: {n} words · +{gain}"
+STATS_CHART_MARK = "{n} words"
+STATS_CHART_EMPTY = "Your known words show here by month, once Surasura has their dates"
+STATS_SPAN = "{first} – {last}"
+# Media
+STATS_MEDIA = "Media"
+STATS_MEDIA_SUMMARY = ("{n} title · about {h} hours · {pct} % of words known on average",
+                       "{n} titles · about {h} hours · {pct} % of words known on average")
+STATS_MEDIA_SUMMARY_SHORT = ("{n} title · about {h} hours", "{n} titles · about {h} hours")
+STATS_SORT = "Sort"
+STATS_SORT_HELP = {
+    "easiest": "Easiest to watch: fewest new words per episode, so short and gentle episodes come first even when the "
+               "show as a whole is harder.",
+    "known": "Most words known: the share of all its words you know. A long drama can rank high here and still bring "
+             "many new words per episode.",
+    "lines": "Most lines followed: the share of its lines where you know every word.",
+    "hours": "Most hours: where your time went.",
+    "cards": "Most cards: the titles your cards came from.",
+    "recent": "Recently finished: Finished titles, newest first; the rest after.",
+}
+STATS_STATUS_TIP = "Shows only these titles"
+STATS_STATUS_NAMES = {"current": "Current", "finished": "Finished", "goal": "Goal"}
+STATS_KINDS = {"shows": "Shows", "films": "Films", "youtube": "YouTube", "reading": "Reading", "audio": "Audio",
+               "other": "Other"}
+STATS_UNITS = {"shows": ("episode", "ep"), "films": ("film", "film"), "youtube": ("video", "video"),
+               "reading": ("chapter", "ch."), "audio": ("episode", "ep"), "other": ("episode", "ep")}
+STATS_COLUMNS = ("Title", "Words you know", "Lines you follow", "New / episode", "Hours")
+STATS_COLUMN_TIPS = ("The title, its kind and where it is", "Share of the words in it that you know, from your last "
+                     "Generate", "Share of its lines where you know every word", "New words per episode, on average",
+                     "Hours watched, about")
+STATS_ROW_SUB = "{kind} · {status}"
+STATS_PCT = "{pct} %"
+STATS_NEW_PER = "{n} / {unit}"
+STATS_HOURS_ABOUT = "≈ {h:.1f}"
+STATS_NOTHING_MATCHES = "Nothing matches. Try another filter."
+STATS_NO_TITLES = "No titles yet: add something to watch, then Generate."
+STATS_DETAIL_NAME = "Selected title"
+STATS_DETAIL_SUB = "{kind} · {n} {units}"
+STATS_DETAIL_KNOWN = "words known"
+STATS_DETAIL_CARDS = "cards made"
+STATS_DETAIL_HOURS = "watched, about"
+STATS_DETAIL_HOURS_VALUE = "{h:.1f} h"
+STATS_DETAIL_EPS = "New words per {unit}"
+STATS_DETAIL_EP_TIP = ("{unit} {i}: {n} new word", "{unit} {i}: {n} new words")
+STATS_NOTE_FINISHED = "Finished. Its sentences still feed your cards."
+STATS_NOTE_READY = "{n} {units} ready, every word learned: an easy evening."
+STATS_NOTE_READY_ONE = "1 {unit} ready, every word learned: an easy evening."
+STATS_NOTE_GENTLEST = ("The gentlest {unit} has {n} new word.", "The gentlest {unit} has {n} new words.")
+STATS_NOTE_ZERO = "{n} {units} with no new words already."
+STATS_NOTE_ZERO_ONE = "1 {unit} with no new words already."
+STATS_NOTE_NONE = "Generate to see its new words per {unit}."
+# Hours
+STATS_ALL_TIME = "All time"
+STATS_SINCE_SHORT = "since {since}"
+STATS_IN_FINISHED = "In Finished"
+STATS_PARTLY_TIP = "Its hours also count the finished episodes of {names}"     # FRICTION-WINDOW L6 (PROVISIONAL)
+STATS_PARTLY_MORE = " + {n} more"
+STATS_IN_CURRENT = "In Current"
+STATS_N_TITLES = ("{n} title", "{n} titles")
+STATS_N_TITLES_GOING = ("{n} title going", "{n} titles going")
+STATS_A_MONTH = "A month, lately"
+STATS_HOURS_BY_MONTH = "Hours per month"
+STATS_HOURS_MONTH_TIP = "{month}: ≈ {h:.1f} h"
+STATS_HOURS_YEAR = "These 12 months ≈ {h:.0f} h · your best month · {month}"
+STATS_HOURS_UNDATED = "{line} · ≈ {h:.0f} h from before Surasura kept dates"
+STATS_UNDATED_HOURS = "≈ {h:.0f} h from before Surasura kept dates"
+STATS_FIN_REST = ("…and {n} more title, ≈ {h:.1f} h", "…and {n} more titles, ≈ {h:.1f} h together")
+STATS_BY_KIND = "By kind"
+STATS_HOURS_VALUE_ROW = "≈ {h:.1f} h"
+# Words & cards
+STATS_LINES = "Lines you follow"
+STATS_LINES_SUB = "of lines in Current, every word known"
+STATS_NEW_A_MONTH = "New words a month"
+STATS_NEW_A_MONTH_VALUE = "≈ {n}"
+STATS_CARDS_BY_MONTH = "Cards made per month"
+STATS_CARDS_MONTH_TIP = ("{month}: {n} card", "{month}: {n} cards")
+STATS_CARDS_YEAR = ("These 12 months {n} card", "These 12 months {n} cards")
+STATS_CARD_SOURCES = "Where your cards came from"
+STATS_CARDS_PER_HOUR = "cards per hour watched"
+STATS_WORDS_PER_HOUR = "known words gained per hour watched"
+STATS_CARDED = "of the words you gained had a card made by Surasura"
+STATS_ABOUT = "≈ {v}"
+# Piyo
+STATS_PIYO_PILLS = {"full": "Full practice", "light": "Light exercises", "none": "Not used yet", "off": "Not kept"}
+STATS_PIYO_PILL_TIP = "Worked out from the kinds of rounds Surasura keeps"
+STATS_PIYO_OFF_TEXT = "Turn on keeping practice rounds in Settings, and your next rounds show here."
+STATS_DAYS_SUB = "practise today to keep it"
+STATS_ROUNDS_KEPT = "Rounds kept"
+STATS_ANSWERS = "Answers"
+STATS_LATELY_VALUE = "{right} of {of}"
+STATS_CALENDAR = "Last five weeks"
+STATS_WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+STATS_DAY_TIP = ("{day}: {n} answer", "{day}: {n} answers")
+STATS_DAY_TIP_TODAY = ("Today: {n} answer", "Today: {n} answers")
+STATS_DAY_NAME = "{weekday} {day} {month}"
+STATS_SKILLS = "Piyo skills"
+STATS_SKILL_NAMES = {"recognition": "Recognition", "reading": "Reading", "conversation": "Conversation",
+                     "output": "Output", "writing": "Writing", "listening": "Listening"}
+STATS_SKILL_LINE = "{skill}: level {level} of 5"
+STATS_SKILL_WEEK = "{line} · {now} % right this week"
+STATS_SKILL_WEEKS = "{line} · {now} % right this week, {then} % four weeks ago"
+STATS_SKILL_NO_WEEK = "{line} · no answers this week yet"
+STATS_WEEKLY = "Right answers per week"
+STATS_WEEK_COLUMNS = ("Kind", "4 weeks ago", "3 weeks", "2 weeks", "This week")
+STATS_KIND_NAMES = {"chat": "Chat", "reading": "Reading", "quiz": "Quiz", "recognize": "Recognize", "cloze": "Fill the gap",
+                    "produce": "Say it", "write": "Writing", "passage": "Passage", "workout": "Workout",
+                    "review": "Reviews", "dictation": "Dictation"}
+STATS_WEEKLY_NONE = "Your right answers show here week by week."
+STATS_TRIPS = "What trips you up"
+STATS_TRIPS_N = "{n} mistakes"
+STATS_TRIPS_ONE = "1 mistake"
+STATS_TRIPS_NONE = "No mistakes kept in the last 90 days."
 
 # The frequency lists (from the Tk Frequency List Manager)
 FREQ_NAME = "Frequency lists"
@@ -1314,7 +1506,7 @@ EXTRACT_ADD_NEW = "Add as new"
 EXTRACT_ADD_NEW_TIP = "Add as a new title\n• The removed one stays in Removed."
 EXTRACT_ADD_NEW_FREE_TIP = "Add as a new title “{name}”.\n• The removed one stays in Removed as “{proposal}”"
 EXTRACT_PUT_BACK_DONE = "「{title}」 is back in your library"
-EXTRACT_PUT_BACK_FAILED = "「{title}」 wasn't put back: open 🗑 Removed… in Settings › Content › Library folders"
+EXTRACT_PUT_BACK_FAILED = "「{title}」 wasn't put back: open 🗑 Removed… in Settings › Library › Library folders"
 EXTRACT_FREED = " · the removed one is “{freed}” in Removed"
 EXTRACT_REMOVED_GONE = "“{name}” was a title you removed; its files have left Removed since"
 EXTRACT_PUTTING_BACK = "Putting 「{title}」 back…"
@@ -1343,7 +1535,10 @@ ANKI_STATE_CLOSED = "● not connected"
 ANKI_STATE_NAME = "Anki's state"
 ANKI_STATE_TIP = "Anki is running."
 ANKI_STATE_TIP_VERSION = "Anki is running (AnkiConnect {version})."
-ANKI_CLOSED_LINE = "Anki isn't running. Start it with your profile open, then press ⟳."
+ANKI_CLOSED_LINE = "Anki isn't running."      # FRICTION-SETTINGS UXC 4 (PROVISIONAL): its ▶ Open Anki beside, the look by itself
+ANKI_OPEN = "▶ Open Anki"
+ANKI_OPEN_TIP = "Start Anki on your cards' profile; this window looks again by itself"
+ANKI_OPEN_FAILED = "Anki couldn't be started from here: open it yourself, and this window looks again by itself."
 ANKI_RECHECK = "⟳"
 ANKI_RECHECK_NAME = "Check again"
 ANKI_RECHECK_TIP = "Recheck Anki: running with AnkiConnect? Reload the deck list."
@@ -1373,18 +1568,31 @@ ANKI_SENTENCES = ("This field holds sentences: every word in it counts as known.
                   "{field}.")                                       # a9r2: a word field holding sentences (⭐ lead)
 ANKI_SENTENCES_PLAIN = ("This field holds sentences: every word in it counts as known. For the card's own word, choose "
                         "the field that holds it.")
-ANKI_AUTO = "Sync automatically when Anki is running"
+# FRICTION-SETTINGS C4 (PROVISIONAL): the same two switches by the Settings page's names (`settings_strings.ROWS`)
+ANKI_AUTO = "Keep in sync while Anki is open"
 ANKI_AUTO_TIP = "Adds new known words by itself when Anki is open."
-ANKI_GENERATE = "Generate when Anki adds known words"
+ANKI_GENERATE = "Re-generate when new words come in"
 ANKI_GENERATE_TIP = "Re-generates by itself after new known words arrive."
 ANKI_KNOWN = "known words"
 ANKI_KNOWN_TIP = "Every word Surasura counts as known, from all your sources"
 ANKI_TOTAL_NAME = "Known words"
-ANKI_DELTA = "+{n:,}"
+ANKI_DELTA = {1: "+{n:,}", -1: "−{n:,}"}
+ANKI_MOVED = {"up": "+{n:,} words", "up1": "+1 word", "same": "no change", "down": "−{n:,} words",
+              "down1": "−1 word"}         # SYNC-PLUS-N (PROVISIONAL)
+
+
+def moved_words(n):
+    """How far a sync moved the known-words count (`anki_sync.moved_since_sync`), in words; "" with no number (None)."""
+    if n is None:
+        return ""
+    key = "same" if not n else ("up" if n > 0 else "down") + ("1" if abs(n) == 1 else "")
+    return ANKI_MOVED[key].format(n=abs(n))
+
+
 ANKI_BACKLOG = {1: "{n:,} new card in your backlog", 0: "{n:,} new cards in your backlog"}
 ANKI_BACKLOG_TIP = "New cards waiting in these decks, read each sync. 順 can reorder."
 ANKI_AGO = {"now": "just now", "min": "{n} min ago", "h": "{n} h ago", "days": "{n} days ago", "day": "1 day ago"}
-ANKI_LAST = "Last synced {ago} · +{n:,} words"
+ANKI_LAST = "Last synced {ago}"
 ANKI_PICKED = "Picked the decks you've studied cards in — remove any that aren't vocabulary, then press Sync now."
 ANKI_APKG = "Import an .apkg instead…"
 ANKI_APKG_TIP = "Offline: read an exported deck file. Imports every note, studied or not."
@@ -1402,8 +1610,8 @@ ANKI_RESTORING = "Restoring…"
 ANKI_READING_BACKUP = "Reading your previous list…"
 ANKI_SCOPE_FAILED = "Couldn't read your decks from Anki: {error}"
 ANKI_UPDATE_WAITS = "An update is waiting to install, so Anki isn't read now: try again once it's installed or cancelled."
-ANKI_SYNCED = "Synced just now · +{added:,} words · {scanned:,} cards checked"
-ANKI_REPLACED = "Replaced: {total:,} known words now — {added:,} from Anki"
+ANKI_SYNCED = "Synced just now · {moved} · {scanned:,} cards checked"
+ANKI_REPLACED = "Replaced: {total:,} known words now — {anki:,} from Anki"
 ANKI_REPLACED_GRADUATED = " · {graduated:,} from past Graduates"
 ANKI_REPLACED_IGNORED = {1: " · " + IGNORED_BACK[0], 0: " · " + IGNORED_BACK[1]}
 ANKI_RESTORED = "Restored your previous known words: {total:,} known"
@@ -1444,14 +1652,13 @@ ANKI_RESTORE_CHANGED = "Your known words changed since you asked; here are the n
 # qt_strings.py)
 DOOR_TRANSCRIPTS = "Video transcripts"
 DOOR_TRANSCRIPTS_TIP = "Download YouTube and bilibili.tv transcripts into your library folder"
-DOOR_PREVIEW = "Preview a video"
-DOOR_PREVIEW_TIP = "See a video's vocab journey against your library before adding it"
 DOOR_SPEECH = "Speech"
 DOOR_SPEECH_TIP = "Speech (声): Gemini key, voice and daily limit."
 # --- W3.2 Q3: search your library (app/qt/search.py) and + Add (app/qt/add_menu.py) ----------------------------------- #
 SEARCH_PLACEHOLDER = "Search your library"
 SEARCH_NAME = "Search your library"
 SEARCH_TIP = "Search titles by name (kana, kanji or romaji).\n• / or Ctrl+K."
+SEARCH_TIP_ZH = "Search titles by name (simplified or traditional).\n• / or Ctrl+K."     # UXDEBT-WINDOW 14
 SEARCH_KEY = "/"
 SEARCH_RESULTS_NAME = "What your library holds for “{query}”"
 SEARCH_NONE = "Nothing in your library matches “{query}”"
@@ -1571,7 +1778,6 @@ def arrivals_short(n, language="ja"):
 
 SOURCES_NO_LIBRARY = "your library isn't open"
 SOURCES_BUSY = "{name} wasn't added yet: " + STORE_BUSY_NOW          # P-1: nothing written, nothing copied in
-SOURCES_FROM = "from {name}"
 # --- end SRC W1b
 # --- W3.2 Q5: Needs you's cards, their buttons and what they say (app/qt/needs.py; the entries' own words are
 # `app/services/needs.STRINGS`) ------------------------------------------------------------------------------------- #
@@ -1609,7 +1815,8 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     "get_speech_model": ("Download it",
     "Anki Miner downloads its speech model (0.5 GB) into its own folder, then lines "
                                         "your books up with their audiobooks by itself"),
-    "no_speech_model": ("Not now", "Their cards are made without sentence audio. Surasura doesn't ask again"),
+    # FRICTION-SETTINGS (UXDEBT-CONNECT 3, PROVISIONAL): its name says what it does, as *Mine without audio* does
+    "no_speech_model": ("Without audio", "Their cards are made without sentence audio. Surasura doesn't ask again"),
     "keep_together": ("Keep them together", "Listen alongside: the book's cards come without sentence audio, and "
                                             "Surasura doesn't try to line them up again"),
     "separate_them": ("Separate them", "The audiobook becomes its own title again. Undo takes it back"),
@@ -1629,32 +1836,36 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     "leave_them": ("Leave them", "Make no cards for them: they stop asking"),
     "make_cards": ("Make their cards", "Make the cards Surasura missed"),
     # Mattias's field report (3.0.0, #5; PROVISIONAL words)
-    "try_again": ("Try again", "Make the cards Anki Miner didn't: the ones it made are kept"),
+    "try_again": ("Try again", "Make the cards this part didn't get: the ones it made are kept"),     # CRASH-COUNT:
+    #                                                                       both ends (Anki Miner's, Surasura's error)
     # Kantan-B2 (AUDIT B4, Sonic's yes; PROVISIONAL words): *Not timed*'s *Check again*, the row's own
     "check_again": ("Check again", "Check its timing again: a subtitle you re-timed beside its video is read first"),
     # Kantan-B5 (Mattias's PR 421, PROVISIONAL words): the episode's own ⋯ entry, the same press
     "change_video": (ROWS_CHANGE_VIDEO, ROWS_CHANGE_VIDEO_TIP),
+    # NEEDS-PLAY (PROVISIONAL words): ▶'s press, at the stretch tsubasa flagged, with the subtitle it checked
+    "play_timing": ("Play", "Watch it in your player with this subtitle, where its timing looks off: do the lines "
+                            "match what's said?"),
     # Michi-RM3 (PROVISIONAL words)
     "skip_words": ("Skip this word", "Leave it out: the rest of the part is done, and it's never asked again"),
     "first_cards": ("Make cards",
     "Make cards for these episodes now, and for what comes into your top 20 from now on.\n"
-                                  "• Change it any time: Settings › Anki & mining"),
+                                  "• Change it any time: Settings › Ahead"),
     "not_now": ("Not now", "No cards are made until you say yes.\n"
                            "• This question stays on Needs you"),
     # … the same line once setup's page 5 turned *Make cards for me as I watch* on: it asks only about these episodes
     "first_cards_on": ("Make cards", "Make cards for these episodes now.\n"
-                                     "• What comes into your top 20 later gets its cards already: Settings › Anki & mining"),
+                                     "• What comes into your top 20 later gets its cards already: Settings › Ahead"),
     "not_now_on": ("Not now", "No cards are made until you say yes.\n"
                               "• This question stays on Needs you"),
     # ONB-4 (PROVISIONAL words): a small start's one-time *Ready for more?*
     "more_cards": ("Next 20 episodes", "Cards for your next 20 episodes are made by themselves, up to 300 waiting.\n"
-                                       "• Change it any time: Settings › Anki & mining"),
+                                       "• Change it any time: Settings › Ahead"),
     "keep_small": ("Keep it small", "Cards stay a few episodes at a time, and this isn't asked again.\n"
-                                    "• Change it any time: Settings › Anki & mining"),
+                                    "• Change it any time: Settings › Ahead"),
     # VOICE-SETUP (PROVISIONAL words): cards first wait for the AI voice
     "voice_setup": ("Set it up", "Opens the AI voice's setup: its size first, the voices, your choices and a test here"),
     "voice_not_now": ("Not now", "Those cards stay without sound, and this isn't asked again.\n"
-                                 "• Settings › Anki & mining › Card sound has it any time"),
+                                 "• Settings › Tools › AI voice has it any time"),
     "mark_known": ("Mark them known", "Their words count as known from now on: your list and journey follow at the "
                                       "next Generate"),
     "leave_known": ("Leave them", "Their words stay as they are, and these cards stop asking. Cards you suspend or "
@@ -1662,6 +1873,10 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     # SWAP-GREEN b (PROVISIONAL): the cards already green when a flag alone came to mean Swap
     "swap_green": ("Swap them", "Each gets a better sentence, as a flag does now: Surasura reads them at once"),
     "leave_green": ("Leave them", "They keep their flag and stop asking. Flags you put on from now on still swap"),
+    # SPOILER-SAFE D2 (PROVISIONAL): *Spoilers* switched on — the cards made before it, asked once
+    "swap_spoilers": ("Swap them", "Each gets a sentence from what you've watched: the same card, its sentence side "
+                                   "changes (Undo on each)"),
+    "leave_spoilers": ("Leave them", "They keep their sentences and stop asking. New cards already follow Spoilers"),
     # Michi-C (A7B-2 / A7B-3): the shows behind the backlog
     "add_shows": ("Add them", "Put these shows from New arrivals into your list, at Soon: their cards go in the order "
                               "you'll meet the words. Undo puts them back"),
@@ -1671,7 +1886,7 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     "add_sound": ("Add sound", "Cut each card's line from your own episodes and books and put it on the card. "
                                "Your own audio is never touched.\n• Undo: the message's Undo"),
     "sound_not_now": ("Not now", "They stay as they are, and this asks again only when more cards can get sound.\n"
-                                 "• Settings › Anki & mining › Card sound has it any time"),
+                                 "• Settings › Card look has it any time"),
     # Michi-DK (PROVISIONAL): Connect's cards outside the deck Surasura shows (the button names the deck)
     "move_cards": ("Move them", "Put these cards in the deck Surasura keeps in order. Their reviews stay as they "
                                 "are.\n• Undo: the message's Undo"),
@@ -1704,7 +1919,7 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     "dw_all_only_line": ("Only in these sentences", "Every card here: real words read wrong; new cards from other "
                                                     "sentences, these in Send report's list and never used again"),
     "dw_all_bad": ("All bad cards", "Every card here: a new card for each word from another sentence"),
-    "dw_leave": ("Leave them", "They stay deleted and are never made again; this card goes"),
+    "dw_leave": ("Leave them", "Nothing changes: your words stay as they are, and these cards aren't made again"),
     "dw_forget": ("Forget", "Forget this delete: its card may be made again once the word is cut right"),
     "dw_forget_all": ("Forget all", "Forget every delete here: their cards may be made again"),
     "dw_keep_old": ("Keep them", "They all stay deleted; this card goes for good"),
@@ -1718,8 +1933,16 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     # FS-2 (PROVISIONAL): the full Swap, said — the same card
     "undo_swap_same": ("Undo", "Put the old sentence, audio and picture back on the same card"),
     "leave_swap_same": ("OK", "Keep the new sentence"),
+    # SWAP-KEEP s4 (PROVISIONAL; Sonic 2026-12-17): earlier swaps' pairs, once
+    "swap_mend": ("⏸ Suspend", "Suspend each older card: its new card stays in your reviews. Nothing is deleted"),
+    "swap_mend_drop": ("Dismiss", "Leave both cards; never asked again"),     # a ✕ (NEEDS_ICONS)
     # FS-2 2 (PROVISIONAL): *Bad card*'s swap — its old card was deleted
     "undo_swap_deleted": ("Undo", "Delete the new card (Surasura keeps a copy); the old one stays deleted"),
+    # RR-G2HMMV (2; Sonic 2026-12-17): many swaps on one card
+    "undo_swap_row": ("Undo",
+                      "Put this one back: the old sentence on the same card, or the new card out (a copy is kept)"),
+    "undo_swap_all": ("Undo all", "Put every one back, each its own way (Surasura keeps a copy of each new card)"),
+    "leave_swap_all": ("Keep all", "Keep every new sentence and new card"),
     "open_logs": ("Open the logs folder",
     "Open the folder where Surasura keeps its logs, to look at them or send them"),
     "save_logs": ("Save logs to a file…", "Save the last week's logs into one zip file you can send"),
@@ -1775,6 +1998,15 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     "keep_old": ("Keep my old library", "Carry on with this library as it was: its places come back, and the files "
                                         "you removed stay out"),
 }
+# NEEDS-PLAY (Sonic, 12-08): the card buttons shown as an icon — action name -> (icon, tooltip naming itself first); the
+# words in NEEDS_ACTIONS stay their accessible name. ⟳ is the Anki window's re-check, ▶ ▶'s own, ✕ every close's
+NEEDS_ICONS = {
+    "check_again": (ANKI_RECHECK, "Check again: its timing, with a subtitle you re-timed beside its video read first"),
+    "play_timing": (SEARCH_PLAY, "Play: watch it in your player with this subtitle, where its timing looks off. Do the "
+                                 "lines match what's said?"),
+    "dismiss": ("✕", "Dismiss: take this off the list"),
+    "swap_mend_drop": ("✕", "Dismiss: leave both cards; never asked again"),      # SWAP-KEEP s4: the same ✕
+}
 NEEDS_KEPT_OLD = "Your old library is kept"
 NEEDS_LOOKING = "Looking…"
 NEEDS_MORE_LINES = "and {n} more"
@@ -1786,7 +2018,8 @@ NEEDS_STOPPED_ONE = "It won't ask again · its item and words stay"
 NEEDS_STOPPED_N = "{n:,} cards won't ask again · their items and words stay"
 NEEDS_FORGET_TITLE = "Forget {n:,} missing files?"   # alpha 4 B: the line for every missing file
 NEEDS_FORGET_YES = "Forget {n:,} files"
-NEEDS_FORGOT = "Forgot {n:,} missing files · in the trash 30 days"
+NEEDS_FORGOT_FILES = "Forgot {n:,} missing files · in the trash 30 days"     # UXDEBT-WINDOW 3: its own name (was
+#   shadowed by the deleted cards' NEEDS_FORGOT below, so *Forget N files* toasted "deletes forgotten")
 NEEDS_LOOK_FAILED = "Couldn't look for its videos: {why}"
 NEEDS_REMOVE_TITLE_ONE = "Remove {name}?"
 NEEDS_REMOVE_TITLE = "Remove {n} files?"
@@ -1821,7 +2054,7 @@ NEEDS_STOPPED_READING = "Stopped reading {name}: its {n:,} episodes stay in your
 NEEDS_STOPPED_READING_ONE = "Stopped reading {name}: its episode stays in your library"
 NEEDS_STOPPED_READING_NONE = "Stopped reading {name}"
 NEEDS_KEEP_WAITING = "Waiting for {name}: Needs you asks again if it comes back and goes again"
-NEEDS_FIRST_CARDS_MADE = "Cards are made by themselves from now on · change it in Settings › Anki & mining"
+NEEDS_FIRST_CARDS_MADE = "Cards are made by themselves from now on · change it in Settings › Ahead"
 # Kantan-B2b (Sonic 2026-11-19: Not now is no yes — nothing mines by itself until *Make cards*; PROVISIONAL words)
 NEEDS_FIRST_CARDS_LATER = "No cards until you say yes · Make cards stays on Needs you"
 NEEDS_FIRST_CARDS_MADE_ON = "Cards are being made for them"
@@ -1829,11 +2062,11 @@ NEEDS_FIRST_CARDS_MADE_PAUSED = "Their cards are made once you resume Anki Miner
 NEEDS_FIRST_CARDS_LATER_ON = NEEDS_FIRST_CARDS_LATER
 NEEDS_FIRST_CARDS_NOT_ON = "No cards were made: {why}"
 # ONB-4 (PROVISIONAL words): a small start's *Ready for more?*
-NEEDS_MORE_MADE = "Cards for your next 20 episodes are on their way · change it in Settings › Anki & mining"
+NEEDS_MORE_MADE = "Cards for your next 20 episodes are on their way · change it in Settings › Ahead"
 NEEDS_MORE_MADE_PAUSED = "Cards for your next 20 episodes are made once you resume Anki Miner"
 NEEDS_MORE_NOT_NOW = "Your library can't be changed right now: try again in a moment"
-NEEDS_KEPT_SMALL = "Kept small · change it any time in Settings › Anki & mining"
-NEEDS_VOICE_NOT_NOW = "Not now · the AI voice is in Settings › Anki & mining › Card sound any time"
+NEEDS_KEPT_SMALL = "Kept small · change it any time in Settings › Ahead"
+NEEDS_VOICE_NOT_NOW = "Not now · the AI voice is in Settings › Tools › AI voice any time"
 NEEDS_KNOWN_MARKED = "{n} words are known now · your list follows at the next Generate"
 NEEDS_KNOWN_MARKED_NONE = "Their words were known already"
 NEEDS_KNOWN_LEFT = "Left as they are · cards you suspend or mark from now on still count"
@@ -1841,6 +2074,11 @@ NEEDS_GREEN_SWAPPED = "{n} cards asked for a better sentence · Surasura reads t
 NEEDS_GREEN_SWAPPED_ONE = "A card asked for a better sentence · Surasura reads it now"
 NEEDS_GREEN_SWAPPED_NONE = "Nothing left to swap"
 NEEDS_GREEN_LEFT = "Left as they are · flags you put on from now on still swap"
+NEEDS_SPOILERS_SWAPPED = "{n} cards asked for a sentence from what you've watched · Surasura swaps them now"  # D2
+NEEDS_SPOILERS_SWAPPED_ONE = "A card asked for a sentence from what you've watched · Surasura swaps it now"
+NEEDS_SPOILERS_STUDIED = " · {k} studied since: left as they are"     # CONNECT-SWEEP 1 (PROVISIONAL)
+NEEDS_SPOILERS_STUDIED_ONE = " · 1 studied since: left as it is"
+NEEDS_SPOILERS_LEFT = "Left as they are · new cards already follow Spoilers"
 NEEDS_SHOWS_ADDED = "Added {n} shows from your Anki backlog"
 NEEDS_SHOWS_ADDED_ONE = "Added a show from your Anki backlog"
 NEEDS_SHOWS_LEFT = "Left in New arrivals · a show that comes in later asks again"
@@ -1890,7 +2128,18 @@ NEEDS_SWAP_WAIT_LEFT = "OK · they wait for another sentence"
 NEEDS_AUTO_OK = "OK · Automatic keeps choosing your level"          # AUTO-SAY (PROVISIONAL)
 NEEDS_SWAP_SAME_UNDONE = "Undone · the card has its old sentence back"                      # FS-2 (PROVISIONAL)
 NEEDS_SWAP_SAME_LEFT = "OK · the new sentence stays"
+# SWAP-ASK (PROVISIONAL): the ask's tick and its answers' done lines
+NEEDS_SWAP_MEND_BUSY = "Suspending…"                   # SWAP-KEEP s4 (PROVISIONAL): earlier swaps' pairs
+NEEDS_SWAP_MEND_DONE = "⏸ Older cards suspended: {n:,}"
+NEEDS_SWAP_MEND_UNDO = ("Undo all", "Every older card back in your reviews")
+NEEDS_SWAP_MEND_BACK = "Older cards back in your reviews: {n:,}"
+NEEDS_SWAP_MEND_NO = "Both cards kept · not asked again"
+NEEDS_SWAP_MEND_NONE = "Nothing to suspend · the older cards are out of your reviews already"
 NEEDS_SWAP_DELETED_UNDONE = "Undone · the new card is gone; the old one stays deleted"            # FS-2 2 (PROVISIONAL)
+NEEDS_SWAP_ROW_UNDONE = "Undone · 「{word}」 is back as it was"                                    # RR-G2HMMV (2)
+NEEDS_SWAPS_UNDONE = "Undone · {n:,} swaps are back as they were"
+NEEDS_SWAPS_PART_UNDONE = "Undone {n:,} of {total:,} · not undone: {why}"
+NEEDS_SWAPS_LEFT = "OK · every swap stays"
 # FS-2, decision 11 (PROVISIONAL): after *Bad card*, while Swap gives the same card — a deleted card's reviews are gone
 NEEDS_BAD_CARD_FLAG = " · Next time, flag it instead: the same card keeps its reviews"
 NEEDS_SHOWS_NOT_ADDED = "Nothing was added: your library can't be changed just now · try again in a moment"
@@ -1913,7 +2162,7 @@ NEEDS_SOUND_SOME = "Sound is on {n:,} cards now · {m:,} couldn't be cut: they'r
 NEEDS_SOUND_NONE = "No card here can get sound right now"
 NEEDS_SOUND_UNDONE = "The sound is off {n:,} cards again"
 NEEDS_SOUND_UNDONE_KEPT = "The sound is off {n:,} cards again · {k:,} you changed since keep yours"
-NEEDS_SOUND_NOT_NOW = "Not now · Settings › Anki & mining › Card sound has it any time"
+NEEDS_SOUND_NOT_NOW = "Not now · Settings › Card look has it any time"
 NEEDS_AUDIOBOOK_LINE = "{title} · {n} files"
 NEEDS_AUDIOBOOK_ELSEWHERE = " · now with 「{book}」"        # Kura-AB4 (PROVISIONAL): picked, it leaves that book
 NEEDS_AUDIOBOOK_GONE = "Surasura couldn't find that book in your library just now"
@@ -1951,6 +2200,12 @@ NEEDS_ASKED_HATO = "Asked hato for its videos"
 NEEDS_MINE_ANYWAY = "It mines without timing, in turn"
 NEEDS_MINE_ANYWAY_NOT = "Nothing to mine there any more"
 NEEDS_CHECK_AGAIN = "Its timing is checked again, in turn"                  # Kantan-B2 (PROVISIONAL)
+# NEEDS-PLAY (PROVISIONAL): *Play* on a timing line, when the player couldn't be told the subtitle or where to start
+NEEDS_PLAY_PLAIN = "Your player opened it plainly: load its subtitle ({subtitle}) to check the timing"
+NEEDS_PLAY_PLAIN_AT = "Your player opened it plainly: load its subtitle ({subtitle}) and go to {at} to check the timing"
+NEEDS_PLAY_NO_SUBTITLE = "Its subtitle isn't on disk any more: the video opened without it"
+NEEDS_PLAY_NO_SUBTITLE_AT = ("Its subtitle isn't on disk any more: the video opened without it. Its timing looked off "
+                             "at {at}")
 NEEDS_SKIPPED = "Skipped: the rest of its cards are made next"             # Michi-RM3 (PROVISIONAL words)
 NEEDS_SKIPPED_NOT = "Nothing to skip there any more"
 NEEDS_SKIPPED_OWES = "Skipped: its other words still wait, Try again on its row tries them"     # (PROVISIONAL)
@@ -1977,7 +2232,7 @@ NEEDS_SUBS_NONE = "No subtitle was made: {why}"
 NEEDS_SUBS_NO_SPEECH = "Anki Miner heard no speech in them"
 NEEDS_SUBS_FAILED = "Anki Miner couldn't make them now (its log says why); press again to try"
 NEEDS_SUBS_STOPPED = "Stopped: the episodes made so far are kept"
-NEEDS_SUBS_NO_MINER = "Anki Miner 3.11 or later makes subtitles from the audio: Settings → Anki & mining"
+NEEDS_SUBS_NO_MINER = "Anki Miner 3.11 or later makes subtitles from the audio: Settings → Ahead"
 NEEDS_SUBS_BUSY = "Anki Miner is busy (its setup, or another one being made): press again in a moment"
 NEEDS_SUBS_MODEL_FAILED = "Anki Miner's speech model didn't download: {why}"
 NEEDS_SUBS_BESIDE = "Kept in Surasura's library only: their video folder took no copy beside the video"
@@ -2023,7 +2278,7 @@ COVER_LOOKUP_BROKE = "The cover lookup for {title} stopped with an error: {why}"
 COVER_PASTE_NOT_A_LINK = ("Paste a link takes an AniList or YouTube link. For a book's cover, save the "
                           "picture, then use Choose an image…")
 COVER_PASTE_WHY = {
-    "off": "Download covers is off in Settings › Content: nothing was fetched.",
+    "off": "Download covers is off in Settings › Library: nothing was fetched.",
     "no_key": "TMDB covers aren't available yet: copy an AniList or YouTube link instead",
     "failed": "That cover couldn't be fetched. Check the link, or try again later",
 }
@@ -2110,12 +2365,7 @@ REPORT_CHANGE_TIP = "Pick another folder for the zip"
 REPORT_PICK = "Where should the zip go?"
 REPORT_RESULTS = "Include my last lists"
 REPORT_RESULTS_TIP = "Your last Generate's lists and journey; they quote lines from your subtitles."
-REPORT_SHOW = "Show me what's in it"
-REPORT_SHOW_TIP = "List every file the zip will hold, and what's left out"
-REPORT_SHOW_SAVES_TIP = REPORT_SHOW_TIP + "\n• What you've typed is saved to your list first"
-REPORT_SHOW_NONE_TIP = "Show me what's in it: write what we can improve first"
-REPORT_CONTENTS_HEADING = "What the zip will hold"
-REPORT_CONTENTS_TIP = "Every file in the zip, its size, and what's left out."
+# (*Show me what's in it* went: Send's *What goes* lists the same — FRICTION-SETTINGS UXC 10)
 REPORT_ZIP = "Make a zip instead"
 REPORT_ZIP_TIP = ("Zip every saved report here, to post on Discord or GitHub yourself.\n• Your Windows name is taken "
                   "out; look it over first")
@@ -2217,7 +2467,7 @@ NEEDS_RELINK_LEFT = "{n:,} of them weren't pointed at: {why}"
 NEEDS_RELINK_WHY = "{why} ({n:,})"
 # fix2 (A4B-4): a folder picked outside the library folder — the store points an item only at a file inside it
 NEEDS_RELINK_OUTSIDE = ("{n:,} of them are in {folder}, outside your library folder, so they can't be pointed at. "
-                        "To read them where they are, add that folder in Settings › Content › Library folders")
+                        "To read them where they are, add that folder in Settings › Library › Library folders")
 NEEDS_RELINK_WHY_OUTSIDE = "outside your library folder"
 NEEDS_RELINK_NONE_TAKEN = ("None of them were pointed at: each file found is another item's already, in the trash, "
                            "or not there any more")
@@ -2280,15 +2530,12 @@ PICKS_DONE = {                                                       # the show'
     "soon": "{title} → Soon",
     "goal": "{title} moved to Goal",
 }
-PICKS_FINISHED = "{title} finished · their cards stay put"
+PICKS_FINISHED = "✓ {title} finished"
 PICKS_TAKEN_OUT = "{title}: their new cards are out of your order"
-# Settings' *When you finish something* = *Leave them out*: the finish toast says so, no question (its Undo takes both
-# back) — each finish toast's words and their *out* twin (`DragController._finish`)
-FINISHED_OUT = {
-    DRAG_FINISHED: "{title} finished · its new cards are out of your order",
-    PICKS_FINISHED: "{title} finished · their new cards are out of your order",
-    DONE_FINISHED: "✓ {title} finished · its new cards are out of your order",
-}
+# Settings' *When you finish something* = *Leave them out*: the finish toast says so, no button (its Undo takes both
+# back) — one title's, many picks' (`DragController._finish`)
+FINISHED_OUT = "✓ {title} finished · its new cards are out of your order"
+PICKS_FINISHED_OUT = "✓ {title} finished · their new cards are out of your order"
 PICKS_REMOVE_ASK = "Remove {title}?"
 PICKS_REMOVE_BODY = "Their {n} files go to the trash for 30 days. Undo puts them back where they were."
 PICKS_REMOVE_YES = "Remove {n} files"
@@ -2356,8 +2603,8 @@ HELP_ALSO = {
 # *Open its settings* goes to the switch (`help_cards.live`)
 HELP_CARDS_OFF = {"current": "What you're watching or reading now, in order.",
                   "cards": "On: Anki Miner makes cards for your top episodes by itself."}
-HELP_CARDS_OFF_ALSO = "Cards made for you is off · Settings › Anki & mining"
-HELP_CARDS_AUTO_OFF_ALSO = "Nothing runs by itself: the setting Run things by themselves is off."
+HELP_CARDS_OFF_ALSO = "Cards made for you is off · Settings › Ahead"
+HELP_CARDS_AUTO_OFF_ALSO = "Nothing runs by itself: all five circles are paused."     # C7 (PROVISIONAL)
 # The tour's first card: the seven, one line each
 HELP_AUTOMATION_LIST = ("Cards made for you: your top episodes", "Known words from Anki", "Your journey catching up",
                         "順 putting Anki's new cards in order", "Backfill filling empty fields",
@@ -2386,7 +2633,7 @@ HELP_NEXT_TIP = "The next card"
 HELP_DONE = "Done"
 HELP_DONE_TIP = "End the tour"
 HELP_STEP = "{n} of {total}"
-HELP_TOUR_FOOT = "Turn any off: Settings › Anki & mining."
+HELP_TOUR_FOOT = "Turn any off: Settings › Ahead."
 HELP_LIT = "Now"                                          # the strip's card: every lit circle and its *Why*
 HELP_LIT_NONE = "Nothing is running now"
 HELP_LIT_LINE = "{name}: {line}"
@@ -2411,12 +2658,12 @@ HELP_TRY_MISSING = {
 HELP_TRY_BUSY = "Already running: your journey is being brought up to date"
 HELP_CAUSE_WHY = "{line}"                                  # the card's cause line (its heading says *Why*)
 HELP_CAUSE_WHY_AT = "{line} · {time}"
-HELP_TRY_FIX = "Open its settings"
-HELP_TRY_FIX_TIP = "Settings, where it is set up"
 # the doors (§6.6) and the one-time hints (HC-3; §6.7)
 HINT_CARD_WAIT = "Cards wait: {reason}"
 HINT_AMBER = "A decision waits for you: press the amber circle"
 HINT_AUTO_GENERATE = "Your journey is catching up by itself"
+# COVERAGE-SENT (PROVISIONAL): once, after the Generate that moved a word target over to sentences
+HINT_COVERAGE_MOVED = "💬 Coverage % now counts sentences: your {words}% of words → {sentences}% of sentences"
 HINT_WHY = {"first_card_wait": "Anki Miner makes cards only while Anki is open and free",
             "first_amber": "Amber: only you can decide; the circle takes you there.",
             "first_auto_generate": "After a move, new known words or files, your journey catches up."}
@@ -2499,7 +2746,7 @@ PATH_STEPS = {           # id -> (title, the line behind its ?)
     "audiobook": ("Line up a book with its audiobook",
     "Its cards get the narrator's voice: the book's ⋯ → Its audiobook…"),
     "hato": ("Get subtitles for a video that has none", "hato finds them, on your yes."),
-    "piyo": ("Practise your words with your AI", "Piyo ぴよ chats with you using the words you're learning."),
+    "piyo": ("Practice your words with your AI", "Piyo ぴよ chats with you using the words you're learning."),
 }
 # each step's own press (§0.2: it does the step, from the card or the panel) -> (words, its hover)
 PATH_PRESS = {
@@ -2512,8 +2759,8 @@ PATH_PRESS = {
                                                    "• Click: start"),
     "cards-on": ("Turn on cards made for you", "Anki Miner makes cards for your top episodes, by itself\n"
                                                "• Click: turn it on"),
-    "automation": ("Let things run by themselves", "Cards are made only while Run things by themselves is on\n"
-                                                   "• Click: its switch in Settings"),
+    "automation": ("Resume all", "Everything is paused, so no cards are made\n"     # FRICTION-SETTINGS C7: an old
+                                 "• Click: resume all five"),                          # file's D29 off (PROVISIONAL)
     "miner": ("Set up Anki Miner", "Anki Miner makes your cards. It's free\n• Click: set it up, here"),
     "junban": ("Preview my deck", "順's window: today's order beside yours, before anything moves\n• Click: open it"),
     "junban-again": ("See what it did", "順's window: its last run, with Undo\n• Click: open it"),
@@ -2600,19 +2847,30 @@ REPORT_CARD_BY = {"flag": "flagged in Anki {when}", "deleted": "deleted {when}"}
 # --- J-STONES (3.0.19; journey v3 SPEC §2.4): pre-studied on the window's stones, and *1 card* (the plural fix)
 ROWS_STONE_STATE_ONE = " · 1 card in Anki"                 # `ROWS_STONE_STATE["raw"]` for one card: never *1 cards*
 ROWS_STONE_PRE = "\n✧ Pre-studied on {date}"              # a stone's tip: its words gone through before it was watched
+ROWS_STONE_PRE_NEW = {False: "\n● {n} new words since you pre-studied it",     # PRESTUDY-NEW: the lit core's line
+                      True: "\n● 1 new word since you pre-studied it"}         # (PROVISIONAL: Sonic's Q8)
+ROWS_STONE_PRE_MINE = "\n• ⋯ ⛏ Mine these {n}"                # FIX-PRESTUDY: where the lit core's words are mined
+ITEM_EP_MINE_NEW = ("⛏ Mine these {n}", "● {n} new since you pre-studied {ep}\n• Their cards are made now, with its other "
+                    "new words'")                    # (PROVISIONAL; on a mined part it is *Mine the new words* too)
+ITEM_EP_MINING = "⛏ Mining {n} new from {ep}…"                       # at the press: pending
+ITEM_EP_MINED = {"asked": "⛏ {n} new from {ep}: cards on their way", "none": "⛏ Nothing new waits in {ep}",
+                 "later": "⛏ {n} new from {ep}: gone through · cards when it’s mined"}   # (no job queued now)
+ITEM_EP_MINE_FAILED = "⛏ Couldn't mine the new words of {ep}: try again in a moment"
 ROWS_STONE_PRE_NAMES = "✧ Pre-studied: {names}"            # a cut group's, the ore's or a Finished row's hover
 ROWS_STONE_PRE_JOIN = " · "
 ROWS_STONE_PRE_MORE = " …"                                 # past ROWS_STONE_PRE_SHOWN names
 ROWS_STONE_PRE_SHOWN = 6
 # --- end J-STONES
+# --- SPOILER-SAFE (B2, mock B2; PROVISIONAL words): a stone's tip while *Spoilers* counts its sentences as watched
+ROWS_STONE_COUNTED = "Before {label}: its sentences can be used"     # unwatched, before its show's newest watched one
+ROWS_STONE_SEEN = "Seen before: its sentences can be used"           # a title marked ⋯ *Seen it before*
 
 # --- 鵜 Ukai's pairing: the Allow card (UKAI-S1, Ukai SPEC §0 U4; shown only while `door.EXTENSION_ON`; words
 #     PROVISIONAL)
 UKAI_ALLOW_TITLE = "Allow 鵜 Ukai to send to Surasura?"
-UKAI_ALLOW_CODE = "Ukai's menu shows {code}. If it shows the same code, press Allow."
 UKAI_ALLOW_STORE = "Ukai from the {store}."
-UKAI_ALLOW_UNLISTED = ("⚠ This Ukai isn't one a store gave (its id: {ext_id}). Allow it only if you put it in "
-                       "your browser yourself.")
+UKAI_ALLOW_UNPACKED = ("⚠ Ukai loaded unpacked (Developer mode): allow it only if you loaded it yourself and just "
+                       "asked to pair it from Ukai's menu.")
 UKAI_ALLOW_REPLACES = "It takes the place of the Ukai paired now."
 UKAI_ALLOW_YES = "Allow"
 UKAI_ALLOW_YES_TIP = ("Ukai sends the subtitles you watch to your library, on this computer only\n"
@@ -2620,3 +2878,320 @@ UKAI_ALLOW_YES_TIP = ("Ukai sends the subtitles you watch to your library, on th
 UKAI_ALLOW_NO = "Not now"
 UKAI_ALLOW_NO_TIP = "Nothing is paired: ask again from Ukai's menu (Esc)"
 # --- end Ukai's pairing
+# --- WL-5: *Best to mine next* (WHITELIST SPEC § 5 + Part 2; every word PROVISIONAL): the link at the right end of
+# Current's heading while *Word list* is chosen, and its sheet
+BEST_LINK_TIP = "Best to mine next"
+BEST_LINK_NAME = "Best to mine next"
+BEST_HEADING = "Best to mine next"
+BEST_NAME = "Best to mine next: your titles by new words an hour"
+BEST_CLOSE = "✕"
+BEST_CLOSE_NAME = "Close Best to mine next"
+BEST_CLOSE_TIP = "Close (Esc, or click anywhere outside it)"
+BEST_VIEWS = {"whole": "Whole show", "next": "Next 2 hours"}
+BEST_VIEW_TIPS = {"whole": "New words an hour from where you are to its end\n• Which title to start, if you'll finish it",
+                  "next": "New words an hour in each title's next 2 hours\n• Which title to watch next"}
+BEST_SUB = {"whole": "New words an hour to its end · your word list",
+            "next": "New words an hour in its next 2 hours · your word list"}
+BEST_TIERS = {"now": "Current", "soon": "Soon", "goal": "Goal"}
+BEST_META = "{n} new · {hours}"
+BEST_META_REST = "rest: {n} new · {hours}"
+BEST_RATE = "{rate} /h"
+BEST_ROW_NAME = "{rank}. {title} · {meta} · {rate}"          # a row's accessible name
+BEST_TIP = ("{title}: about {rate} new words an hour\n{n} new in {hours} ({files} files) · counted as if it were at "
+            "the top of Current")
+BEST_TIP_SHORT = "\nUnder 30 minutes in all: listed after the rest"
+BEST_HOURS = "{h} h {m:02d}"
+BEST_MINUTES = "{m} min"
+BEST_UP = "↑"
+BEST_UP_TIP = "To the top of Current"
+BEST_UP_HERE_TIP = "At the top of Current already"
+BEST_UP_NAME = "Move {title} to the top of Current"
+BEST_GONE = "{title} has moved since these ranks were counted: nothing moved"
+BEST_AT_TOP = "{title} is at the top of Current already"
+BEST_SHOW_ALL = "Show all {n} ›"
+BEST_SHOW_ALL_TIP = "Every title, ranked"
+BEST_SHOW_ALL_NAME = "Show every title"          # *Show all*'s name before the first ranks (its text follows them)
+BEST_COUNTING = "Counting your titles' new words…"
+BEST_NOTHING = "Nothing to rank yet: Generate first"
+# --- end WL-5
+STATS_CATEGORY_NAMES = {"word_choice": "Word choice", "word_order": "Word order", "grammar": "Grammar",
+                        "politeness": "Politeness", "spelling": "Spelling", "particles": "Particles",
+                        "reading": "Readings", "measure_words": "Measure words", "aspect": "Aspect"}
+# Achievements
+ACH_TOGO = "{togo} words to go. At your pace, about {when}."
+ACH_TOGO_NO_PACE = "{togo} words to go."
+ACH_PAST_ALL = "{now} words: past the last milestone."
+ACH_PACE = "You added about {n} words a month over the last three months."
+ACH_NO_PACE = "No new known words in the last three months, so there's no forecast yet."
+ACH_RING_WORDS = "words you know"
+ACH_PIYO_DAYS = ("{n} day", "{n} days")
+ACH_ROAD = "Your road so far"
+ACH_ROAD_STEPS = {"started": "Started", "finished-1": "First title finished", "hours-100": "100 hours",
+                  "cards-1000": "1,000 cards", "words": "{n} words", "today": "Today", "next": "{n} words"}
+ACH_COUNT = "· {n} of {of} earned"
+ACH_NAMES = {"words": "{need} words", "hours": "{need} hours", "finished": "{need} titles finished",
+             "finished-hours": "{need} hours in Finished", "sweep": "Every word known", "cards": "{need} cards",
+             "wide-net": "Wide net", "piyo-first": "First round", "piyo-answers": "{need} answers",
+             "piyo-right": "{need} right", "piyo-week": "A week in a row"}
+ACH_DESCS = {"words": "Know {need} words", "hours": "Watch for {need} hours", "finished": "Move {need} titles to Finished",
+             "finished-hours": "{need} hours in finished titles", "sweep": "An episode you watched with no new words left",
+             "cards": "Make {need} cards", "wide-net": "Cards from {need} different titles",
+             "piyo-first": "Finish a practice round with Piyo", "piyo-answers": "Answer {need} practice questions",
+             "piyo-right": "{need} right answers with Piyo", "piyo-week": "Practise {need} days running"}
+ACH_FIRST_FINISH = ("First finish", "Move a title to Finished")
+ACH_EARNED = "Earned {month}"
+ACH_EARNED_UNDATED = "Earned"
+ACH_PROGRESS = "{have} of {need}"
+ACH_MARK_EARNED = "✓"
+ACH_MARK_RARE = "★"
+ACH_MARK_PCT = "{pct}%"
+ACH_NAME = "{name}: {state}"
+# Overview: close to unlocking
+# --- STATS-ADAPT (2026-12-17): the tab in the design language — one scrolling page, a question per section, its one
+# picture, a readout, the fold (TheForge tracks/window/work/stats-adapt/DESIGN.md). Every word PROVISIONAL.
+STATS_HEAD_WHY = "Each language keeps its own stats: nothing is added together across languages."
+STATS_QUESTIONS = {"overview": "How far have you come?", "media": "How well do you know each title?",
+                   "hours": "Where did your hours go?", "words": "How do your words and cards add up?",
+                   "piyo": "How is practice with Piyo going?", "achievements": "What's your next milestone?",
+                   "jlpt": "How much of {level} do you know?"}
+STATS_WHY = {
+    "overview": "Known words come from your known-words list, by the month each became known.",
+    "media": "From your last Generate. Lines you follow: lines where you know every word.",
+    "hours": ("Each watched episode counts its own length; a book, your reading time from its length. A title moved "
+              "into Finished counts in the month you moved it; a Finished import counts 0 h."),
+    "words": "Cards are the ones Surasura made: a word counts once for each episode it came from.",
+    "piyo": "Brighter days had more answers. A skill's level, 0 to 5, comes from its newest 20 answers.",
+    "achievements": "Counted from what you have now: a deck change, a Demote or an unwatched episode can take one back.",
+    "jlpt": "From a community word list (OpenJLPT). The JLPT itself publishes none.",
+}
+STATS_KNOWN_COUNT = "known"
+STATS_IN_CURRENT_PCT = "of the words in Current"
+STATS_WATCHED = "watched"
+STATS_CARDS_MADE = "cards made"
+STATS_ANSWERS_90 = "answers, last 90 days"
+STATS_IN_A_ROW = "in a row"
+STATS_LATELY = "lately right"
+STATS_A_MONTH_TIP = "The average of the last 3 months"
+STATS_CHART_STONE = "{n}"
+STATS_CHART_NAME = "Known words over time"
+STATS_ANSWER = {"overview": "{n} known", "media": ("{n} title", "{n} titles"), "hours": "≈ {h:.0f} h",
+                "words": ("{n} card", "{n} cards"), "piyo": ("{n} day", "{n} days"), "achievements": "{n} so far",
+                "jlpt": "{level} · {pct} %"}
+STATS_STATUS_CHOICE = (("all", "All", "Every title"), ("current", "Current", "Titles with an episode in Current"),
+                       ("finished", "Finished", "Titles in Finished"),
+                       ("ready", "✓ Ready", "Titles in Current with an episode whose every word you've learned\n"
+                                                    "• None yet: each title's next episode, with its words to learn"))
+STATS_STATUS_CHOICE_NAME = "Which titles"
+STATS_KIND_CHIP_TIP = "Shows only {kind}\n• Press it again for every kind"
+STATS_SORT_TIP = "{help}\n• Press to sort by it; again for the other way"
+STATS_SORT_BY = {1: "known", 2: "lines", 3: "easiest", 4: "hours"}      # a column's head -> its order
+STATS_READY_ROW = "✓ {n} ready"
+STATS_LEARN_ROW = "next: {n} to learn"     # ✓ Ready's fallback (OPEN 72 c): no title has a ready one
+STATS_EPS_NONE = "✓ no new words"
+STATS_FOLD_TIP = "More: {what}"
+STATS_FOLD_FEWER = "Fewer: {what}"
+STATS_FOLD_WHAT = {"media": "every title that matches", "hours": "In Finished, by title",
+                   "words": "where your cards came from", "piyo": "right answers a week and what trips you up",
+                   "achievements": "the ones further off", "jlpt": "the words Surasura can't count yet"}
+STATS_FIN_BY_TITLE = "In Finished, by title"
+STATS_BY_KIND_HEAD = "By kind"
+STATS_ROUNDS_KEPT_ROW = "Rounds kept, last 90 days"
+STATS_SKILL_LEVEL = "{level} of 5"
+STATS_SKILL_STONES = "{skill}: level {level} of 5"
+STATS_PIYO_TAG_WHY = {"light": "Quick exercises only so far. Piyo's workouts and chats fill in the other skills."}
+STATS_PIYO_NONE_STATE = "No practice yet"
+# --- STATS-ADAPT round 2 (2026-12-17; TheForge tracks/window/work/stats-adapt/DESIGN2.md): the board of six tiles, the
+# rail a detail opens under, the record, four figures from what is kept. Every word PROVISIONAL.
+STATS_TILES = {"overview": "How far", "achievements": "Milestone", "media": "Titles", "hours": "Hours",
+               "words": "Words & cards", "piyo": "Piyo", "jlpt": "JLPT"}
+STATS_TILE_TIP = "{name}: {figure}\n• Press to open it"
+STATS_TILE_TIP_BARE = "{name}\n• Press to open it"
+STATS_BOARD_NAME = "Your stats at a glance"
+STATS_RAIL_NAME = "Stats sections"
+STATS_RAIL_TIP = "{name}: {figure}\n• Press to open it"
+STATS_RAIL_BACK = "‹"
+STATS_RAIL_BACK_TIP = "Back: every section at a glance"
+STATS_RAIL_CLOSE = "✕"
+STATS_RAIL_CLOSE_TIP = "Close: every section at a glance"
+STATS_LIBRARY_PCT = "of every word in your library"
+STATS_LIBRARY_TIP = ("Running words, not different words: every word your library uses, counted each time, as your last "
+                     "Generate counted it.")
+STATS_PASSED_VALUE = "≈ {v}"
+STATS_PASSED = "words heard and read"
+STATS_PASSED_TIP = "The words of every episode you have watched, as your last Generate counted them. A rewatch counts once."
+STATS_MILLIONS = "{v:.1f} M"
+STATS_THOUSANDS = "{v:.0f} K"
+STATS_THEN_NOW = {"done": "{then} % when you finished it → {now} % today",
+                  "added": "{then} % when it came in → {now} % today",
+                  "prior": "{then} % in {month} → {now} % today"}
+STATS_THEN_NOW_TILE = "{title} grew {then} → {now} %"
+STATS_TITLE_COVER_TIP = "{title} · {pct} % you know"       # a Titles tile cover's hover (TITLES-COVERS)
+STATS_TILE_UNITS = {"media": "you know in Current", "hours": "a month, lately", "words": "cards you made",
+                    "piyo": "days in a row", "jlpt": "{pct} % you know"}
+# YARDSTICK (PROVISIONAL: the learner-visible words wait on Sonic's look) — the JLPT tile and its section
+JLPT_WAITING_LINE = "{swatch} {n} {level} words coming up"        # STATS-BUILD 4A: the mid tone's swatch is its legend
+JLPT_SWATCH = "<span style='color:{colour}'>■</span>"
+JLPT_BAR_TIP = "{level} · you know {known} of {total}\n• {waiting} more are coming up in your library"
+JLPT_BAR_TILE_TIP = JLPT_BAR_TIP + "\n• Press to open it"
+JLPT_BAR_FIGURE = ("{pct} %", "{known} of {of}")                   # 4A: each bar's end, *83 % · 506 of 611*
+JLPT_ALL_KNOWN = "You know most of every level"
+JLPT_VIEWS = (("words", "Words"), ("grammar", "〜 Grammar"))
+JLPT_VIEW_TIP = {"words": "The level's words: known, coming up in your library, not in it yet",
+                 "grammar": "The grammar your content uses that you haven't met yet"}
+JLPT_GRAMMAR_QUESTION = "Which grammar is waiting in your content?"
+JLPT_FILTERS = (("known", "Known"), ("waiting", "Coming up"), ("absent", "Not in your library"))
+JLPT_FILTER_TIP = "Shows only the words {what}\n• Press it again for every word"
+JLPT_FILTER_WHAT = {"known": "you know", "waiting": "your library holds that you don't know yet",
+                    "absent": "your library doesn't hold yet"}
+JLPT_CELL_STATE = {"known": "✓ You know it", "waiting": ("In your library {n}×", "In your library {n}×"),
+                   "aside": "On your Ignore list", "absent": "Not in your library yet"}
+# STATS-BUILD (Sonic's 1B, 3A + 3B, 2026-12-19; PROVISIONAL words): the panel beside the grid, the grid's groups
+JLPT_PANEL_NAME = "The word you rest on"
+JLPT_PANEL_EMPTY = "Rest on a word: its meaning, your lines"
+JLPT_PANEL_KNOW = "✓"
+JLPT_PANEL_KNOW_TIP = "Known\n• You know this word: it leaves Coming up"
+JLPT_PANEL_CARD = "⛏"
+JLPT_PANEL_CARD_TIP = "Card\n• Anki Miner makes its card from one of your lines"
+JLPT_PANEL_ON_WAY = "⏳"
+JLPT_PANEL_ON_WAY_TIP = "Card on its way"
+JLPT_PANEL_NO_LINES = "None of your lines holds it yet"
+JLPT_WORD_KNOWN_TOAST = "{word}: marked as known"
+JLPT_CARD_DROPPED = {"known": "{word}: you know it, so no card", "ignored": "{word} is on your Ignore list: no card"}
+JLPT_GROUP_FIRST = "First in {show}"
+JLPT_GROUP_THEN = "Then in {show}"
+JLPT_GROUP_REST = "Later"
+JLPT_GROUP_COUNT = "  ·  {n}"
+JLPT_APART = ("{n} word Surasura can't count yet", "{n} words Surasura can't count yet")
+JLPT_APART_TIP = "Phrases, numbers and words read another way: Surasura doesn't count them as one word yet"
+JLPT_READING = "Reading your library…"
+JLPT_NO_GENERATE = "Run a Generate to find the grammar in your content."
+JLPT_WAITING_HEAD = "Waiting in your content"
+JLPT_UNLOCKS = ("unlocks {clear} line · {files} title", "unlocks {clear} lines · {files} titles")
+JLPT_UNLOCKS_TIP = "Lines where you know every word: this grammar is the one new thing"
+# a grammar point's example line (marked) and, quieter, the title it is from (rich text)
+JLPT_EXAMPLE_LINE = "{line}&nbsp;&nbsp;<span style='color:{faint}'>{title}</span>"
+JLPT_PLAIN_TIP = "≈ also an ordinary word: counted only where it ends the line"
+JLPT_KNOW = "✓"
+JLPT_KNOW_TIP = "I know this\n• Moves it to Met"
+JLPT_KNOW_KEY = "Space: I know this"
+JLPT_KNOWN_TOAST = "{pattern}: marked as known"
+JLPT_MET = "✓ Met"
+JLPT_MET_TIP = "Grammar in what you finished or watched, and grammar you marked known"
+JLPT_BASICS = "Everywhere"
+JLPT_BASICS_TIP = "Grammar on more than one line in twenty: you meet it all the time"
+JLPT_ABSENT_GRAMMAR = "Not in your library yet"
+JLPT_UNREAD = "Getting ready: {n} files still to read for grammar"     # PROVISIONAL (the one-time grammar fill)
+STATS_TILE_HOURS = "≈ {h:.0f} h"
+STATS_TILE_BEST = "best month {month}"
+STATS_TILE_NO_CARDS = "No cards made yet"
+STATS_TILE_RIGHT = "you got {right} of {of}"
+STATS_TILE_NO_PIYO = "No practice yet"
+STATS_TILE_EMPTY = "Nothing yet"
+STATS_NEEDED_HEAD = "The words you needed most"
+STATS_NEEDED_TIMES = ("{n} time in your library", "{n} times in your library")
+STATS_NEEDED_KNOWN = "known since {month}"
+STATS_NEEDED_TIP = "{word}: {times}, {known}"
+STATS_NEEDED_WHY = ("Words you came to know in the last 12 months, by how often your library uses them now. "
+                    "Uses are counted today, not before you learned them.\n"
+                    "• Left out: grammar, and words your first Anki sync brought in")
+STATS_UKAI_VALUE = "{h:.0f} h"
+STATS_UKAI = "in your browser, timed by Ukai"
+STATS_UKAI_TIP = "Real time on the clock, since Ukai began timing: only while Ukai is paired."
+ACH_DONE_HEAD = "What you have done · {n}"     # {n}: *17 so far* or *17 of 35* (stats_ach.ACH_COUNT)
+ACH_EARLIER = "Earlier"
+ACH_HAVE_OF = "{have} of {need}"
+ACH_ENTRY = "{name}"
+ACH_JOIN = "·"
+ACH_ENTRY_WHAT = "{name} · {what}"
+ACH_ENTRY_TIP = "{desc}: {month}"
+ACH_ENTRY_NAME = "{month}: {names}"
+ACH_RECORD_NAME = "What you have done"
+ACH_NEXT_NAME = "{name}: {have} of {need}"
+STATS_ROAD_NAME = "Your road so far"
+STATS_ROAD_MORE = "＋{n}"
+# --- round 3 (STATS-ADAPT, Sonic 12-17; DESIGN3.md) -------------------------------------------------------------- #
+STATS_KNOWN_WORDS = "words you know"
+STATS_IMMERSED_VALUE = "≈ {h:,.0f} h"
+STATS_IMMERSED = "immersed"
+STATS_IMMERSED_HEAD = "Time immersed"
+STATS_IMMERSED_TIP = ("Shows, audio and reading, counted once a title. A title's time is the longer of its own length "
+                      "(reading from your reading speed) and the minutes Ukai timed on it; videos only Ukai saw are added.")
+STATS_QUIET_LINE = "You know {pct} % of every word in your library · you have heard and read ≈ {v}"
+STATS_CHART_HOURS_TIP = "{month}: ≈ {h:.0f} h"
+ACH_SO_FAR = "{n} so far"
+ACH_OF_TOTAL = "{n} of {of}"
+ACH_LATEST = "latest · {name}"
+ACH_FIRST_NEXT = "Your first is next ›"
+ACH_ROAD_HEAD = "YOUR ROAD"
+ACH_ROAD_EARNED_TIP = "{name} · {month}"
+ACH_ROAD_MORE_TIP = "{n} earlier: see What you have done"
+ACH_NEXT_TOGO = "{togo} to go · ≈ {when}"
+ACH_NEXT_TOGO_NO_PACE = "{togo} to go"
+ACH_REACH = "within reach ≈ {month}"
+ACH_REACH_NOW = "within reach now"
+ACH_REACH_TIP = ("A Goal title: you would know {pct} % of its words by then, at the pace it has been rising. "
+                 "From your Generates' own numbers.")
+ACH_NEXT_STONE_TIP = "{name}: {line}"
+STATS_FINISHED_HEAD = "What you finished · {n}"
+STATS_COVER_MONTH_BEFORE = "‹ {month}"
+STATS_COVER_TIP = "{title} · finished {month} · ≈ {h:.0f} h"
+STATS_COVER_TIP_BEFORE = "{title} · finished before {month}: it came in already finished · ≈ {h:.0f} h"
+STATS_COVER_TIP_UNDATED = "{title} · finished · ≈ {h:.0f} h"
+STATS_COVERS_MORE = "＋{n} ›"
+STATS_COVERS_MORE_TIP = "{n} more finished titles: open Titles"
+STATS_COVERS_NAME = "Titles you finished"
+STATS_TILE_NEWEST = "you finished {title} · {month}"
+STATS_UKAI_ONLY = "{h:.0f} h only Ukai saw"
+STATS_READING_TIP = "From your reading speed. Press to change it, or measure it again, in Settings."
+# --- round 5 (STATS-ADAPT, Sonic 12-17: "a surasura progress tracker", DESIGN5.md) ------------------------------- #
+STATS_BIRD_NAME = "Surasura's bird: you, on your way"
+STATS_GREET_NEW = "Month 1. It all counts from here."
+STATS_GREET_MILESTONE = "{when}, and new this month: {name}."
+STATS_GREET_STEADY = "{when}, and you are still here."
+STATS_GREET_MONTH = "Month {n}"
+STATS_GREET_YEAR = "Year {n}"
+STATS_CELL_NAME = "{figure} {caption}"           # a readout cell's accessible name
+STATS_FIGURE_NAME = "{title}: {words}"         # a figure row's accessible name
+STATS_HEAD_SINCE = "Since {month}."
+ACH_BEHIND = "{n} behind you"
+# STATS-BUILD (Sonic's 6A, 2026-12-19): the opened milestone's channels, one a milestone ahead (PROVISIONAL words)
+ACH_CHANNELS_NAME = "Your next milestones"
+ACH_CHANNEL_GOAL = "a Goal title · {pct} % known"
+ACH_CHANNEL_GOAL_NO_PCT = "a Goal title"
+ACH_ROAD_SAYS = "{name}: {where} · {togo}{when}"         # a road row's accessible name ({when}: " <when>" or "")
+ACH_CHANNEL_REACH = "within reach"
+ACH_CHANNEL_WHEN = "≈ {when}"
+ACH_CHANNEL_NOW = "now"
+ACH_NEW = "✦ new · {name}"
+ACH_DID_THIS = "✦ you did this · this month"
+ACH_TOGO_ONLY = "{togo} to go"
+
+# --- FIRST-START (3.0.29): the window while an update reads every file again (`getting_ready.py`; every word PROVISIONAL)
+READY_TITLE = "Getting your library ready"
+READY_HELP_MARK = "?"
+READY_HELP = "This update reads every file once more. The rest of Surasura waits, so it goes faster."
+READY_VERSION = "Surasura {version}"                        # the act's lead (caps)
+READY_STONES = ("Opened", "Your files", "Your list", "Ready")
+READY_DONE_MARK = "✓"                                       # under a stone done
+READY_FILES_COUNT = "{done:,} / {total:,}"
+READY_READING = "Reading your files"                       # before the first count
+READY_READING_N = "Reading {total:,} files"                # before a time can be told (READY_GUESS_AFTER_S)
+READY_PERCENT = "{percent} %"
+READY_PERCENT_CAP = "done"
+READY_LEFT = "≈ {minutes} min"
+READY_LEFT_UNDER = "< 1 min"
+READY_LEFT_CAP = "left"
+READY_LIST = "Making your list"
+READY_WAITS_NAME = "Waits"
+READY_WAITS_CHIPS = (("鉱", "Cards"), ("順", "Order"), ("◆", "Anki sync"), ("届", "New arrivals"))
+READY_WAITS_TIP = "Waits until your library is ready, then goes on by itself"
+READY_CHIP = "<span style='color:{faint}'>{glyph}</span>&nbsp;{word}"   # a Waits chip: its glyph faint
+READY_CHIP_NAME = "{word}: {tip}"
+READY_MEANWHILE_NAME = "Meanwhile"
+READY_SETTINGS = "⚙ Settings"
+READY_SETTINGS_TIP = "Open Settings while your library gets ready"
+READY_TOOLS = "Tools"
+READY_TOOLS_TIP = "Open Tools while your library gets ready"
+READY_ANYWAY = "Open my list anyway ›"
+READY_ANYWAY_TIP = "Show the list as it was before this update. It is out of date until your library is ready."
+READY_DONE = "✓ Your list is up to date · {took}"

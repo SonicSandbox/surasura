@@ -115,7 +115,14 @@ def test_the_route_never_keeps_the_whole_entry(b):
     (["很", "多"], {"很": "d", "多": "m"}, "m", True),                          # the degree adverb
     (["一", "碗"], {"一": "m", "碗": "n"}, "m", True),                          # number + classifier (CC-CEDICT)
     (["这", "次"], {"这": "r", "次": "q"}, "r", True),                          # this + measure word
-    (["喝", "咖啡"], {"喝": "v", "咖啡": "n"}, "nr", False),                    # no grammar
+    (["喝", "咖啡"], {"喝": "v", "咖啡": "n"}, "nr", False),                    # no grammar (VERB_OBJECT lists it)
+    (["十分", "高兴"], {"十分": "m", "高兴": "b"}, "l", True),                  # a degree adverb + an adjective
+    (["比较", "简单"], {"比较": "d", "简单": "a"}, "a", True),
+    (["十分", "钟"], {"十分": "m", "钟": "n"}, "m", False),                     # 'ten minutes': no adjective after
+    (["非常", "规"], {"非常": "d", "规": "n"}, "b", False),                     # 'unconventional'
+    (["特别", "区"], {"特别": "a", "区": "n"}, "n", False),
+    (["十分", "想念"], {"十分": "m", "想念": "v"}, "v", False),                 # a verb of feeling: left whole
+    (["真", "十分"], {"真": "d", "十分": "m"}, "l", False),                     # the adverb last: nothing to read after it
 ])
 def test_grammar_is_read_where_grammar_stands(b, pieces, tags, token_tag, holds):
     assert b.grammar(pieces, tags, frozenset("碗个本"), token_tag) is holds
@@ -135,13 +142,44 @@ def test_the_split_table_spares_what_cedict_lists_names_and_doubled_words(b):
     assert "这个" not in table and "王小明" not in table and "开开心心" not in table
 
 
+def test_the_verb_object_list_is_cut_after_its_verb_even_where_jieba_names_it(b, monkeypatch):
+    entries, _ = b.parse_cedict(CEDICT_LINES)
+    freq = {"喝咖啡": 3, "喝": 900, "咖啡": 500, "吃饭": 700, "吃": 3000, "饭": 800}
+    tags = {"喝咖啡": "nr", "喝": "v", "咖啡": "n", "吃饭": "v"}
+    table = b.split_table(entries, {}, freq, sum(freq.values()), tags, b.classifier_chars(entries))
+    assert table["喝咖啡"] == (1, 2), "on the hand-checked list: 喝 + 咖啡, though jieba tags it a name"
+    assert "吃饭" not in table, "CC-CEDICT lists 吃饭: a listed verb + object word stays whole"
+    # On the list too, a word CC-CEDICT lists still stays whole: the list never cuts a dictionary word.
+    monkeypatch.setattr(b, "VERB_OBJECT", b.VERB_OBJECT | {"吃饭"})
+    table = b.split_table(entries, {}, freq, sum(freq.values()), tags, b.classifier_chars(entries))
+    assert "吃饭" not in table
+
+
+def test_the_verb_object_list_is_literal_phrases_cedict_lacks(b):
+    # The list's own shape: a one-character verb + an object of 2+ characters, no duplicates, and none of the
+    # figurative phrases read by hand and left out.
+    assert all(len(phrase) >= 3 for phrase in b.VERB_OBJECT)
+    assert {"坐江山", "喝墨水", "放长线", "看不到", "学杂费"}.isdisjoint(b.VERB_OBJECT)
+    assert {"喝咖啡", "看电视", "洗衣服", "坐火车"} <= b.VERB_OBJECT
+
+
+def test_a_measure_word_noun_is_a_classifier_and_a_listed_word_no_entry_lists(b):
+    entries, _ = b.parse_cedict(CEDICT_LINES)
+    freq = {"本月": 40, "个月": 30, "这个": 900, "本": 900, "碗饭": 0, "个": 9000, "本月份": 0,
+            "本十二月": 5, "本猫": 6}
+    nouns = b.measure_nouns(entries, freq, b.classifier_chars(entries))
+    # 这个 is CC-CEDICT's word; a zero count is no entry; 本十二月 is four characters (the measure word + a word of
+    # three: past the 2-3 the cut reads); 猫 after 本 is no word CC-CEDICT lists here.
+    assert nouns == frozenset({"本月", "个月"})
+
+
 def test_the_built_module_decodes_back_to_its_table(b, tmp_path):
     gold = tmp_path / "zh_gold"
     (gold / "ud").mkdir(parents=True)
     with zipfile.ZipFile(gold / "cedict_1_0_ts_utf-8_mdbg.zip", "w") as archive:
         archive.writestr("cedict_ts.u8", CEDICT_LINES)
     (gold / "ud" / "toy.conllu").write_text("1\t一\t_\n2\t个\t_\n\n1\t一\t_\n2\t个\t_\n", encoding="utf-8")
-    freq = {"吃了饭": 50, "吃": 3000, "了": 9000, "饭": 800, "一个": 9000, "一": 9000, "个": 9000}
+    freq = {"吃了饭": 50, "吃": 3000, "了": 9000, "饭": 800, "一个": 9000, "一": 9000, "个": 9000, "本月": 40}
     tags = {"吃了饭": "v", "吃": "v", "了": "ul", "饭": "n", "一个": "m", "一": "m", "个": "q"}
     output = tmp_path / "cedict_data.py"
     b.main(str(gold), str(output), jieba_data=(freq, sum(freq.values()), tags, "test"))
@@ -149,6 +187,7 @@ def test_the_built_module_decodes_back_to_its_table(b, tmp_path):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     assert module.splits() == {"吃了饭": (1, 1, 1), "一个": (1, 1)}
+    assert module.measure_nouns() == frozenset({"本月"})
     assert "CC BY-SA 4.0" in output.read_text(encoding="utf-8")
 
 

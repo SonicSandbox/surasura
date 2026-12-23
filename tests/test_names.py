@@ -324,15 +324,17 @@ def test_the_known_words_cache_follows_the_tables_and_the_switches(tmp_path, mon
         store.close()
 
 
-def test_a_chinese_store_keeps_no_names(tmp_path):
-    """Chinese is untouched: its store records no candidates and computes no tables."""
+def test_a_chinese_store_keeps_a_table_of_its_own(tmp_path):
+    """Chinese keeps its own table (app/names.py § Chinese; tests/test_names_zh.py): a library with no run of single
+    characters has an empty one, never Japanese's kinds."""
     path = tmp_path / "zh.txt"
     path.write_text("我们今天去北京。\n", encoding="utf-8")
     store = ti.open_store("zh", path=str(tmp_path / "zh.db"))
     try:
         store.reconcile([str(path)], ti.make_tokenizer("zh"))
-        assert store.names_tables() is None
-        assert store.conn.execute("SELECT names FROM files").fetchone()[0] is None
+        tables = store.names_tables()
+        assert tables["w"] == {} and tables["lang"] == "zh" and "k" not in tables and "j" not in tables
+        assert store.conn.execute("SELECT names FROM files").fetchone()[0] is not None
     finally:
         store.close()
 
@@ -425,6 +427,16 @@ def test_only_indexing_reads_the_name_table(tmp_path, tokenizer, monkeypatch):
     assert table.get("奏汰") == names.GIVEN and table.get("司波") & names.SURNAME and table.get("駅前") == 0
     headwords = names.katakana_headwords()
     assert "トートバッグ" in headwords and "ミロナイ" not in headwords and len(headwords) > 100000
+
+
+def test_the_katakana_headwords_are_sorted_in_small_steps():
+    """Why: the first word looked up in the library reads the table, and one sort of its 139,825 hashes is one call
+    that holds Python's lock: the window stood still through it. Each part's own sort is a 30th of that at most."""
+    headwords = names.katakana_headwords()
+    assert max(map(len, headwords._parts)) < 5000 and len(headwords) == sum(map(len, headwords._parts))
+    few = names.Spellings(["ミロナイ", "ハルミナ", "ミロナイ"])
+    assert "ミロナイ" in few and "ハルミナ" in few and "ミロ" not in few and "" not in few and len(few) == 3
+    assert len(names.Spellings([])) == 0 and "ミロナイ" not in names.Spellings([])
 
 
 # --- katakana words the rule used to cut or glue ------------------------------------------------------------------ #
@@ -611,7 +623,10 @@ def test_the_caption_kind_a_transcript_names():
     assert analyzer.caption_kind(_transcript("auto-translated", "")) == "auto-translated"
     assert analyzer.caption_kind(_transcript("manual", "こんにちは\n")) == "manual"
     assert analyzer.caption_kind("Captions: ja (native auto)\n今日は晴れ。\n") is None, "no header: a line of text"
-    assert analyzer.AUTO_CAPTIONS == {"native auto", "auto-translated"}
+    # "transcribed" (#457, by mattias; Michi-YT3): Anki Miner's speech model heard the video's words at arrival — no
+    # person wrote it either, so a name it misspells never tells the library what a story's words are
+    assert analyzer.AUTO_CAPTIONS == {"native auto", "auto-translated", analyzer.TRANSCRIBED}
+    assert analyzer.caption_kind(_transcript("transcribed", "こんにちは\n")) == analyzer.TRANSCRIBED
 
 
 def test_extract_text_reports_the_caption_kind_and_changes_nothing(tmp_path):

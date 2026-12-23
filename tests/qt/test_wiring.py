@@ -93,6 +93,8 @@ import os
 import re
 import sys
 
+from tests.flake_lints import _text
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # The five modal dialogs 05 §5.4 allows are built by later steps; each will be named here as it lands.
 MODAL_ALLOWED = set()
@@ -116,12 +118,11 @@ def _window_sources():
     for where, dirs, files in os.walk(os.path.join(ROOT, "app", "qt")):
         dirs[:] = [d for d in dirs if d != "__pycache__"]
         for name in files:
-            if name.endswith(".py"):
-                with open(os.path.join(where, name), encoding="utf-8") as f:
-                    yield name, f.read()
+            if name.endswith(".py"):     # (read once a run, flake_lints' cache: the other guards share it)
+                yield name, _text(ROOT, os.path.relpath(os.path.join(where, name), ROOT).replace(os.sep, "/"))
     for path in _module_window_files():
-        with open(path, encoding="utf-8") as f:
-            yield os.path.relpath(path, ROOT).replace(os.sep, "/"), f.read()
+        rel = os.path.relpath(path, ROOT).replace(os.sep, "/")
+        yield rel, _text(ROOT, rel)
 
 
 def test_no_modal_dialog_and_no_qprocess_in_the_window():

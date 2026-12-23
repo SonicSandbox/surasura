@@ -8,9 +8,10 @@ Tk-free, pandas-free (the import guard); nothing here runs on the window's threa
   before*, `on_quit="cancel"`, cancellable): on its own thread it copies with `library_store.copy_into_finished` (each
   content file picked, or in a folder picked — the folder keeping its name — into `data/<lang>/Graduated/`, which the
   disk sync never walks; a file already in the library is listed where it is, never copied; nothing overwritten, the
-  user's files left where they were), its progress the bar's (*Copying*, n of N), then hands every path to the writer
-  in one command: `writer.import_finished(paths, copied=<the files this job copied>)` — journalled, queued while the
-  store is busy, its Undo sending only those copies to the trash.
+  user's files left where they were; an EPUB comes in as its parts, split by `sources.book_parts`, and what it can't
+  take is kept in `left` for the window's line, HELP-1213), its progress the bar's (*Copying*, n of N), then hands
+  every path to the writer in one command: `writer.import_finished(paths, copied=<the files this job copied>)` —
+  journalled, queued while the store is busy, its Undo sending only those copies to the trash.
 - **Again, nothing twice:** a copy that comes out the same bytes as a file already in Finished's folder (the same
   folder picked again: `name_1.ext` beside `name.ext`) goes to the trash and that file is listed instead, so the store
   sees rows it holds already and adds nothing (`Store.import_finished` skips a file in Finished).
@@ -59,6 +60,7 @@ class ImportJob:
         self.job = None
         self.outcome = None
         self.paths, self.copied = [], []
+        self.left = []                          # HELP-1213: [(name, why)] it couldn't take (`copy_into_finished`'s)
         self._stop = threading.Event()
         self._thread = None
         self._lock = threading.Lock()           # the job's end and the writer's late answer (T3)
@@ -111,7 +113,7 @@ class ImportJob:
             try:
                 out = ls.copy_into_finished(data_dir, self.sources,
                                             progress=lambda done, total: job.progress(STEP, done, total),
-                                            cancel=self._stop.is_set)
+                                            cancel=self._stop.is_set, language=self.language, left=self.left)
             except BaseException:
                 made = [rel for key, rel in _finished_files(data_dir).items() if key not in before]   # its copies
                 raise

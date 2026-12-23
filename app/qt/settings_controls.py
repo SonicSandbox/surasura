@@ -24,6 +24,8 @@ W3.3 block. Flat (RS-1): a cut is a floor darker than its slab, its top wall dar
   committed one (B3); a number is clamped, invalid text reverts (no signal); the wheel never changes an unfocused field.
 - **`Select(options)`** — a long one-of: a field and a chevron that opens a menu (layer 2, as every menu in the shell).
 - **`Door(label)`** — a button that opens a window or acts; **`StatusMark()`** — the emerald, always with its word (S6).
+- **`ChoiceTiles(options)`** (S3, the Settings revamp) — options drawn as what you'd get: each tile a cut holding its
+  drawing (a slot its chapter fills), its name and one short line; the chosen one bright with the vein under it.
 
 **The motions** (N7; each on `motion.clock()`, durations from `theme.SETTINGS_MOTION`; **reduced motion and the freeze
 switch: each jumps to its end**):
@@ -39,7 +41,8 @@ import math
 
 from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QActionGroup, QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen
-from PyQt6.QtWidgets import QApplication, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QSizePolicy, QWidget
+from PyQt6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QSizePolicy,
+                             QVBoxLayout, QWidget)
 
 from app import scrub, theme
 from app.qt import freeze, motion, style
@@ -376,6 +379,26 @@ class Choice(_Control):
         self.update()
         return True
 
+    def set_options(self, options, value):
+        """New options (value, label[, tip]) with `value` chosen — no signal, no motion; the size follows. -> True when
+        they changed (*Sentences from*'s presets: Custom is an option only while it is the lit one)."""
+        options = _options(options)
+        if options == self._options and self.value() == value:
+            return False
+        held = self._options
+        self._options = options
+        try:
+            self._index = self._cursor = self._find(value)
+        except ValueError:
+            self._options = held
+            raise
+        self._vein.stop()
+        self.setMouseTracking(any(t for _v, _l, t in self._options))
+        self._describe()
+        self.updateGeometry()
+        self.update()
+        return True
+
     def vein(self):
         """The vein's (left, right) as drawn now."""
         return self._vein.span or self._rest(self._index)
@@ -500,6 +523,47 @@ class Choice(_Control):
         for i, ((_v, label, _t), r) in enumerate(zip(self._options, rects)):
             p.setPen(self._ink(i == self._index))
             p.drawText(r, Qt.AlignmentFlag.AlignCenter, scrub.shown(label))
+        if self.isEnabled():
+            paint_vein(p, self._vein_rect(self.vein()))
+        if self.hasFocus():
+            paint_ring(p, rects[self._cursor], radius)
+        p.end()
+
+
+class Levels(Choice):
+    """One line of *Sentences from* (SOURCE-PREF): ▲ more · — normal · ▼ less as three painted icons with no words, in
+    one channel, the chosen one bright with its vein under it — `Choice` in all else (one Tab stop, Left / Right move,
+    Space chooses). Each icon's words are its tip, name first (the Qt guide: an icon without words names itself)."""
+
+    ICONS = {"more": "up", "normal": "level", "less": "down"}
+
+    def _describe(self):
+        _v, label, tip = self._options[self._index]
+        self.setAccessibleDescription(spoken(label, tip) or tip or "")     # (an icon has no label: its tip's name)
+
+    def _rects(self):
+        pad_y, _pad_x = self._pads()
+        h = QFontMetricsF(_font("segmented")).height() + 2 * pad_y
+        w = math.ceil(h * 1.25)
+        return [QRectF(i * w, 0, w, h) for i in range(len(self._options))]
+
+    def paintEvent(self, _event):
+        from app.qt import rows             # (the window's painted icons: loaded by then, read only at paint)
+        p = QPainter(self)
+        rects = self._rects()
+        radius = theme.RADII["r-sm"]
+        paint_cut(p, QRectF(0, 0, rects[-1].right(), rects[-1].height()), radius)
+        dpr = self.devicePixelRatioF()
+        edge = max(1, round(dpr)) / dpr
+        for r in rects[1:]:                              # the rib, as `Choice`'s
+            x = round(r.left() * dpr) / dpr
+            inset = r.height() * 0.22
+            p.fillRect(QRectF(x - edge, r.top() + inset, edge, r.height() - 2 * inset), _c("groove"))
+            p.fillRect(QRectF(x, r.top() + inset, edge, r.height() - 2 * inset), _c("groove-lip"))
+        for i, ((value, _label, _t), r) in enumerate(zip(self._options, rects)):
+            side = r.height() * 0.42
+            box = QRectF(r.center().x() - side / 2, r.center().y() - side / 2, side, side)
+            rows.icon(p, self.ICONS.get(value, "dot"), box, self._ink(i == self._index), max(1.2, 1.5 * _f()))
         if self.isEnabled():
             paint_vein(p, self._vein_rect(self.vein()))
         if self.hasFocus():
@@ -1824,4 +1888,219 @@ class StatusMark(QWidget):
         x = stone + 7 * _f()
         p.drawText(QRectF(x, 0, self.width() - x, self.height()), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                    scrub.shown(self._words))
+        p.end()
+
+
+# --- choice tiles (the Settings revamp, S3; DESIGN-LANGUAGE § 2.2) ---------------------------------------------------- #
+class _Tile(QWidget):
+    """One tile's words and its drawing: the slot a chapter fills (`ChoiceTiles.slot`), its name, its one line. Its
+    children take no click: the press is the tiles' own."""
+
+    def __init__(self, name, line, parent=None):
+        super().__init__(parent)
+        box = QVBoxLayout(self)
+        self.slot = QWidget(self)
+        self.slot.setObjectName("settingstileslot")
+        slot = QVBoxLayout(self.slot)
+        slot.setContentsMargins(0, 0, 0, 0)
+        self.name = QLabel(name, self)
+        self.name.setObjectName("settingstilename")
+        self.line = QLabel(line or "", self)
+        self.line.setObjectName("settingstileline")
+        self.line.setWordWrap(True)
+        self.line.setVisible(bool(line))
+        box.addWidget(self.slot, 1)
+        box.addWidget(self.name)
+        box.addWidget(self.line)
+        for w in (self.name, self.line):
+            w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+
+    def light(self, chosen, bright):
+        """Its words bright (chosen, or under the pointer) or dim — only when that moved."""
+        want = "true" if bright else "false"
+        for w in (self.name, self.line):
+            if w.property("chosen") != want:
+                w.setProperty("chosen", want)
+                w.style().unpolish(w)
+                w.style().polish(w)
+
+
+class ChoiceTiles(_Control):
+    """Choice tiles: options drawn as what you'd get, 2–4 across, 12 apart. Each tile is a cut (radius 9, padding
+    18 / 20) holding its drawing (`slot(value)`: the chapter puts a real line, a string or a small drawing in it), its
+    name and at most one short line. The chosen one: bright ink and the vein under it (inset 20, 7 off the bottom; it
+    travels to the new one, 260 ms); the others dim, brightening under the pointer. `options`: (value, name[, line[,
+    tip]]). One Tab stop: arrows move, Space / Enter chooses. A value no tile holds (a hand-set one) lights none:
+    `set_value(None)`."""
+
+    def __init__(self, options, value=None, tooltip=None, name=None, parent=None):
+        super().__init__(tooltip, name, parent)
+        self._options = [(o[0], o[1], o[2] if len(o) > 2 else "", o[3] if len(o) > 3 else None) for o in options]
+        self._index = self._find(value)
+        self._cursor = self._index if self._index is not None else 0
+        self._hover = None
+        self._pressed = None
+        self._vein = _Vein(self, self.update)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.tiles = []
+        for _v, label, line, _t in self._options:
+            tile = _Tile(label, line, self)
+            row.addWidget(tile, 1)
+            self.tiles.append(tile)
+        self.setMouseTracking(True)
+        self._describe()
+        self._light()
+        self.restyle()
+
+    # --- value ---------------------------------------------------------------------------------------------- #
+    def _find(self, value):
+        for i, (v, _l, _ln, _t) in enumerate(self._options):
+            if v == value:
+                return i
+        return None
+
+    def value(self):
+        return None if self._index is None else self._options[self._index][0]
+
+    def values(self):
+        return [v for v, _l, _ln, _t in self._options]
+
+    def set_value(self, value):
+        """Show `value` as chosen (None, or a value no tile holds: none lit) — no signal, no motion."""
+        self._vein.stop()
+        self._index = self._find(value)
+        if self._index is not None:
+            self._cursor = self._index
+        self._describe()
+        self._light()
+        self.update()
+
+    def slot(self, value):
+        """The drawing slot of `value`'s tile: a widget with a vertical layout, for its chapter to fill."""
+        return self.tiles[self._find(value)].slot
+
+    def _describe(self):
+        if self._index is None:
+            self.setAccessibleDescription(PICKED_NONE)
+            return
+        _v, label, _ln, tip = self._options[self._index]
+        self.setAccessibleDescription(spoken(label, tip))
+
+    def _light(self):
+        for i, tile in enumerate(self.tiles):
+            tile.light(i == self._index, i in (self._index, self._hover))
+
+    def _part_tip(self, pos):
+        i = self._at(pos)
+        return self._options[i][3] if i is not None else None
+
+    def _choose(self, i):
+        if i == self._index or not self.isEnabled():
+            return
+        start = self.vein()
+        self._index = self._cursor = i
+        self._describe()
+        self._light()
+        self._vein.travel(start, self._rest(i))
+        self.update()
+        self.changed.emit(self.value())
+
+    # --- geometry ------------------------------------------------------------------------------------------- #
+    def restyle(self):
+        f = _f()
+        self.layout().setSpacing(round(theme.SPACING["settings-tile-gap"] * f))
+        top, side = theme.SPACING["settings-tile-pad"]
+        for tile in self.tiles:
+            tile.layout().setContentsMargins(round(side * f), round(top * f), round(side * f), round(top * f))
+            tile.layout().setSpacing(round(6 * f))
+        super().restyle()
+
+    def _rest(self, i):
+        r = self.tiles[i].geometry()
+        inset = theme.SETTINGS_VEIN["inset-tile"]
+        return (r.left() + inset, r.right() + 1 - inset)
+
+    def vein(self):
+        """The vein's (left, right) as drawn now; None while no tile is chosen."""
+        if self._vein.span is not None:
+            return self._vein.span
+        return None if self._index is None else self._rest(self._index)
+
+    def _at(self, pos):
+        for i, tile in enumerate(self.tiles):
+            if QRectF(tile.geometry()).contains(QPointF(pos)):
+                return i
+        return None
+
+    # --- input ---------------------------------------------------------------------------------------------- #
+    def mouseMoveEvent(self, event):
+        hover = self._at(event.position())
+        if hover != self._hover:
+            self._hover = hover
+            self._light()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event):
+        if self._hover is not None:
+            self._hover = None
+            self._light()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._pressed = self._at(event.position())
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        pressed, self._pressed = self._pressed, None
+        if event.button() == Qt.MouseButton.LeftButton and pressed is not None and self._at(event.position()) == pressed:
+            self._choose(pressed)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event):
+        k, n = event.key(), len(self._options)
+        if k in (Qt.Key.Key_Left, Qt.Key.Key_Up):
+            self._cursor = max(0, self._cursor - 1)
+        elif k in (Qt.Key.Key_Right, Qt.Key.Key_Down):
+            self._cursor = min(n - 1, self._cursor + 1)
+        elif k == Qt.Key.Key_Home:
+            self._cursor = 0
+        elif k == Qt.Key.Key_End:
+            self._cursor = n - 1
+        elif k in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self._choose(self._cursor)
+        else:
+            super().keyPressEvent(event)
+            return
+        self.update()
+        event.accept()
+
+    def focusInEvent(self, event):
+        if self._index is not None:
+            self._cursor = self._index
+        super().focusInEvent(event)
+        self.update()
+
+    def focusOutEvent(self, event):
+        super().focusOutEvent(event)
+        self.update()
+
+    # --- paint ---------------------------------------------------------------------------------------------- #
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        radius = theme.RADII["settings-tile"]
+        for tile in self.tiles:
+            paint_cut(p, QRectF(tile.geometry()), radius)
+        span = self.vein()
+        if span is not None:
+            h = theme.SETTINGS_VEIN["height"]
+            bottom = self.tiles[0].geometry().bottom() + 1 - theme.SETTINGS_VEIN["lift-tile"]
+            paint_vein(p, QRectF(span[0], bottom - h, span[1] - span[0], h))
+        if self.hasFocus():
+            paint_ring(p, QRectF(self.tiles[self._cursor].geometry()), radius)
         p.end()

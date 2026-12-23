@@ -13,7 +13,6 @@ faded figures (% known from the plan's counts, *N new* the last shown), without 
 On RP-2's libraries (tests/plan_file_cases.py: real Japanese and Chinese text across NOW, Soon and 6+ Months), one
 real Generate as the window runs it; the update is the engine moved on in this process (`ENGINE_REVISION` + 1).
 """
-import json
 import os
 
 import pytest
@@ -23,23 +22,20 @@ from app.services import moves as M
 from tests import plan_file_cases as cases
 
 
+_OPENED = []            # the numbers this test opened: closed as its library is given back (`generated`)
+
+
 @pytest.fixture(params=["ja", "zh"])
-def generated(tmp_path, monkeypatch, request):
-    """A generated library, this test's data root -> its language."""
+def generated(tmp_path_factory, monkeypatch, request):
+    """A generated library (`cases.kept_library`), this test's data root -> its language."""
     language = request.param
-    root = str(tmp_path / "lib")
-    env = cases.child_env(root)
-    for name in ("SURASURA_TEST_ROOT", "APPDATA", "LOCALAPPDATA"):
-        monkeypatch.setenv(name, env[name])
-    cases.build(root, f"rp2-{language}")
     settings = {"target_language": language, "anki_connect_url": "http://127.0.0.1:9"}
-    with open(os.path.join(root, "settings.json"), "w", encoding="utf-8") as f:
-        json.dump(settings, f, ensure_ascii=False)
     from app import run_args
-    from app.path_utils import ensure_data_setup
-    ensure_data_setup(language)
-    cases.generate(root, f"rp2-{language}", argv=run_args.analyzer_args(settings, language, headless=True)[1:])
-    return language
+    cases.kept_library(tmp_path_factory, f"rp2-{language}", monkeypatch, settings,
+                       run_args.analyzer_args(settings, language, headless=True)[1:])
+    yield language
+    while _OPENED:
+        cases.close_numbers(_OPENED.pop())
 
 
 def _numbers(language):
@@ -47,11 +43,12 @@ def _numbers(language):
     from app import settings_manager
     numbers = M.Numbers(M.store_opener(language), language,
                         check=M.plan_check(language, settings_manager.load_settings()))
+    _OPENED.append(numbers)
     return numbers
 
 
 def _figures(table):
-    return {item: (known, counted) for item, (known, counted, _n) in table.items()}
+    return {item: (known, counted) for item, (known, counted, _n, *_) in table.items()}
 
 
 def _reads(monkeypatch):
@@ -124,7 +121,7 @@ def test_after_an_update_the_numbers_answer_from_the_plans_first_line(generated,
     table = numbers._table
     assert isinstance(table, M.Kept), "kept, faded: never shown as current"
     assert _figures(table) == _figures(shown), "% known from the plan's own counts, every row's"
-    assert {i: n for i, (_k, _c, n) in table.items()} == {i: n for i, (_k, _c, n) in shown.items()}, \
+    assert {i: n for i, (_k, _c, n, *_) in table.items()} == {i: n for i, (_k, _c, n, *_) in shown.items()}, \
         "each row's *N new* the last shown"
     assert numbers.wait_first(0) is True, "the first answer is in: the first list is built"
 
@@ -141,7 +138,7 @@ def test_after_an_update_with_no_start_figures_the_rows_keep_their_percent_known
     numbers._load()
     assert numbers.why() == "stale: engine" and seen["load"] == 0
     assert _figures(numbers._table) == _figures(shown)
-    assert all(n is None for _k, _c, n in numbers._table.values())
+    assert all(n is None for _k, _c, n, *_ in numbers._table.values())
 
 
 def test_a_plan_with_no_counts_table_beside_it_is_read_whole_as_before(generated, monkeypatch):

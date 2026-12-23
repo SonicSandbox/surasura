@@ -41,6 +41,8 @@ ALLOWED = {
                                                "record is written behind it",
     "settings_connect.py:MinerCard._answer": "instant: the ⭐ suggestion gives way to its link at once; its answer "
                                              "is written to star.json behind it",
+    "modules/junban/qt_fill_place.py:FillPlace._let_session_go": "instant: Back puts the options back at once; the "
+                                                                 "fill session's databases are closed behind it",
     # marked another way: the window's own status line names the wait (and its button waits) before the worker — the
     # scope's audit (§2) found these already reacting ("none")
     "anki_window.py:AnkiWindow.refresh_connection": "marked another way: ANKI_STATE_CHECKING painted on the state "
@@ -61,6 +63,8 @@ ALLOWED = {
     "start_gate.py:Gate.try_again": "marked another way: `_looking` (LOOKING on its stage line) first",
     "start_gate.py:Gate._run": "marked another way: the working / preparing screen first",
     "word_lists_window.py:WordListsWindow.find": "marked another way: WORD_LISTS_FINDING in the window's line first",
+    "word_lists_window.py:WordListsWindow.read_loans": "marked another way: WORD_LISTS_LOANS_READING in the window's "
+                                                      "line first (a read, nothing written)",
     "modules/junban/qt_backfill.py:BackfillWindow._start": "marked another way: `_set_working` (its spinner and "
                                                            "line) first, every Backfill worker's one door",
     "modules/koe/qt_window.py:KoeWindow._test": "marked another way: TESTING in the window's line first",
@@ -196,6 +200,15 @@ def _argument(call, fn, param):
     return call.args[i] if i < len(call.args) else None
 
 
+_SOURCES = {}     # a file's text -> its _Source: each window file parsed and walked once a run (TOOLS-1205)
+
+
+def _source_of(text):
+    if text not in _SOURCES:
+        _SOURCES[text] = _Source(ast.parse(text))
+    return _SOURCES[text]
+
+
 def offenders(name, source, writes=None):
     """`name`'s slots that hand work over without a press: ["<name>:<line> <Class.method> calls <what> (a <signal>
     slot, line <n>)"], `ALLOWED` left out. A slot handed to a button helper (a function that connects its own
@@ -204,7 +217,7 @@ def offenders(name, source, writes=None):
         return []
     writes = _writes() if writes is None else writes
     press = _press_names(source)
-    src = _Source(ast.parse(source))
+    src = _source_of(source)
     text = source.splitlines()
     out = []
 
@@ -309,7 +322,7 @@ def test_every_allowed_entry_still_names_a_function_and_says_why():
         file, _, qual = entry.partition(":")
         if file.startswith("modules/") and not os.path.isdir(os.path.join(ROOT, *file.split("/")[:2])):
             continue                                     # a module absent (Koe in the public tree): its entries rest
-        quals = {q for q, _, _ in _Source(ast.parse(sources.get(file, ""))).where.values()}
+        quals = {q for q, _, _ in _source_of(sources.get(file, "")).where.values()}
         if qual not in quals or not why.strip():
             stale.append(entry)
     assert stale == []

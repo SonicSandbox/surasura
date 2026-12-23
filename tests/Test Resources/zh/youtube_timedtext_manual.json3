@@ -1,0 +1,117 @@
+{
+ "wireMagic": "pb3",
+ "pens": [
+  {}
+ ],
+ "wsWinStyles": [
+  {},
+  {
+   "mhModeHint": 2
+  }
+ ],
+ "wpWinPositions": [
+  {},
+  {
+   "apPoint": 7
+  }
+ ],
+ "events": [
+  {
+   "tStartMs": 0,
+   "dDurationMs": 29700,
+   "id": 1,
+   "wpWinPosId": 1,
+   "wsWinStyleId": 1
+  },
+  {
+   "tStartMs": 1200,
+   "dDurationMs": 2600,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "大家好，歡迎回到我的頻道。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 4100,
+   "dDurationMs": 3250,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "今天我们要去台北的夜市吃东西。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 7900,
+   "dDurationMs": 3100,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "這家店的牛肉麵非常有名，\n每天都有很多人排隊。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 11400,
+   "dDurationMs": 2800,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "我们先点一碗牛肉面，"
+    }
+   ]
+  },
+  {
+   "tStartMs": 14200,
+   "dDurationMs": 2700,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "再来一杯珍珠奶茶。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 17500,
+   "dDurationMs": 2550,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "<i>老闆說他們的湯頭要熬十二個小時。</i>"
+    }
+   ]
+  },
+  {
+   "tStartMs": 20600,
+   "dDurationMs": 1400,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "OK"
+    }
+   ]
+  },
+  {
+   "tStartMs": 22300,
+   "dDurationMs": 3600,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "味道真的很好，我觉得这个价格很合理。"
+    }
+   ]
+  },
+  {
+   "tStartMs": 26400,
+   "dDurationMs": 3300,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "如果你們喜歡這個影片，記得按讚訂閱。"
+    }
+   ]
+  }
+ ]
+}

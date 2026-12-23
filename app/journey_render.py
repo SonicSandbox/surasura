@@ -31,12 +31,16 @@ import re
 import time
 import zlib
 from array import array
-from collections import namedtuple
+from collections import Counter, namedtuple
 from itertools import accumulate
 
 SHAPE = 1                       # the shape's version (SHAPE.md); a change is a NOTE to the page first
-SHAPE_MINOR = 1                 # 1.1 (2026-11-22): additive only — the head's `minor`, a source's item id, the seven
-#                                 settings, `stamp` in ms; a v1 reader reads a 1.1 page as before
+SHAPE_MINOR = 3                 # 1.1 (2026-11-22): additive only — the head's `minor`, a source's item id, the seven
+#                                 settings, `stamp` in ms; a v1 reader reads a 1.1 page as before. 1.2 (PRESTUDY-NEW,
+#                                 2026-12-10): the head's `pn` and a word's mark 16 (`prestudy`), additive the same way.
+#                                 1.3 (2026-12-13): the head's `ready_list` (Ready to watch's list), additive the same way
+SHAPE_SCOPE = 4                 # 1.4 (UKAI-SCORE, 2026-12-17): the head's `scope`, one title's page opened from 鵜 Ukai's
+#                                 ▶ Study this now (`arrivals_worker.Worker.study`), additive: a page without it is 1.3
 MARKER = "<!--JOURNEY-DATA-->"  # where the page's template takes the data, once
 WORD_MEMO = "journey_words.json"   # in results/, beside the ▶'s memos: `WordMemo`
 SHOWN_FILE = "shown.json.gz"        # in results/: the list reader's shown lines (`analyzer.SHOWN_FILE`), its silent ones
@@ -45,6 +49,8 @@ MEMO_FORMAT = 1                 # in the memo's keys: bump when a meaning's JSON
 CHUNK_EPISODES = 100
 CHUNK_BYTES = 240_000           # a chunk's JSON closes past this (≈ 60–80 KB gzipped for Japanese sentences)
 AHEAD = 3                       # "its count in the next few episodes": its own and the next two
+READY_LIST_MAX = 5              # *Ready to watch*'s list: each show's next episode first (head "ready_list")
+READY_RUN_MOST = 3              # ... one show's at most: its next one and the ready ones straight after it
 GZIP_LEVEL = 4                  # level 6 took 2.5x as long for 9 % less (2k: 0.36 s -> 0.14 s)
 KIND_TIERS = ("now", "soon", "goal")        # `library_store.ANALYSED`: the head's tier 0 · 1 · 2
 
@@ -73,15 +79,18 @@ HEAD_SETTINGS = {
     "keys": "journey_keys",                         # or the learner's own map {action: key}
     "first_meeting": "journey_first_meeting",       # the page marks the shown line from the word's own episode (J-PAGE 5)
     "focus_desk": "journey_focus_desk",             # Focus keeps the meaning column, or hides it (JOURNEY-FIX)
+    "worth": "journey_word_worth",                  # *How often it comes up* (J-WORTH): ×N, or every X hours beside it
+    "meaning_size": "meaning_size",                 # the meanings' size, % (DEF-SIZE): a look, the page's own
 }
 
 _Ep = namedtuple("_Ep", "watched cards status missing removed in_top")
-StoreFacts = namedtuple("StoreFacts", "items works order cards pre growth library counted marks",
-                        defaults=(None, None))
+StoreFacts = namedtuple("StoreFacts", "items works order cards pre growth library counted marks seen",
+                        defaults=(None, None, None))
 #   items {id: feed row} · works {id: row} · order [id] (the study order, set-aside watched items in their place) ·
 #   cards {id: n} · pre {id: (day, by)} · growth {id: {kind: {...}}} · library: the queue's key (D31) ·
 #   counted {id}: the items Generate's list reads (None: all of `order`) · marks: `Store.watched_marks`' from the same
-#   read (`library_store.UNREAD` when they couldn't be read), what the page is signed with (`_write_journey`)
+#   read (`library_store.UNREAD` when they couldn't be read), what the page is signed with (`_write_journey`) ·
+#   seen {id: (gone through, waiting)}: the marked items' words (`Store.prestudy_rows`, PRESTUDY-NEW; None: unread)
 
 
 # --- values --------------------------------------------------------------------------------------------------------- #
@@ -137,7 +146,31 @@ def page_settings(settings):
     and ⌕'s switch and category (`journey_settings.lookup_values`: Settings' rows, not the page's ⚙)."""
     from app.services.journey_settings import lookup_values, page_values
     values = page_values(settings)
-    return {**{name: values[key] for name, key in HEAD_SETTINGS.items()}, **lookup_values(settings)}
+    out = {**{name: values[key] for name, key in HEAD_SETTINGS.items()}, **lookup_values(settings),
+           "known_score": known_score(settings), "study_order": study_order(settings)}
+    from app.connect.sentences import ALLOWED, spoilers_of
+    mode = spoilers_of(settings)
+    if mode != ALLOWED:         # SPOILER-SAFE: a word with no line says it waits (C1); Allowed, no key: the page as before
+        out["spoilers"] = mode  # (signed: the run signature holds `logic.spoilers` while it filters)
+    return out
+
+
+def known_score(settings):
+    """COMPREHENSION-1: `known_score` as the page reads it ("words" / "sentences"; anything else the words). In the
+    head at the render, never in the render signature: the door's state answer carries a later switch
+    (`journey_settings.door_state`), and the page repaints in place."""
+    from app.services.view_rows import SCORES
+    value = (settings or {}).get("known_score")
+    return value if value in SCORES else "words"
+
+
+def study_order(settings):
+    """JOURNEY-STUDY-ORDER: Settings' study order (`settings_manager.study_order`: "content" · "priority"), the order the
+    page opens on — By leverage is the priority list's rows across the journey (`orders.freq`), Junban's own order. In
+    the head at the render, never in the render signature: the door's state answer carries a later change, as
+    `known_score`'s."""
+    from app.settings_manager import study_order as _study_order
+    return _study_order(settings)
 
 
 def sentences_of(row, per_word):
@@ -176,7 +209,8 @@ def _day(stamp):
 
 def marks_of(row, thresholds):
     """The word's marks as bits: 1 ✦ high leverage · 2 ⚖ lots soon, rare later · 4 文 a reading word (the page's
-    rule, web_app.html's createWordCard: `priority_markers`). The Anki bit (8) is `in_anki`'s."""
+    rule, once the old page's createWordCard: `priority_markers`; Junban's `anki_match.row_markers` is the same rule).
+    The Anki bit (8) is `in_anki`'s."""
     high, low = _num(row.get("Count (High)")), _num(row.get("Count (Low)"))
     total = _num(row.get("Occurrences (Global)", row.get("Occurrences")))
     lopsided = total > 0 and high / total >= thresholds.get("lopsided_threshold", 0.85)
@@ -192,7 +226,7 @@ def _fold(key):
 
 def anki_owners(rows, language):
     """{spelling: (Word, Reading)}: the row each spelling belongs to — Junban's index as today's page reads it
-    (web_app.html's ankiOwners): every row's own word (its Orth, then its Word) before any row's Forms, an earlier row
+    (the old page's ankiOwners): every row's own word (its Orth, then its Word) before any row's Forms, an earlier row
     before a later one, then each kana spelling's hiragana fold where no row holds it; a one-character spelling only
     as the row's own word (Japanese)."""
     owners = {}
@@ -224,7 +258,7 @@ def anki_owners(rows, language):
 
 
 def in_anki(row, keys, owners, language):
-    """Is the row's word one of a waiting card's keys that this row owns (web_app.html's inAnkiBacklog)?"""
+    """Is the row's word one of a waiting card's keys that this row owns (the old page's inAnkiBacklog)?"""
     if not keys:
         return False
     owner = (_text(row.get("Word")), _text(row.get("Reading")))
@@ -773,7 +807,7 @@ class Pitch:
 # --- the store's facts (read-only, through its own readers) ---------------------------------------------------------- #
 
 _ITEM_FIELDS = ("id", "rel_path", "tier", "work_id", "parent_folder", "watched", "availability", "ord",
-                "source_type", "title")      # what the head reads of an item (and `view_rows._show_name`)
+                "source_type", "title", "mined_at")      # what the head reads of an item (and `view_rows._show_name`)
 _WORK_FIELDS = ("id", "media_type", "title", "youtube_channel")
 
 
@@ -847,6 +881,12 @@ def store_facts(language, data_dir=None, user_files_dir=None, library=None):
             except Exception as e:
                 pre = {}
                 print(f"Warning: the journey couldn't read what was pre-studied: {e}")
+            seen = None
+            if pre:                                                  # PRESTUDY-NEW: no mark, no read
+                try:
+                    seen = store.prestudy_rows(list(pre))
+                except Exception as e:
+                    print(f"Warning: the journey couldn't read the pre-studied words: {e}")
             growth = {}
             grower = getattr(store, "growth_of", None)               # Kura-GS's reader (#585)
             try:
@@ -859,7 +899,7 @@ def store_facts(language, data_dir=None, user_files_dir=None, library=None):
                 marks = store.watched_marks()
             except Exception:
                 marks = library_store.UNREAD        # drawn, never signed as current (`analyzer.signed_render`)
-        return StoreFacts(items, works, order, cards, pre, growth, str(epoch or ""), frozenset(counted), marks)
+        return StoreFacts(items, works, order, cards, pre, growth, str(epoch or ""), frozenset(counted), marks, seen)
     except Exception as e:
         print(f"Warning: the journey couldn't read the library store: {e}")
         return None
@@ -898,20 +938,22 @@ def _with_aside(counted, items):
 _NOTHING_NEW = namedtuple("_Status", "kind")("nothing")    # Connect's *Nothing new to mine* (`feed.NOTHING`), as a status
 
 
-def nothing_new(language, path=None):
-    """The items Connect mined with nothing new to make (`status.nothing`, Kura-NT) as a set — the rail draws them as
-    the window does; empty with no Connect, no ledger or one that can't be read."""
+def connect_stones(language, path=None):
+    """What Connect says of the stones, in one read (`status.stones`) -> ({items mined with nothing new to make},
+    {item: n}: those never mined themselves that hold `n` cards made one by one — ⇄, *Add now*): the rail draws them as
+    the window does. Both empty with no Connect, no ledger or one that can't be read."""
     try:
         from app.connect import status
-        return set(status.nothing(language, path))
+        nothing, pressed = status.stones(language, path)
+        return set(nothing), dict(pressed)
     except Exception:
-        return set()
+        return set(), {}
 
 
 def _stone_state(watched, cards, nothing=False):
     """The episode's stone — the seam J-STONES fills: `stone_plan.state_of` once it is public (one rule, never a copy),
     `stone_plan.tip_state` until then (cut · raw · nothing · rock). `nothing`: Connect mined it with nothing new to make
-    (`nothing_new`), the status the window's rows hand the same rule."""
+    (`connect_stones`), the status the window's rows hand the same rule."""
     from app.services import stone_plan
     ep = _Ep(bool(watched), cards, _NOTHING_NEW if nothing else None, False, False, True)
     state_of = getattr(stone_plan, "state_of", None)
@@ -1093,7 +1135,46 @@ class Sources:
 
 # --- the render ---------------------------------------------------------------------------------------------------- #
 
-Render = namedtuple("Render", "head chunks blobs stones")
+Render = namedtuple("Render", "head chunks blobs stones prestudy", defaults=(None,))
+#   prestudy: the draw's write for the store (`prestudy`'s PrestudyWrite), or None — `_write_journey` writes it after
+#   the page (PRESTUDY-NEW)
+PrestudyWrite = namedtuple("PrestudyWrite", "seed add drop")
+PRESTUDY_EMPTY = ("", "")       # the seed of an episode marked with no word of its own (no list word has this key)
+
+
+def prestudy(eps, words, facts):
+    """PRESTUDY-NEW (SPEC §5, §6): the words of each pre-studied episode that he hasn't gone through, worked out once,
+    at the draw — every reader (the page's dots, Connect's hold, the door's `state`) reads this result. For each marked
+    episode (`facts.pre`) its words now (`eps[e][8]`, `[7]`: each word once, where it is first met), against its rows
+    (`facts.seen`): a word not gone through waits. -> ({episode index: [its word offsets waiting]}, PrestudyWrite or
+    None): `seed` an episode with no rows yet (its list now, gone through: answer 7; none: PRESTUDY_EMPTY), `add` the
+    words newly waiting, `drop` the waiting ones no longer in its list — only what changed. One set lookup a word of
+    the marked episodes (S2); nothing at all with no mark."""
+    if facts is None or not facts.pre:
+        return {}, None
+    rows = facts.seen
+    if rows is None:                           # unread (a failed read): no dots, no write — never seed over rows
+        return {}, None
+    pn, seed, add, drop = {}, {}, {}, {}
+    for e, ep in enumerate(eps):
+        item = ep[0]
+        if item is None or item not in facts.pre:
+            continue
+        keys = [(_text(row.get("Word")), _text(row.get("Reading"))) for _e, row in words[ep[8]:ep[8] + ep[7]]]
+        if item not in rows:
+            seed[item] = keys or [PRESTUDY_EMPTY]   # none of its own yet: the empty key, so words that join later wait
+            continue
+        seen, before = rows[item]
+        waiting = [n for n, key in enumerate(keys) if key not in seen]
+        if waiting:
+            pn[e] = waiting
+        now = {keys[n] for n in waiting}
+        new = [keys[n] for n in waiting if keys[n] not in before]
+        if new:
+            add[item] = new
+        if before - now:
+            drop[item] = sorted(before - now)
+    return pn, (PrestudyWrite(seed, add, drop) if seed or add or drop else None)
 #   head: dict · chunks: [bytes gz] · blobs: {name: bytes gz} · stones: dict
 
 
@@ -1131,6 +1212,97 @@ def _plan_pcts(plan, by_name=None):
         return None
 
 
+def _plan_ks(plan, by_name=None):
+    """{file's key (`_plan_files`'): [*Known sentences* %, to a tenth, or None; sentences one word away]} from each
+    file's "ks" (COMPREHENSION-1: the plan's line, or the counts table's) — files a Generate before it never counted
+    left out; None without a plan."""
+    if plan is None:
+        return None
+    try:
+        from app.services.view_rows import ks_pct
+        by_name = _plan_files(plan) if by_name is None else by_name
+        of = getattr(plan.per_file, "ks", None)         # the counts table's (`plan_engine.read_counts`)
+        out = {}
+        for name, f in by_name.items():
+            ks = of(f) if of is not None else plan.per_file[f].get("ks")
+            if ks:
+                pct = ks_pct(ks)
+                out[name] = [None if pct is None else round(pct, 1), ks[2]]
+        return out
+    except Exception:
+        return None
+
+
+def _one_title(plan, eps, names, kw, by_name):
+    """Which page words the library has in one title only -> a list, 1 or 0 a word, from the plan's per-file keys (`names` /
+    `by_name` / `kw` as `_ahead`'s; a title is the episode's show, `ep[3]`): such a word is that story's, however often
+    it comes up there. None without a plan. A title's files are folded into one set, so each of its words counts once."""
+    if plan is None or kw is None:
+        return None
+    try:
+        keys_of = getattr(plan.per_file, "keys_of", None)       # the counts table's: a slice, no line made
+        files = {}
+        for e, ep in enumerate(eps):
+            f = by_name.get(names[e]) if names[e] is not None else None
+            if f is not None:
+                files.setdefault(ep[3], []).append(f)
+        met = Counter()
+        for fs in files.values():
+            seen = set()
+            for f in fs:
+                if keys_of is not None:
+                    seen.update(keys_of(f))
+                else:
+                    line = plan.per_file[f]
+                    seen.update(line["main"][0::2], line["ph"][0::2])
+            met.update(seen)
+        return [int(k >= 0 and met[k] == 1) for k in kw]
+    except Exception:
+        return None
+
+
+def worth_table(words, hours, one, settings):
+    """The "worth" blob (J-WORTH): *Every X hours*, for every page word — "every" the library's hours between two meetings of
+    it, by the level's own rule (`word_selection.every_hours` over the list's `Occurrences`) and rounded as its readout
+    says them (whole from 10, one decimal from 1; under 1 whole minutes), 0 for a word under *min_count*: met
+    once, no rate can be said of it — and "one" which are in one title only (`_one_title`; left out unread). None when
+    the library's `hours` aren't known (`library_hours_of`; a ▶ page of one title never has them): no figure is shown."""
+    from app import word_selection
+    if not words or not hours or not 0 < hours < math.inf:
+        return None
+    logic = settings.get("logic") if isinstance(settings.get("logic"), dict) else {}
+    selection = logic.get("selection") if isinstance(logic.get("selection"), dict) else {}
+    least = max(1, _num(selection.get("min_count"), word_selection.DEFAULT_MIN_COUNT))
+    uses = [_num(row.get("Occurrences (Global)", row.get("Occurrences"))) for _e, row in words]
+    shown = {}                                  # {uses: its figure}: each count worked out once
+    for n in set(uses):
+        h = word_selection.every_hours(hours, n) if n >= least else None
+        # under an hour: the readout's own whole minutes, as hours the page turns back into them (never 1: it says *1 h*)
+        shown[n] = (0 if h is None else round(h) if h >= 10 else round(h, 1) if h >= 1
+                    else min(round(max(1, round(h * 60)) / 60, 4), 0.9999))
+    out = {"every": [shown[n] for n in uses]}
+    if one is not None:
+        out["one"] = one
+    return out
+
+
+def library_hours_of(language, store, settings):
+    """The counted library's real hours as the level's readout has them (`word_selection.library_hours` over the token
+    store's lengths: a subtitle its own length, a book at *Reading speed*); None when they can't be read. `store`: the
+    run's open token store, left open; None: a reader of its own."""
+    held = store
+    try:
+        from app import token_index, word_selection
+        from app.services.density import selection
+        store = held or token_index.open_reader(language)
+        return word_selection.library_hours(store.lengths(), *selection(settings)) if store is not None else None
+    except Exception:
+        return None
+    finally:
+        if store is not None and store is not held:
+            store.close()
+
+
 def _plan_words(plan, word_id, n):
     """Each page word's key in the plan -> array, one number a word (-1: none), from `word_id` {(Word, Reading): its
     word index} (`build`'s); `_ahead` and `_ready` read it, made once a render. None when the plan can't be read."""
@@ -1145,46 +1317,110 @@ def _plan_words(plan, word_id, n):
         return None
 
 
-def _ready(plan, names, eps, kw, by_name):
-    """The episodes ready to watch -> [episode index] (READY-WATCH, 3.0.23; the flag's bit 8): not watched, its file
-    there, and every word in it learned, wherever it was first met (READY-LEARNED, 3.0.24, Sonic: ready means learned)
-    — known (studied in Anki at least once: the known-words sync reads only studied notes, `anki_sync`) or ignored.
-    Both are off the list at the run the page is drawn from, so a word still listed is one not learned yet: a card made
-    but never studied counts against it. The counts table holds each file's uses of the listed rows only, so an episode
-    is learned when its line there holds no key — an earlier episode's word as much as its own. The plan's own tables
-    (an older run's, every key, learned or not) are asked for the page words' keys instead, and with none of those (the
-    list unread, or no page word in the plan) nothing is told ready. An episode with a new word of its own is never
-    read; no plan, or no line for an episode: not ready (today's look). `kw` `_plan_words`', `names` / `by_name` as
-    `_ahead`'s."""
+def _new_words(plan, names, eps, kw, by_name):
+    """Each episode's new words -> {episode index: n} (Ready to watch's list, 2026-12-13): the distinct listed words in
+    it (not known or ignored at the run the page is drawn from), wherever each was first met — the very count the ▶
+    reads (`_ready`: an episode is ready at 0). Only the episodes the ▶ may mark: not watched, its file there, not a
+    set-aside namesake, and a line in the plan. The counts table's keys of a file are its listed ones, each once
+    (`keys_of`); an older run's plan keeps every key, so its line's keys are asked against the page words' keys, and
+    with none of those (the list unread, or no page word in the plan) nothing can be counted: {}. An episode's own new
+    words on the page count too, where its plan line lacks them (an older plan's). `kw` `_plan_words`', `names` /
+    `by_name` as `_ahead`'s."""
     if plan is None or kw is None:
-        return []
+        return {}
     try:
         keys_of = getattr(plan.per_file, "keys_of", None)       # the counts table's: a slice, no line made
         undone = None
         if keys_of is None:
             undone = {k for k in kw if k >= 0}  # the page words' keys: the listed ones, none learned yet
             if not undone:
-                return []
-        out = []
+                return {}
+        out = {}
         for e, ep in enumerate(eps):
             name = names[e]
             if name is None or ep[10] & 3:                      # a set-aside namesake · watched · missing
-                continue
-            if ep[7]:                                           # a new word of its own, not learned yet
                 continue
             f = by_name.get(name)
             if f is None:
                 continue
             if keys_of is not None:
-                if len(keys_of(f)):                             # a listed word in it, wherever first met
-                    continue
-            else:                               # a set's isdisjoint walks the line's keys in C
+                n = len(keys_of(f))
+            else:
                 line = plan.per_file[f]
-                if not (undone.isdisjoint(line["main"][0::2]) and undone.isdisjoint(line["ph"][0::2])):
-                    continue
-            out.append(e)
+                n = len(undone.intersection(line["main"][0::2]).union(undone.intersection(line["ph"][0::2])))
+            out[e] = max(n, ep[7])                              # its own new words, if its line lacks them
         return out
     except Exception:
+        return {}
+
+
+def to_learn(language, results_dir=None):
+    """One meaning of ready (OPEN 73, Sonic 2026-12-19) for a reader that draws no page — Stats' Titles: {each counted
+    file's path from the data folder: its words still to learn} — the count the ▶ and *Ready to watch* read
+    (`_new_words`; ready at 0: every listed word in it learned, wherever first met), from the last Generate's counts
+    table (`plan_engine.read_counts`, its listed keys of a file, each once). None when the last plan is another
+    language's, there is none, or no counts table of its run is beside it (an older Generate's): nothing counted.
+    One read of the table (≈ 0.7 MB at 2,000 files) and one pass over its files."""
+    from app import plan_engine
+    try:
+        if results_dir is None:
+            from app.path_utils import get_user_file
+            results_dir = get_user_file("results")
+        header = plan_engine.read_header(os.path.join(results_dir, PLAN_FILE), formats=plan_engine.FORMATS,
+                                         whole=False)
+        if header is None or header.get("language") != language:
+            return None
+        table = plan_engine.read_counts(os.path.join(results_dir, plan_engine.COUNTS_FILE),
+                                        header.get("run_signature"))
+        keys_of = getattr(getattr(table, "per_file", None), "keys_of", None)
+        if keys_of is None:
+            return None
+        return {table.files[f][0].replace("\\", "/"): len(keys_of(f)) for f in range(len(table.files))}
+    except Exception:
+        return None
+
+
+def _ready(new_words):
+    """The episodes ready to watch -> [episode index] (READY-WATCH, 3.0.23; the flag's bit 8): every word in it learned,
+    wherever it was first met (READY-LEARNED, 3.0.24, Sonic: ready means learned) — known (studied in Anki at least
+    once: the known-words sync reads only studied notes, `anki_sync`) or ignored. Both are off the list at the run the
+    page is drawn from, so a word still listed is one not learned yet: a card made but never studied counts against it.
+    `new_words` `_new_words`' (which already left out the watched, the missing, a set-aside namesake and an episode with
+    no plan line): ready is none left."""
+    return [e for e, n in new_words.items() if n == 0]
+
+
+def _ready_list(new_words, eps, names=None):
+    """*Ready to watch*'s list -> [[episode index, words to learn], …] (Sonic's feature 2, 2026-12-13; its order from
+    outside PR #1079, and OPEN 72 (c), Sonic 2026-12-19). Each show offers its next episode: its first in library order
+    (the picker's) not watched, its file there and not a set-aside namesake (`names`' None) — a book's parts and an
+    audiobook's alike, each under its work. A show whose next one is ready (`_ready`'s: every word in it learned)
+    brings it and the ready ones straight after it, `READY_RUN_MOST` of a show at most. Only when no show's next one is
+    ready: each show's next one with its words to learn, one a show, so the list never goes empty while one has a
+    count. A next one with no count (no plan line) keeps its show off the list: never one further on. Shows go by
+    their next one's fewest words to learn, then the higher *% known* (the picker's own figure, `eps`' 6), then library
+    order; each show's rows together, `READY_LIST_MAX` rows in all. `new_words` `_new_words`'."""
+    try:
+        nexts = {}                                      # show -> its first READY_RUN_MOST the ▶ may mark, in order
+        for e, ep in enumerate(eps):
+            if ep[10] & 3 or (names is not None and names[e] is None):     # watched · missing · a set-aside namesake
+                continue
+            run = nexts.setdefault(ep[3], [])
+            if len(run) < READY_RUN_MOST:
+                run.append(e)
+        ready, near = [], []
+        for run in nexts.values():
+            n = new_words.get(run[0])
+            if n == 0:
+                k = next((k for k, e in enumerate(run) if new_words.get(e) != 0), len(run))
+                ready.append(run[:k])
+            elif n is not None:
+                near.append(run[:1])
+        runs = ready or near
+        runs.sort(key=lambda run: (new_words[run[0]], -(eps[run[0]][6] if isinstance(eps[run[0]][6], (int, float))
+                                                          else -1), run[0]))
+        return [[e, new_words[e]] for run in runs for e in run][:READY_LIST_MAX]
+    except Exception:                                   # never the page's draw: no list, as with no plan
         return []
 
 
@@ -1232,16 +1468,20 @@ def _ahead(plan, names, word_eps, word_id, by_name=None, kw=None):
 
 
 def build(language, rows, stats=(), priority=None, facts=None, settings=None, *, backlog=(), cards=None, known=(), ranks=None,
-          pitch=None, sources=None, plan=None, own=None, stamp=None, memo=None, nothing=(), silent=()):
+          pitch=None, sources=None, plan=None, own=None, stamp=None, memo=None, nothing=(), silent=(), swapped=(), pressed=None,
+          hours=None):
     """The page's data (`Render`) from a Generate's outputs, every input given (`render` gathers them):
     `rows` the progressive list's records in order, `stats` file_statistics.json's entries in order, `priority` the
-    priority list's records (*Most frequent first*; None: no such order), `facts` `store_facts`' (None: no store),
+    priority list's records (*By leverage*: Junban's order across the journey; None: no such order), `facts` `store_facts`' (None: no store),
     `backlog` the Anki backlog's keys, `cards` their sentences (`card_sentences`: a carded word's 11th field, the
     number of its line the card holds, #808), `known` the learner's known terms, `pitch` a `Pitch`, `sources` a `Sources`,
     `plan` the plan file (the count ahead), `own` a callable [(word, reading)] -> {key: (title, text)} (Yours),
     `memo` a `WordMemo` (the meanings and pitch looked up last time; None: everything looked up), `nothing` the
-    items Connect mined with nothing new to make (`nothing_new`: their stones), `silent` the shown lines no audio is
-    heard from, {(Src, Context)} (`silent_lines`: each such line's 5th field is 1, the page's mark)."""
+    items Connect mined with nothing new to make and `pressed` those never mined that hold cards made one by one, {id: n}
+    (`connect_stones`): their stones, `silent` the shown lines no audio is
+    heard from, {(Src, Context)} (`silent_lines`: each such line's 5th field is 1, the page's mark); `swapped` the words
+    whose card a swap rewrote in place, {(Word, Reading)} (`swap.in_place_words`: on a card though in no backlog);
+    `hours` the library's real hours (`library_hours_of`; None: unread, the page then has no *Every X hours*)."""
     settings = settings or {}
     logic = settings.get("logic") if isinstance(settings.get("logic"), dict) else {}
     shown_settings = page_settings(settings)
@@ -1275,8 +1515,9 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
     # caller hands it in, else the store's 'last' snapshot (the same count, kept by that Generate); else none
     plan_files = _plan_files(plan, by_path)
     plan_pcts = _plan_pcts(plan, plan_files) if plan_files is not None else None
+    plan_ks = _plan_ks(plan, plan_files) if plan_files is not None else None     # COMPREHENSION-1
 
-    def add_ep(item_id, name, key, tier, kind, show, watched, cards, missing, pre, growth, last=None, counted=True):
+    def add_ep(item_id, name, key, tier, kind, show, watched, cards, missing, pre, growth, last=None, counted=True, by_press=False):
         coverage = plan_pcts.get(key) if plan_pcts is not None else _pct(last)
         flags = (1 if watched else 0) | (2 if missing else 0) | (4 if cards else 0)     # 8 ready: `_ready`, below
         if key not in ep_of or (counted and ep_of[key] in aside):
@@ -1285,10 +1526,12 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
             aside.add(len(eps))
         ep_keys.append(key)
         eps.append([item_id, name, None, show, tier, kind, coverage, 0, 0,
-                    _stone_state(watched, cards, item_id is not None and item_id in nothing), flags, pre, growth])
+                    _stone_state(watched, 0 if by_press else cards, item_id is not None and item_id in nothing), flags, pre, growth,
+                    plan_ks.get(key) if plan_ks is not None else None])     # 13: *Known sentences* (COMPREHENSION-1)
 
     if facts is not None:
         from app import library_store
+        from app.services import stone_plan
         from app.services.view_rows import _show_name
         tiers = {t: n for n, t in enumerate(KIND_TIERS)}
         for item_id in facts.order:
@@ -1303,7 +1546,8 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
             add_ep(item_id, name, key_of(item["rel_path"].replace("\\", "/"), name), tiers.get(item.get("tier")),
                    kind, show_of(key, _show_name(work, item), kind), item.get("watched"), facts.cards.get(item_id, 0), item.get("availability") == "missing",
                    [_day(pre[0]) or pre[0], pre[1]] if pre else None, growth_row(facts.growth.get(item_id)),
-                   (facts.growth.get(item_id) or {}).get("last"), facts.counted is None or item_id in facts.counted)
+                   (facts.growth.get(item_id) or {}).get("last"), facts.counted is None or item_id in facts.counted,
+                   stone_plan.not_mined(facts.cards.get(item_id, 0), (pressed or {}).get(item_id), item.get("mined_at")))
     named = set(ep_keys)
     for s in stats:
         key = key_of(s.get("Path"), s["File"])
@@ -1349,8 +1593,19 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
     carded = bytearray(len(words))
     if keys:
         carded = bytearray(1 if in_anki(row, keys, owners, language) else 0 for _e, row in words)
-    for e in _ready(plan, names, eps, kw, plan_files) if plan_files is not None else ():
+    if swapped:                                 # OPEN 67 a: a card a swap rewrote in place is a card (a studied one)
+        for n, (_e, row) in enumerate(words):
+            word = _text(row.get("Word"))
+            if (word, _text(row.get("Reading"))) in swapped or (word, "") in swapped:
+                carded[n] = 1
+    new_words = _new_words(plan, names, eps, kw, plan_files) if plan_files is not None else {}
+    for e in _ready(new_words):
         eps[e][10] |= 8
+    ready_list = _ready_list(new_words, eps, names)
+    del new_words
+    pn, pre_write = prestudy(eps, words, facts if facts else None)      # PRESTUDY-NEW: the words waiting for a look
+    worth = worth_table(words, hours, _one_title(plan, eps, names, kw, plan_files) if hours else None, settings)     # J-WORTH
+    worth = _gz(worth) if worth else None       # (packed here: the plan's names go next)
     del names
     del plan_files
     del kw
@@ -1443,7 +1698,8 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
             elif type(hit) is not tuple:
                 hit = hit[1], hit[2]            # [anchor, start, end], as the memo was read
             found_lines.append((text, rel) + hit)
-        marks = marks_of(row, thresholds) | (8 if carded[wid] else 0)
+        marks = marks_of(row, thresholds) | (8 if carded[wid] else 0) | (16 if reading and not listed else 0)
+        #       16: the key's Reading is empty though one is shown (Chinese pinyin) — the page sends the key as it is
         here = ahead[wid] if ahead is not None else -1
         count = int(_num(row.get("Occurrences (File)"))) if here < 0 else here
         try:
@@ -1486,6 +1742,8 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
     blobs = {}
     if glosses:
         blobs["meanings"] = gzip.compress(("{" + ",".join(glosses) + "}").encode("utf-8"), GZIP_LEVEL, mtime=0)
+    if worth is not None:
+        blobs["worth"] = worth
     if language == "ja" and chars:
         try:
             kanji, near = Kanji(), known_with(chars, known, ranks)
@@ -1522,8 +1780,11 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
             "shows": shows, "eps": eps, "finished": [], "orders": {"freq": freq if freq is not None else []},
             "chunks": ranges, "dirs": [], "blobs": sorted(blobs),
             "counts": {"eps": len(eps), "words": len(words), "shows": len(shows),
-                       "with_new": sum(1 for e in eps if e[7])}}
-    return Render(head, chunks, blobs, stone_pictures())
+                       "with_new": sum(1 for e in eps if e[7])},
+            "ready_list": ready_list}
+    if pn:
+        head["pn"] = {str(e): offsets for e, offsets in pn.items()}   # PRESTUDY-NEW: an episode's words waiting
+    return Render(head, chunks, blobs, stone_pictures(), pre_write)
 
 
 ROW_COLUMNS = frozenset(("Source File", "Source Path", "Word", "Orth", "Forms", "Reading", "Kana", "Modality",
@@ -1627,6 +1888,11 @@ def render(language, rows=None, priority=None, stats=None, *, settings=None, fac
     from app.zh_script import effective
     script = effective(language, settings.get("zh_script"))
     cards = card_sentences(saved, language, script, placed) if backlog else {}
+    try:                                        # OPEN 67 a: the cards a swap rewrote in place (in no backlog)
+        from app.connect import swap
+        swapped = swap.in_place_words(language)
+    except Exception:
+        swapped = set()
     media, dirs, timer = {}, [], None
     if settings.get("line_player", True) and timed:
         from app.connect.runner import VIDEO_EXTENSIONS     # the one cutter's videos: the page cuts their lines (J-CLIP)
@@ -1662,12 +1928,17 @@ def render(language, rows=None, priority=None, stats=None, *, settings=None, fac
         return own_dicts.lookup(keys, memo=own_memo)
     memo = WordMemo(os.path.join(gen.RESULTS_DIR, WORD_MEMO), *memo_keys(language), names_key())
     sources = Sources(language, source_map, None, media, timer, books)
-    out = build(language, rows, stats, priority, facts, settings, backlog=backlog, cards=cards,
+    nothing, pressed = connect_stones(language)
+    out = build(language, rows, stats, priority, facts, settings, backlog=backlog, cards=cards, swapped=swapped,
                 known=sorted(known) if known is not None else _known_terms(language, script, store, settings),
                 ranks=ranks, pitch=Pitch(language, tagger, own=own_memo), sources=sources,
-                plan=plan, own=own, stamp=stamp, memo=memo, nothing=nothing_new(language),
-                silent=silent_lines(gen.RESULTS_DIR, settings))
+                plan=plan, own=own, stamp=stamp, memo=memo, nothing=nothing, pressed=pressed,
+                silent=silent_lines(gen.RESULTS_DIR, settings), hours=library_hours_of(language, store, settings))
     out.head["dirs"] = dirs
+    helps = helper_words(language, plan_run(gen.RESULTS_DIR))   # s2: 順's helper words made from this plan
+
+    if helps:
+        out.head["helps"] = helps
     if timer is not None and not sources.saved:
         timer.save_memo()
     memo.save()
@@ -1692,13 +1963,56 @@ def silent_lines(results_dir, settings):
     try:
         with gzip.open(os.path.join(results_dir, SHOWN_FILE), "rb") as f:
             data = json.loads(f.read())
-        with gzip.open(os.path.join(results_dir, PLAN_FILE), "rb") as f:
-            run = json.loads(f.readline()).get("run_signature")    # (its first line only: the header)
+        run = plan_run(results_dir, "run_signature")
         if not run or data.get("run_signature") != run:
             return set()
         return {(_text(rel), _text(text)) for rel, text in data.get("silent") or ()}
     except Exception:
         return set()
+
+
+def plan_run(results_dir, field="order_free_signature"):
+    """A field of the plan file's header (its first line only), None when there is no plan or it won't read. Its
+    order-free signature is the plan's stamp the journey and 順's helper words are told apart by: the same for a
+    redraw after a move and a Generate of that order, so the page stays byte for byte the Generate's. Never raises."""
+    try:
+        with gzip.open(os.path.join(results_dir, PLAN_FILE), "rb") as f:
+            run = json.loads(f.readline()).get(field)
+        return run if isinstance(run, str) and run else None
+    except Exception:
+        return None
+
+
+def helper_words(language, plan):
+    """JOURNEY-STUDY-ORDER s2: {word: the word it helps} — the words 順's last re-order brought forward in Anki, to just
+    before the card whose sentence needs them (§17), read from its record (`undo.load_helpers`) only while it was made
+    from `plan` (this page's plan stamp). {} with no 順, no record, a broken one or another plan's. Never raises."""
+    if not plan:
+        return {}
+    try:
+        from modules.junban import undo
+        found = undo.load_helpers(language)
+    except Exception:
+        return {}
+    return found[1] if found and found[0] == plan else {}
+
+
+def helps_door_state(lang, since_ns, app):
+    """The door's `state` part "helps": {"words"} when 順's record changed since the page's render (`since_ns`; None:
+    always), else None — its words only while it was made from the plan there is now (another plan's: {}, the page's
+    marks go). The stamp stays here, never in the page: the page is byte for byte a Generate's."""
+    try:
+        from modules.junban import undo
+        from app.path_utils import get_user_file
+        path = undo.helpers_path(lang)
+        if since_ns is not None and os.stat(path).st_mtime_ns <= since_ns:
+            return None
+        found = undo.load_helpers(lang)
+        if not found:
+            return None
+        return {"words": helper_words(lang, plan_run(get_user_file("results")))}
+    except Exception:
+        return None
 
 
 # --- the page ------------------------------------------------------------------------------------------------------ #

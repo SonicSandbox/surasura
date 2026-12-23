@@ -1,5 +1,5 @@
-"""Settings' store rows and *Set up again* (W3.3 P6, after W3.1a's writer landed; W3.5 part 3's *Set up again*): drawn
-into the slots the page leaves for them (`custom_row`).
+"""Settings' store rows (W3.3 P6, after W3.1a's writer landed): drawn into the slots the page leaves for them
+(`custom_row`). (*Set up again*, W3.5 part 3's, retired in S4: *Walk it again* walks the route on the page.)
 
 `attach(page)` -> `StoreRows`: called once by whoever mounts the page (the shell's `mount_settings`), beside
 `settings_connect.attach(page)` — never by the page itself.
@@ -16,8 +16,6 @@ into the slots the page leaves for them (`custom_row`).
   from the reader's options (absent: off), written through `Writer.set_options(keep_watched=)` (one command). It flips in
   the frame of the press; a refused write flips it back, the reason in the bar. Greyed with no library (as the lines)
   and with a library that can't be saved (its tip the store's reason).
-- ***Set up again*** (App): the setup wizard over the window, preselected from the settings now
-  (`first_run.open_again`).
 - **`resume_connect(before, changes)`** (Michi's W-A7 / the intent keeper's B2, G1.1-2): a write through the settings
   service that can turn Connect on — `connect_enabled` (the wizard's *Make cards for me*) or `logic.automation`
   (Settings' automation row) — then calls `app/connect/resume.turned_on(before, after)` on a worker: off → on moves
@@ -141,6 +139,31 @@ def _kick(settings, store=None, videos=False):
     return kick.kick(settings, videos=True) if videos else kick.kick(settings)
 
 
+def kick_on_tick(service, win):
+    """KNOWN-STALE: YouTube's or bilibili's tick, or bilibili's sign-in, was written (`shell._settings_written`: landed):
+    Connect kicked on a worker, as a press does (`door_routes._start_connect`), when a card pressed on the journey waited
+    for it (`online.pressed_waits`) — with none, or while its site asks more, nothing starts: no tick downloads a video
+    by itself. One written while the last one's look still runs (the tick, then the sign-in) is looked at after it."""
+    def ended(_answer=None):
+        if getattr(win, "_ticked_again", False):
+            win._ticked_again = False
+            kick_on_tick(service, win)
+
+    def failed(info):
+        applog.log("settings", f"Connect's start: {info[0]}")
+        ended()
+    if qpress.run(None, "settings:connect_ticked", _kick_ticked, service, then=ended, failed=failed, win=win) is None:
+        win._ticked_again = True
+
+
+def _kick_ticked(service):
+    """(A worker.) `kick_on_tick`'s look and start."""
+    from app.connect import kick, online
+    settings = service.get()
+    if online.pressed_waits(settings):
+        kick.kick(settings)
+
+
 def _turned_on(before, after):
     """(A worker.) `resume.turned_on`, its failures in the log. A mark that failed stays as it was until Connect is
     turned on again (P4.1 WF, adversary N3: since F-2 no look sets the asks watermark)."""
@@ -152,7 +175,7 @@ def _turned_on(before, after):
 
 
 def attach(page):
-    """The store's two lines and *Set up again* filled into `page`'s slots -> their `StoreRows` (a child of the page)."""
+    """The store's two lines and its two switches filled into `page`'s slots -> their `StoreRows` (a child of the page)."""
     return StoreRows(page)
 
 
@@ -173,7 +196,7 @@ def shown(options, view, row_id):
 
 
 class StoreRows(QObject):
-    """`fields`: row id -> its NumberField; `again`: *Set up again*'s button."""
+    """`fields`: row id -> its NumberField."""
 
     def __init__(self, page):
         super().__init__(page)
@@ -197,10 +220,6 @@ class StoreRows(QObject):
         self.side.changed.connect(self._side_changed)
         page.custom_row("new_cards_from").layout().addWidget(self.side)
         self._side_asked = None
-        row = catalog.ROW["set_up_again"]
-        self.again = sc.Door(S.SET_UP_AGAIN_OPEN, tooltip=row.tip, name=row.label)
-        self.again.clicked.connect(lambda _c=False: self.set_up_again())
-        page.custom_row("set_up_again").layout().addWidget(self.again)
         self._heard = None
         self._hear()
         switched = getattr(self.shell, "library_switched", None)
@@ -376,9 +395,3 @@ class StoreRows(QObject):
             if reader is not None:
                 self.fields[row_id].set_value(shown(reader.options(), reader.view(), row_id))
 
-    def set_up_again(self):
-        """*Set up again*: the wizard over the window (nothing without a shell: a page alone)."""
-        if self.shell is None:
-            return None
-        from app.qt import first_run
-        return first_run.open_again(self.shell)

@@ -270,10 +270,12 @@ def _rows():
                  {**{f"{{S}} R1/{s}.srt": _ep(f"{{S}}/{{S}} R1/{s}.srt", f"{{S}}/{{S}} R1/{s}.mkv") for s in r1},
                   "{S} R1/extras/[Grp]_{S}_Picture_Drama_3.25_(1080p_BD).mkv": WAIT,
                   "{S} R1/extras/[Grp]_{S}_Picture_Drama_9.75_(1080p_BD).mkv": WAIT,
-                  **{f"{{S}} R2/{v}.srt": _ep(f"{{S}}/{{S}} R2/{v}.srt", f"{{S}}/{{S}} R2/{v}.mkv") for v in r2v[:2]}},
+                  **{f"{{S}} R2/{v}.srt": _ep(f"{{S}}/{{S}} R2/{v}.srt", f"{{S}}/{{S}} R2/{v}.mkv") for v in r2v[:2]},
+                  f"{{S}} R2/{r2v[2]}.mkv": WAIT},
                  "two titles, R1 and R2 (two series, each its own); each extras folder's videos wait as part of the "
                  "title of the series folder they sit in, never a third and fourth title; the creditless opening "
-                 "never waits, nor (K5, as before) R2's third video in a folder that has text"))
+                 "never waits; R2's third video, the one with no subtitle, waits too (FINISHED-VIDEOS Q5, Sonic "
+                 "12-13: in every folder; before, no video waited in a folder that has text)"))
     rows.append(("Movie folder", "convention",
                  "`<Show>/Movie/<Show> Movie (1080p).mkv` + `.ja.srt` beside the episodes", "",
                  _pairs("{S}", [ep(1)], ".{T}.srt") + _pairs("{S}/Movie", ["{S} Movie (1080p)"], ".{T}.srt"), None,
@@ -652,8 +654,10 @@ def _rows():
                  "`<Show> - 01.mkv`, `<Show> - 01 - NCOP.mkv`, `<Show> - 02.mkv` and `<title> 第1話.ja.srt`", "",
                  [("{S}/{S} - 01.mkv", "V"), ("{S}/{S} - 01 - NCOP.mkv", "V"), ("{S}/{S} - 02.mkv", "V"),
                   ("{S}/{N} 第1{HUA}.{T}.srt", "J")], None,
-                 {"{S}/{N} 第1{HUA}.{T}.srt": _ep("{S}/{N} 第1{HUA}.{T}.srt", "{S}/{S} - 01.mkv")},
-                 "episode 1's subtitle goes with episode 1's video, never the creditless opening's"))
+                 {"{S}/{N} 第1{HUA}.{T}.srt": _ep("{S}/{N} 第1{HUA}.{T}.srt", "{S}/{S} - 01.mkv"),
+                  "{S}/{S} - 02.mkv": WAIT},
+                 "episode 1's subtitle goes with episode 1's video, never the creditless opening's; episode 2, with "
+                 "no subtitle, waits (FINISHED-VIDEOS Q5); the opening never waits (A32)"))
     rows.append(("a subtitle named like the second release's waiting video", "convention (LM1b)",
                  "`[A] <Show> - 05 (1080p).mkv` and `[B] <Show> - 05 (720p).mkv` wait; later `[B] … (720p).ja.srt`",
                  "", [("{S}/[A] {S} - 05 (1080p).mkv", "V"), ("{S}/[B] {S} - 05 (720p).mkv", "V")],

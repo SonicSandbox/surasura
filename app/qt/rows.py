@@ -47,6 +47,7 @@ from PyQt6.QtWidgets import QAbstractItemView, QListView, QStyle, QStyledItemDel
 from app import scrub, theme, unicode_ranges
 from app.qt import motion, stones, strings, style
 from app.qt import covers as qcovers                 # --- W3.2 Q6: a title's own picture, decoded off the GUI thread
+from app.connect import feed as connect_feed     # RR-FIX (B): the swap pill's mark (no Qt, no Tk)
 from app.services import stone_plan, view_rows
 
 ROW_ROLE = Qt.ItemDataRole.UserRole + 1
@@ -406,6 +407,14 @@ def icon(p, kind, rect, colour, width=1.6):
         path.lineTo(QPointF(x + w * 0.5, y + h * 0.1))
         path.lineTo(QPointF(x + w * 0.82, y + h * 0.42))
         p.drawPath(path)
+    elif kind == "down":                             # an arrow down (*Sentences from*'s Less)
+        p.drawLine(QPointF(x + w * 0.5, y + h * 0.1), QPointF(x + w * 0.5, y + h * 0.88))
+        path = QPainterPath(QPointF(x + w * 0.18, y + h * 0.58))
+        path.lineTo(QPointF(x + w * 0.5, y + h * 0.9))
+        path.lineTo(QPointF(x + w * 0.82, y + h * 0.58))
+        p.drawPath(path)
+    elif kind == "level":                            # a dash (*Sentences from*'s Normal)
+        p.drawLine(QPointF(x + w * 0.2, y + h * 0.5), QPointF(x + w * 0.8, y + h * 0.5))
     elif kind == "dot":
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(colour)
@@ -442,6 +451,15 @@ def icon(p, kind, rect, colour, width=1.6):
         path.lineTo(QPointF(x + w * 0.5, y + h * b))
         path.lineTo(QPointF(x + w * 0.76, y + h * a))
         p.drawPath(path)
+    elif kind == "book":                             # an open book (STATS-ADAPT r5: the 📖 the font has no glyph for)
+        for side in (-1, 1):
+            path = QPainterPath(QPointF(x + w * 0.5, y + h * 0.3))
+            mid, edge = x + w * (0.5 + side * 0.2), x + w * (0.5 + side * 0.42)
+            path.quadTo(QPointF(mid, y + h * 0.16), QPointF(edge, y + h * 0.22))
+            path.lineTo(QPointF(edge, y + h * 0.78))
+            path.quadTo(QPointF(mid, y + h * 0.72), QPointF(x + w * 0.5, y + h * 0.86))
+            p.drawPath(path)
+        p.drawLine(QPointF(x + w * 0.5, y + h * 0.3), QPointF(x + w * 0.5, y + h * 0.86))
     elif kind == "chev-right":                       # a8: a fold's, folded (shown whole: `chev-down`)
         path = QPainterPath(QPointF(x + w * 0.38, y + h * 0.24))
         path.lineTo(QPointF(x + w * 0.64, y + h * 0.5))
@@ -560,11 +578,19 @@ def pre_names(labels):
     return strings.ROWS_STONE_PRE_NAMES.format(names=shown + more)
 
 
-def stone_tip(ep, state, leaves):
+def stone_tip(ep, state, leaves, counted=False):
     """A stone's tip, the string's and an opened row's alike (W-1): when a mark takes its words off the list
-    (`leaves`: `view_rows.mark_moves_list`), the line that says so; a file pre-studied, the day it was (J-STONES)."""
+    (`leaves`: `view_rows.mark_moves_list`), the line that says so; a file pre-studied, the day it was (J-STONES);
+    `counted` (SPOILER-SAFE B2: `RowDelegate.counts`), why its sentences count as watched."""
     if stone_plan.is_pre(ep):
         state += strings.ROWS_STONE_PRE.format(date=pre_day(ep.prestudied))
+        if stone_plan.is_new(ep):                   # PRESTUDY-NEW: the lit core's line
+            state += strings.ROWS_STONE_PRE_NEW[ep.pn_new == 1].format(n=ep.pn_new)
+            if not ep.watched:
+                state += strings.ROWS_STONE_PRE_MINE.format(n=ep.pn_new)     # FIX-PRESTUDY: where they're mined
+    if counted:
+        state += "\n" + (strings.ROWS_STONE_SEEN if ep.counted == "" else
+                         strings.ROWS_STONE_COUNTED.format(label=ep.counted))
     if leaves:
         state += strings.ROWS_STONE_LEAVES
     return strings.ROWS_STONE_TIP.format(label=ep.label, state=state, action=strings.ROWS_STONE_ACTION[ep.watched])
@@ -593,7 +619,7 @@ def asked_files(kind, episodes):
     turn, *Mine this* every unmined one that can be mined, *No video* the unmined ones with none (never one being mined,
     one in Anki, or one whose cards the learner deleted), *Try again* the ones Anki Miner stopped on. One Anki Miner
     stopped on counts as unmined whatever it made (Mattias #5: the words it never made are on no card)."""
-    open_ = [e for e in episodes if not e.mining and (_failed(e) or not (e.cards or getattr(e, "deleted", False)))]
+    open_ = [e for e in episodes if not e.mining and (_failed(e) or not (stone_plan.in_anki(e) or getattr(e, "deleted", False)))]
     if kind == "retry":
         return [e for e in open_ if _failed(e) and not e.missing]
     if kind == "waiting":                           # (an asked one below the line waits too: it goes first again)
@@ -729,6 +755,13 @@ def status_tip(status):
     return strings.ROWS_WAITING_TIP.format(label=status.label, tip=status.tip)
 
 
+def mark_alone(status):
+    """RR-FIX (B; Sonic 2026-12-10: "does it even need the spinner if it has the swap icon?"): a Swap's pill while
+    tsubasa checks its subtitles against the audio is its swap mark alone (`feed.SWAP_PILL`), no mining icon before it
+    — its title's row keeps the spinner, its hover the whole line."""
+    return status.kind == "mining" and status.label == connect_feed.SWAP_PILL
+
+
 def pill_size(status, dpr=1.0):
     f = fz()
     text = pill_text(status)
@@ -737,6 +770,9 @@ def pill_size(status, dpr=1.0):
         h = round(theme.SIZES["status-pill"] * f)
         return QSize(max(h, round(13 + 12 * f)), h)
     w_text = TEXT.metrics("status-pill", dpr=dpr).horizontalAdvance(text)
+    if mark_alone(status):                          # RR-FIX (B): the mark alone, no icon's room
+        h = round(theme.SIZES["status-pill"] * f)
+        return QSize(max(h, round(pad * 2 * f + w_text)), h)
     return QSize(round(pad * 2 * f + 13 + 6 * f + w_text), round(theme.SIZES["status-pill"] * f))
 
 
@@ -797,7 +833,7 @@ def paint_pill(p, status, rect, dpr=1.0, audio=False):
         p.setPen(QPen(style.qcolor(col["warn"]), 1))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRoundedRect(r, radius, radius)
-    elif status.kind in ("mine", "deleted", "nothing", "no_subs"):      # Kura-NT: *Nothing new* as *No cards*
+    elif status.kind in ("mine", "deleted", "nothing", "no_subs", "waits"):    # Kura-NT: *Nothing new* as *No cards*
         p.setPen(QPen(style.qcolor(col["line-hi"]), 1))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRoundedRect(r, radius, radius)
@@ -809,6 +845,13 @@ def paint_pill(p, status, rect, dpr=1.0, audio=False):
         p.drawRoundedRect(r, radius, radius)
     pad = (8 if status.kind == "no_media" else 9) * f
     text = pill_text(status)
+    if mark_alone(status):                          # RR-FIX (B): the swap mark alone, centred, no spinner
+        colour = style.qcolor(col[ink])
+        w_text = TEXT.metrics("status-pill", dpr=dpr).horizontalAdvance(text)
+        TEXT.draw(p, rect.center().x() - w_text / 2, rect.center().y(), text, "status-pill", w_text + 2, colour,
+                  dpr=dpr)
+        p.restore()
+        return
     if text:
         ic = QRectF(rect.x() + pad, rect.center().y() - 6.5, 13, 13)
     else:                                           # row 38: the icon alone, centred
@@ -873,6 +916,18 @@ def paint_diff(p, pct, tone, n_new, right, y_mid, dpr=1.0, new_faded=False):
     if pct is not None:
         TEXT.draw(p, x - pct_w, y_mid, strings.ROWS_PCT.format(pct=round(pct)), "diff", pct_w, pct_colour,
                   align="right", dpr=dpr)
+
+
+def pct_width(dpr=1.0):
+    """The % slot's width (`paint_diff`'s and a Finished row's: the same tabular slot, so the figures line up)."""
+    return 4.6 * TEXT.metrics("diff", dpr=dpr).horizontalAdvance("0")
+
+
+def paint_pct(p, pct, tone, right, y_mid, dpr=1.0):
+    """FRICTION-WINDOW L1: a Finished row's *% known* alone, right-aligned at `right`, in the bands' inks."""
+    w = pct_width(dpr)
+    TEXT.draw(p, right - w, y_mid, strings.ROWS_PCT.format(pct=round(pct)), "diff", w, c(PCT_INK[tone]),
+              align="right", dpr=dpr)
 
 
 # --- the model ------------------------------------------------------------------------------------------------------ #
@@ -1169,17 +1224,63 @@ class RowDelegate(QStyledItemDelegate):
         #                                              width) (`title_w`)
         self.growth = None                           # Kura-GS: (item id) -> its growth snapshots or None (the window's
         #                                              numbers, `Numbers.growth`): the % hover's one line
+        self.score = "words"                         # COMPREHENSION-1: `known_score`, the score painted (`set_score`)
+        self.spoilers = False                        # SPOILER-SAFE (B2): *Spoilers* filters — the dashed ✓ painted
+
+    def set_score(self, score):
+        """COMPREHENSION-1: `known_score` ("words" / "sentences") painted from now on — every picture keyed on it, so
+        the view's next paint draws it (both scores are on every row: no build, no Generate). -> whether it changed."""
+        score = score if score in view_rows.SCORES else "words"
+        if score == self.score:
+            return False
+        self.score = score
+        return True
+
+    def set_spoilers(self, on):
+        """SPOILER-SAFE (B2): whether *Spoilers* filters (not *Allowed*) — the stones it counts as watched wear the dashed
+        ✓ from now on, every picture keyed on it. -> whether it changed."""
+        on = bool(on)
+        if on == self.spoilers:
+            return False
+        self.spoilers = on
+        return True
+
+    def counts(self, ep):
+        """SPOILER-SAFE (B2): does `ep`'s stone say *Spoilers* counts its sentences as watched (unwatched, counted by a
+        read rule: `view_rows.Episode.counted`, and the setting filters)?"""
+        return self.spoilers and not ep.watched and getattr(ep, "counted", None) is not None
 
     def _pct_tip(self, ep):
         """Up next's % hover (Kantan-B1), and Kura-GS's one line under it: what it was when added
-        (`view_rows.growth_line`), where the store has it."""
+        (`view_rows.growth_line`), where the store has it. COMPREHENSION-1: under *Known sentences* the hover is
+        `view_rows.score_tip` (that score, *N one word away*, the words'), with no growth line (the store keeps no
+        sentence figures: never made up); under *Known words* the sentences' line follows the words' explanation."""
+        if self.score == "sentences" and view_rows.ks_pct(getattr(ep, "ks", None)) is not None:
+            return view_rows.score_tip(ep, "sentences")
         tip = strings.ROWS_HERO_PCT_TIP.format(pct=round(ep.pct))
+        line = view_rows.score_tip(ep, "sentences") if view_rows.ks_pct(getattr(ep, "ks", None)) is not None else None
+        if line:                                         # (the words' figure already said above: the rest of the line)
+            tip = f"{tip}\n{line.rsplit(' · ', 1)[0]}"
         try:
             snaps = None if self.growth is None else self.growth(ep.id)
             line = view_rows.growth_line(snaps, getattr(ep, "added", None))
         except Exception:
             line = None                                  # (the hover never fails for its extra line)
         return tip if not line else f"{tip}\n{line}"
+
+    def _fin_pct_tip(self, row):
+        """FRICTION-WINDOW L1: a Finished row's % hover — the score shown, counted before it was finished."""
+        pct, _tone = view_rows.shown(row, self.score)
+        return strings.ROWS_FIN_PCT_TIP.format(pct=round(pct))
+
+    def _hero_known(self, nxt):
+        """Up next's score line (Kantan-B1's words; COMPREHENSION-1's sentences while `known_score` picks them and its
+        Generate counted them, else the words' line as it says)."""
+        if self.score == "sentences":
+            pct = view_rows.ks_pct(getattr(nxt, "ks", None))
+            if pct is not None:
+                return strings.ROWS_HERO_SENTENCES.format(pct=round(pct))
+        return strings.ROWS_HERO_KNOWN.format(pct=round(nxt.pct))
 
     def _sprite(self, kind, payload, size, dpr, hovered, draw, ident=None, ground="bg", to=None, spare=False,
                 extra=None):
@@ -1201,7 +1302,8 @@ class RowDelegate(QStyledItemDelegate):
         name = "ep" if kind == "ep" else "row"
         cache, kept = self._sprites[name], EPISODES_KEPT if kind == "ep" else SPRITES_KEPT
         key = (kind, payload.key if ident is None else ident, size.width(), size.height(), dpr, style.current(),
-               hovered, extra, scrub.drawing())        # (a picture being taken: its own, scrubbed)
+               hovered, extra, scrub.drawing(), self.score, self.spoilers)    # (a picture being taken: its own,
+        #                                                                          scrubbed)
         hit = cache.get(key)
         if hit is not None and (hit[0] is payload or _same_face(hit[0], payload, kind)):
             if hit[0] is not payload:
@@ -1580,8 +1682,8 @@ class RowDelegate(QStyledItemDelegate):
         names it — None when nothing in it was pre-studied."""
         if not item.pre:
             return None
-        if item.kind == "stone":
-            return ("pre", item.state, what[3], what[4])
+        if item.kind == "stone":                     # PRESTUDY-NEW: with words new since its mark, the lit core's twin
+            return ("pre", item.state, what[3], what[4]) + (("core",) if getattr(item, "core", False) else ())
         if item.kind == "tier":
             return ("pre", "group", item.n)
         return ("pre", "ore") + what[2:]
@@ -1604,7 +1706,7 @@ class RowDelegate(QStyledItemDelegate):
             state = stone_state(ep)
             if ep.missing:
                 state += strings.ROWS_STONE_MISSING.format(word=ep.media_word or row.media_word)   # LM11b G1
-            tip = stone_tip(ep, state, view_rows.mark_moves_list(row.tier, ep, self._keep_watched()))
+            tip = stone_tip(ep, state, view_rows.mark_moves_list(row.tier, ep, self._keep_watched()), self.counts(ep))
             out.append(("stone", QRect(round(room.left() + x - 13), round(mid - 15), 26, 30), tip, ep))
         return out
 
@@ -1685,6 +1787,9 @@ class RowDelegate(QStyledItemDelegate):
                 st_rect = None                         # Finished: only Mining… / ✓ N (words in its tip), no mark
             if st_rect is not None:
                 out.append(("status", st_rect, status_tip(payload.status), None))
+            pct_r = self.fin_pct_rect(payload, cols)        # FRICTION-WINDOW L1: what its % counts
+            if pct_r is not None:
+                out.append(("pct", pct_r, self._fin_pct_tip(payload), None))
             if payload.studying:
                 x0 = self.lead(kind, row_line.left())[2]
                 out.append(("studying", QRect(x0, row_line.center().y(), self._studying_w(), round(19 * f) + 4),
@@ -1873,7 +1978,7 @@ class RowDelegate(QStyledItemDelegate):
                 out.append((NEW_PART, cols["diff"], None, ep))   # too, Mado-UN: a part, so its click is never Qt's)
             state = stone_state(ep)
             out.append(("stone", cols["tick"], stone_tip(
-                ep, state, view_rows.mark_moves_list(row.tier, ep, self._keep_watched())), ep))
+                ep, state, view_rows.mark_moves_list(row.tier, ep, self._keep_watched()), self.counts(ep)), ep))
         return out
 
     # --- W3.2 Q8: the ✂ seam between two episodes of an opened row (A3 `split`), and drop-to-join's outline (G3) --- #
@@ -2052,11 +2157,11 @@ class RowDelegate(QStyledItemDelegate):
         g["journey"] = None                                   # (every file watched: *Watched it*, no link: Fresh-U 5)
         g["pct"] = None                                       # Kantan-B1: the % says what it counts in its hover
         if nxt.pct is not None and not nxt.watched and not view_rows.audio_only(row):
-            known = strings.ROWS_HERO_KNOWN.format(pct=round(nxt.pct))
+            known = self._hero_known(nxt)
             hs = TEXT.metrics("hero-sub")
             g["pct"] = QRect(main.left(), y, min(hs.horizontalAdvance(known.rstrip(" ·")), main.width()), stats_h)
         if nxt.pct is not None and nxt.n_new is not None and not nxt.watched:   # *N new words ↗*: the journey (A3; S6);
-            known = strings.ROWS_HERO_KNOWN.format(pct=round(nxt.pct))   # no number, no link (row 36)
+            known = self._hero_known(nxt)   # no number, no link (row 36)
             link = strings.ROWS_HERO_NEW_LINK.format(n=nxt.n_new)
             hs = TEXT.metrics("hero-sub")
             x0 = main.left() + hs.horizontalAdvance(known)
@@ -2315,7 +2420,8 @@ class RowDelegate(QStyledItemDelegate):
         if not opened and not alone:
             self._paint_string(p, self._info(row)[0], g["gstr"], mid, sheet, ring=active)
         self._paint_stat(p, row.status, g["stat"], mid, dpr)
-        paint_diff(p, row.pct, row.pct_tone, row.n_new, g["diff"].right(), mid, dpr, row.new_faded)
+        pct, tone = view_rows.shown(row, self.score)             # COMPREHENSION-1: the score `known_score` picks
+        paint_diff(p, pct, tone, row.n_new, g["diff"].right(), mid, dpr, row.new_faded)
         if active:
             self._paint_hover_group(p, g, ground, opened)
 
@@ -2347,6 +2453,8 @@ class RowDelegate(QStyledItemDelegate):
             pre = self._pre_what(item, what)              # J-STONES: pre-studied's add, at full strength (the
             if pre is not None:                           # learner's own mark: never dimmed with its stone)
                 sheet.draw(p, at, pre)
+            if single and item.counted and self.spoilers:  # SPOILER-SAFE (B2): never dimmed either
+                self._paint_counted(p, sheet.rect_of(what, at))
             if single and (item.missing or item.removed):
                 below = sheet.rect_of(what, at).bottom() + 2.5
                 p.setPen(Qt.PenStyle.NoPen)
@@ -2355,6 +2463,25 @@ class RowDelegate(QStyledItemDelegate):
             if single and item.big and ring:
                 sheet.draw(p, at, ("ring", what[4]))
         p.restore()
+
+    @staticmethod
+    def _paint_counted(p, rect):
+        """SPOILER-SAFE (B2, mock B2): the add over a stone *Spoilers* counts as watched without its mark — a dashed ring
+        round it and a faint ✓ at its shoulder, in the quiet ink (an add over any state, as pre-studied's)."""
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        pen = QPen(c("ink-dim"), 1.2)
+        pen.setStyle(Qt.PenStyle.DashLine)
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        r = QRectF(rect)
+        side = min(r.width(), r.height())
+        ring = QRectF(r.center().x() - side / 2 - 1.5, r.center().y() - side / 2 - 1.5, side + 3, side + 3)
+        p.drawEllipse(ring)
+        p.restore()
+        tick = max(6.0, side * 0.42)
+        icon(p, "check", QRectF(ring.right() - tick * 0.7, ring.top() - tick * 0.35, tick, tick), c("ink-dim"),
+             width=1.3)
 
     def _paint_stat(self, p, status, r, mid, dpr):
         """What a row shows at rest right of its string: the Anki count (its mark and N in the learned green), or
@@ -2709,9 +2836,19 @@ class RowDelegate(QStyledItemDelegate):
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRoundedRect(QRectF(r).adjusted(1, 1, -1, -1), radius, radius)
 
+    def fin_pct_rect(self, row, cols):
+        """FRICTION-WINDOW L1: a Finished row's % slot, just before its date (None with no % to show): the figure the
+        row was built with (`view_rows.finished_figure`), under the score `known_score` picks."""
+        pct, _tone = view_rows.shown(row, self.score)
+        if pct is None:
+            return None
+        w = math.ceil(pct_width())
+        d = cols["date"]
+        return QRect(d.left() - round(theme.SIZES["title-to-number"] * fz()) - w, d.top(), w, d.height())
+
     def _paint_row(self, p, kind, row, body, hovered, dpr, sheet=None):
         """A Finished row (today's layout, C-scope §2.3, painted by the same delegate as Current's): its cover, its title
-        over its one line, its date, and only Mining… / ✓ N of the statuses."""
+        over its one line, its % known (FRICTION-WINDOW L1), its date, and only Mining… / ✓ N of the statuses."""
         f = fz()
         h = round(theme.SIZES["row"] * f)
         line_r = QRect(body.left(), body.top(), body.width(), h)
@@ -2728,6 +2865,11 @@ class RowDelegate(QStyledItemDelegate):
             sheet.draw(p, QPointF(crect.right() - 1, crect.top() + 1), ("pre", "spark"))
         x = title_x
         cols = self.columns(line_r, kind)
+        pct_r = self.fin_pct_rect(row, cols) if kind == FINISHED else None        # FRICTION-WINDOW L1
+        if pct_r is not None:
+            cols["text_right"] = pct_r.left() - round(theme.SIZES["title-to-number"] * f)
+            pct, tone = view_rows.shown(row, self.score)
+            paint_pct(p, pct, tone, pct_r.right() + 1, line_r.center().y(), dpr)
         text_w = cols["text_right"] - x
         t_h = round(13.5 * f * 1.3)
         s_h = round(12 * f * 1.3)
@@ -2836,9 +2978,10 @@ class RowDelegate(QStyledItemDelegate):
             item = stone_plan._stone(ep, i, row.key, big)
             what = self._stone_what(item, plan.gem)
             pre = self._pre_what(item, what)         # J-STONES: its add, keyed with its picture
-            stone = (what, item.dim, big, pre)
+            counted = item.counted and self.spoilers       # SPOILER-SAFE (B2): the dashed ✓, keyed with it too
+            stone = (what, item.dim, big, pre, counted)
             out.append((r, ep, lambda q, ep=ep, w=w, h=h, stone=stone: self._paint_episode(
-                q, QRect(0, 0, w, h), ep, dpr, audio, stone, sheet), (ep.id, hero, audio, what, item.dim, pre),
+                q, QRect(0, 0, w, h), ep, dpr, audio, stone, sheet), (ep.id, hero, audio, what, item.dim, pre, counted),
                 (sheet is not None,)))
         return out
 
@@ -2973,6 +3116,8 @@ class RowDelegate(QStyledItemDelegate):
             p.restore()
             if pre is not None:                          # J-STONES: the add, never dimmed (as on the string)
                 sheet.draw(p, at, pre)
+            if len(stone) > 4 and stone[4]:              # SPOILER-SAFE (B2): the dashed ✓ (as on the string)
+                self._paint_counted(p, sheet.rect_of(what, at))
             if big:
                 sheet.draw(p, at, ("ring", what[4]))
         elif watched:
@@ -2993,7 +3138,8 @@ class RowDelegate(QStyledItemDelegate):
         text_w = cols["text_right"] - cols["text_left"]
         TEXT.draw(p, cols["text_left"], r.center().y(), ep.label, "episode-label", text_w * 0.6,
                   c("ink-dim" if ep.watched else "ink"), dpr=dpr)
-        paint_diff(p, ep.pct, view_tone(ep.pct), ep.n_new, cols["diff"].right(), r.center().y(), dpr, ep.new_faded)
+        pct, tone = view_rows.shown(ep, self.score)              # COMPREHENSION-1
+        paint_diff(p, pct, tone, ep.n_new, cols["diff"].right(), r.center().y(), dpr, ep.new_faded)
         right = cols["stat"].right()
         if ep.status is not None:
             sr = self._ep_pill(r, ep, dpr)
@@ -3062,7 +3208,7 @@ class RowDelegate(QStyledItemDelegate):
             TEXT.draw(p, st.left(), st.center().y(), strings.ROWS_HERO_STATS_NONE, "hero-sub", st.width(),
                       c("ink-dim"), dpr=dpr)
         else:
-            known = strings.ROWS_HERO_KNOWN.format(pct=round(nxt.pct))
+            known = self._hero_known(nxt)
             j = g["journey"]
             if j is None:                               # row 36: no *N new* yet, so no link — the % alone
                 known = known.rstrip(" ·")
@@ -4310,11 +4456,21 @@ class RowsView(QListView):
         if entry[0] not in (HERO, ROW):
             return
         key = entry[1].key
+        top = self.visualRect(index).top()
         self._set_ep("ep_key", None)                 # --- row 28 (AD-1): opened or closed, the keyboard is on its head
         model.open_key = None if model.open_key == key else key
         self._unfolded = (None, NO_IDS)              # --- a8: a row opens with its watched runs folded
         self.relayout()
+        self._hold(index, top)
         self.opened.emit(model.open_key)
+
+    def _hold(self, index, top):
+        """J-VIEW: the pressed row back at `top`, where the hand is: one row is open at a time, so opening one closes the
+        open row above it and everything below went up by its lines. Laid out now, before any paint; at the list's end
+        or start, as near as it scrolls."""
+        self.executeDelayedItemsLayout()
+        bar = self.verticalScrollBar()
+        bar.setValue(bar.value() + self.visualRect(index).top() - top)
 
     # --- a8: an opened row's folds ------------------------------------------------------------------------------- #
     @property

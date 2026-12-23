@@ -147,10 +147,10 @@ def handed(monkeypatch):
     calls = _Calls()
     real = qpress.bridge.run_in_worker
 
-    def stub(fn, *args, then=None, failed=None, pool=None):
+    def stub(fn, *args, then=None, failed=None, pool=None, pressed=False):
         if not (getattr(then, "__module__", None) == qpress.__name__
                 and getattr(then, "__qualname__", "") == "run.<locals>.ended"):
-            return real(fn, *args, then=then, failed=failed, pool=pool)
+            return real(fn, *args, then=then, failed=failed, pool=pool, pressed=pressed)
         look = calls.look() if calls.look is not None else None
         calls.append(SimpleNamespace(fn=fn, args=args, then=then, failed=failed, look=look))
     monkeypatch.setattr(qpress.bridge, "run_in_worker", stub)

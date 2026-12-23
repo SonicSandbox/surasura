@@ -56,7 +56,7 @@ def _tracked(seed):
 
 
 def _figured(table):
-    return {i for i, (_k, _c, new) in table.items() if new is not None}
+    return {i for i, (_k, _c, new, *_) in table.items() if new is not None}
 
 
 def test_the_fade_comes_and_goes_repainting_only_the_rows_that_show_a_figure(world):  # noqa: F811

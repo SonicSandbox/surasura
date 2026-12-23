@@ -16,8 +16,9 @@ cuts, writes and takes back. The AI voice (`modules.irodori`) only makes a clip 
 - **The card type follows its sound** (decision 4), for the cards Connect made only (its ledger's record), never one
   whose marks aren't the pair Anki Miner writes (an "x" in one mark field, the other empty): a sentence card made for
   want of sound (BOOK-CARD) becomes the learner's audio card once it has sound; an audio card still silent after the
-  run becomes the sentence card until sound comes. Each through `sentence_audio.replace` (only while both marks are
-  as read).
+  run becomes the sentence card until sound comes — whoever added the sound (OPEN 66 b, 2026-12-19: a sentence card
+  voiced by another tool or by hand is looked at too, `sounded_sentence_cards`). Each through
+  `sentence_audio.replace` (only while both marks are as read).
 - **One Undo a run** (decision 9): the run's record (`RUN<id>` in the ledger's meta: its writer records, in order)
   undone newest first, each only where the note still holds what it wrote. **Remove all AI audio**: a count first, then
   every field still holding an AI clip emptied (Iro-C's hand-made ones too, by their tag: a copy of each kept first),
@@ -26,7 +27,8 @@ cuts, writes and takes back. The AI voice (`modules.irodori`) only makes a clip 
   field but the sound field and the two marks. Anki's sync is owed after any write (`undo.owe_sync`).
 
 Costs (the DSA floor): one `findNotes` and one `notesInfo` (chunks of 50) for the candidates; the AI-held look is ONE
-read of the writer's records (`ai_held`: {note: value}, records + notes, never a read a note); the plan's own costs
+read of the writer's records (`ai_held`: {note: value}, records + notes, never a read a note); one more `findNotes`
+for the sentence cards already holding sound (the type flip, while the marks are the pair); the plan's own costs
 (`sound_source`); the window's `due_days` (days + ~40 id searches); one `fill` a kind; `replace` once a note only for a
 real-over-AI swap or a type flip. Standard library; Anki through `sentence_audio.AnkiConnectNotes`.
 """
@@ -51,6 +53,7 @@ DAYS = (1, 3, 7)                                # the AI voice's window (Sonic �
 DAYS_DEFAULT = 3                                # PROVISIONAL (the lead's lean)
 MARK = "x"                                      # what Anki Miner writes into a card type's mark field
 CHUNK = 50
+WRITER_WAIT_S = 600.0                           # Connect's pass waits this long at most for another writer of Anki
 _ONE_SOUND = re.compile(r"\s*\[sound:([^\]]+)\]\s*")
 STOPPED = "stopped before its turn"             # `not_cut`'s why for a card a stop left (the next run cuts it)
 
@@ -63,6 +66,26 @@ def days_of(settings):
 
 class Anki(sa.AnkiConnectNotes):
     """The writer's Anki, plus the two reads the press needs (a search, the due window)."""
+
+    stop = None                                 # Connect's pass: its `should_stop` (a press waits the writer's 10 s)
+
+    def writer(self, verb):
+        """The write lock — in Connect's pass waited for while another of Surasura's writers holds it (the automatic
+        順 step takes minutes; VOICE-CHECK: four runs died on it after 10 s, their clips made), until `stop()` says so,
+        WRITER_WAIT_S at most, never for an update waiting to install."""
+        from app import anki_connect, locks
+        until = time.monotonic() + WRITER_WAIT_S
+        said = False
+        while True:
+            try:
+                return super().writer(verb)
+            except locks.Busy as e:
+                if self.stop is None or (e.holder or {}).get("verb") == "an update" or time.monotonic() >= until \
+                        or self.stop():
+                    raise
+                if not said:
+                    log.info("Card sound waits: %s", anki_connect.busy_message(e))
+                said = True
 
     def find(self, query):
         from app import anki_connect
@@ -257,6 +280,20 @@ def candidates(anki, deck, field):
     return [int(n) for n in anki.find(query) or ()]
 
 
+def sounded_sentence_cards(anki, deck, field, marks):
+    """Decision 4 whoever added the sound (OPEN 66 b, Sonic 2026-12-19; RR-1219 § 4): the unsuspended notes in `deck`
+    holding the sentence card's mark and sound in `field` already -> {note id}, one search. A card voiced by another
+    tool (or by hand in Anki) is never a candidate (`candidates`: an empty field), so without this it stayed the
+    sentence card; `_flips` then keeps the cards Connect made (its ledger) and flips only the sentence pair."""
+    from app import anki_connect
+    if not marks or not marks[0]:
+        return set()
+    query = f'"{anki_connect.escape_query(marks[0])}:{MARK}" -"{anki_connect.escape_query(field)}:" -is:suspended'
+    if deck:
+        query = f'"deck:{anki_connect.escape_query(deck)}" {query}'
+    return {int(n) for n in anki.find(query) or ()}
+
+
 def _in_deck(anki, deck, ids):
     """Of `ids`, those in `deck` and not suspended (one search) — the AI-held notes the press may swap."""
     if not ids:
@@ -389,7 +426,8 @@ def run(anki, ledger, language, mapping, steps, settings=None, deck=None, ai=Non
     field, planned, notes, held = seen["field"], seen["plan"], seen["notes"], seen["held"]
     out = {"id": None, "real": 0, "swapped": 0, "ai": 0, "flipped": 0, "waiting": 0, "silent": seen["silent"],
            "not_cut": {}, "ai_report": None, "kinds": {n: _kind(s) for n, s in planned.items() if n not in held}}
-    if not field or not planned:
+    voiced = sounded_sentence_cards(anki, deck, field, marks) if field and marks else set()
+    if not field or not (planned or voiced):
         return out
     rid, records = _new_run(ledger), []
     rec = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "language": language, "records": records,
@@ -437,8 +475,8 @@ def run(anki, ledger, language, mapping, steps, settings=None, deck=None, ai=Non
         if marks:                               # the cards written now, and those whose type is off already (as read)
             off = {n for n, note in notes.items() if n not in wrote and _value(note, field) is not None
                    and flip_of(note, marks, bool(_value(note, field)))}
-            out["flipped"] = _flips(anki, ledger, language, sorted(wrote | off), field, marks, records, ledger_path,
-                                    lambda: _save_some(ledger, rid, rec))
+            out["flipped"] = _flips(anki, ledger, language, sorted(wrote | off | voiced), field, marks, records,
+                                    ledger_path, lambda: _save_some(ledger, rid, rec))
     except BaseException as e:
         inner = getattr(e, "sentence_audio_id", None)
         if inner and inner not in records:
@@ -565,7 +603,10 @@ def _cut_book(settings, language):
         setup = _anki_miner_setup(settings, lang, run_dir, held=_HELD.setdefault(lang, {}))   # AM-START 2: the press's
         if setup is None:
             return {}
-        return add_audio.cut(anki_miner.find(settings), lang, setup[1], can, run_dir)
+        args = anki_miner.find(settings), lang, setup[1], can, run_dir
+        if "media-audio-only" in (setup[0].get("features") or ()):
+            return add_audio.cut(*args, audio_only=True)
+        return add_audio.cut(*args)
     return cut
 
 
@@ -741,6 +782,7 @@ def act(settings, language, confirm=False, undo_id=None, remove_ai=False, should
                        should_stop=should_stop, run_dir=run_dir, marks=marks)
             if done["id"]:
                 undoing.owe_sync(settings)
+            _note_why(ledger, language, done)
             _recount_quietly(anki, ledger, language, mapping, steps, known=done.pop("kinds", None))
             report = done.pop("ai_report") or {}
             return dict(done, language=language, confirm=True, problems=list(report.get("problems") or ()),
@@ -779,6 +821,11 @@ def _mapping(settings, language):
 # --- Connect's automatic pass (§ 106: new cards get sound by themselves while the switch is on) ---------------- #
 NEW = "card_sound_new:"                         # ledger meta: <lang> -> the cards Connect made, not looked at yet
 TRIED = "card_sound_tried:"                     # ledger meta: <lang> -> {"day", "notes"}: no AI clip passed today
+SWAPPED = "card_sound_swapped:"                 # ledger meta: <lang> -> the cards a swap rewrote, silent maybe
+WHYS = "card_sound_why"                         # both keys below: words and what was heard, never in a report
+WHY = "card_sound_why:"                         # ledger meta: <lang> -> {note: {"why", "heard", "day"}} (`_note_why`)
+SHOWN = "card_sound_why_shown:"                 # ledger meta: <lang> -> the silent cards the window names (`_whys`)
+MISREAD, NOT_CUT, WAITS = "misread", "not-cut", "writer"
 NEW_MAX = 5000                                  # the waiting list's cap (oldest dropped: the press still finds them)
 
 
@@ -799,9 +846,13 @@ def _put_meta(ledger, key, value):
             ledger.conn.execute("DELETE FROM meta WHERE key = ?", (key,))
 
 
-def queue_new(ledger, language, ids):
-    """A part's new cards (`runner._fill`), for the automatic pass to look at once. Never raises."""
+def queue_new(ledger, language, ids, rewritten=()):
+    """A part's new cards (`runner._fill`), for the automatic pass to look at once; `rewritten`: the ones a swap
+    rewrote in place, kept until they have sound (`auto`: the voice doesn't wait for their day). Never raises."""
     try:
+        if rewritten:
+            swapped = dict.fromkeys(_meta_json(ledger, SWAPPED + language, []) + [int(n) for n in rewritten])
+            _put_meta(ledger, SWAPPED + language, list(swapped)[-NEW_MAX:])
         got = dict.fromkeys(int(n) for n in _meta_json(ledger, NEW + language, []))
         got.update(dict.fromkeys(int(n) for n in ids or ()))
         _put_meta(ledger, NEW + language, list(got)[-NEW_MAX:])
@@ -818,13 +869,34 @@ def _tried(ledger, language):
     return {int(n) for n in got.get("notes") or ()} if got.get("day") == _today() else set()
 
 
+def _note_why(ledger, language, done=None, waits=()):
+    """Why a card is still silent, kept for the learner (`recount` drops a card's once it has sound): what the voice
+    was heard to say (MISREAD), why its line wasn't cut (NOT_CUT), its clip made and Anki busy (WAITS). Never raises."""
+    try:
+        done = done or {}
+        report = done.get("ai_report") or {}
+        now = {str(n): {"why": NOT_CUT, "heard": str(why)[:200], "day": _today()}
+               for n, why in (done.get("not_cut") or {}).items() if why != STOPPED}
+        now.update({str(n): {"why": WAITS, "day": _today()} for n in waits})
+        heard = {int(n): t for n, t in (report.get("heard") or {}).items()}
+        now.update({str(n): {"why": MISREAD, "heard": str(heard.get(int(n)) or "")[:200], "day": _today()}
+                    for n in report.get("unheard") or ()})
+        if now:
+            _put_meta(ledger, WHY + language, dict(_meta_json(ledger, WHY + language, {}), **now))
+    except Exception:
+        log.info("Card sound: why a card is silent wasn't kept (%s)", language, exc_info=True)
+
+
 def auto(settings, language, ledger, steps=None, should_stop=None, ai_hold=None, ai_stop=None,
          ledger_path=None):
     """Connect's automatic pass (`runner._card_sound`, the end of its pass) -> `run`'s answer, or {"skipped": why}:
     the cards Connect made since the last pass (`queue_new`) get their real sound; while the AI voice is on and
     `ai_hold()` says go (the PC quiet: asked once, after the real sound), the soundless cards due in the window get
     the voice too, soonest
-    first — but none whose clip the voice's check refused today (tried again tomorrow, never every pass).
+    first — but none whose clip the voice's check refused today (tried again tomorrow, never every pass). A card a
+    swap left silent goes first, whatever its day (VOICE-CHECK, PROVISIONAL: it had sound until Surasura changed its
+    line). Another writer of Anki is waited for (`Anki.writer`); still busy, the pass ends, and the next one writes
+    the clips made (kept by the voice, never made twice).
     `ledger`, `steps`: Connect's own (the pass's). `should_stop` between two lines and two sentences; `ai_stop` the
     voice's own (its switch read again).
     Costs: the waiting list and the window's ids only (never the whole deck's plan): one search of the deck's
@@ -833,9 +905,10 @@ def auto(settings, language, ledger, steps=None, should_stop=None, ai_hold=None,
     from app.connect import undo as undoing
     if not (settings or {}).get("connect_enabled") or os.environ.get("SURASURA_NO_ANKI_SYNC"):
         return {"skipped": undoing.PREVIEW_OFF}
-    from app import anki_connect
+    from app import anki_connect, locks
     from app.connect import fields, runner
-    anki, run_dir = Anki(anki_connect.address(settings)), None
+    anki, run_dir, mapping = Anki(anki_connect.address(settings)), None, None
+    anki.stop = should_stop or (lambda: False)
     try:
         new = [int(n) for n in _meta_json(ledger, NEW + language, [])]
         ai = _voice_on(settings, language)
@@ -849,6 +922,8 @@ def auto(settings, language, ledger, steps=None, should_stop=None, ai_hold=None,
             ai = False                          # the PC busy: real sound only this pass (asked once, never between)
         due = {n: d for n, d in (anki.due(mapping.deck, days_of(settings)) if ai else {}).items()
                if n not in tried}
+        swapped = [int(n) for n in _meta_json(ledger, SWAPPED + language, [])] if ai else []
+        due.update({n: -1 for n in swapped if n not in tried})
         only = set(new) | set(due)
         done = {"id": None}
         if only:
@@ -856,9 +931,18 @@ def auto(settings, language, ledger, steps=None, should_stop=None, ai_hold=None,
                        deck=mapping.deck, ai=ai, due=due, only=only, should_stop=should_stop,
                        make_ai=_make_ai(settings, language, ai_stop or should_stop), run_dir=run_dir,
                        marks=fields.marks(mapping), ledger_path=ledger_path)
-        _recount_quietly(anki, ledger, language, mapping, steps or runner.Steps(settings), ledger_path,
-                         known=done.pop("kinds", None))
-        unheard = {int(n) for n in ((done.get("ai_report") or {}).get("unheard") or ())}
+        kinds = done.pop("kinds", None) or {}
+        _note_why(ledger, language, done)
+        report = done.get("ai_report") or {}
+        unheard = {int(n) for n in report.get("unheard") or ()}
+        if swapped and "ai_report" in done:         # (run through: the list keeps those still waiting for the voice, or
+            silent = set(candidates(anki, mapping.deck, (mapping.fields or {}).get("audio")))   # stopped before their
+            refused = set() if report.get("stopped") else unheard       # turn; one refused, or whose line can't be cut,
+            left = {n for n, why in done["not_cut"].items() if why == STOPPED} | {      # is never tried at every pass)
+                n for n, kind in kinds.items() if kind == AI and n not in refused}
+            _put_meta(ledger, SWAPPED + language,
+                      [n for n in _meta_json(ledger, SWAPPED + language, []) if n in silent & left or n not in swapped])
+        _recount_quietly(anki, ledger, language, mapping, steps or runner.Steps(settings), ledger_path, known=kinds)
         if unheard:
             _put_meta(ledger, TRIED + language, {"day": _today(), "notes": sorted(tried | unheard)})
         looked = set(new) - {n for n, why in (done.get("not_cut") or {}).items() if why == STOPPED}
@@ -876,6 +960,13 @@ def auto(settings, language, ledger, steps=None, should_stop=None, ai_hold=None,
                 _put_meta(ledger, TRIED + language, {"day": _today(), "notes": kept})
             except Exception:
                 pass
+        report = getattr(e, "card_sound_report", None) or {}
+        _note_why(ledger, language, {"ai_report": report},
+                  waits=report.get("files") or () if isinstance(e, locks.Busy) else ())
+        if isinstance(e, locks.Busy):               # (its cards stay listed, its clips kept: the next pass writes them)
+            log.info("Card sound left its writes for the next pass: %s", anki_connect.busy_message(e))
+            _recount_quietly(anki, ledger, language, mapping, steps or runner.Steps(settings), ledger_path)
+            return {"id": getattr(e, "card_sound_id", None), "skipped": anki_connect.busy_message(e)}
         raise
     finally:
         if run_dir:
@@ -929,8 +1020,29 @@ def recount(anki, ledger, language, mapping, steps, ledger_path=None, known=None
                                                                                      time.gmtime()))
     _put_meta(ledger, SEEN + language, {"day": _today(), "kinds": {str(n): k for n, k in sorted(kinds.items())}})
     _put_meta(ledger, COUNT + language, counts)
+    why = _whys(anki, ledger, language, mapping, kinds)
+    _put_meta(ledger, SHOWN + language, why)
     fold(ledger)
-    return counts
+    return dict(counts, why=why)
+
+
+WHY_SHOWN = 12                                  # the silent cards named with their reason (the rest are in the counts)
+
+
+def _whys(anki, ledger, language, mapping, kinds):
+    """The silent cards' reasons, for the window -> [{"note", "word", "why", "heard"}], WHY_SHOWN at most: those with a
+    reason of their own first (`_note_why`; one of a card with sound now is dropped), then a swap's, then the newest
+    waiting for the voice or with none in their language. One `notesInfo` of the cards named."""
+    kept = _meta_json(ledger, WHY + language, {})
+    own = {int(n): v for n, v in kept.items() if int(n) in kinds and isinstance(v, dict)}
+    if len(own) != len(kept):
+        _put_meta(ledger, WHY + language, {str(n): v for n, v in own.items()})
+    swapped = set(_meta_json(ledger, SWAPPED + language, []))
+    rows = sorted((n for n, kind in kinds.items() if n in own or kind in (AI, SILENT)),
+                  key=lambda n: (n not in own, n not in swapped, -n))[:WHY_SHOWN]
+    notes, field = _notes(anki, rows) if rows else {}, (mapping.fields or {}).get("word")
+    return [{"note": n, "word": _value(notes.get(n), field) or "", "why": (own.get(n) or {}).get("why") or kinds[n],
+             "heard": (own.get(n) or {}).get("heard") or ""} for n in rows]
 
 
 def forget(ledger, language):
@@ -955,8 +1067,8 @@ def _recount_quietly(anki, ledger, language, mapping, steps, ledger_path=None, k
 
 
 def counted(language, ledger_path=None):
-    """(The window's worker.) The count Connect last kept (`recount`) -> {"cards", "real", "ai", "silent", "at"} or
-    None (none kept, no ledger, a ledger that can't be read now). Read only, one row."""
+    """(The window's worker.) The count Connect last kept (`recount`) -> {"cards", "real", "ai", "silent", "at", "why"} or
+    None (none kept, no ledger, a ledger that can't be read now). Read only, two rows."""
     import sqlite3
     from pathlib import Path
     from app.connect import ledger as ledger_mod
@@ -966,16 +1078,19 @@ def counted(language, ledger_path=None):
     try:
         conn = sqlite3.connect(Path(path).as_uri() + "?mode=ro", uri=True, timeout=2.0, isolation_level=None)
         try:
-            row = conn.execute("SELECT value FROM meta WHERE key = ?", (COUNT + language,)).fetchone()
+            rows = dict(conn.execute("SELECT key, value FROM meta WHERE key IN (?, ?)",
+                                     (COUNT + language, SHOWN + language)))
         finally:
             conn.close()
-        got = json.loads(row[0]) if row else None
+        got = json.loads(rows.get(COUNT + language) or "null")
+        why = json.loads(rows.get(SHOWN + language) or "[]")
     except (sqlite3.Error, TypeError, ValueError):
         return None
     if not isinstance(got, dict):
         return None
     try:
-        return {k: max(0, int(got.get(k) or 0)) for k in ("cards", "real", "ai", "silent")} | {"at": got.get("at")}
+        return {k: max(0, int(got.get(k) or 0)) for k in ("cards", "real", "ai", "silent")} | {
+            "at": got.get("at"), "why": [w for w in why or () if isinstance(w, dict)]}
     except (TypeError, ValueError):
         return None
 

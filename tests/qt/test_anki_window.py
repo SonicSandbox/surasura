@@ -157,6 +157,13 @@ class _Gate:
 
 
 @pytest.fixture(autouse=True)
+def _no_anki_seen(monkeypatch):
+    # UXC 4: the window's look asks whether an Anki runs when nothing answers — this PC's own Anki never steers a test
+    from app import ankiconnect_addon
+    monkeypatch.setattr(ankiconnect_addon, "running", lambda: False)
+
+
+@pytest.fixture(autouse=True)
 def _gates_closed(monkeypatch):
     # Asks for monkeypatch first, so the fakes are undone only after every gate of the test was closed (after `main`).
     yield
@@ -177,6 +184,22 @@ def test_every_control_is_wired_tipped_and_named_with_both_doors(main, anki, mon
     assert w.deck_list.count() == 1
     found, walked = problems(w)
     assert found == [] and walked >= 9      # ⟳, Backfill, ✕, .apkg, Restore, Replace, Sync, three switches
+
+
+def test_the_recheck_is_the_same_glyph_button_as_needs_yous(main, anki):
+    # the lead (12-09): one rule for ⟳ — the Anki window's re-check is the glyph *Needs you*'s Check again reuses,
+    # and it fell back to the same small, low symbol font; drawn by the same helper, one height on its middle
+    from app import theme
+    from app.qt import style
+    _choose(main)
+    w = _open(main)
+    b = w.btn_recheck
+    assert isinstance(b, style.GlyphButton) and b.text() == strings.ANKI_RECHECK
+    assert b.accessibleName() == strings.ANKI_RECHECK_NAME and b.toolTip() == strings.ANKI_RECHECK_TIP
+    ink = b.ink().boundingRect()
+    assert ink.height() == pytest.approx(theme.size("icon-glyph", style.current()[1]), abs=0.01)
+    assert (ink.center().x(), ink.center().y()) == pytest.approx((b.width() / 2, b.height() / 2), abs=0.01)
+    assert not any(isinstance(x, style.GlyphButton) for x in (w.btn_sync, w.btn_replace, w.btn_backfill))
 
 
 def test_the_anki_door_is_on_the_settings_tab_and_opens_one_window(main):
@@ -291,6 +314,17 @@ def test_adding_and_removing_a_deck_saves_this_languages_choice_alone(main, anki
     assert _saved(main)["anki_sync_decks"] == {"ja": [], "zh": ["中文"]}
 
 
+def test_delete_held_on_a_deck_takes_that_deck_out_alone(main, anki):
+    # why: Qt picks the row beside one taken out, so a held or doubled Delete emptied the list, each deck saved away
+    _choose(main, **{"anki_sync_decks": {"ja": ["TheBank", "Grammar"], "zh": ["中文"]}})
+    w = _open(main)
+    w.deck_list.setCurrentRow(0)
+    for _press in range(3):
+        QTest.keyClick(w.deck_list, Qt.Key.Key_Delete)
+    assert w.decks == ["Grammar"] and w.deck_list.currentItem() is None and not w.deck_list.selectedItems()
+    assert _saved(main)["anki_sync_decks"] == {"ja": ["Grammar"], "zh": ["中文"]}
+
+
 def test_a_deck_taken_out_here_is_the_settings_rows_pick_and_the_waiting_count_is_read_again(main, anki,
                                                                                              monkeypatch):
     # why: the window saves its decks as an `update=` alone, which its listeners heard with no key, so the Settings
@@ -338,8 +372,70 @@ def test_sync_is_an_anki_sync_job_and_a_second_press_while_it_runs_starts_nothin
     words = _words()
     assert words[:len(before)] == before, "append-only: every entry kept, in its order"
     assert [x["dictForm"] for x in words[len(before):]] == WORDS[:3]
-    assert w.status.text() == strings.ANKI_SYNCED.format(added=3, scanned=3)
+    assert w.status.text() == strings.ANKI_SYNCED.format(moved="+3 words", scanned=3)
     assert w.delta.text() == "+3" and w.total.text() == f"{anki_sync.count_known('ja'):,}"
+
+
+def test_the_line_and_the_number_say_how_far_the_count_beside_them_moved(main, monkeypatch):
+    # Why: "+35 words" beside a count that went up by 14: the card's sentence was counted as a word. Once the sentence's
+    # own words are read, the count goes on up, and the line with it; a card put away says a fall, never nothing.
+    from tests.test_known_count import _recount
+    from tests.test_known_follow import FIELDS, MarkedCollection
+    fake = type("MarkedAnki", (MarkedCollection, FakeAnki), {})()
+    note = fake.card("友達", "私は昨日駅で友達に会いました。")
+    monkeypatch.setattr("urllib.request.urlopen", fake)
+    _choose(main, anki_sync_fields={"ja": FIELDS}, known_from_anki=[], known_from_anki_chosen=True)
+    w = _open(main)
+    w.btn_sync.click()
+    _idle(main, w)
+    assert (w.total.text(), w.delta.text()) == ("1", "+1")
+    assert w.status.text() == strings.ANKI_SYNCED.format(moved="+1 word", scanned=1)
+    _recount("ja", _file())
+    w.refresh_known()                                        # as the indexer's end has it do (`_automation_state`)
+    now = anki_sync.count_known("ja")
+    assert now > 1 and wait_until(lambda: w.total.text() == f"{now:,}")
+    assert w.status.text() == strings.ANKI_SYNCED.format(moved=f"+{now} words", scanned=1)
+
+    fake.note(note)["suspended"] = True
+    w.btn_sync.click()
+    _idle(main, w)
+    fell = now - anki_sync.count_known("ja")
+    assert fell > 0 and w.delta.text() == f"−{fell}"
+    assert strings.moved_words(-fell) in w.status.text()
+
+
+@pytest.mark.parametrize("language, words", [("ja", WORDS), ("zh", ["电脑", "蛋糕", "手机"])])
+def test_an_older_read_landing_last_never_takes_the_number_back(main, anki, monkeypatch, language, words):
+    # Why: two reads of the known words at once (a sync's end, then the indexer's): the older one, held up, landed last,
+    # and the window went on saying the count from before.
+    def know(some):
+        path = _file(language)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"words": [{"dictForm": x, "knownStatus": "KNOWN"} for x in some]}, f, ensure_ascii=False)
+    main.services.settings.set({"target_language": language}, now=True)
+    know(words[:1])
+    w = _open(main, connect=False)
+    assert wait_until(lambda: w.language == language and w.total.text() == "1")
+    real, held, read, landed = QAW.AW.known_view, threading.Event(), [], []
+
+    def known_view(asked):
+        view = real(asked)
+        read.append(view.total)
+        if len(read) == 1:                                   # the older read: its answer held until the newer landed
+            held.wait(10)
+        return view
+    monkeypatch.setattr(QAW.AW, "known_view", known_view)
+    show = w._show_known
+    monkeypatch.setattr(w, "_show_known", lambda known, *a: (landed.append(known.total), show(known, *a))[1])
+    w.refresh_known()
+    assert wait_until(lambda: read == [1])
+    know(words)
+    w.refresh_known()
+    assert wait_until(lambda: w.total.text() == str(len(words)))
+    held.set()
+    assert wait_until(lambda: landed == [len(words), 1])
+    assert w.total.text() == str(len(words))
 
 
 def test_shift_click_re_reads_every_card(main, anki, monkeypatch):
@@ -460,7 +556,7 @@ def test_replace_after_yes_backs_up_first_drops_the_ignored_words_and_says_so(ma
     assert [x["dictForm"] for x in _words() if x.get("source") == "AnkiConnect"] == WORDS[:3]
     assert len(ignored) == 3 and [x for x in _words() if x["knownStatus"] == "IGNORED"] == []
     assert len(_trash()) == 1 and _bytes(os.path.join(get_user_files_path("ja"), ".trash", _trash()[0])) == before
-    assert w.status.text() == (strings.ANKI_REPLACED.format(total=3, added=3)
+    assert w.status.text() == (strings.ANKI_REPLACED.format(total=3, anki=3)
                                + strings.ANKI_REPLACED_IGNORED[0].format(n=3))
     assert "3 words you ignored in Migaku are no longer ignored (the backup keeps them)" in w.status.text()   # IK-2
     assert "Graduates" not in w.status.text()
@@ -579,11 +675,11 @@ def test_a_switch_during_a_sync_waits_for_it_its_result_goes_to_the_bar_and_only
     assert wait_until(lambda: gate.modes)
     main.services.settings.set({"target_language": "zh"})
     assert main.services.settings.flush(5)
-    QTest.qWait(100)
+    QTest.qWait(100)        # a window, kept on purpose: the switch must not cut the sync's language
     assert w.language == "ja" and w.busy(), "never cut: still the language it writes for"
     gate.event.set()
     _idle(main, w)
-    line = strings.ANKI_SYNCED.format(added=3, scanned=3)
+    line = strings.ANKI_SYNCED.format(moved="+3 words", scanned=3)
     assert wait_until(lambda: w.language == "zh")
     assert main.bar_line.full() == line
     assert [x["dictForm"] for x in _words("ja")] == WORDS[:3] and not os.path.exists(_file("zh"))
@@ -613,7 +709,7 @@ def test_the_apkg_door_never_closes_this_window_even_mid_job(main, anki, monkeyp
     assert opened == ["apkg", "bf"] and w.isVisible() and windows.opened(main, QAW.NAME) is w
     gate.event.set()
     _idle(main, w)
-    assert w.status.text() == strings.ANKI_SYNCED.format(added=3, scanned=3), "its result is still shown"
+    assert w.status.text() == strings.ANKI_SYNCED.format(moved="+3 words", scanned=3), "its result is still shown"
 
 
 def test_the_switches_save_their_own_key_and_the_first_pick_with_them(main, anki):
@@ -700,7 +796,7 @@ def test_the_doors_are_asked_again_only_by_a_write_that_can_move_them_and_by_the
     asked.clear()
     main.services.settings.set({"anki_sync_auto": True})
     assert main.services.settings.flush(5)
-    QTest.qWait(50)
+    QTest.qWait(50)        # a window, kept on purpose: a write that moves no door asks none
     assert asked == [], "a write that moves no door asks none"
     main.services.settings.set({"enable_junban": False})
     assert main.services.settings.flush(5)
@@ -772,7 +868,7 @@ def test_a_jobs_answer_after_the_window_closed_paints_nothing_and_each_relay_is_
     w.close()
     held.set()
     assert wait_until(lambda: not main.services.registry.live("anki-sync"))
-    QTest.qWait(50)
+    QTest.qWait(50)        # a window, kept on purpose: a closed window asks no replace question
     assert asked == []
 
 
@@ -946,7 +1042,7 @@ def test_while_its_job_waits_its_turn_the_line_says_so(main, anki):
     assert wait_until(lambda: w.status.text() == strings.ANKI_WAITING_FOR.format(what="Importing known words"))
     other.finish(ok=True)
     _idle(main, w)
-    assert w.status.text() == strings.ANKI_SYNCED.format(added=3, scanned=3)
+    assert w.status.text() == strings.ANKI_SYNCED.format(moved="+3 words", scanned=3)
 
 
 def test_a_replace_whose_numbers_moved_ends_its_job_saying_nothing_was_replaced(main, anki, ja_resources_dir):
@@ -980,7 +1076,7 @@ def test_a_replace_question_open_across_a_language_switch_writes_only_the_langua
     assert wait_until(lambda: getattr(w, "question", None) is not None and w.question.isVisible())
     main.services.settings.set({"target_language": "zh"})
     assert main.services.settings.flush(5)
-    QTest.qWait(100)
+    QTest.qWait(100)        # a window, kept on purpose: the switch must not take the question's language
     assert w.language == "ja" and w.question.isVisible(), "the question still speaks of the Japanese list"
     w.question.yes.click()
     _idle(main, w)
@@ -1044,7 +1140,7 @@ def test_two_scope_reads_keep_the_counts_marked_until_the_newer_answers(main, an
     main.services.settings.set({"known_from_anki": ["suspended"], "known_from_anki_chosen": True})   # Settings' pick
     assert wait_until(lambda: len(asked) == 2) and counts_marked()
     gates[0].set()                                        # the older read answers first
-    QTest.qWait(200)
+    QTest.qWait(200)        # a window, kept on purpose: the older read's answer must not end the newer press
     assert counts_marked() and w._scope_press is not None
     gates[1].set()
     assert wait_until(lambda: not counts_marked() and w._scope_press is None)
@@ -1071,3 +1167,45 @@ def test_b13_a_line_the_session_look_says_from_its_own_thread_reaches_the_bottom
     finally:
         windows.say_in_bar = real
     assert threads == [True], "painted on the window's thread (the Relay), never the look's (review F-11)"
+
+
+
+# --- FRICTION-SETTINGS UXC 4 (PROVISIONAL): Settings' connection part, in the Anki window -------------------------- #
+def test_anki_open_without_ankiconnect_shows_the_add_on_steps_never_isnt_running(main, monkeypatch):
+    # Anki on screen, AnkiConnect missing: the window said "Anki isn't running … press ⟳" — the opposite of what the
+    # learner sees. Now: the add-on's steps (Settings' and the wizard's one rule, `needs_addon`), and it looks by itself
+    from app import ankiconnect_addon
+    monkeypatch.setattr(ankiconnect_addon, "running", lambda: True)
+    monkeypatch.setattr("urllib.request.urlopen", FakeAnki(offline=True))
+    _choose(main)
+    w = _open(main)
+    assert w.state.text() == strings.ANKI_STATE_CLOSED and w.status.text() != strings.ANKI_CLOSED_LINE
+    assert w.addon_steps._want and not w.btn_open_anki.isVisibleTo(w)
+    assert w.watch.armed and w.watch.seen is True                      # it checks again by itself
+
+
+def test_anki_closed_offers_open_anki_which_starts_it_off_the_windows_thread(main, monkeypatch):
+    import threading
+    from app.connect import open_anki
+    monkeypatch.setattr("urllib.request.urlopen", FakeAnki(offline=True))
+    calls = []
+    monkeypatch.setattr(open_anki, "for_you", lambda settings=None, after=None: (
+        calls.append(threading.current_thread() is not threading.main_thread()), True)[1])
+    armed = []
+    real_arm = QAW.addon_steps.Watch.arm
+    monkeypatch.setattr(QAW.addon_steps.Watch, "arm", lambda self, on, seen=None: (armed.append((on, seen)),
+                                                                                    real_arm(self, on, seen))[1])
+    _choose(main)
+    w = _open(main)
+    assert w.status.text() == strings.ANKI_CLOSED_LINE and "⟳" not in strings.ANKI_CLOSED_LINE
+    assert w.btn_open_anki.isVisibleTo(w) and w.btn_open_anki.toolTip() and not w.addon_steps._want
+    assert armed[-1] == (True, False), "it looks again by itself, an Anki opened too"
+    w.btn_open_anki.click()
+    assert wait_until(lambda: calls == [True], 5)
+
+
+def test_connected_shows_neither_the_steps_nor_open_anki_and_stops_looking(main, anki):
+    _choose(main)
+    w = _open(main)
+    assert w.state.text() == strings.ANKI_STATE_CONNECTED
+    assert not w.addon_steps._want and not w.btn_open_anki.isVisibleTo(w) and not w.watch.armed

@@ -28,6 +28,7 @@ import unicodedata
 from collections import namedtuple
 
 from app.services import view_rows
+from app.services import window_idle
 from app.services.automation import Worker
 
 LIMIT = 6                                   # hits shown a group (A2 #81)
@@ -166,7 +167,7 @@ def _goal_read(store, view, works, items, probe, query, language, limit):
                               f"({','.join('?' * len(shown))}) ORDER BY ord, id", shown):
             r = dict(zip(ls.FEED_ITEM_FIELDS, r))
             by_work[r["work_id"]].append(r)
-    wcols = ", ".join(ls.FEED_WORK_FIELDS)
+    wcols = store.feed_work_cols()             # (SPOILER-SAFE: `seen_before` NULL on a store without it)
     found = {r[0]: dict(zip(ls.FEED_WORK_FIELDS, r)) for r in conn.execute(
         f"SELECT {wcols} FROM works WHERE id IN ({','.join('?' * len(shown))})", shown)} if shown else {}
     hits = []
@@ -258,7 +259,7 @@ class Searcher:
         self.opener = opener
         self.view = view
         self.limit = limit
-        self._worker = Worker("library-search")
+        self._worker = Worker("library-search", tier=window_idle.T1)
         self._lock = threading.Lock()
         self._asked = 0                             # the latest query's number: an older one still queued is dropped
         self.runs = 0                               # searches run (tests)

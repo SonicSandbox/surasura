@@ -8,7 +8,8 @@ setup's page 3, alpha 8 — when the user ticks or unticks it: never on open, ne
 until it is given, then in ⋯ (unticked there, back on the window); a run's bar (how many of its videos are read, else
 turning); one row: the caption language, ⋯ (*Fill missing timestamps* — asks first with the count and the time —,
 *Update yt-dlp*, *Open the library folder*, *Open the log*, the risk tick) and *Download* (off until the risk is
-acknowledged); and the status line (the last thing the run said — a transcript written as ✓ its name —; the whole run
+acknowledged — or bilibili's own tick is, BILIBILI s3: each link asks only its own site's tick, so a YouTube or
+bilibili.tv link waits for YouTube's and is left out, said at the run's end); and the status line (the last thing the run said — a transcript written as ✓ its name —; the whole run
 in the log). With *Download covers* on (Settings; Sonic 2026-11-02, Mado-Y2), the video it downloads shows beside the
 bar — the link's video, then each transcript's as it is written —: its thumbnail through the covers' own fetcher
 (`covers_online.Fetcher.video_cover`: the same request a title's cover makes, or the cached file with none), fetched
@@ -29,13 +30,15 @@ that ends after its window closed says its last line in the bottom bar. **The cr
 none and the files wait in the library folder, which the status line says (IK-32).
 """
 import html
+import os
 import re
 import threading
 import time
 
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QPixmap
-from PyQt6.QtWidgets import QCheckBox, QComboBox, QHBoxLayout, QLabel, QMenu, QPlainTextEdit, QProgressBar, QPushButton
+from PyQt6.QtGui import QActionGroup, QPixmap
+from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel, QMenu, QPlainTextEdit,
+                             QProgressBar, QPushButton)
 
 from app import youtube_hold
 from app.qt import bridge, confirm, windows
@@ -151,6 +154,7 @@ class DownloaderWindow(windows.SecondaryWindow):
         self.risk_item = self._action(menu, S.RISK, S.RISK_TIP, lambda: self.risk.setChecked(self.risk_item.isChecked()))
         self.risk_item.setCheckable(True)
         self.risk_item.setChecked(acknowledged)
+        self._bilibili_menu(menu, shell.services.settings.get())
         self.download = self._button(S.DOWNLOAD, S.DOWNLOAD_TIP, self._download)
         self.download.setProperty("kind", "primary")
         actions.addWidget(caption)
@@ -184,6 +188,55 @@ class DownloaderWindow(windows.SecondaryWindow):
         act.triggered.connect(lambda _c=False: slot())
         return act
 
+    def _bilibili_menu(self, menu, settings):
+        """(BILIBILI) ⋯ › bilibili.com sign-in: how yt-dlp signs in (none, Firefox, a cookies.txt file:
+        `bilibili_cookies`) and bilibili's own tick (`bilibili_risk_acknowledged`), each saved at once."""
+        menu.addSeparator()
+        self.bilibili_menu = sub = menu.addMenu(S.BILIBILI_MENU)
+        sub.setToolTipsVisible(True)
+        sub.menuAction().setToolTip(S.BILIBILI_MENU_TIP)
+        group = QActionGroup(sub)
+        group.setExclusive(True)
+        self.bilibili_none = self._action(sub, S.BILIBILI_NONE, S.BILIBILI_NONE_TIP, lambda: self._sign_in(""))
+        self.bilibili_firefox = self._action(sub, S.BILIBILI_FIREFOX, S.BILIBILI_FIREFOX_TIP,
+                                             lambda: self._sign_in("firefox"))
+        self.bilibili_file = self._action(sub, S.BILIBILI_FILE, S.BILIBILI_FILE_TIP, self._pick_cookies)
+        for act in (self.bilibili_none, self.bilibili_firefox, self.bilibili_file):
+            act.setCheckable(True)
+            group.addAction(act)
+        sub.addSeparator()
+        self.bilibili_risk = self._action(sub, S.BILIBILI_RISK, S.BILIBILI_RISK_TIP, self._bilibili_toggled)
+        self.bilibili_risk.setCheckable(True)
+        self.bilibili_risk.setChecked(settings.get("bilibili_risk_acknowledged") is True)
+        self._show_sign_in(settings.get("bilibili_cookies"))
+
+    def _bilibili_toggled(self):
+        self.shell.services.settings.set({"bilibili_risk_acknowledged": self.bilibili_risk.isChecked()})
+        self._sync()                                        # (s3) bilibili's tick alone turns Download on
+
+    def _ticked(self):
+        """(BILIBILI s3) Is any site's tick given — YouTube's, or bilibili's own (Download asks each link its own)?"""
+        bilibili = getattr(self, "bilibili_risk", None)
+        return self.risk.isChecked() or bool(bilibili is not None and bilibili.isChecked())
+
+    def _show_sign_in(self, cookies):
+        value = str(cookies or "").strip()
+        shown = (self.bilibili_none if not value else
+                 self.bilibili_firefox if value.lower() == "firefox" else self.bilibili_file)
+        shown.setChecked(True)
+
+    def _sign_in(self, cookies):
+        self.shell.services.settings.set({"bilibili_cookies": cookies})
+        self._show_sign_in(cookies)
+
+    def _pick_cookies(self):
+        """A cookies.txt file chosen: its place kept (never its contents); none chosen leaves the sign-in as it was."""
+        path, _filter = QFileDialog.getOpenFileName(self, S.BILIBILI_FILE_TITLE, "", S.BILIBILI_FILE_FILTER)
+        if path:
+            self._sign_in(os.path.normpath(path))
+        else:
+            self._show_sign_in(self.shell.services.settings.get().get("bilibili_cookies"))
+
     def _show_more(self):
         """⋯: its menu under it (Fill missing timestamps, Update yt-dlp, the folder, the log, the risk tick)."""
         self.more_menu.popup(self.more.mapToGlobal(self.more.rect().bottomLeft()))
@@ -194,7 +247,7 @@ class DownloaderWindow(windows.SecondaryWindow):
     # --- state --------------------------------------------------------------------------------------------------- #
     def _sync(self):
         idle = self.running is None
-        for b, on in ((self.download, idle and self.risk.isChecked()), (self.backfill, idle),
+        for b, on in ((self.download, idle and self._ticked()), (self.backfill, idle),
                       (self.update_button, idle)):
             if b.isEnabled() != on:
                 b.setEnabled(on)
@@ -251,8 +304,11 @@ class DownloaderWindow(windows.SecondaryWindow):
                 ends.call((kind, None, None, True, on_complete))
 
         def run(job):
+            heard = []                                      # (HELP-1213) its lines, for the problems it said
+
             def said(text):
                 text = str(text)
+                heard.append(text)
                 if text.strip():
                     job.progress(text.strip())              # the bar's line while it runs
                 lines(text)
@@ -269,7 +325,7 @@ class DownloaderWindow(windows.SecondaryWindow):
                 job.finish(ok=False, message=S.FAILED.format(why=error))
             else:
                 job.finish(ok=True, cancelled=cancelled)
-            ends.call((kind, result, error, cancelled, on_complete))
+            ends.call((kind, result, error, cancelled, on_complete, view.problems(heard)))
         self.job = self.shell.services.registry.submit(KIND, _LABELS[kind], start, cancel=cancel, on_quit="cancel")
         self._job_state = None
         self._follow(self.shell.services.registry.snapshot())
@@ -377,15 +433,26 @@ class DownloaderWindow(windows.SecondaryWindow):
             relay.deleteLater()
         except RuntimeError:                                # gone with the main window already
             pass
-        kind, result, error, cancelled, on_complete = payload
+        kind, result, error, cancelled, on_complete, *said = payload
+        gate = getattr(self, "_gate", None) if kind == "download" else None
+        if gate is not None and gate.held:                  # (Michi-YT3) its held videos heard in the background
+            self._gate = None
+            hear_waiting(self.shell, gate.language)
         if error is not None:
             line = S.FAILED.format(why=error)
         elif cancelled:
             line = S.STOPPED_KEPT.format(what=S.new_transcripts(len(result))) if result else S.STOPPED
         elif kind == "download":
-            line = self._handed(result or [], on_complete)
+            line = self._handed(result or [], on_complete, said[0] if said else ())
+            again = getattr(self, "_again_of", None) or {}
+            _again(self.shell, again.get("until"), said[0] if said else (),
+                   lambda: _read_again(self.shell, again["urls"], again["language"], caption=again["caption"]))
         else:
             line = S.FINISHED
+        if kind == "download" and getattr(self, "_left_out", False):   # (BILIBILI s3) the links YouTube's tick kept
+            note = S.YOUTUBE_NOT_TICKED.format(risk=S.RISK)
+            rich = not self.gone and self.status.textFormat() == Qt.TextFormat.RichText
+            line = f"{html.escape(note) if rich else note} {line}"
         if self.gone:                                       # the window closed meanwhile: the bar says it
             windows.say_in_bar(self.shell, line)
             return
@@ -396,12 +463,18 @@ class DownloaderWindow(windows.SecondaryWindow):
             self.end_write(line)
         self._sync()
 
-    def _handed(self, created, on_complete):
+    def _handed(self, created, on_complete, problems=()):
         """The created files (only entries that weren't there before) to the run's `on_complete`, as the Tk window
         handed them to the Content Manager; no callback yet (W3.2): they wait in the library folder, and the line says
-        so."""
+        so. HELP-1213: a run that made nothing and said `problems` (`view.problems`, as setup's and a playlist's rest
+        say theirs) ends on the first one (a bilibili.com link with no sign-in names ⋯ › bilibili.com sign-in), and
+        how many there were."""
         if not created:
-            return S.NONE_NEW
+            if not problems:
+                return S.NONE_NEW
+            if len(problems) == 1:
+                return S.NONE_NEW_WHY.format(why=problems[0])
+            return S.NONE_NEW_WHY_N.format(n=f"{len(problems):,}", why=problems[0])
         if on_complete is None:
             return S.NEW_KEPT.format(what=S.new_transcripts(len(created)))
         try:
@@ -415,15 +488,32 @@ class DownloaderWindow(windows.SecondaryWindow):
         return line
 
     def _download(self):
-        if self.running is not None or not self.risk.isChecked():
+        if self.running is not None or not self._ticked():
             return
         urls = view.links(self.links.toPlainText())
         if not urls:
             self.say(S.NO_LINKS)
             return
+        self._left_out = False
+        if not self.risk.isChecked():                       # (BILIBILI s3) bilibili's tick only: its links alone go
+            kept = [u for u in urls if core.site_of(core.link_in(u)) == "bilibili.com"]
+            self._left_out = len(kept) < len(urls)
+            urls = kept
+            if not urls:
+                self.say(S.YOUTUBE_NOT_TICKED.format(risk=S.RISK))
+                return
         language, caption = self.language, self.caption.currentData()
-        self._start("download", lambda log, stop: view.run_extract(urls, language, caption, False, True, log,
-                                                                   should_stop=stop), S.DOWNLOADING)
+        bilibili = core.bilibili_access(self.shell.services.settings.get())     # (BILIBILI) its sign-in, its tick
+        gate = self._gate = _gate(self.shell, language, caption)                 # (Michi-YT3) heard before it comes
+        again = self._again_of = {"urls": urls, "language": language, "caption": caption}  # (HOLD-WHY s3) `_again`
+        since = time.time()
+
+        def body(log, stop):
+            created = view.run_extract(urls, language, caption, False, True, log, should_stop=stop,
+                                       bilibili=bilibili, hearing=gate)
+            again["until"] = youtube_hold.again_at(since)
+            return created
+        self._start("download", body, S.DOWNLOADING)
         self._show_video(next((v for v in map(core.video_id, urls) if v), None))      # the link's video, at once
 
     def _ask_backfill(self):
@@ -551,6 +641,50 @@ def fetch_first(shell, urls, language, said, ended):
     return _fetch_links(shell, S.JOB_SETUP, urls, language, said, ended, first_only=True)
 
 
+# --- HOLD-WHY s3 (Sonic 2026-12-18: "they should have the ability to try again soon anyway. what we don't want is
+# clutter in the UI and too many options to pick"): what YouTube made wait is asked again by itself, once ----------- #
+AGAIN_S = 5.0       # a wait's end -> its one try, this long after (the turn's own gap, and a clock a little apart)
+
+
+def _again(shell, until, problems, then):
+    """A run some of whose videos YouTube made wait (`youtube_hold.soon`: a video's own wait, or the session limit's
+    hour; never the bot check's hold, whose steps asking sooner lengthens): `then()` once, on the window's thread,
+    AGAIN_S after the wait's end (`until`: `youtube_hold.again_at`, read on the run's thread; not noted: a video's
+    VIDEO_S from now). A timer on the main window: a quit takes it, and the learner sends it again. -> the timer, or
+    None. No button, no setting: the run's line already said when."""
+    if not any(youtube_hold.soon(p) for p in problems) or \
+            any(youtube_hold.is_words(p) and not youtube_hold.soon(p) for p in problems):   # (the bot check's hold
+        return None                                                                       # came too: review S4)
+    until = until or time.time() + youtube_hold.VIDEO_S
+    timer = QTimer(shell)
+    timer.setSingleShot(True)
+    timer.setTimerType(Qt.TimerType.PreciseTimer)          # (a coarse timer may end 5 % early: inside the wait)
+    timer.timeout.connect(lambda: (timer.deleteLater(), then()))
+    timer.start(max(0, int((until - time.time() + AGAIN_S) * 1000) + 1))
+    return timer
+
+
+def _read_again(shell, urls, language, first_only=False, caption=None):
+    """The links of a run YouTube made wait, read once more as an automatic `youtube` job: only their videos not in
+    yet (`new_only`), the transcripts into New arrivals as Ukai's links' go (`windows.youtube_arrivals`), the end's
+    first problem in the bar. A video YouTube turns away again waits anew, and is asked once more after that wait
+    (one call a wait, never more)."""
+    def ended(created, problems):
+        if problems:
+            windows.say_in_bar(shell, _plain(problems[0]))
+        if created:
+            try:
+                windows.youtube_arrivals(shell)(created)
+            except Exception as e:                          # no library, another one, read-only: they wait there
+                windows.say_in_bar(shell, str(e))
+    try:
+        return _fetch_links(shell, S.JOB_DOWNLOAD, urls, language, lambda _line: None, ended, first_only=first_only,
+                            new_only=True, automatic=True, caption=caption)
+    except Exception as e:                                  # the registry refused it (at quit)
+        print(f"YouTube: the links' second try couldn't start: {e!r}")
+        return None
+
+
 def fetch_links(shell, urls, language, said, ended):
     """鵜 Ukai's links (`POST /v1/youtube`; #474, by mattias): downloaded as the window's *Download* runs pasted links
     (every video), as a `youtube` job of its own (`_fetch`: one yt-dlp run at a time, the bot check's hold inside
@@ -558,11 +692,29 @@ def fetch_links(shell, urls, language, said, ended):
     return _fetch_links(shell, S.JOB_DOWNLOAD, urls, language, said, ended)
 
 
-def _fetch_links(shell, label, urls, language, said, ended, first_only=False):
-    """`urls` read in the language's default captions (`run_extract`), on a `youtube` job of its own (`_fetch`)."""
-    caption = view.default_caption_language(language)
+def _fetch_links(shell, label, urls, language, said, ended, first_only=False, new_only=False, automatic=False,
+                 caption=None):
+    """`urls` read in the language's default captions (`run_extract`), on a `youtube` job of its own (`_fetch`); the
+    videos YouTube made wait asked again once their wait is over (HOLD-WHY s3, `_again`). `new_only`, `automatic`:
+    that try's (a learner's own YouTube job goes first); `caption`: the window's Download's own choice."""
+    caption = caption or view.default_caption_language(language)
+    bilibili = core.bilibili_access(shell.services.settings.get())       # (BILIBILI) setup's bilibili.com links
+    gate = _gate(shell, language, caption)
+    since, again = time.time(), {}
+
+    def settle(_created, problems, stopped):
+        if not stopped and any(youtube_hold.soon(p) for p in problems):
+            again["until"] = youtube_hold.again_at(since)   # (a file read: on the run's thread)
+
+    def done(created, problems):
+        if gate is not None and gate.held:                  # (Michi-YT3) its held videos heard in the background
+            hear_waiting(shell, language)
+        if "until" in again:
+            _again(shell, again["until"], problems, lambda: _read_again(shell, urls, language, first_only, caption))
+        ended(created, problems)
     return _fetch(shell, label, lambda log, stop: view.run_extract(
-        urls, language, caption, False, True, log, should_stop=stop, first_only=first_only), said, ended)
+        urls, language, caption, False, True, log, should_stop=stop, first_only=first_only, new_only=new_only,
+        bilibili=bilibili, hearing=gate), said, done, settle=settle, automatic=automatic)
 
 
 def _fetch(shell, label, work, said, ended, settle=None, automatic=False):
@@ -671,6 +823,8 @@ def _run_rest(shell, language, state):
     caption = view.default_caption_language(language)
     services = shell.services
     entry = {"again": False, "outcome": "done", "yielded": False}
+    since = time.time()
+    gate = _gate(shell, language, caption, origin="rest")
 
     def yielding():
         """A user's own YouTube job waits for this one (a Download, a preview, setup's first videos): stop for it."""
@@ -688,7 +842,7 @@ def _run_rest(shell, language, state):
                 return True
             return False
         return view.run_extract(playlists, language, caption, False, True, log, should_stop=stopping, new_only=True,
-                                written=lambda path: view.rest_update(language, unrouted=[path]))
+                                written=lambda path: view.rest_update(language, unrouted=[path]), hearing=gate)
 
     def settle(created, problems, stopped):
         closing = getattr(services, "closing", None)
@@ -698,6 +852,8 @@ def _run_rest(shell, language, state):
             done = playlists if entry["outcome"] == "cancel" else ()
         elif entry["yielded"]:
             entry["outcome"], entry["again"] = "yield", True
+        elif any(youtube_hold.soon(p) for p in problems):        # (HOLD-WHY s3) a wait that ends by itself: no try
+            entry["outcome"], entry["until"] = "soon", youtube_hold.again_at(since)     # spent, asked again after it
         elif any(youtube_hold.is_words(p) for p in problems):     # (Yt-B) held for a day: no try spent, no rerun
             entry["outcome"], entry["again"] = "held", False
         elif view.rest_kept(problems, False):
@@ -717,17 +873,21 @@ def _run_rest(shell, language, state):
         runs = _runs(shell)
         if runs.get(language) is entry:
             runs.pop(language, None)
+        if gate is not None and gate.held:                  # (Michi-YT3) its held videos heard in the background
+            hear_waiting(shell, language)
         paths = list(dict.fromkeys(list(created) + unrouted))
-        why = _plain(next((p for p in problems if youtube_hold.is_words(p)), "")
+        why = _plain(next((p for p in problems if youtube_hold.is_words(p) or youtube_hold.soon(p)), "")
                      or next((p for p in problems if p != S.STOPPED), ""))
         tail = {"wait": S.REST_LATER.format(why=why), "quit": S.REST_LATER.format(why=S.REST_STOPPED),
-                "held": S.REST_HELD.format(why=why),
+                "held": S.REST_HELD.format(why=why), "soon": S.REST_SOON.format(why=why),
                 "spent": S.REST_SPENT.format(why=why, tries=view.REST_TRIES), "cancel": S.REST_CANCELLED,
                 "yield": S.REST_YIELDED, "progress": S.REST_MORE}.get(entry["outcome"], "")
 
         def again(_state=None):
             if entry["again"] and entry["outcome"] != "quit":
                 bring_in_rest(shell, language)
+            elif entry["outcome"] == "soon":
+                _again(shell, entry.get("until"), problems, lambda: bring_in_rest(shell, language))
 
         def landed(waiting, placed, missed):
             _say_rest(shell, rest_line(windows.arrived_line(waiting, placed, missed), why, tail))
@@ -748,6 +908,146 @@ def _run_rest(shell, language, state):
         windows.say_in_bar(shell, S.REST_FAILED.format(why=e))
         return
     _runs(shell)[language] = entry
+
+
+# --- Michi-YT3: the videos waiting to be heard, one at a time, in the background ------------------------------------ #
+HEAR_KIND = "transcribe"        # services.jobs: one speech-model run at a time in the window, never beside no-subs'
+HEAR_AGAIN_MS = 5 * 60 * 1000   # Anki Miner busy, or only a playlist's rest left on battery: looked at again then
+
+
+def _gate(shell, language, caption, origin="press"):
+    """A captions run's hearing (`hearing.Gate`), or None: captions asked in another language than the library's (its
+    sound would be heard as the library's), or the module's hearing absent."""
+    if caption != view.default_caption_language(language):
+        return None
+    try:
+        from modules.youtube_downloader import hearing
+        return hearing.Gate(shell.services.settings.get(), language, origin)
+    except Exception:
+        return None
+
+
+def _hearing(shell):
+    """{language: its hearing job} of one main window."""
+    return shell.__dict__.setdefault("_youtube_hearing", {})
+
+
+def _hearing_again(shell):
+    """The languages whose hearing was asked for while their job ran: looked at again when it ends."""
+    return shell.__dict__.setdefault("_youtube_hearing_again", set())
+
+
+def _on_battery():
+    try:
+        from app.connect import power
+        return bool(power.on_battery())
+    except Exception:
+        return False
+
+
+def hear_waiting(shell, language):
+    """(Michi-YT3) The videos waiting to be heard (`hearing.run`), one at a time, as one automatic `transcribe` job of
+    their own: Anki Miner below normal, its bar line *Hearing their words: 2 of 5 (title)…*, a learner's own job of the
+    kind (no-subs' *Make them from the audio*) going first — this one stops for it and comes after. Each placed
+    transcript is recorded first (`view.rest_update(unrouted=)`: a quit before the hand-over still hands it over at the
+    next start), then handed over as a run's (`windows.youtube_arrivals`). Anki Miner busy, or only a playlist's rest
+    left on battery: looked at again HEAR_AGAIN_MS later. A job under way reads the queue before each video: a second
+    call while it runs starts nothing but a look once it ends (a video held after its last read). -> the job, or None."""
+    live = _hearing(shell).get(language)
+    if live is not None:
+        _hearing_again(shell).add(language)
+        return live
+    try:
+        from modules.youtube_downloader import hearing
+    except Exception:
+        return None
+    services = shell.services
+    stop = threading.Event()
+    state = {"started": False, "again": False}
+    ends, placed = bridge.Relay(parent=shell), bridge.Relay(parent=shell)
+
+    def yielding():
+        if any(not v.automatic and v.state == jobs_module.WAITING for v in services.registry.live(HEAR_KIND)):
+            state["again"] = True
+            return True
+        return False
+
+    def on_placed(path):                                    # (the worker's thread) recorded, then handed over
+        view.rest_update(language, unrouted=[path])
+        placed.call(path)
+
+    def hand(path):
+        def landed(waiting, put, missed):
+            _say_rest(shell, S.HEARD_CAME.format(what=windows.arrived_line(waiting, put, missed)))
+            bridge.run_in_worker(view.rest_update, language, (), (), (), [path],
+                                 failed=lambda info: print(f"YouTube: the hearing's record: {info[0]!r}"))
+        try:
+            windows.youtube_arrivals(shell, then=landed, quiet=True)([path])
+        except Exception as e:                               # no library, another one: it waits in the record
+            windows.say_in_bar(shell, S.HEARD_NOT_HANDED.format(why=e))
+    placed.said.connect(hand)
+
+    def start(job):
+        state["started"] = True
+        threading.Thread(target=run, args=(job,), name="youtube-hearing", daemon=True).start()
+
+    def cancel(_job):
+        stop.set()
+        if not state["started"]:
+            ends.call(hearing.STOPPED)
+
+    def run(job):
+        log = view.RunLog(lambda _line: None, "hear")
+        outcome, error = None, None
+        try:
+            outcome = hearing.run(language, services.settings.get, lambda: stop.is_set() or yielding(), on_placed,
+                                  on_line=log, on_progress=job.progress, on_battery=_on_battery)
+        except Exception as e:                               # said in the bar, never raised into the thread
+            error = str(e) or type(e).__name__
+        finally:
+            log.close()
+        job.finish(ok=error is None, cancelled=stop.is_set(), message=S.FAILED.format(why=error) if error else None)
+        ends.call(outcome)
+
+    def ended(outcome):
+        for relay in (ends, placed):
+            try:
+                relay.deleteLater()
+            except RuntimeError:
+                pass
+        if _hearing(shell).get(language) is job:
+            _hearing(shell).pop(language, None)
+        asked = language in _hearing_again(shell)
+        _hearing_again(shell).discard(language)
+        if stop.is_set():
+            return                                          # (cancelled or the quit: it goes on at the next start)
+        if state["again"] or (asked and outcome in (hearing.DONE, hearing.LET_IN, None)):
+            hear_waiting(shell, language)                   # (after the learner's own job: the registry holds it; or
+            #                                                 a video held after the job's last look at the queue)
+        elif outcome in (hearing.BUSY, hearing.CHARGER):
+            timer = QTimer(shell)
+            timer.setSingleShot(True)
+            timer.timeout.connect(lambda: (timer.deleteLater(), hear_waiting(shell, language)))
+            timer.start(HEAR_AGAIN_MS)
+    ends.said.connect(ended)
+    try:
+        job = services.registry.submit(HEAR_KIND, S.JOB_HEAR, start, cancel=cancel, automatic=True, on_quit="cancel")
+    except Exception as e:                                   # (the registry refused it at quit: the queue keeps them)
+        print(f"YouTube: the hearing couldn't start: {e!r}")
+        return None
+    _hearing(shell)[language] = job
+    return job
+
+
+def hearing_waiting(language):
+    """(A worker, at the window's start) Leftovers swept (`hearing.sweep`); are videos waiting to be heard?"""
+    try:
+        from modules.youtube_downloader import hearing
+        hearing.sweep(language)
+        return bool(hearing.read(language))
+    except Exception as e:
+        print(f"YouTube: the hearing's queue couldn't be read: {e!r}")
+        return False
 
 
 def _say_rest(shell, line):

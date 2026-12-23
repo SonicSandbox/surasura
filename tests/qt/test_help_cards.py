@@ -473,8 +473,9 @@ def test_with_cards_on_currents_drag_line_shows_only_while_the_top_cards_line_is
     assert asked == ["mine_line"]                                           # on: its own setting, as before
 
 
-def test_with_run_things_by_themselves_off_nothing_is_promised_and_its_settings_go_to_that_switch(world, monkeypatch):
-    # review 4: the card switch on but D29's *Run things by themselves* off — no card is made by itself either
+def test_with_an_old_files_automation_off_nothing_is_promised_and_no_settings_row_is_offered(world, monkeypatch):
+    # review 4: the card switch on but D29 off — no card is made by itself either. FRICTION-SETTINGS C7: the row is
+    # gone (an old file's off reads as all five paused, resumed at the strip), so *Open its settings* isn't offered
     world.services.settings.set({"connect_enabled": True, "logic.automation": False})
     _current_lines(world, top=True)
     asked = []
@@ -482,8 +483,9 @@ def test_with_run_things_by_themselves_off_nothing_is_promised_and_its_settings_
     card = world.win.open_help("current")
     assert card.line.text() == strings.HELP_CARDS_OFF["current"] and not card.after.isVisibleTo(card)
     assert card.also.text() == strings.HELP_CARDS_AUTO_OFF_ALSO
-    card.settings.click()
-    assert asked == ["automation"]
+    assert not card.settings.isVisibleTo(card) and card.target is None
+    card._settings()
+    assert asked == []
 
 
 def test_the_making_cards_card_with_cards_off_says_so_once(world):

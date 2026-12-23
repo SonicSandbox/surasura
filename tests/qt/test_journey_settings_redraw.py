@@ -298,7 +298,8 @@ def test_the_bar_says_the_new_look_comes_with_the_next_generate(qapp, tmp_path, 
     try:
         monkeypatch.setattr(w.services, "open_journey", lambda *file: shell.JOURNEY_OLD_LOOK)
         w.win._open_journey()
-        assert wait_until(lambda: w.win.bar_line.full() == strings.JOURNEY_LOOK_LATER)
+        assert wait_until(lambda: w.win.bar_line.full() ==
+                          strings.by_itself(w.win, strings.JOURNEY_LOOK_LATER, strings.JOURNEY_LOOK_LATER_AUTO))
     finally:
         w.close()
 

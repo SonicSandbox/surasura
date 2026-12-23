@@ -18,6 +18,7 @@ from PyQt6.QtGui import QColor, QKeySequence, QMouseEvent
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
+from app.qt.settings_tools import open_tool
 from app import theme
 from app.qt import logos, strings, style, windows
 from app.qt import settings_catalog as catalog
@@ -91,11 +92,14 @@ def test_numberfield_shows_a_number_held_as_text_and_refuses_what_isnt_one(qapp)
 def test_a_door_row_with_no_door_there_never_shows_and_comes_when_its_door_does(qapp, monkeypatch):
     monkeypatch.setattr(windows, "OPENERS", [op for op in windows.OPENERS if op.name != "put-back"])
     page, store = make_page(ALL_ON, "ja")
-    for row in catalog.ROWS:
-        view = page.rows[row.id]
-        if row.kind == "door" and view.isVisibleTo(page):
-            assert any(d.isVisibleTo(page) for d in view.doors.values()), row.id      # never a bare label
-    assert not page.rows["put_back"].isVisibleTo(page)
+    for side in ("settings", "tools"):                        # (S3: Tools' rows on their own screen)
+        page.set_side(side)
+        for row in catalog.ROWS:
+            view = page.rows[row.id]
+            if row.kind == "door" and view.isVisibleTo(page):
+                assert any(d.isVisibleTo(page) for d in view.doors.values()), row.id      # never a bare label
+    open_tool(page, "card_order", fold=True)                  # (S13/S14: 順's rows in its panel and its fold)
+    assert not page.rows["put_back"].isVisibleTo(page)        # (Tools' screen: 順's row)
     monkeypatch.setattr(windows, "OPENERS", windows.OPENERS + [
         windows.Opener("put-back", "Put Anki back", "tip", windows.always, lambda shell: None)])
     page.refresh()                                            # as `windows._found` tells every page
@@ -112,13 +116,18 @@ def test_a_section_whose_rows_are_all_doorless_door_rows_leaves_the_page_and_the
 
 
 # --- S2: "&" is shown, never a mnemonic ------------------------------------------------------------------------------- #
-def test_an_ampersand_in_a_nav_name_or_a_door_is_shown_and_makes_no_alt_shortcut(qapp):
+def test_an_ampersand_in_a_nav_name_or_a_door_is_shown_and_makes_no_alt_shortcut(qapp, monkeypatch):
+    # (S2: no chapter's name holds an "&" now — Anki & mining's was one — so a name that does is stood in; S3: the
+    # quiet list names each chapter from `S.SECTIONS`)
+    named = "Anki & mining"
+    monkeypatch.setitem(S.SECTIONS, "ahead", named)
+    monkeypatch.setattr(catalog, "SECTIONS", tuple(s._replace(name=named) if s.id == "ahead" else s
+                                                   for s in catalog.SECTIONS))
     page, store = make_page(ALL_ON, "ja")
-    nav = page.nav["anki"]
-    assert "&" in S.SECTIONS["anki"]
-    assert nav.text() == S.SECTIONS["anki"].replace("&", "&&")
+    nav = page.nav["ahead"]
+    assert nav.text() == named.replace("&", "&&")
     assert QKeySequence.mnemonic(nav.text()).isEmpty()
-    assert nav.accessibleName() == S.SECTIONS["anki"]
+    assert nav.accessibleName() == named
     for b in page.nav.values():
         assert QKeySequence.mnemonic(b.text()).isEmpty(), b.text()
     door = sc.Door("Q&A…", tooltip="tip")
@@ -151,6 +160,10 @@ def _cut(page):
     return out
 
 
+# S3: a fold row wider than half the fold goes across both columns (`Slab._wide`), so an open fold never widens the
+# page past its view
+
+
 @pytest.mark.parametrize("extra", [0, 40])
 def test_at_text_size_large_no_control_runs_past_the_page_and_narrow_rows_stack(qapp, extra):
     # Offscreen has no real fonts (guidelines §5): the page is made just wide enough for its widest control, whatever
@@ -167,7 +180,9 @@ def test_at_text_size_large_no_control_runs_past_the_page_and_narrow_rows_stack(
     # (+ the scroll bar's width, Mado-LT 5: the view is the page less the nav and the bar — the old widest row, the
     # sync choices side by side, asked ~50 px more than the body needed, which hid the bar's 10)
     bar = page.scroll.verticalScrollBar().sizeHint().width()
-    width = page.nav_panel.width() + 1 + m.left() + m.right() + widest + bar + extra + 4
+    # (S3: a chapter's slab pads its rows on both sides — `Slab.restyle`'s inner margin — inside the body's margins)
+    inner = max(s.main_box.contentsMargins().left() + s.main_box.contentsMargins().right() for s in page.slabs.values())
+    width = page.nav_panel.width() + 1 + m.left() + m.right() + inner + widest + bar + extra + 4
     page.resize(width, 620)
     QApplication.processEvents()
     page._settle()
@@ -178,9 +193,10 @@ def test_at_text_size_large_no_control_runs_past_the_page_and_narrow_rows_stack(
     for view in page.rows.values():                          # a row side by side never squeezes its words
         if view.isVisibleTo(page) and view.stacked is False:
             # (a9.1: the label is as wide as its words, its ? after them — the words' room is up to the control)
-            room = view.slot.geometry().left() - view.label.geometry().left()
-            assert room >= view._words_min() - 1, view.row.id
-            assert view.label.width() >= min(view.label.maximumWidth(), view._words_min()) - 1, view.row.id
+            room = view.slot.geometry().left() - (view.glyph or view.label).geometry().left()   # (S12: its glyph box)
+            # (S12: a short name with no line in sight needs only its own width: `_words_least`)
+            assert room >= view._words_least() - 1, view.row.id
+            assert view.label.width() >= min(view.label.maximumWidth(), view._words_least()) - 1, view.row.id
     assert store.calls == []
 
 
@@ -339,9 +355,9 @@ def test_a_search_keystroke_with_the_search_in_view_never_settles_the_layout_its
     monkeypatch.setattr(page, "_settle", lambda: settled.append(True))
     page.search.edit.setText("kanji")
     assert settled == []
-    assert page.rows["names_kanji"].isVisibleTo(page) and not page.rows["split_length"].isVisibleTo(page)
+    assert page.rows["names_kanji"].isVisibleTo(page) and not page.rows["sentence_length"].isVisibleTo(page)
     page.search.edit.setText("")
-    assert page.rows["split_length"].isVisibleTo(page)
+    assert page.rows["sentence_length"].isVisibleTo(page)          # (S2: a row in sight, its chapter's fold closed)
     assert store.calls == []
 
 
@@ -379,8 +395,8 @@ def test_the_page_looks_for_hato_and_anki_miner_on_a_worker_and_shows_their_rows
     QApplication.processEvents()
     assert asked and not [a for a in asked if a[2]], "a tool was looked for on the window's thread"
     assert ("hato_found" in page._ctx()) is here and ("miner_found" in page._ctx()) is here
-    page.reveal("anki")
-    assert wait_until(lambda: "anki_connection" in page.rows, 20)
+    page.reveal("ahead")                                      # (S2: Ahead holds *Make cards for me*)
+    assert wait_until(lambda: "connect_needs_miner" in page.rows, 20)
     QApplication.processEvents()
     shown = _shown_ids(page)
     assert not {"jimaku", "anilist", "more_from_houseki"} & shown
@@ -401,7 +417,7 @@ def test_anki_miner_seen_after_the_look_shows_the_switch_in_place_of_the_line(qa
     """Row 13: Anki Miner installed (or browsed to) after the look — its card's check opens the gate
     (`set_found`): the needs line goes and *Make cards for me* shows; `looked` tells the rows that follow it."""
     page, store = make_page({}, "ja", found=(EVERYTHING - {"miner_found"}))
-    page.reveal("anki")
+    page.reveal("ahead")
     assert wait_until(lambda: "connect_needs_miner" in page.rows, 20)
     QApplication.processEvents()
     assert "connect_needs_miner" in _shown_ids(page)
@@ -424,19 +440,32 @@ def _written(store, control, new):
     return [changes for changes, _update in store.calls[before:]]
 
 
-@pytest.mark.parametrize("chosen, written", [(True, {"junban_order_all": True}), (False, {"junban_order_all": False})])
-def test_your_own_cards_choice_writes_order_all_and_their_tag_stays_open_under_it(qapp, chosen, written):
-    """Q29: *First, in the order you made them* writes False, *In your list's order* True — through the service only;
-    *Their tag* is indented under it and never greyed, under either choice, and writes its own key."""
-    page, store = make_page(dict(ALL_ON, junban_order_all=not chosen, junban_own_tag="immersion"), "ja")
-    view, tag = page.rows["junban_order_all"], page.rows["junban_own_tag"]
-    choice = view.controls[0]
-    assert isinstance(choice, sc.Choice) and choice.values() == [False, True]
-    assert choice.toolTip() and tag.controls[0].toolTip()
-    assert _written(store, choice, chosen) == [written]
-    store.land()
-    assert tag.row.sub and tag.isVisibleTo(page) and tag.controls[0].isEnabled()
-    assert _written(store, tag.controls[0], "immersion 日本語") == [{"junban_own_tag": "immersion 日本語"}]
+@pytest.mark.parametrize("on, written", [(True, {"junban_order_all": False}), (False, {"junban_order_all": True})])
+def test_your_own_cards_first_is_one_switch_and_their_tag_is_not_shown_but_still_read(qapp, on, written):
+    """Q29 / S12 (Sonic 2026-12-16): *Your own cards first* is one switch — On writes False (first, in the order you
+    made them: what Junban reads as not "in your list's order"), Off writes True — through the service only.
+    FRICTION-SETTINGS (2026-12-18): *Their tag* under it is not shown (found by itself after the first card Connect
+    makes); the key a learner already has is still what Junban reads."""
+    from modules.junban import connect as junban_connect
+    page, store = make_page(dict(ALL_ON, junban_order_all=on, junban_own_tag="immersion"), "ja")
+    page.fold("ahead")                                    # (S2: the switch is Ahead's fold's)
+    view = page.rows["junban_order_all"]
+    switch = view.controls[0]
+    assert isinstance(switch, sc.Toggle) and switch.value() is (not on)    # (the file's True reads Off)
+    assert switch.toolTip()
+    assert _written(store, switch, on) == [written]
+    assert "junban_own_tag" not in page.rows and "junban_own_tag" in catalog.NOT_SHOWN
+    assert junban_connect.own_tag({"junban_own_tag": " immersion "}) == "immersion"
+
+
+def test_your_own_cards_first_reads_on_by_default_and_a_hand_edit_that_isnt_true_reads_on(qapp):
+    """S12: the default (False, unset, or a hand-edited non-bool) is first — the switch On, as Junban reads only True
+    as "in your list's order"; a file with nothing set shows it unchanged from its default."""
+    row = catalog.ROW["junban_order_all"]
+    for held in ({}, {"junban_order_all": False}, {"junban_order_all": "yes"}):
+        assert catalog.value(row, dict(ALL_ON, **held), "ja") is True
+    assert catalog.value(row, dict(ALL_ON, junban_order_all=True), "zh") is False
+    assert catalog.is_default(row, dict(ALL_ON), "ja")
 
 
 def test_phrases_is_a_switch_hidden_for_chinese_and_i_plus_one_first_is_gone(qapp):
@@ -444,6 +473,7 @@ def test_phrases_is_a_switch_hidden_for_chinese_and_i_plus_one_first_is_gone(qap
     (always on), and *At the back* — your own cards only now — keeps the phrases."""
     pytest.importorskip("modules.junban.reposition")     # Junban's rows show only with Junban installed (private)
     page, store = make_page(dict(ALL_ON, junban_phrases=True), "ja")
+    open_tool(page, "card_order", fold=True)              # (S13/S14: its rows in its tool's panel and its fold)
     phrases = page.rows["junban_phrases"]
     assert "junban_ready_first" not in page.rows
     assert isinstance(phrases.controls[0], sc.Toggle) and phrases.controls[0].value() is True
@@ -467,15 +497,16 @@ def test_only_words_marked_is_glyph_tablets_again_writing_one_list(qapp):
     assert _written(store, control, ["star", "reading"]) == [{"junban_only_markers": ["star", "reading"]}]
 
 
-def test_backfills_fills_are_two_switches_writing_one_list(qapp):
-    """Q31's check: パターン and 例文 were two tablets under "Fill" — a pick-one look; now a switch each."""
-    page, store = make_page(dict(ALL_ON, junban_backfill_fills=["patterns"]), "ja")
-    patterns, sentence = (page.rows[r].controls[0] for r in ("backfill_patterns", "backfill_sentence"))
-    assert isinstance(patterns, sc.Toggle) and patterns.value() is True and sentence.value() is False
-    assert _written(store, sentence, True) == [{"junban_backfill_fills": ["patterns", "sentence"]}]
+def test_backfills_fills_are_chips_writing_one_list(qapp):
+    """Q31's check: パターン and 例文 were two tablets under "Fill" — a pick-one look; then a switch each; since S8 one
+    row of multi-pick chips (*Surasura adds*, ticked here: the kind's own control, Card look's file not attached)."""
+    page, store = make_page(dict(ALL_ON, junban_backfill_fills=["patterns"], junban_tag_markers=False), "ja")
+    chips = page.rows["card_adds"].controls[0]
+    assert isinstance(chips, sc.Tablets) and chips.multi and chips.value() == ["patterns"]
+    assert _written(store, chips, ["patterns", "sentence"]) == [{"junban_backfill_fills": ["patterns", "sentence"]}]
     store.land()
-    assert patterns.value() is True and sentence.value() is True
-    assert _written(store, patterns, False) == [{"junban_backfill_fills": ["sentence"]}]
+    assert chips.value() == ["patterns", "sentence"]
+    assert _written(store, chips, ["sentence"]) == [{"junban_backfill_fills": ["sentence"]}]
 
 
 def test_no_multi_pick_on_the_page_paints_a_choices_vein(qapp, monkeypatch):
@@ -484,7 +515,7 @@ def test_no_multi_pick_on_the_page_paints_a_choices_vein(qapp, monkeypatch):
     page, _store = make_page(dict(ALL_ON, known_from_anki=["suspended", "flag:3"], junban_only_markers=["star"]), "ja")
     tablets = {view.row.id: c for view in page.rows.values() for c in view.controls
                if isinstance(c, sc.Tablets) and not c.is_list}
-    assert set(tablets) == {"known_from_anki", "junban_only_markers"}
+    assert set(tablets) == {"known_from_anki", "junban_only_markers", "card_adds"}
     page.reveal("known_from_anki")              # Mado-LT: Anki & mining's *Your daily loop* (reveal: scrolled to)
     page._settle()
     tablets = {k: c for k, c in tablets.items() if c.isVisibleTo(page)}   # Junban's show only with it installed
@@ -502,10 +533,10 @@ def test_no_multi_pick_on_the_page_paints_a_choices_vein(qapp, monkeypatch):
 
 
 def test_a_change_settles_through_the_deepest_widget_in_the_same_turn(qapp):
-    """AD-1's stricter check found it: a size change climbs one level a layout pass, and Your setup's line sits 5 levels
+    """AD-1's stricter check found it: a size change climbs one level a layout pass, and Your setup's line sat 5 levels
     under the body — four passes left the body a turn late, the page squeezed a row above to fit, then slid 8 px under
     the hand. One pass per level, from the deepest widget the page builds, and one for the body the scroll area
-    resizes."""
+    resizes. (S3: Your setup retired; a fold row's line, in the fold's two-column grid, is the example now.)"""
     from PyQt6.QtWidgets import QWidget
     page, _store = make_page(ALL_ON, "ja")
 
@@ -515,7 +546,7 @@ def test_a_change_settles_through_the_deepest_widget_in_the_same_turn(qapp):
             widget, levels = widget.parentWidget(), levels + 1
         return levels
     deepest = max(depth(w) for w in page.body.findChildren(QWidget))
-    assert depth(page.rows["setup_cards"].help) <= deepest < sp.SETTLE_PASSES
+    assert depth(page.rows["connect_trust_timing"].help) <= deepest < sp.SETTLE_PASSES
 
 
 # --- a7 (DIAGNOSIS 3): *Count as known in Anki*'s line says the "and" as it is picked ------------------------------ #
@@ -540,21 +571,21 @@ def test_picking_a_second_state_names_both_under_count_as_known_and_taking_it_of
 
 
 def test_the_moved_rows_open_where_they_now_live_and_search_finds_them(qapp):
-    """DIAGNOSIS 3 + 5: *More video folders* in Anki & mining's *More options* — reached by a reveal and by a search for
-    its old words. *Count as known in Anki* moved again (Mado-LT, 3.0.18): it is the ✓ Known move card of Anki &
-    mining's *Your daily loop*, in the open — one home for one setting, so Known words keeps no second row of it."""
+    """DIAGNOSIS 3 + 5: *More video folders* in Ahead's *More options* (S2) — reached by a reveal and by a search for
+    its old words. *Count as known in Anki* moved again (Mado-LT, 3.0.18): the ✓ Known move card, in the open — Flags'
+    since S2 — one home for one setting, so Known words keeps no second row of it."""
     page, _store = make_page(dict(ALL_ON, connect_enabled=True), "ja")
     page.reveal("known_from_anki")
     page._settle()
     assert page.rows["known_from_anki"].isVisibleTo(page)
-    assert page.rows["known_from_anki"].parent() is page.slabs["anki"].main
+    assert page.rows["known_from_anki"].parent() is page.slabs["flags"].main
     assert [r.id for r in catalog.ROWS if "known_from_anki" in r.keys] == ["known_from_anki"]    # no second row
-    assert not [v for v in page.rows.values() if v.parent() is page.slabs["known"].adv]     # the old place: retired
+    assert not [v for v in page.rows.values() if v.parent() is page.slabs["know"].adv and "known_from_anki" in v.row.keys]
     page.search.edit.setText("count as known")            # its old name still finds it
     page._settle()
     assert page.rows["known_from_anki"].isVisibleTo(page)
     page.search.edit.setText("")
-    assert page.rows["connect_video_folders"].parent() is page.slabs["anki"].adv
+    assert page.rows["connect_video_folders"].parent() is page.slabs["ahead"].adv
     page.search.edit.setText("where videos")
     page._settle()
     assert page.rows["connect_video_folders"].isVisibleTo(page)
@@ -586,22 +617,17 @@ def test_every_choice_set_side_by_side_fits_the_narrowest_page(language):
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])
-def test_the_sync_delay_is_a_list_that_keeps_a_held_value_and_never_widens_the_page(qapp, language):
-    """Mado-LT 4 (Anki & mining's *More options* repainted the page above its button): *Sync Anki after tomorrow's
-    cards change* set its three choices side by side — with 順's held *5 minutes after* a fourth — wider than a small
-    window's page at Large text, so opening the fold widened the page. A list now: the held value shown and kept until
-    another is picked, the fold opens with the page's width unchanged, a pick writes its one key."""
-    page, store = make_page(dict(ALL_ON, anki_sync_delay_min=5), language)
-    select = page.rows["anki_sync_delay_min"].controls[0]
-    assert isinstance(select, sc.Select)
-    assert [v for v, _l, _t in select._options] == [1, 0, "off", 5]
-    assert select.value() == 5 and select._options[3][1] == "5 minutes after"
-    width = page.body.width()
-    page.fold("anki")
-    page._settle()
-    assert page.rows["anki_sync_delay_min"].isVisibleTo(page)
-    assert page.body.width() == width                                   # the page never grew wider than it was
-    assert _written(store, select, 0) == [{"anki_sync_delay_min": 0}]
+def test_the_sync_delay_is_not_shown_and_a_held_value_still_sets_the_sync(qapp, language):
+    """Mado-LT 4 drew *Sync Anki after tomorrow's cards change* as a list that kept 順's held *5 minutes after*.
+    FRICTION-SETTINGS (C14, 2026-12-18): not shown — a minute is right for everyone — and the held value (or "off")
+    still sets the sync rule's wait, so nobody's sync changes under them."""
+    from app import anki_sync_rule
+    page, _store = make_page(dict(ALL_ON, anki_sync_delay_min=5), language)
+    page.fold("ahead")
+    assert "anki_sync_delay_min" not in page.rows and "anki_sync_delay_min" in catalog.NOT_SHOWN
+    assert anki_sync_rule.delay_s({"anki_sync_delay_min": 5}) == 300.0
+    assert anki_sync_rule.delay_s({"anki_sync_delay_min": "off"}) is None
+    assert anki_sync_rule.delay_s({}) == 60.0
 
 
 # --- Mado-LT (3.0.18): *Your daily loop*'s three move cards pick live, one flag one move ---------------------------- #
@@ -614,23 +640,26 @@ def _flags(control):
 
 @pytest.mark.parametrize("language", ["ja", "zh"])
 def test_a_move_cards_flag_picked_leaves_the_other_moves_lists_at_once_and_writes_its_one_key(qapp, language):
-    """WL mock 04: Swap and Ignore each pick a flag, Known its states; a flag one move holds is never another's pick.
-    Ignore moved to Purple: the write is that one key, and once it lands Swap's list and Known's tablets give Purple up
-    and take Red back — the moves' rows only are shown again (a redraw touches what changed), the controls kept."""
+    """WL mock 04: Swap and Ignore each pick a flag, Known its states; a flag Known holds is never a move's pick, and
+    (S10) the other move's is a swap: both keys written, never one flag for both. Ignore moved to Purple: the write is
+    that one key, and once it lands Known's tablets give Purple up and take Red back — only the rows that changed are
+    shown again, the controls kept."""
     page, store = make_page(dict(ALL_ON, connect_enabled=True), language)
     known, swap, ignore = (page.rows[r].controls[0] for r in ("known_from_anki", "loop_swap_flag", "loop_ignore_flag"))
     assert isinstance(swap, sc.Select) and isinstance(ignore, sc.Select) and isinstance(known, sc.Tablets)
     assert swap.value() == 3 and ignore.value() == 1                     # green and red by default
-    assert _flags(swap) == [2, 3, 4, 5, 6, 7] and _flags(ignore) == [1, 2, 4, 5, 6, 7] and _flags(known) == [2, 4, 5, 6, 7]
+    assert _flags(swap) == _flags(ignore) == [1, 2, 3, 4, 5, 6, 7] and _flags(known) == [2, 4, 5, 6, 7]
     paints = dict(page.paints)
     assert _written(store, ignore, 7) == [{"loop_ignore_flag": 7}]
     store.land()
     assert page.rows["loop_ignore_flag"].controls[0] is ignore and ignore.value() == 7
-    assert _flags(swap) == [1, 2, 3, 4, 5, 6] and swap.value() == 3      # Purple gone, Red free again
-    assert _flags(known) == [1, 2, 4, 5, 6]
+    assert _flags(swap) == [1, 2, 3, 4, 5, 6, 7] and swap.value() == 3   # Purple is a swap, as Red was
+    assert _flags(known) == [1, 2, 4, 5, 6]                              # Purple gone, Red free again
     changed = {r for r in page.paints if page.paints[r] != paints.get(r, 0)}
     assert changed <= {"known_from_anki", "loop_swap_flag"}, changed       # Ignore itself already showed its pick
-    assert "loop_swap_flag" in changed and "known_from_anki" in changed
+    assert "known_from_anki" in changed
+    # S10: Swap on Ignore's Purple swaps them — both keys in one write (one Undo)
+    assert _written(store, swap, 7) == [{"loop_swap_flag": 7, "loop_ignore_flag": 3}]
 
 
 def test_a_flag_known_picks_leaves_swap_and_ignore_and_a_flag_another_holds_is_never_offered(qapp):
@@ -643,10 +672,10 @@ def test_a_flag_known_picks_leaves_swap_and_ignore_and_a_flag_another_holds_is_n
         [{"known_from_anki": ["suspended", "flag:2"], "known_from_anki_chosen": True}]
     store.land()
     assert 2 not in _flags(swap) and 2 not in _flags(ignore)
-    assert 3 not in _flags(ignore) and 1 not in _flags(swap)             # each other's still out
+    assert 3 in _flags(ignore) and 1 in _flags(swap)                     # S10: each other's a swap
     edited, _store = make_page(dict(ALL_ON, connect_enabled=True, loop_swap_flag=1), "ja")
     held = edited.rows["loop_swap_flag"].controls[0]
-    assert held.value() == 1                                              # shown as saved, never changed by the page
+    assert held.value() == 3            # S10: shown as the reader reads it (Swap's green), never changed by the page
     from app.connect import review_loop
     assert review_loop.move_flags(_store.get()) == \
         {review_loop.IGNORE: 1, review_loop.SWAP: 3}                     # ... read as Swap's default
@@ -660,3 +689,61 @@ def test_swap_and_ignore_show_only_with_cards_made_for_you_and_known_always(qapp
     page._settle()
     assert page.rows["known_from_anki"].isVisibleTo(page)
     assert not page.rows["loop_swap_flag"].isVisibleTo(page) and not page.rows["loop_ignore_flag"].isVisibleTo(page)
+
+
+def test_the_searchs_slash_key_is_a_small_inset_chip_not_the_fields_full_height(qapp):
+    """S12 (S3 #18, r7's `.find kbd`): the `/` hint sits centred inside the search, its own height — it ran from the
+    field's top to its bottom."""
+    from PyQt6.QtWidgets import QApplication
+    search = sp.Search()
+    search.resize(520, search.height())
+    search.show()
+    QApplication.processEvents()
+    kbd = search.kbd.geometry()
+    assert kbd.height() < search.height() * 0.75, (kbd.height(), search.height())
+    assert abs(kbd.center().y() - search.rect().center().y()) <= 1
+    search.deleteLater()
+
+
+@pytest.mark.parametrize("width", [1100, 1280])
+def test_text_size_says_s_m_l_beside_its_name_with_the_full_names_in_their_tips(qapp, width):
+    """S12 (r7): Text size's chips say S · M · L — Small · Medium · Large on their hover — so the row stands beside its
+    name in App's half column at 1100 and 1280 (with the full words it stacked, its control ~33 px under its name)."""
+    from tests.qt.test_settings_page import ALL_ON, make_page
+    page, _store = make_page(ALL_ON, "ja", size=(width, 2600))
+    view = page.row("text_size")
+    assert [(v, label, tip) for v, label, tip in view.controls[0]._options] == [
+        ("S", "S", "Small"), ("M", "M", "Medium"), ("L", "L", "Large")]
+    assert view.stacked is False and view.width() >= view.side_by_side()
+    page.close()
+
+
+# --- FIX-PKMRZK: a row and a section of one id (`level`) ------------------------------------------------------------ #
+def test_a_row_is_placed_against_every_slab_even_one_whose_section_shares_a_rows_id():
+    # The page's order once kept sections and rows in one dict: the row `level` took the section `level`'s place, so
+    # `_above(row, <the Level slab>)` compared an int with a tuple (TypeError), the build's slice died there and `ready`
+    # never came (*New cards a day* stayed on *Reading Anki…*). Every row against every slab is a plain answer: is its
+    # section earlier?
+    assert {r.id for r in catalog.ROWS} & {s.id for s in catalog.SECTIONS}     # (the clash this guards is real)
+    order = [s.id for s in catalog.SECTIONS]
+    for row in catalog.ROWS:
+        for section in catalog.SECTIONS:
+            above = sp._above(row, SimpleNamespace(section=section))
+            assert above is (order.index(row.section) < order.index(section.id)), (row.id, section.id)
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_build_kept_in_place_on_the_level_slab_finishes_and_says_ready(qapp, monkeypatch, language):
+    # The report's path: the page scrolled (or a reveal held) with the Level chapter's slab as what the slices keep in
+    # place. Every slice asks `_above(row, that slab)`: the build must still end, every row built, `ready` said once.
+    store = Recorder(dict(ALL_ON, target_language=language))
+    page = sp.SettingsPage(SimpleNamespace(settings=store), language, found=EVERYTHING)
+    monkeypatch.setattr(page, "_anchor_for_build", lambda: page.slabs.get("level"))
+    readied = []
+    page.ready.connect(lambda: readied.append(True))
+    page.resize(1100, 700)
+    page.show()
+    assert wait_until(lambda: page.built, 20)
+    QApplication.processEvents()
+    assert readied == [True] and set(page.rows) == {row.id for row in catalog.ROWS}
+    assert store.calls == []

@@ -17,6 +17,10 @@ WORD_LISTS_SEARCH_NAME = "Search this list"
 WORD_LISTS_COUNT = "{n} words"
 WORD_LISTS_COUNT_ONE = "1 word"
 WORD_LISTS_COUNT_SHOWN = "{shown} of {n} words"
+# KNOWN-COUNT (PROVISIONAL): the Known tab's fold of the sentences an "Also read" field synced — no words themselves
+WORD_LISTS_SENTENCES = "⁂ {n} sentences"
+WORD_LISTS_SENTENCES_TIP = ("Sentences from your studied cards: every word in them counts as known, each once\n"
+                            "• Press to show them in the list")
 WORD_LISTS_LIST_NAME = "The words on this list"
 WORD_LISTS_LIST_TIP = "These words stay off your list, never counted unknown.\n• ✕ or Delete removes."
 WORD_LISTS_LIST_TIPS = {"known": "The words you know, newest first.\n• Click ✓ or Delete: still learning.\n"
@@ -86,6 +90,24 @@ WORD_LISTS_CHIP = {"new": "{spelling}\n• Kept: it goes on the list",
 WORD_LISTS_ADD_KEPT = "Add {n} words"
 WORD_LISTS_ADD_KEPT_ONE = "Add 1 word"
 WORD_LISTS_ADD_KEPT_TIP = "Add the kept words to this list\n• As dictionary forms."
+
+# *Loanwords…* (YARDSTICK, SPEC § 2.3; words PROVISIONAL): the library's katakana loanwords, marked known in one press
+WORD_LISTS_LOANS = "Loanwords…"
+WORD_LISTS_LOANS_TIP = ("Katakana loanwords in your library you may know by sight (カメラ, テーブル)\n"
+                        "• Look them over, then mark them known in one press\n• Click again to hide them")
+WORD_LISTS_LOANS_NAME = "Loanwords in your library: keep or drop each"
+WORD_LISTS_LOANS_CHIPS_TIP = "Each loanword in your library, most used first\n• Click or Space keeps or drops it."
+WORD_LISTS_LOAN = {"easy": "{word} · {uses}× in your library\n• Kept: it is marked known",
+                   "tricky": "{word} · {uses}× in your library: made in Japan or from another language — "
+                             "its meaning may not be the English one\n• Dropped: tick it to mark it known anyway"}
+WORD_LISTS_LOANS_READING = "Finding the loanwords in your library…"
+WORD_LISTS_LOANS_NONE = "No loanwords waiting in your library"
+WORD_LISTS_LOANS_UNREAD = "Your library isn't read yet: Generate first"
+WORD_LISTS_LOANS_MARK = "Mark {n} known"
+WORD_LISTS_LOANS_MARK_ONE = "Mark 1 known"
+WORD_LISTS_LOANS_MARK_TIP = "Mark the kept loanwords known\n• Undo takes this press back."
+WORD_LISTS_LOANS_DONE = "{n} loanwords marked known"
+WORD_LISTS_LOANS_UNDONE = "Loanwords put back as they were"
 
 WORD_LISTS_ADDED = "Added: {words}"
 WORD_LISTS_ALREADY = "Already on the list: {words}"

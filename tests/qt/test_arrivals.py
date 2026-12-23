@@ -264,7 +264,7 @@ def test_A2_95_118_each_row_has_one_icon_square_named_first_and_every_control_is
         assert r.rect("icon").width() > 0 and r.rect("more").width() > 0
         name = strings.TRAY_ICON[r.icon_kind][0]
         assert r.tip("icon").startswith(name + " · ")
-        assert r.tip("more").startswith(strings.TRAY_MORE_NAME)
+        assert r.tip("more").startswith("More")
     assert rs[0].tip("icon").startswith("Top · Add to the top of Current")
     tray_of(win).menu(rs[1].key)                                      # the ⋯ menu's actions join the walk
     found, _n = problems(win)
@@ -359,7 +359,7 @@ def test_only_tops_toast_names_its_show_and_never_for_two_titles_at_once(world, 
     assert tray._placed_words(two[:1], "top", "x") == strings.TRAY_PLACED_WITH_SHOW.format(title="x")
 
 
-@pytest.mark.parametrize("name", ["top", "after-show", "soon", "goal"])
+@pytest.mark.parametrize("name", ["top", "soon", "goal"])
 def test_each_menu_place_calls_the_writer_with_its_place(world, name, monkeypatch):
     monkeypatch.setattr(arrivals.ArrivalsTray, "_has_show", lambda _self, _a: True)    # (its show in Current)
     seed, win, writer = world()
@@ -381,7 +381,8 @@ def test_the_menu_lists_its_entries_in_order_and_disables_the_moves_on_a_read_on
     labels = [a.text() for a in menu.actions() if not a.isSeparator()]
     # --- W3.2 L3: *Change cover…* (a submenu) after the moves, before *Open its folder*
     want = [strings.TRAY_MENU[n][0] for n in arrivals.MENU]
-    assert labels == want[:5] + [strings.ITEM_MENU["cover"][0]] + want[5:]
+    at = arrivals.MENU.index("folder")
+    assert labels == want[:at] + [strings.ITEM_MENU["cover"][0]] + want[at:]
     menu.close()
     writer.writable = False
     menu = tray_of(win).menu(row.key)
@@ -392,7 +393,9 @@ def test_the_menu_lists_its_entries_in_order_and_disables_the_moves_on_a_read_on
     assert calls(writer, "place") == []
 
 
-def test_IK_11_finished_on_a_watched_arrival_offers_D14s_choice_and_take_out_follows_it(world):
+def test_IK_11_L5_finished_on_a_watched_arrival_says_finished_and_asks_nothing_of_cards(world):
+    """FRICTION-WINDOW L5 (54 b, Sonic: "if the cards are in new arrivals, they have no cards anyway"): *✓ {title}
+    finished* with its Undo — no cards line, no button, nothing written of cards."""
     seed, win, writer = world()
     open_tray(win)
     row = tray_rows(win)[2]
@@ -403,20 +406,15 @@ def test_IK_11_finished_on_a_watched_arrival_offers_D14s_choice_and_take_out_fol
     assert calls(writer, "place") == [("place", ids, {"where": "finished"})]
     card = win.toasts.card
     assert card.base == strings.DRAG_FINISHED.format(title=title)
-    labels = [b.text() for b in card.buttons if b.isVisible()]
-    assert strings.DRAG_KEEP in labels and strings.DRAG_TAKE_OUT in labels
+    assert [b.text() for b in card.buttons if b.isVisible()] == [strings.TOAST_UNDO]
     settle()
-    take = next(b for b in card.buttons if b.text() == strings.DRAG_TAKE_OUT)
-    take.click()
-    assert wait_until(lambda: calls(writer, "finish"), 5)
-    op, got, kw = calls(writer, "finish")[0]
-    assert got == ids and kw["keep_cards"] is False and kw["follows"] is not None
+    assert calls(writer, "finish") == []
 
 
 @pytest.mark.parametrize("how", ["keep", "out"])
-def test_finished_on_an_arrival_follows_when_you_finish_something(world, how):
-    """Settings' *When you finish something* (Sonic 2026-11-05) holds for New arrivals' finish too: no question;
-    *Leave them out* gives the choice linked to the place (its Undo takes both back), *Keep its cards* nothing more."""
+def test_finished_on_an_arrival_says_nothing_of_cards_whatever_when_you_finish_something_says(world, how):
+    """FRICTION-WINDOW L5 (54 b): an arrival has no cards, so neither *Keep its cards* nor *Leave them out* adds a
+    cards line, a button or a cards write to its finish."""
     seed, win, writer = world()
     win.services.settings.set({"finish_cards": how})
     assert win.services.settings.flush(5)
@@ -425,36 +423,31 @@ def test_finished_on_an_arrival_follows_when_you_finish_something(world, how):
     ids, title = list(row.arrival.item_ids), row.arrival.title
     row.click("icon")
     card = win.toasts.card
-    words = strings.FINISHED_OUT[strings.DRAG_FINISHED] if how == "out" else strings.DRAG_FINISHED
-    assert card.base == words.format(title=title)
-    assert strings.DRAG_KEEP not in [b.text() for b in card.buttons if b.isVisible()]
-    if how == "out":
-        assert wait_until(lambda: calls(writer, "finish"), 5)
-        _op, got, kw = calls(writer, "finish")[0]
-        assert got == ids and kw["keep_cards"] is False and kw["follows"] is not None
-    else:
-        settle()
-        assert calls(writer, "finish") == []
+    assert card.base == strings.DRAG_FINISHED.format(title=title)
+    assert [b.text() for b in card.buttons if b.isVisible()] == [strings.TOAST_UNDO]
+    assert calls(writer, "place") == [("place", ids, {"where": "finished"})]
+    settle()
+    assert calls(writer, "finish") == []
 
 
-def test_IK_11_the_menus_finished_offers_the_same_choice(world):
+def test_IK_11_the_menus_finished_says_the_same_with_no_cards_button(world):
     seed, win, writer = world()
     open_tray(win)
     row = tray_rows(win)[0]
     menu = tray_of(win).menu(row.key)
     next(a for a in menu.actions() if a.text() == strings.TRAY_MENU["finished"][0]).trigger()
     assert calls(writer, "place")[0][2] == {"where": "finished"}
-    assert strings.DRAG_TAKE_OUT in [b.text() for b in win.toasts.card.buttons if b.isVisible()]
+    assert [b.text() for b in win.toasts.card.buttons if b.isVisible()] == [strings.TOAST_UNDO]     # L5
 
 
-def test_A2_100_all_to_finished_records_every_watched_arrival_in_one_command_with_the_choice(world):
+def test_A2_100_all_to_finished_records_every_watched_arrival_in_one_command_and_no_cards_choice(world):
     seed, win, writer = world()
     open_tray(win)
     by = arrival_titles(seed)
     tray_of(win).heads["watched"][2].click()
     assert calls(writer, "place") == [("place", by["watched"][1], {"where": "finished"})]
     assert calls(writer, "set_watched") == []                        # nothing else written (nothing mined)
-    assert strings.DRAG_KEEP in [b.text() for b in win.toasts.card.buttons if b.isVisible()]
+    assert [b.text() for b in win.toasts.card.buttons if b.isVisible()] == [strings.TOAST_UNDO]     # L5: no cards
 
 
 def test_A2_101_mine_them_too_stays_hidden_until_P41_sets_its_callable(world):
@@ -497,22 +490,26 @@ def test_open_its_folder_opens_the_arrivals_own_folder(world, monkeypatch):
     assert wait_until(lambda: opened == [above, want], 5) and calls(writer) == []
 
 
-def test_N1_after_its_show_is_greyed_while_none_of_its_show_is_in_current_and_N4_the_menu_holds_nothing_once_hidden(world):
+def test_UX1_no_after_its_show_entry_and_N4_the_menu_holds_nothing_once_hidden(world):
     """N4, as R5 has it since 2026-11-06 (WC found-B B2): the tray keeps one menu — closed, it hides and lets its
-    entries go (nothing of the closed row's is left in it), and the next ⋯ opens the same menu, no new one."""
+    entries go (nothing of the closed row's is left in it), and the next ⋯ opens the same menu, no new one.
+    UXDEBT-WINDOW 1: *After its show* is gone (*Top* already joins its show in episode order; N1's greyed line with it)."""
     seed, win, writer = world()
     open_tray(win)
     row = tray_rows(win)[0]                                           # a YouTube video: no part of it in Current
     menu = tray_of(win).menu(row.key)
-    act = next(a for a in menu.actions() if a.text() == strings.TRAY_MENU["after-show"][0])
-    assert not act.isEnabled() and act.toolTip() == strings.TRAY_NO_SHOW
+    texts = [a.text() for a in menu.actions()]
+    assert "After its show" not in texts and strings.TRAY_MENU["top"][0] in texts
+    assert all(a.isEnabled() for a in menu.actions() if a.text() in [v[0] for v in strings.TRAY_MENU.values()])
     menu.close()
     assert wait_until(lambda: not menu.isVisible(), 3) and menu.actions() == []
     assert not sip.isdeleted(menu) and tray_of(win).menu(tray_rows(win)[1].key) is menu
     menu.close()
 
 
-def test_remove_asks_first_naming_the_count_esc_is_no_and_yes_removes_with_undo(world):
+def test_remove_of_one_title_is_one_press_with_undo(world):
+    """FRICTION-WINDOW L8: one title asks nothing — its files go to the trash for 30 days and the toast holds its
+    Undo and the way to Put back (many picks still ask first)."""
     seed, win, writer = world()
     open_tray(win)
     row = tray_rows(win)[1]
@@ -520,16 +517,8 @@ def test_remove_asks_first_naming_the_count_esc_is_no_and_yes_removes_with_undo(
     arrival = row.arrival
     tray = tray_of(win)
     tray.act(arrival, "remove")
-    q = tray.question
-    assert q is not None and q.yes.text() == strings.TRAY_REMOVE_YES.format(n=6)
-    assert q.default is q.no                                          # Enter at first is Cancel
-    esc(q)
-    assert wait_until(lambda: sip.isdeleted(q) or not q.isVisible(), 3)
-    assert calls(writer, "remove") == []
-    tray.open() if not tray.isVisible() else None
-    tray.act(arrival, "remove")
-    tray.question.yes.click()
-    assert calls(writer, "remove") == [("remove", ids, {})]
+    assert tray.question is None
+    assert wait_until(lambda: calls(writer, "remove") == [("remove", ids, {})], 5)
     card = win.toasts.card
     assert card.base == strings.TRAY_REMOVED.format(title=arrival.title)
     undo = next(b for b in card.buttons if b.text() == strings.TOAST_UNDO)
@@ -618,7 +607,8 @@ def test_A2_28_an_arrival_dragged_onto_the_finished_well_is_recorded_finished(wo
     move_global(win, at)
     release_global(win, at)
     assert calls(writer, "set_tier") == [("set_tier", ids, {"tier": "graduated"})]
-    assert strings.DRAG_TAKE_OUT in [b.text() for b in win.toasts.card.buttons if b.isVisible()]
+    # L5: the drag's finish asks the reader as every finish does — an arrival has no cards, so no button
+    assert [b.text() for b in win.toasts.card.buttons if b.isVisible()] == [strings.TOAST_UNDO]
 
 
 # --- LM11b G2 (IK-3): a tray file rested on a group joins it ------------------------------------------------------ #
@@ -640,6 +630,8 @@ def _middle(win, i):
 
 
 def _rest():
+    # a window, kept on purpose: the hand rests on a row where nothing may happen (no join, no group); a wait on a
+    # condition can't see a thing that must not come, so the hold's own time and a margin pass first
     from app.qt import item_menu
     QTest.qWait(item_menu.JOIN_REST_MS + 150)
 
@@ -898,6 +890,184 @@ def test_a_failed_estimate_shows_nothing_and_isnt_asked_again(tmp_path):
     assert len(worker.asked) == 10
     assert arrivals.answer_number({"n_new_top": None, "reason": "no-plan"}, False) is None
     assert arrivals.answer_number({"n_new_top": True}, False) is None
+
+
+class PressWorker(HeldWorker):
+    """`HeldWorker` that records which asks came as a press (`pressed`: `ArrivalsWorker`'s — never held for a turn)."""
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.pressed = []
+
+    def estimate(self, path, placed=(), callback=None, piece=None, pressed=False):
+        self.pressed.append((os.path.basename(path), pressed))
+        rid = super().estimate(path, placed, callback, piece)
+        if self.error:                                              # (a failure answers as the real one's does)
+            self.held[-1] = lambda: callback({"id": rid, "op": "estimate", "error": self.error})
+        return rid
+
+
+def _press_numbers(worker, tmp_path, language, plan=lambda: 1):
+    known = tmp_path / "KnownWord.json"
+    known.write_text('{"words": ["猫"]}' if language == "ja" else '{"words": ["猫", "朋友"]}', encoding="utf-8")
+    return arrivals.ArrivalNumbers(worker, language, data_path=str(tmp_path / "data"), known_file=str(known),
+                                   plan_token=plan, run=_sync, every=0.0), known
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_ukais_line_asks_its_arrival_again_once_as_a_press_and_the_rest_wait_their_turn(tmp_path, language):
+    # UKAI-FAST (Sonic 12-18: the % should be near instant): the tray's own asks are automatic — on a laptop they wait
+    # for Connect's whole mining run. An arrival Ukai's popup waits on (`figures` before its answer) is asked again as a
+    # press, once, alone: never every file again, never a second press while the first is out.
+    view = _view(window_seed.build(language=language))
+    worker = PressWorker()
+    nums, _known = _press_numbers(worker, tmp_path, language)
+    nums.want(view.arrivals)
+    assert len(worker.asked) == 10 and not any(p for _n, p in worker.pressed)     # the tray's: automatic
+    target = view.arrivals[-1].item_ids[-1]
+    assert nums.figures(target) is None                                         # not answered yet
+    assert len(worker.asked) == 11 and worker.pressed[-1][1] is True            # asked again, as a press
+    assert worker.asked[-1] == worker.asked[[i for a in view.arrivals for i in a.item_ids].index(target)]  # (the same)
+    for _ in range(3):
+        assert nums.figures(target) is None
+    assert len(worker.asked) == 11                                              # once: the press is out
+    worker.release()
+    assert nums.figures(target) is not None and target not in nums.hurried
+    assert len(worker.asked) == 11                                              # answered: nothing asked again
+    nums._hurry(target)                                                         # (a re-ask queued before it came)
+    assert len(worker.asked) == 11
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_an_arrival_ukai_asks_for_before_the_view_holds_it_is_asked_as_a_press_by_the_views_ask(tmp_path, language):
+    # The downloader's file landed and Ukai asked before the reader's view came with it: nothing to ask yet (no path),
+    # but the view's own ask makes that one file a press and leaves its neighbours automatic.
+    view = _view(window_seed.build(language=language))
+    worker = PressWorker()
+    nums, _known = _press_numbers(worker, tmp_path, language)
+    nums.want(view.arrivals[1:])                                                # the view before the file landed
+    before = len(worker.asked)
+    target = view.arrivals[0].item_ids[0]
+    assert nums.figures(target) is None and len(worker.asked) == before        # not in the view: nothing to ask yet
+    nums.want(view.arrivals)                                                    # the view with it
+    again = worker.pressed[before:]
+    assert [n for n, p in again if p] == [os.path.basename(view.arrivals[0].rel_paths[0])]
+    assert not any(p for _n, p in worker.pressed[:before])
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_after_the_known_words_move_ukais_arrival_is_asked_again_as_a_press_with_the_rest(tmp_path, language):
+    # Connect mining moves the known words (its sync every few minutes): every shown file is asked again — the one Ukai
+    # waits on as a press, the rest automatic as before.
+    view = _view(window_seed.build(language=language))
+    worker = PressWorker()
+    nums, known = _press_numbers(worker, tmp_path, language)
+    nums.want(view.arrivals)
+    worker.release()
+    target = view.arrivals[1].item_ids[0]
+    assert nums.figures(target) is not None and len(worker.asked) == 10
+    known.write_text('{"words": ["猫", "犬", "鳥"]}', encoding="utf-8")
+    later = known.stat().st_mtime_ns + 2_000_000_000                            # (moved for sure: no clock tick waited)
+    os.utime(known, ns=(later, later))
+    assert nums.figures(target) is None
+    again = worker.pressed[10:]
+    assert len(again) == 10 and [n for n, p in again if p] == [os.path.basename(view.arrivals[1].rel_paths[0])]
+    worker.release()
+    assert nums.figures(target) is not None and nums.hurried == set()
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_hurried_arrival_whose_answer_failed_or_another_languages_is_hurried_no_more(tmp_path, language):
+    # A press whose answer failed shows the tray's dash and is never kept as waiting (nothing pressed for ever); a
+    # language switch forgets the other library's hurried ids (item ids repeat across libraries).
+    view = _view(window_seed.build(language=language))
+    worker = PressWorker(error="the arrivals worker was stopped")
+    nums, _known = _press_numbers(worker, tmp_path, language)
+    nums.want(view.arrivals)
+    target = view.arrivals[0].item_ids[0]
+    assert nums.figures(target) is None and nums.hurried == {target}
+    worker.release()
+    assert nums.figures(target) == (0, 0, None, None) and nums.hurried == set()
+    other = view.arrivals[1].item_ids[0]
+    lang = [language]
+    switching = arrivals.ArrivalNumbers(PressWorker(), lambda: lang[0], data_path=str(tmp_path / "data"),
+                                        known_file=str(tmp_path / "KnownWord.json"), plan_token=lambda: 1, run=_sync,
+                                        every=0.0)
+    switching.want(view.arrivals)
+    assert switching.figures(other) is None and switching.hurried == {other}
+    asked = len(switching.client.asked)
+    lang[0] = "zh" if language == "ja" else "ja"
+    switching.hurried.add(other)                                                # (a re-ask queued before the switch)
+    switching._hurry(other)
+    assert len(switching.client.asked) == asked                                 # never the old library's file
+    switching.want(())
+    assert switching.hurried == set()
+
+
+# --- HIER-P1: Ukai's add is asked as a press as it lands, never at Ukai's first poll ------------------------------- #
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_an_arrival_ukai_added_is_asked_as_a_press_as_it_lands_before_any_figures_poll(tmp_path, language):
+    # why: Sonic waited on Ukai's counting figure — the add's estimate stayed automatic (held behind mining, a busy
+    # computer) until Ukai's popup or its 1-minute badge alarm asked. Landed before the view holds it: the view's own
+    # ask makes it the press; the view holding it already: asked at once. Once, never twice, with no `figures` call.
+    view = _view(window_seed.build(language=language))
+    worker = PressWorker()
+    nums, _known = _press_numbers(worker, tmp_path, language)
+    nums.want(view.arrivals[1:])                                                # the view before the file landed
+    before = len(worker.asked)
+    landed = view.arrivals[0].item_ids[0]
+    assert nums.press(landed, language) is True                                 # the writer's landing
+    assert len(worker.asked) == before                                          # (no path yet: the view's ask)
+    nums.want(view.arrivals)
+    pressed = [n for n, p in worker.pressed[before:] if p]
+    assert pressed == [os.path.basename(view.arrivals[0].rel_paths[0])]
+    assert nums.press(landed, language) is False                                # asked as a press already
+    shown = view.arrivals[1].item_ids[-1]
+    n = len(worker.asked)
+    assert nums.press(shown, language) is True                                  # in the view already: at once
+    assert len(worker.asked) == n + 1 and worker.pressed[-1][1] is True
+    worker.release()
+    assert nums.figures(landed) is not None and nums.figures(shown) is not None
+    assert nums.press(landed, language) is False and nums.hurried == set()      # answered: nothing asked again
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_another_librarys_landing_is_never_asked(tmp_path, language):
+    # why: item ids repeat across libraries — an add landing in the other language's store (a switch mid-download)
+    # must not hurry this library's file of the same id.
+    view = _view(window_seed.build(language=language))
+    worker = PressWorker()
+    nums, _known = _press_numbers(worker, tmp_path, language)
+    nums.want(view.arrivals)
+    n = len(worker.asked)
+    other = "zh" if language == "ja" else "ja"
+    assert nums.press(view.arrivals[0].item_ids[0], other) is False
+    assert len(worker.asked) == n and nums.hurried == set()
+
+
+def test_the_landing_hook_tells_ukais_record_first_then_asks_the_press():
+    # why: `windows.youtube_arrivals`' `landed` keeps Ukai's own record (the short-watch rule's) and asks the item's
+    # estimate as a press; a window with no numbers (no worker), or numbers that fail, still keeps the record.
+    from app.qt import windows
+    from types import SimpleNamespace
+    order = []
+    numbers = SimpleNamespace(press=lambda item_id, language: order.append(("press", item_id, language)))
+    shell_ = SimpleNamespace(arrival_numbers=numbers)
+    told = windows.counted_at_once(shell_, lambda record, item_id, changed_in: order.append(("record", item_id)),
+                                   "zh")
+    told({"video_id": "k3GuCkTa3V4", "added_by": "ukai"}, 41, 7)
+    assert order == [("record", 41), ("press", 41, "zh")]
+    order.clear()
+    windows.counted_at_once(SimpleNamespace(arrival_numbers=None),
+                            lambda record, item_id, changed_in: order.append(("record", item_id)), "ja")({}, 42, 8)
+    assert order == [("record", 42)]
+
+    def broken(item_id, language):
+        raise RuntimeError("the numbers closed")
+    order.clear()
+    windows.counted_at_once(SimpleNamespace(arrival_numbers=SimpleNamespace(press=broken)),
+                            lambda record, item_id, changed_in: order.append(("record", item_id)), "ja")({}, 43, 9)
+    assert order == [("record", 43)]                                            # (logged; asked at the first poll)
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])
@@ -1409,7 +1579,7 @@ def test_A4_a_right_click_on_a_picked_row_offers_the_picks_and_finished_keeps_D1
     assert menu.accessibleName() == strings.TRAY_PICKS_MENU_NAME.format(n=2)
     next(a for a in menu.actions() if a.text() == strings.TRAY_PICKS_MENU["finished"][0]).trigger()
     assert calls(writer, "place") == [("place", ids, {"where": "finished"})]
-    assert strings.DRAG_TAKE_OUT in [b.text() for b in win.toasts.card.buttons if b.isVisible()]
+    assert [b.text() for b in win.toasts.card.buttons if b.isVisible()] == [strings.TOAST_UNDO]     # L5: no cards
     rs = tray_rows(win)
     tray.menu(rs[0].key).close()                                       # an unpicked row's ⋯: its own menu, as before
     assert tray.last_menu.accessibleName() == strings.TRAY_MENU_NAME.format(title=rs[0].arrival.title)
@@ -1489,7 +1659,7 @@ def test_real_store_the_icon_places_it_at_the_top_and_undo_puts_it_back(real):
     assert wait_until(lambda: store.place_of(ids[0])[0] == "arrivals", 5)
 
 
-def test_real_store_finished_with_its_new_cards_taken_out(real):
+def test_real_store_an_arrival_finished_lands_watched_in_finished_with_no_cards_choice(real):
     store, win, writer = real()
     ids = _real_arrivals(store, 2)
     assert wait_until(lambda: win.arrivals_tray.groups, 10)
@@ -1500,9 +1670,10 @@ def test_real_store_finished_with_its_new_cards_taken_out(real):
     assert wait_until(lambda: all(store.item(i)["tier"] == "graduated" for i in row.arrival.item_ids), 5)
     assert all(store.item(i)["watched"] == 1 for i in row.arrival.item_ids)     # A2 #28 (IK-L2-3): watched
     settle()
-    next(b for b in win.toasts.card.buttons if b.text() == strings.DRAG_TAKE_OUT).click()
-    assert wait_until(lambda: all(store.item(i)["in_learning_order"] == 0 for i in row.arrival.item_ids), 5)
-    assert all(store.item(i)["watched"] == 1 for i in row.arrival.item_ids)
+    assert [b.text() for b in win.toasts.card.buttons if b.isVisible()] == [strings.TOAST_UNDO]     # L5: no cards
+    assert all(store.item(i)["in_learning_order"] == 1 for i in row.arrival.item_ids)       # nothing written of cards
+    next(b for b in win.toasts.card.buttons if b.text() == strings.TOAST_UNDO).click()
+    assert wait_until(lambda: all(store.item(i)["tier"] == "arrivals" for i in row.arrival.item_ids), 5)
 
 
 def test_real_store_IK_L2_3_the_check_and_all_to_finished_land_watched_and_after_its_show_is_offered(real):
@@ -1511,8 +1682,9 @@ def test_real_store_IK_L2_3_the_check_and_all_to_finished_land_watched_and_after
     assert wait_until(lambda: win.arrivals_tray.groups, 10)
     tray = open_tray(win)
     row = next(r for r in tray_rows(win) if ids[0] in r.arrival.item_ids)
-    menu = tray.menu(row)                                             # N1: its show is in Current: offered
-    assert next(a for a in menu.actions() if a.text() == strings.TRAY_MENU["after-show"][0]).isEnabled()
+    menu = tray.menu(row)                                             # its show is in Current: *Top* joins it there
+    assert next(a for a in menu.actions() if a.text() == strings.TRAY_MENU["top"][0]).isEnabled()
+    assert "After its show" not in [a.text() for a in menu.actions()]      # UXDEBT-WINDOW 1
     menu.close()
     store.set_watched(ids)                                            # watched elsewhere: ✓ and All to Finished
     assert wait_until(lambda: tray.watched(), 10)
@@ -1529,7 +1701,7 @@ def test_real_store_remove_sends_it_to_the_trash_and_undo_brings_it_back(real):
     row = next(r for r in tray_rows(win) if ids[0] in r.arrival.item_ids)
     item_ids = list(row.arrival.item_ids)
     tray.act(row.arrival, "remove")
-    tray.question.yes.click()
+    assert tray.question is None, "FRICTION-WINDOW L8: one arrival, no question — the toast's Undo"
     assert wait_until(lambda: all(store.item(i) is None for i in item_ids), 5)
     assert wait_until(lambda: writer.can_undo() and not win.moves.tickets, 5)
     settle()
@@ -1616,7 +1788,7 @@ def test_B4_a_tray_removes_toast_carries_the_removed_door(world):
     arrival = tray_rows(win)[1].arrival
     tray = tray_of(win)
     tray.act(arrival, "remove")
-    tray.question.yes.click()
+    assert tray.question is None, "FRICTION-WINDOW L8: one arrival, no question"
     card = win.toasts.card
     assert card.base == strings.TRAY_REMOVED.format(title=arrival.title) and "in Removed" in card.base
     door = next(b for b in card.buttons if b.isVisibleTo(card) and b.text() == strings.REMOVED_TOAST_OPEN)

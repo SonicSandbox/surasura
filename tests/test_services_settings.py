@@ -53,7 +53,9 @@ def test_stales_says_whether_a_change_makes_the_journey_stale():
     assert service.stales(["word_search_enabled"], "ja") is True      # a re-render (⌕ is drawn by the render)
     assert service.stales(["theme"], "ja") is False                   # the v3 page changes its look itself (J-CUT)
     assert service.stales(["telemetry_enabled", "open_count"], "ja") is False
-    assert service.stales(["logic.ignore_names"], "zh") is False
+    assert service.stales(["logic.names_katakana"], "zh") is False      # a Japanese-only switch
+    assert service.stales(["logic.names_zh_terms"], "ja") is False      # a Chinese-only one
+    assert service.stales(["logic.ignore_names"], "zh") is True         # both languages since NAMES-ZH-1
 
 
 # --- the settings service (row 2) ------------------------------------------------------------------------------- #

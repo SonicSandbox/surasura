@@ -18,6 +18,7 @@ from tests.qt.test_search import ask, calls, hits_of, rows_of, world   # noqa: F
 from tests.qt.test_drag import _stones_sheet   # noqa: F401  (autouse: the stones drawn before the window opens)
 
 
+@wc.counts("app/qt/search.py:Results", "press")
 def test_down_in_the_results_repaints_only_the_two_hits_that_change(world):
     """Down in the open results (the picked hit moves from one row to the next): only those two hit rows repaint,
     nothing else of the window."""
@@ -48,6 +49,7 @@ def test_down_in_the_results_repaints_only_the_two_hits_that_change(world):
     assert outside == [], (outside, w.report())
 
 
+@wc.counts("app/qt/search.py:Results", "open")
 def test_r5_the_results_opened_closed_with_esc_and_opened_again_by_typing_make_no_widget(world):
     """The results opened, closed with Esc, and opened again by typing the same search: the same overlay comes back
     with the same hits, and the reopen makes no widget (R5: built once)."""

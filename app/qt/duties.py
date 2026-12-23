@@ -30,13 +30,17 @@ def _set_prop(widget, name, value):
 
 
 # --- the header: Generate --------------------------------------------------------------------------------------- #
-def generate_look(state):
+def generate_look(state, by_itself=False):
     """(text, tooltip, look, enabled, percent) of the Generate button for the controller's State (E10: `failed` reads
-    as such; a click cancels only before *Writing your list* — on an automatic run it is the user's own run, IK-20)."""
+    as such; a click cancels only before *Writing your list* — on an automatic run it is the user's own run, IK-20).
+    `by_itself` (FRICTION-WINDOW L2): D29's switch on — the journey keeper Generates by itself after a change, so an
+    out of date list is a calm *soon*, never the glow that asks for a press (the press still runs it now)."""
     s = state.state
     if s == gen.CURRENT:
         return strings.GENERATE_CURRENT, strings.GENERATE_CURRENT_TIP, "current", True, None
     if s == gen.STALE:
+        if by_itself:
+            return strings.GENERATE_SOON, strings.GENERATE_SOON_TIP, "idle", True, None
         return strings.GENERATE, strings.GENERATE_STALE_TIP, "stale", True, None
     if s == gen.QUEUED:
         line = state.message or strings.GENERATE_WAITING
@@ -103,9 +107,9 @@ class GenerateControl(QWidget):
         self.button.setEnabled(False)
         self.button.setToolTip(tip)
 
-    def show_state(self, state):
-        """-> True when something on it changed (and was repainted)."""
-        text, tip, look, enabled, pct = generate_look(state)
+    def show_state(self, state, by_itself=False):
+        """-> True when something on it changed (and was repainted). `by_itself`: D29 on (`generate_look`)."""
+        text, tip, look, enabled, pct = generate_look(state, by_itself)
         if self._held is not None:
             tip, enabled = self._held, False
         failed_log = state.state == gen.FAILED and bool(state.log_path)
@@ -135,7 +139,11 @@ def update_mark_look(state):
         return strings.UPDATE_READY, strings.UPDATE_MARK_TIP.format(version=version)
     if state.state == upd.DOWNLOADING:
         pct = upd.percent(state)
-        text = strings.UPDATE_DOWNLOADING.format(pct=pct) if pct is not None else strings.UPDATE_DOWNLOADING_NO_PCT
+        if getattr(state, "back", False):
+            text = strings.UPDATE_BACK_MARK.format(pct=pct) if pct is not None else strings.UPDATE_BACK_MARK_NO_PCT
+        else:
+            text = (strings.UPDATE_DOWNLOADING.format(pct=pct) if pct is not None
+                    else strings.UPDATE_DOWNLOADING_NO_PCT)
         return text, strings.UPDATE_MARK_DOWNLOADING_TIP.format(version=version)
     if state.state == upd.WAITING:
         # What it waits for (a row's name up to its " — " note), never a "Restart" a click doesn't do: the click opens
@@ -147,7 +155,8 @@ def update_mark_look(state):
             text = strings.UPDATE_WAITS_FOR_MANY.format(count=len(programs))
         else:
             text = strings.UPDATE_HANDING
-        return text, strings.UPDATE_MARK_WAIT_TIP.format(version=version)
+        tip = strings.UPDATE_BACK_MARK_WAIT_TIP if getattr(state, "back", False) else strings.UPDATE_MARK_WAIT_TIP
+        return text, tip.format(version=version)
     if state.state == upd.READY:
         return strings.UPDATE_HANDING, strings.UPDATE_MARK_HANDING_TIP
     return None
@@ -255,16 +264,23 @@ class UpdateSheet(motion.Overlay):
         s = state.state
         offered = s == upd.AVAILABLE
         manual = state.cls not in ("APP", "INSTALLER")
-        title = (strings.UPDATE_SHEET_CRITICAL if state.critical else strings.UPDATE_SHEET_TITLE).format(
-            version=state.version or "")
+        back = getattr(state, "back", False)
+        title = (strings.UPDATE_BACK_TITLE if back else strings.UPDATE_SHEET_CRITICAL if state.critical
+                 else strings.UPDATE_SHEET_TITLE).format(version=state.version or "")
         self.title.setText(title)
         self.setAccessibleName(title)
         if offered:
             body = state.body
+        elif s == upd.DOWNLOADING and back:
+            pct = upd.percent(state)
+            body = (strings.UPDATE_BACK_LINE.format(pct=pct, version=state.version or "") if pct is not None
+                    else strings.UPDATE_BACK_LINE_NO_PCT.format(version=state.version or ""))
         elif s == upd.DOWNLOADING:
             pct = upd.percent(state)
             body = (strings.UPDATE_DOWNLOADING_LINE.format(pct=pct) if pct is not None
                     else strings.UPDATE_DOWNLOADING_LINE_NO_PCT)
+        elif s == upd.WAITING and back and state.programs:
+            body = strings.UPDATE_BACK_WAITING_LINE.format(version=state.version or "")
         elif s == upd.WAITING:
             body = strings.UPDATE_WAITING_LINE if state.programs else strings.UPDATE_INSTALLING_LINE
         elif s == upd.READY:

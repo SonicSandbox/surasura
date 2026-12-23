@@ -29,14 +29,21 @@ FILES = {"ja": (os.path.join(RESOURCES, "ja", "library_episode.ass"), os.path.jo
 APP = "3.13.0"          # a Chinese call needs 3.12 or newer (`anki_miner.ZH_FROM`)
 
 
-def _words(path, lang, count):
-    """The first `count` words a pick of a real subtitle offers (every word unknown but the commonest grammar)."""
+def _words(path, lang, count, every=False):
+    """The first `count` words a pick of a real subtitle offers (every word unknown but the commonest grammar);
+    `every`: each word that waits for a line of its own (`line-taken`: one card a line, ONE-LINE) asked alone too, as
+    its own job would pick it — for the tests of where a word's line is, not of the line's one card."""
     analyzer.SANITIZE_JA = lang == "ja"
     try:
         read = cues.read(path, lang)
         common = {"だ", "です", "為る", "の", "は", "を", "に", "が", "て", "た", "も", "と", "ます", "ない", "か", "よ", "で",
                   "的", "了", "是", "我", "你", "在", "不", "这", "那", "吗", "呢", "啊", "吧"}
-        chosen = pick.pick(read, cues.tokens(read, lang), lang, lambda key: key[0] in common, mode="unknown")
+        tokens, known = cues.tokens(read, lang), (lambda key: key[0] in common)
+        chosen = pick.pick(read, tokens, lang, known, mode="unknown")
+        if every:
+            for n in [n for n in chosen["not_offered"] if n["reason"] == "line-taken"]:
+                chosen["words"] += pick.pick(read, tokens, lang, known, mode="unknown",
+                                             allowed={(n["word"], n["reading"])})["words"]
     finally:
         analyzer.SANITIZE_JA = False
     return chosen["words"][:count]
@@ -46,6 +53,9 @@ def _words(path, lang, count):
 def call(tmp_path, fake_miner, monkeypatch):
     """mine_batch of one episode (job-1, episode 01) with one more episode (04) cut in the same call."""
     monkeypatch.setattr(anki_miner, "POLL_S", 0.05)
+    # the grace after which a deaf program is ended is a clock of its own (test_bs0a1k_stop_at_once.py's): here the fake
+    # hears its cancel, however long a loaded machine takes to start it (FLAKES.md)
+    monkeypatch.setattr(anki_miner, "STOP_GRACE_S", 60.0)
     videos = {}
     for name in ("第01話.mkv", "第04話.mkv"):
         videos[name] = tmp_path / name
@@ -279,11 +289,12 @@ def test_a_crash_mid_call_is_finished_by_the_next_start_with_no_card_made_twice(
     assert next(w for w in picked["words"] if w["word"] == away[0])["from"] == 2, "still cut from the other line"
 
 
-def test_a_stop_while_another_episode_sets_up_takes_its_clips_too(call, fake_miner, tmp_path):
+def test_a_stop_while_another_episode_sets_up_takes_its_clips_too(call, fake_miner, tmp_path, monkeypatch):
     # why (#BS0A1K): a Stop in a step that never reads the cancel file ends the call; the clips the run in flight cut
     # go as Anki Miner's own clean-up would take them — the other episode's run as well as the episode's own
     fake_miner.plan(app=APP, features=["word-from-line"], progress=[[1, 5, 0, 0]], progress_every=0.05, media=True,
                     deaf_runs={"job-1-1-s1": 30})
+    monkeypatch.setattr(anki_miner, "STOP_GRACE_S", 1.5)         # (never heard: ended at the grace)
     run_dir = tmp_path / "runs" / "job-1"
     with pytest.raises(anki_miner.AnkiMinerError) as raised:
         call("ja", should_stop=lambda: (run_dir / "job-1-1-s1" / "media").exists())

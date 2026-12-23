@@ -11,7 +11,8 @@
   is back in *Needs you*.
 - `make_cards(language, gap_id)` (P4.1 WF; IK D-1 lean (a), P2.1-3): *Make their cards* on a *Needs you* gap — the
   gap's episodes queued as Connect's ordinary jobs (kind `mine`, by `user`), never an ask: a word Connect ever made,
-  a deleted card's included, is never made again (`library.made_words_for`, N15 / G1.3-4); the gap marked noticed.
+  a deleted card's included, is never made again (`library.made_words_for`, N15 / G1.3-4); one mined since, or with a job
+  of its own open, is passed by; the gap marked noticed.
 
 - `stop(language, job_id)` (laptop round 8 #47): *Stop* on the episode Connect is making cards for: the press
   recorded at once (`Ledger.ask_stop`) and Connect woken (`kick.wake`). Connect stops the job at its next safe
@@ -102,7 +103,7 @@ def check_again(language, item_id, path=None):
     return True
 
 
-def top_up(language, item_ids, path=None, read_list=None, open_store=None):
+def top_up(language, item_ids, path=None, read_list=None, open_store=None, why=None):
     """TOP-UP (3.0.21, Sonic § 114 B; PROVISIONAL words): *Mine the new words* on mined episodes (an episode's ⋯, or
     its show's: every mined episode of it) -> [the item ids queued]; [] when none has a word left to card, or nothing
     could be read (no ledger, no list of this language, no store). Each mined item (`level.mined_items`) gets a
@@ -113,38 +114,84 @@ def top_up(language, item_ids, path=None, read_list=None, open_store=None):
     press's time, so it goes first and past the cap as any press (`runner.held_by_cap`); a top-up already waiting
     gains the words and the time; an episode with another job open is left to it. The job's pick skips a word any card
     holds by then (the carded set): never a second card, never an existing card touched. The caller kicks Connect.
-    `read_list` / `open_store` (tests): the list as `connect_verbs._read_list` and the store as `library.open_store`."""
+    `read_list` / `open_store` (tests): the list as `connect_verbs._read_list` and the store as `library.open_store`.
+    NOTHING-WHY (§ 58 d ⭐, a tester's report #PZW73B: the bar said only *Nothing new*, and the press left no trace):
+    `why` (a dict) gets, for each mined item it names nothing for, `level.not_here`'s (carded, turned) — its words
+    carded from another episode ({word: that item}) and those Anki Miner turned down ({(word, reading): its answer});
+    every press writes one line to the app's log."""
     from app.connect import level, library
+    ids = list(dict.fromkeys(item_ids))
     path = path or book.path()
     if not os.path.exists(path):
-        return []
+        return _top_up_said(language, ids, [], "no ledger: Connect hasn't run")
     if read_list is None:
         from app.cli import connect_verbs
         read_list = connect_verbs._read_list
     read = read_list(language)
     if not read:
-        return []
+        return _top_up_said(language, ids, [], "no list of this language read")
     _signature, listed, file_words = read
     by_lemma = level._by_lemma({(str(w), str(r)) for w, r in listed or ()})
     store = (open_store or library.open_store)(language)
     if store is None:
-        return []
-    queued = []
+        return _top_up_said(language, ids, [], "no library store")
+    queued, unmined, open_, nothing = [], [], [], {}
     with store, book.Ledger(path) as ledger:
-        made = library.made_words_all(store)
+        made = library.made_items_all(store)
         mined = level.mined_items(store, language, ledger)
         declined = ledger.declined_all(language)
         store_id = library.store_id(store)
         asked_at = book.stamp()
         with ledger.transaction():
-            for item_id in dict.fromkeys(item_ids):
+            for item_id in ids:
                 if item_id not in mined:
+                    unmined.append(item_id)
                     continue                # its first mining reads the list as it is (*Mine now*)
-                words = level.new_words(store.item(item_id), file_words or {}, by_lemma, made,
-                                        declined.get(item_id, ()))
-                if words and ledger.queue_level(language, item_id, words, source=level.TOP_UP_PRESS, store_id=store_id,
-                                                asked_at=asked_at) is not None:
+                item = store.item(item_id)
+                words = level.new_words(item, file_words or {}, by_lemma, made, declined.get(item_id, ()))
+                if not words:
+                    nothing[item_id] = level.not_here(item_id, item, file_words or {}, by_lemma, made,
+                                                      declined.get(item_id, ()))
+                elif ledger.queue_level(language, item_id, words, source=level.TOP_UP_PRESS, store_id=store_id,
+                                        asked_at=asked_at) is not None:
                     queued.append(item_id)
+                else:
+                    open_.append(item_id)
+        # the turned-down words' answers, one read: only Anki Miner's refusals count (a later `has-card` / `undone`:
+        # it has, or had, its card — the old line's words)
+        answers = ledger.refusals(language, [i for i, (_c, turned) in nothing.items() if turned])
+        nothing = {i: (carded, {k: answers[i][k] for k in turned if k in answers.get(i, {})})
+                   for i, (carded, turned) in nothing.items()}
+    if why is not None:
+        why.update(nothing)
+    return _top_up_said(language, ids, queued, unmined=unmined, open_=open_, nothing=nothing)
+
+
+def _top_up_said(language, ids, queued, why="", unmined=(), open_=(), nothing=None):
+    """NOTHING-WHY: *Mine the new words*'s one line in the app's log (a report shows what the press did) -> `queued`.
+    Words are counted, never named (the log goes out in Send report)."""
+    parts = [f"Mine the new words ({language}): {len(ids)} asked, {len(queued)} queued"]
+    if why:
+        parts.append(f"nothing read: {why}")
+    if unmined:
+        parts.append(f"{len(unmined)} never mined (Mine now's)")
+    if open_:
+        parts.append(f"{len(open_)} with a job open")
+    if nothing:                         # summed over the items (a show's press: one bounded line)
+        answers = {}
+        for _carded, turned in nothing.values():
+            for answer in turned.values():
+                answers[answer] = answers.get(answer, 0) + 1
+        said = ", ".join(f"{a} {n}" for a, n in sorted(answers.items()))
+        shown = ", ".join(map(str, list(nothing)[:5])) + (", …" if len(nothing) > 5 else "")
+        parts.append(f"{len(nothing)} with nothing new (items {shown}): "
+                     f"{sum(len(c) for c, _t in nothing.values())} carded from other episodes, "
+                     f"{sum(len(t) for _c, t in nothing.values())} turned down" + (f" ({said})" if said else ""))
+    try:
+        from app.path_utils import write_app_log
+        write_app_log("Connect: " + " · ".join(parts))
+    except Exception:
+        pass
     return queued
 
 
@@ -189,7 +236,8 @@ def skip_refused(language, need_id, path=None):
         marks = ",".join("?" * len(book.OPEN))
         answer = SKIPPED_OWES
         if not owed and ledger.conn.execute(f"SELECT 1 FROM jobs WHERE language = ? AND item_id = ? AND state IN "
-                                            f"({marks})", (language, item_id) + book.OPEN).fetchone() is None:
+                                            f"({marks}) AND kind != ?",     # (a press's makes its one word, no more)
+                                            (language, item_id) + book.OPEN + (book.SWAP,)).fetchone() is None:
             ledger.set_state(job_id, "waiting", reason=None, resume="filling")   # this part goes on to its fill
             answer = SKIPPED_ON
         # (a word it still owes that Anki never refused alone — a run that timed out —: the part stays failed, its
@@ -270,7 +318,7 @@ def first_run_back(language, path=None):
 def make_cards(language, gap_id, path=None, store_id=None):
     """*Make their cards* -> how many of the gap's episodes were queued (0: none left to queue — each has an open job
     or was mined); False (nothing written) when there's no ledger, no such gap of this language, or the library's
-    identity can't be read. Each episode with no open job and never mined (`ledger.mined`) gets an ordinary `mine` job
+    identity can't be read. Each episode with no open job of its own and never mined (`has_work`) gets an ordinary `mine` job
     stamped with the library's identity (`store_id`: read from the library, read-only, unless given — a job without
     one is never mined into this library, `runner._job`); the gap marked noticed."""
     path = path or book.path()
@@ -284,10 +332,10 @@ def make_cards(language, gap_id, path=None, store_id=None):
         row = ledger.conn.execute("SELECT items FROM gaps WHERE id = ? AND language = ?", (gap_id, language)).fetchone()
         if row is None:
             return False
-        for item_id in dict.fromkeys(json.loads(row[0] or "[]")):
-            job = ledger.job(language, item_id)
-            if (job is not None and job.get("state") in book.OPEN) or ledger.mined(language, item_id):
-                continue
+        items = list(dict.fromkeys(json.loads(row[0] or "[]")))
+        if gap_id == ledger.held_back_gap(language):        # MINED-BY-PRESS: the ones its card still names
+            items = ledger.held_back(language, items)
+        for item_id in items:
             if ledger.queue(language, item_id, "user", None, store_id) is not None:
                 queued += 1
         ledger.mark_noticed([gap_id])

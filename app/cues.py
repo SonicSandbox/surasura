@@ -285,25 +285,47 @@ def _text(cues, language):
     return "".join(parts), starts
 
 
-def _read(tokenizer, text, language, clues=None):
-    """[(sentence, (lemma, reading, surface, orth), node)] of `text`, as the tokenizer reads it; the node (Japanese)
-    found by reading the text once more through `join_affixes` and matching surfaces in order. `clues`: the file's own
-    name clues (Japanese), applied as the token store applies them."""
-    sentences = tokenizer.tokenize_sentences(text, clues=clues) if clues else tokenizer.tokenize_sentences(text)
-    read = [(sentence, token) for sentence, sentence_tokens in sentences for token in sentence_tokens]
-    if language != "ja":
-        return [(sentence, token, None) for sentence, token in read]
+_JAPANESE_SENTENCES = analyzer.JapaneseTokenizer.tokenize_sentences
+
+
+class _Nodes(list):
+    """The tokenizer's names= hook sees each line after joins and file-specific name clues."""
+
+    def read_line(self, words):
+        # A sound standing on its own is no token (analyzer § Sounds are no words).
+        self.extend(node for node in words if node.__class__ is not analyzer.SoundNode)
+        return ()                  # no name candidates to record in the token store
+
+
+def _reread_nodes(tokenizer, text, clues):
+    """Custom tokenizers need not accept the built-in tokenizer's names= hook."""
     joins = analyzer.affix_joins()
     work = None
     if clues:
         from app import names
         work = names.WorkNames(clues)
-    nodes = []
+    nodes = _Nodes()
     for line in text.split("\n"):
         words = analyzer.join_affixes(tokenizer.tagger(line), joins, library=tokenizer.library)
-        # a sound standing on its own is no token (analyzer § Sounds are no words): never a node a word is paired with
-        nodes.extend(node for node in (work.words(tokenizer, line, list(words), joins) if work is not None else words)
-                     if node.__class__ is not analyzer.SoundNode)
+        nodes.read_line(work.words(tokenizer, line, list(words), joins) if work is not None else words)
+    return nodes
+
+
+def _read(tokenizer, text, language, clues=None):
+    """[(sentence, (lemma, reading, surface, orth), node)] of `text`, as the tokenizer reads it. Keep the Japanese
+    grammar nodes during that same pass, then match surfaces in order as before."""
+    tokenize = tokenizer.tokenize_sentences
+    nodes = None
+    if language == "ja" and getattr(tokenize, "__func__", None) is _JAPANESE_SENTENCES:
+        nodes = _Nodes()
+        sentences = tokenize(text, names=nodes, clues=clues)
+    else:
+        sentences = tokenize(text, clues=clues) if clues else tokenize(text)
+    read = [(sentence, token) for sentence, sentence_tokens in sentences for token in sentence_tokens]
+    if language != "ja":
+        return [(sentence, token, None) for sentence, token in read]
+    if nodes is None:
+        nodes = _reread_nodes(tokenizer, text, clues)
     out, at = [], 0
     for sentence, token in read:
         node = None
@@ -409,6 +431,21 @@ class Timeline:
         i = bisect.bisect_right(self._lines, at) - 1
         return i if i >= 0 else None
 
+    def around(self, sentence):
+        """PLAY-PLACE: (the text, start, end) of the first place `sentence` stands as a sentence of its own in it, the
+        text squeezed — what is written before and after it (`lineup.letters_beside`) — or None (only inside other
+        words, or not in the text). A straight quote (") before it is left off, as the tokenizer leaves it off."""
+        needle, text = _squeezed(sentence or ""), self._squeezed
+        at = text.find(needle) if needle else -1
+        while at >= 0:
+            start, end = at, at + len(needle)
+            while start and text[start - 1] in "\"'":
+                start -= 1
+            if (start < at or self._starts_sentence(at)) and (end == len(text) or self._starts_sentence(end)):
+                return text, at, end
+            at = text.find(needle, at + 1)
+        return None
+
     def line(self, sentence):
         """(start, end) in milliseconds of the lines `sentence` is said in — its first line's start, its last line's
         end — or None (no timed lines, or the sentence isn't in the text). A sentence said more than once is its first
@@ -483,6 +520,17 @@ def timeline(path, language="ja", script="asis"):
         return Timeline(cues, text, starts, script, language)
     cues, text, starts = _transcript(path, language)
     return Timeline(cues, text, starts, script, language, _transcript_removed())
+
+
+def written(path, language="ja"):
+    """PLAY-PLACE: a book's or a text's own text as a Generate reads it (`analyzer.extract_text`), a sentence starting
+    at each of its rows: Timeline — with no times, for `around` alone. Raises OSError for a file that can't be read."""
+    text = analyzer.extract_text(str(path), language) or ""
+    rows, at = [], 0
+    for row in text.split("\n"):
+        rows.append((at, 0))
+        at += len(row) + 1
+    return Timeline(Cues([Cue(0, 0, 0, "", 0, False, True)]), text, rows, language=language)
 
 
 _TRANSCRIPT_REMOVED = []

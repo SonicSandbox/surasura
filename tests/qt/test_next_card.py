@@ -257,7 +257,8 @@ def test_with_no_journey_on_disk_the_press_says_so_and_ticks_nothing(lib_world, 
     monkeypatch.setattr(win.services, "open_journey", lambda *file: False)
     c = _shown(win, facts())
     c.primary.click()
-    assert wait_until(lambda: win.bar_line.accessibleDescription() == strings.JOURNEY_NONE_TIP)
+    assert wait_until(lambda: win.bar_line.accessibleDescription() ==
+                      strings.by_itself(win, strings.JOURNEY_NONE_TIP, strings.JOURNEY_NONE_TIP_AUTO))
     assert "journey" not in (guide.read_state().get("moments") or {})
 
 
@@ -318,7 +319,7 @@ def test_a_watched_mark_on_its_way_is_what_marking_reads():
 @pytest.mark.parametrize("key, target", [
     ("words", "_open_journey"), ("words-any", "_open_journey"), ("mine", "mine_row"), ("miner", "install"),
     ("junban", "_open_junban"), ("junban-again", "_open_junban"), ("backfill", "launch"),
-    ("automation", "settings:automation"), ("yours", "settings:level"),
+    ("automation", "set_paused"), ("yours", "settings:level"),
     ("audiobook", "tab:current@audiobook"), ("hato", "settings:hato"), ("piyo", "settings:practice_ai"),
 ])
 def test_every_steps_primary_runs_the_press_it_names(lib_world, monkeypatch, key, target):
@@ -331,6 +332,8 @@ def test_every_steps_primary_runs_the_press_it_names(lib_world, monkeypatch, key
     monkeypatch.setattr(settings_connect, "install_anki_miner", lambda shell: ran.append(("install",)))
     monkeypatch.setattr(windows, "launch", lambda shell, op: ran.append(("launch", op.name)))
     monkeypatch.setattr(win, "_top_to_mine", lambda: ("row", [1]))
+    # FRICTION-SETTINGS C7: an old file's D29 off reads as all five paused — its step's press resumes all
+    monkeypatch.setattr(win, "set_paused", lambda circles: ran.append(("set_paused", circles)))
     win.mine = type("Mine", (), {"mine_row": lambda self, row, ids: ran.append(("mine_row", row, ids))})()
     if key == "words":
         _up(win)                                    # Current's rows drawn (FLAKES: #568), so the press names Up Next
@@ -340,6 +343,8 @@ def test_every_steps_primary_runs_the_press_it_names(lib_world, monkeypatch, key
         assert ran[0][1] is not None                                            # on Up Next's episode
     if key == "backfill":
         assert ran[0][1] == "backfill"
+    if key == "automation":
+        assert ran[0][1] == frozenset()                                         # every circle resumed
 
 
 def test_step_fours_press_is_the_one_entry_point_the_picker_fills(lib_world, monkeypatch):
@@ -372,7 +377,7 @@ def test_the_cards_step_names_the_press_that_applies_now(lib_world, monkeypatch)
     monkeypatch.setattr(win.services.settings, "get", lambda: {"connect_enabled": False})
     assert win._step_presses("cards")[0][0] == "cards-on"                       # the consent itself (EZ2-5)
     monkeypatch.setattr(win.services.settings, "get", lambda: {"connect_enabled": True, "logic": {"automation": False}})
-    assert win._step_presses("cards")[0][0] == "automation"                     # D29: never turned on for you
+    assert win._step_presses("cards")[0][0] == "automation"                     # D29 off (old file): resume all
     monkeypatch.setattr(win.services.settings, "get", lambda: {"connect_enabled": True, "logic": {"automation": True}})
     seen = []
     monkeypatch.setattr(win, "_top_to_mine", lambda first=None: seen.append(first) or (
@@ -687,8 +692,16 @@ def test_every_stage_steps_settings_place_shows_for_a_new_learner(lib_world):
     page = lib_world.mount_settings()
     for step in P.STEPS:
         kind, _sep, name = step.where.partition(":")
-        if kind == "settings" and step.stage is not None and step.id != "backfill":
+        if kind == "settings" and step.stage is not None and step.id not in ("backfill", "loop"):
             assert page.shows(name), step.id                                     # Show me never dead-ends here
+    # UXC 12 (FRICTION-SETTINGS): the review loop's place, *Count as known in Anki*, is on the Anki road only — and
+    # the step applies only once Anki synced (`path.STEPS`), which reads the decks chosen: with them it shows
+    from app.qt import settings_catalog as catalog
+    language = page.language
+    settings, ctx = page._settings(), page._ctx()
+    assert not page.shows("known_from_anki")                                     # (no decks: the Import road)
+    assert catalog.visible(catalog.ROW["known_from_anki"], dict(settings, anki_sync_decks={language: ["Mining"]}),
+                           language, ctx)
 
 
 def test_the_card_never_comes_mid_drag_and_ok_goes_at_once(lib_world):

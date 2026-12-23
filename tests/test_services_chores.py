@@ -11,6 +11,7 @@ The indexer's child is a fake `Popen` (the claim is about when and how often it 
 stat-only `index_needed` over the suite's Japanese files where the claim is about the library.
 """
 import os
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -328,6 +329,74 @@ def test_index_needed_reads_the_real_library(indexing_on, monkeypatch):
     assert C.index_needed("ja", "asis") is False
 
 
+def _busy_after_the_file_list(monkeypatch, looks, skip=0):
+    """The library store busy for `looks` reads from the moment the check's file list is read (`_content_files`: on
+    20k files, seconds — the store's helper, asked at the same 1.5 s, starts writing meanwhile), as SQLite answers
+    while the helper writes ("database is locked" to a read that doesn't wait); `skip` reads pass first (1: the
+    look reads it, the open finds it busy). Returns the reads seen busy."""
+    from app import indexer, library_store
+    real_read, real_files = library_store._read_only, indexer._content_files
+    left, passed, seen = [0], [0], []
+
+    def files(*args, **kwargs):
+        out = real_files(*args, **kwargs)
+        left[0], passed[0] = looks, skip
+        return out
+
+    def busy(path, busy_ms):
+        if passed[0] > 0:
+            passed[0] -= 1
+            return real_read(path, busy_ms)
+        if left[0] > 0:
+            left[0] -= 1
+            seen.append(path)
+            raise sqlite3.OperationalError("database is locked")
+        return real_read(path, busy_ms)
+    monkeypatch.setattr(indexer, "_content_files", files)
+    monkeypatch.setattr(library_store, "_read_only", busy)
+    return seen
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+@pytest.mark.parametrize("busy_at", ["look", "open"])
+def test_the_start_asks_for_the_indexer_while_the_library_store_is_busy_for_a_moment(indexing_on, monkeypatch,
+                                                                                       language, busy_at):
+    """START-INDEX (YARDSTICK's void FIRST-START on 20k files): the start's indexer check (1.5 s on) read the library
+    store's lists with no wait while the store's helper, asked at the same moment, wrote the copy. Busy for that
+    moment, the check answered False — "nothing to index" — and nothing asked again, so no indexer job came: on the
+    first start after an update the Generate re-read every file alone, on one core. The check waits a busy moment out
+    (as Generate's read does), so a library store with files never indexed asks for the indexer (real files, both
+    languages; busy at the store's look, or at its open just after; the indexer's child is the fake)."""
+    from tests.test_token_store_kept import _library
+    monkeypatch.setitem(sys.modules, "modules.koe", None)
+    store, _data_dir, _ids = _library(language)
+    store.close()
+    seen = _busy_after_the_file_list(monkeypatch, 1, skip=0 if busy_at == "look" else 1)
+    chores, registry, popen = _make(settings=_Settings(target_language=language), needed=C.index_needed,
+                                    lang=language)
+    assert chores.index(force=True) is None
+    assert h.until(lambda: len(popen) == 1, seconds=10), "no indexer asked: the busy moment read as nothing to do"
+    assert len(seen) == 1 and registry.live("indexer")
+    popen[0].end(0)
+    assert h.until(lambda: not registry.live("indexer") and not chores._indexing, seconds=5)
+    chores.close()
+
+
+def test_a_library_store_busy_for_good_still_answers_no_and_leaves_nothing_busy(indexing_on, monkeypatch):
+    """The wait is bounded (`BUSY_AT_OPEN`, at the look and at the open): a store that stays busy answers False as
+    before — the check can't tell, no job — and the chores are free for the next trigger (real Japanese files)."""
+    from tests.test_token_store_kept import _library
+    monkeypatch.setitem(sys.modules, "modules.koe", None)
+    store, _data_dir, _ids = _library("ja")
+    store.close()
+    _busy_after_the_file_list(monkeypatch, 10 ** 9)
+    assert C.index_needed("ja", "asis") is False
+    chores, _registry, popen = _make(needed=C.index_needed)
+    assert chores.index(force=True) is None
+    assert chores.worker.idle(10) and popen == [] and not chores._indexing
+    chores.close()
+
+
 def test_the_indexer_command_is_the_scripts_from_source():
     command = C.indexer_command("zh")
     assert command[1].endswith(os.path.join("app", "indexer.py")) and command[-2:] == ["--language", "zh"]
@@ -344,8 +413,8 @@ def test_koe_absent_the_chores_still_run(monkeypatch, timers_on):
     chores.activated()
     chores.koe_changed()
     assert chores.worker.idle(5)
-    assert len(timers) == 6, ("the indexer, the store's helper, Connect's notice, the warm-up, hato's daily update, the "
-                              "helper's debounce")
+    assert len(timers) == 8, ("the indexer, the store's helper, Connect's notice, the warm-up, hato's daily update, "
+                              "yt-dlp's weekly update, the grammar step's look, the helper's debounce")
     assert settings.writes == [], "nothing automatic writes settings.json"
     chores.close()
 
@@ -365,7 +434,8 @@ def test_each_start_chore_runs_once_per_start(monkeypatch, timers_on):
     assert chores.worker.idle(5)
     assert notes == [1] and warm == []                      # not at once: its timer
     assert not chores.warmed.is_set()                       # (the start probe's wait: FLAKES row 140)
-    assert sorted(t.delay for t in timers) == [C.START_INDEX, C.START_MAINTAIN, C.ARRIVALS_AT, C.WARM_AT, C.HATO_AT]
+    assert sorted(t.delay for t in timers) == [C.START_INDEX, C.START_MAINTAIN, C.ARRIVALS_AT, C.WARM_AT, C.HATO_AT,
+                                               C.YTDLP_AT, C.GRAMMAR_AT]
     assert C.WARM_AT > max(C.START_INDEX, C.START_MAINTAIN, C.ARRIVALS_AT)
     [t for t in timers if t.delay == C.WARM_AT][0].call()
     assert chores.worker.idle(5)
@@ -412,6 +482,50 @@ def test_hatos_daily_update_starts_once_on_its_own_thread_and_ends_at_the_quit(m
     late._hato_update()                                             # a timer that rang as the quit began
     assert len(started) == 1
     late.close()
+
+
+def test_ytdlps_weekly_update_starts_once_on_its_own_thread_and_ends_at_the_quit(monkeypatch, timers_on):
+    """YTDLP-AUTO: 25 s on (after hato's look), the YouTube downloader's weekly yt-dlp look (`auto_update.start`) on its
+    own thread — once a window, never for a closing one — given the settings now, the window's registry (one yt-dlp
+    run at a time) and the stop the quit sets."""
+    from modules.youtube_downloader import auto_update
+    started = []
+    monkeypatch.setattr(auto_update, "start",
+                        lambda settings, registry, stop: started.append((settings(), registry, stop)) or "thread")
+    monkeypatch.setitem(sys.modules, "modules.koe", None)
+    timers = _Timers()
+    chores, registry, _p = _make(settings=_Settings(target_language="zh", update_check_enabled=True), timers=timers)
+    chores.started()
+    assert chores.worker.idle(5)
+    ring = [t for t in timers if t.delay == C.YTDLP_AT][0]
+    assert C.YTDLP_AT > C.HATO_AT and started == []
+    ring.call()
+    ring.call()                                                     # a second ring: still one thread
+    assert len(started) == 1 and started[0][0]["update_check_enabled"] is True and started[0][1] is registry
+    stop = started[0][2]
+    assert not stop.is_set()
+    chores.halt()
+    assert stop.is_set()
+    chores.close()
+    late, _r2, _p2 = _make(timers=_Timers())
+    late.halt()
+    late._ytdlp_update()                                            # a timer that rang as the quit began
+    assert len(started) == 1
+    late.close()
+
+
+def test_without_the_youtube_module_the_weekly_update_is_nothing(monkeypatch, timers_on):
+    # The module removed (CLAUDE.md §2's modularity rule): its timer rings, nothing starts, nothing raises.
+    monkeypatch.setitem(sys.modules, "modules.youtube_downloader", None)
+    monkeypatch.setitem(sys.modules, "modules.youtube_downloader.auto_update", None)
+    monkeypatch.setitem(sys.modules, "modules.koe", None)
+    timers = _Timers()
+    chores, _r, _p = _make(timers=timers)
+    chores.started()
+    assert chores.worker.idle(5)
+    [t for t in timers if t.delay == C.YTDLP_AT][0].call()
+    assert chores._ytdlp_thread is None
+    chores.close()
 
 
 def test_under_test_no_timer_and_no_warm_up(monkeypatch):

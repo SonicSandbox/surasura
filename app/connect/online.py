@@ -45,8 +45,16 @@ bilibili.tv (`SITES`) is told plainly, never fetched: Anki Miner's `fetch` takes
 `_fetch_episode`), and bilibili.tv's picture and sound come apart, which only an ffmpeg joins — Surasura ships none
 (PROVISIONAL, asked of the lead). ▶ keeps opening the page online (`play.online_link`).
 
-Standard library only; no Qt. The network call itself is Anki Miner's (CLAUDE.md §1, Module-driven: the network map's
-item).
+**bilibili.com** (BILIBILI s2, Plan B — the lead 2026-12-08; `BILIBILI_COM`, the site `of` names from the title's link):
+Anki Miner's `fetch` takes YouTube links only, so `fetch_bilibili` has the YouTube downloader's own yt-dlp fetch the one
+video, signed in as the learner chose (`bilibili_cookies`), at most 720 high, its picture and sound joined by **Anki
+Miner's own bundled ffmpeg** (`clips._binaries`: an Anki Miner with none — a source checkout — says it can't be made
+yet, `BILIBILI_NO_FFMPEG`), with the subtitle the library's transcript came from, into the same `place(job_id)`, gone by
+the same `drop` / `sweep`. Its yes is bilibili's own tick and a sign-in, never YouTube's tick; paced and held as
+bilibili.com's (`youtube_hold`, `site=BILIBILI`). Anki Miner's API stays the later route if its `fetch` opens to it.
+
+Standard library only; no Qt. The network call itself is Anki Miner's, or for bilibili.com the downloader's yt-dlp's
+(CLAUDE.md §1, Module-driven: the network map's items).
 """
 import html
 import json
@@ -81,10 +89,13 @@ NOT_TICKED = ("Its video is downloaded to make its cards once you tick “I unde
 NO_YTDLP = ("yt-dlp isn't on this computer, so its video can't be downloaded: open YouTube… and choose "
             "⋯ → Update yt-dlp.")
 NO_ROOM = "There isn't room on the disk to download its video (about 3 GB free is needed)."
-NO_FETCH = "This Anki Miner can't download videos: update it from Settings → Anki & mining."
+NO_FETCH = "This Anki Miner can't download videos: update it from Settings → Tools."
 OFFLINE = "YouTube couldn't be reached (is this computer online?): Connect tries again at its next start."
 BOT = ("YouTube asked to prove this computer isn't a bot, so its video wasn't downloaded: Connect tries again at its "
        "next start.")
+# (HOLD-WHY s2) YouTube limited the whole session for up to an hour (`youtube_hold.LIMITED`), its end not noted; with
+# it, `youtube_hold.words`. Either waits while Connect runs and is asked again once over (s3: `runner.download`)
+LIMITED = youtube_hold.LIMITED_HEAD + " about an hour"
 # … and a video's own, once for its episode
 PRIVATE = "This video is private: its video can't be downloaded."
 REMOVED = "This video isn't on YouTube any more (removed, or unavailable here)."
@@ -97,6 +108,28 @@ STALE = "yt-dlp needs updating to download this video: open YouTube… and choos
 NO_FFMPEG = "Anki Miner can't find ffmpeg, which it needs to download videos."
 BILIBILI = "bilibili.tv videos can't be downloaded to make cards yet: ▶ opens its page."
 FAILED = "Its video couldn't be downloaded ({why})."
+# UKAI-FOLLOW (Sonic's yes 2026-12-17): YouTube's HTTP 403 on the download itself — one video and format at a time (the
+# next video came down in the live run), so the video's own, tried again at the next start; yt-dlp's words go to the
+# log (`_refused`), never to the learner (PROVISIONAL words)
+FORBIDDEN = "⏳ YouTube refused its download for now: tried again at the next start."
+# (HOLD-WHY) YouTube turned this one video away (HTTP 429, too many requests): it alone waits, every other video goes
+# on; its end noted, `youtube_hold.video_words` (s3: asked again once it is over, while Connect runs)
+TURNED_AWAY = youtube_hold.VIDEO_HEAD + " — again soon"
+# (BILIBILI s2) a bilibili.com title (`of`'s site), fetched by the downloader's yt-dlp signed in — PROVISIONAL words
+BILIBILI_COM = "bilibili.com"
+SITE_CAPTIONS = "site"                  # `Steps.fetched_with` for it: the subtitle came with the video from its site
+BILIBILI_NOT_TICKED = ("Its video is downloaded to make its cards once you tick “I understand the risks to my bilibili "
+                       "account” in YouTube… (⋯ › bilibili.com sign-in).")
+BILIBILI_NO_LOGIN = ("bilibili.com gives its videos' subtitles only to signed-in users: choose how Surasura signs in, in "
+                     "YouTube… (⋯ › bilibili.com sign-in).")
+BILIBILI_NO_FFMPEG = ("bilibili.com videos can't be downloaded to make cards with this Anki Miner yet (it has no ffmpeg "
+                      "of its own to join their picture and sound): ▶ opens its page.")
+BILIBILI_OFFLINE = "bilibili.com couldn't be reached (is this computer online?): Connect tries again at its next start."
+BILIBILI_GONE = "This video isn't on bilibili.com any more (removed, private, or unavailable here)."
+BILIBILI_NO_SUBTITLE = "This video has no subtitles in its language on bilibili.com, so its cards can't be timed."
+BILIBILI_NOT_SIGNED_IN = ("bilibili.com: not signed in, so it gave no subtitles — sign in to bilibili.com in your browser "
+                          "again (or export a new cookies.txt): Connect tries again at its next start.")
+TOO_LONG = "it took over 2 hours"
 # Michi-YT2: Anki Miner's `youtube_subtitle_source` — YouTube's captions (a person's first), or its own speech model
 # on the video's audio (`subtitle_source`)
 CAPTIONS, TRANSCRIBE = "captions", "transcribe"
@@ -112,6 +145,9 @@ LARGE_ONLY = frozenset(("ja",))
 # … and `Steps.fetched_with`'s word for a video whose captions were kept for that (the model a small one, or not
 # known): fetched with CAPTIONS, never the no-model note
 NOT_LARGE = "not-large"
+# Michi-YT3: `Steps.fetched_with`'s word for a title heard at arrival (`of`'s `heard`): fetched with CAPTIONS, its
+# subtitle the heard words kept in its sidecar (`heard_srt`) — never transcribed again, no speech model needed
+HEARD_TEXT = "heard-text"
 # … said once (its own *Needs you* note, never a wait: the cards are made from YouTube's captions meanwhile;
 # PROVISIONAL words)
 CAPTIONS_KEPT_KIND = "online-captions"
@@ -119,13 +155,15 @@ CAPTIONS_KEPT = ("Cards from YouTube videos whose only captions are YouTube's au
                  "captions for now: Anki Miner has no speech model to make better subtitles from the audio. Once it "
                  "has one, the next videos get subtitles made from their audio.")
 # The language's troubles no other video gets past this run (`Steps.download`): asking each would only wait them out
-HELD = (OFFLINE, BOT, NO_ROOM)
+HELD = (OFFLINE, BOT, LIMITED, NO_ROOM)
 
 # What Anki Miner (and the yt-dlp lines it passes on) says -> the words above. First match wins; `standing` the
 # language's trouble (`Trouble.standing`)
 _SAYS = (
     (re.compile(r"age[- ]restrict|confirm your age|inappropriate for some users", re.I), AGE, False),
-    (youtube_hold.REFUSED, BOT, True),             # (Yt-B: HTTP 429 too; said as the hold, `fetch`)
+    (youtube_hold.REFUSED, BOT, True),             # (Yt-B: said as the hold, `fetch`)
+    (youtube_hold.LIMITED, LIMITED, True),         # (HOLD-WHY s2: the session's limit, every call's hold; before BUSY)
+    (youtube_hold.BUSY, TURNED_AWAY, False),       # (HOLD-WHY: HTTP 429 is the video's own wait, `fetch`)
     (re.compile(r"update yt.?dlp|downloadable format|requested format", re.I), STALE, True),
     (re.compile(r"ffmpeg", re.I), NO_FFMPEG, True),
     (re.compile(r"speech model|speech engine", re.I), NO_SPEECH, True),    # (Michi-YT2: "transcribe" refused)
@@ -136,6 +174,7 @@ _SAYS = (
     (re.compile(r"no (?:\w+ )?(?:captions|subtitles)|captions only|has no captions", re.I), NO_CAPTIONS, False),
     (re.compile(r"unavailable|removed|deleted|terminated|no longer available|does not exist|not available",
                 re.I), REMOVED, False),
+    (re.compile(r"HTTP Error 403", re.I), FORBIDDEN, False),     # (after the lasting reasons, before offline)
     (re.compile(r"getaddrinfo|network is unreachable|timed out|connection|resolve host|offline|errno 110|"
                 r"unable to download webpage", re.I), OFFLINE, True),
 )
@@ -165,17 +204,244 @@ def is_online(item):
 def of(language, item, pairing=None):
     """What a job needs of an online item -> {"site", "url" (or None: no link kept), "names": [the transcript's folder,
     its name], "captions": the kind its transcript's header names (`analyzer.caption_kind`: "manual", "native auto",
-    "auto-translated"), or None} — the names its cards' Source carries (`runfile.episode(names=)`), so 順's one
-    source-name rule ties them to the transcript as it ties any card to its file; None for any other item. Never
-    writes."""
+    "auto-translated"), or None, "heard": its words heard at arrival (Michi-YT3: its sidecar's `heard` block, `heard_srt`)}
+    — the names its cards' Source carries (`runfile.episode(names=)`), so 順's one source-name rule ties them to the
+    transcript as it ties any card to its file; None for any other item. Never writes."""
     if not is_online(item):
         return None
     from app.services import play
     rel = str(item.get("rel_path") or "").replace("\\", "/")
     url, _why = play.online_link(language, rel, pairing)
     folder, name = os.path.basename(os.path.dirname(rel)), os.path.splitext(os.path.basename(rel))[0]
-    return {"site": item["source_type"], "url": url, "names": [folder or name, name],
-            "captions": _caption_kind(language, rel)}
+    site = item["source_type"]
+    if site == "bilibili" and url and _site_of(url) == BILIBILI_COM:    # (BILIBILI s2: one source type, two sites)
+        site = BILIBILI_COM
+    return {"site": site, "url": url, "names": [folder or name, name], "captions": _caption_kind(language, rel),
+            "heard": site == "youtube" and _heard_cues(language, rel) is not None}
+
+
+def _heard_cues(language, rel):
+    """(Michi-YT3) The heard cues [[start ms, end ms, text]] a transcript's sidecar keeps (`hearing.py`'s `heard` block),
+    or None (no sidecar, no block, or one that isn't whole)."""
+    from app.path_utils import SIDECAR_SUFFIX, get_data_path
+    path = os.path.splitext(os.path.join(get_data_path(language), *rel.split("/")))[0] + SIDECAR_SUFFIX
+    try:
+        with open(path, encoding="utf-8") as f:
+            heard = (json.load(f) or {}).get("heard")
+    except (OSError, ValueError, AttributeError):
+        return None
+    cues = heard.get("cues") if isinstance(heard, dict) else None
+    if not isinstance(cues, list) or not cues or not all(
+            isinstance(c, list) and len(c) == 3 and isinstance(c[0], int) and isinstance(c[1], int)
+            and isinstance(c[2], str) and 0 <= c[0] <= c[1] for c in cues):
+        return None
+    return cues
+
+
+def _stamp(ms):
+    return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
+
+
+def heard_srt(language, rel, job_id):
+    """(Michi-YT3) A heard title's subtitle: its sidecar's heard cues written as SubRip into the job's own folder
+    (`place`, gone with it) -> its path, or None (no whole `heard` block: YT2's path, as before)."""
+    cues = _heard_cues(language, rel)
+    if cues is None:
+        return None
+    here = place(job_id)
+    os.makedirs(here, exist_ok=True)
+    out = os.path.join(here, "heard.srt")
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
+        for n, (start, end, text) in enumerate(cues, 1):
+            f.write(f"{n}\n{_stamp(start)} --> {_stamp(end)}\n{text}\n\n")
+    return out
+
+
+SOON_MS, LATE_MS = 2000, 10000          # a line starts this much before / after its transcript's second: that one is whole,
+#                                         and its line may hold the sentence further in (Anki Miner cuts its own lines)
+SAME = 0.85                             # the same sentence written otherwise: this share of the line's sounds heard there (or
+GAP = 1                                 # all but GAP of a short one's: 思ってる), in order, never more than GAP of them together
+#                                         missing or put in — and none of a word of its own: 手 heard 目, 一碗 heard 两碗 is
+#                                         another sentence (PROVISIONAL)
+_CONTENT = frozenset(("名詞", "代名詞", "動詞", "形容詞", "形状詞", "副詞"))
+_JA_FILLERS = frozenset(("まあ", "彼の"))     # by lemma, beside UniDic's interjections: まあ, and あの where it reads "that"
+_ZH_FILLERS = frozenset(("那个", *"嗯呃额啊哦噢喔唔哎唉诶欸"))     # said in thinking or in answer: a page leaves them out
+_ZH_SMALL = frozenset("的得地了着过吗呢吧嘛呀啦儿他她它")          # written one for the other, or dropped, in the same sentence
+
+
+def _number(digits, language):
+    """A number's digits as a person writes them out (1回 is 一回, 20 is 二十): another spelling. Over four, one by one."""
+    if len(digits) > 4 or digits.startswith(("0", "０")):
+        return "".join("〇一二三四五六七八九"[int(d)] for d in digits)
+    return "".join(("" if d == "1" and unit and (unit == "十" or language == "ja") else "〇一二三四五六七八九"[int(d)]) + unit
+                   for d, unit in zip(str(int(digits)), ("千", "百", "十", "")[-len(digits):]) if d != "0")
+
+
+def _sounds(text, language, tokenizer, line=None):
+    """`text` as it sounds -> [(a sound, its word, whether that word is one of content)], a character each: Japanese by its
+    kana as said (を is オ, 東京 トーキョー), Chinese by its characters; no marks, no spaces. `line`: the words of the line
+    it is held against: a filler or an interjection that line hasn't (えっと, うん; 嗯, 那个) is left out."""
+    from app.connect import sentences
+    text = re.sub(r"\d+", lambda m: _number(m.group(), language), text)
+    if language == "zh":
+        pieces = [(p, p, p in _ZH_FILLERS, p not in _ZH_SMALL) for p in re.findall("那个|.", text)]
+    else:
+        pieces = [(getattr(f, "pron", None) or node.surface, f.lemma or node.surface,
+                   f.pos1 == "感動詞" or f.lemma in _JA_FILLERS,
+                   f.pos1 in _CONTENT and f.lemma != "居る")         # (思っている is 思ってる)
+                  for node in tokenizer.tagger(text) for f in (node.feature,)]
+    return [(sound, word, content and not filler) for said, word, filler, content in pieces
+            if line is None or not filler or word in line for sound in sentences.norm_line(said).casefold()]
+
+
+def _one_script(text, language):
+    """Chinese in Simplified, to compare: Anki Miner may hear a title in the other script than its page's."""
+    from app import zh_script
+    return zh_script.convert(str(text or ""), "s") if language == "zh" else str(text or "")
+
+
+def heard_at(read, language, line, at_ms, tokenizer):
+    """ONLINE-LINE: when an online title's video says the line pressed -> (start, end) in ms, or None: it says something
+    else there. `read`: the captions that came down with it (`cues.read`), which may cut the line into other cues;
+    `at_ms`: its transcript's second. The cues there whose text is the line's; none (Anki Miner heard the video itself:
+    another spelling, a filler the page left out), those that sound most like it (`_sounds`: SAME, GAP), no word of
+    content missing, put in or changed."""
+    import difflib
+    from app.connect import sentences
+    line = _one_script(" ".join(str(line or "").split()), language)
+    near = sorted((c.start, c.end, _one_script(c.text, language)) for c in read if (c.text or "").strip() and c.end > c.start)
+    first = sorted((n for n, c in enumerate(near) if (c[0] >= at_ms - SOON_MS or c[1] > at_ms) and c[0] <= at_ms + LATE_MS),
+                   key=lambda n: abs(near[n][0] - at_ms))
+
+    def runs(n, says, size):
+        """The cues from `n` on, one more at a time, until they say half as much again as the line -> (the last, what
+        they say)."""
+        held = says(n)[:0]
+        for last in range(n, len(near)):
+            held = held + says(last)
+            yield last, held
+            if len(held) > 1.5 * size:
+                return
+
+    def when(n, last):
+        return near[n][0], max(end for _start, end, _text in near[n:last + 1])
+    want, texts = sentences.norm_line(line), {}
+
+    def text_of(n):
+        if n not in texts:
+            texts[n] = sentences.norm_line(near[n][2])
+        return texts[n]
+    found = []
+    for n in first if want else ():
+        for last, held in runs(n, text_of, len(want) + len(text_of(n))):
+            if 0 <= held.find(want) < len(text_of(n)):      # (it starts in the first of them)
+                found.append((len(held) > 2 * len(want), when(n, last)))    # (うん。 its own cue's before one inside another)
+                break
+    if found:
+        return min(found, key=lambda f: f[0])[1]            # (the nearest first: `first`'s order)
+    said = _sounds(line, language, tokenizer)
+    words, heard = {word for _sound, word, _content in said}, "".join(sound for sound, _word, _content in said)
+    sounds, best = {}, None
+
+    def sounds_of(n):
+        if n not in sounds:
+            sounds[n] = _sounds(near[n][2], language, tokenizer, words)
+        return sounds[n]
+    for n in first if said else ():
+        for last, held in runs(n, sounds_of, len(said)):
+            blocks = difflib.SequenceMatcher(None, heard, "".join(h[0] for h in held), autojunk=False).get_matching_blocks()
+            missing, added = [said[:blocks[0].a]], []           # (what is before and after it there is its neighbours')
+            for a, b in zip(blocks, blocks[1:]):
+                missing.append(said[a.a + a.size:b.a])
+                added.append(held[a.b + a.size:b.b] if b.size else [])
+            there = {word for _sound, word, _content in held}
+            same = len(said) - sum(map(len, missing))
+            if same < min(SAME * len(said), len(said) - GAP if len(said) > 3 else len(said)) or max(map(len, missing + added)) > GAP \
+                    or any(content and word not in there for part in missing for _sound, word, content in part) \
+                    or any(content and word not in words for part in added for _sound, word, content in part):
+                continue
+            rank = (same / (len(said) + len(held)), -abs(near[n][0] - at_ms))
+            if best is None or rank > best[0]:
+                best = rank, when(n, last)
+    return best and best[1]
+
+
+def line_alone(subtitle, line, at, folder):
+    """ONLINE-LINE: the subtitle Anki Miner is handed for a pressed line -> a file in `folder`, named as `subtitle`,
+    that says `line` alone from `at[0]` to `at[1]` (`heard_at`): the card's text is the line picked (as
+    `lineup.lines_only`, CARD-DRILL). Raises OSError."""
+    os.makedirs(folder, exist_ok=True)
+    out = os.path.join(folder, os.path.splitext(os.path.basename(subtitle))[0] + ".srt")
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
+        f.write(f"1\n{_stamp(at[0])} --> {_stamp(at[1])}\n{' '.join(str(line).split())}\n")
+    return out
+
+
+ASKS = (NOT_TICKED, BILIBILI_NOT_TICKED, BILIBILI_NO_LOGIN)      # what `_asks` says
+
+
+def _asks(site, settings):
+    """What a title's site still asks of the learner before a download — its tick, its sign-in — in words, or None."""
+    if site != BILIBILI_COM:
+        return None if settings.get("youtube_risk_acknowledged") is True else NOT_TICKED
+    if settings.get("bilibili_risk_acknowledged") is not True:
+        return BILIBILI_NOT_TICKED
+    return None if str(settings.get("bilibili_cookies") or "").strip() else BILIBILI_NO_LOGIN
+
+
+def still(why, settings):
+    """KNOWN-SMALL: a kept reason `why` as it stands now (`settings`: a function giving them, asked only for a tick's or a
+    sign-in's): itself, the next thing its site asks, or None once nothing is asked any more. Any other reason: itself."""
+    if why == NOT_TICKED:
+        return _asks("youtube", settings())
+    if why in (BILIBILI_NOT_TICKED, BILIBILI_NO_LOGIN):
+        return _asks(BILIBILI_COM, settings())
+    return why
+
+
+def let_go(why, settings):
+    """KNOWN-STALE: is `why` a tick's or a sign-in's reason, and nothing more asked by its site as `settings` stand?"""
+    return why in ASKS and still(why, lambda: settings) is None
+
+
+def pressed_waits(settings):
+    """KNOWN-STALE: does a card pressed on the journey (⇄, *Add now*) wait only for a tick or a sign-in given now? Its
+    job's reason once it has one, else the press's own (`swap.say_why`). Never raises: a ledger that can't be read
+    starts nothing (Connect's next start tries the press)."""
+    from app.connect import ledger, swap
+    try:
+        return any(let_go(row["job_reason"] if row["job_state"] in ledger.OPEN else
+                          row["why"] if row["state"] == swap.ASKED else None, settings)
+                   for lang in ("ja", "zh") for row in swap.journey_asks(lang))
+    except Exception:
+        log.info("Whether a press waits for the tick just given couldn't be read", exc_info=True)
+        return False
+
+
+def not_now(web, settings):
+    """ONLINE-LINE: why a title's video can't be downloaded just now, known without asking its site — its tick, its
+    sign-in, a hold after a refusal — in the words Connect's own job says (`Steps.download`), or None."""
+    asks = _asks(web.get("site"), settings)
+    if asks:
+        return asks
+    if web.get("site") == BILIBILI_COM:
+        until = youtube_hold.held(site=youtube_hold.BILIBILI)
+        return youtube_hold.words(until, site=youtube_hold.BILIBILI) if until else None
+    until = youtube_hold.held()
+    if until:
+        return youtube_hold.words(until)
+    video = _video_of(web.get("url"))
+    waits = youtube_hold.backed_off(video) if video else None
+    return youtube_hold.video_words(waits) if waits else None
+
+
+def _site_of(url):
+    """The downloader's name for a link's site (`downloader.site_of`), or None when the module is absent."""
+    try:
+        from modules.youtube_downloader import downloader
+    except Exception:
+        return None
+    return downloader.site_of(url)
 
 
 HEAD = 4096                             # bytes of a transcript read for its header (six short lines)
@@ -199,6 +465,27 @@ def subtitle_source(web):
     came from YouTube's own speech recognition (`HEARD`); else CAPTIONS (a person's captions, a machine translation —
     its audio in another language —, or a transcript that names none)."""
     return TRANSCRIBE if (web or {}).get("captions") in HEARD else CAPTIONS
+
+
+def can_hear(miner, language, profile, ready, export=None):
+    """Michi-YT3: the one hearing gate — Connect's fetch (`Steps._subtitle_source`) and the YouTube downloader's
+    arrival (`hearing.wanted`) both ask it, so the two never disagree. Can Anki Miner at `miner` hear `language` under
+    `profile` now? `ready()`: its speech-model check (True / False / None; Connect's run-kept one, the downloader's
+    `no_subs.speech_ready`) — one it has, never a download; `export()`: the profile's settings export (or None), read
+    only for a `LARGE_ONLY` language. -> TRANSCRIBE (it hears it), CAPTIONS (no speech model, or it couldn't be asked:
+    never a wait) or NOT_LARGE (a `LARGE_ONLY` language, its model not a large one: `anki_miner.listens_large`)."""
+    from app.connect import anki_miner
+    try:
+        heard = ready()
+    except anki_miner.AnkiMinerError as e:
+        log.info("Anki Miner's speech model couldn't be asked about (%s): YouTube's captions", e.message)
+        heard = False
+    if not heard:
+        return CAPTIONS
+    if language in LARGE_ONLY and not anki_miner.listens_large(miner, language, profile,
+                                                                export() if callable(export) else export):
+        return NOT_LARGE
+    return TRANSCRIBE
 
 
 def folder():
@@ -328,6 +615,10 @@ def fetch(exe, profile, language, job_id, url, on_progress=None, should_end=None
     until = youtube_hold.held()
     if until:                               # (Yt-B) YouTube's bot check holds every YouTube call: nothing asked
         raise Trouble(youtube_hold.words(until), standing=True)
+    video = _video_of(url)
+    waits = youtube_hold.backed_off(video) if video else None
+    if waits:                               # (HOLD-WHY) turned away a moment ago: it alone waits
+        raise Trouble(youtube_hold.video_words(waits))
     if not room():
         raise Trouble(NO_ROOM, standing=True)
     rid = run_id(job_id)
@@ -367,11 +658,14 @@ def fetch(exe, profile, language, job_id, url, on_progress=None, should_end=None
             verdict = anki_miner.api(exe, ["fetch", path], on_poll=poll, look_up=True,
                                      timeout=TRANSCRIBE_TIMEOUT if source == TRANSCRIBE else FETCH_TIMEOUT,
                                      env=env if env is not None else child_env())
-            if youtube_hold.refused(_failure(verdict, rid)):
-                try:
-                    youtube_hold.hold()
-                except OSError as e:        # the record unwritable: this run still stops fetching (`HELD`)
-                    log.warning("YouTube: the hold couldn't be noted: %r", e)
+            said = _failure(verdict, rid)
+            try:
+                if youtube_hold.refused(said):
+                    youtube_hold.hold(said=said)    # (HOLD-WHY) Anki Miner's own line kept with the hold
+                elif video and youtube_hold.busy(said):
+                    youtube_hold.back_off(video, said=said)     # (HOLD-WHY) this video alone waits
+            except OSError as e:            # the record unwritable: this run still stops fetching (`HELD`)
+                log.warning("YouTube: the hold couldn't be noted: %r", e)
     except youtube_hold.Stopped:
         raise stopping.Stopped() from None
     finally:
@@ -383,9 +677,18 @@ def fetch(exe, profile, language, job_id, url, on_progress=None, should_end=None
         return _verdict(verdict, rid, language)
     except Trouble as t:
         until = youtube_hold.held()
-        if t.say == BOT and until:          # the bot check said as the hold it began, with when it ends
+        if t.say in (BOT, LIMITED) and until:   # the bot check said as the hold it began, with when it ends
             raise Trouble(youtube_hold.words(until), standing=True) from None
+        waits = youtube_hold.backed_off(video) if t.say == TURNED_AWAY and video else None
+        if waits:                           # (HOLD-WHY s3) the video's own wait, with when it is asked again
+            raise Trouble(youtube_hold.video_words(waits)) from None
         raise
+
+
+def _video_of(url):
+    """The YouTube video a link names (`watch?v=…`, `youtu.be/…`, `/shorts/…`), or None."""
+    found = re.search(r"(?:[?&]v=|youtu\.be/|/shorts/|/embed/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])", str(url or ""))
+    return found.group(1) if found else None
 
 
 def _failure(verdict, rid):
@@ -417,7 +720,9 @@ def _verdict(verdict, rid, language):
 
 
 def _refused(code, message, transient):
-    """A fetch run's refusal or failure -> raises its Trouble."""
+    """A fetch run's refusal or failure -> raises its Trouble. Anki Miner's own words are logged as they came (the
+    learner reads only the plain ones)."""
+    log.info("Anki Miner's fetch failed (%s%s): %s", code, ", transient" if transient else "", str(message)[-2000:])
     if code == "YOUTUBE_REFUSED" and re.search(r"captions", message, re.I) and not re.search(r"age", message, re.I):
         raise Trouble(NO_CAPTIONS)
     if code == "YOUTUBE_REFUSED" and re.search(r"max duration|exceeds", message, re.I):
@@ -442,6 +747,57 @@ def _made(rid, run, language="ja"):
     if subtitle.lower().endswith(".vtt"):
         subtitle = as_srt(subtitle, language)
     return video, subtitle
+
+
+ENDS_EVERY = 10                         # (BILIBILI s2) yt-dlp's polls (0.2 s each) between two looks for an update
+
+
+def fetch_bilibili(language, job_id, url, login, ffmpeg, on_progress=None, should_end=None):
+    """(BILIBILI s2, Plan B) One bilibili.com video and its subtitle for job `job_id`, by the YouTube downloader's own
+    yt-dlp signed in with `login` (`bilibili_cookies`), joined by the ffmpeg in folder `ffmpeg` (Anki Miner's bundled
+    one) -> (video, subtitle): both inside `place(job_id)`. Raises Trouble (plain words; the language's `standing`, else
+    the video's own), `stopping.Stopped` (the job's *Stop*, or `should_end()` true — asked every ENDS_EVERY polls —:
+    the child ended within a poll, its folder left for the caller's `drop`)."""
+    until = youtube_hold.held(site=youtube_hold.BILIBILI)
+    if until:                               # bilibili.com's own hold (its 412): nothing asked
+        raise Trouble(youtube_hold.words(until, site=youtube_hold.BILIBILI), standing=True)
+    if not room():
+        raise Trouble(NO_ROOM, standing=True)
+    try:
+        from modules.youtube_downloader import downloader, ytdlp_manager
+    except Exception:
+        raise Trouble(NO_YTDLP, standing=True) from None
+    if ytdlp_folder() is None:
+        raise Trouble(NO_YTDLP, standing=True)
+    polls = [0]
+
+    def given_up():
+        if stopping.pressed():
+            return True
+        polls[0] += 1
+        return should_end is not None and polls[0] % ENDS_EVERY == 0 and bool(should_end())
+    try:
+        video, subtitle = downloader.fetch_video(url, place(job_id), language, login, ffmpeg,
+                                                 on_progress=on_progress, should_stop=given_up)
+    except ytdlp_manager.Stopped:
+        raise stopping.Stopped() from None
+    except downloader.Unfetched as u:
+        raise Trouble(*_unfetched(downloader, u)) from None
+    if subtitle.lower().endswith(".vtt"):
+        subtitle = as_srt(subtitle, language)
+    return video, subtitle
+
+
+def _unfetched(downloader, u):
+    """The downloader's `Unfetched` -> (plain words, standing)."""
+    standing = {downloader.HELD: True, downloader.LOGIN: True, downloader.NOT_SIGNED_IN: True,
+                downloader.OFFLINE: True}.get(u.kind, False)
+    say = {downloader.LOGIN: f"bilibili.com: {u.say}", downloader.NOT_SIGNED_IN: BILIBILI_NOT_SIGNED_IN,
+           downloader.NO_SUBTITLE: BILIBILI_NO_SUBTITLE, downloader.OFFLINE: BILIBILI_OFFLINE,
+           downloader.GONE: BILIBILI_GONE, downloader.TOO_LONG: FAILED.format(why=TOO_LONG)}.get(u.kind)
+    if u.kind == downloader.HELD:
+        say = u.say
+    return say or FAILED.format(why=(u.say or "no reason given").strip()[:200]), standing
 
 
 def _inside(path, here):

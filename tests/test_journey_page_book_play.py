@@ -49,7 +49,7 @@ _GO = r"""(async (target) => {
       J.go(i, wi);
       const p = J.shownLines(id, w).ks.indexOf(k);
       J.selLine(p);
-      return { id, k, p, word: w[0] };
+      return { id, k, p, wi, word: w[0] };
     }
   }
   return null;
@@ -77,6 +77,34 @@ _ASKED = r"""(() => {
                                             set(v) { window.__asked.push(v); d.set.call(this, v); } });
   return true;
 })()"""
+
+# ⇄ as it stands · its line's file no longer the library's · its hover then · put back
+_DIM = r"""(() => {
+  const J = window.__J, b = () => document.querySelector('[data-act="pick"]'), out = [];
+  const id = J.curWordId(), w = J.wordNow(id), src = J.srcOf(id, w[9][J.shownLines(id, w).ks[J.S.line]][1]), was = src[5];
+  out.push(b().classList.contains("dim"));
+  src[5] = null; J.drawPart("acts"); out.push(b().classList.contains("dim"), b().dataset.tip);
+  src[5] = was; J.drawPart("acts"); out.push(b().classList.contains("dim"));
+  return out;
+})()"""
+
+# The page's next look at the record (its own read-back) -> ⇄ dim · its hover · the ★ on the chosen line
+_READ = r"""(async () => {
+  const J = window.__J;
+  const known = document.querySelector('#stage [data-act="known"]');
+  await J.readSwaps();
+  const b = document.querySelector('[data-act="pick"]');
+  if (!known.isConnected) return "✓ was drawn again: its focus and hover are lost";
+  return [b.classList.contains("dim"), b.dataset.tip, !!document.querySelector("#stage .ln.sel .cm:not(.pick)")];
+})()"""
+
+# List, the word before the shown one made the shown one -> the first card's ⇄ dim, as it was in the word view
+_LIST = r"""((wi) => {
+  const J = window.__J;
+  J.S.wi = wi ? 0 : 1; J.toggleList();
+  const b = document.querySelector(`#stage .lc[data-k="${wi}"] [data-act="pick"]`);
+  return b && b.classList.contains("dim");
+})(%d)"""
 
 # ⇄ pressed (the actions' button, as a click) -> the toast it ends with
 _PICK = r"""(async () => {
@@ -117,7 +145,8 @@ def opened(tmp_path):
     try:
         yield d
     finally:
-        d.stop()
+        door.stop()     # (the module's: `d.stop()` left `door.current()` a stopped door with its port, and a later
+                        # test's wait for the window's door took it at once: refused, tests/FLAKES.md)
 
 
 @needs_edge
@@ -145,20 +174,34 @@ def test_a_learner_plays_a_book_line_from_its_chapter_then_asks_its_card_from_it
         toast = e.evaluate(_PICK)
         gone = e.evaluate(_GO % json.dumps(unsaid, ensure_ascii=False))
         no_play = e.evaluate(_PLAY % (gone["p"], "false"))
-        refused = e.evaluate(_PICK)
+        unheard = e.evaluate(_PICK)
+        dims = e.evaluate(_DIM)
+        waiting = e.evaluate(_READ)
+        row = swap._rows(ledger, "line = ?", (unsaid,))[0]
+        swap._set(ledger, row["id"], state=swap.MADE, new_note=1, item_id=jr_item(language, book))
+        made = e.evaluate(_READ)
+        listed = e.evaluate(_LIST % gone["wi"])
         errs = e.errors()
     assert not errs, errs
+    # a line of a file the library doesn't hold can't be a card: ⇄ says so before the press, and is back after
+    assert dims[0] is False and dims[1] is True and "library" in dims[2] and dims[3] is False, dims
+    # its card made from the line while the page is open: the same look as a card's own line has after a Generate
+    assert waiting[0] is False and waiting[2] is False, waiting
+    assert made[0] is True and "has this sentence" in made[1] and made[2] is True, made
+    assert listed is True, "in List the word's card says it too, another word the shown one"
     chapter = gen.pathlib.Path(book["files"][1]).as_uri()
     assert played["src"] == chapter, (played, chapter)
     start, _end = _cue(book["srts"][1], said)
     assert len(played["at"]) == 1 and abs(played["at"][0] - start) < 0.01, (played, start)
-    assert toast.startswith("Asked: Connect makes ") and at["word"] in toast, toast
-    [row] = swap._rows(ledger, "1 = 1")
+    # the toast in plain words: the word first, no English possessive after it (JOURNEY-ICONS)
+    assert toast.startswith(at["word"] + ": asked, Connect makes its card from this line") and "'s" not in toast, toast
+    row = swap._rows(ledger, "1 = 1")[0]
     assert (row["word"], row["line_id"], row["line"], row["state"]) == (at["word"], swap.book_line_id(
         jr_item(language, book)), said, swap.ASKED)
     assert no_play is False, "no ▶ on a line the audiobook never says"
-    assert refused == door_routes.NOT_SAID, refused
-    assert len(swap._rows(ledger, "1 = 1")) == 1, "the refused press asked nothing"
+    # BOOK-LINE: the line no chapter says is asked too (its card is the book's, its sound Card sound's)
+    assert unheard.startswith(gone["word"] + ": asked, Connect makes its card from this line"), unheard
+    assert [r["line"] for r in swap._rows(ledger, "1 = 1")] == [said, unsaid]
     assert lineup.read(book["key"])["status"] == lineup.DONE, "nothing in the line-up changed"
 
 
@@ -167,3 +210,50 @@ def jr_item(language, book):
     from tests import connect_helpers as c
     with c.store(language) as s:
         return next(i for i in s.ids("now") if s.item(i)["rel_path"] == book["rel"])
+
+
+# A word with a card of its own whose card line is not its first, and another word -> {wi, other, p: that line's place
+# among those shown}; then each view's ⇄, dim or not: the word's first line · its card's line · List with the other word
+# the shown one, the card's line chosen on its card · then its first line chosen there
+_CARD_LINE = r"""(async () => {
+  const J = window.__J, ks = (id) => J.shownLines(id, J.wordNow(id)).ks;
+  for (let i = 0; i < J.page.count(); i++) {
+    await J.loadEp(i);
+    const s = J.seq(i) || [];
+    for (let wi = 1; wi < s.length; wi++) {
+      const w = J.wordNow(s[wi]);
+      if (!w || !(w[6] & 8) || !Number.isInteger(w[10])) continue;
+      const p = ks(s[wi]).indexOf(w[10]);
+      if (p < 1 || ks(s[wi]).length < 2) continue;
+      const dim = () => document.querySelector(J.S.list ? `#stage .lc[data-k="${wi}"] [data-act="pick"]` : '#stage [data-act="pick"]')
+        .classList.contains("dim"), out = [];
+      if (J.S.list) J.toggleList();
+      J.go(i, wi); J.selLine(0); out.push(dim());
+      J.selLine(p); out.push(dim());
+      J.go(i, 0); J.toggleList(); out.push(J.curWordId() !== s[wi] && J.S.line === 0, dim());
+      J.go(i, wi); J.selLine(0); out.push(dim());
+      J.toggleList();
+      return out;
+    }
+  }
+  return null;
+})()"""
+
+
+@needs_edge
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_swap_dims_on_the_cards_own_line_and_each_card_in_list_says_its_own(tmp_path, language):
+    # why: ⇄ dims with the line chosen (←/→, a click), and List draws many words at once — each card's ⇄ answers for
+    # the line chosen on that card, not for the shown word's: a bright ⇄ there is a press the door only refuses
+    import journey_page_fixture as fx
+    path = str(tmp_path / "page.html")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(fx.assemble(fx.build(language, 200)))
+    with _learners_edge() as e:
+        assert e.open("file:///" + path.replace("\\", "/"), seconds=60), e.errors()
+        e.evaluate("window.__J_FAKE_DOOR = async (route) => ({ ok: true, at: Date.now(), routes: ['swap/queue', 'card/make'] });"
+                   " window.__J.D.routes = ['swap/queue', 'card/make']; window.__J.D.state = 'on'; true")
+        got = e.evaluate(_CARD_LINE)
+        errs = e.errors()
+    assert not errs, errs
+    assert got == [False, True, True, True, False], got

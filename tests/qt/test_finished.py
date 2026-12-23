@@ -19,7 +19,7 @@ import time
 import pytest
 
 pytest.importorskip("PyQt6")
-from PyQt6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt, QUrl
+from PyQt6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, Qt, QUrl
 from PyQt6.QtGui import QDragEnterEvent, QDropEvent, QImage, QPainter
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QStyle, QStyleOptionViewItem
@@ -322,10 +322,10 @@ def test_what_if_cards_numbers_from_answers_count_a_word_once_and_show_twenty(fi
     assert out["n"] == 30 and out["pct"] == 50 and out["state"] == "ok"
     assert out["words"] == [list(w) for w in many[:20]]                       # the first 20, in the order met
     assert finished.what_if_numbers([None, {"error": "stopped"}]) == {"n": None, "pct": None, "words": [],
-                                                                       "state": "none"}
+                                                                       "state": "none", "score": "words"}
     no_plan = finished.what_if_numbers([{"words": [], "n_new_top": None, "known": 3, "counted": 4,
                                          "reason": "no-plan"}])
-    assert no_plan == {"n": None, "pct": 75, "words": [], "state": "no-plan"}
+    assert no_plan == {"n": None, "pct": 75, "words": [], "state": "no-plan", "score": "words"}
     assert finished.what_if_numbers([_answer([], 5, 5)])["state"] == "ok"
     assert finished.word_text("灯台", "とうだい") == "灯台（とうだい）" and finished.word_text("ガラス", "ガラス") == "ガラス"
 
@@ -481,6 +481,27 @@ def _finish_outside(store, win, row, keep_cards=False, pin=False):
     return ids
 
 
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_real_store_L1_a_finished_title_paints_the_pct_its_last_generate_counted(real, language):
+    """FRICTION-WINDOW L1, the whole way a learner meets it: a Generate counted a Current title's files (the store's
+    growth snapshots), the learner finishes it, and its Finished row paints that % before its date — never the
+    empty column it had (Generate counts no Finished file, so the plan holds none for it)."""
+    store, win, writer = real(language)
+    row = win.page_widgets["current"].view_model.rows[2]
+    ids = drag.ids_of(row)
+    store.record_growth({store.item(i)["rel_path"]: (80 + n, 100, 12) for n, i in enumerate(ids)})
+    win.moves.to_finished(row)
+    assert wait_until(lambda: _fin_row(win, ids) is not None, 10)
+    want = 100 * sum(80 + n for n in range(len(ids))) / (100 * len(ids))
+    assert wait_until(lambda: _fin_row(win, ids).pct is not None, 10), "the % from before the finish"
+    fin = _fin_row(win, ids)
+    assert fin.pct == pytest.approx(want, abs=0.5)
+    delegate = win.page_widgets["finished"].list.delegate
+    cols = {"date": QRect(600, 0, 64, 40), "stat": QRect(680, 0, 90, 40), "acts": QRect(780, 0, 60, 40),
+            "text_right": 590}
+    assert delegate.fin_pct_rect(fin, cols) is not None, "painted: its slot before the date"
+
+
 def test_real_store_put_back_brings_it_and_its_cards_back_and_one_undo_takes_both_back(real):
     store, win, writer = real()
     row = win.page_widgets["current"].view_model.rows[2]
@@ -577,7 +598,7 @@ def test_real_store_the_importer_stops_when_asked_and_adds_nothing(real, tmp_pat
     before = len(store.ids("graduated"))
     started = threading.Event()
 
-    def slow_copy(data_dir, sources, progress=None, cancel=None):
+    def slow_copy(data_dir, sources, progress=None, cancel=None, **_kw):     # (HELP-1213: + language, left)
         started.set()
         deadline = time.monotonic() + 10
         while not cancel() and time.monotonic() < deadline:
@@ -646,13 +667,28 @@ def test_L1_S5_finisheds_writes_go_to_the_writer_and_language_open_now_never_the
     assert all(not e[3] for e in fa.menu_entries(row) if e[0] in ("put-back", "pin", "unpin"))
 
 
-def test_L1_N5_a_file_already_in_the_library_dropped_on_finished_is_refused_with_a_line_never_imported(fin):
+def test_L1_N5_a_file_already_in_the_library_dropped_on_finished_is_never_imported(fin):
+    """L1 N5, with FRICTION-WINDOW L9: never an import dated *Earlier*; one the view doesn't hold keeps its line."""
     _seed, win, writer, _e = fin()
     from app.path_utils import get_data_path
-    mine = os.path.join(get_data_path("ja"), "HighPriority", "海辺の図書室", "海辺の図書室 第01話.srt")
+    mine = os.path.join(get_data_path("ja"), "HighPriority", "海辺の図書室", "海辺の図書室 第99話.srt")
     _drop_on(win.tab_buttons["finished"], [mine])
     assert win.finished.import_job is None and calls(writer, "import_finished") == []
     assert win.bar_line.full() == strings.FIN_IMPORT_IN_LIBRARY.format(name=os.path.basename(mine))
+
+
+def test_L9_a_library_file_dropped_on_finished_is_finished_from_where_it_stands(fin):
+    """FRICTION-WINDOW L9 (Sonic 12-18: no dead ends): he said "this is finished" — it is: the drag's own finish
+    (`set_tier` to Finished, its toast and Undo), never a line sending him to find its row."""
+    _seed, win, writer, _e = fin()
+    from app.path_utils import get_data_path
+    row = win.page_widgets["current"].view_model.rows[-1]
+    ep = row.episodes[0]
+    mine = os.path.join(get_data_path("ja"), *ep.rel_path.split("/"))
+    _drop_on(win.tab_buttons["finished"], [mine])
+    assert win.finished.import_job is None and calls(writer, "import_finished") == []
+    assert wait_until(lambda: any(c[0] == "set_tier" and "graduated" in repr(c) and str(ep.id) in repr(c)
+                                  for c in calls(writer)), 5)
 
 
 def test_L1_N7_no_menu_is_left_behind_once_it_closes(fin):
@@ -673,7 +709,8 @@ def test_L1_N7_no_menu_is_left_behind_once_it_closes(fin):
 
 
 def test_L1_IK1_the_finish_toasts_choice_says_what_finisheds_menu_says_and_never_that_anki_changed():
-    assert strings.DRAG_TAKE_OUT == strings.FIN_MENU["cards-out"][0]
+    # FRICTION-WINDOW L5 (54 b): the toast's button is the ⋯'s words behind a glyph — one name for one action
+    assert strings.DRAG_TAKE_OUT == "⏸ " + strings.FIN_MENU["cards-out"][0]
     # P4.1 L2 (TF fix 10, IK #6): the take-out now suspends in Anki, so the tips say so (W1.2: "suspended and tagged,
     # never deleted") — the action's name still never claims Anki changed
     assert "Anki" not in strings.DRAG_TAKE_OUT
@@ -805,3 +842,78 @@ def test_open_its_folder_opens_the_shows_own_folder_on_a_worker(fin, monkeypatch
     win.finished.menu_pick(row, "folder")
     assert wait_until(lambda: opened == [there], 3)
     assert asked == [(tuple(e.id for e in row.episodes), tuple(e.rel_path for e in row.episodes if e.rel_path), ())]
+
+
+# --- HELP-1213 (a learner's #help report, 12-13): an EPUB added to Finished ---------------------------------------- #
+def test_real_store_a_book_picked_through_files_lands_in_finished_as_its_parts_with_its_toast(real, tmp_path,
+                                                                                               monkeypatch):
+    # The learner's whole walk: the heading's button, *Files…*, an EPUB picked — its parts in Finished, *Added N*.
+    from tests.test_services_finished_import import _book
+    store, win, writer = real()
+    epub = _book(tmp_path / "Downloads" / "銀河鉄道の夜.epub", "銀河鉄道の夜", "ja")
+    asked = []
+    monkeypatch.setattr(finished.QFileDialog, "getOpenFileNames", lambda *a: asked.append(a) or ([epub], ""))
+    before = len(store.ids("graduated"))
+    win.page_widgets["finished"].importer.click()
+    files = next(a for a in win.finished.last_menu.actions() if a.text() == strings.FIN_IMPORT_FILES[0])
+    assert "EPUB" in files.toolTip()
+    files.trigger()
+    assert "*.epub" in asked[0][3] and "*.srt" in asked[0][3], "the picker shows books beside subtitles and texts"
+    assert wait_until(lambda: win.finished.import_job is None, 15)
+    assert wait_until(lambda: len(store.ids("graduated")) > before + 1, 10)
+    added = len(store.ids("graduated")) - before
+    assert wait_until(lambda: win.toasts.card.base == strings.FIN_IMPORTED.format(n=str(added)), 5)
+    assert win.bar_line.full() != strings.FIN_IMPORT_NOTHING
+
+
+def test_real_store_a_book_it_cant_take_is_named_with_why_never_nothing_new(real, tmp_path):
+    from tests.test_services_finished_import import _book
+    store, win, writer = real()
+    english = _book(tmp_path / "Night.epub", "Night", "en",
+                    lines=["Giovanni ran down the hill as the festival lights came on."] * 40)
+    before = len(store.ids("graduated"))
+    win.finished.import_paths([english])
+    want = strings.FIN_IMPORT_CANT.format(name="Night.epub", why=strings.FIN_IMPORT_CANT_WHY["text"])
+    assert wait_until(lambda: win.bar_line.full() == want, 15)
+    assert len(store.ids("graduated")) == before and not win.toasts.shown
+
+
+def test_real_store_what_it_takes_is_added_and_what_it_cant_is_named_beside_the_toast(real, tmp_path):
+    store, win, writer = real()
+    folder = _a_show_folder(tmp_path)
+    picture = tmp_path / "表紙.jpg"
+    picture.write_bytes(b"\xff\xd8\xff\xe0 not content")
+    episode = str(folder / sorted(os.listdir(folder))[0])
+    win.finished.import_paths([episode, str(picture)])
+    assert wait_until(lambda: win.toasts.card.base == strings.FIN_IMPORTED_ONE.format(name=os.path.basename(episode)),
+                      15)
+    assert wait_until(lambda: win.bar_line.full() == strings.FIN_IMPORT_CANT.format(
+        name="表紙.jpg", why=strings.FIN_IMPORT_CANT_WHY["kind"]), 5)
+
+
+def test_the_cant_line_counts_what_it_couldnt_take_and_names_the_first():
+    job = type("Job", (), {"left": [("表紙.jpg", "kind"), ("写真", "empty")]})()
+    assert finished._cant_line(job) == strings.FIN_IMPORT_CANT_N.format(n="2", name="表紙.jpg",
+                                                                       why=strings.FIN_IMPORT_CANT_WHY["kind"])
+    assert finished._cant_line(type("Job", (), {"left": []})()) is None
+
+
+def test_real_store_a_twin_already_in_finished_beside_a_locked_book_names_the_book_never_only_nothing_new(
+        real, tmp_path, monkeypatch):
+    # (HELP-1213 review) The store adds nothing (the episode is in Finished already), but a book couldn't be taken:
+    # the line names the book, never only "nothing new" (the learner would think the book was in Finished).
+    from tests.test_services_finished_import import _book
+    from app import sources
+    store, win, writer = real()
+    folder = _a_show_folder(tmp_path, n=1)
+    episode = str(next(folder.iterdir()))
+    win.finished.import_paths([episode])
+    assert wait_until(lambda: win.toasts.card.base == strings.FIN_IMPORTED_ONE.format(name=os.path.basename(episode)),
+                      15)
+    win.toasts.close()
+    assert wait_until(lambda: win.finished.import_job is None and writer.pending() == 0, 10)
+    locked = _book(tmp_path / "ストア" / "銀河鉄道の夜.epub", "銀河鉄道の夜", "ja")
+    monkeypatch.setattr(sources, "_locked", lambda path: True)
+    win.finished.import_paths([episode, locked])
+    want = strings.FIN_IMPORT_CANT.format(name="銀河鉄道の夜.epub", why=strings.FIN_IMPORT_CANT_WHY["locked"])
+    assert wait_until(lambda: win.bar_line.full() == want, 15)

@@ -10,14 +10,18 @@ preview, the snapshot, Restore and the automatic step are shared.
 
 Five rules, each for a reason:
 
-* **One field per fill, through `updateNoteFields`, never a card value** (P1). A note type with no
-  field mapped to a fill is skipped, never given one (P3).
+* **One field per fill, through `updateNoteFields`, never a card value** (P1) — アクセント on a phrase also
+  fills an empty PitchCategories (`_phrase_category`). A note type with no field mapped to a fill is skipped,
+  never given one (P3).
 * **Empty fields only, unless the user ticks Replace** (D6, amended 2026-09-24). The snapshot keeps
-  what was there, so Restore puts it back.
+  what was there, so Restore puts it back. One more write into a filled field, never a replacing one: with
+  *every word* chosen under アクセント (`junban_sentence_pitch`), the sentence's furigana field gains a colour span
+  round each word whose accent is known (`sentence_pitch`) — its text, readings, markup and colours stay, checked
+  character for character as it is planned and again right before it is written (`_adds_only`).
 * **A new card whose word the user already knows is skipped** — the cards 順 files as "known", by 順's
   own test (`reposition.is_known_word`). Every other card is filled, studied or not (the user,
   2026-09-24: "everything except for the backlogged cards that state 'known'").
-* **The automatic run touches new cards only, and only empty fields — by construction.** It asks Anki
+* **The automatic run touches new cards only, and only empty fields (or adds those colours) — by construction.** It asks Anki
   for `is:new` notes, then re-checks every card of every note before planning, and the planner drops
   Replace on its own when `auto` is set; no setting can widen any of the three (`run_auto`).
 * **The snapshot reaches disk before the first write** — `User Files/<lang>/junban_backfill_undo.json`,
@@ -95,14 +99,18 @@ FILLS = (
     Fill("pitch", "アクセント", "The word's pitch accent, when the card has none.",
          ("PitchPosition", "pitchPositions"), ("ja",),
          ("アクセント — the word's pitch accent", (
-             ("One word only", "From the dictionary Surasura reads with. A phrase or a name is left empty.",
-              "分かり合う → 4   ·   あくまでも → (left empty)"),
+             ("A phrase: its first word's", "From the dictionary Surasura reads with. A name is left empty.",
+              "分かり合う → 4   ·   距離を置く → 距離's 1"),
              ("On the card", "The word's colour shows its accent.", "虐め → 0 (flat, blue)")))),
 )
 FILL_KEYS = tuple(fill.key for fill in FILLS)
 # The fills a card Connect makes always gets, whatever Backfill's own ticks say (Kantan-PF: Connect never leaves its
 # card without furigana or pitch it could have): run in `run_named`, in any deck
 MAKING = ("furigana", "pitch")
+# What a plan's row says when it writes (`plan`): "colour" adds to a filled field, "replace" writes over one
+WRITES = ("fill", "replace", "colour")
+# アクセント's choice: "word" (the card's own word, its fields) or "sentence" (every word of its sentence, in colour)
+SENTENCE_PITCH = "junban_sentence_pitch"
 
 # 例文: how many sentences a card gets; how many words besides the card's own may be ones the learner
 # doesn't know (0: the user's "all known words, i+1 where the unknown word is the expression", 2026-09-24);
@@ -167,6 +175,17 @@ def _fills(settings):
     if not isinstance(chosen, (list, tuple)):
         return list(FILL_KEYS)
     return [key for key in FILL_KEYS if key in chosen]
+
+
+def _colours(settings):
+    """Is every word of the sentence to wear its pitch colour? The choice sits under アクセント and goes with it."""
+    return (settings or {}).get(SENTENCE_PITCH) == "sentence" and "pitch" in _fills(settings)
+
+
+def _runs(settings):
+    """The fills a run goes through: those ticked, and ふりがな — its colours only (`plan`) — when they are chosen."""
+    keys = set(_fills(settings)) | ({"furigana"} if _colours(settings) else set())
+    return [fill for fill in FILLS if fill.key in keys]
 
 
 def _field_map(settings):
@@ -235,6 +254,7 @@ def _query(deck, cards):
 class Session:
     """The databases, one fugashi tagger and the known-words test — loaded once, used by a preview
     and by the fill that follows it — and the 例文 found so far. `close()` releases the databases."""
+    _copy = None                        # the learner's own Kanjium copy, read once: when a sentence is first coloured
 
     def __init__(self, settings):
         self.language = reposition._language(settings)
@@ -348,6 +368,11 @@ class Session:
             return tuple(token[:2]) if token else word
         listed = self._list_key(word, sentence)
         if listed is not None:
+            run = self._lemmas(word or "") if self.language == "ja" and self._words is not None else ()
+            if len(run) > 1 and listed[0] == "".join(run):
+                # CARDS-1213: a set phrase's row is its lemmas joined (必要と為る, ヒツヨウトスル), a key no token of the
+                # store has (119 phrase cards got no 例文): the phrase is found as its run of lemmas, as by name
+                return word
             return listed
         tokens = self.tokenize(word or "") if self.tokenize else []
         bare = match.affixes_off(tokens, kana=bool(patterns._KANA_WORD.fullmatch(word or "")))   # お部屋: 部屋
@@ -422,8 +447,24 @@ class Session:
             return readings.sentence_furigana(sentence, tagger), None
         if fill.key == "pitch" and tagger is not None:
             from modules.junban import readings
-            return readings.pitch(note["word"], note.get("reading"), tagger)
+            return readings.pitch(note["word"], note.get("reading"), tagger, phrases=True)
         return "", "not available"
+
+    def coloured(self, value, categories, position, reading):
+        """`value` (the card's furigana, made or there already) with each word of known accent in its pitch colour, or
+        `value` itself (`sentence_pitch.colour`); the bold word as the card's own fields say it."""
+        tagger = getattr(self._words, "tagger", None) if self.language == "ja" else None
+        if tagger is None:
+            return value
+        from modules.junban import sentence_pitch
+        if self._copy is None:
+            from app import own_dicts
+            try:
+                self._copy = own_dicts.kanjium()
+            except Exception:               # no copy, or none that can be read: the shipped data alone
+                self._copy = {}
+        return sentence_pitch.colour(value, tagger, self._copy,
+                                     sentence_pitch.own_accent(categories, position, reading))
 
     def _sentence(self, note, field):
         """The easiest SENTENCES_PER_CARD sentences, one per line: none the card's own or like it, no
@@ -464,15 +505,23 @@ def list_index(path):
     Orth, Word, Forms, the kana fold, the one-character rule), each row's `(Word, Reading)` by rank, the key
     the token store holds that word under — what 例文 looks a card up by first — and each row's Orth, the
     spelling a card written so is that row's own by (`match.another_word`). `({}, [], [])` for a missing or
-    unreadable list — a card is then read on its own, as before."""
-    index = match.build_index(path, language="ja")
-    if not index.rank_of:
-        return {}, [], []
+    unreadable list — a card is then read on its own, as before.
+
+    ONE read gives both (CARDS-1213): the ranks and the rows from two opens of the file shifted every row when a list
+    was written in between — a Generate, or the redraw from the plan after every plain move — and a card took
+    another row's word (24 of a learner's phrase cards got another word's 例文)."""
+    words = []
+
+    def rows(handle):
+        for row in list_reader(handle):
+            words.append((str(row.get("Word") or "").strip(), str(row.get("Reading") or "").strip()))
+            yield row
     try:
         with open(path, "r", encoding="utf-8-sig", newline="") as handle:
-            words = [(str(row.get("Word") or "").strip(), str(row.get("Reading") or "").strip())
-                     for row in list_reader(handle)]
+            index = match.build_index(rows=rows(handle), language="ja")
     except (OSError, UnicodeError, csv.Error):
+        return {}, [], []
+    if not index.rank_of:
         return {}, [], []
     return index.rank_of, words, index.orths
 
@@ -569,7 +618,7 @@ def gather(url, settings):
     language than the session's is counted and never planned: its notes are read only to learn its
     language (`note_language`), and dropped (Patterns_Chinese_Spec.md S3). Raises `AnkiError`."""
     deck, cards = _deck(settings), _cards(settings)
-    saved, fills = _field_map(settings), [f for f in FILLS if f.key in _fills(settings)]
+    saved, fills = _field_map(settings), _runs(settings)
     languages = _note_languages(settings)
     names = [str(name) for name in anki_connect.invoke("modelNames", url) or []]
     replies = anki_connect.multi([{"action": "modelFieldNames", "params": {"modelName": name}}
@@ -660,16 +709,15 @@ def plan(scope, session, settings, auto=False, status=None):
 
     `edits` is `{note_id: {field: {"before", "after"}}}` — the snapshot's own shape; `rows` is one
     `(note_id, word, field, action, value, fill key)` per note and fill for the preview, `action`
-    "fill", "replace" or why not; `counts` tallies the actions, `by_fill` per fill.
+    "fill", "replace", "colour" (`WRITES`) or why not; `counts` tallies the actions, `by_fill` per fill.
 
     `auto` is the automatic run: new cards only and empty fields only, whatever `settings` say — the
     planner re-checks both itself, so a caller cannot widen them by mistake. `status` hears what a
     slow step is doing (the 例文 pass over the library)."""
     cards, replace = _cards(settings), _replace(settings) and not auto
-    fills = [f for f in FILLS if f.key in _fills(settings)]
+    fills, ticked = _runs(settings), _fills(settings)
     models = scope.get("models") or {}
-    edits, rows, counts = {}, [], Counter()
-    by_fill = {fill.key: Counter() for fill in fills}
+    edits, rows = {}, []
     decided = []                        # (note, fill, field, action) — no action yet: its value decides
     for note in scope.get("notes") or []:
         model = models.get(note["model"]) or {}
@@ -694,6 +742,8 @@ def plan(scope, session, settings, auto=False, status=None):
                 action = "known"
             elif (note["fields"].get(field) or "").strip() and (not replace or fill.key in MAKING):
                 action = "filled"           # ふりがな / アクセント never overwrite (AJT's colour, Anki Miner's pitch)
+            elif fill.key not in ticked:
+                action = "not chosen"           # ふりがな here for its colours only: an empty field stays empty
             decided.append((note, fill, field, action))
     for fill in fills:
         # What a fill needs is loaded once, for exactly the notes that will ask for it.
@@ -711,16 +761,84 @@ def plan(scope, session, settings, auto=False, status=None):
             else:
                 action = "replace" if before.strip() else "fill"
                 edits.setdefault(note["id"], {})[field] = {"before": before, "after": value}
-        counts[action] += 1
-        by_fill[fill.key][action] += 1
+                if fill.key == "pitch":
+                    _phrase_category(session, note, edits[note["id"]])
         rows.append((note["id"], note["word"], field or "", action, value, fill.key))
+    if _colours(settings):
+        _colour(session, scope, edits, rows)
+        if "furigana" not in ticked:
+            rows = [row for row in rows if row[5] != "furigana" or row[3] == "colour"]
+    counts, by_fill = Counter(), {fill.key: Counter() for fill in fills if fill.key in ticked}
+    for row in rows:
+        counts[row[3]] += 1
+        by_fill.setdefault(row[5], Counter())[row[3]] += 1
     return {"edits": edits, "rows": rows, "counts": dict(counts),
             "by_fill": {key: dict(tally) for key, tally in by_fill.items()}}
 
 
+def _colour(session, scope, edits, rows):
+    """Every word's pitch colour, once the other fills are decided (the card's own word wears the pitch this very run
+    gives it): into the furigana a "fill" row is about to write — readings and colours, one write — and into a field
+    that is "filled" already, which only gains spans: its row says "colour". `edits` and `rows` changed in place."""
+    from modules.junban import readings
+    models, notes = scope.get("models") or {}, {note["id"]: note for note in scope.get("notes") or []}
+    for at, (note_id, word, field, action, value, key) in enumerate(rows):
+        if key != "furigana" or action not in ("fill", "filled"):
+            continue
+        note, changes = notes[note_id], edits.get(note_id) or {}
+        if action == "filled" and field in changes:
+            continue                            # another fill, mapped to the same field, writes it
+        fields = dict(note["fields"], **{name: change["after"] for name, change in changes.items()})
+        names = {name.lower(): name for name in fields}
+        categories = next((fields[names[name.lower()]] for name in ROMAJI_CATEGORIES if name.lower() in names), "")
+        position = fields.get(((models.get(note["model"]) or {}).get("mapped") or {}).get("pitch") or "") or ""
+        before = note["fields"].get(field) or ""
+        now = value if action == "fill" else before
+        reading = note.get("reading") or ("" if readings._KANJI.search(note["word"] or "") else note["word"])
+        new = session.coloured(now, categories, position, reading)
+        if new == now:
+            continue
+        edits.setdefault(note_id, {})[field] = {"before": before, "after": new}
+        rows[at] = (note_id, word, field, "fill" if action == "fill" else "colour", new, key)
+
+
+def _adds_only(edits, rows):
+    """-> (`edits`, how many left out): the last look before anything is written. A change `rows` calls "colour" goes
+    into a field that holds something: it is written only when taking its spans out gives that value back, whole."""
+    from modules.junban import sentence_pitch
+    colours = {(int(row[0]), row[2]) for row in rows or () if row[3] == "colour"}
+    kept, left = {}, 0
+    for note_id, changes in edits.items():
+        for field, change in changes.items():
+            if (int(note_id), field) in colours and not sentence_pitch.adds_only(change["before"], change["after"]):
+                left += 1
+            else:
+                kept.setdefault(note_id, {})[field] = change
+    return kept, left
+
+
+def _phrase_category(session, note, changes):
+    """A phrase's pitch (CARDS-1213: its first content word's) comes with that word's own pattern in an EMPTY
+    PitchCategories: the card reads the field first, and the position alone, counted against the whole phrase's
+    morae, would colour 話が弾む's 話 (はなし, odaka) as nakadaka. One word: nothing — the card counts it right."""
+    tagger = getattr(session._words, "tagger", None)
+    names = {name.lower(): name for name in note["fields"]}
+    field = next((names[name.lower()] for name in ROMAJI_CATEGORIES if name.lower() in names), None)
+    if tagger is None or field is None or (note["fields"].get(field) or "").strip():
+        return
+    from modules.junban import readings
+    category = readings.phrase_category(note["word"], note.get("reading"), tagger)
+    if category:
+        changes[field] = {"before": note["fields"].get(field) or "", "after": category}
+
+
+# A pitch's pattern field (Lapis; Senren's lowercase): the card reads its romaji name
+ROMAJI_CATEGORIES = ("PitchCategories", "pitchCategories")
+
+
 # What the window calls each outcome — short, in the user's words. The lookup's own reasons come
 # first ("too rare (7 < 12)" is shown as "too rare"), then the planner's.
-REASONS = {"fill": "fill", "replace": "replace", "phrase": "phrases", "not found": "not found",
+REASONS = {"fill": "fill", "replace": "replace", "colour": "colours added", "phrase": "phrases", "not found": "not found",
            "too rare": "too rare", "no pattern clears the floors": "nothing to show",
            "no word": "no word", "no database built": "no data yet", "not available": "not available",
            "no field": "no field", "language": "other language", "language not set": "Language?",
@@ -734,6 +852,7 @@ REASONS = {"fill": "fill", "replace": "replace", "phrase": "phrases", "not found
 
 # What each label means, in a few plain words — behind the window's ⓘ.
 REASON_HELP = {"replace": "Replace is ticked, so what's there is overwritten.",
+               "colours added": "Each word in its pitch colour. The text and readings stay.",
                "phrases": "More than one word.", "not found": "Not in the texts Surasura read.",
                "too rare": "Seen too few times to say.", "nothing to show": "Seen, but nothing stands out.",
                "no word": "No word found on the card.", "no data yet": "Nothing built to fill from yet.",
@@ -763,7 +882,7 @@ def skipped(counts):
     """-> `[(label, n)]`, the most first: why the rest are left alone."""
     tally = Counter()
     for action, n in (counts or {}).items():
-        if action not in ("fill", "replace"):
+        if action not in WRITES:
             tally[reason(action)] += n
     return tally.most_common()
 
@@ -834,13 +953,16 @@ def _run(settings, session, planned=None, progress=None, auto=False):
     skipped = 0
     try:
         if planned is None:
-            edits = plan(gather(url, settings), session, settings, auto=auto)["edits"]
+            planned = plan(gather(url, settings), session, settings, auto=auto)
+            edits = planned["edits"]
         else:
             edits, skipped = _still_as_previewed(url, planned.get("edits") or {})
     except AnkiError as e:
         # `anki_busy`: Anki busy with a collection operation (its sync, #370) — the automatic fill is quietly not now
         return _report(False, "Nothing was filled.", problems=[str(e)],
                        **({"anki_busy": True} if anki_connect.is_busy(e) else {}))
+    edits, left = _adds_only(edits, planned.get("rows"))
+    skipped += left
     if not edits:
         return _report(True, "Nothing to fill.", skipped=skipped)
 
@@ -1129,6 +1251,8 @@ def _run_named(settings, session, note_ids, source, dry_run, run_id, rewritten=(
             return _named_report(False, "Nothing was filled.", unfinished=unfinished,
                                  problems=["The last fill did not finish. Press Restore first, then fill again."])
     settings = dict(settings, junban_backfill_cards="new", junban_backfill_replace=False)
+    if not _colours(settings):              # asked of the ticks as they are: アクセント runs below whatever they say
+        settings[SENTENCE_PITCH] = "word"
     # Kantan-PF: the card's furigana and pitch whatever the ticks say, and in any deck (MAKING)
     making = dict(settings, junban_backfill_fills=list(MAKING))
     ticked = _fills(settings)
@@ -1167,7 +1291,7 @@ def _run_named(settings, session, note_ids, source, dry_run, run_id, rewritten=(
             edits.setdefault(note_id, {}).update(changes)
         for row in planned["rows"]:
             # an always-fill you didn't tick says nothing of what it skipped (a note type without the field)
-            if row[3] not in ("fill", "replace") and (row[5] in ticked or row[5] not in MAKING):
+            if row[3] not in WRITES and (row[5] in ticked or row[5] not in MAKING):
                 skipped[reason(row[3])] += 1
     except AnkiError as e:
         return _named_report(False, "Nothing was filled.", problems=[str(e)],
@@ -1182,6 +1306,8 @@ def _run_named(settings, session, note_ids, source, dry_run, run_id, rewritten=(
     except AnkiError as e:
         return _named_report(False, "Nothing was filled.", problems=[str(e)],
                              **({"anki_busy": True} if anki_connect.is_busy(e) else {}))
+    edits, left = _adds_only(edits, planned["rows"])
+    changed += left
     if changed:                 # counted in notes, as every other reason here (`changed` counts fields)
         skipped["changed since"] += sum(1 for note_id, changes in planned_edits.items()
                                         if len(edits.get(int(note_id)) or {}) < len(changes))

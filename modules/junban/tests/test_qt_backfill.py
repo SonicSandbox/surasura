@@ -151,7 +151,7 @@ def test_every_control_is_wired_tipped_and_named_in_all_three_windows(main):
 def test_opening_the_window_writes_no_setting(main):
     before = main.services.settings.pending()
     win = _open(main)
-    QTest.qWait(50)
+    QTest.qWait(50)                                  # window: no setting written
     assert main.services.settings.pending() == before and win.choices.fills == ("patterns",)
 
 
@@ -288,7 +288,7 @@ def test_cancel_on_the_fill_question_writes_nothing(main):
     with _patched(fake):
         win.btn_fill.click()
         QTest.keyClick(_card(win), Qt.Key.Key_Escape)
-        QTest.qWait(100)
+        QTest.qWait(100)                             # window: nothing written
     assert fake.note_writes == [] and not win.working and win.btn_fill.isEnabled()
 
 
@@ -304,7 +304,7 @@ def test_a_yes_fills_only_the_preview_it_was_asked_about(main):
         other = dict(win.preview, edits={FIRST_NOTE + 2: {"Patterns": {"before": "", "after": FIELD["探検"]}}})
         win.preview = other                                          # a newer preview of the same choices
         card.yes.click()
-        QTest.qWait(200)
+        QTest.qWait(200)                             # window: the refused yes writes nothing
     assert fake.note_writes == [] and win.job is None and not win.working
 
 
@@ -344,7 +344,7 @@ def test_a_fill_waits_for_junbans_reorder_in_this_window_and_closing_meanwhile_w
         assert job is not None and job.state == jobs.WAITING
         win.close()
         reorder.finish()
-        QTest.qWait(300)
+        QTest.qWait(300)                             # window: the cancelled job never runs
     assert fake.note_writes == [] and job.state == jobs.DONE and job.cancelled
     assert runs == []                         # cancelled while it waited here: never started at all (mutant Q4)
 
@@ -374,7 +374,7 @@ def test_a_fill_that_ends_after_the_window_closed_lets_its_databases_go(main):
         job = win.job
         assert writing.wait(5)
         win.close()
-        QTest.qWait(100)
+        QTest.qWait(100)                             # window: the write still holds the session
         assert closed == []                                          # the write still holds it
         gate.set()
         assert wait_until(lambda: job.state == jobs.DONE and closed)
@@ -426,7 +426,7 @@ def test_restore_asks_with_cancel_the_default_and_enter_or_esc_put_nothing_back(
         assert card.default is card.no                              # 🧭 IK-10c: Enter = No
         with _patched(fake):
             QTest.keyClick(card, key)
-            QTest.qWait(150)
+            QTest.qWait(150)                         # window: Enter and Esc restore nothing
         assert fake.notes[FIRST_NOTE]["fields"]["Patterns"]["value"] == FIELD["探検"]
     win.btn_restore.click()
     with _patched(fake):
@@ -447,7 +447,7 @@ def test_a_restore_answered_after_a_language_switch_puts_nothing_back(main):
     assert wait_until(lambda: win.language == "zh")
     with _patched(fake), mock.patch.object(backfill, "restore", side_effect=AssertionError("restored")) as restore:
         card.yes.click()
-        QTest.qWait(200)
+        QTest.qWait(200)                             # window: a restore would run on a worker by now
     assert not restore.called and S.BF_LOOK_AGAIN in win.status.text()
     assert fake.notes[FIRST_NOTE]["fields"]["Patterns"]["value"] == FIELD["探検"]
 
@@ -459,7 +459,7 @@ def test_fill_and_restore_called_while_busy_or_without_a_preview_do_nothing(main
     win.on_fill()                                                    # no preview: nothing asked, nothing raised
     win.working = True
     win.on_restore()                                                 # a job runs: no plan read, no question
-    QTest.qWait(150)
+    QTest.qWait(150)                                 # window: no question, no line
     assert not _open_cards(win) and S.BF_NOTHING_FILLED not in win.status.text()
     win.working = False
 
@@ -706,7 +706,7 @@ def test_a_language_switch_during_a_fill_waits_for_it(main):
         win.btn_fill.click()
         _card(win).yes.click()
         main.services.settings.set({"target_language": "zh"})
-        QTest.qWait(400)
+        QTest.qWait(400)                             # window: the switch may not cut the fill
         assert win.language == "ja"                                  # never cut
         gate.set()
         assert wait_until(lambda: win.language == "zh" and not win.working)
@@ -804,7 +804,7 @@ def test_a_build_that_ends_while_fill_asks_waits_for_the_answer_and_the_yes_stil
         ask = _card(win)
         state["bg"] = None
         win._watch_build()                                           # the build ends while the question is open
-        QTest.qWait(200)
+        QTest.qWait(200)                             # window: no promote while the question stands
         assert promoted == [] and not win.working                    # held while the question stands
         with _patched(fake):
             ask.yes.click()
@@ -840,7 +840,7 @@ def test_a_fill_yes_the_window_can_no_longer_honour_says_look_again(main):
     assert wait_until(lambda: win.language == "zh")
     with _patched(fake):
         ask.yes.click()
-        QTest.qWait(100)
+        QTest.qWait(100)                             # window: the refused yes writes nothing
     assert win.job is None and S.BF_LOOK_AGAIN in win.status.text()
     assert fake.notes[FIRST_NOTE]["fields"]["Patterns"]["value"] == ""
 
@@ -926,7 +926,7 @@ def test_closing_while_a_queued_fill_waits_starts_nothing_on_the_closed_window(m
         win.preview_wanted = True                                    # a choice made while the fill waited
         with mock.patch.object(backfill, "preview", lambda *a, **k: previews.append(1) or real(*a, **k)):
             win.close()
-            QTest.qWait(300)
+            QTest.qWait(300)                         # window: no preview after the close
         reorder.finish()
     assert previews == [] and fake.note_writes == []
     assert closes and not any(closes)                                # never on the window's thread
@@ -992,7 +992,7 @@ def test_a_fill_yes_after_a_fields_edit_under_the_question_says_look_again(main)
     box.activated.emit(box.count() - 1)                              # "Language?": the preview goes
     with _patched(fake):
         ask.yes.click()
-        QTest.qWait(100)
+        QTest.qWait(100)                             # window: the refused yes writes nothing
     assert win.job is None and S.BF_PREVIEW_CHANGED in win.status.text()
     assert fake.notes[FIRST_NOTE]["fields"]["Patterns"]["value"] == ""
 
@@ -1107,7 +1107,7 @@ def test_under_an_open_question_no_install_preview_or_second_question_starts(mai
         win.preview_wanted = True
         win._readiness_read(win.ready)
         win.on_fill()
-        QTest.qWait(100)
+        QTest.qWait(100)                             # window: nothing fetched, no second question
     assert got == [] and not win.working and _open_cards(win) == [ask]
     assert win.preview_key is not None and win.btn_fill.isEnabled() is False   # the preview asked about still stands
     ask.no.click()

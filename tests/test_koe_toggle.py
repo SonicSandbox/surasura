@@ -58,28 +58,18 @@ class TestReportEmbedsNothingWithoutTheModule(unittest.TestCase):
             self.assertIsNone(koe_config)
             self.assertEqual(json.dumps(koe_config), "null")
 
-    def test_template_treats_a_null_endpoint_as_speech_off(self):
-        """The YouTube preview's page (web_app.html; Zen's page retired, J-RETIRE) must read `globalKoe = null` as
-        'no speech', so a page rendered without the module keeps the badge's original copy-path behaviour."""
-        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        for name in ("web_app.html",):
-            with open(os.path.join(root, "templates", name), "r", encoding="utf-8") as f:
-                markup = f.read()
-            self.assertIn("globalKoe", markup, f"{name} must read the injected endpoint")
-            self.assertIn("function koeEnabled()", markup)
-            # koeEnabled() gates every speech path; it must require BOTH the object and a token.
-            self.assertIn("return !!(KOE && KOE.token);", markup)
-
     def test_templates_never_contain_an_api_key_or_a_google_endpoint(self):
         """The page talks only to 127.0.0.1. If a report ever called Google directly it would have
         to carry the credential, which is the whole reason the local helper exists."""
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        for name in ("web_app.html",):
-            with open(os.path.join(root, "templates", name), "r", encoding="utf-8") as f:
+        folder = os.path.join(root, "templates", "journey")       # the journey page: every file it is made of
+        for name in sorted(os.listdir(folder)):
+            with open(os.path.join(folder, name), "r", encoding="utf-8") as f:
                 markup = f.read()
             self.assertNotIn("generativelanguage.googleapis.com", markup)
             self.assertNotIn("x-goog-api-key", markup)
-            self.assertIn("127.0.0.1", markup)
+        with open(os.path.join(folder, "page.html"), "r", encoding="utf-8") as f:
+            self.assertIn("connect-src http://127.0.0.1:*", f.read())
 
 
 # The old page's signature part for Speech retired with the old journey page (J-RETIRE): the journey page has no

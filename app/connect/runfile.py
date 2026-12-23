@@ -62,10 +62,11 @@ CONFIG_KEYS = frozenset((
     "max_frequency_rank", "use_blacklist", "use_whitelist", "max_sentence_duration_seconds", "max_sentence_chars",
     "exclude_hiragana_only_words", "exclude_katakana_only_words", "deduplicate_sentences", "use_i_plus_one_filter",
     "bold_target_in_sentence"))
-RUN_KEYS = frozenset(("schema", "run_dir", "profile", "language", "config", "episodes", "dry_run"))
+RUN_KEYS = frozenset(("schema", "run_dir", "profile", "language", "config", "episodes", "dry_run", "sentence_only"))
 SENTENCE_KEYS = ("deduplicate_sentences", "use_i_plus_one_filter")
 
 # The names in Anki Miner's `features` (API.md "version") the run file acts on
+SENTENCE_RENDER = "sentence-render"             # render only the sentence side of a swap
 SENTENCE_RULES_OFF = "sentence-rules-off"       # Z-4: the two sentence keys are no longer needed
 BOLD_TARGET = "bold-target"                     # Z-5: `bold_target_in_sentence` in config
 WORD_FROM_LINE = "word-from-line"               # Z-2: a named word made from its line; `surface`, `reading`
@@ -137,7 +138,9 @@ def config(mapping, app, features=(), sentence_keys=None, word_audio=True, worke
     `power.clip_cuts`): how many clips Anki Miner cuts at once in this run (`max_parallel_workers`; None: the
     profile's own). `quiet` (BOOK-CARD): the run cuts no sound (a book or a text): under the profile's audio card it
     makes the sentence card (`card_type`; "" for a note type with none: `fields.Mapping.quiet_mark`), this run only —
-    every other card type, and a run with sound, sends none (the profile's own)."""
+    every other card type, and a run with sound, sends none (the profile's own). CARD-BUILD: a profile with no card
+    type sends the audio card (`mapping.card_type`, `fields.DEFAULT_CARD`: set only once the note type holds its mark),
+    this run only — the profile is never written."""
     out = dict(FILTERS_OFF)
     out.update(anki_deck_name=mapping.deck, anki_note_type=mapping.note_type, anki_fields=dict(mapping.fields))
     if not word_audio:
@@ -148,6 +151,9 @@ def config(mapping, app, features=(), sentence_keys=None, word_audio=True, worke
         out["bold_target_in_sentence"] = True
     if workers is not None:
         out["max_parallel_workers"] = int(workers)
+    own = getattr(mapping, "card_type", None)          # CARD-BUILD: Surasura's default where the profile holds none
+    if own:
+        out["card_type"] = own
     mark = getattr(mapping, "quiet_mark", None)
     if quiet and mark is not None:
         from app.connect.fields import SENTENCE_CARD
@@ -228,12 +234,13 @@ def word_requests(words, features=(), book=False, app=None):
     seconds and its expansion, always sent (IS:260). Where Anki Miner makes a word from its line (Z-2), the entry also
     carries the word as this line writes it (`surface`, when it differs: 借り for 借りる, a set phrase's own words), and,
     for a word Anki Miner may not find by itself (pick's `predicted_class`: a set phrase, a word only Surasura joins, a
-    kana-only word, a name, grammar), the reading its card front is said with here (`front_reading`: hiragana, as Anki
+    kana-only word, a name, grammar, a word read as the dictionary reads it: かじ), the reading its card front is said with here (`front_reading`: hiragana, as Anki
     Miner writes readings), so a word made from its line is Surasura's word. 3.7 puts an entry's reading on a word it
     finds itself too, over its own reading and the fixes it makes to UniDic's (仏 ほとけ, not ふつ): so a word it is
     expected to find goes without one.
 
-    `book` (Z-9, a book or a text): each entry names its sentence (`line_text`, as `cues.reading` writes it) and,
+    `book` (Z-9, a book or a text): each entry names its sentence (`line_text`, as Anki Miner's own unit writes it —
+    pick's `named`, the only way it cuts the card to it —, else as `cues.reading` does) and,
     only when the pick knows it, the unit Anki Miner numbers it by (`unit_index`, from Z-19's unit list: never
     guessed) — no time and no expansion (Zero's smaller version takes `line_text` alone).
 
@@ -243,7 +250,7 @@ def word_requests(words, features=(), book=False, app=None):
     for word in words:
         for name in entries(word, features):
             if book:
-                entry = {"word": name, "line_text": word["line_text"]}
+                entry = {"word": name, "line_text": word.get("named") or word["line_text"]}    # (CARD-SENT)
                 if isinstance(word.get("unit_index"), int) and not isinstance(word["unit_index"], bool):
                     entry["unit_index"] = word["unit_index"]
             else:
@@ -408,6 +415,144 @@ def named_by_text(subtitle, words, features=(), language=None):
     return out
 
 
+
+# CONNECT-28 s3: Anki Miner parses and filters every line of each episode it is handed before it looks for the named
+# words (3.13 `orchestration/episode_processor.py` phases 1-2): ~0.9 s an episode, ~9 s of a Best call's 10 other
+# episodes for their 1-14 words. Their copy keeps the lines near a named one only.
+NEAR_S = 30.0       # Anki Miner's longest merged sentence (3.13 `services/cue_merge.py` MAX_MERGED_SECONDS)
+NEAR_ROWS = 2       # events kept past a named line's expansion on each side, in the file's order
+_SRT_TIMING = re.compile(r"(\d+):(\d{1,2}):(\d{1,2})[,.](\d{1,3})\s*-->\s*(\d+):(\d{1,2}):(\d{1,2})[,.](\d{1,3})")
+_MARKUP = re.compile(r"\{[^}]*\}|\\[nNh]|</?[A-Za-z][^<>]*>")
+_ASS_TIME = re.compile(r"^\s*(\d+):(\d{1,2}):(\d{1,2})(?:[.,](\d{1,3}))?\s*$")
+_OKURIGANA = re.compile(r"[\u3041-\u309f]+$")     # a word's trailing hiragana: 食べる's べる, 美しい's しい
+
+
+def _clock(h, m, s, frac):
+    return int(h) * 3600 + int(m) * 60 + int(s) + (int(frac.ljust(3, "0")) / 1000.0 if frac else 0.0)
+
+
+def _units(lines, srt):
+    """Each cue of a subtitle's `lines` (split at "\n", each as the file writes it) -> [(first line, last line + 1,
+    start s, end s, its Text as written)], in the file's order: an .srt's blocks (a block from its number row, if any,
+    to the next block's), an .ass / .ssa's Dialogue and Comment events (Text None for a Comment). Everything else
+    (the header, the styles, a blank row before the first block) belongs to no cue."""
+    out = []
+    if srt:
+        at = [i for i, line in enumerate(lines) if _SRT_TIMING.search(line)]
+        starts = [i - 1 if i and lines[i - 1].strip().isdigit() else i for i in at]
+        for n, (i, first) in enumerate(zip(at, starts)):
+            m = _SRT_TIMING.search(lines[i])
+            out.append((first, starts[n + 1] if n + 1 < len(at) else len(lines), _clock(*m.groups()[:4]),
+                        _clock(*m.groups()[4:]), "\n".join(lines[i + 1:starts[n + 1] if n + 1 < len(at) else None])))
+        return out
+    events, fields = False, None
+    for i, line in enumerate(lines):
+        bare = line.strip()
+        if bare.startswith("[") and bare.endswith("]"):
+            events = bare == "[Events]"
+        elif events and bare.startswith("Format:"):
+            fields = [f.strip() for f in bare[7:].split(",")]
+        elif events and fields and bare.startswith(("Dialogue:", "Comment:")):
+            if not {"Start", "End", "Text"} <= set(fields):
+                raise ValueError("an [Events] Format without Start, End and Text")
+            parts = bare.split(":", 1)[1].split(",", len(fields) - 1)
+            if len(parts) < len(fields):
+                raise ValueError(f"an event that can't be read: {bare[:60]!r}")
+            a, b = (_ASS_TIME.match(parts[fields.index(k)]) for k in ("Start", "End"))
+            if a is None or b is None:
+                raise ValueError(f"an event that can't be read: {bare[:60]!r}")
+            text = parts[fields.index("Text")] if bare.startswith("Dialogue:") else None
+            out.append((i, i + 1, _clock(*a.groups()), _clock(*b.groups()), text))
+    return out
+
+
+def near_lines(subtitle, words, folder, tight=False):
+    """CONNECT-28 s3: the subtitle a Best sentence's other episode (`anki_miner.mine_batch`'s `more`) is sent -> its
+    path: a copy in `folder` (its own name, its own bytes: encoding, BOM, line ends) holding only the cues near a line
+    `words` (that episode's run file entries, named by `episode`) name — every cue within NEAR_S of it (any merge
+    Anki Miner can make of it, ties at one start included) and NEAR_ROWS past its `line_expansion` in the file's
+    order — and the first cue writing a word (its `surface` or `word`): Anki Miner makes an episode's cards in the
+    order their words first appear in the file it is handed (3.13 `strict_card_order`, on by default), so the new
+    cards' order and their media files' names stay the same. Each kept cue as the file writes it, every other line
+    (header, styles) kept. Anki Miner then reads the same lines at the same times for every named word, so it names,
+    merges and cuts the same: the same cards. Named
+    on the whole file first (`named_by_text`), so a `line_text` names the first event holding it there too. `subtitle`
+    itself (sent whole, as before: slower, never another card) when anything is unsure: an entry naming no line by its
+    `line_start` or `line_text` (Anki Miner then chooses among the whole episode's lines), a `line_text` no event
+    writes, a file that isn't an .ass / .ssa / .srt in UTF-8, one that can't be read or written, or nothing to leave
+    out.
+
+    `tight` (KOTOBA-33, a word handed its line apart: `pick.first_spelling`): only each named line, the lines its
+    `line_expansion` adds and the cues its time overlaps (a tie at one start) — no line before or after them, nor the
+    first one writing the word: Anki Miner then meets no other spelling of the word before its own."""
+    srt = str(subtitle).lower().endswith(".srt")
+    if not (srt or str(subtitle).lower().endswith((".ass", ".ssa"))) or not words:
+        return subtitle
+    try:
+        with open(subtitle, "rb") as f:
+            data = f.read()
+        bom = data.startswith(b"\xef\xbb\xbf")
+        lines = data[3 if bom else 0:].decode("utf-8").split("\n")
+        units = _units(lines, srt)
+    except (OSError, UnicodeError, ValueError):
+        return subtitle
+    cues = [u for u in units if u[4] is not None]
+    if not cues:
+        return subtitle
+    # (each cue's text without its markup, as Anki Miner reads it; a sung line too — a Generate's reader drops those)
+    shown = [_fold(_MARKUP.sub("", c[4].replace("\r", ""))) for c in cues]
+    keep, rows = set(), 0 if tight else NEAR_ROWS
+    try:
+        for w in words:
+            forms = [f for f in (_fold(w.get("surface")), _fold(w.get("word"))) if f]
+            first = None if tight else next((i for i, text in enumerate(shown) if any(f in text for f in forms)), None)
+            if first is not None:
+                keep.add(first)
+            # Anki Miner orders by the first line its tokenizer reads the word on, inflected too (`mined_form`: 食べた
+            # for 食べる): a word led by a kanji keeps every line writing its stem (the word without its trailing
+            # hiragana, in every form it inflects to) up to its first exact form
+            stem = "" if tight else _OKURIGANA.sub("", _fold(w.get("word")) or "")
+            if stem and stem != _fold(w.get("word")):
+                keep.update(i for i, text in enumerate(shown[:len(shown) if first is None else first]) if stem in text)
+            if w.get("line_start") is not None:
+                at = float(w["line_start"])
+                named = min(range(len(cues)), key=lambda i: abs(cues[i][2] - at))  # vet: ok — one pass a word (1-14)
+            elif w.get("line_text") is not None and not srt:
+                text = w["line_text"].strip()
+                named = next((i for i, c in enumerate(cues) if c[4].strip() == text), None)  # vet: ok — one a word
+                if named is None:
+                    return subtitle
+            else:
+                return subtitle
+            before, after = (list(w.get("line_expansion") or ()) + [0, 0])[:2]
+            start, end = cues[named][2], cues[named][3]
+            keep.update(i for i, c in enumerate(cues) if ((c[2] == start or c[3] > start and c[2] < end) if tight
+                                                           else (c[3] >= start - NEAR_S and c[2] <= end + NEAR_S)))
+            keep.add(named)                 # the named line itself, whatever its length or expansion
+            keep.update(range(max(0, named - int(before) - rows), min(len(cues), named + int(after) + rows + 1)))
+    except (TypeError, ValueError, AttributeError):      # an entry this can't read: the whole file, as before
+        return subtitle
+    drop = {line for i, c in enumerate(cues) if i not in keep for line in range(c[0], c[1])}
+    drop.update(line for u in units if u[4] is None for line in range(u[0], u[1]))     # (a Comment: no line to Anki Miner)
+    if not drop:
+        return subtitle
+    dest = os.path.join(folder, os.path.basename(subtitle))
+    if os.path.abspath(dest) == os.path.abspath(subtitle):
+        return subtitle
+    tmp = f"{dest}.{os.getpid()}.tmp"
+    try:
+        os.makedirs(folder, exist_ok=True)
+        with open(tmp, "wb") as f:
+            f.write((b"\xef\xbb\xbf" if bom else b"")
+                    + "\n".join(line for i, line in enumerate(lines) if i not in drop).encode("utf-8"))
+        return replace_held(tmp, dest)
+    except (OSError, ValueError):
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return subtitle
+
 def episode(run_id, video, subtitle, words, tags="", subtitle_offset=0.0, audio=False, names=None, features=(),
             language=None):
     """One episode of a run: its video and subtitle (absolute paths), the words, the job's tags, and the subtitle's
@@ -458,8 +603,9 @@ def check(data):
     unknown = set(data) - RUN_KEYS
     if unknown:
         raise RunFileError(f"the run file has unknown keys: {sorted(unknown)}")
-    if "dry_run" in data and not isinstance(data["dry_run"], bool):
-        raise RunFileError("dry_run must be true or false")
+    for flag in ("dry_run", "sentence_only"):
+        if flag in data and not isinstance(data[flag], bool):
+            raise RunFileError(f"{flag} must be true or false")
     if "config" in data:
         if not isinstance(data["config"], dict):
             raise RunFileError("config must be an object")

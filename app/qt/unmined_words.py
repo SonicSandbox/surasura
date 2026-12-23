@@ -57,26 +57,21 @@ def words_heard(shell):
 def read(store, item_ids=None, shown=SHOWN):
     """(A pool thread's.) The words, each with `from`: the file name of the episode that made it last (its first
     `shown` only) -> the store's list."""
-    entries = store.unmined_words(item_ids)
+    entries, items = store.unmined_words(item_ids), {}
     for entry in entries[:shown]:
-        item = store.item(entry["items"][0]) or {}
+        item_id = entry["items"][0]
+        if item_id not in items:                          # (an episode's words share it: read once)
+            items[item_id] = store.item(item_id) or {}
+        item = items[item_id]
         entry["from"] = os.path.splitext(os.path.basename(str(item.get("rel_path") or "")))[0]
     return entries
 
 
-def left_out(language, item_ids, store=None):
-    """(A pool thread's.) The words of the episode Connect couldn't make a card for, each with why
-    (`ledger.left_of`): [{"word", "why"}] — never one with a card from Connect now (made since, from another
-    episode: `store`'s made words), none when Connect's records can't be read just now (never the window's whole list
-    unreadable for it)."""
-    from app.connect import ledger, library
-    try:
-        found = ledger.left_of(language, tuple(item_ids))
-        carded = library.made_words_for(store, {"kind": ledger.ASKED}) if store is not None else set()
-    except Exception as e:
-        print(f"Unmined words: Connect's record couldn't be read: {e!r}")
-        return []
-    return [w for item_id in item_ids for w in found.get(item_id) or () if w["word"] not in carded]
+def left_out(language, item_ids, store=None, read_list=None):
+    """(A pool thread's.) The words of the episode with no card from it, each with why: [{"word", "why"}]
+    (`level.left_rows`, the one rule: the journey's end card reads it too)."""
+    from app.connect import level
+    return [{"word": row["word"], "why": row["why"]} for row in level.left_rows(language, item_ids, store, read_list)]
 
 
 def from_words(entry):
@@ -275,8 +270,12 @@ class UnminedWindow(windows.SecondaryWindow):
         rest = len(entries) - len(order)
         self.more.setText(strings.UNMINED_MORE.format(n=rest) if rest > 0 else "")
         self.more.setVisible(rest > 0)
+        for layout in (column, self.body):                # (Qt lays out every ancestor at each widget shown: once, after)
+            layout.setEnabled(False)
         for line in made:
             line.show()
+        for layout in (column, self.body):
+            layout.setEnabled(True)
         if made:
             self._enable(made)
         for a, b in zip(order, order[1:]):

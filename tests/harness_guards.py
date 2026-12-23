@@ -13,6 +13,8 @@
 * a test's child process never outlives the run: one still running at the end is ended, named, and fails the run;
 * no test reaches a real Anki: a connection to the AnkiConnect port is refused for the whole run, between tests and
   from a thread that outlived its test included, and fails the test (or the run) naming it (`_guard_anki_port`);
+* every run is on the SQLite the program ships, never the older one Python carries (tests/open_guard_site/
+  shipped_sqlite.py): this process and its Python children; the run stops when it can't be, and its header says which;
 * no test opens a browser or a file viewer, in this process or a Python child it starts (tests/open_guard_site/): the
   open is refused and fails the test (or the run) naming it (`_guard_anki_port` claims them too);
 * a test's own `monkeypatch.undo()` never takes its test root away: the root is put back, and the test fails naming
@@ -43,7 +45,13 @@ import traceback
 import pytest
 
 from tests import user_bases
+from tests.open_guard_site import shipped_sqlite
 from tests.user_bases import BASE_NAMES, ROOTS_PREFIX  # noqa: F401  (the harness's own names, as before)
+
+try:                                    # (loaded by the top folder's conftest.py: a suite's package may import sqlite3)
+    _SQLITE, _SQLITE_REFUSAL = shipped_sqlite.check(), None
+except RuntimeError as _e:              # said by configure_guards, before any test
+    _SQLITE, _SQLITE_REFUSAL = None, str(_e)
 
 EVERY_SUITE = ("_guard_real_local_data", "_guard_anki_port", "pytest_collection", "pytest_runtest_protocol",
                "pytest_runtest_teardown", "pytest_runtestloop")
@@ -61,6 +69,9 @@ EVERY_SUITE = ("_guard_real_local_data", "_guard_anki_port", "pytest_collection"
 # hand outside pytest.
 ORIGINAL_BASES = {name: os.environ.get(name) for name in BASE_NAMES}     # as the run was started: None = unset
 _redirect_user_bases = user_bases.redirect
+# A run started by hand in a lane copy with the real bases is refused at configure_guards (TOOLS-1205), read here,
+# before the move below hides them.
+_REFUSAL = user_bases.lane_copy_refusal(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 def _real_local_data_folder():
@@ -73,10 +84,12 @@ def _real_local_data_folder():
 
 def _real_houseki_roots():
     """The Houseki roots a source run uses: path_utils.local_data_root() and get_persistent_user_data_path() with no
-    test root (%LOCALAPPDATA%\\Houseki\\Surasura and %APPDATA%\\Houseki\\Surasura), for the bases as they are now."""
+    test root (%LOCALAPPDATA%\\Houseki\\Surasura and %APPDATA%\\Houseki\\Surasura), for the bases as they are now. Read
+    through the bases' unchecked twins: in a lane copy started on the real bases (a with-lock.sh ticket) the app's
+    refusal would stop this read before the move (TOOLS-1205); the roots are only watched, never opened."""
     from app import path_utils
     return tuple(os.path.join(base, path_utils.VENDOR, path_utils.DATA_NAME)
-                 for base in (path_utils._local_base(), path_utils._roaming_base()))
+                 for base in (path_utils._local_base_unchecked(), path_utils._roaming_base_unchecked()))
 
 
 _TRUE_HOUSEKI_ROOTS = _real_houseki_roots()     # the user's own, before the move
@@ -727,15 +740,39 @@ _guard_qt_threads()
 # finalizers and weakref callbacks there, but frees no object's memory, a Qt object's included) until the main thread
 # frees it — its next full collection (a test's own gc.collect()), or each test's teardown: the kept finds let go,
 # then one collection on the main thread (what is garbage still is freed there; what a Qt registry handed back lives).
+# The same hold for a collection of the main thread's that starts inside a paint (FLAKE-GEM, train 148's --all): a
+# test's page left shown in a reference cycle (a stand-in page its row points back to) is garbage Qt still paints, and
+# one freed by a collection an allocation started in its own paint (the Toggle's stone) is deleted mid-paint: the
+# process died in the next draw (0xC0000005 in `paint_gem`). Kept, it goes at the next collection outside a paint.
+# Not only a paint (FLAKE-GEM s2, train 149): any Python Qt virtual Qt is inside — an event filter (the tooltips' sees
+# every event of the app), an `event()`, any `…Event` handler. One freeing the window of the event's own receiver
+# (a test's guide left shown in its shell's cycle) leaves Qt to deliver that event to freed memory once the filter
+# returns: an access violation, or 0xC0000409 when the freed memory gives a guarded call a bad target.
 _WORKER_GARBAGE = []      # what workers' collections found, kept for the main thread
 _GC_ON_WORKER = {}        # thread id -> (the debug flags before, gc.garbage's length) while its collection runs
+_VIRTUALS = frozenset(("paint", "event", "eventFilter"))     # + every `…Event` handler (paintEvent, changeEvent, …)
+
+
+def _in_a_qt_call():
+    """Whether a Python Qt virtual is on this thread's stack (the collection's caller, one frame up from the callback):
+    a paint or any `…Event` handler, an `event()`, an event filter, a delegate's or a scene item's `paint`."""
+    try:
+        f = sys._getframe(2)
+    except ValueError:                          # (a collection started from the stack's top: no virtual under it)
+        return False
+    while f is not None:
+        name = f.f_code.co_name
+        if name in _VIRTUALS or name.endswith("Event"):
+            return True
+        f = f.f_back
+    return False
 
 
 def _worker_gc(phase, info):
     try:
         me = threading.get_ident()
-        if threading.current_thread() is threading.main_thread():
-            if phase == "start" and _WORKER_GARBAGE and info.get("generation") == 2:
+        if phase == "start" and threading.current_thread() is threading.main_thread() and not _in_a_qt_call():
+            if _WORKER_GARBAGE and info.get("generation") == 2:
                 del _WORKER_GARBAGE[:]          # a full collection of the main thread's frees them, here (a test's
             return                              # gc.collect() frees what a worker found before it); a young one
             #                                     can't reach them (kept: the teardown's collection does)
@@ -954,6 +991,8 @@ _OPEN_GUARD = _load_open_guard()
 _SURASURA_CODE = _OPEN_GUARD.SURASURA_CODE      # one rule for both guards: a child running Surasura's code
 os.environ[_OPEN_GUARD.LOG] = os.path.join(os.path.dirname(os.environ["LOCALAPPDATA"]), "opened.jsonl")
 _OPEN_GUARD.install(qt=True)
+# The same folder in this process's own environment: a pool's workers start past the Popen watch, and take it from here.
+os.environ["PYTHONPATH"] = _OPEN_GUARD.child_env(None)["PYTHONPATH"]
 _OPENS_READ = [0]           # how far the log has been read
 
 
@@ -996,7 +1035,19 @@ def pytest_configure(config):
     configure_guards(config)
 
 
+class _Header:
+    """The SQLite in use, in pytest's header (a -q run prints none: run_tests.py says it for its own)."""
+    def pytest_report_header(self):
+        return _SQLITE
+
+
 def configure_guards(config):
+    if _REFUSAL:                                            # before any test: pytest prints it, exit 4
+        raise pytest.UsageError(_REFUSAL)
+    if _SQLITE_REFUSAL:
+        raise pytest.UsageError(_SQLITE_REFUSAL)
+    if not config.pluginmanager.has_plugin("surasura-header"):      # (two suites in one run: said once)
+        config.pluginmanager.register(_Header(), "surasura-header")
     config.addinivalue_line("markers", f"{ANKI_PORT_MARK}: the test may reach the AnkiConnect port (a real Anki: the "
                             "live drills only); refused, and the test failed, for every other test")
 

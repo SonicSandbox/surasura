@@ -30,7 +30,7 @@ library store, on a plain thread of its own — never the window's thread.
   (`pause_gc` / `resume_gc`: a count — off at the first pause, on again at the last — so a look and a load that cross
   never turn it on under each other).
 - **The numbers** (*% known*, *N new*) come from a provider (the plan engine from W3.1; the seed's plan here):
-  `numbers()` → (version, {item_id: (known_tokens, counted_tokens, n_new)}); a new version rebuilds the rows holding the
+  `numbers()` → (version, {item_id: (known_tokens, counted_tokens, n_new, ks)}); a new version rebuilds rows holding the
   items it changed when the provider says which (`numbers.changed(since)`, W3.1a's `moves.Numbers`: a drop moves *N new*
   on a few rows), else every row. *Mining now* comes from Connect's status (`mining()` → item ids; none until Connect's
   record exists, 04 §4.4 gap 9).
@@ -142,6 +142,23 @@ def resume_gc(frozen=False):
                 gc.enable()
 
 
+def run_paused(fn, *args):
+    """(STATS-LAG) `fn(*args)` on a worker with the collector paused, then one full collection before it is on again:
+    a read that parses files makes many objects it lets go of at its end, and each full collection they set off walked
+    them all under Python's lock (72-133 ms on two cores at 2,000 files) — or was left owing, and fell in the next
+    gesture (a level switch, a rest on a word: 26-72 ms). Here only what is left is walked, once, in the read's own
+    time. Nothing is frozen: what the window lets go of later is freed as ever. While another build holds the pause,
+    nothing is walked here (that build's objects would be too)."""
+    paused = pause_gc()
+    try:
+        return fn(*args)
+    finally:
+        if paused:
+            if _PAUSES[0] == 1:
+                gc.collect()
+            resume_gc()
+
+
 class _Kept(dict):
     """The cached rows' figures as the last session showed them faded (`moves.Kept`'s mark: the plan stood aside)."""
     kept = True
@@ -154,8 +171,9 @@ def _faded(view):
 
 
 def _cached_figures(view, numbers, rows):
-    """[item id, known, counted, n_new] for each episode of the first `rows` rows — the figures those rows were built
-    with (a row's are its episodes' summed), kept beside them for the start's live rows (`_seed_figures`)."""
+    """[item id, known, counted, n_new, ks] for each episode of the first `rows` rows (ks: COMPREHENSION-1's, or None;
+    an older Surasura reads the first four) — the figures those rows were built with (a row's are its episodes'
+    summed), kept beside them for the start's live rows (`_seed_figures`)."""
     if not numbers:
         return []
     return [[e.id, *numbers[e.id]] for r in view.rows[:rows] for e in r.episodes if e.id in numbers]
@@ -265,6 +283,8 @@ class LibraryReader:
         self._view = None
         # the reader thread's own copy of the library (touched only there)
         self._items, self._works, self._cards = {}, {}, {}
+        self._pn = {}                       # PRESTUDY-NEW: {item_id: words waiting for a look} (`Store.prestudy_counts`)
+        self._pn_failed = False             # PRESTUDY-NEW: the last count read failed: the next look reads it again
         self._pieces = {}                  # LM11b G1: the feed's pieces {id: {id, title, kind}} (a group's kind and name)
         self._book_audio = {}              # a9.1: a paired book's part -> its audiobook's 🎧 summary (`_audio_hovers`)
         self._book_audio_of = set()        # ... and the audiobook items that hold one
@@ -278,6 +298,10 @@ class LibraryReader:
         self._tiers, self._pos, self._dirty = None, {}, set()
         self._moved_in = {}                # tier -> ids that came into it, moved in it or left it since it was last sorted
         self._changed_ids = None
+        self._fin_figures = {}             # FRICTION-WINDOW L1: Finished items' last Generate figures (`finished_figures`)
+        self._fin_version = 0              # ... a new dict each time they change (the Finished rows' build key)
+        self._fin_read_at = None           # ... the numbers' version they were last read whole under
+        self._fin_asked = set()            # ... the Finished ids asked under it (with a snapshot or none)
         self._build_changed = None         # ids changed or gone since the last build (None: a full read, all looked at)
         self._build_works = None           # ... and the works (`view_rows.build`'s `changed_works`)
         self._cache_due = None             # (view, key, figures) to write as the first screen's cache, at the next
@@ -828,7 +852,7 @@ class LibraryReader:
         owed = self._view_owed                          # a4: a build held back (what comes meanwhile is still read)
         if not changed_mode and dv == self._data_version and version == self._numbers_version \
                 and self._view is not None and not self._view.busy and not cards_due and not released \
-                and not estimates_new and not owed:     # W3.2 Q1
+                and not estimates_new and not owed and not self._pn_failed:     # W3.2 Q1; PRESTUDY-NEW: a count to read again
             if again:                                   # M4.1 B1: nothing changed since the last build
                 self._publish(self._view, asked)
             self._flush_cache()
@@ -849,7 +873,10 @@ class LibraryReader:
             if gone:
                 self._tell_gone(gone)
         cards = self._card_counts(h)
+        self._read_finished(h, version)                 # FRICTION-WINDOW L1: a Finished row's % from before its finish
+        pn = self._pn_counts(h, dv != self._data_version or feed["full"] or changed_mode)
         changed = (feed["full"] or feed["items"] or feed["works"] or feed["gone"] or changed_mode
+                   or pn != self._pn                    # PRESTUDY-NEW: a Generate's draw or a step moved a count
                    or feed.get("pieces")                # LM11b G1: a group's kind or name
                    or self._options != options_before or version != self._numbers_version
                    or cards != self._cards or self._view is None or self._view.busy or self._view.cached or released
@@ -859,6 +886,7 @@ class LibraryReader:
         numbers_only = dv == self._data_version and version != self._numbers_version
         estimates_only = numbers_new and dv == self._data_version and version == self._numbers_version    # IK-2
         self._cards = cards
+        self._pn = pn
         self._data_version = dv
         self._numbers_version = version
         self._moved(h)
@@ -972,7 +1000,7 @@ class LibraryReader:
                 self.watch = None
                 return
             from app.services.automation import Worker
-            self._syncer = Worker(f"library-sync-{self.language}")
+            self._syncer = Worker(f"library-sync-{self.language}", tier=window_idle.T2)
             jobs_full, folders, slow = True, (), False
         else:
             jobs = self._lookout.jobs()
@@ -1110,6 +1138,77 @@ class LibraryReader:
             if work is not None and (old is None or old.get("work_id") != work or old.get("rel_path") != r.get("rel_path")):
                 out.add(work)
         return sorted(out)
+
+    def _pn_counts(self, h, moved):
+        """PRESTUDY-NEW: {item_id: words waiting for a look} of the pre-studied items (`Store.prestudy_counts`: one
+        read through the waiting rows' partial index, only when the store `moved` — its data version (a draw's write
+        and a step's are store writes), a full feed, a new mode); the same dict object while nothing changed. {}
+        when the store can't say (an older one). A read that fails keeps the last counts and is read again at the next look (`_pn_failed`
+        opens the look's gate), so a core never stays lit because one read failed — never a failed look."""
+        count = getattr(h, "prestudy_counts", None)
+        if count is None:
+            return {}
+        if not moved and not self._pn_failed:
+            return self._pn
+        try:
+            got = count()
+        except Exception:
+            self._pn_failed = True
+            return self._pn
+        self._pn_failed = False
+        return self._pn if got == self._pn else got
+
+    def has_cards(self, ids):
+        """(Any thread; at once.) FRICTION-WINDOW L5 (54 b): may any of `ids` have a card in Anki — one in the last read's
+        counts (the rows' own), one never counted yet (a Goal title's: True, as before L5; never a New arrival's: an
+        arrival has no cards), or one being mined now. False only when none can: the finish toast then says nothing of
+        cards."""
+        cards, asked, items = self._cards, self._cards_asked, self._items
+        for i in ids:
+            n = asked.get(i)            # (written before the new counts are: a card counted there is never missed)
+            if i in cards or n or (n is None and (items.get(i) or {}).get("tier") != "arrivals"):
+                return True
+        mining = set(self.mining())
+        return any(i in mining for i in ids)
+
+    def finished_figures(self):
+        """(Any thread; at once.) FRICTION-WINDOW L1: {item id: (known, counted)} — what the newest Generate that counted
+        each Finished item worked out (Generate never counts Finished: the figure from before its finish), the % a
+        Finished row paints where the plan holds none (`view_rows.finished_figure`, the one rule 鵜 Ukai's line reads
+        too). The dict is replaced whole, never changed in place."""
+        return self._fin_figures
+
+    def _read_finished(self, h, version):
+        """(This thread.) FRICTION-WINDOW L1: the Finished items' growth snapshots ('last', else 'done':
+        `Store.growth_of`) read whole at the first look and after a Generate (a new numbers version), else only for the
+        items that came into Finished since; one that left drops out. A Generate writes no Finished item's figures and
+        a finish writes its 'done' in the move's own write, so nothing else moves them. One read transaction, chunked
+        (500 ids a statement); a busy or older store keeps what was read (the rows then show no % for those)."""
+        grower = getattr(h, "growth_of", None)
+        if grower is None:
+            return
+        fin = {r["id"] for r in self._sorted_tiers().get("graduated", ())}
+        whole = self._fin_read_at != version or self._changed_ids is None
+        asked = set() if whole else self._fin_asked
+        ids = [i for i in fin if i not in asked]         # (one with no snapshot is asked once, not at every look)
+        old = self._fin_figures
+        gone = [i for i in old if i not in fin]
+        if not ids and not gone:
+            return                                       # S19: nothing came in or left: the same dict
+        try:
+            got = grower(ids, kinds=("last", "done")) if ids else {}
+        except Exception:
+            return                                       # (asked again at the next look)
+        new = {} if whole else {i: v for i, v in old.items() if i in fin}
+        for item, kinds in got.items():
+            snap = kinds.get("last") or kinds.get("done")
+            if snap and snap.get("counted"):
+                new[item] = (int(snap.get("known") or 0), int(snap["counted"]))
+        self._fin_asked = (asked & fin) | set(ids)
+        self._fin_read_at = version
+        if new != old:
+            self._fin_figures = new
+            self._fin_version += 1
 
     def _card_counts(self, h):
         """{item_id: cards} for the items whose rows show cards (Current, Finished). A card made for an item doesn't
@@ -1363,7 +1462,9 @@ class LibraryReader:
                                pieces=self._pieces,           # LM11b G1
                                playable=self._playable,       # row 55
                                folders=folders,               # A4B-8
-                               elsewhere=self._elsewhere)     # Michi-CK2
+                               elsewhere=self._elsewhere,     # Michi-CK2
+                               pn=self._pn,                   # PRESTUDY-NEW
+                               fin_figures=(self._fin_version, self._fin_figures))     # FRICTION-WINDOW L1
         view = view._replace(epoch=self._epoch)         # LM11b: a library rebuilt or reset lets the window's picks go
         asking, titles = self._ask_airing(view)         # 3.0.1 item 5
         view = view._replace(airing=airing_module.of_rows(view.rows, self._works, self._airing_kept.shows(),
@@ -1531,7 +1632,8 @@ class LibraryReader:
         if why is None or why() != NOT_READ:
             return False
         try:
-            table = {r[0]: (r[1], r[2], r[3]) for r in data.get("numbers") or ()}
+            table = {r[0]: (r[1], r[2], r[3], tuple(r[4]) if len(r) > 4 and isinstance(r[4], list) and len(r[4]) == 3
+                            else None) for r in data.get("numbers") or ()}
         except (TypeError, IndexError, KeyError):
             return False
         if not table:

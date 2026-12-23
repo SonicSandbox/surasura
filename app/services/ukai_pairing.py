@@ -1,13 +1,16 @@
 """Ukai's pairing (鵜 Ukai, the browser extension: TheForge `Projects/Houseki/Ukai/SPEC.md` §0 U4, §6 U-S1; the
 token's file adapted from #474's `online_receiver.token_path` / `kept_token`, by mattias).
 
-**One Allow, nothing typed** (Sonic, U4: "zero resistance"): Ukai asks, Surasura's window shows *Allow 鵜 Ukai to
-send to Surasura?* with a 4-digit code that Ukai's menu shows too (only to match at a glance), and the learner's Allow
-is the switch. Two routes on the door's extension class (`app/door.py` `Extension`, both `open`: they need no token):
+**One Allow, nothing typed or matched** (Sonic, U4: "zero resistance"; no code since contract 7, UKAI-PAIR-1):
+Ukai asks, Surasura's window shows *Allow 鵜 Ukai to send to Surasura?*, and the learner's Allow is the switch (it
+stays the only gate). Only an extension with one of Ukai's pinned ids can ask (`ukai_ids()`: `DEV_ID`, the id the
+manifest's `"key"` gives every unpacked Ukai — a public key, so any extension loaded unpacked can claim it: the card
+says so — and each store's id once Ukai is listed); any other extension is refused before a card. Two routes on the
+door's extension class (`app/door.py` `Extension`, both `open`: they need no token):
 
-- `POST /v1/pair` (an extension's Origin, `chrome-extension://<32 letters a-p>`, Chrome's id; body `{"version"}`) ->
-  `{"pair": <id>, "code": "<4 digits>", "wait_s"}` and the window's card opens (`ask(Request)`, on the door's
-  thread). One card at a time: the same extension asking again while it is open gets the same id and code; another
+- `POST /v1/pair` (a pinned Origin, `chrome-extension://<32 letters a-p>`, Chrome's id; body `{"version"}`) ->
+  `{"pair": <id>, "wait_s"}` and the window's card opens (`ask(Request)`, on the door's thread); any other Origin:
+  403 `refused`. One card at a time: the same extension asking again while it is open gets the same id; another
   extension waits (409 `busy`).
 - `GET /v1/pair/<id>` -> `{"state": "waiting"}` while the card is open; `{"state": "denied"}` once after *Not now*;
   `{"state": "allowed", "token"}` **once** after *Allow* — the token is made then, written, and handed over (the
@@ -20,6 +23,8 @@ name is one Send report leaves out, `report.SECRET_NAMES`' `*keystore*`): the to
 version. Never settings.json (it ships in the release and leaves with every export), never a log, never a command line.
 Read once and kept: the door asks `pairing()` at every call, and *Forget Ukai* (`forget`) clears the kept copy before
 the file, so the next call is refused at once. A new Allow replaces the pairing (the Ukai paired before gets 401).
+A pairing kept from before contract 7 (any extension id, allowed with the code) stays until Forget: the learner
+allowed it.
 
 Off with the door's class: built only while `door.EXTENSION_ON` (the window's `ukai_extension`). Standard library only.
 """
@@ -40,17 +45,25 @@ EXT_ID = re.compile(r"chrome-extension://([a-p]{32})\Z")    # Chrome's and Edge'
 VERSION = re.compile(r"[0-9A-Za-z.+-]{1,32}\Z")
 TOKEN = re.compile(r"[A-Za-z0-9_-]{32}\Z")    # `secrets.token_urlsafe(24)`: 192 bits
 MAX_BODY = 4096
-STORE_IDS = {}                  # Ukai's store ids -> the store's name, for the card (filled when Ukai is listed)
+DEV_ID = "anmealdhabopknliojdjdmpnlndimgac"   # every unpacked Ukai's id: fixed by its manifest's "key" (Ukai's
+                                              # test/pack.test.js checks the key gives this id)
+STORE_IDS = {}                  # Ukai's store ids -> the store's name, for the card (filled when Ukai is listed:
+                                # a Surasura carrying a store's id must be out before that store's Ukai)
+NOT_UKAI = "Surasura doesn't know this extension: if it is Ukai, update it, then press Connect again."
 WAITING, ALLOWED, DENIED = "waiting", "allowed", "denied"
 _UNREAD = object()
 
 
+def ukai_ids():
+    """Ukai's pinned ids -> where that Ukai came from (a store's name; None: loaded unpacked, the card cautions)."""
+    return {DEV_ID: None, **STORE_IDS}
+
+
 @dataclass(frozen=True)
 class Request:
-    """What the window's card shows: `code` the 4 digits, `ext_id` Chrome's id, `store` the store's name (None: an id
-    no store gave, the card warns), `replaces` another pairing is kept now."""
+    """What the window's card shows: `ext_id` Chrome's id, `store` the store's name (None: Ukai loaded unpacked),
+    `replaces` another pairing is kept now."""
     id: str
-    code: str
     origin: str
     ext_id: str
     store: object
@@ -61,7 +74,6 @@ class Request:
 @dataclass
 class _Pending:
     id: str
-    code: str
     origin: str
     version: str
     asked: float
@@ -107,27 +119,31 @@ class Pairing:
         return (kept["origin"], kept["token"]) if kept else None
 
     def ask(self, call):
-        """`POST /v1/pair`: a pairing asked for -> its id and code; the window's card opens."""
+        """`POST /v1/pair`: a pairing asked for -> its id; the window's card opens. Only a pinned id: any other is
+        refused before a card (UKAI-PAIR-1)."""
         origin = call.headers.get("Origin") or ""
         found = EXT_ID.match(origin)
         if not found:
             raise _error("Only Ukai, from Chrome or Edge, can pair with Surasura.", "refused", 403)
+        ids = ukai_ids()
+        if found.group(1) not in ids:
+            raise _error(NOT_UKAI, "refused", 403)
         body = call.json(MAX_BODY)
         version = body.get("version", "")
         if not isinstance(version, str) or (version and not VERSION.match(version)):
             raise _error("version must be Ukai's version, as its manifest says it", "body", 400)
+        call.note = f"Ukai {version or '?'}"                # (the door's log line: never the pairing's id)
         with self._lock:
             now = self._clock()
             self._expire(now)
             p = self._pending
             if p is not None and p.state != DENIED and p.origin == origin:
-                return self._asked(p)                       # its card is open, or allowed: the same id and code
+                return self._asked(p)                       # its card is open, or allowed: the same id
             if p is not None and p.origin != origin:
                 raise _error("Surasura is asking about another extension now: try again in a minute.", "busy", 409)
-            p = self._pending = _Pending(secrets.token_urlsafe(16), "%04d" % secrets.randbelow(10000), origin,
-                                         version, now)
+            p = self._pending = _Pending(secrets.token_urlsafe(16), origin, version, now)
             replaces = self._load() is not None
-        request = Request(p.id, p.code, origin, found.group(1), STORE_IDS.get(found.group(1)), version, replaces)
+        request = Request(p.id, origin, found.group(1), ids[found.group(1)], version, replaces)
         try:
             self._ask(request)
         except Exception:
@@ -140,6 +156,11 @@ class Pairing:
     def claim(self, call):
         """`GET /v1/pair/<id>`: the card's answer; the token, once, after an Allow."""
         given, origin = call.groups[0], call.headers.get("Origin")
+        answer = self._claim(given, origin)
+        call.note = answer["state"]                         # (the door's log line: the state, never the token)
+        return answer
+
+    def _claim(self, given, origin):
         with self._lock:
             self._expire(self._clock())
             p = self._pending
@@ -208,7 +229,7 @@ class Pairing:
                 pass
 
     def _asked(self, p):
-        return {"pair": p.id, "code": p.code, "wait_s": int(WAIT_S)}
+        return {"pair": p.id, "wait_s": int(WAIT_S)}
 
     def _expire(self, now):
         p = self._pending

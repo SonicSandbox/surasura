@@ -8,7 +8,6 @@ in a form of its own is that form only: ごめんなさい is never named ごめ
 """
 import json
 import os
-import re
 import shutil
 from pathlib import Path
 from unittest.mock import patch
@@ -20,7 +19,7 @@ from app import analyzer, plan_engine, plan_rules
 from app import static_html_generator as gen
 
 RES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Test Resources", "ja")
-TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "templates", "web_app.html")
+TEMPLATES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "templates")
 
 
 @pytest.mark.parametrize("orth, display, reading, shown", [
@@ -160,12 +159,18 @@ def test_the_replan_shows_the_same_kana_as_the_generate(run):
     assert ("良い感じ", "ヨイカンジ") in want
 
 
-def test_the_journey_shows_kana_where_there_is_one_and_keys_on_the_reading():
-    # why: display only — the card and the search hit show Kana, the In-Anki key stays Word|Reading
-    html = open(TEMPLATE, encoding="utf-8").read()
-    assert "function shownReading(data)" in html
-    assert 'data-reading="${shownReading(data)}"' in html
-    assert "const reading = shownReading(row);" in html
-    assert "row.Reading, row.Kana, ...forms" in html          # typing いいかんじ finds the いい感じ card
-    assert re.search(r"return `\$\{data\.Word\}\|\$\{\(typeof data\.Reading === 'string'\) \? data\.Reading : ''\}`",
-                     html)
+def test_the_journey_shows_kana_where_there_is_one_and_finds_the_word_by_it():
+    # why: display only — the word's record carries the row's Kana beside its Reading (cell 3), the page shows it where
+    # there is one and its search folds it in (typing いいかんじ finds the いい感じ word)
+    import gzip
+    import json as _json
+    from app import journey_render as jr
+    row = {"Sequence": 1, "Source File": "a.srt", "Word": "良い感じ", "Orth": "いい感じ", "Reading": "ヨイカンジ",
+           "Kana": "イイカンジ", "Forms": "", "Occurrences (Global)": 3.0, "Occurrences (File)": 3.0,
+           "Count (High)": 3.0, "Count (Low)": 0.0, "Context 1": "いい感じだね。", "Src 1": "Library/a.srt"}
+    out = jr.build("ja", [row], [{"File": "a.srt", "Total Words": 5, "Known Count": 4, "Coverage (%)": 80.0}], stamp=1)
+    words = [w for blob in out.chunks for w in _json.loads(gzip.decompress(blob).decode("utf-8"))["w"]]
+    assert words[0][2:4] == ["ヨイカンジ", "イイカンジ"]
+    page = open(os.path.join(TEMPLATES, "journey", "page.html"), encoding="utf-8").read()
+    assert 'const r = w[2] || "", k = w[3] || ""' in page
+    assert "fold([w[0], w[1], w[2], w[3], ...(Array.isArray(w[4]) ? w[4] : [])]" in page

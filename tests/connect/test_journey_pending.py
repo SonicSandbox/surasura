@@ -55,9 +55,10 @@ def test_an_asked_line_reads_back_pending_then_its_jobs_wait_then_running_then_m
     state = _asks(opened, lang)
     assert set(state) == {"ok", "at", "swaps"}       # `only`: no other reader read
     assert state["swaps"] == [{"id": got["id"], "word": word, "line": body["line_id"], "state": "pending",
-                               "why": door_routes.ASK_NEXT_START}]
+                               "why": door_routes.ASK_NEXT_START, "retry": True}]   # 19c: a press again goes through
     monkeypatch.setattr(door_routes, "_connect_running", lambda: True)
-    assert _asks(opened, lang)["swaps"][0]["why"] == door_routes.ASK_SOON
+    soon = _asks(opened, lang)["swaps"][0]
+    assert soon["why"] == door_routes.ASK_SOON and "retry" not in soon, "Connect running: a press again stays one ask"
     # Swap's look: Connect's job for it; its video isn't here, so the job waits on *No video* — said in its words
     row, job = _queued_job(ledger, lang, got)
     with pytest.raises(runner.Wait) as w:
@@ -65,12 +66,14 @@ def test_an_asked_line_reads_back_pending_then_its_jobs_wait_then_running_then_m
     runner._wait(ledger, job, w.value, {"waiting": {}})
     (ask,) = _asks(opened, lang)["swaps"]
     assert (ask["state"], ask["why"]) == ("pending", door_routes.ASK_WAITING.format(runner.NO_VIDEO))
+    assert "retry" not in ask, "a job waiting on its own reason: a press again can't help it"
     # its video found, Connect at it: running
     ledger.set_state(job["id"], "mining")
     (ask,) = _asks(opened, lang)["swaps"]
     assert (ask["state"], ask["why"], ask["line"]) == ("running", door_routes.ASK_MAKING, body["line_id"])
     monkeypatch.setattr(door_routes, "_connect_running", lambda: False)      # a job left mid-step by a Connect gone
-    assert _asks(opened, lang)["swaps"][0]["state"] == "pending"
+    left = _asks(opened, lang)["swaps"][0]
+    assert (left["state"], left["why"], left.get("retry")) == ("pending", door_routes.ASK_NEXT_START, True)
     # made from the line pressed: the page shows it as its card's — until a render newer than it shows the card itself
     _make_the_job(ledger, row)
     swap.look(runner.Steps(_settings()), ledger, lang, anki=_anki(), files=5)

@@ -36,6 +36,7 @@ def _at_rest(screen, monkeypatch):
 
 
 # --- R5: an overlay opened again is built once --------------------------------------------------------------------- #
+@wc.counts("app/qt/frame.py:LevelPop", "open")
 def test_r5_the_level_pop_opened_again_makes_no_widget(qapp, tmp_path):
     """The header's level button: its pop opened, closed, then opened again (the pop kept; no widget made the second time).
     The `screen` window has no duties (`open_window` gives none): the pop is the one `test_level_menu`'s World makes."""
@@ -58,6 +59,7 @@ def test_r5_the_level_pop_opened_again_makes_no_widget(qapp, tmp_path):
         world.close()
 
 
+@wc.counts("app/qt/shell.py:ShellWindow", "press")
 def test_inset_from_another_tab_opens_the_tray_again_with_no_widget_made(screen):
     """The header's inset from another tab, the tray closed after its first open: the inset opens it again (R5) — the
     tray built once, so this open makes no widget and deletes none."""

@@ -56,14 +56,14 @@ def test_a_link_to_a_section_builds_it_whole_in_the_turn_after_the_click_then_br
     # the slab a reveal names is built in one go once the tab has painted (never a row or two a turn: 35 turns of the
     # loop's layout and paint for Anki & mining); the rest of the page goes on in slices after it
     page, _calls = _page(language=language)
-    assert page.reveal("anki") is True
-    assert not page._section_built("anki")                     # the click's own stretch: the frame only
-    assert wait_until(lambda: page._section_built("anki"), 20)
+    assert page.reveal("ahead") is True
+    assert not page._section_built("ahead")                     # the click's own stretch: the frame only
+    assert wait_until(lambda: page._section_built("ahead"), 20)
     assert len(page.slice_ms) <= 2, page.slice_ms              # (the slices queued before the link; v3.0.21: 35)
     assert not page.built, "the rest of the page is still to come, in slices"
-    assert page.built_order[0] == "anki"
+    assert page.built_order[0] == "ahead"
     revealed = page._revealed
-    assert revealed is page.rows[sp.SettingsPage._first_shown_row(page, "anki").row.id]
+    assert revealed is page.rows[sp.SettingsPage._first_shown_row(page, "ahead").row.id]
     assert wait_until(lambda: page.built, 20)
     QApplication.processEvents()
     assert _at_third(page, revealed)                            # kept in place while the slabs above it were built
@@ -72,25 +72,25 @@ def test_a_link_to_a_section_builds_it_whole_in_the_turn_after_the_click_then_br
 
 def test_a_link_to_a_row_under_more_options_still_opens_its_fold_and_lands_on_it(qapp):
     page, _calls = _page()
-    assert page.reveal("anki_connect_url") is True              # (Anki & mining's More options)
-    assert wait_until(lambda: page._section_built("anki"), 20)
+    assert page.reveal("connect_trust_timing") is True          # (Ahead's More options: S2)
+    assert wait_until(lambda: page._section_built("ahead"), 20)
     QApplication.processEvents()
-    assert "anki" in page.folds() and page.rows["anki_connect_url"].isVisibleTo(page)
+    assert "ahead" in page.folds() and page.rows["connect_trust_timing"].isVisibleTo(page)
     assert wait_until(lambda: page.built, 20)
     page.close()
 
 
 def test_two_links_before_the_section_is_built_land_on_the_last(qapp):
     page, _calls = _page()
-    page.reveal("anki")
-    page.reveal("sentences")                                    # (the second link wins: its slab is built first)
-    assert wait_until(lambda: page._section_built("sentences"), 20)
-    assert page.built_order[0] == "sentences"
+    page.reveal("ahead")
+    page.reveal("length")                                       # (the second link wins: its slab is built first)
+    assert wait_until(lambda: page._section_built("length"), 20)
+    assert page.built_order[0] == "length"
     assert wait_until(lambda: page.built, 20)
     page.close()
 
 
-@pytest.mark.parametrize("target", ["anki", None])
+@pytest.mark.parametrize("target", ["ahead", None])
 def test_each_package_is_attached_once_just_before_its_sections_first_row(qapp, target):
     # opened at Anki & mining: Connect's, the store's and the AI voice's rows (they fill slots there) attached before
     # its first row; the placing rules (Arrivals), *Library folders* (Content), *Your settings* (App) only once the
@@ -119,7 +119,7 @@ def test_a_fallback_row_read_before_its_package_is_attached_reads_its_filled_slo
     assert page.shows("mine_line") is True
     assert page.custom_row("mine_line").layout().count() > 0
     assert page.reveal("mine_line") is True
-    assert wait_until(lambda: page._section_built("anki"), 20)
+    assert wait_until(lambda: page._section_built("ahead"), 20)
     QApplication.processEvents()
     assert page._revealed is page.rows["mine_line"]
     assert wait_until(lambda: page.built, 20)
@@ -135,15 +135,18 @@ def test_each_package_fills_only_the_slots_it_declares(qapp):
         before = {row_id for row_id, slot in page.slots.items() if slot.layout().count()}
         attach(page)
         filled = {row_id for row_id, slot in page.slots.items() if slot.layout().count()} - before
-        assert filled == set(rows), (attach.__module__, sorted(filled ^ set(rows)))
+        slots = {row_id for row_id in rows if row_id in page.slots}
+        assert filled == slots, (attach.__module__, sorted(filled ^ slots))
+        # (a declared row with no slot is one whose control the package draws, `CONTROLS`: S10's Flags rows)
+        assert all(row_id in page.slots or row_id in sp.CONTROLS for row_id in rows), attach.__module__
         page.deleteLater()
     QApplication.processEvents()
 
 
-@pytest.mark.parametrize("target", ["anki", None])
+@pytest.mark.parametrize("target", ["ahead", None])
 def test_the_level_read_is_asked_once_and_only_once_a_row_that_shows_it_is_built(qapp, monkeypatch, target):
-    # every band's numbers over the token store (0.7 s of a worker's Python): asked for Your setup's level line or the
-    # Level row, never at the page's making while the section a link named is built
+    # every band's numbers over the token store (0.7 s of a worker's Python): asked for the Level row (S3: Your
+    # setup's level line retired), never at the page's making while the section a link named is built
     # the tables cold, whatever ran before in this process (FLAKES-1202: test_first_run_flow's warm-up leaves Japanese
     # decoded, and a warm read is asked at once, by design: the [anki-True] row of the waits test below)
     from app import token_index
@@ -159,8 +162,8 @@ def test_the_level_read_is_asked_once_and_only_once_a_row_that_shows_it_is_built
     assert asked == [], "not at the page's making"
     if target:
         page.reveal(target)
-        assert wait_until(lambda: page._section_built(target) and "setup_level" in page.rows, 20)
-        assert not page.built                                   # Your setup's level row is there, the build goes on
+        assert wait_until(lambda: page._section_built(target) and "level" in page.rows, 20)
+        assert not page.built                                   # the Level row is there, the build goes on
         assert asked == [], "not while the section the link named is built"
     assert wait_until(lambda: page.built, 20)
     assert len(asked) == 1 and asked[0], asked                  # once, with a row there to show it
@@ -215,11 +218,11 @@ def test_a_links_section_is_built_before_any_of_the_pages_reads_goes_to_a_worker
         page.attach_later(attach, rows)
     page.resize(1100, 700)
     page.show()
-    page.reveal("anki")
+    page.reveal("ahead")
     assert [e for e in events if e[0] == "job"] == [], "nothing at the page's making"
-    assert wait_until(lambda: page._section_built("anki"), 20)
+    assert wait_until(lambda: page._section_built("ahead"), 20)
     assert wait_until(lambda: {"read_hato", "read_licence", "_look_for"} <= {e[1] for e in events}, 20), events
-    built = events.index(("built", "anki"))
+    built = events.index(("built", "ahead"))
     assert [e for e in events[:built] if e[0] == "job"] == [], events[:built]
     assert wait_until(lambda: page.built, 20)
     page.close()
@@ -264,20 +267,20 @@ def test_a_held_read_that_fails_never_keeps_the_others_from_going(qapp):
 
 
 def test_the_icons_the_page_draws_first_are_drawn_by_the_warm_up_and_none_again_by_the_page(qapp, monkeypatch):
-    # warmed at the window's idle after its start (`ShellWindow._warm_settings`): the page's frame, the slab's head and
-    # *More options* then draw no icon of their own at the click
+    # warmed at the window's idle after its start (`ShellWindow._warm_settings`): QIcon's enums and the search's icon
+    # (S3: the quiet list and the fold draw no icon) — then the page draws no icon of its own at the click
     monkeypatch.setattr(sp, "_PIXMAPS", {})
     steps = sp.warm_icons()
-    assert len(steps) >= 2 * len(catalog.SECTIONS) + 1
+    assert len(steps) >= 2                                      # the enums, then the search's icon
     for step in steps:
         step()
-    assert len(sp._PIXMAPS) >= 2 * len(catalog.SECTIONS)
+    assert sp._PIXMAPS
     drawn = []
     real = sp.QSvgRenderer
     monkeypatch.setattr(sp, "QSvgRenderer", lambda *args: drawn.append(args) or real(*args))
     page, _calls = _page()
-    page.reveal("anki")
-    assert wait_until(lambda: page._section_built("anki"), 20)
+    page.reveal("ahead")
+    assert wait_until(lambda: page._section_built("ahead"), 20)
     QApplication.processEvents()
     assert drawn == [], f"{len(drawn)} icons drawn at the click the warm-up should have drawn"
     assert wait_until(lambda: page.built, 20)
@@ -295,7 +298,7 @@ def test_the_window_warms_settings_icons_a_few_a_turn_and_stops_once_the_page_is
     win._warm_icons = again
     monkeypatch.setattr(shell, "SETTINGS_WARM_MS", 0.0001)      # (a step a turn, however fast the machine draws)
     shell.ShellWindow._warm_icons(win, None)
-    assert wait_until(lambda: len(sp._PIXMAPS) >= 2 * len(catalog.SECTIONS), 20)
+    assert wait_until(lambda: len(sp._PIXMAPS) >= 1, 20)      # (S3: the search's icon is the one left to draw)
     assert turns, "spread over the window's turns, never one stretch"
     monkeypatch.setattr(sp, "_PIXMAPS", {})
     monkeypatch.setattr(shell, "SETTINGS_WARM_MS", 10 ** 6)     # (were it to draw, all of it in this call)
@@ -392,13 +395,13 @@ def test_a_slice_that_builds_only_rows_below_the_reveal_lays_nothing_out_itself(
     # opened at Anki & mining: the slabs above it (Your setup, Known words) are laid out at once to keep its row in
     # place; a slab built below it can't move it, so the loop lays the page out in its own turn
     page, _calls = _page()
-    page.reveal("anki")
-    assert wait_until(lambda: page._section_built("anki"), 20)
+    page.reveal("ahead")
+    assert wait_until(lambda: page._section_built("ahead"), 20)
     revealed = page._revealed
     log = _per_slice(monkeypatch)
     assert wait_until(lambda: page.built, 20)
     order = [s.id for s in catalog.SECTIONS]
-    anki = order.index("anki")
+    anki = order.index("ahead")
     below = [entry for entry in log if entry["rows"] and min(order.index(s) for s in entry["rows"]) > anki
              and not entry["last"]]                             # (the build's last slice aims once, laid out first)
     above = [entry for entry in log if any(order.index(s) < anki for s in entry["rows"])]
@@ -450,9 +453,9 @@ def test_the_level_read_hands_its_own_settings_to_the_numbers(monkeypatch, tmp_p
 
 
 @pytest.mark.parametrize("target, prepared, language, waits", [
-    ("anki", False, "ja", True),            # a section with no level row, the tables not decoded: after the build
-    ("anki", True, "ja", False),            # decoded already (the chores' warm-up, a read): nothing to hold for
-    ("anki", False, "zh", False),           # Chinese has no table to decode
+    ("ahead", False, "ja", True),            # a section with no level row, the tables not decoded: after the build
+    ("ahead", True, "ja", False),            # decoded already (the chores' warm-up, a read): nothing to hold for
+    ("ahead", False, "zh", False),           # Chinese has no table to decode
     (None, False, "ja", False),             # opened at its top: Your setup's level line is in view
     ("level", False, "ja", False),          # opened at the Level row itself
 ])
@@ -509,11 +512,11 @@ def test_a_reveal_off_its_third_while_the_build_goes_on_is_told_apart_from_one_a
     # `_off_aim`, read from the page as the loop last laid it out: a slice that built rows only below the reveal aims it
     # again only when it isn't where `_aim` puts it (a row above re-wrapped by a read's answer moved it a few pixels)
     page, _calls = _page()
-    page.reveal("anki")
-    assert wait_until(lambda: page._section_built("anki"), 20)
+    page.reveal("ahead")
+    assert wait_until(lambda: page._section_built("ahead"), 20)
     assert wait_until(lambda: page.built, 20)
     QApplication.processEvents()
-    view = page.row(catalog.rows("anki")[0].id)
+    view = sp.SettingsPage._first_shown_row(page, "ahead")     # (S2: a chapter's first row is its hidden picture)
     page._revealed = view                                       # (as while the build went on)
     bar = page.scroll.verticalScrollBar()
     end = round(page._y_in_body(view) - page.scroll.viewport().height() / 3)

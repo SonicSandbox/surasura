@@ -7,6 +7,7 @@ The Edge runs skip where Edge isn't installed. On GitHub a timing row that misse
 speed rows are measured on Sonic's desktop (`with-lock.sh timed`), and a shared runner's clock isn't that desk; every
 other check fails the test there too.
 """
+import json
 import os
 import re
 import sys
@@ -28,13 +29,21 @@ TINY_RAIL = os.path.join(HERE, "journey_page_rail_tiny.js")
 
 # SPEC §3.3: the frozen route names; the page sends each by this name and no other
 ROUTES = ("hello", "state", "words/mark", "words/undo", "episode/prestudied", "episode/undo", "line/flag",
-          "settings/set", "swap/queue", "card/make", "clip/cut", "word/audio")
+          "settings/set", "swap/queue", "card/make", "clip/cut", "word/audio", "episode/seen",     # + PRESTUDY-NEW
+          "find/words", "find/lines",                                                              # + J-FIND
+          "episode/cards",                                                                         # + PRESTUDY-SHOW
+          "study/cards")                                                                           # + UKAI-SCORE §8.4
 
 # the one learning-side item the page may keep in the browser: its waiting queue (SPEC §3.2, §3.5), one per library
 # and language. The view (where you are, List, Focus, what is open) is the page's own and no learning fact.
 QUEUE_KEY = "surasura_door_queue_${LIB}"
 VIEW_KEY = "surasura_journey_view_${LIB}"
-VIEW_FIELDS = {"id", "name", "wi", "list", "focus", "filter", "order", "open"}
+# + "seen" (PRESTUDY-NEW, SPEC § 4): the words he stepped onto since this render, kept with its stamp so a page reopened
+# with Surasura closed draws no dot again on a word already sent — the page's own memory; the fact is the store's
+VIEW_FIELDS = {"id", "name", "wi", "list", "focus", "filter", "order", "open", "seen",
+               "word",             # J-PLACE: the word he is on, beside its number (a place, no learning fact)
+               "so", "st",         # JOURNEY-STUDY-ORDER: the study order the view was saved under, and its render
+               "back"}             # J-FIND: the place the ↩ goes back to (an episode, a word's place, the filter)
 
 TIMING = re.compile(r"≤ [\d.,]+ ?(ms|s|MB)\b|long task|JS heap")
 
@@ -69,14 +78,17 @@ def test_every_route_of_spec_3_3_is_sent_by_its_frozen_name():
 def test_no_network_but_the_door_on_127_0_0_1():
     for path, src in _sources().items():
         for url in re.findall(r"https?://[^\s\"'`<>)]+", src):
-            # the door, and Nadeshiko's search: a link the browser opens on a click (CLAUDE.md §1), never fetched
-            assert url.startswith("http://127.0.0.1:") or url.startswith("https://nadeshiko.co/"), (path, url)
+            # the door, Nadeshiko's search and ▶'s line in its YouTube video (UKAI-SCORE §8.1): a link the browser
+            # opens on a click (CLAUDE.md §1), never fetched
+            assert url.startswith(("http://127.0.0.1:", "https://nadeshiko.co/", "https://youtu.be/")), (path, url)
         for call in ("XMLHttpRequest", "WebSocket", "EventSource", "sendBeacon", "import(", "@import", "<link", "<iframe"):
             assert call not in src, (path, call)
     page = _read(PAGE)
     assert len(re.findall(r"\bfetch\(", page)) == 1 and "fetch(`http://127.0.0.1:${DOOR.port}/v1/${route}`" in page
     nadeshiko = [ln for ln in page.splitlines() if "nadeshiko.co" in ln]
     assert nadeshiko and all('<a class="ib" href="https://nadeshiko.co/' in ln for ln in nadeshiko)
+    youtube = [ln for ln in page.splitlines() if "youtu" in ln and "https://" in ln]
+    assert len(youtube) == 1 and '<a href="https://youtu.be/' in youtube[0] and 'target="_blank" rel="noopener noreferrer"' in youtube[0]
     csp = re.search(r'http-equiv="Content-Security-Policy" content="([^"]+)"', page).group(1)
     rules = dict((r.split(" ", 1) + [""])[:2] for r in (x.strip() for x in csp.split(";")) if r)
     assert rules["default-src"] == "'none'" and rules["connect-src"] == "http://127.0.0.1:*"
@@ -122,13 +134,18 @@ def test_the_page_colours_a_percent_by_the_windows_own_bands():
     from app.services import view_rows
     m = re.search(r"const LEARNED_AT = (\d+), HEADS_UP_BELOW = (\d+);", _read(PAGE))
     assert m and (int(m.group(1)), int(m.group(2))) == (view_rows.LEARNED_AT, view_rows.HEADS_UP_BELOW)
+    # ... and Known sentences' (COMPREHENSION-1): one constant, view_rows.SENTENCE_BANDS
+    m = re.search(r"const SENTENCE_BANDS = \[(\d+), (\d+)\];", _read(PAGE))
+    assert m and (int(m.group(1)), int(m.group(2))) == view_rows.SENTENCE_BANDS
+
 
 
 def test_the_page_writes_only_the_settings_keys_of_spec_1_4():
     # the app's own keys (J-SET-TABLE § 2, the same names as the data; *In Focus*, JOURNEY-FIX): the page never invents one
     keys = set(re.findall(r'\{ k: "\w+", key: "([\w.]+)"', _read(PAGE)))
     assert keys == {"logic.context.max_contexts", "journey_pitch", "journey_meanings", "source_display", "journey_word_size",
-                    "journey_sentence_size", "theme", "journey_keys", "journey_first_meeting", "journey_focus_desk"}, keys
+                    "journey_sentence_size", "theme", "journey_keys", "journey_first_meeting", "journey_focus_desk",
+                    "meaning_size", "journey_word_worth"}, keys
 
 
 def test_the_keys_sheet_says_shift_is_left_free_for_yomitan_in_plain_words():
@@ -273,6 +290,154 @@ def test_a_long_name_cuts_in_its_own_box_at_every_width_and_scale(tmp_path, lang
     assert not misses, "\n".join(misses[:40]) + f"\n({len(misses)} in all)"
 
 
+# J-VIEW: the screens the anchor check runs at, as CSS px at each Windows scale, one so low that every box scrolls, and one so tall
+# that List's end card is on screen from its last word
+ANCHOR_SIZES = [(1366, 768, 1.0), (911, 512, 1.5), (683, 384, 2.0), (1280, 420, 1.0), (1920, 1200, 1.0)]
+
+
+@needs_edge
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_pressed_fold_or_choice_stays_where_it_is_even_at_the_end_of_its_box(tmp_path, lang):
+    # A fold closed near the end of its box left less to scroll, and the browser pulled everything (the pressed row with
+    # it) down: 33-64 px. Its place is held now (`hold`), whatever is pressed; List opens at the word he is on, and the
+    # word view at the word's top. journey_page_anchor.js says what it presses
+    from journey_page_edge import Edge
+    path = os.path.join(str(tmp_path), f"anchor-{lang}.html")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(fx.assemble(fx.build(lang, 200, meaning_size=200), extra_js=_read(os.path.join(HERE, "journey_page_anchor.js"))))
+    misses, ends = [], 0
+    with Edge() as e:
+        for width, height, scale in ANCHOR_SIZES:
+            e.call("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=scale, mobile=False)
+            assert e.open("file:///" + path.replace("\\", "/"), seconds=30), e.errors()
+            got = e.evaluate("window.__anchor()")
+            misses += [f"{width}x{height} @{int(scale * 100)} %: {m}" for m in got["miss"]]
+            ends += got["ends"]
+            assert not e.errors(), e.errors()
+    assert not misses, "\n".join(misses)
+    assert ends >= 8                                    # presses made at a box's very end (else nothing was tried there)
+
+
+@needs_edge
+def test_a_reload_in_list_opens_at_the_word_he_was_on(tmp_path):
+    # The view kept the word and List, and the page opened at the list's top: the keys acted on a card 2,400 px down
+    from journey_page_edge import Edge
+    path = os.path.join(str(tmp_path), "reload.html")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(fx.assemble(fx.build("ja", 40)))
+    url = "file:///" + path.replace("\\", "/")
+    with Edge() as e:
+        assert e.open(url, seconds=30), e.errors()
+        e.evaluate("""(async () => { const J = window.__J; let E = 0; while (J.page.ep(E).watched || J.page.ep(E).new < 8) E++;
+          J.go(E, 0); await J.loadEp(E); J.toggleList(); J.go(E, 6); await new Promise((r) => setTimeout(r, 500)); })()""")
+        assert e.open(url, seconds=30), e.errors()
+        got = e.evaluate("""(async () => { await new Promise((r) => setTimeout(r, 200)); const J = window.__J, s = document.querySelector("#stage");
+          const c = document.querySelector('.lc[data-k="6"]'); return { list: J.S.list, wi: J.S.wi, top: c ? c.getBoundingClientRect().top - s.getBoundingClientRect().top : null, h: s.clientHeight }; })()""")
+        assert not e.errors(), e.errors()
+    assert got["list"] and got["wi"] == 6 and got["top"] is not None and -1 <= got["top"] < got["h"] - 40, got
+
+
+@needs_edge
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_sentence_and_an_ask_kept_while_surasura_is_closed_are_still_there_after_a_reload(tmp_path, lang):
+    # ASK-MOVE-2: the page's queue is all that holds them until Surasura is open: lit again, waiting, on their own lines
+    from journey_page_edge import Edge
+    path = os.path.join(str(tmp_path), "kept.html")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(fx.assemble(fx.build(lang, 40)))
+    url = "file:///" + path.replace("\\", "/")
+    find = """const J = window.__J, two = []; for (let i = 0; i < J.page.count() && two.length < 2; i++) { if (J.page.ep(i).watched) continue; await J.loadEp(i);
+      (J.seq(i) || []).forEach((id, wi) => { const w = J.wordNow(id); if (two.length < 2 && !two.some((t) => t.w === w[0]) && !(w[6] & 8) && [0, 1].every((k) => w[9][k] && J.lineItem(J.srcOf(id, w[9][k][1])) != null)) two.push({ i, wi, w: w[0] }); }); }
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const look = async (t) => { await J.go(t.i, t.wi); await wait(60); return [...document.querySelectorAll("#stage .cm.ask")].map((c) => c.closest(".ln").dataset.li + " " + c.dataset.tip); };"""
+    with Edge() as e:
+        assert e.open(url, seconds=30), e.errors()
+        before = e.evaluate("(async () => {" + find + """ await J.go(two[0].i, two[0].wi); await wait(60);
+          document.querySelector('#stage .ln[data-li="1"] .tx').click(); await wait(60);
+          await J.go(two[1].i, two[1].wi); await wait(60); await J.pickLine(1); await wait(60); return [await look(two[0]), await look(two[1])]; })()""")
+        assert e.open(url, seconds=30), e.errors()
+        after = e.evaluate("(async () => {" + find + """ return [await look(two[0]), await look(two[1])]; })()""")
+        routes = e.evaluate("window.__J.QUEUE().map((q) => q.route)")
+        assert not e.errors(), e.errors()
+    assert after == before and routes == ["line/choose", "card/make"], (before, after, routes)
+    assert after[0][0].startswith("1 ☆ Your sentence") and after[1][0].startswith("1 ☆ Card asked"), after
+
+
+FINISH = """(async () => { const J = window.__J, H = J.page.head; let E = -1;
+  for (let i = 0; i < J.page.count() && E < 0; i++) { const e = J.page.ep(i); if (!e.watched && e.new >= 3) E = i; }
+  H.eps[E][6] = 95.6; H.eps[E][13] = %s; H.eps[E][12] = %s;
+  J.go(E, 0); await J.loadEp(E); J.go(E, J.seq(E).length); J.rail().update("all");
+  const g = document.querySelector("#stage .end .gline"), a = g && g.querySelector(".gb .a");
+  return { rail: document.querySelector("#rail .rs-head .pc").textContent, line: g ? g.textContent.trim() : null, tip: g ? g.dataset.tip : "",
+    bar: g ? g.querySelector(".gb .n").style.width : null, start: a ? a.style.width : null,
+    railbar: (document.querySelector("#rail .rs-gb .gb .n") || { style: { width: null } }).style.width }; })()"""
+GROWN = '[94.2, 61, "2026-10-02", %d, null, null, null, 57]'
+FINISH_CASES = {
+    # the score, [sentences %, one word away], the snapshot -> the rail's %, the finish line
+    "sentences-words-kept": ("sentences", "[74.1, 31]", GROWN % 1, "74%", "74% of its sentences known · ✓ +4 words learned since Oct 2"),
+    "sentences-from-its-add": ("sentences", "[74.1, 31]", GROWN % 0, "74%", "74% of its sentences known · ✓ +4 words learned since you added it"),
+    "sentences-no-snapshot": ("sentences", "[74.1, 31]", "null", "74%", "74% of its sentences known"),
+    "sentences-not-counted": ("sentences", "null", GROWN % 1, "", None),
+    "words-from-a-day": ("words", "[74.1, 31]", GROWN % 1, "96%", "94% → 96% of its words known · ✓ +4 words learned since Oct 2"),
+    "words-from-its-add": ("words", "[74.1, 31]", GROWN % 0, "96%", "94% → 96% of its words known · ✓ +4 words learned since you added it"),
+    "words-none-learned": ("words", "[74.1, 31]", '[95.6, 57, "2026-10-02", 1, null, null, null, 61]', "96%", "96% → 96% of its words known"),
+    "words-no-start": ("words", "[74.1, 31]", "null", "96%", "96% of its words known"),
+}
+
+
+@needs_edge
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_the_finish_card_and_the_rail_say_one_measure(tmp_path, lang):
+    # The rail said 74 % (its sentences) and the finish card 94 -> 96 % (its words): two measures, neither named, and
+    # "since snapshots began" is no learner's phrase. One screen, one measure, named; a start never recorded for it is
+    # never borrowed from the other: today's figure stands alone (the store keeps the words' start only)
+    from journey_page_edge import Edge
+    misses = []
+    with Edge() as e:
+        for score in ("sentences", "words"):
+            path = os.path.join(str(tmp_path), f"finish-{lang}-{score}.html")
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(fx.assemble(fx.build(lang, 40, known_score=score)))
+            for name, (of, ks, grown, rail, line) in FINISH_CASES.items():
+                if of != score:
+                    continue
+                assert e.open("file:///" + path.replace("\\", "/"), seconds=30), e.errors()
+                got = e.evaluate(FINISH % (ks, grown))
+                if (got["rail"], got["line"]) != (rail, line):
+                    misses.append((name, got))
+                if line and got["bar"] != ("74.1%" if score == "sentences" else "95.6%"):
+                    misses.append((name, "bar", got))
+                if line and (got["start"] is not None) != ("→" in line):       # a start drawn only where one was kept
+                    misses.append((name, "start", got))
+                if score == "sentences" and got["railbar"] != (got["bar"] if line else None):
+                    misses.append((name, "the rail's bar", got))
+                if name == "sentences-words-kept" and "94% → 96% of its words known" not in got["tip"]:
+                    misses.append((name, "the words' figures, named, in the hover", got))
+            assert not e.errors(), e.errors()
+    assert not misses, misses
+
+
+@needs_edge
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_n_new_is_what_is_left_in_every_place_that_says_it(tmp_path, lang):
+    # Three words marked Known or Ignored, and the rail and the picker still said 14 new beside the end card's 11 still
+    # to learn: one fact, one count (`tally`) in every place, live with a mark, its Undo and the marks read back, never
+    # back up when a chunk is let go or a filter is on. journey_page_left.js counts it again from the words given here
+    from journey_page_edge import Edge
+    parts = fx.build(lang, 200)
+    every = [w[0] for c in parts["chunks"] for w in c["w"]]
+    words = [every[e[8]:e[8] + e[7]] for e in parts["head"]["eps"]]
+    path = os.path.join(str(tmp_path), f"left-{lang}.html")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(fx.assemble(parts, extra_js=_read(os.path.join(HERE, "journey_page_left.js"))))
+    with Edge() as e:
+        assert e.open("file:///" + path.replace("\\", "/"), seconds=30), e.errors()
+        got = e.evaluate(f"window.__left({json.dumps(words, ensure_ascii=False)})")
+        assert not e.errors(), e.errors()
+    assert not got["miss"], "\n".join(got["miss"])
+    assert got["n"] >= 30                               # figures read (else nothing was looked at)
+
+
 PITCH_EPS = 6         # the fixture's first episodes: every word with a pitch on them (yōon, っ, long readings)
 PITCH_SIZES = [(1366, 768, 1.0), (1280, 720, 1.5), (390, 844, 3.0)]
 PITCH_HIDDEN_THEN_F = """(() => { const J = window.__J; J.setSetting('pitch', 'hidden');
@@ -410,7 +575,7 @@ def test_the_end_cards_pre_studied_chip_fits_its_words_on_one_line_at_every_widt
                                     misses.append(f"{where}: the pill {ch['chip']} outside its card {ch['card']}")
         errs = e.errors()
     assert not errs, errs
-    assert texts == {"Pre-studied · un-mark", "Not pre-studied · mark it"}, texts
+    assert texts == {"✧ Pre-studied", "Not pre-studied · mark it"}, texts   # FIX-PRESTUDY: un-marking is ⋯'s alone
     assert seen >= 3 * (3 * 2 + 1) * 3 * 2, seen
     assert not misses, "\n".join(misses[:40]) + f"\n({len(misses)} in all)"
 
@@ -428,8 +593,8 @@ def test_a_hand_edited_first_meeting_switch_reaches_the_page_as_shown():
 # (lang, sentences per word, the head's first_meeting, the kinds of word each case must reach). Every sixth fixture
 # word's first line is from another episode (Only i+1's case), so the first meeting is second or not shown at all.
 MEET_CASES = [
-    ("ja", 3, None, {"first", "later", "none", "card"}),
-    ("zh", 3, None, {"first", "later", "none", "card"}),
+    ("ja", 3, None, {"first", "later", "none", "card", "cardx"}),
+    ("zh", 3, None, {"first", "later", "none", "card", "cardx"}),
     ("ja", 1, "false", {"only", "none"}),             # one line a word, and a hand-edited head value
     ("zh", 1, "false", {"only", "none"}),
 ]
@@ -437,10 +602,11 @@ MEET_CASES = [
 
 @needs_edge
 @pytest.mark.parametrize("lang,sentences,head,kinds", MEET_CASES, ids=[f"{c[0]}-{c[1]}" for c in MEET_CASES])
-def test_the_first_meeting_line_is_marked_and_its_switch_redraws_only_those_lines(tmp_path, lang, sentences, head, kinds):
-    # Sonic's ruling: the first-meeting sentence is its own marked line, shown by default, hideable. The page marks the
-    # line already shown whose source is the word's own episode and adds, drops or moves no other: the checks work
-    # out each word's expected lines from its own data, and count what each press of the switch redrew
+def test_the_first_meeting_line_shows_unmarked_and_its_switch_redraws_only_those_lines(tmp_path, lang, sentences, head, kinds):
+    # Sonic's ruling: the first-meeting sentence is its own line, shown by default, hideable — with no mark of its own
+    # (12-11: "Why have the pin at all?"). The page finds the line already shown whose source is the word's own episode
+    # and adds, drops or moves no other: the checks work out each word's expected lines from its own data, count what
+    # each press of the switch redrew, and see ☆ (the card to be made) on a card-less word's first line shown
     import journey_page_run as runner
     parts = fx.build(lang, 200, sentences=sentences, first_meeting=head)
     path = runner.page_file(str(tmp_path), lang, 200, parts=parts)
@@ -450,6 +616,27 @@ def test_the_first_meeting_line_is_marked_and_its_switch_redraws_only_those_line
     assert not fails, fails
     reached = next(name for name, _g, _d in res["out"] if name.startswith("the kinds of word checked"))
     assert kinds <= set(reached.split(": ", 1)[1].split()), reached
+
+
+# DEF-SIZE (Sonic 2026-12-19: the meanings were too small to read): (lang, the head's meaning_size as a render or a
+# hand-edited file left it). A value the page doesn't offer reads 100 %; the group then walks the steps from there.
+MSIZE_CASES = [("ja", None), ("zh", None), ("ja", 130), ("zh", 175), ("ja", "huge"), ("zh", 120)]
+
+
+@needs_edge
+@pytest.mark.parametrize("lang,head", MSIZE_CASES, ids=[f"{c[0]}-{c[1]}" for c in MSIZE_CASES])
+def test_the_meanings_alone_grow_and_shrink_at_once_from_a_minus_a_plus_ctrl_keys_and_the_gear(tmp_path, lang, head):
+    # The self-checks' `msize` group: A− / A+ on the Meaning card a step each (90 % … 200 %, greyed at the ends, one
+    # settings/set write a press, nothing past an end), Ctrl + / − / 0 only on the card (elsewhere the browser's zoom),
+    # English, Yours, the pane's lines and the kanji hover scaled, the word and its sentences never, the ⚙'s row too
+    import journey_page_run as runner
+    parts = fx.build(lang, 200, meaning_size=head)
+    path = runner.page_file(str(tmp_path), lang, 200, parts=parts)
+    res, errs = runner.run(path, "only=msize")
+    assert res and not errs, errs
+    fails = [(name, detail) for name, good, detail in res["out"] if not good]
+    assert not fails, fails
+    assert res["total"] >= 24                           # the group ran to its end
 
 
 @needs_edge
@@ -466,6 +653,22 @@ def test_the_old_pages_ignores_are_carried_once_and_only_those_surasura_lacks(tm
     fails = [(name, detail) for name, good, detail in res["out"] if not good]
     assert not fails, fails
     assert res["total"] >= 15                           # the group ran to its end
+
+
+@needs_edge
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_mark_answered_busy_is_sent_again_by_itself_on_a_slowing_timer(tmp_path, lang):
+    # RR-5ZAX2G (a 3.0.27 Send report): an end card's pre-studied mark met a busy library (the window's upkeep, a
+    # Generate) and waited ⧗ in the page's queue, sent again only at the next focus or press — so the window never
+    # showed the episode pre-studied and Connect, mining only pre-studied episodes, never mined it. The self-checks'
+    # `busy` group: a retry set at once, slower while still busy, the mark sent when the library is free, none left
+    import journey_page_run as runner
+    path = runner.page_file(str(tmp_path), lang, 2000)
+    res, errs = runner.run(path, "only=busy")
+    assert res and not errs, errs
+    fails = [(name, detail) for name, good, detail in res["out"] if not good]
+    assert not fails, fails
+    assert res["total"] >= 8                            # the group ran to its end
 
 
 @needs_edge
@@ -491,3 +694,219 @@ def test_an_empty_library_opens_on_its_empty_state(tmp_path, lang):
     assert not errs, errs
     assert switched is False
     assert "Generate" in stage and "Generate" in rail, (stage, rail)
+
+
+@needs_edge
+@pytest.mark.parametrize("lang,score", [("ja", "sentences"), ("zh", "words")])
+def test_the_score_setting_picks_the_bands_and_the_growth_line_keeps_the_words(tmp_path, lang, score):
+    # COMPREHENSION-1: the head's known_score colours an episode's % by Known sentences' bands (80 / 60); the growth
+    # line still shows the words' %, so it keeps the words' bands (97 / 93) in either mode
+    import journey_page_run as runner
+    path = runner.page_file(str(tmp_path), lang, 40, parts=fx.build(lang, 40, known_score=score))
+    res, errs = runner.run(path, "only=score")
+    assert res and not errs, errs
+    fails = [(name, detail) for name, good, detail in res["out"] if not good]
+    assert not fails and len(res["out"]) >= 3, (fails, res["out"])
+
+
+
+# ---- ▶ Study this now (UKAI-SCORE §8): one title's page, the head's `scope` (SHAPE 1.3) ----
+
+STUDY_SRT = os.path.join(HERE, "Test Resources", "ja", "placed_episode.srt")
+STUDY_WORDS = [("文化祭", "ブンカサイ"), ("看板", "カンバン"), ("授業", "ジュギョウ"), ("大砲", "タイホウ")]
+STUDY_VIDEO = "dQw4w9WgXcQ"
+# every route the page may meet, so a hidden control is hidden by the page's own rule, not by a route missing
+STUDY_ROUTES = ["words/mark", "words/undo", "episode/prestudied", "episode/undo", "line/flag", "settings/set",
+                "swap/queue", "card/make", "clip/cut", "word/audio", "episode/seen", "study/cards"]
+# a door that answers every press and keeps what it was sent (the page calls it in place of fetch)
+FAKE_DOOR = """window.__calls = []; window.__J_FAKE_DOOR = async (route, body) => { window.__calls.push([route, body]);
+  if (route === 'hello') return { ok: true, v: 1, routes: %s, library: null };
+  if (route === 'state') return { ok: true, at: Date.now() };
+  if (route === 'study/cards') return window.__J_REFUSE ? { ok: false, kind: 'busy', error: window.__J_REFUSE }
+    : { ok: true, item: 41, placed: body.place !== false, tier: body.place === false ? 'arrivals' : 'now', at: Date.now() / 1000 };
+  if (route === 'words/mark') return { ok: true, at: Date.now(), marks: {} };
+  return { ok: true, at: Date.now() }; }"""
+
+
+class _NoPitch:
+    def of(self, word, reading="", pinyin=""):
+        return None
+
+
+def study_page(folder, site="youtube", in_library=False, scope=True, exact=True, pitch=None):
+    """▶'s page as the arrivals worker makes it (`Worker.study`): `study_rows` over the real subtitle's own cues (the
+    lines and their times), `journey_render.build`, the head's `scope` — written as `modules.ukai.study.write` writes
+    it, into the journey's own template. `scope=False`: the same page with no scope (a 1.2 page)."""
+    from app import arrivals_worker, cues, journey_render
+    from app import static_html_generator as gen
+    lines = cues.read(STUDY_SRT, "ja", clues=False)
+    title = "文化祭の準備" if site != "youtube" else "【日常vlog】文化祭の準備、手伝ってくれない？"
+    est = {"words": STUDY_WORDS, "uses": [3, 2, 1, 1]}
+    rows = arrivals_worker.study_rows(est, {"spc": {}}, type("View", (), {"index": {}})(), None, lines, title)
+    out = journey_render.build("ja", rows, [{"File": title, "Path": title}],
+                               [{"Word": w, "Reading": r} for w, r in STUDY_WORDS], settings={},
+                               pitch=pitch or _NoPitch())
+    times = {f'{r["Word"]}\t{r["Reading"]}': r.pop("_times") for r in rows}
+    if scope:
+        out.head["scope"] = {"kind": "study", "site": site, "site_name": {"youtube": "YouTube", "netflix": "Netflix"}[site],
+                             "video": STUDY_VIDEO if site == "youtube" else "81234567", "title": title,
+                             "url": f"https://www.youtube.com/watch?v={STUDY_VIDEO}" if site == "youtube" else None,
+                             "in_library": in_library, "item": 41 if in_library else None, "words": len(rows),
+                             "new": len(rows), "pct": 91.4, "known": 320, "counted": 350, "ks": None, "exact": exact,
+                             "times": times}
+        out.head["minor"] = journey_render.SHAPE_SCOPE
+    template = gen.journey_template()
+    at = template.index(journey_render.MARKER)
+    path = os.path.join(folder, f"study-{site}-{'in' if in_library else 'out'}{'' if scope else '-plain'}.html")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(template[:at] + "".join(journey_render.elements(out)) + template[at + len(journey_render.MARKER):])
+    return path, times
+
+
+# what the page shows of the library-only controls, the banner and the first word's lines
+STUDY_READ = """(() => { const q = (s) => document.querySelectorAll(s).length, b = document.getElementById('scope');
+  return { banner: b ? b.innerText : null, cards: (document.querySelector('[data-scope]') || {}).textContent || null,
+    stones: q('.st, [data-stone], [data-pre]'), prechip: q('[data-prechip]'), swap: q('[data-act="pick"]'),
+    flags: q('[data-flag]'), known: q('[data-act="known"]'), ignore: q('[data-act="ignore"]'),
+    lat: [...document.querySelectorAll('#stage .lat')].map((e) => e.textContent),
+    links: [...document.querySelectorAll('#stage .lat a')].map((a) => [a.getAttribute('href'), a.target, a.rel]),
+    word: window.__J.wordNow(window.__J.curWordId())[0], canPre: window.__J.page.canPre(0) }; })()"""
+
+
+def _study_open(e, path):
+    assert e.open("file:///" + path.replace("\\", "/"), seconds=30), e.errors()
+    before = e.evaluate(STUDY_READ)                         # no door yet: 🃏 waits for hello to list its route
+    e.evaluate(FAKE_DOOR % json.dumps(STUDY_ROUTES))
+    e.evaluate("window.__J.hello()")
+    return before, e.evaluate(STUDY_READ)
+
+
+@needs_edge
+def test_a_study_page_for_a_title_outside_the_library_shows_its_banner_and_hides_the_library_controls(tmp_path):
+    # §8.1: the banner says what the page is (the title, its site, not in your library, the estimate's numbers); the
+    # stone, pre-studied, ⇄ and ⚑ belong to a library episode and are hidden even with every route built; ✓ Known and
+    # Ignore work (their press reaches the door's words/mark); each line says its time in this video and links to it
+    from journey_page_edge import Edge
+    path, times = study_page(str(tmp_path))
+    with Edge(1920, 1080) as e:
+        before, seen = _study_open(e, path)
+        e.evaluate("window.__J.markWord('known')")
+        marked = e.open_wait("window.__calls.some((c) => c[0] === 'words/mark')", 10)
+        errs = e.errors()
+    assert not errs, errs
+    assert before["cards"] is None                         # hello not heard: no + Add yet
+    assert "Study now · 【日常vlog】文化祭の準備、手伝ってくれない？" in seen["banner"], seen
+    assert "YouTube · not in your library · 4 new · 91% known" in seen["banner"], seen
+    assert seen["cards"] == "+ Add to my library", seen     # (UKAI-WATCH-FIRST A: 🃏 Make its cards retired, call 2)
+    assert (seen["stones"], seen["prechip"], seen["swap"], seen["flags"], seen["canPre"]) == (0, 0, 0, 0, False), seen
+    assert seen["known"] == 1 and seen["ignore"] == 1, seen
+    assert marked, "✓ Known never reached the door"
+    # the first word's lines, each with its own time from this video (the srt's cue starts) and its link at that second
+    word = seen["word"]
+    key = next(k for k in times if k.startswith(word + "\t"))
+    assert len(seen["lat"]) == len(times[key]) >= 2, (seen, times)
+    for shown, link, at in zip(seen["lat"], seen["links"], times[key]):
+        assert shown.startswith(f"From this video, {int(at) // 60:02d}:{int(at) % 60:02d}"), (shown, at)
+        assert link == [f"https://youtu.be/{STUDY_VIDEO}?t={int(at)}", "_blank", "noopener noreferrer"], link
+
+
+# the page's state and a line's id as ⇄ / Add now would send it (`lineItem` / `lineId` over the page's one episode)
+LINE_IDS = """(() => { const J = window.__J;
+  return JSON.stringify([J.OUTSIDE, J.SWAP_SHOWN, J.lineItem([0, 0, 0]), J.lineId(['x', 0, 12.5], [0, 0, 0])]); })()"""
+
+
+@needs_edge
+def test_add_to_my_library_turns_the_study_page_in_library_in_place(tmp_path):
+    # UKAI-WATCH-FIRST A: + Add reacts at once (⏳ Adding…, disabled), sends study/cards with place false (land only),
+    # and on the answer — no reload — the page is in-library: its banner says where it went, ⇄ / Add now and ⚑ appear,
+    # its lines are keyed by the item (`<item>:<ms>`, so an Add now reaches that item's file), the stone and
+    # pre-studied stay hidden (never read for this title); *Put it first in NOW* is the second press (place unset)
+    from journey_page_edge import Edge
+    path, _times = study_page(str(tmp_path))
+    with Edge(1920, 1080) as e:
+        _before, _seen = _study_open(e, path)
+        e.evaluate("window.__J_SLOW = new Promise((r) => { window.__J_GO = r; }); const f = window.__J_FAKE_DOOR;"
+                   "window.__J_FAKE_DOOR = async (route, body) => { if (route === 'study/cards') await window.__J_SLOW;"
+                   " return f(route, body); }")
+        e.evaluate("document.querySelector('[data-scope]').click()")
+        pending = e.evaluate("(() => { const b = document.querySelector('[data-scope]');"
+                             " return [b.textContent, b.disabled]; })()")
+        e.evaluate("window.__J_GO()")
+        added = e.open_wait("document.querySelector('#scope .done')", 10)
+        after = e.evaluate(STUDY_READ)
+        ids = json.loads(e.evaluate(LINE_IDS))
+        e.evaluate("document.querySelector('[data-scope=\"cards\"]').click()")
+        first = e.open_wait("[...document.querySelectorAll('#scope .done')].some((d) => d.textContent.includes('First'))", 10)
+        banner = e.evaluate("document.getElementById('scope').innerText")
+        sent = e.evaluate("JSON.stringify(window.__calls.filter((c) => c[0] === 'study/cards'))")
+        errs = e.errors()
+    assert not errs, errs
+    assert pending == ["⏳ Adding…", True], pending
+    assert added and "✓ In your library · 🆕 New arrivals" in after["banner"], after
+    assert after["cards"] == "Put it first in NOW", after
+    assert after["swap"] == 1 and after["flags"] >= 1, after
+    assert (after["stones"], after["prechip"], after["canPre"]) == (0, 0, False), after
+    assert ids == [False, True, 41, "41:12500"], ids        # the page's one episode is the item now: `<item>:<ms>`
+    assert first and "✓ First in NOW · cards coming" in banner, banner
+    assert json.loads(sent) == [["study/cards", {"site": "youtube", "video": STUDY_VIDEO, "place": False}],
+                                ["study/cards", {"site": "youtube", "video": STUDY_VIDEO}]], sent
+
+
+@needs_edge
+def test_a_refused_add_gives_the_button_back_with_the_routes_words(tmp_path):
+    # UKAI-WATCH-FIRST A: refused (no tick, the hold, no library…) — the page stays outside, the button comes back
+    from journey_page_edge import Edge
+    path, _times = study_page(str(tmp_path))
+    with Edge(1920, 1080) as e:
+        _before, _seen = _study_open(e, path)
+        e.evaluate("window.__J_REFUSE = 'YouTube says wait'")
+        e.evaluate("document.querySelector('[data-scope]').click()")
+        back = e.open_wait("(document.querySelector('[data-scope]') || {}).textContent === '+ Add to my library'"
+                           " && !document.querySelector('[data-scope]').disabled", 10)
+        after = e.evaluate(STUDY_READ)
+        toast = e.evaluate("document.body.innerText.includes('YouTube says wait')")
+        errs = e.errors()
+    assert not errs, errs
+    assert back and toast, after
+    assert (after["swap"], after["flags"]) == (0, 0), after
+
+
+@needs_edge
+def test_a_study_page_for_a_title_in_the_library_keeps_the_stone_swap_and_flag(tmp_path):
+    # §8.6: a title already in the library is the same page "as if first", its library controls kept; 🃏 reads
+    # *Put it first in NOW*; a stale plan's numbers carry ~
+    from journey_page_edge import Edge
+    path, _times = study_page(str(tmp_path), in_library=True, exact=False)
+    with Edge(1920, 1080) as e:
+        _before, seen = _study_open(e, path)
+        errs = e.errors()
+    assert not errs, errs
+    assert "YouTube · In your journey · ~4 new · ~91% known" in seen["banner"], seen
+    assert seen["cards"] == "Put it first in NOW", seen
+    assert seen["stones"] >= 1 and seen["swap"] == 1 and seen["flags"] >= 1, seen
+
+
+@needs_edge
+def test_a_netflix_study_page_shows_the_time_without_a_link(tmp_path):
+    # §8.1: Netflix / Disney+ have no link to a second, only the time
+    from journey_page_edge import Edge
+    path, _times = study_page(str(tmp_path), site="netflix")
+    with Edge(1920, 1080) as e:
+        _before, seen = _study_open(e, path)
+        errs = e.errors()
+    assert not errs, errs
+    assert "Netflix · not in your library" in seen["banner"], seen
+    assert seen["lat"] and all(t.startswith("From this video, ") for t in seen["lat"]) and seen["links"] == [], seen
+
+
+@needs_edge
+def test_the_same_page_without_a_scope_draws_as_before(tmp_path):
+    # a head without `scope` (every journey page): no banner, no times, the stone, ⇄ and ⚑ as ever
+    from journey_page_edge import Edge
+    path, _times = study_page(str(tmp_path), scope=False)
+    with Edge(1920, 1080) as e:
+        _before, seen = _study_open(e, path)
+        errs = e.errors()
+    assert not errs, errs
+    assert seen["banner"] is None and seen["cards"] is None and seen["lat"] == [], seen
+    assert seen["stones"] >= 1 and seen["swap"] == 1 and seen["flags"] >= 1, seen

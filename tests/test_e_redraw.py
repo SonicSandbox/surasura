@@ -134,6 +134,11 @@ def _generated(language, folder, **kw):
     return root
 
 
+def _kept(language, factory, **kw):
+    """`_generated`'s library for one test: Generated once a run, its own clean copy (`cases.kept_library`)."""
+    return cases.kept_library(factory, f"rp2-{language}", extra_env=LEVEL_2, **kw)
+
+
 @pytest.fixture(scope="module", params=["ja", "zh"])
 def run(request, tmp_path_factory):
     """One case's library and its Generate at level 2 (read only: each test that moves makes its own)."""
@@ -183,7 +188,7 @@ def test_the_journey_redrawn_after_each_move_shows_what_a_fresh_generate_reads(r
     # why: the parity suite (SPEC § 7 row 23) — the redraw's sentences come from the old table with the new order
     # handed in; a fresh Generate's come from its own table and its own list. Equal for every word, or the redraw
     # (seconds) and the Generate (minutes) would disagree about what a card gets.
-    root = _generated(run.language, run.tmp.mktemp(f"parity-{run.language}"))
+    root = _kept(run.language, run.tmp)
     compared = []
     for name in MOVES:
         _move(root, run.language, name)
@@ -308,7 +313,7 @@ def test_only_i_plus_one_at_release_2_lists_a_word_only_with_a_clean_line_by_the
     cases.build(today, case)
     cases.generate(today, case, extra_env={"SURASURA_SENTENCE_TABLE": "0"}, extra_args=["--only-i-plus-one"])
     kept_today = list(_columns(os.path.join(today, "results")))
-    root = _generated(language, tmp_path / "root", extra_args=["--only-i-plus-one"])
+    root = _kept(language, run.tmp, extra_args=["--only-i-plus-one"])
     results = os.path.join(root, "results")
     listed = _columns(results)
     assert listed and all(cols and cols[0] for cols in listed.values()), "every word left on shows a sentence"
@@ -342,7 +347,7 @@ def test_only_i_plus_one_with_a_coverage_target_at_release_2_leaves_off_only_wor
         stats = json.load(f)
     total, known = sum(s["Total Words"] for s in stats), sum(s["Known Count"] for s in stats)
     now = known / total * 100
-    clean = _generated(run.language, tmp_path / "clean", extra_args=["--only-i-plus-one"])     # no target
+    clean = _kept(run.language, run.tmp, extra_args=["--only-i-plus-one"])     # no target
     with open(os.path.join(clean, "results", "priority_learning_list.csv"), encoding="utf-8-sig", newline="") as f:
         uses = [int(r["Occurrences"]) for r in csv.DictReader(f)]
     # a target the cut reaches inside the list *Only i+1* keeps, about a third of the way down where a whole percent
@@ -451,7 +456,7 @@ def test_a_release_2_generate_names_its_own_day_so_its_journey_is_todays(run):
 def test_a_journey_with_no_redraw_marker_is_not_todays_and_is_redrawn_once(run):
     # why: ruling 4 — a journey Generated before this build has no marker: at level 2 it is not today's (its
     # sentences weighed no episode's fading), so the keeper redraws it from the plan once; after that it is current
-    root = _generated(run.language, run.tmp.mktemp(f"unmarked-{run.language}"))
+    root = _kept(run.language, run.tmp)
     os.remove(os.path.join(root, "results", analyzer.REDRAW_FILE))
     assert not _current(root)
     out = _redraw(root, run.language)
@@ -557,7 +562,7 @@ def test_a_release_2_generate_keeps_the_text_of_the_lines_it_shows(run):
 def test_a_release_2_generate_and_its_redraw_with_nothing_moved_show_the_same_sentences(run):
     # why: parity at rest (SPEC § 10.3, (1)) — the journey redrawn from the Generate's own plan, nothing moved, shows
     # every word's sentences as the Generate wrote them, in both lists
-    root = _generated(run.language, run.tmp.mktemp(f"rest-{run.language}"))
+    root = _kept(run.language, run.tmp)
     results = os.path.join(root, "results")
     listed, progressive = _columns(results), _progressive_columns(results)
     os.remove(os.path.join(results, analyzer.REDRAW_FILE))      # (ruling 4: not today's, so the keeper redraws it)
@@ -581,7 +586,7 @@ def test_a_journey_drawn_on_an_earlier_day_and_not_moved_since_is_not_current_an
     # why: decision 6 (the lead's ruling on Left 2) — a card weighs how well each episode is remembered, which fades
     # by the day: a journey drawn yesterday is not today's even if nothing moved; the keeper redraws it from the plan
     # once, and then it is current for the rest of the day
-    root = _generated(run.language, run.tmp.mktemp(f"yesterday-{run.language}"))
+    root = _kept(run.language, run.tmp)
     results = os.path.join(root, "results")
     assert _current(root)
     _mark_day(results, "2000-01-01")
@@ -597,7 +602,7 @@ def test_generate_pressed_on_a_new_day_with_nothing_changed_redraws_the_journey_
     # why: SPEC § 7 row 14 (step 2) — Generate with nothing changed reuses the run; at release 2 the journey is
     # redrawn when the day changes what it would show: seconds from the plan, never a whole Generate (and the same
     # for a journey with no marker, ruling 4)
-    root = _generated(run.language, run.tmp.mktemp(f"press-{marker}-{run.language}"))
+    root = _kept(run.language, run.tmp)
     results = os.path.join(root, "results")
     if marker == "yesterday":
         _mark_day(results, "2000-01-01")
@@ -628,7 +633,7 @@ def test_generate_force_on_a_new_day_runs_whole_never_the_plans_redraw(run, mark
     # why: the lead's ruling 3 — `generate --force` stays whole. The new day's press (above) redraws from the plan;
     # a forced Generate on that same new day, nothing changed, reads every file again as ever (the lens pass found
     # the press's redraw taken ahead of the force)
-    root = _generated(run.language, run.tmp.mktemp(f"force-{marker}-{run.language}"))
+    root = _kept(run.language, run.tmp)
     results = os.path.join(root, "results")
     if marker == "yesterday":
         _mark_day(results, "2000-01-01")
@@ -653,7 +658,7 @@ def test_a_journey_drawn_today_whose_run_the_token_store_does_not_record_runs_wh
     # declines when the token store's record of the last run is behind the run stamp (a Generate's last write, which
     # never fails the run, did not land). The press then runs whole, which records the run, and the next press
     # reuses; a redraw from the plan would leave the record behind and redraw at every press, never reusing
-    root = _generated(run.language, run.tmp.mktemp(f"unrecorded-{run.language}"))
+    root = _kept(run.language, run.tmp)
     results = os.path.join(root, "results")
     p = subprocess.run([sys.executable, "-c", _UNRECORD, run.language], cwd=cases.REPO, env=_env(root),
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -683,7 +688,7 @@ def test_a_new_days_press_writes_what_a_whole_generate_writes_that_day(run):
     # why: the lead's ruling 3 — a Generate pressed on a new day with nothing changed may redraw from the plan only
     # if the redraw writes the same journey sentences and list bytes as a whole Generate on that same day (same
     # library, same clock: RP-2's libraries hold no watched date, so the score's moment reads no time)
-    root = _generated(run.language, run.tmp.mktemp(f"newday-{run.language}"))
+    root = _kept(run.language, run.tmp)
     results = os.path.join(root, "results")
     _mark_day(results, "2000-01-01")
     out = cases.generate(root, run.case, extra_env=LEVEL_2)

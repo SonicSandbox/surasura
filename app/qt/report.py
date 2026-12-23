@@ -12,8 +12,9 @@
   the form and shows it; the other four pages follow its first frame (`_whole`).
 - **The window** (`ReportWindow`, a `windows.SecondaryWindow`: Esc closes it): *What happened?*, *What did you
   expect?*, the picture(s) with *Leave the picture out*, *Save to my list*; the list (each report: *Open*, *Remove*,
-  Undo on the status line; an opened one shows its words, pictures and notes, and takes a note); *Show me what's in
-  it*, *Include my last lists*.
+  Undo on the status line; an opened one shows its words, pictures and notes, and takes a note); *Include my last
+  lists*. (*Show me what's in it* went: Send's *What goes* lists the same files, with *Back* — FRICTION-SETTINGS
+  UXC 10, PROVISIONAL.)
 - **Send report** (3.0, alpha 10; `tracks/ship/work/send-report/SPEC.md` §3, SR-Q1…Q3 at their leans, PROVISIONAL):
   the main button, *No personal data or identification is included* under it, always; an optional Discord name
   (remembered on this PC; a second line says it goes once typed). The press saves what's typed, builds the scrubbed
@@ -499,9 +500,16 @@ def _kept(shell, pictures, scrubbed):
 
 
 def downloads():
-    """The tester's Downloads folder (its real place, wherever Windows keeps it), else their home folder."""
+    """The tester's Downloads folder (its real place, wherever Windows keeps it). Never asked here whether it is there:
+    this is the window's thread, and a cloud drive that hangs keeps such a question waiting for minutes
+    (`there_or_home`, on the zip's worker)."""
     path = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DownloadLocation)
-    return os.path.normpath(path if path and os.path.isdir(path) else os.path.expanduser("~"))
+    return os.path.normpath(path or os.path.expanduser("~"))
+
+
+def there_or_home(dest):
+    """(A worker.) `dest`, or the home folder when it is Downloads and Downloads isn't there."""
+    return dest if dest != downloads() or os.path.isdir(dest) else os.path.normpath(os.path.expanduser("~"))
 
 
 class ElidedLabel(QLabel):
@@ -713,7 +721,7 @@ class FlagList(QWidget):
 
 
 class ReportWindow(SecondaryWindow):
-    FORM, OPENED, CONTENTS, GOES, SENT = 0, 1, 2, 3, 4
+    FORM, OPENED, GOES, SENT = 0, 1, 2, 3
 
     def __init__(self, shell, pictures=(), scrubbed=False):
         super().__init__(shell, strings.REPORT_WINDOW_NAME, scroll=True)     # Fresh-U row 3: never past the screen
@@ -819,12 +827,12 @@ class ReportWindow(SecondaryWindow):
         return t
 
     def _whole(self):
-        """The four pages not in view at the press — a saved report opened, *Show me*, *What goes*, a sent #ID —
+        """The three pages not in view at the press — a saved report opened, *What goes*, a sent #ID —
         built after the window's first frame (a9.1: a third of the first press; the form alone sets the window's size),
         or at once by whatever needs one sooner."""
         if self.pages.count() > 1:
             return
-        for make in (self._opened_page, self._contents_page, self._goes_page, self._sent_page):
+        for make in (self._opened_page, self._goes_page, self._sent_page):
             self.pages.addWidget(make())
 
     def paintEvent(self, event):
@@ -900,7 +908,6 @@ class ReportWindow(SecondaryWindow):
             self.opened_text.clear()
             self._clear(self.opened_pictures)
             self.note.clear()
-            self.contents.clear()
             self.goes_files.setText("")
             self._clear(self.goes_pictures)
             self.sent_opened_heading.setText("")
@@ -964,23 +971,6 @@ class ReportWindow(SecondaryWindow):
         row.addStretch(1)
         self.note_button = self._button(strings.REPORT_ADD_NOTE, strings.REPORT_ADD_NOTE_TIP, self.add_note, row,
                                         "primary", presses=True)
-        box.addLayout(row)
-        return page
-
-    def _contents_page(self):
-        page = QWidget(self)
-        box = QVBoxLayout(page)
-        box.setContentsMargins(0, 0, 0, 0)
-        box.addWidget(self._heading(strings.REPORT_CONTENTS_HEADING))
-        self.contents = QPlainTextEdit(self)
-        self.contents.setReadOnly(True)
-        self.contents.setToolTip(strings.REPORT_CONTENTS_TIP)
-        self.contents.setAccessibleName(strings.REPORT_CONTENTS_HEADING)
-        self.contents.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-        box.addWidget(self.contents, 1)
-        row = QHBoxLayout()
-        self.contents_back = self._button(strings.REPORT_BACK, strings.REPORT_BACK_TIP, self.back, row)
-        row.addStretch(1)
         box.addLayout(row)
         return page
 
@@ -1072,7 +1062,7 @@ class ReportWindow(SecondaryWindow):
         return page
 
     def _send_row(self):
-        """The name field, then *Include my last lists* · *Show me what's in it* · *Make a zip instead* · **Send
+        """The name field, then *Include my last lists* · *Make a zip instead* · **Send
         report**, the promise under it, always, and a second line once a Discord name is typed."""
         box = QVBoxLayout()
         named = QHBoxLayout()
@@ -1093,19 +1083,15 @@ class ReportWindow(SecondaryWindow):
         self.include_results.setChecked(True)
         self.include_results.setToolTip(strings.REPORT_RESULTS_TIP)
         self.include_results.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self.include_results.toggled.connect(lambda _on: self._contents_stale())
         self.include_results.toggled.connect(lambda _on: self._promise_said())
         row.addWidget(self.include_results)
         row.addStretch(1)
-        self.show_button = self._button(strings.REPORT_SHOW, strings.REPORT_SHOW_NONE_TIP, self.show_contents, row,
-                                        presses=True)
         self.zip_button = self._button(strings.REPORT_ZIP, strings.REPORT_ZIP_NONE_TIP, self.make_zip, row,
                                        presses=True)
         self.send_button = self._button(strings.REPORT_SEND, strings.REPORT_SEND_NONE_TIP, self.send_report, row,
                                         "primary", presses=True)
         self.zip_button.setEnabled(False)
         self.send_button.setEnabled(False)
-        self.show_button.setEnabled(False)
         box.addLayout(row)
         self.promise = self._line(strings.REPORT_PROMISE)
         self.promise.setAlignment(Qt.AlignmentFlag.AlignRight)
@@ -1350,7 +1336,7 @@ class ReportWindow(SecondaryWindow):
         self._send_ready()
 
     def _send_ready(self):
-        """*Send report*, *Show me what's in it* and *Make a zip instead*: ready with a saved report, or with words
+        """*Send report* and *Make a zip instead*: ready with a saved report, or with words
         typed (saved first — Fresh-U row 3: never grey after typing, waiting on *Save to my list*); *Send report* also
         with swaps or cards not wanted alone (SEND-EASY: nothing has to be written); each one's tip says what it needs
         while it is grey, and the status line says it in plain sight (`REPORT_EMPTY`)."""
@@ -1362,13 +1348,13 @@ class ReportWindow(SecondaryWindow):
         held = self.pages.currentIndex() == self.GOES                # (What goes up, or gathering: `_goes_hold`'s)
         typed = self.save_button.isEnabled()
         for button, tip, none, saves in ((self.zip_button, strings.REPORT_ZIP_TIP, strings.REPORT_ZIP_NONE_TIP,
-                                          strings.REPORT_ZIP_SAVES_TIP),
-                                         (self.show_button, strings.REPORT_SHOW_TIP, strings.REPORT_SHOW_NONE_TIP,
-                                          strings.REPORT_SHOW_SAVES_TIP)):
-            on = (bool(self.reports) or bool(self.flag_count) or self.save_button.isEnabled()) and not held
+                                          strings.REPORT_ZIP_SAVES_TIP),):
+            # FRICTION-SETTINGS (UXDEBT-CONNECT 9): swaps or cards not wanted alone are a zip too (`_waits`), as the
+            # ? and *Send report* say — never "write first" for them
+            on = (bool(self.reports) or self._waits() or self.save_button.isEnabled()) and not held
             if button.isEnabled() != on:
                 button.setEnabled(on)
-            words = saves if typed else tip if self.reports or self.flag_count else none
+            words = saves if typed else tip if self.reports or self._waits() else none
             if button.toolTip() != words:
                 button.setToolTip(words)
 
@@ -1409,7 +1395,6 @@ class ReportWindow(SecondaryWindow):
         """Saved: the form clears — only what was saved (words typed or a picture taken meanwhile stay)."""
         if sent is not None and (self.what.toPlainText(), self.expected.toPlainText()) != sent[:2]:
             setattr(self.shell, DRAFT, None)
-            self._contents_stale()
             self.read(then_say=strings.REPORT_SAVED)
             return
         setattr(self.shell, DRAFT, None)
@@ -1417,11 +1402,9 @@ class ReportWindow(SecondaryWindow):
         self.expected.clear()
         self.leave_out.setChecked(False)
         if sent is not None and self.pictures is not sent[2]:      # the bug pressed again meanwhile: its picture stays
-            self._contents_stale()
             self.read(then_say=strings.REPORT_SAVED)
             return
         self.set_pictures([])                                      # the next report's picture: the next press
-        self._contents_stale()
         self.read(then_say=strings.REPORT_SAVED)
 
     def open(self, rid):
@@ -1493,7 +1476,6 @@ class ReportWindow(SecondaryWindow):
         def noted(r):
             if self.opened_id == rid and self.note.toPlainText().strip() == text:
                 self.note.clear()                                  # only once it is written: a failure keeps it
-            self._contents_stale()
             self.read(then_say=strings.REPORT_NOTED)
             if self.opened_id == rid and r is not None:            # the opened page shows the note too
                 self.opened_text.appendPlainText("\n" + strings.REPORT_NOTE_LINE.format(
@@ -1524,7 +1506,6 @@ class ReportWindow(SecondaryWindow):
             self.last_removed = rid
             if self.opened_id == rid:
                 self.back()
-            self._contents_stale()
             self.read(then_say=strings.REPORT_REMOVED)
             self.say_undo(True)
         qpress.run(control, f"report:remove:{rid}", core.remove, rid, win=self, then=self.alive(done),
@@ -1557,32 +1538,6 @@ class ReportWindow(SecondaryWindow):
         if got:
             self.dest = os.path.normpath(got)
             self._show_dest()
-
-    def _contents_stale(self):
-        if self.pages.currentIndex() == self.CONTENTS:
-            self.back()
-
-    def show_contents(self, saved=False):
-        """*Show me what's in it*: what's typed saved first (Fresh-U row 3: it works straight after typing), then the
-        zip's plan shown (`saved`: just saved — words typed meanwhile stay on the form, never saved a second time)."""
-        if any(qpress.live(self, k) for k in ("report:save", "report:zip", "report:send")):    # under way: said why
-            self.say(strings.REPORT_ZIP_BUSY)
-            return
-        if self.save_button.isEnabled() and not saved:
-            self.save(then=lambda: self.show_contents(saved=True), control=self.show_button)
-            return
-        language = self.language
-        include = self.include_results.isChecked()
-
-        def shown(plan):
-            self._whole()
-            self.contents.setPlainText(core.describe(plan))
-            self.pages.setCurrentIndex(self.CONTENTS)
-        library = library_summary(self.shell)
-        qpress.run(self.show_button, "report:plan", core.plan, language, include, library, None, about_extra(self),
-                   win=self,
-                   then=self.alive(shown),
-                   failed=self.alive(lambda info: self.say(strings.REPORT_ZIP_FAILED.format(why=info[0]))))
 
     # --- Send report (SPEC §3: press → look → Send) ------------------------------------------------------------ #
     def send_report(self):
@@ -1781,7 +1736,7 @@ class ReportWindow(SecondaryWindow):
     def _goes_hold(self, on):
         """While What goes is up (and while its zip is sent): the name, the code and the send row wait, so what goes
         is what the page says."""
-        for w in (self.name_field, self.send_button, self.zip_button, self.show_button, self.new_code_button,
+        for w in (self.name_field, self.send_button, self.zip_button, self.new_code_button,
                   self.include_results):
             w.setEnabled(not on)
         for w in (self.list_heading, self.list, self.hint):       # (the page's room: the list is in the zip it shows)
@@ -2036,7 +1991,7 @@ class ReportWindow(SecondaryWindow):
 
         def made(got):
             path, flagged = got
-            name = os.path.basename(path)
+            dest, name = os.path.split(path)
             words = (strings.REPORT_ZIPPED_CHECK.format(name=name, folder=dest, n=len(flagged)) if flagged
                      else strings.REPORT_ZIPPED.format(name=name, folder=dest))
             if self.gone:                                          # closed while it was made: the main window says it
@@ -2051,6 +2006,8 @@ class ReportWindow(SecondaryWindow):
             self.last_removed = None
             self.say_undo(False)
             self.back()
+            self.dest = dest                                       # (home, when Downloads wasn't there)
+            self._show_dest()
             for w in self.dest_row:
                 w.setVisible(True)
             self._done_row("", invite=strings.REPORT_INVITE_ZIP)
@@ -2160,7 +2117,7 @@ def send_state():
 def zip_checked(dest, language, include, library, extra):
     """(A worker.) *Make a zip instead*: the zip and the files its check flagged. -> (path, [names])."""
     found = []
-    path = core.make_zip(dest, language, include, library, None, extra, found=found)
+    path = core.make_zip(there_or_home(dest), language, include, library, None, extra, found=found)
     return path, found
 
 

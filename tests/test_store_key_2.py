@@ -84,12 +84,12 @@ def _moved(root, language):
 @pytest.mark.parametrize("language", ["ja", "zh"])
 def test_generate_the_indexer_and_arrivals_each_parse_the_name_tables_once_a_run(tmp_path, language):
     # why: each run reads with the tables it applies, and the known-words key's stamp is those tables' own — handed
-    # down, never parsed again (ja). Chinese has no name tables: no parse, before as after. Each run misses the
+    # down, never parsed again (ja; zh since NAMES-ZH-1). Each run misses the
     # known-words cache (the file moved first), so the key is worked out in every one.
     root = str(tmp_path / "root")
     case = f"rp2-{language}"
     cases.build(root, case)
-    parses = 1 if language == "ja" else 0
+    parses = 1         # Chinese has name tables too since NAMES-ZH-1
     cases.generate(root, case)                         # the store indexed, its tables computed
     _moved(root, language)
     # Generate: once, in the run's store (the journey page takes the run's known words: no store of its own since

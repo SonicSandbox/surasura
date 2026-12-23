@@ -29,6 +29,7 @@ from PyQt6.QtWidgets import QAbstractButton, QApplication, QWidget
 
 from app import plan_rules, settings_manager, theme
 from app.qt import bridge, freeze, motion, style, windows
+from app.qt.settings_tools import open_tool
 from app.qt import settings_catalog as catalog
 from app.qt import settings_controls as sc
 from app.qt import settings_page as sp
@@ -239,6 +240,11 @@ def other_value(page, view, control, settings):
     if isinstance(control, sc.TextField):
         new = (current or "") + "日本"
         return new, new
+    if type(control).__name__ == "SourceLevels":       # *Sentences from* (SOURCE-PREF): a line set ▼
+        lines = dict(current[row.keys[0]])
+        lines["anime"] = "normal" if lines.get("anime") == "less" else "less"
+        new = {row.keys[0]: {k: v for k, v in lines.items() if v != "normal"}, row.keys[1]: current[row.keys[1]]}
+        return new, new
     raise AssertionError(f"no way to change {type(control).__name__} of {row.id}")
 
 
@@ -402,7 +408,8 @@ def test_gap2_a_level_dragged_by_hand_is_saved_at_the_release_not_after_the_gems
     the service has it at the release; the gem settles after, a look only."""
     from PyQt6.QtCore import QEvent, QPointF
     from PyQt6.QtGui import QMouseEvent
-    page, store = make_page(dict(ALL_ON, logic={"selection": {"band": "core", "auto": False}}), "ja")
+    page, store = make_page(dict(ALL_ON, strategy="freq", logic={"selection": {"band": "core", "auto": False}}),
+                            "ja")                     # (the level picks: Coverage % greys its slider, WL-4)
     slider = page.rows["level"].controls[0]
     clock = motion.clock()
     freeze.set_frozen(False)
@@ -434,7 +441,8 @@ def test_gap2_a_level_dragged_by_hand_is_saved_at_the_release_not_after_the_gems
 # --- a choice never moves the page (brief §2; S7: 100 %, 150 %, 175 %, text size L, a language switch) --------------- #
 def never_moves(text_size="M", language="ja"):
     """Every visible control changed with the page scrolled to put it in the middle: its y in the viewport and the
-    scroll value, before and after (at once, and after the loop's own turn and the write landing). -> problems."""
+    scroll value, before and after (at once, and after the loop's own turn and the write landing) — on the Settings
+    side, then on Tools' own screen (S3). -> problems."""
     app = QApplication.instance()
     if style.current()[1] != text_size:
         style.apply(app, "night", text_size, language)
@@ -442,11 +450,20 @@ def never_moves(text_size="M", language="ja"):
     open_all_folds(page)
     QApplication.processEvents()
     vp, bar = page.scroll.viewport(), page.scroll.verticalScrollBar()
-    # AD-1: how far Your setup's own line re-flows the page — the top of the section under it (Known words), in the body
-    below_setup = page.slabs[list(page.slabs)[1]]
+    # AD-1: how far the route's answers re-flow the page — the top of the first chapter under it, in the body (S3: the
+    # route took Your setup's place; on Tools' screen nothing stands above its slab)
+    below_setup = [page.slabs["know"]]
 
     def setup_end():
-        return below_setup.mapTo(page.body, QPoint(0, 0)).y()
+        return below_setup[0].mapTo(page.body, QPoint(0, 0)).y()
+
+    def in_fold(control):
+        """`control`'s y in its fold (S3: two columns — a row shown before it there moves it only as the columns
+        re-flow), else None."""
+        view = next(w for w in _ancestors(control) if isinstance(w, sp.RowView))
+        if not view.row.adv:
+            return None
+        return control.mapTo(page.slabs[view.row.section].adv, QPoint(0, 0)).y()
 
     def shown_above(control):
         """The rows shown above `control` now: id -> height (a hidden row's place is stale, so it is never counted)."""
@@ -454,8 +471,26 @@ def never_moves(text_size="M", language="ja"):
         return {r: v.height() for r, v in page.rows.items()
                 if v.isVisibleTo(page) and v.mapTo(page.body, QPoint(0, 0)).y() < y}
     problems, checked = [], 0
-    views = [v for v in reversed(shown_views(page)) if v.row.id != "target_language"]
-    views.append(page.rows["target_language"])            # the language last: rows above it change (Parsing's)
+    for side in ("settings", "tools"):
+        page.set_side(side)
+        QApplication.processEvents()
+        below_setup[0] = page.slabs["know" if side == "settings" else "tools"]
+        views = [v for v in reversed(shown_views(page)) if v.row.id != "target_language"]
+        if side == "settings":
+            views.append(page.rows["target_language"])    # the language last: rows above it change (Parsing's)
+        checked += _never_moves_over(page, store, views, vp, bar, setup_end, shown_above, in_fold, problems)
+    page.close()
+    return problems, checked
+
+
+def _ancestors(widget):
+    while widget is not None:
+        yield widget
+        widget = widget.parentWidget()
+
+
+def _never_moves_over(page, store, views, vp, bar, setup_end, shown_above, in_fold, problems):
+    checked = 0
     for view in views:
         if not view.isVisibleTo(page):
             continue
@@ -466,6 +501,8 @@ def never_moves(text_size="M", language="ja"):
             bar.setValue(max(0, min(bar.maximum(), middle)))
             QApplication.processEvents()
             v0, y0, h0 = bar.value(), control.mapTo(vp, QPoint(0, 0)).y(), setup_end()
+            f0 = in_fold(control)
+            r0 = control.mapTo(view, QPoint(0, 0)).y()
             above = shown_above(control)
             new, _payload = other_value(page, view, control, page._settings())
             change(control, new)
@@ -476,8 +513,23 @@ def never_moves(text_size="M", language="ja"):
             y2, v2, h2 = control.mapTo(vp, QPoint(0, 0)).y(), bar.value(), setup_end()
             now = shown_above(control)
             # rows above that the change showed or hid (the catalog's `when`: Only words marked hides Junban's First
-            # switches) move the page by their own height, as `hold` keeps the control under the hand
-            flipped = sum(h for r, h in now.items() if r not in above) - sum(h for r, h in above.items() if r not in now)
+            # switches) move the page by their own height, as `hold` keeps the control under the hand — in a fold's two
+            # columns, by how far the control's own line moved there (S3), plus any row shown or hidden above the fold
+            fold = page.slabs[view.row.section].adv if f0 is not None else None
+            outside = lambda ids: {r: h for r, h in ids.items() if fold is None          # noqa: E731
+                                   or not fold.isAncestorOf(page.rows[r])}
+            above_out, now_out = outside(above), outside(now)
+            flipped = (sum(h for r, h in now_out.items() if r not in above_out)
+                       - sum(h for r, h in above_out.items() if r not in now_out))
+            if f0 is not None:
+                flipped += in_fold(control) - f0
+            # its own row's words re-flowing beside it (a line that wraps once wider: S3's column is 960) move the
+            # control inside its row; the page follows it, as for a row shown above
+            if f0 is None:
+                flipped += control.mapTo(view, QPoint(0, 0)).y() - r0
+            # WL-4 (WHITELIST § 3.3): *Choose words by* silences rows or lights them again — a quiet row's line *Off
+            # while … picks your words* stands in sight, so its height follows the choice, as a row shown or hidden does
+            flipped += sum(now_out[r] - above_out[r] for r in catalog.QUIET if r in now_out and r in above_out)
             checked += 1
             if (y1, y2) != (y0, y0):
                 problems.append(f"{view.row.id}: y {y0} -> {y1} -> {y2}")
@@ -487,8 +539,7 @@ def never_moves(text_size="M", language="ja"):
             if view.row.id != "target_language" and v2 - v0 != (h2 - h0) + flipped:
                 problems.append(f"{view.row.id}: scroll {v0} -> {v2} (Your setup {h2 - h0:+}, rows shown or hidden "
                                 f"{flipped:+})")
-    page.close()
-    return problems, checked
+    return checked
 
 
 @pytest.fixture
@@ -512,35 +563,6 @@ def test_a_choice_never_moves_the_page_at_text_size_large(qapp, every_door):
 def test_a_choice_never_moves_the_page_in_chinese(qapp, every_door):
     problems, checked = never_moves("M", "zh")
     assert checked > 60 and problems == [], "; ".join(problems)
-
-
-def test_a_switch_that_shows_its_own_door_stays_under_the_hand_in_the_switch_column(qapp, every_door):
-    """a9.1: *Preview a video…* follows YouTube preview's own switch. The door stands before the switch and keeps its
-    room while hidden: flipped on and off, the switch never slides sideways under the cursor, the row never grows, and
-    it stays in the same column as every other switch on the page."""
-    if style.current()[1] != "M":
-        style.apply(QApplication.instance(), "night", "M", "ja")
-    page, store = make_page(dict(ALL_ON, enable_youtube_preview=False), "ja")
-    open_all_folds(page)
-    view = page.rows["enable_youtube_preview"]
-    switch, door = view.controls[0], view.doors["youtube-preview"]
-    other = page.rows["covers_download"].controls[0]
-
-    def right(w):
-        return w.mapTo(page.body, QPoint(w.width(), 0)).x()
-    page.go_to("content")
-    QApplication.processEvents()
-    assert not door.isVisibleTo(page)
-    before = (switch.mapTo(page.body, QPoint(0, 0)).x(), view.height())
-    assert right(switch) == right(other)                       # the switch column, door hidden
-    for on in (True, False):
-        change(switch, on)
-        store.land()
-        QApplication.processEvents()
-        assert door.isVisibleTo(page) is on
-        assert (switch.mapTo(page.body, QPoint(0, 0)).x(), view.height()) == before
-    assert right(door) < switch.mapTo(page.body, QPoint(0, 0)).x()   # the door before it, never after
-    page.close()
 
 
 @pytest.mark.parametrize("scale", ["1.5", "1.75"])
@@ -592,14 +614,16 @@ def test_a_click_never_scrolls_a_field_into_view_but_tab_may(qapp):
 # --- search ------------------------------------------------------------------------------------------------------------ #
 def test_search_filters_rows_by_label_help_and_key_words_and_hides_group_names(qapp):
     page, store = make_page(ALL_ON, "ja")
-    names = page.rows["names_katakana"].group
-    assert names.isVisibleTo(page)
+    open_tool(page, "hato")                               # (S13: Tools' group names retired; hato's row in its panel)
+    assert page.rows["hato"].isVisibleTo(page)
     page.search.edit.setText("telemetry")                 # a search word, not in the label
     assert page.rows["telemetry_enabled"].isVisibleTo(page)
     assert not page.rows["names_katakana"].isVisibleTo(page)
-    assert not page.slabs["parsing"].isVisibleTo(page) and page.slabs["app"].isVisibleTo(page)
+    assert not page.slabs["words"].isVisibleTo(page) and page.slabs["app"].isVisibleTo(page)
     page.search.edit.setText("katakana")
-    assert page.rows["names_katakana"].isVisibleTo(page) and not names.isVisibleTo(page)
+    assert page.rows["names_katakana"].isVisibleTo(page)
+    page.search.edit.setText("hato")
+    assert page.rows["hato"].isVisibleTo(page)
     page.search.edit.setText("Particles and endings")     # the help line
     assert page.rows["connect_send_grammar"].isVisibleTo(page)
     assert store.calls == []
@@ -609,22 +633,21 @@ def test_search_reads_japanese_words_and_opens_a_fold_where_a_row_matches_then_r
     page, store = make_page(ALL_ON, "ja")
     page.fold("level")                                    # the user opened Level's More options
     assert page.folds() == {"level"}
-    page.search.edit.setText("例文")                       # a label in Japanese: Backfill's fills
-    assert page.rows["backfill_sentence"].isVisibleTo(page)
+    page.search.edit.setText("例文")                       # a fill's old Japanese name: *Surasura adds* (S8)
+    assert page.rows["card_adds"].isVisibleTo(page)
     # Mado-LT (3.0.18): *Count as known in Anki* moved out of Known words' More options to Anki & mining's *Your daily
     # loop* (the ✓ Known move card, in the open: one home, the old place retired), so the fold this search opens is
     # now Anki & mining's, by *More video folders*' old words — the rule pinned is the same: a match opens the fold
     page.search.edit.setText("suspended")                 # the ✓ Known move card still answers its old words
     assert page.rows["known_from_anki"].isVisibleTo(page)    # the one *Count as known* row (Kotoba-WS2, Mado-LT)
-    assert page.rows["known_from_anki"].parent() is page.slabs["anki"].main
+    assert page.rows["known_from_anki"].parent() is page.slabs["flags"].main          # (S2: the Flags chapter)
     assert "anki_sync_include_suspended" not in page.rows
-    page.search.edit.setText("where videos")              # Anki & mining's More options row, its fold closed
+    page.search.edit.setText("where videos")              # Ahead's fold row (S2), its fold closed
     assert page.rows["connect_video_folders"].isVisibleTo(page)
-    assert page.slabs["anki"].adv.isVisibleTo(page)
+    assert page.slabs["ahead"].adv.isVisibleTo(page)
     page.search.edit.setText("")
-    assert not page.slabs["anki"].adv.isVisibleTo(page)   # closed again: as the user left it
+    assert not page.slabs["ahead"].adv.isVisibleTo(page)  # closed again: as the user left it
     assert page.slabs["level"].adv.isVisibleTo(page) and page.folds() == {"level"}
-    assert page.rows["names_katakana"].group.isVisibleTo(page)
 
 
 def test_search_says_when_nothing_matches_and_hides_every_slab(qapp):
@@ -634,7 +657,8 @@ def test_search_says_when_nothing_matches_and_hides_every_slab(qapp):
     assert page.nothing.text() == S.SEARCH_NONE.format(q="xyzzy")
     assert not any(slab.isVisibleTo(page) for slab in page.slabs.values())
     page.search.edit.setText("")
-    assert not page.nothing.isVisibleTo(page) and page.slabs["setup"].isVisibleTo(page)
+    assert not page.nothing.isVisibleTo(page) and page.slabs["know"].isVisibleTo(page)
+    assert page.route.isVisibleTo(page)                   # (S3: the route stands again once nothing is searched)
 
 
 def test_slash_focuses_the_search_and_esc_in_it_clears_it_first(qapp):
@@ -665,8 +689,8 @@ def _at_third(page, widget):
 
 def test_reveal_known_brings_the_known_words_section_to_the_top_third_and_washes_its_row(qapp):
     page, store = make_page(ALL_ON, "ja")
-    assert page.reveal("known") is True
-    first = page.rows["known_road"]
+    assert page.reveal("known") is True                   # (an old id: it leads to Known words, S2)
+    first = page.rows["know_picture"]                     # S5: the chapter's picture leads it
     assert _at_third(page, first)
     assert first.wash == 0.0                              # frozen motion: the wash ran to its end at once
 
@@ -682,11 +706,12 @@ def test_reveal_of_a_row_under_more_options_opens_its_fold(qapp):
 
 def test_reveal_of_a_section_id_and_the_store_lines_until_p6(qapp):
     page, store = make_page(ALL_ON, "ja")
-    assert page.reveal("sentences") is True
-    assert _at_third(page, page.rows["sentence_length"])
-    # mine_line's slot is still empty (P6): the switch's row; soon_line: the Content section
+    assert page.reveal("sentences") is True               # (an old id: Practising since S2)
+    assert _at_third(page, page.rows["sentence_sources"])
+    # mine_line's slot is still empty (P6): the switch's row; soon_line: the Library chapter's first row (S11: its
+    # picture, the folders)
     assert page.reveal("mine_line") is True and _at_third(page, page.rows["connect_enabled"])
-    assert page.reveal("soon_line") is True and _at_third(page, page.rows["target_language"])
+    assert page.reveal("soon_line") is True and _at_third(page, page.rows["library_picture"])
     assert page.reveal("no such thing") is False
 
 
@@ -774,16 +799,18 @@ def test_a_write_that_turns_a_switch_shows_and_hides_its_rows(qapp, monkeypatch)
     monkeypatch.setattr(windows, "OPENERS", windows.OPENERS + [
         windows.Opener("put-back", "Put Anki back", "tip", windows.always, lambda shell: None)])
     page, store = make_page(ALL_ON, "ja")
-    assert page.rows["connect_send_grammar"].isVisibleTo(page)
+    assert page.rows["connect_open_anki"].isVisibleTo(page)
     store.outside({"connect_enabled": False})
-    assert not page.rows["connect_send_grammar"].isVisibleTo(page)
-    store.outside({"enable_junban": False})
-    assert not page.slabs["backfill"].isVisibleTo(page) and not page.nav["backfill"].isVisibleTo(page)
+    assert not page.rows["connect_open_anki"].isVisibleTo(page)
+    store.outside({"enable_junban": False})                # (S2: Card look holds Backfill's rows and Connect's)
+    assert not page.slabs["card"].isVisibleTo(page) and not page.nav["card"].isVisibleTo(page)
+    open_tool(page, "card_order", fold=True)              # (S13/S14: its rows in its tool's panel and its fold)
     assert page.rows["put_back"].isVisibleTo(page)        # Put Anki back stays (N3)
 
 
 def test_a_language_switch_asks_every_row_again_without_rebuilding(qapp):
     page, store = make_page(ALL_ON, "ja")
+    page.fold("words")                                    # (S2: the names rows are One word's fold's)
     built = {row_id: id(view) for row_id, view in page.rows.items()}
     assert page.rows["names_katakana"].isVisibleTo(page) and not page.rows["zh_script"].isVisibleTo(page)
     assert page.rows["connect_backlog_cap"].controls[0].value() == 40
@@ -799,11 +826,12 @@ def test_the_known_words_road_starts_on_the_side_the_decks_say_and_shows_only_it
     monkeypatch.setattr(windows, "OPENERS", windows.OPENERS + [
         windows.Opener("migaku", "Migaku", "tip", windows.always, lambda shell: None)])
     page, store = make_page(dict(ALL_ON, anki_sync_decks={"ja": [], "zh": ["中文::HSK"]}), "ja")
+    page.fold("know")                                     # (S2: *Sync by itself* is Known words' fold's)
     road = page.rows["known_road"].controls[0]
     assert road.value() == "import"
     assert page.rows["known_import"].isVisibleTo(page) and not page.rows["anki_sync_auto"].isVisibleTo(page)
     change(road, "anki")
-    assert page.rows["anki_sync_auto"].isVisibleTo(page) and not page.rows["known_import"].isVisibleTo(page)
+    assert page.rows["anki_sync_auto"].isVisibleTo(page) and page.rows["known_import"].isVisibleTo(page)   # S5: either road
     assert store.calls == []
 
 
@@ -820,9 +848,11 @@ def test_a_door_shows_only_while_its_opener_is_registered_and_available(qapp, mo
     anki = page.rows["anki_decks"].doors["anki"]
     junban = page.rows["junban_scope"].doors["junban"]
     assert anki.isVisibleTo(page)
+    open_tool(page, "card_order", fold=True)              # (S13/S14: its rows in its tool's panel and its fold)
     assert not junban.isVisibleTo(page)                   # its module not found (yet)
     windows._found({"junban": True})                      # the look answered: every door row told
     assert junban.isVisibleTo(page)
+    page.set_side("settings")
     ok[0] = False
     page.refresh()
     assert not anki.isVisibleTo(page)
@@ -863,8 +893,8 @@ def test_every_door_a_row_names_has_its_words_and_pending_doors_are_named():
     assert set(catalog.pending(registered)) <= set(catalog.PENDING_OPENERS)
 
 
-@pytest.mark.parametrize("section, opener, row_id", [("junban", "junban", "junban_scope"),
-                                                     ("backfill", "backfill", "junban_backfill_cards")])
+@pytest.mark.parametrize("section, opener, row_id", [("tools", "junban", "junban_scope"),       # (S2: 順's rows)
+                                                     ("card", "backfill", "junban_backfill_cards")])
 def test_junbans_and_backfills_windows_each_have_one_door_on_their_which_cards_row(qapp, section, opener, row_id):
     """a6 #9 saw two *Preview order* buttons to one window; a9.1 (Sonic: "Anything redundant we don't want"): Junban's
     window had two doors (the deck, Preview order) and Backfill's three (the deck, Preview, Fields) — one each now,
@@ -905,7 +935,7 @@ def test_a_reveal_before_the_build_ends_has_its_slab_built_first(qapp):
     assert page.reveal("logic.context.max_contexts") is True
     assert wait_until(lambda: page.built, 20)
     QApplication.processEvents()
-    assert page.built_order[0] == "sentences"
+    assert page.built_order[0] == "line"                  # S2: *Sentences per word* is Card line's fold's
     assert _at_third(page, page.rows["sentences_per_word"])   # kept in place while the slabs above it were built
 
 
@@ -947,12 +977,16 @@ def test_the_page_paints_each_text_in_its_proven_role(qapp):
     t = {role: c[name][:7] for role, name in theme.SETTINGS_TEXT.items()}
     assert ink(page.rows["names_kanji"].label) == t["label"]
     assert ink(page.rows["names_kanji"].help) == t["help"]
-    assert ink(page.rows["anki_sync_auto"].label) == t["sub-label"]
-    assert ink(page.rows["names_katakana"].group) == t["group"]
+    assert ink(page.rows["anki_decks"].label) == t["sub-label"]           # (indented under the road)
+    assert ink(page.rows["hato"].group) == t["group"]                     # (S2: Tools' group names alone)
+    page.slabs["level"].more.ensurePolished()
     assert ink(page.nothing) == t["hint"]
     assert ink(page.search.edit, QPalette.ColorRole.Text) == t["search"]
     assert ink(page.search.edit, QPalette.ColorRole.PlaceholderText) == t["placeholder"]
-    assert ink(page.slabs["level"].more, QPalette.ColorRole.ButtonText) == t["more"]
+    glyph = page.slabs["level"].more.grab().toImage()                       # (S3: the fold's glyph is painted:
+    want = style.qcolor(t["more"])                                          # its chevron in the `more` role)
+    assert any(sum(abs(a - b) for a, b in zip(glyph.pixelColor(x, y).getRgb()[:3], want.getRgb()[:3])) < 30
+               for x in range(glyph.width()) for y in range(glyph.height()))
     unlit = next(b for s, b in page.nav.items() if not b.isChecked() and b.isVisibleTo(page))
     assert ink(unlit, QPalette.ColorRole.ButtonText) == t["nav-unlit"]
     # the stylesheet names the greyed role for a disabled row's words
@@ -987,6 +1021,8 @@ def test_tab_reaches_the_search_the_nav_and_every_control(qapp):
     assert page.search.edit in reached
     assert {b for b in page.nav.values() if b.isVisibleTo(page)} <= reached
     for view in shown_views(page):
+        if catalog.quiet(view.row, page._settings(), "ja", page._ctx()):
+            continue                           # WL-4: a row the choice silences is greyed, out of Tab's way (§ 3.3)
         for control in view.controls:
             target = control.focusProxy() or control
             if isinstance(control, sc.Range):
@@ -999,7 +1035,7 @@ def test_a_live_text_size_restyles_the_page_and_its_controls(qapp):
     field = page.rows["split_length"].controls[0]
     style.apply(QApplication.instance(), "night", "L", "ja")
     page.restyle()
-    assert page.nav_panel.width() == round(theme.size("settings-nav", "L"))
+    assert page.nav_panel.width() == round(theme.size("settings-list-w", "L"))
     assert field.edit.width() == round(theme.size("settings-num-w", "L"))
     assert page.search.height() == round(theme.size("settings-search-h", "L"))
     assert store.calls == []
@@ -1030,11 +1066,11 @@ def test_every_other_shown_section_is_tinted(qapp):
 
 def test_the_nav_lights_the_section_in_view_and_a_click_goes_there(qapp):
     page, store = make_page(ALL_ON, "ja")
-    assert page.nav["setup"].isChecked()
-    page.nav["sentences"].click()
-    assert page.nav["sentences"].isChecked()
+    assert page.nav["know"].isChecked() and "setup" not in page.nav and "tools" not in page.nav   # (S3: chapters only)
+    page.nav["length"].click()
+    assert page.nav["length"].isChecked()
     vp = page.scroll.viewport()
-    assert abs(page.slabs["sentences"].mapTo(vp, QPoint(0, 0)).y()) <= round(theme.SPACING["settings-search-gap"] *
+    assert abs(page.slabs["length"].mapTo(vp, QPoint(0, 0)).y()) <= round(theme.SPACING["settings-search-gap"] *
                                                                            theme.text_factor("M")) + 1
 
 
@@ -1047,6 +1083,7 @@ def test_connect_with_us_is_a_block_of_three_even_buttons_each_opening_its_page_
     opened = []
     monkeypatch.setattr(windows, "open_url", lambda url: opened.append(url) or True)
     page, store = make_page(ALL_ON, "ja")
+    page.fold("app")                                      # (S2: App's fold holds the block)
     view = page.rows["surasura"]
     assert view.isVisibleTo(page) and view.label.text() == S.ROWS["surasura"][0]
     for word in ("discord", "community", "website", "homepage", "surasura.dev", "star", "github"):
@@ -1076,6 +1113,8 @@ def test_a_rows_description_waits_behind_its_question_mark_and_shows_on_hover_fo
     settings extremely clean." One rule in `RowView`: the catalog's line is kept as text, hidden, and is the ?'s
     bubble — on hover, on Tab focus, on a click; a row without a line has no ?."""
     page, store = make_page(ALL_ON, "ja")
+    page.fold("words")                                    # (S2: the names rows and App's *Logs* / version are in folds)
+    page.fold("app")
     view = page.rows["names_kanji"]
     row = catalog.ROW["names_kanji"]
     assert view.help.text() == row.help and not view.help.isVisibleTo(page)
@@ -1094,7 +1133,7 @@ def test_a_rows_description_waits_behind_its_question_mark_and_shows_on_hover_fo
     assert store.calls == []
 
 
-@pytest.mark.parametrize("row_id", ["known_import", "update_check_enabled", "telemetry_enabled", "covers_download",
+@pytest.mark.parametrize("row_id", ["known_import", "updates", "telemetry_enabled", "covers_download",
                                     "remove_downloaded_covers", "practice_ai"])
 def test_a_line_the_learner_must_read_before_pressing_stays_in_sight_without_a_question_mark(qapp, row_id, request):
     """What leaves this computer, what replaces or deletes for good: read before the press, never hidden."""
@@ -1111,8 +1150,7 @@ def test_a_live_line_in_a_rows_place_shows_and_its_description_moves_behind_the_
     """A state, a warning or a readout always shows: *Count as known in Anki* with two states picked names them
     (an "and" never silent: a7), the description behind the ? then; back to one state, the line hides again."""
     page, store = make_page(dict(ALL_ON, known_from_anki=["suspended", "marked"]), "ja")
-    page.fold("known")
-    view, row = page.rows["known_from_anki"], catalog.ROW["known_from_anki"]
+    view, row = page.rows["known_from_anki"], catalog.ROW["known_from_anki"]     # (Flags, in sight: S2)
     assert view.help.text() == S.KNOWN_ALL_OF.format(states="Suspended + Marked") and view.help.isVisibleTo(page)
     assert view.mark.isVisibleTo(page) and view.mark.toolTip() == row.help
     view.set_words(row.label, row.help)

@@ -18,6 +18,7 @@ from tests.qt.test_finished import FakeEstimator, calls, click, fin, finished_ro
 from tests.qt.test_drag import _stones_sheet   # noqa: F401  (autouse: the stones drawn before the window opens)
 
 
+@wc.counts("app/qt/screens.py:FinishedPage", "scroll")
 def test_finished_wheel_notch_paints_only_the_strip_that_came_into_view(fin):
     """A wheel notch on the Finished list: Qt moves what is drawn and the list paints only the strip that came into
     view (plus the scroll bar), and no widget is made or view built. What a wrong answer would cost a learner: every
@@ -49,6 +50,7 @@ def test_finished_wheel_notch_paints_only_the_strip_that_came_into_view(fin):
         assert w.created == 0 and w.builds == 0, w.report()
 
 
+@wc.counts("app/qt/screens.py:FinishedPage", "press")
 def test_the_more_menu_opened_again_is_built_once_and_makes_no_widget(fin):
     """Press: a Finished row's ⋯ opened, closed, opened again. The rule: an overlay opened again is built once, so the
     second open makes no widget."""

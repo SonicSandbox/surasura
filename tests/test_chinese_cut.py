@@ -6,7 +6,11 @@ jieba, the cutter, works from a dictionary that holds phrases no dictionary list
 — an aspect marker after its verb, a particle after its word, a number or this / that before a measure word — and
 leaves whole what CC-CEDICT lists (这个, 一下, 出租车), names jieba tags as names, and doubled words; a count CC-CEDICT
 lists is its number and its measure word (一个 is 一 + 个). Real sentences: tests/Test Resources/zh and
-dictionary-example lines.
+dictionary-example lines. ZH-CUT-1 (2026-12-05): a measure word after a number or a demonstrative is cut off its
+noun (三本书), 十分 / 非常 … + an adjective and a hand-checked list of literal verb + object phrases (喝咖啡) are read as
+their words. ZH-CUT-2 (2026-12-08): a count jieba writes as one piece (十几, 三十多, 第三, 半) counts as a number does,
+and hand-checked lists of 十分 / 比较 … + a verb (十分想念) and of a verb's potential complement (看不到, 愿不愿意)
+are read as their words.
 """
 import os
 
@@ -33,6 +37,16 @@ def _cut(text):
     ("我有很多朋友。", "很多", ["很", "多"]),
     ("我买了一个苹果。", "一个", ["一", "个"]),                     # a count CC-CEDICT lists: number + measure word
     ("一万二千名学生参加了考试。", "一万二千名", ["一万二千", "名"]),   # a number in pieces is one piece
+    ("听到这个消息，她十分高兴。", "十分高兴", ["十分", "高兴"]),       # 十分 / 非常 … before an adjective (ZH-CUT-1)
+    ("这道题比较简单。", "比较简单", ["比较", "简单"]),
+    ("晚上我们一起看电视。", "看电视", ["看", "电视"]),               # a literal verb + object on the list
+    ("你什么时候喝咖啡？", "喝咖啡", ["喝", "咖啡"]),                 # on the list though jieba tags it a name
+    ("我十分想念家乡。", "十分想念", ["十分", "想念"]),               # 十分 / 比较 … + a verb, by the list (ZH-CUT-2)
+    ("他对结果比较满意。", "比较满意", ["比较", "满意"]),
+    ("这件衣服非常适合你。", "非常适合", ["非常", "适合"]),
+    ("我看不到你。", "看不到", ["看", "不", "到"]),                  # a potential complement, by the list (ZH-CUT-2):
+    ("这件事我做不了。", "做不了", ["做", "不", "了"]),              # the verb counts, as Japanese 見えない is 見える +
+    ("你愿不愿意跟我去？", "愿不愿意", ["愿", "不", "愿意"]),          # ない; and a verb asked A-not-A
 ])
 def test_a_phrase_entry_is_read_as_its_words(sentence, entry, words):
     import jieba
@@ -57,16 +71,84 @@ def test_a_phrase_entry_is_read_as_its_words(sentence, entry, words):
     ("你看着办吧。", "看着办"),
     ("我受不了了。", "受不了"),
     ("我听得懂中文。", "听得懂"),
-    ("你什么时候喝咖啡？", "喝咖啡"),      # no grammar inside: a phrase entry left as jieba has it
+    ("他想坐江山。", "坐江山"),            # a figurative verb + object, left off the list: whole
+    ("我们休息十分钟吧。", "十分钟"),      # 十分 before no adjective: 'ten minutes', whole
+    ("这是一种非常规的方法。", "非常规"),  # 'unconventional'
+    ("我要睡觉了。", "睡觉"),              # CC-CEDICT's verb + object word
     ("这块农业用地很大。", "农业用地"),    # 地 'land' after a noun is no adverb-making 地
     ("地安门在北京。", "地安门"),          # nor first
     ("他录得一千万的收入。", "录得"),      # 得 last is 'obtain', no complement
     ("你在说甚么？", "甚么"),              # 么 after an adverb is no sentence-final particle
     ("王小明是我的朋友。", "王小明"),      # a name jieba tags as one
     ("开开心心地玩。", "开开心心"),        # a doubled word, for its base to read
+    ("与其等他，倒不如自己去。", "倒不如"),  # 'it would be better to': an idiom, left off the potentials' list
+    ("这种东西吃不得。", "吃不得"),        # V不得 'must not V': no complement, left off the list
 ])
 def test_what_a_dictionary_lists_and_grammar_doesnt_hold_stays_whole(sentence, word):
     assert word in _cut(sentence)
+
+
+@pytest.mark.parametrize("sentence, words", [
+    ("他今天又买了三本书。", ["三", "本", "书"]),       # after a number: 本书 'this book' is 本 + 书
+    ("这段时间我很忙。", ["这", "段", "时间"]),          # after a demonstrative
+    ("我买了3本书。", ["3", "本", "书"]),                # after digits
+    ("某段时间他不在家。", ["某", "段", "时间"]),
+    ("我这个月看了十几本书。", ["十几", "本", "书"]),     # a count jieba writes as one piece (ZH-CUT-2): 'ten-odd'
+    ("他家里有三十多本书。", ["三十多", "本", "书"]),     # 'thirty-odd'
+    ("这是我今年读的第三本书。", ["第三", "本", "书"]),   # an ordinal
+    ("我只看了半本书。", ["半", "本", "书"]),             # 'half'
+    ("我只有两毛钱了。", ["两", "毛", "钱"]),             # 毛 'ten cents' is a measure word, though jieba tags it a noun
+])
+def test_a_measure_word_after_a_number_or_a_demonstrative_is_cut_off_its_noun(sentence, words):
+    """ZH-CUT-1 (Sonic 2026-12-04, ANKIMINER-ZH Q1): jieba glues the measure word to the noun after it (三 / 本书); right
+    after a number or 这 / 那 / 哪 / 几 / 每 / 某 it is cut off, so the noun gets its use — as Japanese 一匹 is 一 + 匹."""
+    pieces = _cut(sentence)
+    start = next(i for i in range(len(pieces)) if pieces[i:i + len(words)] == words)
+    assert pieces[start:start + len(words)] == words, pieces
+
+
+@pytest.mark.parametrize("sentence, word", [
+    ("本书共分三章。", "本书"),            # first in the line: 'this book', CC-CEDICT's word
+    ("我读了本书的第一章。", "本书"),      # after a verb: no count
+    ("他对此很满意。", "对此"),
+    ("万一本书丢了怎么办？", "本书"),      # 万一 'just in case' is made of numerals but counts nothing (NOT_COUNTS)
+    ("一来本书很贵，二来我不喜欢。", "本书"),  # 一来 'firstly': 来 makes a count only after a round number (二十来)
+])
+def test_a_measure_word_entry_elsewhere_stays_whole(sentence, word):
+    assert word in _cut(sentence)
+
+
+@pytest.mark.parametrize("piece", ["十几", "几十", "二十几", "三十多", "一百多", "二十余", "十来", "第三", "第十二", "半", "三"])
+def test_a_count_written_as_one_piece_counts(piece):
+    """ZH-CUT-2 (ZH-CUT-1's misses: 十几本书, 第三本书, 三十多本书, 半本书 kept 本书 'this book'): an approximate count,
+    an ordinal and 半 count as a number does — as Japanese 十数冊 and 三冊目 stand their counter apart."""
+    assert analyzer._counts(piece)
+
+
+@pytest.mark.parametrize("piece", ["一来", "二来", "多", "第", "来", "余", "万一", "千万", "一半", "很多", ""])
+def test_what_only_looks_like_a_count_counts_nothing(piece):
+    # 一来 'firstly' (来 counts only after 十 / 百 / 千 / 万 / 亿), 多 and 第 alone, the numeral words of NOT_COUNTS.
+    assert not analyzer._counts(piece)
+
+
+def test_the_patterns_sample_counts_the_book_after_every_count():
+    """Real lines (tests/Test Resources/zh/patterns_zh_sample.txt): 一本书, 三本书, 3本书, 这本书 each count 书;
+    the cut still spells each line."""
+    with open(os.path.join(ZH, "patterns_zh_sample.txt"), encoding="utf-8") as handle:
+        lines = [line for line in handle.read().splitlines() if "本书" in line]
+    assert len(lines) >= 4
+    for line in lines:
+        pieces = _cut(line)
+        assert "".join(pieces) == line
+        for at, piece in enumerate(pieces[1:], 1):
+            if piece == "本书":
+                assert not analyzer._counts(pieces[at - 1]), (line, pieces)
+
+
+def test_with_no_measure_table_the_measure_word_stays_on_its_noun(monkeypatch):
+    # The table unreadable (an empty one): the cut is as before — never a crash.
+    monkeypatch.setitem(analyzer._CEDICT, "measure_nouns", {})
+    assert _cut("他今天又买了三本书。")[-2] == "本书"
 
 
 @pytest.mark.parametrize("text", [

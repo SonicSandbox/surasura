@@ -366,11 +366,29 @@ def folder_title(path):
     Season 2`; a season the folder above already says is said once: `Show S01/Season 01`, `Show.S01/S01` → `Show
     Season 1`; an arc after it stays:
     `Season 2 - Arc` → `… Season 2 - Arc`); a specials folder the folder above and `Specials` (`OVA`, `OAD`, `Extras`
-    keep their word). Any other path is as written (one folder: its name; nothing above it). Pure."""
+    keep their word). FINISHED-ROWS (Sonic's Finished, 12-13: `Overlord/S01/Overlord S1 (01-13)` read as a path, no
+    cover): a season folder higher up names it the same way, the release folders below it that name the show again
+    dropped (`Overlord Season 1`), any other part below it kept after it; a path with no season folder is its last
+    folder (`Processed/<channel>` → `<channel>`), the folder above in front when that one only says a part (`<show>/Part
+    2` → `<show> Part 2`, PROVISIONAL) — never the whole path, bar a last folder of no letters (`<show>/1`: as written). One folder: its name; nothing above it: as written. Pure."""
     parts = (path or "").split("/")
     kind = season_folder(parts[-1]) if len(parts) > 1 else None
     if kind is None:
-        return path or ""
+        if len(parts) < 2 or not all(p.strip() for p in parts):
+            return path or ""
+        at = next((n for n in range(len(parts) - 2, 0, -1) if season_folder(parts[n]) not in (None, "special")), None)
+        if at is not None:
+            above = folder_title("/".join(parts[:at + 1]))
+            if "/" not in above:
+                key = show_key(_season(parts[at - 1])[0]) or show_key(parts[at - 1])
+                rest = [p for p in parts[at + 1:] if not (key and show_key(p).startswith(key))]
+                return " ".join([above] + rest)
+        last = unicodedata.normalize("NFKC", parts[-1]).strip()
+        if _PART.fullmatch(last):
+            return f"{folder_title('/'.join(parts[:-1]))} {parts[-1].strip()}"
+        if not any(ch.isalpha() for ch in last):
+            return path                                 # (`<show>/1`: a bare number names no show — as written)
+        return parts[-1].strip()
     above = folder_title("/".join(parts[:-1]))
     if not above.strip():
         return path                                     # no show above it to name it with

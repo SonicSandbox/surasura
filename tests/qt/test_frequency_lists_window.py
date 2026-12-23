@@ -16,7 +16,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QFileDialog
 
 from app import frequency_lists, path_utils
-from app.qt import confirm, shell, strings, windows
+from app.qt import bridge, confirm, shell, strings, windows
 from app.qt.frequency_lists_window import FrequencyListsWindow
 from tests.qt.conftest import wait_until
 from tests.qt.test_wiring import problems
@@ -174,7 +174,7 @@ def test_remove_asks_first_and_enter_is_cancel(main, ja_list, removes):
     assert QApplication.focusWidget() is card.no          # the default on a remove
     QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Return)
     assert card.answer is False and removes == [] and not w.busy()
-    QTest.qWait(100)
+    QTest.qWait(100)        # a window, kept on purpose: No must remove nothing, now or a moment later
     assert frequency_lists.listed("ja") == ["frequency_list_ja_novels.csv"] and _trash("ja") == []
 
 
@@ -186,7 +186,7 @@ def test_esc_on_the_question_removes_nothing_and_keeps_the_window(main, ja_list,
     card = _card(w)
     QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Escape)
     assert card.answer is False and removes == [] and w.isVisible()
-    QTest.qWait(100)
+    QTest.qWait(100)        # a window, kept on purpose: Esc must remove nothing, now or a moment later
     assert frequency_lists.listed("ja") == ["frequency_list_ja_novels.csv"]
 
 
@@ -231,7 +231,7 @@ def test_a_switch_with_the_question_open_drops_it_and_removes_nothing(main, ja_l
         yes.click()
     except RuntimeError:
         pass
-    QTest.qWait(100)
+    QTest.qWait(100)        # a window, kept on purpose: a Yes from the language it left must remove nothing
     assert removes == [] and frequency_lists.listed("ja") == ["frequency_list_ja_novels.csv"]
 
 
@@ -250,9 +250,10 @@ def test_reading_the_same_lists_again_repaints_nothing(main, ja_list):
     # IK-25 (S19): a re-read that finds the same lists leaves the list alone.
     frequency_lists.add(ja_list, "ja")
     w = _open(main)
-    before = w.list_paints
+    before, busy = w.list_paints, set(bridge._pending)
     w.read()
-    QTest.qWait(200)
+    mine = bridge._pending - busy
+    assert mine and wait_until(lambda: not mine & bridge._pending, 5)    # the read answered (waited for: FLAKES.md)
     assert w.list_paints == before
 
 
@@ -264,9 +265,14 @@ def test_a_write_answered_after_the_main_window_is_gone_raises_nothing(qapp, ja_
     go_on = threading.Event()
     real = flw._add_all
 
+    ended = threading.Event()
+
     def slow(paths, language):
         go_on.wait(10)
-        return real(paths, language)
+        try:
+            return real(paths, language)
+        finally:
+            ended.set()                                   # the worker's add is done; its answer, if any, follows it
     monkeypatch.setattr(flw, "_add_all", slow)
     services = shell.Services()
     win = shell.open_window(qapp, services)
@@ -277,7 +283,10 @@ def test_a_write_answered_after_the_main_window_is_gone_raises_nothing(qapp, ja_
     win.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     go_on.set()
-    QTest.qWait(300)
+    # the add came back (waited for, never a fixed pause: FLAKES.md); the window's close dropped its answer, so no
+    # callback lands to wait for: the events after it are run as the wait's last step
+    assert wait_until(ended.is_set, 10)
+    QApplication.processEvents()
     assert qt_errors == []
     services.shutdown(0.5)
 

@@ -432,9 +432,12 @@ def known_args(parser):
     add_language(parser)
 
 
-def _cached_known(lang, script):
+def _cached_known(lang, script, missed=None):
     """The token store's known-words cache, read `mode=ro`, when it matches KnownWord.json as it is: (tuples, lemmas)
-    or None."""
+    or None. A store of another schema is read as not built (`token_index.open_reader`): an older one passes the start
+    check, and its cache was read by that schema's rules. `missed` (a list): on a miss, the store's per-term cache (G8,
+    `Store.known_terms`) is appended to it, so the caller tokenizes only the terms the last read didn't (REVIEW-LAG:
+    Connect's look after a Generate read every ~14k known terms again, 6-9 s on a laptop, for a word or two)."""
     import pathlib
     import sqlite3
     from app import token_index
@@ -448,9 +451,18 @@ def _cached_known(lang, script):
     except sqlite3.Error:
         return None
     try:
+        if conn.execute("PRAGMA user_version").fetchone()[0] != token_index.SCHEMA_VERSION:
+            return None
         reader = token_index.Store.__new__(token_index.Store)     # its reads, over this read-only connection
         reader.conn, reader.language = conn, lang
-        return reader.get_cached_known(signature)
+        suffix = reader.known_suffix()
+        cached = reader.get_cached_known(signature, suffix)
+        if cached is None and missed is not None:
+            try:
+                missed.append(reader.known_terms(script, suffix))
+            except Exception:           # a blob it can't read: the whole file is read, as before
+                pass
+        return cached
     except sqlite3.Error:
         return None
     finally:
@@ -538,7 +550,8 @@ def known_sync(args):
     window's automatic sync, with its gates (`anki_sync.may_sync`), under the `known-words-<lang>` lock. Connect's
     preview on: its session's sync first, so the phone's reviews are in before what you studied is read (P2.3).
     `added` / `total` count the words Known from Anki marked too (`anki_sync.sync_all`); `known_from_anki.marked` says
-    how many of `added` they were — never to be added to it again."""
+    how many of `added` they were — never to be added to it again. `added` counts the entries written, a card's sentence
+    one of them; `moved` = how far `total` moved, up or down: the number to say."""
     from app import anki_connect, anki_sync
     loaded = settings()
     lang = language(args, loaded)
@@ -547,7 +560,7 @@ def known_sync(args):
     if gate is not None:
         why, words = gate
         if why in ("off", "throttled"):
-            return {"language": lang, "added": 0, "total": anki_sync.count_known(lang),
+            return {"language": lang, "added": 0, "moved": 0, "total": anki_sync.count_known(lang),
                     "backlog": anki_sync.count_backlog(lang), "last_sync": anki_sync.load_state(lang).get("last_sync"),
                     "skipped": words}
         raise CliError("needs-you", words, ask=words)
@@ -572,7 +585,7 @@ def known_sync(args):
                                             full=args.full, progress=contract.emit_progress)
         if result.error:
             raise CliError("failed", result.error)
-    out = {"language": lang, "added": result.added, "total": result.total_known,
+    out = {"language": lang, "added": result.added, "moved": result.moved, "total": result.total_known,
            "backlog": anki_sync.count_backlog(lang), "last_sync": anki_sync.load_state(lang).get("last_sync")}
     if signal is not None:
         out["known_from_anki"] = {"marked": len(signal.get("marked") or ()), "offered": signal.get("offered", 0)}
@@ -1226,22 +1239,35 @@ def _counted(lang):
     held = _COUNTED.get("now")                          # one (stamp, answer) pair, replaced whole: two threads safe
     if held is None or held[0] != stamp:
         counts, floor = analyzer.library_counts(path, lang)
-        held = _COUNTED["now"] = (stamp, (counts, floor or 0) if counts is not None else (None, 0))
+        if counts is None:
+            return None, 0                              # (never kept: a read that failed is asked again)
+        held = _COUNTED["now"] = (stamp, (counts, floor or 0))
     return held[1]
 
 
 def _known_test(lang, tokenizer, script):
-    """`is_known((lemma, reading))` by the analyzer's rule (the YouTube preview's): known, or on an ignore list."""
+    """`is_known((lemma, reading))` by the analyzer's rule (the retired YouTube preview's): known, or on an ignore
+    list."""
     from app import analyzer
     from app.path_utils import get_user_files_path
     folder = get_user_files_path(lang)
-    cached = _cached_known(lang, script)
+    missed = []
+    cached = _cached_known(lang, script, missed)
     if cached is None:
         try:
-            cached = analyzer.load_known_words(os.path.join(folder, "KnownWord.json"), tokenizer)
+            cached = analyzer.load_known_words(os.path.join(folder, "KnownWord.json"), tokenizer,
+                                               missed[0] if missed else None)
         except (ValueError, UnicodeDecodeError) as e:
             raise CliError("bad-data", "Your known words (KnownWord.json) can't be read; nothing was changed.",
                            detail=str(e), need="known-words-unreadable") from None
+    return _is_known(lang, script, cached)
+
+
+def _is_known(lang, script, cached):
+    """`_known_test`'s rule over the known words already read (`cached`: (tuples, lemmas))."""
+    from app import analyzer
+    from app.path_utils import get_user_files_path
+    folder = get_user_files_path(lang)
     tuples, lemmas = cached
     ignore = _ignored(lang, script) | analyzer.load_simple_list(os.path.join(folder, "GraduatedList.txt"), script, lang)
     return lambda key: key in tuples or key[0] in lemmas or key[0] in ignore
@@ -1257,6 +1283,70 @@ def _ignored(lang, script):
     for name in ("IgnoreList.txt", "Blacklist.txt"):
         ignore |= analyzer.load_simple_list(os.path.join(folder, name), script, lang)
     return ignore | analyzer.load_ignored_entries(folder, script, lang)
+
+
+def coming_words(lang):
+    """PRESTUDY-MINE: the card keys of the words whose card waits in Anki to be learned — the last sync's backlog (new,
+    not suspended) and what Connect made since it (a note's id is its time)."""
+    from app import anki_sync
+    from app.connect import ledger
+    saved = anki_sync.load_backlog(lang)
+    notes = saved.get("notes") if isinstance(saved.get("notes"), dict) else {}
+    newest = max((int(n) for n in notes if str(n).isdigit()), default=0)
+    try:
+        newest = max(newest, int(datetime.datetime.fromisoformat(saved.get("synced_at")).timestamp() * 1000))
+    except (TypeError, ValueError, OSError, OverflowError):
+        pass                            # never synced
+    return anki_sync.backlog_keys(lang, saved) | ledger.made_since(lang, newest)
+
+
+def relook_stamp(loaded, lang, signature, ledger):
+    """PRESTUDY-MINE: what `level.relook` decides on, as one text: the list (its run `signature`), the known words, the
+    last sync's waiting cards, the cards made and gone and the jobs ended (`Ledger.look_moves`). File times and counts
+    alone: no file is opened."""
+    from app import anki_sync, token_index, zh_script
+    from app.path_utils import get_user_files_path
+    script = zh_script.effective(lang, loaded.get("zh_script", "asis"))
+    try:
+        st = os.stat(anki_sync._backlog_path(lang))
+        backlog = [st.st_mtime_ns, st.st_size]
+    except OSError:
+        backlog = None
+    known_words = token_index.known_signature(os.path.join(get_user_files_path(lang), "KnownWord.json"), script)
+    return json.dumps([signature, known_words, backlog, ledger.look_moves(lang)], ensure_ascii=False, default=str)
+
+
+def relook_facts(loaded, lang):
+    """PRESTUDY-MINE -> (learned(key), has_card(key), whether one above comes first) for `level.relook`, by the pick's
+    own rules (`_known_test` and the learning rule's `readable`; `pick.card_waits`; `_card_order`) — or None while the last
+    Generate's known words aren't today's file's (no tokenizer is loaded for a look)."""
+    from app import analyzer, zh_script
+    from app.connect import pick as picking
+    script = zh_script.effective(lang, loaded.get("zh_script", "asis"))
+    cached = _cached_known(lang, script)
+    if cached is None:
+        return None
+    analyzer.SANITIZE_JA = (lang == "ja")
+    known_word, coming = _is_known(lang, script, cached), coming_words(lang)
+    readable = analyzer.LearningView(known=known_word).readable if lang == "ja" else (lambda key: False)
+    return ((lambda key: known_word(key) or readable(key)), (lambda key: picking.card_waits(key, coming, lang)),
+            _card_order(loaded, lang)[0])
+
+
+def _card_order(loaded, lang):
+    """PRESTUDY-MINE -> (is a word above another on the list, its card made, shown before it in Anki?, does Junban
+    bring a card's unlocking word right before it: `reposition.first_applies`). *As I'll meet it* places a card by the
+    episode its word is first met in, not by the list, so there only the unlocking word makes it sure (Japanese).
+    Without Junban's re-order Anki shows what was made first."""
+    from app import settings_manager
+    try:
+        from modules.junban import reposition
+    except ImportError:
+        return True, False
+    if loaded.get("junban_auto_reorder") is not True:
+        return True, False
+    unlock = bool(reposition.first_applies(loaded, lang))
+    return unlock or settings_manager.study_order(loaded) == "priority", unlock
 
 
 def _job_id(args):
@@ -1357,15 +1447,20 @@ def _anki_miner_setup(loaded, lang, run_dir, held=None):
             kept = None                 # read from Anki Miner, which writes the file itself
     if kept is not None:
         info, profile, mapping, export = kept
+        anki_miner.card_program(miner, info)
     else:
         name = loaded.get("connect_anki_miner_profile") or "Surasura"
         try:
             while True:
                 info, listed = looked or (anki_miner.version(miner), anki_miner.profiles(miner))
+                anki_miner.card_program(miner, info)
                 try:
                     profile = anki_miner.choose_profile(info, listed, name)    # 3.7: else your active one
                     os.makedirs(run_dir, exist_ok=True)
-                    export = anki_miner.settings_export(miner, lang, export_path, profile)
+                    if "settings-export-no-keys" in (info.get("features") or ()):
+                        export = anki_miner.settings_export(miner, lang, export_path, profile, no_keys=True)
+                    else:
+                        export = anki_miner.settings_export(miner, lang, export_path, profile)
                 except anki_miner.AnkiMinerError:
                     if looked is None:
                         raise
@@ -1425,30 +1520,40 @@ def _run_mapping(loaded, lang, mapping):
     return fields.for_run(mapping, loaded, lang, decks if isinstance(decks, list) else None)
 
 
+# CARD-BUILD: each note type's fields as Anki last answered them, by (address, note type) — so a run while Anki is
+# busy or closed keeps the card type the run before it made (the audio card by default: `fields.with_note_fields`)
+_NOTE_FIELDS = {}
+
+
 def _check_note_type(loaded, mapping, info=None):
     """The note type Anki Miner fills must take its mapping (the word field first): asked of Anki when it answers;
     when it doesn't, Anki Miner's own `check` asks again before it mines. `info`: Anki Miner's version answer (where
     it's set right: `fields.pointer`, A5F3). -> `mapping`, its sentence card's mark none when the note type has no
-    field for it (BOOK-CARD: `fields.with_note_fields`)."""
+    field for it (BOOK-CARD: `fields.with_note_fields`), the audio card where the profile holds no type and the note
+    type has its mark (CARD-BUILD) — Anki busy or closed: as the note type's fields were last answered."""
     from app import anki_connect
     from app.connect import fields
     if os.environ.get("SURASURA_NO_ANKI_SYNC"):
         return mapping
     url = anki_connect.address(loaded)
+    known = (url, mapping.note_type)
     if not anki_connect.probe(url, timeout=2).get("ok"):
-        return mapping
+        return fields.with_note_fields(mapping, _NOTE_FIELDS.get(known))
     try:            # busy with a collection operation (the last episode's cards going in): asked again for a while
         model_fields = anki_connect.patient("modelFieldNames", url, modelName=mapping.note_type)
     except anki_connect.AnkiError as e:
         if e.kind != "action" or e.busy:
-            return mapping      # busy, timed out, not answering: unknown, never a missing note type (2026-12-04:
+            return fields.with_note_fields(mapping, _NOTE_FIELDS.get(known))
+            #                     busy, timed out, not answering: unknown, never a missing note type (2026-12-04:
             #                     Mine again's next episodes stopped on *no note type "Kiku"* with Kiku there) —
             #                     Anki Miner's own `check` asks again before it mines, as with Anki closed
         model_fields = None     # Anki's own answer: no such note type
+    _NOTE_FIELDS.pop(known, None)   # (Anki answered: an older answer never stands in for a check that fails now)
     try:
         fields.check_note_type(mapping, model_fields, fields.pointer(info))
     except fields.NeedsYou as e:
         raise CliError("needs-you", e.message, ask=e.message, need="anki-miner-setup") from None
+    _NOTE_FIELDS[known] = list(model_fields)
     return fields.with_note_fields(mapping, model_fields)
 
 
@@ -1505,6 +1610,7 @@ def pick(args):
     if only:
         from app.connect import level
         level_job = {"kind": "level", "source": level.BEST, "words": [tuple(key) for key in only]}
+    places = listed                 # PRESTUDY-MINE: the whole list's places, also for a job naming a few of its words
     if level_job is not None:
         # P2.2, a level raise (HC-N38): the job names the newly listed words; only they go to Anki Miner, by the list
         from app.connect import level
@@ -1566,8 +1672,41 @@ def pick(args):
     if "view" not in kept:
         kept["view"] = (analyzer.LearningView(*_counted(lang), known=is_known), sentences.young_weights(lang))
     view, young = kept["view"]
-    chosen = picking.pick(read, tokens, lang, is_known, mode=mode, listed=listed, carded=keys, carded_source=source,
-                          allowed=allowed,
+    # ONE-LINE (Sonic, 2026-12-17): the lines Connect's cards hold now, read once a job (the ledger's one query), and
+    # this job's own picks as it picks ({line: its word}) — so `_borrow`'s picks in other episodes never give another
+    # word a line it took (the word asked there may say its own line again)
+    if "used" not in kept:
+        from app.connect import ledger as ledger_mod
+        kept["used"], kept["mine"] = ledger_mod.used_lines(lang, own=swap and (swap["word"], swap["reading"])), {}
+    asked = {tuple(key) for key in only or ()}
+    used = kept["used"] | {line for line, key in kept["mine"].items() if key not in asked}
+    if "coming" not in kept:
+        first, unlock = _card_order(loaded, lang)
+        kept["coming"] = (coming_words(lang) if first else None, unlock)
+    coming, unlock = kept["coming"] if swap is None else (None, False)     # (a swap is the learner's own press)
+    units = None
+    if book and setup is not None:      # CARD-SENT: what a book's card will really hold, as this Anki Miner cuts it
+        from app.connect import book_units
+        units = book_units.of(book, lang, getattr(args, "part", None), setup[0].get("app"))
+    unheard = False
+    if swap is not None and swap.get("pressed") and swap.get("at") is not None and getattr(args, "own_captions", False):
+        # ONLINE-LINE: a pressed line of an online title is its card's whole text, over the time its video says it; said
+        # otherwise there: no card, never the video's words in its place
+        from app.connect import online
+        heard = online.heard_at(read, lang, swap["line"], swap["at"], tokenizer)
+        unheard = heard is None
+        if heard is not None:
+            try:
+                subtitle = online.line_alone(subtitle, swap["line"], heard, os.path.join(run_dir, "line"))
+                read = cues.read(subtitle, lang)
+            except OSError as e:
+                raise CliError("bad-data", f"The line picked couldn't be written for Anki Miner: {e}") from None
+            tokens = cues.tokens(read, lang, script, tokenizer)
+            out["subtitle"] = os.path.abspath(subtitle)
+    chosen = {"words": [], "not_offered": [{
+        "word": swap["word"], "reading": swap["reading"], "orth": swap["word"], "reason": "line-unheard",
+        "why": picking.REASONS["line-unheard"]}]} if unheard else picking.pick(read, tokens, lang, is_known, mode=mode, listed=listed, carded=keys, carded_source=source,
+                          allowed=allowed, units=units,
                           readable=view.readable if lang == "ja" else None,
                           ignore_names=bool((loaded.get("logic") or {}).get("ignore_names", False)),
                           send_grammar=bool(loaded.get("connect_send_grammar", True)),
@@ -1581,9 +1720,14 @@ def pick(args):
                           # the command line) is a line the word isn't cut from again; Kantan-SL: a swap's one word
                           # (its old card's lines join `never`)
                           young=young, never=getattr(args, "never", None), swap=swap,
+                          # PRESTUDY-NEW: the words waiting for a look, held (never on the command line: Connect's)
+                          waiting=getattr(args, "waiting", None), used=used,
+                          coming=coming, places=places, unlock=unlock,
                           # the sentence choice (level >= 1): the score's lines of the words in this file, which the
                           # cut takes first (None at level 0: the cut's own rule)
                           ranked=lambda asked: sentences.lines_in(lang, asked, args.file, young=young))
+    kept["mine"].update((sentences.norm_line(w["line_text"]), (w["word"], w["reading"])) for w in chosen["words"]
+                        if w.get("line_text"))
     out.update(chosen, cards_from=source)
     if setup is not None:
         info, profile, mapping = setup

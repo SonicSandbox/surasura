@@ -1255,6 +1255,80 @@ def test_merging_works_forgets_only_the_keep_apart_answers_that_name_the_merged_
         store.close()
 
 
+def _three_titles(store):
+    shows = store.ids("goal") + store.ids("soon")
+    ws = sorted({_work(store, i) for i in shows if store.item(i)["parent_folder"]})[:3]
+    assert len(ws) == 3
+    return ws
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_undoing_same_title_as_gives_back_the_keep_apart_answers_it_dropped_byte_for_byte(language):
+    """KEEP-APART s2: *Same title as …* (`merge_works`) drops the *Keep apart* answers naming the title it merged away;
+    its Undo gives both titles back, so it gives those answers back too — the list as it was, byte for byte (before the
+    fix the drop was written outside the Change, and the Undo left the two titles with their answers gone)."""
+    store = migrated(language, shows=3, episodes=2)
+    try:
+        a, b, c = _three_titles(store)
+        assert store.keep_apart([a, b, c])
+        before = store.meta()["kept_apart"]
+        change = store.merge_works(a, [b])
+        assert json.loads(store.meta()["kept_apart"]) == [[a, c]]
+        store.undo(change)
+        assert store.meta()["kept_apart"] == before
+        assert [[a, b], [a, c], [b, c]] == json.loads(before)
+        # the kept title named among the others is never merged away: its own answer about c stands
+        store.merge_works(a, [a, b])
+        assert json.loads(store.meta()["kept_apart"]) == [[a, c]]
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_an_answer_given_after_same_title_as_stays_through_its_undo(language):
+    """KEEP-APART s2: a *Keep apart* answer given after the merge is the learner's newer word: the Undo gives the dropped
+    answers back pair by pair beside it and never takes it out."""
+    store = migrated(language, shows=4, episodes=2)
+    try:
+        shows = store.ids("goal") + store.ids("soon")
+        a, b, c, d = sorted({_work(store, i) for i in shows if store.item(i)["parent_folder"]})[:4]
+        assert store.keep_apart([a, b, c])
+        change = store.merge_works(a, [b])
+        assert store.keep_apart([a, c]) is False, "already kept apart: nothing new"
+        assert store.keep_apart([a, d])                         # his newer answer, after the merge
+        store.undo(change)
+        after = json.loads(store.meta()["kept_apart"])
+        assert [a, d] in after, "the answer given since stays"
+        assert sorted(after) == sorted([[a, b], [a, c], [b, c], [a, d]]), "each dropped answer back, once"
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_title_joined_onto_another_keeps_and_gives_back_the_kept_titles_own_keep_apart_answers(language):
+    """KEEP-APART s2: *Same show as…* (`join(how="titles")`) drops the answers naming the title it merged away — and
+    only those: the kept title's answer about a third title still stands (as `merge_works` keeps it), and the join's
+    one Undo gives the dropped answers back byte for byte (before the fix the join dropped the kept title's answers too,
+    outside the Change)."""
+    store = migrated(language, shows=3, episodes=4)
+    try:
+        store.set_soon_line(len(store.ids("now")))
+        shows = [i for i in store.ids("goal") if store.item(i)["parent_folder"]]
+        wa = _work(store, shows[0])
+        b = next(i for i in shows if _work(store, i) != wa)
+        wb = _work(store, b)
+        wc = next(w for w in _three_titles(store) if w not in (wa, wb))
+        assert store.keep_apart([wa, wb, wc])
+        before = store.meta()["kept_apart"]
+        change = store.join([_piece(store, shows[0]), _piece(store, b)], how="titles")
+        assert change is not None and change.works is not None
+        assert json.loads(store.meta()["kept_apart"]) == [sorted([wa, wc])], "his answer about the third title stands"
+        store.undo(change)
+        assert store.meta()["kept_apart"] == before
+    finally:
+        store.close()
+
+
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_undoing_a_rename_puts_the_search_key_back_and_leaves_a_newer_rename(language):
     """Undoing a rename by the value check: the undone name stops finding the title (its search key is taken back),

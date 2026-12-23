@@ -282,7 +282,7 @@ def test_an_episode_whose_new_words_arent_counted_draws_its_percent_alone(qapp, 
         style.apply(qapp, theme_name, old_size, language)
     counted = [" " + strings.ROWS_NEW_WORD, "44", strings.ROWS_DOT] if n_new is not None else []
     assert drawn == counted + [strings.ROWS_PCT.format(pct=91)]
-    assert strings.ROWS_DASH not in drawn
+    assert "—" not in drawn
     del drawn[:]                                    # review A-9: a count with no % beside it leaves no dot hanging
     img = QImage(round(300 * dpr), round(30 * dpr), QImage.Format.Format_RGB32)
     img.setDevicePixelRatio(dpr)
@@ -397,7 +397,7 @@ def test_a_hover_repaints_the_hovered_row_and_its_two_neighbours_alone_while_the
     key = lst.model().entries[i][1].key
     assert wait_until(lambda: key in lst._touch and lst._touch[key].lift >= theme.SPRINGS["lift-px"] - 0.05 and
                       lst._touch[key].fade >= 1.0, 5)
-    QTest.qWait(200)
+    QTest.qWait(200)        # a window, kept on purpose: the spring's last frames, in which no row past i ± 1 may paint
     assert set(painted) <= {i - 1, i, i + 1}, sorted(set(painted))
     assert painted.count(i) > 2, "the spring ran in one jump, so the test would prove nothing about its frames"
     dy, lift, fade = lst.touch(i, key)
@@ -434,7 +434,7 @@ def test_the_top_20_groove_is_an_easy_target_lights_under_the_hand_and_opens_not
     at = next(i for i, e in enumerate(lst.model().entries) if any(ln.kind == "top" for ln in e[2]))
     strip = part(lst, at, "top-line")[0]
     assert strip[1].height() >= 12
-    assert "Settings → Anki & mining" in strip[2]
+    assert "Settings → Ahead" in strip[2]
     below = lst.visualRect(lst.model().index(at + 1, 0))
     assert strip[1].bottom() > below.top()                          # it reaches into the row under it ...
     pos = QPointF(strip[1].center().x(), below.top() + 2)

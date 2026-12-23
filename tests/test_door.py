@@ -188,12 +188,12 @@ def test_the_window_opens_the_report_through_the_doors_page_and_without_one_as_b
 
 
 def test_the_page_takes_the_door_out_of_its_address_before_reading_its_own_fragment():
-    # the template's reader runs before `file=` / `search=` are read, and nothing reads a door file any more
+    # the journey page's reader runs before `file=` is read, and nothing reads a door file any more
     from app.path_utils import get_resource
-    with open(get_resource(os.path.join("templates", "web_app.html")), encoding="utf-8") as f:
+    with open(get_resource(os.path.join("templates", "journey", "page.html")), encoding="utf-8") as f:
         page = f.read()
-    reader = page.index("const SURASURA_DOOR = (function")
-    assert reader < page.index("function fileFromHash()") and reader < page.index("async function rsFromHash()")
+    reader = page.index("const DOOR = (function")
+    assert reader < page.index('location.hash.startsWith("#file=")')
     assert "door-secret" not in page and "history.replaceState" in page[reader:reader + 1200]
 
 
@@ -337,3 +337,34 @@ def test_a_body_too_deep_a_token_no_encoding_holds_and_an_odd_target_are_each_an
     assert _request(opened, "POST", "/v1/echo", raw=b'{"token": "\\ud800"}')[0] == 403
     assert _request(opened, "GET", "//[")[0] == 404 and _request(opened, "GET", "/v1/clip/x?y#z")[0] == 404
     assert opened.calls == []
+
+
+# --- FIX-PRESTUDY: the journey's answers in the log ---------------------------------------------------------------- #
+def test_every_journey_answer_that_is_not_ok_and_every_pre_studied_write_says_one_log_line(tmp_path):
+    # Send report #EWVQYJ couldn't tell why a pre-study press never reached the store: the door logged no journey
+    # answer at all. Now a refusal (busy, gone, a bug) and every pre-studied write leave one line — the route, the
+    # kind, the episode id — and never the token or a word (the body of episode/seen carries the learner's words).
+    lines = []
+
+    def prestudied(body):
+        if body["id"] == 9:
+            raise door.RouteError("Surasura's library is busy: try again in a moment.", "busy")
+        return {"on": True, "at": "2026-12-19T00:00:00Z", "by": body["why"], "undo_id": 1}
+
+    def seen(_body):
+        raise KeyError("C:/Users/someone/private/path")
+
+    d = door.Door({"episode/prestudied": prestudied, "episode/seen": seen, "words/mark": lambda _b: {}},
+                  str(tmp_path / "results"), on_call=lines.append).start()
+    try:
+        assert _post(d, "episode/prestudied", {"token": d.token, "id": 9, "on": True, "why": "end"})[2]["kind"] == "busy"
+        assert _post(d, "episode/prestudied", {"token": d.token, "id": 1156, "on": True, "why": "end"})[2]["ok"]
+        assert _post(d, "episode/seen", {"token": d.token, "id": 4, "keys": [["聖域", "セイイキ"]]})[2]["kind"] == "crashed"
+        assert _post(d, "words/mark", {"token": d.token, "marks": [{"word": "探索", "mark": "known"}]})[2]["ok"]
+        _post(d, "episode/prestudied", {"token": d.token, "id": 9, "on": True, "why": "end"})   # the same again: left out
+    finally:
+        d.stop()
+    assert lines == ["journey episode/prestudied busy · item 9", "journey episode/prestudied ok · item 1156 · on (end)",
+                     "journey episode/seen crashed · item 4"], lines
+    said = "\n".join(lines)
+    assert d.token not in said and "聖域" not in said and "セイイキ" not in said and "private" not in said

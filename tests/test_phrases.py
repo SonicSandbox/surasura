@@ -351,6 +351,92 @@ def test_spellings_and_the_known_test():
     assert not phrases.known_whole(notice, ("気がつい",), set(), {"気", "付く"}, set()), "its words are not it"
 
 
+@pytest.mark.parametrize("last, named", [
+    (["出す", "ダス", "出せ", "出せる"], "顔を出す"),          # a potential: 出せる is another word's form
+    (["出す", "ダス", "だせ", "だせる"], "顔をだす"),          # in kana, still the text's own script
+    (["見る", "ミル", "見れ", "見れる"], "顔を見る"),          # ra-nuki
+    (["来る", "クル", "来れ", "来れる"], "顔を来る"),          # ra-nuki of 来る (shape only)
+    (["言う", "イウ", "言え", "言える"], "顔を言う"),          # え → う
+    (["出す", "ダス", "出し", "出す"], "顔を出す"),            # the dictionary form: as before
+    (["付ける", "ツケル", "つけ", "つける"], "顔をつける"),    # an ichidan verb of its own (付ける, not 付く's potential)
+    (["入れる", "イレル", "いれ", "いれる"], "顔をいれる"),    # in kana: れる is its own ending, not a potential's
+    (["割れる", "ワレル", "割れ", "割れる"], "顔を割れる"),    # its lemma is 割れる itself
+    (["瞑る", "ツブル", "つむる", "つむる"], "顔をつむる"),    # a spelling the lemma reads otherwise stays the text's
+    (["良い", "ヨイ", "いい", "いい"], "顔をいい"),            # いい stays いい (never 良い / よい)
+])
+def test_a_phrase_said_in_a_potential_form_is_named_by_its_dictionary_form(last, named):
+    """A set phrase whose last word the text says in a potential or ra-nuki form (顔を出せない, 面倒を見れない) is
+    named by the phrase's dictionary form — the last word's own, as the text writes its stem — never by the potential
+    UniDic gives as that occurrence's dictionary form (顔を出せる). Every other last word as before: its dictionary form
+    as the text spells it. The second spelling (as written) never changes."""
+    face = phrases.PhraseSet([["顔|を|" + last[0], "カオ|ヲ|" + last[1], "cgc", "顔を" + last[0], "カオヲ"]])
+    tokens = [["顔", "カオ", "顔", "顔"], ["を", "ヲ", "を", "を"], last]
+    assert phrases.spellings(tokens, 0, 3, face.entry(0)) == (named, "顔を" + last[2])
+
+
+def test_a_phrase_the_dictionary_spells_in_a_potential_keeps_that_name(tokenizer):
+    """手間が省ける 'save trouble' is JMdict's own spelling, in the potential (UniDic's lemma is 省く): おかげで手間が省けた
+    stays 手間が省ける, never 手間が省く — while 顔を出す said 顔を出せなかった is 顔を出す."""
+    found_in = phrases.PhraseSet([["手間|が|省く", "テマ|ガ|ハブク", "cgc", "手間が省ける", "テマガハブケル"],
+                                  ["顔|を|出す", "カオ|ヲ|ダス", "cgc", "顔を出す", "カオヲダス"]])
+    named = []
+    for text in ("おかげで手間が省けた。", "ごめん、忙しくて顔を出せなかった。"):
+        sentence, tokens = next(tokenizer.tokenize_sentences(text))
+        ((start, end, index),) = found_in.find(tokens, sentence)
+        named.append(phrases.spellings(tokens, start, end, found_in.entry(index)))
+    assert named == [("手間が省ける", "手間が省け"), ("顔を出す", "顔を出せ")]
+
+
+# The shipped rows (app/phrase_data.py) of set phrases JMdict spells in a godan verb's imperative, and two that end
+# so without one: 万全を期す (期する written shorter) and 手間が省ける (spelled in the potential itself); and 顔を出す,
+# spelled in its dictionary form (no form of its own: any form of it is a use).
+IMPERATIVES = [
+    ["安らか|だ|眠る", "ヤスラカ|ダ|ネムル", "cgc", "安らかに眠れ", "ヤスラカニネムレ", 0, 0],
+    ["彼方|行く", "アチラ|イク", "cc", "あっち行け", "アッチイケ", 0, 0],
+    ["急ぐ|ば|回る", "イソグ|バ|マワル", "cgc", "急がば回れ", "イソガバマワレ", 0, 0],
+    ["元気|出す", "ゲンキ|ダス", "cc", "元気出せよ", "ゲンキダセヨ", 0, 0],
+    ["善|は|急ぐ", "ゼン|ハ|イソグ", "cgc", "善は急げ", "ゼンハイソゲ", 0, 0],
+    ["万全|を|期する", "バンゼン|ヲ|キスル", "cgc", "万全を期す", "バンゼンヲキス", 0, 0],
+    ["手間|が|省く", "テマ|ガ|ハブク", "cgc", "手間が省ける", "テマガハブケル", 0, 0],
+    ["顔|を|出す", "カオ|ヲ|ダス", "cgc", "顔を出す", "カオヲダス", 0, 0],
+]
+
+
+@pytest.mark.parametrize("text", [
+    "今夜は安らかに眠れるかな。",          # 'can I sleep peacefully tonight?' — never 'rest in peace'
+    "安らかに眠れるよう、毎晩祈っている。",  # the potential before よう
+    "あっち行けるかな。",                  # 'can I go over there?' — never 'go away'
+    "善は急げるものじゃない。",            # any phrase in the imperative, not only those two
+])
+def test_a_potential_in_its_own_dictionary_form_is_no_use_of_a_phrase_in_the_imperative(tokenizer, text):
+    """A set phrase JMdict spells in a godan verb's imperative (安らかに眠れ 'rest in peace', あっち行け 'go away',
+    善は急げ) is no use where the text says that verb's potential in the potential's own dictionary form (眠れる 'can
+    sleep', 行ける 'can go'): the potential's dictionary form is the imperative + る, never a shorter spelling of it
+    (MATCHER_VERSION 11). Before, these lines counted as the phrase, named 安らかに眠る."""
+    assert _found(phrases.PhraseSet(IMPERATIVES), tokenizer, text) == []
+
+
+@pytest.mark.parametrize("text, found", [
+    ("どうか安らかに眠れ。", [("安らかだ眠る", "安らかに眠れ")]),           # the imperative itself
+    ("あっち行け！", [("彼方行く", "あっち行け")]),
+    ("急がば回れだ。", [("急ぐば回る", "急がば回れ")]),          # the tagger reads 回れ as 回れる's stem: still a use
+    ("元気出せよ、すぐ着くから。", [("元気出す", "元気出せよ")]),  # 出せよ read as 出せる's: still a use
+    ("夜も安らかに眠れない。", [("安らかだ眠る", "安らかに眠れ")]),      # the potential's other forms: as before
+    ("あの子もやっと安らかに眠れます。", [("安らかだ眠る", "安らかに眠れ")]),
+    ("万全を期する。", [("万全を期する", "万全を期する")]),       # a word only written shorter: as before
+    ("これで手間が省ける。", [("手間が省く", "手間が省ける")]),    # spelled in the potential itself: as before
+    ("明日なら顔を出せる。", [("顔を出す", "顔を出せる")]),        # no form of its own: its potential is a use
+])
+def test_imperatives_the_tagger_reads_as_potentials_and_the_potentials_other_forms_still_count(tokenizer, text,
+                                                                                                 found):
+    """Only the potential's own dictionary form leaves: the imperative, an imperative the tagger reads as a
+    potential's stem (急がば回れ, 元気出せよ: UniDic's dictionary form 回れる, 出せる), the potential's other forms
+    (眠れない, 眠れます — named as written, as before: Sonic's V1, 2026-12-18), 万全を期す's longer spelling and a
+    phrase spelled in the potential (手間が省ける) all count as they did — and a phrase spelled in its dictionary form
+    (顔を出す) has no form of its own: its potential, 顔を出せる 'can show up', is a use as before."""
+    assert _found(phrases.PhraseSet(IMPERATIVES), tokenizer, text) == found
+
+
 def test_tally_and_table_count_what_the_list_counts():
     """One file's tally: each phrase's uses and spellings, and the uses its bound words give it; the table sums them
     under the rows' own keys, with the dictionary's spelling among the spellings."""
@@ -439,3 +525,119 @@ def test_an_empty_known_file_marks_nothing(found_in, tmp_path, monkeypatch):
     """No words, an empty term and a term with no Japanese: nothing known, nothing raised."""
     assert _known(tmp_path, monkeypatch, found_in, []) == set()
     assert not {entry.word for entry in found_in.entries} & _known(tmp_path, monkeypatch, found_in, ["", "OK!"])
+
+
+def test_a_phrase_ending_in_its_grammar_words_kanji_form_also_ends_in_that_form_in_kana(tokenizer):
+    """The proverb 鴨が葱を背負って来る (7 words; its last, 来る after て, grammar): its spelling ends in 来る, which is no
+    reading of くる — so it ends in a form of its own, and the text's kana spelling of that same dictionary form (しょって
+    くる) is that form too (MATCHER_VERSION 8). Another form (きた) is not."""
+    found_in = phrases.PhraseSet([["鴨|が|葱|を|背負う|て|来る", "カモ|ガ|ネギ|ヲ|ショウ|テ|クル", "cgcgcgg",
+                                   "鴨が葱を背負って来る", "カモガネギヲショッテクル"]])
+    assert [w for w, _ in _found(found_in, tokenizer, "カモがネギをしょってくることなんてないんだよ。")] == [
+        "鴨が葱を背負うて来る"]
+    assert _found(found_in, tokenizer, "カモがネギをしょってきた。") == []
+
+
+def test_a_grammar_expression_never_starts_inside_another_phrase_found_inside(tokenizer):
+    """それはそうとして holds それはそうと, whose と is the quote's: no use of として 'as' (MATCHER_VERSION 8). Inside 主
+    として, standing alone, として is one."""
+    found_in = phrases.PhraseSet([["其れ|は|そう|と|為る|て", "ソレ|ハ|ソウ|ト|スル|テ", "cgcglg", "それはそうとして",
+                                   "ソレハソウトシテ"],
+                                  ["其れ|は|そう|と", "ソレ|ハ|ソウ|ト", "cgcg", "それはそうと", "ソレハソウト"],
+                                  ["と|為る|て", "ト|スル|テ", "gbg", "として", "トシテ", 0, 1],
+                                  ["主|と|為る|て", "オモ|ト|スル|テ", "cglg", "主として", "オモトシテ"]])
+    assert [w for w, _ in _found(found_in, tokenizer, "それはそうとして、明日はどうする？")] == [
+        "其れはそうと為るて", "其れはそうと"]
+    assert [w for w, _ in _found(found_in, tokenizer, "主として学生が使う。")] == ["主と為るて", "と為るて"]
+
+
+# Real rows of app/phrase_data.py whose dictionary spelling writes an inner 無い in its classical 〜き (亡き, なき, 無き —
+# the tagger's lemma 無い, as for the modern ない / なく), and とうの昔, which 亡き父 hid in じゃなきゃとうの昔.
+NAKI_ROWS = [
+    ["無い|父", "ナイ|チチ", "lc", "亡き父", "ナキチチ"],
+    ["無い|者", "ナイ|モノ", "lc", "亡き者", "ナキモノ"],
+    ["無い|者|に|為る", "ナイ|モノ|ニ|スル", "lcgl", "亡き者にする", "ナキモノニスル"],
+    ["無い|後", "ナイ|アト", "lc", "亡き後", "ナキアト"],
+    ["完膚|無い|まで", "カンプ|ナイ|マデ", "blg", "完膚なきまで", "カンプナキマデ"],
+    ["事|無い|を|得る", "コト|ナイ|ヲ|エル", "clgc", "事なきを得る", "コトナキヲエル"],
+    ["無い|物|強請り", "ナイ|モノ|ネダリ", "lcb", "ないものねだり", "ナイモノネダリ"],
+    ["父|の|昔", "トウ|ノ|ムカシ", "cgc", "とうの昔", "トウノムカシ"],
+]
+
+
+def test_a_phrase_whose_inner_word_the_dictionary_writes_naki_is_never_found_in_the_modern_nai(tokenizer):
+    """亡き父 'my late father', 亡き者 'the dead', 亡き後 'after one's death' (MATCHER_VERSION 9, decision
+    PHRASE-INNER-FORM): their 亡き is 無い's classical form, and the tagger gives the modern ない / なく the same lemma —
+    so 'a father who isn't me' (僕じゃない父) and 'not you but mother' (ではなく) were counted as the late father. A phrase
+    whose dictionary spelling writes its inner 無い as 〜き is that 〜き only; one written as the dictionary writes it
+    stays (亡き父の断絶, ガンダルフ亡き後, 完膚なきまで: no 亡 in its spelling, so なき in kana is it), and so does the
+    shorter phrase inside it (亡き者にする holds 亡き者). Lines from the 2,000-file test library."""
+    found_in = phrases.PhraseSet(NAKI_ROWS)
+    assert _found(found_in, tokenizer, "僕じゃない父のためだ。") == []
+    assert _found(found_in, tokenizer, "人間ではない者に全未来を委ねてください。") == []
+    assert _found(found_in, tokenizer, "人は、家族タイプに生まれついた者とそうじゃない者が居ると。") == []
+    assert _found(found_in, tokenizer, "ああそんなに重要じゃないあとでかけ直すよ。") == []
+    assert _found(found_in, tokenizer, "拝啓伯父上と亡き父の断絶は不幸な出来事でした。") == [("無い父", "亡き父")]
+    assert _found(found_in, tokenizer, "ガンダルフ亡き後希望はないだろう。") == [("無い後", "亡き後")]
+    assert _found(found_in, tokenizer, "いかなる建物も中の人間ごと完膚なきまでにぶちのめす。") == [
+        ("完膚無いまで", "完膚なきまで")]
+    assert _found(found_in, tokenizer, "ドン・マロニを亡き者にしたい。") == [
+        ("無い者に為る", "亡き者にし"), ("無い者", "亡き者")]
+    # the word judged is the phrase's 無い, wherever it stands (事 written こと before it is no 〜き to judge), and a
+    # phrase the dictionary itself writes with the modern ない is found as before
+    assert _found(found_in, tokenizer, "幸い、ことなきを得た。") == [("事無いを得る", "ことなきを得")]
+    assert _found(found_in, tokenizer, "それはないものねだりだよ。") == [("無い物強請り", "ないものねだり")]
+
+
+def test_a_phrase_the_dictionary_writes_with_naki_in_kanji_needs_that_kanji(tokenizer):
+    """Where the dictionary writes 亡き (亡き者, 亡き後), the text writes 亡 too: 穢れ無き者 'the Unsullied' and 剣なき者
+    'those without a sword' are 'without', never 'the dead'. The price (accepted, PHRASE-INNER-FORM): 亡き後 written in
+    kana (我々なき後) is lost too."""
+    found_in = phrases.PhraseSet(NAKI_ROWS)
+    assert _found(found_in, tokenizer, "一万の穢れ無き者たちです。") == []
+    assert _found(found_in, tokenizer, "剣なき者はただ殺されるだけ。") == []
+    assert _found(found_in, tokenizer, "我々なき後誰を頼る気だ？") == []
+    assert [phrases.classical_naki(entry) for entry in found_in.entries] == [
+        (0, True), (0, True), (0, True), (0, True), (1, False), (1, False), None, None]
+    # the spelling's own 〜き decides: a 亡 in another word of it asks nothing, and なきゃ is no 〜き
+    assert phrases.classical_naki(phrases.Phrase(("亡国", "無い", "者"), ("ボウコク", "ナイ", "モノ"), "clc",
+                                                 "亡国無き者", "亡国無い者", "ボウコクナキモノ")) == (1, False)
+    assert phrases.classical_naki(phrases.Phrase(("為る", "無い", "ゃ", "行く", "ない"), ("スル", "ナイ", "ャ", "イク", "ナイ"),
+                                                 "lggcg", "しなきゃいけない", "為る無いゃ行くない", "シナキャイケナイ")) is None
+
+
+def test_a_phrase_the_wrong_naki_match_hid_is_found_again(tokenizer):
+    """じゃなきゃとうの昔に: なきゃ (無い) + とう (父, read トウ) was found as 亡き父 and hid とうの昔 'long ago', which
+    starts on とう; with 亡き父 refused there, the search goes on and finds it."""
+    found_in = phrases.PhraseSet(NAKI_ROWS)
+    assert _found(found_in, tokenizer, "本当だ分かってるじゃなきゃとうの昔に申請してる。") == [("父の昔", "とうの昔")]
+
+
+def test_a_second_thread_searching_while_the_first_builds_the_trie_finds_the_same(tokenizer):
+    """The trie is built on the first search (`_search`), and `find` takes a built trie as the sign that everything
+    else it reads is built too — so the list of the words a phrase starts with (`firsts`) must be set before it. One
+    shared set (`phrases.load()`, one per process) is searched from more than one thread; here a second thread searches
+    at the very moment the first one publishes the trie, and must find what one thread alone finds (before the fix it
+    met `firsts` still None and failed)."""
+    import threading
+
+    sentence, words = next(iter(tokenizer.tokenize_sentences("やっと気がついた。")))
+    alone = phrases.PhraseSet(ROWS).find(words, sentence)
+    seen = []
+
+    class Racing(phrases.PhraseSet):
+        def __setattr__(self, name, value):
+            super().__setattr__(name, value)
+            if name == "_trie" and value is not None and not seen:
+                def search():
+                    try:
+                        seen.append(self.find(words, sentence))
+                    except Exception as error:      # the race's failure, reported by the assert below
+                        seen.append(error)
+                other = threading.Thread(target=search, daemon=True)
+                other.start()
+                other.join(timeout=30)
+
+    first = Racing(ROWS)
+    assert first.find(words, sentence) == alone == [(1, 4, 0)]
+    assert seen == [alone]

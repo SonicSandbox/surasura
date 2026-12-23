@@ -36,10 +36,14 @@ def _all(out):
 def test_the_head_carries_all_nine_setting_rows_with_their_defaults_when_unset(language):
     # …and ⌕'s two (J-CUT: Settings' word_search_*, which the page reads from its head): shown, All
     out = jr.build(language, _rows(language, 3), _stats(3), pitch=jr.Pitch(language, kanjium={}))
-    assert out.head["v"] == 1 and out.head["minor"] == 1        # additive: a v1 reader reads it as before
+    assert out.head["v"] == 1 and out.head["minor"] == 3        # additive: a v1 reader reads it as before (1.3: the ready list)
     assert out.head["settings"] == {"sentences": 3, "meanings": "en", "pitch": "shown", "source": "icon",
                                     "word_size": "m", "sentence_size": "m", "theme": "night", "keys": "qwerty",
-                                    "first_meeting": True, "focus_desk": "keep", "lookup": True, "lookup_category": "all"}
+                                    "first_meeting": True, "focus_desk": "keep", "lookup": True, "lookup_category": "all",
+                                    "worth": "ahead",           # J-WORTH: the figure beside a word, ×N by default
+                                    "meaning_size": 100,        # DEF-SIZE: the meanings at today's size
+                                    "known_score": "words",     # COMPREHENSION-1: each episode's score, words by default
+                                    "study_order": "content"}   # JOURNEY-STUDY-ORDER: the order the page opens on
 
 
 def test_the_heads_settings_are_journey_settings_page_values_the_one_reader():
@@ -59,7 +63,8 @@ def test_the_heads_settings_are_journey_settings_page_values_the_one_reader():
         shown = jr.build("ja", _rows("ja", 1), _stats(1), settings=settings,
                          pitch=jr.Pitch("ja", kanjium={})).head["settings"]
         assert shown == {**{name: values[key] for name, key in jr.HEAD_SETTINGS.items()},
-                         **journey_settings.lookup_values(settings)}, settings
+                         **journey_settings.lookup_values(settings), "known_score": jr.known_score(settings),
+                         "study_order": jr.study_order(settings)}, settings
 
 
 def test_all_sentences_per_word_stored_as_0_shows_every_kept_sentence_not_one():

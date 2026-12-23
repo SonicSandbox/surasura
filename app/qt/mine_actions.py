@@ -109,15 +109,30 @@ def _check_again(language, ids, settings):
 
 def _top_up(language, ids, settings):
     """(A worker.) TOP-UP: Connect's `actions.top_up` for the mined files `ids` (*Mine the new words*), then Connect
-    kicked when any was queued (a kick that fails leaves them queued: the next start mines them) -> the ids queued."""
+    kicked when any was queued (a kick that fails leaves them queued: the next start mines them) -> (the ids queued,
+    {item id: (carded, turned)} of those it named nothing for: NOTHING-WHY's counts, `actions.top_up`'s `why`)."""
     from app.connect import actions, kick
-    queued = actions.top_up(language, ids)
+    why = {}
+    queued = actions.top_up(language, ids, why=why)
     if queued:
         try:
             kick.kick(settings() or {})
         except Exception as e:
             print(f"Connect wasn't kicked: {e}")
-    return queued
+    return queued, why
+
+
+def nothing_line(why):
+    """NOTHING-WHY (§ 58 d ⭐, a tester's report #PZW73B; PROVISIONAL words): the bar's *Nothing new to mine* with what
+    has no card from it — *n couldn't be made* (Anki Miner turned them down), *n carded elsewhere* (made from another
+    episode), each word once over a show's episodes (a carded word is never also turned: `level.not_here`) — and where
+    to read them (the episode's ⋯ › *Words it won't mine again…*); the old line when there are none. `why`:
+    `_top_up`'s {item id: (carded, turned)}."""
+    carded = {w for c, _t in (why or {}).values() for w in c}
+    turned = {w for _c, t in (why or {}).values() for w, _r in t}
+    parts = [strings.TOP_UP_TURNED.format(n=len(turned))] if turned else []
+    parts += [strings.TOP_UP_CARDED.format(n=len(carded))] if carded else []
+    return strings.TOP_UP_NOTHING_WHY.format(parts=" · ".join(parts)) if parts else strings.TOP_UP_NOTHING
 
 
 class MineActions(QObject):
@@ -440,14 +455,17 @@ class MineActions(QObject):
 
     # --- Kantan-B2 (a new tester, 2026-11-18: "is there a way to reset the episode to unmined?"; PROVISIONAL words)
     def mined_entries(self, row, ep):
-        """A mined episode's ⋯: *Mine the new words* (TOP-UP: `top_up`), *Mine again* (an ask, as *Mine now* is: the
+        """A mined episode's ⋯: *Mine the new words* (TOP-UP: `top_up`; not while its stone is lit: *⛏ Mine these N*
+        does its job then, FIX-PRESTUDY), *Mine again* (an ask, as *Mine now* is: the
         words whose cards you deleted come back, the cards still in Anki stay — an asked job makes only what Anki
         doesn't hold, `library.made_words_for`) and *Words it won't mine again…* (`unmined_words`, this episode's).
         -> [Entry]"""
         tip = strings.MINE_AGAIN_TIP if not self.off else strings.ROWS_ACTION_OFF.format(tip=strings.MINE_AGAIN_TIP,
                                                                                           why=self.off)
-        return [item_menu.Entry("ep-top-up", strings.TOP_UP, self._off_tip(strings.TOP_UP_TIP), True,
-                                payload=lambda: self.top_up({ep.id: ep.label}), writes=True),
+        top = [] if item_menu.lit_new(ep) else \
+            [item_menu.Entry("ep-top-up", strings.TOP_UP, self._off_tip(strings.TOP_UP_TIP), True,
+                             payload=lambda: self.top_up({ep.id: ep.label}), writes=True)]
+        return top + [
                 item_menu.Entry("ep-mine-again", strings.MINE_AGAIN, tip, True,
                                 payload=lambda: self.mine_again(row, ep), writes=True),
                 item_menu.Entry("ep-unmined-words", strings.UNMINED_ENTRY, strings.UNMINED_ENTRY_TIP, True,
@@ -491,12 +509,14 @@ class MineActions(QObject):
             lst.press_ids(ids)
         get = self.win.services.settings.get
 
-        def done(queued):
+        def done(answer):
             if sip.isdeleted(self):
                 return
+            queued, why = answer
             if not queued:
-                self.settle(ids, why=strings.TOP_UP_NOTHING)
-                self.win.say(strings.TOP_UP_NOTHING)
+                line = nothing_line(why)
+                self.settle(ids, why=line)
+                self.win.say(line)
                 return
             took = set(queued)
             self.settle([i for i in ids if i not in took])

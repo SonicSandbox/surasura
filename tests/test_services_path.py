@@ -525,7 +525,7 @@ def test_the_loop_steps_sheet_says_only_deleting_asks_why_and_its_press_is_the_m
     title, line = strings.PATH_STEPS["loop"]
     assert "Only deleting a card asks why" in line and len(line.split()) <= 25
     assert BY("loop").where == "settings:known_from_anki" and BY("loop").stage == P.AUTOMATE
-    assert catalog.locate("known_from_anki") == ("anki", "known_from_anki")       # the move cards' block
+    assert catalog.locate("known_from_anki") == ("flags", "known_from_anki")      # the Flags chapter (S2)
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])

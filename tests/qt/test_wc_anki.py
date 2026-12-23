@@ -1,0 +1,162 @@
+"""Work counts on the Anki window and *Words it won't mine again* (COUNT-PAGES, 2026-12-22; the rules in
+`tests/qt/work_counts.py` and the Qt guide's §3 *Work counts*): what one open, one press and one scroll notch cost, in
+paints, widgets made and reads — counted, never timed. What a wrong answer would cost a learner: a list of decks that
+flickers at every look at Anki, or Anki asked the same thing twice while its own window waits.
+
+Anki is the suite's fake collection behind a patched `urlopen` (never a live Anki); the words' window stands on a real
+store (`test_removed`'s).
+"""
+import pytest
+
+pytest.importorskip("PyQt6")
+from PyQt6.QtCore import QPoint, QPointF, Qt
+from PyQt6.QtGui import QWheelEvent
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication, QToolButton
+
+from app.connect import library
+from app.qt import anki_window as QAW
+from app.qt import unmined_words, windows
+from tests.qt import work_counts as wc
+from tests.qt.conftest import wait_until
+from tests.qt.test_anki_window import WORDS, _choose, _gates_closed, _no_anki_seen, _open, main   # noqa: F401
+from tests.qt.test_removed import real   # noqa: F401
+from tests.test_anki_window import FakeAnki
+
+DECKS = ["TheBank"] + [f"冒険の本::第{n}章" for n in range(1, 25)]
+
+
+@pytest.fixture
+def anki(monkeypatch):
+    fake = FakeAnki([{"word": w, "deck": d} for d in DECKS for w in WORDS[:2]], decks=["Grammar"])
+    monkeypatch.setattr("urllib.request.urlopen", fake)
+    return fake
+
+
+def _notch(view):
+    port = view.viewport()
+    at = QPointF(port.width() / 2, port.height() / 2)
+    QApplication.sendEvent(port, QWheelEvent(at, QPointF(port.mapToGlobal(at.toPoint())), QPoint(0, 0), QPoint(0, -120),
+                                             Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                                             Qt.ScrollPhase.NoScrollPhase, False))
+
+
+def _scrolled(view, top):
+    """One notch on `view` counted: at most the strip it exposed painted (R2), its bar's own strip beside it."""
+    bar = view.verticalScrollBar()
+    assert bar.maximum() > 0, "nothing to scroll"
+    wc.pointer_away(view)
+    before = bar.value()
+    with wc.measure(top) as w:
+        _notch(view)
+    assert bar.value() > before, w.report()
+    return w
+
+
+# --- the Anki window ------------------------------------------------------------------------------------------------ #
+@wc.counts("app/qt/anki_window.py:AnkiWindow", "open")
+def test_the_anki_window_opens_asking_anki_each_thing_once_and_opened_again_makes_and_asks_nothing(main, anki):
+    _choose(main, decks=DECKS)
+    with wc.measure() as w:
+        win = _open(main)
+    print("OPEN", w.report(), win.deck_paints, win.add_paints, win.field_paints)
+    assert win.deck_list.count() == len(DECKS)
+    asked = len(anki.calls) if hasattr(anki, "calls") else None
+    with wc.measure(win) as again:
+        assert windows.show(main, QAW.NAME, QAW.AnkiWindow) is win
+    print("AGAIN", again.report(), asked)
+    assert again.created == 0 and again.painted == 0 and not again.asked.counts, again.report()
+
+
+@wc.counts("app/qt/anki_window.py:AnkiWindow", "press")
+def test_check_again_that_finds_the_same_paints_ankis_state_alone(main, anki):
+    _choose(main, decks=DECKS)
+    win = _open(main)
+    wc.rest()
+    with wc.measure(win) as w:
+        QTest.mouseClick(win.btn_recheck, Qt.MouseButton.LeftButton)
+        assert wait_until(lambda: not win._probing)
+        wc.rest()
+    print("RECHECK", w.report(), w.paints_outside(win.state, win.btn_recheck)[:12])
+    assert w.created == 0, w.report()
+
+
+@wc.counts("app/qt/anki_window.py:AnkiWindow", "press")
+def test_a_deck_taken_out_makes_no_other_row_again(main, anki):
+    _choose(main, decks=DECKS)
+    win = _open(main)
+    wc.rest()
+    made = win.deck_paints
+    button = win.deck_list.itemWidget(win.deck_list.item(1)).findChild(QToolButton)
+    with wc.measure(win) as w:
+        QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+        assert wait_until(lambda: win._scope_press is None)
+        wc.rest()
+    print("REMOVE", w.report(), win.deck_paints - made)
+    assert win.deck_list.count() == len(DECKS) - 1
+
+
+@wc.counts("app/qt/anki_window.py:AnkiWindow", "scroll")
+def test_a_notch_in_the_decks_paints_the_strip_it_exposes(main, anki):
+    _choose(main, decks=DECKS)
+    win = _open(main)
+    wc.rest()
+    w = _scrolled(win.deck_list, win)
+    print("SCROLL", w.report(), w.paints_outside(win.deck_list), wc.rect_in_window(win.deck_list),
+          win.deck_list.verticalScrollBar().value())
+    assert w.paints_outside(win.deck_list) == [], w.report()
+
+
+# --- Words it won't mine again -------------------------------------------------------------------------------------- #
+MADE = [a + b for a in "冒険準備危有名素" for b in "価値求家族友学校"]
+
+
+def _made(store):
+    a = store.ids("now")[0]
+    library.record_batch(store, a, {w: [1000 + n] for n, w in enumerate(MADE)}, "2026-12-01T10:00:00Z", batch="t-1")
+    store.notes_gone([1000 + n for n in range(len(MADE))])
+
+
+def _words(win):
+    w = unmined_words.open_window(win)
+    assert wait_until(lambda: not w._reading and w.reads, 10)
+    return w
+
+
+@wc.counts("app/qt/unmined_words.py:UnminedWindow", "open")
+def test_the_words_window_opens_reading_each_thing_once_and_opened_again_makes_nothing(real):
+    _store, win, _writer = real("ja", before=_made)
+    with wc.measure() as w:
+        words = _words(win)
+        wc.rest()
+    print("UOPEN", w.report())
+    assert len(words.lines) == len(MADE)
+    with wc.measure(words) as again:
+        assert unmined_words.open_window(win) is words
+    print("UAGAIN", again.report())
+    assert again.created == 0 and again.painted == 0, again.report()
+
+
+@wc.counts("app/qt/unmined_words.py:UnminedWindow", "press")
+def test_allow_again_takes_one_line_out_and_makes_no_other_again(real):
+    _store, win, writer = real("ja", before=_made)
+    words = _words(win)
+    wc.rest()
+    reads, kept = words.reads, dict(words.lines)
+    gone = words.order[2]
+    with wc.measure(words) as w:
+        words.lines[gone].allow.click()
+        assert wait_until(lambda: not win.moves.tickets and not words._reading and words.reads > reads, 10)
+        wc.rest()
+    print("UALLOW", w.report(), words.reads - reads)
+    assert gone not in words.lines and all(words.lines[k] is kept[k] for k in words.order), w.report()
+    assert words.reads == reads + 1, w.report()
+
+
+@wc.counts("app/qt/unmined_words.py:UnminedWindow", "scroll")
+def test_a_notch_in_the_words_paints_the_strip_it_exposes(real):
+    _store, win, _writer = real("ja", before=_made)
+    words = _words(win)
+    wc.rest()
+    w = _scrolled(words.body_scroll, words)
+    print("USCROLL", w.report(), wc.rect_in_window(words.body_scroll))

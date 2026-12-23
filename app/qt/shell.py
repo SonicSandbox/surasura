@@ -195,7 +195,7 @@ class Services:
         # jobs wait in the registry, *paused*, until a click resumes them (a job you asked for never waits for it)
         from app import settings_manager
         self.paused = settings_manager.paused(self.settings.get())
-        self.registry.gate(self._pause_gate, automatic=True)
+        self.registry.gate(self._pause_gate, automatic=True, pause=True)
         if self.has_duties():
             self._provide()
 
@@ -3225,7 +3225,9 @@ class ShellWindow(QMainWindow):
             got = self._mining_now()
             if got is not None and got[1].stoppable and not got[1].stopping and getattr(self, "mine", None):
                 return True
-        return bool(phase_service.stoppable(self.services.registry.live(), circle))
+        live = [v for v in self.services.registry.live()          # (ARR-PAUSE: one its pause holds runs nothing to stop)
+                if (v.state, v.reason) != (jobs_module.WAITING, strings.PAUSED_HELD)]
+        return bool(phase_service.stoppable(live, circle))
 
     def _stop_circle(self, circle, automatic=False):
         """*Stop* from a circle's menu: Anki Miner's episode through its row's own Stop (*Stopping…* on the row and in

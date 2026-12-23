@@ -105,7 +105,9 @@ FIN_IMPORT_CANT = "Can't add {name}: {why}"
 FIN_IMPORTED_WAITING = "Added {n} to Finished · {w} wait for subtitles"
 FIN_IMPORT_NONE_FOUND = "Nothing to add in {name}: no videos, subtitles or texts"
 FIN_IMPORT_VIDEO_FILE = "Add videos by their folder: A folder…"
+FIN_IMPORT_BUSY = "Still adding what you gave it before: drop {name} again once that's done"    # SUBS-ASK-2 (PROVISIONAL)
 FIN_IMPORT_READING = "Reading {name} into Finished…"
+FIN_IMPORT_NEXT = "Next in line: {name}"            # SUBS-ASK-2 (PROVISIONAL): a folder dropped while another is read
 # FINISHED-COPIES (PROVISIONAL words): Finished rows copied in before that found their videos in the folder read (▶:
 # their lines play), and a folder that couldn't be read — one plain line, the error in the log (Q6a, Sonic 12-17)
 FIN_IMPORT_PAIRED = "▶ {n} finished episodes found their videos"
@@ -355,7 +357,7 @@ BAR_ANKI = {
 BAR_ANKI_TIP = {
     "syncing": "Reading the words you know from Anki",
     "synced": "Your known words are up to date with Anki",
-    "synced-added": "Known words are up to date with Anki: {n:,} new.",
+    "synced-moved": "Known words are up to date with Anki: {moved}.",
     "anki-closed": "Anki isn't open: the sync and Anki's re-order wait until it is",
     "failed": "The last sync from Anki didn't finish: {message}",
     "off": "Known words aren't read from Anki by itself: automatic sync is off.",
@@ -1574,11 +1576,23 @@ ANKI_GENERATE_TIP = "Re-generates by itself after new known words arrive."
 ANKI_KNOWN = "known words"
 ANKI_KNOWN_TIP = "Every word Surasura counts as known, from all your sources"
 ANKI_TOTAL_NAME = "Known words"
-ANKI_DELTA = "+{n:,}"
+ANKI_DELTA = {1: "+{n:,}", -1: "−{n:,}"}
+ANKI_MOVED = {"up": "+{n:,} words", "up1": "+1 word", "same": "no change", "down": "−{n:,} words",
+              "down1": "−1 word"}         # SYNC-PLUS-N (PROVISIONAL)
+
+
+def moved_words(n):
+    """How far a sync moved the known-words count (`anki_sync.moved_since_sync`), in words; "" with no number (None)."""
+    if n is None:
+        return ""
+    key = "same" if not n else ("up" if n > 0 else "down") + ("1" if abs(n) == 1 else "")
+    return ANKI_MOVED[key].format(n=abs(n))
+
+
 ANKI_BACKLOG = {1: "{n:,} new card in your backlog", 0: "{n:,} new cards in your backlog"}
 ANKI_BACKLOG_TIP = "New cards waiting in these decks, read each sync. 順 can reorder."
 ANKI_AGO = {"now": "just now", "min": "{n} min ago", "h": "{n} h ago", "days": "{n} days ago", "day": "1 day ago"}
-ANKI_LAST = "Last synced {ago} · +{n:,} words"
+ANKI_LAST = "Last synced {ago}"
 ANKI_PICKED = "Picked the decks you've studied cards in — remove any that aren't vocabulary, then press Sync now."
 ANKI_APKG = "Import an .apkg instead…"
 ANKI_APKG_TIP = "Offline: read an exported deck file. Imports every note, studied or not."
@@ -1596,8 +1610,8 @@ ANKI_RESTORING = "Restoring…"
 ANKI_READING_BACKUP = "Reading your previous list…"
 ANKI_SCOPE_FAILED = "Couldn't read your decks from Anki: {error}"
 ANKI_UPDATE_WAITS = "An update is waiting to install, so Anki isn't read now: try again once it's installed or cancelled."
-ANKI_SYNCED = "Synced just now · +{added:,} words · {scanned:,} cards checked"
-ANKI_REPLACED = "Replaced: {total:,} known words now — {added:,} from Anki"
+ANKI_SYNCED = "Synced just now · {moved} · {scanned:,} cards checked"
+ANKI_REPLACED = "Replaced: {total:,} known words now — {anki:,} from Anki"
 ANKI_REPLACED_GRADUATED = " · {graduated:,} from past Graduates"
 ANKI_REPLACED_IGNORED = {1: " · " + IGNORED_BACK[0], 0: " · " + IGNORED_BACK[1]}
 ANKI_RESTORED = "Restored your previous known words: {total:,} known"
@@ -3018,6 +3032,7 @@ STATS_TILE_UNITS = {"media": "you know in Current", "hours": "a month, lately", 
 JLPT_WAITING_LINE = "{swatch} {n} {level} words coming up"        # STATS-BUILD 4A: the mid tone's swatch is its legend
 JLPT_SWATCH = "<span style='color:{colour}'>■</span>"
 JLPT_BAR_TIP = "{level} · you know {known} of {total}\n• {waiting} more are coming up in your library"
+JLPT_BAR_TILE_TIP = JLPT_BAR_TIP + "\n• Press to open it"
 JLPT_BAR_FIGURE = ("{pct} %", "{known} of {of}")                   # 4A: each bar's end, *83 % · 506 of 611*
 JLPT_ALL_KNOWN = "You know most of every level"
 JLPT_VIEWS = (("words", "Words"), ("grammar", "〜 Grammar"))
@@ -3032,7 +3047,7 @@ JLPT_CELL_STATE = {"known": "✓ You know it", "waiting": ("In your library {n}�
                    "aside": "On your Ignore list", "absent": "Not in your library yet"}
 # STATS-BUILD (Sonic's 1B, 3A + 3B, 2026-12-19; PROVISIONAL words): the panel beside the grid, the grid's groups
 JLPT_PANEL_NAME = "The word you rest on"
-JLPT_PANEL_EMPTY = "Rest on a word: its meaning and your lines show here"
+JLPT_PANEL_EMPTY = "Rest on a word: its meaning, your lines"
 JLPT_PANEL_KNOW = "✓"
 JLPT_PANEL_KNOW_TIP = "Known\n• You know this word: it leaves Coming up"
 JLPT_PANEL_CARD = "⛏"
@@ -3068,7 +3083,6 @@ JLPT_ABSENT_GRAMMAR = "Not in your library yet"
 JLPT_UNREAD = "Getting ready: {n} files still to read for grammar"     # PROVISIONAL (the one-time grammar fill)
 STATS_TILE_HOURS = "≈ {h:.0f} h"
 STATS_TILE_BEST = "best month {month}"
-STATS_TILE_CARDS = "cards you made"
 STATS_TILE_NO_CARDS = "No cards made yet"
 STATS_TILE_RIGHT = "you got {right} of {of}"
 STATS_TILE_NO_PIYO = "No practice yet"
@@ -3078,7 +3092,8 @@ STATS_NEEDED_TIMES = ("{n} time in your library", "{n} times in your library")
 STATS_NEEDED_KNOWN = "known since {month}"
 STATS_NEEDED_TIP = "{word}: {times}, {known}"
 STATS_NEEDED_WHY = ("Words you came to know in the last 12 months, by how often your library uses them now. "
-                    "Uses are counted today, not before you learned them.")
+                    "Uses are counted today, not before you learned them.\n"
+                    "• Left out: grammar, and words your first Anki sync brought in")
 STATS_UKAI_VALUE = "{h:.0f} h"
 STATS_UKAI = "in your browser, timed by Ukai"
 STATS_UKAI_TIP = "Real time on the clock, since Ukai began timing: only while Ukai is paired."

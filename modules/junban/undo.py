@@ -140,16 +140,22 @@ def helpers_path(language="ja"):
     return os.path.join(get_local_data_path(), "connect", HELPERS_NAME.format(language=language))
 
 
-def save_helpers(language, helps, plan):
+def save_helpers(language, helps, plan, queue=None):
     """Write {the pulled word's list key: the word it helps} and the plan's stamp it was made from (`plan`: the plan
     file's run signature), whole or not at all (temp + replace). Only at the end of a successful re-order
-    (`reposition.run`): a failed or stopped one leaves the last file. Returns success; never raises."""
+    (`reposition.run`): a failed or stopped one leaves the last file. Returns success; never raises.
+
+    `queue` (PRESTUDY-SHOW): Anki's new cards as that run left them, `[{"per_day": the deck's New cards/day, "notes":
+    [each card's note, in the order Anki serves them]}]`, kept with the moment it was so (`load_queue`); None: not
+    known (a put-back, a run that couldn't place every card)."""
     path = helpers_path(language)
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         temporary = path + ".tmp"
         with open(temporary, "w", encoding="utf-8") as handle:
-            json.dump({"schema": SCHEMA, "plan": plan or "", "helps": dict(helps or {})}, handle, ensure_ascii=False)
+            json.dump({"schema": SCHEMA, "plan": plan or "", "helps": dict(helps or {}),
+                       **({"queue": {"at": int(time.time() * 1000), "decks": queue}} if queue else {})},
+                      handle, ensure_ascii=False)
         os.replace(temporary, path)
         return True
     except (OSError, TypeError, ValueError):
@@ -168,6 +174,20 @@ def load_helpers(language="ja"):
     if not isinstance(helps, dict) or not isinstance(data.get("plan"), str):
         return None
     return data["plan"], {str(k): str(v) for k, v in helps.items() if k and v}
+
+
+def load_queue(language="ja", now=None):
+    """PRESTUDY-SHOW: `[(per_day, [note id, ...])]`, Anki's new cards as the last re-order left them, only while it is
+    of Anki's today (`anki_day`): after a day's reviews the places are no longer true, and only the next re-order knows
+    the new ones. None: no such record, an older day's, or one that won't read. Never raises, never asks Anki."""
+    try:
+        with open(helpers_path(language), "r", encoding="utf-8") as handle:
+            queue = json.load(handle)["queue"]
+        if anki_day(queue["at"] / 1000) != anki_day(now):
+            return None
+        return [(int(deck["per_day"]), [int(note) for note in deck["notes"]]) for deck in queue["decks"]]
+    except (OSError, ValueError, TypeError, KeyError, OverflowError):
+        return None
 
 
 def new_run_id(kind="reorder", language="ja"):

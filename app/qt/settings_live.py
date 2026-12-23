@@ -245,6 +245,16 @@ def sound_count_line(got):
     return S.SOUND_COUNT_NONE
 
 
+def sound_count_tip(got):
+    """The count's hover: the silent cards and why each is (`card_sound._whys`), under when they were counted."""
+    voice = (got or {}).get("voice")
+    short = lambda text: text if len(text) <= 48 else text[:47] + "…"       # (up to 12 cards in one bubble)
+    lines = [(S.SOUND_WHY_VOICE_OFF if w["why"] == "ai" and not voice else S.SOUND_WHY[w["why"]]).format(
+        word=w.get("word") or "?", heard=short(w.get("heard") or "…")) for w in (got or {}).get("why") or ()
+        if w.get("why") in S.SOUND_WHY]
+    return "\n".join([S.SOUND_COUNT_TIP] + lines)
+
+
 def sound_words(got):
     """*Add sound*'s answer in plain words, where no toast can show it (a page with no window)."""
     n = int(got.get("real") or 0)
@@ -693,6 +703,7 @@ class Live(QObject):
         self.phone_card = None            # *Link a phone* while it is open
         self.pop = None                   # an export's format pop while it is open
         self.asking = None                # *Restart now to apply?* while it is open (text size)
+        self._known_asked = 0             # the newest news of the known count: a read asked, or one the automation told
         self._exporting = None            # the export row running (one at a time)
         self._checking = False
         self._level = {"busy": False, "again": False, "asked": 0, "stale": False, "held": False}
@@ -1119,7 +1130,10 @@ class Live(QObject):
             self.facts["report"] = None                   # the newest word wins: this sync's over *Check*'s look
             moved = True
         known = getattr(state, "known", None)
-        counted = known is not None and getattr(state, "language", None) == self.page.language and known != self.facts["known"]
+        told = known is not None and getattr(state, "language", None) == self.page.language
+        if told:
+            self._known_asked += 1                        # newer than a read still on its way (`_known`)
+        counted = told and known != self.facts["known"]
         if counted:
             self.facts["known"] = known
             self._level_moved()                           # new known words: the readout's numbers move
@@ -1136,13 +1150,17 @@ class Live(QObject):
 
     def _read_known(self):
         language = self.page.language
+        self._known_asked += 1
+        asked = self._known_asked
         self._run(read_known, getattr(self.services, "automation", None), language,
-                  then=lambda answer, lang=language: self._known(lang, answer))
+                  then=lambda answer, lang=language: self._known(lang, answer, asked))
 
-    def _known(self, language, answer):
+    def _known(self, language, answer, asked):
         if language != self.page.language:
             return
         known, sync = answer
+        if asked != self._known_asked:          # KNOWN-STALE: the automation told a count since this read was asked
+            known = self.facts["known"]
         self.facts["known"] = known
         if sync is not None and self.facts.get("sync") is None and self.facts.get("report") is None:
             self.facts["sync"] = sync
@@ -1486,10 +1504,11 @@ class Live(QObject):
         """How the phone's listener stands, on its row and on the card while that is open: a phone just linked closes
         the card, and the bar names it."""
         part, n = self.parts["piyo_phone_link"], len(state["phones"])
-        if state["on"]:
-            words = S.PHONE_NONE if not n else S.PHONE_ONE if n == 1 else S.PHONE_MANY.format(n=n)
-        else:
-            words = S.PHONE_FAILED.format(why=state["fault"]) if state["fault"] else S.PHONE_STARTING
+        words = S.PHONE_NONE if not n else S.PHONE_ONE if n == 1 else S.PHONE_MANY.format(n=n)
+        if state["fault"]:
+            words = S.PHONE_FAILED.format(why=state["fault"])
+        elif state["away"]:
+            words = S.PHONE_AWAY.format(linked=words)
         part["mark"].set_value(state["on"] and n > 0, words)
         if self.phone_card is not None:
             linked = [phone for phone in state["phones"] if phone["id"] not in self.phone_card.unlinks]
@@ -2053,6 +2072,7 @@ class Live(QObject):
         if count is None or sip.isdeleted(count) or language != self.page.language:
             return False
         line = sound_count_line(got)
+        count.setToolTip(sound_count_tip(got))
         if count.text() != line or count.isVisible() != bool(line):
             with self.page._keeping(self.page._last):
                 count.setText(line)

@@ -35,6 +35,7 @@ pytest.importorskip("modules.junban")
 
 from app import replan_preview  # noqa: E402
 from modules.junban.tests.test_reposition import _patched  # noqa: E402
+from tests import plan_file_cases as cases  # noqa: E402
 from tests.test_replan_preview import _generate, _host, _language, lib  # noqa: E402,F401
 from tests.test_replan_preview_watched import _acting, _job, _suspended  # noqa: E402
 from tests.test_watched_replan import _connect, _verdict  # noqa: E402
@@ -124,6 +125,7 @@ def test_a_finish_moves_anki_at_once_and_the_generate_after_moves_only_the_lists
         fresh = M.Numbers(M.store_opener(_language()), _language(), check=M.plan_check(_language(), host._settings()))
         fresh._load()
         assert fresh.why() is None, "a window opened after the finish follows the order (never faded)"
+        cases.close_numbers(fresh)
 
         # the Generate the finish asked for, then its re-order: only the list's edge moves, then nothing
         _generate(root)

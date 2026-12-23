@@ -258,6 +258,36 @@ def test_the_zip_goes_to_downloads_by_default():
     assert os.path.isdir(report_ui.downloads())
 
 
+def test_a_downloads_drive_that_never_answers_never_holds_the_window(main, monkeypatch, tmp_path):
+    # why: a cloud drive that hung kept every question about its folders waiting for 106 s; with Downloads on such a
+    # drive the bug's press, which asked whether the folder is there, would have held the window as long
+    folder, real, asked = str(tmp_path / "雲" / "Downloads"), os.path.isdir, []
+    monkeypatch.setattr(report_ui.QStandardPaths, "writableLocation", lambda _place: folder)
+    monkeypatch.setattr(os.path, "isdir", lambda p: (asked.append(threading.current_thread())
+                                                     if os.path.normpath(str(p)) == folder else None) or real(p))
+    w = _press(main)
+    w.close()
+    w = _press(main)                                                   # (and the kept window, opened again)
+    assert threading.main_thread() not in asked
+    assert w.dest == folder
+
+
+def test_a_zip_goes_to_the_home_folder_when_downloads_is_gone(main, sent, monkeypatch, tmp_path):
+    home, gone = tmp_path / "home", str(tmp_path / "外付け" / "Downloads")
+    home.mkdir()
+    monkeypatch.setattr(report_ui.QStandardPaths, "writableLocation", lambda _place: gone)
+    monkeypatch.setattr(report_ui.os.path, "expanduser", lambda p: str(home) if p == "~" else p)
+    w = _press(main)
+    _save(w, JA_WHAT)
+    w.include_results.setChecked(False)
+    w.zip_button.click()
+    assert wait_until(lambda: w.reports == [], 15)
+    made = [n for n in os.listdir(home) if n.endswith(".zip")]
+    assert len(made) == 1 and not os.path.exists(gone)
+    assert strings.REPORT_ZIPPED.format(name=made[0], folder=str(home)) == w.status.text()
+    assert str(home) in w.dest_line.text()                             # (*Change* starts from where it went)
+
+
 def test_the_library_summary_holds_counts_and_folders_never_titles(main):
     got = report_ui.library_summary(main)
     assert got["language"] in ("ja", "zh")

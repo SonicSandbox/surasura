@@ -27,7 +27,7 @@ import pytest
 
 from app import analyzer, token_index
 from tests import plan_file_cases as cases
-from tests.test_e_redraw import LEVEL_2, _columns, _env, _generated, _move, _redraw
+from tests.test_e_redraw import LEVEL_2, _columns, _env, _generated, _kept, _move, _redraw
 
 
 @pytest.fixture(scope="module", params=["ja", "zh"])
@@ -91,10 +91,10 @@ builtins.open = _opened
 """
 
 
-def _killed_in(language, tmp_path, name):
+def _killed_in(language, tmp_path, name, tmp_path_factory):
     """A level-2 library, one show moved, and its redraw killed half-way through writing results/`name` -> (the
     file before, after, the root)."""
-    root = _generated(language, tmp_path / "lib")
+    root = _kept(language, tmp_path_factory)
     _move(root, language, "top")
     stats = os.path.join(root, "results", name)
     with open(stats, encoding="utf-8") as f:
@@ -116,10 +116,10 @@ def _killed_in(language, tmp_path, name):
 @pytest.mark.parametrize("language, name", [("ja", "file_statistics.json"), ("zh", "file_statistics.json"),
                                             ("ja", "file_statistics.txt"), ("zh", "file_statistics.txt")])
 def test_a_redraw_killed_while_it_writes_the_file_statistics_leaves_the_last_ones_and_the_next_look_redraws(
-        language, name, tmp_path):
+        language, name, tmp_path, tmp_path_factory):
     # why: the lead's ruling 3 — the redraw rewrote file_statistics.json and .txt in place, so a kill there left them
     # cut until the next redraw; each is written whole or not at all, as word_stats.json
-    before, after, root = _killed_in(language, tmp_path, name)
+    before, after, root = _killed_in(language, tmp_path, name, tmp_path_factory)
     assert after == before, f"a redraw killed mid-write leaves the last {name} whole"
     if name.endswith(".json"):
         json.loads(after)
@@ -129,8 +129,8 @@ def test_a_redraw_killed_while_it_writes_the_file_statistics_leaves_the_last_one
 
 @pytest.mark.parametrize("language", ["ja", "zh"])
 def test_a_redraw_killed_while_it_writes_word_stats_leaves_the_last_one_and_the_next_look_redraws(language,
-                                                                                                    tmp_path):
-    root = _generated(language, tmp_path / "lib")
+                                                                                                    tmp_path, tmp_path_factory):
+    root = _kept(language, tmp_path_factory)
     _move(root, language, "top")
     stats = os.path.join(root, "results", "word_stats.json")
     with open(stats, encoding="utf-8") as f:
@@ -178,11 +178,11 @@ if os.path.basename(sys.orig_argv[1]) == "analyzer.py":  # (the analyzer's main 
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])
-def test_a_redraw_lets_its_readers_memo_go_once_its_one_call_is_over(language, tmp_path):
+def test_a_redraw_lets_its_readers_memo_go_once_its_one_call_is_over(language, tmp_path, tmp_path_factory):
     # why: E-L2G 3, row 11's memory — the redraw's one reader kept its memo (every file's text, the rows' columns and
     # arrays) to the redraw's end, through the list and the journey written after it: the redraw's memory rose 576 →
     # 671 MB at 20,000 files against the same redraw with no memo. Its one call over, the memo is let go
-    root = _generated(language, tmp_path / "lib")
+    root = _kept(language, tmp_path_factory)
     _move(root, language, "top")
     hook = tmp_path / "hook"
     hook.mkdir()

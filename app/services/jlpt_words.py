@@ -104,12 +104,13 @@ def word_span(text, lemma, spelling=""):
     return None
 
 
-def lines(language, key, spelling="", top=LINES):
+def lines(language, key, spelling="", top=LINES, runs=None):
     """[`Line`] — the learner's lines that hold the word `key` (lemma, reading), the one picker's choice, best first
     (`sentences.choose`; [] when it finds none). A worker's: it reads the token store and the sentence table
-    (≈ 10 ms a word warm; under a second the first, its imports)."""
+    (≈ 10 ms a word warm; under a second the first, its imports). `runs`: a key of several words, as `choose` takes it
+    (the journey's search, `word_find`)."""
     from app.connect import sentences
-    got = sentences.choose(language, [tuple(key)], top=top).get(tuple(key)) or []
+    got = sentences.choose(language, [tuple(key)], top=top, runs=runs).get(tuple(key)) or []
     out = []
     for choice in got[:top]:
         text = (choice.text or "").strip()
@@ -118,10 +119,13 @@ def lines(language, key, spelling="", top=LINES):
     return out
 
 
-def look(language, key, spelling, with_lines=True, settings=None):
+def look(language, key, spelling, with_lines=True, settings=None, wanted=None):
     """(A worker.) The panel's read for one word — `key` (lemma, reading), `spelling` the list's, `settings` the
     window's (the journey's *Meanings*): `Look`. A word not in the library (`with_lines` False) is its meaning alone:
-    it has no line to show."""
+    it has no line to show. None, nothing read, when `wanted()` says the panel moved on to another word before this began:
+    a pointer resting along a row never queues a read a word (STATS-LAG)."""
+    if wanted is not None and not wanted():
+        return None
     try:
         found = meaning(key[0], key[1], spelling, language, settings)
     except Exception as e:                  # never the panel's fault: it shows the word without a meaning
@@ -136,12 +140,15 @@ def look(language, key, spelling, with_lines=True, settings=None):
     return Look(found, got)
 
 
-def warm():
+def warm(language):
     """(A worker: the section's read, `stats_jlpt._detail`.) The modules the panel's read needs, imported before the
     first rest: an import holds the interpreter's lock through each module it loads, so one made at a rest held the
-    window's thread past a frame (STATS-BUILD s4, lib2k on two cores). Imported once a process: then nothing."""
+    window's thread past a frame (STATS-BUILD s4, lib2k on two cores). Imported once a process: then nothing. And the
+    words marked since the last Generate, which the picker asks at every word and keeps until a file moves: the whole
+    KnownWord.json parsed in one call that holds the lock too (STATS-LAG)."""
     from app import journey_render, own_dicts, static_html_generator  # noqa: F401
-    from app.connect import sentences  # noqa: F401
+    from app.connect import sentences
+    sentences.known_since(language)
 
 
 def ask_card(language, lemma, reading, settings):
@@ -188,11 +195,22 @@ def show_of(row):
     return os.path.splitext(parts[-1])[0]
 
 
+_SHOWS = {}                 # "last" -> (the clear lines' file's stamp, `place_shows`' answer)
+
+
 def place_shows(results_dir):
     """(A worker.) {study place: its show} for the last Japanese Generate's counted files (`jlpt.clear_places`: the
-    clear lines' head only), {} before one."""
-    from app import jlpt
-    return {place: show_of(row) for place, row in jlpt.clear_places(results_dir).items()}
+    clear lines' head only), {} before one. Each file's name is read once a Generate (kept by the file's stamp, never
+    an empty answer): read it, never change it."""
+    from app import jlpt, word_list
+    stamp = word_list._stamp(os.path.join(results_dir, jlpt.CLEAR_FILE))
+    held = _SHOWS.get("last")
+    if held is not None and held[0] == stamp:
+        return held[1]
+    out = {place: show_of(row) for place, row in jlpt.clear_places(results_dir).items()}
+    if out:
+        _SHOWS["last"] = (stamp, out)
+    return out
 
 
 def groups(cells, shows, first=GROUPS):

@@ -13,6 +13,8 @@
 * a test's child process never outlives the run: one still running at the end is ended, named, and fails the run;
 * no test reaches a real Anki: a connection to the AnkiConnect port is refused for the whole run, between tests and
   from a thread that outlived its test included, and fails the test (or the run) naming it (`_guard_anki_port`);
+* every run is on the SQLite the program ships, never the older one Python carries (tests/open_guard_site/
+  shipped_sqlite.py): this process and its Python children; the run stops when it can't be, and its header says which;
 * no test opens a browser or a file viewer, in this process or a Python child it starts (tests/open_guard_site/): the
   open is refused and fails the test (or the run) naming it (`_guard_anki_port` claims them too);
 * a test's own `monkeypatch.undo()` never takes its test root away: the root is put back, and the test fails naming
@@ -43,7 +45,13 @@ import traceback
 import pytest
 
 from tests import user_bases
+from tests.open_guard_site import shipped_sqlite
 from tests.user_bases import BASE_NAMES, ROOTS_PREFIX  # noqa: F401  (the harness's own names, as before)
+
+try:                                    # (loaded by the top folder's conftest.py: a suite's package may import sqlite3)
+    _SQLITE, _SQLITE_REFUSAL = shipped_sqlite.check(), None
+except RuntimeError as _e:              # said by configure_guards, before any test
+    _SQLITE, _SQLITE_REFUSAL = None, str(_e)
 
 EVERY_SUITE = ("_guard_real_local_data", "_guard_anki_port", "pytest_collection", "pytest_runtest_protocol",
                "pytest_runtest_teardown", "pytest_runtestloop")
@@ -983,6 +991,8 @@ _OPEN_GUARD = _load_open_guard()
 _SURASURA_CODE = _OPEN_GUARD.SURASURA_CODE      # one rule for both guards: a child running Surasura's code
 os.environ[_OPEN_GUARD.LOG] = os.path.join(os.path.dirname(os.environ["LOCALAPPDATA"]), "opened.jsonl")
 _OPEN_GUARD.install(qt=True)
+# The same folder in this process's own environment: a pool's workers start past the Popen watch, and take it from here.
+os.environ["PYTHONPATH"] = _OPEN_GUARD.child_env(None)["PYTHONPATH"]
 _OPENS_READ = [0]           # how far the log has been read
 
 
@@ -1025,9 +1035,19 @@ def pytest_configure(config):
     configure_guards(config)
 
 
+class _Header:
+    """The SQLite in use, in pytest's header (a -q run prints none: run_tests.py says it for its own)."""
+    def pytest_report_header(self):
+        return _SQLITE
+
+
 def configure_guards(config):
     if _REFUSAL:                                            # before any test: pytest prints it, exit 4
         raise pytest.UsageError(_REFUSAL)
+    if _SQLITE_REFUSAL:
+        raise pytest.UsageError(_SQLITE_REFUSAL)
+    if not config.pluginmanager.has_plugin("surasura-header"):      # (two suites in one run: said once)
+        config.pluginmanager.register(_Header(), "surasura-header")
     config.addinivalue_line("markers", f"{ANKI_PORT_MARK}: the test may reach the AnkiConnect port (a real Anki: the "
                             "live drills only); refused, and the test failed, for every other test")
 

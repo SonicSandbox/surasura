@@ -500,9 +500,16 @@ def _kept(shell, pictures, scrubbed):
 
 
 def downloads():
-    """The tester's Downloads folder (its real place, wherever Windows keeps it), else their home folder."""
+    """The tester's Downloads folder (its real place, wherever Windows keeps it). Never asked here whether it is there:
+    this is the window's thread, and a cloud drive that hangs keeps such a question waiting for minutes
+    (`there_or_home`, on the zip's worker)."""
     path = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DownloadLocation)
-    return os.path.normpath(path if path and os.path.isdir(path) else os.path.expanduser("~"))
+    return os.path.normpath(path or os.path.expanduser("~"))
+
+
+def there_or_home(dest):
+    """(A worker.) `dest`, or the home folder when it is Downloads and Downloads isn't there."""
+    return dest if dest != downloads() or os.path.isdir(dest) else os.path.normpath(os.path.expanduser("~"))
 
 
 class ElidedLabel(QLabel):
@@ -1984,7 +1991,7 @@ class ReportWindow(SecondaryWindow):
 
         def made(got):
             path, flagged = got
-            name = os.path.basename(path)
+            dest, name = os.path.split(path)
             words = (strings.REPORT_ZIPPED_CHECK.format(name=name, folder=dest, n=len(flagged)) if flagged
                      else strings.REPORT_ZIPPED.format(name=name, folder=dest))
             if self.gone:                                          # closed while it was made: the main window says it
@@ -1999,6 +2006,8 @@ class ReportWindow(SecondaryWindow):
             self.last_removed = None
             self.say_undo(False)
             self.back()
+            self.dest = dest                                       # (home, when Downloads wasn't there)
+            self._show_dest()
             for w in self.dest_row:
                 w.setVisible(True)
             self._done_row("", invite=strings.REPORT_INVITE_ZIP)
@@ -2108,7 +2117,7 @@ def send_state():
 def zip_checked(dest, language, include, library, extra):
     """(A worker.) *Make a zip instead*: the zip and the files its check flagged. -> (path, [names])."""
     found = []
-    path = core.make_zip(dest, language, include, library, None, extra, found=found)
+    path = core.make_zip(there_or_home(dest), language, include, library, None, extra, found=found)
     return path, found
 
 

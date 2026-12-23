@@ -106,6 +106,17 @@ def test_a_gone_subtitle_and_a_missing_video_are_two_cards_with_their_own_answer
     assert "mine_text_only" not in needs.WIRED_LATER
 
 
+def test_an_episode_whose_press_waits_on_the_same_video_is_one_episode_on_the_card():
+    """An episode may have two open jobs, its own and a press's (⇄, *Add now*): both wait on the one video. Counted by
+    job the card said *2 episodes have no video* for one, and named it twice."""
+    view = view_of([(1, FRIEREN_DIR, frieren_eps(9, 12), {})])
+    connect = no_video_jobs(2)
+    connect["jobs"].append(dict(connect["jobs"][0], job=202, kind="swap"))
+    card, = needs.entries(view, connect=connect)
+    assert [ln.item_id for ln in card.lines] == [2]
+    assert card.title == needs.entries(view, connect=no_video_jobs(2))[0].title
+
+
 def test_a_show_whose_every_file_is_gone_still_gets_its_card_with_every_file():
     """E8's moved folder: every file gone. `view.needs` (W2.2's rule: in the top, unmined, before the last file on disk)
     lists only what the top waits on, so the card reads every missing file of Current — below the top and mined ones

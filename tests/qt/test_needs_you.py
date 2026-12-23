@@ -1292,3 +1292,29 @@ def test_the_anki_line_offers_install_ankiconnect_for_me_and_keeps_a_press_under
     ny._addon(card, box, type(entry)(**dict(entry._asdict(), data=dict(entry.data, steps=None))))
     assert card.steps.install_line.text() == I.RUNNING_LINE and card.steps.steps_row.isHidden()
     addon_steps.state().set(phase=None)
+
+
+def test_a_press_whose_two_views_read_alike_is_worked_out_once(world):
+    """COUNT-PAGES: a row sent to Goal gives the page two views, the window's own and then the store's, with the same
+    rows: the second one had everything gathered again (every file looked at, the same files read twice). What it could
+    break: a view that does differ while a gather is under way must still be gathered."""
+    seed, win, writer, ny = world(apply=True)
+    row = next(r for r in rows_of(win)[1:] if drag_free(r) and not any(e.missing for e in r.episodes))
+    ny.cards.flush()
+    gathers, asked = ny.gathers, ny._asked
+    win.moves.menu_pick(row, "goal")
+    assert wait_until(lambda: writer.saved and not win.moves.tickets and not ny._running
+                      and row.key not in [r.key for r in win.services.library.view().rows], 10)
+    for _ in range(20):
+        QApplication.processEvents()
+    assert (ny.gathers - gathers, ny._asked - asked) == (1, 1)
+    first = win.services.library.view()
+    ny._running, ny._gathering, ny._again = True, first, False                # a gather of these rows under way
+    try:
+        ny.view = first
+        ny.view_in(first._replace(rows=first.rows[1:]) if hasattr(first, "_replace")
+                   else __import__("dataclasses").replace(first, rows=first.rows[1:]))
+        assert ny._again, "a view with a row less, landing during a gather, was never gathered"
+    finally:
+        ny._running = ny._again = False
+        ny._gathering = None

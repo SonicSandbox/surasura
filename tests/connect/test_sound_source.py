@@ -274,6 +274,27 @@ class FakeAnkiSearch:
         return sorted(set(hits))
 
 
+def test_add_audio_and_card_sound_both_ask_what_each_cards_clip_may_say(book, monkeypatch, tmp_path):  # noqa: F811
+    """CARD-SOUND-WHOLE: a card holding only the start of the narrator's cue, the rest with another new word (its pick's
+    `room` [0, 0]): no clip by either way; with room for the rest, or no room kept, the cue as before."""
+    from app.connect import add_audio, ledger
+    nid = max(range(100, 105), key=lambda n: len(lineup.clean(book["lines"][n - 99])))
+    line = lineup.clean(book["lines"][nid - 99])
+    assert len(line) > lineup.MIN_CHARS + 1
+    beside = 100 if nid != 100 else 101
+    book["anki"].add(nid, line[:lineup.MIN_CHARS + 1], line[:2])
+    path, rooms, asked = str(tmp_path / "ledger.sqlite"), {}, []
+    monkeypatch.setattr(ledger, "rooms", lambda where, ids: asked.append((where, nid in ids)) or rooms)
+    for kept, clip in (({nid: {"room": [0, 0]}}, False), ({nid: {"room": [0, len(line)]}}, True), ({}, True)):
+        rooms.clear()
+        rooms.update(kept)
+        added = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING, ledger_path=path)
+        sound = ss.plan("ja", book["anki"].notes([nid, beside]), MAPPING, book["steps"], ledger_path=path)
+        assert (nid in added["can"], sound[nid].kind == ss.AUDIOBOOK) == (clip, clip), kept
+        assert beside in added["can"] and sound[beside].kind == ss.AUDIOBOOK, "the next card: its own"
+    assert set(asked) == {(path, True)}
+
+
 def _deck():
     cards = {1: (11, "learn", 0, False), 2: (12, "review", -3, False), 3: (13, "review", 1, False),
              4: (14, "review", 2, False), 5: (15, "review", 3, False), 6: (16, "review", 0, True)}

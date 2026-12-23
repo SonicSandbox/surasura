@@ -234,12 +234,13 @@ def word_requests(words, features=(), book=False, app=None):
     seconds and its expansion, always sent (IS:260). Where Anki Miner makes a word from its line (Z-2), the entry also
     carries the word as this line writes it (`surface`, when it differs: 借り for 借りる, a set phrase's own words), and,
     for a word Anki Miner may not find by itself (pick's `predicted_class`: a set phrase, a word only Surasura joins, a
-    kana-only word, a name, grammar), the reading its card front is said with here (`front_reading`: hiragana, as Anki
+    kana-only word, a name, grammar, a word read as the dictionary reads it: かじ), the reading its card front is said with here (`front_reading`: hiragana, as Anki
     Miner writes readings), so a word made from its line is Surasura's word. 3.7 puts an entry's reading on a word it
     finds itself too, over its own reading and the fixes it makes to UniDic's (仏 ほとけ, not ふつ): so a word it is
     expected to find goes without one.
 
-    `book` (Z-9, a book or a text): each entry names its sentence (`line_text`, as `cues.reading` writes it) and,
+    `book` (Z-9, a book or a text): each entry names its sentence (`line_text`, as Anki Miner's own unit writes it —
+    pick's `named`, the only way it cuts the card to it —, else as `cues.reading` does) and,
     only when the pick knows it, the unit Anki Miner numbers it by (`unit_index`, from Z-19's unit list: never
     guessed) — no time and no expansion (Zero's smaller version takes `line_text` alone).
 
@@ -249,7 +250,7 @@ def word_requests(words, features=(), book=False, app=None):
     for word in words:
         for name in entries(word, features):
             if book:
-                entry = {"word": name, "line_text": word["line_text"]}
+                entry = {"word": name, "line_text": word.get("named") or word["line_text"]}    # (CARD-SENT)
                 if isinstance(word.get("unit_index"), int) and not isinstance(word["unit_index"], bool):
                     entry["unit_index"] = word["unit_index"]
             else:

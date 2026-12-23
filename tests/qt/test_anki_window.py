@@ -361,8 +361,70 @@ def test_sync_is_an_anki_sync_job_and_a_second_press_while_it_runs_starts_nothin
     words = _words()
     assert words[:len(before)] == before, "append-only: every entry kept, in its order"
     assert [x["dictForm"] for x in words[len(before):]] == WORDS[:3]
-    assert w.status.text() == strings.ANKI_SYNCED.format(added=3, scanned=3)
+    assert w.status.text() == strings.ANKI_SYNCED.format(moved="+3 words", scanned=3)
     assert w.delta.text() == "+3" and w.total.text() == f"{anki_sync.count_known('ja'):,}"
+
+
+def test_the_line_and_the_number_say_how_far_the_count_beside_them_moved(main, monkeypatch):
+    # Why: "+35 words" beside a count that went up by 14: the card's sentence was counted as a word. Once the sentence's
+    # own words are read, the count goes on up, and the line with it; a card put away says a fall, never nothing.
+    from tests.test_known_count import _recount
+    from tests.test_known_follow import FIELDS, MarkedCollection
+    fake = type("MarkedAnki", (MarkedCollection, FakeAnki), {})()
+    note = fake.card("友達", "私は昨日駅で友達に会いました。")
+    monkeypatch.setattr("urllib.request.urlopen", fake)
+    _choose(main, anki_sync_fields={"ja": FIELDS}, known_from_anki=[], known_from_anki_chosen=True)
+    w = _open(main)
+    w.btn_sync.click()
+    _idle(main, w)
+    assert (w.total.text(), w.delta.text()) == ("1", "+1")
+    assert w.status.text() == strings.ANKI_SYNCED.format(moved="+1 word", scanned=1)
+    _recount("ja", _file())
+    w.refresh_known()                                        # as the indexer's end has it do (`_automation_state`)
+    now = anki_sync.count_known("ja")
+    assert now > 1 and wait_until(lambda: w.total.text() == f"{now:,}")
+    assert w.status.text() == strings.ANKI_SYNCED.format(moved=f"+{now} words", scanned=1)
+
+    fake.note(note)["suspended"] = True
+    w.btn_sync.click()
+    _idle(main, w)
+    fell = now - anki_sync.count_known("ja")
+    assert fell > 0 and w.delta.text() == f"−{fell}"
+    assert strings.moved_words(-fell) in w.status.text()
+
+
+@pytest.mark.parametrize("language, words", [("ja", WORDS), ("zh", ["电脑", "蛋糕", "手机"])])
+def test_an_older_read_landing_last_never_takes_the_number_back(main, anki, monkeypatch, language, words):
+    # Why: two reads of the known words at once (a sync's end, then the indexer's): the older one, held up, landed last,
+    # and the window went on saying the count from before.
+    def know(some):
+        path = _file(language)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"words": [{"dictForm": x, "knownStatus": "KNOWN"} for x in some]}, f, ensure_ascii=False)
+    main.services.settings.set({"target_language": language}, now=True)
+    know(words[:1])
+    w = _open(main, connect=False)
+    assert wait_until(lambda: w.language == language and w.total.text() == "1")
+    real, held, read, landed = QAW.AW.known_view, threading.Event(), [], []
+
+    def known_view(asked):
+        view = real(asked)
+        read.append(view.total)
+        if len(read) == 1:                                   # the older read: its answer held until the newer landed
+            held.wait(10)
+        return view
+    monkeypatch.setattr(QAW.AW, "known_view", known_view)
+    show = w._show_known
+    monkeypatch.setattr(w, "_show_known", lambda known, *a: (landed.append(known.total), show(known, *a))[1])
+    w.refresh_known()
+    assert wait_until(lambda: read == [1])
+    know(words)
+    w.refresh_known()
+    assert wait_until(lambda: w.total.text() == str(len(words)))
+    held.set()
+    assert wait_until(lambda: landed == [len(words), 1])
+    assert w.total.text() == str(len(words))
 
 
 def test_shift_click_re_reads_every_card(main, anki, monkeypatch):
@@ -483,7 +545,7 @@ def test_replace_after_yes_backs_up_first_drops_the_ignored_words_and_says_so(ma
     assert [x["dictForm"] for x in _words() if x.get("source") == "AnkiConnect"] == WORDS[:3]
     assert len(ignored) == 3 and [x for x in _words() if x["knownStatus"] == "IGNORED"] == []
     assert len(_trash()) == 1 and _bytes(os.path.join(get_user_files_path("ja"), ".trash", _trash()[0])) == before
-    assert w.status.text() == (strings.ANKI_REPLACED.format(total=3, added=3)
+    assert w.status.text() == (strings.ANKI_REPLACED.format(total=3, anki=3)
                                + strings.ANKI_REPLACED_IGNORED[0].format(n=3))
     assert "3 words you ignored in Migaku are no longer ignored (the backup keeps them)" in w.status.text()   # IK-2
     assert "Graduates" not in w.status.text()
@@ -606,7 +668,7 @@ def test_a_switch_during_a_sync_waits_for_it_its_result_goes_to_the_bar_and_only
     assert w.language == "ja" and w.busy(), "never cut: still the language it writes for"
     gate.event.set()
     _idle(main, w)
-    line = strings.ANKI_SYNCED.format(added=3, scanned=3)
+    line = strings.ANKI_SYNCED.format(moved="+3 words", scanned=3)
     assert wait_until(lambda: w.language == "zh")
     assert main.bar_line.full() == line
     assert [x["dictForm"] for x in _words("ja")] == WORDS[:3] and not os.path.exists(_file("zh"))
@@ -636,7 +698,7 @@ def test_the_apkg_door_never_closes_this_window_even_mid_job(main, anki, monkeyp
     assert opened == ["apkg", "bf"] and w.isVisible() and windows.opened(main, QAW.NAME) is w
     gate.event.set()
     _idle(main, w)
-    assert w.status.text() == strings.ANKI_SYNCED.format(added=3, scanned=3), "its result is still shown"
+    assert w.status.text() == strings.ANKI_SYNCED.format(moved="+3 words", scanned=3), "its result is still shown"
 
 
 def test_the_switches_save_their_own_key_and_the_first_pick_with_them(main, anki):
@@ -969,7 +1031,7 @@ def test_while_its_job_waits_its_turn_the_line_says_so(main, anki):
     assert wait_until(lambda: w.status.text() == strings.ANKI_WAITING_FOR.format(what="Importing known words"))
     other.finish(ok=True)
     _idle(main, w)
-    assert w.status.text() == strings.ANKI_SYNCED.format(added=3, scanned=3)
+    assert w.status.text() == strings.ANKI_SYNCED.format(moved="+3 words", scanned=3)
 
 
 def test_a_replace_whose_numbers_moved_ends_its_job_saying_nothing_was_replaced(main, anki, ja_resources_dir):

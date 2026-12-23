@@ -479,11 +479,15 @@ def book_lines(language, asks, memo=None, library=None, trusted=None):
     is its audiobook's own timed subtitle (one audio file, its `.srt`: Connect cuts its cards from it and never writes
     that line-up down) plays from it, by Connect's own rule (`runner.own_lineup`, asked first as Connect's pick asks
     it); `trusted()`: *Trust my subtitles' timing* (None: settings.json read, once, only when a book asks).
+    PLAY-PLACE: a line plays its own place: the letters beside it in its part's own text (`_beside`) name it, by the rule
+    its card is cut by (`lineup.known_place`) — a short line with no such place nothing, never the same words said
+    elsewhere in the book; a longer one is then looked for by its words.
 
     `memo` (the render's, kept between renders, results/`BOOK_LINES_MEMO`): {the pair's line-up key: {"stamp": its
-    files and their sizes and times, "lines": {line: [audio, start, end] or 0}, "vbr": {mp3: bool}}} — a book's cues
-    are read only for a line its entry lacks (one `lineup.Book` a book, built once), never while its files are as
-    they were; it keeps the books placed this render alone, each with this render's lines — and each own subtitle's
+    files and their sizes and times, "parts": {rel path: {"text": its text's size and time, "lines": {line: [audio,
+    start, end] or 0}}}, "vbr": {mp3: bool}}} — a book's cues and a part's text are read only for a line its entry
+    lacks (one `lineup.Book` a book, built once), never while its files are as they were; it keeps the books
+    placed this render alone, each with this render's lines — and each own subtitle's
     timing check (`OWN_TIMED` + its path: {"stamp", "fits"}, its cues read once while it is as it was). `library`: as
     `files`'."""
     from app import audiobooks, library_store, path_utils
@@ -492,10 +496,10 @@ def book_lines(language, asks, memo=None, library=None, trusted=None):
     if not asks or library is False:
         return {}
     try:
+        data_dir = path_utils.get_data_path(language)
         if library is not None:
             store = library
         else:
-            data_dir = path_utils.get_data_path(language)
             if library_store.check_mode(language, data_dir, busy_wait=0.0)[0] != "store":
                 return {}
             store = library_store.open_store(language, data_dir, path_utils.get_user_files_path(language),
@@ -551,34 +555,39 @@ def book_lines(language, asks, memo=None, library=None, trusted=None):
             here = {p for p, size, _t in stats if size is not None}     # the files there now
             kept = memo.get(key) if memo is not None else None
             fresh = isinstance(kept, dict) and kept.get("stamp") == stamp
-            lines = {line: where for line, where in (kept.get("lines") or {}).items() if _placed(where)} \
-                if fresh and isinstance(kept.get("lines"), dict) else {}   # (an entry of another shape: placed again)
+            before = kept.get("parts") if fresh and isinstance(kept.get("parts"), dict) else {}
             vbr = {a: v for a, v in (kept.get("vbr") or {}).items() if isinstance(v, bool)} \
                 if fresh and isinstance(kept.get("vbr"), dict) else {}
-            want = list(dict.fromkeys(line for shown in asked.values() for line in shown))
-            missing = [line for line in want if line not in lines]
-            if missing:
-                found = lineup.Book(lineup.cues(state))     # (read once: every line the memo lacks placed in it)
-                hear = hear or lineup.listener()        # (ffmpeg looked for at the first shared cue only)
-                for line in missing:
-                    where = lineup.span(line, found, hear)
-                    lines[line] = list(where) if where else 0
-            plays, ok = {}, {}                  # plays: {line: (audio, start, end)} a browser plays; ok: {audio file:
-            for line in want:                   # it plays} — each file judged once a render, never once a line
-                where = lines[line]
-                if not where:
-                    continue
-                good = ok.get(where[0])
-                if good is None:
-                    good = ok[where[0]] = _book_audio(audiobooks, where[0], here, vbr)
-                if good:
-                    plays[line] = (where[0], where[1], where[2])
+            found, now, ok = None, {}, {}       # ok: {audio file: a browser plays it} — each judged once a render
             for rel, shown in asked.items():
+                path = os.path.join(data_dir, *rel.replace("\\", "/").split("/"))
+                [(_path, *text)] = lineup.stamps([path])
+                part = before.get(rel)          # (an entry of another shape, or of another text: placed again)
+                lines = {line: where for line, where in part["lines"].items() if _placed(where)} \
+                    if isinstance(part, dict) and part.get("text") == text and isinstance(part.get("lines"), dict) else {}
+                missing = [line for line in dict.fromkeys(shown) if line not in lines]
+                if missing:
+                    if found is None:           # (read once: every line the memo lacks placed in it)
+                        found = lineup.Book(lineup.cues(state))
+                        hear = hear or lineup.listener()        # (ffmpeg looked for at the first shared cue only)
+                    beside = _beside(path, language)
+                    if beside is None:          # (a text that can't be read now: read again next render)
+                        text = None
+                    for line in missing:
+                        where = lineup.span(line, found, hear, beside(line) if beside is not None else NOTHING_BESIDE)
+                        lines[line] = list(where) if where else 0
                 for line in shown:
-                    if line in plays:
-                        out[(rel, line)] = plays[line]
+                    where = lines[line]
+                    if not where:
+                        continue
+                    good = ok.get(where[0])
+                    if good is None:
+                        good = ok[where[0]] = _book_audio(audiobooks, where[0], here, vbr)
+                    if good:
+                        out[(rel, line)] = (where[0], where[1], where[2])
+                now[rel] = {"text": text, "lines": {line: lines[line] for line in shown}}
             if memo is not None:
-                memo[key] = {"stamp": stamp, "lines": {line: lines[line] for line in want}, "vbr": vbr}
+                memo[key] = {"stamp": stamp, "parts": now, "vbr": vbr}
         except Exception as e:                  # one book's fault never stops the others
             print(f"Play: a book's lines couldn't be placed ({e!r})")
     if memo is not None:
@@ -588,6 +597,27 @@ def book_lines(language, asks, memo=None, library=None, trusted=None):
 
 
 OWN_TIMED = "own-timed\0"     # `book_lines`' memo: an own subtitle's timing check, "<this><its path>" (no key holds it)
+
+
+NOTHING_BESIDE = ("", "")     # a line whose neighbours aren't known: a short one has no place of its own to play
+
+
+def _beside(path, language):
+    """PLAY-PLACE: a part's text read once (`cues.written`) -> `beside(line)`: the letters [before, after] the line in
+    it (`lineup.letters_beside`, the first place it stands as a sentence of its own, as the pick takes the first), or
+    NOTHING_BESIDE; None when the text can't be read now."""
+    from app import cues
+    from app.connect import lineup
+    try:
+        text = cues.written(path, language)
+    except Exception as e:
+        print(f"Play: a book's text couldn't be read ({e!r})")
+        return None
+
+    def beside(line):
+        at = text.around(line)
+        return lineup.letters_beside(*at) if at is not None else NOTHING_BESIDE
+    return beside
 
 
 def _trusts_timing():

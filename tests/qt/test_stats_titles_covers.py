@@ -170,7 +170,7 @@ def test_the_board_row_is_titles_words_hours_piyo_kept_in_one_place(qapp):
     board = _board(qapp, EIGHT_JA)
     board.set_row(("media", "words", "hours", "piyo"))        # (the row without JLPT: a Chinese library's)
     board.columns = None
-    board._lay(size("stats-reflow"))
+    board._lay(5000)                                          # room for every tile's own words, in any font
     assert board.row() == ["media", "words", "hours", "piyo"]
     grid = board.small
     at = {grid.getItemPosition(grid.indexOf(board.tiles[k]))[:2]: k for k in board.row()}
@@ -193,7 +193,7 @@ def test_a_jlpt_tile_takes_the_rows_first_place_five_across(qapp, monkeypatch):
     board = _board(qapp, EIGHT_JA)
     board.set_row(stats_board.ROW)                            # a Japanese library's: JLPT shown
     board.columns = None
-    board._lay(size("stats-reflow"))
+    board._lay(5000)                                          # room for every tile's own words, in any font
     grid = board.small
     at = {grid.getItemPosition(grid.indexOf(board.tiles[k]))[:2]: k for k in board.row()}
     assert [at[(0, c)] for c in range(5)] == ["jlpt", "media", "words", "hours", "piyo"]

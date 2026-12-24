@@ -24,8 +24,8 @@ def ended(name, log, p, how):
     log.close(); text = open(log.name, encoding="utf-8", errors="replace").read(); bad = text.count("disk image is malformed")
     print(f"=== {name}: {how}, {int(time.time() - began)} s; malformed {bad}; {text.strip().splitlines()[-1:]}", flush=True); found += bad
     path = os.path.join(out, name + ".watch.txt")
-    if os.path.exists(path): print(open(path, encoding="utf-8").read(), flush=True)
-    if bad: print(text[-3000:], flush=True)
+    if bad and os.path.exists(path): print(open(path, encoding="utf-8").read(), flush=True)
+    if bad or how != 'exit 0': i = text.find('= FAILURES ='); print('FAILURE TEXT\n' + text[max(i, 0):][:9000] + '\n...\n' + text[-1500:], flush=True)
 while True:
     while len(running) < 3 and time.time() - began < seconds: start()
     if not running: break

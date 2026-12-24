@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kind: [cured-mid1, cured-mid2, cured-mid3, cured-mid4, cured-qt, base-mid1, base-mid2]
+        kind: [cured-qt1, cured-qt2, cured-qt3, cured-qt4, base-qt1, base-qt2, base-qt3]
     steps:
       - uses: actions/checkout@v4
         with:

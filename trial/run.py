@@ -16,6 +16,7 @@ def start():
     running.append((name, log, subprocess.Popen([sys.executable, "-m", "pytest", "-p", "watch_reads", "-p", "no:cacheprovider", "-q", f"--basetemp={out}/bt{n}", *FILES, TEST], cwd=copy, env=env, stdout=log, stderr=log, creationflags=0x4000)))
 def ended(name, log, p, how):
     global found
+    if p.returncode not in (0, 1, None) and time.time() - began < 60: print(open(log.name, encoding='utf-8', errors='replace').read()[-3000:]); sys.exit('it never started')
     log.close(); text = open(log.name, encoding="utf-8", errors="replace").read(); bad = text.count("disk image is malformed")
     print(f"=== {name}: {how}, {int(time.time() - began)} s; malformed {bad}; {text.strip().splitlines()[-1:]}", flush=True); found += bad
     path = os.path.join(out, name + ".watch.txt")

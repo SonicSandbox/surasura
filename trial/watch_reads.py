@@ -1,7 +1,7 @@
 """pytest -p watch_reads: any sqlite3 statement of this process that meets "malformed" says at once, its connection open:
 its handles' real files, its pages beside a fresh connection's, the files themselves, every thread. WATCH_LOG.
 TRIAL_REPEAT: the failing test that many times."""
-import base64, os, sqlite3, sys, threading, time, traceback, zlib
+import base64, os, sys, threading, time, traceback, zlib
 LOG = os.environ["WATCH_LOG"]; _in = threading.local(); HOT = "test_switching_on_sets_the_watermark_so_an_item_placed_before_is_never_queued"
 def say(line):
     with open(LOG, "a", encoding="utf-8") as f: f.write(line + "\n")
@@ -26,14 +26,15 @@ def heard(conn, sql, e):
         for i, f in names.items(): say(f"-- {by.get(i, i)}\n" + "".join(traceback.format_stack(f)[-8:]))
     except Exception as x: say(f"the capture failed: {x!r}\n{traceback.format_exc()}")
     finally: _in.on = False
-class Cursor(sqlite3.Cursor):
-    def execute(self, sql, *a):
-        try: return super().execute(sql, *a)
-        except sqlite3.DatabaseError as e: heard(self.connection, sql, e); raise
-class Watched(sqlite3.Connection):
-    def cursor(self, factory=Cursor): return super().cursor(factory)
-    def execute(self, sql, *a): return Cursor(self).execute(sql, *a)
 def install():
+    import sqlite3                      # late: the shipped SQLite has to be the one it finds
+    class Cursor(sqlite3.Cursor):
+        def execute(self, sql, *a):
+            try: return super().execute(sql, *a)
+            except sqlite3.DatabaseError as e: heard(self.connection, sql, e); raise
+    class Watched(sqlite3.Connection):
+        def cursor(self, factory=Cursor): return super().cursor(factory)
+        def execute(self, sql, *a): return Cursor(self).execute(sql, *a)
     real = sqlite3.connect
     def connect(*a, **kw):
         kw.setdefault("factory", Watched); return real(*a, **kw)

@@ -410,11 +410,16 @@ def test_after_moves_the_journey_is_redrawn_from_the_plan_as_its_generate_writes
     with open(os.path.join(root, "results", "library_frequency.json"), "rb") as f:
         library_map = f.read()
     keeper = J.JourneyKeeper(controller, language, settings=lambda: settings, on_done=landed.append)
+    ended = []
+    controller.on_end(lambda run, outcome: ended.append((J.REDRAW_ARG in run.argv, outcome)))
     assert J.moved_state(settings, language) == "owed", "the real rule: only the order moved since the plan"
     keeper.changed("move")
     keeper.changed("move")
-    assert h.until(lambda: keeper.asked == 1 and controller._run is None
+    # The redraw's own end, never `asked` beside the controller's state: the keeper counts its ask before the
+    # controller has the run, so for a moment the state is still the first Generate's *current* (tests/FLAKES.md)
+    assert h.until(lambda: ended and controller._run is None
                    and controller.state().state in (G.CURRENT, G.FAILED), seconds=120), controller.state()
+    assert ended == [(True, "current")] and keeper.asked == 1, "one run, the redraw from the plan"
     assert controller.state().state == G.CURRENT
     time.sleep(0.5)
     assert landed == [], "the plan is the last Generate's still: nothing new for the window"

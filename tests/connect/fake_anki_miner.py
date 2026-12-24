@@ -90,6 +90,19 @@ the speech models installed live in the test's Anki Miner home (`ANKI_MINER_HOME
      "heard": {"<clip's line text start>": "<what the speech model hears>"},  # `transcribe` of a `media` clip
      "deaf": true}                                                  # `transcribe` hears nothing it was given
 
+Z-15 (`ocr`, 3.13's `cli/api/ocr.py`; `ocr` in `features`) and `setup --ocr`: an episode's `volume` (a page folder, a
+.cbz or a .zip) is "read" into `<volume>.mokuro` beside it, with `ocr-<n>.json`; the reader installed lives in the home
+(`ANKI_MINER_HOME/fake-ocr.json`), `check` naming it as `ocr`:
+
+    {"ocr": {"installed": true,                             # the home as it starts (else not installed)
+             "volumes": {"<volume's name>": {"text": <the .mokuro's JSON>, "pages": 45, "pages_failed": 2}
+                                            | "OCR_FAILED"},
+             "hold": 2.0,                                   # seconds it runs (progress written, its cancel seen)
+             "linger": 2.0,                                 # seconds it goes on once its .mokuro is written (100 %)
+             "message": "mokuro failed: …"},                # OCR_FAILED's words
+     "ocr_setup": "installed" | "failed" | "busy" | "video-failed"    # video-failed: `video_ocr` alone failed
+                  | "hang" | "no-count"}       # waits for its cancel: a part downloading, or with no count (pip's 3 GB)
+
 Every call is appended to FAKE_ANKI_MINER_LOG (one JSON line: argv, and the run file's bytes' facts for `mine`), so a
 test can see what was asked and in what order; so is each progress step it couldn't write (`progress_skipped`, as
 Anki Miner warns and goes on). The run file is checked as Anki Miner checks it: strict UTF-8 with no
@@ -585,7 +598,84 @@ def _check(argv, plan):
         ok, model = _speech_ok(argv, plan)
         answer["items"] = [i for i in answer.get("items") or () if i.get("name") != "speech_model"] + [
             {"name": "speech_model", "ok": ok, "message": None if ok else f"The speech model {model} is not installed."}]
+    if "ocr" in plan or "ocr_setup" in plan:
+        ok = _ocr_installed(plan)
+        answer["items"] = [i for i in answer.get("items") or () if i.get("name") != "ocr"] + [
+            {"name": "ocr", "ok": ok, "message": None if ok else "mokuro is not installed."}]
     return _ok("check", result=answer)
+
+
+def _ocr_home():
+    return os.path.join(os.environ.get("ANKI_MINER_HOME") or ".", "fake-ocr.json")
+
+
+def _ocr_installed(plan):
+    return bool((plan.get("ocr") or {}).get("installed")) or os.path.exists(_ocr_home())
+
+
+def _setup_ocr(argv, plan):
+    """`setup --ocr` (Z-22): its two items, `ocr` (mokuro) and `video_ocr`; `ok` false when either failed."""
+    progress = argv[argv.index("--progress") + 1]
+    outcome = plan.get("ocr_setup", "installed")
+    if outcome == "busy":
+        return _failed("setup", "BUSY", "Anki Miner's window is open")
+    said = lambda ocr, video: {**_ok("setup"), "ok": "failed" not in (ocr, video), "result": {   # noqa: E731
+        "ocr": {"status": ocr, "message": "the download failed" if ocr == "failed" else None},
+        "video_ocr": {"status": video, "message": "no engine" if video == "failed" else None}}}
+    if outcome in ("hang", "no-count"):
+        with open(progress, "w", encoding="utf-8") as f:
+            json.dump({"schema": 1, "item": "ocr", "stage": 1, "stages": 2, "done": 1 if outcome == "hang" else 4,
+                       "total": 4}, f)
+        if _cancel_seen(os.path.dirname(progress)):
+            return {**said("not_attempted", "not_attempted"), "ok": False, "error": "CANCELLED", "message": "cancelled"}
+    if outcome == "failed":
+        return said("failed", "not_attempted")
+    os.makedirs(os.path.dirname(_ocr_home()), exist_ok=True)
+    open(_ocr_home(), "w").close()
+    return said("installed", "failed" if outcome == "video-failed" else "installed")
+
+
+def _ocr(argv, plan):
+    """`ocr OCR_FILE` as 3.13's: the job's keys checked, each volume's `.mokuro` written beside it, `ocr-<n>.json`."""
+    data, spec = _jobs_file(argv[1]), plan.get("ocr") or {}
+    if set(data) - {"schema", "run_dir", "profile", "language", "episodes"} or \
+            any(set(e) != {"run_id", "volume"} or not os.path.isabs(e["volume"]) for e in data["episodes"]):
+        return _failed("ocr", "BAD_RUN_FILE", "a key ocr doesn't take")
+    if not _ocr_installed(plan):
+        return _failed("ocr", "SETUP_ERROR", "mokuro is not installed.")
+    runs = []
+    for episode in data["episodes"]:
+        run_id, volume = episode["run_id"], episode["volume"]
+        folder = os.path.join(data["run_dir"], run_id)
+        os.makedirs(folder, exist_ok=True)
+
+        def ended(error=None, message=None, file=None):
+            return {"run_id": run_id, "ok": error is None, "error": error, "message": message, "file": file,
+                    "failure_is_transient": False}
+        if spec.get("hold"):
+            with open(os.path.join(folder, "progress.json"), "w", encoding="utf-8") as f:
+                json.dump({"schema": 1, "run_id": run_id, "stage": 1, "stages": 1, "done": 40, "total": 100}, f)
+            if _cancel_seen(folder, float(spec["hold"])):
+                runs.append(ended("CANCELLED", "The run was cancelled."))
+                continue
+        said = (spec.get("volumes") or {}).get(os.path.basename(volume), "OCR_FAILED")
+        if isinstance(said, str):
+            runs.append(ended(said, spec.get("message", "mokuro failed")))
+            continue
+        out = os.path.join(os.path.dirname(volume), os.path.basename(volume) + ".mokuro") if os.path.isdir(volume) \
+            else os.path.splitext(volume)[0] + ".mokuro"
+        os.makedirs(os.path.join(os.path.dirname(volume), "_ocr"), exist_ok=True)
+        with open(os.path.join(folder, "progress.json"), "w", encoding="utf-8") as f:
+            json.dump({"schema": 1, "run_id": run_id, "stage": 1, "stages": 1, "done": 100, "total": 100}, f)
+        with open(out, "w", encoding="utf-8") as f:
+            json.dump(said["text"], f, ensure_ascii=False)
+        if spec.get("linger"):
+            time.sleep(float(spec["linger"]))
+        with open(os.path.join(folder, "ocr-1.json"), "w", encoding="utf-8") as f:
+            json.dump({"schema": 1, "run_id": run_id, "mokuro_file": out, "pages": said["pages"],
+                       "pages_failed": said["pages_failed"]}, f, ensure_ascii=False)
+        runs.append(ended(file="ocr-1.json"))
+    return {**_ok("ocr"), "ok": all(r["ok"] for r in runs), "runs": runs}
 
 
 def _settings_import(argv, plan):
@@ -944,6 +1034,10 @@ def main(argv):
         verdict = _settings_import(argv, plan)
     elif command == "setup" and "--speech-model" in argv:
         verdict = _setup(argv, plan)
+    elif command == "setup" and "--ocr" in argv:
+        verdict = _setup_ocr(argv, plan)
+    elif command == "ocr":
+        verdict = _ocr(argv, plan)
     elif command == "sync":
         verdict = _sync(argv, plan)
     elif command == "media":

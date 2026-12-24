@@ -1974,6 +1974,10 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     "find_with_hato": ("Find them with hato", "hato looks for their subtitles on jimaku.cc by each show's title, with "
                                               "your jimaku key, and fits each one to its video. From then on it looks "
                                               "for every new video with no subtitle by itself"),
+    # 06 (PROVISIONAL words): a manga volume that is only its page images
+    "read_pages": ("Read its pages", "Anki Miner reads the text on each page, on this computer, one volume at a time, and "
+                                     "writes it beside the volume (no page is changed). It then comes in as a book does.\n"
+                                     "• Can take a long while without an NVIDIA card"),
     # Zh-H (PROVISIONAL): the Chinese library's card — hato 1.3's Chinese sites, on the learner's own keys
     "find_with_hato_zh": ("Find them with hato", "hato looks for their subtitles on assrt.net, then OpenSubtitles, by "
                                                  "each show's title, with your own free keys (hato's Settings), and "
@@ -2236,6 +2240,31 @@ NEEDS_SUBS_NO_MINER = "Anki Miner 3.11 or later makes subtitles from the audio: 
 NEEDS_SUBS_BUSY = "Anki Miner is busy (its setup, or another one being made): press again in a moment"
 NEEDS_SUBS_MODEL_FAILED = "Anki Miner's speech model didn't download: {why}"
 NEEDS_SUBS_BESIDE = "Kept in Surasura's library only: their video folder took no copy beside the video"
+# 06 (PROVISIONAL words): *Read its pages*
+NEEDS_PAGES_ASK = "Install Anki Miner's page reader?"
+NEEDS_PAGES_BODY = ("Reading a manga's pages needs Anki Miner's page reader: about 3 GB, 7 GB with an NVIDIA card, "
+                    "downloaded once into Anki Miner's own folder. Everything after it happens on this computer.")
+NEEDS_PAGES_YES = "Install it"
+NEEDS_PAGES_YES_TIP = "Anki Miner downloads its page reader, then reads this volume's pages."
+NEEDS_PAGES_NO = "Not now"
+NEEDS_PAGES_NO_TIP = "Nothing is downloaded: the volume keeps waiting with no text"
+NEEDS_PAGES_MODELS_ASK = "Download what Anki Miner reads pages with?"
+NEEDS_PAGES_MODELS_BODY = ("The first time it reads a manga's pages, Anki Miner downloads its reading models: up to about "
+                           "1 GB, once, into its own folder. Everything after it happens on this computer.")
+NEEDS_PAGES_MODELS_YES = "Download it"
+NEEDS_PAGES_MODELS_YES_TIP = "Anki Miner downloads its reading models, then reads this volume's pages."
+NEEDS_PAGES_JOB = "Reading its pages · {title}"
+NEEDS_PAGES_JOB_INSTALL = "Installing Anki Miner's page reader"
+NEEDS_PAGES_DONE = "Read {title}'s pages: it comes in in a moment"
+NEEDS_PAGES_DONE_LOST = "Read {title}'s pages, but {lost}: it comes in in a moment"
+NEEDS_PAGES_BUSY = "Another volume's pages are being read: press again once it's done"
+NEEDS_PAGES_STOPPED = "Stopped reading {title}'s pages"
+NEEDS_PAGES_FAILED = "{title}'s pages couldn't be read: {why}"
+NEEDS_PAGES_NOT_INSTALLED = "Anki Miner's page reader didn't install: {why}"
+NEEDS_PAGES_NO_READER = "Anki Miner's page reader isn't ready yet: press again in a moment"
+NEEDS_PAGES_NO_MINER = "Anki Miner 3.13 or newer reads a manga's pages: Settings → Tools"
+NEEDS_PAGES_HAS_TEXT = "{title} has its text already: it comes in in a moment"
+NEEDS_PAGES_GONE = "{title} isn't there any more"
 NEEDS_HATO_ON = "hato looks for these subtitles now, and for every new video with none from now on"
 NEEDS_HATO_WAITS = "Yes kept · hato's look waits"    # Mado-PZ2: 届 paused holds it (PAUSED_WAITS)
 NEEDS_MINER_UPDATED = "Anki Miner is updated · Surasura makes the waiting cards by itself"

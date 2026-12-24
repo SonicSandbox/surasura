@@ -44,6 +44,7 @@ from app.episode_names import identity           # LM1a: the one reading of a fi
 from app.path_utils import ONLINE_TYPES, infer_source_type
 from app import tracks                            # Michi-ST: a waiting video's tracks (standard library only)
 from app import audiobooks                        # an audiobook's own waiting item (standard library only)
+from app import manga_pages
 from app import no_subs                           # Michi-NS: a waiting video's subtitle, found or made (std library)
 from app.services import stone_plan
 from app.services import window_idle
@@ -115,6 +116,10 @@ Episode = namedtuple("Episode", Episode._fields + ("disk",), defaults=tuple(Epis
 Episode = namedtuple("Episode", Episode._fields + ("media",), defaults=tuple(Episode._field_defaults.values()) + (None,))
 #   media (a8): its own show's type (a group holds several) — the words of the fold it is in (`folds`); None in a cache
 #   from before (its row's then)
+Episode = namedtuple("Episode", Episode._fields + ("pages_failed",),
+                     defaults=tuple(Episode._field_defaults.values()) + (None,))
+#   pages_failed (06): on the first part of a manga volume Anki Miner read, how many of its pages it couldn't
+#   (`manga_pages.note`); None elsewhere and in a cache from before
 Row = namedtuple("Row", "key index tier work_id piece_id media media_word verb title title_ep line source n_files n_watched "
                         "pct pct_tone n_new status mark episodes next_index studying date cover_title accessible "
                         "description chips more_chips play_tip can_play cards_out string", defaults=(False, None))
@@ -489,6 +494,8 @@ STRINGS = {
                      "pictures inside it, which Surasura can't read yet",
     "arr_pictures": "subtitles drawn as pictures: not read yet",
     # … and no Anki Miner on this computer: a subtitle track inside the video can't be read
+    "pages_failed": "{n} pages couldn't be read", "pages_failed_one": "1 page couldn't be read",      # 06
+    "tip_pages_failed": "{said}: Anki Miner found no text in them. The rest of the volume came in",
     "no_miner_tracks": "A subtitle track inside the {word} is read once Anki Miner is installed: Settings → Tools",
     # Hon (H-6, H-7 PROVISIONAL): an audiobook — paired, one row of its book's title; alone, its own waiting item
     "with_audiobook": "🎧 With its audiobook",
@@ -944,6 +951,8 @@ def media_type_guess(counts, anilist_id=None, tmdb_id=None):
         return "youtube"
     if kind == "epub":
         return "book"
+    if kind == "manga":
+        return "manga"
     if kind == "text":
         return "text"
     if kind == "audio":                                  # an audiobook alone (Hon, H-7): its title is one
@@ -1147,7 +1156,9 @@ def status_of(eps, word, line_n, elsewhere=None, level=None, left=None):
         else:                                       # only its own item, no text: an update makes no card of it
             from app.connect import anki_miner
             tip = STRINGS["tip_heard_wait"] if anki_miner.mines("audio") else _wait_tip({"audio"}, line_n is not None)
-        st = Status("books", STRINGS["books_wait"], tip, "faint")
+        lost = pages_said(sum(getattr(e, "pages_failed", None) or 0 for e in ready))          # 06
+        st = Status("books", lost, STRINGS["tip_pages_failed"].format(said=lost) + "\n" + tip, "faint") if lost else \
+            Status("books", STRINGS["books_wait"], tip, "faint")
     elif any(e.in_top and not getattr(e, "own", False) for e in ready):
         label = STRINGS["waiting"] if not k else STRINGS["waiting_kn"].format(k=k, n=n)
         st = Status("waiting", label, STRINGS["tip_waiting"].format(line=line_n), "dim")
@@ -1190,6 +1201,11 @@ def status_of(eps, word, line_n, elsewhere=None, level=None, left=None):
     elif removed:
         mark = Mark(len(removed), "faint", STRINGS["mark_removed"].format(Word=Word, eps=_eps_list(removed)))
     return st, mark
+
+
+def pages_said(n):
+    """06: *3 pages couldn't be read*, or None."""
+    return None if not n else STRINGS["pages_failed_one"] if n == 1 else STRINGS["pages_failed"].format(n=n)
 
 
 def _ep_status(ep, word, line_n, connect, said):
@@ -1367,7 +1383,7 @@ def _heard(e):
 
 def _waits_for(item, media):
     """What Anki Miner can't mine yet, this item being one — Connect's one rule (`connect.library.waits_for`):
-    "books", "audio", else False. Alpha 4 M1 / A4M1-3."""
+    "books", "audio", "manga", else False. Alpha 4 M1 / A4M1-3."""
     from app.connect import library
     return library.waits_for(item, media) or False
 
@@ -1394,7 +1410,7 @@ def _mines(kind):
     setup record last found names it — Connect's jobs' own answer)? Alpha 4 M1; Z-9 (books and texts) known since
     2026-10-28, Z-16 (audio) since 2026-11-02 (Michi-AB)."""
     from app.connect import anki_miner
-    return anki_miner.mines_now("audio" if kind == "audio" else "books")
+    return anki_miner.mines_now(kind if kind in anki_miner.WAITS else "books")     # (manga: its own, M3)
 
 
 # --- building ------------------------------------------------------------------------------------------------------ #
@@ -1465,6 +1481,7 @@ def _episode(item, work, media, numbers, cards, mining, in_top, line_n, connect=
                  prestudied=item.get("prestudied_at"),                                    # J-STONES
                  ks=tuple(ks) if ks else None,                                            # COMPREHENSION-1
                  by_press=by_press,                                                       # MINED-BY-PRESS
+                 pages_failed=manga_pages.note(rel) if item.get("source_type") == "manga" else None,      # 06
                  pn_new=pn.get(item["id"]) if pn else None)                               # PRESTUDY-NEW
     asked = item.get("mine_asked")                    # asked again after it was mined: it mines again (Sonic's "unless asked")
     deleted = bool(item.get("mined_at")) and not mined and not (asked and str(asked) > str(item["mined_at"]))
@@ -1504,6 +1521,8 @@ def _episode(item, work, media, numbers, cards, mining, in_top, line_n, connect=
         tip = STRINGS["play"].format(verb=verb, name=label, player=STRINGS["player"][word], word=word)
     if subs == no_subs.MADE and not waiting:
         tip += "\n" + STRINGS["play_made"]           # Michi-NS (Q5): its cards are tagged so, a misheard word can happen
+    if ep.pages_failed:
+        tip += "\n" + STRINGS["tip_pages_failed"].format(said=pages_said(ep.pages_failed))
     return ep._replace(status=st, mark=mark, play_tip=tip, moved=left)
 
 
@@ -1696,7 +1715,7 @@ def _row_connected(st, eps, connect, word):
 class _Shim:
     """An episode as `status_of` reads it (`mined`: its cards are in Anki — never the receipt alone)."""
     __slots__ = ("label", "cards", "mined", "missing", "removed", "in_top", "mining", "deleted", "waiting", "text",
-                 "rel_path", "tracks", "subs", "own")
+                 "rel_path", "tracks", "subs", "own", "pages_failed")
 
     def __init__(self, ep, mined, own=False):
         self.label, self.cards, self.mined, self.deleted = ep.label, ep.cards if mined else 0, mined, ep.deleted
@@ -1706,6 +1725,7 @@ class _Shim:
         self.rel_path = getattr(ep, "rel_path", None)   # Hon: an audiobook's own item (`_heard`)
         self.tracks = getattr(ep, "tracks", None)       # Michi-ST
         self.subs = getattr(ep, "subs", None)           # Michi-NS
+        self.pages_failed = getattr(ep, "pages_failed", None)       # 06
         self.own = own                                  # Michi-EO: in the top, never mined by itself (BY_YOU)
 
 

@@ -378,6 +378,7 @@ NOT_AN_INSTALL = {
     ("app/services/covers.py", "keep_user_bytes"): "a cover picture's bytes",
     ("app/services/needs.py", "_digest"): "a card list's values",
     ("app/token_index.py", "_digest"): "a JSON value's content",
+    ("app/arrival_figures.py", "file_keys"): "New arrivals' files with their times, over the plan: no install",
 }
 
 

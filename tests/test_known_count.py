@@ -250,7 +250,8 @@ def test_an_unchanged_file_is_counted_without_parsing_it_and_any_change_is_count
     # 9,000 words), and the window stood still with it. The kept answer goes by the bytes, never by the file's time.
     path = _write(language, [word, sentence])
     parsed = []
-    monkeypatch.setattr(anki_sync, "_known_parts", lambda data, real=anki_sync._known_parts: (parsed.append(1), real(data))[1])
+    real = anki_sync.decode_text                               # (nothing is parsed that wasn't decoded)
+    monkeypatch.setattr(anki_sync, "decode_text", lambda *a, **k: (parsed.append(1), real(*a, **k))[1])
     first = anki_sync.count_known(language)
     assert [anki_sync.count_known(language) for _ in range(3)] == [first] * 3 and len(parsed) == 1
     _recount(language, path)                                   # the sentence's own words are known now: another record

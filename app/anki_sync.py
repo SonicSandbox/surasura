@@ -329,14 +329,15 @@ def count_known(language, path=None):
     one owner: never `len` of the known keys, which counts sentence rows. 0 when the file is missing or unreadable.
     The answer is kept while the file's bytes and the record are the ones it was made from (`_COUNTED`): every
     Generate's end asks again, and parsing 9,000 words is one call that keeps Python's lock ~40 ms, the window with it."""
-    file, record = path or _known_path(language), _own_record(language, path)
+    file = path or _known_path(language)
     try:
         with open(file, "rb") as f:
             raw = f.read()
     except FileNotFoundError:
-        return known_figure(language, [], path, record).total
+        return known_figure(language, [], path).total
     except OSError:
         return 0
+    record = _own_record(language, path)                # (after the file: a sync's end writes the file, then the record)
     made_from = (language, hashlib.blake2b(raw).digest(), record and record[0])
     kept = _COUNTED.get(file)
     if kept is not None and kept[0] == made_from:

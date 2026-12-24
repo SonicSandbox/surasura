@@ -107,6 +107,7 @@ WRITER_JOIN_MARGIN = 1.0
 LIVE_LOOK = True
 ANKI_LOOK_EVERY = 10.0                 # Kantan-B1 (B3): s between two looks at Anki while 順's deck to pick waits for it
 PATH_LABEL_ROWS = 64                  # Mado-EZP: the cards step's label names the first row to mine among these
+BANK_AFTER_S = 30.0                   # the Stats bank waits for the numbers' read of a new plan, at most this long
 REFRESH_CAP_S = 120.0                 # round 8 row 45: Refresh's press at most this long (a look that failed tells nothing)
 # W3.4: at exit, how long the quit waits for the thread pool's workers (`bridge.wait_for_workers`) after the window
 # closed and the duties stopped, and for each of the ported 順 windows' own threads (`junban-*`): a worker still running
@@ -219,7 +220,8 @@ class Services:
     def _rebank_stats(self, language):
         """STATS-ADAPT round 3: the Stats tab's bank read again after a Generate or a sync (`stats.rebank`: only once
         the learner has opened Stats), on its own thread — one at a time; asked again meanwhile, it reads once more
-        after. Never on the window's thread, never at a quit."""
+        after. The numbers first (HOLD-LANDING): beside them it slowed a save, and banked the last plan's *N new*.
+        Never on the window's thread, never at a quit."""
         if self.closing.is_set():
             return
         with self._bank_lock:
@@ -232,12 +234,16 @@ class Services:
         def run():
             from app.services import stats
             while True:
+                writer = getattr(self, "writer", None)      # (its language's figures, a switch while it waits or not)
+                idle = getattr(getattr(writer, "numbers", None), "idle", None)
+                if idle is not None:
+                    idle(BANK_AFTER_S)
                 with self._bank_lock:
-                    language = self._bank_language
+                    language, self._bank_again = self._bank_language, False     # (asked while it waited: this read)
                 try:
                     if not self.closing.is_set():
-                        stats.rebank(language, self.settings.get(),
-                                     stats.live_numbers(getattr(self, "writer", None), language))
+                        stats.rebank(language, self.settings.get(), stats.live_numbers(writer, language)
+                                     or stats.live_numbers(getattr(self, "writer", None), language))
                 except Exception as e:
                     applog.log("shell", f"the Stats bank after a Generate or a sync: {e!r}")
                 with self._bank_lock:

@@ -1901,6 +1901,94 @@ def test_AD5_after_a_nudge_the_focus_stays_on_the_same_title(world):
     assert calls(writer, "nudge")[0][1] == drag.ids_of(row) and calls(writer, "nudge")[0][2]["direction"] == "down"
 
 
+def _reordered_and_added(seed, win):
+    """From outside, in one view: rows 2 and 3 change places and a new show comes last — the list is reset."""
+    items = {r["id"]: r for r in seed.library.items()}
+    ids = drag.ids_of(rows_of(win)[3]) + drag.ids_of(rows_of(win)[2])
+    top = min(items[i]["ord"] for i in ids)
+    last = max(r["ord"] for r in items.values() if r["tier"] == "soon")
+    resets = []
+    lst_of(win).model().modelReset.connect(lambda: resets.append(1))
+    new = dict(seed.items[0], id=10 ** 6, tier="soon", ord=last + 512, piece_id=10 ** 6,
+               rel_path="LowPriority/Hato/雲の上 - 01.srt", title="雲の上 - 01.srt")
+    seed.library.commit(items=[{"id": i, "ord": top + n / 1000} for n, i in enumerate(ids)] + [new], order=True)
+    assert wait_until(lambda: f"p{10 ** 6}" in [r.key for r in rows_of(win)], 5) and resets
+
+
+def test_AD5_after_a_reset_the_next_alt_up_still_moves_the_chosen_row(world):
+    """Rows reordered and added in one view reset the list, and Qt lets its current row go with it: the row was still
+    there, the list still had the keyboard, and Alt+↑ did nothing and said nothing."""
+    seed, win, writer = world(apply=False)
+    lst = lst_of(win)
+    lst.setFocus(Qt.FocusReason.TabFocusReason)
+    lst.setCurrentIndex(lst.model().index(5, 0))
+    row = rows_of(win)[5]
+    _reordered_and_added(seed, win)
+    at = index_of(lst, row.key)
+    assert lst.currentIndex().row() == at
+    QTest.keyClick(lst, Qt.Key.Key_Up, Qt.KeyboardModifier.AltModifier)
+    assert index_of(lst, row.key) == at - 1 and lst.currentIndex().row() == at - 1
+    assert [c[1] for c in calls(writer, "nudge")] == [drag.ids_of(row)]             # this row's, once
+
+
+def test_AD5_a_reset_whose_chosen_row_is_gone_chooses_no_other(world):
+    seed, win, writer = world(apply=False)
+    lst = lst_of(win)
+    lst.setFocus(Qt.FocusReason.TabFocusReason)
+    lst.setCurrentIndex(lst.model().index(5, 0))
+    before = next(r["ord"] for r in seed.library.items() if r["id"] == rows_of(win)[2].episodes[0].id)
+    resets = []
+    lst.model().modelReset.connect(lambda: resets.append(1))
+    seed.library.commit(items=[{"id": i, "tier": "graduated"} for i in drag.ids_of(rows_of(win)[5])] +
+                        [{"id": i, "ord": before - 1 + n / 1000} for n, i in enumerate(drag.ids_of(rows_of(win)[3]))],
+                        order=True)
+    assert wait_until(lambda: resets, 5) and not lst.currentIndex().isValid()
+    QTest.keyClick(lst, Qt.Key.Key_Up, Qt.KeyboardModifier.AltModifier)
+    assert calls(writer) == []
+
+
+def test_AD5_another_librarys_rows_never_take_the_chosen_row_over(world):
+    """Rows are keyed by the library's own piece numbers, each language's from 1: a switch, or a library rebuilt, lets
+    the chosen row go before its rows show (`_forget_picks`), as it does the picks."""
+    seed, win, writer = world(apply=False)
+    lst = lst_of(win)
+    lst.setFocus(Qt.FocusReason.TabFocusReason)
+    lst.setCurrentIndex(lst.model().index(5, 0))
+    win._forget_picks()
+    _reordered_and_added(seed, win)
+    assert not lst.currentIndex().isValid()
+    QTest.keyClick(lst, Qt.Key.Key_Up, Qt.KeyboardModifier.AltModifier)
+    assert calls(writer) == []
+
+
+@pytest.mark.parametrize("focused", [True, False])
+def test_a_press_while_a_toast_opens_moves_the_row_once_when_its_list_has_the_keyboard(world, focused):
+    """The probe's lost press: it sent Alt+↑ to a list without the focus as a toast opened, and `motion`'s filter gave
+    the key to the widget that had it. A learner's list has the focus; the probe's now too (`choose_row`), and a press
+    that gives no move says what it found."""
+    from app.qt import motion
+    from tests.qt import bench_gestures
+    seed, win, writer = world(apply=False)
+    lst = lst_of(win)
+    row = rows_of(win)[5]
+    bench_gestures.choose_row(lst, 5)
+    if not focused:
+        win.centralWidget().setFocus()
+    assert lst.hasFocus() is focused
+    _clock, undo = _on_test_time()
+    try:
+        win.toasts.show("雲の上")
+        assert motion.opening_of(win.toasts.card) is not None
+        QApplication.sendEvent(lst, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Up, Qt.KeyboardModifier.AltModifier))
+        QApplication.processEvents()
+    finally:
+        undo()
+    assert [c[1] for c in calls(writer, "nudge")] == ([drag.ids_of(row)] if focused else [])
+    if not focused:
+        why = bench_gestures.why_no_move(lst, win.moves)
+        assert f"row chosen: {row.key}" in why and "keyboard: False" in why and "refused: None" in why
+
+
 def test_AD5_the_hovered_place_follows_its_row_too(world):
     seed, win, writer = world(apply=False)
     lst = lst_of(win)

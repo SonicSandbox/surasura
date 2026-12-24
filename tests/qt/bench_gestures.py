@@ -534,6 +534,24 @@ def make_eye(app):
     return eye
 
 
+def choose_row(view, at):
+    """Row `at` chosen as a learner chooses it before Alt+↑ / ↓: on screen, the keyboard in its list. A key sent to a list
+    without the focus is lost while a toast opens: `motion`'s filter hands it to the widget that has the focus."""
+    index = view.model().index(at, 0)
+    view.setCurrentIndex(index)
+    view.scrollTo(index, view.ScrollHint.PositionAtCenter)
+    view.window().activateWindow()
+    view.setFocus()
+
+
+def why_no_move(view, moves):
+    """What an Alt+↑ / ↓ that gave the window no move found: each way `keyPressEvent` and `nudge` end without one."""
+    index, writer = view.currentIndex(), moves.writer
+    row = getattr(view.model().entries[index.row()][1], "key", None) if index.isValid() else None
+    return (f"row chosen: {row}, the list has the keyboard: {view.hasFocus()}, a drag: {moves.running is not None}, "
+            f"refused: {moves.blocked or (None if writer.can_write() else writer.reason() or 'not writable')}")
+
+
 def start_job(services):
     """`--job mining`: the stand-in job (see the module's text). -> its stop()."""
     # each burner stops when the window's process goes (crashed or not): never left burning, never holding its pipes
@@ -1026,14 +1044,20 @@ def main_child(a):
         for rep in range(a.reps + 1):                    # the first pair warms the path, and is no one's figure
             for name, k, want in (("down", Qt.Key.Key_Down, place + 1), ("up", Qt.Key.Key_Up, place)):
                 at = next(n for n, e in enumerate(view.model().entries) if getattr(e[1], "key", None) == row)
-                view.setCurrentIndex(view.model().index(at, 0))
+                choose_row(view, at)
                 yield 200
                 if rep:
                     meter.begin("move-key")
                     saves["act"] = act = ask(name, view, lambda want=want: order().index(row) == want,
                                              saves=True, version=saves["version"])
+                given = w.moves.drops
                 key(view, None, k, Qt.KeyboardModifier.AltModifier)
                 yield 300
+                if w.moves.drops == given:               # (said now: an answer waited for would never come)
+                    saves["act"] = None
+                    if eye is not None:
+                        eye.close()
+                    raise RuntimeError(f"Alt+{name} gave no move ({why_no_move(view, w.moves)})")
                 if rep:
                     yield from answered(act)
                     saves["act"] = None

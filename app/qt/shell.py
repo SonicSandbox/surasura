@@ -38,8 +38,8 @@ if __name__ == "__main__":
     sys.exit(_one.main())
 
 from PyQt6 import sip
-from PyQt6.QtCore import (QChildEvent, QDynamicPropertyChangeEvent, QEvent, QObject, QPointF, QRect, QSize, Qt, QTimer,
-                          QTimerEvent, pyqtSignal)
+from PyQt6.QtCore import (QChildEvent, QDynamicPropertyChangeEvent, QEvent, QModelIndex, QObject, QPointF, QRect, QSize,
+                          Qt, QTimer, QTimerEvent, pyqtSignal)
 from PyQt6.QtGui import (QFontMetrics, QFontMetricsF, QGuiApplication, QHideEvent, QHoverEvent, QIcon,
                          QInputMethodQueryEvent, QKeySequence, QLinearGradient, QMoveEvent, QPainter, QPaintEvent,
                          QResizeEvent, QShortcut, QShowEvent)
@@ -2552,6 +2552,10 @@ class ShellWindow(QMainWindow):
         for picker in list(rows._PICKERS):
             if not sip.isdeleted(picker) and picker.window() is self:
                 picker.clear_picks()
+        for page in self.page_widgets.values():         # nor the keyboard's row: a key pressed next would be another title's
+            lst = getattr(page, "list", None)
+            if isinstance(lst, rows.RowsView):
+                lst.setCurrentIndex(QModelIndex())
 
     def _show_switched(self, reader, writer):
         self._reader_shown = reader

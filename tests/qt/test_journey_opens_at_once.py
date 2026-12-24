@@ -14,6 +14,8 @@ import threading
 import time
 from types import SimpleNamespace
 
+import pytest
+
 from app import analyzer, run_args
 from app.qt import settings_live, shell
 from app.services import generate as G
@@ -30,21 +32,21 @@ class _World:
     """The services' parts `draw_journey` and `journey_for_reading` read, the replan's three journey calls on a real
     keeper (`Replan.journey_wanted` / `journey_background` / `journey_catching_up` are the keeper's own)."""
 
-    def __init__(self, monkeypatch, moves_only=True):
+    def __init__(self, monkeypatch, moves_only=True, language="ja"):
         self.halves = {"journey": False, "report": False}
         monkeypatch.setattr(run_args, "analyzer_args", lambda settings, language=None, **_k: ["analyzer.py"])
         monkeypatch.setattr(analyzer, "report_is_current", lambda _a, _l: self.halves["report"])
         monkeypatch.setattr(analyzer, "journey_is_current", lambda _a, _l: self.halves["journey"])
         self.launches = _Launches()
         self.controller = GenerateController(JobRegistry(), settle=0)
-        self.keeper = J.JourneyKeeper(self.controller, "ja", settings=lambda: dict(SETTLE), battery=lambda: False,
+        self.keeper = J.JourneyKeeper(self.controller, language, settings=lambda: dict(SETTLE), battery=lambda: False,
                                       launcher=self.launches, only_moved=lambda: moves_only,
                                       plan_path=os.path.join(h.root(), "no-plan.json.gz"))
         replan = SimpleNamespace(journey_wanted=self.keeper.want, journey_background=self.keeper.background_run,
                                  journey_catching_up=self.keeper.catching_up)
         self.asked = 0
-        services = SimpleNamespace(closing=threading.Event(), controller=self.controller, language="ja",
-                                   settings=SimpleNamespace(get=lambda: {"target_language": "ja"}),
+        services = SimpleNamespace(closing=threading.Event(), controller=self.controller, language=language,
+                                   settings=SimpleNamespace(get=lambda: {"target_language": language}),
                                    generate=self.generate, replan=replan)
         services.journey_brought = lambda reason: shell.Services.journey_brought(services, reason)
         services.journey_for_reading = lambda reason, wait=30: shell.Services.journey_for_reading(services, reason,
@@ -84,6 +86,39 @@ def test_after_moves_journey_waits_for_the_redraw_then_opens(monkeypatch):
         t.join(5)
         assert done and done[0][0] is None
     finally:
+        w.close()
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+@pytest.mark.parametrize("reader", ["journey", "export"])
+def test_a_reader_during_the_look_itself_waits_for_the_redraw(monkeypatch, reader, language):
+    # why: the quiet time is over and the keeper is still working out what is owed (every library file stat'd) — no
+    # timer armed, no run asked for yet, the controller still *current* from the last Generate. A press or an export
+    # in that gap found "nothing on its way" and took the order from before the move
+    w = _World(monkeypatch, language=language)
+    looking, go = threading.Event(), threading.Event()
+    w.keeper._pending = lambda: (looking.set(), go.wait(20)) and True
+    read = w.draw if reader == "journey" else (lambda: (w.services.journey_for_reading("export"), 0))
+    try:
+        w.keeper.changed("store")
+        assert looking.wait(5)
+        done = []
+        t = threading.Thread(target=lambda: done.append(read()), daemon=True)
+        t.start()
+        time.sleep(0.4)
+        assert not done, "taken as it was before the move: the look's redraw is on its way"
+        go.set()
+        assert h.until(lambda: w.launches.count() == 1, seconds=5)
+        run = w.launches.runs[0]
+        assert run.quiet and J.REDRAW_ARG in run.argv and w.asked == 0, "the keeper's redraw, one"
+        time.sleep(0.3)
+        assert not done, "waits for the redraw"
+        w.halves.update(report=True, journey=True)
+        run.ended(0)
+        t.join(5)
+        assert done and done[0][0] is None and w.launches.count() == 1
+    finally:
+        go.set()
         w.close()
 
 

@@ -1344,8 +1344,9 @@ def test_a_placed_file_the_plan_already_holds_is_never_counted_twice(library, ca
     answer names the plan it was read against."""
     answers = library[case]["answers"]
     held, alone = answers["late2_placed_held"], answers["late2"]
-    assert {k: v for k, v in held.items() if k not in ("id", "cached")} == \
-        {k: v for k, v in alone.items() if k not in ("id", "cached")}
+    # (`key`, CLOSED-2: the window's name for the answer, over the files it asked with: another ask, another name)
+    assert {k: v for k, v in held.items() if k not in ("id", "cached", "key")} == \
+        {k: v for k, v in alone.items() if k not in ("id", "cached", "key")}
     signature = plan_engine.load(os.path.join(library[case]["root"], "results", analyzer.PLAN_FILE)) \
         .header["run_signature"]
     assert alone["plan"] == signature and answers["recap"]["plan"] == signature

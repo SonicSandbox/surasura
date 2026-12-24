@@ -2049,6 +2049,7 @@ class ShellWindow(QMainWindow):
         # worker's client is the services' `arrivals` (a test's), else made for a real library (P0's `library_for`)
         self.arrivals_tray = self.arrival_numbers = None
         if services.library is not None:
+            from app import arrival_figures
             from app.qt import arrivals as arrivals_view
             self.arrivals_tray = arrivals_view.ArrivalsTray(central, self.arrivals_inset, self)
             self.register_overlay(self.arrivals_tray)
@@ -2060,7 +2061,8 @@ class ShellWindow(QMainWindow):
                 self.arrival_numbers = arrivals_view.ArrivalNumbers(
                     self.arrivals_worker, lambda: self.language, on_change=lambda estimates: _set_estimates(
                         services.library, estimates),
-                    plan_token=lambda: _plan_key(getattr(services.library, "numbers", None)))
+                    plan_token=lambda: _plan_key(getattr(services.library, "numbers", None)),
+                    store_file=arrival_figures.path_of)      # CLOSED-2: the figures of the last open, kept on disk
         # --- end W3.2 Q1
         # --- W3.2 Q6: the covers' library — its data folder (the opener's), its writer (Change cover…, the disk scan)
         if services.library is not None:
@@ -5464,6 +5466,8 @@ class ShellWindow(QMainWindow):
             write_state(self.state_file, state)
         except OSError as e:
             applog.log("shell", f"window state not saved: {e}")
+        if self.arrival_numbers is not None:
+            self.arrival_numbers.save()                   # CLOSED-2: the next open shows them at once
         app = QApplication.instance()
         app.removeEventFilter(self.app_filter)
         self.tooltips.uninstall(app)

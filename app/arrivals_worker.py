@@ -7,7 +7,8 @@ JSON lines on stdin, one answer line each on stdout (UTF-8):
 
     {"id": 1, "op": "estimate", "path": "<file>", "placed": [<file> | {"path", "tier", "before", "after"}, …]}
         -> {"id": 1, "op": "estimate", "path", "words", "n_new_top", "n_new_after_show", "after", "known_pct",
-            "known", "counted", "exact", "moved", "record", "pick", "cached"}     (`arrivals.estimate`, `pick_words`)
+            "known", "counted", "exact", "moved", "record", "pick", "cached", "key"}     (`arrivals.estimate`,
+            `pick_words`; `key`: all it was counted from, what the window keeps it under: `arrival_figures`)
            with no plan for this language yet: {"exact": false, "reason": "no-plan", "known_pct", …} (the numbers a
            plan isn't needed for)
     {"id": 3, "op": "study", "path", "title", "scope"} -> {"elements", "words", …}: ▶ *Study this now*'s page
@@ -46,9 +47,6 @@ from collections import OrderedDict
 IDLE_SECONDS = 120              # Sonic (E2.2-2): "could even be after 1-2 minutes"
 WARM_CAP_S = 3600.0             # HIER-P1: the longest a request may keep it (a client's mistake never holds it for ever)
 KEEP = 64                       # answers (and arrivals read) kept, newest last
-# The run signature's parts a view must share with its plan for an answer to be exact (`plan_rules.part_digests`; the
-# files are the arrivals' own business, the remembered band the band gate's).
-MATCHED = ("known", "lists", "freq", "settings", "args", "engine")
 # A line each language's warm-up reads through every step of an answer (`Worker._warm_up`).
 SAMPLE = {"ja": "今日は駅前の本屋で、友達と待ち合わせをしたんだけど、結局来なかった。", "zh": "今天我在车站前的书店等朋友，结果他没来。"}
 
@@ -130,13 +128,8 @@ class Worker:
         return tuple(out)
 
     def _parts(self):
-        """{part: digest} of the run signature's `MATCHED` parts as they stand (None: they can't be read)."""
-        from app import analyzer, plan_rules
-        parts = analyzer.run_signature_parts(self.language, [], self.args)
-        if parts is None:
-            return None
-        digests = plan_rules.part_digests(parts)
-        return {name: digests.get(name) for name in MATCHED}
+        from app import arrival_figures
+        return arrival_figures.matched_parts(self.language, self.args)
 
     def current(self, force=False):
         """The warm state for the plan and known words as they stand (built again only when either changed)."""
@@ -180,7 +173,7 @@ class Worker:
     def _build(self, plan, fresh=False):
         """The view of `plan` (None: no plan for this language — a bare view, its known words alone). `fresh`: the
         settings moved what a run reads, so the tokenizer is made again."""
-        from app import arrivals, names, plan_engine, token_index
+        from app import arrival_figures, arrivals, names, plan_engine, token_index
         if self.warm is not None and not fresh:
             self._read_settings()                   # as the Generate read them
         tokenizer = self.warm["view"].tokenizer if self.warm is not None and not fresh else None
@@ -209,7 +202,7 @@ class Worker:
         view.store = None
         if gates is not None and not gates.stale:
             kept = plan.header.get("order_free_parts")
-            moved = [name for name in MATCHED if parts is None or not isinstance(kept, dict)
+            moved = [name for name in arrival_figures.MATCHED if parts is None or not isinstance(kept, dict)
                      or kept.get(name) != parts[name]]
             if moved:                               # the next Generate's list isn't this plan's: nothing is exact
                 gates.stale = f"the plan's {', '.join(moved)} moved since"
@@ -325,6 +318,7 @@ class Worker:
         from app import arrivals
         path = request["path"]
         warm = self.current()
+        figure = self._figure_key(request, warm)    # (CLOSED-2: before anything is read)
         placed_in = []
         for entry in request.get("placed") or ():
             entry = {"path": entry} if isinstance(entry, str) else dict(entry)
@@ -342,7 +336,7 @@ class Worker:
         held = self.answers.get(answer_key)
         if held is not None:
             self.answers.move_to_end(answer_key)
-            return dict(held, cached=True)
+            return dict(held, cached=True, key=figure)
         if warm["order"] is None:
             total, baseline = rec["prog"][0], rec["prog"][1]
             out = {"words": [], "n_new_top": None, "n_new_after_show": None, "after": None,
@@ -354,11 +348,24 @@ class Worker:
         out["plan"] = warm["signature"]
         self.counts["estimates"] += 1
         if warm["listed"] is None and warm["order"] is not None:
-            return dict(out, cached=False)          # its pick had no list (a Generate writing it): never kept (a7)
+            return dict(out, cached=False, key=figure)      # its pick had no list (a Generate writing it): never kept (a7)
         self.answers[answer_key] = out
         while len(self.answers) > KEEP:
             self.answers.popitem(last=False)
-        return dict(out, cached=False)
+        return dict(out, cached=False, key=figure)
+
+    def _figure_key(self, request, warm):
+        """CLOSED-2: what the window keeps this answer under (`arrival_figures`): the plan and the parts the view was
+        built with, then the time and size of the files it is counted from, as they are before they are read. None: not
+        New arrivals' own ask (a file placed at a place of its choosing), or a file that can't be looked at."""
+        from app import arrival_figures as figures
+        fits, before = figures.fits_of(self.plan_stat, warm["parts"]), request.get("placed") or ()
+        if fits is None or not all(isinstance(p, str) for p in before):
+            return None
+        try:
+            return list(figures.file_keys(fits, map(figures.stamp, (*before, request["path"]))))[-1]
+        except OSError:
+            return None
 
     def study(self, request):
         """鵜 Ukai's ▶ *Study this now* (UKAI-SCORE §8): the journey page's data for one title, as if it were first in

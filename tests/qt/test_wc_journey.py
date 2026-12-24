@@ -25,6 +25,9 @@ pytestmark = pytest.mark.skipif(not find_edge(), reason="Edge isn't installed")
 # the door answers at once and keeps what it was asked; the redrawn nodes are read from one observer
 HOOK = """
 window.__ASKED = [];
+// Edge's own focus comes when it likes after an input: held back while a test makes its own (first here, so heard first)
+for (const [on, kind] of [[window, "focus"], [document, "visibilitychange"]])
+  on.addEventListener(kind, (x) => { if (window.__ONLY_MADE && x.isTrusted) x.stopImmediatePropagation(); });
 window.__J_FAKE_DOOR = async (route, body) => {
   window.__ASKED.push(JSON.stringify([route, Object.assign({}, body, {at: 0})]));
   const h = window.__J.page.head;
@@ -111,3 +114,28 @@ def test_the_journey_page_opens_presses_and_scrolls_redrawing_and_asking_only_wh
     assert turned == {"nodes": {}, "asked": []}, turned
     wc.saw("templates/journey/page.html", "scroll")
     assert not e.errors(), e.errors()
+
+
+COME_BACK = """(async () => { window.__watch(); const J = window.__J, was = J.D.heard;
+  window.dispatchEvent(new Event("focus")); document.dispatchEvent(new Event("visibilitychange"));
+  for (let k = 0; k < 200 && J.D.heard === was; k++) await new Promise((r) => setTimeout(r, 5)); })()"""
+
+
+def test_a_tab_come_back_to_asks_surasura_once_and_the_next_time_again(page):
+    """A browser says both *focus* and *visibilitychange* as its tab is come back to: one hello, one state, not two of
+    each. The next time asks again (what changed in Surasura meanwhile is shown), after an answer that failed too."""
+    e, url = page
+    assert e.open("about:blank", "location.href === 'about:blank'")     # (its own opening's ask is another page's)
+    assert e.open(url, seconds=60), e.errors()
+    assert e.open_wait("window.__J.D.heard > 0"), "the page never heard from Surasura"
+    e.evaluate("window.__ONLY_MADE = true")
+    asked = []
+    for _ in range(2):
+        e.evaluate(COME_BACK)
+        asked.append(sorted(json.loads(a)[0] for a in e.evaluate("window.__counted()")["asked"]))
+    assert asked == [["hello", "state"]] * 2, asked
+    e.evaluate("window.__DOOR = window.__J_FAKE_DOOR; window.__J_FAKE_DOOR = async () => { throw new Error('gone'); }; 0")
+    e.evaluate("(async () => { try { await window.__J.hello(); } catch (x) {} window.__J_FAKE_DOOR = window.__DOOR; })()")
+    e.evaluate(COME_BACK)
+    again = sorted(json.loads(a)[0] for a in e.evaluate("window.__counted()")["asked"])
+    assert again == ["hello", "state"], again

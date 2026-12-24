@@ -27,6 +27,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Every source file that names a data root (by text: a comment counts too, so the count is only ever looked at),
 # and how many times. modules/ is the private overlay: absent in a public checkout, its rows are skipped there.
 CALL_SITES = {
+    "app/arrival_figures.py": 1,                # CLOSED-2: arrival_numbers_<lang>.json (the window's own files, PARTS)
     "app/cli/contract.py": 1,
     "app/cli/events.py": 1,
     "app/cli/verbs.py": 1,
@@ -124,7 +125,7 @@ def _part_of(path, parts=None):
 
 def _writers():
     """(what writes it, its path, a folder?) — each from the code's own path function under the test root."""
-    from app import report, send_report, telemetry, updater, youtube_hold
+    from app import arrival_figures, report, send_report, telemetry, updater, youtube_hold
     from app.cli import contract, events
     from app.connect import anki_miner, kick, known_signal, ledger, lineup
     from app.services import airing, first_run, library_reader, moves, needs, settings_io
@@ -133,6 +134,7 @@ def _writers():
     from app import indexer, piyo_hooks
     out = [
         ("the window's reader cache", library_reader.cache_path("ja"), False),
+        ("New arrivals' kept figures", arrival_figures.path_of("ja"), False),
         ("the window's pending moves", moves.journal_path("ja"), False),
         ("Needs you's seen list", needs.seen_path("zh"), False),
         ("settings import's record", settings_io.record_path(), False),

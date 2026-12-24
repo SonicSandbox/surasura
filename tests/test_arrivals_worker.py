@@ -1,4 +1,4 @@
-"""The warm arrivals worker, the estimate and the pick prepared at arrival (E2.2 RUNBOOK row 2.2.7: D10, D11, K9).
+"""The warm arrivals worker, the estimate, and the pick made at *Study this now* (E2.2 RUNBOOK row 2.2.7: D10, D11, K9).
 
 RP-2's libraries (`plan_file_cases`, ja + zh; one show's files in a folder of their own) are Generated; then an arrival
 lands in the show's folder — T7's "recap", lines the library already holds, so no gate moves — with a subtitle in
@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -287,20 +288,116 @@ print("OUT " + json.dumps(out, ensure_ascii=False))
 """
 
 
+# The worker itself, in a process of its own, each pick it makes written down.
+_PICKS_CHILD = r"""
+import json, os, sys
+from app import arrivals_worker
+from app.connect import pick
+language, args, paths = sys.argv[1], json.loads(sys.argv[2]), json.loads(sys.argv[3])
+made, real = [], pick.pick
+def told(*a, **k):
+    made.append(real(*a, **k))
+    return made[-1]
+pick.pick = told
+worker = arrivals_worker.Worker(language, args)
+worker.current()
+made.clear()                                    # (the warm-up's one line)
+answers = [worker.answer({"id": i, "op": "estimate", "path": path, "placed": paths[:i]}) for i, path in enumerate(paths)]
+by_estimates = len(made)
+made.clear()
+text = worker.answer({"id": 90, "op": "study", "path": paths[0], "title": "t"})
+by_text = len(made)
+made.clear()
+study = worker.answer({"id": 91, "op": "study", "path": paths[-1], "title": "t"})
+print("OUT " + json.dumps({"estimates": by_estimates, "text": by_text, "picks": made, "new": len(answers[-1]["words"]),
+                           "errors": [a["error"] for a in answers + [text, study] if "error" in a],
+                           "elements": study["elements"], "words": study["words"]}, ensure_ascii=False))
+"""
+
+
+def _child(source, root, *args):
+    p = subprocess.run([sys.executable, "-c", source, *args], cwd=cases.REPO, env=cases.child_env(root),
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    assert p.returncode == 0, p.stderr[-4000:]
+    return json.loads(next(line for line in p.stdout.splitlines() if line.startswith("OUT "))[4:])
+
+
+@pytest.mark.parametrize("case", list(SHOWS))
+def test_a_new_files_number_chooses_no_words_for_cards(library, case):
+    """PICK-LATER: with every new file the worker also chose the words Connect would make cards of, a third to two
+    thirds of a long show's time, though its number never reads them. Four new files: none is chosen; *Study this now*
+    on the subtitle chooses once, on a text (no lines to cut a card from) never."""
+    lib = library[case]
+    paths = [lib["paths"][name] for name in ("recap", "late", "late2", "subtitle")]
+    got = _child(_PICKS_CHILD, lib["root"], _language(case), json.dumps(_args(case)), json.dumps(paths))
+    assert got["errors"] == [] and got["new"] > 0
+    assert got["estimates"] == 0, "a new file's number chose words for cards"
+    assert (got["text"], len(got["picks"])) == (0, 1)
+
+
 @pytest.mark.parametrize("case", list(SHOWS))
 def test_the_pick_is_connects_pick_on_the_same_cues(library, case):
-    """D11: a subtitle's pick (its words and lines) = `pick.pick` over the same cues with the command line's inputs; a
-    text file has none."""
-    root, paths, answers = library[case]["root"], library[case]["paths"], library[case]["answers"]
+    """D11: the pick *Study this now* makes for a subtitle (its words and lines) = `pick.pick` over the same cues with
+    the command line's inputs, and its lines are the ones the page shows first."""
+    root, paths = library[case]["root"], library[case]["paths"]
     language = _language(case)
-    p = subprocess.run([sys.executable, "-c", _PICK_CHILD, language, paths["subtitle"]], cwd=cases.REPO,
-                       env=cases.child_env(root), capture_output=True, text=True, encoding="utf-8", errors="replace")
-    assert p.returncode == 0, p.stderr[-4000:]
-    want = json.loads(next(line for line in p.stdout.splitlines() if line.startswith("OUT "))[4:])
-    got = answers["subtitle"]["pick"]
-    assert got == want
-    assert got["words"], "the subtitle holds list words to make cards from"
-    assert answers["recap"]["pick"] is None
+    want = _child(_PICK_CHILD, root, language, paths["subtitle"])
+    got = _child(_PICKS_CHILD, root, language, json.dumps(_args(case)),
+                 json.dumps([paths["recap"], paths["subtitle"]]))
+    assert got["picks"][-1:] == [want]
+    assert want["words"], "the subtitle holds list words to make cards from"
+    times = json.loads(re.search(r'id="j-head">(.*?)</script>', got["elements"], re.S).group(1))["scope"]["times"]
+    firsts = {f"{w['word']}\t{w['reading']}": round(w["line_start"], 1) for w in want["words"] if w.get("line_text")}
+    shown = {key: at for key, at in firsts.items() if key in times}
+    assert shown and {key: times[key][0] for key in shown} == shown
+
+
+def _study(worker, path, rid):
+    """*Study this now*'s answer, but the time the page was made."""
+    answer = worker.ask({"id": rid, "op": "study", "path": path, "title": "t"})
+    answer.pop("id")
+    answer["elements"] = re.sub(r'"stamp": ?"\d+"', '"stamp":""', answer["elements"])
+    return answer
+
+
+@pytest.mark.parametrize("case", list(SHOWS))
+def test_a_press_gets_the_words_of_now(library, case, tmp_path):
+    """The number was counted, then the file was saved again, or a Generate landed, before the press: *Study this now*
+    answers as a worker that never saw the older file or the older list."""
+    language, root = _language(case), str(tmp_path / "root")
+    shutil.copytree(library[case]["root"], root)
+    rels = library[case]["rels"]
+    path = _path(root, language, rels["subtitle"])
+
+    def fresh():
+        other = _Worker(root, language, _args(case))
+        try:
+            return _study(other, path, 1)
+        finally:
+            other.close()
+    worker = _Worker(root, language, _args(case))
+    try:
+        worker.ask({"id": 1, "op": "estimate", "path": path})
+        first = _study(worker, path, 2)
+        assert first == fresh() and first["words"]
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        lines = text.splitlines(keepends=True)
+        cut = len(lines) * 2 // 3
+        _write(root, language, rels["subtitle"], "".join(lines[:cut]))
+        saved = _study(worker, path, 3)
+        assert saved == fresh() and saved["words"] < first["words"]
+        _write(root, language, rels["subtitle"], text)
+        word = worker.ask({"id": 4, "op": "estimate", "path": path})["words"][0][0]
+        with open(os.path.join(root, "User Files", language, "IgnoreList.txt"), "a", encoding="utf-8") as f:
+            f.write(f"\n{word}\n")
+        _schedule(root, language, rels["recap"], "now", 0)
+        cases.generate(root, case)
+        landed = _study(worker, path, 5)
+        assert landed == fresh()
+        assert f'"{word}\\t' in first["elements"] and f'"{word}\\t' not in landed["elements"]
+    finally:
+        worker.close()
 
 
 @pytest.mark.parametrize("case", list(SHOWS))
@@ -360,7 +457,7 @@ def test_a_language_with_no_plan_answers_no_plan(library):
     worker = _Worker(root, "zh")
     answer = worker.ask({"id": 1, "op": "estimate", "path": path})
     assert worker.close() == 0
-    assert (answer["exact"], answer["reason"], answer["words"], answer["pick"]) == (False, "no-plan", [], None)
+    assert (answer["exact"], answer["reason"], answer["words"]) == (False, "no-plan", [])
     assert answer["counted"] > 0 and answer["known_pct"] is not None
     assert _hashes(root) == before
 
@@ -2400,10 +2497,12 @@ def test_a_show_longer_than_what_is_kept_reads_each_file_once_and_its_numbers_ar
 
 
 # --- ARR-ONE: one automatic estimate in the worker at a time ----------------------------------------------------------- #
+@pytest.mark.parametrize("what", ["number", "study"])
 @pytest.mark.parametrize("language", ["ja", "zh"])
-def test_a_press_is_the_workers_next_request_however_many_files_wait(tmp_path, language):
+def test_a_press_is_the_workers_next_request_however_many_files_wait(tmp_path, language, what):
     """Fifty new files counted by a slow worker, then a press: all fifty were written to the worker at once, and it
-    answers in the order it was asked, so the press waited behind every one. One is in the worker; the press is next."""
+    answers in the order it was asked, so the press waited behind every one. One is in the worker; the press is next —
+    *Study this now* too, which has its words for cards still to choose (PICK-LATER)."""
     client, let, _aged = _slow_client(tmp_path, language)
     got = queue.Queue()
     files = [rel.replace("/第", f"/{season}期 第") for season in range(1, 11) for rel in SHOW[language]]
@@ -2414,7 +2513,8 @@ def test_a_press_is_the_workers_next_request_however_many_files_wait(tmp_path, l
         assert _until(lambda: len(client._attempt.sent) >= 2, 10)
         time.sleep(0.5)                             # (two looks of the writer: nothing more goes)
         assert len(client._attempt.sent) == 2
-        press = client.estimate(files[-1], callback=got.put, pressed=True)
+        press = (client.estimate(files[-1], callback=got.put, pressed=True) if what == "number" else
+                 client.study(files[-1], "t", {}, callback=got.put))
         assert _until(lambda: press in client._attempt.sent, 10), "a press goes at once"
         for n in range(2, 5):
             let(n)
@@ -2560,8 +2660,8 @@ with locks.take("results", "Generate"):
 @pytest.mark.parametrize("case", sorted(SHOWS))
 def test_a_worker_started_while_a_generate_writes_its_list_reads_each_file_once(library, case, tmp_path):
     """A pick made with no list to rank by is never kept (a7) — and the file read for it was thrown away with it, so a
-    show's every episode read all before it again until that Generate ended. What was read is kept, and the pick alone
-    made again: once the list is there, the answer is that of a worker that never met the Generate."""
+    show's every episode read all before it again until that Generate ended. What was read is kept: once the list is
+    there, the number and *Study this now* are those of a worker that never met the Generate, pressed meanwhile or not."""
     language, root = _language(case), str(tmp_path / "root")
     shutil.copytree(library[case]["root"], root)
     paths = [_path(root, language, library[case]["rels"][name]) for name in ("late", "late2", "recap", "subtitle")]
@@ -2578,12 +2678,14 @@ def test_a_worker_started_while_a_generate_writes_its_list_reads_each_file_once(
         try:
             for i, path in enumerate(paths):
                 worker.ask({"id": i, "op": "estimate", "path": path, "placed": paths[:i]})
+            assert _study(worker, paths[-1], 89)["words"]
             assert worker.ask({"id": 90, "op": "stats"})["reads"] == len(paths)
             generate.stdin.close()
             assert generate.wait(30) == 0
             with open(stamp, "w", encoding="utf-8") as f:
                 f.write(kept)
             after = worker.ask({"id": 91, "op": "estimate", "path": paths[-1], "placed": paths[:-1]})
+            pressed = _study(worker, paths[-1], 93)
             assert worker.ask({"id": 92, "op": "stats"})["reads"] == len(paths)
         finally:
             worker.close()
@@ -2594,7 +2696,8 @@ def test_a_worker_started_while_a_generate_writes_its_list_reads_each_file_once(
     fresh = _Worker(root, language, _args(case))
     try:
         alone = fresh.ask({"id": 1, "op": "estimate", "path": paths[-1], "placed": paths[:-1]})
+        assert pressed == _study(fresh, paths[-1], 2), "the list is read again: the pick ranks by it"
     finally:
         fresh.close()
-    assert alone["pick"], "the list is read again: the pick ranks by it"
-    assert {k: v for k, v in after.items() if k != "id"} == {k: v for k, v in alone.items() if k != "id"}
+    assert {k: v for k, v in after.items() if k not in ("id", "cached")} == \
+        {k: v for k, v in alone.items() if k not in ("id", "cached")}

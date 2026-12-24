@@ -7,12 +7,13 @@ JSON lines on stdin, one answer line each on stdout (UTF-8):
 
     {"id": 1, "op": "estimate", "path": "<file>", "placed": [<file> | {"path", "tier", "before", "after"}, …]}
         -> {"id": 1, "op": "estimate", "path", "words", "n_new_top", "n_new_after_show", "after", "known_pct",
-            "known", "counted", "exact", "moved", "record", "pick", "cached", "key"}     (`arrivals.estimate`,
-            `pick_words`; `key`: all it was counted from, what the window keeps it under: `arrival_figures`)
+            "known", "counted", "exact", "moved", "record", "cached", "key"}     (`arrivals.estimate`;
+            `key`: all it was counted from, what the window keeps it under: `arrival_figures`)
            with no plan for this language yet: {"exact": false, "reason": "no-plan", "known_pct", …} (the numbers a
            plan isn't needed for)
     {"id": 3, "op": "study", "path", "title", "scope"} -> {"elements", "words", …}: ▶ *Study this now*'s page
-                                  data for one title (鵜 Ukai, UKAI-SCORE; `Worker.study`), or {"reason"}
+                                  data for one title (鵜 Ukai, UKAI-SCORE; `Worker.study`), or {"reason"}; the
+                                  words Connect would make cards of are chosen here, never with an estimate
     {"id": 2, "op": "reload"}  -> the view built again          {"op": "stats"} -> what it has worked out, its memory
     {"op": "quit"}             -> it answers, then ends
     {"id": 4, "op": "warm", "idle": 600} -> {"id": 4, "op": "warm"}: nothing worked out, it only stays (HIER-P1)
@@ -46,7 +47,6 @@ from collections import OrderedDict
 
 IDLE_SECONDS = 120              # Sonic (E2.2-2): "could even be after 1-2 minutes"
 WARM_CAP_S = 3600.0             # HIER-P1: the longest a request may keep it (a client's mistake never holds it for ever)
-_NO_LIST = object()             # a file read while a Generate wrote its list: its pick is made again (`_read`)
 KEEP = 64                       # answers (and arrivals read) kept, newest last; a longer show's files all are (`keep`)
 # A line each language's warm-up reads through every step of an answer (`Worker._warm_up`).
 SAMPLE = {"ja": "今日は駅前の本屋で、友達と待ち合わせをしたんだけど、結局来なかった。", "zh": "今天我在车站前的书店等朋友，结果他没来。"}
@@ -279,37 +279,23 @@ class Worker:
         return (os.path.normcase(os.path.abspath(path)), st.st_mtime_ns, st.st_size, warm["signature"],
                 self.known_sig)
 
-    def _read(self, path, warm, placed=False):
-        """(record, pick) of one arrival, kept by its key. `placed`: asked for its record alone (the
-        pick it comes with may be `_NO_LIST`)."""
+    def _read(self, path, warm):
+        """(key, record) of one arrival, kept by its key."""
         from app import arrivals, token_index
         key = self._key(path, warm)
-        held = self.reads.get(key)
-        if held is not None:
+        rec = self.reads.get(key)
+        if rec is not None:
             self.reads.move_to_end(key)
-            if placed or held[1] is not _NO_LIST:
-                return key, held
+            return key, rec
         view = warm["view"]
-        if held is None:
-            sentences, names_record = arrivals.read(view, path)
-            if token_index._norm(path) in warm.get("evidence", ()):
-                names_record = {}                   # a Finished row's *What if*: its names count once, as they do now
-            rec = arrivals.record(sentences, view, path, names=names_record)
-            self.counts["reads"] += 1
-        else:
-            rec = held[0]                           # (read before, its pick still owed)
-        picked = None
-        if warm["order"]:
-            try:
-                picked = arrivals.pick_words(view, path, self._list_of(warm), self.send_grammar)
-            except Exception as e:                  # a subtitle the pick can't read: the estimate still answers
-                print(f"arrivals worker: no pick for {os.path.basename(path)}: {e}", file=sys.stderr)
-        unlisted = warm["listed"] is None and warm["order"]
-        self.reads[key] = (rec, _NO_LIST if unlisted else picked)   # (a7: a pick made with no list, a Generate writing
-        #                                                             it, is never kept; the file's record is)
+        sentences, names_record = arrivals.read(view, path)
+        if token_index._norm(path) in warm.get("evidence", ()):
+            names_record = {}                       # a Finished row's *What if*: its names count once, as they do now
+        rec = self.reads[key] = arrivals.record(sentences, view, path, names=names_record)
+        self.counts["reads"] += 1
         while len(self.reads) > self.keep:
             self.reads.popitem(last=False)
-        return key, (rec, picked)
+        return key, rec
 
     def _rel(self, path):
         from app.path_utils import get_data_path
@@ -336,10 +322,10 @@ class Worker:
         # next episode needs, and every one of them was read again for each. So the show is kept, and KEEP besides (a
         # file asked between two episodes pushes none out); never made smaller: the memory goes with the worker.
         self.keep = max(self.keep, KEEP + len(placed_in))
-        key, (rec, picked) = self._read(path, warm)
+        key, rec = self._read(path, warm)
         placed, keys = [], []
         for entry in placed_in:
-            p_key, (p_rec, _p) = self._read(entry["path"], warm, placed=True)
+            p_key, p_rec = self._read(entry["path"], warm)
             keys.append((p_key, entry.get("tier"), entry.get("before"), entry.get("after")))
             placed.append({"id": self._rel(entry["path"]) or entry["path"], "record": p_rec,
                            "tier": entry.get("tier"), "before": entry.get("before"), "after": entry.get("after")})
@@ -352,14 +338,11 @@ class Worker:
             total, baseline = rec["prog"][0], rec["prog"][1]
             out = {"words": [], "n_new_top": None, "n_new_after_show": None, "after": None,
                    "known_pct": round(baseline / total * 100, 2) if total else None, "known": baseline,
-                   "counted": total, "ks": rec.get("ks"), "exact": False, "moved": [], "reason": "no-plan", "record": None, "pick": None}
+                   "counted": total, "ks": rec.get("ks"), "exact": False, "moved": [], "reason": "no-plan", "record": None}
         else:
             out = arrivals.estimate(warm["view"], warm["gates"], warm["order"], rec, self._rel(path), placed)
-            out["pick"] = picked
         out["plan"] = warm["signature"]
         self.counts["estimates"] += 1
-        if warm["listed"] is None and warm["order"] is not None:
-            return dict(out, cached=False, key=figure)      # its pick had no list (a Generate writing it): never kept (a7)
         self.answers[answer_key] = out
         while len(self.answers) > KEEP:
             self.answers.popitem(last=False)
@@ -382,7 +365,9 @@ class Worker:
         """鵜 Ukai's ▶ *Study this now* (UKAI-SCORE §8): the journey page's data for one title, as if it were first in
         NOW — `journey_render.build` over this file's estimate (its new words, the same as the score's) with, for each
         word, the line its card would be cut from (the pick's: the i+1 line first) and its next lines here. Read from
-        the answers kept (the score asked this file already: nothing is worked out again) and the page's own tables;
+        the answers kept (the score asked this file already: nothing is counted again) and the page's own tables; the
+        pick is made here, at the press, by the known words and the list as they stand (PICK-LATER: with every new file
+        it was a third to two thirds of a long show's time, and nobody else reads it);
         **writes nothing** — the door's thread writes the page. `scope`: the head's `scope` (SHAPE 1.4) the request
         names ({"kind": "study", "site", "video", "title", "url", "in_library", "item"}). -> {"elements": the page's
         data elements as text (`journey_render.elements`), "words", "n_new_top", "known_pct", "known", "counted", "ks"}
@@ -395,17 +380,18 @@ class Worker:
         if not est.get("words"):
             return {"reason": "none"}
         warm = self.current()
-        _key, (rec, picked) = self._read(path, warm)
+        _key, rec = self._read(path, warm)
         view = warm["view"]
         if str(path).lower().endswith(cues.SUBTITLES):
             lines = cues.read(path, self.language)
         else:                                       # a downloader's transcript: its sidecar's timed lines
             lines = cues._transcript(path, self.language)[0]
-            if picked is None and lines and warm["order"]:
-                try:
-                    picked = arrivals_pick(view, lines, self._list_of(warm), self.send_grammar)
-                except Exception as e:              # the page still shows the words, with their first lines
-                    print(f"arrivals worker: no pick for {os.path.basename(path)}: {e}", file=sys.stderr)
+        picked = None
+        if lines and warm["order"]:
+            try:
+                picked = arrivals_pick(view, lines, self._list_of(warm), self.send_grammar)
+            except Exception as e:                  # the page still shows the words, with their first lines
+                print(f"arrivals worker: no pick for {os.path.basename(path)}: {e}", file=sys.stderr)
         facts = study_facts(request.get("facts"))
         title = request.get("title") or os.path.basename(path)
         listed = self._list_of(warm)

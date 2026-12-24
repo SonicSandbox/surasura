@@ -1062,7 +1062,8 @@ def main_child(a):
             yield 1000
         elif a.job != "none":
             deadline = time.perf_counter() + 30          # the start's own read of the plan, on its worker
-            while window().services.writer.numbers.why() is not None and time.perf_counter() < deadline:
+            while (window().services.writer.numbers.why() or "no plan").partition(":")[0] != "no plan" and \
+                    time.perf_counter() < deadline:
                 yield 100
             state["stop_job"] = start_landing(window(), a.job.partition("-")[2] or None)
             if cores is not None:
@@ -1093,6 +1094,10 @@ def main_child(a):
         try:
             ms = next(gen)
         except StopIteration:
+            finish()
+            return
+        except Exception as e:                           # the window's hook would log it and stand here until `--timeout`
+            result["skipped"].append(f"script: {type(e).__name__}: {e}")
             finish()
             return
         QTimer.singleShot(int(ms), step)

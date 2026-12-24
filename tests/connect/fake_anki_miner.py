@@ -98,8 +98,10 @@ Z-15 (`ocr`, 3.13's `cli/api/ocr.py`; `ocr` in `features`) and `setup --ocr`: an
              "volumes": {"<volume's name>": {"text": <the .mokuro's JSON>, "pages": 45, "pages_failed": 2}
                                             | "OCR_FAILED"},
              "hold": 2.0,                                   # seconds it runs (progress written, its cancel seen)
+             "linger": 2.0,                                 # seconds it goes on once its .mokuro is written (100 %)
              "message": "mokuro failed: …"},                # OCR_FAILED's words
-     "ocr_setup": "installed" | "failed" | "busy" | "video-failed" | "hang"}   # video-failed: `video_ocr` alone failed
+     "ocr_setup": "installed" | "failed" | "busy" | "video-failed"    # video-failed: `video_ocr` alone failed
+                  | "hang" | "no-count"}       # waits for its cancel: a part downloading, or with no count (pip's 3 GB)
 
 Every call is appended to FAKE_ANKI_MINER_LOG (one JSON line: argv, and the run file's bytes' facts for `mine`), so a
 test can see what was asked and in what order; so is each progress step it couldn't write (`progress_skipped`, as
@@ -620,9 +622,10 @@ def _setup_ocr(argv, plan):
     said = lambda ocr, video: {**_ok("setup"), "ok": "failed" not in (ocr, video), "result": {   # noqa: E731
         "ocr": {"status": ocr, "message": "the download failed" if ocr == "failed" else None},
         "video_ocr": {"status": video, "message": "no engine" if video == "failed" else None}}}
-    if outcome == "hang":
+    if outcome in ("hang", "no-count"):
         with open(progress, "w", encoding="utf-8") as f:
-            json.dump({"schema": 1, "item": "ocr", "stage": 1, "stages": 2, "done": 1, "total": 4}, f)
+            json.dump({"schema": 1, "item": "ocr", "stage": 1, "stages": 2, "done": 1 if outcome == "hang" else 4,
+                       "total": 4}, f)
         if _cancel_seen(os.path.dirname(progress)):
             return {**said("not_attempted", "not_attempted"), "ok": False, "error": "CANCELLED", "message": "cancelled"}
     if outcome == "failed":
@@ -662,8 +665,12 @@ def _ocr(argv, plan):
         out = os.path.join(os.path.dirname(volume), os.path.basename(volume) + ".mokuro") if os.path.isdir(volume) \
             else os.path.splitext(volume)[0] + ".mokuro"
         os.makedirs(os.path.join(os.path.dirname(volume), "_ocr"), exist_ok=True)
+        with open(os.path.join(folder, "progress.json"), "w", encoding="utf-8") as f:
+            json.dump({"schema": 1, "run_id": run_id, "stage": 1, "stages": 1, "done": 100, "total": 100}, f)
         with open(out, "w", encoding="utf-8") as f:
             json.dump(said["text"], f, ensure_ascii=False)
+        if spec.get("linger"):
+            time.sleep(float(spec["linger"]))
         with open(os.path.join(folder, "ocr-1.json"), "w", encoding="utf-8") as f:
             json.dump({"schema": 1, "run_id": run_id, "mokuro_file": out, "pages": said["pages"],
                        "pages_failed": said["pages_failed"]}, f, ensure_ascii=False)

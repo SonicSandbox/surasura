@@ -1127,14 +1127,14 @@ def _save_cache(language, data):
 # 06-manga-read-the-pages.md: a manga volume that is only its page images — known by names and counts alone
 PAGE_IMAGES = (".jpg", ".jpeg", ".png", ".webp", ".avif")     # what mokuro reads as a page (its `get_img_paths`)
 PAGE_ARCHIVES = (".cbz", ".zip")
-PAGES_MIN = 10                  # page images a folder holds, and nothing else, to be a volume
+PAGES_MIN = 10                  # page images a folder or a `.zip` holds, and nothing else, to be a volume (a `.cbz`: any)
 _OS_FILES = frozenset(("thumbs.db", "desktop.ini", "comicinfo.xml"))   # beside the pages: no matter
 
 
 def _archive_pages(path):
     """The page images a `.cbz` / `.zip` names (its list of names alone: no image is opened), one per name without its
-    suffix, as mokuro counts them; 0 for a `.zip` that holds anything else (a zip of subtitles, of documents). Raises
-    OSError / BadZipFile for one that can't be read."""
+    suffix, as mokuro counts them; 0 for a `.zip` that holds fewer than PAGES_MIN, or anything else (a zip of subtitles,
+    of documents). Raises OSError / BadZipFile for one that can't be read."""
     import zipfile
     from app.connect import runner
     pages, other = set(), False
@@ -1148,7 +1148,7 @@ def _archive_pages(path):
                 pages.add(os.path.splitext(name)[0])
             else:
                 other = True
-    return 0 if other and not path.lower().endswith(".cbz") else len(pages)
+    return len(pages) if path.lower().endswith(".cbz") or not other and len(pages) >= PAGES_MIN else 0
 
 
 def _raw_volumes(entry):

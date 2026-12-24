@@ -23,7 +23,7 @@ ONE, TWO = os.path.join("D:", "m", "星の歌 第01巻"), os.path.join("D:", "m"
 @pytest.fixture
 def page(world, monkeypatch):  # noqa: F811
     monkeypatch.setattr(manga_pages, "offer", lambda *_a, **_k: manga_pages.READY)
-    main, got = threading.main_thread(), {"ready": True, "read": [], "asked": [], "said": [], "answer": {
+    main, got = threading.main_thread(), {"ready": manga_pages.READY, "read": [], "langs": [], "asked": [], "said": [], "answer": {
         "done": True, "pages": 180, "pages_failed": 0}, "release": threading.Event()}
     seed, win, writer, ny = world()
 
@@ -31,11 +31,12 @@ def page(world, monkeypatch):  # noqa: F811
         got["asked"].append(threading.current_thread() is not main)
         return got["ready"]
 
-    def read(registry, lang, volume, settings, title, install, cancel):
-        got["read"].append((threading.current_thread() is not main, volume, install))
+    def read(registry, lang, volume, settings, title, yes, cancel):
+        got["read"].append((threading.current_thread() is not main, volume, yes))
+        got["langs"].append(lang)
         got["release"].wait(10)
         return got["answer"]
-    ny.pages_ready, ny.read_pages = ready, read
+    ny.pages_pressed, ny.read_pages = ready, read
     monkeypatch.setattr(ny, "_say", got["said"].append)
     ny.manga_in([{"path": ONE, "pages": 180, "outside": False, "root": 7},
                  {"path": TWO, "pages": 20, "outside": False, "root": 7}])
@@ -73,7 +74,7 @@ def test_a_press_reads_that_volume_off_the_windows_thread_once_and_its_folder_is
     _button(ny).click()
     assert wait_until(lambda: got["read"], 5)
     _button(ny).click()
-    assert got["asked"] == [True] and got["read"] == [(True, volume, False)]
+    assert got["asked"] == [True] and got["read"] == [(True, volume, None)]
     got["release"].set()
     came = wait_until(lambda: looked, 5)
     win.looks = was                                 # (its own closing is not this test's)
@@ -82,11 +83,84 @@ def test_a_press_reads_that_volume_off_the_windows_thread_once_and_its_folder_is
     assert got["said"] == [strings.NEEDS_PAGES_DONE.format(title=entry.lines[0].label)]
 
 
+def test_a_volume_two_folders_list_has_its_press_and_the_folder_that_can_read_it_is_looked_at(page, monkeypatch):
+    """Why: *Add the folder above it* done, the old line won: still no press."""
+    got, win, ny = page
+    monkeypatch.setattr(sources, "SETTLE_S", -1)
+    got["release"].set()
+    looked = []
+    ny.manga_in([{"path": ONE, "pages": 180, "outside": True, "root": 3},
+                 {"path": ONE, "pages": 180, "outside": False, "root": 7}])
+    assert wait_until(lambda: len(entry_of(ny, service.MANGA_RAW).lines) == 1, 5)
+    with monkeypatch.context() as here:             # (its own closing is not this test's)
+        here.setattr(win, "looks", type("Looks", (), {"look_at": lambda self, *a, **k: looked.append(a)})())
+        _button(ny).click()
+        assert wait_until(lambda: looked, 5)
+    assert looked == [(7, ny.language)]
+
+
+def test_a_press_while_one_is_read_or_installed_asks_nothing(page, monkeypatch):
+    from app.qt import confirm
+    got, _win, ny = page
+    got["ready"] = manga_pages.BUSY
+    monkeypatch.setattr(confirm, "ask", lambda *a, **k: pytest.fail("asked"))
+    _button(ny).click()
+    assert wait_until(lambda: got["said"], 5)
+    assert got["said"] == [strings.NEEDS_PAGES_BUSY] and not got["read"]
+
+
+def test_the_press_keeps_its_library_when_another_is_shown_before_the_yes(page, monkeypatch):
+    """Why: a Japanese volume was read as Chinese."""
+    from app.qt import confirm
+    got, win, ny = page
+    got["ready"] = manga_pages.NO_READER
+    got["release"].set()
+    asks, was = [], ny.language
+    other = "zh" if was == "ja" else "ja"
+    monkeypatch.setattr(confirm, "ask", lambda *a, on_answer=None, **k: asks.append(on_answer))
+    _button(ny).click()
+    assert wait_until(lambda: asks, 5)
+    monkeypatch.setattr(win, "language", other)
+    ny._switched()
+    assert ny.language == other and ny.manga == (), "the library left keeps no volume here"
+    asks[0](True)
+    assert wait_until(lambda: got["read"], 5)
+    assert got["langs"] == [was]
+
+
+def test_a_card_of_the_library_left_still_on_screen_reads_nothing(page, monkeypatch):
+    """Why: until the next gather its button is there, and the press would read its volume as the library shown now."""
+    got, win, ny = page
+    got["release"].set()
+    entry = entry_of(ny, service.MANGA_RAW)
+    monkeypatch.setattr(win, "language", "zh" if ny.language == "ja" else "ja")
+    ny._switched()
+    ny._do_read_pages(entry, entry.lines[0])
+    assert not wait_until(lambda: got["asked"] or got["read"], 0.5)
+
+
+@pytest.mark.parametrize("yes", [True, False])
+def test_the_reading_models_missing_are_asked_about_before_anything_is_downloaded(page, monkeypatch, yes):
+    from app.qt import confirm
+    got, _win, ny = page
+    got["ready"] = manga_pages.NO_MODELS
+    got["release"].set()
+    asks = []
+    monkeypatch.setattr(confirm, "ask", lambda win, head, body, *a, on_answer=None, **k: asks.append((body, on_answer)))
+    _button(ny).click()
+    assert wait_until(lambda: asks, 5)
+    assert "1 GB" in asks[0][0] and not got["read"]
+    asks[0][1](yes)
+    if yes:
+        assert wait_until(lambda: got["read"], 5)
+    assert [r[2] for r in got["read"]] == ([manga_pages.NO_MODELS] if yes else [])
+
+
 @pytest.mark.parametrize("yes", [True, False])
 def test_the_page_reader_missing_is_asked_about_before_anything_is_downloaded(page, monkeypatch, yes):
     from app.qt import confirm
     got, _win, ny = page
-    got["ready"] = False
+    got["ready"] = manga_pages.NO_READER
     got["release"].set()
     asks = []
     monkeypatch.setattr(confirm, "ask", lambda win, head, body, *a, on_answer=None, **k: asks.append((body, on_answer)))
@@ -96,7 +170,7 @@ def test_the_page_reader_missing_is_asked_about_before_anything_is_downloaded(pa
     asks[0][1](yes)
     if yes:
         assert wait_until(lambda: got["read"], 5)
-    assert [r[2] for r in got["read"]] == ([True] if yes else [])
+    assert [r[2] for r in got["read"]] == ([manga_pages.NO_READER] if yes else [])
 
 
 @pytest.mark.parametrize("answer, words", [
@@ -132,14 +206,18 @@ def test_the_job_says_reading_its_pages_its_percent_and_its_cancel_stops_it(monk
             return Job()
     registry, stop = Registry(), threading.Event()
 
-    def read(lang, volume, settings, stop=None, on_progress=None):
+    def read(lang, volume, settings, stop=None, on_progress=None, on_install=None, yes=None):
+        assert yes == manga_pages.NO_READER
+        on_install(None)
+        on_install(30)
         on_progress(40)
         registry.cancel(None)
         assert stop()
         return {"stopped": True}
     monkeypatch.setattr(manga_pages, "read", read)
-    got = qneeds._default_read_pages(registry, "ja", ONE, {}, "星の歌", False, stop)
+    got = qneeds._default_read_pages(registry, "ja", ONE, {}, "星の歌", manga_pages.NO_READER, stop)
     assert got == {"stopped": True} and said[0] == ("read-pages", "Reading its pages · 星の歌", "cancel")
+    assert (strings.NEEDS_PAGES_JOB_INSTALL,) in said and (strings.NEEDS_PAGES_JOB_INSTALL, 30, 100) in said
     assert ("Reading its pages · 星の歌", 40, 100) in said and said[-1]["cancelled"] is True
 
 

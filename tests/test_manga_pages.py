@@ -111,6 +111,16 @@ def test_what_is_no_volume_is_never_called_one(lib):
     assert _raw(store) == {}
 
 
+def test_a_zip_is_a_volume_from_ten_page_images_and_a_cbz_from_one(lib):
+    """Why: a `.zip` with one picture in it is any download; a `.cbz` is a comic whatever it holds."""
+    store, _d, src = lib()
+    for n in (1, 9, 10):
+        _archive(os.path.join(src, f"zip{n}.zip"), [f"{p:03}.jpg" for p in range(1, n + 1)])
+    _archive(os.path.join(src, "one.cbz"), ["001.jpg"])
+    _look(store, "ja", store.add_source(src), first=True)
+    assert _raw(store) == {"zip10.zip": 10, "one.cbz": 1}
+
+
 def test_what_windows_and_a_mac_leave_beside_the_pages_is_nothing_else(lib):
     store, _d, src = lib()
     _page_folder(os.path.join(src, VOLUME), 12, extra=["Thumbs.db", "desktop.ini", ".DS_Store", "._001.jpg"])
@@ -184,6 +194,21 @@ def test_a_source_that_is_itself_the_volume_is_named_and_says_its_text_would_lan
     assert said["outside"] is True
 
 
+def test_a_volume_two_sources_list_is_the_one_that_can_be_read(lib):
+    """Why: the line says *Add the folder above it*; done, both sources list the volume, and it must get its press."""
+    store, _d, src = lib()
+    folder = _page_folder(os.path.join(src, VOLUME))
+    roots = [store.add_source(folder), store.add_source(src)]
+    for root in roots:
+        _look(store, "ja", root, first=True)
+    notes = sources.notes("ja", store)
+    both = [dict(v, root=r) for r in roots for v in notes[r]["raw"]]
+    assert [v["outside"] for v in both] == [True, False]
+    for listed in (both, both[::-1]):
+        (one,) = manga_pages.one_each(listed)
+        assert one["outside"] is False and one["root"] == roots[1]
+
+
 # --- Anki Miner reads one -------------------------------------------------------------------------------------------- #
 @pytest.fixture
 def fake(monkeypatch, tmp_path):
@@ -194,8 +219,12 @@ def fake(monkeypatch, tmp_path):
     monkeypatch.setenv("FAKE_ANKI_MINER_LOG", str(log))
     monkeypatch.setenv("ANKI_MINER_HOME", str(tmp_path / "am-home"))
     monkeypatch.setattr(anki_miner, "POLL_S", 0.05)
+    models = tmp_path / "am-home" / "uv" / "model_cache"
+    (models / "huggingface").mkdir(parents=True)             # (a volume was read here before)
 
     class Fake:
+        home = models
+
         def set(self, **values):
             values.setdefault("app", "3.13.0")
             values.setdefault("features", ["named-words-whitelisted", "ocr", "setup-speech-ocr"])
@@ -290,12 +319,43 @@ def test_a_stop_ends_it_and_the_press_is_there_again(lib, fake):
     assert _read(volume)["done"], "the stop's file is never the next run's"
 
 
-def test_a_failure_keeps_one_plain_line_why(lib, fake):
+# (Anki Miner 3.13's own words for a broken `.cbz`, 2026-12-24, its middle cut: mokuro's last 50 lines, coloured)
+BROKEN = """mokuro did not produce broken.mokuro.
+\x1b[36m│   │    └ \x1b[0m\x1b[36m\x1b[1m<function main at 0x0000015F777000E0>\x1b[0m
+  File "C:\\uv\\mokuro\\Lib\\site-packages\\mokuro\\__main__.py", line 7, in main
+    fire.Fire(run)
+    │    │    └ <function run at 0x0000015F777039C0>
+> File "C:\\uv\\mokuro\\Lib\\site-packages\\mokuro\\run.py", line 136, in run
+    volume.unzip(tmp_dir)
+    raise BadZipFile("File is not a zip file")
+          └ <class 'zipfile.BadZipFile'>
+\x1b[31m\x1b[1mzipfile.BadZipFile\x1b[0m:\x1b[1m File is not a zip file\x1b[0m
+\x1b[32m2026-12-24 07:32:41.497\x1b[0m | \x1b[1mINFO    \x1b[0m | \x1b[36mmokuro.run\x1b[0m:\x1b[36mrun\x1b[0m:\x1b[36m146\x1b[0m - \x1b[1mProcessed successfully: 0/1\x1b[0m"""
+
+
+def test_a_failure_keeps_the_real_reason_as_one_plain_line(lib, fake):
     _store, _d, src = lib()
     volume = _page_folder(os.path.join(src, VOLUME))
-    fake.set(ocr={"installed": True, "message": "mokuro failed: out of memory\nTraceback …\n  File x"})
+    fake.set(ocr={"installed": True, "message": BROKEN})
     got = _read(volume)
-    assert got == {"failed": "mokuro failed: out of memory"} and manga_pages.why("ja", volume) == got["failed"]
+    assert got == {"failed": "File is not a zip file"} and manga_pages.why("ja", volume) == got["failed"]
+
+
+@pytest.mark.parametrize("words, line", [
+    ("mokuro did not produce x.mokuro.\nTraceback (most recent call last):\n  File x\ntorch.OutOfMemoryError: CUDA out of "
+     "memory. Tried to allocate 2 GiB", "CUDA out of memory. Tried to allocate 2 GiB"),
+    ("mokuro did not produce x.mokuro.\n2026-12-24 07:32:41.497 | ERROR    | mokuro.run:run:75 - Invalid path: D:\\m\\x\n"
+     "2026-12-24 07:32:41.497 | INFO     | mokuro.run:run:80 - done", "Invalid path: D:\\m\\x"),
+    ("mokuro did not produce x.mokuro.\nTraceback (most recent call last):\nMemoryError", "MemoryError"),
+    ("mokuro did not produce x.mokuro.\nTraceback (most recent call last):\nKeyError: 'img'", "KeyError: 'img'"),
+    ("mokuro did not produce x.mokuro (exit code 1).\nmodel.safetensors: 100%|███| 444M/444M",
+     "mokuro did not produce x.mokuro (exit code 1)."),
+    ("mokuro did not produce x.mokuro (exit code 9).\n2026-12-24 07:32:41.497 | INFO     | mokuro.run:run:80 - Scanning",
+     "mokuro did not produce x.mokuro (exit code 9)."),
+    ("mokuro timed out after 6 hours on x", "mokuro timed out after 6 hours on x"),
+    ("", "Anki Miner couldn't read it")])
+def test_the_reason_is_found_in_what_anki_miner_says(words, line):
+    assert manga_pages._plain(words) == line
 
 
 def test_a_run_no_one_holds_any_more_was_interrupted(lib, fake):
@@ -320,6 +380,36 @@ def test_a_mokuro_come_between_the_look_and_the_press_is_never_read_over(lib, fa
     assert _read(os.path.join(src, "gone")) == {"gone": True}
 
 
+@pytest.mark.parametrize("kind", ["folder", "cbz"])
+def test_a_mokuro_come_while_the_pages_are_read_is_never_replaced(lib, fake, kind):
+    """Why: Anki Miner writes over whatever is there when it is done; the learner's own text would be gone."""
+    _store, _d, src = lib()
+    volume = _page_folder(os.path.join(src, VOLUME)) if kind == "folder" else \
+        _archive(os.path.join(src, "two.cbz"), ["1.jpg"])
+    out = manga_pages.output(volume)
+    fake.set(ocr={"installed": True, "hold": 4.0,
+                  "volumes": {os.path.basename(volume): {"text": {}, "pages": 12, "pages_failed": 0}}})
+
+    def theirs(_pct):
+        if not os.path.exists(out):
+            with open(out, "w", encoding="utf-8") as f:
+                f.write("theirs")
+    assert _read(volume, on_progress=theirs) == {"has_text": True}
+    assert len(fake.calls("ocr")) == 1
+    with open(out, encoding="utf-8") as f:
+        assert f.read() == "theirs"
+    assert manga_pages.why("ja", volume) is None
+    assert manga_pages.offered("ja", [{"path": volume}], {}, path=FAKE) is None, "it has its text: no line, no press"
+
+
+def test_the_mokuro_anki_miner_writes_itself_is_never_taken_for_the_learners(lib, fake):
+    """Why: it is there a moment before Anki Miner has ended."""
+    _store, _d, src = lib()
+    volume = _page_folder(os.path.join(src, VOLUME))
+    fake.set(ocr={"installed": True, "linger": 1.5, "volumes": {VOLUME: {"text": {}, "pages": 12, "pages_failed": 1}}})
+    assert _read(volume) == {"done": True, "pages": 12, "pages_failed": 1}
+
+
 def test_no_anki_miner_or_one_without_ocr_never_starts(lib, fake, monkeypatch):
     _store, _d, src = lib()
     volume = _page_folder(os.path.join(src, VOLUME))
@@ -336,7 +426,84 @@ def test_the_page_reader_missing_is_said_never_installed_by_itself(lib, fake):
     volume = _page_folder(os.path.join(src, VOLUME))
     fake.set(ocr={"installed": False})
     assert manga_pages.ready("ja", {}, path=FAKE) is False
+    assert manga_pages.pressed("ja", {}, path=FAKE) == manga_pages.NO_READER
     assert _read(volume) == {"no_reader": True} and not fake.calls("setup")
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_first_reads_models_are_never_downloaded_without_a_yes(lib, fake, language, monkeypatch):
+    """Why: its page reader installed but never used, Anki Miner's first read downloads about 1 GB by itself."""
+    monkeypatch.delenv("HF_HOME", raising=False)
+    _store, _d, src = lib(language)
+    volume = _page_folder(os.path.join(src, VOLUME))
+    fake.set(ocr={"installed": True, "volumes": {VOLUME: {"text": {}, "pages": 12, "pages_failed": 0}}})
+    assert manga_pages.pressed(language, {}, path=FAKE) == manga_pages.READY
+    (fake.home / "huggingface").rmdir()
+    fake.home.rmdir()
+    assert manga_pages.pressed(language, {}, path=FAKE) == manga_pages.NO_MODELS
+    assert _read(volume, language) == {"no_models": True} and not fake.calls("ocr")
+    assert _read(volume, language, yes=manga_pages.NO_MODELS)["done"]
+
+
+def test_a_chinese_volume_read_first_leaves_the_japanese_model_to_ask_about(fake, monkeypatch):
+    """Why: Chinese pages use only mokuro's text finder, which makes the folder; the Japanese model is still to come."""
+    monkeypatch.delenv("HF_HOME", raising=False)
+    fake.set(ocr={"installed": True})
+    (fake.home / "huggingface").rmdir()
+    assert manga_pages.pressed("zh", {}, path=FAKE) == manga_pages.READY
+    assert manga_pages.pressed("ja", {}, path=FAKE) == manga_pages.NO_MODELS
+
+
+def test_a_press_during_the_install_is_told_one_is_being_read_and_starts_nothing(lib, fake):
+    """Why: it asked for the 3 GB again, then said it didn't install."""
+    _store, _d, src = lib()
+    one, two = _page_folder(os.path.join(src, "one")), _page_folder(os.path.join(src, "two"))
+    fake.set(ocr={"installed": False}, ocr_setup="hang")
+    said, first, stop = [], [], threading.Event()
+    t = threading.Thread(target=lambda: first.append(_read(
+        one, yes=manga_pages.NO_READER, on_install=said.append, stop=stop.is_set)))
+    t.start()
+    try:
+        deadline = time.monotonic() + 10
+        while 25 not in said and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert 25 in said
+        assert manga_pages.pressed("ja", {}, path=FAKE) == manga_pages.BUSY
+        assert _read(two, yes=manga_pages.NO_READER) == {"busy": True}
+    finally:
+        stop.set()
+        t.join(20)
+    assert first == [{"stopped": True}] and len(fake.calls("setup")) == 1 and not fake.calls("ocr")
+
+
+def test_the_yes_installs_the_page_reader_then_reads(lib, fake):
+    _store, _d, src = lib()
+    volume = _page_folder(os.path.join(src, VOLUME))
+    fake.set(ocr={"installed": False, "volumes": {VOLUME: {"text": {}, "pages": 12, "pages_failed": 0}}})
+    assert _read(volume, yes=manga_pages.NO_READER)["done"]
+    fake.set(ocr={"installed": False}, ocr_setup="failed")
+    os.remove(volume + ".mokuro")
+    os.remove(fake.home.parent.parent / "fake-ocr.json")
+    assert _read(volume, yes=manga_pages.NO_READER) == {"not_installed": "the download failed"}
+
+
+@pytest.mark.parametrize("during", ["install", "read"])
+def test_waiting_that_fails_ends_anki_miner_before_another_can_start(lib, fake, during, monkeypatch):
+    """Why: left running, it would write beside the volume while the next one is read."""
+    _store, _d, src = lib()
+    volume = _page_folder(os.path.join(src, VOLUME))
+    fake.set(ocr={"installed": during == "read", "volumes": {}, "hold": 20.0}, ocr_setup="hang")
+    procs, real = [], anki_miner.start
+    monkeypatch.setattr(anki_miner, "start", lambda *a, **k: procs.append(real(*a, **k)) or procs[-1])
+
+    def broken(pct):
+        if pct is not None:
+            raise RuntimeError("the window is gone")
+    got = _read(volume, on_progress=broken, on_install=broken,
+                yes=manga_pages.NO_READER if during == "install" else None)
+    assert "the window is gone" in (got.get("failed") or got.get("not_installed"))
+    assert len(procs) == 1 and procs[0].poll() is not None, "ended"
+    assert manga_pages.pressed("ja", {}, path=FAKE) != manga_pages.BUSY
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
@@ -360,6 +527,15 @@ def test_an_install_can_be_stopped_and_says_its_percent(lib, fake):
     assert manga_pages.install("ja", {}, path=FAKE, stop=lambda: bool(said),
                                on_progress=said.append) == manga_pages.STOPPED
     assert said[0] == 25
+
+
+def test_an_install_says_no_percent_while_there_is_no_count(lib, fake):
+    """Why: its first small file is whole (100 %) all through the big download after it, which gives no count."""
+    fake.set(ocr={"installed": False}, ocr_setup="no-count")
+    said = []
+    assert manga_pages.install("ja", {}, path=FAKE, stop=lambda: len(said) > 3,
+                               on_progress=said.append) == manga_pages.STOPPED
+    assert set(said) == {None}
 
 
 # --- the card and the row -------------------------------------------------------------------------------------------- #

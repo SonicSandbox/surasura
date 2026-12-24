@@ -4,23 +4,26 @@ it), *Needs you* lists it with *No text yet* and **Read its pages**, and that pr
 Anki Miner 3.13's `ocr` (Z-15, its `features` name it) write `<volume>.mokuro` beside it, which the next look takes in
 as a book (M1).
 
-- **One volume at a time** (`read`): a second press meanwhile starts nothing and says so (`{"busy": True}`). A volume
-  whose `.mokuro` came since the look is never read (`ocr` would read it over and replace the learner's file).
+- **One volume at a time** (`read`, the page reader's install before it included): a second press meanwhile asks and
+  starts nothing and says so (`pressed`: BUSY). A `.mokuro` of the learner's own is never replaced (`ocr` would write
+  over it): looked for before the start and all the while Anki Miner reads (`_theirs`), which one come ends.
 - **The job** is Anki Miner's: `{schema, run_dir, profile, language, episodes: [{run_id, volume}]}`, the library's own
   language in it; its run folder is new for each run (an earlier stop's `cancel` is never this one's) and goes after.
   Anki Miner writes the `.mokuro` and its page cache `_ocr/` beside the volume; no page is changed. Never Anki.
 - **Its page reader** (`ready`, `install`): Anki Miner's own `setup --ocr` (Z-22), only after the learner's yes in the
   window. Surasura downloads nothing. Judged by its `ocr` item alone: `--ocr` installs the video reader too, whose
-  failure is no matter here.
+  failure is no matter here. The models it reads with (about 1 GB) come with its first read, so that one needs a yes
+  too (`models_here`).
 - **The record** (`state_path`, local data beside Connect's ledger): each volume's last run — RUNNING, DONE with
   `pages_failed`, FAILED or STOPPED with one plain line why. A RUNNING one this process isn't running was interrupted.
   `tidy` (the looks' worker) names the library part a read volume's unread pages are said on (`note`): its first part's
   alone, so a title's row counts them once.
 
-Standard library only; no Qt, no Tk. `read`, `install`, `ready` and `offer` block: run them on a worker."""
+Standard library only; no Qt, no Tk. `pressed`, `read`, `install`, `ready` and `offer` block: run them on a worker."""
 import json
 import logging
 import os
+import re
 import shutil
 import threading
 import time
@@ -30,7 +33,9 @@ log = logging.getLogger("surasura.manga_pages")
 FEATURE = "ocr"                     # Anki Miner's `version` names it from 3.13
 JOB_KIND = "read-pages"             # the job registry's kind (`services.jobs.RESOURCES`)
 READY, NO_MINER, OLD_MINER = "ready", "no-miner", "old-miner"        # `offer`
+BUSY, NO_READER, NO_MODELS = "busy", "no-reader", "no-models"        # `pressed`; the last two: what a yes is asked for
 RUNNING, DONE, FAILED, STOPPED = "running", "done", "failed", "stopped"
+HAS_TEXT = "has-text"               # a `.mokuro` came while it was read
 STATE_VERSION = 1
 READ_TIMEOUT = 12 * 60 * 60.0       # one volume (a slow computer with no graphics card)
 SETUP_TIMEOUT = 6 * 60 * 60.0       # 3 GB, 7 GB with an NVIDIA card
@@ -39,7 +44,7 @@ INTERRUPTED = "Surasura closed before it was done"
 STOPPED_WHY = "Stopped before it was done"
 LONG = 160                          # characters of Anki Miner's own words said at most
 
-_read_lock = threading.Lock()       # one volume at a time in a process
+_read_lock = threading.Lock()       # one volume at a time in a process, its install included
 _state_lock = threading.Lock()
 _reading = set()                    # the keys being read by this process
 _MINERS = {}                        # Anki Miner's program -> {"stamp", "miner": (path, profile) or None}
@@ -108,12 +113,24 @@ def offered(language, volumes, settings, path=None):
     path: the line why}}, or None (none)."""
     data = _load(language)
     left = [v for v in volumes or () if not (
-        (data["volumes"].get(_key(v["path"])) or {}).get("status") == DONE and os.path.exists(output(v["path"])))]
+        (data["volumes"].get(_key(v["path"])) or {}).get("status") in (DONE, HAS_TEXT) and
+        os.path.exists(output(v["path"])))]
     if not left:
         return None
     whys = {v["path"]: why(language, v["path"], data) for v in left}
     return {"volumes": tuple(left), "offer": offer(language, settings, path),
             "why": {k: w for k, w in whys.items() if w}}
+
+
+def one_each(volumes):
+    """The looks' `volumes`, each once: two sources can list one (a source that is the volume itself, and the folder
+    above it added since). The one that can be read (not `outside`) is kept, with its own source."""
+    out = {}
+    for v in volumes or ():
+        key = _key(v["path"])
+        if key not in out or out[key].get("outside") and not v.get("outside"):
+            out[key] = v
+    return tuple(out.values())
 
 
 def output(volume):
@@ -255,37 +272,83 @@ def ready(language, settings, path=None):
     return any(i.get("name") == "ocr" and i.get("ok") for i in answer.get("items") or () if isinstance(i, dict))
 
 
+def models_here(language):
+    """Are the models Anki Miner reads pages with here? Its first read downloads them into its home (`uv/model_cache`),
+    asking no one. A Chinese read needs only the text finder there, so a Japanese one still lacks its own model
+    (`huggingface`; the learner's own HF_HOME holds it elsewhere)."""
+    from app.connect import anki_miner
+    folder = os.path.join(anki_miner.home(), "uv", "model_cache")
+    return os.path.isdir(folder) and (language != "ja" or bool(os.environ.get("HF_HOME")) or
+                                      os.path.isdir(os.path.join(folder, "huggingface")))
+
+
+def pressed(language, settings, path=None):
+    """(A worker; the learner's press.) What it meets -> READY; BUSY (a volume is read, or the page reader installed for
+    one); NO_READER / NO_MODELS (a download first: the window asks, and `read` gets the yes); None: Anki Miner can't be
+    asked now."""
+    if _read_lock.locked():
+        return BUSY
+    here = ready(language, settings, path)
+    if here is None:
+        return None
+    return NO_READER if not here else READY if models_here(language) else NO_MODELS
+
+
 def _run(exe, args, out, stop, cancel, poll, timeout, bind):
     """One of Anki Miner's long calls, started (`anki_miner.start`) and waited for -> its verdict. `stop()`: `cancel()`
-    asks it to end; not ended STOP_S later, it is ended. Raises AnkiMinerError."""
+    asks it to end; not ended STOP_S later, it is ended — as it is, before this raises, when the waiting itself fails.
+    Raises AnkiMinerError."""
     from app.connect import anki_miner
     proc = anki_miner.start(exe, args, out, bind=bind)
     began, asked = time.monotonic(), None
-    while True:
-        verdict = anki_miner.ended(proc, out)
-        if verdict is not None:
-            return verdict
-        now = time.monotonic()
-        if asked is None and (stop() or now - began > timeout):
-            asked = now
-        if asked is not None:
-            cancel()
-            if now - asked > STOP_S:
-                anki_miner._stop(proc)
-        poll()
-        time.sleep(anki_miner.POLL_S)
+    try:
+        while True:
+            verdict = anki_miner.ended(proc, out)
+            if verdict is not None:
+                return verdict
+            now = time.monotonic()
+            if asked is None and (stop() or now - began > timeout):
+                asked = now
+            if asked is not None:
+                cancel()
+                if now - asked > STOP_S:
+                    anki_miner._stop(proc)
+            poll()
+            time.sleep(anki_miner.POLL_S)
+    finally:
+        if proc.poll() is None:
+            anki_miner._stop(proc)
+
+
+_COLOURS = re.compile(r"\x1b\[[0-9;]*m")
+_NO_FILE = "mokuro did not produce "            # Anki Miner's head over mokuro's last lines: the reason is among them
+_RAISED = re.compile(r"(?:[A-Za-z_]\w*\.)*([A-Za-z_]\w*)(?:: (\S.*)|(?<=Error)|(?<=Exception))$")  # a traceback's last line
+_FRAME = re.compile(r"(?:> |  )File ")
+_LOGGED = re.compile(r"\| (?:ERROR|CRITICAL) *\| .*? - (\S.*)$")
 
 
 def _plain(words, else_="Anki Miner couldn't read it"):
-    """Anki Miner's own words as one plain line (its first, cut)."""
-    first = next((ln.strip() for ln in str(words or "").splitlines() if ln.strip()), "") or else_
-    return first if len(first) <= LONG else first[:LONG - 1].rstrip() + "…"
+    """Anki Miner's own words as one plain line, cut: its first — but the reason below a *mokuro did not produce …*: the
+    error its last traceback ends in, else the last one logged."""
+    lines = [ln.rstrip() for ln in _COLOURS.sub("", str(words or "")).splitlines() if ln.strip()]
+    said = lines[0].strip() if lines else else_
+    if said.startswith(_NO_FILE):
+        below = max((n for n, ln in enumerate(lines) if ln.startswith("Traceback") or _FRAME.match(ln)), default=len(lines))
+        raised = next(filter(None, map(_RAISED.match, lines[below + 1:])), None)       # (what ends a traceback)
+        logged = [m for m in map(_LOGGED.search, lines[1:]) if m]
+        if raised:
+            name, why = raised.groups()
+            said = why if why and " " in why else f"{name}: {why}" if why else name
+        elif logged:
+            said = logged[-1][1]
+    return said if len(said) <= LONG else said[:LONG - 1].rstrip() + "…"
 
 
 def install(language, settings, stop=None, on_progress=None, path=None):
-    """(A worker; only after the learner's yes.) Anki Miner's own `setup --ocr`, its progress in *Finish its setup*'s
-    folder (a Connect told BUSY meanwhile says Anki Miner is finishing its setup). `on_progress(percent)` while a part
-    downloads. -> None once installed; STOPPED; else the reason in plain words."""
+    """(`read`'s first step, only after the learner's yes.) Anki Miner's own `setup --ocr`, its progress in *Finish its
+    setup*'s folder (a Connect told BUSY meanwhile says Anki Miner is finishing its setup). `on_progress(percent)`: None
+    while there is no count (a small file is whole all through the big download after it, which gives none). -> None
+    once installed; STOPPED; else the reason in plain words."""
     from app.connect import anki_miner
     stop, on_progress = stop or (lambda: False), on_progress or (lambda _pct: None)
     miner, _said = _miner(settings, path)
@@ -303,10 +366,11 @@ def install(language, settings, stop=None, on_progress=None, path=None):
         try:
             with open(progress, "rb") as f:
                 said = json.loads(f.read().decode("utf-8"))
-            if said["item"] in ("ocr", "video_ocr") and said["total"] > 0:
-                on_progress(min(99, int(100 * said["done"] / said["total"])))
+            pct = int(100 * said["done"] / said["total"]) \
+                if said["item"] in ("ocr", "video_ocr") and 0 <= said["done"] < said["total"] else None
         except (OSError, ValueError, TypeError, KeyError):
-            pass
+            return
+        on_progress(pct)
     args = ["setup", "--language", language, "--progress", progress, "--ocr"] + \
         (["--profile", miner[1]] if miner[1] else [])
     try:
@@ -316,7 +380,8 @@ def install(language, settings, stop=None, on_progress=None, path=None):
         verdict = _run(miner[0], args, out, stop, cancel, poll, SETUP_TIMEOUT, bind=False)
     except anki_miner.AnkiMinerError as e:
         return STOPPED if stop() else _plain(e.message)
-    except OSError as e:
+    except Exception as e:                                  # (Anki Miner is ended by now: `_run`)
+        log.warning("Anki Miner's page reader couldn't be installed", exc_info=True)
         return _plain(e)
     finally:
         _gone(out)
@@ -336,32 +401,59 @@ def _gone(path):
         pass
 
 
-def read(language, volume, settings, stop=None, on_progress=None, path=None):
+def read(language, volume, settings, stop=None, on_progress=None, path=None, yes=None, on_install=None):
     """(A worker; the learner's press.) One volume read by Anki Miner -> {"done": True, "pages", "pages_failed"};
-    {"stopped": True}; {"failed": the plain line why}; and nothing started: {"busy": True} (one is read now),
-    {"has_text": True} (a `.mokuro` is there: the next look takes it), {"gone": True}, {"no_miner": NO_MINER /
-    OLD_MINER}, {"no_reader": True} (its page reader isn't installed: the window asks, `install`)."""
+    {"stopped": True}; {"failed": the plain line why}; {"has_text": True} (a `.mokuro` is there, or came meanwhile: the
+    next look takes it); and nothing read: {"busy": True} (one is read now), {"gone": True}, {"no_miner": NO_MINER /
+    OLD_MINER}, {"no_reader": True} / {"no_models": True} (a download no one said yes to), {"not_installed": why}.
+    `yes`: what the learner said yes to downloading, `pressed`'s NO_READER (its page reader installed first,
+    `on_install(percent or None)`, and then its models) or NO_MODELS."""
     if not _read_lock.acquire(blocking=False):
         return {"busy": True}
     key = _key(volume)
     _reading.add(key)
     try:
         return _read(language, os.path.abspath(volume), settings, stop or (lambda: False),
-                     on_progress or (lambda _pct: None), path)
+                     on_progress or (lambda _pct: None), path, yes, on_install or (lambda _pct: None))
     finally:
         _reading.discard(key)
         _read_lock.release()
 
 
-def _read(language, volume, settings, stop, on_progress, path):
+def _nothing_to_read(volume):
+    return {"gone": True} if not os.path.exists(volume) else {"has_text": True} if os.path.exists(output(volume)) else None
+
+
+def _theirs(volume, run_dir, run_id):
+    """Is a `.mokuro` there that Anki Miner didn't write? It writes its own once every page is read, just after its
+    progress says 100 %: one there earlier is the learner's (asked twice: that progress can come a moment late)."""
+    from app.connect import anki_miner
+
+    def early():
+        said = anki_miner.read_progress(run_dir, run_id)
+        return os.path.exists(output(volume)) and not (said and 0 < said["total"] <= said["done"])
+    if not early():
+        return False
+    time.sleep(0.3)
+    return early()
+
+
+def _read(language, volume, settings, stop, on_progress, path, yes, on_install):
     from app.connect import anki_miner
     miner, said = _miner(settings, path)
     if miner is None:
         return {"no_miner": said}
-    if not os.path.exists(volume):
-        return {"gone": True}
-    if os.path.exists(output(volume)):
-        return {"has_text": True}
+    nothing = _nothing_to_read(volume)
+    if nothing is None and yes == NO_READER:
+        on_install(None)
+        why = install(language, settings, stop, on_install, path)
+        if why is not None:
+            return {"stopped": True} if why == STOPPED else {"not_installed": why}
+        nothing = _nothing_to_read(volume)                  # (gigabytes later)
+    if nothing is not None:
+        return nothing
+    if yes is None and not models_here(language):
+        return {"no_models": True} if ready(language, settings, path) else {"no_reader": True}
     run_dir = os.path.join(os.path.dirname(state_path(language)), f"manga-pages-run-{language}")
     run_id = "volume"
     shutil.rmtree(run_dir, ignore_errors=True)              # an earlier run's `cancel` and `progress.json`
@@ -372,6 +464,12 @@ def _read(language, volume, settings, stop, on_progress, path):
     if miner[1]:
         job["profile"] = miner[1]
     job_path = os.path.join(run_dir, "ocr.json")
+    came = []                                               # the learner's own `.mokuro`, come while it was read
+
+    def over():
+        if not came and _theirs(volume, run_dir, run_id):
+            came.append(True)
+        return bool(came) or stop()
 
     def poll():
         progress = anki_miner.read_progress(run_dir, run_id)
@@ -387,12 +485,14 @@ def _read(language, volume, settings, stop, on_progress, path):
         with open(job_path, "w", encoding="utf-8") as f:
             json.dump(job, f, ensure_ascii=False)
         _write(language, volume, status=RUNNING)
-        verdict = _run(miner[0], ["ocr", job_path], os.path.join(run_dir, "verdict.json"), stop,
+        verdict = _run(miner[0], ["ocr", job_path], os.path.join(run_dir, "verdict.json"), over,
                        lambda: anki_miner.cancel(run_dir, run_id), poll, READ_TIMEOUT, bind=True)
         run = next((r for r in verdict.get("runs") or () if isinstance(r, dict) and r.get("run_id") == run_id), None)
         code = (run or verdict).get("error")
         if run is not None and run.get("ok"):
             return _done(language, volume, run_dir, run_id, run) or failed("Anki Miner's answer couldn't be read")
+        if came:
+            return _has_text(language, volume)
         if code == "CANCELLED" or stop():
             return _stopped(language, volume)
         if code == "SETUP_ERROR":
@@ -400,8 +500,8 @@ def _read(language, volume, settings, stop, on_progress, path):
             return {"no_reader": True}
         return failed((run or verdict).get("message"))
     except anki_miner.AnkiMinerError as e:
-        return _stopped(language, volume) if stop() else failed(e.message)
-    except OSError as e:
+        return _has_text(language, volume) if came else _stopped(language, volume) if stop() else failed(e.message)
+    except Exception as e:                                  # (Anki Miner is ended by now: `_run`)
         return failed(str(e))
     finally:
         shutil.rmtree(run_dir, ignore_errors=True)
@@ -410,6 +510,11 @@ def _read(language, volume, settings, stop, on_progress, path):
 def _stopped(language, volume):
     _write(language, volume, status=STOPPED, why=STOPPED_WHY)
     return {"stopped": True}
+
+
+def _has_text(language, volume):
+    _write(language, volume, status=HAS_TEXT)
+    return {"has_text": True}
 
 
 def _done(language, volume, run_dir, run_id, run):

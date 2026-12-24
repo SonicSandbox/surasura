@@ -793,17 +793,17 @@ def _default_make(opener, registry, language, item_ids, settings, title, install
                        message=None if ok else strings.NEEDS_SUBS_FAILED)
 
 
-def _pages_ready(language, settings):
-    """(A worker.) 06: is Anki Miner's page reader installed -> True / False; None: it can't be asked now."""
+def _pages_pressed(language, settings):
+    """(A worker.) 06: what a press on *Read its pages* meets (`manga_pages.pressed`)."""
     from app import manga_pages
     from app.services.settings import thaw
-    return manga_pages.ready(language, thaw(settings))
+    return manga_pages.pressed(language, thaw(settings))
 
 
-def _default_read_pages(registry, language, volume, settings, title, install, cancel):
+def _default_read_pages(registry, language, volume, settings, title, yes, cancel):
     """(A worker.) 06: one volume's pages read (`manga_pages.read`) as ONE `read-pages` job in `registry` — *Reading
-    its pages*, its percent, its Cancel (quitting cancels it) — `install` first Anki Miner's page reader. -> `read`'s
-    answer, or {"not_installed": why}."""
+    its pages*, its percent, its Cancel (quitting cancels it) — with the download the learner said `yes` to (`read`'s)
+    first. -> `read`'s answer."""
     from app import manga_pages
     from app.services.settings import thaw
     settings, job, got = thaw(settings), None, {}
@@ -812,22 +812,14 @@ def _default_read_pages(registry, language, volume, settings, title, install, ca
         job = registry.record(manga_pages.JOB_KIND, label, cancel=lambda _job: cancel.set(), on_quit="cancel")
 
     def step(words):
-        return lambda pct: job.progress(words, pct, 100) if job is not None else None
-    try:
-        if install:
+        def said(pct):
             if job is not None:
-                job.progress(strings.NEEDS_PAGES_JOB_INSTALL)
-            why = manga_pages.install(language, settings, stop=cancel.is_set,
-                                      on_progress=step(strings.NEEDS_PAGES_JOB_INSTALL))
-            if why == manga_pages.STOPPED:
-                got = {"stopped": True}
-                return got
-            if why:
-                got = {"not_installed": why}
-                return got
-        if job is not None:
-            job.progress(label)
-        got = manga_pages.read(language, volume, settings, stop=cancel.is_set, on_progress=step(label))
+                job.progress(words, *(() if pct is None else (pct, 100)))
+        return said
+    try:
+        step(label)(None)
+        got = manga_pages.read(language, volume, settings, stop=cancel.is_set, on_progress=step(label), yes=yes,
+                               on_install=step(strings.NEEDS_PAGES_JOB_INSTALL))
         return got
     finally:
         if job is not None:
@@ -1119,7 +1111,7 @@ class NeedsYou(QObject):
         # Michi-NS: *Make them from the audio*'s two steps, each on a worker (tests replace them)
         self.subs_ready = _subs_ready
         self.make_subs = lambda *args: _default_make(opener, *args)
-        self.pages_ready, self.read_pages = _pages_ready, _default_read_pages       # 06 (tests replace them)
+        self.pages_pressed, self.read_pages = _pages_pressed, _default_read_pages   # 06 (tests replace them)
         self.open_extract = None                 # a5-2: + Add's EPUB door for a book from disk (tests replace it)
         self.find_offline = service.find_offline
         self.read_settings = win.services.settings.get
@@ -1238,6 +1230,7 @@ class NeedsYou(QObject):
         self.language = getattr(self.win, "language", None) or self.language
         self.backlog = None                      # ONB-4: the left language's count; the bar's next tick says this one's
         self.ai_waiting = None                   # VOICE-SETUP: the same (Card sound counts this library's again)
+        self.manga = ()                          # 06: the same (this library's looks name its volumes)
 
     def view_in(self, view):
         old, self.view = self.view, view
@@ -1334,8 +1327,10 @@ class NeedsYou(QObject):
         self.refresh()
 
     def manga_in(self, volumes, language=None):
-        """06: the manga volumes with no text, as the looks' last summary says — gathered again only when they moved (S19)."""
-        volumes = tuple(volumes or ()) if (language or self.language) == self.language else ()
+        """06: the manga volumes with no text, as the looks' last summary says, each once (`manga_pages.one_each`) —
+        gathered again only when they moved (S19)."""
+        from app import manga_pages
+        volumes = manga_pages.one_each(volumes) if (language or self.language) == self.language else ()
         if volumes != self.manga:
             self.manga = volumes
             self.refresh()
@@ -2702,35 +2697,40 @@ class NeedsYou(QObject):
 
     # 06 (manga): a volume that is only its page images
     def _do_read_pages(self, entry, line):
-        """*Read its pages* on a volume's line: Anki Miner asked on a worker whether its page reader is there
-        (`_pages_ready`); missing, asked once in the window (nothing downloaded before the yes); then `_read_pages`."""
+        """*Read its pages* on a volume's line: asked on a worker what it meets (`_pages_pressed`). Anki Miner's page
+        reader or its reading models missing: asked once in the window (nothing downloaded before the yes); then
+        `_read_pages`. The library is the press's to the end, whatever is shown meanwhile."""
+        from app import manga_pages
         from app.qt import confirm
         volume = ((entry.data or {}).get("paths") or {}).get(line.key) if line is not None else None
-        if not volume:
+        held = next((v for v in self.manga if v["path"] == volume), None)
+        if held is None:                             # a card of the library left, on screen until the next gather
             return
-        lang, read_settings = self.language, self.read_settings
+        lang, read_settings, root = self.language, self.read_settings, held.get("root")
+        asks = {manga_pages.NO_READER: (strings.NEEDS_PAGES_ASK, strings.NEEDS_PAGES_BODY, strings.NEEDS_PAGES_YES,
+                                        strings.NEEDS_PAGES_YES_TIP),
+                manga_pages.NO_MODELS: (strings.NEEDS_PAGES_MODELS_ASK, strings.NEEDS_PAGES_MODELS_BODY,
+                                        strings.NEEDS_PAGES_MODELS_YES, strings.NEEDS_PAGES_MODELS_YES_TIP)}
 
-        def ready(answer):
-            if answer:
-                self._read_pages(entry, line, volume, install=False)
-            elif answer is False:
+        def met(answer):
+            if answer == manga_pages.READY:
+                self._read_pages(entry, line, volume, lang, root)
+            elif answer in asks:
                 self.confirming = confirm.ask(
-                    self.win, strings.NEEDS_PAGES_ASK, strings.NEEDS_PAGES_BODY, strings.NEEDS_PAGES_YES,
-                    strings.NEEDS_PAGES_YES_TIP, no=strings.NEEDS_PAGES_NO, no_tip=strings.NEEDS_PAGES_NO_TIP,
-                    on_answer=lambda yes: yes and self._read_pages(entry, line, volume, install=True))
+                    self.win, *asks[answer], no=strings.NEEDS_PAGES_NO, no_tip=strings.NEEDS_PAGES_NO_TIP,
+                    on_answer=lambda yes: yes and self._read_pages(entry, line, volume, lang, root, yes=answer))
             else:
-                self._say(strings.NEEDS_PAGES_NO_READER)
-        self._press("read_pages", entry, lambda: self.pages_ready(lang, read_settings() or {}), line=line, then=ready,
+                self._say(strings.NEEDS_PAGES_BUSY if answer == manga_pages.BUSY else strings.NEEDS_PAGES_NO_READER)
+        self._press("read_pages", entry, lambda: self.pages_pressed(lang, read_settings() or {}), line=line, then=met,
                     goes=False)
 
-    def _read_pages(self, entry, line, volume, install):
-        """The volume read on a worker as ONE job in the bottom bar (its Cancel stops it) — the page reader first after
-        the yes (`install`). Done: its source folder looked at once its `.mokuro` has settled (`sources.SETTLE_S`: a
+    def _read_pages(self, entry, line, volume, lang, root, yes=None):
+        """The volume (of the library `lang`, its source `root`) read on a worker as ONE job in the bottom bar (its
+        Cancel stops it), with the download said `yes` to first. Done: its source folder looked at once its `.mokuro` has settled (`sources.SETTLE_S`: a
         file just written waits), so it comes in with nothing pressed; the bar says how it ended."""
         registry = getattr(getattr(self.win, "services", None), "registry", None)
-        lang, read_settings, cancel = self.language, self.read_settings, threading.Event()
+        read_settings, cancel = self.read_settings, threading.Event()
         title, run = line.label or "", self.read_pages
-        root = next((v.get("root") for v in self.manga if v["path"] == volume), None)
 
         def done(got):
             from app.services import view_rows
@@ -2751,7 +2751,7 @@ class NeedsYou(QObject):
             if got.get("done") or got.get("has_text") or got.get("gone"):
                 self._look_soon(root, lang)
             self.refresh()
-        self._press("read_pages", entry, lambda: run(registry, lang, volume, read_settings() or {}, title, install, cancel),
+        self._press("read_pages", entry, lambda: run(registry, lang, volume, read_settings() or {}, title, yes, cancel),
                     line=line, then=done, goes=False)
 
     def _look_soon(self, root, language):

@@ -1,7 +1,7 @@
 # The stress check's public part, when it is asked for: the `stress` label on a pull request runs
 # `run_tests.py --stress-changed <base> --part I/20` for each I, one of the 20 repeats a job, each with the load the check
 # puts beside it. Never on a push. To run it again (a new head): take the label off and put it on.
-# At most four jobs at once: a Free account runs 20, and a pull request's own tests (pr.yml) take ten of them.
+# Two jobs at once: a Free account runs 20, and pr.yml counts on two pull requests' nine Windows jobs side by side.
 # Only a branch of this repo, never a fork's; no secret, and nothing is written.
 # It stands beside the check on our own computer, never for it (2026-12-23, four tests known to fail only under load, before
 # their cures): it caught two of them more often than we do, and the other two never, in 60 repeats each.
@@ -29,7 +29,8 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     outputs:
-      any: ${{ steps.list.outputs.any }}
+      base: ${{ steps.list.outputs.base }}
+      parts: ${{ steps.list.outputs.parts }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,22 +43,27 @@ jobs:
       - id: list
         env:
           BASE: origin/${{ github.base_ref }}
+        shell: bash         # -o pipefail: a --list that fails ends the step
         run: |
-          python run_tests.py --stress-changed "$BASE" --list | tee picks.txt
-          test "${PIPESTATUS[0]}" -eq 0
-          if grep -q "^No test changed since " picks.txt; then echo "any=false"; else echo "any=true"; fi >> "$GITHUB_OUTPUT"
+          base=$(git merge-base "$BASE" HEAD)       # one commit for every part (and a base that isn't there ends it here)
+          python run_tests.py --stress-changed "$base" --list | tee picks.txt
+          if grep -q "^No test changed since " picks.txt; then parts="[]"
+          elif grep -q "^  x20 " picks.txt; then parts="[$(seq -s, 1 20)]"
+          else parts="[1]"; fi                      # only tests that run once: one part holds them
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "parts=$parts" >> "$GITHUB_OUTPUT"
 
   parts:
     needs: picks
-    if: ${{ needs.picks.outputs.any == 'true' }}
+    if: ${{ needs.picks.outputs.parts != '[]' }}
     name: stress ${{ matrix.part }}/${{ strategy.job-total }}
     runs-on: windows-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false      # every red at once: two tests can each need a cure
-      max-parallel: 4
+      max-parallel: 2
       matrix:
-        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+        part: ${{ fromJSON(needs.picks.outputs.parts) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -83,7 +89,7 @@ jobs:
           PYTHONIOENCODING: utf-8
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
-          BASE: origin/${{ github.base_ref }}
+          BASE: ${{ needs.picks.outputs.base }}
           # The runner's 4 CPUs would get two load shards, and nothing went red beside those. 6: the repeat's processes
           # and, in the places it leaves, more load shards, up to five.
           SURASURA_TEST_SHARDS: "6"
@@ -99,16 +105,17 @@ jobs:
     steps:
       - env:
           PICKS: ${{ needs.picks.result }}
-          ANY: ${{ needs.picks.outputs.any }}
+          LIST: ${{ needs.picks.outputs.parts }}
           PARTS: ${{ needs.parts.result }}
           HEAD: ${{ github.event.pull_request.head.sha }}
           TRY: ${{ github.run_attempt }}
         run: |
           here="Not the whole gate: still to run on our own computer: --stress-changed, --local-only, the timings."
-          if [ "$PICKS" = success ] && [ "$ANY" = false ]; then
+          again=; if [ "$TRY" != 1 ]; then again=" (try $TRY: say what was red in the one before it)"; fi
+          if [ "$PICKS" = success ] && [ "$LIST" = "[]" ]; then
             echo "[PASS]  the stress check's GitHub part: no public test changed at $HEAD. $here"; exit 0
           fi
           if [ "$PICKS" != success ] || [ "$PARTS" != success ]; then
             echo "[FAIL]  the stress check's GitHub part, at $HEAD: picks $PICKS, parts $PARTS"; exit 1
           fi
-          echo "[PASS]  the stress check's GitHub part: all 20 parts green at $HEAD (try $TRY). $here"
+          echo "[PASS]  the stress check's GitHub part: every part green at $HEAD: $LIST$again. $here"

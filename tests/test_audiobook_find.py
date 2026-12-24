@@ -441,3 +441,18 @@ def test_up_next_and_the_watched_count_read_the_books_own_files_never_its_audiob
     alone = view_rows._row(0, "now", [dict(audio, work_id=9)], {9: {"id": 9, "title": NEKO}}, {}, {}, set(), set(),
                            20)
     assert alone.next_index == 0 and view_rows.audio_only(alone) == view_rows.heard_only(alone.episodes) is True
+
+
+def test_needs_you_reads_the_audiobooks_records_once_a_gather(said_no):
+    """Its four audiobook questions (which book, find it, the transcript, the line-up) are asked of one read of the
+    records: on a library of many audiobooks each read parses them all."""
+    store = said_no[0]
+    asked = []
+    store.conn.set_trace_callback(asked.append)
+    try:
+        asks = needs.asks_of(store)
+    finally:
+        store.conn.set_trace_callback(None)
+    assert [a["kind"] for a in asks] == [needs.AUDIOBOOK_FIND]
+    reads = [sql for sql in asked if "'$.audiobook'" in sql]
+    assert len(reads) == 1, len(reads)

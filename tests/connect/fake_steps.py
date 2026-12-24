@@ -203,6 +203,11 @@ class FakeSteps:
         waits = self.plan.get("generate_waits")
         return bool(waits(self) if callable(waits) else waits)
 
+    def gap_line(self):
+        """REST-TURN, as `Steps.gap_line`: the line of what the episodes wait for (the plan's `gap_line`)."""
+        line = self.plan.get("gap_line", runner.GENERATE_FIRST)
+        return line(self) if callable(line) else line
+
     def prepare(self, lang, ledger):
         self.log.append(("prepare", lang))
         error = self.plan.get("prepare_error")

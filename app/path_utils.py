@@ -970,6 +970,7 @@ PARTS = (
     ("install", "guide.json", "window_state", MOVES, STAYS),     # the feature guide's state: one of the window's files
     ("install", "settings_route.json", "window_state", MOVES, STAYS),   # S4: the settings route's progress (settings_walk)
     ("install", "window_cache_*.json", "window_cache", MOVES, STAYS),
+    ("install", "arrival_numbers_*.json", "window_cache", MOVES, STAYS),    # CLOSED-2: New arrivals' figures, kept
     ("install", "window_pending_*.json", "window_pending", MOVES, STAYS),
     ("install", "needs_seen_*.json", "needs_seen", MOVES, STAYS),
     ("install", "covers", "covers", MOVES, STAYS),

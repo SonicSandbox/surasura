@@ -12,10 +12,12 @@ painted pieces the page (`settings_page`) lays out around its chapters. Nothing 
   smaller, names only, no head — pinned over the chapter walked.
 - **`FoldGlyph`** — the fold's handle: three gems on their channels, the count and a chevron (› closed, ⌄ open). No
   word; its tooltip names it.
+- **`RoomBar`** — a page's scroll bar that keeps its room (Settings, Stats): the page's width never moves with its height.
 """
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QFontMetricsF, QPainter, QPainterPath, QPalette, QPen
-from PyQt6.QtWidgets import QAbstractButton, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (QAbstractButton, QHBoxLayout, QLabel, QPushButton, QScrollBar, QSizePolicy, QVBoxLayout,
+                             QWidget)
 
 from app import scrub, theme
 from app.qt import style
@@ -33,6 +35,21 @@ def _px(n):
 
 def _size(name):
     return theme.size(name, style.current()[1])
+
+
+class RoomBar(QScrollBar):
+    """The up-and-down bar of a page whose height changes under the hand (`RoomBar.give(scroll)`): always in its place,
+    drawing nothing while there is nothing to scroll. One that comes and goes made the page 10 px wider and narrower as
+    a tool's panel shut and opened: every tile laid out and painted again for each press."""
+
+    @classmethod
+    def give(cls, scroll):
+        scroll.setVerticalScrollBar(cls(scroll))
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+
+    def paintEvent(self, event):
+        if self.maximum() > self.minimum():
+            super().paintEvent(event)
 
 
 class Elided(QLabel):

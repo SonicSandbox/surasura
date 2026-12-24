@@ -1415,7 +1415,7 @@ def _mines(kind):
 
 # --- building ------------------------------------------------------------------------------------------------------ #
 def _episode(item, work, media, numbers, cards, mining, in_top, line_n, connect=None, show=None, show_key=None,
-             playable=None, elsewhere=None, pn=None):
+             playable=None, elsewhere=None, pn=None, said_subs=None):
     name = item.get("title") or (item.get("rel_path") or "").rsplit("/", 1)[-1]
     audio = item.get("source_type") == "audio"               # Hon (H-6, H-7): an audiobook's one item
     chapter = None if audio or media == "youtube" or media in EPISODIC or media == "podcast" else chapter_part(name)
@@ -1441,9 +1441,9 @@ def _episode(item, work, media, numbers, cards, mining, in_top, line_n, connect=
     waiting = item.get("availability") == "waiting"          # SRC W1b: a video with no subtitle yet
     tracks_said = tracks.note(item.get("rel_path")) if waiting else None     # Michi-ST: its own tracks, when said
     # Michi-NS: its subtitle found or made — asked only of a waiting row or a subtitle Surasura could have made (a
-    # dict look, S19)
+    # dict look, S19) — by the view's one answer, the same for all its rows (SUBS-CARD-ONE)
     rel = str(item.get("rel_path") or "")
-    subs = no_subs.note(rel, waiting=waiting and not audiobooks.is_audio(rel)) if waiting or rel.endswith(".srt") else None
+    subs = (said_subs or no_subs).note(rel, waiting=waiting and not audiobooks.is_audio(rel)) if waiting or rel.endswith(".srt") else None
     c = cards.get(item["id"], 0)
     # in Anki only while its cards are there (Sonic, 2026-10-07): the receipt `mined_at` outlives a card the learner
     # deleted, so it never shows ✓, a mined chip or "the cards keep their pictures and audio" on its own
@@ -1875,7 +1875,7 @@ def marked(row, marks, hero=False, keep=False):
 
 
 def _row(index, tier, piece, works, numbers, cards, mining, in_top_ids, line_n, finished=False, guessed=None,
-         connect=None, meta=None, playable=None, keep=False, elsewhere=None, pn=None):
+         connect=None, meta=None, playable=None, keep=False, elsewhere=None, pn=None, said_subs=None):
     first = piece[0]
     work = works.get(first.get("work_id")) or {}
     group = _is_group(meta, piece)                       # LM11b G1: `meta`, the feed's piece (a group's)
@@ -1884,12 +1884,12 @@ def _row(index, tier, piece, works, numbers, cards, mining, in_top_ids, line_n, 
         media = kinds[_show_key(first)]
         eps = [_episode(it, works.get(it.get("work_id")) or {}, kinds[_show_key(it)], numbers, cards, mining,
                         it["id"] in in_top_ids, line_n, connect, names[_show_key(it)], _show_key(it), playable,
-                        elsewhere, pn)
+                        elsewhere, pn, said_subs)
                for it in piece]
     else:
         media = _media(work, piece, guessed)
         eps = [_episode(it, work, media, numbers, cards, mining, it["id"] in in_top_ids, line_n, connect,
-                        playable=playable, elsewhere=elsewhere, pn=pn) for it in piece]
+                        playable=playable, elsewhere=elsewhere, pn=pn, said_subs=said_subs) for it in piece]
     eps = _counted(eps, {it.get("work_id") for it in piece                                  # SPOILER-SAFE (B2, Q4)
                          if (works.get(it.get("work_id")) or {}).get("seen_before")})
     word = MEDIA_WORD.get(media, "video")
@@ -1984,6 +1984,7 @@ class RowCache:
         self.sections = {}                            # "goal" / "finished": what `build` made of them last (`_kept`)
         self.worst = None                             # the last build's `worst_needs` (kept while equal: one object)
         self.by_you = {}                              # Michi-EO: `_by_you`'s last feed items (kept while equal)
+        self._subs = None                             # SUBS-CARD-ONE: `no_subs.Answers.state` the last build read
 
     def note_changed(self, changed):
         """The item ids the feed changed or let go since the last build (None: unknown — every item looked at)."""
@@ -2008,6 +2009,26 @@ class RowCache:
         self.same_global = glob == self._glob and cards is self._cards and connect is self._connect   # P4.1 L2
         self._glob, self._cards, self._connect = glob, cards, connect
         self._next = {}
+
+    def answered(self, state):
+        """SUBS-CARD-ONE: the finders' round opened or ended since the last build (`no_subs.Answers.state`): the kept
+        rows with a waiting video are built again in this view, never one by one as the feed comes to them — else the
+        missing-subtitles card names a changed show's episodes first and the kept shows' a view later."""
+        if state == self._subs:
+            return
+        self._subs = state
+
+        def waits(row):
+            return any(e.waiting for e in row.episodes)
+        gone = {k for k, v in self.rows.items() if waits(v[3])}
+        self.rows = {k: v for k, v in self.rows.items() if k not in gone}
+        tray = self.sections.get("arrivals")
+        old = [k for k, v in tray[4][2].items() if waits(v[3])] if tray is not None else ()
+        for k in old:
+            del tray[4][2][k]
+        for name, moved in (("arrivals", old), ("finished", any(k[1] for k in gone))):
+            if moved:                                 # its section isn't kept whole (`_kept`: another tier's list)
+                self.sections[name] = (None,) + self.sections[name][1:]
 
     def end(self):
         self.rows = self._next
@@ -2111,12 +2132,12 @@ def _finished_elsewhere(elsewhere, fin_items):
 
 def _cached_row(cache, index, tier, piece, works, numbers, cards, mining, in_top, line_n, finished, guessed, hero,
                 connect=None, soon_from=None, soon_piece=None, meta=None, playable=None, keep=False, elsewhere=None,
-                pn=None):
+                pn=None, said_subs=None):
     """`meta`: a group's piece from the feed (LM11b G1), else None. `playable`: ▶'s answers (row 55), else None.
     `elsewhere`: the ✓ chip's answers (Michi-CK2), else None. `pn`: the waiting counts (PRESTUDY-NEW), else None."""
     if cache is None:
         row = _row(index, tier, piece, works, numbers, cards, mining, in_top, line_n, finished, guessed, connect, meta,
-                   playable, keep, elsewhere, pn)
+                   playable, keep, elsewhere, pn, said_subs)
         row = _as_hero(row) if hero else row
         return row._replace(soon_from=soon_from, soon_piece=soon_piece) if soon_from is not None else row  # P-LF-16
     first = piece[0]
@@ -2153,7 +2174,7 @@ def _cached_row(cache, index, tier, piece, works, numbers, cards, mining, in_top
         cache.hits += 1
     else:
         row = _row(index, tier, piece, works, numbers, cards, mining, in_top, line_n, finished, guessed, connect, meta,
-                   playable, keep, elsewhere, pn)
+                   playable, keep, elsewhere, pn, said_subs)
         if hero:
             row = _as_hero(row)
         if soon_from is not None:                    # P-LF-16
@@ -2531,10 +2552,11 @@ def _day(iso):
         return iso
 
 
-def _arrival(piece, works, cards, estimates, guessed):
+def _arrival(piece, works, cards, estimates, guessed, said_subs=None):
     """One tray row from one piece of the arrivals tier: titled as Current's rows are (`_row`), its source from hato's
     folder, its files' type and the work's AniList id (the feed carries no pairing: see `source_of`), else the disk."""
-    row = _row(0, "arrivals", piece, works, {}, cards, set(), set(), 20, finished=True, guessed=guessed)
+    row = _row(0, "arrivals", piece, works, {}, cards, set(), set(), 20, finished=True, guessed=guessed,
+               said_subs=said_subs)
     first = piece[0]
     work = works.get(first.get("work_id")) or {}
     media, eps = row.media, row.episodes
@@ -2659,7 +2681,8 @@ def _arrival_group(kind, label, rows):
     return ArrivalGroup(kind, label, rows, tuple(a.key for a in rows))
 
 
-def _arrivals(cache, tier_rows, works, cards, estimates, guessed, changed, changed_works, folders=None):
+def _arrivals(cache, tier_rows, works, cards, estimates, guessed, changed, changed_works, folders=None,
+              said_subs=None):
     """The tray's rows and groups (RUNBOOK §1 *The tray*): one per piece, newest first by `added_at` (a piece by its
     newest file; equal stamps keep the store's order), *New* then *Already watched*. With the reader's cache an
     unchanged tier gives back last build's objects (`_kept`), and a piece whose items, work, cards, estimates and guess
@@ -2694,7 +2717,7 @@ def _arrivals(cache, tier_rows, works, cards, estimates, guessed, changed, chang
                 all(a is b for a, b in zip(old[0], p)):
             row = old[3]
         else:
-            row = _arrival(p, works, cards, estimates, guessed)
+            row = _arrival(p, works, cards, estimates, guessed, said_subs)
             if row.key != key:
                 row = row._replace(key=key)
         entries[key] = (tuple(p), work, s, row)
@@ -2894,8 +2917,10 @@ def build(items, works, options, numbers=None, cards=None, mining=(), language="
     if cache is not None:
         cache.begin(cache_version, cards, mining, in_top, line_n, numbers_changed, feed_items,
                     getattr(connect, "miner", None))
+    said_subs = no_subs.Answers()                       # SUBS-CARD-ONE: read once, after the feed, for all the rows
     if cache is not None:
         cache.note_changed(changed)
+        cache.answered(said_subs.state)
     guessed = _Guesses(items, cache)
     rows = []
     now_pieces, soon_pieces = _pieces(tiers["now"]), _pieces(tiers["soon"])
@@ -2923,7 +2948,7 @@ def build(items, works, options, numbers=None, cards=None, mining=(), language="
                                     None if off else line_n, False, guessed, hero=not rows, connect=feed_items,
                                     soon_from=cut, soon_piece=soon_piece if cut is not None else None,
                                     meta=_group_of(pieces, piece), playable=playable, keep=keep, elsewhere=elsewhere,
-                                    pn=pn))
+                                    pn=pn, said_subs=said_subs))
     worst = worst_needs(rows[1:])
     if cache is not None:
         if worst == cache.worst:
@@ -3008,7 +3033,8 @@ def build(items, works, options, numbers=None, cards=None, mining=(), language="
         for p in fin_pieces:
             pause()                                 # (Up next 3: as Current's rows)
             fin_rows.append(_fin_waiting(_cached_row(cache, 0, "graduated", p, works, fin_numbers, cards, mining, (),
-                                                     line_n, True, guessed, False, feed_items, elsewhere=elsewhere)))
+                                                     line_n, True, guessed, False, feed_items, elsewhere=elsewhere,
+                                                     said_subs=said_subs)))
         stamp_of = {}
         for p in fin_pieces:
             key = f"p{p[0]['piece_id']}" if p[0].get("piece_id") is not None else f"i{p[0]['id']}"
@@ -3061,7 +3087,7 @@ def build(items, works, options, numbers=None, cards=None, mining=(), language="
                           cover_title=row.cover_title, cover=row.cover))                   # W3.2 Q6
     arrivals = tiers["arrivals"]
     arrival_rows, arrival_groups = _arrivals(cache, arrivals, works, cards, estimates, guessed, changed, changed_works,
-                                             folders)
+                                             folders, said_subs)
     if cache is not None:
         cache.end()
     counts = Counts(current_rows=len(rows), current_files=len(current), goal_titles=n_goal_works,

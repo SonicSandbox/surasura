@@ -670,3 +670,19 @@ def test_the_word_you_needed_most_is_a_recent_word_its_readings_summed(language,
     assert [row[1] for row in out] == [1204, 688] and out[0][2] == "2026-03"
     assert all(row[0] != "夜市" for row in out), "known since 2024: not one of the last 12 months'"
     assert stats.needed([], counts, date(2026, 12, 17)) == [] and stats.needed(entries, {}, date(2026, 12, 17)) == []
+
+
+def test_the_long_word_loops_let_a_save_go_first_again_and_again(monkeypatch):
+    # Why: one figure alone reads every known word (0.1-0.3 s): a pause only before it left a save waiting that long
+    from datetime import date
+    from app.services import window_idle
+    paused = []
+    monkeypatch.setattr(window_idle, "step_aside", lambda: paused.append(1))
+    kanji = "冒険準備授業図書館相変夜市北灯台森町駅海山川空雨雪花鳥風月星"
+    words = [a + b for a in kanji for b in kanji][:800]
+    entries = [_known(w, "2026-10-03T09:00:00") for w in words]
+    assert stats.known_over_time(entries)["total"] == 800 and len(paused) == 2
+    paused.clear()
+    counts = {(w, str(n)): 1 for w in words for n in range(10)}
+    assert len(stats.needed(entries, counts, date(2026, 12, 17))) == stats.NEEDED_COUNT
+    assert len(paused) == 2 + 2                     # (every 500 words, every 5,000 counts)

@@ -632,7 +632,7 @@ def test_the_last_generates_map_and_file_names_are_read_once_a_generate(tmp_path
     # 2,000 files, in one call that holds Python's lock) and named every file's show again
     import json
     import os
-    from app import anki_match, word_list
+    from app import word_list
     results = tmp_path / "results"
     results.mkdir()
     path = results / "library_frequency.json"
@@ -647,16 +647,16 @@ def test_the_last_generates_map_and_file_names_are_read_once_a_generate(tmp_path
         os.utime(path, ns=(place * 10 ** 9, place * 10 ** 9))
         os.utime(results / jlpt.CLEAR_FILE, ns=(place * 10 ** 9, place * 10 ** 9))
     monkeypatch.setattr(word_list, "library_path", lambda: str(path))
-    monkeypatch.setattr(jlpt, "_FIRST", {}, raising=False)
+    monkeypatch.setattr(word_list, "_MAP", None)
     monkeypatch.setattr(jlpt_words, "_SHOWS", {}, raising=False)
-    parsed, real = [], anki_match._library_words
-    monkeypatch.setattr(anki_match, "_library_words", lambda *a: parsed.append(a) or real(*a))
+    parsed, real = [], word_list.LibraryMap
+    monkeypatch.setattr(word_list, "LibraryMap", lambda *a: parsed.append(a) or real(*a))
     assert jlpt.first_files("ja") == {} and jlpt_words.place_shows(str(results)) == {}, "before a Generate"
     generate(7)
     for _ in range(3):
         assert jlpt.first_files("ja") == {("買う", "カウ"): 7, ("カメラ", "カメラ"): 0}
         assert jlpt_words.place_shows(str(results)) == {7: "夜市の味"}
-    assert len(parsed) == 2, "once before the Generate (nothing kept), once after it"
+    assert len(parsed) == 1, "once after the Generate, however often it is asked"
     generate(8)
     assert jlpt.first_files("ja")[("買う", "カウ")] == 8 and jlpt_words.place_shows(str(results)) == {8: "夜市の味"}
     generate(9, "zh")

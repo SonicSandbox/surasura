@@ -26,6 +26,7 @@ from app import theme
 from app.qt import bridge, rows, strings, style, tooltip
 from app.qt import stats_parts as parts
 from app.qt.stats_board import ROW
+from app.services import window_idle
 
 REREAD_S = 2.0                  # shown again: read again, once this long after the last read
 # The figures each section (its slab and its tile) reads: a read redraws a section only when one of them changed
@@ -346,10 +347,13 @@ class StatsPage(QWidget):
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        parts.frame.RoomBar.give(self.scroll)
         self.body = style.styled(QWidget(self.scroll), "settingsbody")
         outer = QHBoxLayout(self.body)
         outer.addStretch(1)
         self.column = QWidget(self.body)
+        for still in (self.body, self.column):            # a new height paints only what it gained (as Settings')
+            still.setAttribute(Qt.WidgetAttribute.WA_StaticContents, True)
         outer.addWidget(self.column, 100)
         outer.addStretch(1)
         self.column_box = QVBoxLayout(self.column)
@@ -538,28 +542,36 @@ class StatsPage(QWidget):
         self.read_at = time.monotonic()
         settings = _settings(self.shell)
         numbers = stats.live_numbers(getattr(getattr(self.shell, "services", None), "writer", None), language)
+        kept = {}                                         # KnownWord.json's entries, for W4's read: parsed once a read
 
         def work():
-            return stats.plain(stats.read(language, None, None, settings, None, numbers, needed_too=False))
+            return stats.plain(stats.read(language, None, None, settings, None, numbers, needed_too=False, kept=kept))
 
-        bridge.run_in_worker(work, then=lambda figures: self._alive() and self._read_back(language, asked, figures),
+        bridge.run_in_worker(work,
+                             then=lambda figures: self._alive() and self._read_back(language, asked, figures, kept),
                              failed=lambda info: self._alive() and self._failed(asked, info))
 
-    def _read_back(self, language, asked, figures):
+    def _read_back(self, language, asked, figures, kept):
         if language != self.language or asked != self.reads:
             return
         figures["needed"] = (self.figures or {}).get("needed") or []      # W4 kept as drawn until its own read
         figures["jlpt"] = (self.figures or {}).get("jlpt")                # the JLPT tile's too (read beside W4)
         self._show(language, asked, figures)
-        self._read_needed(language, asked)
+        self._read_needed(language, asked, kept)
 
-    def _read_needed(self, language, asked):
+    def _read_needed(self, language, asked, kept):
         from app.services import stats
         settings = _settings(self.shell)
-        bridge.run_in_worker(lambda: (stats.plain(stats.read_needed(language, None, settings)),
-                                      stats.plain(stats.jlpt_levels(language, settings))),
+
+        def work():                                       # (the levels first: the library's counts they read are W4's)
+            levels = stats.jlpt_levels(language, settings, kept=kept)
+            needed = stats.read_needed(language, None, settings, entries=kept.pop("entries", None),
+                                       counts=kept.pop("counts", None))
+            return stats.plain(needed), stats.plain(levels)
+
+        bridge.run_in_worker(work,
                              then=lambda got: self._alive() and self._needed_back(language, asked, *got),
-                             failed=lambda _info: self._alive() and self._bank(language, asked))
+                             failed=lambda _info: self._alive() and self._bank(language, asked), tier=window_idle.T1)
 
     def _needed_back(self, language, asked, needed, jlpt=None):
         if language != self.language or asked != self.reads or self.figures is None:
@@ -636,8 +648,9 @@ class StatsPage(QWidget):
         parts.set_text(self.since, greeting(figures, achievements.read(figures)))       # round 5: Surasura talking
         self.head_why.set_about(strings.STATS_SECTIONS_NAME, strings.STATS_HEAD_WHY + (
             "\n" + strings.STATS_HEAD_SINCE.format(month=stats.month_name(months[0][0])) if months else ""))
-        for key in keys:
-            self.sections[key].show_figures(figures)
-            self.drawn[key] = self.drawn.get(key, 0) + 1
-        self.board.show_figures(figures, self.answer_of, keys)
+        with parts.one_pass(self.board):                  # (a tile's words, its strip, its row: laid out once, not each)
+            for key in keys:
+                self.sections[key].show_figures(figures)
+                self.drawn[key] = self.drawn.get(key, 0) + 1
+            self.board.show_figures(figures, self.answer_of, keys)
         self.rail.set_figures(self.answer_of)

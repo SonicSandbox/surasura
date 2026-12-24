@@ -2508,14 +2508,15 @@ def asks_of(store):
             if item is not None:
                 cands.append({"id": c, "rel_path": item.get("rel_path"), "title": item.get("title")})
         out.append({"rel": ask.get("rel"), "candidates": cands})
+    rows = store._audiobook_rows() if hasattr(store, "_audiobook_rows") else None      # read once for the four below
     if hasattr(store, "audiobook_asks"):
-        out += [dict(a, kind=AUDIOBOOK_ASK) for a in store.audiobook_asks()]
+        out += [dict(a, kind=AUDIOBOOK_ASK) for a in store.audiobook_asks(rows)]
     if hasattr(store, "audiobook_finds"):                # a5-2: after a *No*, find its book
-        out += [dict(a, kind=AUDIOBOOK_FIND) for a in store.audiobook_finds()]
+        out += [dict(a, kind=AUDIOBOOK_FIND) for a in store.audiobook_finds(rows)]
     if hasattr(store, "transcript_mismatches"):          # a6 (H-13): a transcript its book doesn't hold
-        out += [dict(a, kind=AUDIOBOOK_TRANSCRIPT) for a in store.transcript_mismatches()]
+        out += [dict(a, kind=AUDIOBOOK_TRANSCRIPT) for a in store.transcript_mismatches(rows)]
     if hasattr(store, "audiobook_mismatches"):           # Stage B: nothing lined up with its book — together?
-        out += [dict(a, kind=AUDIOBOOK_LINEUP) for a in store.audiobook_mismatches()]
+        out += [dict(a, kind=AUDIOBOOK_LINEUP) for a in store.audiobook_mismatches(rows)]
     return out
 
 

@@ -52,6 +52,8 @@ import sys
 import threading
 import time
 
+from app.services import window_idle
+
 SETTLE_S = 3.0              # seconds after the last move (Sonic: "every 3 seconds unless it's on a laptop")
 SETTLE_BATTERY_S = 30.0     # ... and on a laptop's battery, every 30 seconds
 SETTLE_MAX_S = 3600.0       # a hand-edited setting is held to an hour (a Timer can't wait for ever)
@@ -324,8 +326,10 @@ class JourneyKeeper:
         self._running_since = None  # when the Generate in flight began running (the controller's state)
         self._rest_until = 0.0      # a7: no background run before then — as long as the last run took (REST_MAX_S)
         self._wanted = False        # a reader wants it now (`want`): no quiet time, no rest
+        self._looking = None        # the arming whose look is being worked out: no timer now, no run asked yet
         self._render_only = False   # the last look found the analysis current and only the report behind
         self._run_render_only = False   # ... and the run the keeper asked for is that re-render (`background_run`)
+        self._asking_render = False     # ... and one being handed to the controller now (`_ask`), not yet `_run`
         self.reasons = []           # why the journey moved since the last request (the window's log; tests)
         self._changed_at = None     # the wall clock of the newest `changed` / `marked` (its *Why:* line's time)
         self._why_reasons = []      # every change and mark since the last request, newest last (help cards' *Why:*)
@@ -358,18 +362,20 @@ class JourneyKeeper:
         """A reader wants the journey now (*Journey ↗*, an export, the YouTube preview; A + A2): a look still waiting for
         its quiet time (a move a moment ago) is taken at once — no quiet time, no rest — with every other gate the
         keeper's run has (D29's switch, one Generate at a time and never beside a user's, the registry's hold while an
-        update waits, below-normal priority), so the reader's wish is never lost to the settle; until it has asked its
+        update waits, below-normal priority), so the reader's wish is never lost to the settle, nor to a look being
+        worked out now (its timer has fired, its run isn't asked for yet: JOURNEY-OWED); until it has asked its
         run (a plain move's: the redraw from the plan, seconds — F7) the journey is `catching_up`. -> False: nothing is
         brought by itself that the reader should open without (a redraw is waited for: `background_run`). Returns at
         once: only the timer is armed."""
         if self._users_run():
             return False
         with self._lock:
-            if self._closed or self._timer is None:
+            if self._closed or (self._timer is None and self._looking is None):
                 return False                # nothing on its way
             self._wanted = True
             self.reasons.append(reason)
-            self._arm(0.0)
+            if self._timer is not None:     # (none: the look under way answers it, `_fire`)
+                self._arm(0.0)
         return False
 
     def _users_run(self):
@@ -398,7 +404,7 @@ class JourneyKeeper:
             return False                    # (stopping: a user's press replaced it — that run is waited for)
         with self._lock:
             run = self._run
-            renders = self._run_render_only and run is not None and not run.done
+            renders = self._asking_render or (self._run_render_only and run is not None and not run.done)
         return not renders
 
     def marked(self, reason="stone"):
@@ -524,7 +530,18 @@ class JourneyKeeper:
         the settings and the battery ask for now has passed since the last move, and the rest since the last run —
         or, when it is owed only to moves (A, `moved_state`), the journey redrawn from the plan (F7: seconds, no file
         read), and nothing at all when it is drawn for this order already. A reader's `want` skips the quiet time and
-        the rest."""
+        the rest; one made while the look is worked out (`_looking`) waits for its answer, and never past it."""
+        try:
+            self._look(armed)
+        finally:
+            with self._lock:
+                if self._looking == armed:
+                    self._looking = None
+                    if self._timer is None and self._again is None:
+                        self._wanted = False    # nothing on its way any more: no reader waits on it
+
+    def _look(self, armed):
+        """(`_fire`'s.) The look itself."""
         try:
             settings = self._read_settings()
             settle = settle_seconds(settings, self._battery())
@@ -544,6 +561,7 @@ class JourneyKeeper:
             if left > 0.005:
                 self._arm(left)             # on the battery, a longer quiet time set, or the rest after a run
                 return
+            self._looking = armed
         if self._enabled is not None and not self._enabled():
             with self._lock:
                 if armed == self._armed:
@@ -589,6 +607,9 @@ class JourneyKeeper:
             if wait > 0:
                 with self._lock:
                     if self._closed or armed != self._armed:
+                        return
+                    if self._wanted:        # a reader asked while this look was worked out: now, not held
+                        self._arm(0.0)
                         return
                     self._arm(wait)         # REVIEW-LAG: new known words alone wait (a review, the 10-minute limit)
                     first, self._held = self._held is None, self._held or time.monotonic()
@@ -655,20 +676,27 @@ class JourneyKeeper:
             self.reasons = []
             self._changes = False
             render_only = self._render_only
-        argv = None
-        if redraw:
-            from app import run_args
-            from app.services import generate as generate_module
-            argv = run_args.analyzer_args(settings, self.language, opens=False) + [generate_module.PROGRESS_FLAG,
-                                                                                  REDRAW_ARG]
-        # Outside the lock: the controller tells its listeners from inside `request`.
-        # (the window's controller labels the keeper's runs *Journey: updating sentences…* — a redraw's too: no Generate
-        # in the bar's words)
-        run = self.controller.request(self.language, settings=settings, argv=argv, quiet=True, settle=0,
-                                      launcher=self._launcher, cause=cause)
+            self._asking_render = render_only or redraw
+        try:
+            argv = None
+            if redraw:
+                from app import run_args
+                from app.services import generate as generate_module
+                argv = run_args.analyzer_args(settings, self.language, opens=False) + [generate_module.PROGRESS_FLAG,
+                                                                                      REDRAW_ARG]
+            # Outside the lock: the controller tells its listeners from inside `request`.
+            # (the window's controller labels the keeper's runs *Journey: updating sentences…* — a redraw's too: no
+            # Generate in the bar's words)
+            run = self.controller.request(self.language, settings=settings, argv=argv, quiet=True, settle=0,
+                                          launcher=self._launcher, cause=cause)
+        except Exception:
+            with self._lock:
+                self._asking_render = False
+            raise
         self._released("the redraw asked" if redraw else "a Generate asked")
         with self._lock:
             self._wanted = False            # asked (after: a reader waiting on `catching_up` sees no gap)
+            self._asking_render = False
             mine = run.quiet                # a user's request still settling keeps its place (`request`): not ours
             late = mine and self._closed
             if mine and not late:
@@ -740,7 +768,9 @@ PROGRESSIVE_COLUMNS = ("Sequence", "Source File", "Source Path", "Word", "Readin
 def _load_plan(path):
     try:
         from app import plan_engine
-        return plan_engine.load(path, pools=False) if path and os.path.exists(path) else None
+        if not path or not os.path.exists(path):
+            return None
+        return plan_engine.load(path, pools=False, shared=True, pause=window_idle.pacer(window_idle.SAVE_SPAN_S))   # (the numbers may wait for it)
     except Exception:
         return None
 

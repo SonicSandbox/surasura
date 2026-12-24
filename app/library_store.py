@@ -16066,12 +16066,13 @@ def _store_audiobook_answers(self):
     return {k: v for k, v in (said or {}).items() if isinstance(v, bool)}
 
 
-def _store_audiobook_asks(self):
+def _store_audiobook_asks(self, rows=None):
     """H-8's open questions, for *Needs you*: [{item_id, key, title, files, seconds, book: {title, epub, item}}] — an
-    audiobook item whose record asks, still in the library."""
+    audiobook item whose record asks, still in the library. `rows`: the records already read (`_audiobook_rows`; the
+    three questions below take them too: `needs.asks_of` reads them once), else one read."""
     out, asked = [], set()
     with self._reading():
-        for _k, item_id, rec in self._audiobook_rows():
+        for _k, item_id, rec in self._audiobook_rows() if rows is None else rows:
             ab = rec.get("audiobook") or {}
             ask = ab.get("ask")
             if item_id in asked:                         # one question an item (its copy in another source: the same)
@@ -16273,17 +16274,17 @@ def _store_answer_audiobook(self, item_id, yes, key=None):
     return True
 
 
-def _store_audiobook_finds(self):
+def _store_audiobook_finds(self, rows=None):
     """a5-2 (Sonic 2026-10-28: after a *No*, "offer that they find the book"): [{item_id, title, files, seconds,
     said_no}] — an audiobook item alone (no book, no question open) whose learner said *No* and never *It has no
     book*: *Needs you* offers *Find its book…* · *It has no book*. One an item. Kantan-B3 (PROVISIONAL; Mattias,
     2026-11-12: one brought in alone sat as *Audio only* and nothing asked for its book): an audiobook alone nobody
     answered about yet is offered the same at once (`said_no` None) — never one the learner placed (`placed`: a *Yes*
     whose book was gone, *Separate them* — you said where it belongs), nor one whose transcript beside it is its text
-    (alone, read as a subtitle is)."""
+    (alone, read as a subtitle is). `rows`: as `audiobook_asks`."""
     out, seen = [], set()
     with self._reading():
-        for _k, item_id, rec in self._audiobook_rows():
+        for _k, item_id, rec in self._audiobook_rows() if rows is None else rows:
             ab = rec.get("audiobook") or {}
             if item_id in seen:
                 continue
@@ -16867,14 +16868,14 @@ def _store_mark_audiobook_lineup(self, item_id, key, status, by=SOURCE_PRODUCER)
         return wrote
 
 
-def _store_audiobook_mismatches(self):
+def _store_audiobook_mismatches(self, rows=None):
     """The one question's cards: [{item_id, key, title (the audiobook's), book (the book's title), files, seconds}] —
     an audiobook item still paired with the book its line-up found nothing in (`none` for that pair), unanswered. One an
     item; one read. AB-VOLUMES: a reading of volumes is asked once, on its first volume, by the reading's key (its
-    title naming every volume, its files and length all of theirs)."""
+    title naming every volume, its files and length all of theirs). `rows`: as `audiobook_asks`."""
     out, seen = [], set()
     with self._reading():
-        rows = self._audiobook_rows()
+        rows = self._audiobook_rows() if rows is None else rows
         readings = {i: got for got in self.audiobook_readings(rows).values() if got[1].get("items")
                     for i in got[1]["items"]}
         for _k, item_id, rec in rows:
@@ -17219,14 +17220,14 @@ def _store_adopt_transcript_item(self, cmd, audio_item, text_item, origin=None):
     return True
 
 
-def _store_transcript_mismatches(self):
+def _store_transcript_mismatches(self, rows=None):
     """H-13's lines for *Needs you*: [{item_id, title, book, share, key}] — an audiobook paired with a book whose
     transcript the check found isn't that book's (`audiobooks.OTHER`): never used, said once. `key`: the transcript's
-    bytes and the book's (a new one of either is a new line)."""
+    bytes and the book's (a new one of either is a new line). `rows`: as `audiobook_asks`."""
     from app import audiobooks
     out, seen = [], set()
     with self._reading():
-        for _k, item_id, rec in self._audiobook_rows():
+        for _k, item_id, rec in self._audiobook_rows() if rows is None else rows:
             ab = rec.get("audiobook") or {}
             if item_id in seen or audiobooks.transcript_use(ab) != audiobooks.OTHER or \
                     not isinstance((ab["transcript"].get("found") or {}).get("share"), (int, float)):
@@ -18478,6 +18479,15 @@ def renew_after_put_back(language, data_dir, user_files_dir):
 # file (I3). Tk-free, so Phase 2's Content Manager calls these instead of its own copies.
 # ------------------------------------------------------------------------------------------------ #
 
+def _holds_manga(data_dir, rel, planned, fresh):
+    """Is the folder `rel` a manga volume's, as `planned` this import or as its marker says? `fresh` for one that isn't
+    there yet."""
+    if path_key(rel) in planned:
+        return planned[path_key(rel)]
+    full = os.path.join(data_dir, *rel.split("/"))
+    return read_source_marker(full).get("source_type") == "manga" if os.path.isdir(full) else fresh
+
+
 def copy_into_finished(data_dir, sources, progress=None, cancel=None, language=None, left=None):
     """The Finished importer's job (05 §5.8, run off the window's thread, outside the write lock): each content file
     picked — or in a folder picked, the folder keeping its name — copied into `data/<lang>/Graduated/`, which the disk
@@ -18489,10 +18499,14 @@ def copy_into_finished(data_dir, sources, progress=None, cancel=None, language=N
     folder named for it (`Graduated/<book>/`; in a folder picked, where the EPUB was). `left` (a list): each file
     picked that isn't taken, and each book found that can't be split, as (its name, why): "kind" (no subtitle, text or
     book), "locked" (a shop's DRM), "text" (no text of the library's language); a folder picked with nothing to take:
-    (its name, "empty"). A folder's other files (a poster, a video) are passed over unsaid."""
+    (its name, "empty"). A folder's other files (a poster, a video) are passed over unsaid.
+    M1: a manga volume's folder is marked as one (`write_source_marker`: its parts' type is read from there), so it
+    never shares a folder with another kind: a taken one is `<book> (2)`."""
     import shutil
-    from app.path_utils import file_kind
+    from app.path_utils import MANGA_EXTENSIONS, file_kind, write_source_marker
     plan = []
+    is_manga = {}                                  # {a planned folder's key: a manga volume's?}
+    marks = {}                                     # {a manga volume's folder: its file's name}, marked as it is made
 
     def cant(name, why):
         if left is not None:
@@ -18511,7 +18525,15 @@ def copy_into_finished(data_dir, sources, progress=None, cancel=None, language=N
             return
         base = os.path.splitext(os.path.basename(path))[0]
         names = library_sources.part_names(base, len(parts), [p.label for p in parts])
-        plan.extend((p.data, f"{folder_rel}/{base}/{name}") for p, name in zip(parts, names))
+        manga = path.lower().endswith(MANGA_EXTENSIONS)
+        into, k = f"{folder_rel}/{base}", 1
+        while _holds_manga(data_dir, into, is_manga, manga) != manga:
+            k += 1
+            into = f"{folder_rel}/{base} ({k})"
+        is_manga[path_key(into)] = manga
+        if manga:
+            marks[into] = os.path.basename(path)
+        plan.extend((p.data, f"{into}/{name}") for p, name in zip(parts, names))
 
     for source in sources:
         if cancel is not None and cancel():
@@ -18530,7 +18552,13 @@ def copy_into_finished(data_dir, sources, progress=None, cancel=None, language=N
         if os.path.isdir(source):
             base = os.path.basename(os.path.normpath(source))
             planned, said = len(plan), len(left) if left is not None else 0
-            for folder, _dirs, files in sorted(os.walk(source)):
+            walked = sorted(os.walk(source))
+            for folder, _dirs, files in walked:    # (a folder of its texts is no manga volume's)
+                if any(is_content_name(name) for name in files):
+                    inner_dir = os.path.relpath(folder, source).replace("\\", "/")
+                    is_manga.setdefault(path_key(f"{GRADUATED_FOLDER}/{base}" +
+                                                 ("" if inner_dir == "." else f"/{inner_dir}")), False)
+            for folder, _dirs, files in walked:
                 inner_dir = os.path.relpath(folder, source).replace("\\", "/")
                 for name in sorted(files):
                     if is_content_name(name):
@@ -18559,6 +18587,9 @@ def copy_into_finished(data_dir, sources, progress=None, cancel=None, language=N
                 candidate = f"{stem}_{k}{ext}"
             dst = os.path.join(data_dir, *candidate.split("/"))
             os.makedirs(os.path.dirname(dst), exist_ok=True)
+            volume = marks.pop(rel.rpartition("/")[0], None)
+            if volume is not None:
+                write_source_marker(os.path.dirname(dst), "manga", origin=volume)
             if isinstance(src, bytes):             # a book's part (`book`): written, never over a file
                 with open(dst, "xb") as f:
                     f.write(src)

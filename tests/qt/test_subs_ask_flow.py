@@ -135,7 +135,12 @@ def test_real_window_nothing_asks_while_the_finders_run_then_one_card_names_only
     rest = {i for i in set(store.ids("graduated")) - before if store.item(i)["availability"] == "waiting"}
     assert len(rest) == 2
     (card,) = _cards(win)
-    assert set(card.data["item_ids"]) == rest and [ln.number for ln in card.lines] == [2]
+    named = set(card.data["item_ids"])
+    if named != rest:                                   # (which: it never comes right, or it was asked early)
+        whole = wait_until(lambda: [set(c.data["item_ids"]) for c in _cards(win)] == [rest], 10)
+        pytest.fail(f"the card named {sorted(named)} of {sorted(rest)}: " + ("a view read as hato's round ended, right at "
+                    "the next one (FLAKES.md)" if whole else f"and it stayed so: {[c.data for c in _cards(win)]}"))
+    assert [ln.number for ln in card.lines] == [2]
     assert win.looks.idle(20)
     _asked_again(win)
     assert {e.key for e in shown} == {card.key}, "asked once, together"

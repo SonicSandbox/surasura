@@ -30,10 +30,13 @@ doesn't hold from its arrival record (`arrivals.record`) the same way; when the 
 """
 import bisect
 import gzip
+import hashlib
 import io
 import json
 import os
 import sys
+import threading
+import weakref
 import zlib
 from array import array
 from collections import namedtuple
@@ -79,7 +82,7 @@ class Plan:
     [[rows], …]], …] and `pools` {k: (first sentence or -1, [shortlist + Finished], [audio])}; empty before."""
 
     __slots__ = ("header", "files", "keys", "rows", "ties", "per_file", "spell", "finished", "sentences", "cowords",
-                 "pools", "picks", "firsts")
+                 "pools", "picks", "firsts", "__weakref__")
 
     def __init__(self, header, files, keys, rows, ties, per_file, spell=None, finished=None, sentences=None,
                  cowords=None, pools=None, picks=True, firsts=None):
@@ -97,7 +100,26 @@ class Plan:
 _PICK_TABLES = tuple(b'{"' + name + b'":' for name in (b"finished", b"sentences", b"cowords", b"pools", b"firsts"))
 
 
-def load(path, pools=True, trusted=False):
+_shared_lock = threading.Lock()     # one decodes, the others wait for its plan (`load(shared=True)`)
+_shared_plan = None                 # (the file's digest, a weak reference to its plan)
+
+
+def _paced(items, pause, every=1):
+    """`items`, `pause()` called before each `every`-th of them; as they are without one (the analyzer's runs)."""
+    return items if pause is None else _pacing(items, pause, every)
+
+
+def _pacing(items, pause, every):
+    for i, item in enumerate(items):
+        if not i % every:
+            pause()
+        yield item
+
+
+_ROWS = 500                         # the table rows a paced read goes through between two pauses (~1 ms)
+
+
+def load(path, pools=True, trusted=False, shared=False, pause=None):
     """The plan file at `path`, checked whole. The file is read in one go and closed before anything is decoded, so a
     Generate replacing it never waits on this reader (Windows refuses to replace a file someone holds open). Raises
     PlanError: missing, unreadable, damaged (gzip CRC, a line that isn't JSON), another format, or tables that don't
@@ -105,12 +127,29 @@ def load(path, pools=True, trusted=False):
     tables are left undecoded (F7; most of a large plan) — its engine re-picks nothing (`Engine.contexts` None).
     `trusted` (the analyzer's redraw, of the plan its own Generate wrote: F7): the gzip and JSON checks, the header and
     every table's size against it, but not each value's type and range — a damaged value there is an error the
-    redraw catches, and it Generates instead; a plan of another library or run is `check`'s to refuse, as ever."""
+    redraw catches, and it Generates instead; a plan of another library or run is `check`'s to refuse, as ever.
+    `shared` (the window's readers — the numbers, the journey's keeper, the re-order host — each told of a Generate's
+    end at once): one checked plan for all of them while any still holds it; read only, each builds its own `Engine`
+    (which changes nothing of it). The file's bytes say which plan it is, never its time and size. `pause()`: called
+    between two short pieces of the work (`window_idle.pacer`)."""
     try:
         with open(path, "rb") as f:
             data = f.read()
     except OSError as e:
         raise PlanError(f"no plan file ({e.__class__.__name__})") from None
+    if not shared or pools or trusted:
+        return _decode(data, pools, trusted, pause)
+    global _shared_plan
+    digest = hashlib.sha256(data).digest()
+    with _shared_lock:
+        plan = _shared_plan[1]() if _shared_plan is not None and _shared_plan[0] == digest else None
+        if plan is None:
+            plan = _decode(data, pools, trusted, pause)
+            _shared_plan = digest, weakref.ref(plan)
+        return plan
+
+
+def _decode(data, pools, trusted, pause=None):
     try:
         lines = gzip.decompress(data).split(b"\n")
     except (OSError, EOFError, zlib.error) as e:
@@ -121,7 +160,7 @@ def load(path, pools=True, trusted=False):
         lines = [line for line in lines if not line.startswith(_PICK_TABLES)]
         pools = False
     try:
-        decoded = [json.loads(line) for line in lines]
+        decoded = [json.loads(line) for line in _paced(lines, pause)]
     except ValueError:
         raise PlanError("the plan file is damaged (a line isn't JSON)") from None
     if not decoded or not isinstance(decoded[0], dict):
@@ -155,7 +194,7 @@ def load(path, pools=True, trusted=False):
                 _spell_table(tables.get("spell", ())), tables.get("finished"), tables.get("sentences"),
                 tables.get("cowords"), _pools_table(tables.get("pools", ())), picks=pools,
                 firsts=_firsts_table(tables.get("firsts"), deep=not trusted))
-    _validate(plan, deep=not trusted)
+    _validate(plan, deep=not trusted, pause=pause)
     return plan
 
 
@@ -231,7 +270,7 @@ def read_header(path, formats=None, whole=True):
     return header
 
 
-def _validate(plan, deep=True):
+def _validate(plan, deep=True, pause=None):
     """Every value the engine reads, checked by type and range, every table against the header: a damaged or
     hand-edited plan is refused whole with a PlanError, never half-used and never a crash later (a TypeError in
     `result()` on a worker). `format` 1 to 4 as `analyzer.plan_lines` writes it (01 §7; 2 adds `spell` and the
@@ -260,14 +299,14 @@ def _validate(plan, deep=True):
                 and isinstance(entry[1], str) and entry[1] in _SLOT and all(isinstance(x, str) for x in entry[2:])):
             raise PlanError("the plan file's files table is damaged")
     seen = set()
-    for key in plan.keys:
+    for key in _paced(plan.keys, pause, _ROWS):
         if not (isinstance(key, list) and len(key) == 5 and isinstance(key[0], str) and isinstance(key[1], str)
                 and type(key[2]) is bool and type(key[3]) is bool and type(key[4]) is int and key[4] > 0):
             raise PlanError("the plan file's keys table is damaged")
         if (key[0], key[1]) in seen:
             raise PlanError("the plan file lists a word twice")          # every result is keyed by (Word, Reading)
         seen.add((key[0], key[1]))
-    for row in plan.rows:
+    for row in _paced(plan.rows, pause, _ROWS):
         if row is not None and not (
                 isinstance(row, list) and len(row) == 7 and all(isinstance(x, str) for x in row[:6] if x is not None)
                 and isinstance(row[0], str) and isinstance(row[6], list) and all(isinstance(x, str) for x in row[6])):
@@ -283,7 +322,8 @@ def _validate(plan, deep=True):
     # whose entry holds it. A format-1 plan holds neither.
     if h.get("format") in (2, 3, 4, 5):
         listed_untied = {k for k, row in enumerate(plan.rows) if row is not None and k not in ties}
-        if set(plan.spell) != listed_untied or not all(_counts(o) and _counts(s) for o, s in plan.spell.values()):
+        if set(plan.spell) != listed_untied or not all(
+                _counts(o) and _counts(s) for o, s in _paced(plan.spell.values(), pause, _ROWS)):
             raise PlanError("the plan file's spell table is damaged")
         entries = h.get("phrase_entries")
         size = 3 if h["format"] >= 4 else 2         # format 4: and the phrase's dictionary spelling
@@ -305,7 +345,7 @@ def _validate(plan, deep=True):
         return                              # (`load(trusted=True)`: the sizes above are the plan's own)
     uses = [0] * n_keys
     phrases = {k for k, key in enumerate(plan.keys) if key[2]}
-    for line in plan.per_file:
+    for line in _paced(plan.per_file, pause):
         for table, is_phrase in (("main", False), ("ph", True)):
             ks, us = _pairs(line.get(table), n_keys, "a file's uses are damaged")
             # A use is counted (the writer's records start at 1): a 0 would give a file where nothing counted a
@@ -1013,9 +1053,9 @@ class Engine:
     laptop row 36), which follow any order and move exactly there (an i+1 list's words don't hang on the order; proven
     against each order's Generate) — never for its list: `result()` and an added file are a PlanError. Coverage, a
     shared phrase row or a weight that isn't whole stand aside still, alone or with i+1 (coverage's numbers aren't its
-    Generate's)."""
+    Generate's). `pause()`: called between two short pieces of the build (`load`'s)."""
 
-    def __init__(self, plan, ids=None, numbers_only=False):
+    def __init__(self, plan, ids=None, numbers_only=False, pause=None):
         # `self.plan` keeps the tables only (header, files, keys, rows, ties), never the per-file lines.
         if plan.per_file is None:
             raise PlanError("an engine's own copy holds no per-file lines: load the plan file again")
@@ -1056,7 +1096,7 @@ class Engine:
         self._uses = []
         files_of = [[] for _ in range(n)]
         idx_in = [array("i") for _ in range(n)]
-        for f, line in enumerate(plan.per_file):
+        for f, line in enumerate(_paced(plan.per_file, pause)):
             ks, us = array("i"), array("i")
             for table in (line["main"], line["ph"]):
                 ks.extend(table[0::2])
@@ -1071,7 +1111,7 @@ class Engine:
         # A rare key's place among each of its files' keys (parallel to `_files_of`): its first file's is its
         # insertion order (`_numbers`). None for a common key, which the walk finds.
         self._idx_in = [None if k in self._common else idx_in[k] for k in range(n)]
-        self._prog = [self._prog_file(line) for line in plan.per_file]   # the progressive pass's input
+        self._prog = [self._prog_file(line) for line in _paced(plan.per_file, pause)]    # the progressive pass's input
         # F7: each file's listed rows and their first sentence there ([k, sentence id, …]): a row's Context 1 is its
         # first sentence in its first file, wherever the order puts that file, and those of the next NEAR_FILES
         # files holding it are candidates too (`contexts`).
@@ -1144,9 +1184,9 @@ class Engine:
             tiers.append(slot)
         return fs, tiers
 
-    def _numbers(self, order, checked=None):
+    def _numbers(self, order, checked=None, pause=None):
         """The live numbers from scratch for `order` (replan's checks and work, without the result); `checked`: its
-        `_checked` already."""
+        `_checked` already; `pause()`: `load`'s — only for an engine no other thread reads yet, never under a lock."""
         fs, tiers = checked if checked is not None else self._checked(order)
         self.__dict__.pop("_plan_order", None)      # (from here on the order's numbers, never the plan's own)
         n_files = len(self._uses)
@@ -1170,7 +1210,7 @@ class Engine:
         unseen = (set(range(n)) if walk_all else set(self._common)) - self._gone   # the keys the walk looks for
         # One pass over every use (most of a re-plan's time): each tier's counts only; the weights are whole numbers
         # (stands_aside), so the Score summed from the tiers' counts is the Score summed use by use.
-        for f, slot in zip(fs, tiers):
+        for f, slot in _paced(zip(fs, tiers), pause):
             ks, us = uses[f]
             c = by_tier[slot]
             for k, u in zip(ks, us):
@@ -1190,7 +1230,7 @@ class Engine:
             seq[f] = i
         place = seq.__getitem__
         gone = self._gone
-        for k in () if walk_all else range(n):
+        for k in _paced(() if walk_all else range(n), pause, _ROWS):
             if first[k] is not None or k in gone:
                 continue
             held = self._files_of[k]
@@ -1211,7 +1251,7 @@ class Engine:
                 self._n_new[f] += 1
         self._rank_of = [None] * n
         ranked = []
-        for k in range(n):
+        for k in _paced(range(n), pause, _ROWS):
             if self._listed[k] and first[k] is not None:
                 r = self._rank(k)
                 self._rank_of[k] = r

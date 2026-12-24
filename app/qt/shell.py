@@ -107,6 +107,7 @@ WRITER_JOIN_MARGIN = 1.0
 LIVE_LOOK = True
 ANKI_LOOK_EVERY = 10.0                 # Kantan-B1 (B3): s between two looks at Anki while 順's deck to pick waits for it
 PATH_LABEL_ROWS = 64                  # Mado-EZP: the cards step's label names the first row to mine among these
+BANK_AFTER_S = 30.0                   # the Stats bank waits for the numbers' read of a new plan, at most this long
 REFRESH_CAP_S = 120.0                 # round 8 row 45: Refresh's press at most this long (a look that failed tells nothing)
 # W3.4: at exit, how long the quit waits for the thread pool's workers (`bridge.wait_for_workers`) after the window
 # closed and the duties stopped, and for each of the ported 順 windows' own threads (`junban-*`): a worker still running
@@ -195,7 +196,7 @@ class Services:
         # jobs wait in the registry, *paused*, until a click resumes them (a job you asked for never waits for it)
         from app import settings_manager
         self.paused = settings_manager.paused(self.settings.get())
-        self.registry.gate(self._pause_gate, automatic=True)
+        self.registry.gate(self._pause_gate, automatic=True, pause=True)
         if self.has_duties():
             self._provide()
 
@@ -219,7 +220,8 @@ class Services:
     def _rebank_stats(self, language):
         """STATS-ADAPT round 3: the Stats tab's bank read again after a Generate or a sync (`stats.rebank`: only once
         the learner has opened Stats), on its own thread — one at a time; asked again meanwhile, it reads once more
-        after. Never on the window's thread, never at a quit."""
+        after. The numbers first (HOLD-LANDING): beside them it slowed a save, and banked the last plan's *N new*.
+        Never on the window's thread, never at a quit."""
         if self.closing.is_set():
             return
         with self._bank_lock:
@@ -232,12 +234,16 @@ class Services:
         def run():
             from app.services import stats
             while True:
+                writer = getattr(self, "writer", None)      # (its language's figures, a switch while it waits or not)
+                idle = getattr(getattr(writer, "numbers", None), "idle", None)
+                if idle is not None:
+                    idle(BANK_AFTER_S)
                 with self._bank_lock:
-                    language = self._bank_language
+                    language, self._bank_again = self._bank_language, False     # (asked while it waited: this read)
                 try:
                     if not self.closing.is_set():
-                        stats.rebank(language, self.settings.get(),
-                                     stats.live_numbers(getattr(self, "writer", None), language))
+                        stats.rebank(language, self.settings.get(), stats.live_numbers(writer, language)
+                                     or stats.live_numbers(getattr(self, "writer", None), language))
                 except Exception as e:
                     applog.log("shell", f"the Stats bank after a Generate or a sync: {e!r}")
                 with self._bank_lock:
@@ -2043,6 +2049,7 @@ class ShellWindow(QMainWindow):
         # worker's client is the services' `arrivals` (a test's), else made for a real library (P0's `library_for`)
         self.arrivals_tray = self.arrival_numbers = None
         if services.library is not None:
+            from app import arrival_figures
             from app.qt import arrivals as arrivals_view
             self.arrivals_tray = arrivals_view.ArrivalsTray(central, self.arrivals_inset, self)
             self.register_overlay(self.arrivals_tray)
@@ -2054,7 +2061,8 @@ class ShellWindow(QMainWindow):
                 self.arrival_numbers = arrivals_view.ArrivalNumbers(
                     self.arrivals_worker, lambda: self.language, on_change=lambda estimates: _set_estimates(
                         services.library, estimates),
-                    plan_token=lambda: _plan_key(getattr(services.library, "numbers", None)))
+                    plan_token=lambda: _plan_key(getattr(services.library, "numbers", None)),
+                    store_file=arrival_figures.path_of)      # CLOSED-2: the figures of the last open, kept on disk
         # --- end W3.2 Q1
         # --- W3.2 Q6: the covers' library — its data folder (the opener's), its writer (Change cover…, the disk scan)
         if services.library is not None:
@@ -3225,7 +3233,9 @@ class ShellWindow(QMainWindow):
             got = self._mining_now()
             if got is not None and got[1].stoppable and not got[1].stopping and getattr(self, "mine", None):
                 return True
-        return bool(phase_service.stoppable(self.services.registry.live(), circle))
+        live = [v for v in self.services.registry.live()          # (ARR-PAUSE: one its pause holds runs nothing to stop)
+                if (v.state, v.reason) != (jobs_module.WAITING, strings.PAUSED_HELD)]
+        return bool(phase_service.stoppable(live, circle))
 
     def _stop_circle(self, circle, automatic=False):
         """*Stop* from a circle's menu: Anki Miner's episode through its row's own Stop (*Stopping…* on the row and in
@@ -5459,6 +5469,8 @@ class ShellWindow(QMainWindow):
             write_state(self.state_file, state)
         except OSError as e:
             applog.log("shell", f"window state not saved: {e}")
+        if self.arrival_numbers is not None:
+            self.arrival_numbers.save()                   # CLOSED-2: the next open shows them at once
         app = QApplication.instance()
         app.removeEventFilter(self.app_filter)
         self.tooltips.uninstall(app)

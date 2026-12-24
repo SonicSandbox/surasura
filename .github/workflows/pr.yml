@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kind: [cured-qt1, cured-qt2, cured-qt3, cured-qt4, base-qt1, base-qt2, base-qt3]
+        kind: [a1, a2, a3, a4, a5, a6]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,4 +35,4 @@ jobs:
           PYTHONIOENCODING: utf-8
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
-        run: python trial/run.py ${{ matrix.kind }} 420
+        run: python trial/alternate.py 480

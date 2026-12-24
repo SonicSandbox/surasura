@@ -596,6 +596,7 @@ def start_landing(window, only=None):
     import copy
     import types
     from PyQt6.QtCore import QObject, pyqtSignal
+    from app import plan_engine
     from app.services import journey
     s = window.services
     numbers, keeper = s.writer.numbers, s.replan.keeper
@@ -654,6 +655,7 @@ def start_landing(window, only=None):
     def go():
         while not stop.is_set():
             t, ok = time.perf_counter(), whole()
+            plan_engine._shared_plan = None          # (a new file: this load's own `plan` would lend it, never read again)
             for piece, _workers in pieces.values():
                 piece()
             while not stop.wait(0.02) and any(th.name in short for th in threading.enumerate()):

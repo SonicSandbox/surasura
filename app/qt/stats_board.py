@@ -1105,11 +1105,12 @@ class Rail(QWidget):
                 gem.setGeometry(px(12), (b.height() - s.height()) // 2, s.width(), s.height())
 
     def light(self, key):
-        self.key = key
         for k, b in self.entries.items():
-            if b.isChecked() != (k == key):
+            if b.isChecked() != (k == key):               # (a press on the lit one unchecks it: Qt's own)
                 b.setChecked(k == key)
-        self.update()
+        if key != self.key:
+            self.key = key
+            self.update()
 
     def closeEvent(self, event):
         super().closeEvent(event)

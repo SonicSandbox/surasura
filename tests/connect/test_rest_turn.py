@@ -11,17 +11,20 @@ test's own root; Connect's side runs against `FakeSteps` (real words, ja and zh)
 """
 import queue
 import sys
+import threading
 
 import pytest
 
+from app import library_store as ls
 from app import locks
 from app.connect import feed, runner
 from app.connect.ledger import Ledger
-from app.services import arrivals, covers_online
+from app.services import arrivals, covers_online, journey, moves, window_idle
 from app.services import gentle as G
 from app.services import jobs
 from tests.connect.test_gen_yield import _World, _marked, _mined, _states, _steps
 from tests.test_arrivals_worker import _FIRST, _STEADY, _until
+from tests.test_services_moves import lib, make_writer, write_plan      # (two of them fixtures)
 
 MINING = G.TURN.format(label="Making cards")
 
@@ -512,3 +515,132 @@ def test_new_arrivals_paused_in_the_gap_ends_it_and_the_resume_brings_every_numb
     finally:
         client.stop()
         w.registry.quit(timeout=5)
+
+
+# --- beside a save and a new plan's read (HOLD-LANDING) ---------------------------------------------------------------- #
+def _placed(store):
+    """The rows a Generate counts, in their order -> [(id, tier, its file)]."""
+    return [(i, tier, store.item(i)["rel_path"]) for tier in ("now", "soon", "goal") for i in store.ids(tier)]
+
+
+@pytest.mark.parametrize("first", ["the move", "the landing"])
+def test_a_row_moved_as_a_generate_lands_in_the_gap_beside_a_paused_circle_is_saved_and_nobody_waits_for_another(
+        monkeypatch, tmp_path, lib, make_writer, first):
+    # why: three things wait here, each for its own: the new plan's reads for the save, the paused circle for its click,
+    # Connect for the gap's end. Two that waited for each other: a move never saved, cards that stop for good, numbers
+    # that never come. No limit may end a wait: the reads' is far off, so only the save's end lets them go on
+    lang = lib.language
+    monkeypatch.setattr(arrivals, "GRACE", 0.3)
+    monkeypatch.setattr(window_idle, "SAVE_SPAN_S", 300.0)
+    free, asked, aside, ordered, reading, read_on = (threading.Event() for _ in range(6))
+    real_lock, real_wait, real_pacer = ls._WriteLock.acquire, window_idle._saved.wait, window_idle.pacer
+
+    def acquire(self, timeout=ls.LOCK_TIMEOUT):     # the store answers a writer only once `free`
+        asked.set()
+        assert free.wait(200)
+        return real_lock(self, timeout)
+
+    def wait(timeout=None):
+        aside.set()
+        return real_wait(timeout)
+
+    def pacer(*most):                               # the numbers' read held in its middle until `read_on`: it has taken
+        step = real_pacer(*most)                    # the library's order, and works on it
+
+        def stop():
+            if ordered.is_set() and threading.current_thread() is not keeper:
+                reading.set()
+                assert read_on.wait(200)
+            step()
+        return stop
+    w, held, got = World(), [], queue.Queue()
+    w.registry.gate(lambda kind: "paused" if held and kind == f"arrivals-{lang}" else None, automatic=True, pause=True)
+    client = arrivals.ArrivalsWorker(w.registry, lang, command=[sys.executable, "-c", _STEADY])
+    plan, kept = str(tmp_path / "plan.json.gz"), []
+    numbers, after = (moves.Numbers(lib.opener(), lang, plan_file=plan) for _ in range(2))
+    writer, heard = make_writer(numbers=numbers)
+    keeper = threading.Thread(target=lambda: kept.append(journey._load_plan(plan)))
+    row, (top, *_rest) = lib.ids("goal")[-1], lib.ids("now")
+    placed = _placed(lib.store)
+
+    def write(seed):
+        write_plan(plan, [rel for _i, _t, rel in placed], [tier for _i, tier, _r in placed], language=lang, seed=seed,
+                   n_words=400)
+
+    def resumed():
+        """The second click: every number comes, once each, with whatever else still waits."""
+        held.clear()
+        w.registry.reschedule()
+        for _ in range(60):
+            w.later()
+        answers = [got.get(timeout=60) for _ in FILES[lang]]
+        assert [(a.get("path"), a.get("error")) for a in answers] == [(path, None) for path in FILES[lang]]
+        assert got.empty()
+    try:
+        write(3)                                    # the last Generate's plan: its numbers stand on the rows
+        numbers.load()
+        assert numbers.idle(60) and numbers.why() is None
+        mining = w.mining()
+        generate, _ = w.generate()
+        for path in FILES[lang]:
+            client.estimate(path, callback=got.put)
+        w.look(G.HOLD_MAX_S + 2)
+        assert _marked() and generate.state == jobs.WAITING
+        mining.finish()                             # Connect stopped between two episodes: the Generate goes in
+        w.later()
+        assert generate.state == jobs.RUNNING
+        held.append(True)                           # the circle's click
+        for job in [job for job in w.registry.live() if job.kind == f"arrivals-{lang}"]:
+            w.registry.cancel(job.id)
+        write(4)
+        old = numbers._plan_key
+
+        def land():
+            generate.finish()                       # its end: the numbers and the journey's keeper read the new plan
+            numbers.resync()
+            keeper.start()
+
+        if first == "the move":
+            monkeypatch.setattr(ls._WriteLock, "acquire", acquire)
+            monkeypatch.setattr(window_idle._saved, "wait", wait)
+            writer.move([row], "now", before_id=top)
+            assert asked.wait(30)
+            land()
+            assert aside.wait(30), "the reads let the save go first"
+            w.look(G.REST_GRACE_S + G.REST_BACK_S + 5)
+            assert not _marked(), "the gap ends by itself: not at the save's end, nor at the resume"
+            assert got.empty() and not client.running, "still paused: no number, no dash"
+            resumed()
+            assert not heard.saved and numbers._plan_key == old and keeper.is_alive(), "only now may the save end"
+            free.set()
+        else:
+            monkeypatch.setattr(window_idle, "pacer", pacer)
+            real_order = numbers._order
+            monkeypatch.setattr(numbers, "_order", lambda store: (real_order(store), ordered.set())[0])
+            land()
+            assert reading.wait(30)
+            writer.move([row], "now", before_id=top)
+            assert _until(lambda: heard.saved, 30), "saved in the middle of the read, the gap still on"
+            assert _marked() and not numbers.idle(0)
+            w.look(G.REST_GRACE_S + G.REST_BACK_S + 5)
+            assert not _marked(), "the gap waits for no read"
+            read_on.set()
+        assert _until(lambda: heard.saved, 60) and lib.ids("now")[0] == row and not heard.notes
+        assert _until(lambda: numbers._plan_key != old, 60) and numbers.idle(60) and numbers.why() is None
+        keeper.join(60)
+        assert kept and kept[0] is not None
+        after.load()                                # the same plan, read when all is done
+        assert after.idle(60) and numbers()[1] == after()[1] and numbers._engine._order == after._engine._order
+        if first == "the landing":
+            assert got.empty() and not client.running
+            resumed()
+        mining = w.mining()                         # Connect goes on, and nothing of all this asks for its turn
+        w.look(G.HOLD_MAX_S * 2, step=5)
+        assert not _marked() and mining.state == jobs.RUNNING
+    finally:
+        free.set()
+        read_on.set()
+        client.stop()
+        w.registry.quit(timeout=30)
+        numbers.close()
+        after.close()

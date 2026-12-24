@@ -714,9 +714,14 @@ class Panel(QWidget):
 
     def asked_afresh(self):
         """Every size in it asked again as it is shown (a row's state moved while it was shut: Ukai paired, a door
-        shown), so the page's one pass lays it out at its real height — never cut, never one turn late."""
+        shown), so the page's one pass lays it out at its real size — never cut, never one turn late. What stands
+        inside a row first, deepest first: a notice shown in Anki Miner's card while the panel was shut told nothing
+        above the card, and the pass gave the card less than its words' width."""
         for widget in [self.picture, *self.views, *self.extra]:
             if widget is not None:
+                for layout in reversed(widget.findChildren(QLayout)):
+                    layout.invalidate()
+                    layout.parentWidget().updateGeometry()
                 widget.updateGeometry()
         inner = [self.picture.layout()] if self.picture is not None else []
         for layout in (*inner, self.layout(), self.body, self.rows, *self.places.values()):
@@ -1232,6 +1237,8 @@ class ToolsSlab(Slab):
         self.opened = tool
         with self.page._paused():
             self._lay()
+        if tool is not None:
+            self.panels[tool].settle()        # (its rows have their width now: their heights in this turn too)
         tools_list = getattr(self.page, "tools_list", None)
         if tools_list is not None:
             tools_list.show_states(self.shelf, self.opened)

@@ -43,9 +43,15 @@ import time
 
 CAP_S = 0.05                    # a worker waits for the window's idle this long at most, each step
 SPAN_S = 0.02                   # inside a step (`pause`): a window stretch younger than this is waited out, no older
+SAVE_SPAN_S = 0.25              # ... and a save (`saving`, `step_aside`): most take 10 ms; a long one (a file's copy) holds nothing longer
+PACED_S = 2.0                   # a long job's pauses, all together (`pacer`)
 
 _idle = threading.Event()
 _idle.set()
+_saves = {}                     # the saves under way (`saving`): their thread -> when each began (perf_counter)
+_saved = threading.Event()      # set while there is none
+_saved.set()
+_SAVES_LOCK = threading.Lock()  # held for a dict's change alone
 _woke = [0.0]                   # when the window last woke from rest (perf_counter)
 _switch = [None, None]          # Python's lock hand-over while the window is awake, and at rest (`set_switch`)
 # While a save holds the store's write lock: the lock comes back to it at once — on Windows too, where under 1 ms
@@ -167,6 +173,58 @@ def pause():
     left = _woke[0] + SPAN_S - time.perf_counter()
     if left > 0:
         _idle.wait(left)
+
+
+def step_aside():
+    """`pause` for a read behind the scenes (a new plan's, the Stats figures'): a save under way (`saving`) goes first
+    too, `SAVE_SPAN_S` from its start at most (HOLD-LANDING: a row moved just after a Generate saved in seconds beside
+    those reads). Never under a lock a save takes; never in the list's own build (`pause`): row after row moved would
+    hold back the very list the learner watches."""
+    if _saves and threading.current_thread() is not threading.main_thread():
+        with _SAVES_LOCK:                           # (a saving thread never waits for itself)
+            began = None if threading.get_ident() in _saves else max(_saves.values(), default=None)
+        left = began + SAVE_SPAN_S - time.perf_counter() if began is not None else 0
+        if left > 0:
+            _saved.wait(left)
+    pause()
+
+
+@contextlib.contextmanager
+def saving():
+    """(The window's writer, round one command.) A save is under way: the background's long steps let it go first
+    (`step_aside`)."""
+    me = threading.get_ident()
+    with _SAVES_LOCK:
+        _saves[me] = time.perf_counter()
+        _saved.clear()
+    try:
+        yield
+    finally:
+        with _SAVES_LOCK:
+            _saves.pop(me, None)
+            if not _saves:
+                _saved.set()
+
+
+def pacer(most=PACED_S):
+    """`step_aside` for one long job that calls it at every short piece (a plan's read): once it has waited `most` seconds
+    in all it waits no more: its answer comes about that much later at the very most, whatever the learner does."""
+    left = [most]
+
+    def step():
+        if left[0] > 0 and (_saves or not _idle.is_set()):
+            t = time.perf_counter()
+            step_aside()
+            left[0] -= time.perf_counter() - t
+    return step
+
+
+def paced(items, every):
+    """`items`, one `step_aside` before each `every`-th of them (a long loop behind the scenes)."""
+    for i, item in enumerate(items):
+        if not i % every:
+            step_aside()
+        yield item
 
 
 def idle():

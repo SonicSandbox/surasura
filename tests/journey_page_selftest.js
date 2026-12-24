@@ -2135,7 +2135,7 @@
       ok("contract: the page's own presses still work without the Stepper (↓)", J.S.wi === 1 || !!$("#stage .end"));
       const allowed = new Set(["where", "ep", "count", "esc", "go", "prestudied"]);
       ok("contract: the rail used the page API and nothing else (no chunk, no door, no mark of its own)", [...used].every((k) => allowed.has(k)), [...used].join(","));
-      ok("contract: nothing but the page's two stores in localStorage", STORE.every(([, k]) => /^surasura_(door_queue|journey_view)_/.test(k)), STORE.map(([, k]) => k).join(" "));
+      ok("contract: nothing but the page's three stores in localStorage", STORE.every(([, k]) => /^surasura_(door_queue|journey_view|journey_set)_/.test(k)), STORE.map(([, k]) => k).join(" "));
     }
 
     /* ---- every press on screen, named and big enough; motion ---- */

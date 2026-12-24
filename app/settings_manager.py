@@ -231,6 +231,7 @@ DEFAULT_SETTINGS = {
     # rounds. On by default (PROVISIONAL A6P-6): nothing leaves; off, nothing is saved or read back. Never in a signature.
     "practice_keep_rounds": True,
     "piyo_phone": False,            # Piyo on the phone (app/piyo_phone): nothing listens until it is on
+    "piyo_phone_packs": False,      # its packs made here by the learner's own Claude Code: it spends their plan
     # 鵜 Ukai's options Surasura can decide (UKAI-YT-AUTO; Settings → Connections, Ukai's rows; PROVISIONAL): "ukai" =
     # Ukai's own box decides (hello says null), "on" / "off" = Surasura's say (hello's true / false). *Record by
     # itself* (`auto_record`) and *Add YouTube videos I open* (`youtube_add`, Y6: off by default, Ukai's own box off

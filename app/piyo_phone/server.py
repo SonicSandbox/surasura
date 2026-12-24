@@ -14,7 +14,7 @@ certificate, on the network the phone was linked on. Apart from the journey's do
   it sends, and ADDRESS_MOST calls at once from its address.
 - **The port** is chosen once and kept (`link.keep_port`): a linked phone knows no other. While a phone is linked, a
   port taken by another program is an OSError, not a reason to move.
-- What isn't here yet (Prepare packs, Live, the tutor) answers 404, which the app reads as "this Surasura can't".
+- What isn't here yet (Live, the tutor), or was given no `prepare`, answers 404, which the app reads as "this Surasura can't".
 
 `tests/test_piyo_phone_server.py`.
 """
@@ -27,7 +27,9 @@ import socketserver
 import ssl
 import threading
 import time
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler
+from urllib.parse import parse_qs
 
 from app.services import window_idle
 
@@ -41,6 +43,7 @@ SAID_EVERY_S = 60.0                 # strangers' calls in the log: one line in t
 STOP_WAIT_S = 2.0
 PAIR_MOST = 4096
 RESULTS_MOST = 20 * 1024 * 1024
+_JOB = re.compile(r"/v0/prepare/([0-9a-f]{1,40})(/retry)?\Z")
 _PACK = re.compile(r"/v0/pack/([A-Za-z0-9_-]{1,80})\Z")
 
 log = logging.getLogger(__name__)
@@ -49,10 +52,10 @@ log = logging.getLogger(__name__)
 class Server:
     """One listener. `link` (`link.Link`), `network` the one it listens on (`network.Network`), `settings()` the
     settings now, `on_call(line)` each call for the log (never a token, a code or a phone's own name), `here()` whether
-    this computer is still on `network`."""
+    this computer is still on `network`, `prepare` (`prepare.Prepare`) makes packs."""
 
-    def __init__(self, link, network, ports=PORTS, settings=dict, on_call=None, here=None):
-        self.link, self.network, self.ports, self.settings = link, network, ports, settings
+    def __init__(self, link, network, ports=PORTS, settings=dict, on_call=None, here=None, prepare=None):
+        self.link, self.network, self.ports, self.settings, self.prepare = link, network, ports, settings, prepare
         self.on_call = on_call or (lambda _line: None)
         self.here = here or (lambda: True)
         self.port = None
@@ -199,10 +202,12 @@ class _Refused(Exception):
 
 class _Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        self._serve({"/v0/packs": self._packs, "/v0/pack": self._newest})
+        self._serve({"/v0/packs": self._packs, "/v0/pack": self._newest,
+                     **({"/v0/prepare/preview": self._preview} if self.server.owner.prepare else {})})
 
     def do_POST(self):
-        self._serve({"/v0/pair": self._pair, "/v0/results": self._results})
+        self._serve({"/v0/pair": self._pair, "/v0/results": self._results,
+                     **({"/v0/prepare": self._prepare} if self.server.owner.prepare else {})})
 
     def log_message(self, *_args):              # (http.server's own lines go to stderr, with the path as it came)
         pass
@@ -216,14 +221,20 @@ class _Handler(BaseHTTPRequestHandler):
         self._answered, self._unread, phone, note = None, self._length(), None, ""
         path = self.path.split("?", 1)[0]
         pack = _PACK.match(path) if self.command == "GET" else None
-        shown = path if path in routes else "/v0/pack/…" if pack else "another path"
+        job = _JOB.match(path) if self.server.owner.prepare else None
+        if job and bool(job.group(2)) != (self.command == "POST"):
+            job = None
+        shown = path if path in routes else "/v0/pack/…" if pack else "/v0/prepare/…" if job else "another path"
         try:
             if path != "/v0/pair" or self.command != "POST":
                 phone = self._phone()
                 if phone is None:
                     raise _Refused(401, "This phone isn't linked.")
                 self.server.knows(self.client_address)
-            route = routes.get(path) or (lambda: self._pack(pack.group(1))) if path in routes or pack else None
+            route = routes.get(path)
+            if route is None and (pack or job):
+                route = (lambda: self._pack(pack.group(1))) if pack else (
+                    lambda: (self._retry if job.group(2) else self._job)(job.group(1)))
             if route is None:
                 raise _Refused(404, "This Surasura can't do that yet.")
             note = route() or ""
@@ -266,8 +277,8 @@ class _Handler(BaseHTTPRequestHandler):
         return f"{len(taken['received'])} rounds here, {len(taken['problems'])} not taken"
 
     def _packs(self):
-        from app.piyo_phone import packs
-        self._json(200, packs.listing())
+        from app.piyo_phone import days, packs
+        self._json(200, packs.fetchable(days.anki_day(datetime.now())))
 
     def _newest(self):
         from app.piyo_phone import packs
@@ -291,6 +302,37 @@ class _Handler(BaseHTTPRequestHandler):
             f.seek(0)
             self._head(200, "application/zip", size)
             shutil.copyfileobj(f, self.wfile, 256 * 1024)
+
+    def _preview(self):
+        asked = parse_qs(self.path.partition("?")[2])
+        try:
+            found = self.server.owner.prepare.preview(*(asked.get(k, [""])[0] for k in ("days", "start")))
+        except ValueError as e:
+            raise _Refused(400, str(e)) from None
+        self._json(200, found)
+
+    def _prepare(self):
+        body, prepare = self._body(PAIR_MOST), self.server.owner.prepare
+        try:
+            job = prepare.start_now(body["now"]) if "now" in body else prepare.start(body.get("days"), body.get("start"))
+        except ValueError as e:
+            raise _Refused(400, str(e)) from None
+        if job is None:
+            raise _Refused(409, "Surasura is already making packs.")
+        self._json(202, {"job": job})
+        return "packs are being made"
+
+    def _job(self, job):
+        found = self.server.owner.prepare.view(job)
+        if found is None:
+            raise _Refused(404, "Surasura doesn't know that job.")
+        self._json(200, found)
+
+    def _retry(self, job):
+        body = self._body(PAIR_MOST)
+        if not self.server.owner.prepare.retry(job, body.get("date")):
+            raise _Refused(409, "That day can't be made again now.")
+        self._json(202, {"job": job})
 
     # --- a call's parts ------------------------------------------------------------------------------------------ #
     def _phone(self):

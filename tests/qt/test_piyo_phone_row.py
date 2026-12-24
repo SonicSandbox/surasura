@@ -98,6 +98,15 @@ def test_the_phones_show_under_the_switch_only_while_it_is_on(made):
     assert wait_until(lambda: _words(page) == S.PHONE_NONE)
 
 
+def test_making_packs_is_a_switch_of_its_own_off_until_it_is_turned_on(made):
+    from app.settings_manager import DEFAULT_SETTINGS
+    assert DEFAULT_SETTINGS["piyo_phone_packs"] is False
+    page, _phone = made(on=False)
+    assert page.row("piyo_phone_packs").isHidden()
+    page, _phone = made(on=True)
+    assert not page.row("piyo_phone_packs").isHidden()
+
+
 def test_the_card_shows_the_link_as_a_code_and_as_text(made):
     page, _phone = made()
     card = _card(page)

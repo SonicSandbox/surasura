@@ -15,7 +15,7 @@ from app.connect import anki_miner, inbox, level, library, runner, sentences, ti
 from app.connect.ledger import Ledger
 from tests import connect_helpers as c
 from tests.connect.test_e_connect_score import FEST, LONG_JA, LONG_ZH, MARKET, World
-from tests.connect.test_kantan_sd_dial import EASY, HARD, _key, _lemmas, _library, _place, _Steps, no_store  # noqa: F401
+from tests.connect.test_kantan_sd_dial import EASY, HARD, NEAR, _key, _lemmas, _library, _place, _Steps, no_store  # noqa: F401
 from tests.connect.test_kyou_sh2_tidy import WORDS, _mined, _opener, ledger  # noqa: F401
 from tests.connect.test_remake import Steps, _anki, _best_jobs, _remake
 from tests.test_manga_mokuro import _items, _mokuro, _pages
@@ -72,6 +72,19 @@ def test_the_library_search_never_offers_a_mangas_line_where_a_card_is_made(no_s
     got = sentences.choose("ja", [key], here=here, dial=sentences.BEST, files=[here, volume], young={},
                            reach=lambda item: False)[key]
     assert [ch.item_id for ch in got] == items
+
+
+def test_a_mangas_lines_never_crowd_out_a_line_that_can_be_cut(no_store):  # noqa: F811
+    """Why: the corpus keeps a word's 8 best lines; ten clear ones of a manga took every place, the video's line was lost."""
+    lines = [f"{s}から冒険に出かけよう。" for s in ("明日", "今日", "来週", "週末", "朝", "夜", "春", "夏", "秋", "冬")]
+    files = _library("ja", dict({f"巻{k}.txt": lines[2 * k:2 * k + 2] for k in range(5)}, **{"第02話.txt": [NEAR]}),
+                     known=set().union(*(_lemmas(x) for x in lines)) - {"冒険"})
+    for n, path in enumerate(files[:-1], 10):
+        _place(no_store, path, n, hear=sentences.AI_VOICE, text=sentences.MANGA)
+    _place(no_store, files[-1], 2)
+    key = _key(NEAR, "冒険")
+    got = sentences.choose("ja", [key], dial=sentences.BEST, files=files, young={}, reach=lambda item: True)[key]
+    assert [ch.text for ch in got] == [NEAR]
 
 
 @pytest.mark.parametrize("text, books, card, no", [

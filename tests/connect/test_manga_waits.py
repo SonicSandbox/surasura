@@ -2,8 +2,9 @@
 one (N4). Why: *Best* moved a video's word to a job on the manga part whose line was the better one; that job waits for
 an update of Surasura, and nothing brought the word back to its video. The remake after deleted cards did the same.
 
-Each of the picker's three ways to a line is asked — the score, the list, the library search — through the runner's Best,
-with the AI voice on (its hearing hid the fault while it was off), and the remake through `tidy.requeue`. An ask that
+The score's way is asked through the runner's Best, the library search through `choose`, both with the AI voice on (its
+hearing hid the fault while it was off); the list's way shares their one rule (`_no_card`), held by its table; the remake
+through `tidy.requeue`. An ask that
 makes no card (`reach` None: the panel's lines) still shows a manga's lines, and once manga is mined its line is a choice.
 """
 import os

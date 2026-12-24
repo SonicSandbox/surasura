@@ -167,6 +167,7 @@ def test_the_page_reader_missing_is_asked_about_before_anything_is_downloaded(pa
     _button(ny).click()
     assert wait_until(lambda: asks, 5)
     assert "3 GB" in asks[0][0] and "7 GB with an NVIDIA card" in asks[0][0] and not got["read"]
+    assert all(named in asks[0][0] for named in ("models", "1 GB more", "dictionaries", "subtitles drawn"))
     asks[0][1](yes)
     if yes:
         assert wait_until(lambda: got["read"], 5)

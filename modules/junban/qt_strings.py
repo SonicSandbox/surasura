@@ -164,6 +164,19 @@ JUNBAN_RESTORE_BOTH_Q = ("Put your cards back where they were before the last re
 JUNBAN_RESTORE_YES = "Restore"
 JUNBAN_RESTORE_YES_TIP = "Put the cards back as the line above says."
 JUNBAN_CONFIRM_NO_TIP = "Stop here. Nothing in Anki is changed (Esc does the same)."
+# Piyo on the phone: a finished reorder that changed days with a pack (PROVISIONAL)
+JUNBAN_PHONE_Q = "Your new order changes {n} phone packs"
+JUNBAN_PHONE_Q_ONE = "Your new order changes a phone pack"
+JUNBAN_PHONE_BODY = ("{days} no longer match{s} your Anki order. Make {them} again from the new order? About {minutes} "
+                     "minutes, uses your Claude plan.")
+JUNBAN_PHONE_TODAY = " Today's rounds start again."
+JUNBAN_PHONE_YES = "Redo {n} days"
+JUNBAN_PHONE_YES_ONE = "Redo 1 day"
+JUNBAN_PHONE_YES_TIP = "Your Claude Code writes the packs again here on this PC. The old ones stay until then."
+JUNBAN_PHONE_NO = "Not now"
+JUNBAN_PHONE_NO_TIP = "Keep the packs as they are. You can redo them from the phone, under Days."
+JUNBAN_PHONE_MAKING = "Making your phone packs again. They come to the phone at its next Sync."
+JUNBAN_PHONE_FAILED = "Your phone packs weren't made again: {why}"
 JUNBAN_CANCELLED = "Cancelled before it started: nothing was changed."
 JUNBAN_PUT_BACK_REFUSED = "順 is working on your cards: try again once it has finished."
 

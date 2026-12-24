@@ -16063,12 +16063,13 @@ def _store_audiobook_answers(self):
     return {k: v for k, v in (said or {}).items() if isinstance(v, bool)}
 
 
-def _store_audiobook_asks(self):
+def _store_audiobook_asks(self, rows=None):
     """H-8's open questions, for *Needs you*: [{item_id, key, title, files, seconds, book: {title, epub, item}}] — an
-    audiobook item whose record asks, still in the library."""
+    audiobook item whose record asks, still in the library. `rows`: the records already read (`_audiobook_rows`; the
+    three questions below take them too: `needs.asks_of` reads them once), else one read."""
     out, asked = [], set()
     with self._reading():
-        for _k, item_id, rec in self._audiobook_rows():
+        for _k, item_id, rec in self._audiobook_rows() if rows is None else rows:
             ab = rec.get("audiobook") or {}
             ask = ab.get("ask")
             if item_id in asked:                         # one question an item (its copy in another source: the same)
@@ -16270,17 +16271,17 @@ def _store_answer_audiobook(self, item_id, yes, key=None):
     return True
 
 
-def _store_audiobook_finds(self):
+def _store_audiobook_finds(self, rows=None):
     """a5-2 (Sonic 2026-10-28: after a *No*, "offer that they find the book"): [{item_id, title, files, seconds,
     said_no}] — an audiobook item alone (no book, no question open) whose learner said *No* and never *It has no
     book*: *Needs you* offers *Find its book…* · *It has no book*. One an item. Kantan-B3 (PROVISIONAL; Mattias,
     2026-11-12: one brought in alone sat as *Audio only* and nothing asked for its book): an audiobook alone nobody
     answered about yet is offered the same at once (`said_no` None) — never one the learner placed (`placed`: a *Yes*
     whose book was gone, *Separate them* — you said where it belongs), nor one whose transcript beside it is its text
-    (alone, read as a subtitle is)."""
+    (alone, read as a subtitle is). `rows`: as `audiobook_asks`."""
     out, seen = [], set()
     with self._reading():
-        for _k, item_id, rec in self._audiobook_rows():
+        for _k, item_id, rec in self._audiobook_rows() if rows is None else rows:
             ab = rec.get("audiobook") or {}
             if item_id in seen:
                 continue
@@ -16864,14 +16865,14 @@ def _store_mark_audiobook_lineup(self, item_id, key, status, by=SOURCE_PRODUCER)
         return wrote
 
 
-def _store_audiobook_mismatches(self):
+def _store_audiobook_mismatches(self, rows=None):
     """The one question's cards: [{item_id, key, title (the audiobook's), book (the book's title), files, seconds}] —
     an audiobook item still paired with the book its line-up found nothing in (`none` for that pair), unanswered. One an
     item; one read. AB-VOLUMES: a reading of volumes is asked once, on its first volume, by the reading's key (its
-    title naming every volume, its files and length all of theirs)."""
+    title naming every volume, its files and length all of theirs). `rows`: as `audiobook_asks`."""
     out, seen = [], set()
     with self._reading():
-        rows = self._audiobook_rows()
+        rows = self._audiobook_rows() if rows is None else rows
         readings = {i: got for got in self.audiobook_readings(rows).values() if got[1].get("items")
                     for i in got[1]["items"]}
         for _k, item_id, rec in rows:
@@ -17216,14 +17217,14 @@ def _store_adopt_transcript_item(self, cmd, audio_item, text_item, origin=None):
     return True
 
 
-def _store_transcript_mismatches(self):
+def _store_transcript_mismatches(self, rows=None):
     """H-13's lines for *Needs you*: [{item_id, title, book, share, key}] — an audiobook paired with a book whose
     transcript the check found isn't that book's (`audiobooks.OTHER`): never used, said once. `key`: the transcript's
-    bytes and the book's (a new one of either is a new line)."""
+    bytes and the book's (a new one of either is a new line). `rows`: as `audiobook_asks`."""
     from app import audiobooks
     out, seen = [], set()
     with self._reading():
-        for _k, item_id, rec in self._audiobook_rows():
+        for _k, item_id, rec in self._audiobook_rows() if rows is None else rows:
             ab = rec.get("audiobook") or {}
             if item_id in seen or audiobooks.transcript_use(ab) != audiobooks.OTHER or \
                     not isinstance((ab["transcript"].get("found") or {}).get("share"), (int, float)):

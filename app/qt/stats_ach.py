@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import QGridLayout, QHBoxLayout, QSizePolicy, QVBoxLayout, 
 from app import theme
 from app.qt import rows, strings, style, tooltip
 from app.qt import settings_frame as frame
-from app.qt.stats_parts import Slab, label, n, outline, px, set_text, show, size, stone
+from app.qt.stats_parts import CutLine, Slab, label, n, outline, px, set_text, show, size, stone
 
 ROAD_MOST = 8                   # stones on the road: ＋N, the newest earned, the next three (round 3)
 ROAD_EVERY = False              # DESIGN2 § 7 call 4: every stone (7b) instead of eight (7a, the lean). PROVISIONAL
@@ -393,7 +393,9 @@ class NextUp(QWidget):
             line.setContentsMargins(0, 0, 0, 0)
             line.setSpacing(px(8))
             line.addWidget(_Outline(61 + k, cell))
-            line.addWidget(label(name, "statsname", cell))
+            what = style.styled(CutLine(120, cell), "statsname")      # (names wider than the page's column widened it)
+            what.setText(name)
+            line.addWidget(what)
             line.addWidget(label(have, "statsfig", cell))
             line.addStretch(1)
             cell.setToolTip(desc)

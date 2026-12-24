@@ -44,6 +44,21 @@ def test_the_tab_shown_again_and_the_same_figures_read_again_make_and_lay_out_no
     assert w.painted == 0 and w.hints == 0 and w.created == 0, w.report()
 
 
+def test_the_tabs_first_open_lays_a_tile_out_once_a_step(main, monkeypatch):  # noqa: F811
+    """It lands in three steps (empty, the figures, then the levels): each moves a tile by one pass, not once for every
+    word, strip and row it writes."""
+    _answer(monkeypatch)
+    monkeypatch.setattr(stats, "jlpt_levels", lambda *a, **k: LEVELS)
+    main.resize(1000, 768)
+    wc.rest(200)
+    with wc.measure(main) as w:
+        page = _show(main)
+        wc.rest(200)
+    assert page.draws == 2, page.draws                    # (the empty board is drawn before any figures)
+    most = max(w.moves[id(tile)] for tile in page.board.tiles.values())
+    assert most <= 3 * wc.MOVES_PER_PASS, (most, w.report())
+
+
 @wc.counts("app/qt/stats_page.py:OverviewSection", "open", "press")
 @wc.counts("app/qt/stats_ach.py:AchievementsSection", "open", "press")
 @wc.counts("app/qt/stats_media.py:MediaSection", "open", "press")
@@ -119,11 +134,9 @@ def _fold(page, key, wrong):
         assert section.fold.isHidden() == (move == "shut"), (key, move)
         handle = wc.rect_in_window(section.more_row)
         view = wc.rect_in_window(page.scroll)
-        # (a page that scrolled moved what it shows; Milestones' own lines are squeezed while its fold is open, 44 px to
-        # 38: an older fault of its column's stretch, so its picture is still painted again)
-        held = bar.value() == before and key != "achievements"
+        # (a page that scrolled moved what it shows)
         out = w.paints_outside_rect(view.adjusted(0, max(0, handle.top() - view.top()), 0, 0),
-                                    wc.rect_in_window(bar)) if held else []
+                                    wc.rect_in_window(bar)) if bar.value() == before else []
         if out or w.most_moved()[0] > wc.MOVES_PER_PASS or section.mapTo(win, QPoint(0, 0)).x() != x:
             wrong.append((key, move, out[:4], w.report()))
 

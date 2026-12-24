@@ -726,6 +726,26 @@ def test_pr_yml_runs_every_public_module_suite_with_the_shards_install():
     assert install(modules) == install(shards) and "pytest==" in install(shards)
 
 
+def test_a_parts_own_notes_never_read_as_a_changed_tree_in_a_plain_checkout(tmp_path):
+    """A green part keeps its seconds and its mark under debug/, then asks whether the tree changed while it ran. Our
+    copies ignore all of debug/ by their own exclude; GitHub's checkout, or a contributor's, has .gitignore alone, and
+    there every green part was refused as "the tree changed" (2026-12-23)."""
+    root = tmp_path / "plain"
+    root.mkdir()
+    with open(os.path.join(os.path.dirname(os.path.abspath(run_tests.__file__)), ".gitignore"), "rb") as f:
+        (root / ".gitignore").write_bytes(f.read())
+    for args in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x"]):
+        assert subprocess.run(["git", *args], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE).returncode == 0
+    mark = run_tests._tree_mark(str(root), [])
+    assert mark is not None
+    for name in (run_tests.STRESS_TIMES_FILE, os.path.join(run_tests.STRESS_PARTS, mark, "20", "3")):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("{}", encoding="utf-8")
+        assert run_tests._tree_mark(str(root), []) == mark, name
+    (root / "test_new.py").write_text("", encoding="utf-8")
+    assert run_tests._tree_mark(str(root), []) != mark, "a new source file still counts"
+
+
 @pytest.mark.parametrize("code, words", [(3221225477, "exit 0xC0000005, an access violation"),
                                          (3221226505, "exit 0xC0000409, a fail-fast"), (3221225786, "exit 0xC000013A"),
                                          (3, "exit 3: abort()")])

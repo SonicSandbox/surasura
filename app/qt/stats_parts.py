@@ -3,11 +3,13 @@ tracks/window/work/stats-adapt/DESIGN.md): a section's slab (its question, its ?
 the fold), the readout box, a picture beside its rows (stacked when the column is narrow), a stone, a thin bar, a
 title's bar row and a row of kind chips. Every word is a label or a tooltip; the painted parts paint shapes only, in the
 theme's colours by name."""
+from contextlib import contextmanager
+
 from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QIcon, QPainter, QPen, QPixmap
-from PyQt6.QtWidgets import (QBoxLayout, QButtonGroup, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
-                             QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QApplication, QBoxLayout, QButtonGroup, QGridLayout, QHBoxLayout, QLabel, QPushButton,
+                             QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
 from app import theme
 from app.qt import rows, strings, style, tooltip
@@ -179,6 +181,28 @@ class Face(QLabel):
         logos.logo(self.member, side, got, dpr=self.devicePixelRatioF() or None)
 
 
+@contextmanager
+def one_pass(widget):
+    """What shows or hides inside `widget` laid out once, from the page down (Settings' `_paused`, for one slab): laid
+    out as it showed, a slab's parts were squeezed into its old height and grown again, each painted anew."""
+    layouts, area = [], widget
+    while area is not None and not isinstance(area, QScrollArea):
+        if area.layout() is not None:
+            layouts.append(area.layout())
+        area = area.parentWidget()
+    for layout in layouts:
+        layout.setEnabled(False)
+    try:
+        yield
+    finally:
+        for layout in layouts:                            # deepest first: sizes asked afresh, nothing laid out yet
+            layout.setEnabled(True)
+            layout.invalidate()
+            layout.parentWidget().updateGeometry()
+        if area is not None:                              # the page at its new height, then each part at its last size
+            QApplication.sendEvent(area, QEvent(QEvent.Type.LayoutRequest))
+
+
 class Slab(QWidget):
     """A section (DESIGN-LANGUAGE § 2.1's chapter): a slab (`settingsslab`, every other one tinted) holding ① its
     question as its title, the ? beside it (one line, `STATS_WHY`), a big count at its right when it has one · ② its body
@@ -245,7 +269,21 @@ class Slab(QWidget):
         self.fold_box = QVBoxLayout(self.fold)
         box.addWidget(self.fold)
         self.fold.setVisible(False)
+        self.fold.resize(0, 0)                            # (first shown at Qt's own 100 x 30, it painted that much)
+        # (as Settings' slab) a fold opened or shut paints what it uncovers and the edge that moved (`resizeEvent`),
+        # never the head and the picture above it again
+        self.setAttribute(Qt.WidgetAttribute.WA_StaticContents, True)
         self.restyle()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        old, new = event.oldSize(), event.size()
+        if old.isValid():
+            edge = theme.RADII["r"] + 2                   # the corners' radius and the borders
+            if old.height() != new.height():
+                self.update(0, min(old.height(), new.height()) - edge, new.width(), edge)
+            if old.width() != new.width():
+                self.update(min(old.width(), new.width()) - edge, 0, edge, new.height())
 
     def restyle(self):
         top, side = theme.SPACING["settings-slab-pad"]
@@ -284,9 +322,10 @@ class Slab(QWidget):
 
     def toggle_fold(self):
         self.opened = not self.opened
-        self.fold.setVisible(self.opened)
-        self.set_fold(self.more.count, self.more_state.text())
-        self.folded.emit(self.opened)
+        self.folded.emit(self.opened)                     # (filled before it shows: a row put into a fold in sight
+        with one_pass(self):                              # laid the page out again, once a row)
+            self.fold.setVisible(self.opened)
+            self.set_fold(self.more.count, self.more_state.text())
 
 
 class Readout(QWidget):

@@ -43,9 +43,15 @@ import time
 
 CAP_S = 0.05                    # a worker waits for the window's idle this long at most, each step
 SPAN_S = 0.02                   # inside a step (`pause`): a window stretch younger than this is waited out, no older
+SAVE_SPAN_S = 0.25              # ... and a save (`saving`, `step_aside`): most take 10 ms; a long one (a file's copy) holds nothing longer
+PACED_S = 2.0                   # a long job's pauses, all together (`pacer`)
 
 _idle = threading.Event()
 _idle.set()
+_saves = {}                     # the saves under way (`saving`): their thread -> when each began (perf_counter)
+_saved = threading.Event()      # set while there is none
+_saved.set()
+_SAVES_LOCK = threading.Lock()  # held for a dict's change alone
 _woke = [0.0]                   # when the window last woke from rest (perf_counter)
 _switch = [None, None]          # Python's lock hand-over while the window is awake, and at rest (`set_switch`)
 # While a save holds the store's write lock: the lock comes back to it at once — on Windows too, where under 1 ms
@@ -53,8 +59,39 @@ _switch = [None, None]          # Python's lock hand-over while the window is aw
 # finer than 1 ms there, `shell.AWAKE_SWITCH_INTERVAL_S`). A save's spin lasts only the milliseconds it holds the write
 # lock, and it is what brings the lock back: at 1 ms each of its SQLite steps beside a busy Python pass waited a whole
 # timed wait again, and the move took 0.98 s against F13's 0.2 s
-# (`test_a_window_move_made_while_a_look_runs_python_saves_at_once_however_long_the_pass`, GitHub's Windows runner)
-SAVE_SWITCH_S = 0.00025
+# (`test_a_window_move_made_while_a_look_runs_python_saves_at_once_however_long_the_pass`, GitHub's Windows runner).
+# But a spin needs a core of its own. On a PC of two (`FEW_CPUS`) a new plan's reads beside a move took both, and the thread
+# that owned the lock got none, the window's own among them: a save of 1-6 s, the window frozen with it (HOLD-REST,
+# 2026-12-23). There a save hands over at 1 ms too: the longest 0.2 s, and beside one busy pass 20-40 ms, not 2-6
+FEW_CPUS = 2
+
+
+def usable_cpus():
+    """The logical CPUs this process may run on (Windows: its affinity mask — a PC's cores held to a few, a VM's share),
+    else `os.cpu_count()`; at least 1."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+            from ctypes import wintypes
+            k = ctypes.WinDLL("kernel32")
+            k.GetCurrentProcess.restype = wintypes.HANDLE
+            k.GetProcessAffinityMask.argtypes = [wintypes.HANDLE, ctypes.POINTER(ctypes.c_size_t),
+                                                 ctypes.POINTER(ctypes.c_size_t)]
+            mine, system = ctypes.c_size_t(), ctypes.c_size_t()
+            if k.GetProcessAffinityMask(k.GetCurrentProcess(), ctypes.byref(mine), ctypes.byref(system)) and mine.value:
+                return bin(mine.value).count("1")
+        elif hasattr(os, "sched_getaffinity"):
+            return len(os.sched_getaffinity(0)) or 1
+    except Exception:
+        pass
+    return os.cpu_count() or 1
+
+
+def save_switch(platform, cpus):
+    return 0.001 if platform == "win32" and cpus <= FEW_CPUS else 0.00025
+
+
+SAVE_SWITCH_S = save_switch(sys.platform, usable_cpus())
 _holds = []                     # finer hand-overs held while something runs (`hold`): a save's, a re-order host's
 _handed = {"before": None, "set": None}   # (no window wired) the hand-over under the holds, and the last one set here
 _SWITCH_LOCK = threading.Lock() # the hand-over is set by one at a time: the window's busy / rest, a hold, a let-go
@@ -167,6 +204,58 @@ def pause():
     left = _woke[0] + SPAN_S - time.perf_counter()
     if left > 0:
         _idle.wait(left)
+
+
+def step_aside():
+    """`pause` for a read behind the scenes (a new plan's, the Stats figures'): a save under way (`saving`) goes first
+    too, `SAVE_SPAN_S` from its start at most (HOLD-LANDING: a row moved just after a Generate saved in seconds beside
+    those reads). Never under a lock a save takes; never in the list's own build (`pause`): row after row moved would
+    hold back the very list the learner watches."""
+    if _saves and threading.current_thread() is not threading.main_thread():
+        with _SAVES_LOCK:                           # (a saving thread never waits for itself)
+            began = None if threading.get_ident() in _saves else max(_saves.values(), default=None)
+        left = began + SAVE_SPAN_S - time.perf_counter() if began is not None else 0
+        if left > 0:
+            _saved.wait(left)
+    pause()
+
+
+@contextlib.contextmanager
+def saving():
+    """(The window's writer, round one command.) A save is under way: the background's long steps let it go first
+    (`step_aside`)."""
+    me = threading.get_ident()
+    with _SAVES_LOCK:
+        _saves[me] = time.perf_counter()
+        _saved.clear()
+    try:
+        yield
+    finally:
+        with _SAVES_LOCK:
+            _saves.pop(me, None)
+            if not _saves:
+                _saved.set()
+
+
+def pacer(most=PACED_S):
+    """`step_aside` for one long job that calls it at every short piece (a plan's read): once it has waited `most` seconds
+    in all it waits no more: its answer comes about that much later at the very most, whatever the learner does."""
+    left = [most]
+
+    def step():
+        if left[0] > 0 and (_saves or not _idle.is_set()):
+            t = time.perf_counter()
+            step_aside()
+            left[0] -= time.perf_counter() - t
+    return step
+
+
+def paced(items, every):
+    """`items`, one `step_aside` before each `every`-th of them (a long loop behind the scenes)."""
+    for i, item in enumerate(items):
+        if not i % every:
+            step_aside()
+        yield item
 
 
 def idle():

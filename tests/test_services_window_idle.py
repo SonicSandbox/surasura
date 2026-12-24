@@ -267,6 +267,32 @@ def test_a_save_gets_pythons_lock_at_once_till_the_last_one_ends_then_the_hand_o
         sys.setswitchinterval(was)
 
 
+@pytest.mark.parametrize("platform, cpus, ms", [
+    ("win32", 1, 1.0), ("win32", 2, 1.0),       # two cores: the waiting threads' spin would take both
+    ("win32", 3, 0.25), ("win32", 16, 0.25),    # one to spare: at 1 ms a move beside a busy pass takes 0.98 s (F13)
+    ("linux", 2, 0.25), ("darwin", 2, 0.25)])   # a real wait there, no spin
+def test_a_save_never_makes_the_waiting_threads_spin_on_a_pc_with_no_core_to_spare(platform, cpus, ms):
+    """HOLD-REST: under 1 ms every thread that waits for Python's lock spins on Windows. On two cores a new plan's reads
+    then left none to the thread that owned the lock: a move took 1-6 s, the window frozen with it."""
+    assert window_idle.save_switch(platform, cpus) * 1000 == pytest.approx(ms)
+
+
+def test_a_save_on_this_pc_counts_the_cpus_the_process_may_run_on():
+    """HOLD-REST: a PC of sixteen whose process is held to two is a PC of two (`usable_cpus`, never `cpu_count`)."""
+    import subprocess
+    import sys
+    code = ("import sys\n"
+            "if sys.platform == 'win32':\n"
+            "    import ctypes\n"
+            "    k = ctypes.WinDLL('kernel32'); k.GetCurrentProcess.restype = ctypes.c_void_p\n"
+            "    k.SetProcessAffinityMask.argtypes = [ctypes.c_void_p, ctypes.c_size_t]\n"
+            "    assert k.SetProcessAffinityMask(k.GetCurrentProcess(), 1)\n"
+            "from app.services import window_idle\n"
+            "print(window_idle.SAVE_SWITCH_S)\n")
+    got = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    assert float(got.stdout) == (0.001 if sys.platform == "win32" else 0.00025), got.stderr
+
+
 def test_a_save_under_way_keeps_the_fine_hand_over_through_the_windows_rest_and_its_end_puts_back_the_windows():
     """In the window's process the window sets its own hand-over at each wake and rest (`set_switch`): a rest in the
     middle of a save would put back 1 ms under it, so the finer of the two holds till the save's end; that end puts
@@ -394,3 +420,103 @@ def test_a_hold_still_in_force_when_the_window_is_unwired_lets_go_to_the_windows
         window_idle.set_switch(None, None)
         window_idle.rest()
         sys.setswitchinterval(was)
+
+
+# --- a save goes first (HOLD-LANDING) ---------------------------------------------------------------------------- #
+
+class _SeenSaves(_SeenIdle):
+    """window_idle's *no save under way* event, its waits kept as `_SeenIdle` keeps them."""
+
+
+def _saves(monkeypatch):
+    clock, seen = _Clock(), _SeenSaves()
+    monkeypatch.setattr(window_idle, "time", clock)
+    monkeypatch.setattr(window_idle, "_saved", seen)
+    return clock, seen
+
+
+def test_a_pause_lets_a_young_save_go_first_and_never_waits_for_an_old_one(monkeypatch):
+    # Why: a row moved just after a Generate queued behind the new plan's read at every step of its save (seconds on two
+    # cores); a save that goes on (a film copied in) must not hold the numbers back for its whole length either
+    clock, seen = _saves(monkeypatch)
+    _in_a_worker(window_idle.step_aside)                            # (no save: one look, no wait)
+    assert seen.timeouts == []
+    with window_idle.saving():
+        clock.t += 0.01
+        worker = threading.Thread(target=window_idle.step_aside, name=MINE)
+        worker.start()
+        assert seen.waiting.wait(5) and worker.is_alive()      # (the piece waits...)
+        assert seen.timeouts == [pytest.approx(window_idle.SAVE_SPAN_S - 0.01)]     # (...with an end)
+    worker.join(5)                                             # (...till the save ends)
+    assert not worker.is_alive()
+    with window_idle.saving():
+        clock.t += window_idle.SAVE_SPAN_S + 0.001
+        _in_a_worker(lambda: [window_idle.step_aside() for _ in range(100)])
+        assert len(seen.timeouts) == 1, seen.timeouts          # (old: no wait at all)
+
+
+def test_a_saving_thread_never_waits_for_itself_and_a_save_that_fails_is_over(monkeypatch):
+    _clock, seen = _saves(monkeypatch)
+
+    def save():
+        with window_idle.saving():
+            window_idle.step_aside()
+            raise OSError("the disk")
+    assert _in_a_worker(lambda: _raises(save)) is True
+    assert seen.timeouts == [] and seen.is_set()
+
+
+def _raises(fn):
+    try:
+        fn()
+    except OSError:
+        return True
+
+
+def test_the_lists_own_build_never_waits_for_a_save(monkeypatch):
+    # Why: Alt+Down held down saves row after row: a build that stopped for each would hold back the list on screen
+    _clock, seen = _saves(monkeypatch)
+    with window_idle.saving():
+        _in_a_worker(window_idle.pause)
+    assert seen.timeouts == []
+
+
+def test_of_two_saves_the_last_ones_end_lets_the_work_go_on(monkeypatch):
+    # (two languages' writers: a switch while the first one still saves)
+    _clock, seen = _saves(monkeypatch)
+    begun, end = threading.Event(), threading.Event()
+
+    def other():
+        with window_idle.saving():
+            begun.set()
+            end.wait(10)
+    saver = threading.Thread(target=other)
+    with window_idle.saving():
+        saver.start()
+        assert begun.wait(5)
+    assert not seen.is_set()
+    end.set()
+    saver.join(5)
+    assert seen.is_set()
+
+
+def test_a_paced_job_waits_so_long_in_all_and_then_no_more(monkeypatch):
+    # Why: a plan's read has hundreds of pieces; a learner moving row after row must still see the new numbers
+    clock = _Clock()
+    monkeypatch.setattr(window_idle, "time", clock)
+    waits = []
+
+    def pause():
+        waits.append(1)
+        clock.t += 0.25
+    monkeypatch.setattr(window_idle, "step_aside", pause)
+    step = window_idle.pacer(1.0)
+    step()
+    assert waits == []                                         # (nothing under way: not even asked)
+    window_idle.busy()
+    try:
+        for _ in range(100):
+            step()
+    finally:
+        window_idle.rest()
+    assert len(waits) == 4

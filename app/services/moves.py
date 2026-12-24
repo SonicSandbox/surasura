@@ -195,9 +195,12 @@ def plan_inputs(language, values, store):
     from app import analyzer, run_args
     from app.path_utils import get_user_file
     schedule = store.schedule(with_aside=True)
+    window_idle.step_aside()                             # HOLD-LANDING: a save first, between its steps (~50 ms at 2,000 files)
     found = analyzer.resolve_found_files(language, verbose=False, schedule=schedule, missing=True)
     args = analyzer.parse_analysis_args(run_args.analyzer_args(values, language)[1:])
+    window_idle.step_aside()
     parts = analyzer.run_signature_parts(language, found, args, analyzer.aside_files(language, schedule))
+    window_idle.step_aside()
     stamp = analyzer.read_run_stamp(get_user_file("results"))
     return analyzer.engine_id(), stamp, parts, store.versions().get("epoch")
 
@@ -977,8 +980,9 @@ class Writer:
                     elif job == "check":
                         self._check()
                     else:
-                        window_idle.wait()          # Up next 2: a write starts while the window rests
-                        self._attempt(cmd)
+                        with window_idle.saving():      # HOLD-LANDING: the long background reads let it go first
+                            window_idle.wait()          # Up next 2: a write starts while the window rests
+                            self._attempt(cmd)
                 except Exception as e:              # never dies: the command is let go with a note, the queue goes on
                     print(f"Window writer: {e!r}")
                     if cmd is not None:
@@ -3125,8 +3129,9 @@ class Numbers:
         key = (st.st_mtime_ns, st.st_size)
         if self._check is not None and self._stale_from_header(path, key):
             return                                  # UPDATE-START: an update's plan, answered from its first line
+        pause = window_idle.pacer()                 # HOLD-LANDING: a save, a press first (never under this lock)
         try:
-            plan = plan_engine.load(path, pools=False)
+            plan = plan_engine.load(path, pools=False, shared=True, pause=pause)
         except plan_engine.PlanError as e:
             self._set(None, {}, f"plan: {e}", key)
             return
@@ -3151,6 +3156,7 @@ class Numbers:
                 total, baseline = line["prog"][0], line["prog"][1]
                 ks = line.get("ks")                 # COMPREHENSION-1: *Known sentences*' figures (None: not counted)
                 counts[item] = (baseline, total, None, tuple(ks) if ks else None)
+        moved = _order_version(store)               # (read before the order: the order read is at least this far)
         order = self._order(store)                  # read once a load: the staleness check and the engine share it
         why = self._stale(plan, store, ids, order)
         if why is not None:
@@ -3158,13 +3164,15 @@ class Numbers:
             return
         run_signature = plan.header.get("run_signature")
         try:
-            eng = plan_engine.Engine(plan, ids, numbers_only=True)  # an i+1 plan: its numbers (row 36)
+            eng = plan_engine.Engine(plan, ids, numbers_only=True, pause=pause)  # an i+1 plan: its numbers (row 36)
             del plan                                # the per-file lines go: the engine keeps its own tables
-            eng._numbers(order)
+            eng._numbers(order, pause=pause)
             marked = self._marked_now(self._marks_since(run_signature, key[0]))   # Kotoba-K: words marked since the
             #                                         plan's Generate read them (FIRST-START), out of it at once
             if marked:
                 eng.leave_out(marked)
+            if _order_version(store) != moved:      # a row moved and saved meanwhile: its order, never the one before it
+                eng._numbers(self._order(store), pause=pause)
         except plan_engine.PlanError as e:
             self._set(None, self._kept(counts), f"stale: {e}", key)
             return

@@ -1506,9 +1506,21 @@ def test_your_list_says_counting_until_numbers_then_shows_the_automatic_bands(ma
     page.show_numbers(NUMBERS)
     assert page.counting.isHidden() and not page.numbers_part.isHidden()
     assert page.auto.isChecked() and page.slider.bands[page.slider.index] == "occasional"
-    assert [page.big[k].text() for k in ("words", "coverage", "every")] == ["812", "96%", "3 h"]
+    assert [page.big[k].text() for k in ("words", "coverage", "every")] == ["812", "96%", "3.2 h"]
     page.slider.set_index(BANDS.index("very_rare"), user=True)
     assert page.big["every"].text() == S.NONE_YET                  # every_hours None: an em dash
+
+
+@pytest.mark.parametrize("hours", [0.004, 0.38, 0.99, 1.0, 1.04, 6.5, 9.96, 11.4, 26.6, 1155.0])
+def test_a_levels_hours_read_as_settings_says_them(make, hours):
+    # one fact, one figure: 6.5 h was *6 h* here and *every 6.5 hours* in Settings
+    from app.qt import settings_live
+    wiz, *_ = make(api=FakeApi(numbers=None))
+    go_to(wiz, "level")
+    wiz.page.show_numbers(dict(NUMBERS, numbers={b: {"words": 812, "coverage": 96.1, "every_hours": hours} for b in BANDS}))
+    says = settings_live.readout({"word_count": 812, "coverage_percent": 96.1, "hours_between": hours})
+    number, unit = wiz.page.big["every"].text().split(" ")
+    assert says.endswith(f"about every {number} " + {"h": "hours", "min": "minutes"}[unit]), (number, unit, says)
 
 
 def test_moving_the_slider_turns_automatic_off_and_generate_saves_the_band(make):
@@ -2049,7 +2061,7 @@ def test_an_empty_library_says_add_a_show_first_never_counting_and_still_asks_ag
     api.numbers = NUMBERS                                           # a show arrived, and the indexer read it
     shell.bridge.indexed.emit("ja")
     assert wait_until(lambda: page.counting.isHidden() and not page.numbers_part.isHidden())
-    assert [page.big[k].text() for k in ("words", "coverage", "every")] == ["812", "96%", "3 h"]
+    assert [page.big[k].text() for k in ("words", "coverage", "every")] == ["812", "96%", "3.2 h"]
     page.show_numbers(None)                                         # (counting again, as a language change starts it)
     assert page.counting.text() == S.COUNTING
     page.show_numbers({"empty": "arrivals"})                        # only New arrivals': sort one into Current

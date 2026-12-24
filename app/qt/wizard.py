@@ -2737,7 +2737,9 @@ class LevelPage(_Page):
         _set_text(self.big["coverage"], S.COVERAGE_N.format(pct=coverage) if isinstance(coverage, (int, float))
                   else S.NONE_YET)
         if isinstance(every, (int, float)):
-            text = S.EVERY_N.format(h=every) if every >= 1 else S.EVERY_MIN.format(m=every * 60)
+            from app.qt import settings_live              # the level's readout in Settings: the same figure
+            text = (S.EVERY_N.format(h=settings_live._hours(every)) if every >= 1
+                    else S.EVERY_MIN.format(m=max(1, round(every * 60))))
         else:
             text = S.NONE_YET
         _set_text(self.big["every"], text)

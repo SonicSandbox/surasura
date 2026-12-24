@@ -44,6 +44,21 @@ def test_the_tab_shown_again_and_the_same_figures_read_again_make_and_lay_out_no
     assert w.painted == 0 and w.hints == 0 and w.created == 0, w.report()
 
 
+def test_the_tabs_first_open_lays_a_tile_out_once_a_step(main, monkeypatch):  # noqa: F811
+    """It lands in three steps (empty, the figures, then the levels): each moves a tile by one pass, not once for every
+    word, strip and row it writes."""
+    _answer(monkeypatch)
+    monkeypatch.setattr(stats, "jlpt_levels", lambda *a, **k: LEVELS)
+    main.resize(1000, 768)
+    wc.rest(200)
+    with wc.measure(main) as w:
+        page = _show(main)
+        wc.rest(200)
+    assert page.draws == 2, page.draws                    # (the empty board is drawn before any figures)
+    most = max(w.moves[id(tile)] for tile in page.board.tiles.values())
+    assert most <= 3 * wc.MOVES_PER_PASS, (most, w.report())
+
+
 @wc.counts("app/qt/stats_page.py:OverviewSection", "open", "press")
 @wc.counts("app/qt/stats_ach.py:AchievementsSection", "open", "press")
 @wc.counts("app/qt/stats_media.py:MediaSection", "open", "press")

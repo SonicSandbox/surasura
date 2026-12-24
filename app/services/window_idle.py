@@ -41,8 +41,6 @@ import sys
 import threading
 import time
 
-from app.connect.power import usable_cpus
-
 CAP_S = 0.05                    # a worker waits for the window's idle this long at most, each step
 SPAN_S = 0.02                   # inside a step (`pause`): a window stretch younger than this is waited out, no older
 SAVE_SPAN_S = 0.25              # ... and a save (`saving`, `step_aside`): most take 10 ms; a long one (a file's copy) holds nothing longer
@@ -66,6 +64,27 @@ _switch = [None, None]          # Python's lock hand-over while the window is aw
 # that owned the lock got none, the window's own among them: a save of 1-6 s, the window frozen with it (HOLD-REST,
 # 2026-12-23). There a save hands over at 1 ms too: the longest 0.2 s, and beside one busy pass 20-40 ms, not 2-6
 FEW_CPUS = 2
+
+
+def usable_cpus():
+    """The logical CPUs this process may run on (Windows: its affinity mask — a PC's cores held to a few, a VM's share),
+    else `os.cpu_count()`; at least 1."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+            from ctypes import wintypes
+            k = ctypes.WinDLL("kernel32")
+            k.GetCurrentProcess.restype = wintypes.HANDLE
+            k.GetProcessAffinityMask.argtypes = [wintypes.HANDLE, ctypes.POINTER(ctypes.c_size_t),
+                                                 ctypes.POINTER(ctypes.c_size_t)]
+            mine, system = ctypes.c_size_t(), ctypes.c_size_t()
+            if k.GetProcessAffinityMask(k.GetCurrentProcess(), ctypes.byref(mine), ctypes.byref(system)) and mine.value:
+                return bin(mine.value).count("1")
+        elif hasattr(os, "sched_getaffinity"):
+            return len(os.sched_getaffinity(0)) or 1
+    except Exception:
+        pass
+    return os.cpu_count() or 1
 
 
 def save_switch(platform, cpus):

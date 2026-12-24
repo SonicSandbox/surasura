@@ -41,6 +41,8 @@ A machine asleep runs nothing, so there is nothing to check. Never raises: a cal
 import os
 import sys
 
+from app.services.window_idle import usable_cpus     # (counted there: nothing of Connect loads with the core)
+
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
 IDLE_PRIORITY_CLASS = 0x00000040
 AC_OFFLINE = 0
@@ -220,27 +222,6 @@ def total_memory_mb():
         return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // (1024 * 1024)
     except Exception:
         return None
-
-
-def usable_cpus():
-    """The logical CPUs this process may run on (Windows: its affinity mask — a PC's cores held to a few, a VM's share),
-    else `os.cpu_count()`; at least 1."""
-    try:
-        if sys.platform == "win32":
-            import ctypes
-            from ctypes import wintypes
-            k = ctypes.WinDLL("kernel32")
-            k.GetCurrentProcess.restype = wintypes.HANDLE
-            k.GetProcessAffinityMask.argtypes = [wintypes.HANDLE, ctypes.POINTER(ctypes.c_size_t),
-                                                 ctypes.POINTER(ctypes.c_size_t)]
-            mine, system = ctypes.c_size_t(), ctypes.c_size_t()
-            if k.GetProcessAffinityMask(k.GetCurrentProcess(), ctypes.byref(mine), ctypes.byref(system)) and mine.value:
-                return bin(mine.value).count("1")
-        elif hasattr(os, "sched_getaffinity"):
-            return len(os.sched_getaffinity(0)) or 1
-    except Exception:
-        pass
-    return os.cpu_count() or 1
 
 
 def gentle(cpus=None, total_mb=None, battery=None):

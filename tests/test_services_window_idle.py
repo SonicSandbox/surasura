@@ -278,7 +278,7 @@ def test_a_save_never_makes_the_waiting_threads_spin_on_a_pc_with_no_core_to_spa
 
 
 def test_a_save_on_this_pc_counts_the_cpus_the_process_may_run_on():
-    """HOLD-REST: a PC of sixteen whose process is held to two is a PC of two (`power.usable_cpus`, never `cpu_count`)."""
+    """HOLD-REST: a PC of sixteen whose process is held to two is a PC of two (`usable_cpus`, never `cpu_count`)."""
     import subprocess
     import sys
     code = ("import sys\n"

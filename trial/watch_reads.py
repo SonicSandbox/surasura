@@ -45,10 +45,31 @@ def install():
         try: return run(self, r, sql, *args)
         except sqlite3.DatabaseError as e: heard(self.connection, sql, e); raise
     library_store._GuardedCursor._run = _run
-def pytest_sessionstart(session): install()
+def pytest_sessionstart(session):
+    install(); import ctypes, handles, tkinter
+    handles.k.GetStdHandle.restype = ctypes.c_void_p; handles.k.GetStdHandle.argtypes = [ctypes.c_ulong]; real = tkinter.Tk.__init__
+    def __init__(self, *a, **kw):
+        real(self, *a, **kw)
+        if "tcl" not in _std: _std["tcl"] = handles.k.GetStdHandle(0xfffffff4); say(f"FIRST TK {os.environ.get('PYTEST_CURRENT_TEST')}")
+    __init__._steady = True; tkinter.Tk.__init__ = __init__
 def pytest_generate_tests(metafunc):
     n = int(os.environ.get("TRIAL_REPEAT") or 1)
     if n > 1 and metafunc.function.__name__ == HOT:
         metafunc.fixturenames.append("trial_n"); metafunc.parametrize("trial_n", range(n))
 def pytest_runtest_logstart(nodeid, location):
     if HOT in nodeid and nodeid.endswith("[0]"): say(f"BEGIN {time.time()} threads {[t.name for t in threading.enumerate()]}")
+_std = {}
+def _numbers(where):
+    import ctypes, msvcrt, handles
+    handles.k.GetStdHandle.restype = ctypes.c_void_p; handles.k.GetStdHandle.argtypes = [ctypes.c_ulong]
+    def fd(n):
+        try: return msvcrt.get_osfhandle(n)
+        except OSError: return None
+    now = {"fd1": fd(1), "fd2": fd(2), "std1": handles.k.GetStdHandle(0xfffffff5), "std2": handles.k.GetStdHandle(0xfffffff4), "tcl": _std.get("tcl")}
+    if _std.get("now") != now:
+        _std["now"] = now
+        say(f"NUMBERS {where}: " + ", ".join(f"{k} {hex(v) if v else v} {handles.named(v)[-60:] if v else ''}" for k, v in now.items()))
+import pytest
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_call(item):
+    _numbers(f"before {item.nodeid}"); yield; _numbers(f"after {item.nodeid}")

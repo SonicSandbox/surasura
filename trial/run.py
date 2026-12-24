@@ -5,6 +5,10 @@ kind, seconds = sys.argv[1], int(sys.argv[2]); here = os.path.dirname(os.path.ab
 out = os.path.join(os.environ.get("RUNNER_TEMP") or sys.argv[3], "trial"); os.makedirs(out, exist_ok=True)
 TEST = "tests/test_connect_switch.py::test_switching_on_sets_the_watermark_so_an_item_placed_before_is_never_queued"
 TOP = "tests/qt/test_connect_switch_without_tk.py tests/qt/test_needs_you.py tests/qt/test_wc_settings.py tests/qt/test_window_sources_skip.py tests/test_actual_graduation.py tests/test_anki_connect.py tests/test_anki_loader.py tests/test_anki_sync_wiring.py tests/test_arrivals_worker.py tests/test_card_chip.py tests/test_child_io.py tests/test_cli_place.py".split()
+CURED = kind.startswith("cured-"); kind = kind.replace("cured-", "").replace("base-", "")
+if CURED:
+    import shutil; shutil.copyfile(os.path.join(here, "quiet_cured.py"), os.path.join(copy, "tests", "quiet_windows.py"))
+print("CURED" if CURED else "BASE", flush=True)
 FILES = {"top": TOP, "qt": TOP[:4], "mid": TOP[4:8], "last": TOP[8:]}[kind.rstrip("0123456789")]
 began, found, n, running = time.time(), 0, 0, []
 def start():
@@ -21,7 +25,7 @@ def ended(name, log, p, how):
     print(f"=== {name}: {how}, {int(time.time() - began)} s; malformed {bad}; {text.strip().splitlines()[-1:]}", flush=True); found += bad
     path = os.path.join(out, name + ".watch.txt")
     if os.path.exists(path): print(open(path, encoding="utf-8").read(), flush=True)
-    if bad: print(text[-6000:], flush=True)
+    if bad: print(text[-3000:], flush=True)
 while True:
     while len(running) < 3 and time.time() - began < seconds: start()
     if not running: break

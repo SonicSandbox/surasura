@@ -494,7 +494,7 @@ def test_the_probe_s_own_cells_carry_every_piece_of_evidence_offscreen(tmp_path,
     reps = 1 if job == "mining" else 4                   # two short moves can both fall between two pieces of a landing
     proc = subprocess.run([sys.executable, PROBE, "--offscreen", "--profile", str(root), "--cells", str(out),
                            "--library", "made-up", "--size", "400", "--only", "move", "--reps", str(reps), "--job",
-                           job, "--no-ticker", "--lock-times", "--timeout", "300"],
+                           job, "--no-ticker", "--lock-times", "--timeout", "150"],
                           env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=400,
                           creationflags=0x20)            # NORMAL_PRIORITY_CLASS: GitHub's runner hands down below normal
     assert out.exists(), proc.stdout[-2000:] + proc.stderr[-2000:]

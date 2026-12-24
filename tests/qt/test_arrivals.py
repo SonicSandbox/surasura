@@ -83,7 +83,10 @@ class FakeWorker:
         self.asked = []
         self.lock = threading.Lock()
 
-    def estimate(self, path, placed=(), callback=None, piece=None):
+    def drop(self, _rid):
+        return False                                # (it has every ask already: each one's answer comes)
+
+    def estimate(self, path, placed=(), callback=None, piece=None, show=None):
         placed = list(piece[:placed]) if isinstance(placed, int) else list(placed)   # A4: the index form
         with self.lock:
             self.asked.append((path, placed))
@@ -844,7 +847,7 @@ class HeldWorker(FakeWorker):
         super().__init__(**kw)
         self.held = []
 
-    def estimate(self, path, placed=(), callback=None, piece=None):
+    def estimate(self, path, placed=(), callback=None, piece=None, show=None):
         placed = list(piece[:placed]) if isinstance(placed, int) else list(placed)
         with self.lock:
             self.asked.append((path, placed))
@@ -929,7 +932,7 @@ class PressWorker(HeldWorker):
         super().__init__(**kw)
         self.pressed = []
 
-    def estimate(self, path, placed=(), callback=None, piece=None, pressed=False):
+    def estimate(self, path, placed=(), callback=None, piece=None, pressed=False, show=None):
         self.pressed.append((os.path.basename(path), pressed))
         rid = super().estimate(path, placed, callback, piece)
         if self.error:                                              # (a failure answers as the real one's does)
@@ -1488,7 +1491,7 @@ class _Later:
 
 
 class _AtOnce(FakeWorker):
-    def estimate(self, path, placed=(), callback=None, piece=None):
+    def estimate(self, path, placed=(), callback=None, piece=None, show=None):
         self.asked.append((path, placed, piece))
         callback({"n_new_top": 7, "n_new_after_show": 3 if placed else None, "plan": "p"})
 

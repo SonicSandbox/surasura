@@ -854,8 +854,8 @@ def _added(counts, more):
 
 
 # --------------------------------------------------------------------------------------------------------------- #
-# The estimate (E2.2 D10) and the pick (D11): what the window shows of an arrival, worked out in the warm worker
-# (`app/arrivals_worker.py`).
+# The estimate (E2.2 D10), what the window shows of an arrival, and the pick (D11), chosen when *Study this now* asks:
+# both worked out in the warm worker (`app/arrivals_worker.py`).
 # --------------------------------------------------------------------------------------------------------------- #
 
 RECORD_FIELDS = ("main", "ph", "sp", "prog", "spc", "plan", "keys", "name")     # what `Engine.add` reads
@@ -1090,19 +1090,11 @@ def estimate(view, gates, order, rec, rel=None, placed=()):
             "ks": rec.get("ks"), "exact": exact, "moved": moved, "record": {name: rec[name] for name in RECORD_FIELDS}}
 
 
-def pick_words(view, path, listed, send_grammar=True):
-    """D11, the pick prepared at arrival: for a subtitle (.srt, .ass, .ssa), `app.connect.pick.pick` in "list" mode
-    over its cues (`cues.read` / `cues.tokens`, read with the view's tokenizer) with the view's known words, the last
-    Generate's list (`listed`: {(Word, Reading): its place}) and no cards (`carded=None`: the live "no card yet" check
-    is mining's) — {"words", "not_offered"}; None for any other file. The rest as Connect's pick passes it."""
-    from app import cues
-    if not str(path).lower().endswith(cues.SUBTITLES):
-        return None
-    return pick_cues(view, cues.read(path, view.language), listed, send_grammar)
-
-
 def pick_cues(view, read_, listed, send_grammar=True):
-    """`pick_words` for a subtitle's cues (`cues.read`'s)."""
+    """D11, the words Connect would make cards of: `app.connect.pick.pick` in "list" mode over a file's cues (`read_`:
+    `cues.read`'s, or a transcript's; their words by `cues.tokens`, read with the view's tokenizer) with the view's
+    known words, the last Generate's list (`listed`: {(Word, Reading): its place}) and no cards (`carded=None`: the live
+    "no card yet" check is mining's) — {"words", "not_offered"}. The rest as Connect's pick passes it."""
     from app import cues
     from app.connect import pick
     language = view.language

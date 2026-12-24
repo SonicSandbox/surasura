@@ -2801,6 +2801,8 @@ class Numbers:
         #                                             yet (`landed`): the store's order is behind the engine's meanwhile
         self._moves = 0                             # moves followed, ever (a resync's read of the order outlived by one)
         self._put_off = False                       # a resync came while one was on its way: run once none is
+        self._owed = self._asking = False           # a read found no store to read (`ask_again`); it is asked again now
+        self._again_at = 0.0                        # ... and not before this (`MODE_RECHECK_S` apart)
         self._at = None                             # the store's versions the engine was last found to follow
         self._growth = {}                           # Kura-GS: {item_id: {kind: snapshot}} — the % hover's line
         self._asked = False                         # OPEN-RACE: a load was asked (`load`) ...
@@ -2944,6 +2946,24 @@ class Numbers:
         """(Any thread.) The store's order may differ from the engine's (a nudge, Finished, an undo, another program):
         compared on the worker, worked out again only when it does; a new plan file is read again."""
         self.worker.put(self._resync)
+
+    def owed(self):
+        """(Any thread.) A load or a resync found no store it could read: still to be done (`ask_again`)."""
+        return self._owed
+
+    def ask_again(self):
+        """(The reader's thread, at each look that can read the store.) What no store answered, asked again: a store busy
+        for a moment as the window starts left every row without its *N new* until something moved."""
+        if self._owed and not self._asking and time.monotonic() >= self._again_at:
+            self._asking, self._again_at = True, time.monotonic() + MODE_RECHECK_S
+            self.worker.put(self._again)
+
+    def _again(self):
+        self._asking = False
+        if self._store() is None:
+            return                                  # still owed: a later look asks (no plan read, no wake)
+        self._owed = False
+        self._resync()
 
     def idle(self, timeout=None):
         return self.worker.idle(timeout)
@@ -3104,7 +3124,7 @@ class Numbers:
 
     def _store(self):
         self.opener.check()
-        return self.opener.handle() if self.opener.mode == "store" else None
+        return self.opener.handle() if _state_of(self.opener)[0] == "store" else None
 
     def _load(self):
         switch = self._gc_switch
@@ -3139,11 +3159,13 @@ class Numbers:
             self._set(None, {}, "plan: another language", key)
             return
         store = self._store()
-        if store is None:                           # asked again at the next resync (no key kept); the start's figures
-            with self._lock:                        # kept meanwhile, faded, for the load that follows (`seed`)
-                seeded = self._seeded
-            self._set(None, Kept(seeded) if seeded else {},
-                      f"no store: {getattr(self.opener, 'reason', None) or self.opener.mode}", None)
+        if store is None:                           # asked again by the reader (`ask_again`) or a resync (no key kept);
+            with self._lock:                        # the start's figures kept meanwhile, faded, for the load that
+                seeded = self._seeded               # follows (`seed`)
+            mode, reason = _state_of(self.opener)
+            self._owed = True                       # (before the reader is woken)
+            self._set(None, Kept(seeded) if seeded else {},   # (a store by now, or one with no handle: only busy)
+                      f"no store: {'busy' if mode == 'store' else reason or mode}", None)
             return
         self._data_dir = getattr(store, "data_dir", None)
         self.worker.put(self._read_growth)          # Kura-GS: after this load, never before its figures
@@ -3257,6 +3279,8 @@ class Numbers:
             return                                  # the same plan still can't be followed: only a Generate changes that
         store = self._store()
         if store is None:
+            self._owed = True
+            self._call_change()                     # (the reader may be asleep until the next change)
             return
         at = _versions_of(store)                    # read before the order: the order read is at least this far
         with self._lock:

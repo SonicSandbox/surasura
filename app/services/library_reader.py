@@ -817,8 +817,12 @@ class LibraryReader:
         mode, reason, h = self._handle()
         changed_mode = (mode, reason) != self._mode
         self._mode = (mode, reason)
-        if mode == "store" and h is not None and self.watch is not None:
-            self._watching(h)                           # W3.2 B: the watch made once, what it reports synced
+        if mode == "store" and h is not None:
+            if self.watch is not None:
+                self._watching(h)                       # W3.2 B: the watch made once, what it reports synced
+            again = getattr(self.numbers, "ask_again", None)
+            if again is not None:
+                again()                                 # the numbers found no store when they asked: now there is one
         plan, version, numbers = self._figures_now()    # the cache key's plan read before the figures (never after
         #                                                 the build: a plan read between keys them as the old one's)
         held = self._hold.is_set()
@@ -986,6 +990,9 @@ class LibraryReader:
                 timeout = max(self.poll, min(timeout, MODE_RECHECK_S))
             elif owed_due:                              # a4: the view held back, built when it falls due
                 timeout = min(timeout, max(0.0, self._owed_at - time.monotonic()))
+        numbers_owed = getattr(self.numbers, "owed", None)
+        if numbers_owed is not None and numbers_owed():     # (asked again at the next look: `Numbers.ask_again`)
+            timeout = min(timeout, MODE_RECHECK_S)
         return timeout
 
     def _watching(self, h):

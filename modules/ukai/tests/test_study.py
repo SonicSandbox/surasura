@@ -407,7 +407,7 @@ def test_the_score_is_the_arrivals_estimate_and_after_send_the_arrivals_line_sho
     w = scored.held
     w.numbers.resync()
     assert w.numbers.idle(60)
-    numbers.want([types.SimpleNamespace(item_ids=(item,), rel_paths=(row["rel_path"],))])
+    numbers.want([types.SimpleNamespace(key="i1", item_ids=(item,), rel_paths=(row["rel_path"],))])
     deadline = time.monotonic() + WAIT
     while numbers.figures(item) is None and time.monotonic() < deadline:
         time.sleep(0.05)

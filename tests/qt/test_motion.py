@@ -1140,7 +1140,8 @@ def test_a_normal_end_keeps_the_lift_one_frame_after_the_overlay(clock, stage, l
     assert wait_until(lambda: not lift.isVisible(), 2)
 
 
-def test_the_lift_goes_once_its_overlay_has_painted_not_a_frame_later(clock, stage, lifted, monkeypatch):
+@pytest.mark.parametrize("pictured", [False, True])
+def test_the_lift_goes_once_its_overlay_has_painted_not_a_frame_later(clock, stage, lifted, monkeypatch, pictured):
     # why: the lift's picture holds the overlay's shadow, and the page draws that shadow too from the overlay's first
     # paint: a refresh with both on the screen was half as dark again. Up until that paint, though (no flash)
     from tests.qt.conftest import wait_until
@@ -1151,7 +1152,7 @@ def test_the_lift_goes_once_its_overlay_has_painted_not_a_frame_later(clock, sta
             painted.append(lift is not None and lift.isVisible())
             super().paintEvent(event)
     lift = None
-    monkeypatch.setattr(motion, "FRAME_MS", 60_000)              # (the fallback far off: only the paint ends it)
+    monkeypatch.setattr(motion, "FRAME_MS", 60_000)              # (the one-frame limit far off: only the paint ends it)
     card = Told(stage, "up")
     opening = card.open()
     clock.advance(32, step=16)
@@ -1159,6 +1160,10 @@ def test_the_lift_goes_once_its_overlay_has_painted_not_a_frame_later(clock, sta
     painted.clear()                                              # (its snapshot was a paint too)
     clock.advance(400, step=16)
     assert card.isVisible() and lift.isVisible()
+    if pictured:                                                 # another piece takes its picture before it is on screen
+        card.grab()
+        assert painted == [True] and lift.isVisible()
+        painted.clear()
     assert wait_until(lambda: not lift.isVisible(), 5)
     assert painted and painted[0] is True, "the overlay painted while the lift still stood"
     assert not motion._LEAVING

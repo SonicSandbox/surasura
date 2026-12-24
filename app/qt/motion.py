@@ -823,7 +823,9 @@ class _LiftLeaving(QObject):
             self.done()
         elif event.type() == QEvent.Type.Paint and not self.painted:
             self.painted = True
-            QTimer.singleShot(0, self.done)        # (past this paint and its flush)
+            from app.qt import drag                # (drag imports this module)
+            drag.after_paint(self.done)            # past the window's own paint and its flush (a picture taken of the
+            #                                        overlay before it is a paint too: the window's is still ahead)
         return False
 
     def done(self, *_args):

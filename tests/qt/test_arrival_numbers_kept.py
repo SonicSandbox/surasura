@@ -172,6 +172,23 @@ def test_a_window_closed_before_its_arrivals_came_leaves_the_file_as_it_was(worl
     assert world.file.read_bytes() == held
 
 
+def test_a_window_closed_while_the_kept_file_is_still_read_leaves_it_as_it_was(world):
+    world.open()[0].save()
+    held = world.file.read_bytes()
+    nums, _worker, _handed = world.open(show=False)
+    nums._answer(9, False, None, {"plan": "sig-1", "n_new_top": 4, "key": "a press's, before the first look"})
+    nums.save()                                                 # (nothing raised out of the window's close either)
+    assert world.file.read_bytes() == held
+
+
+def test_a_window_closed_amid_the_count_after_a_generate_keeps_the_new_plans_figures_alone(world):
+    nums, _worker, _handed = world.open()
+    nums._answer(9, False, nums._token[1], {"plan": "sig-2", "n_new_top": 4, "known": 9, "counted": 10, "key": "new"},
+                 world.lang)
+    nums.save()
+    assert {k: a["plan"] for k, a in figures.read(str(world.file)).items()} == {"new": "sig-2"}
+
+
 def test_a_language_switch_keeps_the_figures_of_the_library_left(world):
     nums, worker, _handed = world.open()
     left, world.lang = world.lang, "zh" if world.lang == "ja" else "ja"

@@ -267,6 +267,32 @@ def test_a_save_gets_pythons_lock_at_once_till_the_last_one_ends_then_the_hand_o
         sys.setswitchinterval(was)
 
 
+@pytest.mark.parametrize("platform, cpus, ms", [
+    ("win32", 1, 1.0), ("win32", 2, 1.0),       # two cores: the waiting threads' spin would take both
+    ("win32", 3, 0.25), ("win32", 16, 0.25),    # one to spare: at 1 ms a move beside a busy pass takes 0.98 s (F13)
+    ("linux", 2, 0.25), ("darwin", 2, 0.25)])   # a real wait there, no spin
+def test_a_save_never_makes_the_waiting_threads_spin_on_a_pc_with_no_core_to_spare(platform, cpus, ms):
+    """HOLD-REST: under 1 ms every thread that waits for Python's lock spins on Windows. On two cores a new plan's reads
+    then left none to the thread that owned the lock: a move took 1-6 s, the window frozen with it."""
+    assert window_idle.save_switch(platform, cpus) * 1000 == pytest.approx(ms)
+
+
+def test_a_save_on_this_pc_counts_the_cpus_the_process_may_run_on():
+    """HOLD-REST: a PC of sixteen whose process is held to two is a PC of two (`power.usable_cpus`, never `cpu_count`)."""
+    import subprocess
+    import sys
+    code = ("import sys\n"
+            "if sys.platform == 'win32':\n"
+            "    import ctypes\n"
+            "    k = ctypes.WinDLL('kernel32'); k.GetCurrentProcess.restype = ctypes.c_void_p\n"
+            "    k.SetProcessAffinityMask.argtypes = [ctypes.c_void_p, ctypes.c_size_t]\n"
+            "    assert k.SetProcessAffinityMask(k.GetCurrentProcess(), 1)\n"
+            "from app.services import window_idle\n"
+            "print(window_idle.SAVE_SWITCH_S)\n")
+    got = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    assert float(got.stdout) == (0.001 if sys.platform == "win32" else 0.00025), got.stderr
+
+
 def test_a_save_under_way_keeps_the_fine_hand_over_through_the_windows_rest_and_its_end_puts_back_the_windows():
     """In the window's process the window sets its own hand-over at each wake and rest (`set_switch`): a rest in the
     middle of a save would put back 1 ms under it, so the finer of the two holds till the save's end; that end puts

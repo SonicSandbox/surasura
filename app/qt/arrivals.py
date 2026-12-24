@@ -464,19 +464,20 @@ class ArrivalNumbers:
         self._run(lambda: self._hurry(item_id))
         return True
 
-    def _hurry(self, item_id):
+    def _hurry(self, item_id, pressed=True):
         """(A worker.) UKAI-FAST: `item_id`'s estimate asked again, alone, as a press — when the shown arrivals hold it
-        (else the view's own ask, `want`, makes it one)."""
+        (else the view's own ask, `want`, makes it one). ARR-ONE: not `pressed`, as the tray's own, to wait out the
+        pause that turned its press away."""
         language = self.language
         with self._lock:
-            if self._lang != language or item_id not in self.hurried:
+            if self._lang != language or (item_id in self.hurried) != pressed:
                 return                      # (switched since: the shown arrivals are another library's; or answered)
             token = self._token
             asks = [ask for a in self._arrivals if item_id in a.item_ids
                     for ask in asks_for(a, self.data_path()) if ask[0] == item_id]
             for ask in asks:
                 self._asked.add(ask[0])
-        self._send(asks, token, {item_id}, language)
+        self._send(asks, token, {item_id} if pressed else (), language)
 
     def _answer(self, item_id, chained, known, answer, language=None):
         n = answer_number(answer, chained)
@@ -489,6 +490,8 @@ class ArrivalNumbers:
                         self._failed.add(item_id)   # (`figures`: answered, no figure — never "counting" for ever)
                         self._since.add(item_id)
                         self.hurried.discard(item_id)
+                if isinstance(answer, dict) and answer.get("held"):
+                    self._run(lambda: self._hurry(item_id, pressed=False))      # (once: only a press is answered so)
             return
         if language is not None and language != now:
             return                                  # W3.2 H: asked before a switch — another library's item ids

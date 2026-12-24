@@ -322,6 +322,37 @@ def test_an_audio_title_s_episode_waits_like_a_book_until_anki_miner_mines_audio
     assert len(_jobs(episode)) == 1 and _jobs(episode)[-1]["reason"] != runner.AUDIO_WAIT, "the same job, again"
 
 
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_manga_part_waits_for_its_own_card_making_whatever_anki_miner_reads(tmp_path, lang):
+    """Sonic's review of #890: a manga part (a `.mokuro` volume's) is set aside with MANGA_WAIT, never mined as a plain
+    text once Anki Miner reads books, and never queued again by books' or audio's opening (one kind, one ask: M3's)."""
+    from app.connect import anki_miner
+    ids, kinds = _library(lang)
+    part = [i for i in ids if kinds[i] == ".txt"][-1]
+    with c.store(lang) as s:
+        with s._writing():                          # (as test_z9_books marks its parts epub)
+            s.conn.execute("UPDATE items SET source_type = 'manga' WHERE id = ?", (part,))
+        assert library.waits_for(s.item(part)) == "manga"
+    steps = _steps(tmp_path, {part: WORDS[0]}, lang=lang)
+    steps.can = {"books", "audio"}                  # Anki Miner reads books and mines audio: manga still waits
+    _ask([part], lang)
+    _run(steps, lang)
+    assert (_jobs(part, lang)[-1]["state"], _jobs(part, lang)[-1]["reason"]) == ("skipped", runner.MANGA_WAIT)
+    _run(steps, lang)
+    assert len(_jobs(part, lang)) == 1 and _jobs(part, lang)[-1]["reason"] == runner.MANGA_WAIT, "never reopened"
+    assert ("pick", part) not in steps.log and _mined(steps) == []
+    every = {"features": sorted(anki_miner.FEATURES)}               # an Anki Miner naming every ask Surasura knows
+    assert anki_miner.mines("books", every) and not anki_miner.mines("manga", every)
+
+
+def test_the_rows_ask_whether_manga_is_mined_never_books(monkeypatch):
+    # A manga row with books mined now still says it waits: the rows read Connect's own kind (`view_rows._mines`).
+    from app.connect import anki_miner
+    from app.services import view_rows
+    monkeypatch.setattr(anki_miner, "mines_now", lambda kind: kind in ("books", "audio"))
+    assert view_rows._mines("books") and view_rows._mines("audio") and not view_rows._mines("manga")
+
+
 def test_a_podcast_whose_episode_has_a_video_is_mined_as_before(tmp_path):
     """Review A2-1: a title typed *Podcast* whose episode has its video beside it (a video podcast) is mined as any
     video is — the title's type alone never sets an episode aside."""

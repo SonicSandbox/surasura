@@ -114,7 +114,7 @@ READING = runfile.READING
 # this release"): in FEATURES, so `mines("audio")` is True with an Anki Miner whose `version` names it, as books are
 AUDIO = runfile.AUDIO
 # What Connect sets aside until Anki Miner mines it (`library.waits_for`'s kinds) -> the Z-ask that opens it
-WAITS = {"books": "Z-9", "audio": "Z-16"}
+WAITS = {"books": "Z-9", "audio": "Z-16", "manga": "Z-14"}    # manga: M3 (Sonic's), not in FEATURES yet: it waits
 # Michi-AB Stage B (round 2's Z-17 `sync`, Z-22 `setup --speech-model`, Z-18 `transcribe`; Anki Miner 3.11): a book
 # lined up with its audiobook (`connect.lineup`) needs audio episodes, `sync` and the speech model's setup; the
 # spot-check of an audiobook's own subtitles needs audio episodes, `media` (Z-10) and `transcribe`

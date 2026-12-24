@@ -45,8 +45,8 @@ def test_any_other_tk_error_is_raised_at_once(monkeypatch):
     assert len(calls) == 1
 
 
-# The race of two threads, played in order: pytest's swap of stderr (os.dup2) closes the old handle, then makes the new
-# one; a library opened by another thread between the two gets the old number. Then a gone window's timer fires.
+# What happened on GitHub, played in order: pytest's swap of stderr (os.dup2) closes the old handle and makes a new one; a
+# library opened then gets the old number. Then a gone window's timer fires.
 SWAPPED = """
 import ctypes, msvcrt, os, sys, time, tkinter
 from ctypes import wintypes

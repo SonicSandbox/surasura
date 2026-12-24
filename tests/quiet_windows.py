@@ -38,9 +38,9 @@ _TK_START_GLITCH = re.compile(r"usable (init|tk)\.tcl|couldn't read file|tcl_fin
 
 # Tcl keeps the Windows handles of stdin, stdout and stderr it finds as a thread's first interpreter starts, and writes
 # what it can't report otherwise there: `invalid command name "...check_queue"`, a timer of a window that is gone.
-# pytest swaps stderr around every test (os.dup2: the old handle closed, a new one made). When another thread opens a file
-# between the two, that file gets the old number, and Tcl writes its complaint into it: into a library's -wal, whose
-# next reader met "database disk image is malformed" (seen three times on GitHub, 2026-12-22 and 12-24; tests/FLAKES.md).
+# pytest swaps stderr around every test (os.dup2: the old handle closed, a new one made). The new one may have another
+# number (on GitHub's runner nearly always), the next file opened the old one, and Tcl writes its complaint into that:
+# into a library's -wal, whose next reader met "database disk image is malformed" (GitHub, 2026-12-22, 12-24; FLAKES.md).
 _streams = threading.local()                # each thread's own three, never closed: Tcl keeps them as long as the thread
 
 

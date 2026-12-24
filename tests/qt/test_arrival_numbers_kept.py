@@ -4,6 +4,8 @@
 real worker's key is held to it by `tests/test_arrival_figures.py`); an open is a new `ArrivalNumbers` on the same file.
 """
 import os
+import sys
+import time
 import types
 
 import pytest
@@ -253,3 +255,96 @@ def test_a_generate_landing_on_the_open_beside_a_paused_circle_leaves_no_dash_an
     nums.save()
     nums, worker, _handed = world.open()
     assert worker.asked == [] and nums.estimates() == today
+
+
+# answers its nth request once its number is let go (`<gate>.<n>`, or `<gate>.all`)
+_TOLD = r"""
+import json, os, sys, time
+gate, n = sys.argv[1], 0
+for line in sys.stdin.buffer:
+    r, n = json.loads(line), n + 1
+    while not (os.path.exists(f"{gate}.all") or os.path.exists(f"{gate}.{n}")):
+        time.sleep(0.02)
+    sys.stdout.buffer.write((json.dumps({"id": r["id"], "op": r["op"], "path": r["path"]}) + "\n").encode())
+    sys.stdout.buffer.flush()
+"""
+
+
+def _until(seen, timeout=30):
+    end = time.monotonic() + timeout
+    while not seen() and time.monotonic() < end:
+        time.sleep(0.02)
+    return seen()
+
+
+def test_a_long_show_closed_amid_its_count_goes_on_at_the_next_open_beside_numbers_already_there(world, tmp_path):
+    # why: a show of 72 is counted for longer than a worker may be silent, and here the window is closed in the middle
+    # of it. The next open has a finished number (the book's) and half a show from the disk, and asks the rest all at
+    # once. The book keeps its number throughout, the show has none until its last episode is in, and a worker that
+    # answers is never ended for the age of what it was asked, which would leave the show a dash for good.
+    from app.services import jobs
+    from app.services.arrivals import ArrivalsWorker
+    from app.services.view_rows import per_episode
+    name, n, kept = NAMES[world.lang][0], 72, 40
+    rels = [f"{name} long/{name} - {i:02d}.srt" for i in range(1, n + 1)]
+    (world.data / rels[0]).parent.mkdir()
+    for rel in rels:
+        (world.data / rel).write_text(rel, encoding="utf-8")
+    show = tuple(range(101, 101 + n))
+    world.arrivals = (world.arrivals[1], types.SimpleNamespace(item_ids=show, rel_paths=tuple(rels)))
+    registry, clients = jobs.JobRegistry(), []
+
+    def opened(gate):
+        """The window's numbers over the real client; its process answers when told, with the stand-in's figures."""
+        nums, figured, handed = world.open(show=False)
+        client = ArrivalsWorker(registry, world.lang, command=[sys.executable, "-c", _TOLD, str(tmp_path / gate)])
+        clients.append(client)
+        asked = []
+
+        def estimate(path, placed=0, callback=None, piece=(), pressed=False):
+            asked.append(os.path.basename(path))
+            client.estimate(path, placed, lambda said: callback(said) if said.get("error")
+                            else figured.estimate(path, placed, callback, piece), piece, pressed)
+        nums._client = types.SimpleNamespace(estimate=estimate)
+        nums.want(world.arrivals)
+        return nums, client, asked, handed
+
+    def let(gate, *which):
+        for one in which:
+            (tmp_path / f"{gate}.{one}").touch()
+    try:
+        nums, client, asked, _handed = opened("first")
+        let("first", *range(1, kept + 2))                       # the book and forty episodes, then the window closes
+        assert _until(lambda: nums.answers == kept + 1) and len(asked) == n + 1
+        nums.save()
+        client.stop()
+        assert _until(lambda: not client.running)
+        was = nums.estimates()
+
+        nums, client, asked, handed = opened("second")
+        assert nums.estimates() == was and len(was) == kept + 1          # there at once, the rest alone is asked
+        assert asked == [os.path.basename(r) for r in rels[kept:]]
+        assert per_episode(show, was) is None and per_episode((9,), was) == was[9]
+        let("second", 1)
+        assert _until(lambda: nums.answers == kept + 2)
+        assert _until(lambda: len(client._attempt.sent_at) > 1)
+        with client._lock:                                      # asked long ago; its last answer a moment ago
+            first = client._attempt
+            for rid in first.sent_at:
+                first.sent_at[rid] -= 1000
+        time.sleep(0.7)                                         # (three looks of the watch)
+        assert client.running and not first.stuck and not nums._failed
+        assert per_episode(show, nums.estimates()) is None
+        let("second", "all")
+        assert _until(lambda: len(nums.estimates()) == n + 1)
+        nums.flush()
+        now = nums.estimates()
+        assert client._attempt is first and not nums._failed and per_episode(show, now) is not None
+        assert all(was.items() <= one.items() for one in handed) and handed[-1] == now     # no number taken back
+        nums.save()
+    finally:
+        for client in clients:
+            client.stop()
+        registry.quit(timeout=30)
+    nums, worker, _handed = world.open()
+    assert worker.asked == [] and nums.estimates() == now

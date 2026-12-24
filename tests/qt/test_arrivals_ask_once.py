@@ -190,21 +190,25 @@ def test_an_ask_that_was_stopped_is_made_again_with_the_next_batch(world):
     assert line.names() == [world.name(n) for n in (1, 2, 3)]
 
 
-def test_batches_looked_at_side_by_side_ask_each_file_once(world):
-    """Each batch has a thread of its own: two that meet never both ask."""
+def test_batches_looked_at_side_by_side_ask_each_file_once(world, monkeypatch):
+    """Each batch has a thread of its own: two that meet never both ask (they meet where the figures kept are
+    matched: the word lists are read there)."""
     line = Line(world)
-    line.lock = threading.Lock()
     threads = []
+    monkeypatch.setattr(figures, "fits", lambda _language: time.sleep(0.05) or world.fits)
 
     def run(fn):
         threads.append(threading.Thread(target=fn))
         threads[-1].start()
     nums = world.numbers(line, run=run)
+    nums.want((world.shown(1),))
+    threads[0].join(30)
+    line.answer()
     for found in range(5, 41, 5):
         nums.want((world.shown(*range(1, found + 1)),))
     for thread in threads:
         thread.join(30)
-    assert sorted(line.names()) == [world.name(n) for n in range(1, 41)]
+    assert sorted(line.names()) == [world.name(n) for n in range(2, 41)] and line.rid == 40
 
 
 # --- the order, over the real client ----------------------------------------------------------------------------------- #
@@ -273,14 +277,15 @@ def test_a_short_show_found_while_a_long_one_is_counted_goes_next(world, counted
 
 def test_two_shows_as_long_go_in_the_order_they_were_asked_and_a_press_goes_before_all(world, counted):
     short, name = SHORT[world.lang], world.name
-    long, other = world.shown(*range(1, 5)), world.shown(1, 2, 3, title=short)
+    long, other = world.shown(*range(1, 6)), world.shown(1, 2, 3, title=short)
     counted.nums.want((long,))
     assert _until(lambda: counted.client._attempt is not None and counted.client._attempt.automatic)
-    counted.nums.want((other, long))                # (three left of each)
-    assert counted.nums.press(long.item_ids[3]) is True
+    counted.nums.want((other, long))
+    assert counted.nums.press(long.item_ids[4]) is True
+    assert _until(lambda: len(counted.client._attempt.sent) == 2)               # (sent: three wait of each)
     counted.let()
-    assert _until(lambda: len(counted.order) >= 7)
-    assert counted.order == [name(1), name(4), name(2), name(3)] + [name(n, short) for n in (1, 2, 3)]
+    assert _until(lambda: len(counted.order) >= 8)
+    assert counted.order == [name(1), name(5), name(2), name(3), name(4)] + [name(n, short) for n in (1, 2, 3)]
 
 
 def test_a_bad_episode_ends_the_count_of_those_found_after_it_too(world, counted):
@@ -310,7 +315,7 @@ def test_an_ask_dropped_while_it_waits_its_turn_is_never_sent(world, counted, mo
     busy[0] = None
     assert _until(lambda: len(counted.order) >= 2)
     time.sleep(0.2)
-    assert counted.order == [world.name(1), world.name(2)] and counted.client._attempt.answered == 2
+    assert counted.order == [world.name(1), world.name(2)] and len(counted.client._attempt.sent) == 2
 
 
 def test_a_shows_files_go_in_their_own_order_however_they_were_asked(world, counted):

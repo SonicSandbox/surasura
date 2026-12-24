@@ -628,10 +628,13 @@ class Gates:
             phrases_add.update(rec["phrases"])
             bound_add.update(rec["bound"])
             tallies.append(rec["tally"])
-            for k, (orths, surfaces) in rec["spc"].items():
-                o, s = spc_add.setdefault(int(k), (Counter(), Counter()))
-                o.update(orths)
-                s.update(surfaces)
+            for k, spelled in rec["spc"].items():       # (each word of each file placed: no Counter made to throw away)
+                held = spc_add.get(int(k))
+                if held is None:
+                    held = spc_add[int(k)] = (Counter(), Counter())
+                for table, more in zip(held, spelled):
+                    for spelling, n in more.items():
+                        table[spelling] = table.get(spelling, 0) + n
         total = self.total + sum(counts_add.values())
 
         # band

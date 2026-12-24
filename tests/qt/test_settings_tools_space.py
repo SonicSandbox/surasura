@@ -39,8 +39,10 @@ def fresh():
 
 @pytest.fixture
 def measured(monkeypatch):
-    """`tools_space.measure` answering `FOUND` (or what a test sets), each call's thread kept."""
+    """`tools_space.measure` answering `FOUND` (or what a test sets), each call's thread kept. Its line in the app's log
+    is not written: a disk that kept that one write waiting past a test's 5 s kept the answer too (tests/FLAKES.md)."""
     calls, answer = [], {"space": FOUND}
+    monkeypatch.setattr(st.applog, "log", lambda area, msg: None)
 
     def measure(settings, language=None, clock=None):
         calls.append(threading.current_thread())

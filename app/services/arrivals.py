@@ -42,7 +42,7 @@ from app.services import window_idle
 KIND = "arrivals"               # the job's kind is this and the language: `kind_of`
 LABEL = "Counting new arrivals"
 GRACE = 2.0                     # s a worker asked to stop has to end before it is stopped
-STUCK = 120.0                   # s a request may wait for its answer before the worker is taken as stuck and ended
+STUCK = 120.0                   # s a worker with a request may answer nothing before it is taken as stuck and ended
 LOG_CAP = 1 << 20               # bytes: a worker's log past this starts again (the last one kept as .old)
 WARM_S = 600.0                  # HIER-P1: s the worker stays after 鵜 Ukai's last ask (or a press's), never its 120 s
 BARREN_MAX = 2                  # HIER-P1 C0.5: attempts in a row that answered nothing, then what is left gets the error
@@ -378,11 +378,14 @@ class ArrivalsWorker:
 
     def _watch(self, attempt):
         """HIER-P1 C0.7: a worker alive but answering nothing for STUCK seconds is stopped — looked at on a thread of
-        its own, so a write blocked on a child that stopped reading never keeps it from being found."""
+        its own, so a write blocked on a child that stopped reading never keeps it from being found. ARR-LONG: counted
+        from its last answer, or from the oldest request waiting when that was sent after it — a long show's requests
+        are all sent together, and the worker is at work for as long as it answers them."""
         while not attempt.done.wait(LOOK_S):
             with self._lock:
                 waiting = [t for r, t in attempt.sent_at.items() if r in self._pending]
-            if waiting and time.monotonic() - min(waiting) > STUCK:
+                heard = attempt.heard
+            if waiting and time.monotonic() - max(min(waiting), heard) > STUCK:
                 attempt.stuck = True                # alive but answering nothing: ended, its requests answered
                 _kill(attempt.proc)
                 return
@@ -413,6 +416,7 @@ class ArrivalsWorker:
                     if entry is not None:
                         self._pending.pop(answer.get("id"))
                         attempt.answered += 1
+                        attempt.heard = time.monotonic()
                         self._barren = 0            # (C0.5: an attempt that answers is no barren one)
                 if entry is not None:
                     self._unpress(answer.get("id"))
@@ -587,6 +591,7 @@ class _Attempt:
         self.sent, self.sent_at = set(), {}
         self.done = threading.Event()
         self.began, self.answered = time.monotonic(), 0
+        self.heard = self.began         # when its last answer came (`_watch`)
         self.stuck = False              # its watch stopped it: answering nothing for STUCK seconds
         self.held = False               # it ended while the writer held an estimate for its turn (an idle end)
 

@@ -1099,6 +1099,14 @@ def _stat_of(path):
     return st.st_size, st.st_mtime_ns
 
 
+def _edition_key(path):
+    """What two editions of one book share -> (the folder's key, the name with its edition marks off, the file type): a
+    novel's `X.epub` and a manga's `X.mokuro` are two books. None for a name that is nothing but marks."""
+    folder, name = os.path.split(path)
+    book = edition_name(name)
+    return (ls.path_key(folder), book, os.path.splitext(name)[1].lower()) if book else None
+
+
 def _load_cache(language, stamp):
     """The folder times, dropped whole when another store (or a rebuilt one: a new epoch) wrote them."""
     try:
@@ -1278,7 +1286,7 @@ class _Look:
         self.listed = set()          # LM3 (a): items whose known version a folder listed holds (checked here first)
         self.by_item = None          # LM3: {item id: [its Origins]} (`_maybe_better`), grouped once a look
         self.book_origins = None     # LM3 (c): {an EPUB's key: {part number: Origin}} of the books' parts' records
-        self.editions = None         # LM3 (W4): {(a folder's key, a book's name, edition marks off): {its EPUBs' keys}}
+        self.editions = None         # LM3 (W4): {a book's name, edition marks off (`_edition_key`): {its files' keys}}
         self.members = None          # K5: {table: {bucket: {origin key}}} behind the tables above (`_members`)
         self.shows_asked = set()     # F13: the shows' folder keys `_show_origins` built (kept by `_refresh`)
         self.splitter = None         # K5 C2: the new books split ahead by worker processes (`_take`, `_prepared`)
@@ -2572,7 +2580,7 @@ class _Look:
             by_show.setdefault(c[4] if len(c) >= 6 else c[3], []).append(c)
         editions = {}                                        # D1: a folder's editions of one book, newest first
         for b in books:                                      # (the newest is the book's text, the others versions)
-            editions.setdefault((ls.path_key(os.path.dirname(b[2])), edition_name(b[1]) or b[1]), []).append(b)
+            editions.setdefault(_edition_key(b[2]) or (ls.path_key(b[2]),), []).append(b)
         for group in editions.values():
             group.sort(key=lambda b: -b[3].st_mtime_ns)
             by_show.setdefault(clean_name(os.path.splitext(group[0][1])[0]) or "Book", []).extend(group)
@@ -3964,21 +3972,21 @@ class _Look:
     def _edition_of(self, path):
         """LM3 (T2-B6 A, PROVISIONAL): the known book this EPUB is the new edition of -> ({part number: Origin} of its
         parts — their own text's records —, at this very path?) or (None, False): the book recorded at this very path,
-        else one in this EPUB's folder whose name reads the same with the edition marks off (`edition_name`: `<book>
-        (第2版)` is `<book>`'s; `<book> 2` is a second volume, never) — from an index built once a look (W4), anew
+        else one of its file type in its folder whose name reads the same with the edition marks off (`_edition_key`:
+        `<book> (第2版)` is `<book>`'s; `<book> 2` is a second volume, never) — from an index built once a look (W4), anew
         after a switch (`_refresh`)."""
         books = self._book_origins()
         own = {n: o for n, o in (books.get(_key(path)) or {}).items() if not o.version}
         if own:
             return own, True
-        want = edition_name(os.path.basename(path))
-        if not want:
+        want = _edition_key(os.path.abspath(path))
+        if want is None:
             return None, False
         if self.editions is None:
             self.editions, self.edition_of = {}, {}
             for key in books:
                 self._file_edition(key)
-        heads = self.editions.get((ls.path_key(os.path.dirname(os.path.abspath(path))), want))
+        heads = self.editions.get(want)
         if not heads:
             return None, False
         return {n: o for n, o in books[min(heads)].items() if not o.version}, False
@@ -3993,7 +4001,7 @@ class _Look:
         picks = [o for _n, o in sorted((self.book_origins.get(key) or {}).items()) if not o.version]
         if picks:
             epub = str(picks[0].origin or "").rpartition("#")[0]
-            name = (ls.path_key(os.path.dirname(epub)), edition_name(os.path.basename(epub)))
+            name = _edition_key(epub) or (ls.path_key(epub),)
             self.editions.setdefault(name, set()).add(key)
             self.edition_of[key] = name
 

@@ -563,10 +563,13 @@ class Fetcher:
             gentle.wait_turn("covers", lambda: self._stop, self._nap)
             if self._stop:
                 return
+            gentle.working("covers", True)          # REST-TURN: its turn between two of Connect's episodes lasts its round
             try:
                 self.run_once()
             except Exception as e:                  # the thread never dies of an error
                 print(f"Covers online: a round failed: {e!r}")
+            finally:
+                gentle.working("covers", False)
 
     def _due(self):
         now = self.clock()

@@ -18478,6 +18478,15 @@ def renew_after_put_back(language, data_dir, user_files_dir):
 # file (I3). Tk-free, so Phase 2's Content Manager calls these instead of its own copies.
 # ------------------------------------------------------------------------------------------------ #
 
+def _holds_manga(data_dir, rel, planned, fresh):
+    """Is the folder `rel` a manga volume's, as `planned` this import or as its marker says? `fresh` for one that isn't
+    there yet."""
+    if path_key(rel) in planned:
+        return planned[path_key(rel)]
+    full = os.path.join(data_dir, *rel.split("/"))
+    return read_source_marker(full).get("source_type") == "manga" if os.path.isdir(full) else fresh
+
+
 def copy_into_finished(data_dir, sources, progress=None, cancel=None, language=None, left=None):
     """The Finished importer's job (05 §5.8, run off the window's thread, outside the write lock): each content file
     picked — or in a folder picked, the folder keeping its name — copied into `data/<lang>/Graduated/`, which the disk
@@ -18489,10 +18498,14 @@ def copy_into_finished(data_dir, sources, progress=None, cancel=None, language=N
     folder named for it (`Graduated/<book>/`; in a folder picked, where the EPUB was). `left` (a list): each file
     picked that isn't taken, and each book found that can't be split, as (its name, why): "kind" (no subtitle, text or
     book), "locked" (a shop's DRM), "text" (no text of the library's language); a folder picked with nothing to take:
-    (its name, "empty"). A folder's other files (a poster, a video) are passed over unsaid."""
+    (its name, "empty"). A folder's other files (a poster, a video) are passed over unsaid.
+    M1: a manga volume's folder is marked as one (`write_source_marker`: its parts' type is read from there), so it
+    never shares a folder with another kind: a taken one is `<book> (2)`."""
     import shutil
-    from app.path_utils import file_kind
+    from app.path_utils import MANGA_EXTENSIONS, file_kind, write_source_marker
     plan = []
+    is_manga = {}                                  # {a planned folder's key: a manga volume's?}
+    marks = {}                                     # {a manga volume's folder: its file's name}, marked as it is made
 
     def cant(name, why):
         if left is not None:
@@ -18511,7 +18524,15 @@ def copy_into_finished(data_dir, sources, progress=None, cancel=None, language=N
             return
         base = os.path.splitext(os.path.basename(path))[0]
         names = library_sources.part_names(base, len(parts), [p.label for p in parts])
-        plan.extend((p.data, f"{folder_rel}/{base}/{name}") for p, name in zip(parts, names))
+        manga = path.lower().endswith(MANGA_EXTENSIONS)
+        into, k = f"{folder_rel}/{base}", 1
+        while _holds_manga(data_dir, into, is_manga, manga) != manga:
+            k += 1
+            into = f"{folder_rel}/{base} ({k})"
+        is_manga[path_key(into)] = manga
+        if manga:
+            marks[into] = os.path.basename(path)
+        plan.extend((p.data, f"{into}/{name}") for p, name in zip(parts, names))
 
     for source in sources:
         if cancel is not None and cancel():
@@ -18530,7 +18551,13 @@ def copy_into_finished(data_dir, sources, progress=None, cancel=None, language=N
         if os.path.isdir(source):
             base = os.path.basename(os.path.normpath(source))
             planned, said = len(plan), len(left) if left is not None else 0
-            for folder, _dirs, files in sorted(os.walk(source)):
+            walked = sorted(os.walk(source))
+            for folder, _dirs, files in walked:    # (a folder of its texts is no manga volume's)
+                if any(is_content_name(name) for name in files):
+                    inner_dir = os.path.relpath(folder, source).replace("\\", "/")
+                    is_manga.setdefault(path_key(f"{GRADUATED_FOLDER}/{base}" +
+                                                 ("" if inner_dir == "." else f"/{inner_dir}")), False)
+            for folder, _dirs, files in walked:
                 inner_dir = os.path.relpath(folder, source).replace("\\", "/")
                 for name in sorted(files):
                     if is_content_name(name):
@@ -18559,6 +18586,9 @@ def copy_into_finished(data_dir, sources, progress=None, cancel=None, language=N
                 candidate = f"{stem}_{k}{ext}"
             dst = os.path.join(data_dir, *candidate.split("/"))
             os.makedirs(os.path.dirname(dst), exist_ok=True)
+            volume = marks.pop(rel.rpartition("/")[0], None)
+            if volume is not None:
+                write_source_marker(os.path.dirname(dst), "manga", origin=volume)
             if isinstance(src, bytes):             # a book's part (`book`): written, never over a file
                 with open(dst, "xb") as f:
                     f.write(src)

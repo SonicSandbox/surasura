@@ -110,27 +110,13 @@ def cells(level, counts, known, aside=lambda key: False, first=None):
     return out, apart
 
 
-_FIRST = {}             # language -> (the library map's stamp, `first_files`' answer)
-
-
 def first_files(language):
     """{key: the study order's first file's number} from the last Generate's library map (`library_frequency.json`,
     its words' fifth number: the journey's own sort key); {} before a Generate of `language`. Reads the disk — the map
-    parsed once a Generate (kept by its file's stamp, never an empty answer): read it, never change it."""
-    from app import anki_match, word_list
-    path = word_list.library_path()
-    stamp = word_list._stamp(path)          # (before the read: a Generate during it is read again next time)
-    held = _FIRST.get(language)
-    if held is not None and held[0] == stamp:
-        return held[1]
-    out = {}
-    for name, entry in anki_match._library_words(path, language).items():
-        if isinstance(name, str) and "|" in name and isinstance(entry, list) and len(entry) > 4:
-            if type(entry[4]) is int:
-                out[tuple(name.split("|", 1))] = entry[4]
-    if out:
-        _FIRST[language] = (stamp, out)
-    return out
+    parsed once a Generate, one copy with its counts (`word_list.library_map`): read it, never change it."""
+    from app import word_list
+    found = word_list.library_map()
+    return found.first if found is not None and found.language in ("", language) else {}
 
 
 def read(language, settings=None, store=None, user_files=None):

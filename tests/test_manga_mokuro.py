@@ -349,6 +349,53 @@ def test_a_volumes_parts_are_recorded_by_their_pages_a_moved_one_keeps_its_items
         assert _record(store, f"{moved}#1")["sha256"] == ls.sha256_of(moved)
 
 
+@pytest.mark.parametrize("language", ["ja", "zh"])
+@pytest.mark.parametrize("together", [True, False], ids=["one look", "one after the other"])
+def test_a_novel_and_a_manga_of_one_name_in_one_folder_are_two_books_never_editions_of_one(language, together):
+    """Sonic's review of #890: `X.epub` and `X.mokuro` read as two editions of one book, so the newer one's text took
+    the other's place. A new edition of either still switches its own book alone."""
+    from tests.test_sources_switch_whole import _chapters, _epub
+    store, data_dir = _empty(language)
+    folder = os.path.join(_drive("Shelf"), "棚")
+    novel = _epub(os.path.join(folder, "星の歌.epub"), _chapters(language), language, age=600)
+    volume = os.path.join(folder, "星の歌.mokuro")
+
+    def texts(kind):
+        rows = store.conn.execute("SELECT rel_path FROM items WHERE source_type = ? ORDER BY id", (kind,)).fetchall()
+        return {rel: open(os.path.join(data_dir, *rel.split("/")), encoding="utf-8").read() for rel, in rows}
+    with store:
+        root = store.add_source(os.path.dirname(folder))
+        if not together:
+            assert _look(store, language, root, first=True)["added"] == len(texts("epub")) >= 1
+        _mokuro(volume, _pages(45, language))
+        _look(store, language, root, first=together)
+        novels, mangas = texts("epub"), texts("manga")
+        assert novels and len(mangas) == 2 and len(novels) + len(mangas) == len(_items(store))
+        assert not any(_record(store, f"{path}#1").get("version") for path in (novel, volume))
+        assert {os.path.dirname(r) for r in novels}.isdisjoint({os.path.dirname(r) for r in mangas})
+
+        _epub(os.path.join(folder, "星の歌 (第2版).epub"), _chapters(language, "改"), language, age=10)
+        assert _look(store, language, root)["switched"] >= 1
+        assert texts("manga") == mangas and texts("epub").keys() == novels.keys() and texts("epub") != novels
+
+
+def test_a_folder_looked_at_before_manga_was_read_gives_its_volumes_at_the_first_look_after_the_update(monkeypatch):
+    """Why: the folder's time hasn't moved since a look that knew no `.mokuro`. The first look after a start lists every
+    folder whatever the cache holds, so its volume comes in with no Refresh."""
+    store, _data_dir = _empty("ja")
+    src = _drive("Manga")
+    _mokuro(os.path.join(src, "星の歌", "星の歌 第01巻.mokuro"), _pages(45))
+    for folder in (os.path.join(src, "星の歌"), src):
+        os.utime(folder, (time.time() - 60,) * 2)
+    with store:
+        root = store.add_source(src)
+        with monkeypatch.context() as before:
+            before.setattr(sources, "BOOK_EXTENSIONS", (".epub",))
+            assert _look(store, "ja", root, first=True)["added"] == 0
+        monkeypatch.setattr(sources, "_LOOKED", set())                       # the updated program's start
+        assert _look(store, "ja", root)["added"] == 2
+
+
 def test_a_mangas_title_is_a_manga_and_connect_reads_its_parts_as_text_only():
     from app.connect import library
     from app.services import view_rows

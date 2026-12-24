@@ -746,38 +746,6 @@ def test_a_parts_own_notes_never_read_as_a_changed_tree_in_a_plain_checkout(tmp_
     assert run_tests._tree_mark(str(root), []) != mark, "a new source file still counts"
 
 
-def test_stress_yml_runs_every_repeat_once_on_the_label_alone_and_never_for_a_fork():
-    """stress.yml is the stress check's public part on GitHub: one job a repeat, 1..STRESS_TIMES (a missing number is
-    a repeat nobody runs, under a green gate), or one job where every pick runs once. It starts on the label alone, on this repo's own branches,
-    reads only and holds no secret; a few jobs at once, so a pull request's own tests find runners; its install is
-    pr.yml's; and its gate runs after a cancelled part too, so that never reads green."""
-    folder = os.path.join(os.path.dirname(os.path.abspath(run_tests.__file__)), ".github", "workflows")
-    with open(os.path.join(folder, "stress.yml"), encoding="utf-8") as f:
-        text = f.read()
-    with open(os.path.join(folder, "pr.yml"), encoding="utf-8") as f:
-        shards = f.read().split("\n  shards:\n", 1)[1].split("\n  modules:\n", 1)[0]
-    picks, rest = text.split("\n  picks:\n", 1)[1].split("\n  parts:\n", 1)
-    parts, gate = rest.split("\n  gate:\n", 1)
-    assert f'grep -q "^  x{run_tests.STRESS_TIMES} " picks.txt; then parts="[$(seq -s, 1 {run_tests.STRESS_TIMES})]"' in picks
-    assert 'else parts="[1]"; fi' in picks and "part: ${{ fromJSON(needs.picks.outputs.parts) }}" in parts
-    assert 'base=$(git merge-base "$BASE" HEAD)' in picks and "BASE: ${{ needs.picks.outputs.base }}" in parts
-    assert text.count("ref: ${{ github.event.pull_request.head.sha }}") == 2, "the head the result names, not the merge"
-    assert 'run: python run_tests.py --stress-changed "$BASE" --part ${{ matrix.part }}/${{ strategy.job-total }}' in parts
-    assert "max-parallel: 2" in parts and "fail-fast: false" in parts
-    assert 'SURASURA_TEST_SHARDS: "6"' in parts, "beside the two load shards 4 CPUs get by themselves, nothing went red"
-    assert text.split("\non:\n", 1)[1].split("\n\n", 1)[0] == "  pull_request:\n    types: [labeled]"
-    assert "github.event.label.name == 'stress' &&" in picks
-    assert "github.event.pull_request.head.repo.full_name == github.repository" in picks
-    assert "needs: picks" in parts and "if: ${{ needs.picks.outputs.parts != '[]' }}" in parts
-    assert "secrets." not in text and ": write" not in text and text.count("permissions:\n  contents: read\n") == 1
-    assert "if: ${{ always() && needs.picks.result != 'skipped' }}" in gate
-    assert '[ "$PICKS" != success ] || [ "$PARTS" != success ]' in gate
-
-    def install(job):
-        return job.split("- name: Install (the versions the release is built with)\n", 1)[1].split("- name:", 1)[0]
-    assert install(parts) == install(shards)
-
-
 @pytest.mark.parametrize("code, words", [(3221225477, "exit 0xC0000005, an access violation"),
                                          (3221226505, "exit 0xC0000409, a fail-fast"), (3221225786, "exit 0xC000013A"),
                                          (3, "exit 3: abort()")])

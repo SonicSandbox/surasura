@@ -228,6 +228,35 @@ def test_A2_32_with_nothing_arrived_the_inset_is_absent_and_placing_the_last_clo
 
 # --- the tray ----------------------------------------------------------------------------------------------------- #
 @pytest.mark.parametrize("language", ["ja", "zh"])
+def test_the_trays_first_opening_shows_no_shadow_before_the_list_nor_after_a_close_in_mid_opening(world, language):
+    # Why: New arrivals' first press put its shadow on the page as a black patch, the list only then coming in over it;
+    # pressed twice, the patch stayed with no list
+    clock = motion.clock()
+    _seed, win, _writer = world(language)
+    tray = tray_of(win)
+    freeze.set_frozen(False)
+    clock.use_test_time(0.0)
+    before = clock.mode.setting
+    clock.mode.set_setting("full")
+    try:
+        win.arrivals_inset.click()
+        assert motion.opening_of(tray) is not None and tray.shadow.isHidden()
+        clock.advance(48)
+        assert tray.shadow.isHidden()
+        win.arrivals_inset.click()                                   # pressed again: closed before it was there
+        assert motion.opening_of(tray) is None and not tray.isVisible() and tray.shadow.isHidden()
+        win.arrivals_inset.click()
+        clock.advance(600)
+        assert tray.isVisible() and tray.shadow.isVisible()
+    finally:
+        for a in clock.active:
+            a.stop()
+        clock.use_real_time()
+        clock.mode.set_setting(before)
+        freeze.set_frozen(None)
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
 def test_A2_23_the_tray_holds_new_then_already_watched_each_newest_first(world, language):
     seed, win, _w = world(language)
     open_tray(win)
@@ -1845,3 +1874,50 @@ def test_a_paused_circle_resumed_goes_on_counting_every_new_file_by_itself(world
         assert wait_until(lambda: numbers.answers == answers + 10, 30)
     finally:
         win.arrivals_worker().stop()
+
+
+@pytest.mark.parametrize("when", ["paused", "being counted"])
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_video_ukai_added_during_the_pause_gets_its_number_with_the_resume(tmp_path, monkeypatch, language, when):
+    # ARR-ONE (ARR-PAUSE's § Left 5): 鵜 Ukai's add is asked as a press, and a paused circle answers a press at once with
+    # why (as it does one its worker held at the click): the one ask that file had, so its dash stayed after the resume.
+    # It is asked once more, as the tray's own are: it waits for the resume. Its line says *no figure* meanwhile, and
+    # asking it again and again sends nothing.
+    from app.services import jobs
+    from app.services.arrivals import ArrivalsWorker
+    registry, paused = jobs.JobRegistry(), []
+    registry.gate(lambda kind: "paused" if paused else None, automatic=True, pause=True)
+    client = ArrivalsWorker(registry, language, command=[sys.executable, "-c", "import sys; sys.stdin.read()"])
+    view = _view(window_seed.build(language=language))
+    ids = [i for a in view.arrivals for i in a.item_ids]
+    nums, _known = _press_numbers(client, tmp_path, language, plan=lambda: 1)
+    added = view.arrivals[0].item_ids[0]
+
+    def pause():
+        paused.append(True)
+        for job in registry.live():
+            registry.cancel(job.id)
+    try:
+        if when == "paused":
+            pause()
+        assert nums.press(added, language) is True
+        nums.want(view.arrivals)
+        if when == "being counted":
+            assert wait_until(lambda: client._attempt is not None and client._attempt.sent, 30)
+            assert nums.figures(added) is None
+            pause()
+        assert wait_until(lambda: nums.figures(added) == (0, 0, None, None), 10)
+        assert wait_until(lambda: [j.state for j in registry.live()] == [jobs.WAITING], 30)
+        asked = nums.requests
+        assert asked == len(ids) + 1, "once more, that file alone"
+        for _ in range(3):
+            assert nums.figures(added) == (0, 0, None, None)
+        assert nums.requests == asked and nums.estimates() == {}
+        client._command = [sys.executable, "-c", _COUNTS]
+        paused.clear()                                                # the second click
+        registry.reschedule()
+        assert wait_until(lambda: set(nums.estimates()) == set(ids), 30), "every file's number, the added one's too"
+        assert nums.figures(added)[2] in (4, 12) and nums.requests == asked
+    finally:
+        client.stop()
+        registry.quit(timeout=30)

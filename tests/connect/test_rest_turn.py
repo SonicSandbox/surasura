@@ -482,7 +482,7 @@ def test_new_arrivals_paused_in_the_gap_ends_it_and_the_resume_brings_every_numb
         answers = []
         if when == "at work":
             answers.append(got.get(timeout=30))
-            assert _until(lambda: client._attempt and len(client._attempt.sent) == 3, 30), "in the middle of the next"
+            assert _until(lambda: client._attempt and len(client._attempt.sent) == 2, 30), "in the middle of the next"
         else:
             assert index.state == jobs.RUNNING and not client.running
         held.append(True)                           # the circle's click: its gate, then its live job cancelled

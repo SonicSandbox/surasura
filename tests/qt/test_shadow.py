@@ -11,7 +11,7 @@ import math
 import pytest
 
 pytest.importorskip("PyQt6")
-from PyQt6.QtCore import QPoint, QRectF, Qt
+from PyQt6.QtCore import QEvent, QObject, QPoint, QRectF, Qt
 from PyQt6.QtGui import QImage, QPainter
 from PyQt6.QtWidgets import QApplication, QWidget
 
@@ -133,6 +133,18 @@ def test_the_accent_glow_takes_the_themes_accent():
     assert abs(r - accent.red()) <= 3 and abs(g - accent.green()) <= 3 and abs(b - accent.blue()) <= 3
 
 
+class _Sees(QObject):
+    """An event filter telling `fn` each event's type."""
+
+    def __init__(self, fn):
+        super().__init__()
+        self.fn = fn
+
+    def eventFilter(self, _obj, event):
+        self.fn(event.type())
+        return False
+
+
 def test_the_follower_tracks_its_overlay_and_never_takes_a_click(qapp):
     stage = QWidget()
     stage.resize(800, 600)
@@ -152,6 +164,30 @@ def test_the_follower_tracks_its_overlay_and_never_takes_a_click(qapp):
     assert stage.childAt(QPoint(card.x() + 10, card.geometry().bottom() + 10)) is under
     card.hide()
     assert follower.isHidden()
+    stage.close()
+
+
+def test_a_hidden_overlays_picture_taken_never_shows_its_shadow(qapp):
+    # Why: a picture of a hidden overlay (`grab()`, how every opening begins) sends it the move and the new size it is
+    # owed, and Qt calls it visible while it does: its shadow came, alone, a black patch where the list would be
+    stage = QWidget()
+    stage.resize(800, 600)
+    stage.show()
+    card = QWidget(stage)
+    card.setGeometry(200, 200, 300, 60)
+    card.hide()
+    follower = shadow.Follower(card, "toast")
+    card.setGeometry(180, 240, 340, 80)                   # placed anew while hidden: told only when it shows, or here
+    seen = []
+    watch = _Sees(lambda e: e in (QEvent.Type.Move, QEvent.Type.Resize) and seen.append(card.isVisible()))
+    card.installEventFilter(watch)
+    card.grab()
+    assert True in seen, "the condition itself: told while Qt calls it visible"
+    assert follower.isHidden() and not card.isVisible()
+    left, top, right, bottom = shadow.margins("toast")
+    assert follower.geometry() == card.geometry().adjusted(-left, -top, right, bottom)
+    card.show()
+    assert follower.isVisible()                           # with its overlay, as ever
     stage.close()
 
 

@@ -25,6 +25,7 @@ The rules that make this safe to run silently in the background:
     harmless, because appends are deduped.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -325,12 +326,32 @@ def _known_keys(words):
 def count_known(language, path=None):
     """The known WORDS of KnownWord.json (or the one at `path`): every figure's one count (the footer, Settings › Known
     words, Stats, the Anki window, Your words; a sync's end: `SyncResult.total_known`) — `known_figure`'s total, the
-    one owner: never `len` of the known keys, which counts sentence rows. 0 when the file is missing or unreadable."""
+    one owner: never `len` of the known keys, which counts sentence rows. 0 when the file is missing or unreadable.
+    The answer is kept while the file's bytes and the record are the ones it was made from (`_COUNTED`): every
+    Generate's end asks again, and parsing 9,000 words is one call that keeps Python's lock ~40 ms, the window with it."""
+    file = path or _known_path(language)
     try:
-        _data, words = _read_known_file(language, path)
-    except _KnownFileError:
+        with open(file, "rb") as f:
+            raw = f.read()
+    except FileNotFoundError:
+        return known_figure(language, [], path).total
+    except OSError:
         return 0
-    return known_figure(language, words or [], path).total
+    record = _own_record(language, path)                # (after the file: a sync's end writes the file, then the record)
+    made_from = (language, hashlib.blake2b(raw).digest(), record and record[0])
+    kept = _COUNTED.get(file)
+    if kept is not None and kept[0] == made_from:
+        return kept[1]
+    try:
+        _data, words = _known_parts(json.loads(decode_text(raw, language, "strict", name=os.path.basename(file))))
+    except (_KnownFileError, ValueError):               # (UnicodeDecodeError is a ValueError)
+        return 0
+    total = known_figure(language, words, path, record).total
+    _COUNTED[file] = (made_from, total)
+    return total
+
+
+_COUNTED = {}                   # KnownWord.json's path -> ((language, its bytes' digest, the figure's record), the count)
 
 
 # --- The known-words figure counts words, never sentences (KNOWN-COUNT; Sonic 2026-12-20) --------------------------- #
@@ -570,22 +591,29 @@ def taught(record, word_keys):
     return out
 
 
-def known_figure(language, words, path=None):
+def _own_record(language, path=None):
+    """`token_index.known_figure_record` for the language's own KnownWord.json (`path`: None, or that file); None for
+    another file, or before the first read."""
+    own = _known_path(language)
+    if path is None or os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(own)):
+        try:
+            from app import token_index
+            return token_index.known_figure_record(language, own)
+        except Exception:
+            pass
+    return None
+
+
+def known_figure(language, words, path=None, record=False):
     """The known-words figure of KnownWord.json's `words` (parsed; the file at `path`, else the language's own):
     Figure(total, words: the word rows' words (twins once), sentence_words, sentences: sentence rows, fresh, folded:
     the word rows that are an earlier one's twin). The sentence words and twins are the record's (`figure_record`)
     from the last read of this language's own file — fresh while the file is the one it read, else as near as the last
     read (the indexer reads it again after a sync: until then the last read's, `taught`, never the word rows
-    alone); none for another file, or before the first read."""
+    alone); none for another file, or before the first read. `record`: read already (`_own_record`)."""
     word_keys, sentence_keys = figure_keys(words, language)
-    record = None
-    own = _known_path(language)
-    if path is None or os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(own)):
-        try:
-            from app import token_index
-            record = token_index.known_figure_record(language, own)
-        except Exception:
-            record = None
+    if record is False:
+        record = _own_record(language, path)
     extra, fresh, folded = 0, record is not None and record[1], frozenset()
     if record is not None and isinstance(record[0], dict):
         folded = _folded(record[0], word_keys)

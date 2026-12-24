@@ -379,9 +379,9 @@ def test_a_novel_and_a_manga_of_one_name_in_one_folder_are_two_books_never_editi
         assert texts("manga") == mangas and texts("epub").keys() == novels.keys() and texts("epub") != novels
 
 
-def test_a_folder_looked_at_before_manga_was_read_gives_its_volumes_at_the_next_look(monkeypatch):
-    """Sonic's review of #890: the folder's time hasn't moved since a look that knew no `.mokuro`, so its volume
-    stayed out until a Refresh."""
+def test_a_folder_looked_at_before_manga_was_read_gives_its_volumes_at_the_first_look_after_the_update(monkeypatch):
+    """Why: the folder's time hasn't moved since a look that knew no `.mokuro`. The first look after a start lists every
+    folder whatever the cache holds, so its volume comes in with no Refresh."""
     store, _data_dir = _empty("ja")
     src = _drive("Manga")
     _mokuro(os.path.join(src, "星の歌", "星の歌 第01巻.mokuro"), _pages(45))
@@ -392,10 +392,7 @@ def test_a_folder_looked_at_before_manga_was_read_gives_its_volumes_at_the_next_
         with monkeypatch.context() as before:
             before.setattr(sources, "BOOK_EXTENSIONS", (".epub",))
             assert _look(store, "ja", root, first=True)["added"] == 0
-        with open(sources.cache_path("ja"), encoding="utf-8") as f:
-            cache = json.load(f)
-        with open(sources.cache_path("ja"), "w", encoding="utf-8") as f:
-            json.dump(dict(cache, version=4), f, ensure_ascii=False)         # as the version before manga wrote it
+        monkeypatch.setattr(sources, "_LOOKED", set())                       # the updated program's start
         assert _look(store, "ja", root)["added"] == 2
 
 

@@ -92,9 +92,8 @@ CHECKPOINT_EVERY = 5            # take-ins between a look's PASSIVE checkpoints 
 IN_MEMORY = 16 << 20            # a new text up to this size is read once: hashed and copied from memory
 FOCUS_S = 5 * 60                # a look on the window's focus: at most this often
 HOURLY_S = 60 * 60              # else, while a window is in front
-CACHE_VERSION = 5               # 2: a folder's subtitle folders are listed with it; 3: a versions folder by its name;
-                                # 4: a folder link is followed, and each root keeps its folders' notes (`notes`);
-                                # 5: a manga volume's `.mokuro` is read (M1)
+CACHE_VERSION = 4               # 2: a folder's subtitle folders are listed with it; 3: a versions folder by its name;
+                                # 4: a folder link is followed, and each root keeps its folders' notes (`notes`)
                                 # alone (LF-1), never one guessed from what it holds
 EPUB = BOOK_EXTENSIONS[0]                       # (path_utils.file_kind's book)
 AUDIO_MARKS = ("said_no", "no_book", "placed", "transcript")   # an audiobook's marks a move keeps

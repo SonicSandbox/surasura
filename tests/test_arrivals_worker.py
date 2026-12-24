@@ -2333,9 +2333,11 @@ def test_a_long_show_the_worker_still_answers_is_never_found_stuck_and_a_silent_
         aged(1000)                                  # (asked long ago; its last answer a moment ago)
         time.sleep(0.7)                             # (three looks of the watch)
         for n in (2, 3, 4):
+            before = client._attempt.heard
             let(n)
             answer = got.get(timeout=30)
             assert answer == {"id": n, "op": "estimate", "path": SHOW[language][n - 1]}
+            assert client._attempt.heard > before   # (each answer starts the time again)
         assert client.running and got.empty()
         aged(1000, heard=True)                      # (silent since: the fifth never comes)
         answer = got.get(timeout=30)

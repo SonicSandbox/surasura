@@ -88,11 +88,12 @@ def _catch_up(store, ledger, language, item_id, by, event_id, queued, cache):
 
 
 def _waits_for_books(store, item_id):
-    """Alpha 4 M1: a book or a text while Connect mines none (`library.waits_for`, `anki_miner.mines_now`): no gap
-    names it, as no job is made of it (`runner._books_aside`). An audio title's episode is named as any: whether it
+    """Alpha 4 M1: a book, a text or a manga part while Connect mines none (`library.waits_for`, `anki_miner.mines_now`):
+    no gap names it, as no job is made of it (`runner._books_aside`). An audio title's episode is named as any: whether it
     waits is its video's to say, at the job's set-aside step (round 2 of the A4M1-3 review)."""
     from app.connect import anki_miner
-    return library.waits_for(store.item(item_id) or {}) == "books" and not anki_miner.mines_now("books")
+    kind = library.waits_for(store.item(item_id) or {})
+    return kind not in (None, "audio") and not anki_miner.mines_now(kind)
 
 
 def _gone(store, ledger, language):
@@ -139,7 +140,7 @@ def first_run_waits(language, ledger):
 
 def _missed(store, ledger, language, line):
     """The top 20's episodes with no receipt and no job: a gap's card names them. None while setup's own line asks about
-    them (Kantan-B2), and never a book Connect can't mine yet (alpha 4 M1)."""
+    them (Kantan-B2), and never a book or a manga Connect can't mine yet (alpha 4 M1)."""
     missed = [i for i in line if library.mined_at(store, i) is None and not ledger.has_work(language, i)
               and not _waits_for_books(store, i)]
     return [] if missed and first_run_waits(language, ledger) else missed

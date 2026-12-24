@@ -491,9 +491,10 @@ def test_the_probe_s_own_cells_carry_every_piece_of_evidence_offscreen(tmp_path,
     assert made.returncode == 0, made.stderr[-2000:]
     out = tmp_path / "cells.json"
     env.pop("SURASURA_TEST_ROOT")
+    reps = 1 if job == "mining" else 4                   # two short moves can both fall between two pieces of a landing
     proc = subprocess.run([sys.executable, PROBE, "--offscreen", "--profile", str(root), "--cells", str(out),
-                           "--library", "made-up", "--size", "400", "--only", "move", "--reps", "1", "--job",
-                           job, "--no-ticker", "--lock-times", "--timeout", "150"],
+                           "--library", "made-up", "--size", "400", "--only", "move", "--reps", str(reps), "--job",
+                           job, "--no-ticker", "--lock-times", "--timeout", "300"],
                           env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=400,
                           creationflags=0x20)            # NORMAL_PRIORITY_CLASS: GitHub's runner hands down below normal
     assert out.exists(), proc.stdout[-2000:] + proc.stderr[-2000:]
@@ -504,7 +505,7 @@ def test_the_probe_s_own_cells_carry_every_piece_of_evidence_offscreen(tmp_path,
     move["plan"].update(dirty=False, missing_base=[])
     machine = ("V4: the load took", "V4: the load did nothing", "V6: another program", "first answer", "saved")
     assert [w for w in v.judge(move)["why"] if not w.startswith(machine)] == []
-    assert len(move["acts"]) == 2 and all(a["seen"] and a["saved"] for a in move["acts"])
+    assert len(move["acts"]) == 2 * reps and all(a["seen"] and a["saved"] for a in move["acts"])
     assert move["got"]["save_ms"] == [v.save_ms(move["plan"]["mask"])] and move["got"]["awake_ms"] == 1.0
     assert data["locks"][0]["writes"] > 0
     if job == "landing":                                 # each of its pieces did its work, under its own name

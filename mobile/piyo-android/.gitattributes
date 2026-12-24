@@ -1,0 +1,5 @@
+# gradlew runs on Linux and macOS too: always LF. gradlew.bat: CRLF.
+gradlew text eol=lf
+*.bat text eol=crlf
+*.jar binary
+*.sh text eol=lf

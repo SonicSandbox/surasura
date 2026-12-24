@@ -134,9 +134,5 @@ def test_no_gap_names_a_manga_part_though_books_are_mined(lang, monkeypatch):
         with s._writing():
             s.conn.execute("UPDATE items SET source_type = 'manga' WHERE id = ?", (text,))
         assert inbox._waits_for_books(s, text)
-        with Ledger() as led:
-            monkeypatch.setattr(led, "held_back", lambda *_a: [text])
-            monkeypatch.setattr(inbox, "first_run_waits", lambda *_a: False)
-            assert inbox._held_back(s, lang, led, [text]) == [], "nor the ones a pressed card held back"
         _manga_is_mined(monkeypatch)
         assert not inbox._waits_for_books(s, text)

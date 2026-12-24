@@ -163,8 +163,7 @@ def _held_back(store, language, ledger, line):
     waiting for its yes: nothing yet, looked at again."""
     if ledger.held_back_gap(language) is not None:
         return []
-    found = [i for i in ledger.held_back(language, line) if library.mined_at(store, i) is None
-             and not _waits_for_books(store, i)]
+    found = [i for i in ledger.held_back(language, line) if library.mined_at(store, i) is None]
     if found and first_run_waits(language, ledger):
         return []
     named = {i for gap in ledger.gaps(language) for i in gap["items"]} if found else ()

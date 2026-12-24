@@ -1,5 +1,5 @@
 """The arrivals worker's client (E2.2 D10, K9; the window's spec 04 §4.1): asks the warm worker process
-(`app_entry.py arrivals-worker`, `app/arrivals_worker.py`) for an arrival's estimate and pick, from any thread, without
+(`app_entry.py arrivals-worker`, `app/arrivals_worker.py`) for an arrival's estimate, from any thread, without
 waiting on it.
 
     worker = ArrivalsWorker(registry, "ja")

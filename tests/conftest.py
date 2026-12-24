@@ -611,11 +611,23 @@ def pytest_runtest_logreport(report):
         _PROF["outcome"].setdefault(report.nodeid, "skipped")
 
 
+def _wal_said(path):
+    """Is the -wal at `path` whole: its frames, and what stands where the first that isn't this log's should -> text. A
+    copy's `integrity_check` can't tell: SQLite reads a log up to such a frame and says ok, the commits after it gone."""
+    with open(path, "rb") as f:
+        data = f.read()
+    size = 24 + int.from_bytes(data[8:12], "big")               # a frame: its head, then a page
+    frames = range(32, len(data) - size + 1, size) if len(data) > 32 else ()
+    for n, at in enumerate(frames, 1):
+        if data[at + 8:at + 16] != data[16:24]:                 # the log's salts, in every frame of it
+            return f"{len(frames)} frames; frame {n} isn't this log's: {data[at:at + 160]!r}"
+    return f"{len(frames)} frames, each this log's"
+
+
 def damaged_databases(folder):
     """What SQLite says of every database under `folder`, read from copies: its size and header beside its -wal and -shm,
-    `integrity_check`, the threads alive -> text. For a test that met "malformed" (tests/FLAKES.md, the store file read
-    as malformed once on GitHub): the file is gone with its runner, so the failure itself has to say whether the
-    database was damaged or one read of it was."""
+    `integrity_check`, its -wal (`_wal_said`), the threads alive -> text. For a test that met "malformed"
+    (tests/FLAKES.md): the file is gone with its runner, so the failure itself has to say what was wrong with it."""
     import sqlite3
     import tempfile
     said = [f"threads: {sorted(t.name for t in threading.enumerate())}", f"sqlite {sqlite3.sqlite_version}"]
@@ -639,6 +651,8 @@ def damaged_databases(folder):
                     finally:
                         conn.close()
                 said.append(f"{path}\n  {sizes}\n  header {header}\n  integrity_check {check}")
+                if sizes.get("-wal"):
+                    said.append(f"  -wal: {_wal_said(path + '-wal')}")
             except OSError as e:
                 said.append(f"{path}: {e!r}")
     return "\n".join(said)

@@ -805,13 +805,14 @@ def _give_back(lift):
 
 
 class _LiftLeaving(QObject):
-    """A finished opening's lift, kept up one frame so the overlay under it paints first (no flash), then given back —
+    """A finished opening's lift, kept up until the overlay under it has painted (no flash: a frame at most), then given
+    back at once: its picture holds the shadow the page now has too, and a refresh with both was half as dark again — or
     at once if the overlay is hidden or deleted meanwhile (Esc or Back right after a key or a press finished it, a drag
     starting, its page going): the lift would show a closed card for a frame."""
 
     def __init__(self, widget, lift):
         super().__init__()
-        self.widget, self.lift = widget, lift
+        self.widget, self.lift, self.painted = widget, lift, False
         widget.installEventFilter(self)
         widget.destroyed.connect(self.done)
         _LEAVING.add(self)
@@ -820,6 +821,9 @@ class _LiftLeaving(QObject):
     def eventFilter(self, obj, event):
         if event.type() == QEvent.Type.Hide:
             self.done()
+        elif event.type() == QEvent.Type.Paint and not self.painted:
+            self.painted = True
+            QTimer.singleShot(0, self.done)        # (past this paint and its flush)
         return False
 
     def done(self, *_args):
@@ -1179,7 +1183,7 @@ class OverlayOpening:
         if lift is None:
             return
         if show and not self._landed_by_window and w.isVisible():
-            _LiftLeaving(w, lift)                  # the overlay paints first; the lift goes a frame later (no flash)
+            _LiftLeaving(w, lift)                  # the overlay paints first, then the lift goes (no flash)
         else:
             _give_back(lift)                       # nothing paints under it (closed, its page gone), or it was left behind
 

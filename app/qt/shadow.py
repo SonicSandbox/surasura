@@ -190,7 +190,10 @@ def clear():
 
 class Follower(QWidget):
     """A shadow under `target` (an in-window overlay): a sibling stacked just below it, following its place, size and
-    visibility, transparent to the mouse."""
+    visibility, transparent to the mouse. It comes only with its overlay's own show, never with a move or a new size:
+    an opening's snapshot (`grab()` of the still hidden overlay) sends it the ones it is owed while Qt calls it visible,
+    and a shadow shown then stood alone as a black patch, was drawn twice (the opening's picture holds it too), and
+    stayed for good when the opening was closed."""
 
     def __init__(self, target, name):
         super().__init__(target.parentWidget())
@@ -210,10 +213,13 @@ class Follower(QWidget):
         self.hide()
         qpress.let_go(self)
 
+    def place(self):
+        left, top, right, bottom = margins(self.name)
+        self.setGeometry(self.target.geometry().adjusted(-left, -top, right, bottom))
+
     def follow(self):
         t = self.target
-        left, top, right, bottom = margins(self.name)
-        self.setGeometry(t.geometry().adjusted(-left, -top, right, bottom))
+        self.place()
         if t.isVisible():
             self.show()
             self.stackUnder(t)
@@ -233,7 +239,8 @@ class _Watch(QObject):
         self.follower = follower
 
     def eventFilter(self, obj, event):
-        if event.type() in (QEvent.Type.Move, QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.Hide,
-                            QEvent.Type.ZOrderChange):
+        if event.type() in (QEvent.Type.Move, QEvent.Type.Resize):
+            self.follower.place()
+        elif event.type() in (QEvent.Type.Show, QEvent.Type.Hide, QEvent.Type.ZOrderChange):
             self.follower.follow()
         return False

@@ -228,6 +228,35 @@ def test_A2_32_with_nothing_arrived_the_inset_is_absent_and_placing_the_last_clo
 
 # --- the tray ----------------------------------------------------------------------------------------------------- #
 @pytest.mark.parametrize("language", ["ja", "zh"])
+def test_the_trays_first_opening_shows_no_shadow_before_the_list_nor_after_a_close_in_mid_opening(world, language):
+    # Why: New arrivals' first press put its shadow on the page as a black patch, the list only then coming in over it;
+    # pressed twice, the patch stayed with no list
+    clock = motion.clock()
+    _seed, win, _writer = world(language)
+    tray = tray_of(win)
+    freeze.set_frozen(False)
+    clock.use_test_time(0.0)
+    before = clock.mode.setting
+    clock.mode.set_setting("full")
+    try:
+        win.arrivals_inset.click()
+        assert motion.opening_of(tray) is not None and tray.shadow.isHidden()
+        clock.advance(48)
+        assert tray.shadow.isHidden()
+        win.arrivals_inset.click()                                   # pressed again: closed before it was there
+        assert motion.opening_of(tray) is None and not tray.isVisible() and tray.shadow.isHidden()
+        win.arrivals_inset.click()
+        clock.advance(600)
+        assert tray.isVisible() and tray.shadow.isVisible()
+    finally:
+        for a in clock.active:
+            a.stop()
+        clock.use_real_time()
+        clock.mode.set_setting(before)
+        freeze.set_frozen(None)
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
 def test_A2_23_the_tray_holds_new_then_already_watched_each_newest_first(world, language):
     seed, win, _w = world(language)
     open_tray(win)

@@ -15,6 +15,8 @@ another program's window, the Tk dashboard). It is the start's tier, never wheth
 """
 
 TIMERS = {
+    # an opening's picture gone once its overlay has painted
+    ('app/qt/motion.py', '_LiftLeaving.eventFilter', 'timer', 'QTimer.singleShot', 'self.done'): (1, 'T0'),
     ('app/qt/phone_card.py', 'PhoneCard.__init__', 'timer', 'QTimer', ''): (1, 'T1'),    # the code's seconds left
 }
 

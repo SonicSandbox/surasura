@@ -11,6 +11,7 @@ with a plan file shaped like a Generate's.
 """
 import os
 import time
+import types
 
 import pytest
 
@@ -191,6 +192,52 @@ def test_an_order_moved_while_the_numbers_cannot_read_it_is_followed_once_they_c
         held[0] = False
         eng = numbers._engine
         assert until(lambda: [(eng._ids[f], M.ANALYSED[eng._tier[f]]) for f in eng._order] == moved, 20)
+    finally:
+        reader.stop()
+        numbers.close()
+
+
+class _Asleep:
+    """The window's watch with nothing to tell: the reader sleeps until it is woken, as in a library nobody changes."""
+    deaf, _last_full = False, 0.0
+
+    def __init__(self, _handle, _wake):
+        pass
+
+    def clock(self):
+        return 0.0
+
+    def timeout(self):
+        return 3600.0
+
+    def jobs(self):
+        return types.SimpleNamespace(full=False, folders=(), slow=False)
+
+    def looked(self):
+        pass
+
+    def close(self):
+        pass
+
+
+def test_a_reader_asleep_until_the_next_change_still_asks_for_numbers_that_missed_the_store(monkeypatch):
+    """The window's own reader looks when something rings, not every `poll`: a comparison that found no store wakes it,
+    and one that still finds none is asked again without a ring."""
+    _with_a_plan("ja", monkeypatch)
+    opener, numbers, reader = M.open_library("ja", cache_file=None, watch=_Asleep)
+    missed, real, misses = [], M.Numbers._store, 3
+    try:
+        numbers.load()
+        reader.start()
+        assert until(lambda: reader.view() is not None and reader.view().rows and reader._lookout is not None)
+        assert numbers.idle(60) and numbers.why() is None
+        looks = reader.looks
+        time.sleep(0.5)
+        assert reader.looks - looks <= 1                     # asleep
+        monkeypatch.setattr(M.Numbers, "_store",
+                            lambda self: missed.append(1) if len(missed) < misses else real(self))
+        numbers.resync()
+        assert until(lambda: len(missed) == misses and not numbers.owed(), 20), (missed, numbers.owed())
     finally:
         reader.stop()
         numbers.close()

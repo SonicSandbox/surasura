@@ -119,11 +119,9 @@ def _fold(page, key, wrong):
         assert section.fold.isHidden() == (move == "shut"), (key, move)
         handle = wc.rect_in_window(section.more_row)
         view = wc.rect_in_window(page.scroll)
-        # (a page that scrolled moved what it shows; Milestones' own lines are squeezed while its fold is open, 44 px to
-        # 38: an older fault of its column's stretch, so its picture is still painted again)
-        held = bar.value() == before and key != "achievements"
+        # (a page that scrolled moved what it shows)
         out = w.paints_outside_rect(view.adjusted(0, max(0, handle.top() - view.top()), 0, 0),
-                                    wc.rect_in_window(bar)) if held else []
+                                    wc.rect_in_window(bar)) if bar.value() == before else []
         if out or w.most_moved()[0] > wc.MOVES_PER_PASS or section.mapTo(win, QPoint(0, 0)).x() != x:
             wrong.append((key, move, out[:4], w.report()))
 

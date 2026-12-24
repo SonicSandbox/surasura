@@ -23,7 +23,7 @@ class Worker:
         if self.world.paused:                       # (New arrivals' circle paused: unanswered until its resume)
             self.waiting.append(lambda: self.estimate(path, placed, callback, piece, pressed))
             return
-        n = len(os.path.basename(path)) + os.stat(path).st_size + placed
+        n = len(os.path.basename(path)) + os.stat(path).st_size + placed + self.world.more
         key = list(figures.file_keys(self.world.fits, map(figures.stamp, (*piece[:placed], path))))[-1]
         callback({"plan": self.world.plan, "n_new_top": n, "n_new_after_show": n - 1 if placed else None,
                   "known": 90, "counted": 100, "ks": [9, 5, 1], "key": key, "words": ["語"] * 50})
@@ -37,7 +37,7 @@ class Worker:
 @pytest.fixture(params=["ja", "zh"])
 def world(request, tmp_path, monkeypatch):
     show, book = NAMES[request.param]
-    w = types.SimpleNamespace(lang=request.param, fits="fits-1", plan="sig-1", paused=False)
+    w = types.SimpleNamespace(lang=request.param, fits="fits-1", plan="sig-1", paused=False, more=0)
     w.data = tmp_path / "data"
     rels = [[f"{show}/{show} - 0{n}.srt" for n in (1, 2, 3)], [f"{book}.txt"]]
     for rel in sum(rels, []):
@@ -207,3 +207,49 @@ def test_a_plan_read_late_at_the_start_asks_nothing_again(world):
     nums.plan_token = lambda: (5, 5)
     nums.recheck()
     assert worker.asked == [] and nums.figures(9) is not None
+
+
+@pytest.mark.parametrize("when", ["in the open's look", "after it"])
+def test_a_generate_landing_on_the_open_beside_a_paused_circle_leaves_no_dash_and_no_old_number(
+        world, monkeypatch, when):
+    # why: three things meet at an open here, each with its own tests: numbers kept on disk, a Generate that lands (new
+    # known words with it), New arrivals paused. The kept ones are the last plan's; nothing may call them today's, put a
+    # dash over them, or write them down as the new plan's
+    world.open()[0].save()
+    held, ids = world.file.read_bytes(), (1, 2, 3, 9)
+    world.paused = True
+    nums, worker, _handed = world.open(show=False)
+    plan = [1]
+    nums.plan_token = lambda: plan[0]
+
+    def land():
+        world.fits, world.plan, plan[0] = "fits-2", "sig-2", 2
+        worker.world.fits, worker.world.plan, worker.world.more = world.fits_of(world.lang), "sig-2", 100
+        _touch(world.known)
+    if when == "in the open's look":
+        fits = figures.fits
+
+        def as_it_stood(language):                              # the key is made, then the plan file moves
+            monkeypatch.setattr(figures, "fits", fits)
+            said = fits(language)
+            land()
+            return said
+        monkeypatch.setattr(figures, "fits", as_it_stood)
+    nums.want(world.arrivals)
+    old = nums.estimates()
+    assert set(old) == set(ids) and worker.asked == []          # the last open's, there at once
+    if when == "after it":
+        assert None not in [nums.figures(i) for i in ids]
+        land()
+    nums.recheck()                                              # (the window's, once the new plan is read)
+    assert len(worker.asked) == 4 and nums.estimates() == old   # they stand until the new ones come ...
+    assert [nums.figures(i) for i in ids] == [None] * 4         # ... as no answer: not today's, and never the dash
+    nums.save()
+    assert world.file.read_bytes() == held                      # closed now: nothing is kept as the new plan's
+    assert world.open()[0].estimates() == {}                    # ... and the next open shows none of them
+    worker.resume()
+    today = nums.estimates()
+    assert today == {i: n + 100 for i, n in old.items()} and None not in [nums.figures(i) for i in ids]
+    nums.save()
+    nums, worker, _handed = world.open()
+    assert worker.asked == [] and nums.estimates() == today

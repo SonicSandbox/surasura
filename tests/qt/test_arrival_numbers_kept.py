@@ -20,7 +20,10 @@ class Worker:
     def __init__(self, world):
         self.world, self.asked, self.waiting = world, [], []
 
-    def estimate(self, path, placed=0, callback=None, piece=(), pressed=False):
+    def drop(self, _rid):
+        return False                                # (it has every ask already: each one's answer comes)
+
+    def estimate(self, path, placed=0, callback=None, piece=(), pressed=False, show=None):
         self.asked.append(os.path.basename(path))
         if self.world.paused:                       # (New arrivals' circle paused: unanswered until its resume)
             self.waiting.append(lambda: self.estimate(path, placed, callback, piece, pressed))
@@ -45,8 +48,8 @@ def world(request, tmp_path, monkeypatch):
     for rel in sum(rels, []):
         (w.data / rel).parent.mkdir(parents=True, exist_ok=True)
         (w.data / rel).write_text(rel, encoding="utf-8")
-    w.arrivals = (types.SimpleNamespace(item_ids=(1, 2, 3), rel_paths=tuple(rels[0])),
-                  types.SimpleNamespace(item_ids=(9,), rel_paths=tuple(rels[1])))
+    w.arrivals = (types.SimpleNamespace(key="p1", item_ids=(1, 2, 3), rel_paths=tuple(rels[0])),
+                  types.SimpleNamespace(key="i9", item_ids=(9,), rel_paths=tuple(rels[1])))
     known = tmp_path / "KnownWord.json"
     known.write_text("{}", encoding="utf-8")
     w.known = known
@@ -127,7 +130,7 @@ def test_a_late_answer_asked_before_the_known_words_moved_pushes_no_number_out(w
     late, worker.waiting, worker.world.paused = worker.waiting, [], False
     _touch(world.known)
     (world.data / "new.txt").write_text("新しい", encoding="utf-8")
-    nums.want(world.arrivals + (types.SimpleNamespace(item_ids=(12,), rel_paths=("new.txt",)),))
+    nums.want(world.arrivals + (types.SimpleNamespace(key="i12", item_ids=(12,), rel_paths=("new.txt",)),))
     shown = nums.estimates()
     assert set(shown) == {1, 2, 3, 9, 12}
     for ask in late:
@@ -162,7 +165,7 @@ def test_a_figure_whose_arrival_left_is_kept_no_longer_and_a_new_one_alone_is_as
     nums.save()
     assert worker.asked == [] and len(figures.read(str(world.file))) == 3
     (world.data / "new.txt").write_text("新しい", encoding="utf-8")
-    world.arrivals += (types.SimpleNamespace(item_ids=(12,), rel_paths=("new.txt",)),)
+    world.arrivals += (types.SimpleNamespace(key="i12", item_ids=(12,), rel_paths=("new.txt",)),)
     assert world.open()[1].asked == ["new.txt"]
 
 
@@ -291,7 +294,7 @@ def test_a_long_show_closed_amid_its_count_goes_on_at_the_next_open_beside_numbe
     for rel in rels:
         (world.data / rel).write_text(rel, encoding="utf-8")
     show = tuple(range(101, 101 + n))
-    world.arrivals = (world.arrivals[1], types.SimpleNamespace(item_ids=show, rel_paths=tuple(rels)))
+    world.arrivals = (world.arrivals[1], types.SimpleNamespace(key="p7", item_ids=show, rel_paths=tuple(rels)))
     registry, clients = jobs.JobRegistry(), []
 
     def opened(gate):
@@ -301,11 +304,11 @@ def test_a_long_show_closed_amid_its_count_goes_on_at_the_next_open_beside_numbe
         clients.append(client)
         asked = []
 
-        def estimate(path, placed=0, callback=None, piece=(), pressed=False):
+        def estimate(path, placed=0, callback=None, piece=(), pressed=False, show=None):
             asked.append(os.path.basename(path))
-            client.estimate(path, placed, lambda said: callback(said) if said.get("error")
-                            else figured.estimate(path, placed, callback, piece), piece, pressed)
-        nums._client = types.SimpleNamespace(estimate=estimate)
+            return client.estimate(path, placed, lambda said: callback(said) if said.get("error")
+                                   else figured.estimate(path, placed, callback, piece), piece, pressed, show)
+        nums._client = types.SimpleNamespace(estimate=estimate, drop=client.drop)
         nums.want(world.arrivals)
         return nums, client, asked, handed
 

@@ -758,7 +758,7 @@ class _Client:
     def __init__(self, answer):
         self.answer, self.asked = answer, []
 
-    def estimate(self, path, placed=(), callback=None, piece=None, pressed=False):
+    def estimate(self, path, placed=(), callback=None, piece=None, pressed=False, show=None):
         self.asked.append(path)
         callback(dict(self.answer))
 
@@ -772,7 +772,7 @@ def test_an_arrival_with_no_percent_a_failed_estimate_another_language_or_moved_
     the line counts until the new answer comes."""
     from app.qt.arrivals import ArrivalNumbers
     item, rel = _auto_add(run)
-    arrival = types.SimpleNamespace(item_ids=(item,), rel_paths=(rel,))
+    arrival = types.SimpleNamespace(key="i1", item_ids=(item,), rel_paths=(rel,))
     known = tmp_path / "KnownWord.json"
     known.write_text(json.dumps(["鵜"], ensure_ascii=False), encoding="utf-8")
     os.utime(known, (cases.MTIME, cases.MTIME))

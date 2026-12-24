@@ -327,7 +327,7 @@ def test_a_long_show_closed_amid_its_count_goes_on_at_the_next_open_beside_numbe
         assert per_episode(show, was) is None and per_episode((9,), was) == was[9]
         let("second", 1)
         assert _until(lambda: nums.answers == kept + 2)
-        assert _until(lambda: len(client._attempt.sent_at) > 1)
+        assert _until(lambda: len(client._attempt.sent) > 1 and client._attempt.sent_at)      # (the next is in the worker)
         with client._lock:                                      # asked long ago; its last answer a moment ago
             first = client._attempt
             for rid in first.sent_at:

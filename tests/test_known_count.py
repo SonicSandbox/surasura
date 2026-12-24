@@ -240,3 +240,34 @@ def test_a_file_whose_sentence_rows_are_gone_never_adds_an_older_records_sentenc
     assert anki_sync.count_known("ja") > 1
     _write("ja", ["友達", "駅"])
     assert anki_sync.count_known("ja") == 2
+
+
+@pytest.mark.parametrize("language, word, sentence, more", [("ja", "友達", JA_SENTENCE, "勘違い"),
+                                                            ("zh", "夜市", ZH_SENTENCE, "小吃")])
+def test_an_unchanged_file_is_counted_without_parsing_it_and_any_change_is_counted_at_once(
+        monkeypatch, language, word, sentence, more):
+    # Every Generate's end asks for the count again: parsing the file is one call that keeps Python's lock (~40 ms at
+    # 9,000 words), and the window stood still with it. The kept answer goes by the bytes, never by the file's time.
+    path = _write(language, [word, sentence])
+    parsed = []
+    monkeypatch.setattr(anki_sync, "_known_parts", lambda data, real=anki_sync._known_parts: (parsed.append(1), real(data))[1])
+    first = anki_sync.count_known(language)
+    assert [anki_sync.count_known(language) for _ in range(3)] == [first] * 3 and len(parsed) == 1
+    _recount(language, path)                                   # the sentence's own words are known now: another record
+    del parsed[:]
+    taught = anki_sync.count_known(language)
+    words = json.load(open(path, encoding="utf-8"))["words"]
+    assert taught == anki_sync.known_figure(language, words).total > first and len(parsed) == 1
+    with open(path, "rb") as f:
+        before, times = f.read(), os.stat(path)
+    _write(language, [word, sentence, more])
+    os.utime(path, ns=(times.st_atime_ns, times.st_mtime_ns))  # (a clock that didn't move hides no write)
+    assert anki_sync.count_known(language) == taught + 1
+    with open(path, "wb") as f:                                # an Undo puts the old bytes back
+        f.write(before)
+    assert anki_sync.count_known(language) == taught
+    with open(path, "wb") as f:
+        f.write(before[:-2])                                   # damaged: 0, as ever, and never the kept answer
+    assert anki_sync.count_known(language) == 0
+    os.remove(path)
+    assert anki_sync.count_known(language) == 0

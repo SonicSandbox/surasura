@@ -3,6 +3,7 @@
 `ArrivalNumbers` over a stand-in worker that names its answers as the real one does (`arrival_figures.file_keys`; the
 real worker's key is held to it by `tests/test_arrival_figures.py`); an open is a new `ArrivalNumbers` on the same file.
 """
+import json
 import os
 import sys
 import time
@@ -348,3 +349,63 @@ def test_a_long_show_closed_amid_its_count_goes_on_at_the_next_open_beside_numbe
         registry.quit(timeout=30)
     nums, worker, _handed = world.open()
     assert worker.asked == [] and nums.estimates() == now
+
+
+def test_the_known_words_moving_amid_a_shows_count_move_the_footers_count_and_every_number(world, tmp_path):
+    # why: the count of the known words is kept while its file stands, and a show's episodes go to the worker one at a
+    # time, the rest waiting here. A word learned halfway leaves asks of before still waiting: the count must move at
+    # once, every file be asked again, the one waited on next, and no late answer may push the new number out.
+    from app import anki_sync
+    from app.services import jobs
+    from app.services.arrivals import ArrivalsWorker
+    name, n, learned = NAMES[world.lang][0], 12, {"ja": ("友達", "駅", "勘違い"), "zh": ("夜市", "朋友", "小吃")}[world.lang]
+    rels = [f"{name} long/{name} - {i:02d}.srt" for i in range(1, n + 1)]
+    (world.data / rels[0]).parent.mkdir()
+    for rel in rels:
+        (world.data / rel).write_text(rel, encoding="utf-8")
+    show = tuple(range(101, 101 + n))
+    world.arrivals = (world.arrivals[1], types.SimpleNamespace(item_ids=show, rel_paths=tuple(rels)))
+
+    def know(count):
+        """The first `count` words known; the figures worked out from now on go by them. -> the footer's count."""
+        world.known.write_text(json.dumps({"words": [{"dictForm": w, "knownStatus": "KNOWN", "hasCard": 1}
+                                                     for w in learned[:count]]}, ensure_ascii=False), encoding="utf-8")
+        world.more = 1000 * anki_sync.count_known(world.lang, str(world.known))
+        world.fits = f"known {world.more}"
+        return world.more // 1000
+
+    def let(*which):
+        for one in which:
+            (tmp_path / f"gate.{one}").touch()
+    assert [know(1), know(1)] == [1, 1]
+    registry, asked = jobs.JobRegistry(), []
+    client = ArrivalsWorker(registry, world.lang, command=[sys.executable, "-c", _TOLD, str(tmp_path / "gate")])
+    nums, figured, _handed = world.open(show=False)
+
+    def estimate(path, placed=0, callback=None, piece=(), pressed=False):
+        asked.append((os.path.basename(path), pressed))
+        client.estimate(path, placed, lambda said: callback(said) if said.get("error")
+                        else figured.estimate(path, placed, callback, piece), piece, pressed)
+    nums._client = types.SimpleNamespace(estimate=estimate)
+    try:
+        nums.want(world.arrivals)
+        let(1, 2, 3)                                            # the book, two episodes; the third is in the worker
+        assert _until(lambda: nums.answers == 3 and len(client._attempt.sent) == 4) and len(asked) == n + 1
+
+        assert know(3) == 3                                     # two words learned: counted at once
+        figured.world.more, figured.world.fits = world.more, world.fits_of(world.lang)
+        assert nums.figures(show[-1]) is None                   # (Ukai's line waits on the last episode)
+        assert sorted(name for name, _p in asked[n + 1:]) == sorted(name for name, _p in asked[:n + 1])
+        assert [name for name, pressed in asked if pressed] == [os.path.basename(rels[-1])]
+        let(4, 5)                                               # the one that was in the worker, then the press
+        assert _until(lambda: set(nums.estimates()) == {show[-1]})
+        today = nums.estimates()
+        let(6, 7)                                               # two asked before the words moved, answered late
+        assert _until(lambda: len(client._attempt.sent) == 8) and nums.estimates() == today
+        let("all")
+        assert _until(lambda: len(nums.estimates()) == n + 1) and not nums._failed
+        assert len(asked) == 2 * (n + 1)
+    finally:
+        client.stop()
+        registry.quit(timeout=30)
+    assert nums.estimates() == world.open()[0].estimates()      # each as an open that knows only today's words has it

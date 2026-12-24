@@ -46,6 +46,7 @@ from collections import OrderedDict
 
 IDLE_SECONDS = 120              # Sonic (E2.2-2): "could even be after 1-2 minutes"
 WARM_CAP_S = 3600.0             # HIER-P1: the longest a request may keep it (a client's mistake never holds it for ever)
+_NO_LIST = object()             # a file read while a Generate wrote its list: its pick is made again (`_read`)
 KEEP = 64                       # answers (and arrivals read) kept, newest last; a longer show's files all are (`keep`)
 # A line each language's warm-up reads through every step of an answer (`Worker._warm_up`).
 SAMPLE = {"ja": "今日は駅前の本屋で、友達と待ち合わせをしたんだけど、結局来なかった。", "zh": "今天我在车站前的书店等朋友，结果他没来。"}
@@ -278,29 +279,34 @@ class Worker:
         return (os.path.normcase(os.path.abspath(path)), st.st_mtime_ns, st.st_size, warm["signature"],
                 self.known_sig)
 
-    def _read(self, path, warm):
-        """(record, pick) of one arrival, kept by its key."""
+    def _read(self, path, warm, placed=False):
+        """(record, pick) of one arrival, kept by its key. `placed`: asked for its record alone (the
+        pick it comes with may be `_NO_LIST`)."""
         from app import arrivals, token_index
         key = self._key(path, warm)
         held = self.reads.get(key)
         if held is not None:
             self.reads.move_to_end(key)
-            return key, held
+            if placed or held[1] is not _NO_LIST:
+                return key, held
         view = warm["view"]
-        sentences, names_record = arrivals.read(view, path)
-        if token_index._norm(path) in warm.get("evidence", ()):
-            names_record = {}                       # a Finished row's *What if*: its names count once, as they do now
-        rec = arrivals.record(sentences, view, path, names=names_record)
+        if held is None:
+            sentences, names_record = arrivals.read(view, path)
+            if token_index._norm(path) in warm.get("evidence", ()):
+                names_record = {}                   # a Finished row's *What if*: its names count once, as they do now
+            rec = arrivals.record(sentences, view, path, names=names_record)
+            self.counts["reads"] += 1
+        else:
+            rec = held[0]                           # (read before, its pick still owed)
         picked = None
         if warm["order"]:
             try:
                 picked = arrivals.pick_words(view, path, self._list_of(warm), self.send_grammar)
             except Exception as e:                  # a subtitle the pick can't read: the estimate still answers
                 print(f"arrivals worker: no pick for {os.path.basename(path)}: {e}", file=sys.stderr)
-        self.counts["reads"] += 1
-        if warm["listed"] is None and warm["order"]:
-            return key, (rec, picked)               # picked with no list (a Generate writing it): never kept (a7)
-        self.reads[key] = (rec, picked)
+        unlisted = warm["listed"] is None and warm["order"]
+        self.reads[key] = (rec, _NO_LIST if unlisted else picked)   # (a7: a pick made with no list, a Generate writing
+        #                                                             it, is never kept; the file's record is)
         while len(self.reads) > self.keep:
             self.reads.popitem(last=False)
         return key, (rec, picked)
@@ -333,7 +339,7 @@ class Worker:
         key, (rec, picked) = self._read(path, warm)
         placed, keys = [], []
         for entry in placed_in:
-            p_key, (p_rec, _p) = self._read(entry["path"], warm)
+            p_key, (p_rec, _p) = self._read(entry["path"], warm, placed=True)
             keys.append((p_key, entry.get("tier"), entry.get("before"), entry.get("after")))
             placed.append({"id": self._rel(entry["path"]) or entry["path"], "record": p_rec,
                            "tier": entry.get("tier"), "before": entry.get("before"), "after": entry.get("after")})

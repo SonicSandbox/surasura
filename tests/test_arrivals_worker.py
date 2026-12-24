@@ -2545,3 +2545,56 @@ def test_a_bad_episode_ends_its_own_shows_count_and_the_next_shows_goes_on(tmp_p
     finally:
         client.stop()
         registry.quit(timeout=30)
+
+
+_HOLDS_RESULTS = r"""
+import sys
+sys.path.insert(0, sys.argv[1])
+from app import locks
+with locks.take("results", "Generate"):
+    print("held", flush=True)
+    sys.stdin.read()
+"""
+
+
+@pytest.mark.parametrize("case", sorted(SHOWS))
+def test_a_worker_started_while_a_generate_writes_its_list_reads_each_file_once(library, case, tmp_path):
+    """A pick made with no list to rank by is never kept (a7) — and the file read for it was thrown away with it, so a
+    show's every episode read all before it again until that Generate ended. What was read is kept, and the pick alone
+    made again: once the list is there, the answer is that of a worker that never met the Generate."""
+    language, root = _language(case), str(tmp_path / "root")
+    shutil.copytree(library[case]["root"], root)
+    paths = [_path(root, language, library[case]["rels"][name]) for name in ("late", "late2", "recap", "subtitle")]
+    stamp = os.path.join(root, "results", analyzer.RUN_STAMP_FILE)
+    with open(stamp, encoding="utf-8") as f:
+        kept = f.read()
+    with open(stamp, "w", encoding="utf-8") as f:
+        f.write("a-run-under-way")
+    generate = subprocess.Popen([sys.executable, "-c", _HOLDS_RESULTS, cases.REPO], cwd=cases.REPO,
+                                env=cases.child_env(root), stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        assert generate.stdout.readline().strip() == b"held"
+        worker = _Worker(root, language, _args(case))
+        try:
+            for i, path in enumerate(paths):
+                worker.ask({"id": i, "op": "estimate", "path": path, "placed": paths[:i]})
+            assert worker.ask({"id": 90, "op": "stats"})["reads"] == len(paths)
+            generate.stdin.close()
+            assert generate.wait(30) == 0
+            with open(stamp, "w", encoding="utf-8") as f:
+                f.write(kept)
+            after = worker.ask({"id": 91, "op": "estimate", "path": paths[-1], "placed": paths[:-1]})
+            assert worker.ask({"id": 92, "op": "stats"})["reads"] == len(paths)
+        finally:
+            worker.close()
+    finally:
+        if generate.poll() is None:
+            generate.kill()
+        generate.stdout.close()
+    fresh = _Worker(root, language, _args(case))
+    try:
+        alone = fresh.ask({"id": 1, "op": "estimate", "path": paths[-1], "placed": paths[:-1]})
+    finally:
+        fresh.close()
+    assert alone["pick"], "the list is read again: the pick ranks by it"
+    assert {k: v for k, v in after.items() if k != "id"} == {k: v for k, v in alone.items() if k != "id"}

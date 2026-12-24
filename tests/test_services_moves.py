@@ -1765,12 +1765,20 @@ def test_with_no_store_the_numbers_say_so_and_ask_again(tmp_path):
 # --- the survivors of the first mutant run, each pinned ------------------------------------------------------------- #
 @pytest.fixture
 def long_lock_wait(monkeypatch):
-    """The store's write lock waited 1.5 s: an attempt still blocked when its 300 ms pass."""
-    real = ls._WriteLock.acquire
+    """The store's write lock gives a writer no answer while the event is clear (`asked`: one waits for it): an attempt
+    still blocked when its 300 ms pass, however late a loaded machine's timer is."""
+    real, answer = ls._WriteLock.acquire, threading.Event()
+    answer.set()
+    answer.asked = threading.Event()
 
     def acquire(self, timeout=ls.LOCK_TIMEOUT):
+        if not answer.is_set():
+            answer.asked.set()
+        answer.wait(30)
         return real(self, min(timeout, 1.5))
     monkeypatch.setattr(ls._WriteLock, "acquire", acquire)
+    yield answer
+    answer.set()
 
 
 def _second_seen(language):
@@ -1784,15 +1792,22 @@ def test_a_write_still_waiting_at_300_ms_journals_the_queue_then_and_its_items_o
     300 ms by the attempt's timer, and a command queued during the wait is written again once its items are read."""
     w, heard = make_writer(retry=0.3)
     goal = lib.ids("goal")
+    stuck, second = w._stuck, threading.Event()
+    w._stuck = lambda cmd: second.wait(30) and stuck(cmd)       # (its timer's call, never before the second is queued)
     holder = LockHolder(lib.db)
+    long_lock_wait.clear()
     try:
         w.move([goal[6]], "goal")
-        assert h.until(lambda: w.attempts >= 1)
+        assert long_lock_wait.asked.wait(30)            # (its items are read by then: the next one's aren't)
         w.move([goal[7]], "goal")
-        assert h.until(lambda: len(journalled(lib.language)) == 2, seconds=1.2)     # before the 1.5 s answer
+        second.set()
+        assert h.until(lambda: len(journalled(lib.language)) == 2)      # by the timer: the store hasn't answered yet
         assert journal(lib.language)["pending"][1].get("seen") is None
+        long_lock_wait.set()
         assert h.until(lambda: _second_seen(lib.language), seconds=8)
     finally:
+        second.set()
+        long_lock_wait.set()
         holder.release()
     assert h.until(lambda: len(heard.saved) == 2)
 
@@ -5612,9 +5627,13 @@ def test_JR_a_quit_whose_deadline_the_hold_outlasts_leaves_the_journal_and_its_n
     scanner = Scanner(M.journal_path(lib.language))
     holder.release()
     assert h.until(lambda: not w.pending() and heard.saved)
-    began = time.monotonic()
-    assert w.finish(began + 0.6)
-    assert time.monotonic() - began < 2.0, "the quit waited on the held journal past its deadline"
+    tries, sync = [], w._sync_journal
+    w._sync_journal = lambda *a, **kw: tries.append(time.monotonic()) or sync(*a, **kw)
+    deadline = time.monotonic() + 0.6
+    assert w.finish(deadline)
+    late = [t for t in tries if t >= deadline]          # (told by its tries, not by how long a loaded disk took over one)
+    assert len(late) <= 1, "the quit waited on the held journal past its deadline"     # (one: the clock looked at just before)
+    w._thread.join(30)                                  # (the writer's own last try over before the file frees)
     scanner.close()
     note = M._landed_path(M.journal_path(lib.language))
     assert journalled(lib.language) == [("move", [goal[5]])] and read_journal(note)["landed"] == [0]
@@ -5768,3 +5787,194 @@ def test_wl5_held_new_counts_what_the_rows_n_new_counts_and_its_stamp_moves_with
     marked, _d, (after,) = numbers.held_new([ids])
     assert marked != stamp and sum(n for *_x, n in after) < sum(n for *_x, n in files)
     numbers.close()
+
+
+# --- after a Generate: the plan read once, and politely (HOLD-LANDING) ------------------------------------------- #
+
+def test_the_windows_readers_of_a_new_plan_share_one_read_of_it(tmp_path):
+    # Why: at a Generate's end the numbers, the journey's keeper and the re-order host each decoded and checked the
+    # same file, side by side, while a row was being moved
+    from app import replan_preview
+    from app.services import journey
+    seed, _analysed, path = _small(tmp_path)
+    kept = journey._load_plan(path)
+    numbers = M.Numbers(seed.opener, "ja", plan_file=path)
+    numbers.load()
+    assert numbers.idle(30) and numbers.why() is None
+    assert numbers._engine.plan.keys is kept.keys and journey._load_plan(path) is kept
+    host = replan_preview.Host.__new__(replan_preview.Host)
+    host._plan = host._plan_key = host._engine = host._ids = None
+    real, replan_preview.plan_path = replan_preview.plan_path, lambda: path
+    try:
+        assert host._load_plan() == (kept, None)
+    finally:
+        replan_preview.plan_path = real
+    before = [list(e) for e in kept.files], [list(k) for k in kept.keys], [list(t) for t in kept.ties]
+    numbers.after_move([numbers._engine._ids[-1]], M.ANALYSED[numbers._engine._tier[-1]])
+    numbers.leave_out({"語1", "語2"})
+    assert numbers.idle(30)
+    assert before == ([list(e) for e in kept.files], [list(k) for k in kept.keys], [list(t) for t in kept.ties])
+    numbers.close()                                 # (a move and a marked word are the engine's own, never the plan's)
+
+
+def test_a_shared_plan_is_the_files_bytes_checked_whole_and_goes_with_its_last_reader(tmp_path):
+    import gc
+    import weakref
+    from concurrent.futures import ThreadPoolExecutor
+    _seed, _analysed, path = _small(tmp_path)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        plans = list(pool.map(lambda _: plan_engine.load(path, pools=False, shared=True), range(3)))
+    first = weakref.ref(plans[0])
+    assert all(p is first() for p in plans)
+    assert plan_engine.load(path, pools=False) is not first()
+    assert plan_engine.load(path, pools=False, shared=True, trusted=True) is not first()     # (less checked: never lent)
+    stamp = os.stat(path)                           # damaged, at the very same size and time: never the old plan
+    with open(path, "r+b") as f:
+        f.seek(-8, 2)
+        byte = f.read(1)
+        f.seek(-1, 1)
+        f.write(bytes([byte[0] ^ 1]))
+    os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    with pytest.raises(plan_engine.PlanError):
+        plan_engine.load(path, pools=False, shared=True)
+    del plans
+    gc.collect()
+    assert first() is None
+
+
+def test_the_numbers_read_of_a_plan_pauses_between_its_pieces_never_under_their_lock(tmp_path, monkeypatch):
+    # Why: the read is most of a second of Python on its own thread: a save beside it queued at each of its steps
+    from app.services import window_idle
+    seed, analysed, path = _small(tmp_path)
+    plain = M.Numbers(seed.opener, "ja", plan_file=path)
+    plain.load()
+    assert plain.idle(30)
+    stages, locked = [], []
+    numbers = M.Numbers(seed.opener, "ja", plan_file=path)
+
+    def pacer():
+        def step():
+            names = set()
+            frame = sys._getframe(1)
+            while frame is not None:
+                names.add(frame.f_code.co_name)
+                frame = frame.f_back
+            stages.append(next(n for n in ("_validate", "_numbers", "__init__", "_decode") if n in names))
+            locked.append(numbers._lock.locked())
+        return step
+    monkeypatch.setattr(window_idle, "pacer", pacer)
+    numbers.load()
+    assert numbers.idle(30) and numbers.why() is None
+    for stage in ("_decode", "_validate", "__init__", "_numbers"):
+        assert stages.count(stage) >= len(analysed), (stage, stages.count(stage))        # (at least once a file)
+    assert not any(locked)
+    assert numbers()[1] == plain()[1]               # the same figures
+    numbers.resync()                                # (the order compared: under the lock, so never paced)
+    n = len(stages)
+    assert numbers.idle(30) and len(stages) == n
+    plain.close()
+    numbers.close()
+
+
+def test_a_save_under_way_goes_before_the_rest_of_the_numbers_read_and_takes_their_lock_meanwhile(tmp_path, monkeypatch):
+    from app.services import window_idle
+    seed, analysed, path = _small(tmp_path)
+    monkeypatch.setattr(window_idle, "SAVE_SPAN_S", 30.0)           # (only the save's end can end the wait)
+    order, begun, waiting = [], threading.Event(), threading.Event()
+    real_wait = window_idle._saved.wait
+
+    def wait(timeout=None):
+        if threading.current_thread().name.startswith("window-numbers"):
+            waiting.set()
+        return real_wait(timeout)
+    monkeypatch.setattr(window_idle._saved, "wait", wait)
+    numbers = M.Numbers(seed.opener, "ja", plan_file=path)
+    real_set = numbers._set
+    monkeypatch.setattr(numbers, "_set", lambda *a: (order.append("numbers"), real_set(*a)))
+
+    def save():
+        with window_idle.saving():
+            begun.set()
+            assert waiting.wait(20)
+            numbers.after_move([analysed[0]["id"]], "now")          # (as the writer: it takes the numbers' lock)
+            order.append("save")
+    saver = threading.Thread(target=save)
+    saver.start()
+    assert begun.wait(5)
+    numbers.load()
+    saver.join(25)
+    assert numbers.idle(30) and order == ["save", "numbers"] and numbers.why() is None
+    numbers.close()
+
+
+def test_the_writer_says_a_save_is_under_way_from_its_start_to_its_end_however_it_ends(stub_writer):
+    from app.services import window_idle
+    w, heard, store, _opener = stub_writer()
+    seen, real = [], store.move
+
+    def move(*a, **kw):
+        seen.append(window_idle._saved.is_set())
+        if len(seen) == 2:
+            raise RuntimeError("the disk")
+        return real(*a, **kw)
+    store.move = move
+    w.move([1], "goal")
+    assert h.until(lambda: heard.saved)
+    w.move([2], "goal")
+    assert h.until(lambda: len(seen) == 2 and window_idle._saved.is_set())
+    assert seen == [False, False]
+
+
+def test_a_row_moved_while_a_new_plan_is_read_has_its_numbers_at_once(tmp_path, monkeypatch):
+    # Why: the read lets the save go first: its figures were then those of the order before the move, till a resync
+    seed, analysed, path = _small(tmp_path)
+    numbers, plain = (M.Numbers(seed.opener, "ja", plan_file=path) for _ in range(2))
+    mover = analysed[-1]
+    assert mover["tier"] != "now"
+    top = min(r["ord"] for r in seed.library.items() if r["tier"] == "now")
+    real, reads = numbers._order, []
+
+    def order(store):
+        got = real(store)
+        reads.append(got)
+        if len(reads) == 1:                         # (saved right after the read took its order)
+            seed.library.commit(items=[{"id": mover["id"], "tier": "now", "ord": top - 1}], order=True)
+        return got
+    monkeypatch.setattr(numbers, "_order", order)
+    numbers.load()
+    assert numbers.idle(30) and numbers.why() is None and len(reads) == 2 and reads[0] != reads[1]
+    plain.load()                                    # (the same plan, read after the move)
+    assert plain.idle(30) and numbers()[1] == plain()[1]
+    assert numbers._engine._order == plain._engine._order
+    plain.close()
+    numbers.close()
+
+
+def test_the_check_of_a_new_plan_lets_a_save_go_first_between_its_steps(monkeypatch):
+    # Why: it stats every file of the library, about half the numbers' read of a new plan
+    from app import analyzer
+    from app.services import window_idle
+    steps = []
+    monkeypatch.setattr(window_idle, "step_aside", lambda: steps.append("pause"))
+    for name in ("resolve_found_files", "run_signature_parts", "read_run_stamp"):
+        monkeypatch.setattr(analyzer, name, lambda *a, _n=name, **kw: steps.append(_n))
+    monkeypatch.setattr(analyzer, "aside_files", lambda *a: ())
+
+    class Store:
+        def schedule(self, with_aside):
+            steps.append("schedule")
+
+        def versions(self):
+            return {"epoch": 7}
+    assert M.plan_inputs("ja", {}, Store())[1:] == (None, None, 7)
+    assert steps == ["schedule", "pause", "resolve_found_files", "pause", "run_signature_parts", "pause", "read_run_stamp"]
+
+
+def test_the_journeys_read_of_a_new_plan_pauses_a_short_time_in_all(tmp_path, monkeypatch):
+    # Why: the numbers may be waiting for this very read (one plan for both): its pauses come on top of theirs
+    from app.services import journey, window_idle
+    _seed, _analysed, path = _small(tmp_path)
+    most, paused = [], []
+    monkeypatch.setattr(window_idle, "pacer", lambda most_s=None: (most.append(most_s), lambda: paused.append(1))[1])
+    assert journey._load_plan(path) is not None
+    assert paused and most[0] is not None and most[0] <= 0.25

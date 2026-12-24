@@ -1388,6 +1388,7 @@ class SettingsPage(QWidget):
         self.scroll.setObjectName("settingsscroll")
         self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        frame.RoomBar.give(self.scroll)
         self.scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.body = style.styled(_Body(), "settingsbody")
         outer = QHBoxLayout(self.body)

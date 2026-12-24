@@ -420,6 +420,11 @@ if (HS.theme != null && HS.theme !== "night" && HS.theme !== "light") HS.theme =
 const okSet = (s, v) => v != null && (s.k === "keys" && typeof v === "object" || (typeof s.def !== "boolean" || typeof v === "boolean") && s.opts.some((o) => String(o[0]) === String(v)));   // the learner's own key map is an object; a switch only a switch ("false" is none)
 for (const s of SETTINGS) SET[s.k] = okSet(s, HS[s.k]) ? HS[s.k] : s.def;
 const SET_WAIT = {};                                   // setting -> "send" | "wait" | "queued" (until Surasura has it)
+/* What is saved, each setting: the render's, then what Surasura last answered (its read-back, a press it took). SET is
+   what shows: the press while it waits, else this (`showSaved`) */
+const SAVED = Object.assign({}, SET);
+const TOOK = {};                                       // setting -> its newest press taken: [the press's time, when the answer came]
+const TOLD = {};                                       // setting -> when Surasura last said it (ms)
 
 /* ---- the keys (SPEC §1.2) ---- */
 const ACTIONS = [["known", "✓ Known"], ["ignore", "⊘ Ignore"], ["pick", "⇄ Pick this sentence"], ["pre", "Pre-studied on / off"],
@@ -778,9 +783,19 @@ let BUSY_T = 0, BUSY_WAIT = BUSY_RETRY_MS;
 let QUEUE = [], QN = 0;
 try { QUEUE = JSON.parse(localStorage.getItem(QKEY) || "[]"); } catch (e) { QUEUE = []; }
 QUEUE = (Array.isArray(QUEUE) ? QUEUE : []).filter(okEntry).map((q) => Object.assign(q, { id: ++QN, sent: false }));
+const TAKEN = new Map();                                // tag -> the time of its newest press Surasura took from here at once
+const HELD = new Set(), pressId = (q) => `${q.tag} ${q.body.at}`;   // every press this tab has held: any other stored one is another tab's
+QUEUE.forEach((q) => HELD.add(pressId(q)));
 function saveQueue() {                                // (an empty queue: the busy wait starts short again, however it emptied)
   if (!QUEUE.length) BUSY_WAIT = BUSY_RETRY_MS;
-  try { QUEUE.length ? localStorage.setItem(QKEY, JSON.stringify(QUEUE)) : localStorage.removeItem(QKEY); } catch (e) {}
+  for (const q of QUEUE) HELD.add(pressId(q));
+  let got = [];
+  try { got = JSON.parse(localStorage.getItem(QKEY) || "[]"); } catch (e) {}
+  try {
+    const mine = new Map([...TAKEN, ...QUEUE.map((q) => [q.tag, q.body.at])]);
+    const all = (Array.isArray(got) ? got : []).filter((q) => okEntry(q) && !HELD.has(pressId(q)) && !(mine.get(q.tag) >= q.body.at)).concat(QUEUE);   // kept, but for one this tab pressed since
+    all.length ? localStorage.setItem(QKEY, JSON.stringify(all)) : localStorage.removeItem(QKEY);
+  } catch (e) {}
 }
 function enqueue(q) {                                  // a newer press on the same thing replaces the waiting one, never an older
   const cur = QUEUE.find((x) => x.tag === q.tag);
@@ -805,7 +820,7 @@ function settleWaits() {                               // ⧗ goes only where no
   for (const [w, st] of MWAIT) if (st === "queued" && !tags.has("m:" + w)) MWAIT.delete(w);
   for (const [i, p] of PRE) if (p.wait === "queued" && !tags.has("p:" + epId(i))) { const c = Object.assign({}, p); delete c.wait; PRE.set(i, c); }
   for (const [l, st] of FWAIT) if (st === "queued" && !tags.has("f:" + l)) FWAIT.delete(l);
-  for (const x of SETTINGS) if (SET_WAIT[x.k] === "queued" && !tags.has("s:" + x.key)) delete SET_WAIT[x.k];
+  for (const x of SETTINGS) if (SET_WAIT[x.k] === "queued" && !tags.has("s:" + x.key)) showSaved(x.k);   // taken: that press; refused: what is saved
   for (const [k, x] of ASKS) if (x.queued && !tags.has("a:" + x.word)) ASKS.delete(k);
 }
 function readBack() { readState().then((c) => { if (c) { drawWord(); rail.update("all"); } }); }
@@ -826,7 +841,11 @@ async function write(route, body, tag, done, slow) {
   const timer = slow ? setTimeout(slow, SLOW_MS) : 0;
   const a = await doorCall(route, body);
   clearTimeout(timer);
-  if (a && a.ok) { for (const x of QUEUE.filter((x) => x.tag === tag && x.id < q.id)) dequeue(x); fin({ answer: a }); return; }
+  if (a && a.ok) {
+    TAKEN.set(tag, body.at);
+    QUEUE = QUEUE.filter((x) => x.tag !== tag || x.id >= q.id); saveQueue();   // the older ones waiting, another tab's too
+    fin({ answer: a }); return;
+  }
   if (a && (a.offline || a.kind === "closed" || a.kind === "busy" || a.kind === "not_yet")) {
     if (a.offline) setDoor(a.why === "unopened" ? "unopened" : "off");
     if (LAST.get(tag) === q.id) enqueue(q);           // a newer press (taken, or waiting) replaces it: never queued behind
@@ -877,7 +896,7 @@ async function flushQueue() {
       if (ASK_ROUTES.includes(first.route)) {          // a sentence's press kept while Surasura was closed: what came of it   // vet: ok — three routes
         asked = true; ASK_SEQ++;
         if (a && !a.ok && a.kind !== "stale") toast(`${first.body.word}: ${a.error || "Surasura couldn't take that."}`);
-      }
+      } else if (first.route === "settings/set" && a && !a.ok) toast(a.error || "Surasura couldn't take that.");   // (it goes back: said, as at the press)
       saveQueue();
     }
     settleWaits();
@@ -975,7 +994,7 @@ async function undoOldIgnores(added, undos) {               // newest write firs
 }
 const sinceMs = () => { const n = Number(HEAD.stamp); return isFinite(n) && n > 0 ? (HEAD.minor >= 1 ? n : Math.floor(n / 1e6)) : null; };   // 1.1: ms; v1: ns
 async function readState() {                              // true when an answer changed something on the page
-  const seq = ASK_SEQ, a = await doorCall("state", { since: sinceMs() }, 6000);
+  const seq = ASK_SEQ, t0 = performance.now(), a = await doorCall("state", { since: sinceMs() }, 6000);
   if (!a || !a.ok) return false;
   const was = stateKey();
   if (a.marks && typeof a.marks === "object") {
@@ -999,14 +1018,14 @@ async function readState() {                              // true when an answer
     for (const [l, on] of keep) if (on) FLAGGED.add(l); else FLAGGED.delete(l);
   }
   if (a.settings && typeof a.settings === "object") {
-    const worth = SET.worth;
     if (a.settings.known_score === "words" || a.settings.known_score === "sentences") SCORE = a.settings.known_score;
     if (a.settings.study_order === "content" || a.settings.study_order === "priority") {   // Settings' study order changed: the view follows
       const o = studyView(a.settings.study_order);
       if (o !== STUDY) { STUDY = o; if (S.order !== o) { S.order = o; resetSeq(); rail.update("filter"); go(startEp(), 0); } else saveSoon(); }   // at its start, as an open on it
     }
-    for (const s of SETTINGS) if (a.settings[s.key] != null && !SET_WAIT[s.k] && (typeof s.def !== "boolean" || typeof a.settings[s.key] === "boolean")) SET[s.k] = a.settings[s.key];   // a switch only a switch
-    applyLook(); if (SET.worth !== worth) drawWorth();
+    takeSaved(a.settings, t0, () => Date.now());
+    for (const s of SETTINGS) showSaved(s.k);
+    keepSaved();
   }
   if (a.helps && typeof a.helps === "object") {         // 順's last re-order: its words ({} when made from another plan)
     const nu = a.helps.words && typeof a.helps.words === "object" ? a.helps.words : {};
@@ -1029,7 +1048,7 @@ function answered(route, body, a) {
     if (i == null || queuedTag("p:" + body.id) || cur && (cur.wait === "send" || cur.wait === "wait")) return;
     PRE.set(i, { on: !!a.on, at: a.at, by: a.by || (a.on ? body.why : "off") }); rail.update("pre", i);
   }
-  if (route === "settings/set") { const s = SETTINGS.find((x) => x.key === body.key); if (s && SET_WAIT[s.k] === "queued" && !queuedTag("s:" + s.key)) delete SET_WAIT[s.k]; }
+  if (route === "settings/set") { const s = SETTINGS.find((x) => x.key === body.key); if (s) { tookPress(s, body); showSaved(s.k); } }
 }
 
 /* ---- presses ---- */
@@ -1290,7 +1309,7 @@ const SET_DRAW = {
   theme: () => applyLook(), word_size: () => applyLook(), sentence_size: () => applyLook(), meaning_size: () => applyLook(), where_from: () => applyLook(), focus_desk: () => applyLook(),
   pitch: () => drawPart("reading"), sentences: () => linesAgain(), first_meeting: () => linesAgain(), meanings: () => drawDesk(),
   keys: () => { drawPart("acts"); drawDesk(); },
-  worth: () => { drawWorth(); if (SET.worth === "hours" && WORTH_OFF) toast(WORTH_OFF); },
+  worth: () => drawWorth(),
 };
 function linesAgain() {                                // fewer lines shown: the chosen one stays among them
   const id = curWordId(), w = id != null && wordNow(id);
@@ -1302,13 +1321,53 @@ function setSetting(k, value) {
   SET[k] = value; SET_WAIT[k] = "send";
   if (k === "keys") KEYS = keymap();
   SET_DRAW[k]();
+  if (k === "worth" && value === "hours" && WORTH_OFF) toast(WORTH_OFF);
   drawSetRow(k);
   write("settings/set", { key: s.key, value }, "s:" + s.key, (r) => {
-    if (!r.latest) return;
-    if (queuedTag("s:" + s.key)) SET_WAIT[k] = "queued"; else delete SET_WAIT[k];
-    if (r.refused) toast(r.refused);
-    drawSetRow(k);
+    if (r.answer) tookPress(s, r.q.body);
+    if (r.latest) delete SET_WAIT[k];
+    showSaved(k);                                      // (an older press taken after the newest was refused: the row is on it)
+    if (r.latest && r.refused) toast(r.refused);
   }, () => { if (SET_WAIT[k] === "send") { SET_WAIT[k] = "wait"; drawSetRow(k); } });
+}
+/* A setting shows what is saved, or the press still waiting for Surasura; one on its way settles itself (`setSetting`) */
+function showSaved(k) {
+  if (SET_WAIT[k] === "send" || SET_WAIT[k] === "wait") return;
+  const s = SETTINGS.find((x) => x.k === k), q = QUEUE.find((x) => x.tag === "s:" + s.key), v = q ? q.body.value : SAVED[k];
+  if (q) SET_WAIT[k] = "queued"; else delete SET_WAIT[k];
+  if (JSON.stringify(SET[k]) !== JSON.stringify(v)) {
+    SET[k] = v;
+    if (k === "keys") { KEYS = keymap(); if ($("keys-sheet")) openKeys(ARM); }
+    SET_DRAW[k]();
+  }
+  drawSetRow(k);
+}
+function takeSaved(vals, t0, told) {                   // Surasura's values, asked for at `t0`: a press it took since is newer
+  for (const s of SETTINGS) {
+    const v = vals[s.key];
+    if (v != null && (typeof s.def !== "boolean" || typeof v === "boolean") && !(TOOK[s.k] && TOOK[s.k][1] >= t0)) { SAVED[s.k] = v; TOLD[s.k] = told(s.key); }   // a switch only a switch
+  }
+}
+function tookPress(s, body) {
+  if (TOOK[s.k] && TOOK[s.k][0] > body.at) return;     // (an older press's answer, come late)
+  TOOK[s.k] = [body.at, performance.now()];
+  SAVED[s.k] = body.value; TOLD[s.k] = Date.now();
+  keepSaved();
+}
+/* …and kept in this browser, so a page reloaded with Surasura closed opens on it: each [value, when Surasura said it],
+   as a page rendered since has the newer one in its own head */
+const SKEY = `surasura_journey_set_${LIB}`;
+function keepSaved() {
+  try { localStorage.setItem(SKEY, JSON.stringify(Object.fromEntries(SETTINGS.filter((s) => TOLD[s.k]).map((s) => [s.key, [SAVED[s.k], TOLD[s.k]]])))); } catch (e) {}
+}
+function readSaved() {
+  let v = null;
+  try { v = JSON.parse(localStorage.getItem(SKEY) || "null"); } catch (e) {}
+  const since = sinceMs();
+  if (!v || typeof v !== "object" || since == null) return;
+  const vals = Object.fromEntries(Object.entries(v).filter(([, x]) => Array.isArray(x) && x[1] > since).map(([k, x]) => [k, x[0]]));
+  takeSaved(vals, 0, (key) => v[key][1]);
+  Object.assign(SET, SAVED);
 }
 /* Meaning size (DEF-SIZE): the step lit (a value it doesn't offer reads 100), A− / A+ greyed at the ends, a press one
    step (0: back to 100); applied at once, written like every ⚙ press */
@@ -2811,6 +2870,7 @@ async function start() {
   restoreView();
   if (S.focus) toggleFocus(true);
   if (S.list) $("b-list").classList.add("on");
+  readSaved();
   for (const q of QUEUE) {                            // a press still waiting from before: drawn as waiting (⧗)
     if (q.route === "words/mark") { const m = q.body.marks[0]; if (m.mark) MARK.set(m.word, m.mark); else MARK.delete(m.word); MWAIT.set(m.word, "queued"); }
     else if (q.route === "episode/prestudied") { const i = ID_IX.get(q.body.id); if (i != null) PRE.set(i, { on: q.body.on, by: q.body.on ? q.body.why : "off", wait: "queued" }); }

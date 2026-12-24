@@ -594,7 +594,9 @@ def test_the_sections_read_runs_with_the_collector_paused_and_on_again_after(mai
     monkeypatch.setattr(jlpt, "read", lambda *a, **k: seen.append(gc.isenabled()) or real(*a, **k))
     section.load()
     assert wait_until(lambda: section.detail is not before, 10)
-    assert seen == [False] and gc.isenabled()
+    assert seen == [False]
+    # (the pause is the process's one, counted: another build still in it keeps the collector off a moment longer)
+    assert wait_until(gc.isenabled, 10), "on again once the last build is done"
 
 
 def test_a_read_the_section_moved_on_from_is_never_made(main, library, monkeypatch):

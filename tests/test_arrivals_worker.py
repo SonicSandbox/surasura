@@ -2093,10 +2093,12 @@ def test_a_press_is_answered_at_once_though_its_worker_takes_a_while_to_end(how)
         time.sleep(0.5)
         began = time.monotonic()
         (pause if how == "pause" else stop)()
-        assert "stopped" in got.get(timeout=1)["error"]
+        answer = got.get(timeout=1)
+        assert "stopped" in answer["error"] and answer.get("held", False) is (how == "pause"), "a *Stop* is no wait"
         if how == "pause":
             client.estimate(SHOW["ja"][1], callback=got.put, pressed=True)
-            assert "paused" in got.get(timeout=1)["error"]
+            answer = got.get(timeout=1)
+            assert "paused" in answer["error"] and answer["held"] is True
             assert client.running and time.monotonic() - began < 1.5, "answered before the worker ended"
         assert not client._pressed
     finally:
@@ -2320,16 +2322,16 @@ def _slow_client(tmp_path, language="ja"):
 
 @pytest.mark.parametrize("language", ["ja", "zh"])
 def test_a_long_show_the_worker_still_answers_is_never_found_stuck_and_a_silent_one_still_is(tmp_path, language):
-    """A new show's episodes are all sent at once, and the last one's answer comes after all the others': timed from
+    """A show pressed (Finished's *What if*) is sent all at once, and the last one's answer comes after the others': timed from
     when they were sent, a show of 200 and more was ended as stuck at STUCK seconds with a third of it answered, its
     number never shown. A worker is stuck when it has answered nothing for that long, however old its requests are."""
     client, let, aged = _slow_client(tmp_path, language)
     got = queue.Queue()
     try:
         for rel in SHOW[language]:
-            client.estimate(rel, callback=got.put)
+            client.estimate(rel, callback=got.put, pressed=True)
         assert got.get(timeout=30)["path"] == SHOW[language][0]
-        assert _until(lambda: len(client._attempt.sent_at) == 5, 10)
+        assert _until(lambda: len(client._attempt.sent) == 5, 10)
         aged(1000)                                  # (asked long ago; its last answer a moment ago)
         time.sleep(0.7)                             # (three looks of the watch)
         for n in (2, 3, 4):
@@ -2395,3 +2397,151 @@ def test_a_show_longer_than_what_is_kept_reads_each_file_once_and_its_numbers_ar
         fresh.close()
     same = ("words", "n_new_top", "n_new_after_show", "known", "counted", "ks", "exact", "moved", "key", "record")
     assert {k: last[k] for k in same} == {k: alone[k] for k in same}
+
+
+# --- ARR-ONE: one automatic estimate in the worker at a time ----------------------------------------------------------- #
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_press_is_the_workers_next_request_however_many_files_wait(tmp_path, language):
+    """Fifty new files counted by a slow worker, then a press: all fifty were written to the worker at once, and it
+    answers in the order it was asked, so the press waited behind every one. One is in the worker; the press is next."""
+    client, let, _aged = _slow_client(tmp_path, language)
+    got = queue.Queue()
+    files = [rel.replace("/第", f"/{season}期 第") for season in range(1, 11) for rel in SHOW[language]]
+    try:
+        for rel in files:
+            client.estimate(rel, callback=got.put)
+        assert got.get(timeout=30)["path"] == files[0]
+        assert _until(lambda: len(client._attempt.sent) >= 2, 10)
+        time.sleep(0.5)                             # (two looks of the writer: nothing more goes)
+        assert len(client._attempt.sent) == 2
+        press = client.estimate(files[-1], callback=got.put, pressed=True)
+        assert _until(lambda: press in client._attempt.sent, 10), "a press goes at once"
+        for n in range(2, 5):
+            let(n)
+        assert [got.get(timeout=30)["id"] for _ in range(3)] == [2, press, 3]
+    finally:
+        client.stop()
+
+
+def test_the_next_file_goes_as_the_answer_comes_not_at_the_writers_next_look(monkeypatch):
+    """One at a time costs a long show nothing: the answer wakes the writer. Six files take five hand-overs; with looks
+    three seconds apart, waiting for one would show."""
+    from app.services import arrivals as client_module
+    _registry, client, *_ = _circle("zh")
+    got = queue.Queue()
+    try:
+        client.stats(callback=got.put)
+        got.get(timeout=30)                         # (the worker is up)
+        monkeypatch.setattr(client_module, "LOOK_S", 3.0)
+        time.sleep(0.5)                             # (the writer's look under way is a long one now)
+        began = time.monotonic()
+        for rel in SHOW["zh"] + SHOW["zh"][:1]:
+            client.estimate(rel, callback=got.put)
+        assert [got.get(timeout=30)["id"] for _ in range(6)] == [2, 3, 4, 5, 6, 7]
+        assert time.monotonic() - began < 6.0
+    finally:
+        client.stop()
+
+
+@pytest.mark.parametrize("pressed", [False, True])
+def test_answers_longer_than_stuck_in_all_but_none_alone_never_end_the_worker(tmp_path, pressed):
+    """Five files of a minute and a half each, STUCK two minutes: seven minutes of work, never a silence of two."""
+    client, let, aged = _slow_client(tmp_path, "zh")
+    got = queue.Queue()
+    try:
+        for rel in SHOW["zh"]:
+            client.estimate(rel, callback=got.put, pressed=pressed)
+        assert got.get(timeout=30)["path"] == SHOW["zh"][0]
+        for n in range(2, 6):
+            assert _until(lambda: n in client._attempt.sent, 10)
+            aged(90, heard=True)
+            time.sleep(0.5)                         # (two looks of the watch)
+            let(n)
+            assert got.get(timeout=30) == {"id": n, "op": "estimate", "path": SHOW["zh"][n - 1]}
+        assert client.running
+    finally:
+        client.stop()
+
+
+_BAD_FILE = r"""
+import json, os, sys, time
+gate, starts = sys.argv[1], sys.argv[2]
+with open(starts, "a", encoding="utf-8") as f:
+    f.write("start\n")
+for line in sys.stdin.buffer:   # answers each file; one it can't take, asked or placed before the one asked, ends it
+    r = json.loads(line)
+    if any("壊" in p or "坏" in p for p in [r["path"]] + r["placed"]):
+        while not os.path.exists(gate):
+            time.sleep(0.02)
+        os._exit(3)
+    sys.stdout.buffer.write((json.dumps({"id": r["id"], "op": r["op"], "path": r["path"]}) + "\n").encode())
+    sys.stdout.buffer.flush()
+"""
+BAD = {"ja": "HighPriority/葬送のフリーレン/第02話 壊れた字幕.srt", "zh": "HighPriority/漫长的季节/第02集 坏掉的字幕.srt"}
+
+
+def _bad_client(tmp_path, language):
+    from app.services import jobs
+    from app.services.arrivals import ArrivalsWorker
+    gate, starts = tmp_path / "go", tmp_path / "starts.txt"
+    registry = jobs.JobRegistry()
+    client = ArrivalsWorker(registry, language, command=[sys.executable, "-c", _BAD_FILE, str(gate), str(starts)])
+    return registry, client, gate, starts
+
+
+@pytest.mark.parametrize("how", ["crash", "stuck"])
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_file_that_ends_the_worker_costs_that_file_alone(tmp_path, language, how):
+    """A file the worker crashes on, or never comes back from, took every file waiting with it, each a dash until the
+    next Generate. It alone is answered with the error; a press waiting behind it in the worker, and the files not sent
+    yet, are the next worker's."""
+    registry, client, gate, starts = _bad_client(tmp_path, language)
+    got = {}
+    files = [SHOW[language][0], BAD[language]] + SHOW[language][2:]
+    try:
+        for rel in files:
+            client.estimate(rel, callback=lambda a, rel=rel: got.setdefault(rel, []).append(a))
+        assert _until(lambda: client._attempt is not None and 2 in client._attempt.sent, 30)
+        press = SHOW[language][1]
+        client.estimate(press, callback=lambda a: got.setdefault(press, []).append(a), pressed=True)
+        assert _until(lambda: 6 in client._attempt.sent, 10)
+        if how == "crash":
+            gate.touch()
+        else:
+            with client._lock:                      # (silent for longer than STUCK)
+                attempt = client._attempt
+                attempt.heard -= 1000
+                attempt.sent_at.update({rid: at - 1000 for rid, at in attempt.sent_at.items()})
+        assert _until(lambda: len(got) == 6, 60), got
+        assert all(len(answers) == 1 for answers in got.values()), "each answered once"
+        why = "exit code 3" if how == "crash" else "stopped answering"
+        assert why in got.pop(BAD[language])[0]["error"]
+        assert all(answers[0].get("path") == rel for rel, answers in got.items()), got
+        assert _starts(starts) == 2 and not client._pressed
+    finally:
+        client.stop()
+        registry.quit(timeout=30)
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_bad_episode_ends_its_own_shows_count_and_the_next_shows_goes_on(tmp_path, language):
+    """Each episode is counted after all before it, so every one after a bad one ends the worker too: two in a row and
+    all that waited was given up, another show with it. The show's later episodes are answered with the bad one's
+    error, by one worker's end; the episode before it, and the other show, keep their numbers."""
+    registry, client, gate, starts = _bad_client(tmp_path, language)
+    gate.touch()
+    show = (SHOW[language][0], BAD[language]) + tuple(SHOW[language][2:])
+    other = tuple(SHOW["zh" if language == "ja" else "ja"])
+    got = queue.Queue()
+    try:
+        for piece in (show, other):
+            for k, rel in enumerate(piece):
+                client.estimate(rel, placed=k, piece=piece, callback=lambda a, rel=rel: got.put((rel, a.get("error"))))
+        answers = dict(got.get(timeout=60) for _ in range(10))
+        assert {rel for rel, error in answers.items() if error} == set(show[1:])
+        assert _starts(starts) == 2
+        client.estimate(show[0], placed=0, piece=show, callback=lambda a: got.put(a), pressed=True)
+        assert got.get(timeout=30)["path"] == show[0] and got.empty()       # (nothing else owed)
+    finally:
+        client.stop()
+        registry.quit(timeout=30)

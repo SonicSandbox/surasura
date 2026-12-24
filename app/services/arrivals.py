@@ -25,6 +25,8 @@ HIER-P1 (the request contract C0.5–C0.8, SPEC § 1.7): each worker is one atte
 starts); a stuck worker is found by its own watch, never by the writer a full pipe can block; a stop arms its kill
 before it closes anything. A press goes first without moving the rest, a turn looks again at every answer, and a press
 whose worker waits at a gate (a paused circle) is answered at once, nothing started for it (M7).
+ARR-ONE: at most one automatic request is in the worker, the next written as its answer comes — so a press is the
+worker's next request however many wait, and a file that ends the worker (a crash, or stuck) costs itself alone.
 Nothing here imports Qt, Tk, pandas or the analyzer (the import guard).
 """
 import collections
@@ -230,7 +232,7 @@ class ArrivalsWorker:
         with self._lock:
             presses = sorted(rid for rid in self._pressed if rid in self._pending)
         for rid in presses:
-            self._fail(rid, f"The arrivals worker waits: {reason}")
+            self._fail(rid, f"The arrivals worker waits: {reason}", held=bool(self.registry.paused(job.kind)))
 
     def _begin(self, job):
         with self._lock:
@@ -286,15 +288,29 @@ class ArrivalsWorker:
 
     def _take(self, timeout):
         """HIER-P1 M7: the next id to write — a press's first (in the order asked), else the oldest — or None after
-        `timeout`. One taken and not sent goes back to the front (`_put_back`): the queue is never rotated."""
+        `timeout`, or when woken with nothing to write. One taken and not sent goes back to the front (`_put_back`): the
+        queue is never rotated. ARR-ONE: an automatic one stays in the queue while the worker holds another; its answer
+        wakes this (`_read`)."""
         with self._more:
-            if not self._outbox:
+            rid = self._next_locked()
+            if rid is None:
                 self._more.wait(timeout)
+                rid = self._next_locked()
+            return rid
+
+    def _next_locked(self):
+        if self._pressed:
             for i, rid in enumerate(self._outbox):
                 if rid in self._pressed:
                     del self._outbox[i]
                     return rid
-            return self._outbox.popleft() if self._outbox else None
+        if not self._outbox:
+            return None
+        entry, attempt = self._pending.get(self._outbox[0]), self._attempt
+        if entry is not None and attempt is not None and attempt.automatic in self._pending \
+                and entry[0].get("op") != "warm":
+            return None
+        return self._outbox.popleft()
 
     def _put_back(self, rid):
         with self._more:
@@ -308,8 +324,9 @@ class ArrivalsWorker:
         kind, marked = kind_of(self.language), [False]
 
         def answered():
-            """Every estimate sent answered: the mark goes (asked in the loop and while the next waits its turn —
-            a mark left on there would hold the rest, and a ja and a zh worker each other, for nothing)."""
+            """Every estimate sent answered: the mark goes (asked with nothing to send and while the next waits its
+            turn — a mark left on there would hold the rest, and a ja and a zh worker each other, for nothing; one that
+            needn't wait is sent under the same mark: ARR-ONE)."""
             if marked[0]:
                 with self._lock:
                     busy = any(r in self._pending for r in attempt.sent_at)
@@ -321,14 +338,15 @@ class ArrivalsWorker:
             """The turn's wait between two looks: ended by the worker's end, a press asked meanwhile (UKAI-FAST:
             measured ~1 s beside Connect's mining, the scheduler's STEP_LOOK_S) or an answer (M7) — the look after it
             decides."""
+            answered()
             self._wake.wait(seconds)
             self._wake.clear()
         taken = None                                # HIER-P1: taken from the queue, not sent yet — never in neither
         try:
             while not done.is_set():
                 rid = taken = self._take(LOOK_S)
-                answered()
                 if rid is None:
+                    answered()
                     continue
                 if done.is_set():
                     break                               # (ended as it was taken: back in the queue, below)
@@ -338,12 +356,13 @@ class ArrivalsWorker:
                     taken = None                        # (answered or failed already: nothing to send)
                     continue
                 light = entry[0].get("op") == "warm"    # HIER-P1: a stay asked, nothing worked out: never held
-                if rid not in self._pressed and not light:        # Haya-LD: the step between two estimates waits for its turn
+                automatic = rid not in self._pressed and not light
+                if automatic:                           # Haya-LD: the step between two estimates waits for its turn
                     # (a press's never does). It stops waiting only for a press still to send (sent first: this goes
                     # back to the front, behind it); a press already sent and waiting for its answer leaves it waiting
                     # its turn — never taken and put back again at once, which spun a core (found in train 53)
                     unsent = lambda: any(r not in sent for r in tuple(self._pressed))   # noqa: E731
-                    gentle.wait_turn(kind, lambda: answered() or done.is_set() or job.cancelled or unsent(), nap)
+                    gentle.wait_turn(kind, lambda: done.is_set() or job.cancelled or unsent(), nap)
                     if done.is_set() or unsent():
                         attempt.held = done.is_set()    # (C0.5: ended while it waited its turn — an idle end, no fault)
                         if done.is_set():
@@ -361,6 +380,8 @@ class ArrivalsWorker:
                     sent.add(rid)                       # before writing: a worker that ends now is asked again after
                     attempt.sent_at[rid] = time.monotonic()     # (after its turn: a hold is no time it took to answer)
                     entry[3] = attempt.number
+                    if automatic:
+                        attempt.automatic = rid
                 taken = None
                 if not marked[0] and not light:
                     marked[0] = True
@@ -415,6 +436,8 @@ class ArrivalsWorker:
                         entry = None                # (M7: sent to another attempt — one id, its answer that one's)
                     if entry is not None:
                         self._pending.pop(answer.get("id"))
+                        attempt.sent_at.pop(answer.get("id"), None)
+                        self._more.notify()         # ARR-ONE: the next goes now, not at the writer's next look
                         attempt.answered += 1
                         attempt.heard = time.monotonic()
                         self._barren = 0            # (C0.5: an attempt that answers is no barren one)
@@ -432,7 +455,10 @@ class ArrivalsWorker:
     def _ended(self, job, returncode, attempt, message=None):
         """The child ended: its job finishes; a request it took and never answered is sent once more to a new worker
         after an ordinary end (idle, its input closed) — a press's after a crash too (HIER-P1; once: a second end
-        answers it), never after a stuck end (it would wait as long again) — else answered with an error. HIER-P1
+        answers it), never after a stuck end (it would wait as long again) — else answered with an error. ARR-ONE: the
+        worker answers in the order it was asked, so what ended it is the oldest it had not answered; what was sent
+        behind that goes to the next worker, and the piece's later files asked by themselves are answered with it (each
+        is counted after it: it would be read, and end the worker, once for each of them). HIER-P1
         C0.5 / C0.8: what is answered is read with `_job`'s clearing (an ask after it is the next attempt's, never
         failed here), and `BARREN_MAX` attempts in a row that answered nothing answer all they left. ARR-PAUSE: one
         cancelled (`_cancel`) is no fault: what a plain *Stop* found waiting is answered, the rest — a pause's, or asked
@@ -456,6 +482,8 @@ class ArrivalsWorker:
                 self._barren += 1
             barren, self._barren = self._barren >= BARREN_MAX, 0 if self._barren >= BARREN_MAX else self._barren
             lost = [rid for rid in sorted(sent) if rid in self._pending]
+            fault = next((rid for rid in attempt.sent_at if rid in self._pending), None) \
+                if returncode and not cancelled and attempt is not None else None
             retry = []
             if stopping or returncode is None or barren:
                 doomed = list(self._pending)        # every id this attempt leaves, none of the next one's
@@ -469,12 +497,18 @@ class ArrivalsWorker:
                     if cancelled and not attempt.stuck:
                         retry.append(rid)           # (its try isn't counted; a dropped one is answered below)
                         continue
+                    if fault is not None and rid != fault:
+                        retry.append(rid)           # (ARR-ONE: behind the one at fault, never begun: not counted)
+                        continue
                     again = returncode == 0 or (rid in self._pressed and message is None)   # (a press: after a crash)
                     if again and entry[2] < 1:
                         entry[2] += 1
                         retry.append(rid)
                 resent = set(retry)
                 doomed = [rid for rid in self._pending if rid in dropped or (rid in sent and rid not in resent)]
+                if fault in doomed:
+                    doomed += [rid for rid in self._pending if rid not in self._pressed and rid not in sent
+                               and _counted_after(self._pending[rid][0], self._pending[fault][0])]
                 self._outbox.extendleft(reversed(retry))    # (first, in the order asked)
                 if retry:
                     self._more.notify()
@@ -530,7 +564,7 @@ class ArrivalsWorker:
             else:
                 self._dropped = waiting - now
         for rid in sorted(now):
-            self._fail(rid, "the arrivals worker was stopped")
+            self._fail(rid, "the arrivals worker was stopped", held=bool(paused) and not self._closed)
         if over:
             with self._lock:
                 kept = bool(self._pending)
@@ -559,12 +593,14 @@ class ArrivalsWorker:
             on, word = bool(self._pressed), next(self._words)
         gentle.press(kind_of(self.language), on, owner=self._owner, word=word)
 
-    def _fail(self, rid, message):
+    def _fail(self, rid, message, held=False):
+        """`held`: a press a pause turned away, nothing wrong with its file: `ArrivalNumbers` asks it again to wait."""
         self._unpress(rid)
         with self._lock:
             entry = self._pending.pop(rid, None)
         if entry is not None:
-            self._deliver(entry[1], {"id": rid, "op": entry[0].get("op"), "error": message})
+            answer = {"id": rid, "op": entry[0].get("op"), "error": message}
+            self._deliver(entry[1], dict(answer, held=True) if held else answer)
 
     def _fail_all(self, message):
         with self._lock:
@@ -588,7 +624,8 @@ class _Attempt:
 
     def __init__(self, number, proc):
         self.number, self.proc = number, proc
-        self.sent, self.sent_at = set(), {}
+        self.sent, self.sent_at = set(), {}     # (`sent_at`: those not answered yet, in the order written)
+        self.automatic = None           # ARR-ONE: the last id sent that no press asked: one at a time in the worker
         self.done = threading.Event()
         self.began, self.answered = time.monotonic(), 0
         self.heard = self.began         # when its last answer came (`_watch`)
@@ -619,6 +656,12 @@ def _written(request):
     out = {k: v for k, v in request.items() if k != "piece"}
     out["placed"] = [os.fspath(p) for p in tuple(request.get("piece") or ())[:placed]]
     return out
+
+
+def _counted_after(request, other):
+    """ARR-ONE: whether `request` reads `other`'s file: a later one of the same piece (`estimate(..., placed=k, piece=)`)."""
+    k, at = request.get("placed"), other.get("placed")
+    return isinstance(k, int) and isinstance(at, int) and k > at and request.get("piece") == other.get("piece")
 
 
 def _end_soon(proc):

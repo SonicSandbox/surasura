@@ -24,7 +24,14 @@ import sys
 
 INVALID, SUSPECT, SLOW, PASSING = "INVALID", "SUSPECT", "VALID-BUT-SLOW", "PASSING"
 RANK = (PASSING, SLOW, SUSPECT, INVALID)        # the worse of a pair's two
-AWAKE_MS, SAVE_MS = 1.0, 0.25                   # Python's lock hand-over: the window awake, and inside a save
+AWAKE_MS = 1.0                                  # Python's lock hand-over with the window awake
+
+
+def save_ms(mask):
+    """... and inside a save: no spin on two cores (`window_idle.save_switch`)."""
+    return 1.0 if bin(mask or 0).count("1") <= 2 else 0.25
+
+
 FOREIGN = 0.10                                  # another program's share of the measured cores
 FLOOR_CORES = 0.5                               # a stand-in's CPU, at least (`cores`: a load that is only CPU)
 ROUNDS_IN = 0.8                                 # a load inside the window: its rounds, one after another, fill the windows
@@ -72,8 +79,8 @@ def _pins(plan, got):
                f"{got.get('errors')})")
     if got.get("awake_ms") != AWAKE_MS:
         yield f"V1: the window awake hands Python's lock over at {got.get('awake_ms')} ms, not {AWAKE_MS}"
-    if plan.get("saves") and got.get("save_ms") != [SAVE_MS]:
-        yield f"V1: a save holds it at {got.get('save_ms')} ms, not {SAVE_MS}"
+    if plan.get("saves") and got.get("save_ms") != [save_ms(plan.get("mask"))]:
+        yield f"V1: a save holds it at {got.get('save_ms')} ms, not {save_ms(plan.get('mask'))}"
     if plan.get("mask") is None or (plan["mask"], plan["priority"]) != (got.get("mask"), got.get("priority")):
         yield f"V3: the window ran on cores {got.get('mask')} at {got.get('priority')}"
     if not got.get("warm"):

@@ -185,7 +185,8 @@ def test_a_redraw_being_started_is_never_taken_for_a_background_generate(monkeyp
         assert keeper.background_run() is False, "the keeper's own redraw: seconds, the press waits for it"
         go.set()
         assert h.until(lambda: keeper._run is not None, seconds=5)
-        assert keeper.background_run() is False and launches.count() == 1
+        assert keeper.background_run() is False
+        assert h.until(lambda: launches.count() == 1, seconds=5), "one run (started on the controller's own thread)"
     finally:
         go.set()
         keeper.close()

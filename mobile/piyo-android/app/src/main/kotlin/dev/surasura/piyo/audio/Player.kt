@@ -1,10 +1,16 @@
 package dev.surasura.piyo.audio
 
 import android.media.MediaPlayer
+import android.os.Handler
+import android.os.Looper
 import java.io.File
 
-/** Plays one audio file at a time; a new play stops the last one (and what was queued after it). */
-class Player {
+/**
+ * Plays one audio file at a time; a new play stops the last one (and what was queued after it). [waitMs]: how long a
+ * file that is ready still waits (headphones that are waking, [Awake]).
+ */
+class Player(private val waitMs: () -> Long = { 0 }) {
+    private val later = Handler(Looper.getMainLooper())
     private var player: MediaPlayer? = null
     private var queued: List<File> = emptyList()
     private var onPlay: (File?) -> Unit = {}
@@ -39,7 +45,10 @@ class Player {
                     next()
                 }
             }
-            setOnPreparedListener { it.start() }
+            setOnPreparedListener { ready ->
+                val wait = waitMs()
+                if (wait <= 0) ready.start() else later.postDelayed({ if (player === ready) ready.start() }, wait)
+            }
             prepareAsync()
         }
     }

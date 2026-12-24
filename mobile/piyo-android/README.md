@@ -11,6 +11,10 @@ buzz; a round's end shows what it earned. The sounds are plain tones made by `to
 third-party audio); they stay quiet with the in-app switch off or the phone on silent, and the motion follows the
 phone's animation setting. The buzz needs no permission.
 
+Bluetooth headphones sleep when nothing plays, and the start of the next line is lost while they wake. So while a round
+is open on the screen the app plays a noise too low to hear, over Bluetooth only (`audio/Awake.kt`), and the round's
+first line waits until they have woken. The delay Bluetooth itself has stays.
+
 ## Online tutor (optional)
 
 Off by default. The learner turns it on under Tutor and pastes their own Anthropic API key; usage is billed to their

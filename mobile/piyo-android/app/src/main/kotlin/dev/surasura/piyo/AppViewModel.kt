@@ -2,12 +2,14 @@ package dev.surasura.piyo
 
 import android.app.Application
 import android.net.Uri
+import android.os.SystemClock
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -64,6 +66,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import dev.surasura.piyo.audio.Awake
+import dev.surasura.piyo.audio.BluetoothWatch
+import dev.surasura.piyo.audio.NoiseHum
 import dev.surasura.piyo.audio.Voice
 import dev.surasura.piyo.record.AiNoteJson
 import dev.surasura.piyo.record.ChatLineJson
@@ -105,14 +110,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val packs = PackStore(files)
     private val results = ResultsStore(File(files, "results/results.piyoresults")) { deviceId() }
     private val sharedCount = File(files, "shared_count")
-    val player = Player()
+    private val awake = Awake(NoiseHum(), SystemClock::elapsedRealtime)
+    private val bluetooth = BluetoothWatch(app) { awake.bluetooth = it }
+    val player = Player {
+        stayAwake()                                            // a round's first line can come before the watch below
+        awake.leftMs()
+    }
     private val sounds = Sounds(app, File(files, "sound_off")) { player.speaking }
 
     /** Where the learner is in the app, outside a round. */
     var place by mutableStateOf<Place>(Place.Today)
         private set
     /** The app is on the screen: only then is the PC asked how its work goes. */
-    private var visible = false
+    private var visible by mutableStateOf(false)
     /** The learner's sound switch. */
     var soundOn by mutableStateOf(sounds.enabled)
         private set
@@ -1617,6 +1627,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         toShare = (total - shared).coerceAtLeast(0)
     }
 
+    /** Bluetooth headphones are kept awake while a round, or a live talk, is open and the app on the screen. */
+    private fun stayAwake() = awake.keep(visible && (playing != null || liveTalking))
+
+    init {                                                     // (last: it reads what is declared above)
+        viewModelScope.launch { snapshotFlow { visible && (playing != null || liveTalking) }.collect { stayAwake() } }
+    }
+
     private fun deviceId(): String {
         val file = File(files, "device_id")
         file.takeIf { it.isFile }?.readText()?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
@@ -1625,6 +1642,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         player.stop()
+        bluetooth.close()
+        awake.keep(false)
         sounds.release()
     }
 

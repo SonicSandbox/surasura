@@ -648,8 +648,9 @@ class StatsPage(QWidget):
         parts.set_text(self.since, greeting(figures, achievements.read(figures)))       # round 5: Surasura talking
         self.head_why.set_about(strings.STATS_SECTIONS_NAME, strings.STATS_HEAD_WHY + (
             "\n" + strings.STATS_HEAD_SINCE.format(month=stats.month_name(months[0][0])) if months else ""))
-        for key in keys:
-            self.sections[key].show_figures(figures)
-            self.drawn[key] = self.drawn.get(key, 0) + 1
-        self.board.show_figures(figures, self.answer_of, keys)
+        with parts.one_pass(self.board):                  # (a tile's words, its strip, its row: laid out once, not each)
+            for key in keys:
+                self.sections[key].show_figures(figures)
+                self.drawn[key] = self.drawn.get(key, 0) + 1
+            self.board.show_figures(figures, self.answer_of, keys)
         self.rail.set_figures(self.answer_of)

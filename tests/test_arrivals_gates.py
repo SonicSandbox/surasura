@@ -98,6 +98,20 @@ def test_a_word_off_the_list_reaching_the_cut_off_moves_the_floor_gate():
     assert gates.check([_rec(uses={KYOUSHITSU: 1})]) == (False, ["floor"])
 
 
+def test_the_spellings_of_a_shows_episodes_are_added_up():
+    """ARR-LONG: three episodes write 学校 as がっこう twice each. No one of them outdoes the library's five, all three
+    do: the word's Orth (its spelling shown), or the order of its Forms, moves — and the records are left as they were."""
+    from app import plan_rules
+    for orths, surfaces, more in (({"学校": 5}, {"学校": 5}, [{"がっこう": 2}, {}]),
+                                  ({"学校": 9}, {"学校": 5, "ガッコウ": 5, "がっこう": 1}, [{}, {"がっこう": 2}])):
+        row = _row(plan_rules.display_orth("学校", orths), plan_rules.display_forms("学校", orths, surfaces))
+        gates = _gates(LIST[:1], rows=[row], spell={0: [orths, surfaces]})
+        recs = [_rec(uses={GAKKOU: 2}, spc={0: [dict(t) for t in more]}) for _ in range(3)]
+        assert gates.check(recs[:1]) == (True, [])
+        assert gates.check(recs) == (False, ["spellings"])
+        assert [r["spc"] for r in recs] == [{0: more}] * 3
+
+
 def test_a_store_that_no_longer_holds_the_plans_library_is_never_exact():
     """`stale` (Gates.build found the store's total or cut-off isn't the plan's): every check says so, whatever the
     arrival holds — the engine's numbers can't be trusted to be the next Generate's."""

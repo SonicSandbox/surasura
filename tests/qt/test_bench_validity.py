@@ -37,7 +37,7 @@ def _cell(job="none", **plan):
          "priority": "below", "share": "2 cores", "job": job, "ticker": False, "gesture": "move-key", "windows": 3,
          "acts": 3, "saves": True, "motion": False, **plan}
     got = {"nonce": "n1", "app": os.path.join(TREE, "app"), "settings": "s1", "size": 2000, "exit": 0,
-           "timed_out": False, "errors": [], "awake_ms": 1.0, "save_ms": [0.25], "mask": 0b101, "priority": "below",
+           "timed_out": False, "errors": [], "awake_ms": 1.0, "save_ms": [1.0], "mask": 0b101, "priority": "below",
            "warm": True, "ticker": p["ticker"], "forced_resolution": p["ticker"]}
     busy = 0 if job == "none" else 500
     windows = [{"ms": 700.0, "busy": 160.0 + busy, "ours": 150.0 + busy, "load_ms": float(busy), "work": float(busy)}
@@ -124,7 +124,7 @@ BROKEN = [
     ("V1", "stopped by its timeout", _set("got", "timed_out", True)),
     ("V1", "a gesture that raised", _set("got", "errors", ["move: AttributeError: list"])),
     ("V1", "awake at the save's 0.25 ms", _set("got", "awake_ms", 0.25)),
-    ("V1", "a save at 1 ms", _set("got", "save_ms", [1.0])),
+    ("V1", "a save that spins on two cores", _set("got", "save_ms", [0.25])),
     ("V2", "a repetition counted twice", _twice),
     ("V2", "an input never sent", lambda cell: cell["acts"].pop()),
     ("V2", "an old picture painted again", _old_paint),
@@ -505,7 +505,7 @@ def test_the_probe_s_own_cells_carry_every_piece_of_evidence_offscreen(tmp_path,
     machine = ("V4: the load took", "V4: the load did nothing", "V6: another program", "first answer", "saved")
     assert [w for w in v.judge(move)["why"] if not w.startswith(machine)] == []
     assert len(move["acts"]) == 2 and all(a["seen"] and a["saved"] for a in move["acts"])
-    assert move["got"]["save_ms"] == [0.25] and move["got"]["awake_ms"] == 1.0
+    assert move["got"]["save_ms"] == [v.save_ms(move["plan"]["mask"])] and move["got"]["awake_ms"] == 1.0
     assert data["locks"][0]["writes"] > 0
     if job == "landing":                                 # each of its pieces did its work, under its own name
         assert {"window-numbers-ja", "stats-bank", "automation", "journey-landed"} <= set(move["threads"])

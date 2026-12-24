@@ -54,7 +54,7 @@ from PyQt6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication, Q
                              QVBoxLayout, QWidget)
 
 from app import theme
-from app.arrival_figures import kept_part
+from app.arrival_figures import file_keys, kept_part, stamp
 from app.qt import motion, rows, shadow, strings, style
 from app.qt import covers as qcovers                 # --- W3.2 L3: the titles' own pictures (Q6's door)
 from app.services import view_rows
@@ -193,15 +193,29 @@ def removed_door(win):
     return removed.door(win)
 
 
-def _keys_of(kept, fits, paths):
-    """CLOSED-2: the key of each file of a show, up to the first one that can't be looked at."""
+def _stamps(paths):
+    """Each file of a show as the disk has it now (`arrival_figures.stamp`); one that can't be looked at, its path."""
     out = []
-    try:
-        for key in kept.file_keys(fits, map(kept.stamp, paths)):
-            out.append(key)
-    except OSError:
-        pass
+    for path in paths:
+        try:
+            out.append(stamp(path))
+        except OSError:
+            out.append((path,))
     return out
+
+
+class _Asked:
+    """ASK-ONCE: one file's ask, not answered yet: the `key` it stands for (its file, its place, the files before it, the
+    plan and the known words), whether a press asked, its request's id — and, once another stands in its place, `old`."""
+
+    def __init__(self, key, pressed, client):
+        self.key, self.pressed, self.client = key, pressed, client
+        self.rid, self.old = None, False
+
+    def drop(self):
+        """Another ask takes its place: never sent, if the worker hasn't it yet."""
+        if self.rid is not None:
+            self.client.drop(self.rid)
 
 
 def _later(seconds, fn):
@@ -227,6 +241,9 @@ class ArrivalNumbers:
     answer came is asked again once **as a press** (`hurried`): the learner is looking at it, so it never waits its turn
     behind Connect's mining or a busy computer (`gentle`), and it goes before the tray's own estimates. HIER-P1: an
     arrival Ukai added is asked as a press **as it lands** (`press`, the writer's `landed`), never at Ukai's first poll.
+    ASK-ONCE: a show found in batches is looked at whole at each; the same ask still out (`_Asked.key`) is never made
+    again, and one that stands for something else now (an episode found before it, a new plan, its file saved again) is
+    dropped for the new one.
     CLOSED-2: each answer is kept with the worker's `key` for it (all it was counted from: `app/arrival_figures.py`),
     on disk too (`store_file(language)` -> its path; `save()`, the window's quit and a language switch); a file whose
     key now is one kept is answered from it (`_known_already`), nothing asked of the worker."""
@@ -242,6 +259,8 @@ class ArrivalNumbers:
         self._run = run or (lambda fn: threading.Thread(target=fn, name="arrival-numbers", daemon=True).start())
         self._lock = threading.Lock()
         self._asked = set()                 # item ids asked under the current token
+        self._out = {}                      # ASK-ONCE: item id -> its `_Asked`, until its answer comes
+        self._asking = threading.RLock()    # ... one look at what to ask at a time (each batch has its own thread)
         self._token = None                  # (plan version, known words' signature) the asks were made under
         self._sig = None                    # (plan signature, known words' signature) of the newest answer
         self.kept = {}                      # (item_id, plan signature, known signature) -> N new
@@ -299,6 +318,7 @@ class ArrivalNumbers:
         self._stored = None
         self._lang = language
         self._asked = set()
+        self._out = {}
         self._token = None
         self._sig = None
         self.kept = {}
@@ -340,6 +360,10 @@ class ArrivalNumbers:
 
     def _ask(self, force, check=False):
         """(A worker.) The token read; the asks made."""
+        with self._asking:
+            self._ask_alone(force, check)
+
+    def _ask_alone(self, force, check):
         try:
             token = self._read_token()
         except Exception:
@@ -355,22 +379,55 @@ class ArrivalNumbers:
             if force:
                 self._asked = set()
             arrivals = self._arrivals
-            todo = []
+            todo, shows = [], {}
             for a in arrivals:
                 if all(i in self._asked for i in a.item_ids):
                     continue
                 for item_id, path, k, paths in asks_for(a, self.data_path()):
                     self._asked.add(item_id)
+                    shows[id(paths)] = a.key        # (a show's asks share its one tuple)
                     todo.append((item_id, path, k, paths))
-            hurried = set(self.hurried)
+        stamps, keys = self._looked(todo, token)
+        todo = self._not_out(todo, keys)
         if not force:
-            todo = self._known_already(todo, token)
-        self._send(todo, token, hurried)
+            todo = self._known_already(todo, token, stamps)
+        self._send(todo, token, keys, shows)
 
-    def _known_already(self, todo, token):
+    @staticmethod
+    def _looked(todo, token):
+        """(A worker.) ASK-ONCE: `todo`'s shows looked at on disk, once each. -> ({id(paths): its files' stamps},
+        {item id: the key its ask stands for})."""
+        stamps, shows, keys = {}, {}, {}
+        for item_id, _path, k, paths in todo:
+            show = shows.get(id(paths))
+            if show is None:
+                stamps[id(paths)] = looked = _stamps(paths)
+                show = shows[id(paths)] = list(file_keys(repr(token), looked))
+            keys[item_id] = show[k]
+        return stamps, keys
+
+    def _not_out(self, todo, keys):
+        """ASK-ONCE: `todo` without the asks still out, waiting or in the worker, that stand for the same; one that
+        stands for something else now is dropped (one the worker has is answered to nobody)."""
+        left, gone = [], []
+        with self._lock:
+            for ask in todo:
+                out = self._out.get(ask[0])
+                if out is not None and out.key == keys[ask[0]]:
+                    continue
+                if out is not None:
+                    del self._out[ask[0]]
+                    out.old = True
+                    gone.append(out)
+                left.append(ask)
+        for out in gone:
+            out.drop()
+        return left
+
+    def _known_already(self, todo, token, stamps):
         """(A worker.) CLOSED-2: each ask of `todo` whose figure is kept, from this open or the last one, under the key
-        its file has now (`arrival_figures`) is answered with it, all handed on together. -> the asks left for the
-        worker."""
+        its file has now (`arrival_figures`; `stamps`: `_looked`'s) is answered with it, all handed on together. -> the
+        asks left for the worker."""
         from app import arrival_figures as kept
         language = self.language
         with self._lock:
@@ -389,7 +446,8 @@ class ArrivalNumbers:
                     item_id, _path, k, paths = ask
                     show = keys.get(id(paths))      # (a show's asks share its one tuple: never hashed for each)
                     if show is None:
-                        show = keys[id(paths)] = _keys_of(kept, fits, paths)
+                        there = itertools.takewhile(lambda s: len(s) > 1, stamps[id(paths)])   # (up to one not there)
+                        show = keys[id(paths)] = list(kept.file_keys(fits, there))
                     answer = answers.get(show[k]) if k < len(show) else None
                     if answer is None:
                         left.append(ask)
@@ -433,20 +491,32 @@ class ArrivalNumbers:
         path, plan = self._store_file(self._lang), self._sig[0]
         return lambda: kept.write(path, plan, shown.values())
 
-    def _send(self, todo, token, hurried=(), language=None):
-        """(A worker.) The estimates asked of the client — those of `hurried` as a press (UKAI-FAST); `language` the
-        one they were found in (default: the window's now)."""
+    def _send(self, todo, token, keys, shows, language=None):
+        """(A worker.) The estimates asked of the client — those of `hurried` as a press (UKAI-FAST), in the place of its
+        own ask still waiting; `keys`: `_looked`'s; `shows`: {id(paths): its row's key}; `language` the one they were
+        found in (default: the window's now)."""
         known = token[1] if token else None
         client = self.client if todo else None
         language = (language or self.language) if todo else None
         for item_id, path, k, paths in todo:
+            with self._lock:
+                before, pressed = self._out.get(item_id), item_id in self.hurried
+                if before is not None and before.pressed:
+                    continue                        # (a press asked it meanwhile)
+                ask = self._out[item_id] = _Asked(keys[item_id], pressed, client)
+            if before is not None:
+                before.old = before.key != ask.key
+                before.drop()
             self.requests += 1
             try:
-                client.estimate(path, placed=k, piece=paths,          # A4: its place in the piece, the piece shared
-                                callback=lambda ans, i=item_id, c=k > 0, kn=known, l=language:
-                                self._answer(i, c, kn, ans, l), **({"pressed": True} if item_id in hurried else {}))
+                ask.rid = client.estimate(path, placed=k, piece=paths, show=shows[id(paths)],   # A4: its place in the
+                                          callback=lambda ans, i=item_id, c=k > 0, kn=known, l=language, a=ask:
+                                          self._answer(i, c, kn, ans, l, a),                    # piece, the piece shared
+                                          **({"pressed": True} if pressed else {}))
             except Exception as e:                  # a client that can't take it: the dash stays
                 print(f"New arrivals: an estimate couldn't be asked: {e!r}")
+                with self._lock:
+                    self._let_go(item_id, ask)
 
     def press(self, item_id, language=None):
         """(Any thread: the writer's, as an item 鵜 Ukai added lands — `windows.youtube_arrivals`' `landed`.) HIER-P1:
@@ -473,31 +543,43 @@ class ArrivalNumbers:
             if self._lang != language or (item_id in self.hurried) != pressed:
                 return                      # (switched since: the shown arrivals are another library's; or answered)
             token = self._token
-            asks = [ask for a in self._arrivals if item_id in a.item_ids
-                    for ask in asks_for(a, self.data_path()) if ask[0] == item_id]
-            for ask in asks:
-                self._asked.add(ask[0])
-        self._send(asks, token, {item_id} if pressed else (), language)
+            asks, shows = [], {}
+            for a in self._arrivals:
+                if item_id in a.item_ids:
+                    asks += [ask for ask in asks_for(a, self.data_path()) if ask[0] == item_id]
+                    shows[id(asks[-1][3])] = a.key
+                    self._asked.add(item_id)
+        self._send(asks, token, self._looked(asks, token)[1], shows, language)
 
-    def _answer(self, item_id, chained, known, answer, language=None):
+    def _let_go(self, item_id, ask):
+        """(Under `_lock`.) `ask` is answered."""
+        if ask is not None and self._out.get(item_id) is ask:
+            del self._out[item_id]
+
+    def _answer(self, item_id, chained, known, answer, language=None, ask=None):
+        if ask is not None and ask.old:
+            return                                  # (ASK-ONCE: another ask stands in its place)
         n = answer_number(answer, chained)
         now = self.language
-        if n is None:                               # a failure shows nothing (never an error)
-            if language is None or language == now:
-                with self._lock:
-                    self._language_locked(now)
-                    if self._token is None or known == self._token[1]:
-                        self._failed.add(item_id)   # (`figures`: answered, no figure — never "counting" for ever)
-                        self._since.add(item_id)
-                        self.hurried.discard(item_id)
-                if isinstance(answer, dict) and answer.get("held"):
-                    self._run(lambda: self._hurry(item_id, pressed=False))      # (once: only a press is answered so)
-            return
         if language is not None and language != now:
+            with self._lock:
+                self._let_go(item_id, ask)
             return                                  # W3.2 H: asked before a switch — another library's item ids
+        if n is None:                               # a failure shows nothing (never an error)
+            with self._lock:
+                self._language_locked(now)
+                self._let_go(item_id, ask)
+                if self._token is None or known == self._token[1]:
+                    self._failed.add(item_id)       # (`figures`: answered, no figure — never "counting" for ever)
+                    self._since.add(item_id)
+                    self.hurried.discard(item_id)
+            if isinstance(answer, dict) and answer.get("held"):
+                self._run(lambda: self._hurry(item_id, pressed=False))      # (once: only a press is answered so)
+            return
         sig = (answer.get("plan"), known)
         with self._lock:
             self._language_locked(now)
+            self._let_go(item_id, ask)              # (with its number kept: `_not_out`, then `_known_already` read both)
             self.kept[(item_id, sig[0], sig[1])] = n
             self.shares[(item_id, sig[0], sig[1])] = answer_share(answer)
             if answer.get("key"):

@@ -1,14 +1,14 @@
-"""New arrivals' figures kept on disk between two opens (CLOSED-2): what the arrivals worker answered for each file —
-*N new*, its known and counted words, its known sentences — so the next open shows them at once and works out only what
-moved.
+"""New arrivals' figures kept on disk between two opens (CLOSED-2): what the arrivals worker answered for each file
+— *N new*, its known and counted words, its known sentences — so the next open shows them at once and works out only
+what moved.
 
 **No second source:** a figure is the worker's own answer (`arrivals_worker.Worker.estimate`), kept under the `key` the
 worker gave it. The key is made of all it was counted from: `fits` (the plan file; the known words, the word lists, the
 frequency lists, the settings, the arguments and the app's version, as the worker matches a plan: `matched_parts`), then
-the path, time and size of each earlier file of its show and of its own. The window works the key out again from the disk
-as it stands (`fits`, `file_keys`) and shows a figure only under the very same one: anything moved is another key, and
-the file is asked again. (The library's name tables moving alone don't move a key, as they don't in a window left open:
-the next Generate does.)
+the path, time and size of each earlier file of its show and of its own. The window works the key out again from the
+disk as it stands (`fits`, `file_keys`) and shows a figure only under the very same one: anything moved is another key,
+and the file is asked again. (The library's name tables moving alone don't move a key, as they don't in a window left
+open: the next Generate does.)
 
 `<local data>/arrival_numbers_<lang>.json`: {"version", "plan": the run the figures were read against, "rows": {key:
 [n_new_top, n_new_after_show, known, counted, ks]}}. A file missing, half written or damaged is no figure at all: the
@@ -79,6 +79,15 @@ def path_of(language):
     return os.path.join(get_local_data_path(), f"arrival_numbers_{language}.json")
 
 
+def _sound(row):
+    """Is a row of the file one `write` could have made? (A damaged one is asked again: never shown, never a dash.)"""
+    if not isinstance(row, list) or len(row) != len(FIELDS):
+        return False
+    top, after, known, counted, ks = row
+    return (all(type(n) is int for n in (top, known, counted)) and (after is None or type(after) is int)
+            and (ks is None or isinstance(ks, list)))
+
+
 def read(path):
     """{key: the answer it kept (`FIELDS` and "plan")}; {} for a file missing, damaged or another version's."""
     try:
@@ -87,8 +96,10 @@ def read(path):
         if data["version"] != VERSION:
             return {}
         plan = data["plan"]
+        if not isinstance(plan, str):
+            return {}
         return {key: dict(zip(FIELDS, row), plan=plan, key=key) for key, row in data["rows"].items()
-                if len(row) == len(FIELDS)}
+                if _sound(row)}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}
 

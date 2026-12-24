@@ -16,16 +16,22 @@ NAMES = {"ja": ("葬送のフリーレン", "夜は短し歩けよ乙女"), "zh"
 
 class Worker:
     def __init__(self, world):
-        self.world, self.asked = world, []
+        self.world, self.asked, self.waiting = world, [], []
 
     def estimate(self, path, placed=0, callback=None, piece=(), pressed=False):
         self.asked.append(os.path.basename(path))
-        if self.world.paused:                       # (New arrivals' circle paused: nothing is worked out)
+        if self.world.paused:                       # (New arrivals' circle paused: unanswered until its resume)
+            self.waiting.append(lambda: self.estimate(path, placed, callback, piece, pressed))
             return
         n = len(os.path.basename(path)) + os.stat(path).st_size + placed
         key = list(figures.file_keys(self.world.fits, map(figures.stamp, (*piece[:placed], path))))[-1]
         callback({"plan": self.world.plan, "n_new_top": n, "n_new_after_show": n - 1 if placed else None,
                   "known": 90, "counted": 100, "ks": [9, 5, 1], "key": key, "words": ["語"] * 50})
+
+    def resume(self):
+        self.world.paused, waiting, self.waiting = False, self.waiting, []
+        for ask in waiting:
+            ask()
 
 
 @pytest.fixture(params=["ja", "zh"])
@@ -41,6 +47,7 @@ def world(request, tmp_path, monkeypatch):
                   types.SimpleNamespace(item_ids=(9,), rel_paths=tuple(rels[1])))
     known = tmp_path / "KnownWord.json"
     known.write_text("{}", encoding="utf-8")
+    w.known = known
     monkeypatch.setattr(figures, "fits", lambda language: w.fits and f"{language} {w.fits}")
     w.fits_of = lambda language: f"{language} {w.fits}"
 
@@ -82,6 +89,49 @@ def test_a_changed_file_drops_its_figure_and_the_later_ones_of_its_show_alone(wo
     nums, worker, _handed = world.open()
     assert worker.asked == [os.path.basename(r) for r in world.arrivals[0].rel_paths[which:]]
     assert len(worker.asked) == asked and set(nums.estimates()) == {1, 2, 3, 9}
+
+
+def test_a_pause_leaves_a_changed_file_unanswered_never_a_dash_and_never_saved(world):
+    world.open()[0].save()
+    _touch(world.data / world.arrivals[0].rel_paths[2])
+    world.paused = True
+    nums, worker, _handed = world.open()
+    assert set(nums.estimates()) == {1, 2, 9} and nums.figures(3) is None       # (0, 0, None, None) is the dash
+    nums.save()
+    assert len(figures.read(str(world.file))) == 3
+    worker.resume()                                             # each ask of it answered the same, however often
+    n = nums.estimates()[3]
+    assert set(nums.estimates()) == {1, 2, 3, 9} and set(worker.asked) == {os.path.basename(
+        world.arrivals[0].rel_paths[2])}
+    nums.save()
+    world.paused = False
+    nums, worker, _handed = world.open()
+    assert worker.asked == [] and nums.estimates()[3] == n
+
+
+def test_a_worker_stopped_before_its_answer_leaves_no_figure_on_disk(world):
+    world.paused = True
+    nums, _worker, _handed = world.open()
+    nums._answer(9, False, nums._token[1], {"error": "the arrivals worker was stopped"}, world.lang)
+    nums.save()
+    assert not world.file.exists()
+
+
+def test_a_late_answer_asked_before_the_known_words_moved_pushes_no_number_out(world):
+    # The asks of before wait (a pause, a busy computer) while the known words move; the ones of now are answered first
+    # (kept, or a press), with a file only they know. The late ones then took its number off the tray.
+    world.paused = True
+    nums, worker, _handed = world.open()
+    late, worker.waiting, worker.world.paused = worker.waiting, [], False
+    _touch(world.known)
+    (world.data / "new.txt").write_text("新しい", encoding="utf-8")
+    nums.want(world.arrivals + (types.SimpleNamespace(item_ids=(12,), rel_paths=("new.txt",)),))
+    shown = nums.estimates()
+    assert set(shown) == {1, 2, 3, 9, 12}
+    for ask in late:
+        ask()
+        assert nums.estimates() == shown
+    assert nums.figures(12) is not None and nums.figures(1) is not None
 
 
 def test_anything_else_moved_drops_every_figure_none_shown_as_todays(world):

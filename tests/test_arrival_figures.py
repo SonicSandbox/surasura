@@ -77,7 +77,7 @@ def test_the_workers_key_is_the_one_the_window_works_out_and_every_condition_mov
     assert ask[0]["n_new_top"] is not None
     keys = list(figures.file_keys(fits["start"], map(figures.stamp, (first, second))))
     assert [a["key"] for a in ask[:3]] == [keys[0], keys[1], keys[1]] and ask[2]["cached"] is True
-    assert ask[3]["key"] is None                                    # a place of its choosing: never New arrivals' figure
+    assert ask[3]["key"] is None                                    # a place of its choosing: not New arrivals' figure
     assert fits["start"] == fits["again"] == fits["a look"]         # a theme, a text size: no figure dropped
     chain = [fits[k] for k in ("a look", "known", "ignore", "graduated", "length", "an update", "plan")]
     assert None not in chain and len(set(chain)) == len(chain), "each change moves the key, alone"
@@ -111,7 +111,9 @@ def test_what_is_written_is_read_back_and_a_damaged_file_is_no_figure(tmp_path, 
     with open(path, encoding="utf-8") as f:
         whole = f.read()
     for broken in (whole[:len(whole) // 2], "", "[]", "null", "\x00" * 200, '{"version": 1, "plan": "s", "rows": 3}',
-                   '{"version": 1, "plan": "s", "rows": {"k1": null}}', whole.replace('"version":1', '"version":99')):
+                   '{"version": 1, "plan": "s", "rows": {"k1": null}}', whole.replace('"sig"', '["sig"]'),
+                   whole.replace("12,", '"12",'), whole.replace("12,", "null,"), whole.replace("[5,3,1]", "7"),
+                   whole.replace("[5,3,1]", "[5,3,1],0"), whole.replace('"version":1', '"version":99')):
         with open(path, "w", encoding="utf-8") as f:
             f.write(broken)
         assert figures.read(path) == {}, broken[:40]

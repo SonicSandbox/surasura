@@ -505,6 +505,8 @@ class ArrivalNumbers:
             if self._token is None or known == self._token[1]:
                 self._since.add(item_id)            # (an answer to an ask made before the known words moved: not)
                 self.hurried.discard(item_id)
+            elif self._sig is not None and self._sig[1] == self._token[1]:
+                return                              # (CLOSED-2: ... nor does it push out the ones shown under today's)
             if sig != self._sig:                   # a new plan or known words (rare): its answers gathered once
                 self._sig = sig
                 self._current = {i: v for (i, p, k), v in self.kept.items() if (p, k) == sig}

@@ -24,7 +24,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
 
 from app import theme
-from app.qt import freeze, motion, shell
+from app.qt import freeze, motion, shadow, shell
 from tests.flake_lints import ROOT, _parse, _text
 
 JA = "今日は新しいエピソードを見た"
@@ -323,6 +323,36 @@ class Card(motion.Overlay):
         self.clicks = []
         self.button.clicked.connect(lambda: self.clicks.append(1))
         self.setGeometry(200, 120, 320, 140)
+
+
+@pytest.mark.parametrize("closed_midway", [False, True])
+@pytest.mark.parametrize("drawn", ["lift", "ghost"])
+@pytest.mark.parametrize("how", sorted(motion.HOW))
+def test_an_overlays_own_shadow_comes_with_it_never_while_it_opens(clock, stage, monkeypatch, how, drawn, closed_midway):
+    # Why: at an overlay's first opening, or one at a new place or size, its shadow stood alone at full strength where
+    # the list would be, then twice (the opening's picture holds it too); closed in mid-opening, it stayed for good
+    monkeypatch.setattr(motion, "LIFT", drawn == "lift")
+    monkeypatch.setattr(motion, "_in_front", lambda top: True)
+    monkeypatch.setattr(motion, "_LIFTS", {})
+    card = Card(stage, how)
+    card.shadow_name = "menu"
+    card.hide()
+    follower = shadow.Follower(card, "menu")
+    card.setGeometry(180, 100, 340, 160)
+    opening = card.open()
+    assert (opening.lift is not None) == (drawn == "lift") and follower.isHidden()
+    clock.advance(48)
+    assert motion.opening_of(card) is opening and follower.isHidden()
+    if closed_midway:
+        card.close()
+        clock.advance(600)
+        QApplication.processEvents()
+        assert not card.isVisible() and follower.isHidden()
+        return
+    clock.advance(600)
+    assert card.isVisible() and follower.isVisible()
+    card.hide()
+    assert follower.isHidden()
 
 
 @pytest.mark.parametrize("how", sorted(motion.HOW))
@@ -1108,6 +1138,48 @@ def test_a_normal_end_keeps_the_lift_one_frame_after_the_overlay(clock, stage, l
     clock.advance(400)
     assert card.isVisible() and lift.isVisible()
     assert wait_until(lambda: not lift.isVisible(), 2)
+
+
+@pytest.mark.parametrize("pictured", [False, True])
+def test_the_lift_goes_once_its_overlay_has_painted_not_a_frame_later(clock, stage, lifted, monkeypatch, pictured):
+    # why: the lift's picture holds the overlay's shadow, and the page draws that shadow too from the overlay's first
+    # paint: a refresh with both on the screen was half as dark again. Up until that paint, though (no flash)
+    from tests.qt.conftest import wait_until
+    painted = []
+
+    class Told(Card):
+        def paintEvent(self, event):
+            painted.append(lift is not None and lift.isVisible())
+            super().paintEvent(event)
+    lift = None
+    monkeypatch.setattr(motion, "FRAME_MS", 60_000)              # (the one-frame limit far off: only the paint ends it)
+    card = Told(stage, "up")
+    opening = card.open()
+    clock.advance(32, step=16)
+    lift = opening.lift
+    painted.clear()                                              # (its snapshot was a paint too)
+    clock.advance(400, step=16)
+    assert card.isVisible() and lift.isVisible()
+    if pictured:                                                 # another piece takes its picture before it is on screen
+        card.grab()
+        assert painted == [True] and lift.isVisible()
+        painted.clear()
+    assert wait_until(lambda: not lift.isVisible(), 5)
+    assert painted and painted[0] is True, "the overlay painted while the lift still stood"
+    assert not motion._LEAVING
+
+
+def test_a_lift_whose_overlay_never_paints_goes_a_frame_later(clock, stage, lifted):
+    from tests.qt.conftest import wait_until
+    card = Card(stage, "up")
+    opening = card.open()
+    clock.advance(32)
+    lift = opening.lift
+    stage.setUpdatesEnabled(False)
+    clock.advance(400)
+    assert card.isVisible() and lift.isVisible()
+    assert wait_until(lambda: not lift.isVisible(), 5) and not motion._LEAVING
+    stage.setUpdatesEnabled(True)
 
 
 def test_an_overlay_hidden_in_the_lifts_last_frame_gives_the_lift_back_at_once(clock, stage, lifted):

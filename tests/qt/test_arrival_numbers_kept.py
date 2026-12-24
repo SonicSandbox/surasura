@@ -1,0 +1,142 @@
+"""CLOSED-2: New arrivals' numbers at the next open come from the figures kept on disk, and only what moved is asked.
+
+`ArrivalNumbers` over a stand-in worker that names its answers as the real one does (`arrival_figures.file_keys`; the
+real worker's key is held to it by `tests/test_arrival_figures.py`); an open is a new `ArrivalNumbers` on the same file.
+"""
+import os
+import types
+
+import pytest
+
+from app import arrival_figures as figures
+from app.qt import arrivals
+
+NAMES = {"ja": ("葬送のフリーレン", "夜は短し歩けよ乙女"), "zh": ("漫长的季节", "三体")}
+
+
+class Worker:
+    def __init__(self, world):
+        self.world, self.asked = world, []
+
+    def estimate(self, path, placed=0, callback=None, piece=(), pressed=False):
+        self.asked.append(os.path.basename(path))
+        if self.world.paused:                       # (New arrivals' circle paused: nothing is worked out)
+            return
+        n = len(os.path.basename(path)) + os.stat(path).st_size + placed
+        key = list(figures.file_keys(self.world.fits, map(figures.stamp, (*piece[:placed], path))))[-1]
+        callback({"plan": self.world.plan, "n_new_top": n, "n_new_after_show": n - 1 if placed else None,
+                  "known": 90, "counted": 100, "ks": [9, 5, 1], "key": key, "words": ["語"] * 50})
+
+
+@pytest.fixture(params=["ja", "zh"])
+def world(request, tmp_path, monkeypatch):
+    show, book = NAMES[request.param]
+    w = types.SimpleNamespace(lang=request.param, fits="fits-1", plan="sig-1", paused=False)
+    w.data = tmp_path / "data"
+    rels = [[f"{show}/{show} - 0{n}.srt" for n in (1, 2, 3)], [f"{book}.txt"]]
+    for rel in sum(rels, []):
+        (w.data / rel).parent.mkdir(parents=True, exist_ok=True)
+        (w.data / rel).write_text(rel, encoding="utf-8")
+    w.arrivals = (types.SimpleNamespace(item_ids=(1, 2, 3), rel_paths=tuple(rels[0])),
+                  types.SimpleNamespace(item_ids=(9,), rel_paths=tuple(rels[1])))
+    known = tmp_path / "KnownWord.json"
+    known.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(figures, "fits", lambda language: w.fits and f"{language} {w.fits}")
+    w.fits_of = lambda language: f"{language} {w.fits}"
+
+    def opened(show=True):
+        worker, handed = Worker(types.SimpleNamespace(**{**vars(w), "fits": w.fits_of(w.lang)})), []
+        nums = arrivals.ArrivalNumbers(worker, lambda: w.lang, on_change=handed.append, data_path=str(w.data),
+                                       known_file=str(known), run=lambda fn: fn(), every=0.0,
+                                       store_file=lambda language: str(tmp_path / f"arrival_numbers_{language}.json"))
+        if show:
+            nums.want(w.arrivals)
+        return nums, worker, handed
+    w.open, w.file = opened, tmp_path / f"arrival_numbers_{request.param}.json"
+    return w
+
+
+def _touch(path):
+    st = os.stat(path)
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 2_000_000_000))
+
+
+def test_the_next_open_shows_every_figure_at_once_and_asks_nothing(world):
+    nums, worker, _handed = world.open()
+    assert len(worker.asked) == 4
+    first, shown = nums.estimates(), [nums.figures(i) for i in (1, 2, 3, 9)]
+    nums.save()
+    world.paused = True                                         # a paused circle: what is kept still shows
+    nums, worker, handed = world.open()
+    assert worker.asked == [] and handed == [first] and set(first) == {1, 2, 3, 9}    # one hand-on: one view built
+    assert [nums.figures(i) for i in (1, 2, 3, 9)] == [(k, c, n, list(ks) and tuple(ks)) for k, c, n, ks in shown]
+    before = world.file.stat().st_mtime_ns
+    nums.save()
+    assert world.file.stat().st_mtime_ns == before              # nothing moved: nothing written
+
+
+@pytest.mark.parametrize("which,asked", [(0, 3), (1, 2), (2, 1)])
+def test_a_changed_file_drops_its_figure_and_the_later_ones_of_its_show_alone(world, which, asked):
+    world.open()[0].save()
+    _touch(world.data / world.arrivals[0].rel_paths[which])
+    nums, worker, _handed = world.open()
+    assert worker.asked == [os.path.basename(r) for r in world.arrivals[0].rel_paths[which:]]
+    assert len(worker.asked) == asked and set(nums.estimates()) == {1, 2, 3, 9}
+
+
+def test_anything_else_moved_drops_every_figure_none_shown_as_todays(world):
+    world.open()[0].save()
+    world.fits, world.paused = "fits-2", True                   # the plan, a list, a setting, an update
+    nums, worker, handed = world.open()
+    assert len(worker.asked) == 4 and handed == [] and nums.estimates() == {}
+    nums.save()                                                 # closed before any answer: the file is left alone
+    world.fits = "fits-1"
+    assert world.open()[1].asked == []
+
+
+def test_a_damaged_file_is_ignored_and_written_whole_at_the_next_close(world):
+    world.open()[0].save()
+    world.file.write_text(world.file.read_text(encoding="utf-8")[:60], encoding="utf-8")
+    nums, worker, _handed = world.open()
+    assert len(worker.asked) == 4
+    nums.save()
+    assert world.open()[1].asked == []
+
+
+def test_a_figure_whose_arrival_left_is_kept_no_longer_and_a_new_one_alone_is_asked(world):
+    world.open()[0].save()
+    world.arrivals = world.arrivals[:1]                         # the book was placed
+    nums, worker, _handed = world.open()
+    nums.save()
+    assert worker.asked == [] and len(figures.read(str(world.file))) == 3
+    (world.data / "new.txt").write_text("新しい", encoding="utf-8")
+    world.arrivals += (types.SimpleNamespace(item_ids=(12,), rel_paths=("new.txt",)),)
+    assert world.open()[1].asked == ["new.txt"]
+
+
+def test_a_window_closed_before_its_arrivals_came_leaves_the_file_as_it_was(world):
+    world.open()[0].save()
+    held = world.file.read_bytes()
+    nums, _worker, _handed = world.open(show=False)
+    nums.save()
+    assert world.file.read_bytes() == held
+
+
+def test_a_language_switch_keeps_the_figures_of_the_library_left(world):
+    nums, worker, _handed = world.open()
+    left, world.lang = world.lang, "zh" if world.lang == "ja" else "ja"
+    nums.want(())
+    assert len(figures.read(str(world.file))) == 4 and nums.estimates() == {}
+    world.lang = left
+    nums.want(tuple(world.arrivals))
+    assert len(worker.asked) == 4 and set(nums.estimates()) == {1, 2, 3, 9}
+
+
+def test_a_plan_read_late_at_the_start_asks_nothing_again(world):
+    # The window's plan key is None until its numbers load; the tray's first opening then found it moved and asked
+    # every file again.
+    world.open()[0].save()
+    nums, worker, _handed = world.open()
+    nums.plan_token = lambda: (5, 5)
+    nums.recheck()
+    assert worker.asked == [] and nums.figures(9) is not None

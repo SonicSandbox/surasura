@@ -309,9 +309,14 @@ text = worker.answer({"id": 90, "op": "study", "path": paths[0], "title": "t"})
 by_text = len(made)
 made.clear()
 study = worker.answer({"id": 91, "op": "study", "path": paths[-1], "title": "t"})
+def fails(*a, **k):
+    raise ValueError("no pick")
+pick.pick = fails
+without = worker.answer({"id": 92, "op": "study", "path": paths[-1], "title": "t"})
 print("OUT " + json.dumps({"estimates": by_estimates, "text": by_text, "picks": made, "new": len(answers[-1]["words"]),
-                           "errors": [a["error"] for a in answers + [text, study] if "error" in a],
-                           "elements": study["elements"], "words": study["words"]}, ensure_ascii=False))
+                           "errors": [a["error"] for a in answers + [text, study, without] if "error" in a],
+                           "elements": study["elements"], "words": study["words"],
+                           "without": without["words"]}, ensure_ascii=False))
 """
 
 
@@ -326,13 +331,15 @@ def _child(source, root, *args):
 def test_a_new_files_number_chooses_no_words_for_cards(library, case):
     """PICK-LATER: with every new file the worker also chose the words Connect would make cards of, a third to two
     thirds of a long show's time, though its number never reads them. Four new files: none is chosen; *Study this now*
-    on the subtitle chooses once, on a text (no lines to cut a card from) never."""
+    on the subtitle chooses once, on a text (no lines to cut a card from) never. When the choosing fails, its page still
+    shows every word."""
     lib = library[case]
     paths = [lib["paths"][name] for name in ("recap", "late", "late2", "subtitle")]
     got = _child(_PICKS_CHILD, lib["root"], _language(case), json.dumps(_args(case)), json.dumps(paths))
     assert got["errors"] == [] and got["new"] > 0
     assert got["estimates"] == 0, "a new file's number chose words for cards"
     assert (got["text"], len(got["picks"])) == (0, 1)
+    assert got["without"] == got["words"] == got["new"]
 
 
 @pytest.mark.parametrize("case", list(SHOWS))

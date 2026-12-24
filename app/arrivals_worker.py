@@ -221,9 +221,9 @@ class Worker:
         return warm
 
     def _warm_up(self, warm):
-        """One short line through every step an answer takes — reading it as the store would, the record, the gates,
-        the pick over a cue — so the tables each step loads on first use are loaded with the view (the cold start pays
-        for them, not the first arrival). Reads no file, writes nothing."""
+        """One short line through every step an answer or a press takes — reading it as the store would, the record,
+        the gates, the pick over a cue — so the tables each step loads on first use are loaded with the view (the cold
+        start pays for them, not the first arrival). Reads no file, writes nothing."""
         from app import arrivals, cues
         view, text = warm["view"], SAMPLE[self.language]
         sentences, names_record = arrivals.read_text(view, text)

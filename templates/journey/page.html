@@ -921,16 +921,21 @@ function setDoor(state) {
   if (c.dataset.tip !== tip) c.dataset.tip = tip;
 }
 
-async function hello() {
+let HELLO = null;                                         // the hello on its way, until Surasura's state is read
+function hello() { return HELLO || (HELLO = sayHello()); }   // (a tab come back to says focus and visibilitychange: one ask)
+async function sayHello() {
   try {
-    const a = await doorCall("hello", {}, 4000);
-    if (!a || !a.ok) { setDoor(a && a.why === "unopened" ? "unopened" : "off"); redrawMarks(); return; }
-    const routes = Array.isArray(a.routes) ? a.routes : null, had = JSON.stringify(D.routes);
-    D.routes = routes;
-    D.library = a.library || null;
-    D.notyet.clear();
-    setDoor("on");
-    const changed = await readState();
+    let routes, had, changed;
+    try {
+      const a = await doorCall("hello", {}, 4000);
+      if (!a || !a.ok) { setDoor(a && a.why === "unopened" ? "unopened" : "off"); redrawMarks(); return; }
+      routes = Array.isArray(a.routes) ? a.routes : null; had = JSON.stringify(D.routes);
+      D.routes = routes;
+      D.library = a.library || null;
+      D.notyet.clear();
+      setDoor("on");
+      changed = await readState();
+    } finally { HELLO = null; }                           // (the queue's sending is not waited for: a later focus asks)
     await flushQueue();
     if (changed || had !== JSON.stringify(routes)) { drawWord(); rail.update("all"); }   // only what the answers changed
     await carryOldIgnores();

@@ -54,6 +54,7 @@ from PyQt6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication, Q
                              QVBoxLayout, QWidget)
 
 from app import theme
+from app.arrival_figures import kept_part
 from app.qt import motion, rows, shadow, strings, style
 from app.qt import covers as qcovers                 # --- W3.2 L3: the titles' own pictures (Q6's door)
 from app.services import view_rows
@@ -192,6 +193,17 @@ def removed_door(win):
     return removed.door(win)
 
 
+def _keys_of(kept, fits, paths):
+    """CLOSED-2: the key of each file of a show, up to the first one that can't be looked at."""
+    out = []
+    try:
+        for key in kept.file_keys(fits, map(kept.stamp, paths)):
+            out.append(key)
+    except OSError:
+        pass
+    return out
+
+
 def _later(seconds, fn):
     t = threading.Timer(seconds, fn)
     t.daemon = True
@@ -214,10 +226,13 @@ class ArrivalNumbers:
     tray's numbers refreshed with them, as its opening would). UKAI-FAST: an arrival Ukai's line asks for before its
     answer came is asked again once **as a press** (`hurried`): the learner is looking at it, so it never waits its turn
     behind Connect's mining or a busy computer (`gentle`), and it goes before the tray's own estimates. HIER-P1: an
-    arrival Ukai added is asked as a press **as it lands** (`press`, the writer's `landed`), never at Ukai's first poll."""
+    arrival Ukai added is asked as a press **as it lands** (`press`, the writer's `landed`), never at Ukai's first poll.
+    CLOSED-2: each answer is kept with the worker's `key` for it (all it was counted from: `app/arrival_figures.py`),
+    on disk too (`store_file(language)` -> its path; `save()`, the window's quit and a language switch); a file whose
+    key now is one kept is answered from it (`_known_already`), nothing asked of the worker."""
 
     def __init__(self, client, language, on_change=None, data_path=None, known_file=None, plan_token=None,
-                 run=None, every=HAND_EVERY, later=None, clock=None):
+                 run=None, every=HAND_EVERY, later=None, clock=None, store_file=None):
         self._client = client
         self._language = language
         self.on_change = on_change
@@ -247,6 +262,9 @@ class ArrivalNumbers:
         self._clock = clock or time.monotonic
         self.handed = 0                     # hand-ons (tests, the bench)
         self._lang = None                   # A4A-4: the language every kept ask, answer and hand-on is of
+        self._store_file = store_file       # CLOSED-2: language -> the figures' file (None: none on disk)
+        self._answered = {}                 # ... item id -> its last answer that has a key
+        self._stored = None                 # ... what the language's file held: {key: answer} (None: not read yet)
 
     @property
     def client(self):
@@ -274,6 +292,11 @@ class ArrivalNumbers:
         first answer goes on at once, as any first does (A9)."""
         if language == self._lang:
             return
+        write = self._to_save_locked()      # (CLOSED-2: the library left keeps its figures)
+        if write is not None:
+            self._run(write)                # (a file write: never the window's thread)
+        self._answered = {}
+        self._stored = None
         self._lang = language
         self._asked = set()
         self._token = None
@@ -340,7 +363,75 @@ class ArrivalNumbers:
                     self._asked.add(item_id)
                     todo.append((item_id, path, k, paths))
             hurried = set(self.hurried)
+        if not force:
+            todo = self._known_already(todo, token)
         self._send(todo, token, hurried)
+
+    def _known_already(self, todo, token):
+        """(A worker.) CLOSED-2: each ask of `todo` whose figure is kept, from this open or the last one, under the key
+        its file has now (`arrival_figures`) is answered with it, all handed on together. -> the asks left for the
+        worker."""
+        from app import arrival_figures as kept
+        language = self.language
+        with self._lock:
+            if self._lang != language or not todo:
+                return todo
+            stored, answers = self._stored, {a["key"]: a for a in self._answered.values()}
+        if stored is None:
+            stored = kept.read(self._store_file(language)) if self._store_file is not None else {}
+        answers = {**stored, **answers}
+        left, found = todo, []
+        try:
+            fits = kept.fits(language) if answers else None
+            if fits is not None:
+                left, keys = [], {}
+                for ask in todo:
+                    item_id, _path, k, paths = ask
+                    show = keys.get(id(paths))      # (a show's asks share its one tuple: never hashed for each)
+                    if show is None:
+                        show = keys[id(paths)] = _keys_of(kept, fits, paths)
+                    answer = answers.get(show[k]) if k < len(show) else None
+                    if answer is None:
+                        left.append(ask)
+                    else:
+                        found.append((item_id, k, answer))
+        except Exception as e:                      # (no figure kept is no error: the worker answers)
+            print(f"New arrivals: the kept figures couldn't be matched: {e!r}")
+            left, found = todo, []
+        with self._lock:
+            if self._lang != language:
+                return left                         # (switched meanwhile: `_answer` drops the other library's)
+            if found:
+                self._due = True                    # (one hand-on for all of them)
+        for item_id, k, answer in found:
+            self._answer(item_id, k > 0, token[1] if token else None, answer, language)
+        with self._lock:
+            if self._lang == language:
+                self._stored = stored               # (from here on `save` knows more than the file)
+        if found:
+            self.flush()
+        return left
+
+    def save(self):
+        """CLOSED-2: the shown arrivals' figures written for the next open (the window's quit) — nothing when they are
+        what the file holds, or before it was read."""
+        with self._lock:
+            write = self._to_save_locked()
+        if write is not None:
+            write()
+
+    def _to_save_locked(self):
+        """The write `save` owes, or None."""
+        if self._store_file is None or self._stored is None or self._sig is None:
+            return None
+        from app import arrival_figures as kept
+        shown = [self._answered[i] for a in self._arrivals for i in a.item_ids if i in self._answered]
+        shown = {a["key"]: a for a in shown if a["plan"] == self._sig[0]}
+        if set(shown) == set(self._stored):
+            return None
+        self._stored = shown
+        path, plan = self._store_file(self._lang), self._sig[0]
+        return lambda: kept.write(path, plan, shown.values())
 
     def _send(self, todo, token, hurried=(), language=None):
         """(A worker.) The estimates asked of the client — those of `hurried` as a press (UKAI-FAST); `language` the
@@ -406,10 +497,16 @@ class ArrivalNumbers:
             self._language_locked(now)
             self.kept[(item_id, sig[0], sig[1])] = n
             self.shares[(item_id, sig[0], sig[1])] = answer_share(answer)
+            if answer.get("key"):
+                self._answered[item_id] = kept_part(answer)     # (CLOSED-2)
+            else:
+                self._answered.pop(item_id, None)
             self._failed.discard(item_id)
             if self._token is None or known == self._token[1]:
                 self._since.add(item_id)            # (an answer to an ask made before the known words moved: not)
                 self.hurried.discard(item_id)
+            elif self._sig is not None and self._sig[1] == self._token[1]:
+                return                              # (CLOSED-2: ... nor does it push out the ones shown under today's)
             if sig != self._sig:                   # a new plan or known words (rare): its answers gathered once
                 self._sig = sig
                 self._current = {i: v for (i, p, k), v in self.kept.items() if (p, k) == sig}

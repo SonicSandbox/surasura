@@ -726,6 +726,26 @@ def test_pr_yml_runs_every_public_module_suite_with_the_shards_install():
     assert install(modules) == install(shards) and "pytest==" in install(shards)
 
 
+def test_a_parts_own_notes_never_read_as_a_changed_tree_in_a_plain_checkout(tmp_path):
+    """A green part keeps its seconds and its mark under debug/, then asks whether the tree changed while it ran. Our
+    copies ignore all of debug/ by their own exclude; GitHub's checkout, or a contributor's, has .gitignore alone, and
+    there every green part was refused as "the tree changed" (2026-12-23)."""
+    root = tmp_path / "plain"
+    root.mkdir()
+    with open(os.path.join(os.path.dirname(os.path.abspath(run_tests.__file__)), ".gitignore"), "rb") as f:
+        (root / ".gitignore").write_bytes(f.read())
+    for args in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x"]):
+        assert subprocess.run(["git", *args], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE).returncode == 0
+    mark = run_tests._tree_mark(str(root), [])
+    assert mark is not None
+    for name in (run_tests.STRESS_TIMES_FILE, os.path.join(run_tests.STRESS_PARTS, mark, "20", "3")):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("{}", encoding="utf-8")
+        assert run_tests._tree_mark(str(root), []) == mark, name
+    (root / "test_new.py").write_text("", encoding="utf-8")
+    assert run_tests._tree_mark(str(root), []) != mark, "a new source file still counts"
+
+
 def test_stress_yml_runs_every_repeat_once_on_the_label_alone_and_never_for_a_fork():
     """stress.yml is the stress check's public part on GitHub: one job a repeat, 1..STRESS_TIMES in one list (a missing
     number is a repeat nobody runs, under a green gate). It starts on the label alone, on this repo's own branches,
@@ -742,6 +762,7 @@ def test_stress_yml_runs_every_repeat_once_on_the_label_alone_and_never_for_a_fo
     assert numbers == list(range(1, run_tests.STRESS_TIMES + 1))
     assert 'run: python run_tests.py --stress-changed "$BASE" --part ${{ matrix.part }}/${{ strategy.job-total }}' in parts
     assert "max-parallel: 4" in parts and "fail-fast: false" in parts
+    assert 'SURASURA_TEST_SHARDS: "6"' in parts, "beside the two load shards 4 CPUs get by themselves, nothing went red"
     assert text.split("\non:\n", 1)[1].split("\n\n", 1)[0] == "  pull_request:\n    types: [labeled]"
     assert "github.event.label.name == 'stress' &&" in picks
     assert "github.event.pull_request.head.repo.full_name == github.repository" in picks

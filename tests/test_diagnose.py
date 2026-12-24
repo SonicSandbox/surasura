@@ -249,6 +249,9 @@ def test_chinese_reads_its_own_library(no_anki):
     ("Connect couldn't read 'Bocchi the Rock' now", "Connect couldn't read '…' now"),         # an apostrophe before
     ("connect: the spot-check of [SubsPlease] Bocchi the Rock! - 01 (1080p).ja.srt couldn't run now",
      "connect: the spot-check of … <file .srt> couldn't run now"),                             # a name, no folder
+    ("Anki Miner couldn't read a manga volume: Some Title v01.mokuro", "Anki Miner couldn't read a manga volume: <file .mokuro>"),
+    ("mokuro failed on Some Title v02.cbz", "mokuro failed on <file .cbz>"),
+    (r"D:\Manga\Some Title\v01.mokuro was not read", "<file .mokuro> was not read"),
     ("Anki Miner failed on 「ぼっち・ざ・ろっく！」 ep 3 Ｂｏｃｃｈｉ 보치", "Anki Miner failed on 「…」 ep 3 … …"),
 ])
 def test_content_free_takes_every_path_and_name_shape_out(line, said):

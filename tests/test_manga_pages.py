@@ -591,3 +591,26 @@ def test_a_manga_parts_row_says_the_pages_that_couldnt_be_read(n, label, monkeyp
                          own=False, pages_failed=n)
     st, _mark = view_rows.status_of([ep], "file", 20)
     assert st.label == label and st.tip.startswith(label)
+
+
+def test_a_read_and_its_install_run_below_the_windows_priority(lib, fake, monkeypatch):
+    """Why: hours of the processor with no graphics card, beside the window."""
+    from app.connect import power
+    from app.services import jobs, window_idle
+    _store, _d, src = lib()
+    volume = _page_folder(os.path.join(src, VOLUME))
+    fake.set(ocr={"installed": False, "volumes": {VOLUME: {"text": {}, "pages": 12, "pages_failed": 0}}})
+    below, real = [], power.popen_below_normal
+    monkeypatch.setattr(power, "popen_below_normal", lambda args, **k: below.append(args) or real(args, **k))
+    assert _read(volume, yes=manga_pages.NO_READER)["done"]
+    said = [next(a for a in args if a in ("setup", "ocr")) for args in below]
+    assert said == ["setup", "ocr"] and jobs.tier_of(manga_pages.JOB_KIND) == window_idle.T2
+
+
+def test_a_waiting_manga_rows_words_are_a_mangas():
+    """Why: the tip named an Anki Miner that reads books, which the learner has; and nothing opens a manga in an e-book reader."""
+    from app.services import view_rows
+    tip = view_rows._wait_tip({"manga"})
+    assert tip == view_rows.STRINGS["tip_manga_wait"] and "books" not in tip
+    assert view_rows._wait_tip({"books", "manga"}) != tip
+    assert view_rows.STRINGS["player"]["manga"] == "image viewer"

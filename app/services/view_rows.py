@@ -440,6 +440,9 @@ STRINGS = {
                        "once it's updated\n• Update it in Needs you",
     "tip_books_wait": "Waits for an Anki Miner that reads books and texts, {version} or later. Surasura makes these "
                       "cards by itself once it finds one",
+    # M1 (PROVISIONAL): a manga part, until Surasura mines manga (M3) — whatever Anki Miner reads
+    "tip_manga_wait": "Surasura doesn't make cards from manga yet: once an update of Surasura does, it makes these "
+                      "cards by itself. Nothing to do meanwhile.",
     # A4M1-3 (lean taken, PROVISIONAL): an audiobook's or a podcast's the same way, until Surasura mines audio
     "tip_audio_wait": "This Surasura doesn't make cards from audio yet: once an update of Surasura does, it makes "
                       "these cards by itself. Nothing to do meanwhile.",
@@ -524,7 +527,8 @@ STRINGS = {
     "play_audio_wait": "Its audio is in your folder; it holds no words until Anki Miner gives its text",
     "arr_audio_wait": "waits for Anki Miner",
     "eps_more": " and {n} more",
-    "player": {"video": "video player", "audio": "audio player", "EPUB": "e-book reader", "file": "default app"},
+    "player": {"video": "video player", "audio": "audio player", "EPUB": "e-book reader", "file": "default app",
+               "manga": "image viewer"},              # (a manga part opens its first page: `play._manga_page`)
     # a book split by its chapters (Hon, alpha 4): its part's name after its number, `extract.part_label`'s
     "chapter": "Chapter {c}", "chapter_part": "Chapter {c} · Part {x}", "titled_part": "{title} · Part {x}",
     "ep": "Ep {n}", "part": "Part {n}", "num": "#{n}", "eps": "Ep {a}–{b}", "parts": "Parts {a}–{b}",
@@ -1389,10 +1393,10 @@ def _waits_for(item, media):
 
 
 def _wait_tip(kinds, connect=True, looked=False):
-    """Michi-U: the *Waits for Anki Miner* tip for items waiting on `kinds` ("books", "audio") — what's true now, by
+    """Michi-U: the *Waits for Anki Miner* tip for items waiting on `kinds` ("books", "audio", "manga") — what's true now, by
     Connect's one rule (`am_release.opens`): the approved update that opens them, Update in *Needs you* (its line,
     `services.needs`' MINER_UPDATE, reads the same rule — and shows only while Connect is on: `connect`, the row's
-    `line_n` known); else the Anki Miner they wait for; audio before this Surasura mines it, that."""
+    `line_n` known); else the Anki Miner they wait for; audio or manga before this Surasura mines it, that."""
     from app.connect import am_release, anki_miner
     kinds = [k for k in anki_miner.WAITS if k in kinds] or ["books"]
     opened = [k for k in kinds if am_release.opens(k, looked)] if connect else []
@@ -1402,6 +1406,8 @@ def _wait_tip(kinds, connect=True, looked=False):
     if kinds == ["audio"]:
         return STRINGS["tip_audio_wait_miner" if anki_miner.mines("audio") else "tip_audio_wait"].format(
             version=am_release.APPROVED)
+    if kinds == ["manga"] and not anki_miner.mines("manga"):
+        return STRINGS["tip_manga_wait"]
     return STRINGS["tip_books_wait"].format(version=am_release.APPROVED)
 
 
@@ -1518,7 +1524,8 @@ def _episode(item, work, media, numbers, cards, mining, in_top, line_n, connect=
     elif not can_play:
         tip = STRINGS["play_not_found"].format(word=word, verb_l=verb.lower())    # row 55 (or Connect's *No video*)
     else:
-        tip = STRINGS["play"].format(verb=verb, name=label, player=STRINGS["player"][word], word=word)
+        tip = STRINGS["play"].format(verb=verb, name=label, word=word, player=STRINGS["player"][
+            "manga" if item.get("source_type") == "manga" else word])
     if subs == no_subs.MADE and not waiting:
         tip += "\n" + STRINGS["play_made"]           # Michi-NS (Q5): its cards are tagged so, a misheard word can happen
     if ep.pages_failed:

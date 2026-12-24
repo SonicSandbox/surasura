@@ -130,9 +130,9 @@ CONTENT_KEYS = frozenset(("title", "titles", "name", "line", "say", "word", "wor
 _PATH_START = r"(?:[A-Za-z]:[\\/]|\\\\|/[A-Za-z]/)"
 _PATH_REST = r"[^\n)\"\]|]*"
 _ENDS = r"(?=$|[\s,;:)\]\"'])"
-_FILE_PATH = re.compile(_PATH_START + _PATH_REST + r"\.([A-Za-z0-9]{1,5})" + _ENDS)
+_FILE_PATH = re.compile(_PATH_START + _PATH_REST + r"\.([A-Za-z0-9]{1,6})" + _ENDS)
 _FOLDER_PATH = re.compile(_PATH_START + _PATH_REST)
-_MEDIA = "srt|ass|ssa|vtt|sub|mkv|mp4|m4v|webm|avi|mov|ts|m4a|m4b|mp3|aac|flac|ogg|opus|wav|epub|txt|md|apkg|pdf"
+_MEDIA = "srt|ass|ssa|vtt|sub|mkv|mp4|m4v|webm|avi|mov|ts|m4a|m4b|mp3|aac|flac|ogg|opus|wav|epub|mokuro|cbz|txt|md|apkg|pdf"
 _NAMES_FOLLOW = (" of ", " on ", " read ", " reading ", " file ", " for ", " from ")   # a file's name comes after these
 _BARE_FILE = re.compile(r"\.(" + _MEDIA + r")" + _ENDS, re.IGNORECASE)
 _QUOTED = re.compile(r"(?<![A-Za-z])'[^'\n]+'(?![A-Za-z])|\"[^\"\n]+\"|「[^」\n]+」|『[^』\n]+』|“[^”\n]+”")

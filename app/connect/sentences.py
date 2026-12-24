@@ -173,6 +173,27 @@ def heard(text, paired, ai):
     return AI_VOICE if ai else SILENT
 
 
+MANGA = "manga"             # `_text_of`'s answer for a manga part
+
+
+def _text_of(item):
+    """What an item (`rel_path`, and its `source_type` in the store) is to the picker -> False (its media is cut), True (a
+    book or a text: `library.text_only`) or MANGA (a manga volume's part, a text whose cards Connect may not make yet)."""
+    from app.connect import library
+    return library.text_only(item) and (MANGA if library.is_manga(item) else True)
+
+
+def _no_card(text, books, reach):
+    """Is a line of an item that is `text` (`_text_of`) one no card can be made from, however it is heard — a book's or a
+    text's where books can't be mined (`books` off); a manga part's while Connect makes no manga's cards
+    (`anki_miner.mines_now`), where a card is being made (`reach`; an ask with none only shows the lines)? The one rule of
+    `choose`'s three ways to a line: Best would move a video's word to a manga part, whose job waits, and nothing would
+    bring the word back."""
+    from app.connect import anki_miner
+    return bool(text) and (not books or
+                           (text == MANGA and reach is not None and not anki_miner.mines_now("manga")))
+
+
 def _heard_line(hear, line_text, ai):
     """How one line of an item is heard: the item's answer (`_library`'s), or — a book lined up with its audiobook
     (`lineup.Reach`) — the narrator's clip only for a line its line-up says (`lineup.said`); one it doesn't (a chapter
@@ -205,7 +226,7 @@ def item_rows(store, only=None, titles=False):
 
 
 def _library(language, store=None, ai=False, only=None, scored=False):
-    """{normalised path: (item id, context, how it is heard, a book or a text)} for the library's items, read once:
+    """{normalised path: (item id, context, how it is heard, a book or a text: `_text_of`)} for the library's items, read once:
     the store's items, their show's dates (`seen_dates`), their own (`watched_dates`; a watched mark with no date and
     a show with none is "earlier", as a finished show with none), the order ahead (`library.ahead`) and the parts of
     the books an audiobook is paired with (`library.paired_parts`, by item: Kyou-PB), each book's line-up read once
@@ -256,7 +277,7 @@ def _library(language, store=None, ai=False, only=None, scored=False):
                 path = head + os.sep.join(parts)
             else:
                 path = os.path.join(root, *parts)
-            text = library.text_only({"rel_path": rel, "source_type": source_type})
+            text = _text_of({"rel_path": rel, "source_type": source_type})
             show_only = False
             if (scored and not own_date and not watched and tier != "graduated" and not show.get("finished")
                     and show.get("watched_at") and seen == show.get("watched_at")):
@@ -784,7 +805,8 @@ def _from_list(language, kept, listed, here_key, never, young, files, reach, boo
                 if same_line(row[plan_rules.TEXT], banned) or (used and norm_line(row[plan_rules.TEXT]) in used):
                     continue
                 hear = _heard_line(hear, row[plan_rules.TEXT], ai)
-                if not is_here and text_only and not (books and (hear is not SILENT or reach is None)):
+                if not is_here and text_only and (_no_card(text_only, books, reach) or
+                                                  (hear is SILENT and reach is not None)):
                     continue            # a book's line nothing can speak, where media is cut (`choose`'s `unheard`)
                 others = sum(1 for c in row[plan_rules.COWORDS] if own[c] != k)
                 found.append((Choice(path, item_id, row[plan_rules.TEXT], others, round(ctx, 4), is_here,
@@ -1193,8 +1215,8 @@ def _scored(language, keys, here_key, never, young, files, reach, books, ai, set
         item_id, _ctx, hear, text_only = placed[:4]
         hear = _heard_line(hear, line.text, ai)
         is_here = at == here_key
-        if not is_here and text_only and not books:
-            return None                     # a book's or a text's line, where books can't be mined
+        if not is_here and _no_card(text_only, books, reach):
+            return None                     # a book's or a text's line, where books can't be mined, or a manga's
         if not is_here and (reach is None or not text_only) and not can_cut(at, item_id):
             return None                     # its media can't be cut: no card can be made from it
         cost = line.cost + hearing.get(hear, rate.heard_silent) - hearing.get(line.heard, rate.heard_silent)
@@ -1273,8 +1295,8 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
     weight}, None = `young_weights`; `files`: the library's paths (None = `sentence_corpus.library_files`); `reach(item
     id) -> bool`: can its media be cut (Connect passes its video look-up; None = the file is there) — a sentence whose
     media can't be cut is no choice; a book's or a text's line isn't asked (`heard`: with a `reach`, one heard by
-    nothing is no choice); `books`: can a book's or a text's line be mined at all (Connect: while Anki Miner reads
-    books). A sentence of the library outside the learner's length range is not a candidate
+    nothing is no choice, nor a manga's while Connect makes no manga's cards: `_no_card`); `books`: can a book's or a
+    text's line be mined at all (Connect: while Anki Miner reads books). A sentence of the library outside the learner's length range is not a candidate
     (the corpus's window), so a word met only in short lines gets [] here and keeps its own episode's line — at
     `plan_rules.SENTENCE_TABLE` >= 2 only one over the range's top is: a short line is a candidate (SPEC § 4.6).
 
@@ -1365,10 +1387,10 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
             info[path] = (None, 0.0, heard(text, False, ai), text)
 
     def unheard(path):
-        # a book's or a text's line that can't be a choice here (`books` off; heard by nothing while media is cut):
+        # a book's or a text's line that can't be a choice here (`_no_card`; heard by nothing while media is cut):
         # left out before the corpus keeps its few best a word, so it never stands in for a line that can
         _item, _ctx, hear, text = info[path]
-        return path != here_key and text and not (books and (hear is not SILENT or reach is None))
+        return path != here_key and text and (_no_card(text, books, reach) or (hear is SILENT and reach is not None))
     norm = [p for p in norm if not unheard(p)]
     # The order the corpus ties on: the most remembered context first, the episode being mined first among equals —
     # so a word's eight kept sentences are the best-placed ones (`collect` keeps at most 8 a word, 2 a file)
@@ -1415,7 +1437,8 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
             item_id, ctx, hear, text_only = info[path]
             hear = _heard_line(hear, text, ai)
             is_here = path == here_key
-            if not is_here and text_only and not (books and (hear is not SILENT or reach is None)):
+            if not is_here and text_only and (_no_card(text_only, books, reach) or
+                                              (hear is SILENT and reach is not None)):
                 continue                # a lined-up book's line its line-up never says (`_heard_line`): `unheard`'s
             if not is_here and (reach is None or not text_only) and not can_cut(path, item_id):
                 continue                # a book's line is judged by how it is heard (`unheard`), and is there

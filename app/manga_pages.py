@@ -295,11 +295,12 @@ def pressed(language, settings, path=None):
 
 
 def _run(exe, args, out, stop, cancel, poll, timeout, bind):
-    """One of Anki Miner's long calls, started (`anki_miner.start`) and waited for -> its verdict. `stop()`: `cancel()`
+    """One of Anki Miner's long calls, started (`anki_miner.start`, below the window's priority: behind the scenes, tier
+    T2 as its job, `jobs.TIERS`) and waited for -> its verdict. `stop()`: `cancel()`
     asks it to end; not ended STOP_S later, it is ended — as it is, before this raises, when the waiting itself fails.
     Raises AnkiMinerError."""
     from app.connect import anki_miner
-    proc = anki_miner.start(exe, args, out, bind=bind)
+    proc = anki_miner.start(exe, args, out, bind=bind, below=True)
     began, asked = time.monotonic(), None
     try:
         while True:

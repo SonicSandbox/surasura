@@ -60,7 +60,7 @@ def mine_line(store, n=None):
         return store._mine_ids(int(n))
 
 
-def _manga(item):
+def is_manga(item):
     """Is this item (a `store.item` dict) a manga part (a `.mokuro` volume's, `path_utils.infer_source_type`)?"""
     from app.path_utils import infer_source_type
     return bool(item) and infer_source_type(item.get("rel_path") or "", declared=item.get("source_type")) == "manga"
@@ -90,7 +90,7 @@ def waits_for(item, media=None):
     aside only while it finds no video for it (`runner.Steps.waiting_items`, review A2-1)."""
     if item and item.get("source_type") == "audio":     # an audiobook's own item (Hon, H-7), whatever its title's type
         return "audio"
-    if _manga(item):                                    # a manga part waits for its own card making (M3), never
+    if is_manga(item):                                   # a manga part waits for its own card making (M3), never
         return "manga"                                  # mined as a plain text
     if text_only(item):
         return "books"

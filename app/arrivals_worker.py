@@ -46,7 +46,7 @@ from collections import OrderedDict
 
 IDLE_SECONDS = 120              # Sonic (E2.2-2): "could even be after 1-2 minutes"
 WARM_CAP_S = 3600.0             # HIER-P1: the longest a request may keep it (a client's mistake never holds it for ever)
-KEEP = 64                       # answers (and arrivals read) kept, newest last
+KEEP = 64                       # answers (and arrivals read) kept, newest last; a longer show's files all are (`keep`)
 # A line each language's warm-up reads through every step of an answer (`Worker._warm_up`).
 SAMPLE = {"ja": "今日は駅前の本屋で、友達と待ち合わせをしたんだけど、結局来なかった。", "zh": "今天我在车站前的书店等朋友，结果他没来。"}
 
@@ -93,6 +93,7 @@ class Worker:
         self.warm = None                            # {"view", "gates", "order", "ids", "listed", "signature", "parts"}
         self.plan_stat = self.known_sig = self.inputs = None
         self.reads, self.answers = OrderedDict(), OrderedDict()
+        self.keep = KEEP                            # arrivals read that are kept (`estimate`)
         self.counts = {"views": 0, "reads": 0, "estimates": 0}
         self._pitch = None                          # the journey's readings, made at the first ▶ (`study`)
 
@@ -300,7 +301,7 @@ class Worker:
         if warm["listed"] is None and warm["order"]:
             return key, (rec, picked)               # picked with no list (a Generate writing it): never kept (a7)
         self.reads[key] = (rec, picked)
-        while len(self.reads) > KEEP:
+        while len(self.reads) > self.keep:
             self.reads.popitem(last=False)
         return key, (rec, picked)
 
@@ -325,6 +326,10 @@ class Worker:
             if self._rel(entry["path"]) in warm["ids"]:
                 continue                            # the plan holds it already (a Generate re-baselined since)
             placed_in.append(entry)
+        # ARR-LONG: each episode is counted after all before it: a show longer than KEEP pushed out the very files its
+        # next episode needs, and every one of them was read again for each. So the show is kept, and KEEP besides (a
+        # file asked between two episodes pushes none out); never made smaller: the memory goes with the worker.
+        self.keep = max(self.keep, KEEP + len(placed_in))
         key, (rec, picked) = self._read(path, warm)
         placed, keys = [], []
         for entry in placed_in:

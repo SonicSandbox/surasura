@@ -2282,3 +2282,114 @@ def test_a_late_cancel_of_a_job_already_settled_never_ends_the_next_worker():
     finally:
         client.stop()
         registry.quit(timeout=30)
+
+
+# --- ARR-LONG: a show of hundreds of episodes ------------------------------------------------------------------------- #
+_SLOW = r"""
+import json, os, sys, time
+gate, n = sys.argv[1], 0
+for line in sys.stdin.buffer:   # answers its first request, then each other one only when its number is let go
+    r, n = json.loads(line), n + 1
+    while n > 1 and not os.path.exists(f"{gate}.{n}"):
+        time.sleep(0.02)
+    sys.stdout.buffer.write((json.dumps({"id": r["id"], "op": r["op"], "path": r.get("path")}) + "\n").encode())
+    sys.stdout.buffer.flush()
+"""
+
+
+def _slow_client(tmp_path, language="ja"):
+    """A client whose worker takes every request at once and answers when told: `let(n)` lets the nth answer go;
+    `aged(s)` makes the live worker's requests, and its last answer when `heard`, `s` seconds older."""
+    from app.services import jobs
+    from app.services.arrivals import ArrivalsWorker
+    gate = str(tmp_path / "go")
+    client = ArrivalsWorker(jobs.JobRegistry(), language, command=[sys.executable, "-c", _SLOW, gate])
+
+    def let(n):
+        open(f"{gate}.{n}", "w").close()
+
+    def aged(s, heard=False):
+        with client._lock:
+            attempt = client._attempt
+            for rid in attempt.sent_at:
+                attempt.sent_at[rid] -= s
+            if heard:
+                attempt.heard -= s
+    return client, let, aged
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_long_show_the_worker_still_answers_is_never_found_stuck_and_a_silent_one_still_is(tmp_path, language):
+    """A new show's episodes are all sent at once, and the last one's answer comes after all the others': timed from
+    when they were sent, a show of 200 and more was ended as stuck at STUCK seconds with a third of it answered, its
+    number never shown. A worker is stuck when it has answered nothing for that long, however old its requests are."""
+    client, let, aged = _slow_client(tmp_path, language)
+    got = queue.Queue()
+    try:
+        for rel in SHOW[language]:
+            client.estimate(rel, callback=got.put)
+        assert got.get(timeout=30)["path"] == SHOW[language][0]
+        assert _until(lambda: len(client._attempt.sent_at) == 5, 10)
+        aged(1000)                                  # (asked long ago; its last answer a moment ago)
+        time.sleep(0.7)                             # (three looks of the watch)
+        for n in (2, 3, 4):
+            let(n)
+            answer = got.get(timeout=30)
+            assert answer == {"id": n, "op": "estimate", "path": SHOW[language][n - 1]}
+        assert client.running and got.empty()
+        aged(1000, heard=True)                      # (silent since: the fifth never comes)
+        answer = got.get(timeout=30)
+        assert answer["id"] == 5 and "stopped answering" in answer["error"]
+        assert _until(lambda: not client.running, 10)
+    finally:
+        client.stop()
+
+
+def test_a_worker_long_at_rest_has_its_whole_time_for_the_next_request(tmp_path):
+    """Its last answer may be minutes old when the next file comes (鵜 Ukai keeps it warm): the time runs from that
+    request then, never from the answer before it."""
+    client, let, aged = _slow_client(tmp_path)
+    got = queue.Queue()
+    try:
+        client.estimate(SHOW["ja"][0], callback=got.put)
+        assert "error" not in got.get(timeout=30)
+        aged(1000, heard=True)
+        client.estimate(SHOW["ja"][1], callback=got.put)
+        time.sleep(0.7)
+        assert got.empty() and client.running
+        let(2)
+        assert got.get(timeout=30) == {"id": 2, "op": "estimate", "path": SHOW["ja"][1]}
+    finally:
+        client.stop()
+
+
+@pytest.mark.parametrize("case", sorted(SHOWS))
+def test_a_show_longer_than_what_is_kept_reads_each_file_once_and_its_numbers_are_a_fresh_workers(library, case):
+    """Each episode is counted after all before it. A show longer than KEEP pushed its first files out just before its
+    next episode asked for them, so every one was read again for each (209 episodes: 1.6 s each and more). Each file is
+    read once; a file asked in between (an arrival 鵜 Ukai added) doesn't push the show out; and the last episode's
+    numbers are those of a worker asked for it alone."""
+    from app.arrivals_worker import KEEP
+    root, language = library[case]["root"], _language(case)
+    lines = _lines(case, LATE[case][0])
+    folder, n = f"{SHOWS[case][0]} long", KEEP + 8
+    paths = [_write(root, language, f"{folder}/ep{i:03d}.txt", "\n".join(lines[i % 7:i % 7 + 3]) + f"\n{i}\n")
+             for i in range(n)]
+    other = _write(root, language, "HighPriority/Hato/between.txt", "\n".join(lines[2:5]) + "\n")
+    worker = _Worker(root, language, _args(case))
+    try:
+        for i, path in enumerate(paths):
+            last = worker.ask({"id": i, "op": "estimate", "path": path, "placed": paths[:i]})
+            if i == n - 3:
+                worker.ask({"id": 900, "op": "estimate", "path": other})
+        counts = worker.ask({"id": 901, "op": "stats"})
+    finally:
+        worker.close()
+    assert counts["reads"] == n + 1 and counts["estimates"] == n + 1
+    fresh = _Worker(root, language, _args(case))
+    try:
+        alone = fresh.ask({"id": 1, "op": "estimate", "path": paths[-1], "placed": paths[:-1]})
+    finally:
+        fresh.close()
+    same = ("words", "n_new_top", "n_new_after_show", "known", "counted", "ks", "exact", "moved", "key", "record")
+    assert {k: last[k] for k in same} == {k: alone[k] for k in same}

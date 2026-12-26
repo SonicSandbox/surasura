@@ -12483,7 +12483,9 @@ def _natural(name):
 def _origin_record(root_id, origin, f):
     """An origin's record (B1): hato's shape, so Connect's `video()` and the video index read it as they read hato's;
     `channel_id` is the source's id (S13: a `source:<id>` placing rule needs no code)."""
-    record = {"producer": SOURCE_PRODUCER, "channel_id": root_id, "root": root_id, "origin": origin,
+    # `twin_of` (VIDEO-FOUND): the second row of an episode held twice shares its video: its key says `#2`, its record
+    # names the file
+    record = {"producer": SOURCE_PRODUCER, "channel_id": root_id, "root": root_id, "origin": f.get("twin_of") or origin,
               "size": f.get("size"), "mtime_ns": f.get("mtime_ns"), "sha256": f.get("sha256"),
               "show": {"title": str(f.get("show") or "")}}
     for key in ("video_path", "video_size", "video_key", "episode", "chapter",    # chapter: a book's part's place

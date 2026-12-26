@@ -57,6 +57,12 @@ on which thread, and what the window is told. Qt-free; the shell (`app/qt/shell.
   them and you said yes), and the folders it wrote into are looked at again — on hato's own worker (`_ask_hato`,
   Minato-SM: a hato run waiting behind another's lock, up to 3 h, never holds the next fill), one run at a time, an ask
   meanwhile folded into one more after it; the window closing stops it.
+- **Connect's video index follows the folders** (VIDEO-FOUND): ▶ reads that index as last saved, and only a Connect job
+  that missed a video refreshed it. So whenever the window is told of a look (`_publish`), what it listed goes into the
+  index on a worker of its own (`_ask_videos` → `connect.videos.Index.refresh`'s `seen`: no folder asked twice) — a
+  cadence's look asks the other folders too (the paired videos', *Videos kept elsewhere*'s: one stat each), a watch's
+  look only its own; `look_for_videos()` when *Videos kept elsewhere* changed. `on_videos()` (that worker) once the
+  index changed: ▶'s looks ask again. Its worker may hang on a share that doesn't answer: no look waits for it.
 - **Skipped folders** (K6): every summary carries `skipped` (`Store.skipped_folders`: Settings' list);
   `skippable(item_ids)` answers ⋯'s *Never read this folder* submenu (`Store.skip_choices`), `skip_refused(path)`
   Settings' *Skip a folder…* (`Store.skip_refused`, Q7); *Read again* (`read_again`) drops the skip
@@ -228,6 +234,7 @@ class SourceLooks:
         self._rules = rules
         self.on_result = on_result or _nothing
         self.on_progress = on_progress or _nothing
+        self.on_videos = _nothing                     # VIDEO-FOUND: the video index changed (its worker): `on_videos()`
         self.on_ended = _nothing                      # round 8 row 45: `on_ended(told, why)` after every look (any
         #                                               thread): `told` False — no summary came (no store, a failure)
         self._clock = clock
@@ -242,6 +249,10 @@ class SourceLooks:
         # Kura-NA: the asks that read the store alone (`skippable`, `skip_refused`, `folders`) — never in line behind a
         # look, which may hang on a share that doesn't answer (its own store handle: one per thread)
         self._asks = Worker(f"window-sources-asks-{language}", tier=window_idle.T2)
+        self._videos = Worker(f"window-videos-{language}", tier=window_idle.T2)   # VIDEO-FOUND: the video index
+        self._read_folders = {}                       # ... what the looks listed since it took them (`sources.scan`'s)
+        self._videos_rest = False                     # ... the folders no look reads are owed a stat too
+        self._videos_asked = False                    # ... a refresh is queued
         self._finding = False                         # a hato run queued or running
         self._find_again = False                      # asked meanwhile: one more after it
         self._find_later = False                      # SUBS-ASK: a run is owed: a fill's end hands over, or one that
@@ -318,6 +329,17 @@ class SourceLooks:
             if self._closing.is_set():
                 return False
             return self._queue(True, {root_id}) or self._again is not None
+
+    def look_for_videos(self):
+        """VIDEO-FOUND: every folder Connect looks in for videos asked now (*Videos kept elsewhere* changed, an asked
+        line's folder picked), on the index's worker; `on_videos` tells when it changed. -> False once closed."""
+        with self._lock:
+            self._videos_rest = True
+        return self._ask_videos()
+
+    def when_videos_looked(self, then):
+        """VIDEO-FOUND: `then()` on the index's worker once what was asked of it so far is done. -> False once closed."""
+        return self._videos.put(then) if not self._closing.is_set() else False
 
     def set_shown(self, shown):
         """The window went behind / was minimized (False) or came back (True): watch reports wait while it is behind."""
@@ -508,7 +530,7 @@ class SourceLooks:
         the worker's store handle closes after what was queued — and nothing it still finds is told (B2: a language
         left never paints over the one open)."""
         self._closing.set()
-        self.on_result = self.on_progress = self.on_ended = _nothing
+        self.on_result = self.on_progress = self.on_ended = self.on_videos = _nothing
         no_subs.drop_round(self.language)
         with self._lock:
             watches, self._watches = list(self._watches.values()), {}
@@ -521,12 +543,14 @@ class SourceLooks:
         self._hato.close()
         self._asks.put(self._let_go)
         self._asks.close()
+        self._videos.put(self._let_go)
+        self._videos.close()
 
     def idle(self, timeout=None):
         """(Tests.) Everything queued has run (a look's track fill too: queued by the look, so waited for after it; and
         hato's run, queued by the fill)."""
         return (self._worker.idle(timeout) and self._tracks.idle(timeout) and self._hato.idle(timeout)
-                and self._asks.idle(timeout))
+                and self._asks.idle(timeout) and self._videos.idle(timeout))
 
     # --- the worker -------------------------------------------------------------------------------------------- #
     def _queue(self, full, roots):
@@ -601,6 +625,9 @@ class SourceLooks:
                     totals["added"] += result.get("added", 0)
                     totals["waiting"] += result.get("waiting", 0)
             self._follow_watches(rows)
+            if roots is None:                         # VIDEO-FOUND: the cadence's look: the other folders' turn too
+                with self._lock:
+                    self._videos_rest = True
             if not self._reset_told:                  # LF-11: a reset a kill left half done, named once a run
                 self._reset_told = True
                 from app import library_store as ls
@@ -664,6 +691,36 @@ class SourceLooks:
             if store is not None:
                 no_subs.look_again(store, self.language)
         return self._asks.put(again) if not self._closing.is_set() else False
+
+    def _ask_videos(self):
+        """VIDEO-FOUND: the video index refreshed on its own worker, one at a time: asks before it starts are one."""
+        with self._lock:
+            if self._closing.is_set():
+                return False
+            if self._videos_asked:
+                return True
+            self._videos_asked = True
+        return self._videos.put(self._index_videos)
+
+    def _index_videos(self):
+        """(The index's worker.) `Index.refresh` with what the looks read; a folder that didn't answer them isn't asked
+        again. A failure is the next look's to make good."""
+        with self._lock:
+            read, self._read_folders = self._read_folders, {}
+            rest, self._videos_rest = self._videos_rest, False
+            self._videos_asked = False
+        try:
+            store = None if self._closing.is_set() else self._store()
+            if store is None:
+                return
+            from app.connect import videos
+            shallow, deep, folders = videos.places(store, settings_manager.load_settings())
+            away = [r["path"] for r in store.sources(counts=False) if self._reachable.get(r["id"]) is False]
+            if videos.Index(self.language).refresh(shallow, deep, sources=folders, seen=read, rest=rest, away=away,
+                                                   step=window_idle.pacer()):
+                self.on_videos()
+        except Exception as e:                        # never the window's fault: the next look asks again
+            print(f"Sources: Connect's video index waits for the next look: {e!r}")
 
     def _ask_tracks(self):
         """Michi-ST: the waiting videos' subtitle tracks filled (`tracks.fill`) on their own worker, one fill at a time."""
@@ -782,14 +839,17 @@ class SourceLooks:
         def halt():                                       # (asked between files: a sign of life too)
             self._alive()
             return self._closing.is_set() or row["id"] in self._stopping or (stop is not None and bool(stop()))
+        read = {}
         try:
             result = sources.scan(store, self.language, row["id"], first=first, full=full, rules=self._rules_now(),
-                                  progress=progress, stop=halt, book=book)
+                                  progress=progress, stop=halt, book=book, folders=read)
         except Exception as e:                        # one folder's fault never stops the others
             print(f"Sources: {path} wasn't looked at: {e!r}")
             return None
         finally:
             self._looked.add(row["id"])
+            with self._lock:
+                self._read_folders.update(read)       # VIDEO-FOUND: the video index's (`_publish` hands them on)
         if book is not None and not result.get("busy") and not result.get("stopped") and result.get("reachable"):
             said = _audiobooks_read(store, book["folder"], book)
             if any(said.values()):                        # an audiobook there now: the book's word is spent
@@ -1204,6 +1264,8 @@ class SourceLooks:
 
     def _publish(self, store, totals):
         """The summary to `on_result`. -> True when it was told."""
+        if self._read_folders or self._videos_rest:   # VIDEO-FOUND: after a look; never for a listing alone
+            self._ask_videos()
         if store is None:
             store = self._store()
             if store is None:

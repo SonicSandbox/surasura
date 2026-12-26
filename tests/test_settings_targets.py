@@ -164,7 +164,9 @@ ADDED = {"new_episode", "youtube_hear_auto",     # YT3: *Hear auto-captions*, fo
          "update_test_versions",                  # BETA-CHANNEL: *🧪 Test versions*, found by its own words (updates)
          # FRICTION-SETTINGS (C9, C13): reworded rows, found by their new words ("card": "…onto the card", "cards are
          # cut at the subtitles' own times")
-         "junban_write_frequency", "connect_trust_timing"}
+         "junban_write_frequency", "connect_trust_timing",
+         # VIDEO-FOUND: *Videos kept elsewhere* shows with Connect off too (▶ reads it), found by its own words
+         "connect_video_folders"}
 # CARD-BUILD: *front* (a switch under the card, no row) lends *Surasura adds* its words — found by those alone
 FRONT_FOUND = {catalog.CARD_ADDS: CS.FRONT_WORDS}
 

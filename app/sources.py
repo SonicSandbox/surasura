@@ -3382,7 +3382,7 @@ class _Look:
         `item_id`: its origin written, the row, its tier and its text untouched) — or None: kept out (S6), another
         item's video, or a file still being written (the next look). A placeholder's key is never read (B3). The other
         rows of the same text (VIDEO-FOUND) take it by a record each of their own: `twins`, taken in with it
-        (`_commit`), each keyed `<the video>#<n>` (`take_in`'s `twin_of`: one row a key in the store)."""
+        (`_commit`), each keyed `<the video>#<n>` (one row a key in the store); its `video_path` names the file."""
         f = {"origin": os.path.abspath(path), "size": st.st_size, "mtime_ns": st.st_mtime_ns, "show": show,
              "item_id": items[0], "video_path": os.path.abspath(path), "video_size": st.st_size, "finished_copy": True}
         if not ls.is_placeholder(st):
@@ -3405,7 +3405,7 @@ class _Look:
             f["episode"] = episode
         self.copies_taken.update(items)
         if len(items) > 1:
-            f["twins"] = [dict(f, item_id=i, twin_of=f["origin"], origin=f"{f['origin']}#{n}")
+            f["twins"] = [dict(f, item_id=i, origin=f"{f['origin']}#{n}")
                           for n, i in enumerate(items[1:], 2)]
         return f
 

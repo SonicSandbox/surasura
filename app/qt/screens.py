@@ -166,6 +166,9 @@ class StateBar(standing_qt.StandingLine):
         self.add_answer("repair", strings.REPAIR, strings.REPAIR_TIP)
         self.repair = qpress.room(self.answers.pop("repair"))       # (shown by `show_repair`, never with the ✕)
         self.repair.setVisible(False)
+        keeps = self.cross.sizePolicy()
+        keeps.setRetainSizeWhenHidden(True)             # (*Repair* stays under the pointer as the ✕ goes and comes)
+        self.cross.setSizePolicy(keeps)
 
     def show_repair(self, on):
         if self.repair.isHidden() == bool(on):

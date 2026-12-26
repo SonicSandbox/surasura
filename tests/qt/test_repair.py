@@ -11,6 +11,8 @@ import pytest
 
 pytest.importorskip("PyQt6")
 
+from PyQt6.QtWidgets import QApplication
+
 from app import library_store as ls
 from app.qt import strings
 from app.services import chores as chores_module
@@ -170,7 +172,10 @@ def test_a_repair_that_did_not_finish_says_why_and_can_be_pressed_again(opened, 
         return {"why": why, "note": None}
     monkeypatch.setattr(chores_module, "repair_library", repair)
     first = _bars(win)[0]
+    at = first.repair.pos()
     first.repair.click()
+    QApplication.processEvents()
+    assert first.repair.pos() == at, "it stays where it was pressed"
     first.repair.click()                                    # a second press, and one from another page: one Repair
     win._repair(_bars(win)[1].repair)
     assert wait_until(lambda: asked, 5)

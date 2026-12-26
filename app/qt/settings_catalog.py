@@ -648,8 +648,8 @@ ROWS = (
     # retired
     _row("connect_every_word", "ahead", "toggle", ("connect_every_word",), adv=True, when=_CONNECT),
     # a7 (DIAGNOSIS 5): the library's own folders are always searched, so a folder here is only an extra —
-    # SETTINGS-PASS: *Videos kept elsewhere* (only card clips and pictures read it, `connect/videos.py`)
-    _row("connect_video_folders", "ahead", "list", ("connect_video_folders",), adv=True, when=_CONNECT),
+    # SETTINGS-PASS: *Videos kept elsewhere* — VIDEO-FOUND: ▶ reads it too, so Connect's switch never hides it
+    _row("connect_video_folders", "ahead", "list", ("connect_video_folders",), adv=True),
     # Kyou-SH2: *Tidy now* (PROVISIONAL) — FRICTION-SETTINGS (UXDEBT-CONNECT 13): only while *Keep up to* sets a limit
     # (0 is none: `tidy.over` never acts then, so the button could only say "nothing to tidy")
     _row("connect_tidy", "ahead", "action", adv=True, when=_all(_CONNECT, _capped)),

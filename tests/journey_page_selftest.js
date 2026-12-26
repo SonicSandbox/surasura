@@ -16,7 +16,7 @@
   const setItem = Storage.prototype.setItem;
   Storage.prototype.setItem = function (k, v) { STORE.push([performance.now(), k]); return setItem.call(this, k, v); };
   try { new PerformanceObserver((l) => { for (const e of l.getEntries()) LONG.push([e.startTime, e.duration]); }).observe({ type: "longtask", buffered: true }); } catch (e) {}
-  const ROUTES = ["words/mark", "words/undo", "episode/prestudied", "episode/undo", "line/flag", "settings/set", "swap/queue", "card/make", "line/choose", "clip/cut", "word/audio", "episode/seen", "find/words", "find/lines", "line/sound"];
+  const ROUTES = ["words/mark", "words/undo", "episode/prestudied", "episode/undo", "line/flag", "settings/set", "swap/queue", "card/make", "line/choose", "clip/cut", "line/video", "word/audio", "episode/seen", "find/words", "find/lines", "line/sound"];
   const PREBY = {};
   let undoN = 0;
   window.__J_FAKE_DOOR = async (route, body) => {
@@ -50,6 +50,7 @@
       case "card/make": return { ok: true, asked: true };
       case "line/choose": return { ok: true, chosen: true, moved: false, after: false };
       case "clip/cut": return body.ahead ? { ok: true, ahead: body.line_ids.length } : { ok: true, url: "/clip/" + "0123456789abcdef".repeat(2) + ".mp3" };
+      case "line/video": return { ok: true, found: null };   // (nothing found: a check answers its own)
       default: return { ok: false, kind: "not_yet" };
     }
   };
@@ -853,10 +854,10 @@
       if (!OFFLINE && wi >= 0 && other >= 0) {
         await goWord(E, wi);
         const id = J.curWordId(), ln = J.wordNow(id)[9][0], src = J.srcOf(id, ln[1]), was = src.slice(), at = ln[2], til = ln[3];
-        src[1] = "youtube"; src[3] = ""; src[5] = src[5] == null ? 77 : src[5]; ln[2] = ln[3] = null;   // as a render writes one
+        src[1] = "youtube"; src[3] = ""; src[4] = "https://youtu.be/dQw4w9WgXcQ"; src[6] = 1; src[5] = src[5] == null ? 77 : src[5]; ln[2] = ln[3] = null;   // as a render writes one
         const btn = () => $('#stage [data-play="0"]');
         await goWord(E, other); await goWord(E, wi);
-        ok("a YouTube line has ▶ though the render gave it no file and no time", !!btn() && !btn().classList.contains("none"));
+        ok("a YouTube line has ▶ though the render gave it no file and no time, never ▷", !!btn() && !btn().classList.contains("none") && !btn().classList.contains("lost"));
         const FOUND = { ok: true, found: ["file:///C:/s/ja-dQw4w9WgXcQ.m4a", 12.25, 15.5] };
         let answers = [{ ok: true, wait: true }, FOUND], open, gate = new Promise((r) => (open = r));
         window.__J_DOOR_HOOK = async (route) => (route === "line/sound" ? (await gate, answers.length > 1 ? answers.shift() : answers[0]) : null);
@@ -883,11 +884,78 @@
         ok("a sound that can't be had: why, in plain words; its button rests", $("#toast").textContent.includes("This video is gone from YouTube.") && !btn().classList.contains("wait") && PLAYS.length === p0 + 1, $("#toast").textContent);
         // the learner turned it off (hello lists no such route): no ▶ there
         J.D.routes = J.D.routes.filter((x) => x !== "line/sound"); J.drawWord(); await settle();
-        ok("not allowed (the risk tick, the switch): no ▶ on a YouTube line", btn().classList.contains("none"));
+        ok("not allowed (the risk tick, the switch): no ▶ on a YouTube line, and no ▷", btn().classList.contains("none") && !btn().classList.contains("lost"));
         J.D.routes.push("line/sound");
         delete window.__J_DOOR_HOOK;
         src.splice(0, src.length, ...was); ln[2] = at; ln[3] = til; J.drawWord(); await settle();
       }
+      pl.play = play0; pl.removeAttribute("src");
+    }
+
+    /* ---- VIDEO-FOUND: ▷, a line whose video isn't found: said in the ▶'s place, one press shows where, and it turns ▶ here ---- */
+    if (group("lost")) {
+      const pl = document.getElementById("player"), PLAYS = [], play0 = pl.play;
+      pl.play = function () { PLAYS.push([this.src, this.currentTime]); return Promise.resolve(); };
+      const dirs0 = H.dirs.slice(), LV = (n) => CALLS.slice(n).filter(([, rt]) => rt === "line/video").map((c) => c[2]);
+      const lose = async (i, wi) => {                  // the episode's first line as the render writes one with no video
+        await goWord(i, wi);
+        const id = J.curWordId(), w = J.wordNow(id), k = J.shownLines(id, w).ks[0], src = J.srcOf(id, w[9][k][1]);
+        src[3] = ""; src[6] = 1; if (src[5] == null) src[5] = 9000 + i;
+        for (const c of J.CHUNKS.values()) for (const x of c.w) for (const ln of x[9] || []) if (c.src[ln[1]] === src) ln[2] = ln[3] = null;
+        J.drawWord(); await settle();
+        return { id, w, k, src, btn: () => $(`#stage [data-play="${k}"]`) };
+      };
+      const x = await lose(E, 0);
+      ok("▷ stands where the ▶ would, and its hover says why and what a click does", x.btn().classList.contains("lost") && /^Can't find this line's video\nClick: show Surasura its folder/.test(x.btn().dataset.tip) && getComputedStyle(x.btn()).visibility === "visible", x.btn().outerHTML.slice(0, 160));
+      ok("…a line whose video is found keeps its ▶, and one nothing plays has no mark", !$$("#stage .pl:not(.lost)").some((el) => el.dataset.play === String(x.k)) && $$("#stage .pl.lost").every((el) => { const ln = x.w[9][el.dataset.play]; return J.srcOf(x.id, ln[1])[6] === 1; }));
+      if (OFFLINE) {
+        x.btn().click(); await settle(6);
+        ok("Surasura closed: the press says to open the journey from Surasura", /open the journey from Surasura to show it/.test($("#toast").textContent) && !LV(0).length, $("#toast").textContent);
+      } else {
+        const kept = J.lineId(x.w[9][x.k], x.src); J.FLAGGED.add(kept); J.drawPart("lines");
+        let answer = { ok: true, found: null, asked: true };
+        window.__J_DOOR_HOOK = async (route, body) => (route === "line/video" ? answer : null);
+        let n0 = CALLS.length;
+        const r = await press(() => x.btn().click());
+        budget(ok, "▷ a line whose video isn't found", r, ["lines", "toast"], { lines: 2 });
+        const sent = LV(n0)[0];
+        ok("a press asks for that episode's lines, as the learner's press", sent && sent.ask === true && !sent.ahead && sent.item === J.lineItem(x.src) && sent.lines.includes(x.w[9][x.k][0]), JSON.stringify(sent).slice(0, 200));
+        await settle(6);
+        ok("…and says Surasura is asking", /asking for its folder/.test($("#toast").textContent), $("#toast").textContent);
+        n0 = CALLS.length;
+        answer = { ok: true, found: ["第18話.mkv", "file:///S:/%E3%82%A2%E3%83%8B%E3%83%A1", null] };
+        window.__J_DOOR_HOOK = async (route, body) => (route === "line/video" ? Object.assign({}, answer, { found: [answer.found[0], answer.found[1], body.lines.map((_, i) => [12.5 + i, 14 + i])] }) : null);
+        for (let t = 0; t < 40 && J.srcOf(x.id, x.w[9][x.k][1])[6]; t++) await new Promise((r2) => setTimeout(r2, 100));
+        ok("resting on the word it is looked for again quietly (never stopping a clip being cut)", LV(n0).length >= 1 && LV(n0).every((b) => b.ahead === true && !b.ask), JSON.stringify(LV(n0)).slice(0, 200));
+        ok("found: ▶ on every one of its lines, no Generate, its times and its folder kept", x.btn() && !x.btn().classList.contains("lost") && !x.btn().classList.contains("none") && x.src[3] === `${H.dirs.length - 1}/第18話.mkv` && H.dirs[H.dirs.length - 1] === "file:///S:/%E3%82%A2%E3%83%8B%E3%83%A1" && x.w[9][x.k][2] >= 12.5, JSON.stringify([x.src, x.w[9][x.k].slice(1)]));
+        const n1 = CALLS.length; x.btn().click(); await settle(6);
+        ok("…and it plays, by its new line id", PLAYS.length === 1 && CALLS.slice(n1).some(([, rt, b]) => rt === "clip/cut" && b.line_id === `${J.lineItem(x.src)}:${Math.round(x.w[9][x.k][2] * 1000)}`), PLAYS.length);
+        ok("…a flag put on it before stays lit", $(`#stage [data-flag="${x.k}"]`).classList.contains("lit"));
+        J.FLAGGED.delete(kept);
+        const y = await lose(E, 0);                      // found at the press itself: it plays with one press
+        window.__J_DOOR_HOOK = async (route, body) => (route === "line/video" ? { ok: true, found: ["第18話.mp4", H.dirs[H.dirs.length - 1], body.lines.map(() => [3, 5])] } : null);
+        const p0 = PLAYS.length; y.btn().click(); await settle(8);
+        ok("found at the press: the line plays with that one press, the folder never listed twice", PLAYS.length === p0 + 1 && /18%E8%A9%B1\.mp4$/.test(PLAYS[p0][0]) && H.dirs.length === dirs0.length + 1, JSON.stringify(PLAYS));
+        const v = await lose(E, 0), p1 = PLAYS.length;   // its video there, this line in none of its times
+        window.__J_DOOR_HOOK = async (route, body) => (route === "line/video" ? { ok: true, found: ["第18話.mp4", H.dirs[H.dirs.length - 1], body.lines.map(() => [null, null])] } : null);
+        v.btn().click(); await settle(8);
+        ok("found, but the line has no time in it: said, never the film from its start", PLAYS.length === p1 && /not where this line is/.test($("#toast").textContent) && v.btn().classList.contains("none"), $("#toast").textContent);
+        const u = await lose(E, 0), n3 = CALLS.length;   // the same episode's lines in another chunk: as unfound as before
+        for (let t = 0; t < 40 && !LV(n3).length; t++) await new Promise((r2) => setTimeout(r2, 100));
+        ok("an episode found once is looked for again where its other lines still lack it", LV(n3).length === 1 && u.src[6] === 0, LV(n3).length);
+        const z = await lose(E, 0);
+        window.__J_DOOR_HOOK = async (route) => (route === "line/video" ? { ok: true, found: null, why: "Its video: its folder can't be reached just now." } : null);
+        z.btn().click(); await settle(6);
+        ok("its folder away: said, nothing asked", /can't be reached just now/.test($("#toast").textContent) && z.btn().classList.contains("lost"), $("#toast").textContent);
+        window.__J_DOOR_HOOK = null;
+        H.dirs.splice(0); document.body.classList.add("novid"); J.drawWord();
+        const n2 = CALLS.length;
+        ok("a journey with no video at all: no ▷ until the pointer is on the line", getComputedStyle(z.btn()).visibility === "hidden", getComputedStyle(z.btn()).visibility);
+        await new Promise((r2) => setTimeout(r2, 1500));
+        ok("…and nothing is asked of Surasura by itself", !LV(n2).length, LV(n2).length);
+        document.body.classList.remove("novid");
+      }
+      H.dirs.splice(0, H.dirs.length, ...dirs0);
       pl.play = play0; pl.removeAttribute("src");
     }
 

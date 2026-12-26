@@ -816,7 +816,7 @@ def test_junban_rows_follow_its_switch_but_put_anki_back_stays_and_backfill_leav
 
 def test_connects_rows_show_only_with_its_switch_on():
     connect_rows = {"connect_every_word", "mine_line", "connect_send_grammar", "connect_open_anki",
-                    "connect_backlog_cap", "connect_video_folders", "connect_trust_timing", "junban_order_all"}
+                    "connect_backlog_cap", "connect_trust_timing", "junban_order_all"}
     assert not connect_rows & _shown({}, "ja")
     assert connect_rows <= _shown({"connect_enabled": True}, "ja")
     # the switch itself and (Kotoba-WS2) *Count as known in Anki* show either way — the latter on the Anki road
@@ -1228,13 +1228,15 @@ def test_cards_for_every_new_word_is_one_switch_under_more_options_and_the_study
 
 def test_videos_kept_elsewhere_is_an_extra_under_more_options_that_says_what_it_is_for():
     """DIAGNOSIS 5: *Where videos are looked for* asked for folders the library's own already are; it is an extra now,
-    for videos kept elsewhere — under Anki & mining's *More options*, with Connect on. SETTINGS-PASS: *More video
-    folders* read as the journey's search; named for what it holds, its ? says only card clips and pictures read it."""
+    for videos kept elsewhere — under Anki & mining's *More options*. SETTINGS-PASS: *More video folders* read as the
+    journey's search; named for what it holds. VIDEO-FOUND: ▶ on a line reads it too, so its ? says so and it shows
+    with Connect off (the journey's ▷ puts a folder here: it must be there to take out)."""
     row = catalog.ROW["connect_video_folders"]
     assert (row.section, row.adv, row.kind, row.label) == ("ahead", True, "list", "Videos kept elsewhere")
-    assert "sound and pictures" in row.help and "searched already" in row.help
+    assert "sound and pictures" in row.help and "searched already" in row.help and "▶" in row.help
+    assert "only for" not in row.help.lower()
     assert len(row.tip.split()) <= 12
-    assert "connect_video_folders" in _shown(CONNECT_ON, "ja") and "connect_video_folders" not in _shown({}, "ja")
+    assert "connect_video_folders" in _shown(CONNECT_ON, "ja") and "connect_video_folders" in _shown({}, "ja")
 
 
 @pytest.mark.parametrize("query, row_id", [("where videos", "connect_video_folders"),

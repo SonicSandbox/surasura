@@ -192,7 +192,8 @@ class Index:
                     mtime = None
                     if drive not in gone:
                         gone[drive] = _drive_gone(where)
-            again = bool(left) and mtime is not None    # the re-list, under its cap: listed whatever its time says
+            fed = skip and left is None and read is not None and read[1] is not None    # the look's own listing: taken
+            again = fed or bool(left) and mtime is not None     # (the re-list, under its cap: whatever its time says)
             if had and (mtime is None or (had.get("mtime_ns") == mtime and bool(had.get("skip")) == skip)) \
                     and not again:
                 entry = dict(had)           # unchanged, or offline now: kept as listed (never listed again for it)
@@ -200,8 +201,8 @@ class Index:
                 continue                    # never listed and not there: looked at again next run
             else:
                 try:
-                    if skip and read is not None and read[1] is not None and left is None:
-                        got = (read[1], sorted(read[2]), 0)     # the look's own listing, by the same skip rule
+                    if fed:
+                        got = (read[1], sorted(read[2]), 0)     # (listed by the same skip rule)
                     else:
                         got = _list(where, left, skip=True) if skip else _list(where, left)
                 except _Full:

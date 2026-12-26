@@ -13,6 +13,7 @@ tests/Test Resources, made-up show names, a few bytes for each video (never open
 """
 import json
 import os
+import time
 
 import pytest
 
@@ -97,6 +98,34 @@ def test_a_video_put_in_a_folder_read_already_reaches_play_at_the_folders_next_l
             looks.close()
 
 
+def test_a_folder_still_being_copied_into_is_taken_again_at_its_next_look():
+    """The look lists a folder a video is still arriving in; the copy ends without moving the folder's time, so the
+    index would keep the half file's size for good."""
+    store, data_dir = _empty("ja")
+    show = _SHOWS["ja"][0]
+    src = _drive("share")
+    _write(os.path.join(src, show, f"{show} - 01.ja.srt"), _text("ja", 1))
+    video = _video(os.path.join(src, show, f"{show} - 01.mkv"), body=b"half")
+    folder = os.path.dirname(video)
+    size = lambda: videos.Index("ja").data["dirs"][os.path.normcase(folder)]["videos"][  # noqa: E731
+        os.path.basename(video).lower()][1]
+    with store:
+        store.add_source(src)
+        looks = _looks("ja", store, data_dir)
+        try:
+            os.utime(folder)                                                    # changed just now
+            looks.asked(refreshed=True)
+            assert looks.idle(30) and size() == 4
+            held = os.stat(folder)
+            with open(video, "ab") as f:
+                f.write(b" and the rest of it")
+            os.utime(folder, ns=(held.st_atime_ns, held.st_mtime_ns))           # its time as it was
+            looks.asked(focused=True, now=looks._clock() + sources.HOURLY_S)
+            assert looks.idle(30) and size() == os.path.getsize(video)
+        finally:
+            looks.close()
+
+
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_a_folder_the_look_read_is_never_walked_a_second_time_for_the_index(language, monkeypatch):
     """A share is listed and stat'ed once a look: the index takes the look's own listing (its `Subs` folder's too)."""
@@ -144,6 +173,8 @@ def test_the_index_the_look_fed_is_the_one_its_own_walk_makes(tmp_path):
         _video(os.path.join(src, show, f"{show} - 0{n}.mkv"), body=b"fake matroska %d" % n)
     _video(os.path.join(src, "film.mkv"))
     os.makedirs(os.path.join(src, "$RECYCLE.BIN"))
+    for folder, _subs, _names in os.walk(src):                  # settled: one changed just now is taken again
+        os.utime(folder, (time.time() - 60,) * 2)
     with store:
         store.add_source(src)
         looks = _looks(language, store, data_dir)

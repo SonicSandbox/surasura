@@ -105,6 +105,28 @@ def test_one_picker_at_a_time_and_none_for_another_languages_library(act, monkey
     assert len(said["folders"]) == 1
 
 
+def test_a_step_that_breaks_never_ends_the_presses(act, monkeypatch, tmp_path):
+    _seed, win, _writer = act()
+    said = _wired(win, monkeypatch, str(tmp_path), found="x.mkv")
+    asked = _asked(win)
+    monkeypatch.setattr(play, "to_open", lambda *a, **k: (_ for _ in ()).throw(OSError("the share went away")))
+    win.mine.show_video(asked)
+    assert wait_until(lambda: "the share went away" in win.bar_line.full(), 10)      # its words, never a traceback
+    assert "Traceback" not in win.bar_line.full()
+    win.mine.show_video(asked)
+    assert wait_until(lambda: len(said["folders"]) == 2, 10)
+
+
+def test_no_second_folder_is_asked_for_while_the_video_itself_is(act, monkeypatch, tmp_path):
+    _seed, win, writer = act()
+    said = _wired(win, monkeypatch, str(tmp_path), found=None, video=str(tmp_path / "7.mkv"))
+    asked, first = _asked(win), win.mine.pick_file
+    win.mine.pick_file = lambda *a: (win.mine.show_video(asked), first(*a))[1]
+    win.mine.show_video(asked)
+    assert wait_until(lambda: writer.calls, 10) and len(said["folders"]) == 1
+    assert win.mine._showing is False
+
+
 def test_a_folder_still_being_read_is_said_never_a_second_picker(act, monkeypatch, tmp_path):
     _seed, win, _writer = act()
     said = _wired(win, monkeypatch, str(tmp_path), found=None)

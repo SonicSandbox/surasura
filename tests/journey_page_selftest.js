@@ -897,6 +897,13 @@
         window.__J_DOOR_HOOK = async (route, body) => (route === "line/video" ? { ok: true, found: ["第18話.mp4", H.dirs[H.dirs.length - 1], body.lines.map(() => [3, 5])] } : null);
         const p0 = PLAYS.length; y.btn().click(); await settle(8);
         ok("found at the press: the line plays with that one press, the folder never listed twice", PLAYS.length === p0 + 1 && /18%E8%A9%B1\.mp4$/.test(PLAYS[p0][0]) && H.dirs.length === dirs0.length + 1, JSON.stringify(PLAYS));
+        const v = await lose(E, 0), p1 = PLAYS.length;   // its video there, this line in none of its times
+        window.__J_DOOR_HOOK = async (route, body) => (route === "line/video" ? { ok: true, found: ["第18話.mp4", H.dirs[H.dirs.length - 1], body.lines.map(() => [null, null])] } : null);
+        v.btn().click(); await settle(8);
+        ok("found, but the line has no time in it: said, never the film from its start", PLAYS.length === p1 && /not where this line is/.test($("#toast").textContent) && v.btn().classList.contains("none"), $("#toast").textContent);
+        const u = await lose(E, 0), n3 = CALLS.length;   // the same episode's lines in another chunk: as unfound as before
+        for (let t = 0; t < 40 && !LV(n3).length; t++) await new Promise((r2) => setTimeout(r2, 100));
+        ok("an episode found once is looked for again where its other lines still lack it", LV(n3).length === 1 && u.src[6] === 0, LV(n3).length);
         const z = await lose(E, 0);
         window.__J_DOOR_HOOK = async (route) => (route === "line/video" ? { ok: true, found: null, why: "Its video: its folder can't be reached just now." } : null);
         z.btn().click(); await settle(6);

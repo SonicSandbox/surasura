@@ -85,6 +85,7 @@ from app.unicode_ranges import HAN, KANA_LETTERS
 log = logging.getLogger("surasura-cli")
 
 SETTLE_S = 5                    # a file (or the video beside it) modified this recently may still be being written
+UNSETTLED = -1                  # a folder's time for the video index while it is still changing: never the same again
 PROGRESS_S = 0.2                # `progress` at most this often
 BATCH = 25                      # files per `take_in`, per show: a take-in holds the write lock ~50 ms at most
 LATE_BATCH = 200                # known subtitles' late videos recorded per write (`_late`: a row's UPDATE, ~0.1 ms)
@@ -1546,7 +1547,7 @@ class _Look:
             self.listed_now.add(fkey)
             texts, epubs, vids, subs, ghosts, unread = listed
             if not unread:
-                self._read_in(folder, mtime, vids, subs)
+                self._read_in(folder, UNSETTLED if self._recent(st) else mtime, vids, subs)
             discs = any(audiobooks.disc_number(os.path.basename(s)) is not None for s in subs)
             if any(audiobooks.is_transcript(t[0]) for t in texts):     # a6: an audiobook's transcript, never its own
                 texts = self._transcripts_here(folder, texts, audio, discs)
@@ -2326,7 +2327,8 @@ class _Look:
 
     def _read_in(self, folder, mtime, vids=None, subs=None):
         """VIDEO-FOUND: this look read `folder` — its time, and its videos and subfolders when it was listed (`_listing`'s,
-        as they are) — noted for the video index (`folders`, by the index's own key), which then asks no disk for it."""
+        as they are) — noted for the video index (`folders`, by the index's own key), which then asks no disk for it. One
+        changed a moment ago has no time yet (`UNSETTLED`): a file may still be arriving, so it is taken again."""
         if self.folders is not None:
             self.folders[os.path.normcase(os.path.abspath(folder))] = \
                 (mtime, None, None) if vids is None else \
@@ -2366,7 +2368,7 @@ class _Look:
                 continue
             t, e, v, children, ghosts, unread = listing
             if not unread:
-                self._read_in(path, st.st_mtime_ns, v, children)
+                self._read_in(path, UNSETTLED if self._recent(st) else st.st_mtime_ns, v, children)
             listed_with.append(path)
             self.listed_now.add(ls.path_key(path))
             seen[ls.path_key(path)] = {"path": path, "mtime_ns": None if self._recent(st) or unread else

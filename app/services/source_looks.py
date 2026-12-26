@@ -706,13 +706,14 @@ class SourceLooks:
         """(The index's worker.) `Index.refresh` with what the looks read; a folder that didn't answer them isn't asked
         again. A failure is the next look's to make good."""
         with self._lock:
-            read, self._read_folders = self._read_folders, {}
-            rest, self._videos_rest = self._videos_rest, False
             self._videos_asked = False
         try:
             store = None if self._closing.is_set() else self._store()
             if store is None:
-                return
+                return                                # (what the looks read is kept for the next ask)
+            with self._lock:
+                read, self._read_folders = self._read_folders, {}
+                rest, self._videos_rest = self._videos_rest, False
             from app.connect import videos
             shallow, deep, folders = videos.places(store, settings_manager.load_settings())
             away = [r["path"] for r in store.sources(counts=False) if self._reachable.get(r["id"]) is False]

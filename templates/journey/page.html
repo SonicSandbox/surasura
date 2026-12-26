@@ -2276,13 +2276,14 @@ async function findVideo(id, src, ask) {
     a = await doorCall("line/video", Object.assign({ item: lineItem(src), lines: part.map((ln) => ln[0]) }, ask ? { ask: true } : { ahead: true }), CLIP_MS);
     if (!a || !a.ok || !a.found) { if (!got) return a; break; }
     got = a;
-    part.forEach((ln, j) => { if (!KEPT_ID.has(ln)) KEPT_ID.set(ln, lineId(ln, src)); [ln[2], ln[3]] = a.found[2][j]; });
+    part.forEach((ln, j) => { if (!KEPT_ID.has(ln)) KEPT_ID.set(ln, lineId(ln, src)); [ln[2] = null, ln[3] = null] = a.found[2][j] || []; });
   }
   if (!got) return a;
   const [name, dir] = got.found;
   let at = HEAD.dirs.indexOf(dir);
   if (at < 0) { at = HEAD.dirs.push(dir) - 1; document.body.classList.remove("novid"); }
   src[3] = at + "/" + name; src[6] = 0;
+  LOOKED.delete(lineItem(src)); SHOWN_VIDEO.delete(lineItem(src));   // (its lines in another chunk are looked for when he rests there)
   drawPart("lines");
   return got;
 }
@@ -2292,7 +2293,11 @@ async function showVideo(id, k, src) {
   if (b) b.classList.add("wait");
   const a = await findVideo(id, src, true);
   if (b) b.classList.remove("wait");
-  if (a && a.found) { if (curWordId() === id) playLine(k); return; }
+  if (a && a.found) {
+    if (curWordId() !== id) return;
+    if (wordNow(id)[9][k][2] != null) playLine(k); else toast("Found its video, but not where this line is in it.");
+    return;
+  }
   if (a && a.asked) { SHOWN_VIDEO.set(lineItem(src), SHOWN_LOOKS); LOOKED.delete(lineItem(src)); lostSoon(); }
   toast(a && a.asked ? "Surasura is asking for its folder." : a && (a.why || a.error) || "Surasura couldn't look for that video.");
 }

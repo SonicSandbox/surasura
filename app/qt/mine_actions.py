@@ -692,6 +692,15 @@ class MineActions(QObject):
         self._showing = True
         failed = self._show_failed
 
+        def guarded(step):                           # (a step that breaks lets the next press ask again)
+            def run(got):
+                try:
+                    step(got)
+                except Exception:
+                    self._showing = False
+                    raise
+            return run
+
         def pick(start):
             if not self._still(lang):
                 return
@@ -702,12 +711,11 @@ class MineActions(QObject):
             self.win.say(strings.SHOW_VIDEO_LOOKING.format(label=label))
             self._keep_videos_in(lang, os.path.normpath(folder))
             qpress.run(None, ("show-video", "look"), lambda: (_video_patterns(), self._look_there(asked)),
-                       then=lambda got: found(folder, *got), failed=failed, win=self.win)
+                       then=guarded(lambda got: found(folder, *got)), failed=failed, win=self.win)
 
         def found(folder, patterns, path):
             if not self._still(lang):
                 return
-            self._showing = False
             if path is None:
                 self.win.say(strings.SHOW_VIDEO_BUSY)
             elif path:
@@ -718,8 +726,9 @@ class MineActions(QObject):
                 if video and self._still(lang) and moves is not None and moves.refused() is None:
                     moves._give(drag.Ticket(strings.LINKING_ONE.format(label=label), (), (asked["id"],)),
                                 lambda t: moves.writer.link_video(asked["id"], video, label=t))
+            self._showing = False
         qpress.run(None, ("show-video", "start"), lambda: own_folder.read(opener, data, (asked["id"],), (asked["rel"],)),
-                   then=pick, failed=failed, win=self.win)
+                   then=guarded(pick), failed=failed, win=self.win)
 
     def _still(self, lang):
         """The window is there and on `lang` yet; else the ask is let go."""
@@ -730,7 +739,7 @@ class MineActions(QObject):
 
     def _show_failed(self, info):
         self._showing = False
-        self.win.say(str(info[1]))
+        self.win.say(str(info[0]))
 
     def _keep_videos_in(self, lang, folder):
         """`folder` added to `lang`'s *Videos kept elsewhere* (none when it is one already), Connect told as Settings'
@@ -755,7 +764,7 @@ class MineActions(QObject):
         from app.services import play
         self.win.services.settings.flush(SHOW_WAIT_S)
         looks, read = self.win.looks, threading.Event()
-        if looks is None or not looks.look_for_videos() or not looks.when_videos_looked(read.set) or \
+        if looks is not None and looks.look_for_videos() and looks.when_videos_looked(read.set) and \
                 not read.wait(SHOW_WAIT_S):
             return None
         return play.to_open(asked["language"], asked["id"], asked["rel"], asked["media"])[0] or ""

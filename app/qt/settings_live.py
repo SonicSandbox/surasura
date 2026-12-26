@@ -2252,6 +2252,14 @@ class Live(QObject):
                            failed=lambda _info: done(None))
     # --- end W3.2 L3
 
+    def remove_line_sounds(self):
+        """*What's taking space?*, the YouTube lines' sound: every kept one gone, on a worker (LINE-SOUND)."""
+        from app import line_sounds
+        return self._press("youtube_line_sound", "remove", line_sounds.remove_all, key="line_sounds:remove",
+                           then=lambda gone: self.say(strings.SOUNDS_LEFT if gone[1] else strings.SOUNDS_REMOVED,
+                                                      "youtube_line_sound"),
+                           failed=lambda _info: self.say(strings.SOUNDS_LEFT, "youtube_line_sound"))
+
     # --- Export ---------------------------------------------------------------------------------------------------- #
     def export(self, row_id):
         """An Export row's click: what its export needs asked for in turn, then the export on a worker."""

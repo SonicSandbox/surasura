@@ -358,7 +358,7 @@ def run(language, settings, should_stop, on_placed, on_line=lambda _l: None, on_
         total = max(total, done + len(videos))
         on_progress(HEARING.format(n=done + 1, total=total, title=entry["title"]))
         try:
-            said = _hear_one(language, miner, entry, should_stop, on_placed, on_line, found.get("model"))
+            said = _hear_one(language, miner, entry, should_stop, on_placed, on_line, found.get("model"), settings())
         except Exception as e:                      # (one video's failure lets it in: never holds the queue's head)
             print(f"YouTube: hearing {entry['id']} failed: {e!r}")
             said = _let_in(language, entry, KEPT_FAILED, on_placed, on_line)
@@ -381,7 +381,7 @@ def _free(path):
         return ROOM                                 # (can't tell: the download itself says when the disk is full)
 
 
-def _hear_one(language, miner, entry, should_stop, on_placed, on_line, model=None):
+def _hear_one(language, miner, entry, should_stop, on_placed, on_line, model=None, settings=None):
     """One video: sound -> heard -> guard -> placed -> kept -> handed over -> tidied. -> "heard", "kept" (let in with its
     captions), STOPPED or LET_IN (every waiting video let in)."""
     here = os.path.join(folder(language), entry["id"])
@@ -416,6 +416,7 @@ def _hear_one(language, miner, entry, should_stop, on_placed, on_line, model=Non
             return _let_in(language, entry, KEPT_GUARD, on_placed, on_line)
         payload = _payload(side)
         payload["cues"] = shown
+        payload.pop("times", None)                      # (the captions' lines' own: these are other lines)
         payload["heard"] = {"cues": [[int(round(s * 1000)), int(round(e * 1000)), t] for s, e, t in cues],
                             "model": model, "anki_miner": _version(), "made": time.strftime("%Y-%m-%d")}
         target = entry["target"]
@@ -426,6 +427,9 @@ def _hear_one(language, miner, entry, should_stop, on_placed, on_line, model=Non
             except OSError as e:                        # (not kept: the heard words are what counts)
                 print(f"YouTube: {os.path.basename(kept)}'s machine captions not kept: {e!r}")
         on_placed(target)
+        if settings is not None:                        # (LINE-SOUND: its sound is here: kept for ▶, never fetched twice)
+            from modules.youtube_downloader import line_sound
+            line_sound.keep_heard(settings, language, entry["id"], sound)
         _drop(language, entry["id"])
         on_line(HEARD_OK.format(name=os.path.basename(target)))
         return "heard"

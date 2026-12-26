@@ -763,6 +763,20 @@ def test_hearing_a_machine_captioned_video_is_one_switch_in_youtubes_tools_panel
     assert label and help_ and "risk" in tip and "model" in tip
 
 
+@WITH_MODULES
+def test_playing_a_youtube_line_is_one_switch_beside_the_hearing_on_by_default():
+    """LINE-SOUND: Tools › YouTube, either language, on (the risk tick is the yes); what it downloads, its 5 GB and the
+    tick it needs are behind its ?."""
+    from app.qt import settings_tools
+    row = catalog.ROW["youtube_line_sound"]
+    assert (row.section, row.kind, row.keys, row.adv) == ("tools", "toggle", ("youtube_line_sound",), False)
+    assert settings_tools.TOOL_OF["youtube_line_sound"] == "youtube" and catalog.defaults()["youtube_line_sound"] is True
+    for language in ("ja", "zh"):
+        assert "youtube_line_sound" in _shown({}, language), language
+    label, help_, tip, _words = S.ROWS["youtube_line_sound"]
+    assert label and help_ and "risk tick" in tip and "5 GB" in tip and "Downloads" in tip
+
+
 def test_the_youtube_preview_is_retired_no_row_door_words_or_default_left():
     """PREVIEW-RETIRE (3.0.28): the YouTube preview went whole — its switch's row, its *Preview a video…* door,
     their words, its place in Tools › YouTube and its default (a default would put the key back into every

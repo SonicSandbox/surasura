@@ -450,6 +450,25 @@ class Timeline:
         """(start, end) in milliseconds of the lines `sentence` is said in — its first line's start, its last line's
         end — or None (no timed lines, or the sentence isn't in the text). A sentence said more than once is its first
         time (as the pick takes the earliest of equal lines)."""
+        found = self._found(sentence)
+        first = None if found is None else self._cue(found[0])
+        if first is None:
+            return None
+        start, _end = self._times[first]
+        return start, max(self._times[self._cue(found[1])][1], start)
+
+    def ends(self, sentence):
+        """LINE-SOUND: where `sentence` starts and ends in the lines `line` finds it in -> ((the line's place in
+        `starts`, the letters of it before the sentence), (the same of its last letter)), the text squeezed; None as
+        `line`."""
+        found = self._found(sentence)
+        if found is None or self._cue(found[0]) is None:
+            return None
+        first, last = (self._cue(at) for at in found)
+        return (first, found[0] - self._lines[first]), (last, found[1] - self._lines[last])
+
+    def _found(self, sentence):
+        """Where `sentence` stands in the squeezed text -> (its first letter's place, its last one's), or None."""
         needle = _squeezed(sentence or "")
         if not needle or not self._squeezed:
             return None
@@ -465,11 +484,7 @@ class Timeline:
                                                               or self._starts_sentence(at + len(needle)))):
             at = self._squeezed.find(needle, at + 1)
         found = found if at < 0 else at
-        first = self._cue(found)
-        if first is None:
-            return None
-        start, _end = self._times[first]
-        return start, max(self._times[self._cue(found + len(needle) - 1)][1], start)
+        return found, found + len(needle) - 1
 
 
 def _transcript(path, language):

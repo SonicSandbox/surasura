@@ -32,6 +32,7 @@ ROUTES = ("hello", "state", "words/mark", "words/undo", "episode/prestudied", "e
           "settings/set", "swap/queue", "card/make", "clip/cut", "word/audio", "episode/seen",     # + PRESTUDY-NEW
           "find/words", "find/lines",                                                              # + J-FIND
           "episode/cards",                                                                         # + PRESTUDY-SHOW
+          "line/sound",                                                                            # + LINE-SOUND
           "study/cards")                                                                           # + UKAI-SCORE §8.4
 
 # the one learning-side item the page may keep in the browser: its waiting queue (SPEC §3.2, §3.5), one per library

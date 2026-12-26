@@ -52,6 +52,9 @@ HATO_AT = 20.0
 # YTDLP-AUTO (3.0.29): the YouTube downloader's yt-dlp updated once a week (`modules.youtube_downloader.auto_update`,
 # imported only then: no module, nothing), after hato's look; its thread waits its turn itself, as hato's does
 YTDLP_AT = 25.0
+# LINE-SOUND: the sounds of NOW's YouTube titles, for the journey's ▶ (`modules.youtube_downloader.line_sound`): once the
+# start's own work is done; its thread waits its turn itself
+SOUNDS_AT = 45.0
 INDEX_LABEL = "Indexing"
 MAINTAIN_LABEL = "Tidying your library"
 # Why each started by itself (the help cards' *Why?*, §5.1): the job's `cause`
@@ -188,6 +191,7 @@ class Chores:
         self.warmed = threading.Event()
         self._hato_thread = None
         self._ytdlp_thread = None
+        self._sounds_on = False
         self._proc = None
         self._index_yield = None        # the file that asks the running indexer to end soon (`_yield_index`)
         self._index_cut = False         # a Generate asked it: its end asks the indexer again
@@ -235,7 +239,8 @@ class Chores:
     def started(self):
         """The window opened: the install note, surasura.json, Koe as the settings say, and — unless timers are off —
         the indexer and the store's helper 1.5 s on, Connect's notice 2.5 s on, the Rarity tables' warm-up 3 s on,
-        hato's daily update 20 s on (Hato-UP), yt-dlp's weekly update 25 s on (YTDLP-AUTO)."""
+        hato's daily update 20 s on (Hato-UP), yt-dlp's weekly update 25 s on (YTDLP-AUTO), the YouTube lines' sounds 45 s
+        on (LINE-SOUND)."""
         self.worker.put(self._install_note)
         self.worker.put(self._tools_entry)
         self.worker.put(self._koe)
@@ -248,6 +253,7 @@ class Chores:
         self._later(HATO_AT, self._hato_update)
         self._later(GRAMMAR_AT, lambda: self.worker.put(self._grammar_check))
         self._later(YTDLP_AT, self._ytdlp_update)
+        self._later(SOUNDS_AT, self._line_sounds)
 
     def activated(self):
         """The window came back into focus: the indexer (2 s throttle), the store's helper (2 s after the last)."""
@@ -315,6 +321,9 @@ class Chores:
         for timer in timers + ([maintain] if maintain is not None else []):
             timer.cancel()
         self._hato_stop.set()
+        sounds = sys.modules.get("modules.youtube_downloader.line_sound")    # (a ▶ may have loaded it with no chore)
+        if sounds is not None:
+            sounds.close()
         self.worker.close()
         self._koe_stop()
         try:
@@ -367,6 +376,22 @@ class Chores:
                 self._ytdlp_thread = auto_update.start(self._settings.get, self.registry, self._hato_stop)
             except Exception as e:
                 print(f"yt-dlp's weekly update: {e}")
+
+    def _line_sounds(self):
+        """LINE-SOUND: the sounds of NOW's YouTube titles brought in in the background (`line_sound.start`), once a
+        window; never for a closing one; nothing without the module."""
+        with self._lock:
+            if self._closed or self._sounds_on:
+                return
+            try:
+                from modules.youtube_downloader import line_sound
+            except Exception:
+                return                              # the module absent (or broken): the app goes on
+            try:
+                line_sound.start(self._settings.get, self.registry)
+                self._sounds_on = True
+            except Exception as e:
+                print(f"YouTube lines' sounds: {e}")
 
     def _later(self, delay, call):
         with self._lock:

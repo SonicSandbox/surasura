@@ -27,6 +27,9 @@ SETTINGS_DEFAULTS = {
     # heard by Anki Miner's speech model before it comes in — only with the risk tick and a speech model Anki Miner
     # already has (for Japanese a large one); never downloads a model
     "youtube_hear_auto": True,
+    # (LINE-SOUND, Sonic 2026-12-26) the journey's ▶ on a YouTube line: the video's own sound downloaded once and kept
+    # (`line_sound.py`; at most 5 GB) — a title in NOW in the background, any other on the press; only with the risk tick
+    "youtube_line_sound": True,
 }
 
 

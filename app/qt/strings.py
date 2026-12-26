@@ -595,6 +595,13 @@ ROWS_LINK_TIP = "Choose its video: its cards get their pictures and audio from i
 ROWS_FIND_FOLDER = "Find its folder…"
 ROWS_FIND_FOLDER_TIP = "It was in {folder}. Choose its new folder; episodes are found there."
 FIND_FOLDER_TITLE = "Find the folder {label} is in now"
+# VIDEO-FOUND (PROVISIONAL words): the journey's ▷, a line whose video Surasura can't find — the folder picked goes to
+# *Videos kept elsewhere*; not in it by its name, the video itself is asked for
+SHOW_VIDEO_TITLE = "Choose the folder {label}'s video is in"
+SHOW_VIDEO_LOOKING = "Looking for {label}'s video…"
+SHOW_VIDEO_FOUND = "Found {label}'s video: its lines play in your journey now"
+SHOW_VIDEO_PICK = "Not found there by its name: choose the video for {label}"
+SHOW_VIDEO_BUSY = "Still reading that folder: the lines get their ▶ when it's done"
 MINE_ASKED = "{title}: its cards come next"
 # LM11b G5 (K67): a group of videos and other files — only its videos asked
 MINE_ASKED_VIDEOS = "{title}: its videos' cards come next · Anki Miner mines video only, so its other files are left out"

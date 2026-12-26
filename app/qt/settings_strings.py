@@ -428,13 +428,15 @@ ROWS = {
                        "Starts new cards clean; studied ones stay; Put back… brings these back",
                        "remake make again new cards clean start fresh delete unstudied backlog legacy old rebuild"),
     # a7 (DIAGNOSIS 5): an extra, under More options — the library's folders are always searched. SETTINGS-PASS
-    # (PROVISIONAL words): named for what it holds — only card clips and pictures read it (`connect/videos.py`)
+    # (PROVISIONAL words): named for what it holds. VIDEO-FOUND (PROVISIONAL words): the journey's ▶ reads it too, so it
+    # shows whatever Connect's switch says
     "connect_video_folders": ("Videos kept elsewhere",
-                              "Only for your cards' sound and pictures: where Surasura looks when a video isn't beside "
-                              "its subtitle. Your library's folders are searched already.",
-                              "Folders of videos kept outside your library, for card clips",
+                              "Where Surasura looks when a video isn't beside its subtitle: for ▶ on a line, and for "
+                              "your cards' sound and pictures. Your library's folders are searched already; nothing here is "
+                              "added to it.",
+                              "Folders of videos kept outside your library, for ▶ and card clips",
                               "video folders more videos other drive nas moved pair where videos looked for card clips "
-                              "pictures elsewhere"),
+                              "pictures elsewhere play button line no video not found"),
     "connect_trust_timing": ("Trust my subtitles’ timing",
                              "On: cards are cut at the subtitles' own times, unchecked.",     # FRICTION-SETTINGS C9
                              "Mine only once subtitles are checked in sync. On: trust them.",

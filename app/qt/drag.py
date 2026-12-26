@@ -1729,6 +1729,8 @@ class DragController(QObject):
         plain = strings.store_reason(reason)
         text = strings.DRAG_REFUSED.format(reason=plain)
         self.say(text)
+        if reason == "damaged" and hasattr(self.win, "show_needs_repair"):
+            self.win.show_needs_repair()                # REPAIR-3: the line *Repair* stands on, if ✕ hid it
         return text
 
     def say(self, text):

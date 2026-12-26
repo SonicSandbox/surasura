@@ -17,8 +17,8 @@ import time
 import pytest
 
 from app import library_store as ls
-from tests.test_library_store_support import (LANGUAGES, entry, laptop_library, library, migrated, names,
-                                              read_doc, roots, subprocess_env, touch, write_manifest, _episodes)
+from tests.test_library_store_support import (LANGUAGES, corrupt_table, entry, laptop_library, library, migrated,
+                                              names, read_doc, roots, subprocess_env, touch, write_manifest, _episodes)
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -867,6 +867,7 @@ def test_ids_and_log_ids_are_never_reused(language, how):
     else:
         db = store.db_path
         store.close()
+        corrupt_table(db, "exclusions")
         ls.mark_damaged(db, "a test")
         assert ls.maintain(language, data_dir, user_files_dir, repair=True) == ls.EXIT_DONE
     store = ls.open_store(language, data_dir, user_files_dir)

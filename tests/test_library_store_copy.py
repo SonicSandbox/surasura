@@ -17,8 +17,8 @@ import time
 import pytest
 
 from app import library_store as ls
-from tests.test_library_store_support import (LANGUAGES, library, migrated, names, read_doc, roots,
-                                              subprocess_env, touch, write_manifest)
+from tests.test_library_store_support import (LANGUAGES, corrupt_table, library, migrated, names, read_doc,
+                                              roots, subprocess_env, touch, write_manifest)
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -680,6 +680,7 @@ def test_repair_refuses_a_newer_copy_and_renames_nothing(language):
     db = store.db_path
     store.close()
     newer = _make_newer(user_files_dir)
+    corrupt_table(db, "trash")
     ls.mark_damaged(db, "a test")
     assert ls.maintain(language, data_dir, user_files_dir, repair=True) == ls.EXIT_NEEDS_YOU
     assert os.path.exists(db) and not [n for n in os.listdir(os.path.dirname(db)) if ".corrupt." in n]
@@ -792,6 +793,7 @@ def test_repair_brings_made_words_back(language):
     assert ls.maintain(language, data_dir, user_files_dir) == ls.EXIT_DONE
     db = store.db_path
     store.close()
+    corrupt_table(db, "trash")
     ls.mark_damaged(db, "a test")
     assert ls.maintain(language, data_dir, user_files_dir, repair=True) == ls.EXIT_DONE
     store = ls.open_store(language, data_dir, user_files_dir)
@@ -1098,6 +1100,7 @@ def test_a_damaged_store_stops_maintain_before_the_copy_is_rewritten(language):
     before = _bytes(user_files_dir)
     db = store.db_path
     store.close()
+    corrupt_table(db, "trash")
     ls.mark_damaged(db, "a test")
     assert ls.maintain(language, data_dir, user_files_dir) == ls.EXIT_NEEDS_YOU
     assert _bytes(user_files_dir) == before, "the copy is not rewritten while the store is damaged"

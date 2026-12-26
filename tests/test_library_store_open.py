@@ -20,8 +20,8 @@ import pytest
 
 from app import library_store as ls
 from app import path_utils
-from tests.test_library_store_support import (LANGUAGES, library, migrated, names, paths, roots, subprocess_env,
-                                              write_manifest)
+from tests.test_library_store_support import (LANGUAGES, corrupt_table, library, migrated, names, paths, roots,
+                                              subprocess_env, write_manifest)
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -837,18 +837,6 @@ def test_a_quick_check_that_raises_is_not_damage(tmp_path):
     assert not os.path.exists(ls.damaged_marker(db))
 
 
-def _corrupt_table(db_path, table):
-    """Overwrite the root page of one table, leaving every other table readable."""
-    conn = sqlite3.connect(db_path)
-    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    page = conn.execute("PRAGMA page_size").fetchone()[0]
-    root = conn.execute("SELECT rootpage FROM sqlite_master WHERE name = ?", (table,)).fetchone()[0]
-    conn.close()
-    with open(db_path, "r+b") as f:
-        f.seek((root - 1) * page)
-        f.write(b"\x0d\xff\xff\xff" + b"\xa5" * (page - 4))
-
-
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_repair_salvages_table_by_table(language):
     """A damaged trash table beside a readable items table: the items come from the database (newer
@@ -865,7 +853,7 @@ def test_repair_salvages_table_by_table(language):
     before = store.meta()
     db = store.db_path
     store.close()
-    _corrupt_table(db, "trash")
+    corrupt_table(db, "trash")
     probe = sqlite3.connect(db)
     assert probe.execute("SELECT COUNT(*) FROM items").fetchone()[0] > 0
     with pytest.raises(sqlite3.DatabaseError):
@@ -915,7 +903,7 @@ def test_repair_with_a_plain_manifest_and_an_unreadable_items_table_keeps_every_
     write_manifest(user_files_dir, doc)
     plain = open(ls.manifest_path(user_files_dir), "rb").read()
     before = set(_trash_copies(user_files_dir))
-    _corrupt_table(db, "items")
+    corrupt_table(db, "items")
     ls.mark_damaged(db, "a test")
     assert ls.maintain(language, data_dir, user_files_dir, repair=True) == ls.EXIT_DONE
     store = ls.open_store(language, data_dir, user_files_dir)
@@ -937,7 +925,7 @@ def test_repair_while_the_manifest_cannot_be_read_does_nothing(language, monkeyp
     store = migrated(language)                                 # exported: the copy carries surasura_library
     db = store.db_path
     store.close()
-    _corrupt_table(db, "items")
+    corrupt_table(db, "items")
     ls.mark_damaged(db, "a test")
     manifest = open(ls.manifest_path(user_files_dir), "rb").read()
 
@@ -1158,12 +1146,14 @@ def test_a_busy_os_write_lock_raises_store_busy_and_frees_the_thread_lock(tmp_pa
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_a_malformed_error_inside_a_write_marks_the_store_damaged(language):
     """The rule: a 'malformed' database error raised inside a write sets the damaged marker, so the next write is
-    refused (StoreReadOnly) until Repair. Without the marker a damaged file would keep taking writes (I2)."""
+    refused (StoreReadOnly) until Repair. Without the marker a damaged file would keep taking writes (I2). The file
+    is really damaged here: one wrong read of a whole one marks nothing (`tests/test_library_repair.py`)."""
     store = migrated(language)
+    corrupt_table(store.db_path, "trash")
     try:
         with pytest.raises(sqlite3.DatabaseError):
             with store._writing():
-                raise sqlite3.DatabaseError("database disk image is malformed")
+                store.conn.execute("SELECT * FROM trash").fetchall()
         assert os.path.exists(ls.damaged_marker(store.db_path)), "a malformed write leaves the damaged marker"
         with pytest.raises(ls.StoreReadOnly):
             with store._writing():

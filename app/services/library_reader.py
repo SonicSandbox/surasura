@@ -802,9 +802,19 @@ class LibraryReader:
         else:
             mode, reason = self._mode
         if mode == "store":
-            return mode, reason, self.opener.handle()
+            h = self.opener.handle()
+            if h is not None or stale:
+                return mode, reason, h
+            self._recheck = True                        # REPAIR-3: gone read-only since it was asked (marked damaged):
+            return self._handle()                       # asked again, so the page says so
         fallback = getattr(self.opener, "fallback_handle", None)
         return mode, reason, (fallback() if fallback is not None else None)
+
+    def let_handle_go(self):
+        """(Any thread.) REPAIR-3: the sync worker's store handle closed once its sync ends (Repair sets the file aside);
+        the reader's own goes at its next look (`StoreOpener.check`)."""
+        if self._syncer is not None:
+            self._syncer.put(self.opener.close)
 
     def _look(self):
         self.looks += 1                                 # W3.2 B

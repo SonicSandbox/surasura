@@ -1821,6 +1821,7 @@ class ShellWindow(QMainWindow):
             if isinstance(page, screens.Page):                # the read-only line's ✕ hides it on every page
                 page.hidden = self.standing
                 page.state_dismissed.connect(self._state_dismissed)
+                page.repair_asked.connect(self._repair)
             self.page_widgets[name] = page
             self.pages.addWidget(page)
         root.addWidget(self.pages, 1)
@@ -2289,6 +2290,8 @@ class ShellWindow(QMainWindow):
             self._epoch_shown = epoch
         if screens.state_key(view) is None:         # round 8 (A-9): the read-only line's trouble ended — its ✕
             self.standing.only(standing_service.READ_ONLY, ())     # answers go, once, here (the pages only read them)
+            if not self._repairing():
+                self._repair_line(None)                 # REPAIR-3: mended: nothing left to say of it
         moved = False
         for name in screens.PAGES:
             page = self.page_widgets.get(name)
@@ -2580,6 +2583,7 @@ class ShellWindow(QMainWindow):
         if getattr(self, "mine", None) is not None:  # round 8 row 45: nor a pressed Mine now (its presses end)
             self.mine.settle_all()
         self._forget_picks()
+        self._repair_line((strings.REPAIRING, self) if self._repairing() else None)     # REPAIR-3: this language's own
         self._follow_language_look()
         for page in self.page_widgets.values():     # ▶ opens a file of this language's library
             set_language = getattr(page, "set_language", None)
@@ -3087,10 +3091,66 @@ class ShellWindow(QMainWindow):
 
     def _state_dismissed(self, key):
         """✕ on a page's read-only line: hidden on every page for this session, until its reason changes."""
+        self._repair_line(None)                         # REPAIR-3: (why the last one didn't finish goes with it)
         if key and self.standing.hide(key):
             for page in self.page_widgets.values():
                 if isinstance(page, screens.Page):
                     page.paint_state()
+
+    # --- REPAIR-3: *Repair* on the read-only line ---------------------------------------------------------------- #
+    def _repair(self, button):
+        """*Repair* pressed: every page's line says so in the frame of the press, the button's arc turns, and the
+        store's helper mends the library in a process of its own (`chores.repair_library`, on the press's worker)."""
+        language = self.language
+        if self._repairing():
+            return
+        s = self.services                   # the workers that keep a handle while they wait: each lets it go (the reader's
+        for one in (s.library, getattr(s.writer, "numbers", None), self.looks, self.search.searcher):  # and the writer's
+            if hasattr(one, "let_handle_go"):                       # own threads ask the store every few seconds, and
+                one.let_handle_go()                                 # let go as they do: `StoreOpener.check`)
+        from app.services import chores
+
+        def ended(answer):
+            why = answer["why"]
+            if language == self.language:
+                self._repair_line((strings.REPAIR_NOT[why], None) if why else (strings.REPAIRING, None))
+                self.services.library.refresh()
+            if answer["note"] is not None:              # (none: told already, or the next start tells it)
+                self._say_repaired(answer["note"])
+
+        def failed(info):
+            applog.log("shell", f"Repair: {info[0]!r}")
+            if language == self.language:
+                self._repair_line((strings.REPAIR_NOT["failed"], None))
+        press = qpress.run(button, ("repair", language), chores.repair_library, language, self.services.registry,
+                           then=ended, failed=failed, win=self)
+        if press is not None:
+            self._repair_line((strings.REPAIRING, button))
+
+    def _repairing(self):
+        press = self.presses.find(("repair", self.language))
+        return press is not None and press.live()
+
+    def _repair_line(self, said):
+        """What every page's read-only line says of a Repair: (words, the button whose press runs or None),
+        or None (the line as it is)."""
+        for page in self.page_widgets.values():
+            if isinstance(page, screens.Page) and page.repair_said != said:
+                page.repair_said = said
+                page.paint_state()
+
+    def _say_repaired(self, note):
+        """What a Repair did, in a toast (once: `library_store.take_repair_note`), whichever language is open now."""
+        self.toasts.show(strings.repaired(note), long=note.get("lost") in ("since", "marks", "order"),
+                         tip=strings.REPAIRED_TIP if note.get("aside") else None)
+
+    def show_needs_repair(self):
+        """A move refused on a library that needs a repair: its line, hidden by ✕, stands again with *Repair*."""
+        if self.standing.only(standing_service.READ_ONLY, ()):
+            for page in self.page_widgets.values():
+                if isinstance(page, screens.Page):
+                    page.paint_state()
+    # --- end REPAIR-3
 
     def _keep_waiting(self):
         """✕ or *Keep waiting* on the offline line: the folders it names hidden now, and kept in the seen file (a
@@ -3668,6 +3728,7 @@ class ShellWindow(QMainWindow):
         self.bridge.generate_changed.connect(self._show_generate)
         self.bridge.automation_changed.connect(self._show_automation)
         self.bridge.chores_changed.connect(self._show_chores)
+        self.bridge.repaired.connect(lambda told: self._say_repaired(told[1]))
         self.bridge.indexed.connect(lambda _language: self._read_level())
         self.bridge.indexed.connect(lambda _language: self._previews_moved())
         self.bridge.attach(updates=s.updates, controller=s.controller, automation=s.automation, chores=s.chores)

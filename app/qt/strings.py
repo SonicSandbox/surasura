@@ -239,11 +239,38 @@ STATE_LINES = {
                         "yours was changed.",
 }
 READ_ONLY_REASONS = {
-    "damaged": "the library needs a repair — Surasura keeps its last good copy; send it in with Report a problem",
+    "damaged": "the library needs a repair — press Repair at the top of Current",
     "made by a newer Surasura": "your library was saved by a newer Surasura — update Surasura to change it",
     "busy": "another program is saving your library — it opens as soon as that's done",
 }
 READ_ONLY_IO = "Surasura can't read the library's file — check its drive is there, then restart Surasura"
+# --- REPAIR-3 (every word PROVISIONAL): *Repair* on the read-only line, and what it did
+DAMAGED_LINE = "Read-only: the library needs a repair. Nothing can be moved until then."
+REPAIR = "Repair"
+REPAIR_TIP = "Mends your library from what still reads and its last good copy. The damaged files are kept"
+REPAIRING = "Repairing your library…"
+REPAIR_NOT = {
+    "busy": "Not repaired yet: something still has your library open. Try again once what's running is done.",
+    "failed": "The repair didn't finish. Nothing more was lost: try again, or use Report a problem.",
+}
+REPAIRED = {
+    "whole": "✓ Nothing was wrong with your library",
+    "nothing": "✓ Library repaired · nothing lost",
+    "since": "✓ Library repaired · changes since {when} may be missing",
+    "marks": "✓ Library repaired · your lists are back; ✓ Done marks, Finished and added folders may be missing",
+    "order": "✓ Library repaired, but its order couldn't be read. Your files are untouched",
+}
+REPAIRED_TIP = "The damaged files are kept beside your library"
+
+
+def repaired(note):
+    """What a Repair did, in a line (`library_store.take_repair_note`'s)."""
+    from app.services import causes
+    line = REPAIRED.get(note.get("lost")) or REPAIRED["order"]         # (never "nothing lost" for what isn't known)
+    return line.format(when=causes.when(note.get("since")) or "your last copy")
+# --- end REPAIR-3
+
+
 STORE_BUSY_NOW = "your library is busy for a moment — try again"          # P-1: a store busy past its wait
 
 

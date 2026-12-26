@@ -10,6 +10,7 @@ What a wrong answer would cost: a mark on every line of an online video or a boo
 for while the share is only asleep; a ▶ at another line's time. Real Japanese and Chinese subtitles.
 """
 import os
+import threading
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -25,6 +26,7 @@ from tests.test_journey_render_clips import LINE, _sources_and_lines
 from tests.test_library_store_support import LANGUAGES
 from tests.test_report_line_player import NIGHT, PLACED
 from tests.test_sources_scan import _SHOWS, _drive, _empty, _fresh_module_state, _video  # noqa: F401
+from tests.test_video_found import _elsewhere, _looks
 
 REAL = {"ja": PLACED, "zh": NIGHT}
 
@@ -127,3 +129,27 @@ def test_an_episode_that_left_the_library_is_said():
     with store, pytest.raises(door.RouteError) as e:
         play.door_route({"lang": "ja", "item": 99999, "lines": []}, _app([], "ja"))
     assert e.value.kind == "gone"
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_folder_shown_turns_the_line_playable_with_no_generate_and_adds_no_row(language, monkeypatch):
+    """The whole way: the press asks; the folder shown goes to *Videos kept elsewhere* and is read; the page's next look
+    has the video, two folders down. The library holds what it held."""
+    store, data_dir = _empty(language)
+    show, asked = _SHOWS[language][0], []
+    with store:
+        item, _rel = _finished(store, data_dir, language, f"{show} - 18.{language}.srt")
+        body, app = {"lang": language, "item": item, "lines": [LINE[language][0]]}, _app(asked, language)
+        share = _drive("share")
+        _video(os.path.join(share, show, "Season 1", f"{show} - 18.mkv"))
+        _video(os.path.join(share, show, "Season 1", f"{show} - 19.mkv"))
+        assert play.door_route(dict(body, ask=True), app) == {"found": None, "asked": True}
+        _elsewhere(monkeypatch, language, share)
+        looks, read = _looks(language, store, data_dir), threading.Event()
+        try:
+            assert looks.look_for_videos() and looks.when_videos_looked(read.set) and read.wait(30)
+        finally:
+            looks.close()
+        found = play.door_route(dict(body, ahead=True), app)["found"]
+        assert found[0] == f"{show} - 18.mkv" and found[2] == [list(LINE[language][1:])]
+        assert store.conn.execute("SELECT COUNT(*) FROM items").fetchone()[0] == 1

@@ -157,7 +157,7 @@ body:not(.zh) .rd { margin-top:12px; }
 .pl { width:32px; height:32px; border-radius:7px; border:1px solid var(--line-hi); background:var(--surface); color:var(--accent); cursor:pointer; flex:none; display:grid; place-items:center; margin-top:4px; padding:0; }
 .pl.none { visibility:hidden; }
 .pl.mute { border-color:transparent; background:none; color:var(--ink-dim); cursor:default; }
-.pl.lost { border-style:dashed; background:none; color:var(--ink-dim); }   /* ▷: its video isn't found (dashed: not there yet, as ☆) */
+.pl.lost { border:1px dashed var(--ink-faint); background:none; color:var(--ink-dim); }   /* ▷: its video isn't found (dashed: not there yet, as ☆) */
 .novid .ln:not(:hover):not(:focus-within) .pl.lost:not(.wait) { visibility:hidden; }   /* a journey with no video at all: only under the pointer */
 .pl.wait > svg { display:none; }   /* a line being cut (clip/cut): the spinner in the triangle's place */
 .fl { margin-left:auto; opacity:0; border:0; background:none; color:var(--ink-faint); cursor:pointer; font-size:14px; min-width:32px; min-height:32px; border-radius:6px; flex:none; }
@@ -1214,7 +1214,9 @@ function lineItem(src) {
   const e = src && src[2] >= 0 ? EPS[src[2]] : null;
   return src && src.length > 5 ? src[5] : e ? e[0] : null;
 }
-function lineId(ln, src) {
+const KEPT_ID = new WeakMap();                          // VIDEO-FOUND: a line given its time here (`findVideo`) keeps the key its ⚑ and asks have
+function lineId(ln, src) { return KEPT_ID.get(ln) || timedId(ln, src); }
+function timedId(ln, src) {
   const at = ln[2], item = lineItem(src);
   if (item != null && typeof at === "number" && isFinite(at)) return `${item}:${Math.round(at * 1000)}`;
   let h = 0x811c9dc5;
@@ -2230,7 +2232,7 @@ async function playLine(k) {
     if (!live()) { toast("Surasura is closed: this line plays when the journey is open from Surasura."); return; }
     const box = wordBox(), b = box && box.querySelector(`[data-play="${k}"]`);
     if (b) b.classList.add("wait");
-    const a = await doorCall("clip/cut", { line_id: lineId(ln, src) }, CLIP_MS);
+    const a = await doorCall("clip/cut", { line_id: timedId(ln, src) }, CLIP_MS);
     if (b) b.classList.remove("wait");
     if (!a || !a.ok) { toast(a && a.error || "Surasura couldn't cut that line."); return; }
     if (curWordId() !== id) return;
@@ -2252,7 +2254,7 @@ function aheadSoon() {
     for (const k of shownLines(id, w).ks) {
       const ln = w[9][k], src = srcOf(id, ln[1]);
       if (!src || !src[3] || src[2] !== S.ep || ln[2] == null || mediaUrl(src[3])) continue;
-      const lid = lineId(ln, src);
+      const lid = timedId(ln, src);
       if (lid[0] !== "p" && !AHEADED.has(lid)) { AHEADED.add(lid); ids.push(lid); }
     }
     if (ids.length) doorCall("clip/cut", { line_ids: ids, ahead: true });
@@ -2274,7 +2276,7 @@ async function findVideo(id, src, ask) {
     a = await doorCall("line/video", Object.assign({ item: lineItem(src), lines: part.map((ln) => ln[0]) }, ask ? { ask: true } : { ahead: true }), CLIP_MS);
     if (!a || !a.ok || !a.found) { if (!got) return a; break; }
     got = a;
-    part.forEach((ln, j) => { [ln[2], ln[3]] = a.found[2][j]; });
+    part.forEach((ln, j) => { if (!KEPT_ID.has(ln)) KEPT_ID.set(ln, lineId(ln, src)); [ln[2], ln[3]] = a.found[2][j]; });
   }
   if (!got) return a;
   const [name, dir] = got.found;

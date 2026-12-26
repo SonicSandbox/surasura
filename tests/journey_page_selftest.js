@@ -873,6 +873,7 @@
         x.btn().click(); await settle(6);
         ok("Surasura closed: the press says to open the journey from Surasura", /open the journey from Surasura to show it/.test($("#toast").textContent) && !LV(0).length, $("#toast").textContent);
       } else {
+        const kept = J.lineId(x.w[9][x.k], x.src); J.FLAGGED.add(kept); J.drawPart("lines");
         let answer = { ok: true, found: null, asked: true };
         window.__J_DOOR_HOOK = async (route, body) => (route === "line/video" ? answer : null);
         let n0 = CALLS.length;
@@ -889,7 +890,9 @@
         ok("resting on the word it is looked for again quietly (never stopping a clip being cut)", LV(n0).length >= 1 && LV(n0).every((b) => b.ahead === true && !b.ask), JSON.stringify(LV(n0)).slice(0, 200));
         ok("found: ▶ on every one of its lines, no Generate, its times and its folder kept", x.btn() && !x.btn().classList.contains("lost") && !x.btn().classList.contains("none") && x.src[3] === `${H.dirs.length - 1}/第18話.mkv` && H.dirs[H.dirs.length - 1] === "file:///S:/%E3%82%A2%E3%83%8B%E3%83%A1" && x.w[9][x.k][2] >= 12.5, JSON.stringify([x.src, x.w[9][x.k].slice(1)]));
         const n1 = CALLS.length; x.btn().click(); await settle(6);
-        ok("…and it plays, by its new line id", PLAYS.length === 1 && CALLS.slice(n1).some(([, rt, b]) => rt === "clip/cut" && b.line_id === J.lineId(x.w[9][x.k], x.src)), PLAYS.length);
+        ok("…and it plays, by its new line id", PLAYS.length === 1 && CALLS.slice(n1).some(([, rt, b]) => rt === "clip/cut" && b.line_id === `${J.lineItem(x.src)}:${Math.round(x.w[9][x.k][2] * 1000)}`), PLAYS.length);
+        ok("…a flag put on it before stays lit", $(`#stage [data-flag="${x.k}"]`).classList.contains("lit"));
+        J.FLAGGED.delete(kept);
         const y = await lose(E, 0);                      // found at the press itself: it plays with one press
         window.__J_DOOR_HOOK = async (route, body) => (route === "line/video" ? { ok: true, found: ["第18話.mp4", H.dirs[H.dirs.length - 1], body.lines.map(() => [3, 5])] } : null);
         const p0 = PLAYS.length; y.btn().click(); await settle(8);

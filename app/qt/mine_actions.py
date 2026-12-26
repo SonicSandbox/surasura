@@ -682,12 +682,14 @@ class MineActions(QObject):
         looked for as ▶ looks. Not in it by its name: the video itself asked for, there (*Link…*'s picker and the
         writer's `link_video`). One at a time; a cancelled picker changes nothing."""
         lang, label = asked["language"], asked["label"]
-        if self._showing or getattr(self.win, "language", None) != lang:
+        if getattr(self.win, "language", None) != lang:
+            return
+        self.win.bring_to_front()                    # (pressed again: the picker open already comes back in front)
+        if self._showing:
             return
         from app.services import own_folder
         data, opener = path_utils.get_data_path(lang), own_folder.opener_of(self.win)
         self._showing = True
-        self.win.bring_to_front()
         failed = self._show_failed
 
         def pick(start):

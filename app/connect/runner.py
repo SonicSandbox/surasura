@@ -5550,20 +5550,27 @@ class Steps:
 
     def notes_gone(self, lang):
         """Row 2.4.14: the store's note ids (yours and Connect's) checked against Anki once a run; the gone ones
-        told to the store (`Store.notes_gone`, L3.3). Nothing when Anki doesn't answer, when it is open on another
+        told to the store (`Store.notes_gone`, L3.3), never those of an Anki profile left (`_gone_here`). Nothing when Anki doesn't answer, when it is open on another
         profile now (known-sync and Generate ran since the run's first look), or when every one of 10 or more notes
         reads as gone (another collection answering, never a learner's day: logged, looked at again next run;
         adversary L3.3 wiring #4). Once a run per language (`prepare`'s, or `run`'s for a language with nothing to
         mine): a look Anki didn't answer is asked again."""
         if lang in self._gone_looked:
             return []
-        from app.connect import anki_session, library, shelf
+        from app.connect import anki_session, library, setup, shelf
         with self._open(lang) as store:
             ids = library.note_ids(store)
         anki = self._anki()
+        profile = setup.anki_profile()
         gone = shelf.gone_notes(anki, ids)
         if gone and anki_session.waiting(self.url, self.loaded) is not None:
             return []                       # another profile now: nothing marked, asked again (never `looked`)
+        if profile:
+            if setup.anki_profile() != profile:
+                return []                   # the learner chose another one meanwhile: asked again
+            gone = self._gone_here(lang, profile, gone)
+            if gone is None:
+                return []                   # not kept: nothing marked, asked again next run
         if gone and len(gone) == len(ids) >= ALL_GONE_MIN:
             log.warning("Connect's deleted-card check: Anki has none of the %d notes the library holds; nothing "
                         "marked gone", len(ids))
@@ -5576,6 +5583,31 @@ class Steps:
         self._gone_looked.add(lang)         # only once the look is done: one that raised is asked again
         self._keep_old(lang)
         return gone
+
+    def _gone_here(self, lang, profile, gone):
+        """ANKI-PROFILE: `gone` without the notes of a profile the learner left — a card made there isn't in this
+        one, and nobody deleted it. The first look in another profile than the last look's keeps every note it lacks
+        as *elsewhere* (`Ledger.keep_elsewhere`: one of them found later, imported here, is a note like any other
+        again). No look kept yet: the profile changed before this version only when Connect made a card before it
+        began working here. -> a list, or None when it couldn't be kept (logged)."""
+        from app.connect import setup
+        from app.connect.ledger import Ledger
+        try:
+            with Ledger() as ledger:
+                kept = ledger.notes_elsewhere(lang)
+                if kept is None:
+                    since = setup.profile_since_ms()
+                    moved = bool(gone and since and ledger.made_before(since))
+                    elsewhere = {n for n in gone if n < since} if moved else set()
+                else:
+                    elsewhere = set(gone) if kept[0] != profile else kept[1] & set(gone)
+                if kept != (profile, elsewhere):
+                    ledger.keep_elsewhere(lang, profile, elsewhere)
+            return [n for n in gone if n not in elsewhere]
+        except Exception:
+            log.warning("Connect couldn't keep which cards are in another Anki profile; it looks again next run",
+                        exc_info=True)
+            return None
 
     def _ask_why(self, lang, gone, anki=None):
         """Kyou-DW: the look's gone notes remembered as deleted by you (`deleted.seen`: *Needs you* asks why), before

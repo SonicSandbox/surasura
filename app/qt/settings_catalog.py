@@ -140,6 +140,7 @@ FILLED_BY = {
     "ukai_setup": _LIVE,                        # UKAI-SETUP: Ukai inside Surasura, its buttons + steps
     "piyo_phone_link": _LIVE,                   # Piyo on the phone: *Link a phone*
     "connect_needs_miner": _LIVE,               # row 13
+    "anki_profile": _LIVE,                      # ANKI-PROFILE
     "export_frequency_list": _LIVE, "export_reading_words": _LIVE, "export_sentence_list": _LIVE,
     "logs": _LIVE, "data_credits": _LIVE, "version": _LIVE,
     "new_cards_a_day": _CONNECT_ROWS, "connect_enabled": _CONNECT_ROWS, "anki_miner": _CONNECT_ROWS,
@@ -634,6 +635,8 @@ ROWS = (
     _row("connect_prestudied_only", "ahead", "toggle", ("connect_prestudied_only",), adv=True, when=_CONNECT),
     _row("connect_backlog_cap", "ahead", "number", ("connect_backlog_cap",), adv=True, when=_CONNECT,
          bounds=(0, 5000)),
+    # ANKI-PROFILE (PROVISIONAL words): the Anki profile the cards go to, and *Use “B” from now on* while another is open
+    _row("anki_profile", "ahead", "status", adv=True, when=_CONNECT),
     # SETTINGS-PASS (3.0.22, PROVISIONAL words): *While cards are made* — how hard Anki Miner works, one choice for what
     # *Clips cut at once* and App › Beta's *Run Anki Miner at low priority* asked (`settings_manager.card_pace`)
     _row("new_cards_from", "ahead", "custom", adv=True),        # Kyou-A: the library's option, a switch the store draws

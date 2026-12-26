@@ -28,6 +28,7 @@ P4.1 row 4.1.1), and never under `SURASURA_NO_ANKI_SYNC` (the test suites, a dev
 no Tk. Every call that talks to Anki runs on a worker.
 """
 import os
+import re
 import time
 
 LOOK_TIMEOUT = 3                # seconds a look waits for Anki (a closed port is refused at once)
@@ -47,6 +48,13 @@ OTHER_PROFILE = 'Waiting for Anki\'s profile "{}": "{}" is open.'
 NO_PROFILE_YET = "Waiting for Anki to say which profile is open."
 NO_PROFILE_DECKS = "Waiting for the Anki profile that holds your decks."
 REVIEWING = "Waiting while you review in Anki."
+_OTHER_PROFILE = re.compile(re.escape(OTHER_PROFILE).replace(r"\{\}", "(.*)") + r"\Z", re.DOTALL)
+
+
+def other_profile(reason):
+    """OTHER_PROFILE's two names -> (Connect's profile, the one that was open), or None for any other reason."""
+    found = _OTHER_PROFILE.match(reason) if isinstance(reason, str) else None
+    return found.groups() if found else None
 
 
 def on(settings):

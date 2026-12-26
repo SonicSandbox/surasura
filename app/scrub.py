@@ -386,6 +386,11 @@ def _profiles():
         return setup.read_record().get("anki_profile")
     out += _quiet(connects)
 
+    def before():                               # (ANKI-PROFILE: an older log still names the ones left)
+        from app.connect import setup
+        return setup.profiles_before()
+    out += _quiet(before)
+
     def miners():
         from app import path_utils
         path = path_utils.get_settings_path()

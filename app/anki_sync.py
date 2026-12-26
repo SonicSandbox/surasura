@@ -1293,6 +1293,15 @@ def _note_terms(value):
     return out
 
 
+def _open_profile(url):
+    """The name of the Anki profile open now, or None when Anki doesn't say (one request)."""
+    try:
+        name = anki_connect.invoke("getActiveProfile", url, timeout=5)
+    except AnkiError:
+        return None
+    return name if isinstance(name, str) and name else None
+
+
 def _marked_in_anki(url, decks, settings, ids):
     """{note id: why} for those of `ids` (notes no longer counted) the learner marked in Anki: SWAPPED (the review
     loop's Swap flag, suspended or not: green wins), SUSPENDED (suspended, no flag; never a card Surasura suspended,
@@ -1512,13 +1521,21 @@ def _sync(language, url, decks, fields, include_suspended, full, settings=None, 
     put_back, first, unsafe = set(), None, False
     stamping = not state.get("sentence_pass") and counted <= set(named)    # (every counted card read now)
     unmarked = set(_int_list(state.get("unmarked")))
+    # The Anki profile the rows were read from: asked at a full sync that has none, then only with rows to ask about
+    profile = state.get("profile") or (_open_profile(url) if full or "profile" not in state else None)
     if words:
         may_edit = (bool(state) and isinstance(state.get("fields"), list) and list(state["fields"]) == fields
                     and (language != "ja" or state.get("reading", 1) == READING_VERSION))
 
         def ask(ids):
+            nonlocal profile
             try:
-                return _marked_in_anki(url, decks, settings, ids)
+                marked = _marked_in_anki(url, decks, settings, ids)
+                here, was = _open_profile(url), profile
+                profile = here or was
+                if was and here and here != was:    # ANKI-PROFILE: another profile's collection has none of the notes
+                    marked = {n: why for n, why in marked.items() if why != DELETED}    # read before: none is deleted
+                return marked
             except Exception as e:              # nothing withdrawn this time; asked again at the next sync
                 print(f"Anki sync: rows weren't checked against their cards ({e}).")
                 return None
@@ -1592,6 +1609,7 @@ def _sync(language, url, decks, fields, include_suspended, full, settings=None, 
         "sentence_pass": state.get("sentence_pass") or ({"at": now, "marked": stamped} if stamping and not unsafe
                                                          else None),
         "unmarked": sorted(unmarked),
+        "profile": profile,
     })
     return result
 

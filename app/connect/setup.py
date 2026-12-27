@@ -152,6 +152,7 @@ FOLLOW_RETRY_S = 120            # a look that didn't find the new version is tri
 FOLLOW_TRIES = 3                # this many looks at most a version (Connect pointed at another Anki Miner: no loop)
 _FOLLOWED = {}                  # the installer's version this process last followed: {"version", "at", "ok", "tries"}
 _FOLLOWING = threading.Lock()   # one follow at a time
+HELD = threading.Event()        # set while the window updates Anki Miner: its press follows it once, at its end
 
 
 def _record_app():
@@ -218,7 +219,7 @@ def follow_in_background(settings, language, installed):
     """`follow_install` on a daemon thread when `installed` is `to_follow` (in memory, a small read) -> the thread, or
     None. The window's Connect feed calls it at each look (`feed.Provider`): a hand update is followed within seconds,
     with no Settings visit."""
-    if _FOLLOWING.locked() or not to_follow(installed):
+    if _FOLLOWING.locked() or HELD.is_set() or not to_follow(installed):
         return None
     t = threading.Thread(target=follow_install, args=(settings, language, installed), daemon=True,
                          name="anki-miner-follow")
@@ -492,8 +493,9 @@ def _names(waiting):
     return "" if not names else f": {names[0]}" if len(names) == 1 else f": {names[0]} and {len(names) - 1} more"
 
 
-def _anki_miner(settings, language, answered):
-    """S4–S7 -> [checks], and what the record keeps about Anki Miner."""
+def _anki_miner(settings, language, answered, other=None):
+    """S4–S7 -> [checks], and what the record keeps about Anki Miner. `other`: the `anki_profile` check while Anki is
+    open on another profile than Connect's — what its decks and note types lack is never Anki Miner's to set."""
     from app.connect import anki_miner
     ids = ("anki_miner", "anki_miner_version", "anki_miner_profile", "anki_miner_setup")
 
@@ -569,7 +571,8 @@ def _anki_miner(settings, language, answered):
     items = {item.get("name"): item for item in ready.get("items") or () if isinstance(item, dict)}
     failed = anki_miner.unfinished(items, ready.get("ready"))
     anki_down = "anki" in failed
-    own = {name_: item for name_, item in failed.items() if not (anki_down and name_ in ANKI_ITEMS)}
+    elsewhere = other is not None and any(name_ in ANKI_ITEMS - {"anki"} for name_ in failed)
+    own = {name_: item for name_, item in failed.items() if not ((anki_down or other) and name_ in ANKI_ITEMS)}
     from app import own_dicts
     waiting = own_dicts.to_reimport(own, language, profile)
     if waiting:                     # AM-DICT: its window's to do, its catalogue's with them: never its setup's download
@@ -611,6 +614,8 @@ def _anki_miner(settings, language, answered):
         check = _check("anki_miner_setup", NEEDS_YOU, f"Anki Miner's own setup isn't finished ({named}).", UPDATE_DO)
         check["update"] = True
         out.append(check)
+    elif elsewhere and not anki_down:
+        out.append(_check("anki_miner_setup", WAITING, other["say"], other["do"]))
     elif anki_down and not answered:
         out.append(_check("anki_miner_setup", WAITING, "Anki Miner can't reach Anki: Connect waits until Anki is "
                           "open, then checks the rest of its setup.", "Open Anki"))
@@ -689,7 +694,8 @@ def checks(settings, language, keep=None, use_open_profile=False):
     anki, answered = _anki(url, bool(settings_manager.connect_on(settings) and settings.get("connect_open_anki")))
     profile, open_now = _anki_profile(url, answered, record, keep, use_open_profile, settings)
     out = [anki, profile, _ankiweb(record), _first_known_sync(settings, language)]
-    miner, found = _anki_miner(settings, language, answered)
+    other = profile if open_now and profile["state"] == WAITING else None
+    miner, found = _anki_miner(settings, language, answered, *((other,) if other else ()))
     out += miner + _modules() + _open_anki(settings)
     written = False
     if keep:

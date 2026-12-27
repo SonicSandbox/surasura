@@ -22,6 +22,7 @@ import html.parser
 import json
 import os
 import pathlib
+import re
 import sqlite3
 import zlib
 
@@ -76,23 +77,28 @@ def _json(path):
         return {}
 
 
-def enabled(language, profile=None, root=None):
-    """AM-DICT: {dict_id: {"name", "index" (its index's version, None unread), "own"}} of the dictionaries switched on
-    for `language` in Anki Miner's `profile` (an id; None or its active one: gui_config.json, as `--api` reads it) that
-    are on disk. Read only, from each one's `meta.json` (its index is opened, read-only, only without one: an open
-    index would be in the way of a re-import). Never raises."""
-    root = root or home()
+def _chain_of(language, profile, root):
+    """(the settings of `language` in `profile` as gui_config.json holds them, its dictionary chain, the dictionaries'
+    folder)."""
     config = _json(os.path.join(root, "gui_config.json"))
     if profile and profile != config.get("active_profile_id") and os.path.basename(str(profile)) == profile:
         config = _json(os.path.join(root, "profiles", f"{profile}.json")) or config
     if config.get("language") not in (None, language):
         stash = config.get("language_stash")
         parked = stash.get(language) if isinstance(stash, dict) else None
-        entries = parked.get("dictionary_chain") if isinstance(parked, dict) else None
-    else:
-        entries = config.get("dictionary_chain")
-    dicts = config.get("dicts_root")
+        config = dict(parked if isinstance(parked, dict) else {}, dicts_root=config.get("dicts_root"),
+                      freqs_root=config.get("freqs_root"), pitch_root=config.get("pitch_root"))
+    entries, dicts = config.get("dictionary_chain"), config.get("dicts_root")
     dicts = dicts if isinstance(dicts, str) and os.path.isabs(dicts) else os.path.join(root, "dicts")
+    return config, entries if isinstance(entries, list) else [], dicts
+
+
+def enabled(language, profile=None, root=None):
+    """AM-DICT: {dict_id: {"name", "index" (its index's version, None unread), "own"}} of the dictionaries switched on
+    for `language` in Anki Miner's `profile` (an id; None or its active one: gui_config.json, as `--api` reads it) that
+    are on disk. Read only, from each one's `meta.json` (its index is opened, read-only, only without one: an open
+    index would be in the way of a re-import). Never raises."""
+    _config, entries, dicts = _chain_of(language, profile, root or home())
     out = {}
     for entry in entries if isinstance(entries, list) else ():
         dict_id = entry.get("dict_id") if isinstance(entry, dict) and entry.get("enabled", True) else None
@@ -153,6 +159,70 @@ def reimported(waiting, language, profile=None):
     if any(i in now and now[i]["index"] == d["index"] for i, d in waiting.items()):
         return False
     return True if all(i in now and now[i]["index"] is not None for i in waiting) else None
+
+
+def all_current(language, index=None):
+    """Is every dictionary switched on for `language`, in the profile Connect mines with, of the index the installed
+    Anki Miner reads (`index`)? False when it can't be told (none on disk, one unread, its version not known)."""
+    from app.connect import am_release, setup
+    index = index or am_release.index_of(am_release.installed())
+    now = enabled(language, (setup.read_record().get("anki_miner") or {}).get("profile"))
+    return bool(index and now) and all(d["index"] is not None and d["index"] >= index for d in now.values())
+
+
+# What Anki Miner's `setup` puts in beside the dictionary (its catalogue in 3.13 to 3.15): the slots' names begin so
+LISTS = {"ja": {"frequency_chain": ("jpdbv2-", "jiten"), "pitch_chain": ("kanjium-pitch",)},
+         "zh": {"frequency_chain": ("opensubtitles-2024-word-frequency-chinese",), "pitch_chain": ()}}
+_DATED = re.compile(r"\s*\[\s*\d{4}-\d{2}-\d{2}\s*\]\s*$")
+
+
+def undated(name):
+    """A dictionary's name without the edition's date Anki Miner puts after it."""
+    return _DATED.sub("", name).strip()
+
+
+def rebuild_keeps(language, profile=None, root=None):
+    """Would Anki Miner's own `setup` rebuild the recommended dictionary of `language` and change nothing else? It moves
+    it to the front and switches it on, switches on (or downloads) each list it recommends, and deletes another
+    dictionary of the same dated title: so only when it stands first already and is on, those lists are there and on,
+    and no such other one is on disk.
+    Read only; anything unread is a no."""
+    root = root or home()
+    config, entries, dicts = _chain_of(language, profile, root)
+    slots = CATALOGUE.get(language, ())
+    if not entries or not isinstance(entries[0], dict) or entries[0].get("dict_id") not in slots \
+            or not entries[0].get("enabled", True):
+        return False
+    for chain_, names in LISTS[language].items():
+        listed = config.get(chain_)
+        on = [str(e.get("source_id") or "") for e in (listed if isinstance(listed, list) else ())
+              if isinstance(e, dict) and e.get("enabled", True)]
+        kind = config.get("freqs_root" if chain_ == "frequency_chain" else "pitch_root")
+        folder = kind if isinstance(kind, str) and os.path.isabs(kind) else os.path.join(
+            root, "freqs" if chain_ == "frequency_chain" else "pitch")
+        for name in names:
+            if not any(i.startswith(name) and os.path.isfile(os.path.join(folder, i, "index.sqlite")) for i in on):
+                return False
+    slot = entries[0]["dict_id"]
+    try:
+        folders = [e.name for e in os.scandir(dicts) if e.is_dir()]
+    except OSError:
+        return False
+
+    def title(name):
+        meta = _json(os.path.join(dicts, name, "meta.json")) or _meta(os.path.join(dicts, name, "index.sqlite"))
+        return str(meta.get("source_name") or "")
+    base = undated(title(slot))
+    return bool(base) and not any(_DATED.search(t) and undated(t) == base
+                                  for t in map(title, (f for f in folders if f != slot)))
+
+
+def to_rebuild(language, index, profile=None):
+    """The names of the recommended dictionaries of `language` that an Anki Miner reading `index` can't read and its own
+    `setup` rebuilds, a download each, changing nothing else (`rebuild_keeps`): the update's own press does that."""
+    names = [d["name"] for d in enabled(language, profile).values()
+             if not d["own"] and d["index"] is not None and d["index"] < index]
+    return names if names and rebuild_keeps(language, profile) else []
 
 
 def after_update(index, own=True):

@@ -238,8 +238,11 @@ def _small(parent, text, tip, glyph=False):
 def profile_words(label, tip, name):
     """ANKI-PROFILE: the button's words with the profile's name in them (a long one cut; an “&” is shown, never a
     mnemonic) -> (label, tip)."""
-    short = name if len(name) <= PROFILE_NAME else name[:PROFILE_NAME - 1].rstrip() + "…"
-    return label.format(name=short.replace("&", "&&")), tip.format(name=name)
+    return label.format(name=profile_short(name).replace("&", "&&")), tip.format(name=name)
+
+
+def profile_short(name):
+    return name if len(name) <= PROFILE_NAME else name[:PROFILE_NAME - 1].rstrip() + "…"
 
 
 def profile_said(got):
@@ -254,8 +257,21 @@ def profile_said(got):
         more.append(strings.PROFILE_NO_DECKS.format(name=name, decks=first if len(decks) == 1 else
                                                     strings.PROFILE_DECKS_MORE.format(first=first, n=len(decks) - 1)))
     if got.get("miner"):
-        more.append(strings.PROFILE_MINER.format(say=got["miner"].get("say") or ""))
+        more.append(strings.PROFILE_MINER.format(say=got["miner"].get("say") or "").rstrip("."))
     return strings.PROFILE_USED.format(name=name), more
+
+
+def say_profile(win, got, say):
+    """The answer said once, the same from both places (*Needs you*, Settings › Ahead): what the new profile still
+    needs on a toast that stays, with *Anki known words* while a deck is missing; else `say`'s line in the bar."""
+    said, more = profile_said(got)
+    toasts = getattr(win, "toasts", None)
+    if not more or toasts is None:
+        return say(" · ".join([said] + more))
+    from app.qt import anki_window
+    toasts.show(" · ".join([said] + more), long=True, tip="\n".join([said] + more),
+                buttons=[(strings.ANKI_DOOR, strings.ANKI_DOOR_TIP, lambda: anki_window.open_anki(win))]
+                if got.get("missing_decks") else ())
 
 
 def _label(text, name, parent, wrap=True):
@@ -2721,20 +2737,10 @@ class NeedsYou(QObject):
         name = entry.data["use_profile"]
 
         def done(got):
-            said, more = profile_said(got)
-            if more and getattr(self.win, "toasts", None) is not None and self._alive():
-                self.win.toasts.show(" · ".join([said] + more), long=True,
-                                     buttons=[(strings.ANKI_DOOR, strings.ANKI_DOOR_TIP, self._open_decks)]
-                                     if got.get("missing_decks") else ())
-            else:
-                self._say(" · ".join([said] + more))
+            say_profile(self.win, got, self._say)
             self.refresh()
         self._press("use_profile", entry, self.connect_calls["use_profile"], self.read_settings() or {},
                     self.language, name, then=done, goes=False)
-
-    def _open_decks(self):
-        from app.qt import anki_window
-        anki_window.open_anki(self.win)
 
     def _addon(self, card, box, entry):
         """Mado-N (Sonic 2026-10-31, MA-1 / MA-2): the Anki line while Anki is closed — or AnkiConnect missing — wears

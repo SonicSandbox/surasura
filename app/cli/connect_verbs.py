@@ -689,6 +689,7 @@ def setup(args):
             raise CliError("failed", profile["say"])
         if not out["recorded"]:
             raise CliError("failed", checking.NOT_RECORDED)
+        _kick(loaded)                           # the waiting episodes go on now, as after the window's press
     contract.emit_progress("done", 1, 1)
     return dict(out, language=lang, connect=bool(loaded.get("connect_enabled")))     # set-up (P4.1 row 4.1.1)
 

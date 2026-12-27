@@ -3,7 +3,7 @@ needs, looked at in order, and for each one that's missing the plain sentence th
 fixes it. Connect has no account to sign in to: what stands in for "signed out" is a piece not set up yet, and the
 rule for it is to name it, offer its one action, and do everything else meanwhile.
 
-`checks(settings, language)` -> {"ready", "checks", "anki_profile", "anki_miner"}. Each check is
+`checks(settings, language)` -> {"ready", "checks", "anki_profile", "open_profile", "anki_miner", "recorded"}. Each check is
 `{"id", "state", "say", "do", "blocks"}` (+ `"update": True` where updating Anki Miner is the better fix):
 
 - `state`: `ok` · `waiting` (Connect waits by itself: Anki closed, another profile open, Anki Miner busy — the status
@@ -298,6 +298,7 @@ def use_profile(settings, language, name):
         result["missing_decks"] = _missing_decks(settings, anki_connect.address(settings))
         miner = by_id.get("anki_miner_setup") or {}
         result["miner"] = miner if miner.get("state") == NEEDS_YOU else None
+    if ok or open_now:                          # (another one open: the wait names it at Connect's look)
         try:
             from app.connect import kick
             kick.kick(settings)
@@ -348,8 +349,9 @@ def _anki(url, open_anki_on):
                   "Open Anki"), False
 
 
-def _anki_profile(url, answered, record, keep, use_open):
-    """S2, E3 -> (check, Anki's open profile or None). `keep`: record the first profile seen (Connect's preview on);
+def _anki_profile(url, answered, record, keep, use_open, settings=None):
+    """S2, E3 -> (check, Anki's open profile or None). `keep`: record the first profile seen (Connect's preview on)
+    that holds the decks chosen in `settings`, as Connect's own look does (`anki_session._holds_your_decks`);
     `use_open`: Connect works in the open profile from now on (`--use-anki-profile`); a name: only while that one is
     the open one (`use_profile`). Sets `record["anki_profile"]` when it decides one (`checks` writes only what changed,
     onto the record as it is then), the one left joining `anki_profiles_before`."""
@@ -364,6 +366,12 @@ def _anki_profile(url, answered, record, keep, use_open):
         return _check("anki_profile", WAITING, "Anki didn't say which profile is open. Connect asks again."), None
     mine = record.get("anki_profile")
     use_open = use_open == open_now if isinstance(use_open, str) else use_open
+    if not mine and keep and not use_open:
+        from app.connect import anki_session
+        if not anki_session._holds_your_decks(url, settings):
+            return _check("anki_profile", WAITING, f'Anki is open on the profile "{open_now}", which hasn\'t the decks '
+                          "you chose. Connect waits, so no cards land in the wrong profile.",
+                          f'Open the profile with your decks, or have Connect use "{open_now}" from now on'), open_now
     if (not mine or (use_open and mine != open_now)) and keep:
         if mine:
             before = [n for n in record.get("anki_profiles_before") or () if n not in (mine, open_now)]
@@ -651,7 +659,7 @@ def checks(settings, language, keep=None, use_open_profile=False):
     before = record.get("anki_profile")
     url = anki_connect.address(settings)
     anki, answered = _anki(url, bool(settings_manager.connect_on(settings) and settings.get("connect_open_anki")))
-    profile, open_now = _anki_profile(url, answered, record, keep, use_open_profile)
+    profile, open_now = _anki_profile(url, answered, record, keep, use_open_profile, settings)
     out = [anki, profile, _ankiweb(record), _first_known_sync(settings, language)]
     miner, found = _anki_miner(settings, language, answered)
     out += miner + _modules() + _open_anki(settings)

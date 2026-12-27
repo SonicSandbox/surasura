@@ -926,7 +926,6 @@ def _anki_entry(connect, seen):
     RR-G2HMMV (4): Connect's closed reason can be minutes old (its run busy elsewhere: a Generate let in, its swaps);
     that look answering is the fresher word (`_fresh_waits`)."""
     waits = _fresh_waits(_anki_waits(connect), (connect or {}).get("anki_look"))
-    waits = _chosen_waits(waits, (connect or {}).get("anki_profile"))
     if not waits:
         return None
     n = sum(waits.values())
@@ -954,15 +953,6 @@ def _anki_entry(connect, seen):
 def _other_profile(reason):
     from app.connect import anki_session
     return anki_session.other_profile(reason)
-
-
-def _chosen_waits(waits, profile):
-    """ANKI-PROFILE: `waits` without the episodes still waiting for a profile Connect no longer works in (`profile`:
-    the one it does, read with the record): the learner pressed *Use “B” from now on* and Connect's next look, a few
-    seconds away, lets them go."""
-    if not profile:
-        return waits
-    return {r: n for r, n in waits.items() if (_other_profile(r) or (profile,))[0] == profile}
 
 
 def _waiting(e):
@@ -2358,9 +2348,6 @@ def read_connect(language, path=None):
         rec["green_offer"] = green_offer(language)
         rec["spoiler_offer"] = spoiler_offer(language)
         waits = _anki_waits(rec)
-        if any(_other_profile(r) for r in waits):       # ANKI-PROFILE: the profile Connect works in now
-            from app.connect import setup
-            rec["anki_profile"] = setup.anki_profile()
         if _anki_closed() in waits:                     # A3W-6's *Open Anki*: Anki looked for only then
             rec["anki_openable"] = _anki_openable()
             rec["anki_look"] = _anki_look()                 # Mado-N: open without AnkiConnect? (the steps)

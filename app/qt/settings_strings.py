@@ -926,8 +926,10 @@ ANKI_WORDS = {
     "syncing": "reading Anki…", "checking": "checking…", "unknown": "not checked yet",
 }
 PROFILE_NONE = "not chosen yet"          # ANKI-PROFILE: Connect takes the first one that holds your decks
-PROFILE_OPEN_TIP = "Your new cards go to this Anki profile"
-PROFILE_WAITS_TIP = "Your new cards wait for this Anki profile: “{open}” is open in Anki"
+PROFILE_NONE_TIP = "Your new cards go to the first Anki profile that holds the decks you chose"
+PROFILE_OPEN_TIP = "Your new cards go to “{name}”: it is open in Anki"
+PROFILE_CLOSED_TIP = "Your new cards go to “{name}”. Anki isn't open now"
+PROFILE_WAITS_TIP = "Your new cards wait for “{name}”: “{open}” is open in Anki"
 ANKI_TIP = "Whether Surasura reaches Anki now, through AnkiConnect"
 CHECK_LIVE_TIP = "Ask Anki now if AnkiConnect answers.\n• It also checks every few seconds."
 INSTALLED_PLAIN = "installed"

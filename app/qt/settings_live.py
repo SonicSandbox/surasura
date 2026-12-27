@@ -734,6 +734,7 @@ class Live(QObject):
         self._copies = {}                 # A6: an AI app -> its Copy presses (the latest one sets the name back)
         self._finding = None              # *Find hato…*'s press while it goes (Michi-HD)
         self._hato_follow = None          # (hato's folder, until when its entry is looked at)
+        self._profile_look, self._profile_busy = 0, False      # ANKI-PROFILE: the newest look asked, one under way
         self._piyo_window = None          # Kantan-B2: the window whose activation reads Piyo's last round again
         page.row_built.connect(self._built)
         page.language_set.connect(self._language)
@@ -857,7 +858,7 @@ class Live(QObject):
             self.parts[row_id] = {"mark": mark, "check": check, "steps": steps, "watch": watch}
             self._paint_anki()
         elif row_id == "anki_profile":                  # ANKI-PROFILE: the name, and *Use “B”* while another is open
-            mark = sc.StatusMark(False, S.PROFILE_NONE, tooltip=S.PROFILE_OPEN_TIP, name=row.label)
+            mark = sc.StatusMark(False, S.PROFILE_NONE, tooltip=S.PROFILE_NONE_TIP, name=row.label)
             use = qpress.room(sc.Door(row.label, tooltip=S.PROFILE_OPEN_TIP, name=row.label))     # (its words: painted)
             use.setVisible(False)
             use.clicked.connect(lambda _c=False: self.use_profile())
@@ -1224,7 +1225,18 @@ class Live(QObject):
         if "anki_profile" not in self.parts:
             return                                        # (its row not built yet: read when it is)
         self._hear_window()
-        self._run(read_profile, self._settings(), then=self._profile)
+        self._profile_look += 1                           # a slower look, or one from before a press, is dropped
+        if self._profile_busy:
+            return                                        # (one at a time: asked again when it answers)
+        self._profile_busy, look = True, self._profile_look
+
+        def done(answer):
+            self._profile_busy = False
+            if look == self._profile_look:
+                self._profile(answer)
+            else:
+                self._read_profile()
+        self._run(read_profile, self._settings(), then=done, failed=lambda _i: setattr(self, "_profile_busy", False))
 
     def _profile(self, answer):
         if (self.facts.get("profile") or (None, None)) != answer:     # nothing moved: nothing painted (S19)
@@ -1237,11 +1249,13 @@ class Live(QObject):
             return
         from app.qt import needs, strings
         mine, open_now = self.facts.get("profile") or (None, None)
-        other = open_now if mine and open_now and open_now != mine else None
-        lit, words = bool(mine and open_now == mine), mine or S.PROFILE_NONE
+        other = open_now if open_now != mine else None         # (none chosen yet: the open one, on this press only)
+        lit, words = bool(mine and open_now == mine), needs.profile_short(mine) if mine else S.PROFILE_NONE
         if parts["mark"].value() != lit or parts["mark"].words() != words:
             parts["mark"].set_value(lit, words)
-        parts["mark"].setToolTip(S.PROFILE_WAITS_TIP.format(open=other) if other else S.PROFILE_OPEN_TIP)
+        tip = (S.PROFILE_NONE_TIP if not mine else S.PROFILE_WAITS_TIP if other else S.PROFILE_OPEN_TIP if lit
+               else S.PROFILE_CLOSED_TIP)
+        parts["mark"].setToolTip(tip.format(name=mine, open=other))
         if other:
             text, tip = needs.profile_words(*strings.NEEDS_ACTIONS["use_profile"], other)
             parts["use"].setText(text)
@@ -1258,9 +1272,9 @@ class Live(QObject):
             return None
 
         def done(got):
-            said, more = needs.profile_said(got)
-            self.say(" · ".join([said] + more), "anki_profile")
+            needs.say_profile(self.shell, got, lambda text: self.say(text, "anki_profile"))
             if got:
+                self._profile_look += 1                   # a look from before the press never paints over its answer
                 self._profile((got.get("profile"), got.get("open")))
         return self._press("anki_profile", "use", setup.use_profile, settings_service.thaw(self._settings()),
                            self.page.language, name, then=done,

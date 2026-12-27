@@ -183,6 +183,53 @@ def test_a_card_deleted_after_its_words_profile_came_back_still_takes_its_row_ba
     assert _sync(col, fields=fields).withdrawn >= 1
 
 
+@pytest.mark.parametrize("language", ["ja", "zh"])
+@pytest.mark.parametrize("moved", [True, False], ids=["another profile open", "the same one"])
+def test_the_first_sync_after_an_update_knows_whose_cards_the_rows_are(language, moved):
+    # why: an earlier version kept no profile with its rows; updating while another one is open must take none back,
+    # and updating as ever must still notice the card deleted since
+    from app.anki_sync import _read_state, _save_state
+    cols = {}
+    for name in (FIRST, SECOND):
+        col = cols[name] = MarkedCollection()
+        col._answer = lambda p, real=col._answer, name=name: ({"result": name, "error": None}
+                                                              if p["action"] == "getActiveProfile" else real(p))
+    notes = [cols[FIRST].card(word, sentence) for word, sentence in WORDS[language]]
+    there = cols[SECOND].card(*(("準備", "準備はいいですか。") if language == "ja" else ("准备", "准备好了吗？")))
+    cols[SECOND].note(there)["noteId"] = B_NOTE                 # (Anki's ids are the moment a card was made)
+    fields = ["Expression", "Sentence"]
+    _sync(cols[FIRST], fields=fields, language=language)
+    state = _read_state(language, quarantine=False)
+    state.pop("profile")
+    _save_state(language, state)
+    if not moved:
+        cols[FIRST].notes = [n for n in cols[FIRST].notes if n["noteId"] != notes[0]]
+    result = _sync(cols[SECOND if moved else FIRST], fields=fields, language=language)
+    assert result.error is None and (result.withdrawn == 0 if moved else result.withdrawn >= 1)
+    assert _sync(cols[SECOND if moved else FIRST], fields=fields, language=language).withdrawn == 0
+
+
+def test_anki_gone_between_the_two_questions_takes_nothing_back():
+    # why: a profile being switched closes the collection; "no such note" just before it says nothing about a delete
+    col = MarkedCollection()
+    real, says = col._answer, [FIRST]
+
+    def answer(p):
+        if p["action"] == "getActiveProfile":
+            return {"result": says[0], "error": None if says[0] else "a collection operation is active"}
+        return real(p)
+    col._answer = answer
+    note = col.card(*WORDS["ja"][0])
+    col.card(*WORDS["ja"][1])
+    fields = ["Expression", "Sentence"]
+    _sync(col, fields=fields)
+    col.notes = [n for n in col.notes if n["noteId"] != note]
+    says[0] = None
+    assert _sync(col, fields=fields).withdrawn == 0
+    says[0] = FIRST
+    assert _sync(col, fields=fields).withdrawn >= 1, "asked again at the next sync"
+
+
 # --- the press ------------------------------------------------------------------------------------------------------ #
 @pytest.fixture
 def anki(monkeypatch, fake_miner):
@@ -222,7 +269,19 @@ def test_use_profile_never_takes_another_profile_than_the_one_the_button_named(a
     anki.profile, anki.open = now, open_
     got = setup.use_profile(anki.settings, "ja", SECOND)
     assert not got["ok"] and says in got["say"]
-    assert setup.anki_profile() == FIRST and anki.kicked == [] and setup.profiles_before() == []
+    assert setup.anki_profile() == FIRST and setup.profiles_before() == []
+    assert anki.kicked == ([FIRST] if open_ else []), "Connect looks again, so the line names the one open now"
+
+
+def test_a_look_never_chooses_a_profile_without_the_learners_decks(anki):
+    # why: opening Settings runs these checks; whichever profile is open then is nobody's choice
+    record = setup.read_record()
+    record.pop("anki_profile")
+    setup.write_record(record)
+    anki.profile, anki.decks = SECOND, ["Default"]
+    check = next(k for k in setup.checks(anki.settings, "ja")["checks"] if k["id"] == "anki_profile")
+    assert setup.anki_profile() is None and check["state"] == "waiting" and "hasn't the decks you chose" in check["say"]
+    assert setup.use_profile(anki.settings, "ja", SECOND)["ok"] and setup.anki_profile() == SECOND, "the press does"
 
 
 def test_switching_back_and_forth_keeps_each_name_left_once_and_the_same_one_pressed_again_changes_nothing(anki):
@@ -261,13 +320,28 @@ def _entries(*reasons, **connect):
     return [e for e in needs.entries(None, connect=rec, cards_on=True) if e.kind == needs.ANKI_WAIT]
 
 
-def test_the_line_goes_once_the_other_profile_is_chosen_though_connects_record_still_says_the_wait():
-    wait = anki_session.OTHER_PROFILE.format(FIRST, SECOND)
-    entry, = _entries(wait, wait, anki_profile=FIRST)
+def test_the_waits_go_everywhere_once_the_other_profile_is_chosen():
+    # why: one press answers every waiting episode; its row, the strip and the line must not keep the profile left
+    from app.connect import status
+    from app.connect.ledger import Ledger
+    wait, closed = anki_session.OTHER_PROFILE.format(FIRST, SECOND), anki_session.CLOSED
+    items = _line()
+    with Ledger() as ledger:
+        for (item, _file), reason in zip(items, (wait, wait, closed)):
+            ledger.set_state(ledger.queue("ja", item, "hato", None, store_id="s"), "waiting", reason=reason)
+
+    def reasons():
+        rec = status.language_record(status.read(["ja"]), "ja")
+        return [j["reason"] for j in rec["jobs"]], rec["line"]
+    _switch(FIRST)
+    got, line = reasons()
+    assert got == [wait, wait, closed] and line == wait
+    _switch(SECOND)
+    got, line = reasons()
+    assert got == [None, None, closed], "another wait stays"
+    assert FIRST not in line
+    entry, = _entries(wait, wait)
     assert entry.actions == ("use_profile",) and entry.data["use_profile"] == SECOND
-    assert _entries(wait, wait, anki_profile=SECOND) == []
-    closed, = _entries(wait, anki_session.CLOSED, anki_profile=SECOND)
-    assert closed.data["closed"] and closed.data["episodes"] == 1, "another wait stays"
 
 
 def test_undo_of_a_batch_made_in_the_profile_left_says_so_and_never_that_you_deleted_it(made):

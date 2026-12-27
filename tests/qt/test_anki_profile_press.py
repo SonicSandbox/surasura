@@ -25,7 +25,7 @@ def _used(**more):
 def _waiting():
     reason = anki_session.OTHER_PROFILE.format(FIRST, SECOND)
     jobs = [{"item": 9000 + n, "job": n, "state": "waiting", "reason": reason} for n in range(3)]
-    return {"jobs": jobs, "gaps": [], "needs": [], "anki_profile": FIRST}
+    return {"jobs": jobs, "gaps": [], "needs": []}
 
 
 def test_the_waits_press_names_the_profile_reacts_at_once_and_the_line_goes(world):  # noqa: F811
@@ -34,7 +34,8 @@ def test_the_waits_press_names_the_profile_reacts_at_once_and_the_line_goes(worl
     def use(settings, language, name):
         asked.append((language, name, threading.current_thread() is not main))
         release.wait(5)
-        connect["anki_profile"] = name
+        for job in connect["jobs"]:
+            job["reason"] = None                            # (as `connect.status` reads them once B is chosen)
         return _used()
     _seed, win, _writer, ny = world(connect=connect, connect_calls={"use_profile": use})
     entry = entry_of(ny, service.ANKI_WAIT)
@@ -67,7 +68,7 @@ def test_what_the_new_profile_lacks_is_said_plainly():
                                           miner={"say": "Anki Miner still needs its note type (Lapis)."}))
     assert said == "Cards go to “日本語 2” from now on"
     assert more == ["“日本語 2” has no deck “日本語::Mining” or 2 more: choose where your known words come from again",
-                    "One thing left before cards are made: Anki Miner still needs its note type (Lapis)."]
+                    "One thing left before cards are made: Anki Miner still needs its note type (Lapis)"]
     assert needs.profile_said(None) == (strings.PROFILE_NOT_USED, [])
 
 
@@ -115,6 +116,37 @@ def test_settings_shows_the_profile_with_no_button_while_it_is_the_open_one_or_a
         page.live._read_profile()
         assert wait_until(lambda: page.live.facts.get("profile") == answer, 5)
         assert parts["mark"].words() == FIRST and parts["mark"].value() is lit and parts["use"].isHidden()
+    assert parts["mark"].toolTip() == "Your new cards go to “User 1”. Anki isn't open now"
     state["answer"] = (None, SECOND)
     page.live._read_profile()
-    assert wait_until(lambda: parts["mark"].words() == "not chosen yet", 5) and parts["use"].isHidden()
+    assert wait_until(lambda: parts["mark"].words() == "not chosen yet", 5)
+    assert not parts["use"].isHidden() and parts["use"].text() == LABEL, "none holds the decks: a way out"
+    state["answer"] = ("Japanisch und Chinesisch für die Prüfung", None)
+    page.live._read_profile()
+    assert wait_until(lambda: parts["mark"].words() == "Japanisch und Chinesisc…", 5)
+    assert "für die Prüfung" in parts["mark"].toolTip()
+
+
+def test_a_slow_look_from_before_the_press_never_paints_over_its_answer(ahead, monkeypatch):
+    # why: back from Anki the row asks again; that answer landing after the press would bring *Use “B”* back
+    page, _store, _shell, state = ahead
+    parts, live = page.live.parts["anki_profile"], page.live
+    assert wait_until(lambda: not parts["use"].isHidden(), 5)
+    held, looks = threading.Event(), []
+
+    def slow(settings):
+        looks.append(1)
+        if len(looks) == 1:
+            held.wait(5)
+            return FIRST, SECOND
+        return SECOND, SECOND
+    monkeypatch.setattr(settings_live, "read_profile", slow)
+    live._read_profile()
+    live._read_profile()
+    live._read_profile()
+    monkeypatch.setattr(setup, "use_profile", lambda *_a: _used())
+    parts["use"].click()
+    assert wait_until(lambda: parts["mark"].words() == SECOND, 5)
+    held.set()
+    assert wait_until(lambda: len(looks) == 2 and not live._profile_busy, 5), "one at a time, then once more"
+    assert parts["mark"].words() == SECOND and parts["use"].isHidden()

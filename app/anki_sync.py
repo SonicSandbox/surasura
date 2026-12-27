@@ -1294,12 +1294,23 @@ def _note_terms(value):
 
 
 def _open_profile(url):
-    """The name of the Anki profile open now, or None when Anki doesn't say (one request)."""
+    """The name of the Anki profile open now, or None when Anki doesn't say (one request); raises AnkiError when Anki
+    is gone or busy (a profile being switched)."""
     try:
         name = anki_connect.invoke("getActiveProfile", url, timeout=5)
-    except AnkiError:
+    except AnkiError as e:
+        if e.kind == "offline" or e.busy:
+            raise
         return None
     return name if isinstance(name, str) and name else None
+
+
+def _profile_now(url):
+    """`_open_profile`, None when Anki is gone or busy too: asked again at the next sync."""
+    try:
+        return _open_profile(url)
+    except AnkiError:
+        return None
 
 
 def _marked_in_anki(url, decks, settings, ids):
@@ -1521,8 +1532,13 @@ def _sync(language, url, decks, fields, include_suspended, full, settings=None, 
     put_back, first, unsafe = set(), None, False
     stamping = not state.get("sentence_pass") and counted <= set(named)    # (every counted card read now)
     unmarked = set(_int_list(state.get("unmarked")))
-    # The Anki profile the rows were read from: asked at a full sync that has none, then only with rows to ask about
-    profile = state.get("profile") or (_open_profile(url) if full or "profile" not in state else None)
+    # The Anki profile the rows were read from (ANKI-PROFILE), asked only with rows to ask about once it is known. An
+    # earlier version kept none: this one's when it counts most of the rows' cards (a shared deck's are in both).
+    profile, same = state.get("profile"), True
+    if not profile:
+        profile = _profile_now(url) if full or "profile" not in state else None     # (Anki didn't say: with the rows)
+        rows = {e["ankiNoteId"] for e in words or () if isinstance(e, dict) and isinstance(e.get("ankiNoteId"), int)}
+        same = not state or 2 * len(rows & counted) >= len(rows)
     if words:
         may_edit = (bool(state) and isinstance(state.get("fields"), list) and list(state["fields"]) == fields
                     and (language != "ja" or state.get("reading", 1) == READING_VERSION))
@@ -1533,7 +1549,7 @@ def _sync(language, url, decks, fields, include_suspended, full, settings=None, 
                 marked = _marked_in_anki(url, decks, settings, ids)
                 here, was = _open_profile(url), profile
                 profile = here or was
-                if was and here and here != was:    # ANKI-PROFILE: another profile's collection has none of the notes
+                if not same or (was and here and here != was):     # another profile's collection has none of the notes
                     marked = {n: why for n, why in marked.items() if why != DELETED}    # read before: none is deleted
                 return marked
             except Exception as e:              # nothing withdrawn this time; asked again at the next sync

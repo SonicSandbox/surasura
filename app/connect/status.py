@@ -217,6 +217,7 @@ def _language(conn, lang, is_running, words):
     marks = ",".join("?" * len(book.OPEN))
     open_jobs = _rows(conn, f"SELECT * FROM jobs WHERE language = ? AND state IN ({marks}) ORDER BY id",
                       (lang,) + book.OPEN)
+    _chosen_since(open_jobs)
     fin = ",".join("?" * len(FINISHED_WITH_CARDS))
     undoable = _rows(conn, f"SELECT j.id, j.item_id, j.kind, j.updated_at, COUNT(o.note_id) AS made FROM jobs j JOIN "
                            f"outcomes o ON o.job_id = j.id AND o.outcome = 'made' AND o.note_id IS NOT NULL WHERE "
@@ -397,6 +398,18 @@ def stones(language, path=None):
         return [], []
     finally:
         conn.close()
+
+
+def _chosen_since(jobs):
+    """ANKI-PROFILE: a job still saying it waits for an Anki profile Connect no longer works in (the learner chose
+    another since) waits its turn like any other: no reason of its own, in the record only (never the ledger's)."""
+    from app.connect import anki_session, setup
+    waits = [(j, anki_session.other_profile(j.get("reason"))) for j in jobs]
+    if any(names for _j, names in waits):
+        mine = setup.anki_profile()
+        for job, names in waits:
+            if names and mine and names[0] != mine:
+                job["reason"] = None
 
 
 def _turns(entries, is_running, between=False):

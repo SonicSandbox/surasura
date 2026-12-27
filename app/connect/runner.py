@@ -999,7 +999,8 @@ def _language(steps, ledger, lang, prepared, parked, out):
     only_asked = False          # on battery with a *Mine now* waiting: this pass mines the asked ones alone (M-3)
     held = ON_BATTERY           # ... or a Generate first on a gentle PC (Haya-LD): the rest wait with its reason
     try:
-        wait = _blocked(steps, lang, None) or _reimport_wait(steps, ledger, lang)
+        again = _reimport_wait(steps, ledger, lang)     # first: done is done, whatever Anki shows
+        wait = _blocked(steps, lang, None) or again
         if wait is not None and wait.reason in (ON_BATTERY, GENERATE_FIRST) and (_swap_due(ledger, lang) or any(
                 j.get("asked_at") for j in _open_jobs(ledger, lang, parked))):
             # PRESS-POWER: a journey press (⇄, *Add now*) is no job yet — `_swap_look`, past this gate, makes it one
@@ -1309,10 +1310,14 @@ def _reimport_wait(steps, ledger, lang):
     """AM-DICT: a Wait while the dictionaries this run was stopped by are still as they were (a few small files read:
     no word picked again, Anki Miner not started); None once they are re-imported — the line goes then — or when it
     can't be told (one switched off, a file being written: Anki Miner is asked again, the line stays till it's right)."""
+    from app import own_dicts
     said = (getattr(steps, "reimports", None) or {}).get(lang)
     if said is None:
+        # asked by an earlier Connect: its line goes once no dictionary switched on is of an older index
+        if ledger.conn.execute("SELECT 1 FROM needs WHERE language = ? AND kind = ? AND fixed_at IS NULL",
+                               (lang, REIMPORT_NEED)).fetchone() and own_dicts.all_current(lang):
+            _fixed(ledger, lang, kinds=(REIMPORT_NEED,))
         return None
-    from app import own_dicts
     say, (waiting, profile) = said[0], said[1] or (None, None)
     done = own_dicts.reimported(waiting, lang, profile)
     if done is False:

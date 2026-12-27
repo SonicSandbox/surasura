@@ -455,6 +455,31 @@ def test_a_library_that_needs_a_repair_gets_no_background_sound_and_stays_as_it_
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])
+@pytest.mark.parametrize("marked", [True, False], ids=["marked", "met by this press"])
+def test_a_press_in_a_library_that_needs_a_repair_says_repair_and_where_it_is(monkeypatch, language, marked):
+    from app.services import play
+    item = _library(language, [(ONE, "now")])[ONE]
+    _settings(monkeypatch)
+    calls = _ytdlp(monkeypatch)
+    db = library_store.library_db_path(language, path_utils.get_data_path(language))
+    corrupt_table(db, "items")
+    if marked:
+        library_store.mark_damaged(db, "a test")
+    with pytest.raises(door.RouteError) as e:
+        _press(item, language)
+    assert e.value.message == play.NEEDS_REPAIR and calls == []
+
+
+def test_a_press_in_a_library_only_busy_never_says_repair(monkeypatch):
+    item = _library("ja", [(ONE, "now")])[ONE]
+    _settings(monkeypatch)
+    monkeypatch.setattr(library_store, "open_store_mode", lambda *a, **k: (None, ("read-only", "busy")))
+    with pytest.raises(door.RouteError) as e:
+        _press(item)
+    assert (e.value.kind, e.value.message) == ("busy", own.BUSY_NOW)
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
 def test_a_sound_on_its_way_never_stands_in_a_repairs_way(monkeypatch, language):
     """The library turns damaged while the background fetches: *Repair* sets the file aside at once (Windows refuses
     that while anybody holds it), and the sound still lands in its own folder, never in the library."""

@@ -440,3 +440,38 @@ def test_a_preset_stored_as_text_is_no_hit_never_an_error(home):
     conn.close()
     _chain(home, ("jitendex", True), ("jmdict-english", True))
     assert own_dicts.lookup([("冒険", "ボウケン")], root=home) == {("冒険", "ボウケン"): ("JMdict", "adventure")}
+
+
+# --- OWN-RUBY: a word's furigana inside a definition ------------------------------------------------------------------ #
+@pytest.mark.parametrize("content, text", [
+    ("<li><ruby>友人<rt>ゆうじん</rt></ruby>に<ruby>会<rt>あ</rt></ruby>う。</li>", "友人に会う。"),
+    ("<li><ruby>友人<rp>（</rp><rt>ゆうじん</rt><rp>）</rp></ruby>と話す。</li>", "友人と話す。"),
+    ("<ruby>東<rt>とう</rt>京<rt>きょう</rt></ruby>へ行く。", "東京へ行く。"),
+    ("<ruby>友人<rt>ゆうじん<rt>friend</ruby>と話す。", "友人と話す。"),                  # its </rt> left out, as HTML lets one
+    ("<ruby>友人<rt><span>ゆう</span>じん</rt></ruby>と話す。", "友人と話す。"),
+    ("<ruby>友人<rt>ゆう<br>じん</rt></ruby>と<RUBY>話<RTC><RT>はな</RT></RTC></RUBY>す。", "友人と話す。"),
+    ("<li>危険を冒して行うこと。</li>", "危険を冒して行うこと。"),                          # none: as it was
+    ("<li>友人（ゆうじん）と話す。</li>", "友人（ゆうじん）と話す。"),                      # a reading written out is text
+    ("<div><ruby>友人<rt>ゆうじん</div><div>と話す。</div>", "友人ゆうじん\nと話す。"),       # never closed: all of it stays
+    ("<ruby>友人<rt>ゆうじんと話す。", "友人ゆうじんと話す。"),
+    ("<ruby>友人<rt>ゆうじん<ruby>会<rt>あ</rt></ruby>う。", "友人ゆうじん会う。"),
+    ("</rt>友人</ruby>と話す。", "友人と話す。"),
+])
+def test_a_definitions_furigana_is_left_out_and_nothing_after_an_unclosed_one_is_lost(content, text):
+    assert own_dicts.to_text(content) == text
+
+
+def test_a_memo_kept_with_the_furigana_inside_is_never_served(home, tmp_path):
+    _dict(home, "ruby", "国語", [("冒険", "ぼうけん", "<li><ruby>友人<rt>ゆうじん</rt></ruby>との冒険。</li>", 9, 1)])
+    _chain(home, ("ruby", True))
+    path, before = str(tmp_path / "own-ja.json"), 2                    # the memo's format before
+    memo = own_dicts.Memo(path)
+    asked = {("冒険", "ボウケン"): ("国語", "友人との冒険。")}
+    assert own_dicts.lookup(list(asked), root=home, memo=memo) == asked
+    memo.save()
+    with open(path, encoding="utf-8") as f:
+        held = f.read().replace("友人との", "友人ゆうじんとの").replace(f'"v":{own_dicts.FORMAT}', f'"v":{before}')
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(held)
+    own_dicts._MEMO.clear()
+    assert own_dicts.lookup(list(asked), root=home, memo=own_dicts.Memo(path)) == asked

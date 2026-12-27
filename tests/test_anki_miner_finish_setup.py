@@ -84,8 +84,37 @@ def test_a_setup_that_installed_only_part_is_never_called_finished_and_names_wha
                                                       ("jpdb", "JPDB frequency", "failed")))
     with pytest.raises(anki_miner.AnkiMinerError) as e:
         anki_miner.run_setup(MINER, "ja", None, tmp_path / "p.json")
-    assert e.value.kind == "failed" and "JPDB frequency: the download broke off" in e.value.message
+    assert e.value.kind == "failed" and "JPDB frequency" in e.value.message
     assert "JMdict" not in e.value.message
+
+
+# what the real 3.15.0 says offline (`resource_downloader`), and on a full disk
+OFFLINE = ("Failed to download https://github.com/yomidevs/jmdict-yomitan/releases/latest/download/JMdict_english.zip: "
+           "HTTPSConnectionPool(host='github.com', port=443): Max retries exceeded with url: /yomidevs (Caused by "
+           "NewConnectionError(\"HTTPSConnection(host='github.com', port=443): Failed to establish a new connection\"))")
+FULL = "Failed to download https://github.com/x.zip: [Errno 28] No space left on device"
+
+
+@pytest.mark.parametrize("why, names, said", [
+    (OFFLINE, ["JMdict"], "JMdict couldn't be downloaded: is this computer online?"),
+    (OFFLINE, ["JMdict", "Jiten"], "JMdict and Jiten couldn't be downloaded: is this computer online?"),
+    (OFFLINE, ["JMdict", "Jiten", "JPDB", "Kanjium"], "JMdict and 3 more couldn't be downloaded: is this computer online?"),
+    (FULL, ["CC-CEDICT"], "CC-CEDICT didn't fit: this computer's disk is full"),
+    ("database or disk is full", ["CC-CEDICT"], "CC-CEDICT didn't fit: this computer's disk is full"),
+    ("Download truncated: got 5 of 9 bytes from https://github.com/x.zip", ["JMdict"],
+     "JMdict couldn't be downloaded: is this computer online?"),
+    ("Failed to download https://github.com/x.zip: 404 Client Error: Not Found for url: https://github.com/x.zip",
+     ["JMdict"], "JMdict couldn't be downloaded: try again later"),
+    ("index.sqlite: malformed", ["CC-CEDICT"], "CC-CEDICT couldn't be installed")])
+def test_a_failed_setup_is_said_in_plain_words_and_anki_miners_own_go_to_the_log(api, tmp_path, caplog, why, names, said):
+    _calls, answer = api
+    answer["verdict"] = _verdict(ok=False, resources=[(n, n, "failed") for n in names])
+    for resource in answer["verdict"]["result"]["resources"]:
+        resource["message"] = why
+    with pytest.raises(anki_miner.AnkiMinerError) as e:
+        anki_miner.run_setup(MINER, "ja", None, tmp_path / "p.json")
+    assert e.value.message == said
+    assert why.split(":")[0] in caplog.text, "a report still tells what happened"
 
 
 @pytest.mark.parametrize("error, kind", [("BUSY", "busy"), ("CANCELLED", "cancelled"), ("BAD_ARGUMENTS", "refused")])

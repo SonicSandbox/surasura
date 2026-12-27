@@ -174,20 +174,13 @@ def video_of(rel_path):
 
 def _title(language, item):
     """The library's title `item` -> (its transcript's file, its video's id). Raises door.RouteError."""
-    from app import door, library_store
-    data_dir = path_utils.get_data_path(language)
-    try:
-        store = library_store.open_store(language, data_dir, path_utils.get_user_files_path(language), role="reader")
-    except Exception:
-        store = None
-    if store is None:
-        raise door.RouteError(BUSY_NOW, "busy")
-    with store:
-        rel = (store.item(item) or {}).get("rel_path")
+    from app import door
+    from app.services import play
+    rel = play.item_path(language, item, BUSY_NOW)
     video = video_of(rel) if rel else None
     if video is None:
         raise door.RouteError(GONE_LINE, "gone")
-    return os.path.join(data_dir, *rel.split("/")), video
+    return os.path.join(path_utils.get_data_path(language), *rel.split("/")), video
 
 
 def door_route(body, app, answer_s=ANSWER_S):

@@ -2293,6 +2293,11 @@ NEEDS_HATO_WAITS = "Yes kept · hato's look waits"    # Mado-PZ2: 届 paused hol
 NEEDS_MINER_UPDATED = "Anki Miner is updated · Surasura makes the waiting cards by itself"
 # AM-DICT (PROVISIONAL words)
 NEEDS_MINER_UPDATED_REIMPORT = "Anki Miner is updated · press Reimport All in it, then close it: your cards go on"
+NEEDS_MINER_UPDATED_NEXT = "Anki Miner is updated · its dictionaries are being made ready"
+MINER_REBUILT = "Anki Miner's dictionaries are ready · your cards go on by themselves"
+MINER_REBUILT_OWN = "Its recommended dictionary is ready · press Reimport All in Anki Miner for your own, then close it"
+MINER_REBUILD_IN_USE = "it's still in use"            # (its wait's hour is over)
+MINER_REBUILD_LEFT = "Anki Miner's dictionaries aren't ready yet{why} · press Finish its setup: your cards go on"
 NEEDS_MINER_UPDATED_SETUP = "Anki Miner is updated · press Finish its setup here once: your cards go on"
 NEEDS_MINER_OPENED = "Opening Anki Miner · press Reimport All, then close it"
 NEEDS_MINER_IS_OPEN = "Anki Miner is already open · Settings → Dictionaries → More → Reimport All, then close it"

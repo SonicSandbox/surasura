@@ -29,6 +29,8 @@ TIER_NAMES = ("T0", "T1", "T2", "x")
 TIER1 = {
     ("app/qt/needs.py", "NeedsYou._do_finish_miner_setup", "thread", "window_idle.thread", "run|T1"):
         (1, "Finish its setup, pressed on the card: its arc turns until it ends (the setup page's own press)"),
+    ("app/qt/first_run.py", "rebuild_dictionaries", "thread", "window_idle.thread", "run|T1"):
+        (1, "the rest of an Anki Miner update's press: its dictionaries made ready, listed in the bar till they are"),
     ('app/qt/stats_jlpt.py', 'JlptSection._know_word.done', 'pool', 'run_in_worker', 'undo|T1'):
         (1, "the word he just marked, taken back while its cell and level bar are in view"),
     ('app/qt/stats_page.py', 'StatsPage._read_needed', 'pool', 'run_in_worker', 'work|T1'):

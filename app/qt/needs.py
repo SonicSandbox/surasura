@@ -68,6 +68,7 @@ from app.services import phase
 from app.services.jobs import DONE
 from app.services import settings_io
 from app.services import view_rows
+from app.services import window_idle
 
 # --- the stone (ref-extract row 115: viewBox 24) ------------------------------------------------------------------- #
 _OUTLINE = ((2.4, 10), (6.2, 3.4), (13, 1.4), (20.6, 5.2), (23, 13.2), (19.4, 20.6), (11, 23), (4, 19.6))
@@ -2590,8 +2591,9 @@ class NeedsYou(QObject):
         from app.qt import wizard_strings as W
         version = (entry.data or {}).get("version") or ""
         self.confirming = confirm.ask(
-            self.win, strings.NEEDS_UPDATE_MINER_ASK.format(version=version), W.INSTALL_ASK_BODY, W.INSTALL_ASK_YES,
-            W.INSTALL_ASK_YES_TIP, no=W.INSTALL_ASK_NO, no_tip=W.INSTALL_ASK_NO_TIP,
+            self.win, strings.NEEDS_UPDATE_MINER_ASK.format(version=version),
+            W.install_body((entry.data or {}).get("reimport")), W.INSTALL_ASK_YES,
+            W.install_yes_tip((entry.data or {}).get("reimport")), no=W.INSTALL_ASK_NO, no_tip=W.INSTALL_ASK_NO_TIP,
             on_answer=lambda yes: yes and self._update_miner(entry))
 
     def _update_miner(self, entry):
@@ -2612,18 +2614,80 @@ class NeedsYou(QObject):
             if result == route.INSTALLER_CLOSED:
                 setup.follow_install(thaw(read_settings() or {}), lang, force=True)
             version = am_release.installed()
-            return result, am_release.known(version) and am_release._key(version) >= am_release._key(
-                am_release.APPROVED)
+            updated = am_release.known(version) and am_release._key(version) >= am_release._key(am_release.APPROVED)
+            # AM-DICT: what is still the learner's to press, read once it's updated
+            left = None if not updated else strings.NEEDS_MINER_UPDATED_REIMPORT if am_release.reimports() else \
+                strings.NEEDS_MINER_UPDATED_SETUP if am_release.reimports(own=False) else strings.NEEDS_MINER_UPDATED
+            return result, left
 
         def done(answer):
             from app.qt import wizard_strings as W
             result, updated = answer
-            self._say(strings.NEEDS_MINER_UPDATED if updated else {
+            self._say(updated or {
                 "busy": strings.NEEDS_MINER_BUSY, "opened-releases": W.INSTALL_OPENED,
                 "cancelled": W.INSTALL_STOPPED}.get(
                 result, strings.NEEDS_MINER_NOT_UPDATED))
             self.refresh()
         self._press("update_miner", entry, run, then=done, goes=False)
+
+    def _do_finish_miner_setup(self, entry, _line):
+        """AM-DICT: *Finish its setup* where the cards wait: the setup page's own press
+        (`anki_miner_setup.finish_setup_as_job`: the bar lists it, its words how it ended), on a thread of its own as
+        there (it may outlive the window). The episodes that waited go on by themselves. A deck or note type to
+        choose: the setup page opens at its choice."""
+        from app.qt import wizard_strings as W
+        from app.services import anki_miner_setup as route
+        from app.services.settings import thaw
+        settings = thaw(self.read_settings() or {})
+        p = qpress.begin(self._control("finish_miner_setup", entry), self._press_key("finish_miner_setup", entry),
+                         win=self.win)
+        if p is None:
+            return                                      # one is live
+        services, language = getattr(self.win, "services", None), self.language
+        registry, save = getattr(services, "registry", None), getattr(getattr(services, "settings", None), "set", None)
+
+        def ended(answer):
+            result, detail = answer
+            qpress.end(p, self.win, failed=result in (route.SETUP_FAILED, route.BUSY, "missing"))
+            if not self._alive():
+                return
+            if result == route.ASK:
+                from app.qt import first_run
+                wiz = first_run.open_again(self.win, page="cards") if language == self.language else None
+                if wiz is not None:
+                    wiz.pages[4].show_ask(detail)
+                detail = (detail or {}).get("said") or ""
+            detail = detail or ""
+            if detail and result in (route.SET_UP, route.ASK, route.BUSY):
+                detail = " " + detail
+            self._say(W.SETUP_SAID.get(result, "").format(detail=detail))
+            self.refresh()
+        relay = bridge.Relay(self)
+        relay.said.connect(ended)
+
+        def run():
+            try:
+                relay.call(route.finish_setup_as_job(registry, settings, language, save=save))
+            except Exception as e:
+                relay.call((route.SETUP_FAILED, str(e)))
+        window_idle.thread(run, name="anki-miner-setup", tier=window_idle.T1).start()
+
+    def _do_open_miner(self, entry, _line):
+        """AM-DICT: *Open Anki Miner* for the learner's own dictionaries — its window started on a worker, never a
+        second one beside an open one (Disc-T1). The card goes by itself once they are re-imported."""
+        read_settings, found = self.read_settings, {}
+
+        def target():
+            from app.connect import anki_miner
+            found["open"] = anki_miner.window_open()
+            return None if found["open"] else anki_miner.find(read_settings() or {})
+
+        def then(opened):
+            self._say(strings.NEEDS_MINER_OPENED if opened else strings.NEEDS_MINER_IS_OPEN if found.get("open")
+                      else strings.NEEDS_MINER_NOT_OPENED.format(why=strings.NEEDS_MINER_NOT_FOUND))
+        qpress.open(self.win, target, control=self._control("open_miner", entry),
+                    key=self._press_key("open_miner", entry), then=then,
+                    failed=lambda info: self._say(strings.NEEDS_MINER_NOT_OPENED.format(why=info[0])))
 
     # Michi-NS (3.0.1, SPEC no-subs §3, §7.3): videos with no subtitle
     def _do_make_from_audio(self, entry, line):

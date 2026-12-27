@@ -291,6 +291,26 @@ INSTALL_BUSY = "Anki Miner or Surasura's card making is running: close it, then 
 INSTALL_ASK_TITLE = "Download Anki Miner?"
 INSTALL_ASK_BODY = ("About 180 MB, from Anki Miner's own GitHub release, checked before it opens.\n"
                     "Its installer opens when it's done.")
+# AM-DICT (PROVISIONAL words): said before the yes to an update that leaves the learner's own dictionaries unread
+INSTALL_ASK_REIMPORT = "Then press Reimport All in it for your own dictionaries ({n}): a few minutes."
+INSTALL_ASK_REIMPORT_TIP = "\n• New cards wait for the re-import: {names}"      # which ones: behind the yes
+
+
+def install_body(names=None):
+    """The question before Anki Miner's download; `names`: the learner's own dictionaries it leaves to re-import."""
+    return f"{INSTALL_ASK_BODY}\n{INSTALL_ASK_REIMPORT.format(n=len(names))}" if names else INSTALL_ASK_BODY
+
+
+def install_yes_tip(names=None):
+    return INSTALL_ASK_YES_TIP + (INSTALL_ASK_REIMPORT_TIP.format(names=", ".join(names)) if names else "")
+
+
+OPEN_MINER = "Open Anki Miner"
+OPEN_MINER_TIP = ("It asks as it opens: press Reimport All, then close it.\n• No question? Settings → "
+                  "Dictionaries → More → Reimport All, in your cards' language and profile")
+MINER_ALREADY_OPEN = "Anki Miner is already open."
+MINER_NOT_FOUND = "Couldn't open Anki Miner: it isn't where Surasura looks for it"
+MINER_NOT_OPENED = "Couldn't open Anki Miner: {}"
 INSTALL_ASK_YES = "Download"
 INSTALL_ASK_YES_TIP = "Download Anki Miner's installer and open it."
 INSTALL_ASK_NO = "Not now"

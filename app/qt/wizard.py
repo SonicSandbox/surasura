@@ -2294,6 +2294,9 @@ class CardsPage(_Page):
         self.btn_setup = qpress.room(_button(S.FINISH_SETUP, S.FINISH_SETUP_TIP, self.wiz.finish_miner_setup,
                                              self.acts))        # A4M1-2: Anki Miner's own setup, run by Surasura
         acts.addWidget(self.btn_setup)
+        self.btn_open = qpress.room(_button(S.OPEN_MINER, S.OPEN_MINER_TIP, self.wiz.open_miner_window,
+                                            self.acts))         # AM-DICT: the learner's own dictionaries, its window's
+        acts.addWidget(self.btn_open)
         self.btn_check = qpress.room(_button(S.CHECK_AGAIN, S.MINER_CHECK_TIP,
                                              lambda: self.wiz.look_miner(self.btn_check), self.acts))
         acts.addWidget(self.btn_check)
@@ -2520,7 +2523,8 @@ class CardsPage(_Page):
         if ready or not (fix or {}).get("setup"):
             self.show_ask(None)                           # nothing left to choose
         _show(self.btn_check, look is not None and not ready and (state != "missing" or self.wiz.install_opened))
-        _show(self.acts, any(not b.isHidden() for b in (self.btn_install, self.btn_setup, self.btn_check,
+        _show(self.btn_open, bool((fix or {}).get("reimport")) and not ready)
+        _show(self.acts, any(not b.isHidden() for b in (self.btn_install, self.btn_setup, self.btn_check, self.btn_open,
                                                         self.btn_star)))
         dots = (look or {}).get("dots") or []
         for i, d in enumerate(self.dots):
@@ -4790,6 +4794,20 @@ class SetupWizard(QWidget):
             run = lambda: self.miner.install(lambda d, t: progress.call((d, t)), cancel, lambda _r: None, confirm=ask)
         bridge.run_in_worker(run, then=self.alive(done), failed=self.alive(failed))
 
+    def open_miner_window(self):
+        """AM-DICT: *Open Anki Miner* for the learner's own dictionaries (its *Reimport All*), on a worker; never a
+        second window beside an open one."""
+        settings, found = thaw(self._settings()), {}
+
+        def target():
+            from app.connect import anki_miner
+            found["open"] = anki_miner.window_open()
+            return None if found["open"] else anki_miner.find(settings)
+        qpress.open(self, target, control=self.pages[4].btn_open, key="wizard:open-miner",
+                    then=lambda opened: None if opened else self.say(
+                        S.MINER_ALREADY_OPEN if found["open"] else S.MINER_NOT_FOUND),
+                    failed=lambda info: self.say(S.MINER_NOT_OPENED.format(info[0])))
+
     def finish_miner_setup(self):
         """*Finish its setup* (A4M1-2, lean taken — PROVISIONAL): Anki Miner's own setup run by Surasura on a worker
         (`anki_miner_setup.finish_setup_as_job`: the bottom bar lists it), the button's arc turning until it ends; then
@@ -5124,6 +5142,7 @@ class _AskFromWorker(QObject):
         self.wiz = wiz
         self._event = threading.Event()
         self._answer = False
+        self.reimport = []
         self.card = None
         self.asked.connect(self._ask, Qt.ConnectionType.QueuedConnection)
         self._gate = bridge.Gate(self)                    # the worker reaches it only so (`bridge.Gate`)
@@ -5133,6 +5152,8 @@ class _AskFromWorker(QObject):
     def __call__(self):
         self._event.clear()
         self._answer = False
+        from app.connect import am_release
+        self.reimport = am_release.reimports()            # AM-DICT (this worker's read): named before the yes
         self._gate.emit("asked")
         if not self._gate.open:                           # the wizard is gone
             return False
@@ -5143,8 +5164,8 @@ class _AskFromWorker(QObject):
         if sip.isdeleted(self.wiz) or self.wiz._gone or self.wiz._stopped:
             self.answer_now(False)
             return
-        self.card = confirm.ask(self.wiz, S.INSTALL_ASK_TITLE, S.INSTALL_ASK_BODY, S.INSTALL_ASK_YES,
-                                S.INSTALL_ASK_YES_TIP, no=S.INSTALL_ASK_NO, no_tip=S.INSTALL_ASK_NO_TIP,
+        self.card = confirm.ask(self.wiz, S.INSTALL_ASK_TITLE, S.install_body(self.reimport), S.INSTALL_ASK_YES,
+                                S.install_yes_tip(self.reimport), no=S.INSTALL_ASK_NO, no_tip=S.INSTALL_ASK_NO_TIP,
                                 on_answer=self.answer_now)
         # a card dropped with its window (✕, a hide) answers nothing: its end is the No (AD-4) — after a yes, nothing
         self.card.destroyed.connect(lambda *_a: self.answer_now(False))

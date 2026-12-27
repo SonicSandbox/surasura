@@ -2003,6 +2003,13 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     # Michi-U: Anki Miner's line (titles wait only for the approved Anki Miner)
     "update_miner": ("Update", "Get the Anki Miner Surasura has tested, free: its installer from its own GitHub "
                                "release, checked before it opens.\n• Asks before it downloads"),
+    # AM-DICT (PROVISIONAL words): the learner's own dictionaries after Anki Miner's update
+    "open_miner": ("Open Anki Miner", "It asks as it opens: press Reimport All, then close it.\n• No question? "
+                                      "Settings → Dictionaries → More → Reimport All, in your cards' language and "
+                                      "profile"),
+    # (the setup page's own button and words, `wizard_strings.FINISH_SETUP`)
+    "finish_miner_setup": ("Finish its setup", "Anki Miner downloads its dictionaries; Surasura sets its deck and note "
+                                               "type.\n• Nothing to open: it runs in the background"),
     # Michi-NS (PROVISIONAL words, SPEC §9): a video with no subtitle — made from its audio, or found online by hato
     "make_from_audio": ("Make them from the audio", "Anki Miner listens to each episode and writes its subtitle on "
                                                     "this computer, one at a time: the row lights up as each one is "
@@ -2284,6 +2291,13 @@ NEEDS_SUBS_BESIDE = "Kept in Surasura's library only: their video folder took no
 NEEDS_HATO_ON = "hato looks for these subtitles now, and for every new video with none from now on"
 NEEDS_HATO_WAITS = "Yes kept · hato's look waits"    # Mado-PZ2: 届 paused holds it (PAUSED_WAITS)
 NEEDS_MINER_UPDATED = "Anki Miner is updated · Surasura makes the waiting cards by itself"
+# AM-DICT (PROVISIONAL words)
+NEEDS_MINER_UPDATED_REIMPORT = "Anki Miner is updated · press Reimport All in it, then close it: your cards go on"
+NEEDS_MINER_UPDATED_SETUP = "Anki Miner is updated · press Finish its setup here once: your cards go on"
+NEEDS_MINER_OPENED = "Opening Anki Miner · press Reimport All, then close it"
+NEEDS_MINER_IS_OPEN = "Anki Miner is already open · Settings → Dictionaries → More → Reimport All, then close it"
+NEEDS_MINER_NOT_FOUND = "it isn't where Surasura looks for it"
+NEEDS_MINER_NOT_OPENED = "Couldn't open Anki Miner: {why}"
 NEEDS_MINER_NOT_UPDATED = "Anki Miner wasn't updated: its installer closed before it finished"
 NEEDS_MINER_BUSY = "Anki Miner is in use (Surasura is making cards with it, or its window is open): Update again once it's free"
 NEEDS_SAVED_LOGS = "Logs saved to {path}"

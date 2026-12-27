@@ -1432,7 +1432,7 @@ class WorkNames:
 ZH_LONGEST = 6          # characters: the longest part of a run weighed as a name or a term
 
 
-def zh_tables(records, previous=None):
+def zh_tables(records, previous=None, unsettled=None):
     """The Chinese library's table from every file's `Record` data: {"w": {spelling: [stickiness, spelling, "",
     spelling]}, "lang": "zh", "stamp": …} — each part of a recorded run, 2..ZH_LONGEST characters, joins at STICKY with
     FLOOR uses, or stays while KEEP when `previous` holds it; a part nearly always used inside a longer one that joins
@@ -1442,6 +1442,8 @@ def zh_tables(records, previous=None):
     record of auto-generated captions ("a") counts toward nothing. Every part, held or new, needs FLOOR distinct lines
     ("l": a run said in one line in 100 files is one; a record kept before lines were — no "l" — counts each use as a
     line, and so does each cue join).
+    `unsettled`, a list: receives the spellings that passed only by being in `previous` and are not in these tables —
+    with none, the same records and these tables give these tables again (`Store._update_names_tables`).
     One pass over the records' runs and cue names: O((runs + names) × ZH_LONGEST), each part's lines kept up to FLOOR."""
     uses, lone, cued = Counter(), Counter(), set()
     lines, unlined = {}, Counter()      # a part -> its distinct lines (up to FLOOR); uses no line is known for
@@ -1490,6 +1492,7 @@ def zh_tables(records, previous=None):
         stick = min(1.0, n / least)
         if (stick >= STICKY and n >= FLOOR) or (spelling in before and stick >= KEEP):
             passed[spelling] = stick
+    held = [spelling for spelling, stick in passed.items() if stick < STICKY or uses[spelling] < FLOOR]
     if passed:
         holders = {}                                # a part -> the longer passed spellings holding it
         for longer in passed:
@@ -1512,6 +1515,8 @@ def zh_tables(records, previous=None):
             spelling: stick for spelling, stick in passed.items()
             if not freq.get(simple[spelling]) and simple[spelling] not in listed
             and not all(str(tags.get(c) or "")[:1] in ("v", "d") for c in simple[spelling])}
+    if unsettled is not None:
+        unsettled += [spelling for spelling in held if spelling not in passed]
     tables = {"w": {spelling: [round(stick, 3), spelling, "", spelling] for spelling, stick in sorted(passed.items())},
               "lang": "zh"}
     people = sorted(cued.intersection(passed))

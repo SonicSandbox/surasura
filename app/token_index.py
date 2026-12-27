@@ -66,7 +66,7 @@ from collections import Counter
 from itertools import chain
 from operator import itemgetter
 
-from app import lock_times
+from app import __version__ as APP_VERSION, lock_times
 
 # Bump when the on-disk SHAPE changes — or when the tokenizer would now produce DIFFERENT sentences
 # for the same file, since the cached blobs would otherwise keep serving the old split. A mismatched
@@ -2315,9 +2315,11 @@ class Store:
         reconcile changed something. `build_signature`: the tokenizer identity the files were just
         read with (reconcile's), for `_names_adjust`'s per-file memory."""
         from app import analyzer, names
-        row = cur.execute("SELECT value FROM meta WHERE key='names_tables'").fetchone()
+        kept = dict(cur.execute("SELECT key, value FROM meta WHERE key IN ('names_tables', 'names_words', "
+                                "'names_settled')").fetchall())
+        text = kept.get("names_tables")
         try:
-            previous = json.loads(row[0]) if row else None
+            previous = json.loads(text) if text else None
         except Exception:
             previous = None
         # In the table's own order (rowid, as a scan reads it): the tables and the adjustments sum the files in it. The
@@ -2325,25 +2327,53 @@ class Store:
         # is); the adjustment to the running totals from the counted files alone, as the totals hold them.
         rows = cur.execute(f"SELECT path, mtime, size, names, counted FROM files WHERE names IS NOT NULL AND "
                            f"{_EVIDENCE} ORDER BY rowid").fetchall()
-        records = [_decode_counts(row[3]) for row in rows]
+        counted = [i for i, row in enumerate(rows) if row[4] == 1]
+        # The same candidates and the same last tables give the same tables and names again (a file finished, a mark
+        # moved: only what counts changed) — they stand as they are; the dictionaries they are checked against, a second
+        # of a Chinese run, are not read (GENERATE-5X). `names_settled`: what they were made of when that was so.
+        def made_of(tables_text):
+            seen = hashlib.sha256()
+            for part in (self.language, tables_text, build_signature, analyzer.ENGINE_REVISION, SCHEMA_VERSION,
+                         analyzer.SANITIZE_JA, APP_VERSION,
+                         cur.execute("SELECT count(*), max(rowid) FROM types").fetchone()):
+                seen.update(repr(part).encode("utf-8"))
+            for _path, _mtime, _size, blob, _counted in rows:
+                seen.update(b"%d:" % len(blob))
+                seen.update(blob)
+            return seen.hexdigest()
+        if previous is not None and "names_words" in kept and kept.get("names_settled") == made_of(text):
+            adjust = self._names_adjust(cur, previous, [rows[i][:4] for i in counted],
+                                        [_decode_counts(rows[i][3]) for i in counted], build_signature)
+            self._keep_meta(cur, "names_adjust", json.dumps(adjust, ensure_ascii=False))
+            self._names = None
+            return
+        records, unsettled = [_decode_counts(row[3]) for row in rows], []
         if self.language == "zh":
             # Chinese (app/names.py § Chinese): the show's names and terms; the names Ignore names hides are read off
             # the vocabulary (one pass, set lookups), never off the table's joins.
-            tables = names.zh_tables(records, previous)
+            tables = names.zh_tables(records, previous, unsettled)
             words = names.zh_name_words([row[0] for row in cur.execute("SELECT DISTINCT lemma FROM types")], tables)
         else:
             tables = names.compute_tables(records, previous, analyzer._sanitize_term)
             words = None
-        counted = [i for i, row in enumerate(rows) if row[4] == 1]
         adjust = self._names_adjust(cur, tables, [rows[i][:4] for i in counted], [records[i] for i in counted],
                                     build_signature)
         if words is None:
             words = names.name_words(records, tables, analyzer._sanitize_term)
-        for key, value in (("names_tables", tables), ("names_adjust", adjust), ("names_words", words)):
-            value = json.dumps(value, ensure_ascii=False)
-            cur.execute("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=?",
-                        (key, value, value))
+        made = json.dumps(tables, ensure_ascii=False)
+        for key, value in (("names_tables", made), ("names_adjust", json.dumps(adjust, ensure_ascii=False)),
+                           ("names_words", json.dumps(words, ensure_ascii=False)),
+                           # (settled: made again from the same candidates and these tables, they come out the same.
+                           # A spelling stays by being in the last tables, so each one of these stays; only a Chinese
+                           # one held for that alone and then left to a longer one moves the next: `zh_tables`)
+                           ("names_settled", made_of(made) if made == text or not unsettled else "")):
+            self._keep_meta(cur, key, value)
         self._names = None
+
+    @staticmethod
+    def _keep_meta(cur, key, value):
+        cur.execute("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=?",
+                    (key, value, value))
 
     def _names_adjust(self, cur, tables, files, records, build_signature=None):
         """What the name tables change in the running totals, for each way the three switches can be set. The

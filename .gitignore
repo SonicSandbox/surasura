@@ -108,3 +108,6 @@ debug/readability_u8.md
 
 # Visual checks — screenshots a spec's done-condition asks for (e.g. Junban_Backlog_Spec WP-B8).
 debug/*.png
+
+# The walk's compiled half (scripts/build_walk.py puts it there)
+app/native/

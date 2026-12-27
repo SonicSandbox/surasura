@@ -19,6 +19,7 @@ from array import array
 from collections import Counter
 from itertools import chain
 
+from app import walk_native
 from app.token_index import W_BOUND, W_KNOWN, W_NAMED, W_UNKNOWN, _RUN, _norm
 
 ON = True                       # False: the analyzer's own loop (the tests compare the two)
@@ -73,7 +74,7 @@ class Batch:
                  "kept", "words", "whole", "walk", "_tokens")
 
     def text(self, s):
-        return self.raw[int(self.text_at[s]):int(self.text_at[s + 1])].decode("utf-8")
+        return str(self.raw[int(self.text_at[s]):int(self.text_at[s + 1])], "utf-8")
 
     def tokens(self, s):
         """Sentence s's tokens, as the walk's loop reads them."""
@@ -120,6 +121,8 @@ class Core:
         self._own_after = _Table(np, bool, lambda i: walk.own[i][0] in after)
         self._spelled, self.spelling = {}, []       # (phrase, its token ids) -> number; number -> (phrase, orth, written)
         self._bound = {}
+        lib = walk_native.library()
+        self.native = walk_native.Reader(lib, np, store, walk.intern) if lib is not None else None
         if self.phrase_set is not None:
             facts = self.facts
             def bound(i):
@@ -185,6 +188,9 @@ class Core:
     def batches(self, files, before, failed=None):
         """`files` ([(number, path)]) read a batch at a time; `before(number, path)` is called before each file is. A
         file that can't be read ends the run, or — with `failed(error)` — is left out."""
+        if self.native is not None:
+            yield from self._batches(files, before, failed)
+            return
         held, size = [], 0
         for number, path in files:
             before(number, path)
@@ -202,6 +208,50 @@ class Core:
                 held, size = [], 0
         if held:
             yield self._batch(held)
+
+    def _batches(self, files, before, failed):
+        """`batches`, the store's rows read by the compiled half; a batch it can't read is read here."""
+        held, rows, size = [], [], 0
+
+        def read():
+            songs = [self.songs.get(path) for _number, path in held]
+            got = self.native.read(rows, [sorted(no for no in blank if no >= 0) if blank else () for blank in songs]
+                                   ) if None not in rows else None
+            states = self.walk._states(got["ids"]) if got is not None else None
+            if states is None:
+                again = []
+                for number, path in held:
+                    try:
+                        again.append((number, path, self._read(path)))
+                    except Exception as e:
+                        if failed is None:
+                            raise
+                        failed(e)
+                return self._batch(again) if again else None
+            b = Batch()
+            b.walk, b._tokens, b.files = self.walk, {}, held
+            for name, values in got.items():
+                setattr(b, name, values)
+            b.cls, b.kid = states
+            b.words, b.whole = [None] * len(held), [not blank for blank in songs]
+            return b
+        for number, path in files:
+            before(number, path)
+            try:
+                rows.append(self.native.row(path))
+            except Exception:
+                rows.append(None)       # (the store's own error, if any, raised where it is read again)
+            held.append((number, path))
+            size += len(rows[-1][2]) if rows[-1] else 0
+            if len(held) >= BATCH_FILES or size >= BATCH_TOKENS * 3 // 2:       # (a token's id packs to 1.5 bytes)
+                b = read()
+                held, rows, size = [], [], 0
+                if b is not None:
+                    yield b
+        if held:
+            b = read()
+            if b is not None:
+                yield b
 
     def _batch(self, held):
         np, b = self.np, Batch()
@@ -472,11 +522,14 @@ class Core:
         wanted[ms[shown]] = True
         asked = np.flatnonzero(wanted)
         raw = b.raw
-        texts = [raw[x:y] for x, y in zip(b.text_at[asked].tolist(), b.text_at[asked + 1].tolist())]
         chars, hashes = np.zeros(S, np.int64), np.zeros(S, np.uint32)
-        chars[asked] = np.fromiter(map(len, map(bytes.decode, texts)), np.int64, len(texts))
-        hashes[asked] = np.fromiter(map(zlib.crc32, texts), np.uint32, len(texts))
-        del texts
+        if self.native is not None and not isinstance(raw, bytes):
+            self.native.texts(raw, b.text_at, asked, chars, hashes)
+        else:
+            texts = [raw[x:y] for x, y in zip(b.text_at[asked].tolist(), b.text_at[asked + 1].tolist())]
+            chars[asked] = np.fromiter(map(len, map(bytes.decode, texts)), np.int64, len(texts))
+            hashes[asked] = np.fromiter(map(zlib.crc32, texts), np.uint32, len(texts))
+            del texts
         if self.people:
             self._calls(b, own, sentence, wanted)
         t_said = np.add.reduceat(b.codes[hot[order]] & 1, heads, dtype=np.int64)[target] if n_hot else t_s

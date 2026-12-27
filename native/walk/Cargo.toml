@@ -1,0 +1,22 @@
+[package]
+name = "surasura-walk"
+version = "1.0.0"
+edition = "2021"
+description = "Generate's walk over the token store's files (app/walk_core.py is the same walk without it)"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+name = "surasura_walk"
+crate-type = ["cdylib"]
+
+[dependencies]
+# zlib's format, unpacked twice as fast (libdeflate, MIT): half of a file's read is unpacking its four columns
+libdeflater = "1"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "unwind"
+strip = true

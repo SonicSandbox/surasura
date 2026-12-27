@@ -48,6 +48,9 @@ DEFAULT_SETTINGS = {
     # State: each language's word target moved over ({lang: [words %, sentences %]}), written once by the move's run
     # (analyzer's `save_coverage_move`): never moved again, and the window's one-time note
     "coverage_moved": {},
+    # State: the words made whole that a learner knew by their pieces, marked known once ({lang: [words]};
+    # `services.new_words`), and the window's one-time note
+    "whole_words_known": {},
     "split_length": 3000,
     # how an EPUB is cut into parts when it is added: "chapters" (its TOC's, else its heading lines') or "even"
     "split_books_by": "chapters",

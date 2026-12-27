@@ -507,13 +507,18 @@ def table(tallies, phrase_set):
     return {"rows": rows, "taken": taken}
 
 
+# The Word a row had before すみません was one word (ENGINE_REVISION 77): a row marked known or ignored by it still is.
+_FORMER_WORDS = {"どうもすみません": "どうも済むますず", "度々すみません": "度々済むますず"}
+
+
 def known_whole(phrase, spelled, known_tuples, known_lemmas, ignore):
     """Is the learner done with `phrase` as a whole — its row's Word, the dictionary's spelling or a spelling the text
     gives it (`spelled`) among the known words or on the ignore lists, or its Word known in its reading? (A known
     phrase is no row; its words are known already, as every known entry's words are.)"""
     if (phrase.word, phrase.reading) in known_tuples:
         return True
-    return any(s in known_lemmas or s in ignore for s in (phrase.word, phrase.display, *spelled))
+    return any(s in known_lemmas or s in ignore for s in (phrase.word, _FORMER_WORDS.get(phrase.word, phrase.word),
+                                                          phrase.display, *spelled))
 
 
 @functools.lru_cache(maxsize=1)

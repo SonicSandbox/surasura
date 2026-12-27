@@ -2939,11 +2939,11 @@ def test_a_phrase_card_goes_on_the_lists_row_for_its_phrase(tmp_path):
 
 
 def test_a_phrase_card_waiting_for_a_new_word_is_no_i_plus_one_card(tmp_path):
-    """本題に入る waits for 本題 while 本題 is new (the list's own rule): its sentence holds no other new word, but the
-    phrase and 本題 are two new things — "1 unknown", never i+1. Once 本題 is known it is i+1; with the switch off it
-    is i+1 as before."""
+    """本題に入る waits for 本題 while 本題 is new (the list's own rule): its sentence holds no other new word (では is
+    known), but the phrase and 本題 are two new things — "1 unknown", never i+1. Once 本題 is known it is i+1; with the
+    switch off it is i+1 as before."""
     _results(tmp_path, priority=[("無関係", "無関係", 1, 1)], library={"無関係|ムカンケイ": [1, 1, 0, 0, 1, 10, "無関係"]})
-    _known(tmp_path, ["入る"])
+    _known(tmp_path, ["入る", "では"])
     fake = _mined([("本題に入る", "では<b>本題に入ろう</b>。", 5000, "")])
 
     with _patched(fake):
@@ -2952,7 +2952,7 @@ def test_a_phrase_card_waiting_for_a_new_word_is_no_i_plus_one_card(tmp_path):
     with _patched(fake):
         _writes, stats = reposition.dry_run(_settings(logic={"phrase_rows": False}))
     assert stats["order"][0].why == "i+1"
-    _known(tmp_path, ["入る", "本題"])
+    _known(tmp_path, ["入る", "では", "本題"])
     with _patched(fake):
         _writes, stats = reposition.dry_run(_settings())
     assert stats["order"][0].why == "i+1"

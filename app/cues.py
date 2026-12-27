@@ -37,7 +37,7 @@ import re
 import unicodedata
 from collections import namedtuple
 
-from app import analyzer, song_lines, zh_script
+from app import analyzer, plan_rules, song_lines, zh_script
 from app.path_utils import SIDECAR_SUFFIX, read_text
 
 # One subtitle line: `index` its place among the cues kept (file order), `start` / `end` milliseconds as the file
@@ -55,6 +55,7 @@ class Cues(list):
     text's sentences (`reading`), not a subtitle's lines."""
     joiner = ""
     units = False
+    formal = None       # (Japanese) 私 / 明日 where the file's own furigana gives the formal reading; None: not read
     clues = None        # (Japanese .srt) the file's own name clues, read as a Generate reads them (names.file_clues)
 
 # One word said in a cue: the analyzer's key and spellings (lemma, reading, surface, orth), the index of its cue,
@@ -86,7 +87,7 @@ def _sung(text):
     return song_lines.noted(text)
 
 
-def _srt(content, language):
+def _srt(content, language, counts):
     """[(start, end, text, sung, colour, counted, speakers)] of an .srt: each cue's lines holding the language's
     script, cleaned and joined as extract_text joins them (and kept apart in `speakers` when they are two speakers')."""
     out = []
@@ -100,7 +101,7 @@ def _srt(content, language):
             continue
         g = timing.groups()
         kept = [analyzer.clean_subtitle_text(line, language) for line in lines[at + 1:]
-                if analyzer.has_target_language(line, language)]
+                if counts(line)]
         kept = [line for line in kept if line]
         text = analyzer._join_lines(kept, language)
         if text:
@@ -120,7 +121,7 @@ def _ass_time(value):
     return _ms(*match.groups())             # hundredths: "42" is 420 ms (analyzer.ass_ms reads them as a Generate does)
 
 
-def _ass(content, language):
+def _ass(content, language, counts):
     """[(start, end, text, sung, colour, counted, speakers)] of an .ass / .ssa file's Dialogue events, read as
     parse_ass reads them; a karaoke event (which a Generate drops) is kept, cleaned of its timing, and marked sung."""
     out, events, fields = [], False, None
@@ -166,7 +167,7 @@ def _ass(content, language):
             continue
         karaoke = bool(analyzer._ASS_KARAOKE_RE.search(raw))
         kept, speakers = analyzer.ass_dialogue_lines(analyzer._ASS_BLOCK_RE.sub("", raw) if karaoke else raw,
-                                                     language)
+                                                     language, counts)
         text = analyzer._join_lines(kept, language)
         counted = not karaoke
         if not text:            # a line in another script (a sign in English, ♪～): one of the file's lines all the same
@@ -190,6 +191,8 @@ def read(path, language="ja", clues=True):
         return cues
     content = read_text(path, language)
     srt = lower.endswith(".srt")
+    if language == "ja":
+        cues.formal = plan_rules.formal_words(content)
     if srt and language == "ja" and clues:
         from app import names
         cues.clues = names.file_clues(content)      # as extract_text reads them: the words are the token store's
@@ -198,7 +201,7 @@ def read(path, language="ja", clues=True):
         content = caption_clean.clean(content, arrows=False)     # arrows kept: "runs on", as a Generate reads
     cues.joiner = "" if srt else " "
     captions, screen, shown = 0, {}, None
-    lines = (_srt if srt else _ass)(content, language)
+    lines = (_srt if srt else _ass)(content, language, analyzer.counted_rows(content, language))
     # A line shown again: kept, as a Generate never reads it (shown_again — the rule extract_text and parse_ass read by)
     again = analyzer.shown_again([(start, end, text) if counted else None
                                   for start, end, text, _sung, _colour, counted, _speakers in lines])

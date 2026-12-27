@@ -133,10 +133,21 @@ def cells(level, counts, known, aside=lambda key: False, first=None, marked=froz
             continue
         seen.add(word.key)
         got = state(word.key, counts, known, aside)
-        out.append(Cell(word.word, word.reading, word.key, got, counts.get(word.key, 0), first.get(word.key)))
+        out.append(Cell(word.word, _said(word), word.key, got, counts.get(word.key, 0), first.get(word.key)))
     out.sort(key=lambda c: (rank[c.state], c.first if c.state == "waiting" and c.first is not None else 1 << 30,
                             -c.uses, c.word))
     return out, apart
+
+
+def _said(word):
+    """The reading a keyed word's cell shows: the one the list shows (`plan_rules.word_reading`: 私 わたし, never
+    わたくし) — unless the table has a row of that reading beside it (明日 あす stays, あした is N5's own)."""
+    from app import plan_rules
+    kana = plan_rules.word_reading(*word.key, word.word)
+    if kana == word.key[1]:
+        return word.reading
+    said = "".join(chr(ord(ch) - 0x60) if "ァ" <= ch <= "ヶ" else ch for ch in kana)
+    return word.reading if any(w.word == word.word and w.reading == said for w in words()) else said
 
 
 def first_files(language):

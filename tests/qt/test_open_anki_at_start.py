@@ -38,6 +38,9 @@ class _Settings:
     def get(self):
         return self.values
 
+    def reload(self):
+        return self.values
+
 
 class _Anki:
     """Anki as the session sees it: closed until something starts it, then open after one look."""

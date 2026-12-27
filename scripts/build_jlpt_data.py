@@ -57,10 +57,10 @@ _KATAKANA = re.compile(r"^[\u30a1-\u30fa\u30fc]+$")
 CAUSES = {
     "number": "a number the tokenizer never counts as a word (一, 百, ゼロ)",
     "affix": "a prefix or suffix the tokenizer never reads alone (再, 号, 相)",
-    "counter": "a number with a counter, read as the counter alone (一日 -> 日, 三つ -> つ)",
+    "counter": "a number with a counter, read as the counter alone (五日 -> 日, 二十日 -> 日)",
     "reading": "the tokenizer reads the spelling as another word (年 とし read ネン, 角 かど read カク)",
     "name": "the tokenizer reads the spelling as a name (大分 だいぶ read オオイタ)",
-    "phrase": "several words to the tokenizer, no one word (それから, いただきます)",
+    "phrase": "several words to the tokenizer, no one word (もう一度, ごめんなさい)",
     "compound": "a compound the tokenizer splits (上等 -> 上 + 等)",
 }
 

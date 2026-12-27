@@ -100,17 +100,20 @@ import json, sys
 from app import analyzer, plan_rules
 language, results, keys = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
 chooser = analyzer.ListSentences(language, int(sys.argv[4]), sys.argv[5] == "1", results_dir=results)
-got = chooser([tuple(k) for k in keys], None)
+order = json.loads(sys.argv[6])
+got = chooser([tuple(k) for k in keys], None if order is None else {tuple(k): at for at, k in enumerate(order)})
 print(json.dumps(None if got is None else [[list(k), v] for k, v in got.items()], ensure_ascii=False))
 """
 
 
-def _reader(root, language, keys, max_contexts=3, clean_only=False):
+def _reader(root, language, keys, max_contexts=3, clean_only=False, order=None):
     """The one reader asked of `root`'s own table for the list's rows in its own order (what the level-2 Generate's
-    columns are: SPEC § 5.2) -> {key: columns}. `clean_only`: *Only i+1*."""
+    columns are: SPEC § 5.2) -> {key: columns}. `clean_only`: *Only i+1*. `order`: another list's keys, studied in
+    that order instead."""
     p = subprocess.run([sys.executable, "-c", _READER, language, os.path.join(root, "results"),
                         json.dumps([list(k) for k in keys], ensure_ascii=False), str(max_contexts),
-                        "1" if clean_only else "0"],
+                        "1" if clean_only else "0",
+                        json.dumps(order and [list(k) for k in order], ensure_ascii=False)],
                        cwd=cases.REPO, env=_env(root), capture_output=True, text=True, encoding="utf-8",
                        errors="replace")
     assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-2000:]
@@ -300,14 +303,20 @@ def _skipped(results):
     raise AssertionError("no i+1 line")
 
 
+# The words *Only i+1* keeps by today's order and leaves off by the order they are studied in: each has a line that is
+# clean only once a word studied after it is known (ところがどうも困ったことは…: どうも is 6th by priority, but the learner
+# meets ところが in the first title and どうも titles later).
+_STUDIED_TOO_EARLY = {"ja": {"ところが", "どこまでも", "声が為る"}, "zh": set()}
+
+
 def test_only_i_plus_one_at_release_2_lists_a_word_only_with_a_clean_line_by_the_order_it_is_studied_in(
         run, tmp_path, monkeypatch):
     # why: SPEC § 6.3 row 15 — *Only i+1* skips a word with no i+1 sentence. At release 2 the Generate asks the one
     # reader (`clean_only`: every line of the word, not 60 + 15) by the order the learner studies in (the lead's
     # ruling 1, PROVISIONAL): every word left on the list shows only clean lines, the list's columns are the reader's
     # for its own table, the words it leaves off are counted as today, and it keeps today's list (the ladder's, by
-    # the priority order) but for at most one word in fifty. The fast re-plan still stands aside with it on
-    # (`aside_reasons`: "i+1"), so a move Generates, as today.
+    # the priority order) but for the words above: asked in today's order, it keeps every one. The fast re-plan still
+    # stands aside with it on (`aside_reasons`: "i+1"), so a move Generates, as today.
     case, language = run.case, run.language
     today = str(tmp_path / "today")
     cases.build(today, case)
@@ -325,7 +334,10 @@ def test_only_i_plus_one_at_release_2_lists_a_word_only_with_a_clean_line_by_the
     assert _skipped(results) == len(every) - len(listed), "the words left off, counted (file_statistics.txt)"
     lost = [k for k in kept_today if k not in listed]
     gained = [k for k in listed if k not in kept_today]
-    assert len(lost) * 50 <= len(kept_today), (len(lost), len(kept_today), lost[:5])
+    assert {word for word, _reading in lost} == _STUDIED_TOO_EARLY[language], lost
+    in_todays_order = _reader(root, language, kept_today, clean_only=True, order=kept_today)
+    refused = [k for k in kept_today if not in_todays_order.get(k)]
+    assert not refused, f"left off for another reason than the order of study: {refused}"
     _release_2(monkeypatch)
     plan = plan_engine.load(os.path.join(results, analyzer.PLAN_FILE), pools=False)
     assert "i+1" in plan_engine.aside_reasons(plan)

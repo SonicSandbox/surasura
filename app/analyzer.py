@@ -337,7 +337,18 @@ ENSURE_AUDIO_EXAMPLE = False
 #     against the tagger's reading, is read as the dictionary reads it (§ The dictionary's reading; app/reading_data.py,
 #     176 words): 鍛冶 is カジ, never タンヤ; 欠片's two rows (ケッペン, カケラ) are one. SCHEMA_VERSION 46, the known cache
 #     reads again (`token_index.KNOWN_READING` 3).
-ENGINE_REVISION = 76
+# 77: どうして, ようこそ, すみません and 二度と are words where their pieces can't be meant (§ Words whose pieces don't give
+#     their meaning); 俺達, 彼等 and 奴等 are uses of 俺, 彼 and 奴, as 俺たち is (`_plural_person`); a fansub's Chinese lines
+#     in a Japanese file count no words (`counted_rows`). SCHEMA_VERSION 47, the known cache reads again
+#     (`token_index.KNOWN_READING` 4).
+# 78: more everyday words the tagger cuts are words where their pieces can't be meant (§ Everyday words cut in pieces):
+#     だから and its like where they open a clause, 一つ to 九つ, いくつ, 久しぶり, いつか, 誰か …; 一日 is いちにち unless a month
+#     stands before it, 留まる とどまる; 男達 counts 男. SCHEMA_VERSION 48, the known cache reads again
+#     (`token_index.KNOWN_READING` 5), and the words known by their pieces start known, once (`services.new_words`).
+#     Also 78 (the same release): a じる verb's row shows the spelling its text writes (信じる, never UniDic's 信ずる) and
+#     that spelling's reading; 私 and 明日 read ワタシ and アシタ (plan_rules.display_orth, word_reading). Orth, Forms and
+#     Kana only: no key, count or order moves by it.
+ENGINE_REVISION = 78
 COVERAGE_SENTENCES_REV = 66    # the revision from which Coverage % counts sentences (a plan before it counted words)
 
 # Load Logic Settings from settings.json
@@ -1267,7 +1278,8 @@ def join_affixes(words, joins=None, library=True, compounds=None, cut_words=None
     あ = まあ) and a sound said over and over that the dictionary doesn't know is its sound word (ハァハァハァ is はあはあ);
     then a sound word + と is that word shown with と (ドキッと); then a word the dictionary lists that the tagger cuts
     at its grammar is that word (§ Words the tagger cuts: くだらない, 知らせる, いつも, ちなみに; `cut_words` defaults to
-    `cut_word_tables()`, ({}, {}) joins none); then the Kansai forms (§ Kansai), and a verb's stem + つかれ in kana is
+    `cut_word_tables()`, ({}, {}) joins none), and so are どうして, ようこそ, すみません and 二度と where nothing else can be meant
+    (§ Words whose pieces don't give their meaning); then the Kansai forms (§ Kansai), and a verb's stem + つかれ in kana is
     疲れる (§ 〜つかれた: 歩きつかれた); then a verb's "can …" that JMdict lists as a verb of its own is that verb where it
     takes an object or stands alone in the dictionary form (§ A potential that is a verb of its own: 顔を近づける;
     `own_verbs` defaults to `own_verb_table()`, {} reads none so); then kanji 一 + 杯 is 一杯, as kana いっぱい reads (§ Kanji 一杯; `ippai=False`
@@ -1318,6 +1330,9 @@ def join_affixes(words, joins=None, library=True, compounds=None, cut_words=None
         cut_words = cut_word_tables()
     if cut_words[0] or cut_words[1]:
         words = _join_cut_words(words, cut_words[0], cut_words[1])
+        words = _whole_words(words)
+        if not _FIXED_HEADS.isdisjoint(map(_SURFACE, words)):
+            words = _fixed_words(words)
     words = _kansai(words)
     if _TSUKA in map(_SURFACE, words):
         words = _tsukare(words)
@@ -1975,6 +1990,7 @@ def _join_sokuon_to(words, pos1s=None):
 # parts (knowing それ, と and も is no knowing それとも).
 _CUT_CONTENT = frozenset(("名詞", "代名詞", "副詞", "形状詞", "連体詞", "接続詞", "感動詞"))
 _CLOSERS = frozenset("」』）)】〕〉》］]｝}’”〟")      # a closing bracket or quote: a quoted name takes a particle
+_MEASURES = frozenset("%％‰℃°")           # a measure's sign ends its number: 50%でも is 50% + で + も
 _CUT_HEADS = (None, None, frozenset(), frozenset(), frozenset())   # (aux, particles, their first words, either)
 
 
@@ -2005,7 +2021,8 @@ def _clause_start(words, i):
     if not i:
         return True
     before = words[i - 1]
-    return before.feature.pos1 in ("補助記号", "空白") and not (before.surface and before.surface[-1] in _CLOSERS)
+    return (before.feature.pos1 in ("補助記号", "空白")
+            and not (before.surface and (before.surface[-1] in _CLOSERS or before.surface[-1] in _MEASURES)))
 
 
 def _aux_word(words, i, aux):
@@ -2041,6 +2058,22 @@ def _blocked(words, i, end, longer):
     return False
 
 
+# それに right before a verb that takes に is それ + に, no それに 'besides': それに乗る, それについて, それによると. A verb that
+# can go on with either (それに言いたいことがある, それに疲れた) isn't here, and a space between them says 'besides' as often.
+_NI_VERBS = frozenset(("乗る", "乗せる", "つく", "因る", "関する", "対する", "気付く", "比べる", "答える", "応える", "触る", "触れる",
+                       "従う", "慣れる", "取り組む", "耐える", "続く", "応ずる", "似る", "立ち向かう", "関わる", "しがみ付く",
+                       "掛かる", "掛ける", "こだわる", "備える", "合わせる", "越す", "引き替える", "向き合う", "向かい合う",
+                       "加える", "加わる", "屈する", "当て嵌まる", "かまける", "伴う", "基づく", "逆らう", "反する", "値する",
+                       "沿う", "適する", "打ち勝つ", "免ずる", "見合う", "頼る", "甘える", "甘んずる", "縋る", "類する",
+                       "当たる", "近付く", "付き合う", "取り掛かる", "勝る", "見舞われる", "巻き込む"))
+
+
+def _takes_ni(after):
+    """Is `after`, the word right after それに, a verb it is the に of (§ above)?"""
+    return (after.feature.pos1 == "動詞" and after.feature.lemma in _NI_VERBS
+            and not getattr(after, "white_space", ""))
+
+
 def _particle_word(words, i, particles):
     """(end, key) of the longest word + particles (or particles opening a clause) at words[i] that `particles`
     holds, unless a longer dictionary spelling holds it here — or None."""
@@ -2056,6 +2089,8 @@ def _particle_word(words, i, particles):
         entry = particles.get(key)
         if entry is not None:
             if bool(entry[4]) != (first == "助詞") or (entry[5] and _blocked(words, i, end, entry[5])):
+                return None
+            if key == "それに" and end < n and _takes_ni(words[end]):
                 return None
             return end, key
     return None
@@ -2089,6 +2124,499 @@ def _join_cut_words(words, aux, particles):
         out.extend(words[last:i])
         out.append(word)
         last = end
+    if out is None:
+        return words
+    out.extend(words[last:])
+    return out
+
+
+# --- Everyday words cut in pieces --------------------------------------------------------------------------------- #
+# More words JMdict lists whole that UniDic cuts, each joined only where nothing else can be meant: `_WHOLE` names, by the
+# text of its first piece, the rules that look at it. A rule gives (end, lemma, reading, part of speech) or None, and the
+# first that finds a word wins. Like the words above, each counts as itself, never as known through its pieces.
+#
+# A conjunction made of grammar, where it opens a sentence or a clause (`_clause_start`: a mark before it, never a closing
+# quote, never a mere space — 俺はコサックだから has a word before it): だから, それから, ところで, だが … Left in pieces:
+#   after a pause mark with nothing following (学生…だから。), the clause before it goes on;
+#   だから, ですから   before こそ, って, と言う: expressions of their own;
+#   だって   as hearsay (だってよ。 だってさ。 だって思ってる) or a question (だって？);
+#   では   before ない, ある (its noun stood in the subtitle before) and in ではまた, a phrase of its own;
+#   それでは   but before a word one goes on with (始める, なぜ, 皆さん) or a mark — then with nothing after it that says
+#              what 'with that' is or isn't (それでは、無理だ; それでは、効率が良くない);
+#   それから   before の, と, だ and a verb of leaving (それから逃げる: それ is a thing);
+#   ところが   before ある, 好き, 良い: the 'place' of a clause cut in two; ところがどっこい;
+#   よって, したがって   before a verb, an ending or nothing (よって引き起こされた, 従ってます): によって, 従う.
+# または is 'or' anywhere.
+#
+# A count of things, 一つ to 九つ (ひとつ, １つ: the same row) and いくつ, is one word — but not as the end of a longer number
+# (三十一つ, 1/6つ, 1.5つ), nor in 真っ二つ, 五つ子. A 一日 the tagger reads ツイタチ 'the first of the month' is いちにち 'one day'
+# unless a month stands before it (五月一日, 五月の一日).
+#
+# Everyday words (`_everyday`): 久しぶり, とんでもない, 相変わらず, 少なくとも, こちらこそ, かしこまりました; いってらっしゃい but not after
+# a particle (海に行ってらっしゃい: go) or before ます; いただきます only as the whole line (はい, では, じゃ may stand before it:
+# させていただきます is grammar).
+#
+# A question word or a pointing word with its particle (`_pronoun_word`): いつか, 誰か, いつでも, 何でも, それほど, これから, 今にも,
+# 何だか; 少しも and 何も only with a negative after them. In pieces where the question or the pointing is meant:
+#   'who / when / what it is' (誰か知ってる, 何だか分からない, 犯人は誰か): a word of knowing or asking next (`_asks`), or
+#   が, は before it with nothing behind, かな or かね？ (完成はいつかな, 誰かね？); 前だれ + か;
+#   何でも   in いくら何でも, 何が何でも, 何でもない, 何でもいい;   何も   in 何もない, 何もかも, 何もならない;
+#   これから   before 先, と and a verb of leaving or of telling from it (これから分かる);   ほんの少しも; 何が何だか.
+#
+# 留まる is とどまる 'stay' (`_remain`), the row its kana has, never 止まる 'stop' as the tagger reads it — but とまる where an eye, an
+# ear, a heart or a perch is before it (目に留まる, 枝に留まる).
+_OPENERS = {"だから": "ダカラ", "ですから": "デスカラ", "だが": "ダガ", "だけど": "ダケド", "だって": "ダッテ",
+            "それから": "ソレカラ", "それでは": "ソレデハ", "それなのに": "ソレナノニ", "ところで": "トコロデ",
+            "ところが": "トコロガ", "では": "デハ", "しかしながら": "シカシナガラ", "したがって": "シタガッテ",
+            "従って": "シタガッテ", "よって": "ヨッテ"}
+_OPENER_SIZE = max(map(len, _OPENERS))
+_SENTENCE_ENDS = frozenset("。．.！!？?…⋯・｡")
+_EITHER_SIDE = frozenset("\"'−-＞>")    # a mark that opens or closes: glued to a word before it, it closes
+_LEAVING = frozenset(("離れる", "逃げる", "逃れる", "抜け出す", "抜ける", "守る", "離す", "降りる", "学ぶ", "得る", "外す",
+                      "遠ざかる", "隠れる", "出る", "脱する", "目"))
+_THEN_ON = frozenset(("皆さん", "皆様", "次", "早速", "始める", "失礼", "失敬", "続ける", "参る", "御免", "さようなら", "お休み",
+                      "何故", "紹介", "発表", "質問", "本日", "今日"))
+_WITH_THAT = frozenset(("足りる", "意味", "困る", "駄目", "済む", "無い", "ない", "有る", "御座る", "行ける", "成る", "遅い",
+                        "不十分", "十分", "無理", "同じ", "いけない", "つまらない", "不味い", "満足", "納得", "良い", "解決",
+                        "仕方", "しょうが"))
+
+
+def _is_mark(word):
+    return word.feature.pos1 in ("補助記号", "空白")
+
+
+def _ends(words, i):
+    """Does the sentence end at words[i], or trail off there?"""
+    return i >= len(words) or (_is_mark(words[i]) and words[i].surface[:1] in _SENTENCE_ENDS)
+
+
+def _lemma_at(words, i):
+    return words[i].feature.lemma if i < len(words) else None
+
+
+def _opener(words, i):
+    """The conjunction made of grammar that opens a clause at words[i] (§ above)."""
+    if not _clause_start(words, i):
+        return None
+    if (i > 1 and words[i - 1].surface in _EITHER_SIDE and not getattr(words[i - 1], "white_space", "")
+            and not _is_mark(words[i - 2])):
+        return None                     # ("猫"だから, ニッキ−だって: the mark ends the word before it)
+    written, end, found = words[i].surface, i + 1, None
+    while (end < len(words) and len(written) < _OPENER_SIZE and not getattr(words[end], "white_space", "")
+           and (words[end].feature.pos1 in ("助詞", "助動詞"))):
+        written += words[end].surface
+        end += 1
+        if written in _OPENERS:
+            found = end, written
+    if found is None or not _goes_on(words, i, *found):
+        return None
+    end, written = found
+    return end, "したがって" if written == "従って" else written, _OPENERS[written], "接続詞"
+
+
+def _goes_on(words, i, end, written):
+    """Does the clause go on after words[i:end] as the conjunction `written` takes it (§ above)?"""
+    last = _ends(words, end)
+    if i and last and words[i - 1].surface[-1:] not in "。！？!?｡":
+        return False
+    after = words[end] if end < len(words) else None
+    said, lemma = (after.surface, after.feature.lemma) if after is not None else ("", None)
+    if written in ("だから", "ですから"):
+        return not (said in ("こそ", "って") or (said == "と" and _lemma_at(words, end + 1) == "言う"))
+    if written == "だって":
+        return not (said in ("？", "?") or lemma == "思う" or (said in ("よ", "さ", "ね") and _ends(words, end + 1)))
+    if written == "では":
+        return said != "また" and lemma not in ("ない", "無い", "有る", "御座る")
+    if written == "それでは":
+        if after is None or lemma in _THEN_ON:
+            return True
+        if not _is_mark(after):
+            return False
+        for k in range(end + 1, len(words)):
+            if _is_mark(words[k]) and words[k].surface[-1:] in "。！？!?｡":
+                break
+            if words[k].feature.lemma in _WITH_THAT:
+                return False
+        return _lemma_at(words, end + 1) != "又"
+    if written == "それから":
+        if said in ("は", "も"):
+            lemma = _lemma_at(words, end + 1)           # (それからは逃れられない)
+        return said not in ("の", "と") and lemma not in _LEAVING and lemma not in ("だ", "です")
+    if written == "ところが":
+        return lemma not in ("有る", "無い", "ない", "好き", "良い") and not said.startswith("どっこい")
+    if written in ("よって", "したがって", "従って"):
+        return after is None or not (last or after.feature.pos1 in ("動詞", "助動詞", "助詞"))
+    return True
+
+
+def _or(words, i):
+    """または / 又は 'or'."""
+    if i + 1 < len(words) and words[i + 1].surface == "は" and not getattr(words[i + 1], "white_space", ""):
+        return i + 2, "または", "マタハ", "接続詞"
+    return None
+
+
+_THINGS = {n: (n + "つ", reading) for n, reading in (
+    ("一", "ヒトツ"), ("二", "フタツ"), ("三", "ミッツ"), ("四", "ヨッツ"), ("五", "イツツ"), ("六", "ムッツ"), ("七", "ナナツ"),
+    ("八", "ヤッツ"), ("九", "ココノツ"))}
+_THINGS.update({d: _THINGS[n] for digits in ("123456789", "１２３４５６７８９") for d, n in zip(digits, "一二三四五六七八九")})
+_THING_HEADS = tuple(_THINGS) + ("ひと", "ふた", "みっ", "よっ", "いつ", "むっ", "なな", "やっ", "ここの")
+
+
+def _counts_on(words, i):
+    """Is the number at words[i] the end of a longer one (三十一, 1/6, 1.5), or 真っ二つ's?"""
+    before = words[i - 1] if i else None
+    if before is None or getattr(words[i], "white_space", ""):
+        return False
+    if before.feature.pos2 == "数詞" or _numberish(before.surface[-1:]) or before.surface in ("真っ", "まっ", "何", "数"):
+        return True
+    return i > 1 and before.surface in (".", "．", ",", "，", "/", "／", ":", "：") and (
+        words[i - 2].feature.pos2 == "数詞" or _numberish(words[i - 2].surface[-1:]))
+
+
+def _things(words, i):
+    """一つ to 九つ (§ above)."""
+    w = words[i]
+    found = _THINGS.get(w.surface) or _THINGS.get(w.feature.lemma)
+    if (found is None or w.feature.pos2 != "数詞" or i + 1 == len(words) or words[i + 1].surface != "つ"
+            or getattr(words[i + 1], "white_space", "") or _counts_on(words, i) or _said_at(words, i + 2) == "子"):
+        return None
+    return i + 2, *found, "名詞"
+
+
+def _how_many(words, i):
+    """いくつ (§ above)."""
+    if (i + 1 < len(words) and words[i + 1].surface == "つ" and words[i].feature.lemma == "幾"
+            and not getattr(words[i + 1], "white_space", "")):
+        return i + 2, "幾つ", "イクツ", "名詞"
+    return None
+
+
+def _one_day(words, i):
+    """一日 'one day' read as the first of a month (§ above)."""
+    if words[i].feature.lForm != "ツイタチ":
+        return None
+    k = i - 1
+    if k > 0 and words[k].surface == "の":
+        k -= 1
+    if k >= 0 and words[k].surface[-1:] == "月":
+        return None
+    return i + 1, "一日", "イチニチ", "名詞"
+
+
+def _said_at(words, i):
+    return words[i].surface if i < len(words) else ""
+
+
+_BEFORE_THE_MEAL = frozenset(("では", "それでは", "じゃ", "じゃあ", "はい", "さあ", "うん", "わあ", "わーい", "で", "は"))
+
+
+def _everyday(words, i):
+    """An everyday word cut in pieces (§ above)."""
+    said, after, third = words[i].surface, _said_at(words, i + 1), _said_at(words, i + 2)
+    if said in ("久し", "ひさし"):
+        return (i + 2, "久しぶり", "ヒサシブリ", "名詞") if after in ("ぶり", "振り") else None
+    if said == "とんでも":
+        return (i + 2, "とんでもない", "トンデモナイ", "形容詞") if _lemma_at(words, i + 1) in ("無い", "ない") else None
+    if said in ("相", "あい"):
+        return ((i + 3, "相変わらず", "アイカワラズ", "副詞") if _lemma_at(words, i + 1) == "変わる" and third == "ず"
+                else None)
+    if said in ("少なく", "すくなく"):
+        end = i + 2 if after == "とも" else i + 3 if (after, third) == ("と", "も") else None
+        return (end, "少なくとも", "スクナクトモ", "副詞") if end else None
+    if said in ("こちら", "此方"):
+        return (i + 2, "こちらこそ", "コチラコソ", "感動詞") if after == "こそ" and third not in ("が", "は") else None
+    if said in ("かしこまり", "畏まり"):
+        return (i + 3, "かしこまりました", "カシコマリマシタ", "感動詞") if (after, third) == ("まし", "た") else None
+    if said in ("いっ", "行っ"):
+        if (after != "てらっしゃい" or (_lemma_at(words, i + 2) == "ます" and third != "ませ")
+                or (i and words[i - 1].surface in ("に", "へ", "まで", "を", "と", "で", "て"))):
+            return None
+        return i + 2, "いってらっしゃい", "イッテラッシャイ", "感動詞"
+    if after != "ます" or not _ends(words, i + 2):      # (いただき, 頂き, 戴き)
+        return None
+    k = i
+    while k and (words[k - 1].surface in _BEFORE_THE_MEAL
+                 or (_is_mark(words[k - 1]) and words[k - 1].surface[-1:] not in "。！？!?｡")):
+        k -= 1
+    if k and words[k - 1].surface[-1:] not in "。！？!?｡":
+        return None
+    return i + 2, "いただきます", "イタダキマス", "感動詞"
+
+
+_KNOWING = frozenset(("知る", "分かる", "判る", "解る", "教える", "聞く", "尋ねる", "言う", "確認", "確かめる", "調べる", "思い出す", "忘れる",
+                      "覚える", "問う", "問題", "なんて", "見当", "不明", "確か", "突き止める", "疑問", "説明", "想像", "決める", "存ずる",
+                      "ご存じ", "御存知", "存じる", "特定", "判断", "当てる", "考える", "見極める", "名乗る", "明かす", "興味", "関係", "気",
+                      "分かり", "重要", "聞こえる"))
+_ON_THE_WAY = frozenset(("は", "も", "を", "、", "って", "まで", "まだ", "よく", "全く", "全然", "もう", "さっぱり", "ちっとも", "当然", "ちゃんと", "今",
+                         "お", "ご", "御", "私", "俺", "僕", "さえ", "すら", "どう", "か"))
+_FROM_THIS = frozenset(("分かる", "判断", "取る", "作る", "言える", "推測", "判明"))
+_NOT = frozenset(("ない", "無い", "ず", "ぬ", "まい", "無し", "駄目", "無駄", "嫌", "御免"))
+
+
+def _asks(words, i):
+    """Is a word of knowing or asking next at words[i:] — (誰か)知ってる, (何だか)分からない: 'who it is'?"""
+    while i < len(words) and (words[i].surface in _ON_THE_WAY
+                              or (_is_mark(words[i]) and words[i].surface[-1:] not in "。！？!?")):
+        i += 1
+    return _lemma_at(words, i) in _KNOWING
+
+
+def _wonders(words, i):
+    """Is the か before words[i:] the end of a question said to oneself or put to another: かな, かね？"""
+    if i >= len(words) or words[i].feature.pos1 != "助詞":
+        return False
+    said, after = words[i].surface, _said_at(words, i + 1)
+    return (said in ("な", "なあ", "なぁ") and after != "の") or (said == "ね" and after in ("？", "?"))
+
+
+def _denied(words, i):
+    """Does the sentence say no after words[i:]?"""
+    for w in words[i:]:
+        if _is_mark(w) and w.surface[-1:] in "。！？!?":
+            return False
+        if w.feature.lemma in _NOT:
+            return True
+    return False
+
+
+def _pronoun_word(words, i):
+    """A question word or a pointing word with its particle (§ above)."""
+    said, after, third = words[i].surface, _said_at(words, i + 1), _said_at(words, i + 2)
+    before = words[i - 1].surface if i else ""
+    two_before = words[i - 2].surface if i > 1 else ""
+    if said == "いつ" and after == "か":
+        if (_asks(words, i + 2) or _wonders(words, i + 2) or third in ("を", "と", "って", "も", "が", "だ", "です", "なの", "さ")
+                or (third, _said_at(words, i + 3)) == ("その", "うち")
+                or (before in ("が", "は", "って") and _ends(words, i + 2)) or before in ("何", "なん")):
+            return None
+        return i + 2, "いつか", "イツカ", "副詞"
+    if said == "いつ" and (after, third) == ("で", "も"):
+        return i + 3, "いつでも", "イツデモ", "副詞"
+    if said in ("誰", "だれ") and after == "か":
+        if (said == "だれ" and i and words[i - 1].feature.pos1 in ("名詞", "接頭辞")) or _asks(words, i + 2) or _wonders(words, i + 2):
+            return None
+        if third in ("も", "だ", "なんて", "って", "どう", "は") or (before in ("が", "は", "って") and (
+                _ends(words, i + 2) or third not in ("が", "に", "を", "と", "の", "さん", "から", "へ", "他")
+                or (third == "と" and _lemma_at(words, i + 3) == "言う"))):
+            return None
+        return i + 2, "誰か", "ダレカ", "代名詞"
+    if said in ("何", "なん") and (after, third) == ("で", "も"):
+        if (_lemma_at(words, i + 3) in ("無い", "ない", "良い", "有る", "御座る", "彼")
+                or _said_at(words, i + 3) in ("かん", "か", "かでも", "あり", "ねえ", "ねぇ") or before in ("いくら", "幾ら", "でも")
+                or (before == "が" and two_before in ("何", "なに")) or (before == "も" and two_before == "で")):
+            return None
+        return i + 3, "何でも", "ナンデモ", "副詞"
+    if said == "それ" and after in ("ほど", "程"):
+        return (i + 2, "それほど", "ソレホド", "副詞") if (third, _said_at(words, i + 3)) != ("で", "も") else None
+    if said == "これ" and after == "から":
+        lemma = _lemma_at(words, i + 2)
+        if third in ("先", "と") or before in ("まだまだ", "と") or lemma in _LEAVING or lemma in _FROM_THIS:
+            return None
+        return i + 2, "これから", "コレカラ", "副詞"
+    if said in ("少し", "すこし") and after == "も":
+        return (i + 2, "少しも", "スコシモ", "副詞") if before != "ほんの" and _denied(words, i + 2) else None
+    if said == "今" and (after, third) == ("に", "も"):
+        return i + 3, "今にも", "イマニモ", "副詞"
+    if said in ("何", "なん") and (after, third) == ("だ", "か"):
+        if (_asks(words, i + 3) or before in ("が", "か", "だか", "の", "って")
+                or (before in ("は", "これ", "それ") and _ends(words, i + 3))):
+            return None
+        return i + 3, "何だか", "ナンダカ", "副詞"
+    if said in ("何", "なに") and after == "も" and words[i].feature.lForm == "ナニ":
+        if (third in ("か", "かん", "の", "かも") or _lemma_at(words, i + 2) in ("無い", "出る", "成る") or before in ("も", "と", "や")
+                or not _denied(words, i + 2)):
+            return None
+        return i + 2, "何も", "ナニモ", "副詞"
+    return None
+
+
+_CAUGHT = frozenset(("目", "眼", "耳", "枝", "木", "指", "肩", "心", "お目", "鳥", "歯", "胸腔", "胸", "腔", "喉", "動脈"))
+
+
+def _remain(words, i):
+    """留まる read トマル 'stop' (§ above)."""
+    if words[i].feature.lForm != "トマル":
+        return None
+    if i > 1 and words[i - 1].surface in ("に", "にも", "も", "が") and any(
+            w.surface in _CAUGHT for w in words[max(0, i - 3):i]):
+        return None
+    return i + 1, "留まる", "トドマル", "動詞"
+
+
+_WHOLE = {**dict.fromkeys(_THING_HEADS, (_things,)),
+          **dict.fromkeys(("だ", "です", "ところ", "で", "しかし", "したがっ", "従っ"), (_opener,)),
+          "それ": (_opener, _pronoun_word),
+          **dict.fromkeys(("いつ", "誰", "だれ", "何", "なん", "なに", "これ", "少し", "すこし", "今"), (_pronoun_word,)),
+          "いつ": (_things, _pronoun_word), "よっ": (_opener, _things), "また": (_or,), "又": (_or,), "いく": (_how_many,),
+          "幾": (_how_many,), "一日": (_one_day,),
+          **dict.fromkeys(("久し", "ひさし", "とんでも", "相", "あい", "少なく", "すくなく", "こちら", "此方", "かしこまり", "畏まり", "いっ",
+                           "行っ", "いただき", "頂き", "戴き"), (_everyday,)),
+          **dict.fromkeys(("留まら", "留まり", "留まる", "留まれ", "留まろ", "留まろう", "留まっ"), (_remain,))}
+
+
+def _whole_words(words):
+    """`words` with each everyday word the tagger cuts (§ above) made one — the same list when there is none; never over
+    a space (誰 か), which the word would lose. Only a word whose text can start one is looked at, found in C."""
+    out, last = None, 0
+    for i in list(compress(range(len(words)), map(_WHOLE.__contains__, map(_SURFACE, words)))):
+        if i < last:
+            continue
+        found = next(filter(None, (rule(words, i) for rule in _WHOLE[words[i].surface])), None)
+        if found is None or any(getattr(w, "white_space", "") for w in words[i + 1:found[0]]):
+            continue
+        end, lemma, reading, pos1 = found
+        run = words[i:end]
+        written = "".join(map(_SURFACE, run))
+        if out is None:
+            out = []
+        out.extend(words[last:i])
+        conjugates = pos1 in ("動詞", "形容詞")
+        out.append(_joined(run, lemma if written[0].isdigit() or conjugates else written, pos1, (lemma, reading)))  # (１つ)
+        if pos1 == "形容詞":
+            out[-1].feature = out[-1].feature._replace(cType="形容詞")
+        last = end
+    if out is None:
+        return words
+    out.extend(words[last:])
+    return out
+
+
+# --- Words whose pieces don't give their meaning ------------------------------------------------------------------ #
+# UniDic cuts four everyday words into words that aren't said there: どうして 'why' into どう + する + て, ようこそ
+# 'welcome' よい + こそ, すみません 'sorry' すむ 'finish' + ます + ん, 二度と 'never again' 二 + 度 + と — so the list counted
+# する, よい and すむ for them and never offered the word. JMdict lists each as a word of its own. Each is joined only
+# where the pieces can't be meant; anywhere else the tagger's reading stands:
+#   どうして   never before a verb or an ending that makes it 'do how' (どうしている, どうしてくれる, どうして欲しい, どうしていいか,
+#              どうしてた, どうしてんだ; 来る and 見る only written in kana: どうして来たの is 'why'), nor before a particle but a
+#              sentence's own (どうしても, どうしては; どうしてか, どうしてよ are the word).
+#   ようこそ   always.
+#   すみません (すいません) in kana alone — 済みません is as often 'isn't finished' — opening its clause, after て (遅れて),
+#              本当に, a time word's は (昨日は) or 何度も; never after another は, も, が, で, に (気がすみません, ただではすみません)
+#              or an adverb of 'not yet' (まだ), nor before か. After どうも and たびたび it is always the apology, 済みません
+#              and すんません too.
+#   二度と     never beside another number or count (二度と三度, 一度と二度と), nor before は, も, か, の, nor said of what
+#              was said ("twice", he said); with no negative after it, nor of a time of so many (月に二度と決めた) or a degree
+#              (気温が２度と低い).
+# どうしても and なかなかどうして, set phrases of their own, keep their pieces; どうもすみません and たびたびすみません are phrases of
+# すみません (app/phrases.py).
+_FIXED_HEADS = frozenset(("どう", "よう", "すみ", "すい", "済み", "すん", "度"))
+_DO_HOW = frozenset(("居る", "有る", "置く", "仕舞う", "行く", "行ける", "呉れる", "貰う", "遣る", "上げる", "差し上げる", "下さる",
+                     "頂く", "頂ける", "参る", "いらっしゃる", "おいで", "欲しい", "良い", "宜しい", "無い", "頂戴", "御覧"))
+_DO_HOW_IN_KANA = frozenset(("来る", "見る", "見せる"))
+_WHY_PARTICLES = frozenset(("か", "の", "ね", "よ", "さ", "な", "って", "と", "かしら", "わ"))
+_ALSO_WORDS = frozenset(("もう", "もっと", "若し"))
+_NOT_FINISHED = frozenset(("未だ", "中々", "もう", "迚も", "到底", "決して"))
+_MEASURED = frozenset(("気温", "温度", "体温", "水温", "室温", "熱", "角度", "傾き", "緯度", "経度"))
+_PERIODS = frozenset(("日", "週", "月", "年", "一日", "一月", "一年", "一週間", "一晩"))
+_NEVER = frozenset(("ない", "無い", "ず", "まい", "駄目"))
+
+
+def _spells(words, i, surfaces):
+    """Are words[i:] the pieces `surfaces`, with no space between them?"""
+    run = words[i:i + len(surfaces)]
+    return (tuple(map(_SURFACE, run)) == surfaces
+            and not any(getattr(w, "white_space", "") for w in run[1:]))
+
+
+def _why(words, i):
+    """Is the どう + し + て at words[i] どうして 'why' (§ above)?"""
+    if words[i + 1].feature.lemma != "為る" or words[i + 2].feature.pos1 != "助詞":
+        return False                                        # (て read as てる: どうしてた, どうしてます)
+    if i and words[i - 1].feature.lemma == "中々":
+        return False
+    if i + 3 >= len(words):
+        return True
+    after = words[i + 3]
+    f = after.feature
+    if after.surface[0] == "も" and f.lemma not in _ALSO_WORDS:
+        return False                                        # (どうしてもって言う: the tagger reads 持って)
+    if f.pos1 == "助詞":
+        return after.surface in _WHY_PARTICLES
+    if f.pos1 in ("助動詞", "接尾辞"):
+        return f.lemma in ("だ", "です")
+    return f.lemma not in _DO_HOW and not (f.lemma in _DO_HOW_IN_KANA and not _KANJI_RE.search(after.surface))
+
+
+def _sorry(words, i):
+    """Is the すみ + ませ + ん at words[i] すみません 'sorry' (§ above)?"""
+    if i + 3 < len(words) and words[i + 3].surface == "か":
+        return False
+    if not i:
+        return words[i].surface in ("すみ", "すい")
+    f, said = words[i - 1].feature, words[i - 1].surface
+    before = words[i - 2].feature if i > 1 else None
+    if f.lemma in ("どうも", "度々") or (said == "も" and before is not None and before.lemma == "どう"):
+        return True
+    if words[i].surface not in ("すみ", "すい"):
+        return False
+    if said == "に" and f.pos1 in ("助詞", "助動詞"):
+        return before is not None and before.lemma == "本当"
+    if f.pos1 == "助詞":
+        if said == "は":
+            return before is not None and before.pos3 == "副詞可能"
+        if said == "も":
+            return before is not None and before.lemma == "度"
+        if said in ("て", "で") and f.pos2 == "接続助詞":
+            return not (i + 3 < len(words) and words[i + 3].surface == "よ")
+        return f.pos2 in ("接続助詞", "終助詞")
+    if f.pos1 == "助動詞":
+        return said not in ("で", "じゃ")
+    if f.pos1 == "形容詞":
+        return not str(f.cForm).startswith("連用形")
+    return f.lemma not in _NOT_FINISHED
+
+
+def _never_again(words, i):
+    """Is the 二 + 度 + と at words[i] 二度と 'never again' (§ above)?"""
+    if i:
+        f = words[i - 1].feature
+        if (f.pos2 in ("数詞", "格助詞") and words[i - 1].surface not in ("に", "を", "へ", "で", "が", "と", "から")
+                or f.pos1 in ("連体詞", "接頭辞") or words[i - 1].surface in ("や", "か")
+                or (words[i - 1].surface == "と" and i > 1 and (words[i - 2].feature.lemma == "度"
+                                                                or words[i - 2].feature.pos2 == "数詞"))):
+            return False
+    if i + 3 >= len(words):
+        return True
+    f = words[i + 3].feature
+    if f.pos2 == "数詞" or (f.pos1 == "助詞" and words[i + 3].surface in ("は", "も", "か", "の")):
+        return False
+    if any(w.feature.lemma in _NEVER or (w.surface == "な" and w.feature.pos2 == "終助詞") for w in words[i + 3:]):
+        return True
+    if f.lemma == "言う":
+        return False
+    before = [w.feature for w in words[max(0, i - 2):i]]
+    return not (len(before) == 2 and (before[0].lemma in _MEASURED or before[0].pos2 == "数詞"
+                                      or (words[i - 1].surface == "に" and before[0].lemma in _PERIODS)))
+
+
+def _fixed_words(words):
+    """`words` with each word whose pieces don't give its meaning (§ above) made one — the same list when there is none."""
+    out, last = None, 0
+    for i in list(compress(range(len(words)), map(_FIXED_HEADS.__contains__, map(_SURFACE, words)))):
+        head, start, found = words[i].surface, i, None
+        if head == "どう":
+            if _spells(words, i, ("どう", "し", "て")) and _why(words, i):
+                found = (3, "どうして", "ドウシテ", "副詞")
+        elif head == "よう":
+            if _spells(words, i, ("よう", "こそ")) and words[i].feature.lemma == "良い":
+                found = (2, "ようこそ", "ヨウコソ", "感動詞")
+        elif head == "度":
+            start = i - 1
+            if (i and words[start].surface in ("二", "２", "2") and words[start].feature.pos2 == "数詞"
+                    and _spells(words, start, (words[start].surface, "度", "と")) and _never_again(words, start)):
+                found = (3, "二度と", "ニドト", "副詞")
+        elif _spells(words, i, (head, "ませ", "ん")) and words[i].feature.lemma == "済む" and _sorry(words, i):
+            found = (3, "すみません", "スミマセン", "感動詞")
+        if found is None or start < last:
+            continue
+        size, lemma, reading, pos1 = found
+        run = words[start:start + size]
+        if out is None:
+            out = []
+        out.extend(words[last:start])
+        out.append(_joined(run, "二度と" if head == "度" else "".join(map(_SURFACE, run)), pos1, (lemma, reading)))
+        last = start + size
     if out is None:
         return words
     out.extend(words[last:])
@@ -2868,9 +3396,27 @@ def _beside(spans, i, step):
     return None
 
 
-def _bound_at(text, spans, i):
+# A person word with its plural in kanji (俺達, 彼等, 奴等) is that word, as 俺たち and 彼ら are: the 達 / 等 after it is no
+# piece it is glued to. Only a pronoun or 奴: 等 after any other word can be など 'and so on' (猫等).
+# With 達 also 人, 女, 男 and 者 (人達, 女達, 男達, 者達: 人たち); with 等 those can be など too.
+_PERSONS = frozenset((("俺", "オレ"), ("僕", "ボク"), ("私", "ワタクシ"), ("私", "ワタシ"), ("君", "キミ"), ("彼", "カレ"),
+                      ("我", "ワレ"), ("奴", "ヤツ")))
+_PEOPLE = frozenset((("人", "ヒト"), ("女", "オンナ"), ("男", "オトコ"), ("者", "モノ")))
+_PLURAL_KANJI = {"達": ("タチ", "ダチ"), "等": ("ラ", "トウ")}      # (奴等's 等 is read トウ by the tagger)
+
+
+def _plural_person(tokens, i):
+    """Is tokens[i] a person word with its plural written in kanji right after it (§ above)?"""
+    if i + 1 >= len(tokens) or tokens[i + 1][1] not in _PLURAL_KANJI.get(tokens[i + 1][2], ()):
+        return False
+    word = (tokens[i][0], tokens[i][1])
+    return word in _PERSONS or (tokens[i + 1][2] == "達" and word in _PEOPLE)
+
+
+def _bound_at(text, spans, i, plural=False):
     """Is word `i` (located at spans[i]) a piece of something else — glued to a one-kanji piece, after a number, after
-    a number's counter (the 目 of ２時間目), or after a lone letter (the 棟 of A棟)?"""
+    a number's counter (the 目 of ２時間目), or after a lone letter (the 棟 of A棟)? `plural`: the word after it is its
+    plural (`_plural_person`), nothing it is glued to."""
     span = spans[i]
     if span is None:
         return False                    # not found: taken as standing on its own
@@ -2894,7 +3440,7 @@ def _bound_at(text, spans, i):
                 return True
         elif _numberish(text[start - 1]):
             return True                 # after a number, or a kanji no word covers (a numeral, a symbol's kanji)
-    if one and end < len(text):
+    if one and not plural and end < len(text):
         after = _beside(spans, i, 1)
         if after is not None and after[0] == end:
             if after[1] - after[0] == 1 and _KANJI_RE.match(text[end]) is not None:
@@ -2928,7 +3474,7 @@ def bound_uses(text, tokens, spans=None, only=None):
         while upto < len(tokens) and all(span is None for span in spans[last + 1:]):
             upto = min(len(tokens), upto * 2)
             spans = word_spans(text, tokens, upto)
-    return {i for i in risky if _bound_at(text, spans, i)}
+    return {i for i in risky if _bound_at(text, spans, i, _plural_person(tokens, i))}
 
 
 def unoffered(text, tokens, rule=True, spans=None):
@@ -4425,6 +4971,48 @@ def has_target_language(text, language='ja'):
     read, at = tagger_text(text)
     return at is not None and bool(pattern.search(read))
 
+# --- Chinese lines in a Japanese file ------------------------------------------------------------------------------ #
+# A fansub often shows its Chinese half beside the Japanese one, and its lines were counted as Japanese (自己, 广告, 观众).
+# Such a line is skipped, its words and its example sentences with it: no kana, and a character only Chinese uses — one of
+# GB 2312's that no Japanese character set holds (说, 这, 们; the sets are Python's own codecs). One such character is no
+# proof by itself: Japanese typed with a Chinese font or keyboard holds it too (緊急調查 for 緊急調査), so only a file that
+# clearly holds Chinese has lines skipped: _CHINESE_ROWS different kana-less lines with _CHINESE_CHARS different ones each.
+# A kanji-only Japanese line (東京都知事, 緊急事態発生) holds none and always stays. Never in a Chinese library.
+_CHINESE_ROWS, _CHINESE_CHARS = 3, 3
+_CHINESE_ONLY = []          # the pattern of the characters, made on the first Japanese file read
+
+
+def _chinese_only():
+    if not _CHINESE_ONLY:
+        def held(codec, lead=b""):
+            table = b"".join(lead + bytes((row, cell)) + b"\n" for row in range(0xA1, 0xFF) for cell in range(0xA1, 0xFF))
+            return set(table.decode(codec, "ignore"))
+        japanese = held("euc_jis_2004") | held("euc_jis_2004", b"\x8f") | held("euc_jp") | held("euc_jp", b"\x8f")
+        _CHINESE_ONLY.append(re.compile("[" + "".join(sorted(ch for ch in held("gb2312") - japanese
+                                                             if _ZH_TARGET_RE.match(ch))) + "]"))
+    return _CHINESE_ONLY[0]
+
+
+def _chinese_row(row):
+    """The characters only Chinese uses in `row`, a line without kana (its tags aside) — else none."""
+    row = _ASS_BLOCK_RE.sub("", _SUBRIP_TAG_RE.sub("", row))     # (a tag may name a Chinese font)
+    return set(_chinese_only().findall(row)) if not _KANA_LETTER_RE.search(row) else ()
+
+
+def counted_rows(content, language='ja'):
+    """The test of a file's lines, given its whole `content`: does a line hold the language's script — and, in a Japanese
+    file that clearly holds Chinese lines, isn't one of them (§ above)? For every reader of a file's lines."""
+    if language == 'ja' and _chinese_only().search(content):
+        rows = set()
+        for line in content.splitlines():
+            for row in _ASS_BREAK_RE.split(line.split(",", 9)[-1] if line.startswith("Dialogue:") else line):
+                if len(_chinese_row(row)) >= _CHINESE_CHARS:
+                    rows.add(row.strip())
+        if len(rows) >= _CHINESE_ROWS:
+            return lambda line: has_target_language(line, language) and not _chinese_row(line)
+    return lambda line: has_target_language(line, language)
+
+
 # Terminators a subtitle line may already end with. Includes the HALFWIDTH ｡ / ！ / ？, which anime
 # subs use throughout — treating those as "unterminated" appended a second, redundant '。' and left
 # the ugly '｡。' pairs that showed up in example sentences.
@@ -4746,13 +5334,15 @@ def ass_dialogue_text(text, language='ja'):
     return _join_lines(ass_dialogue_lines(text, language)[0], language)
 
 
-def ass_dialogue_lines(text, language='ja'):
+def ass_dialogue_lines(text, language='ja', counted=None):
     """(lines, speakers): one ASS / SSA Dialogue event's lines as speech — ass_dialogue_text's before they are joined
-    (none for a sung event) — and those lines again when they are two speakers' (speaker_lines), else None."""
+    (none for a sung event) — and those lines again when they are two speakers' (speaker_lines), else None. `counted`:
+    the file's own test of a line (`counted_rows`)."""
+    counted = counted or (lambda line: has_target_language(line, language))
     if _ASS_KARAOKE_RE.search(text):
         return [], None
     lines = _ASS_BREAK_RE.split(_ass_event_text(text))
-    kept = [clean_subtitle_text(line, language) for line in lines if has_target_language(line, language)]
+    kept = [clean_subtitle_text(line, language) for line in lines if counted(line)]
     kept = [line for line in kept if line]
     return kept, (kept if len(kept) >= 2 and speaker_lines(lines) else None)
 
@@ -4798,6 +5388,7 @@ def parse_ass(file_path, language='ja', facts=None):
     # one event — the same lines Connect's pick and Anki Miner read. Arrows stay: close_cue reads them as "runs on"
     from app import caption_clean
     content = caption_clean.clean(content, arrows=False)
+    counted = counted_rows(content, language)
 
     lines = content.splitlines()
     events_section = False
@@ -4834,7 +5425,7 @@ def parse_ass(file_path, language='ja', facts=None):
                 # Split by comma but only up to text_index
                 comma_parts = line.split(',', text_index)
                 if len(comma_parts) > text_index:
-                    kept, speakers = ass_dialogue_lines(comma_parts[text_index], language)
+                    kept, speakers = ass_dialogue_lines(comma_parts[text_index], language, counted)
                     cleaned = _join_lines(kept, language)
                     if cleaned:
                         colour = _ass_colour(comma_parts[text_index], colours.get(comma_parts[style_index].strip(), ''),
@@ -5278,13 +5869,13 @@ def extract_text(file_path, language='ja', facts=None):
             subs = pysrt.from_string(raw)
             # its length from the cues pysrt just read (`last_moment`; the back-fill's regex reads the same times)
             srt_seconds = last_moment((sub.start.ordinal, sub.end.ordinal) for sub in subs)
-            said = []
+            said, counted = [], counted_rows(raw, language)
             for sub in subs:
                 # Filter out lines without Target characters
                 lines = sub.text.splitlines()
                 filtered_lines = []
                 for l in lines:
-                    if not has_target_language(l, language):
+                    if not counted(l):
                         continue
 
                     cleaned = clean_subtitle_text(l, language)
@@ -5314,7 +5905,11 @@ def extract_text(file_path, language='ja', facts=None):
             facts["captions"] = kind
             facts["spoken"], facts["seconds"] = _transcript_length(file_path, text)
         # a transcript's stretches with no punctuation cut into their sentences (transcript_sentences)
-        text = transcript_sentences(strip_text_conventions(text, language, ext), kind, language)
+        text = strip_text_conventions(text, language, ext)
+        if language == 'ja' and _chinese_only().search(text):       # (§ Chinese lines in a Japanese file)
+            counted = counted_rows(text, language)
+            text = "\n".join(line if not _chinese_row(line) or counted(line) else "" for line in text.split("\n"))
+        text = transcript_sentences(text, kind, language)
     elif facts is not None:
         facts["spoken"] = True
         if ext == '.srt':
@@ -7040,6 +7635,7 @@ def settings_signature(settings, language):
         # Coverage %'s target by sentences (COVERAGE-SENT): the args carry it (`settings_manager.sentence_target`); the
         # move's record is state the run reads only to decide the move, which its args sign (`coverage_move`)
         "sentence_target", "sentence_target_by_language", "coverage_moved",
+        "whole_words_known",            # state: the words marked known once (`services.new_words`): KnownWord.json signs them
         # Retired: ChineseTokenizer ignores it. A window that saved every default kept writing it
         # back, and each such save cost a full re-analysis.
         "reinforce_segmentation",
@@ -9292,11 +9888,13 @@ def main():
 
     def _shown_kana(key, orth):
         """`Kana`: the reading shown beside a phrase row's spelling — its spelling's own (plan_rules.display_reading:
-        いい感じ イイカンジ, not the dictionary's ヨイカンジ); "" for a word's row and wherever it is the row's Reading.
+        いい感じ イイカンジ, not the dictionary's ヨイカンジ) or a word's own (plan_rules.word_reading: 信じる シンジル, 明日
+        アシタ); "" wherever it is the row's Reading.
         Display only: the row stays (Word, Reading) everywhere."""
         index = phrase_keys.get(key)
         if index is None:
-            return ""
+            kana = plan_rules.word_reading(key[0], key[1], orth) if language == "ja" else key[1]
+            return "" if kana == key[1] else kana
         kana = plan_rules.display_reading(orth, _phrase_set.entry(index).display, key[1])
         return "" if kana == key[1] else kana
 
@@ -9544,7 +10142,7 @@ def main():
         # Format tiers as "Source1:Tier1;Source2:Tier2" or "Outside" if not in any list
         tier_str = ";".join([f"{source}:{tier}" for source, tier in tier_labels]) if tier_labels else "Outside"
         source_display = group_sources(data["sources"])
-        orth = _display_orth(lemma, data["orths"])
+        orth = _display_orth(lemma, data["orths"], data["surfaces"])
 
         row = {
             "Word": lemma,
@@ -10279,16 +10877,17 @@ def main():
             prev = _best.get(lemma)
             if prev is None:
                 # reading, count-of-that-reading, total, spellings-seen
-                _best[lemma] = [reading_kana, n, n, Counter(data["orths"])]
+                _best[lemma] = [reading_kana, n, n, Counter(data["orths"]), Counter(data["surfaces"])]
             else:
                 prev[2] += n
                 # Spellings are pooled across every reading of the word, for the same reason the
                 # counts are: they are all one word, and splitting the evidence per reading would
                 # let a rare variant win the name.
                 prev[3].update(data["orths"])
+                prev[4].update(data["surfaces"])
                 if n > prev[1]:
                     prev[0], prev[1] = reading_kana, n
-        _reading = sorted(((w, _display_orth(w, v[3]), v[0], v[2]) for w, v in _best.items()),
+        _reading = sorted(((w, _display_orth(w, v[3], v[4]), v[0], v[2]) for w, v in _best.items()),
                           key=lambda r: (-r[3], r[0]))
         with open(os.path.join(RESULTS_DIR, "reading_words.csv"), 'w', encoding='utf-8-sig',
                   newline='') as f:
@@ -10387,10 +10986,10 @@ def main():
                 # ordering), and a word named 須藤 in one and スドウ in the other would match in one
                 # place and not the other.
                 # .get: `stats` can be the bare fallback above, which has no spelling counters.
-                "Orth": _display_orth(lemma, stats.get("orths")),
+                "Orth": _display_orth(lemma, stats.get("orths"), stats.get("surfaces")),
                 "Forms": _display_forms(lemma, stats.get("orths"), stats.get("surfaces")),
                 "Reading": reading,
-                "Kana": _shown_kana((lemma, reading), _display_orth(lemma, stats.get("orths"))),
+                "Kana": _shown_kana((lemma, reading), _display_orth(lemma, stats.get("orths"), stats.get("surfaces"))),
                 "Tier": tier_str,
                 "Score": stats["score"],
                 "Occurrences (Global)": stats["total_count"],

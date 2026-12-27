@@ -828,7 +828,7 @@ class Gates:
                 if not (set(tied_orths) <= set(held_orths) and set(tied_surfaces) <= set(held_surfaces)):
                     return True
                 if tie[3] is not None and not tied_orths:
-                    orth = plan_rules.display_orth(word, now_orths)
+                    orth = plan_rules.display_orth(word, now_orths, now_surfaces)
                     if orth not in tie[3] and orth != row[4]:
                         return True                     # a phrase's Tier follows its spelling
                 continue
@@ -839,7 +839,7 @@ class Gates:
             tied_orths, tied_surfaces = analyzer._spelling_ties(word, now_orths, now_surfaces)
             if tied_orths or tied_surfaces:
                 return True
-            if plan_rules.display_orth(word, now_orths) != row[4] or \
+            if plan_rules.display_orth(word, now_orths, now_surfaces) != row[4] or \
                     plan_rules.display_forms(word, now_orths, now_surfaces) != row[5]:
                 return True
         return False

@@ -197,6 +197,8 @@ class FrequencyExporter:
             if not word:
                 continue  # skip NaN/blank rows so they don't become empty Anki cards
             reading = row.get('Reading', '') if 'Reading' in available_cols else ''
+            if pd.notna(row.get('Kana')) and row.get('Kana'):
+                reading = row['Kana']           # the shown spelling's own (信じる シンジル), as the journey shows it
             
             # Context Sentences
             sentence_1 = row.get('Context 1', '') if 'Context 1' in available_cols else ''

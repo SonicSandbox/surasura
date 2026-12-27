@@ -167,6 +167,7 @@ class Services:
         self.replan_heard = []                  # finish-pending: told each line the host says (its worker) — the
         #                                         window's drag controller's: a press waiting for its re-order ends
         #                                         with some
+        self.whole_words_heard = []             # told (language, words) by `_whole_words_known` (services.new_words)
         self.coverage_heard = []                # COVERAGE-SENT: told (language, words %, sentences %) by `_coverage_moved`
         self.words_heard = []                   # BRIDGE-2: told (language) each time a word list's write lands (any
         #                                         thread: `_words_marked`) — Settings' level numbers read again
@@ -277,6 +278,7 @@ class Services:
             # IK-10: asked again after the indexer — and the known words counted again: it worked out the figure's
             # sentence words (KNOWN-COUNT)
             chores.on_indexed(lambda _language: self.automation.known_changed())
+            chores.on_indexed(self._whole_words_known)
             chores.on_indexed(self._known_moved)                                 # CARD-LEFT: the ✓'s known words
             self.controller.on_end(chores.after_generate)       # YARDSTICK: the grammar step after a Japanese list
         if self.replan is None:
@@ -332,6 +334,28 @@ class Services:
             self._coverage_moved(_run, outcome)
         except Exception as e:
             applog.log("shell", f"the moved Coverage % after a Generate: {e!r}")
+
+    def _whole_words_known(self, language):
+        """(The indexer's thread; a worker, at the start.) The indexer marked the words made whole that were known by
+        their pieces (`services.new_words`, once a language): settings.json is read again while memory holds the
+        language open, and `whole_words_heard` told (the window's one-time note, its Undo). Settled already and the note
+        never shown (the window closed first, or none was open): told now, with the words still marked."""
+        from app.services import new_words, word_marks
+        held = self.settings.get()
+        if new_words.is_open(held, language):
+            words = new_words.marked(self.settings.reload(), language)
+            if words is not None:               # (the learner's own ✓s from the JLPT page are marked unsaid)
+                self._words_marked(language)
+        else:
+            words, seen = new_words.marked(held, language), held.get("hints_seen")
+            if words and not (isinstance(seen, (list, tuple)) and new_words.hint(language) in seen):
+                marks = word_marks.marks(language)
+                words = [word for word in words if marks.get(word) == "known"]
+            else:
+                words = None
+        if words:
+            for heard in list(self.whole_words_heard):
+                heard(language, list(words))
 
     def _coverage_moved(self, run, outcome):
         """(A Generate's thread.) COVERAGE-SENT: the run that moved a learner's word target over saved the sentence %
@@ -525,6 +549,7 @@ class Services:
                 self._look_after_setup = True
             elif session is not None:
                 self._opening_look_unless_paused(session)
+        self._whole_words_known(self.language)      # settled while no window was there to say so
         return True
 
     def booted(self):
@@ -1866,6 +1891,11 @@ class ShellWindow(QMainWindow):
             self._coverage_relay = bridge.Relay(self)
             self._coverage_relay.said.connect(lambda value: self.hints.coverage_moved(*value))
             coverage_heard.append(lambda *value: self._coverage_relay.call(value))
+        whole_words_heard = getattr(services, "whole_words_heard", None)    # words known by their pieces: the note
+        if whole_words_heard is not None:
+            self._whole_words_relay = bridge.Relay(self)
+            self._whole_words_relay.said.connect(lambda value: self.hints.whole_words(*value))
+            whole_words_heard.append(lambda *value: self._whole_words_relay.call(value))
         self.phase.on_states = self.hints.strip              # ... and the first amber circle
         self.phase.set_jobs(services.registry.snapshot())
         self._library_needs = 0

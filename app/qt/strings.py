@@ -2723,6 +2723,20 @@ HELP_CAUSE_WHY_AT = "{line} · {time}"
 HINT_CARD_WAIT = "Cards wait: {reason}"
 HINT_AMBER = "A decision waits for you: press the amber circle"
 HINT_AUTO_GENERATE = "Your journey is catching up by itself"
+# Words made whole (だから was だ + から) that were known by their parts, marked known once (PROVISIONAL words)
+WHOLE_WORDS_TIP = "Undo puts them back on your list as new words. Later: Settings › Known words, Your words."
+WHOLE_WORDS_UNDONE = "Put back: they're new words on your list"
+WHOLE_WORDS_UNDO_FAILED = "Couldn't put them back just now."
+
+
+
+def whole_words_known(words):
+    n, named = len(words), ", ".join(words[:3]) + (", …" if len(words) > 3 else "")
+    if n == 1:
+        return f"✓ {named} now counts as one word: known, as you knew its parts"
+    return f"✓ {n} words now count whole ({named}): known, as you knew their parts"
+
+
 # COVERAGE-SENT (PROVISIONAL): once, after the Generate that moved a word target over to sentences
 HINT_COVERAGE_MOVED = "💬 Coverage % now counts sentences: your {words}% of words → {sentences}% of sentences"
 HINT_WHY = {"first_card_wait": "Anki Miner makes cards only while Anki is open and free",

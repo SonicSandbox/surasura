@@ -105,6 +105,11 @@ _ZH_GRAMMAR = (  # zh: jieba's particles, prepositions, conjunctions, interjecti
     "然而 用 由 由于 由此 的 的话 着 等 等等 经过 给 而 而且 而已 而是 而言 自 自从 至 至于 般 般的 若 虽然 被 要是 跟 过 还是 还要 通过 针 针对 除 除了 随着 顺"
 )
 # --- end of the block ---
+# Words made of pieces that counted as no word of a line (だ + から; 一 + つ, as the 人 of 三人): made one (analyzer §
+# Everyday words cut in pieces), they still count as none, so a line is as short as it was. それから counts, as its それ did.
+# Only here: they are words of the list, so `grammar_words` leaves them out.
+_JA_UNCOUNTED = frozenset(
+    "だから ですから だが だけど だって では しかしながら 一つ 二つ 三つ 四つ 五つ 六つ 七つ 八つ 九つ 幾つ".split())
 _TITLES = frozenset(("さん", "君", "くん", "ちゃん", "様", "さま", "氏", "博士", "先生", "夫人", "殿", "卿", "警部", "刑事",
                      "捜査官", "大佐", "中佐", "少佐", "大尉", "中尉", "少尉", "将軍", "提督", "艦長", "船長", "議員", "大統領",
                      "長官", "教授", "王", "女王", "王子", "姫", "軍曹", "保安官", "隊長", "達", "たち", "ら"))   # after a name
@@ -124,7 +129,8 @@ def _lists(language):
     if found is None:
         if language == "ja":
             particles, suffixes = frozenset(_JA_PARTICLES.split()), frozenset(_JA_SUFFIXES.split())
-            found = (particles | suffixes | frozenset(_JA_GRAMMAR.split()), particles, frozenset(_JA_HELPERS.split()),
+            found = (particles | suffixes | frozenset(_JA_GRAMMAR.split()) | _JA_UNCOUNTED, particles,
+                     frozenset(_JA_HELPERS.split()),
                      suffixes | _TITLES)
         else:
             try:
@@ -140,7 +146,7 @@ def _lists(language):
 def grammar_words(language):
     """Every grammar word of `language` by base form (particles, auxiliaries, prefixes, suffixes, sounds): the one list
     for a reader of the token store's counts, which keep no part of speech (Stats' *The words you needed most*)."""
-    return _lists(language)[0]
+    return _lists(language)[0] - _JA_UNCOUNTED
 
 
 class LineWords:

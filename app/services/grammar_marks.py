@@ -5,7 +5,7 @@ undo stack, the toast's Undo taking back exactly its press.
 
 The same keeper holds the JLPT words Surasura can't count (JLPT-APART), marked ✓ in the section's fold: `kind=WORDS`,
 `User Files/<lang>/KnownJlptWords.json`, by the word's spelling and reading (`jlpt.mark_id`: 年|とし). They are here and
-never in KnownWord.json, whose readers know a word by its key: 年 there would make ねん known, 一つ would make つ known.
+never in KnownWord.json, whose readers know a word by its key: 年 there would make ねん known, 五日 would make 日 known.
 
     apply(language, ids, known=True)   each point marked known (or, known=False, unmarked) -> a `Marked`: one write
                                        when something changed, pushed on the language's undo stack (`Marked.undo_id`)

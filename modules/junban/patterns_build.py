@@ -590,7 +590,8 @@ def _piece(toks, i, analyzer):
         if t.word:
             spans.append((at, at + len(t.surface)))
         at += len(t.surface)
-    return analyzer._bound_at("".join([t.surface for t in window]), spans, sum(1 for t in toks[start:i] if t.word))
+    return analyzer._bound_at("".join([t.surface for t in window]), spans, sum(1 for t in toks[start:i] if t.word),
+                               analyzer._plural_person([(t.lemma, t.reading, t.surface) for t in toks[i:i + 2]], 0))
 
 
 def count(sentences, counts):

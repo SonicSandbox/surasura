@@ -2998,9 +2998,23 @@ def _beside(spans, i, step):
     return None
 
 
-def _bound_at(text, spans, i):
+# A person word with its plural in kanji (俺達, 彼等, 奴等) is that word, as 俺たち and 彼ら are: the 達 / 等 after it is no
+# piece it is glued to. Only a pronoun or 奴: 等 after any other word can be など 'and so on' (猫等).
+_PERSONS = frozenset((("俺", "オレ"), ("僕", "ボク"), ("私", "ワタクシ"), ("私", "ワタシ"), ("君", "キミ"), ("彼", "カレ"),
+                      ("我", "ワレ"), ("奴", "ヤツ")))
+_PLURAL_KANJI = {"達": ("タチ", "ダチ"), "等": ("ラ", "トウ")}      # (奴等's 等 is read トウ by the tagger)
+
+
+def _plural_person(tokens, i):
+    """Is tokens[i] a person word with its plural written in kanji right after it (§ above)?"""
+    return ((tokens[i][0], tokens[i][1]) in _PERSONS and i + 1 < len(tokens)
+            and tokens[i + 1][1] in _PLURAL_KANJI.get(tokens[i + 1][2], ()))
+
+
+def _bound_at(text, spans, i, plural=False):
     """Is word `i` (located at spans[i]) a piece of something else — glued to a one-kanji piece, after a number, after
-    a number's counter (the 目 of ２時間目), or after a lone letter (the 棟 of A棟)?"""
+    a number's counter (the 目 of ２時間目), or after a lone letter (the 棟 of A棟)? `plural`: the word after it is its
+    plural (`_plural_person`), nothing it is glued to."""
     span = spans[i]
     if span is None:
         return False                    # not found: taken as standing on its own
@@ -3024,7 +3038,7 @@ def _bound_at(text, spans, i):
                 return True
         elif _numberish(text[start - 1]):
             return True                 # after a number, or a kanji no word covers (a numeral, a symbol's kanji)
-    if one and end < len(text):
+    if one and not plural and end < len(text):
         after = _beside(spans, i, 1)
         if after is not None and after[0] == end:
             if after[1] - after[0] == 1 and _KANJI_RE.match(text[end]) is not None:
@@ -3058,7 +3072,7 @@ def bound_uses(text, tokens, spans=None, only=None):
         while upto < len(tokens) and all(span is None for span in spans[last + 1:]):
             upto = min(len(tokens), upto * 2)
             spans = word_spans(text, tokens, upto)
-    return {i for i in risky if _bound_at(text, spans, i)}
+    return {i for i in risky if _bound_at(text, spans, i, _plural_person(tokens, i))}
 
 
 def unoffered(text, tokens, rule=True, spans=None):

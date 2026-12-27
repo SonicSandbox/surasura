@@ -84,7 +84,30 @@ def ahead(qapp, monkeypatch):
     state = {"answer": (FIRST, SECOND)}
     monkeypatch.setattr(settings_live, "read_profile", lambda settings: state["answer"])
     page, store, shell_ = make(fakes, data={"connect_enabled": True})
+    page.fold("ahead")                                      # the row stands in Ahead's fold: Anki is asked once it shows
     return page, store, shell_, state
+
+
+def test_settings_asks_anki_only_while_the_row_is_on_screen(qapp, monkeypatch):
+    # why: opening Settings must not reach for Anki for a row in a closed fold
+    from PyQt6.QtWidgets import QApplication
+    from tests.qt.test_settings_live import Fakes, make
+    fakes = Fakes(monkeypatch)
+    page, _store, _shell = make(fakes, data={"connect_enabled": True})
+
+    def asked():
+        for _ in range(5):
+            QApplication.processEvents()
+        return [on_window for name, on_window, _args in fakes.calls if name == "read_profile"]
+    page.live._read_profile()                               # (as the window coming back to the front asks)
+    page.hide()
+    page.show()
+    assert asked() == []
+    page.fold("ahead")
+    assert wait_until(lambda: asked() == [False], 5), "once, on a worker"
+    page.fold("ahead")
+    page.live._read_profile()
+    assert asked() == [False]
 
 
 def test_settings_names_the_profile_and_offers_the_open_one(ahead, monkeypatch):

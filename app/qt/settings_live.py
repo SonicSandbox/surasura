@@ -867,7 +867,7 @@ class Live(QObject):
             slot.addWidget(use)
             self.parts[row_id] = {"mark": mark, "use": use}
             self._paint_profile()
-            self._read_profile()
+            mark.installEventFilter(self)                 # (its fold opened: Anki asked then, never with the page)
         elif row_id == "connect_needs_miner":           # row 13: Anki Miner not found — the way to its card
             door = sc.Door(S.SET_UP_MINER, tooltip=S.SET_UP_MINER_TIP, name=f"{row.label}: {S.SET_UP_MINER}")
             door.clicked.connect(lambda _c=False: self.page.reveal("anki_miner"))
@@ -1203,9 +1203,12 @@ class Live(QObject):
         """Settings shown, or its window back in front while it shows (a round played in the AI meanwhile): Piyo's
         last round read again (the same worker read; the row repaints only if its words moved)."""
         kind = event.type()
+        if obj is self.parts.get("anki_profile", {}).get("mark"):
+            if kind == QEvent.Type.Show:
+                self._read_profile()
+            return False                                 # (its window's activation is heard below, once)
         if kind == QEvent.Type.Show and obj is self.page:
             self._read_piyo()
-            self._read_profile()
             self._read_hato_update()
             self._read_speech()                          # YT3-ROW: a speech model installed meanwhile lights the row
             if self._level["stale"]:
@@ -1222,8 +1225,9 @@ class Live(QObject):
 
     # --- ANKI-PROFILE: the profile the cards go to ------------------------------------------------------------------ #
     def _read_profile(self):
-        if "anki_profile" not in self.parts:
-            return                                        # (its row not built yet: read when it is)
+        """Anki asked which profile is open, on a worker, only while the row is on screen (its fold open)."""
+        if "anki_profile" not in self.parts or not self.parts["anki_profile"]["mark"].isVisible():
+            return
         self._hear_window()
         self._profile_look += 1                           # a slower look, or one from before a press, is dropped
         if self._profile_busy:

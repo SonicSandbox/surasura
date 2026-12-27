@@ -933,7 +933,14 @@ def item_path(language, item, busy):
                 return (store.item(item) or {}).get("rel_path")
     except Exception as e:
         print(f"Play: the title's place couldn't be read ({e!r})")
-    raise door.RouteError(*((NEEDS_REPAIR, "damaged") if _damaged(language) else (busy, "busy")))
+    raise unread(language, busy, "busy")
+
+
+def unread(language, said, kind):
+    """What a press the library kept from its line is answered (a door.RouteError, for the caller to raise):
+    NEEDS_REPAIR when it is damaged, else `said`, `kind`."""
+    from app import door
+    return door.RouteError(*((NEEDS_REPAIR, "damaged") if _damaged(language) else (said, kind)))
 
 
 def _damaged(language):

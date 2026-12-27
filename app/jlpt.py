@@ -31,7 +31,7 @@ LEVELS = ("N5", "N4", "N3", "N2", "N1")
 STATES = ("known", "waiting", "aside", "absent")
 
 # One OpenJLPT word: its level, spelling, reading, the store key it reaches (None when it reaches none) and how
-# (jlpt_data's "." / "form" / "kana" / "L7") — or, with no key, why (a scripts/build_jlpt_data.py CAUSES key).
+# (jlpt_data's "." / "form" / "kana" / "L7" / "line") — or, with no key, why (a scripts/build_jlpt_data.py CAUSES key).
 Word = namedtuple("Word", "level word reading key how")
 # A level's counts: its words in all, and how many in each state; `apart` the words Surasura can't count yet.
 Level = namedtuple("Level", "name total known waiting aside absent apart")

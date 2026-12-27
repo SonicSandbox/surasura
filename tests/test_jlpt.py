@@ -63,11 +63,30 @@ def test_a_jlpt_word_reaches_the_store_key_the_card_ladder_gives_it(word, key):
     ("一日", "counter"),                   # read as 日 alone
     ("三", "number"),
     ("それから", "phrase"),
-    ("年", "reading"),                     # とし, read ネン
+    ("二", "number"),                      # read in に in its own example, the particle: never the word's key
+    ("毎年", "reading"),                    # まいねん, read マイトシ in every line
 ])
 def test_a_word_the_tokenizer_cant_read_as_one_word_of_its_reading_is_counted_apart(word, cause):
     got = _word(word, "N5")
     assert got.key is None and got.how == cause
+
+
+@pytest.mark.parametrize("word, level, key", [
+    ("金", "N3", ("金", "カネ")),            # alone the name キン; お金が is カネ
+    ("年", "N5", ("年", "トシ")),            # alone ネン, 'a year'
+    ("割る", "N3", ("割る", "ワル")),         # alone 割れる
+    ("だます", "N2", ("騙す", "ダマス")),      # alone だ + ます
+    ("大分", "N4", ("大分", "ダイブ")),        # alone the place オオイタ
+])
+def test_a_word_misread_alone_reaches_the_key_its_own_example_lines_give_it(word, level, key):
+    got = _word(word, level)
+    assert got.key == key and got.how == "line"
+
+
+def test_a_homograph_in_a_words_own_examples_never_becomes_its_key():
+    # one wrong key would count every に as 二, every よし! as the reed, every いる as 入る
+    lent = {word.key for word in jlpt.words() if word.how == "line"}
+    assert not lent & {("に", "ニ"), ("た", "タ"), ("よし", "ヨシ"), ("居る", "イル")}
 
 
 def test_the_table_matches_what_the_tokenizer_reads_today():
@@ -78,6 +97,9 @@ def test_the_table_matches_what_the_tokenizer_reads_today():
         import build_jlpt_data
         reader = build_jlpt_data.Reader()
         for word in jlpt.words()[::25]:
+            if word.how == "line":          # (read alone it reaches none: its example lines gave the key)
+                assert not build_jlpt_data.read_word(reader, word.word, word.reading)[0], word
+                continue
             lemma, key_reading, how = build_jlpt_data.read_word(reader, word.word, word.reading)
             assert ((lemma, key_reading) if lemma else None, how or ".") == (word.key, word.how), word
     finally:

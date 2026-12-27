@@ -99,6 +99,8 @@ Z-15 (`ocr`, 3.13's `cli/api/ocr.py`; `ocr` in `features`) and `setup --ocr`: an
                                             | "OCR_FAILED"},
              "hold": 2.0,                                   # seconds it runs (progress written, its cancel seen)
              "linger": 2.0,                                 # seconds it goes on once its .mokuro is written (100 %)
+             "title_id": "t",                               # mokuro's `Title.set_uuid`: every `.mokuro` in the folder given it
+             "half": true,                                  # ended (its cancel, a kill) as it writes the `.mokuro`
              "message": "mokuro failed: …"},                # OCR_FAILED's words
      "ocr_setup": "installed" | "failed" | "busy" | "video-failed"    # video-failed: `video_ocr` alone failed
                   | "hang" | "no-count"}       # waits for its cancel: a part downloading, or with no count (pip's 3 GB)
@@ -652,6 +654,22 @@ def _ocr(argv, plan):
         def ended(error=None, message=None, file=None):
             return {"run_id": run_id, "ok": error is None, "error": error, "message": message, "file": file,
                     "failure_is_transient": False}
+        if spec.get("title_id"):
+            for name in os.listdir(os.path.dirname(volume)):
+                beside = os.path.join(os.path.dirname(volume), name)
+                if name.endswith(".mokuro"):
+                    with open(beside, encoding="utf-8") as f:
+                        text = json.load(f)
+                    with open(beside, "w", encoding="utf-8") as f:
+                        json.dump(dict(text, title_uuid=spec["title_id"]), f, ensure_ascii=False)
+        if spec.get("half"):
+            with open(os.path.join(folder, "progress.json"), "w", encoding="utf-8") as f:
+                json.dump({"schema": 1, "run_id": run_id, "stage": 1, "stages": 1, "done": 100, "total": 100}, f)
+            with open(os.path.splitext(volume)[0] + ".mokuro", "w", encoding="utf-8") as f:
+                f.write('{"version": "0.2.5", "pages": [{"img_path": "0')
+            _cancel_seen(folder, 30.0)
+            runs.append(ended("CANCELLED", "The run was cancelled."))
+            continue
         if spec.get("hold"):
             with open(os.path.join(folder, "progress.json"), "w", encoding="utf-8") as f:
                 json.dump({"schema": 1, "run_id": run_id, "stage": 1, "stages": 1, "done": 40, "total": 100}, f)

@@ -10,6 +10,11 @@ as a book (M1).
 - **The job** is Anki Miner's: `{schema, run_dir, profile, language, episodes: [{run_id, volume}]}`, the library's own
   language in it; its run folder is new for each run (an earlier stop's `cancel` is never this one's) and goes after.
   Anki Miner writes the `.mokuro` and its page cache `_ocr/` beside the volume; no page is changed. Never Anki.
+- **The volumes beside it** (MANGA-TRY): mokuro first gives every `.mokuro` in that folder one title id, written into
+  each that has another or none, so the learner's own are kept before the start and put back after (`_beside`,
+  `_put_back`); one it can't read stops it for the whole folder, so the read says which one instead of starting. A
+  `.mokuro` it was writing as it was ended is half a file, which would hide the volume for good: it goes, when the read
+  ends or at the next look after a crash (`_half_gone`).
 - **Its page reader** (`ready`, `install`): Anki Miner's own `setup --ocr` (Z-22), only after the learner's yes in the
   window. Surasura downloads nothing. Judged by its `ocr` item alone: `--ocr` installs the video reader too, whose
   failure is no matter here. The models it reads with (about 1 GB) come with its first read, so that one needs a yes
@@ -42,6 +47,8 @@ SETUP_TIMEOUT = 6 * 60 * 60.0       # 3 GB, 7 GB with an NVIDIA card
 STOP_S = 60.0                       # a stopped call is given this long to end by itself
 INTERRUPTED = "Surasura closed before it was done"
 STOPPED_WHY = "Stopped before it was done"
+UNREADABLE = "{name} beside it can't be read: Anki Miner stops at it. Mend it or move it to another folder"  # PROVISIONAL
+KEPT = "kept.json"                  # in the run's folder: the `.mokuro` beside the volume, as they were
 LONG = 160                          # characters of Anki Miner's own words said at most
 
 _read_lock = threading.Lock()       # one volume at a time in a process, its install included
@@ -144,8 +151,17 @@ def tidy(store, language):
     library part of each DONE volume with `pages_failed` whose `.mokuro` is still the one Anki Miner wrote. Written, and those
     rows drawn again, only when that moved. Never raises."""
     try:
+        run_dir = _run_dir(language)
+        if os.path.exists(os.path.join(run_dir, KEPT)) and _read_lock.acquire(blocking=False):
+            try:
+                _put_back(run_dir)                                # a read cut off (a crash, the power)
+            finally:
+                _read_lock.release()
         with _state_lock:
             data = _load(language)
+            for key, said in data["volumes"].items():
+                if said.get("status") == RUNNING and key not in _reading and said.get("path"):
+                    _half_gone(said["path"], said.get("at"), settled=True)
             rows, moved = {}, False
             for said in data["volumes"].values():
                 n, text = said.get("pages_failed"), said.get("mokuro")
@@ -455,8 +471,9 @@ def _read(language, volume, settings, stop, on_progress, path, yes, on_install):
         return nothing
     if yes is None and not models_here(language):
         return {"no_models": True} if ready(language, settings, path) else {"no_reader": True}
-    run_dir = os.path.join(os.path.dirname(state_path(language)), f"manga-pages-run-{language}")
+    run_dir = _run_dir(language)
     run_id = "volume"
+    _put_back(run_dir)
     shutil.rmtree(run_dir, ignore_errors=True)              # an earlier run's `cancel` and `progress.json`
     os.makedirs(os.path.join(run_dir, run_id), exist_ok=True)
     for name in ("cancel", anki_miner.PROGRESS):
@@ -480,12 +497,16 @@ def _read(language, volume, settings, stop, on_progress, path, yes, on_install):
     def failed(words):
         line = _plain(words)
         log.warning("Anki Miner couldn't read a manga volume (%s): %s", volume, words)
-        _write(language, volume, status=FAILED, why=line)
+        _half_gone(volume, record(language, volume).get("at"))
+        _write(language, volume, status=FAILED, why=line, path=volume)
         return {"failed": line}
     try:
         with open(job_path, "w", encoding="utf-8") as f:
             json.dump(job, f, ensure_ascii=False)
-        _write(language, volume, status=RUNNING)
+        bad = _beside(volume, run_dir)
+        if bad:
+            return failed(UNREADABLE.format(name=bad))
+        _write(language, volume, status=RUNNING, path=volume)
         verdict = _run(miner[0], ["ocr", job_path], os.path.join(run_dir, "verdict.json"), over,
                        lambda: anki_miner.cancel(run_dir, run_id), poll, READ_TIMEOUT, bind=True)
         run = next((r for r in verdict.get("runs") or () if isinstance(r, dict) and r.get("run_id") == run_id), None)
@@ -505,11 +526,95 @@ def _read(language, volume, settings, stop, on_progress, path, yes, on_install):
     except Exception as e:                                  # (Anki Miner is ended by now: `_run`)
         return failed(str(e))
     finally:
+        _put_back(run_dir)
         shutil.rmtree(run_dir, ignore_errors=True)
 
 
+def _run_dir(language):
+    return os.path.join(os.path.dirname(state_path(language)), f"manga-pages-run-{language}")
+
+
+def _whole(path, as_="utf-8"):
+    """The JSON object in the `.mokuro` at `path`, or None: one mokuro can't read (half a file; a BOM stops it too).
+    Raises OSError."""
+    with open(path, "rb") as f:
+        raw = f.read()
+    try:
+        data = json.loads(raw.decode(as_))
+    except (ValueError, RecursionError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _beside(volume, run_dir):
+    """Before Anki Miner starts: the `.mokuro` in `volume`'s folder that mokuro will write over (0.2.5's
+    `Title.set_uuid`: one `title_uuid` for them all; none when they share one) kept in `run_dir` -> None; or the name of
+    one that can't be read, which would end mokuro before its first page. Raises OSError."""
+    folder, found = os.path.dirname(volume), []
+    for name in sorted(os.listdir(folder)):
+        path = os.path.join(folder, name)
+        if name.lower().endswith(".mokuro") and os.path.isfile(path):
+            data = _whole(path)
+            if data is None or not isinstance(data.get("title_uuid"), (str, type(None))):
+                return name
+            found.append((path, data.get("title_uuid")))
+    ids = {i for _p, i in found}
+    if len(ids) < 2 and None not in ids:
+        return None
+    kept = []
+    for n, (path, _id) in enumerate(found):
+        copy, st = os.path.join(run_dir, f"kept-{n}.mokuro"), os.stat(path)
+        shutil.copyfile(path, copy)
+        kept.append({"path": path, "copy": copy, "stamp": [st.st_size, st.st_mtime_ns]})
+    with open(os.path.join(run_dir, KEPT), "w", encoding="utf-8") as f:
+        json.dump(kept, f, ensure_ascii=False)
+    return None
+
+
+def _put_back(run_dir):
+    """The `.mokuro` `_beside` kept, back as they were (their time too) where mokuro wrote into them: the same text under
+    another title id, or cut off as it wrote. One changed in any other way since is the learner's: left. Never raises."""
+    try:
+        with open(os.path.join(run_dir, KEPT), encoding="utf-8") as f:
+            kept = json.load(f)
+    except (OSError, ValueError):
+        return
+    for one in kept:
+        try:
+            st = os.stat(one["path"])
+            if [st.st_size, st.st_mtime_ns] == one["stamp"]:
+                continue
+            now, was = _whole(one["path"]), _whole(one["copy"])
+            if now is not None and dict(now, title_uuid=None) != dict(was, title_uuid=None):
+                continue
+            part = one["path"] + ".part"
+            shutil.copyfile(one["copy"], part)
+            os.utime(part, ns=(st.st_atime_ns, one["stamp"][1]))
+            os.replace(part, one["path"])
+        except (OSError, TypeError) as e:
+            log.warning("A .mokuro beside a volume couldn't be put back as it was (%s): %r", one.get("path"), e)
+    _gone(os.path.join(run_dir, KEPT))
+
+
+def _half_gone(volume, began, settled=False):
+    """`volume`'s own `.mokuro`, written since its read `began` (there was none then) and cut off: moved to the
+    `.trash` beside the record, so the volume is offered again. `settled`: only one no one writes any more."""
+    from app import path_utils, sources
+    out = output(volume)
+    try:
+        at = os.stat(out).st_mtime
+        if at < (began or 0) - 2 or settled and time.time() - at < sources.SETTLE_S or \
+                _whole(out, "utf-8-sig") is not None:
+            return
+        path_utils.backup_to_trash(out, move=True, into=os.path.dirname(state_path("ja")))
+        log.warning("Half a .mokuro, left as its read was ended, was put away: %s", out)
+    except OSError:
+        pass
+
+
 def _stopped(language, volume):
-    _write(language, volume, status=STOPPED, why=STOPPED_WHY)
+    _half_gone(volume, record(language, volume).get("at"))
+    _write(language, volume, status=STOPPED, why=STOPPED_WHY, path=volume)
     return {"stopped": True}
 
 

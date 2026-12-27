@@ -75,7 +75,7 @@ def test_knowing_the_pieces_is_not_knowing_the_word(known):
 
 @pytest.mark.parametrize("text, pieces", [
     ("どうしていいか分からない。", ("どう", "為る")), ("あの人はどうしているかな。", ("どう", "為る")), ("どうしてほしいの？", ("どう", "為る")),
-    ("どうしてくれるんだ。", ("どう", "為る")), ("今までどうしてきたの。", ("どう", "為る")), ("最近どうしてた？", ("どう", "為る")),
+    ("どうしてくれるんだ。", ("どう", "為る")), ("今までどうしてきたの。", ("どう", "為る")), ("最近どうしてた？", ("どう", "為る")), ("最近どうしてんだ。", ("どう", "為る")),
     ("どうしても行きたい。", ("どう", "為る")), ("どうしてもって言うなら。", ("どう", "為る")), ("どうしてもってわけじゃない。", ("どう", "為る")), ("どう して", ("どう", "為る")),
     ("それでは気がすみません。", ("済む",)), ("ただではすみませんよ。", ("済む",)), ("まだすみませんか。", ("済む",)),
     ("支払いは済みません。", ("済む",)), ("もう仕事すみませんか。", ("済む",)), ("試験、済みません。", ("済む",)),
@@ -162,6 +162,16 @@ def test_the_line_player_shows_a_chinese_cue_but_counts_none_of_it(tmp_path, ext
                    analyzer.JapaneseTokenizer().tokenize_sentences(analyzer.extract_text(
                        _file(tmp_path, ext, [(ja,) for ja in JA] + [(zh,) for zh in ZH]), "ja")))
     assert all(ja in text for ja in JA) and not any(zh in text for zh in ZH)
+
+
+@pytest.mark.parametrize("ext", [".srt", ".ass"])
+def test_both_readers_keep_the_same_lines_of_a_cue_in_two_languages(tmp_path, ext):
+    """The cue's Chinese row goes from the word counts and the line player alike; a line with kana always stays."""
+    ja = JA[:-1] + ("说明を読んで",)
+    path = _file(tmp_path, ext, list(zip(ja, ZH)))
+    assert [cue.text for cue in cues.read(path, "ja")] == list(ja)
+    text = analyzer.extract_text(path, "ja")
+    assert all(line in text for line in ja) and not any(zh in text for zh in ZH)
 
 
 def test_empty_and_wordless_files_read_as_before(tmp_path):

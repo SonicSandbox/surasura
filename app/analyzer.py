@@ -337,7 +337,11 @@ ENSURE_AUDIO_EXAMPLE = False
 #     against the tagger's reading, is read as the dictionary reads it (§ The dictionary's reading; app/reading_data.py,
 #     176 words): 鍛冶 is カジ, never タンヤ; 欠片's two rows (ケッペン, カケラ) are one. SCHEMA_VERSION 46, the known cache
 #     reads again (`token_index.KNOWN_READING` 3).
-ENGINE_REVISION = 76
+# 77: どうして, ようこそ, すみません and 二度と are words where their pieces can't be meant (§ Words whose pieces don't give
+#     their meaning); 俺達, 彼等 and 奴等 are uses of 俺, 彼 and 奴, as 俺たち is (`_plural_person`); a fansub's Chinese lines
+#     in a Japanese file count no words (`counted_rows`). SCHEMA_VERSION 47, the known cache reads again
+#     (`token_index.KNOWN_READING` 4).
+ENGINE_REVISION = 77
 COVERAGE_SENTENCES_REV = 66    # the revision from which Coverage % counts sentences (a plan before it counted words)
 
 # Load Logic Settings from settings.json

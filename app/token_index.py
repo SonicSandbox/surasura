@@ -188,7 +188,9 @@ from app import lock_times
 #    rebuild once.
 # v46 a word is read as the dictionary reads it where the dictionary speaks against the tagger's reading (analyzer
 #    § The dictionary's reading, ENGINE_REVISION 76): a v45 row holds 鍛冶 as タンヤ — users rebuild once.
-SCHEMA_VERSION = 46
+# v47 どうして, ようこそ, すみません, 二度と are one word each, 俺達 counts 俺, Chinese lines in a Japanese file are skipped
+#    (ENGINE_REVISION 77): a v46 row holds どう + する + て, 俺 as a piece, and the Chinese lines — users rebuild once.
+SCHEMA_VERSION = 47
 
 # The form of each file's remembered share of the name tables' adjustments (meta names_adjust_files,
 # Store._names_adjust): a change here, or to how a share is computed, makes every file's share computed again.
@@ -4251,7 +4253,7 @@ _KNOWN_APPROX = {}      # KnownWord.json's path -> ((its signature, the script),
 # How the analyzer reads a known term beyond the tokenizer and the settings (`known_suffix`): 1 = a sentence's speaker
 # label is no word of it (analyzer ENGINE_REVISION 74); 2 = a known katakana abbreviation makes none of its pieces known
 # (75); 3 = the dictionary's reading (76). Raised when that reading changes: every known cache reads again.
-KNOWN_READING = 3
+KNOWN_READING = 4
 _KNOWN_READ = [None]    # ((the known cache's two values as stored), their tuples, their lemmas): Store.get_cached_known
 
 

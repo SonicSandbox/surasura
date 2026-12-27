@@ -4614,7 +4614,8 @@ def _chinese_only():
 
 
 def _chinese_row(row):
-    """The characters only Chinese uses in `row`, a line without kana — else none."""
+    """The characters only Chinese uses in `row`, a line without kana (its tags aside) — else none."""
+    row = _ASS_BLOCK_RE.sub("", _SUBRIP_TAG_RE.sub("", row))     # (a tag may name a Chinese font)
     return set(_chinese_only().findall(row)) if not _KANA_LETTER_RE.search(row) else ()
 
 

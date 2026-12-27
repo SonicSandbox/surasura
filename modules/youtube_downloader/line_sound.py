@@ -13,7 +13,8 @@ kept (`app.line_sounds`), so any of its lines plays. Qt-free.
 - **In the background** (`keep`, the window's own thread: `Chores`; T2, below normal): the titles in NOW, in the study
   order, one at a time, PAUSE_S apart; on the scheduler's turn (`gentle.hold(KIND)`), never beside a YouTube run or a
   Generate, never on a metered connection, never yt-dlp's first download. A ▶ or a learner's own YouTube run stops the
-  one under way at once; it comes again. It never lets a sound go that is still in NOW: full, it stops. YouTube's bot check or no
+  one under way at once; it comes again. It never lets a sound go that is still in NOW, nor
+  a line Ukai recorded: full, it stops. YouTube's bot check or no
   internet: it looks again LOOK_S on, which asks YouTube nothing while the hold runs. FAILS_MOST videos in a row
   turned away: REST_S of quiet.
 - **A video just heard** (`hearing.py`) had its sound here already: kept (`keep_heard`), never fetched twice.
@@ -142,7 +143,8 @@ def _run(fetch, settings, transcript, stays=(), yields=lambda: False):
         lines = None
         if not line_sounds.fine_times(line_sounds.sidecar(transcript)):
             lines = core.fetch_captions(here, video, language, should_stop=stop, below=below)
-        if line_sounds.keep_in_room(language, video, sound, lines, stays=() if fetch.pressed else stays) is None:
+        if line_sounds.keep_in_room(language, video, sound, lines, stays=() if fetch.pressed else stays,
+                                    recordings=fetch.pressed) is None:
             raise core.Unfetched(NO_ROOM)
     except core.Unfetched as u:
         fetch.why, fetch.say = u.kind, u.say
@@ -312,7 +314,7 @@ def attempt(settings, registry, hold=None, metered=None):
     title = next((t for t in titles if not youtube_hold.backed_off(t[1]) and _says(t[0])), None)
     if title is None:
         return LATER
-    if not line_sounds.room(ROOM_S, stays=stays):
+    if not line_sounds.room(ROOM_S, stays=stays, recordings=False):
         return FULL
     fetch, new = _claim(language, title[1], False)
     if not new:

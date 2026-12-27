@@ -11,7 +11,8 @@ line's is the recording 鵜 Ukai made for its card, kept once the card is made (
   place in the video in its name and nothing beside it. Found by the video and the time (`recorded`), never by the
   library's item: a title added again keeps its lines. It can't be had again once gone. It says what the learner
   watched: it stays on this computer, and its name goes in no log, report or page.
-- **At most CAP_BYTES**; `room` lets the sound not played for longest go first (a sound's file time is when it was
+- **At most CAP_BYTES**; `room` lets the sound not played for longest go first, a recorded line only once no sound is
+  left to go (a sound's file time is when it was
   last played: `played`; one just kept counts as played then).
 - **A line's time** (`span`): the search is `cues.Timeline`'s, over the transcript the report was made from; the finer
   times are laid over the line it finds. In order: Anki Miner's own (`heard`, ms), the captions' own kept in the
@@ -95,11 +96,11 @@ def _write(path, data):
     os.replace(temp, path)
 
 
-def keep_in_room(language, video, sound, lines=None, stays=()):
+def keep_in_room(language, video, sound, lines=None, stays=(), recordings=True):
     """`room` for the file at `sound` and `keep`, as one step (two sounds landing at once never pass the cap) -> its
     path, or None: no room."""
     with _LOCK:
-        return keep(language, video, sound, lines) if room(os.path.getsize(sound), stays=stays) else None
+        return keep(language, video, sound, lines) if room(os.path.getsize(sound), stays=stays, recordings=recordings) else None
 
 
 def keep(language, video, sound, lines=None):
@@ -220,17 +221,18 @@ def size():
     return sum(k[1] for k in kept), len(kept)
 
 
-def room(need, stays=(), cap=None):
-    """Room for `need` bytes more under the cap: the sounds not played for longest go first, never one of `stays`
+def room(need, stays=(), cap=None, recordings=True):
+    """Room for `need` bytes more under the cap: what can be had again goes first — YouTube's sounds, the longest
+    unplayed first, then the lines Ukai recorded, the same (never while `recordings` is False) —, never one of `stays`
     ("<language>-<id>": the background keeps what is still in NOW) -> whether there is room now. Nothing goes when
     letting every other go wouldn't make it."""
     cap = CAP_BYTES if cap is None else cap
     with _LOCK:
-        kept = sorted(_kept())
+        kept = sorted(_kept(), key=lambda k: ("." in k[3], k[0]))       # (a recording's name holds its place: `_PLACE`)
         over = sum(k[1] for k in kept) + need - cap
         if over <= 0:
             return True
-        may = [k for k in kept if k[3] not in stays]
+        may = [k for k in kept if k[3] not in stays and (recordings or "." not in k[3])]
         if sum(k[1] for k in may) < over:
             return False
         for _at, nbytes, path, _name in may:

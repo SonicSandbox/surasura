@@ -522,6 +522,22 @@ def test_titles_no_line_of_which_can_play_are_never_downloaded(monkeypatch):
     assert _attempt(dict(ON, target_language="zh")) == own.LATER and calls == []
 
 
+@pytest.mark.parametrize("late", [False, True])
+def test_the_background_stops_before_it_pushes_out_a_recording_a_press_may(tmp_path, monkeypatch, late):
+    """LINE-SOUND 2: a line Ukai recorded can't be had again. Full before the download: nothing is asked of YouTube;
+    full by the time it is here (`late`: another took the room): it isn't kept."""
+    _library("ja", [(ONE, "now")])
+    calls = _ytdlp(monkeypatch)
+    clip = tmp_path / "clip.webm"
+    clip.write_bytes(b"\0" * 60000)
+    line_sounds.keep_recordings("ja", "netflix", "81234567", [(str(clip), 1.0, 5.0)])
+    (kept,) = [os.path.join(line_sounds.root(), n) for n in os.listdir(line_sounds.root())]
+    monkeypatch.setattr(line_sounds, "CAP_BYTES", 60001)          # (the recording gone, there would be room)
+    monkeypatch.setattr(own, "ROOM_S", 0 if late else 500)
+    assert _attempt() == own.FULL and os.path.isfile(kept) and line_sounds.path_of("ja", ONE) is None
+    assert bool(calls) == late
+
+
 def test_a_full_store_stops_the_background_and_never_lets_nows_go(tmp_path, monkeypatch):
     _library("ja", [(ONE, "now"), (TWO, "now")])
     calls = _ytdlp(monkeypatch)

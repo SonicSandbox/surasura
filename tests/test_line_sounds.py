@@ -324,6 +324,43 @@ def test_recordings_and_sounds_share_the_5_gb_and_the_longest_unplayed_goes_firs
     assert ls.recorded(_watched(tmp_path, "ja"), "ja", [cues[1][2]]) == [None]
 
 
+def _aged(tmp_path, monkeypatch, sounds=((VIDEO, 5000), (OTHER, 6000)), recordings=((700.0, 1000), (800.0, 2000))):
+    """Two YouTube sounds and two recordings, 100 bytes each, all played later than the recordings; full at 400."""
+    site, video, _cues = WATCHED["ja"]
+    for start, at in recordings:
+        ls.keep_recordings("ja", site, video, _clips(tmp_path, (start, start + 4)))
+        os.utime(os.path.join(ls.root(), f"ja-{site}-{video}.{int(start * 1000)}-{int(start * 1000) + 4000}.webm"), (at, at))
+    for name, at in sounds:
+        _keep(tmp_path, name, 100, played=at)
+    monkeypatch.setattr(ls, "CAP_BYTES", 400)
+
+
+def _left():
+    return [name for _at, _bytes, _path, name in sorted(ls._kept())]
+
+
+def test_what_can_be_had_again_goes_first_then_the_longest_unplayed_recording(tmp_path, monkeypatch):
+    """A YouTube sound downloads again, a recording never does: every sound goes before any recording, though the
+    recordings were played longer ago. The 5 GB stay one limit over both."""
+    _aged(tmp_path, monkeypatch)
+    site, video, _cues = WATCHED["ja"]
+    old, newer = f"ja-{site}-{video}.700000-704000", f"ja-{site}-{video}.800000-804000"
+    assert ls.room(100) and _left() == [old, newer, f"ja-{OTHER}"], "the sound unplayed longest"
+    assert ls.room(200) and _left() == [old, newer]
+    assert ls.room(300) and _left() == [newer], "no sound left: the recording unplayed longest"
+    assert not ls.room(500) and _left() == [newer], "more than all of it: nothing goes for it"
+
+
+def test_a_background_sound_never_pushes_out_a_recording(tmp_path, monkeypatch):
+    _aged(tmp_path, monkeypatch)
+    before = _left()
+    assert not ls.room(300, recordings=False) and _left() == before, "the sounds alone wouldn't make it: nothing goes"
+    assert ls.room(200, recordings=False) and len(_left()) == 2 and all("netflix" in n for n in _left())
+    assert not ls.room(300, recordings=False) and len(_left()) == 2
+    assert ls.keep_in_room("ja", THIRD, _sound(tmp_path, 300), recordings=False) is None and len(_left()) == 2
+    assert ls.keep_in_room("ja", THIRD, _sound(tmp_path, 300)) and len(_left()) == 2, "a press may: the oldest goes"
+
+
 def test_a_nearly_full_disk_keeps_no_recording(tmp_path, monkeypatch):
     site, video, _cues = WATCHED["ja"]
     monkeypatch.setattr(ls.shutil, "disk_usage", lambda _p: type("U", (), {"free": ls.FREE - 1})())

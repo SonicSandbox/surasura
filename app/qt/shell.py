@@ -1847,6 +1847,7 @@ class ShellWindow(QMainWindow):
         if words_heard is not None:                                    # (a test's stand-in services may have none)
             words_heard.append(self.bridge.tell_words)
         self._jobs = ()                                   # the registry's newest snapshot (E20: what the close waits for)
+        self._lost = {}                                   # REPAIR-3: language -> what its Repair couldn't bring back
         self._quit = None                                 # None · "waiting" (E20: an Anki write ends first) · "ready"
         self.restart_asked = False                        # *Restart now* (text size): main starts the program again
         self.restart_move = False                         # … for a Start over / Put back (its start runs the move)
@@ -2584,7 +2585,7 @@ class ShellWindow(QMainWindow):
             self.mine.settle_all()
         self._forget_picks()
         self._repair_line((strings.REPAIRING, self) if self._repairing() else None)     # REPAIR-3: this language's own
-        self._repair_lost(None)
+        self._repair_lost()
         self._follow_language_look()
         for page in self.page_widgets.values():     # ▶ opens a file of this language's library
             set_language = getattr(page, "set_language", None)
@@ -3093,7 +3094,8 @@ class ShellWindow(QMainWindow):
     def _state_dismissed(self, key):
         """✕ on a page's read-only line: hidden on every page for this session, until its reason changes."""
         self._repair_line(None)                         # REPAIR-3: (why the last one didn't finish goes with it)
-        self._repair_lost(None)
+        self._lost.pop(self.language, None)
+        self._repair_lost()
         if key and self.standing.hide(key):
             for page in self.page_widgets.values():
                 if isinstance(page, screens.Page):
@@ -3158,14 +3160,17 @@ class ShellWindow(QMainWindow):
         words, lost = strings.repaired(note), note.get("lost") in ("since", "marks", "order")
         self.toasts.show(self._of_language(language, words), long=lost,
                          tip=strings.REPAIRED_TIP if note.get("aside") else None)
-        if lost and language == self.language:
-            self._repair_lost(words)
+        self._lost.pop(language, None)
+        if lost:
+            self._lost[language] = words
+        self._repair_lost()
 
     def _of_language(self, language, words):
         return words if language == self.language else f"{strings.LANGUAGE_NAMES.get(language, language)} · {words}"
 
-    def _repair_lost(self, words):
-        """What a Repair couldn't bring back, on every page's line until its ✕ (None: gone)."""
+    def _repair_lost(self):
+        """What a Repair couldn't bring back in the language open now, on every page's line until its ✕."""
+        words = self._lost.get(self.language)
         for page in self.page_widgets.values():
             if isinstance(page, screens.Page) and page.repair_lost != words:
                 page.repair_lost = words

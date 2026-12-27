@@ -228,6 +228,12 @@ def test_what_could_not_be_brought_back_stands_until_its_cross(opened):
     assert _shows(win, strings.repaired(note)) and all(b.repair.isHidden() for b in _bars(win))
     services.library.refresh()
     assert not wait_until(lambda: any(b.isHidden() for b in _bars(win)), 0.3)
+    win.language = "zh"                                     # the other language opened, and back: still there
+    win._repair_lost()
+    assert all(b.isHidden() for b in _bars(win))
+    win.language = "ja"
+    win._repair_lost()
+    assert _shows(win, strings.repaired(note))
     _bars(win)[1].cross.click()
     assert all(b.isHidden() for b in _bars(win))
     win._say_repaired("ja", {"lost": ls.NOTHING})

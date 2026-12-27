@@ -1,0 +1,44 @@
+# A probe of one test's stand-still, on its own branch only: never merged.
+name: Pipe probe
+on:
+  push:
+    branches: ["pipe-hang/probe"]
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: ${{ matrix.name }}
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: "alone", words: "never_ends", burners: 0}
+          - {name: "alone, busy", words: "never_ends", burners: 6}
+          - {name: "after the window", words: "never_ends or comes_forward", burners: 0}
+          - {name: "after the window, busy", words: "never_ends or comes_forward", burners: 4}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: >-
+          python -m pip install --disable-pip-version-check
+          pandas==2.0.0 numpy==1.25.2 fugashi==1.5.2 unidic-lite==1.0.8 pysrt==1.1.2 EbookLib==0.20
+          beautifulsoup4==4.12.2 soupsieve==2.4 lxml==4.9.2 requests==2.28.2 tkinterdnd2==0.4.3 jieba==0.42.1
+          pytest==9.0.2 python-dotenv==1.0.0 zstandard==0.25.0
+          PyQt6==6.11.0 PyQt6-Qt6==6.11.2 PyQt6-sip==13.13.0
+          mcp==2.3.0
+      - shell: bash
+        run: mkdir -p data/ja data/zh "User Files"
+      - name: What the pipe does here
+        shell: bash
+        env: {TMP: "${{ runner.temp }}", TEMP: "${{ runner.temp }}"}
+        run: |
+          python tests/probe/pipe_probe.py . plain 300 || true
+          python tests/probe/pipe_probe.py . hold 20 || true
+      - name: Over and over
+        shell: bash
+        env: {TMP: "${{ runner.temp }}", TEMP: "${{ runner.temp }}", REPEAT: "200"}
+        run: python tests/probe/soak.py 4 "${{ matrix.words }}" ${{ matrix.burners }}

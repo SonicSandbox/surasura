@@ -209,10 +209,11 @@ def test_the_job_says_reading_its_pages_its_percent_and_its_cancel_stops_it(monk
             return Job()
     registry, stop = Registry(), threading.Event()
 
-    def read(lang, volume, settings, stop=None, on_progress=None, on_install=None, yes=None):
+    def read(lang, volume, settings, stop=None, on_progress=None, on_install=None, yes=None, on_copy=None):
         assert yes == manga_pages.NO_READER
         on_install(None)
         on_install(30)
+        on_copy(20)
         on_progress(40)
         registry.cancel(None)
         assert stop()
@@ -221,6 +222,7 @@ def test_the_job_says_reading_its_pages_its_percent_and_its_cancel_stops_it(monk
     got = qneeds._default_read_pages(registry, "ja", ONE, {}, "星の歌", manga_pages.NO_READER, stop)
     assert got == {"stopped": True} and said[0] == ("read-pages", "Reading its pages · 星の歌", "cancel")
     assert (strings.NEEDS_PAGES_JOB_INSTALL,) in said and (strings.NEEDS_PAGES_JOB_INSTALL, 30, 100) in said
+    assert ("Copying 星の歌 to this computer first", 20, 100) in said
     assert ("Reading its pages · 星の歌", 40, 100) in said and said[-1]["cancelled"] is True
 
 

@@ -2310,6 +2310,7 @@ NEEDS_PAGES_MODELS_BODY = ("The first time it reads a manga's pages, Anki Miner 
 NEEDS_PAGES_MODELS_YES = "Download it"
 NEEDS_PAGES_MODELS_YES_TIP = "Anki Miner downloads its reading models, then reads this volume's pages."
 NEEDS_PAGES_JOB = "Reading its pages · {title}"
+NEEDS_PAGES_JOB_COPY = "Copying {title} to this computer first"
 NEEDS_PAGES_JOB_INSTALL = "Installing Anki Miner's page reader"
 NEEDS_PAGES_DONE = "Read {title}'s pages: it comes in in a moment"
 NEEDS_PAGES_DONE_LOST = "Read {title}'s pages, but {lost}: it comes in in a moment"

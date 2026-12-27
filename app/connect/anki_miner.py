@@ -1128,6 +1128,7 @@ NOT_DOWNLOADED = "{names} couldn't be downloaded: is this computer online?"
 NOT_THERE_NOW = "{names} couldn't be downloaded: try again later"
 NO_ROOM_FOR = "{names} didn't fit: this computer's disk is full"
 NOT_PUT_IN = "{names} couldn't be installed"
+NO_SPACE = re.compile(r"no space|not enough space|disk is full|Errno 28|WinError 112", re.I)
 
 
 def _not_installed(failed):
@@ -1135,7 +1136,7 @@ def _not_installed(failed):
     names = [name for name, _why in failed]
     named = " and ".join(names) if len(names) < 3 else f"{names[0]} and {len(names) - 1} more"
     why = " ".join(words for _name, words in failed)
-    say = NO_ROOM_FOR if re.search(r"no space|not enough space|disk is full|Errno 28|WinError 112", why, re.I) else \
+    say = NO_ROOM_FOR if NO_SPACE.search(why) else \
         NOT_THERE_NOW if re.search(r"\b[45]\d\d (client|server) error", why, re.I) else \
         NOT_DOWNLOADED if re.search(r"failed to download|download truncated", why, re.I) else NOT_PUT_IN
     return say.format(names=named[:1].upper() + named[1:])

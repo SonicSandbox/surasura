@@ -865,7 +865,8 @@ def _default_read_pages(registry, language, volume, settings, title, yes, cancel
     try:
         step(label)(None)
         got = manga_pages.read(language, volume, settings, stop=cancel.is_set, on_progress=step(label), yes=yes,
-                               on_install=step(strings.NEEDS_PAGES_JOB_INSTALL))
+                               on_install=step(strings.NEEDS_PAGES_JOB_INSTALL),
+                               on_copy=step(strings.NEEDS_PAGES_JOB_COPY.format(title=title)))
         return got
     finally:
         if job is not None:

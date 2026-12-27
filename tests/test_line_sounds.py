@@ -271,7 +271,9 @@ def test_a_recorded_line_plays_from_its_own_place_in_its_recording(tmp_path, lan
     path, (start, end, text) = _watched(tmp_path, language), cues[1]
     for span in ((start - 1.02, end + 0.98), (cues[0][0] - 1, cues[2][1] + 1)):         # (the tight one first)
         clips = _clips(tmp_path, span)
+        os.utime(clips[0][0], (1000, 1000))                         # (recorded long ago, its job closed since)
         assert ls.keep_recordings(language, site, video, clips) == 1 and not os.path.exists(clips[0][0])
+    assert all(at > 1000 for at, *_rest in ls._kept()), "kept now: the last to go"
     got = ls.recorded(path, language, [text, cues[0][2], cues[3][2], "どこにもない文です。"])
     kept, at, til = got[0]
     assert f".{round((start - 1.02) * 1000)}-" in kept and os.path.isfile(kept)

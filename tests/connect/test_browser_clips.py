@@ -689,8 +689,8 @@ def test_the_folder_goes_all_the_same_when_nothing_is_kept(monkeypatch, caplog, 
     if why == "off":
         monkeypatch.setattr(settings_manager, "load_settings", lambda *a, **k: {line_sounds.SETTING: False})
     if why == "can't be moved":
-        def refuse(src, _dst):
-            raise PermissionError(13, "in use", src)
+        def refuse(src, dst):
+            raise PermissionError(13, "in use", src, None, dst)         # (as Windows says it: both names)
         monkeypatch.setattr(line_sounds.os, "replace", refuse)
     assert browser.drop(502, language=None if why == "no language" else "ja") is True and _kept_names() == []
     assert "81234567" not in caplog.text and browser.place(502) not in caplog.text, "what was watched is in no log line"

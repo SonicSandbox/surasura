@@ -81,7 +81,7 @@ def test_a_read_that_meets_damage_marks_the_library_whatever_its_caller_does(lan
     assert ls.check_mode(language, dirs[0]) == ("read-only", "damaged")
 
 
-@pytest.mark.parametrize("read", ["iterated", "fetchall", "fetchone", "fetchmany", "next", "cursor"])
+@pytest.mark.parametrize("read", ["iterated", "fetchall", "fetchone", "fetchmany", "cursor"])
 def test_damage_met_by_a_later_row_is_found_too(read):
     """The first row reads, a later page doesn't: the error comes from the fetch, not from the statement."""
     db, dirs, _order_now = _ahead("ja")
@@ -108,7 +108,7 @@ def test_damage_met_by_a_later_row_is_found_too(read):
         elif read == "fetchall":
             rows.fetchall()
         else:
-            while (rows.fetchone() if read == "fetchone" else rows.fetchmany(1) if read == "fetchmany" else next(rows)):
+            while (rows.fetchone() if read == "fetchone" else rows.fetchmany(1)):
                 pass
     assert _marked(db)
     store.close()
@@ -122,10 +122,12 @@ def test_rows_read_the_same_through_the_store():
         every = store.conn.execute(sql).fetchall()
         assert [r for r in store.conn.execute(sql)] == list(store.conn.execute(sql)) == every and len(every) > 5
         rows = store.conn.execute(sql)
-        assert next(rows) == every[0] and rows.fetchone() == every[1] and rows.fetchmany(2) == every[2:4]
+        assert rows.fetchmany(1) == every[:1] and rows.fetchone() == every[1] and rows.fetchmany(2) == every[2:4]
         assert rows.fetchmany(size=1) == every[4:5]
         assert [r for r in rows] == every[5:] and rows.fetchone() is None
-        assert next(store.conn.execute("SELECT 1 WHERE 0"), "none") == "none"
+        assert list(store.conn.execute("SELECT 1 WHERE 0")) == []
+        many = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000) SELECT i FROM n"
+        assert [i for (i,) in store.conn.execute(many)] == list(range(1, 1001)), "over every step of the reading"
         assert dict(store.conn.execute("SELECT id, rel_path FROM items")) == dict(every)
 
 
@@ -195,6 +197,111 @@ def test_a_value_its_column_would_refuse_never_locks_a_library(said, found):
         def fetchall(self):
             return [(line,) for line in said]
     assert ls._check(Conn(), "quick_check")[0] == found
+
+
+# --- a drive that goes, a file somebody writes ------------------------------------------------------------------------- #
+
+def _one_look(db):
+    conn = sqlite3.connect(db)
+    try:
+        return ls._check(conn, "integrity_check")[0]
+    finally:
+        conn.close()
+
+
+def _whole_file(db):
+    """The library's file whole on the disk, nothing left beside it (its `-wal` taken in)."""
+    conn = sqlite3.connect(db)
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    conn.close()
+    with open(db, "rb") as f:
+        return f.read()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows' own refusal of a read")
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_library_whose_drive_stops_answering_is_never_called_damaged(language):
+    """Windows refuses every read of the file (as when its drive goes), under a handle already open and at a new one."""
+    import msvcrt
+    db, dirs, order = _ahead(language)
+    whole = _whole_file(db)
+    store = ls.open_store(language, *dirs)
+    with open(db, "r+b") as f:
+        f.seek(4096)
+        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, len(whole) - 4096)
+        try:
+            ls._forget_pages(store.conn)
+            with pytest.raises(sqlite3.Error) as met:
+                store.read_feed(None, None)
+            assert not ls._is_malformed(met.value) and ls.doubt(db, met.value) is False
+            assert ls._look_again(db)[0] == "error" and ls.look_over(db)
+            assert ls.check_mode(language, dirs[0])[1] != "damaged"
+        finally:
+            f.seek(4096)
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, len(whole) - 4096)
+    assert not _marked(db)
+    assert store.ids("now") == order, "back again: the same library, nothing to repair"
+    store.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_library_that_is_gone_is_never_called_damaged_and_nothing_is_made_in_its_place(language):
+    db, dirs, _order_now = _ahead(language)
+    _whole_file(db)
+    os.rename(db, db + ".away")
+    assert ls.look_over(db) and ls._look_again(db)[0] == "error"
+    ls.doubt(db, sqlite3.DatabaseError(MALFORMED))          # (its last read, cut off half-way)
+    assert not _marked(db) and not os.path.exists(db)
+    os.rename(db + ".away", db)
+    assert ls.check_mode(language, dirs[0]) == ("store", None)
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_library_file_a_sync_is_still_writing_is_never_called_damaged(language):
+    """Half of it is there and the rest comes: SQLite calls such a file damaged at every read."""
+    db, dirs, order = _ahead(language)
+    whole = _whole_file(db)
+    page, stop = 4096, threading.Event()
+    half = len(whole) // page // 2 * page
+    with open(db, "r+b") as f:
+        f.truncate(half)
+    assert _one_look(db) == "damaged", "as one look alone would say"
+
+    def arrive():
+        with open(db, "r+b", buffering=0) as f:
+            f.seek(half)
+            while not stop.is_set():                        # (still coming for as long as anybody looks)
+                f.write(b"\0" * page)
+                time.sleep(0.002)
+    coming = threading.Thread(target=arrive)
+    coming.start()
+    try:
+        assert ls.doubt(db, sqlite3.DatabaseError(MALFORMED))
+        assert not _marked(db) and ls.look_over(db) and not _marked(db)
+    finally:
+        stop.set()
+        coming.join()
+    with open(db, "wb") as f:
+        f.write(whole)
+    with ls.open_store(language, *dirs) as store:
+        assert store.ids("now") == order
+    with open(db, "r+b") as f:                              # (one that stays cut short is damaged, and says so)
+        f.truncate(half)
+    ls.doubt(db, sqlite3.DatabaseError(MALFORMED))
+    assert _marked(db)
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_copy_half_written_says_nothing_of_the_library(language):
+    db, dirs, order = _ahead(language)
+    copy = ls.manifest_path(dirs[1])
+    with open(copy, "r+b") as f:
+        f.truncate(os.path.getsize(copy) // 2)
+    assert ls.look_over(db)
+    ls.maintain(language, *dirs)
+    assert not _marked(db)
+    with ls.open_store(language, *dirs) as store:
+        assert store.ids("now") == order
 
 
 # --- the helper, and the readers with a connection of their own ------------------------------------------------------- #
@@ -287,6 +394,70 @@ def test_with_the_copy_gone_too_the_newest_backup_gives_the_list(language, kind)
         assert f.read() == damaged
     with open(copy, encoding="utf-8") as f:
         assert json.load(f)["surasura_library"], "the copy is there again"
+
+
+@pytest.mark.parametrize("kind", ["another library's", "one that can't be read"])
+def test_a_backup_that_doesnt_fit_never_stops_a_repair_or_mixes_two_libraries(kind, monkeypatch):
+    db, dirs, order = _ahead("ja")
+    with ls.open_store("ja", *dirs) as store:
+        store.set_watched(order[:1])
+        works = store.conn.execute("SELECT COUNT(*) FROM works").fetchone()[0]
+    assert ls.maintain("ja", *dirs) == ls.EXIT_DONE
+    copy = ls.manifest_path(dirs[1])
+    trash = os.path.join(os.path.dirname(copy), ".trash")
+    shutil.rmtree(trash, ignore_errors=True)
+    os.makedirs(trash)
+    shutil.copyfile(copy, os.path.join(trash, "master_manifest.20261224-120000.json"))
+    tried = []
+    if kind == "another library's":                         # (its ids are its own: this one's tables aren't its rows')
+        with open(copy, encoding="utf-8") as f:
+            doc = json.load(f)
+        doc["surasura_library"]["store_id"] = "f" * 32
+        with open(os.path.join(trash, "master_manifest.20261224-120000.json"), "w", encoding="utf-8") as f:
+            json.dump(doc, f, ensure_ascii=False)
+        real = ls._repair_image
+        monkeypatch.setattr(ls, "_repair_image", lambda tables, *a: (tried.append(tables), real(tables, *a))[1])
+    else:
+        shutil.copyfile(copy, os.path.join(trash, "master_manifest.20261225-120000.json"))
+        real = ls.normalise
+        monkeypatch.setattr(ls, "normalise", lambda *a: tried.append(a) or (real(*a) if len(tried) > 1 else {}["x"]))
+    os.remove(copy)
+    corrupt_table(db, "items")
+    assert not ls.look_over(db)
+    assert ls.maintain("ja", *dirs, repair=True) == ls.EXIT_DONE
+    now, _note = _order("ja")
+    assert now == order and tried
+    if kind == "another library's":
+        assert tried[0].get("works") is None and tried[0].get("anki_links") is None
+    with ls.open_store("ja", *dirs) as store:
+        assert store.item(order[0])["watched"]
+        assert store.conn.execute("SELECT COUNT(*) FROM works").fetchone()[0] == works
+
+
+def test_a_press_that_wrote_something_is_never_tried_again():
+    # why: a nudge done twice moves twice; only a press that had written nothing waits for the look and goes again
+    from app.services import moves
+    from app.qt import strings
+    db, dirs, _order_now = _ahead("ja")
+    for wrote, tries in ((False, 2), (True, 1)):
+        writer = moves.Writer(ls.StoreOpener("ja", *dirs), words=strings.MOVE_WORDS, retry=0.01)
+        done = []
+
+        def apply(store, cmd):
+            done.append(cmd["op"])
+            if wrote:
+                with store._writing():
+                    store.conn.execute("UPDATE meta SET value = value WHERE key = 'epoch'")
+            if len(done) == 1:
+                raise sqlite3.DatabaseError(MALFORMED)
+            writer._landed(cmd)
+        writer._apply = apply
+        writer.start()
+        writer.nudge([1], "down")
+        assert writer.idle(20) and len(done) == tries, (wrote, done)
+        writer.finish(time.monotonic() + 5)
+        ls._DOUBTS.clear()
+    assert not os.path.exists(ls.damaged_marker(db))
 
 
 @pytest.mark.parametrize("language", LANGUAGES)

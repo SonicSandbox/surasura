@@ -32,7 +32,6 @@ Rules that bite (spec §6.2, §8)
 """
 
 import bisect
-import functools
 import hashlib
 import itertools
 import json
@@ -1438,13 +1437,12 @@ class _Gate:
         return sqlite3.SQLITE_DENY
 
 
-_NO_ROW = object()             # what no row equals (`_GuardedCursor.__iter__`: C's own loop, ~0.1 µs a row)
-
-
 class _GuardedCursor(sqlite3.Cursor):
     """Every statement on a store connection runs through here (the connection's `execute`, `executemany`,
     `executescript` and `cursor()` alike), and every row it reads: damage met by any of them is looked into
-    (REPAIR-4, `doubt`), whatever its caller makes of the error."""
+    (REPAIR-4, `doubt`), whatever its caller makes of the error. A loop reads a few hundred rows at a time,
+    joined in C: nothing of this runs for every row (so no `__next__` here: no read of the store's is a bare
+    `next(cursor)`)."""
 
     def _met(self, exc):
         gate = self.connection.gate
@@ -1452,14 +1450,13 @@ class _GuardedCursor(sqlite3.Cursor):
             doubt(gate.path, exc)
 
     def __iter__(self):
-        try:
-            yield from iter(functools.partial(sqlite3.Cursor.__next__, self), _NO_ROW)
-        except sqlite3.DatabaseError as exc:
-            self._met(exc)
-            raise
+        return itertools.chain.from_iterable(self._read())
 
-    def __next__(self):
-        return self._fetch(sqlite3.Cursor.__next__)
+    def _read(self):
+        rows = self.fetchmany(16)                        # (a few first: a loop may stop at its first row)
+        while rows:
+            yield rows
+            rows = self.fetchmany(256)
 
     def fetchone(self):
         return self._fetch(sqlite3.Cursor.fetchone)
@@ -1677,19 +1674,48 @@ def _check(conn, pragma):
     return ("damaged", "\n" + "\n".join(map(str, rows[:50]))) if rows else ("ok", "")
 
 
+STILL_FOR = 1.0                  # s: damage is believed in a file nobody has written for this long
+LOOKS_WHILE_WRITTEN = 3          # ... one that changes under the look is looked at again, this often at most
+
+
 def _look_again(db_path, pragma="integrity_check"):
     """REPAIR-3: the second look, before any damage is believed: the whole file (its indexes against their rows too)
     checked on a connection of its own, so nothing the first one kept is read again -> `_check`'s answer. On the
     thread of the change or check that failed, never the window's own (its writes have a worker): 0.16 s at 20,000
-    files, 1 s at 100,000."""
+    files, 1 s at 100,000. REPAIR-4: a file somebody writes meanwhile (a sync, a backup put back) reads as damaged
+    half-way: 'damaged' only once it stood still `STILL_FOR` (waited for here, after damage alone), else 'error'."""
+    for _look in range(LOOKS_WHILE_WRITTEN):
+        stood = _stands(db_path)
+        try:
+            conn = _read_only(db_path, int(BUSY_AT_OPEN * 1000))
+        except sqlite3.Error as exc:
+            return "error", str(exc)
+        try:
+            found, said = _check(conn, pragma)
+        finally:
+            conn.close()
+        if found != "damaged":
+            return found, said
+        time.sleep(_still_in(db_path))
+        if _stands(db_path) == stood:
+            return found, said
+    return "error", f"the file is being written: {said}"
+
+
+def _stands(db_path):
+    """The file as it stands on the disk (which one, its size, when last written), or None: gone."""
     try:
-        conn = _read_only(db_path, int(BUSY_AT_OPEN * 1000))
-    except sqlite3.Error as exc:
-        return "error", str(exc)
-    try:
-        return _check(conn, pragma)
-    finally:
-        conn.close()
+        st = os.stat(db_path)
+    except OSError:
+        return None
+    return st.st_ino, st.st_size, st.st_mtime_ns
+
+
+def _still_in(db_path):
+    """Seconds until the file has stood still for `STILL_FOR` (a time ahead of the clock says nothing: 0)."""
+    stood = _stands(db_path)
+    age = time.time() - stood[2] / 1e9 if stood is not None else STILL_FOR
+    return STILL_FOR - age if 0 <= age < STILL_FOR else 0.0
 
 
 DOUBT_AGAIN = 30.0               # s: a file just found whole isn't looked at again for the next bad read of it
@@ -1866,6 +1892,11 @@ def _probe(db_path, busy_wait):
                 if doubt is None:
                     doubt = exc
                     continue
+                if _still_in(db_path):               # REPAIR-4: written just now, maybe not to its end: asked again
+                    if time.perf_counter() < deadline:
+                        time.sleep(0.02)
+                        continue
+                    return "read-only", "busy"
                 mark_damaged(db_path, f"open: {doubt}\nagain: {exc}")
                 return "read-only", "damaged"
             return "read-only", f"io: {exc}"
@@ -1874,6 +1905,11 @@ def _probe(db_path, busy_wait):
                 if doubt is None:
                     doubt = exc
                     continue
+                if _still_in(db_path):               # REPAIR-4: written just now, maybe not to its end: asked again
+                    if time.perf_counter() < deadline:
+                        time.sleep(0.02)
+                        continue
+                    return "read-only", "busy"
                 mark_damaged(db_path, f"open: {doubt}\nagain: {exc}")
                 return "read-only", "damaged"
             return "read-only", f"io: {exc}"
@@ -17518,20 +17554,20 @@ def _newest_backup(db_path, target):
                 except (ValueError, OverflowError):
                     continue
                 found.append((at, name, os.path.join(folder, name), bool(end)))
-    for at, _name, path, is_copy in sorted(found, reverse=True):
-        if is_copy:
-            try:
+    for at, name, path, is_copy in sorted(found, reverse=True):
+        try:
+            if is_copy:
                 doc = read_manifest(path)[0]
-            except ManifestUnreadable:
-                continue
-            if doc is not None and not copy_is_newer(doc):
-                norm = normalise(doc)
-                if any(norm.tiers.values()):
-                    return None, norm, at
-        else:
-            tables = _image_from_db(path)
-            if tables.get("meta") and (tables.get("items") or {}).get("rows"):
-                return tables, None, at
+                if doc is not None and not copy_is_newer(doc):
+                    norm = normalise(doc)
+                    if any(norm.tiers.values()):
+                        return None, norm, at
+            else:
+                tables = _image_from_db(path)
+                if tables.get("meta") and (tables.get("items") or {}).get("rows"):
+                    return tables, None, at
+        except Exception as exc:                                  # one that can't be read never stops a Repair
+            _log(db_path, f"repair: the backup {name} can't be read ({type(exc).__name__}: {exc}): the one before it")
     return None
 
 
@@ -17623,10 +17659,15 @@ def _free_stamp(db_path):
     return stamp
 
 
+def _meta(tables, key):
+    """A value of a salvaged `meta`, or None."""
+    return {r[0]: r[1] for r in (tables.get("meta") or {"rows": ()})["rows"]}.get(key)
+
+
 def _meta_int(tables, key):
-    """A whole number of a salvaged `meta`, 0 when it can't be read."""
+    """... a whole number, 0 when it can't be read."""
     try:
-        return int(dict((r[0], r[1]) for r in (tables.get("meta") or {"rows": ()})["rows"]).get(key, 0))
+        return int(_meta(tables, key) or 0)
     except (ValueError, TypeError):
         return 0
 
@@ -17760,6 +17801,8 @@ def repair_store(db_path, language, data_dir, user_files_dir, lock):
             norm = backup[1]
             if norm is None:                                      # (the store's own: whole as it was then)
                 tries = [backup[0]] + tries
+            elif (norm.lib or {}).get("store_id") != _meta(damaged, "store_id"):
+                del tries[0]                                      # (another library's ids: none of these tables' rows)
             _log(db_path, f"repair: no copy of the library to read; its list from the backup of "
                           f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(backup[2]))}")
         elif norm is None:                                        # no copy: the list alone before nothing at all

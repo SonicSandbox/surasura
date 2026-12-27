@@ -322,11 +322,13 @@ def root_page(db_path, table):
 
 
 def corrupt_table(db_path, table):
-    """The root page of one table really damaged on the disk, every other table still readable."""
+    """The root page of one table really damaged on the disk, every other table still readable. Dated 10 s back: a file
+    written just now isn't believed damaged (`library_store.STILL_FOR`)."""
     size, root = root_page(db_path, table)
     with open(db_path, "r+b") as f:
         f.seek((root - 1) * size)
         f.write(b"\x0d\xff\xff\xff" + b"\xa5" * (size - 4))
+    os.utime(db_path, (time.time() - 10,) * 2)
 
 
 @contextmanager

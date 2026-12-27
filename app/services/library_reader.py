@@ -84,6 +84,7 @@ POLL_S = 0.1                     # the store's FEED_POLL
 _THAWED = [False]                # A4 P-gil: a reader stopped since the last freeze (its library may still be held)
 _GC = threading.Lock()           # A4 P-gil (E-L2W): the collector's one switch in the window's process (`pause_gc`)
 _PAUSES = [0]                    # the builds that hold it paused now: the reader's looks, the numbers' loads
+FIRST_ANSWER_S = 1.0             # a store busy at the reader's very first ask is waited for this long (`BUSY_AT_OPEN`)
 MODE_RECHECK_S = 2.0             # while the store can't be used, its mode is asked again this often
 CACHE_LATEST_S = 5.0             # the first screen's cache waits for a quiet look at most this long
 CARDS_ALL_S = 2.0                # every item's cards asked again at most this often (between, only what changed)
@@ -797,6 +798,12 @@ class LibraryReader:
                                                          now - self._mode_at >= MODE_RECHECK_S)
         if stale:
             mode = self.opener.check()
+            settling = getattr(self.opener, "settling", None)
+            if self._mode is None and settling is not None and settling():
+                self.opener.wait(FIRST_ANSWER_S)    # REPAIR-4: busy at the first ask (the window's other threads open
+                #                                     it that instant): no answer yet, and the next look was
+                #                                     MODE_RECHECK_S away, the page empty till then
+                mode = self.opener.mode
             state = getattr(self.opener, "state", None)              # (mode, reason) as one answer (LM11b): never
             if state is not None:                                     # a new mode with the old reason
                 mode, reason = state()
@@ -845,9 +852,11 @@ class LibraryReader:
         if h is None and reason == "damaged" and self._seen is None and not self._kept:
             self._keep_last(mode, reason)               # REPAIR-4: found damaged by the first read itself, as at a start
         if h is None and self._kept and mode == "read-only" and self._seen is None:
-            if self._view.reason != reason or asked > self._answered[0]:    # REPAIR-3: (the last screen kept, its reason
-                #                                       another now; REPAIR-4: or the window asks: a press was refused)
-                self._publish(self._view._replace(mode=mode, state="read-only", reason=reason, busy=False), asked)
+            refused = reason == "damaged" and asked > self._answered[0]
+            if self._view.reason != reason or refused:  # REPAIR-3: (the last screen kept, its reason another now;
+                #                                         REPAIR-4: or the window asks: a press was refused)
+                self._publish(self._view._replace(mode=mode, state="read-only", reason=reason, busy=False),
+                              asked if reason == "damaged" else None)
             return
         if h is None:                                   # nothing to read: the last rows stay, under the mode's bar
             numbers = self._seed_moved(None, numbers)   # (the window's command on its way: no feed to say more)
@@ -1710,7 +1719,11 @@ class LibraryReader:
     def _first_screen(self):
         if not self.cache_file or not os.path.exists(self.cache_file):
             return
+        end = time.monotonic() + FIRST_ANSWER_S
         mode, reason, h = self._handle()
+        while h is None and (mode == "store" or reason == "busy") and time.monotonic() < end and \
+                not self._stop.wait(0.01):              # REPAIR-4: its own open met it busy that instant: tried again
+            mode, reason, h = self._handle()
         damaged = reason == "damaged"
         if not damaged and (mode != "store" or h is None):
             return

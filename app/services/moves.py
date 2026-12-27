@@ -1059,6 +1059,7 @@ class Writer:
             self._numbers_resync()
             return
         self.attempts += 1
+        written = _rows_written(store)
         timer = threading.Timer(self.saving_after, self._stuck, args=(cmd,))
         timer.daemon = True
         timer.start()
@@ -1104,7 +1105,7 @@ class Writer:
             # REPAIR-4: a read met damage before anything was written: the press waits for the second look (this worker's
             # wait, ≤ 1 s) and is tried once more — one bad read loses nothing; a library marked by then refuses it as
             # any read-only one does, its row back as it was
-            if cmd.get("doubted") or not lib.doubt(store.db_path, e):
+            if cmd.get("doubted") or not lib.doubt(store.db_path, e) or                     _rows_written(store) != written:
                 raise
             cmd["doubted"] = True
             lib.doubt_settled(store.db_path)
@@ -2178,6 +2179,11 @@ def _state_of(opener):
     attributes)."""
     state = getattr(opener, "state", None)
     return state() if state is not None else (opener.mode, getattr(opener, "reason", None))
+
+
+def _rows_written(store):
+    """How many rows this thread's handle has written, ever (a stand-in's: 0): a command that wrote is never tried again."""
+    return getattr(getattr(store, "conn", None), "total_changes", 0)
 
 
 def _follows_after(cmd):

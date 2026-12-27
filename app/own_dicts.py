@@ -184,13 +184,15 @@ def undated(name):
 
 def rebuild_keeps(language, profile=None, root=None):
     """Would Anki Miner's own `setup` rebuild the recommended dictionary of `language` and change nothing else? It moves
-    it to the front, switches on (or downloads) each list it recommends, and deletes another dictionary of the same
-    dated title: so only when it stands first already, those lists are there and on, and no such other one is on disk.
+    it to the front and switches it on, switches on (or downloads) each list it recommends, and deletes another
+    dictionary of the same dated title: so only when it stands first already and is on, those lists are there and on,
+    and no such other one is on disk.
     Read only; anything unread is a no."""
     root = root or home()
     config, entries, dicts = _chain_of(language, profile, root)
     slots = CATALOGUE.get(language, ())
-    if not entries or not isinstance(entries[0], dict) or entries[0].get("dict_id") not in slots:
+    if not entries or not isinstance(entries[0], dict) or entries[0].get("dict_id") not in slots \
+            or not entries[0].get("enabled", True):
         return False
     for chain_, names in LISTS[language].items():
         listed = config.get(chain_)

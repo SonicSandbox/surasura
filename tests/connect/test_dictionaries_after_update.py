@@ -215,6 +215,15 @@ def test_anki_miners_own_words_of_a_refusal_stay_in_the_log(updated, monkeypatch
     assert M.rebuild(None, {}) == (M.SETUP_FAILED, None) and "bad" in caplog.text
 
 
+def test_the_recommended_one_first_but_switched_off_is_a_no(updated, home):  # noqa: F811
+    """`setup` would switch it on again: the rule itself says no, whoever asks it, and so does the press."""
+    home.config(["jmdict-english", "daijirin"], off=("jmdict-english",), **_lists(home))
+    before = home.files()
+    assert own_dicts.to_rebuild("ja", 7) == [] and M.begin_rebuild({}) is False
+    assert updated["runs"] == [] and home.files() == before
+    assert own_dicts.rebuild_keeps("ja") is False
+
+
 def test_a_list_of_the_wrong_kind_in_its_settings_is_a_no(home):  # noqa: F811
     home.config(["jmdict-english"], **dict(_lists(home), pitch_chain=5))
     assert own_dicts.rebuild_keeps("ja") is False

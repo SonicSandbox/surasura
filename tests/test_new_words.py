@@ -204,24 +204,30 @@ def test_chinese_has_no_such_step():
     assert not new_words.is_open({}, "zh")
 
 
-def test_the_indexer_makes_the_step_and_the_known_words_are_read_again(files, monkeypatch):
+@pytest.mark.parametrize("known, check, word, steps", [
+    (("それ", "から", "食べる"), None, "それから", ["だから", "それから"]),
+    (("久しい", "振り"), "久しぶり", "久しぶり", [])])                 # a ✓ alone: marked, though the step names no word
+def test_the_indexer_makes_the_step_and_the_known_words_are_read_again(files, monkeypatch, known, check, word, steps):
     # why: it runs before the first Generate, so that list already leaves the marked words out
     from app import indexer, token_index
+    if check:
+        _checks(check)
     with open(anki_sync._known_path("ja"), "w", encoding="utf-8") as f:
-        json.dump({"words": [{"dictForm": w, "knownStatus": "KNOWN"} for w in ("それ", "から", "食べる")]}, f)
+        json.dump({"words": [{"dictForm": w, "knownStatus": "KNOWN"} for w in known]}, f)
     content = os.path.join(path_utils.get_data_path("ja"), "HighPriority")
     os.makedirs(content, exist_ok=True)
     with open(os.path.join(content, "猫の話.txt"), "w", encoding="utf-8") as f:
         f.write("それから猫が来た。\n")
     monkeypatch.setattr("sys.argv", ["indexer", "--language", "ja"])
     indexer.main()
-    assert "それから" in _known() and "これから" not in _known()      # (これ isn't known)
+    assert word in _known() and "これから" not in _known()      # (これ isn't known)
+    assert new_words.marked(settings_manager.load_settings(), "ja") == steps
     store = token_index.open_store("ja")
     try:
         cached = store.get_cached_known(token_index.known_signature(anki_sync._known_path("ja")), store.known_suffix())
     finally:
         store.close()
-    assert cached is not None and "それから" in cached[1]
+    assert cached is not None and word in cached[1]
 
 
 def _window(settings, marks, monkeypatch):
@@ -248,6 +254,13 @@ def test_the_window_is_told_after_the_step_and_again_only_until_the_note_was_sho
     tell()
     assert told == [("ja", ["だから", "一つ"])] and followed == ["ja"]
 
+    held.clear()                                            # a ✓ from the JLPT page alone: nothing to say, all to follow
+    monkeypatch.setattr(settings, "reload", lambda: held.update({new_words.KEY: {"ja": []}}) or held)
+    tell, told, followed = _window(settings, {"久しぶり": "known"}, monkeypatch)
+    tell()
+    assert told == [] and followed == ["ja"]
+
+    held[new_words.KEY] = {"ja": ["だから", "一つ"]}
     tell, told, followed = _window(settings, {"だから": "known"}, monkeypatch)       # the next start; 一つ cleared by hand
     tell()
     assert told == [("ja", ["だから"])] and followed == []
@@ -367,8 +380,9 @@ def test_a_checked_word_ignored_or_still_learning_stays_as_it_is(files):
 
 def test_a_run_stopped_midway_loses_no_check(files, monkeypatch):
     # why: only the step's own words are written down in settings.json: a ✓ read once and not marked would be gone
-    _checks("久しぶり")
-    tuples = {("久しい", "ヒサシイ"), ("振り", "ブリ"), *_pieces("それほど")}
+    # (誰か is known by its piece too: theirs all the same, never the step's to undo)
+    _checks("久しぶり", "誰か")
+    tuples = {("久しい", "ヒサシイ"), ("振り", "ブリ"), *_pieces("それほど", "誰か")}
     with monkeypatch.context() as m:                        # stopped after the words were written down, before the marks
         m.setattr(word_marks, "apply", lambda *_a, **_k: (_ for _ in ()).throw(KeyboardInterrupt()))
         with pytest.raises(KeyboardInterrupt):
@@ -377,8 +391,8 @@ def test_a_run_stopped_midway_loses_no_check(files, monkeypatch):
     with monkeypatch.context() as m:                        # ... then after the marks, before their record
         _keep_fails(m, 2)
         assert new_words.settle("ja", tuples, set()) is None
-    assert {"久しぶり", "それほど"} <= _known()
-    assert new_words.settle("ja", tuples, {"久しぶり", "それほど"}) == ["それほど"]
+    assert {"久しぶり", "誰か", "それほど"} <= _known()
+    assert new_words.settle("ja", tuples, {"久しぶり", "誰か", "それほど"}) == ["それほど"]
 
 
 def test_checks_that_cant_be_read_leave_the_step_open(files):

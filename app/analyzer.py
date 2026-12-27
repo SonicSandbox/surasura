@@ -4569,6 +4569,47 @@ def has_target_language(text, language='ja'):
     read, at = tagger_text(text)
     return at is not None and bool(pattern.search(read))
 
+# --- Chinese lines in a Japanese file ------------------------------------------------------------------------------ #
+# A fansub often shows its Chinese half beside the Japanese one, and its lines were counted as Japanese (自己, 广告, 观众).
+# Such a line is skipped, its words and its example sentences with it: no kana, and a character only Chinese uses — one of
+# GB 2312's that no Japanese character set holds (说, 这, 们; the sets are Python's own codecs). One such character is no
+# proof by itself: Japanese typed with a Chinese font or keyboard holds it too (緊急調查 for 緊急調査), so only a file that
+# clearly holds Chinese has lines skipped: _CHINESE_ROWS different kana-less lines with _CHINESE_CHARS different ones each.
+# A kanji-only Japanese line (東京都知事, 緊急事態発生) holds none and always stays. Never in a Chinese library.
+_CHINESE_ROWS, _CHINESE_CHARS = 3, 3
+_CHINESE_ONLY = []          # the pattern of the characters, made on the first Japanese file read
+
+
+def _chinese_only():
+    if not _CHINESE_ONLY:
+        def held(codec, lead=b""):
+            table = b"".join(lead + bytes((row, cell)) + b"\n" for row in range(0xA1, 0xFF) for cell in range(0xA1, 0xFF))
+            return set(table.decode(codec, "ignore"))
+        japanese = held("euc_jis_2004") | held("euc_jis_2004", b"\x8f") | held("euc_jp") | held("euc_jp", b"\x8f")
+        _CHINESE_ONLY.append(re.compile("[" + "".join(sorted(ch for ch in held("gb2312") - japanese
+                                                             if _ZH_TARGET_RE.match(ch))) + "]"))
+    return _CHINESE_ONLY[0]
+
+
+def _chinese_row(row):
+    """The characters only Chinese uses in `row`, a line without kana — else none."""
+    return set(_chinese_only().findall(row)) if not _KANA_LETTER_RE.search(row) else ()
+
+
+def counted_rows(content, language='ja'):
+    """The test of a file's lines, given its whole `content`: does a line hold the language's script — and, in a Japanese
+    file that clearly holds Chinese lines, isn't one of them (§ above)? For every reader of a file's lines."""
+    if language == 'ja' and _chinese_only().search(content):
+        rows = set()
+        for line in content.splitlines():
+            for row in _ASS_BREAK_RE.split(line.split(",", 9)[-1] if line.startswith("Dialogue:") else line):
+                if len(_chinese_row(row)) >= _CHINESE_CHARS:
+                    rows.add(row.strip())
+        if len(rows) >= _CHINESE_ROWS:
+            return lambda line: has_target_language(line, language) and not _chinese_row(line)
+    return lambda line: has_target_language(line, language)
+
+
 # Terminators a subtitle line may already end with. Includes the HALFWIDTH ｡ / ！ / ？, which anime
 # subs use throughout — treating those as "unterminated" appended a second, redundant '。' and left
 # the ugly '｡。' pairs that showed up in example sentences.
@@ -4890,13 +4931,15 @@ def ass_dialogue_text(text, language='ja'):
     return _join_lines(ass_dialogue_lines(text, language)[0], language)
 
 
-def ass_dialogue_lines(text, language='ja'):
+def ass_dialogue_lines(text, language='ja', counted=None):
     """(lines, speakers): one ASS / SSA Dialogue event's lines as speech — ass_dialogue_text's before they are joined
-    (none for a sung event) — and those lines again when they are two speakers' (speaker_lines), else None."""
+    (none for a sung event) — and those lines again when they are two speakers' (speaker_lines), else None. `counted`:
+    the file's own test of a line (`counted_rows`)."""
+    counted = counted or (lambda line: has_target_language(line, language))
     if _ASS_KARAOKE_RE.search(text):
         return [], None
     lines = _ASS_BREAK_RE.split(_ass_event_text(text))
-    kept = [clean_subtitle_text(line, language) for line in lines if has_target_language(line, language)]
+    kept = [clean_subtitle_text(line, language) for line in lines if counted(line)]
     kept = [line for line in kept if line]
     return kept, (kept if len(kept) >= 2 and speaker_lines(lines) else None)
 
@@ -4942,6 +4985,7 @@ def parse_ass(file_path, language='ja', facts=None):
     # one event — the same lines Connect's pick and Anki Miner read. Arrows stay: close_cue reads them as "runs on"
     from app import caption_clean
     content = caption_clean.clean(content, arrows=False)
+    counted = counted_rows(content, language)
 
     lines = content.splitlines()
     events_section = False
@@ -4978,7 +5022,7 @@ def parse_ass(file_path, language='ja', facts=None):
                 # Split by comma but only up to text_index
                 comma_parts = line.split(',', text_index)
                 if len(comma_parts) > text_index:
-                    kept, speakers = ass_dialogue_lines(comma_parts[text_index], language)
+                    kept, speakers = ass_dialogue_lines(comma_parts[text_index], language, counted)
                     cleaned = _join_lines(kept, language)
                     if cleaned:
                         colour = _ass_colour(comma_parts[text_index], colours.get(comma_parts[style_index].strip(), ''),
@@ -5422,13 +5466,13 @@ def extract_text(file_path, language='ja', facts=None):
             subs = pysrt.from_string(raw)
             # its length from the cues pysrt just read (`last_moment`; the back-fill's regex reads the same times)
             srt_seconds = last_moment((sub.start.ordinal, sub.end.ordinal) for sub in subs)
-            said = []
+            said, counted = [], counted_rows(raw, language)
             for sub in subs:
                 # Filter out lines without Target characters
                 lines = sub.text.splitlines()
                 filtered_lines = []
                 for l in lines:
-                    if not has_target_language(l, language):
+                    if not counted(l):
                         continue
 
                     cleaned = clean_subtitle_text(l, language)
@@ -5458,7 +5502,11 @@ def extract_text(file_path, language='ja', facts=None):
             facts["captions"] = kind
             facts["spoken"], facts["seconds"] = _transcript_length(file_path, text)
         # a transcript's stretches with no punctuation cut into their sentences (transcript_sentences)
-        text = transcript_sentences(strip_text_conventions(text, language, ext), kind, language)
+        text = strip_text_conventions(text, language, ext)
+        if language == 'ja' and _chinese_only().search(text):       # (§ Chinese lines in a Japanese file)
+            counted = counted_rows(text, language)
+            text = "\n".join(line if not _chinese_row(line) or counted(line) else "" for line in text.split("\n"))
+        text = transcript_sentences(text, kind, language)
     elif facts is not None:
         facts["spoken"] = True
         if ext == '.srt':

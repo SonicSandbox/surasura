@@ -98,6 +98,20 @@ def test_the_named_word_keeps_its_old_name_beside_the_new_one(tmp_path):
     (word,) = got["words"]
     assert (word["word"], word["reading"]) == ("信ずる", "シンズル")          # the key never moves
     assert (word["sent"], word["front_reading"]) == (["信じる", "信ずる"], "しんじる")
+    assert word["orth"] == "信じる"             # the record's spelling: what tells the card is still this word
+
+
+@pytest.mark.parametrize("key, orth, kana", [(("明日", "アス"), "明日", "アシタ"), (("信ずる", "シンズル"), "信じる", "シンジル"),
+                                             (("信ずる", "シンズル"), "信ずる", "")])
+def test_a_replan_reads_a_word_as_the_generate_does(key, orth, kana):
+    from types import SimpleNamespace
+    from app import plan_engine
+    engine = plan_engine.Engine.__new__(plan_engine.Engine)
+    engine._display, engine.plan = {}, SimpleNamespace(keys=[key + ("",)])      # (a plan's key holds more than two fields)
+    engine._ja = True
+    assert engine._kana(0, orth) == kana
+    engine._ja = False                          # another language's readings are never touched
+    assert engine._kana(0, orth) == ""
 
 
 # --- places that hold a word with no line beside it: a mark, a search, Piyo's words (`library_orth`) ---------------- #
@@ -152,6 +166,7 @@ def test_an_ignored_word_is_shown_so_too_and_its_line_stays(library):
 
 @pytest.mark.parametrize("query, shown, reading", [
     ("信じる", "信じる", "しんじる"), ("しんじる", "信じる", "しんじる"), ("信ずる", "信じる", "しんじる"), ("しんずる", "信じる", "しんじる"),
+    ("しんず", "信じる", "しんじる"), ("わたく", "私", "わたし"),       # half typed: no word yet, its old kana still leads to it
     ("わたし", "私", "わたし"), ("わたくし", "私", "わたし"), ("あした", "明日", "あした"), ("あす", "明日", "あした")])
 def test_the_search_finds_a_known_word_by_both_its_forms(library, query, shown, reading):
     library([("信ずる", MARK), ("私", "Anki"), ("明日", "Anki")])

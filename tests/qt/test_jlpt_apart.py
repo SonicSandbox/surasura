@@ -87,7 +87,7 @@ def test_undo_before_any_read_puts_the_cell_and_the_bar_back(main, section, monk
     toasts = []
     monkeypatch.setattr(main.toasts, "show", lambda message, undo=None, **_k: toasts.append((message, undo)))
     section.toggle_fold()
-    cell = _press(section, "一つ")
+    cell = _press(section, "五日")
     was = _level(section)
     section.apart.panel.know.click()
     assert wait_until(lambda: toasts, 10)
@@ -103,7 +103,7 @@ def test_undo_from_another_level_gives_the_word_back_to_its_own(main, section, m
     monkeypatch.setattr(main.toasts, "show", lambda message, undo=None, **_k: toasts.append((message, undo)))
     section.toggle_fold()
     was = list(section.levels)
-    _press(section, "一つ")
+    _press(section, "五日")
     section.apart.panel.know.click()
     assert wait_until(lambda: toasts, 10)
     section.set_level("N4")
@@ -114,7 +114,7 @@ def test_undo_from_another_level_gives_the_word_back_to_its_own(main, section, m
 def test_a_read_begun_before_the_check_does_not_take_it_back(main, section, monkeypatch):
     # Why: a slow read lands between the press and its write: it doesn't hold the ✓, and the word stood unknown again
     section.toggle_fold()
-    cell = _press(section, "一つ")
+    cell = _press(section, "五日")
     real, stale = grammar_marks.apply, section.detail
 
     def apply(*args):
@@ -130,7 +130,7 @@ def test_a_read_begun_before_the_check_does_not_take_it_back(main, section, monk
 def test_a_failed_write_says_not_known(main, section, monkeypatch):
     section.toggle_fold()
     monkeypatch.setattr(grammar_marks, "_write", lambda _l, _d, result, _k: setattr(result, "error", "full") or False)
-    _press(section, "それから")
+    _press(section, "もう一度")
     was = _level(section)
     section.apart.panel.know.click()
     assert wait_until(lambda: not section.apart.panel.known, 10) and _level(section) == was

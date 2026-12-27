@@ -86,3 +86,16 @@ def test_the_way_back_survives_a_new_generate_and_a_word_gone_from_it(p):  # noq
     p.open()
     now = p.js(back)
     assert now["chip"] and not now["after"] and now["ep"] == left["ep"] and now["end"] is False and now["word"], now
+
+
+def test_the_old_reading_stands_beside_the_new_one_only_where_it_is_another_reading(p):  # noqa: F811
+    # しんじる · しんずる is one verb said twice, in the way; あした · あす are two readings of 明日, and a dictionary has the second
+    if p.lang != "ja":
+        return
+    got = p.js("""const i = [...Array(J.page.count()).keys()].find((i) => J.page.ep(i).new && !J.page.ep(i).watched), r = [];
+      await J.loadEp(i); J.go(i, 0); const w = J.wordNow(J.curWordId());
+      for (const x of [["信ずる", "信じる", "シンズル", "シンジル"], ["明日", "", "アス", "アシタ"]]) {
+        w.splice(0, 4, ...x); J.drawWord(); await __w(30); const k = $("#stage .kana");
+        r.push([[...k.querySelectorAll(".mo")].map((m) => m.textContent).join(""), (k.querySelector(".alt") || {}).textContent || ""]); }
+      return r;""")
+    assert got == [["しんじる", ""], ["あした", "· あす"]], got

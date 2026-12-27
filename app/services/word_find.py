@@ -45,6 +45,7 @@ def known_words(language):
     import os
     from app import practice, sentence_corpus, settings_manager, token_index
     from app.path_utils import get_user_files_path
+    from app.services import word_lists
     from app.zh_script import effective
     settings = settings_manager.load_settings()
     script = effective(language, settings.get("zh_script", "asis"))
@@ -62,12 +63,14 @@ def known_words(language):
             terms = store.known_terms(script, suffix)
         finally:
             store.close()
-        words = _words(language, tuples, lemmas, terms)
+        marked = word_lists.marked_spellings(language) if language == "ja" else {}
+        words = _words(language, tuples, lemmas, terms, marked)
         _KNOWN[0] = (language, stamp, words)
         return words
 
 
-def _words(language, tuples, lemmas, terms):
+def _words(language, tuples, lemmas, terms, marked):
+    from app import plan_rules
     spelled = {}                                            # key -> the terms that are that one word
     for term, (keys, _lemmas) in terms.items():
         keys = {tuple(k) for k in keys}
@@ -82,8 +85,10 @@ def _words(language, tuples, lemmas, terms):
             continue
         own = sorted(spelled.get(key, ()), key=lambda t: (len(t), t))
         shown = lemma if not own or lemma in own else own[0]      # vet: ok — one word's own few spellings
-        names = dict.fromkeys(n for n in (_fold(x, language) for x in (shown, lemma, reading, *own)) if n)
-        out.append(Word(shown, _hira(reading, language), key, tuple(names)))
+        shown = marked.get(shown, shown)
+        said = plan_rules.word_reading(lemma, reading, shown)                   # 信じる しんじる, 私 わたし; found by both
+        names = dict.fromkeys(n for n in (_fold(x, language) for x in (shown, lemma, said, reading, *own)) if n)
+        out.append(Word(shown, _hira(said, language), key, tuple(names)))
     return out
 
 

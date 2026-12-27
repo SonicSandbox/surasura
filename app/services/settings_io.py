@@ -43,7 +43,9 @@ NAME = "Surasura settings {date}.json"
 UNDO_NAME = "Surasura settings before import {stamp}.json"     # beside the dated copy: Import takes it (the way back)
 FOLDERS = "connect_video_folders"
 MINER_PATH = "connect_anki_miner_path"
-PER_PC = ("connect_clip_cuts",)   # Michi-LP: this PC's own (a desktop's 6 is a laptop's load): never imported, kept
+# This PC's own, never imported, kept: *Clips cut at once* (Michi-LP: a desktop's 6 is a laptop's load), and the words
+# marked known once (`services.new_words`: they stand in this PC's known words, so its record stays with them)
+PER_PC = ("connect_clip_cuts", "whole_words_known")
 PROGRAMS = {"open_video": "open_video_program", "open_book": "open_book_program"}   # *Videos / Books open in*
 PAUSED = "paused"                # Mado-PZ: this PC's paused circles — never exported; an import keeps this PC's
 # A key named like a secret never leaves or comes in (none is in settings.json: Speech's key is in its keystore)

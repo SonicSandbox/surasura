@@ -120,7 +120,7 @@ jobs:
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
         shell: bash
-        run: python -m pytest modules/junban/tests -v -ra -p no:cacheprovider
+        run: python -m pytest modules/junban/tests -v -ra -p no:cacheprovider -o faulthandler_timeout=600 -o faulthandler_exit_on_timeout=true
       - name: Ukai
         if: ${{ !cancelled() }}
         env:
@@ -128,7 +128,7 @@ jobs:
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
         shell: bash
-        run: python -m pytest modules/ukai/tests -v -ra -p no:cacheprovider
+        run: python -m pytest modules/ukai/tests -v -ra -p no:cacheprovider -o faulthandler_timeout=600 -o faulthandler_exit_on_timeout=true
       - name: YouTube transcripts
         if: ${{ !cancelled() }}      # runs after a red Junban too: both results show
         env:
@@ -136,7 +136,7 @@ jobs:
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
         shell: bash
-        run: python -m pytest modules/youtube_downloader/tests -v -ra -p no:cacheprovider
+        run: python -m pytest modules/youtube_downloader/tests -v -ra -p no:cacheprovider -o faulthandler_timeout=600 -o faulthandler_exit_on_timeout=true
 
   tests:
     # The one result: passed only if every shard and the module suites passed (a docs-only pull request skips them).

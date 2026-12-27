@@ -188,7 +188,11 @@ from app import lock_times
 #    rebuild once.
 # v46 a word is read as the dictionary reads it where the dictionary speaks against the tagger's reading (analyzer
 #    § The dictionary's reading, ENGINE_REVISION 76): a v45 row holds 鍛冶 as タンヤ — users rebuild once.
-SCHEMA_VERSION = 46
+# v47 どうして, ようこそ, すみません, 二度と are one word each, 俺達 counts 俺, Chinese lines in a Japanese file are skipped
+#    (ENGINE_REVISION 77): a v46 row holds どう + する + て, 俺 as a piece, and the Chinese lines — users rebuild once.
+# v48 だから, 一つ, いつか, 久しぶり … are one word each, 留まる is とどまる (ENGINE_REVISION 78): a v47 row holds だ + から —
+#    users rebuild once.
+SCHEMA_VERSION = 48
 
 # The form of each file's remembered share of the name tables' adjustments (meta names_adjust_files,
 # Store._names_adjust): a change here, or to how a share is computed, makes every file's share computed again.
@@ -3422,6 +3426,16 @@ class Store:
                     bound.pop(key, None)
         return bound
 
+    def forms(self, lemmas):
+        """{lemma: {each form the library writes it in}} for each of `lemmas` it holds: a few lookups by the vocabulary's
+        own index, as `said`'s."""
+        out = {}
+        for lemma in lemmas:
+            found = {surface for (surface,) in self.conn.execute("SELECT surface FROM types WHERE lemma = ?", (lemma,))}
+            if found:
+                out[lemma] = found
+        return out
+
     def keys_spelled(self, spellings):
         """{(lemma, reading)} of every word the library meets in one of `spellings` (a token's orth): one statement over
         the vocabulary (`types`), however many spellings. *Your word list* (WL-2) finds the words a list may reach by
@@ -4250,8 +4264,8 @@ _IGNORED_ENTRIES = {}   # KnownWord.json's path -> (its signature, its IGNORED d
 _KNOWN_APPROX = {}      # KnownWord.json's path -> ((its signature, the script), `preview_known_approx`'s answer)
 # How the analyzer reads a known term beyond the tokenizer and the settings (`known_suffix`): 1 = a sentence's speaker
 # label is no word of it (analyzer ENGINE_REVISION 74); 2 = a known katakana abbreviation makes none of its pieces known
-# (75); 3 = the dictionary's reading (76). Raised when that reading changes: every known cache reads again.
-KNOWN_READING = 3
+# (75); 3 = the dictionary's reading (76); 4 and 5 = words the tagger cuts are whole (77, 78). Raised when that reading changes: every known cache reads again.
+KNOWN_READING = 5
 _KNOWN_READ = [None]    # ((the known cache's two values as stored), their tuples, their lemmas): Store.get_cached_known
 
 

@@ -422,6 +422,16 @@ def _index(language, fills=True):
                        if language == "zh" else analyzer.JapaneseTokenizer())
                 # Through the store's per-term cache (G8): after a sync only the words it added are tokenized.
                 analyzer.read_known_words(store, known_file, sig, tok, missed=suffix)
+            # Words made whole (だから) that were known by their pieces start known, once; then the file is read again.
+            from app.services import new_words
+            if new_words.is_open(settings, language):
+                try:
+                    from app.sentence_corpus import known_sets
+                    analyzer.SANITIZE_JA = True
+                    if new_words.settle(language, *known_sets(language, store, settings)) is not None:
+                        known_sets(language, store, settings)
+                except Exception as e:
+                    print(f"Indexer: words known by their pieces not marked now ({e}); next time.")
             # PICK-SLOW: which words each file may hold, for a store from before `sieves` — last, the learner's words
             # are ready by now; it ends for a waiting Generate, and the next run goes on from its last batch.
             try:

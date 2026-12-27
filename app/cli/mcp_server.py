@@ -643,7 +643,8 @@ def _library_lines(state, language, found, limit, files=None, surfaces=False):
     out = []
     for row, key, _phrase, _look, reading in rows:
         if language == "ja" and reading:           # もん モン beside 物's モノ, as the list shows a kana spelling
-            reading = plan_rules.kana_as_written(row["word"]) or reading
+            reading = plan_rules.kana_as_written(row["word"]) or (
+                plan_rules.word_reading(key[0], reading, row["word"]) if key else reading)    # 私 ワタシ, as the list
         lines = [dict({"line": text.strip(), "from": name}, **({"surface": surface} if surfaces else {}))
                  for text, name, surface in (best.get(key if key else row["word"]) or [])[:LINES_PER_WORD]]
         out.append({"word": key[0] if key else row["word"], "orth": row["word"],

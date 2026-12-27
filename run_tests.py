@@ -538,6 +538,13 @@ def _why_red(code, output, timeout):
     return f"{why}, {'after' if ended else 'in'} {named[-1][0]}"
 
 
+# A test that stands still ends its job by itself: pytest prints every thread's stack and stops, where a hang inside
+# Qt or Windows used to say nothing until the job's own limit (45 min; PIPE-HANG, tests/FLAKES.md). Far above the
+# slowest honest test on GitHub (67 s, 2026-12-24): never a speed limit. pr.yml's module suites pass the same two.
+STAND_STILL_S = 600
+STAND_STILL = ["-o", f"faulthandler_timeout={STAND_STILL_S}", "-o", "faulthandler_exit_on_timeout=true"]
+
+
 def run_shard(project_root, spec):
     """`--shard I/N`: run that shard's files, verbose like the default run. Returns pytest's exit code, as the default
     run does (5, nothing collected, fails); 2 for a bad I/N or a checkout with no core test files."""
@@ -552,7 +559,7 @@ def run_shard(project_root, spec):
     print(f"Core suite, shard {spec}: {len(files)} files", flush=True)
     if not files:                                          # more shards than files: nothing of the suite is lost
         return 0
-    result = _run([sys.executable, "-m", "pytest", *files, "-v", "-ra"],
+    result = _run([sys.executable, "-m", "pytest", *files, "-v", "-ra", *STAND_STILL],
                             cwd=project_root, env=os.environ.copy())
     died = death(result.returncode)
     if died:

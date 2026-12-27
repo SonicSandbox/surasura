@@ -1561,7 +1561,12 @@ class DragController(QObject):
 
     def _marks_seen(self, view):
         """A view from the reader: the marks whose write landed counted against it (a busy store's last view again,
-        or the first screen's cache, is no view of it)."""
+        or the first screen's cache, is no view of it). REPAIR-4: nor is a damaged library's last screen, but nothing
+        more is written until its Repair: a mark that landed as nothing goes, never a ✓ that isn't kept."""
+        if getattr(view, "reason", None) == "damaged" and getattr(view, "cached", False):
+            for i in [i for i, m in self.expect_marks.items() if m[2] == 1]:
+                del self.expect_marks[i]
+            return
         if getattr(view, "busy", False) or getattr(view, "cached", False) or not getattr(view, "rows", None):
             return
         landed = [i for i, m in self.expect_marks.items() if m[2] is not None]

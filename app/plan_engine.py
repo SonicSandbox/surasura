@@ -1122,6 +1122,7 @@ class Engine:
         self._ties = {tie[0]: tie for tie in plan.ties}
         # Each phrase row's dictionary spelling (format 4): its `Kana` is that of the spelling it shows
         # (`plan_rules.display_reading`, the Generate's rule). An older plan has none: `Kana` stays empty.
+        self._ja = plan.header.get("language") == "ja"
         self._display = {e[0]: e[2] for e in plan.header.get("phrase_entries") or () if len(e) > 2}
         self._sp = {}
         for f, line in enumerate(plan.per_file):
@@ -1927,7 +1928,7 @@ class Engine:
     def _label(self, k, spelled):
         """The spelling a row shows (`Orth`, ties worked out in this order); a word the list doesn't hold: its Word."""
         if self.plan.rows[k] is None:
-            return self.plan.keys[k][0]
+            return plan_rules.library_orth(self.plan.keys[k][0], ())
         return self._spelling(k, spelled)[0] or self.plan.keys[k][0]
 
     @staticmethod
@@ -1957,13 +1958,14 @@ class Engine:
         return spelled
 
     def _kana(self, k, orth):
-        """`Kana` for row k showing `orth`: a phrase row's spelling's own reading where it isn't the row's Reading
-        (`plan_rules.display_reading`, as the Generate writes it), else ""."""
+        """`Kana` for row k showing `orth`: a phrase row's spelling's own reading (`plan_rules.display_reading`) or a
+        word's (`word_reading`), as the Generate writes it, where it isn't the row's Reading, else ""."""
         display = self._display.get(k)
+        word, reading = self.plan.keys[k][0], self.plan.keys[k][1]
         if display is None:
-            return ""
-        reading = self.plan.keys[k][1]
-        kana = plan_rules.display_reading(orth, display, reading)
+            kana = plan_rules.word_reading(word, reading, orth) if self._ja else reading
+        else:
+            kana = plan_rules.display_reading(orth, display, reading)
         return "" if kana == reading else kana
 
     def _spelling(self, k, spelled):
@@ -1980,7 +1982,7 @@ class Engine:
         surfaces = {x: surface_counts[x] for x in s_order}
         surfaces.update((x, c) for x, c in surface_counts.items() if x not in surfaces)
         word = self.plan.keys[k][0]
-        orth = plan_rules.display_orth(word, orths)
+        orth = plan_rules.display_orth(word, orths, surfaces)
         return orth, plan_rules.display_forms(word, orths, surfaces), (tiers.get(orth, row[0]) if tiers else row[0])
 
 

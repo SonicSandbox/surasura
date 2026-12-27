@@ -1,7 +1,7 @@
-"""JLPT-APART: the JLPT words Surasura can't count (no key of the token store's: 毎年 まいねん, 一つ, それから) marked known one
+"""JLPT-APART: the JLPT words Surasura can't count (no key of the token store's: 毎年 まいねん, 五日 いつか) marked known one
 by one, and the learner's own lines found for them as they are written.
 
-What a wrong answer would cost a learner: a ✓ on 年 (とし) that makes 年 (ねん) known, or one on 一つ that makes つ known; a
+What a wrong answer would cost a learner: a ✓ on 年 (とし) that makes 年 (ねん) known, or one on 五日 that makes 日 known; a
 level that drops because a word was marked; a mark lost when a later table finds the word a key; 今年's line shown for 年.
 """
 import json
@@ -100,14 +100,14 @@ def test_the_marks_are_a_file_of_their_own_and_the_other_files_stay_as_they_were
     with open(known, "rb") as f:
         raw = f.read()
     G.apply("ja", ["koto-ni-suru"])
-    toshi, hitotsu = (jlpt.mark_id(_word(*w)) for w in (("年", "とし"), ("一つ", "ひとつ")))
+    toshi, itsuka = (jlpt.mark_id(_word(*w)) for w in (("年", "とし"), ("五日", "いつか")))
     first = G.apply("ja", [toshi], True, G.WORDS)
-    second = G.apply("ja", [hitotsu], True, G.WORDS)
-    assert G.known("ja", G.WORDS) == {"年|とし", "一つ|ひとつ"} and G.known("ja") == {"koto-ni-suru"}
+    second = G.apply("ja", [itsuka], True, G.WORDS)
+    assert G.known("ja", G.WORDS) == {"年|とし", "五日|いつか"} and G.known("ja") == {"koto-ni-suru"}
     assert os.path.basename(G.path("ja", G.WORDS)) == "KnownJlptWords.json"
     assert second.backups and os.path.exists(second.backups[0]), "a dated copy before the file changes"
     assert [d[0] for d in G.undo("ja", first.undo_id, G.WORDS).done] == [toshi]
-    assert G.known("ja", G.WORDS) == {hitotsu} and G.known("ja") == {"koto-ni-suru"}, "that press alone"
+    assert G.known("ja", G.WORDS) == {itsuka} and G.known("ja") == {"koto-ni-suru"}, "that press alone"
     with open(known, "rb") as f:
         assert f.read() == raw
 
@@ -138,20 +138,20 @@ def test_a_word_is_found_where_the_sentence_writes_it_and_never_inside_another(t
 
 
 def test_the_panels_lines_for_a_word_with_no_key_are_the_learners_own(monkeypatch):
-    # Why: "None of your lines holds it" beside an episode that says 一つ would be a lie
+    # Why: "None of your lines holds it" beside an episode that says 五日 would be a lie
     monkeypatch.setattr(analyzer, "SANITIZE_JA", True)
     data = os.path.join(path_utils.get_data_path("ja"), "HighPriority")
     os.makedirs(data, exist_ok=True)
     episode = os.path.join(data, "夜市の味 01.txt")
     with open(episode, "w", encoding="utf-8") as f:
-        f.write("すみません、りんごを一つください。\r\n今年の夏は本当に暑いですね。\r\nそれから、二人で駅まで走ったんだ。\r\n")
+        f.write("五日にまた来てください。\r\n今年の夏は本当に暑いですね。\r\nお願い、もう一度言って。\r\n")
     token_index.reconcile_language("ja", [episode]).close()
 
     def lines(text, reading):
         word = _word(text, reading)
         return [line.text for line in jlpt_words.lines("ja", jlpt.apart_key(word), word.word)]
-    assert [t for t in lines("一つ", "ひとつ") if "一つ" in t] and len(lines("一つ", "ひとつ")) == 1
-    assert len(lines("それから", "それから")) == 1
+    assert [t for t in lines("五日", "いつか") if "五日" in t] and len(lines("五日", "いつか")) == 1
+    assert len(lines("もう一度", "もういちど")) == 1
     assert lines("年", "とし") == [], "今年 is no 年"
     look = jlpt_words.look("ja", jlpt.apart_key(_word("年", "とし")), "年", True, {"journey_meanings": "en"})
     assert look.meaning and look.lines == []

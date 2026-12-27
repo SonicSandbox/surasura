@@ -697,6 +697,10 @@ def _claim_anki_tries():
 # thirty, a parentless test timer deleted by a worker's collection). Qt's own message handler is the harness's: a
 # cross-thread warning fails the test during which it came, naming it and the thread, at once and every time. Every
 # message is still printed as Qt prints it. (The parentless objects themselves: tests/flake_lints.py.)
+# Its price: a Python handler needs the interpreter's lock on whichever thread warns, a thread of Windows' pool inside
+# Qt too, one of Qt's own locks held. So a test never drops a local socket (QLocalSocket) whose write can still fail:
+# the drop holds the interpreter's lock as it waits for Qt's, and neither moves again (PIPE-HANG, tests/FLAKES.md).
+# The app has no Python handler, and must have none: tests/qt/test_single_instance.py.
 _QT_CROSS_THREAD = re.compile(r"another thread|different thread|outside the GUI thread|not the object's thread|"
                               r"event dispatcher has already been destroyed|threads started with QThread")
 _QT_WARNINGS = []         # [message, the test running then, thread, claimed]

@@ -1447,7 +1447,8 @@ function readingHtml(w) {
     const line = showPitch && tones ? `<span class="tones">${[...tones].map((t) => `<b style="background:var(--t${t})"></b>`).join("")} tones ${[...tones].join(" ")} <button class="q" data-help="tones" aria-label="What the tones mean">?</button></span>` : "";
     return `<span class="kana jp">${sy}</span>${line}`;
   }
-  const base = kana(k || r), alt = k && r && kana(k) !== kana(r) ? `<span class="alt">· ${esc(kana(r))}</span>` : "";
+  const jiru = /ジル$/.test(k) && /ズル$/.test(r);       // (しんじる: its old しんずる is no second reading)
+  const base = kana(k || r), alt = k && r && !jiru && kana(k) !== kana(r) ? `<span class="alt">· ${esc(kana(r))}</span>` : "";
   let graph = "";
   if (showPitch) graph = w[8] == null ? "" : pitchSvg(w[8], k || r);
   const none = showPitch && w[8] == null ? `<span class="nop">No pitch data for this word</span>` : "";

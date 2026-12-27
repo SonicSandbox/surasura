@@ -10,7 +10,10 @@ Runs on a real `library_store` (a small migrated library; Japanese and Chinese s
 and a plan of real words (`test_window_numbers_gc`'s). The numbers' load is held at a gate the test opens, so the order
 is the test's, never a timing.
 """
+import sys
 import threading
+import time
+import traceback
 
 import pytest
 
@@ -41,6 +44,30 @@ def _with_numbers(reader):
     return reader.view() is not None and (reader._numbers_version or 0) >= 1
 
 
+def _first_view(reader, seconds, why=""):
+    """The reader's first view within `seconds`, else a red that says where the time went (seen once, never explained:
+    tests/FLAKES.md): the step the reader's thread stood in, the longest this test itself went without a turn (about
+    all of it: the whole process stood still, not the reader), and whether the view came after all."""
+    began = last = time.perf_counter()
+    longest = 0.0
+
+    def shown():
+        nonlocal last, longest
+        now = time.perf_counter()
+        last, longest = now, max(longest, now - last)
+        return reader.view() is not None
+    if _wait(shown, seconds):
+        return
+    stood = longest
+    thread = reader._thread
+    frame = sys._current_frames().get(thread.ident) if thread is not None else None
+    step = "".join(traceback.format_stack(frame)) if frame is not None else "  (its thread isn't running)\n"
+    came = _wait(shown, 10)
+    pytest.fail(f"{why or 'no first view'}: none within {seconds} s; "
+                f"{f'it came at {time.perf_counter() - began:.1f} s' if came else 'nor in 10 s more'}. "
+                f"This test's longest time without a turn: {stood:.2f} s. The reader stood in:\n{step}", pytrace=False)
+
+
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_the_first_list_waits_for_the_numbers_first_answer_and_is_built_once_with_them(language, window_library,
                                                                                        gate):
@@ -64,7 +91,7 @@ def test_a_learners_command_ends_the_wait_at_once(language, ask, window_library,
     assert not _wait(lambda: reader.builds > 0, 0.3)
     {"urgent": reader.urgent, "expect": lambda: reader.expect({}),
      "republish": reader.republish}[ask]()                  # (a drop, a Move to Finished, the settle's ask)
-    assert _wait(lambda: reader.view() is not None, 3), "the learner's command is never held back for the numbers"
+    _first_view(reader, 3, "the learner's command is never held back for the numbers")
     assert numbers.wait_first(0) is False, "(the numbers still on their way)"
 
 
@@ -75,7 +102,7 @@ def test_past_its_limit_the_list_is_built_without_them_and_again_once_they_land(
     numbers, reader = window_library()
     numbers.load()
     reader.start()
-    assert _wait(lambda: reader.view() is not None, 5), "a slow load never keeps the list away past the limit"
+    _first_view(reader, 5, "a slow load never keeps the list away past the limit")
     assert not _with_numbers(reader)
     gate.set()
     assert _wait(lambda: _with_numbers(reader), 30), numbers.why()
@@ -89,7 +116,7 @@ def test_a_load_that_raises_before_its_answer_still_ends_the_wait(language, wind
     reader.start()
     gate.set()
     assert _wait(lambda: numbers.wait_first(0), 5)
-    assert _wait(lambda: reader.view() is not None, 2), "built at once, not at the wait's 5 s limit"
+    _first_view(reader, 2, "built at once, not at the wait's 5 s limit")
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
@@ -115,4 +142,31 @@ def test_with_no_load_asked_nothing_waits(language, window_library, gate):
     numbers, reader = window_library()                      # (a provider nobody asked: a test's, the command line's)
     assert numbers.wait_first(0) is True
     reader.start()
-    assert _wait(lambda: reader.view() is not None, 3)
+    _first_view(reader, 3)
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_late_first_view_says_the_step_the_reader_stood_in(language, window_library, gate, monkeypatch):
+    """The read of the library held at a gate: the red names that read, and that the view came once it was let go."""
+    from app import library_store
+    reading, go = threading.Event(), threading.Event()
+    real = library_store.Store.read_feed
+
+    def held(self, *args):
+        reading.set()
+        assert go.wait(30), "the test never let the read go"
+        return real(self, *args)
+    monkeypatch.setattr(library_store.Store, "read_feed", held)
+    real_stack = traceback.format_stack
+    monkeypatch.setattr(traceback, "format_stack", lambda frame: (real_stack(frame), go.set())[0])  # (read, then let go)
+    _numbers, reader = window_library()
+    reader.start()
+    try:
+        assert reading.wait(30)
+        with pytest.raises(pytest.fail.Exception) as red:
+            _first_view(reader, 0.1, "the list")
+    finally:
+        go.set()
+    said = str(red.value)
+    assert "in held" in said and "in _look" in said, said
+    assert "it came at" in said and "longest time without a turn" in said, said

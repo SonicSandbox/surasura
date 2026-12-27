@@ -501,9 +501,10 @@ def run(loaded, languages, steps=None, ledger=None, sleep=None, cancel=None, loo
             if not work or not outside:
                 # nothing to look at again — unless a kick came during this pass (a video linked while Connect mined
                 # another episode: Michi-VF review B1) and let a parked job go: then one more pass, never an exit
-                # that leaves it parked for a start no one makes (a link puts nothing in the inbox)
+                # that leaves it parked for a start no one makes (a link puts nothing in the inbox). PRESS-WAIT: or left
+                # its ask in the inbox after the pass last read it — never read only by the next Connect, after the sync
                 if not (_woken(steps, ledger, parked) and any(_open_jobs(ledger, lang, parked) or _swap_due(ledger, lang)
-                                                              for lang in languages)):
+                                                              or _unread(steps, lang) for lang in languages)):
                     break
                 continue
             if not _window_open(steps):
@@ -528,7 +529,8 @@ def run(loaded, languages, steps=None, ledger=None, sleep=None, cancel=None, loo
             ledger.close()
         getattr(steps, "end_listening", lambda: None)()     # Michi-T1: a release heard beside the mining ends
         try:
-            steps.settle()                  # a pending sync is sent before Connect exits (P2.3)
+            if steps.settle():              # a pending sync is sent before Connect exits (P2.3)
+                summary.pop("stopped", None)    # PRESS-WAIT: what stopped it is over, and a kick waits: the next starts
         except Exception:
             log.exception("Connect's pending sync wasn't sent")
         _sweep_online(steps)                # Michi-YT: no downloaded video outlives the run
@@ -899,6 +901,19 @@ def _kicked(steps):
         return kicked()
     except Exception:
         log.warning("Connect couldn't look at its wake mark; the pause goes on", exc_info=True)
+        return False
+
+
+def _unread(steps, lang):
+    """PRESS-WAIT: does the inbox hold something the run hasn't read (`Steps.unread`)? A stand-in without the look, or
+    a look that fails (logged), says no: the next Connect reads it (`connect_verbs._loop`)."""
+    unread = getattr(steps, "unread", None)
+    if unread is None:
+        return False
+    try:
+        return bool(unread(lang))
+    except Exception:
+        log.warning("Connect couldn't look whether its inbox holds more; the next one reads it", exc_info=True)
         return False
 
 
@@ -4296,13 +4311,20 @@ class Steps:
         return circle in held[1]
 
     def settle(self):
-        if _circle_paused(self, "anki"):    # Kantan-G: Anki's circle paused — the pending sync stays pending (S2:
-            log.info("Connect: Anki's circle is paused: its pending AnkiWeb sync waits")    # Anki's close carries it)
-            return
-        from app.cli.verbs import _session
-        session = _session(self.loaded)
-        if session is not None:
-            session.settle(self.url, self.loaded)
+        """The run's last step: its pending AnkiWeb sync, waited for. PRESS-WAIT: a kick since the run's last look at
+        its wake mark ends the wait at once, with nothing stopping Connect now (`_stop`): the next Connect, started by
+        that mark (`connect_verbs._loop`), mines what was pressed on the settings as they are then, and its own
+        `settle` sends the one sync (pending in the sync rule's state). -> was it kicked so, by the end?"""
+        from app.connect import kick
+        with kick.Ear(self._woken, lambda: _stop(self) is None) as ear:
+            if _circle_paused(self, "anki"):    # Kantan-G: Anki's circle paused — the pending sync stays pending (S2:
+                log.info("Connect: Anki's circle is paused: its pending AnkiWeb sync waits")    # Anki's close carries it)
+                return ear.is_set()
+            from app.cli.verbs import _session
+            session = _session(self.loaded)
+            if session is not None and not ear.is_set():
+                session.settle(self.url, self.loaded, cancel=ear, sleep=ear.wait)
+            return ear.is_set()
 
     # --- the library --------------------------------------------------------------------------------------- #
     def _store(self, lang):
@@ -4322,6 +4344,11 @@ class Steps:
         with store:
             connect_verbs._store_write(lambda: inbox.consume(store, lang, ledger), WAIT_S)
             connect_verbs._level(store, lang, self.loaded)
+
+    def unread(self, lang):
+        """PRESS-WAIT: does the store hold an event or an ask Connect hasn't read (`connect_verbs._pending`)?"""
+        from app.cli import connect_verbs
+        return connect_verbs._pending(lang)
 
     def made_words(self, lang, job):
         """SWAP-KEEP dup-b: the words the job's pick counts as made, read now (`library.made_words_for`, one store read)."""

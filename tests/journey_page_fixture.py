@@ -169,6 +169,7 @@ def build(lang="ja", n_eps=40, seed=7, words_per_ep=None, sentences=3, meanings=
     rng = random.Random(seed)
     meanings_set = meanings                           # the Meanings setting (the name is the glosses' below)
     vocab = _ja_vocab() if lang == "ja" else _zh_vocab()
+    step = next(n for n in (7, 11, 13) if len(vocab) % n)    # no word twice in an episode, however long the list is
     shows_src = list(_SHOWS[lang])
     files = {}                                        # a show's title in its file names, where it differs from its own
     if long_names:
@@ -239,7 +240,7 @@ def build(lang="ja", n_eps=40, seed=7, words_per_ep=None, sentences=3, meanings=
         cur["eps"] += 1
         for k in range(e[7]):
             wid = e[8] + k
-            word, orth, reading, kana, forms, lines = vocab[(wid * 7 + idx) % len(vocab)]
+            word, orth, reading, kana, forms, lines = vocab[(wid * step + idx) % len(vocab)]
             marks = (1 if wid % 5 == 0 else 0) | (2 if wid % 11 == 3 else 0) | (4 if wid % 13 == 4 else 0) | \
                 (8 if wid % 4 == 1 else 0) | (16 if lang == "zh" and wid % 7 == 3 else 0)
             #     16 (PRESTUDY-NEW): a Chinese word whose list Reading is empty, the pinyin shown — its key's Reading is ""

@@ -252,7 +252,7 @@ def test_with_surasura_paused_the_generate_after_mining_waits_and_stays_owed(rea
 def test_with_anki_paused_connects_pending_ankiweb_sync_at_its_exit_waits(monkeypatch):
     settled = []
     monkeypatch.setattr(verbs, "_session", lambda loaded: SimpleNamespace(
-        settle=lambda url, loaded: settled.append(url)))
+        settle=lambda url, loaded, cancel=None, sleep=None: settled.append(url)))
     steps = runner.Steps({"connect_enabled": True})
     h.write_settings(connect_enabled=True, paused=["anki"])
     steps.settle()

@@ -247,7 +247,8 @@ def settle(url, settings, cancel=None, sleep=time.sleep, clock=time.time):
     sent when its time comes — a newer write restarts the wait — and never once Anki has closed (its own sync on close
     carried the order). Waits at most the rule's delay + SETTLE_MARGIN_S, and never for a delay over
     SETTLE_MAX_DELAY_S (a process isn't kept alive for hours: Anki's own sync on close carries the order, or the
-    re-plan's host sends it while its preview is on). -> what the sync answered, `anki-closed`, or None (none pending, Connect off,
+    re-plan's host sends it while its preview is on). Cancelled (a press, PRESS-WAIT: `kick.Ear`), the sync stays
+    pending for the next `settle`. -> what the sync answered, `anki-closed`, or None (none pending, Connect off,
     cancelled, out of time)."""
     if not on(settings):
         return None
@@ -263,6 +264,8 @@ def settle(url, settings, cancel=None, sleep=time.sleep, clock=time.time):
         if (cancel is not None and cancel.is_set()) or clock() >= limit:
             return None
         sleep(max(0.2, min(next_look - clock(), 5.0, limit - clock())))
+        if cancel is not None and cancel.is_set():
+            return None                     # never a sync first because its time came too: the press's cards come before
 
 
 def at_window(settings, opening=False, say=None, sleep=time.sleep, clock=time.time, cancel=None):

@@ -18,7 +18,9 @@ Its routes are one table the window gives (`start(routes, ...)`): Known and Igno
   Every call carries the token (`hmac.compare_digest`); a call with any `Origin` but `null` (a file page's — which a
   sandboxed frame also sends, so the token stays the gate) is refused before its token is read.
 - **Simple requests only:** `POST /v1/<route>` with a `text/plain` JSON body (no custom header, so no CORS
-  preflight). Bodies over 64 KB are refused.
+  preflight). Bodies over 64 KB are refused, unread. A call refused for its address or its page is answered at once;
+  its body is then read off and dropped, never looked at (≤ 64 KB, ≤ READ_OFF_S): a connection closed on an unread body
+  is reset, and Windows can drop the answer with it.
 - **The one GET** (journey v3 SPEC §3.3, #385's): an `<audio>` element can't send a body, so `GET /v1/clip/<name>`
   serves a file the app handed out this session (`serve_file`: a name of 128 random bits, the last CLIPS_KEPT kept),
   and nothing else. The Host check holds for it; the request log never takes a name.
@@ -77,6 +79,7 @@ PREFIX = "door-secret"
 LAUNCH_S = 120.0                # the one-time page's life: a cold browser start on the laptop has read it long before
 VERSION = 1
 MAX_BODY = 64 * 1024
+READ_OFF_S = 2.0                # a refused call's body is read off for this long at most (all of it, not each read)
 CLIP_PATH = "/v1/clip/"
 CLIPS_KEPT = 40                 # the clips a page may still play (`serve_file`): older names answer 404
 STOP_WAIT_S = 3.0               # the quit waits this long at most for the calls already in a route
@@ -154,6 +157,21 @@ def _handler(door):
             origin = self.headers.get("Origin")
             return origin is None or origin == "null"
 
+        def _read_off(self):
+            """A refused call's body read and dropped once its answer is out, so the answer arrives (see the top)."""
+            left, end = _content_length(self.headers), time.monotonic() + READ_OFF_S
+            if left > MAX_BODY:
+                return
+            try:
+                while left > 0 and (wait := end - time.monotonic()) > 0:
+                    self.connection.settimeout(wait)
+                    chunk = self.rfile.read1(left)
+                    if not chunk:
+                        return
+                    left -= len(chunk)
+            except OSError:                         # (gone, or silent until the time was up)
+                pass
+
         def do_OPTIONS(self):                       # (no preflight is ever needed; anything asking one is refused)
             self._send(403, {"ok": False, "error": "refused"})
 
@@ -173,7 +191,8 @@ def _handler(door):
 
         def do_POST(self):
             if not self._allowed():
-                return self._send(403, {"ok": False, "error": "refused"})
+                self._send(403, {"ok": False, "error": "refused"})
+                return self._read_off()
             try:
                 length = int(self.headers.get("Content-Length") or 0)
             except ValueError:

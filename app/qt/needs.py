@@ -2592,7 +2592,7 @@ class NeedsYou(QObject):
         version = (entry.data or {}).get("version") or ""
         self.confirming = confirm.ask(
             self.win, strings.NEEDS_UPDATE_MINER_ASK.format(version=version),
-            W.install_body((entry.data or {}).get("reimport")), W.INSTALL_ASK_YES,
+            W.install_body((entry.data or {}).get("reimport"), (entry.data or {}).get("again")), W.INSTALL_ASK_YES,
             W.install_yes_tip((entry.data or {}).get("reimport")), no=W.INSTALL_ASK_NO, no_tip=W.INSTALL_ASK_NO_TIP,
             on_answer=lambda yes: yes and self._update_miner(entry))
 
@@ -2612,16 +2612,16 @@ class NeedsYou(QObject):
             from app.qt import first_run
             from app.services import anki_miner_setup as route
             from app.services.settings import thaw
+            settings = thaw(read_settings() or {})
             result = route.install_as_job(registry, lambda _done, _total: None, cancel, lambda _r: None,
                                           confirm=lambda: True)          # (asked above, before any byte)
             rebuilds = False
             if result == route.INSTALLER_CLOSED:
-                settings = thaw(read_settings() or {})
                 rebuilds = route.begin_rebuild(settings)
                 setup.follow_install(settings, lang, force=True, kick=not rebuilds)
             if rebuilds:                # the recommended ones made ready in this press; Connect goes on at its end
                 first_run.rebuild_dictionaries(said.call, registry, settings, lang)
-                return result, strings.NEEDS_MINER_UPDATED_NEXT
+                return None                             # (said there, and how it ends)
             version = am_release.installed()
             updated = am_release.known(version) and am_release._key(version) >= am_release._key(am_release.APPROVED)
             # AM-DICT: what is still the learner's to press, read once it's updated
@@ -2631,11 +2631,12 @@ class NeedsYou(QObject):
 
         def done(answer):
             from app.qt import wizard_strings as W
-            result, updated = answer
-            self._say(updated or {
-                "busy": strings.NEEDS_MINER_BUSY, "opened-releases": W.INSTALL_OPENED,
-                "cancelled": W.INSTALL_STOPPED}.get(
-                result, strings.NEEDS_MINER_NOT_UPDATED))
+            if answer is not None:
+                result, updated = answer
+                self._say(updated or {
+                    "busy": strings.NEEDS_MINER_BUSY, "opened-releases": W.INSTALL_OPENED,
+                    "cancelled": W.INSTALL_STOPPED}.get(
+                    result, strings.NEEDS_MINER_NOT_UPDATED))
             self.refresh()
         self._press("update_miner", entry, run, then=done, goes=False)
 

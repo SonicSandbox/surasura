@@ -176,6 +176,11 @@ LISTS = {"ja": {"frequency_chain": ("jpdbv2-", "jiten"), "pitch_chain": ("kanjiu
 _DATED = re.compile(r"\s*\[\s*\d{4}-\d{2}-\d{2}\s*\]\s*$")
 
 
+def undated(name):
+    """A dictionary's name without the edition's date Anki Miner puts after it."""
+    return _DATED.sub("", name).strip()
+
+
 def rebuild_keeps(language, profile=None, root=None):
     """Would Anki Miner's own `setup` rebuild the recommended dictionary of `language` and change nothing else? It moves
     it to the front, switches on (or downloads) each list it recommends, and deletes another dictionary of the same
@@ -187,7 +192,8 @@ def rebuild_keeps(language, profile=None, root=None):
     if not entries or not isinstance(entries[0], dict) or entries[0].get("dict_id") not in slots:
         return False
     for chain_, names in LISTS[language].items():
-        on = [str(e.get("source_id") or "") for e in config.get(chain_) or ()
+        listed = config.get(chain_)
+        on = [str(e.get("source_id") or "") for e in (listed if isinstance(listed, list) else ())
               if isinstance(e, dict) and e.get("enabled", True)]
         kind = config.get("freqs_root" if chain_ == "frequency_chain" else "pitch_root")
         folder = kind if isinstance(kind, str) and os.path.isabs(kind) else os.path.join(
@@ -204,9 +210,17 @@ def rebuild_keeps(language, profile=None, root=None):
     def title(name):
         meta = _json(os.path.join(dicts, name, "meta.json")) or _meta(os.path.join(dicts, name, "index.sqlite"))
         return str(meta.get("source_name") or "")
-    base = _DATED.sub("", title(slot)).strip()
-    return bool(base) and not any(_DATED.search(t) and _DATED.sub("", t).strip() == base
+    base = undated(title(slot))
+    return bool(base) and not any(_DATED.search(t) and undated(t) == base
                                   for t in map(title, (f for f in folders if f != slot)))
+
+
+def to_rebuild(language, index, profile=None):
+    """The names of the recommended dictionaries of `language` that an Anki Miner reading `index` can't read and its own
+    `setup` rebuilds, a download each, changing nothing else (`rebuild_keeps`): the update's own press does that."""
+    names = [d["name"] for d in enabled(language, profile).values()
+             if not d["own"] and d["index"] is not None and d["index"] < index]
+    return names if names and rebuild_keeps(language, profile) else []
 
 
 def after_update(index, own=True):

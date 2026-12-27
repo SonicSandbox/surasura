@@ -5152,7 +5152,7 @@ class _AskFromWorker(QObject):
         self.wiz = wiz
         self._event = threading.Event()
         self._answer = False
-        self.reimport = []
+        self.reimport, self.again = [], []
         self.card = None
         self.asked.connect(self._ask, Qt.ConnectionType.QueuedConnection)
         self._gate = bridge.Gate(self)                    # the worker reaches it only so (`bridge.Gate`)
@@ -5163,7 +5163,8 @@ class _AskFromWorker(QObject):
         self._event.clear()
         self._answer = False
         from app.connect import am_release
-        self.reimport = am_release.reimports()            # AM-DICT (this worker's read): named before the yes
+        # AM-DICT (this worker's read): named before the yes
+        self.reimport, self.again = am_release.reimports(), am_release.downloads_again()
         self._gate.emit("asked")
         if not self._gate.open:                           # the wizard is gone
             return False
@@ -5174,7 +5175,7 @@ class _AskFromWorker(QObject):
         if sip.isdeleted(self.wiz) or self.wiz._gone or self.wiz._stopped:
             self.answer_now(False)
             return
-        self.card = confirm.ask(self.wiz, S.INSTALL_ASK_TITLE, S.install_body(self.reimport), S.INSTALL_ASK_YES,
+        self.card = confirm.ask(self.wiz, S.INSTALL_ASK_TITLE, S.install_body(self.reimport, self.again), S.INSTALL_ASK_YES,
                                 S.install_yes_tip(self.reimport), no=S.INSTALL_ASK_NO, no_tip=S.INSTALL_ASK_NO_TIP,
                                 on_answer=self.answer_now)
         # a card dropped with its window (✕, a hide) answers nothing: its end is the No (AD-4) — after a yes, nothing

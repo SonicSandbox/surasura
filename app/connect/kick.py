@@ -4,7 +4,8 @@ itself; when work appears — a placement into the top 20, a hato drop — the c
 update is staged (the updater swaps the files first; Connect refuses to start meanwhile). A Connect already running
 reads the log again before it exits, so a kick it answered isn't lost — and a kick to it stamps its wake mark
 (`wake`, `<local data>/connect/wake`), which ends the pause between its looks: a *Mine now* or a setting that lets
-waiting episodes go is read within seconds, never at the 2-minute look (laptop round 7 #42).
+waiting episodes go is read within seconds, never at the 2-minute look (laptop round 7 #42). One that only waits to
+send its AnkiWeb sync ends there and then (`Ear`, PRESS-WAIT): the next Connect takes the press, and the sync after it.
 
 The started Connect runs its loop (P2.4, `surasura-cli connect`): it reads every language's inbox, mines the jobs, and
 exits when no job is left (P2.1 started `--consume-only`, the inbox read once).
@@ -68,7 +69,69 @@ def wake(videos=False):
         with open(path, "w", encoding="utf-8") as f:     # a look that reads it half-written wakes once more: harmless
             f.write(f"{time.time_ns()}-{os.getpid()}-{next(_STAMPS)}" + (f"-{VIDEOS}" if videos else ""))
     except OSError:
+        return
+    _ring()
+
+
+def _event_name():
+    from app import library_watch
+    return f"Local\\Surasura-connect-wake-{library_watch.bell_key(wake_path())}"
+
+
+def _ring():
+    """Wake a Connect listening for the mark just written (`Ear`): only a hint, as the store's bell is
+    (`library_watch.ring`). Never raises."""
+    from app import library_watch
+    if not library_watch.watchable():
+        return
+    try:
+        k32 = library_watch._k32()
+        handle = k32.OpenEventW(0x0002, False, _event_name())       # EVENT_MODIFY_STATE
+        if handle:
+            k32.SetEvent(handle)
+            k32.CloseHandle(handle)
+    except Exception:
         pass
+
+
+class Ear:
+    """PRESS-WAIT: what a wait of Connect's asks and sleeps on, as a `threading.Event` (`cancel`): `is_set` once the
+    wake mark moved past `seen` and `free()` says Connect may go on; `wait` ends at the kick itself (`_ring`: a named
+    Windows event), so it looks no oftener than its caller asks. No event (not Windows, another sign-in): the mark is
+    read when each wait ends."""
+
+    def __init__(self, seen, free):
+        self.seen, self.free = seen, free
+        self._k32 = self._event = None
+        from app import library_watch
+        if library_watch.watchable():
+            try:
+                self._k32 = library_watch._k32()
+                self._event = self._k32.CreateEventW(None, False, False, _event_name())     # auto-reset, not set
+            except Exception:
+                self._event = None
+
+    def is_set(self):
+        return wake_stamp() != self.seen and self.free()
+
+    def wait(self, seconds):
+        import time
+        if self._event:
+            import ctypes.wintypes as wt
+            got = self._k32.WaitForMultipleObjects(1, (wt.HANDLE * 1)(self._event), False, int(seconds * 1000))
+            if got == 0xFFFFFFFF:           # the wait failed at once: slept instead, never a loop without a pause
+                time.sleep(seconds)
+        else:
+            time.sleep(seconds)
+        return self.is_set()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        event, self._event = self._event, None
+        if event:
+            self._k32.CloseHandle(event)
 
 
 def command():

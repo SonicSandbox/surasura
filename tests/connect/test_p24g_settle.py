@@ -18,7 +18,7 @@ class _RecordingSession:
     def __init__(self):
         self.calls = []
 
-    def settle(self, url, loaded):
+    def settle(self, url, loaded, cancel=None, sleep=None):
         self.calls.append((url, loaded))
 
 
@@ -35,4 +35,4 @@ def test_settle_does_nothing_and_raises_nothing_when_there_is_no_session(monkeyp
     # With Connect off there is no session to settle; the step must return quietly rather than call None.settle.
     monkeypatch.setattr(verbs, "_session", lambda loaded: None)
     s = runner.Steps({"connect_enabled": True})
-    assert s.settle() is None
+    assert not s.settle()

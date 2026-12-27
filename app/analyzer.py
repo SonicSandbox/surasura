@@ -345,6 +345,9 @@ ENSURE_AUDIO_EXAMPLE = False
 #     だから and its like where they open a clause, 一つ to 九つ, いくつ, 久しぶり, いつか, 誰か …; 一日 is いちにち unless a month
 #     stands before it, 留まる とどまる; 男達 counts 男. SCHEMA_VERSION 48, the known cache reads again
 #     (`token_index.KNOWN_READING` 5), and the words known by their pieces start known, once (`services.new_words`).
+#     Also 78 (the same release): a じる verb's row shows the spelling its text writes (信じる, never UniDic's 信ずる) and
+#     that spelling's reading; 私 and 明日 read ワタシ and アシタ (plan_rules.display_orth, word_reading). Orth, Forms and
+#     Kana only: no key, count or order moves by it.
 ENGINE_REVISION = 78
 COVERAGE_SENTENCES_REV = 66    # the revision from which Coverage % counts sentences (a plan before it counted words)
 
@@ -9885,11 +9888,13 @@ def main():
 
     def _shown_kana(key, orth):
         """`Kana`: the reading shown beside a phrase row's spelling — its spelling's own (plan_rules.display_reading:
-        いい感じ イイカンジ, not the dictionary's ヨイカンジ); "" for a word's row and wherever it is the row's Reading.
+        いい感じ イイカンジ, not the dictionary's ヨイカンジ) or a word's own (plan_rules.word_reading: 信じる シンジル, 明日
+        アシタ); "" wherever it is the row's Reading.
         Display only: the row stays (Word, Reading) everywhere."""
         index = phrase_keys.get(key)
         if index is None:
-            return ""
+            kana = plan_rules.word_reading(key[0], key[1], orth) if language == "ja" else key[1]
+            return "" if kana == key[1] else kana
         kana = plan_rules.display_reading(orth, _phrase_set.entry(index).display, key[1])
         return "" if kana == key[1] else kana
 
@@ -10137,7 +10142,7 @@ def main():
         # Format tiers as "Source1:Tier1;Source2:Tier2" or "Outside" if not in any list
         tier_str = ";".join([f"{source}:{tier}" for source, tier in tier_labels]) if tier_labels else "Outside"
         source_display = group_sources(data["sources"])
-        orth = _display_orth(lemma, data["orths"])
+        orth = _display_orth(lemma, data["orths"], data["surfaces"])
 
         row = {
             "Word": lemma,
@@ -10872,16 +10877,17 @@ def main():
             prev = _best.get(lemma)
             if prev is None:
                 # reading, count-of-that-reading, total, spellings-seen
-                _best[lemma] = [reading_kana, n, n, Counter(data["orths"])]
+                _best[lemma] = [reading_kana, n, n, Counter(data["orths"]), Counter(data["surfaces"])]
             else:
                 prev[2] += n
                 # Spellings are pooled across every reading of the word, for the same reason the
                 # counts are: they are all one word, and splitting the evidence per reading would
                 # let a rare variant win the name.
                 prev[3].update(data["orths"])
+                prev[4].update(data["surfaces"])
                 if n > prev[1]:
                     prev[0], prev[1] = reading_kana, n
-        _reading = sorted(((w, _display_orth(w, v[3]), v[0], v[2]) for w, v in _best.items()),
+        _reading = sorted(((w, _display_orth(w, v[3], v[4]), v[0], v[2]) for w, v in _best.items()),
                           key=lambda r: (-r[3], r[0]))
         with open(os.path.join(RESULTS_DIR, "reading_words.csv"), 'w', encoding='utf-8-sig',
                   newline='') as f:
@@ -10980,10 +10986,10 @@ def main():
                 # ordering), and a word named 須藤 in one and スドウ in the other would match in one
                 # place and not the other.
                 # .get: `stats` can be the bare fallback above, which has no spelling counters.
-                "Orth": _display_orth(lemma, stats.get("orths")),
+                "Orth": _display_orth(lemma, stats.get("orths"), stats.get("surfaces")),
                 "Forms": _display_forms(lemma, stats.get("orths"), stats.get("surfaces")),
                 "Reading": reading,
-                "Kana": _shown_kana((lemma, reading), _display_orth(lemma, stats.get("orths"))),
+                "Kana": _shown_kana((lemma, reading), _display_orth(lemma, stats.get("orths"), stats.get("surfaces"))),
                 "Tier": tier_str,
                 "Score": stats["score"],
                 "Occurrences (Global)": stats["total_count"],

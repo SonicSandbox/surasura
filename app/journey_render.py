@@ -34,6 +34,8 @@ from array import array
 from collections import Counter, namedtuple
 from itertools import accumulate
 
+from app import plan_rules
+
 SHAPE = 1                       # the shape's version (SHAPE.md); a change is a NOTE to the page first
 SHAPE_MINOR = 3                 # 1.1 (2026-11-22): additive only — the head's `minor`, a source's item id, the seven
 #                                 settings, `stamp` in ms; a v1 reader reads a 1.1 page as before. 1.2 (PRESTUDY-NEW,
@@ -1643,7 +1645,8 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
             meanings = None
     pitch = pitch or Pitch(language)
     try:
-        pitch.prepare([(_text(row.get("Word")), _text(row.get("Reading"))) for _e, row in words], memo)
+        pitch.prepare([plan_rules.accent_key(_text(row.get("Word")), _text(row.get("Reading")), _text(row.get("Kana")))
+                       for _e, row in words], memo)
     except Exception:
         pass                                    # `of` then asks word by word
     for e in eps:
@@ -1708,7 +1711,7 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
         here = ahead[wid] if ahead is not None else -1
         count = int(_num(row.get("Occurrences (File)"))) if here < 0 else here
         try:
-            pitched = pitch.of(word, reading, pinyin)
+            pitched = pitch.of(*plan_rules.accent_key(word, reading, _text(row.get("Kana"))), pinyin)
         except Exception:
             pitched = None
         forms = [f for f in _text(row.get("Forms")).split("|") if f]

@@ -37,7 +37,7 @@ import re
 import unicodedata
 from collections import namedtuple
 
-from app import analyzer, song_lines, zh_script
+from app import analyzer, plan_rules, song_lines, zh_script
 from app.path_utils import SIDECAR_SUFFIX, read_text
 
 # One subtitle line: `index` its place among the cues kept (file order), `start` / `end` milliseconds as the file
@@ -55,6 +55,7 @@ class Cues(list):
     text's sentences (`reading`), not a subtitle's lines."""
     joiner = ""
     units = False
+    formal = None       # (Japanese) 私 / 明日 where the file's own furigana gives the formal reading; None: not read
     clues = None        # (Japanese .srt) the file's own name clues, read as a Generate reads them (names.file_clues)
 
 # One word said in a cue: the analyzer's key and spellings (lemma, reading, surface, orth), the index of its cue,
@@ -190,6 +191,8 @@ def read(path, language="ja", clues=True):
         return cues
     content = read_text(path, language)
     srt = lower.endswith(".srt")
+    if language == "ja":
+        cues.formal = plan_rules.formal_words(content)
     if srt and language == "ja" and clues:
         from app import names
         cues.clues = names.file_clues(content)      # as extract_text reads them: the words are the token store's

@@ -485,6 +485,7 @@ def study_rows(est, rec, view, picked, lines, title, source=None, said=None):
     already spoiler-filtered by the run) — come after the line its card would be cut from, each with its own source
     and no time here (not from this video); then this title's next lines. The page shows the journey's count of them
     (`sentences_of`). One dict look per word: nothing read here."""
+    from app import plan_rules
     name = title
     where = source or title
     spc = rec.get("spc") or {}
@@ -514,8 +515,12 @@ def study_rows(est, rec, view, picked, lines, title, source=None, said=None):
             if all(t != c[0] for c in chosen):
                 chosen.append((t, at, where))
                 own += 1
+        orth = (first or {}).get("orth") or word
+        if first is None and plan_rules.is_jiru(word):          # 信ずる, as this title writes it: 信じる
+            orth = plan_rules.display_orth(word, *spc[k]) if spc.get(k) else plan_rules.library_orth(word, ())
+        kana = plan_rules.word_reading(word, reading, orth)
         row = {"Source File": name, "Source Path": where, "Word": word, "Reading": reading,
-               "Orth": (first or {}).get("orth") or word, "Occurrences (File)": uses or 0,
+               "Orth": orth, "Kana": "" if kana == reading else kana, "Occurrences (File)": uses or 0,
                "Occurrences": uses or 0, "_times": [None if at is None else round(at, 1) for _t, at, _r in chosen]}
         for n, (t, _at, rel) in enumerate(chosen, 1):
             row[f"Context {n}"] = t

@@ -3426,6 +3426,16 @@ class Store:
                     bound.pop(key, None)
         return bound
 
+    def forms(self, lemmas):
+        """{lemma: {each form the library writes it in}} for each of `lemmas` it holds: a few lookups by the vocabulary's
+        own index, as `said`'s."""
+        out = {}
+        for lemma in lemmas:
+            found = {surface for (surface,) in self.conn.execute("SELECT surface FROM types WHERE lemma = ?", (lemma,))}
+            if found:
+                out[lemma] = found
+        return out
+
     def keys_spelled(self, spellings):
         """{(lemma, reading)} of every word the library meets in one of `spellings` (a token's orth): one statement over
         the vocabulary (`types`), however many spellings. *Your word list* (WL-2) finds the words a list may reach by

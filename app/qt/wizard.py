@@ -4789,9 +4789,19 @@ class SetupWizard(QWidget):
         registry = getattr(self.services, "registry", None)
         install = getattr(self.miner, "install_as_job", None)
         if install is not None and registry is not None:            # the bar lists it once the learner says yes
-            run = lambda: install(registry, lambda d, t: progress.call((d, t)), cancel, lambda _r: None, confirm=ask)
+            install_it = lambda: install(registry, lambda d, t: progress.call((d, t)), cancel, lambda _r: None, confirm=ask)
         else:
-            run = lambda: self.miner.install(lambda d, t: progress.call((d, t)), cancel, lambda _r: None, confirm=ask)
+            install_it = lambda: self.miner.install(lambda d, t: progress.call((d, t)), cancel, lambda _r: None, confirm=ask)
+        begin, settings, language = getattr(self.miner, "begin_rebuild", None), thaw(self._settings()), self.language
+        said = bridge.Relay(self.shell)
+        said.said.connect(lambda text: windows.say_in_bar(self.shell, text))
+
+        def run():
+            answer = install_it()
+            if answer == "installer-closed" and begin is not None and begin(settings):
+                from app.qt import first_run          # an update: its dictionaries made ready in the same press
+                first_run.rebuild_dictionaries(said.call, registry, settings, language)
+            return answer
         bridge.run_in_worker(run, then=self.alive(done), failed=self.alive(failed))
 
     def open_miner_window(self):

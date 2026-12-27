@@ -28,7 +28,7 @@ from app import line_sounds, path_utils, youtube_hold
 from modules.youtube_downloader import downloader as core
 from modules.youtube_downloader import ytdlp_manager
 
-SETTING = "youtube_line_sound"
+SETTING = line_sounds.SETTING
 KIND = "line-sound"             # the scheduler's kind (`gentle.BACKGROUND`)
 ANSWER_S = 20.0                 # a press's answer at the latest: the sound, why not, or `wait` (the page asks again)
 PAUSE_S = 30.0                  # between two sounds in the background (PROVISIONAL)

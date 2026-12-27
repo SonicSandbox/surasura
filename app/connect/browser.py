@@ -18,18 +18,21 @@ recording outlives a Connect restart):
 Connect looks at the folder at each look (`state`): no `done.json` yet → its job waits (`WAIT`); done
 → each clip gets a one-cue-per-line `.srt` of its own (`clip_subtitle`: the lines it holds in clip time) and its words
 go to Anki Miner with their line's start in clip time (`runner.Steps.mine`); the folder goes once the cards are made
-(`drop`). The cues are in time order (Ukai's subtitle is sorted as it comes in, `modules/ukai/subtitles.tidy_cues`):
+(`drop`: its recordings kept for the journey's ▶, `app.line_sounds`). The cues are in time order (Ukai's subtitle is sorted as it comes in, `modules/ukai/subtitles.tidy_cues`):
 a word's line and a clip's lines are found by halving (`bisect`), never a walk of every cue. Standard library only; no
 Qt.
 """
 import bisect
 import json
+import logging
 import os
 import re
 import secrets
 import shutil
 import threading
 import time
+
+log = logging.getLogger("surasura-cli")
 
 FOLDER = "browser"
 PAD_BEFORE, PAD_AFTER = 1.0, 1.0        # seconds Ukai records before and after a line (the contract's pads)
@@ -223,7 +226,7 @@ def covers(times, line):
     return start <= float(line["start"]) + COVER_SLACK and end >= float(line["end"]) - COVER_SLACK
 
 
-def take_over(job_id, earlier, root=None):
+def take_over(job_id, earlier, root=None, language=None):
     """The clips earlier jobs of the same episode recorded (`earlier`: their job ids, the newest first — a job dropped
     when you reordered the list, or one that failed) copied into this job's folder for the lines it hands off and they
     hold (`covers`): those lines never need recording again. Each earlier folder is then removed: its job is gone
@@ -248,7 +251,7 @@ def take_over(job_id, earlier, root=None):
             shutil.copyfile(kept[0], os.path.join(here, f"clip-{mine}.webm.part"))
             os.replace(os.path.join(here, f"clip-{mine}.webm.part"), os.path.join(here, f"clip-{mine}.webm"))
             taken.add(mine)
-        drop(old, root)                         # its job is gone: what a later job needs is copied
+        drop(old, root, language)               # its job is gone: what a later job needs is copied
     if len(have | taken) == len(want) and not os.path.exists(os.path.join(here, DONE)):
         _write_json(os.path.join(here, DONE), {"failed": []})      # every line held: nothing to record
     return len(taken)
@@ -265,7 +268,7 @@ def folders(root=None):
 KEEP_DAYS = 30              # a left job's clips wait this long for a later job of its episode to take them over
 
 
-def close(job_id, keep, root=None, now=None):
+def close(job_id, keep, root=None, now=None, language=None):
     """A job's folder whose job left: `keep` (its job is known, no longer open) closed (`done.json`: never listed for
     recording again) while it holds a clip to take over — for KEEP_DAYS from its closing, then gone —, else gone;
     `keep` None (its job is open) untouched."""
@@ -282,7 +285,7 @@ def close(job_id, keep, root=None, now=None):
                 return
         except OSError:
             return
-    drop(job_id, root)
+    drop(job_id, root, language)
 
 
 def state(job_id, root=None):
@@ -317,8 +320,30 @@ def clip_subtitle(job_id, n, cues, start, end, root=None, at=None):
     return path
 
 
-def drop(job_id, root=None):
-    """The job's folder gone (its cards made, or the job ended) -> True; none there counts."""
+def _keep_recordings(job_id, language, root):
+    """LINE-SOUND 2: the job's recordings moved into the store the journey's ▶ plays from (`line_sounds`), while its
+    setting is on. Never raises, and the log names no video: it says what the learner watched."""
+    try:
+        here = place(job_id, root)
+        clips = [(kept[0], float(kept[1]["start"]), float(kept[1]["end"]))
+                 for n in handed(job_id, root).values() for kept in [clip(job_id, n, root)]
+                 if kept is not None and isinstance(kept[1].get("end"), (int, float))
+                 and 0 <= kept[1]["start"] < kept[1]["end"] < 1e6]      # (a damaged one: the others are kept)
+        if not clips:
+            return
+        from app import line_sounds, settings_manager
+        job = _read_json(os.path.join(here, LINES)) or {}
+        if settings_manager.load_settings().get(line_sounds.SETTING, True) is True:
+            line_sounds.keep_recordings(language, job.get("site"), job.get("video_id"), clips)
+    except Exception as e:
+        log.warning("Connect couldn't keep a job's recordings (%s)", type(e).__name__)
+
+
+def drop(job_id, root=None, language=None):
+    """The job's folder gone (its cards made, or the job ended) -> True; none there counts. `language`: its library's;
+    its recordings are kept first (None: not known, they go)."""
+    if language is not None:
+        _keep_recordings(job_id, language, root)
     shutil.rmtree(place(job_id, root), ignore_errors=True)
     return not os.path.exists(place(job_id, root))
 

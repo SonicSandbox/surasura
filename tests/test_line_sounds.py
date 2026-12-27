@@ -226,3 +226,116 @@ def test_the_folder_is_the_local_data_folders_never_the_librarys():
     for language in ("ja", "zh"):
         assert not root.startswith(os.path.normcase(path_utils.get_data_path(language)))
     assert json.dumps(ls.size()) == "[0, 0]"
+
+
+# --- the lines Ukai recorded (LINE-SOUND 2) ------------------------------------------------------------------------------ #
+WATCHED = {
+    "ja": ("netflix", "81234567", [(700.0, 703.5, "雨の日の散歩で見つけた"), (705.29, 708.84, "小さな発見を話そう。"),
+                                   (709.0, 711.0, "朝ごはんを五分で作る。"), (912.0, 915.5, "古本屋めぐりは楽しい。")]),
+    "zh": ("disneyplus", "6f1c2b7e-90aa-4d3e-8a51-0c9d2f7b1e44",
+           [(61.2, 63.9, "今天我们去夜市。"), (64.0, 66.75, "这里的珍珠奶茶很好喝。"), (66.8, 68.1, "再来一杯！"),
+            (300.4, 303.0, "明天见。")])}
+
+
+def _watched(folder, language, cues=None):
+    """The transcript and sidecar Ukai's subtitle becomes (`modules/ukai/subtitles.write`'s shape)."""
+    site, video, own = WATCHED[language]
+    cues = cues or own
+    path = os.path.join(str(folder), f"第3話 [{site}-{video}].txt")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(["第3話", "番組 |  | ", f"Captions: {language} (manual)", "https://example.invalid/", "", "-" * 60, ""])
+                + "\n".join(t for _s, _e, t in cues) + "\n")
+    with open(core.sidecar_path(path), "w", encoding="utf-8") as f:
+        json.dump({"video_id": video, "site": site, "cues": [[t, s, e] for s, e, t in cues]}, f, ensure_ascii=False)
+    return path
+
+
+def _clips(tmp_path, *spans, nbytes=100):
+    out = []
+    for n, (start, end) in enumerate(spans):
+        path = tmp_path / f"clip-{n}.webm"
+        path.write_bytes(b"\x1aE\xdf\xa3" + b"\0" * (nbytes - 4))
+        out.append((str(path), start, end))
+    return out
+
+
+def _names():
+    return sorted(os.listdir(ls.root())) if os.path.isdir(ls.root()) else []
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_recorded_line_plays_from_its_own_place_in_its_recording(tmp_path, language):
+    """A second of lead-in and the next line's start are in the recording: neither is heard. A line only partly in it,
+    or not recorded, has none; the tightest recording that holds the line is taken."""
+    site, video, cues = WATCHED[language]
+    path, (start, end, text) = _watched(tmp_path, language), cues[1]
+    for span in ((start - 1.02, end + 0.98), (cues[0][0] - 1, cues[2][1] + 1)):         # (the tight one first)
+        clips = _clips(tmp_path, span)
+        assert ls.keep_recordings(language, site, video, clips) == 1 and not os.path.exists(clips[0][0])
+    got = ls.recorded(path, language, [text, cues[0][2], cues[3][2], "どこにもない文です。"])
+    kept, at, til = got[0]
+    assert f".{round((start - 1.02) * 1000)}-" in kept and os.path.isfile(kept)
+    assert at == pytest.approx(0.77) and til == pytest.approx(min(end + 0.1, cues[2][0]) - (start - 1.02))
+    assert got[1][0] != kept and got[1][1] == pytest.approx(0.75), "only the wide one holds the line before"
+    assert got[2] is None and got[3] is None
+    whole = ls.recorded(path, language, [text + cues[2][2]])[0]
+    assert whole[0] == got[1][0], "a sentence over two lines needs a recording of both"
+
+
+def test_a_line_recorded_twice_is_kept_once_and_one_that_holds_more_is_kept_beside_it(tmp_path):
+    site, video, _cues = WATCHED["ja"]
+    assert ls.keep_recordings("ja", site, video, _clips(tmp_path, (704.3, 709.8))) == 1
+    before = _names()
+    again = _clips(tmp_path, (704.4, 709.7))                       # (a frame or two apart: the same line)
+    assert ls.keep_recordings("ja", site, video, again) == 0 and _names() == before and os.path.exists(again[0][0])
+    assert ls.keep_recordings("ja", site, video, _clips(tmp_path, (699.0, 712.0), (704.3, 709.8))) == 1
+    assert len(_names()) == 2
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_title_added_again_with_its_lines_cut_otherwise_still_finds_its_recording(tmp_path, language):
+    """The video and the time in it, never the library's item nor the line's number."""
+    site, video, cues = WATCHED[language]
+    ls.keep_recordings(language, site, video, _clips(tmp_path, (cues[0][0] - 1, cues[1][1] + 1)))
+    folder = tmp_path / "again"
+    folder.mkdir()
+    path = _watched(folder, language, [(cues[0][0], cues[1][1], cues[0][2] + cues[1][2]), *cues[2:]])
+    assert ls.recorded(path, language, [cues[1][2]])[0] is not None
+    assert ls.recorded(path.replace(video, "80000001"), language, [cues[1][2]]) == [None], "another video's"
+
+
+def test_recordings_and_sounds_share_the_5_gb_and_the_longest_unplayed_goes_first(tmp_path, monkeypatch):
+    site, video, cues = WATCHED["ja"]
+    monkeypatch.setattr(ls, "CAP_BYTES", 350)
+    old = _keep(tmp_path, VIDEO, 100, played=1000)
+    ls.keep_recordings("ja", site, video, _clips(tmp_path, (704.3, 709.8), (911.0, 916.5)))
+    assert ls.size() == (300, 3)
+    for name in _names():
+        if ".704300-" in name:
+            os.utime(os.path.join(ls.root(), name), (2000, 2000))
+    assert ls.keep_recordings("ja", site, video, _clips(tmp_path, (100.0, 104.0), (200.0, 204.0))) == 2
+    assert not os.path.exists(old) and not any(".704300-" in n for n in _names()) and ls.size() == (300, 3)
+    big = _clips(tmp_path, (300.0, 304.0), nbytes=400)
+    before = _names()
+    assert ls.keep_recordings("ja", site, video, big) == 0 and _names() == before, "more than all of it: nothing goes for it"
+    assert ls.remove_all() == (3, 0) and _names() == []
+    assert ls.recorded(_watched(tmp_path, "ja"), "ja", [cues[1][2]]) == [None]
+
+
+def test_a_nearly_full_disk_keeps_no_recording(tmp_path, monkeypatch):
+    site, video, _cues = WATCHED["ja"]
+    monkeypatch.setattr(ls.shutil, "disk_usage", lambda _p: type("U", (), {"free": ls.FREE - 1})())
+    clips = _clips(tmp_path, (704.3, 709.8))
+    assert ls.keep_recordings("ja", site, video, clips) == 0 and _names() == [] and os.path.exists(clips[0][0])
+
+
+@pytest.mark.parametrize("language,site,video", [("ko", "netflix", "1"), ("ja", "youtube", VIDEO), ("ja", "netflix", ""),
+                                                 ("ja", "netflix", "../../x"), ("ja", None, None), ("ja", "netflix", "a.b")])
+def test_a_video_that_isnt_one_of_ukais_is_never_a_file_name(tmp_path, language, site, video):
+    assert ls.keep_recordings(language, site, video, _clips(tmp_path, (1.0, 2.0))) == 0 and _names() == []
+
+
+@pytest.mark.parametrize("cue", [["小さな発見を話そう。", "x", 9], ["小さな発見を話そう。", 9, 3], ["小さな発見を話そう。", float("nan"), 3],
+                                 ["小さな発見を話そう。", True, 9], [None, 1, 2], ["小さな発見を話そう。", 1, None], ["小さな発見を話そう。", -1, 4]])
+def test_a_damaged_line_of_ukais_has_no_time(cue):
+    assert ls.fine_times({"cues": [cue]}) == {}

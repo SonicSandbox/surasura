@@ -656,10 +656,11 @@ ROWS = {
     "youtube_hear_auto": ("Hear auto-captions", "Anki Miner hears a video’s words before it comes in",
                           "Needs the YouTube risk tick and Anki Miner’s large speech model.",
                           "youtube automatic captions auto hear transcribe speech whisper anki miner"),
-    # LINE-SOUND (PROVISIONAL words)
-    "youtube_line_sound": ("▶ YouTube lines", "The journey plays the video’s own sound",
-                           "Downloads each video’s sound, 5 GB at most. Needs the risk tick.",
-                           "youtube play line sound audio journey listen download"),
+    # LINE-SOUND, LINE-SOUND 2 (PROVISIONAL words)
+    "youtube_line_sound": ("▶ online lines", "The journey plays the video’s own sound",
+                           "YouTube: downloads each video’s sound. Needs the risk tick.\nNetflix, Disney+: keeps the "
+                           "lines Ukai recorded.\n5 GB at most, only on this computer.",
+                           "youtube netflix disney ukai recording play line sound audio journey listen download"),
 
     # New arrivals
     "placing_rules": ("Where new arrivals go", "A show's next episode joins it; the rest wait in New arrivals.",

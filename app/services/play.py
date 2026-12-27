@@ -28,6 +28,7 @@ import itertools
 import json
 import math
 import os
+import pathlib
 import re
 import sys
 import threading
@@ -923,7 +924,10 @@ def door_route(body, app):
     video looked for now, as the render looks (`static_html_generator._line_media`: this module's own lookup), and its
     lines' times, so the page's ▷ turns ▶ with no Generate; else {found: null, why}, and with `ask` (the learner's
     press) {…, asked: true}: the window asks for its folder (`Services.ask_video` → `mine_actions.show_video`) — never
-    while its folder only can't be reached just now. The door's thread; writes nothing."""
+    while its folder only can't be reached just now. The door's thread; writes nothing.
+
+    LINE-SOUND 2: a Netflix or Disney+ title has no video, only the lines Ukai recorded -> {recorded: [[file URI,
+    start, end] or null, …]} beside `lines`; with `play` (the learner's ▶) the one it plays counts as played now."""
     from app import door, library_store, path_utils, settings_manager
     from app import static_html_generator as gen
     from app.connect.runner import VIDEO_EXTENSIONS
@@ -940,6 +944,16 @@ def door_route(body, app):
         rel = (store.item(item) or {}).get("rel_path")
     if not rel:
         raise door.RouteError("This sentence's file isn't in your library.", "gone")
+    if path_utils.SITE_ID_RE.search(os.path.splitext(rel.rsplit("/", 1)[-1])[0]):
+        from app import line_sounds
+        settings = settings_manager.load_settings()
+        if settings.get(line_sounds.SETTING, True) is not True:
+            return {"recorded": [None] * len(lines)}
+        kept = line_sounds.recorded(os.path.join(data_dir, *rel.split("/")), lang, lines,
+                                    effective(lang, settings.get("zh_script")))
+        if body.get("play") and kept and kept[0]:
+            line_sounds.played(kept[0][0])
+        return {"recorded": [k and [pathlib.Path(k[0]).as_uri(), k[1], k[2]] for k in kept]}
     media, dirs = gen._line_media(lang, [rel], cut_kinds=VIDEO_EXTENSIONS)
     where = (media.get(rel) or ("",))[0]
     if where:

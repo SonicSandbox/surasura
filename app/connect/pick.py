@@ -68,7 +68,7 @@ import os
 import re
 import unicodedata
 
-from app import analyzer
+from app import analyzer, plan_rules
 from app.connect import sentences
 from app.cues import seconds
 from app.unicode_ranges import KANA_LETTERS
@@ -525,6 +525,9 @@ def card_front(token):
     no dictionary lists so goes without it (`_unstretched`: ぐぐ～っと is ぐぐっと)."""
     node = token.node
     if node is not None and node.feature.pos1 in CONJUGATED:
+        shown = plan_rules.written_orth(token.lemma, token.orth, token.written)
+        if shown != token.lemma and plan_rules.word_reading(token.lemma, token.reading, shown) != token.reading:
+            return shown                # a じる verb as its line writes it: 信じた is 信じる, 信ずれば 信ずる
         return token.lemma if _by_lemma(token) else node.feature.orthBase or token.orth
     return analyzer.tagger_text(_unstretched(token.written) or token.written)[0]
 
@@ -554,7 +557,7 @@ def _unstretched(written):
 EVERYDAY = {"日本": "にほん"}
 
 
-def front_reading(occurrence, key, language):
+def front_reading(occurrence, key, language, formal=None):
     """The reading the card front is said with on this line, in hiragana as Anki Miner writes readings — or None (Anki
     Miner then reads it itself). The reading of the front as the line writes it (Sonic, 2026-11-09: option A), by the
     journey's own rule for a set phrase (`plan_rules.display_reading`: kana as written, kanji as the dictionary reads
@@ -564,10 +567,12 @@ def front_reading(occurrence, key, language):
     こゝろ, which keeps こころ). Any other word: its occurrence's
     dictionary-form kana (UniDic's kanaBase, as Anki Miner reads a front it finds itself: 言っ, いう), or the lemma's
     where the front is the lemma (行ける, いく); a joined word: the reading the join gives it (日本人, にほんじん). A name
-    keeps its reading (立川, たちかわ); 日本 is にほん (`EVERYDAY`). Chinese keeps none."""
+    keeps its reading (立川, たちかわ); 日本 is にほん (`EVERYDAY`); 私 and 明日 are わたし and あした, the list's (`plan_rules.
+    word_reading`), unless the file's own furigana says わたくし or あす (`formal`: `Cues.formal`; None, a book's: not
+    known, so the tagger's stays). Chinese keeps none."""
     if language != "ja":
         return None
-    from app import anki_match, plan_rules
+    from app import anki_match
     if occurrence.front in EVERYDAY:
         return EVERYDAY[occurrence.front]
     node = occurrence.token.node
@@ -576,6 +581,10 @@ def front_reading(occurrence, key, language):
     as_written = None if occurrence.phrase else plan_rules.kana_as_written(occurrence.front)
     if as_written:
         return anki_match.fold_kana(as_written)         # the line's own kana, voicing too (いつもどおり's どおり)
+    if not occurrence.phrase and (occurrence.front.endswith("じる") or formal is not None and key[0] not in formal):
+        shown = plan_rules.word_reading(key[0], key[1], occurrence.front)
+        if shown != key[1]:
+            return anki_match.fold_kana(shown)          # 信じる しんじる, 明日 あした: as the list shows them
     by_lemma = occurrence.phrase or _by_lemma(occurrence.token)
     reading = key[1] if by_lemma else getattr(node.feature, "kanaBase", None)
     reading = reading if isinstance(reading, str) and reading not in ("", "*") else None
@@ -1196,11 +1205,12 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
         taken.update(dict.fromkeys(span(best.cue), best.cue))
         cue = cues[best.cue]
         sent = [best.front]
-        if (language == "ja" and not best.phrase and key[0] != best.front and key[0] not in spelled):
+        if (language == "ja" and not best.phrase and key[0] != best.front and (
+                key[0] not in spelled or plan_rules.written_orth(key[0], key[0], best.surface) == best.front)):
             sent.append(key[0])     # Surasura's Word as well, where no word here is written so (IS:235)
         words.append({
             "word": key[0], "reading": key[1], "orth": best.orth, "surface": best.surface, "sent": sent,
-            "front_reading": front_reading(best, key, language),
+            "front_reading": front_reading(best, key, language, getattr(cues, "formal", None)),
             "kind": "phrase" if best.phrase else "word", "name": bool(name),
             "line_start": seconds(cue.start), "line_end": seconds(cue.end),
             "line_text": line_of(best.cue),

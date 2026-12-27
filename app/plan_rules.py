@@ -60,7 +60,69 @@ def _said_with_to(orths):
     return {orth: orths[orth] for orth in with_to if _hiragana(orth[:-1]) in bare and _hiragana(orth) in listed}
 
 
-def display_orth(lemma, orths):
+# The verbs said both ways, 〜じる and 〜ずる (信じる / 信ずる): UniDic files both under the ずる form and gives 信じて, 信じた
+# and 信じない that form too, whatever the text writes. The kanji (+ ん) before the ending of every verb JMdict spells
+# both ways (app/jmdict_data.py; tests/test_shown_as_written.py holds the table to it). Left out: 混じる, which is まじる,
+# another word.
+_JIRU = tuple("乗任便信免准判動参吟命嘆困報変奉存封崩嵩弁弾応念怨感投招按損散断昂映案歎殉減準演点焙煎献生禁肯興薫観詠談請論講転"
+              "通銘長難順高") + ("先ん", "安ん", "甘ん", "疎ん", "肯ん", "諳ん", "軽ん", "重ん")
+
+_PHRASE_PARTICLE = re.compile("[をにはが]")
+
+# The reading people say, where UniDic gives a formal one: {(word, reading): (the spelling it is for, the reading shown)}.
+# Only that spelling: a row spelled わたくし or あす reads as it is written.
+_EVERYDAY = {("私", "ワタクシ"): ("私", "ワタシ"), ("明日", "アス"): ("明日", "アシタ")}
+
+
+# A file's own furigana for the formal reading: 明日(あす), 私《わたくし》, or a fansub's ruby event of that kana alone.
+_FORMAL = {"私": re.compile(r"私[(（《]わたくし[)）》]|[,}]わたくし\s*$", re.M),
+           "明日": re.compile(r"明日[(（《]あす[)）》]|[,}]あす\s*$", re.M)}
+
+
+def formal_words(content):
+    """Which of 私 / 明日 a subtitle's own furigana reads わたくし / あす, as a frozenset: they keep that reading there."""
+    return frozenset(word for word, written in _FORMAL.items() if written.search(content))
+
+
+def _is_jiru(lemma):
+    """Is this word (never a set phrase: 肝に銘ずる, 措置を講ずる are named by the phrase data) a じる verb?"""
+    return bool(lemma) and lemma.endswith("ずる") and lemma[:-2].endswith(_JIRU) and not _PHRASE_PARTICLE.search(lemma)
+
+
+def written_orth(lemma, orth, surface):
+    """One use's dictionary form as its text writes it: 信じた is 信じる, 信ずれば and 信ぜよ 信ずる. `orth` (the tagger's) for
+    every other word."""
+    if _is_jiru(lemma) and orth and orth.endswith("ずる") and (surface or "").startswith(orth[:-2] + "じ"):
+        return orth[:-2] + "じる"
+    return orth
+
+
+def _jiru_orth(lemma, orths, surfaces):
+    """The spelling of a じる verb's row: the stem written most (信 / しん), then じる where the text writes it with じ more
+    often than with ず or ぜ (信ずる, 信ずれば, 信ぜよ), else ずる. The files' order never decides: a tie goes to the lemma's
+    own stem, then to the text."""
+    stems = {}
+    for orth, n in orths.items():
+        if orth and orth.endswith(("じる", "ずる")):
+            stems[orth[:-2]] = stems.get(orth[:-2], 0) + n
+    if not stems:
+        return None
+    stem = max(stems, key=lambda s: (stems[s], s == lemma[:-2], s))
+    ji = sum(n for s, n in surfaces.items() if s.startswith(stem + "じ"))
+    zu = sum(n for s, n in surfaces.items() if s.startswith((stem + "ず", stem + "ぜ")))
+    return stem + ("じる" if ji > zu else "ずる")
+
+
+def word_reading(word, reading, orth):
+    """The reading to show beside a word's spelling `orth` (never a set phrase's: `display_reading`): シンジル for a じる
+    verb shown with じる, the everyday ワタシ / アシタ for 私 / 明日 (`_EVERYDAY`), else `reading`. Display only."""
+    if orth and orth.endswith("じる") and reading and reading.endswith("ズル") and _is_jiru(word):
+        return reading[:-2] + "ジル"
+    spelling, shown = _EVERYDAY.get((word, reading), (None, None))
+    return shown if spelling is not None and orth == spelling else reading
+
+
+def display_orth(lemma, orths, surfaces=None):
     """The spelling to SHOW for a word: the commonest orthBase seen for it, else the lemma.
 
     UniDic's lemma is a lexeme id, not a name. It deliberately merges every spelling of a word into
@@ -76,9 +138,17 @@ def display_orth(lemma, orths):
     A sound word said with と and without is one row; it shows its と form whenever JMdict lists the word with its と —
     ドキッと, ぐっと, はっと, as dictionaries and the cards made from the list write it — even where the library says it
     bare more often (the user, 2026-10-01: "I want them on my cards with the と").
+
+    `surfaces` ({as the text writes it: count}): a じる verb is shown as the text writes it, 信じる where UniDic has
+    信ずる (`_jiru_orth`). Without them the tagger's own spelling: what words are matched by (the library map, a word
+    list), never moved by what is shown.
     """
     if not orths:
         return lemma
+    if surfaces and _is_jiru(lemma):
+        shown = _jiru_orth(lemma, orths, surfaces)
+        if shown:
+            return shown
     best, best_n = None, 0
     for orth, n in (_said_with_to(orths) or orths).items():
         if orth and (n > best_n):
@@ -191,7 +261,7 @@ def display_forms(lemma, orths, surfaces):
     """
     if not surfaces:
         return ""
-    shown = {lemma, display_orth(lemma, orths)}
+    shown = {lemma, display_orth(lemma, orths, surfaces)}
     forms = [s for s, _ in sorted(surfaces.items(), key=lambda kv: -kv[1]) if s and s not in shown]
     return "|".join(forms[:FORMS_LIMIT])
 

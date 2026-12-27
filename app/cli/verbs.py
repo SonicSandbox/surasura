@@ -191,7 +191,8 @@ def shown_kana(row):
     reading = row.get("Reading", "")
     if row.get("Kana"):
         return row["Kana"]
-    return (reading and plan_rules.kana_as_written(row.get("Orth") or row.get("Word", ""))) or reading
+    orth = row.get("Orth") or row.get("Word", "")
+    return (reading and plan_rules.kana_as_written(orth)) or plan_rules.word_reading(row.get("Word", ""), reading, orth)
 
 
 def _kinds(lang):

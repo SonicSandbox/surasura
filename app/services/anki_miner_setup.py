@@ -170,6 +170,8 @@ def look(settings, language):
         first = next((c for c in yours if c.get("blocks")), None) or (yours[0] if yours else None)
         fix = ({"say": first.get("say"), "do": first.get("do"), "update": bool(first.get("update")),
                 "setup": bool(first.get("setup"))} if first else None)
+        if first and first.get("reimport"):     # AM-DICT: the learner's own dictionaries, its window's to do
+            fix["reimport"] = True
         if fix and fix["setup"] and language in _FAILED:  # round 2 R2-6: it ran and didn't finish this session
             fix.update(setup=False, do=SETUP_DO_FAILED)
         return {"state": state, "version": version, "dots": dots, "fix": fix}
@@ -909,6 +911,8 @@ def _finish(settings, language, result, on_progress, chosen, save, said_before="
     if not found.get("path"):
         return "missing", said_before.strip() or None
     check = by_id.get("anki_miner_setup") or {}
+    if check.get("reimport"):       # AM-DICT: only its window re-imports the learner's own dictionaries
+        return SET_UP_REST, " ".join(filter(None, (f"{check.get('say')} {check.get('do')}.", said_before.strip())))
     if not check.get("setup"):
         return "ready", None
     items = set(check.get("items") or anki_miner.SETUP_ITEMS)
@@ -975,7 +979,8 @@ def _finish(settings, language, result, on_progress, chosen, save, said_before="
     if left.get("setup"):
         return SETUP_FAILED, " ".join(filter(None, (SETUP_STILL.format(say=left.get("say") or ""), said)))
     if left.get("state") == "needs-you":           # round 2 R2-7: its dictionaries in, a deck still to choose
-        return SET_UP_REST, " ".join(filter(None, (left.get("say") or "", said)))
+        do = f"{left.get('do')}." if left.get("reimport") else ""       # AM-DICT: the one thing left, said whole
+        return SET_UP_REST, " ".join(filter(None, (left.get("say") or "", do, said)))
     return SET_UP, said or None
 
 

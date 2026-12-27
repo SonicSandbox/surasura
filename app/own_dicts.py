@@ -61,6 +61,108 @@ def chain(root=None):
     return out
 
 
+# AM-DICT: the dictionaries Anki Miner's own setup downloads (its catalogue's slots; 3.15's `jmdict-english`,
+# `cc-cedict`): it rebuilds these alone — any other one enabled is the learner's own, which only its window re-imports
+CATALOGUE = {"ja": frozenset(("jmdict-english",)), "zh": frozenset(("cc-cedict",))}
+REIMPORT = "reimport after the app upgrade"     # Anki Miner's words for an index of another version (3.5 to 3.15)
+
+
+def _json(path):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def enabled(language, profile=None, root=None):
+    """AM-DICT: {dict_id: {"name", "index" (its index's version, None unread), "own"}} of the dictionaries switched on
+    for `language` in Anki Miner's `profile` (an id; None or its active one: gui_config.json, as `--api` reads it) that
+    are on disk. Read only, from each one's `meta.json` (its index is opened, read-only, only without one: an open
+    index would be in the way of a re-import). Never raises."""
+    root = root or home()
+    config = _json(os.path.join(root, "gui_config.json"))
+    if profile and profile != config.get("active_profile_id") and os.path.basename(str(profile)) == profile:
+        config = _json(os.path.join(root, "profiles", f"{profile}.json")) or config
+    if config.get("language") not in (None, language):
+        stash = config.get("language_stash")
+        parked = stash.get(language) if isinstance(stash, dict) else None
+        entries = parked.get("dictionary_chain") if isinstance(parked, dict) else None
+    else:
+        entries = config.get("dictionary_chain")
+    dicts = config.get("dicts_root")
+    dicts = dicts if isinstance(dicts, str) and os.path.isabs(dicts) else os.path.join(root, "dicts")
+    out = {}
+    for entry in entries if isinstance(entries, list) else ():
+        dict_id = entry.get("dict_id") if isinstance(entry, dict) and entry.get("enabled", True) else None
+        if not isinstance(dict_id, str) or os.path.basename(dict_id) != dict_id or dict_id in ("", ".", ".."):
+            continue
+        folder = os.path.join(dicts, dict_id)
+        meta = _json(os.path.join(folder, "meta.json")) or _meta(os.path.join(folder, "index.sqlite"))
+        if not meta:
+            continue
+        try:
+            index = int(meta.get("schema_version"))
+        except (TypeError, ValueError):
+            index = None
+        out[dict_id] = {"name": str(meta.get("source_name") or dict_id), "index": index,
+                        "own": dict_id not in CATALOGUE.get(language, ())}
+    return out
+
+
+def _meta(path):
+    """An index's own `meta` rows, or {}."""
+    if not os.path.isfile(path):
+        return {}
+    try:
+        conn = _open(path)
+        try:
+            return dict(conn.execute("SELECT key, value FROM meta").fetchall())
+        finally:
+            conn.close()
+    except (sqlite3.Error, ValueError, OSError):
+        return {}
+
+
+def to_reimport(items, language, profile=None):
+    """AM-DICT: the learner's own dictionaries Anki Miner says it can't read since its update (its `check`'s failed
+    `items`, {name: item}) -> {dict_id: {"name", "index"}}, {} when only its catalogue's are left (its setup rebuilds
+    those) or none is. Its words name them; which one is whose is read on disk. Named ones that can't be found there:
+    {"": None}, the learner's own — its window re-imports every one, its setup might not."""
+    said = "\n".join(str((items.get(name) or {}).get("message") or "") for name in ("dictionary", "resources"))
+    lines = [line for line in said.split("\n") if REIMPORT in line and line.startswith("Dictionar")]
+    if not lines:
+        return {}
+    named = {i: d for i, d in enabled(language, profile).items() if any(f"'{d['name']}'" in line for line in lines)}
+    if not named:
+        return {"": None}
+    return {i: {"name": d["name"], "index": d["index"]} for i, d in named.items() if d["own"]}
+
+
+def reimported(waiting, language, profile=None):
+    """Is every dictionary of `waiting` (`to_reimport`'s) read by another index now, or switched off or gone? None:
+    it can't be told (none named)."""
+    if not waiting or "" in waiting:
+        return None
+    now = enabled(language, profile)
+    return all(i not in now or now[i]["index"] != d["index"] for i, d in waiting.items())
+
+
+def after_update(index):
+    """The names of the learner's own dictionaries, in every library's language, that an Anki Miner reading `index`
+    won't read until they are re-imported. For its active profile and the one Connect mines with."""
+    from app.connect import setup
+    profile = (setup.read_record().get("anki_miner") or {}).get("profile")
+    names = {}
+    for language in CATALOGUE:
+        for of in dict.fromkeys((profile, None)):
+            for dict_id, d in enabled(language, of).items():
+                if d["own"] and d["index"] is not None and d["index"] < index:
+                    names[dict_id] = d["name"]
+    return list(names.values())
+
+
 def stamp(links):
     """The memo key: each dictionary's id, file time and size, in chain order."""
     out = []

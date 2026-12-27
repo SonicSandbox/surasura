@@ -203,7 +203,9 @@ CONNECT_ACTIONS = {"not-timed": ("check_again", "play_timing", "change_video", "
                    "book-add-audio": ("add_audio",),
                    # AM-FIX 2 (the lead's ruling 2): a swap an Anki Miner without `render` can't make — *Update*
                    # (Michi-U's route: the approved release, asked first; `runner.SWAP_UPDATE_NEED`)
-                   "swap-update": ("update_miner",)}
+                   "swap-update": ("update_miner",),
+                   # AM-DICT: the learner's own dictionaries after Anki Miner's update: its window, once
+                   "anki-miner-reimport": ("open_miner",)}
 SEEN_VERSION = 1
 _NO_VIDEO_REASON = "No video: its video isn't on this computer (or isn't downloaded yet)."   # runner.NO_VIDEO's words
 
@@ -831,7 +833,7 @@ def _update_version(kind):
     if "update_miner" not in CONNECT_ACTIONS.get(kind, ()):
         return {}
     from app.connect import am_release
-    return {"version": am_release.APPROVED}
+    return {"version": am_release.APPROVED, "reimport": am_release.reimports()}
 
 
 def _episode_of(by_id, item_id):
@@ -971,7 +973,9 @@ def miner_update(view):
         return None
     try:
         from app.connect import am_release
-        return am_release.update_for(kinds)
+        update = am_release.update_for(kinds)
+        names = am_release.reimports() if update else []        # AM-DICT: said before the yes
+        return dict(update, reimport=names) if names else update
     except Exception:
         return None
 
@@ -993,7 +997,7 @@ def _miner_entry(update, rows, seen):
     return Entry(key=key, kind=MINER_UPDATE, title=STRINGS["miner_update_title"].format(version=version, what=what),
                  lines=(), actions=("update_miner",), unseen=key not in seen,
                  say=STRINGS["miner_update_say"].format(n=wait, version=version),
-                 data={"version": version, "kinds": kinds, "titles": n})
+                 data={"version": version, "kinds": kinds, "titles": n, "reimport": update.get("reimport") or []})
 
 
 def _no_subs_all(view):

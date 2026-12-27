@@ -2543,7 +2543,8 @@ class NeedsYou(QObject):
         from app.qt import wizard_strings as W
         version = (entry.data or {}).get("version") or ""
         self.confirming = confirm.ask(
-            self.win, strings.NEEDS_UPDATE_MINER_ASK.format(version=version), W.INSTALL_ASK_BODY, W.INSTALL_ASK_YES,
+            self.win, strings.NEEDS_UPDATE_MINER_ASK.format(version=version),
+            W.install_body((entry.data or {}).get("reimport")), W.INSTALL_ASK_YES,
             W.INSTALL_ASK_YES_TIP, no=W.INSTALL_ASK_NO, no_tip=W.INSTALL_ASK_NO_TIP,
             on_answer=lambda yes: yes and self._update_miner(entry))
 
@@ -2571,12 +2572,30 @@ class NeedsYou(QObject):
         def done(answer):
             from app.qt import wizard_strings as W
             result, updated = answer
-            self._say(strings.NEEDS_MINER_UPDATED if updated else {
+            own = (entry.data or {}).get("reimport")
+            self._say((strings.NEEDS_MINER_UPDATED_REIMPORT if own else strings.NEEDS_MINER_UPDATED) if updated else {
                 "busy": strings.NEEDS_MINER_BUSY, "opened-releases": W.INSTALL_OPENED,
                 "cancelled": W.INSTALL_STOPPED}.get(
                 result, strings.NEEDS_MINER_NOT_UPDATED))
             self.refresh()
         self._press("update_miner", entry, run, then=done, goes=False)
+
+    def _do_open_miner(self, entry, _line):
+        """AM-DICT: *Open Anki Miner* for the learner's own dictionaries — its window started on a worker, never a
+        second one beside an open one (Disc-T1). The card goes by itself once they are re-imported."""
+        read_settings, found = self.read_settings, {}
+
+        def target():
+            from app.connect import anki_miner
+            found["open"] = anki_miner.window_open()
+            return None if found["open"] else anki_miner.find(read_settings() or {})
+
+        def then(opened):
+            self._say(strings.NEEDS_MINER_OPENED if opened else strings.NEEDS_MINER_IS_OPEN if found.get("open")
+                      else strings.NEEDS_MINER_NOT_OPENED.format(why=strings.NEEDS_MINER_NOT_FOUND))
+        qpress.open(self.win, target, control=self._control("open_miner", entry),
+                    key=self._press_key("open_miner", entry), then=then,
+                    failed=lambda info: self._say(strings.NEEDS_MINER_NOT_OPENED.format(why=info[0])))
 
     # Michi-NS (3.0.1, SPEC no-subs §3, §7.3): videos with no subtitle
     def _do_make_from_audio(self, entry, line):

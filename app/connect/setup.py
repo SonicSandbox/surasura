@@ -66,6 +66,13 @@ ADDRESS_SAY = "Anki Miner can't reach Anki, though Surasura can: its AnkiConnect
 ADDRESS_DO = "Surasura sets Anki Miner to its own address for you, nothing to open"
 PROFILE_SAY = "Anki Miner has no profile called \"{name}\", the one Surasura's Anki Miner profile setting names."
 PROFILE_DO = "Surasura makes it for you, a copy of your Anki Miner settings, nothing to open"
+# AM-DICT (PROVISIONAL words): an update of Anki Miner reads no dictionary an older one imported. Its setup rebuilds
+# only its own; the learner's need its window's *Reimport All* once — the one thing only that window does
+REIMPORT_SAY = "Your own dictionaries need one re-import after Anki Miner's update{named}."
+REIMPORT_DO = "Open Anki Miner and press Reimport All (a few minutes), then close it: your cards go on by themselves"
+REIMPORT_NEED = ("Your own dictionaries need one re-import in Anki Miner: press Reimport All there, then close it. Your "
+                 "cards go on by themselves.")
+STALE_WORDS = "to be built again after its update"
 UPDATE_DO = ("Update Anki Miner from Surasura (Settings → Tools): its installer brings what's missing, and "
              "Surasura finishes the rest for you")
 UPDATE_PROFILE_DO = ("Choose a profile Anki Miner has in Surasura's settings (Tools → Anki Miner profile), or "
@@ -391,10 +398,24 @@ def _miner_error(id_, e):
 def _named(items, language=None):
     """`check` items as the line names them: Anki Miner's own words, but Surasura's where its words send you to its
     window (A5F2: its ffmpeg message says "set its location in Anki Miner's settings"; Zh-C: its Chinese pack's,
-    `LANGUAGE_ITEM_WORDS`)."""
-    return "; ".join(f"{name}: " + (LANGUAGE_ITEM_WORDS.get((language, name)) or ITEM_WORDS.get(name)
-                                    or item.get("message") or "not ready")
-                     for name, item in items.items())
+    `LANGUAGE_ITEM_WORDS`; AM-DICT: its dictionaries after an update), the same words under two items said once."""
+    from app import own_dicts
+    out, said = [], set()
+    for name, item in items.items():
+        ours, message = LANGUAGE_ITEM_WORDS.get((language, name)) or ITEM_WORDS.get(name), item.get("message")
+        if not ours and message:
+            if message in said:
+                continue
+            said.add(message)
+            ours = STALE_WORDS if own_dicts.REIMPORT in str(message) else message
+        out.append(f"{name}: {ours or 'not ready'}")
+    return "; ".join(out)
+
+
+def _names(waiting):
+    """`own_dicts.to_reimport`'s as the line names them: the first, and how many more."""
+    names = [d["name"] for d in waiting.values() if d]
+    return "" if not names else f": {names[0]}" if len(names) == 1 else f": {names[0]} and {len(names) - 1} more"
 
 
 def _anki_miner(settings, language, answered):
@@ -475,10 +496,18 @@ def _anki_miner(settings, language, answered):
     failed = anki_miner.unfinished(items, ready.get("ready"))
     anki_down = "anki" in failed
     own = {name_: item for name_, item in failed.items() if not (anki_down and name_ in ANKI_ITEMS)}
+    from app import own_dicts
+    waiting = own_dicts.to_reimport(own, language, profile)
+    if waiting:                     # AM-DICT: its window's to do, its catalogue's with them: never its setup's download
+        own = {name_: item for name_, item in own.items() if name_ not in ("dictionary", "resources")}
     # A5F2: Anki Miner can't reach the Anki Surasura reaches: Surasura sets its address (Z-3), with the rest it sets
     address = anki_down and answered and "Z-3" in anki_miner.features(info)
     if ready.get("ready") is True:          # its own verdict; what a mine doesn't need never counts
         out.append(_check("anki_miner_setup", OK, "Anki Miner's own setup is finished."))
+    elif waiting and not own and not address:
+        check = _check("anki_miner_setup", NEEDS_YOU, REIMPORT_SAY.format(named=_names(waiting)), REIMPORT_DO)
+        check["reimport"] = True
+        out.append(check)
     elif own and anki_miner.can_set_up(info, own):
         # A4M1-2 / A4M1-2b (leans taken, PROVISIONAL): what Anki Miner's own `setup` installs and what its
         # `settings-import` sets (the deck, note type and fields), Surasura does for you

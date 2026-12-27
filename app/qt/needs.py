@@ -2664,15 +2664,24 @@ class NeedsYou(QObject):
         says how it ended."""
         registry = getattr(getattr(self.win, "services", None), "registry", None)
         lang, read_settings, cancel = self.language, self.read_settings, threading.Event()
+        said = bridge.Relay(self.win)
+        said.said.connect(self.win.say)
 
         def run():
             from app.connect import am_release, setup
+            from app.qt import first_run
             from app.services import anki_miner_setup as route
             from app.services.settings import thaw
             result = route.install_as_job(registry, lambda _done, _total: None, cancel, lambda _r: None,
                                           confirm=lambda: True)          # (asked above, before any byte)
+            rebuilds = False
             if result == route.INSTALLER_CLOSED:
-                setup.follow_install(thaw(read_settings() or {}), lang, force=True)
+                settings = thaw(read_settings() or {})
+                rebuilds = route.begin_rebuild(settings)
+                setup.follow_install(settings, lang, force=True, kick=not rebuilds)
+            if rebuilds:                # the recommended ones made ready in this press; Connect goes on at its end
+                first_run.rebuild_dictionaries(said.call, registry, settings, lang)
+                return result, strings.NEEDS_MINER_UPDATED_NEXT
             version = am_release.installed()
             updated = am_release.known(version) and am_release._key(version) >= am_release._key(am_release.APPROVED)
             # AM-DICT: what is still the learner's to press, read once it's updated

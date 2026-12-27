@@ -118,3 +118,22 @@ def test_the_updates_question_names_them_before_the_yes(world, monkeypatch):  # 
     assert W.INSTALL_ASK_REIMPORT.format(n=3) in said
     tips = [b.toolTip() for b in ny.confirming.findChildren(QPushButton) if b.text() == W.INSTALL_ASK_YES]
     assert len(tips) == 1 and all(name in tips[0] for name in OWN), "which ones: behind the yes"
+
+
+@pytest.mark.parametrize("answer, own, said", [
+    (("rebuilt", None), [], strings.MINER_REBUILT), (("rebuilt", None), OWN, strings.MINER_REBUILT_OWN),
+    (("failed", "no internet"), [], strings.MINER_REBUILD_LEFT.format(why=" (no internet)"))])
+def test_the_updates_press_goes_on_with_the_dictionaries_and_says_how_it_ended(world, stood_in, monkeypatch,  # noqa: F811
+                                                                               answer, own, said):
+    from app.connect import am_release
+    from app.services import anki_miner_setup as route
+    ran = []
+    monkeypatch.setattr(am_release, "reimports", lambda version=None, own_=own, own=True: own_ if own else [])
+    monkeypatch.setattr(route, "begin_rebuild", lambda settings: True)
+    monkeypatch.setattr(route, "rebuild_after_update", lambda registry, settings, lang: ran.append(lang) or answer)
+    seed, win, writer, ny = world(connect=ON)
+    _said(win, stood_in)
+    button(ny, entry_of(ny, service.MINER_UPDATE).key, "update_miner").click()
+    ny.confirming.yes.click()
+    assert wait_until(lambda: said in stood_in["said"], 5), stood_in["said"]
+    assert strings.NEEDS_MINER_UPDATED_NEXT in stood_in["said"] and ran == ["ja"]

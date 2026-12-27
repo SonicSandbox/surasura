@@ -50,6 +50,7 @@ import os
 import shutil
 import sys
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -411,11 +412,13 @@ def install_as_job(registry, on_progress, cancel, on_end, confirm=None):
     cancel sets `cancel`; the quit cancels it) -> `install`'s result. No registry, or no `confirm`: `install` alone."""
     if registry is None or confirm is None:
         return install(on_progress, cancel, on_end, confirm)
+    from app.connect import setup
     job = []
 
     def asked():
         yes = confirm()
         if yes:
+            setup.HELD.set()        # its press follows the update, once: Connect started now would hold it up
             job.append(registry.record(JOB_KIND, JOB_LABEL, cancel=lambda _job: cancel.set(), on_quit="cancel"))
         return yes
 
@@ -427,6 +430,8 @@ def install_as_job(registry, on_progress, cancel, on_end, confirm=None):
     try:
         result = install(progress, cancel, on_end, confirm=asked)
     finally:
+        if result != INSTALLER_CLOSED:
+            setup.HELD.clear()
         if job:
             fell_back = result == OPENED_RELEASES      # the download failed: its page opened in the browser
             job[0].finish(ok=not fell_back, message=JOB_FELL_BACK if fell_back else None,
@@ -914,7 +919,11 @@ def _finish(settings, language, result, on_progress, chosen, save, said_before="
     check = by_id.get("anki_miner_setup") or {}
     if check.get("reimport"):       # AM-DICT: only its window re-imports the learner's own dictionaries
         return SET_UP_REST, " ".join(filter(None, (f"{check.get('say')} {check.get('do')}.", said_before.strip())))
+    profile = by_id.get("anki_profile") or {}
+    elsewhere = bool(result.get("open_profile")) and profile.get("state") == "waiting"
     if not check.get("setup"):
+        if elsewhere and check.get("state") == "waiting":     # Anki is open on another profile: never "finished"
+            return SET_UP_REST, " ".join(filter(None, (f"{profile.get('say')} {profile.get('do')}.", said_before.strip())))
         return "ready", None
     items = set(check.get("items") or anki_miner.SETUP_ITEMS)
     from app import path_utils
@@ -983,6 +992,106 @@ def _finish(settings, language, result, on_progress, chosen, save, said_before="
         do = f"{left.get('do')}." if left.get("reimport") else ""       # AM-DICT: the one thing left, said whole
         return SET_UP_REST, " ".join(filter(None, (left.get("say") or "", do, said)))
     return SET_UP, said or None
+
+
+REBUILD_LABEL = "Making Anki Miner's dictionaries ready"
+REBUILD_WAITS = "Close Anki Miner: its dictionaries are made ready then"
+REBUILD_OWN_WAITS = "Press Reimport All in Anki Miner, then close it"     # its window builds every one
+REBUILT = "rebuilt"                 # `rebuild`: they are ready again (or its window made them so)
+REBUILD_LOOK_S, REBUILD_WAIT_S = 2.0, 60 * 60
+
+
+def to_rebuild(settings, languages=("ja", "zh")):
+    """The languages whose recommended dictionary the installed Anki Miner can't read since its update, where its own
+    `setup` rebuilds it and changes nothing else (`own_dicts.rebuild_keeps`) -> (path, profile id, [languages])."""
+    from app import own_dicts
+    found = _connect_profile(settings)
+    index = am_release.index_of(am_release.installed())
+    if found is None or not index:
+        return None, None, []
+    path, _info, profile = found
+
+    def stale(language):
+        return any(not d["own"] and d["index"] is not None and d["index"] < index
+                   for d in own_dicts.enabled(language, profile).values())
+    return path, profile, [lang for lang in languages if stale(lang) and own_dicts.rebuild_keeps(lang, profile)]
+
+
+def begin_rebuild(settings):
+    """Right after Anki Miner's installer closed (a worker): are its recommended dictionaries to be made ready now? No:
+    the follower goes on as ever (`setup.HELD` let go). Yes: the caller runs `rebuild_after_update` on a thread."""
+    from app.connect import setup
+    todo = False
+    try:
+        todo = bool(to_rebuild(settings)[2])
+    except Exception:                   # what can't be told now stays *Finish its setup*'s
+        logging.getLogger(__name__).warning("Anki Miner's dictionaries couldn't be looked at", exc_info=True)
+    finally:
+        if not todo:
+            setup.HELD.clear()
+    return todo
+
+
+def rebuild_after_update(registry, settings, language, sleep=time.sleep):
+    """The rest of an update's press, on a thread of its own (it may outlive the window): `rebuild`, then the update
+    followed — the checks again, Connect kicked, so the waiting cards go on or *Needs you* says what is left. ->
+    `rebuild`'s answer. Never raises."""
+    from app.connect import setup
+    try:
+        return rebuild(registry, settings, sleep)
+    finally:
+        setup.HELD.clear()
+        setup.follow_install(settings, language, force=True)
+
+
+def rebuild(registry, settings, sleep=time.sleep):
+    """In the press that updated Anki Miner: its own `setup` downloads and imports the recommended dictionaries its new
+    version can't read (`to_rebuild`) — never the learner's own, their order, a deck or a note type. Its window open
+    (the installer's last page opens it): waited for, REBUILD_WAIT_S at most, and looked at again after, so what the
+    window rebuilt is never downloaded twice. -> (REBUILT | BUSY | CANCELLED | SETUP_FAILED, Anki Miner's words or
+    None). Blocking; never raises. What failed stays *Finish its setup*'s."""
+    try:
+        if _busy():
+            cancel, until = threading.Event(), time.monotonic() + REBUILD_WAIT_S
+            waits = registry.record(SETUP_JOB_KIND, REBUILD_OWN_WAITS if am_release.reimports() else REBUILD_WAITS,
+                                    cancel=lambda _job: cancel.set()) if registry is not None else None
+            try:
+                while _busy():
+                    if cancel.is_set() or time.monotonic() > until:
+                        return (CANCELLED if cancel.is_set() else BUSY), None
+                    sleep(REBUILD_LOOK_S)
+            finally:
+                if waits is not None:
+                    waits.finish(cancelled=cancel.is_set())
+        job = registry.record(SETUP_JOB_KIND, REBUILD_LABEL, on_quit="detach") if registry is not None else None
+        answer = (SETUP_FAILED, None)
+        try:
+            answer = _rebuild(settings)
+        except anki_miner.AnkiMinerError as e:
+            answer = (BUSY, None) if e.kind == "busy" else (SETUP_FAILED, e.message)
+        finally:
+            if job is not None:
+                job.finish(ok=answer[0] == REBUILT, message=answer[1])
+        return answer
+    except Exception as e:
+        return SETUP_FAILED, str(e)
+
+
+def _rebuild(settings):
+    if not _ONE_INSTALL.acquire(blocking=False):
+        return BUSY, None
+    folder = anki_miner.setup_folder()
+    try:
+        path, profile, languages = to_rebuild(settings)     # again: its window may have rebuilt them meanwhile
+        os.makedirs(folder, exist_ok=True)
+        progress = os.path.join(folder, anki_miner.PROGRESS)
+        for language in languages:
+            anki_miner.run_setup(path, language, profile, progress)
+            _go_on(settings, language, SET_UP)
+        return REBUILT, None
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+        _ONE_INSTALL.release()
 
 
 def finish_setup_as_job(registry, settings, language, on_progress=None, chosen=None, save=None):

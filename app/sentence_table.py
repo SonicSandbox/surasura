@@ -137,6 +137,12 @@ def _lists(language):
     return found
 
 
+def name_rules(language):
+    """(the titles, the particles, だ / です) `LineWords._about` reads after a person's name."""
+    _grammar, particles, _helpers, titles = _lists(language)
+    return titles, particles, _COPULA
+
+
 def grammar_words(language):
     """Every grammar word of `language` by base form (particles, auxiliaries, prefixes, suffixes, sounds): the one list
     for a reader of the token store's counts, which keep no part of speech (Stats' *The words you needed most*)."""

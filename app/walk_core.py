@@ -114,6 +114,10 @@ class Core:
         people, types = self.people, walk.types
         self._person = _Table(np, bool, lambda t: types[t] is not None and types[t][0] in people)
         self._own_person = _Table(np, bool, lambda i: walk.own[i][0] in people)
+        # what may follow a name the line is about: a particle or だ / です — or a title, or more of the name, before it
+        after = frozenset(chain(people, *self.name_rules))
+        self._after = _Table(np, bool, lambda t: types[t] is not None and types[t][0] in after)
+        self._own_after = _Table(np, bool, lambda i: walk.own[i][0] in after)
         self._spelled, self.spelling = {}, []       # (phrase, its token ids) -> number; number -> (phrase, orth, written)
         self._bound = {}
         if self.phrase_set is not None:
@@ -410,11 +414,7 @@ class Core:
         heads = np.flatnonzero(new)
         pair, group = ordered[heads], np.cumsum(new) - 1
         u = unknown[order]
-        if n_hot:
-            n_unknown = np.add.reduceat(u, heads, dtype=np.int64)
-            said = np.add.reduceat(b.codes[hot[order]] & 1, heads, dtype=np.int64)
-        else:
-            n_unknown = said = np.zeros(0, np.int64)
+        n_unknown = np.add.reduceat(u, heads, dtype=np.int64) if n_hot else np.zeros(0, np.int64)
         left, survives = n_unknown, unknown
         file_bound = None
         if len(given):
@@ -454,7 +454,7 @@ class Core:
         else:
             can = rows[0]()
         target = (left > 0) & ~is_rare & can[pair_k]
-        t_s, t_k, t_said, t_first = pair_s[target], pair_k[target], said[target], hot[order][heads][target]
+        t_s, t_k, t_first = pair_s[target], pair_k[target], hot[order][heads][target]
         if len(mi):
             if counting:
                 shown = self._can.at(mi)
@@ -477,6 +477,9 @@ class Core:
         chars[asked] = np.fromiter(map(len, map(bytes.decode, texts)), np.int64, len(texts))
         hashes[asked] = np.fromiter(map(zlib.crc32, texts), np.uint32, len(texts))
         del texts
+        if self.people:
+            self._calls(b, own, sentence, wanted)
+        t_said = np.add.reduceat(b.codes[hot[order]] & 1, heads, dtype=np.int64)[target] if n_hot else t_s
         over = chars > self.max_chars
         keep = ~over[t_s]
         shown_keep = ~over[ms[shown]]
@@ -490,7 +493,7 @@ class Core:
         if not shown_keep.all():
             shown = shown[shown_keep]
 
-        self._lines(b, src_of, own, sentence, hot, unknown, (ms, ma, mz, mi), shown, (t_s, t_k, t_said, t_first),
+        self._lines(b, src_of, sentence, hot, unknown, (ms, ma, mz, mi), shown, (t_s, t_k, t_said, t_first),
                     (learn_k, learn_at, n_learn), chars, hashes, over, rare)
         if not counting:
             return None
@@ -631,6 +634,40 @@ class Core:
             out[own] = own_table.upto(len(self.walk.own))[ids[own] - _RUN]
         return out
 
+    def _calls(self, b, own, sentence, wanted):
+        """The people said as a call in the `wanted` lines: counted by the indexer, which knows no people, and no word of
+        the line (`sentence_table.LineWords._about`, asked of those tokens alone) — taken out of the batch's numbers."""
+        np, walk = self.np, self.walk
+        at = np.flatnonzero(self._typed(b.ids, own, self._person, self._own_person) & (b.codes & 1 != 0))
+        at = at[(wanted & b.kept)[sentence[at]]]
+        if not len(at):
+            return
+        # (a call is told by the word after the name: the last one of its line, or one that is no particle, is one)
+        last = b.starts[sentence[at] + 1]
+        more = at + 1 < last
+        ids = b.ids[np.where(more, at + 1, at)]
+        follows = self._typed(ids, (ids >= _RUN) if own is not None else None, self._after, self._own_after)
+        call = ~(more & follows)
+        people, titles, particles, copula = self.people, *self.name_rules
+        held, text = -1, ""
+        for x in np.flatnonzero(~call).tolist():
+            i, end, s = int(at[x]), int(last[x]), int(sentence[at[x]])
+            if s != held:
+                held, text = s, b.text(s)
+            tokens = list(map(walk.token, b.ids[i:end].tolist()))
+            places = (b.codes[i:end] >> 1).tolist()
+            j, n = 1, end - i
+
+            def apart(j):               # is there something between token j - 1 and token j?
+                a, surface = places[j - 1], tokens[j - 1][2]
+                return text[a + len(surface) if text.startswith(surface, a) else a:places[j]].strip()
+            while j < n and (tokens[j][0] in people or tokens[j][0] in titles) and not apart(j):
+                j += 1
+            call[x] = not (j < n and not apart(j) and (tokens[j][0] in particles or tokens[j][0] in copula))
+        gone = at[call]
+        b.codes[gone] &= 0xFFFE
+        np.subtract.at(b.totals, sentence[gone], 1)
+
     def _mark(self, b, own):
         """The batch's young words' tokens kept, file by file (`marked`)."""
         np = self.np
@@ -644,7 +681,7 @@ class Core:
                 self.marked.lines[_norm(path)] = ((lines[x:y] - b.base[f]).astype(np.int32), types[x:y].copy())
 
     # ---- the candidate lines ------------------------------------------------------------------------------------ #
-    def _lines(self, b, src_of, own, sentence, hot, unknown, matches, shown, targets, learn, chars, hashes, over, rare):
+    def _lines(self, b, src_of, sentence, hot, unknown, matches, shown, targets, learn, chars, hashes, over, rare):
         """The batch's candidate lines, put in the table: a word's (`targets`) and a phrase's (`shown` of `matches`)."""
         np, walk, table = self.np, self.walk, self.table
         t_s, t_k, t_said, t_first = targets
@@ -664,14 +701,9 @@ class Core:
                 besides[i] = int((b.codes[a:z] & 1).sum())
             besides[n_words:] = b.totals[p_s] - besides[n_words:]
             begins[n_words:] = b.codes[p_a] >> 1
-        # ... counted by the line's tokens where the kept counts don't say: none kept, or a person in it
+        # ... counted by the line's tokens where the kept counts don't say
         by_token = ~b.kept
         by_token[sentence[hot[self._odd.upto(len(walk.keys))[b.kid[hot]]]]] = True
-        uncounted = by_token
-        if self.people:
-            person = self._typed(b.ids, own, self._person, self._own_person)
-            by_token = by_token.copy()
-            by_token[sentence[np.flatnonzero(person & (b.codes & 1 != 0))]] = True
         slow = np.flatnonzero(by_token[line_s])
         if len(slow):
             held = (-1, None)
@@ -691,7 +723,7 @@ class Core:
         used = np.zeros(len(n_learn), bool)
         used[line_s] = True
         groups = np.flatnonzero(used)
-        here = int(uncounted[groups].sum())
+        here = int(by_token[groups].sum())
         self.counted[0] += len(groups) - here
         self.counted[1] += here
         group_of = np.cumsum(used) - 1

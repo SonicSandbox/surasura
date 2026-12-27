@@ -2229,7 +2229,7 @@ async function playLine(k) {
   const id = curWordId(), w = id != null && wordNow(id), ln = w && w[9][k];
   if (!ln) return;
   const src = srcOf(id, ln[1]); if (!src) return;
-  soundFor = null;
+  playFor = lineId(ln, src);
   if (videoLine(src)) { playSound(id, k, ln, src); return; }
   if (lostLine(src)) { showVideo(id, k, src); return; }
   if (!src[3]) return;
@@ -2241,17 +2241,17 @@ async function playLine(k) {
     const a = await doorCall("clip/cut", { line_id: timedId(ln, src) }, CLIP_MS);
     if (b) b.classList.remove("wait");
     if (!a || !a.ok) { toast(a && a.error || "Surasura couldn't cut that line."); return; }
-    if (curWordId() !== id) return;
+    if (curWordId() !== id || playFor !== lineId(ln, src)) return;   // (another ▶ pressed meanwhile plays, never this over it)
     url = `http://127.0.0.1:${DOOR.port}${a.url}`; from = 0; end = null;
   }
-  try { player.src = url; player.currentTime = from; playEnd = end; await player.play(); } catch (e) { toast("This browser can't play that file."); }
+  playFrom(url, from, end);
 }
 /* ▶ a YouTube line (LINE-SOUND): its video's own sound, brought in by Surasura (line/sound) — at once when it is kept
    (what he studies NOW is, by itself), else its button turns until it is here: the door answers `wait` and is asked
    again. Only the newest press plays, and only on its word: a sound that came later is kept for the next press. */
-const SOUND_MS = 15 * 60000, SOUNDING = new Set();      // the longest wait for one; the lines (`lineId`) waited for
+const SOUND_MS = 15 * 60000, SOUND_TOLD_MS = 1500, SOUNDING = new Set();      // the longest wait for one; when it says what it downloads; the lines (`lineId`) waited for
 // (src[4]: its link, so its video is known; src[3]: a file of the learner's own plays as ever; never ▷, `lostLine`)
-let soundFor = null;                                    // the line the newest press waits for (any other ▶: none)
+let playFor = null;                                     // the line (`lineId`) of the newest ▶ (the word's own: none)
 const videoLine = (src) => !!src && src[1] === "youtube" && !!src[4] && !src[3] && !OUTSIDE && lineItem(src) != null && D.routes != null && built("line/sound");
 function soundWait(lid, on) {
   if (on) SOUNDING.add(lid); else SOUNDING.delete(lid);
@@ -2261,17 +2261,17 @@ function soundWait(lid, on) {
 async function playSound(id, k, ln, src) {
   if (!live()) { toast("Surasura is closed: this line plays when the journey is open from Surasura."); return; }
   const lid = lineId(ln, src), until = Date.now() + SOUND_MS;
-  soundFor = lid;
   if (SOUNDING.has(lid)) return;                       // (already on its way)
   soundWait(lid, true);
+  const told = setTimeout(() => { if (curWordId() === id) toast("Getting this video's sound from YouTube… only this first time."); }, SOUND_TOLD_MS);
   let a = null;
   try {
     do { a = await doorCall("line/sound", { item: lineItem(src), text: ln[0] }, CLIP_MS); }
     while (a && a.ok && a.wait && Date.now() < until);
-  } finally { soundWait(lid, false); }
+  } finally { clearTimeout(told); soundWait(lid, false); }
   const here = curWordId() === id;
   if (!a || !a.ok || !a.found) { if (here) toast(a && a.error || (a && a.wait ? "Its sound is still coming: press ▶ again in a while." : "Surasura couldn't play that line.")); return; }
-  if (!here || soundFor !== lid) return;
+  if (!here || playFor !== lid) return;
   playFrom(...a.found);
 }
 async function playFrom(url, from, end) {
@@ -2362,7 +2362,7 @@ async function playWord() {
   const id = curWordId(), w = id != null && wordNow(id);
   if (!w || !(w[6] & 8)) return;
   if (!live()) { toast("Surasura is closed: ▶ the word plays from your card when Surasura is open."); return; }
-  soundFor = null;
+  playFor = null;
   const a = await doorCall("word/audio", { word: w[0] });
   if (!a || !a.ok) { toast(a && a.error || "No audio on its card."); return; }
   try { player.src = `http://127.0.0.1:${DOOR.port}${a.url}`; playEnd = null; await player.play(); } catch (e) {}
@@ -3020,7 +3020,7 @@ function afterFirstWord() {
 }
 window.__J = { S, page, rail: () => rail, TIMES, D, HS, MARK, MWAIT, PRE, PN, PNWAIT, STEPPED, SHOWN_NEW, isNew, newCount, FLAGGED, ASKS, CHOSEN, setAsks, readSwaps, ASK_POLL_MS, BUSY_RETRY_MS, QUEUE: () => QUEUE, SET, SET_WAIT, SETTINGS, KEYS: () => KEYS, ACTIONS, PRESETS,
   RC, go, step, walk, walkNext, epStep, markWord, pickLine, selLine, chooseLine, hasCard, pickOff, srcOf, shownLines, drawPart, drawActs, drawDesk, redrawMarks, prestudied, setSetting, setFilter, setOrder, toggleFocus, toggleList, search, jumpTo, hello, readState, flushQueue, drawWord,
-  openSettings, openKeys, openFlag, flagLine, closeLayer, doAction, curWordId, wordNow, seq, loadEp, epReady, blob, blobNow, kanjiTip, lineId, lineItem, stoneSvg, setDoor, mediaUrl,
+  openSettings, openKeys, openFlag, flagLine, closeLayer, doAction, curWordId, wordNow, seq, loadEp, epReady, blob, blobNow, kanjiTip, lineId, lineItem, stoneSvg, setDoor, mediaUrl, playWord,
   CHUNKS, SIDX, WORDS, SLN, buildSearch, findLines, goBack, placeNow, goPlace, restoreBack, backView, FOUND: () => ({ F, RES, RESI }), tipText, nextEp, listScrolled, D14_MS, get SWAP_SHOWN() { return SWAP_SHOWN; }, get OUTSIDE() { return OUTSIDE; }, MSIZES, msize, meaningSize, toggleMeaning, worthHtml, drawWorth };
 start();
 </script>

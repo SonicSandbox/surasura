@@ -322,6 +322,38 @@ def test_yt_dlp_itself_is_downloaded_for_a_press_only(monkeypatch):
     assert _press(ids[ONE])["found"]
 
 
+def test_a_press_whose_thread_cant_start_leaves_the_next_press_free(monkeypatch):
+    from app.services import window_idle
+    ids = _library("ja", [(ONE, "soon")])
+    _settings(monkeypatch)
+    _ytdlp(monkeypatch)
+    real = window_idle.thread
+    monkeypatch.setattr(window_idle, "thread", lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("no thread")))
+    with pytest.raises(RuntimeError):
+        _press(ids[ONE])
+    monkeypatch.setattr(window_idle, "thread", real)
+    assert _press(ids[ONE])["found"]
+
+
+def test_two_sounds_landing_at_once_never_pass_the_cap(tmp_path, monkeypatch):
+    monkeypatch.setattr(line_sounds, "CAP_BYTES", 150)
+    files = []
+    for n, video in enumerate((ONE, TWO, THREE)):
+        (tmp_path / f"{n}.m4a").write_bytes(b"\0" * 100)
+        files.append((video, str(tmp_path / f"{n}.m4a")))
+    go = threading.Barrier(3)
+
+    def land(video, path):
+        go.wait()
+        line_sounds.keep_in_room("ja", video, path)
+    workers = [threading.Thread(target=land, args=f, daemon=True) for f in files]
+    for w in workers:
+        w.start()
+    for w in workers:
+        w.join(5)
+    assert line_sounds.size() == (100, 1)
+
+
 def test_the_quit_ends_a_press_and_its_download(monkeypatch):
     ids = _library("ja", [(ONE, "soon")])
     _settings(monkeypatch)

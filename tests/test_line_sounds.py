@@ -103,13 +103,15 @@ def test_a_heard_videos_times_are_anki_miners_own(tmp_path):
 
 
 @pytest.mark.parametrize("broken", [None, "x", [], [1], [5, 5, []], [9, 3, []], [1, 9, "x"], [1, 9, [3]], [True, 9, []],
-                                    [1.5, 9, []], [-4, 9, []]])
+                                    [1.5, 9, []], [-4, 9, []], 5, True, {"a": 1}])
 def test_a_damaged_time_is_as_none(tmp_path, broken):
     """A hand-edited or half-synced sidecar never stops the line: the whole second serves."""
     path, _l = _transcript(tmp_path, "ja", JA_PERSON, fine=False)
     side = dict(ls.sidecar(path), times=[broken] * 4)
     assert ls.span(path, "ja", "今日は秋葉原に来ています。", ls.fine_times(side)) == (1.0, 4.0)
     assert ls.fine_times({"cues": [broken], "times": broken, "heard": broken}, {"lines": [broken]}) == {}
+    assert ls.fine_times({"cues": broken, "heard": {"cues": broken}}, {"lines": broken}) == {}
+    assert ls.fine_times({"cues": [["大家好", 1]], "times": broken}, {"lines": broken}) == {}
 
 
 def test_a_line_not_in_the_transcript_or_a_file_with_no_times_is_none(tmp_path):

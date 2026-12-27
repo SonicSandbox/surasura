@@ -878,6 +878,12 @@
         btn().click(); await settle(); await goWord(E, other); open(); await settle(8);
         ok("a word left while its sound comes: nothing plays", PLAYS.length === p0 + 1);
         await goWord(E, wi);
+        // another ▶ pressed while its sound comes: that one plays, never this over it
+        gate = new Promise((r2) => (open = r2));
+        const w6 = J.wordNow(id)[6]; J.wordNow(id)[6] = w6 | 8;       // (the word's own ▶: its card's audio, none in this fake)
+        btn().click(); await settle(); J.playWord(); open(); await settle(8);
+        J.wordNow(id)[6] = w6;
+        ok("another ▶ pressed while its sound comes: nothing plays over it", PLAYS.length === p0 + 1, PLAYS.length - p0);
         // refused: said in its own words, and the button rests
         answers = [{ ok: false, error: "This video is gone from YouTube." }]; gate = Promise.resolve();
         btn().click(); await settle(8);

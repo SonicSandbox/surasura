@@ -84,6 +84,13 @@ def _write(path, data):
     os.replace(temp, path)
 
 
+def keep_in_room(language, video, sound, lines=None, stays=()):
+    """`room` for the file at `sound` and `keep`, as one step (two sounds landing at once never pass the cap) -> its
+    path, or None: no room."""
+    with _LOCK:
+        return keep(language, video, sound, lines) if room(os.path.getsize(sound), stays=stays) else None
+
+
 def keep(language, video, sound, lines=None):
     """The file at `sound` (on this drive) becomes the video's kept sound, whole or not at all; `lines`: its captions'
     finer times (`caption_lines`) -> its path. Raises OSError."""
@@ -95,10 +102,10 @@ def keep(language, video, sound, lines=None):
         data["lines"] = [[text, sec, fine] for text, sec, fine in lines if fine and sec is not None]
     with _LOCK:
         os.makedirs(root(), exist_ok=True)
+        os.replace(sound, stem + ext)
         for other in MEDIA:
             if other != ext:
                 _remove(stem + other)
-        os.replace(sound, stem + ext)
         os.utime(stem + ext)
         _write(stem + ".json", data)
     return stem + ext
@@ -235,20 +242,21 @@ def fine_times(side, kept=None):
     """The finer times known for a transcript's lines, by the line as its sidecar has it -> {(text, whole second):
     [start ms, end ms, words]}: `side` its sidecar, `kept` the record beside its sound. {} when there are none."""
     out = {}
+    rows = lambda data, key: data.get(key) if isinstance(data.get(key), list) else ()       # noqa: E731
 
     def put(text, sec, fine):
         if isinstance(text, str) and type(sec) is int and _good(fine):
             out.setdefault((_STAMPED.sub("", text), sec), fine)
     heard = side.get("heard")
     if isinstance(heard, dict):
-        for row in heard.get("cues") or ():
+        for row in rows(heard, "cues"):
             if isinstance(row, list) and len(row) == 3 and type(row[0]) is int:
                 put(row[2], row[0] // 1000, [row[0], row[1], []])
         return out                      # (its words are Anki Miner's: the captions' lines are another cut)
-    for cue, fine in zip(side.get("cues") or (), side.get("times") or ()):
+    for cue, fine in zip(rows(side, "cues"), rows(side, "times")):
         if isinstance(cue, list) and len(cue) >= 2:
             put(cue[0], cue[1], fine)
-    for row in (kept or {}).get("lines") or ():
+    for row in rows(kept or {}, "lines"):
         if isinstance(row, list) and len(row) == 3:
             put(*row)
     return out

@@ -101,6 +101,14 @@ def _claim(language, video, pressed):
         return made, True
 
 
+def _over(fetch):
+    """The fetch ended: its place given back, and whoever waits for it told."""
+    with _lock:
+        if _fetches.get((fetch.language, fetch.video)) is fetch:
+            del _fetches[(fetch.language, fetch.video)]
+    fetch.done.set()
+
+
 def _pressed_beside(fetch):
     with _lock:
         return any(f.pressed and f is not fetch for f in _fetches.values())
@@ -134,9 +142,8 @@ def _run(fetch, settings, transcript, stays=(), yields=lambda: False):
         lines = None
         if not line_sounds.fine_times(line_sounds.sidecar(transcript)):
             lines = core.fetch_captions(here, video, language, should_stop=stop, below=below)
-        if not line_sounds.room(os.path.getsize(sound), stays=() if fetch.pressed else stays):
+        if line_sounds.keep_in_room(language, video, sound, lines, stays=() if fetch.pressed else stays) is None:
             raise core.Unfetched(NO_ROOM)
-        line_sounds.keep(language, video, sound, lines)
     except core.Unfetched as u:
         fetch.why, fetch.say = u.kind, u.say
         print(f"YouTube: {video}'s sound: {u.kind}: {u.say}")      # (the page says it in plain words; the log keeps YouTube's)
@@ -153,10 +160,7 @@ def _run(fetch, settings, transcript, stays=(), yields=lambda: False):
                 line_sounds.failed(language, video, fetch.why)
             except OSError:
                 pass
-        with _lock:
-            if _fetches.get((language, video)) is fetch:
-                del _fetches[(language, video)]
-        fetch.done.set()
+        _over(fetch)
 
 
 # --- the press ------------------------------------------------------------------------------------------------------ #
@@ -207,8 +211,13 @@ def door_route(body, app, answer_s=ANSWER_S):
         fetch, new = _claim(language, video, True)
         if new:
             from app.services import window_idle
-            window_idle.thread(_run, name="line-sound-press", tier=window_idle.T1,
-                               args=(fetch, settings_manager.load_settings, transcript)).start()
+            try:
+                window_idle.thread(_run, name="line-sound-press", tier=window_idle.T1,
+                                   args=(fetch, settings_manager.load_settings, transcript)).start()
+            except Exception:                                   # (no thread to be had: the next press asks anew)
+                fetch.why = core.FAILED
+                _over(fetch)
+                raise
         until = time.monotonic() + answer_s
         while not fetch.done.wait(0.25):
             if app.closing():

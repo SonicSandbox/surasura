@@ -100,6 +100,22 @@ def test_where_the_question_itself_is_meant_it_stays_in_pieces(words, text, word
     assert word not in words(text)
 
 
+# --- 留まる ---------------------------------------------------------------------------------------------------------- #
+
+@pytest.mark.parametrize("text, reading", [
+    ("この町に留まることにした。", "トドマル"), ("家に留まった。", "トドマル"), ("ここに留まれ。", "トドマル"), ("現職に留まりたい。", "トドマル"),
+    ("目に留まる。", "トマル"), ("手帳に目が留まった。", "トマル"), ("鳥が枝に留まっている。", "トマル"),
+])
+def test_to_stay_is_no_to_stop(text, reading):
+    tokens = [t for t in analyzer.JapaneseTokenizer().tokenize(text) if t[2].startswith("留ま")]
+    assert [t[1] for t in tokens] == [reading]
+
+
+def test_to_stay_has_one_row_in_kanji_and_in_kana():
+    read = analyzer.JapaneseTokenizer().tokenize
+    assert read("町に留まる。")[2][:2] == read("町にとどまる。")[2][:2] == ("留まる", "トドマル")
+
+
 # --- Clause openers ------------------------------------------------------------------------------------------------- #
 
 @pytest.mark.parametrize("text, word", [

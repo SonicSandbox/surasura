@@ -2155,6 +2155,9 @@ def _join_cut_words(words, aux, particles):
 #   が, は before it with nothing behind, かな or かね？ (完成はいつかな, 誰かね？); 前だれ + か;
 #   何でも   in いくら何でも, 何が何でも, 何でもない, 何でもいい;   何も   in 何もない, 何もかも, 何もならない;
 #   これから   before 先, と and a verb of leaving or of telling from it (これから分かる);   ほんの少しも; 何が何だか.
+#
+# 留まる is とどまる 'stay' (`_remain`), the row its kana has, never 止まる 'stop' as the tagger reads it — but とまる where an eye, an
+# ear, a heart or a perch is before it (目に留まる, 枝に留まる).
 _OPENERS = {"だから": "ダカラ", "ですから": "デスカラ", "だが": "ダガ", "だけど": "ダケド", "だって": "ダッテ",
             "それから": "ソレカラ", "それでは": "ソレデハ", "それなのに": "ソレナノニ", "ところで": "トコロデ",
             "ところが": "トコロガ", "では": "デハ", "しかしながら": "シカシナガラ", "したがって": "シタガッテ",
@@ -2354,8 +2357,10 @@ def _asks(words, i):
 
 def _wonders(words, i):
     """Is the か before words[i:] the end of a question said to oneself or put to another: かな, かね？"""
-    return i < len(words) and words[i].feature.pos1 == "助詞" and (
-        (words[i].surface in ("な", "なあ", "なぁ") and _said_at(words, i + 1) != "の") or (words[i].surface == "ね" and _said_at(words, i + 1) in ("？", "?")))
+    if i >= len(words) or words[i].feature.pos1 != "助詞":
+        return False
+    said, after = words[i].surface, _said_at(words, i + 1)
+    return (said in ("な", "なあ", "なぁ") and after != "の") or (said == "ね" and after in ("？", "?"))
 
 
 def _denied(words, i):
@@ -2419,6 +2424,19 @@ def _pronoun_word(words, i):
     return None
 
 
+_CAUGHT = frozenset(("目", "眼", "耳", "枝", "木", "指", "肩", "心", "お目", "鳥", "歯", "胸腔", "胸", "腔", "喉", "動脈"))
+
+
+def _remain(words, i):
+    """留まる read トマル 'stop' (§ above)."""
+    if words[i].feature.lForm != "トマル":
+        return None
+    if i > 1 and words[i - 1].surface in ("に", "にも", "も", "が") and any(
+            w.surface in _CAUGHT for w in words[max(0, i - 3):i]):
+        return None
+    return i + 1, "留まる", "トドマル", "動詞"
+
+
 _WHOLE = {**dict.fromkeys(_THING_HEADS, (_things,)),
           **dict.fromkeys(("だ", "です", "ところ", "で", "しかし", "したがっ", "従っ"), (_opener,)),
           "それ": (_opener, _pronoun_word),
@@ -2426,7 +2444,8 @@ _WHOLE = {**dict.fromkeys(_THING_HEADS, (_things,)),
           "いつ": (_things, _pronoun_word), "よっ": (_opener, _things), "また": (_or,), "又": (_or,), "いく": (_how_many,),
           "幾": (_how_many,), "一日": (_one_day,),
           **dict.fromkeys(("久し", "ひさし", "とんでも", "相", "あい", "少なく", "すくなく", "こちら", "此方", "かしこまり", "畏まり", "いっ",
-                           "行っ", "いただき", "頂き", "戴き"), (_everyday,))}
+                           "行っ", "いただき", "頂き", "戴き"), (_everyday,)),
+          **dict.fromkeys(("留まら", "留まり", "留まる", "留まれ", "留まろ", "留まろう", "留まっ"), (_remain,))}
 
 
 def _whole_words(words):

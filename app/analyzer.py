@@ -8616,8 +8616,14 @@ def main():
 
     # Each file's set phrases as the token store's last index found them (or this run's first pass, above), so its
     # sentences are not searched for them again — each file's let go once read.
+    _phrases_aside = None       # ... the finished shows', whose walk comes after the list's (kept apart: counted nowhere)
     if _phrase_set is not None and _store is not None and not _phrases_found:
-        _phrases_found = _store.phrase_matches([file_path for file_path, _l, _w, _t in found_files])
+        _phrases_aside = {a.path: None for a in aside_files(language, _library["schedule"]) if a.rank is not None}
+        _phrases_found = _store.phrase_matches(dict.fromkeys(
+            [file_path for file_path, _l, _w, _t in found_files] + list(_phrases_aside)))
+        _listed_paths = {file_path for file_path, _l, _w, _t in found_files}
+        _phrases_aside = {path: _phrases_found[path] if path in _listed_paths else _phrases_found.pop(path)
+                          for path in _phrases_aside if path in _phrases_found}
 
     def _phrases_at(file_path, sentences):
         """{sentence number: [(start, end, index)]} — a file's set phrases as they were found before in these very
@@ -9505,7 +9511,8 @@ def main():
     if _finished and _listed_rows:
         if _phrase_set is not None and _store is not None:
             try:
-                _phrases_found.update(_store.phrase_matches([path for _rank, path, _type in _finished]))
+                _phrases_found.update(_phrases_aside if _phrases_aside is not None else
+                                      _store.phrase_matches([path for _rank, path, _type in _finished]))
             except Exception:
                 pass                        # searched for below, sentence by sentence
         def _place_finished(rank, file_path, source_type):

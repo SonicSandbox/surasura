@@ -999,6 +999,21 @@ def _choose(tab, language, keys, n, moment, length, never, order, only, heard_fi
         if within is not None:
             can &= np.isin(src_a, within)
         youngest = r.young * max(young_of.values(), default=0.0)
+        # (the same rows asked again in another order — *Only i+1*'s rounds: a row whose every line costs what it did is
+        # answered as it was, and only the others' lines are put in order and walked)
+        same, answered = {}, None
+        if kept is not None and clean_only and not never_rows:
+            was, asks = shared.get("answered"), (n, tuple(length), heard_first)
+            now = (total, others, words, co_young, line_code)
+            if was is not None and was[0] is columns and was[1] is shown and was[2] == (asks, inside):
+                moved = np.zeros(len(total), bool)
+                for a, b in zip(was[3], now):
+                    moved |= a != b
+                moved = np.unique(columns["row"][moved])
+                gone = set(moved.tolist())
+                same = {k: lines for k, lines in was[4].items() if k not in gone}
+                can &= np.isin(columns["row"], moved) | ~np.isin(columns["row"], list(same))
+            answered = shared["answered"] = (columns, shown, (asks, inside), now, {})
         ranked = _ranked_all(total, num_a, tie, src_a, columns["row"], can) if len(asked) > 1 else None
 
         def walk(k, lazy):
@@ -1073,6 +1088,9 @@ def _choose(tab, language, keys, n, moment, length, never, order, only, heard_fi
 
         waiting = {}
         for key, k in asked.items():
+            if k in same:
+                out[key] = list(same[k])
+                continue
             out[key], later = walk(k, True)
             if later:
                 waiting[key] = (k, later)
@@ -1088,6 +1106,8 @@ def _choose(tab, language, keys, n, moment, length, never, order, only, heard_fi
                 else:
                     out[key] = [line._replace(text=peek(*line.text)) if type(line.text) is _Later else line
                                 for line in out[key]]
+        if answered is not None:
+            answered[4].update((k, out[key]) for key, k in asked.items())
     finally:
         if tokens[0] and tokens[0] is not lent:      # (`held` below is the text reader)
             try:

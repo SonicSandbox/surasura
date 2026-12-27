@@ -764,10 +764,10 @@ class Chores:
                 return
             with store:
                 note = library_store.take_repair_note(store) if self._repaired else None    # (somebody to say it)
+                if note is not None:                    # (said before anything else can fail: it is marked told)
+                    for callback in list(self._repaired):
+                        callback(language, note)
                 due, seen = library_store.maintain_due(store, self._handed.get(language, ""))
-            if note is not None:
-                for callback in list(self._repaired):
-                    callback(language, note)
             if due:
                 proc = library_store.spawn_maintain(language)
                 if proc is not None:              # None while an update is staged: not handed on, asked again (HR-24)

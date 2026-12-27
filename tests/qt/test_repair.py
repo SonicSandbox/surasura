@@ -321,8 +321,11 @@ def test_a_repair_whose_window_closed_is_told_at_the_next_start(opened, toasts, 
     assert ls.maintain(language, *dirs, repair=True) in (ls.EXIT_DONE, ls.EXIT_NOTHING)       # (it ran on, unseen)
     services, win = opened()
     assert wait_until(lambda: win.page_widgets["current"].view_model is not None, 10)
-    _helper_asked(win, services)
-    assert wait_until(lambda: toasts, 20)
+    for _ in range(40):                                     # (a library busy that moment: asked again, as the window
+        _helper_asked(win, services)                        # does at its next focus)
+        if wait_until(lambda: toasts, 0.5):
+            break
+    assert toasts, "never told"
     assert toasts[0].startswith("✓ Library repaired")
     _helper_asked(win, services)
     assert not wait_until(lambda: len(toasts) > 1, 0.5), "once"

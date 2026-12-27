@@ -734,6 +734,22 @@ def _ranked(total, number, tie, src, a, b, within=None, first=_RANK_FIRST):
         yield from (at[by] + a).tolist()
 
 
+_ORDER_ALL = 400_000        # lines `_ranked_all` puts in order at once, at most: past it, a row at a time costs less
+
+
+def _ranked_all(total, number, tie, src, row, can):
+    """The same order for every row at once: {row: its lines that `can` be chosen, as `_ranked` yields them} — or None
+    with too many lines to be worth it."""
+    import numpy as np
+    cand = np.flatnonzero(can & np.isfinite(total))
+    if len(cand) > _ORDER_ALL:
+        return None
+    of = row[cand]
+    cand = cand[np.lexsort((number[cand], tie[src[cand]], np.round(total[cand], _RANK_DIGITS), of))]
+    lines = cand.tolist()
+    return {k: lines[a:b] for k, (a, b) in _spans(row[cand]).items()}
+
+
 def choose(language, keys, *, n=1, moment, length, never=None, order=None, only=None, heard_first=False,
            clean_only=False, shown=None, whole=False, table=None, memo=None, store=None):
     """The best `n` sentences of each list row asked, at `moment` -> {(lemma, reading): [Line, …]}, best first ([] for
@@ -973,6 +989,13 @@ def _choose(tab, language, keys, n, moment, length, never, order, only, heard_fi
         # (an ask inside some files — the mined episode's own — ranks only their lines: the walk skipped the rest)
         within = None if inside is None else np.array(sorted(s for s in srcs if files[s][1] in inside), np.int64)
 
+        # (*Only i+1* passes over every line with another new word: left out before anything is put in order)
+        can = ~(words > 0) if clean_only else np.ones(len(total), bool)
+        if within is not None:
+            can &= np.isin(src_a, within)
+        youngest = r.young * max(young_of.values(), default=0.0)
+        ranked = _ranked_all(total, num_a, tie, src_a, columns["row"], can) if len(asked) > 1 else None
+
         def walk(k, lazy):
             """Row `k`'s lines -> (the best `n`, the lines it took before their text was read: [`_Later`]). `lazy`:
             a line whose text isn't known yet is taken as one that has a text — with no line barred by its text, a
@@ -992,9 +1015,9 @@ def _choose(tab, language, keys, n, moment, length, never, order, only, heard_fi
             # most, so once a line's cost less that floor is above the nth best read so far, neither it nor any line
             # after it can be among the n returned — its file is not read for it; the answer is the same. One tie's
             # width more: a line after it, equal to 9 decimals, may be a hair cheaper before the rounding)
-            floor = r.young * max(young_of.values()) if young_of and 0 < n < YOUNG_LINES and not heard_ask else None
+            floor = youngest if young_of and 0 < n < YOUNG_LINES and not heard_ask else None
             enough = max(n, YOUNG_LINES if young_of else 0)
-            for i in _ranked(total, num_a, tie, src_a, a, b, within):
+            for i in _ranked(total, num_a, tie, src_a, a, b, within) if ranked is None else ranked.get(k, ()):
                 if len(taken) >= enough and (not heard_ask or heard_one):
                     break
                 if (floor is not None and len(taken) >= n

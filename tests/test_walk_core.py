@@ -169,7 +169,7 @@ def test_the_progressive_pass_on_arrays_is_the_pass_file_by_file(language):
         listed = frozenset(key for key in keys + phrases if rng.random() < .6)
         rank = {key: rng.randrange(9) for key in listed}
         read = walk_core.FilesRead(walk, fixed, {}, set())
-        plain = []
+        plain, asked = [], []
         for _file in range(rng.choice((0, 1, 25))):
             words = rng.sample(range(len(keys)), rng.choice((0, 3, 12)))
             uses = {k: rng.randint(1, 5) for k in words}
@@ -188,8 +188,10 @@ def test_the_progressive_pass_on_arrays_is_the_pass_file_by_file(language):
                     for column, value in zip(fresh, (key, n, bound.get(key, 0))):
                         column.append(value)
             plain.append((total, baseline, fresh, (), credits, said))
-            read.add((walk.np.array(words, "int64"), walk.np.array([uses[k] for k in words], "int64")), pieces, bound,
-                     credits, said)
+            asked.append(((walk.np.array(words, "int64"), walk.np.array([uses[k] for k in words], "int64")), pieces,
+                          bound, credits, said))
+        assert [(one[0][0], one[0][1], one[1]) for one in read.read(asked)] == [
+            (total, baseline, len(fresh[0])) for total, baseline, fresh, *_rest in plain]
         for keep in (listed, frozenset(key for key in listed if rng.random() < .7)):    # (*Only i+1*'s next round)
             want = list(plan_rules.progressive_pass(plain, set(known), set(known_lemmas), lambda key: key[0],
                                                     keep.__contains__, rank.__getitem__))

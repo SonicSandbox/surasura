@@ -10086,7 +10086,7 @@ def main():
         files = _read_files[0]
         if files is None:
             files = _read_files[0] = walk_core.FilesRead(_walk, _known_kids(), plan_index, plan_lemmas)
-            row_of_phrase = {}
+            row_of_phrase, asked = {}, []
             for file_path, _label, _weight, _source_type in found_files:
                 phrases = []
                 for index, count in file_phrase_cache.get(file_path, {}).items() if phrase_keys else ():
@@ -10097,10 +10097,11 @@ def main():
                         key = row_of_phrase[index] = key if key in phrase_keys else ()
                     if key:
                         phrases.append((key, count))
-                said, growth = files.add(
+                asked.append((
                     file_id_cache[file_path], file_piece_cache.get(file_path), file_bound_cache.get(file_path),
                     [(key, count) for key, count in file_credit_cache.get(file_path, {}).items()
-                     if not (key[0] in ignore_list or _never(key))], phrases)
+                     if not (key[0] in ignore_list or _never(key))], phrases))
+            for said, growth in files.read(asked):
                 plan_prog.append(said)
                 file_growth.append((said[1], said[0], growth))
         return files.rounds(known_words_initial, known_lemmas_initial, *_listing_now())

@@ -995,76 +995,89 @@ class Unusual:
 
 class FilesRead:
     """The progressive list's files (`plan_rules.progressive_pass`) on the walk's arrays: each file's words not known
-    before any file, kept as numbers, so a round of the pass asks only what a file adds. `add` is given each file once,
-    in the order; `rounds` runs the pass over them, as often as it is asked."""
+    before any file, kept as numbers, so a round of the pass asks only what a file adds. `read` is given the files once;
+    `rounds` runs the pass over them, as often as it is asked."""
 
     def __init__(self, walk, known, plan_index, plan_lemmas):
         """`known`: a bool a word, known before any file (or never offered) · `plan_index` {key: its row in the plan},
         `plan_lemmas` those rows' lemmas."""
         np, keys = walk.np, walk.keys
-        self.np, self.walk, self.known, self.files, self._flat = np, walk, known, [], None
+        self.np, self.walk, self.known, self.files = np, walk, known, None
+        lemma_of = self.lemma_of = {}
+        self.lemma = np.fromiter((lemma_of.setdefault(key[0], len(lemma_of)) for key in keys), np.int64, len(keys))
         # a word's row in the plan, -1: none, -2: none, but known once a row of its lemma is
         self.row = np.fromiter((plan_index.get(key, -2) if key[0] in plan_lemmas else -1
                                 for key in keys), np.int64, len(keys))
 
-    def add(self, held, pieces, bound, credits, phrases):
-        """A file: `held` its words and their uses (`FileResult.first`), `pieces` / `bound` {key: uses that are pieces
-        of another word, uses a phrase took}, `credits` / `phrases` [(key, uses)] -> the plan's record of it: (Total
-        Count, the baseline known, [row, uses, …], {row: uses a phrase took}, {lemma: uses}), how many words it adds."""
-        np, keys, number = self.np, self.walk.keys, self.walk._kids
-        kids, uses = held
-        known = self.known[kids]
-        total, baseline = int(uses.sum()), int(uses[known].sum())
-        kids, uses = kids[~known], uses[~known].astype(np.int64)
-        if pieces:
-            for key, n in pieces.items():
-                at = np.flatnonzero(kids == number[key])
-                if len(at):
-                    baseline += n
-                    uses[at] -= n
-            left = uses > 0
-            if not left.all():
-                kids, uses = kids[left], uses[left]
-        rows = self.row[kids]
-        listed = rows >= 0
-        tokens = np.stack([rows[listed], uses[listed]], axis=1).ravel().tolist()
-        siblings = {}
-        for k, n in zip(kids[rows == -2].tolist(), uses[rows == -2].tolist()):
-            lemma = keys[k][0]
-            siblings[lemma] = siblings.get(lemma, 0) + n
-        free, given = None, {}
-        if bound:
-            taken = sorted((int(at[0]), n) for at, n in ((np.flatnonzero(kids == number[key]), n)
-                                                         for key, n in bound.items()) if len(at))
-            if taken:
-                free = np.ones(len(kids), bool)
-                for at, n in taken:
-                    free[at] = n < uses[at]     # (met here only inside its phrase: no new word)
-                    if rows[at] >= 0:
-                        given[int(rows[at])] = n
-        self.files.append((total, baseline, kids, uses, free, credits, phrases))
-        return (total, baseline, tokens, given, siblings), len(kids)
+    def read(self, files):
+        """Every file at once, in the order. `files`: (its words and their uses (`FileResult.first`), `pieces` / `bound`
+        {key: uses that are pieces of another word, uses a phrase took} or None, `credits` / `phrases` [(key, uses)]).
+        -> the plan's record of each — (Total Count, the baseline known, [row, uses, …], {row: uses a phrase took},
+        {lemma: uses}) — and how many words it adds."""
+        np, keys, n = self.np, self.walk.keys, len(files)
+        none = np.zeros(0, np.int64)
+        kids = np.concatenate([held[0] for held, *_rest in files] or [none])
+        uses = np.concatenate([held[1] for held, *_rest in files] or [none]).astype(np.int64)
+        of_file = np.repeat(np.arange(n), np.fromiter((len(held[0]) for held, *_rest in files), np.int64, n))
 
-    def _laid(self):
-        """Every file's words, rare compounds' credits and set phrases laid one after another, once for the rounds."""
-        if self._flat is None:
-            np, keys, n = self.np, self.walk.keys, len(self.files)
-            lemma_of = {}
-            lemmas = np.fromiter((lemma_of.setdefault(key[0], len(lemma_of)) for key in keys), np.int64, len(keys))
-            sizes = [len(f[2]) for f in self.files]
-            none = np.zeros(0, np.int64)
-            kids = np.concatenate([f[2] for f in self.files] or [none])
-            uses = np.concatenate([f[3] for f in self.files] or [none])
-            free = np.concatenate([np.ones(k, bool) if f[4] is None else f[4]
-                                   for k, f in zip(sizes, self.files)] or [none.astype(bool)])
-            more = []                   # what the credits and the phrases say: (file, key, is it a phrase's)
-            for at, (_t, _b, _k, _u, _f, credits, phrases) in enumerate(self.files):
-                more += [(at, key, False) for key, _n in credits]
-                more += [(at, key, True) for key, _n in phrases]
-            of_file = np.repeat(np.arange(n), sizes)
-            self._flat = (lemma_of, lemmas[kids], len(lemma_of), kids, uses, free, of_file, more,
-                          np.concatenate([[0], np.cumsum(sizes, dtype=np.int64)]).tolist())
-        return self._flat
+        def by_file(values, of):
+            return np.rint(np.bincount(of, weights=values, minlength=n)).astype(np.int64)
+        totals, new = by_file(uses, of_file), ~self.known[kids]
+        baselines = totals - by_file(uses[new], of_file[new])
+        kids, uses, of_file = kids[new], uses[new], of_file[new]
+        at, count = self._found([pieces for _held, pieces, *_rest in files], kids, of_file)
+        if len(at):
+            baselines += by_file(count, of_file[at])
+            uses[at] -= count
+            left = uses > 0
+            kids, uses, of_file = kids[left], uses[left], of_file[left]
+        rows = self.row[kids]
+        free, given = np.ones(len(kids), bool), [{} for _ in range(n)]
+        at, count = self._found([bound for _held, _pieces, bound, *_rest in files], kids, of_file)
+        if len(at):
+            free[at] = count < uses[at]         # (met here only inside its phrase: no new word)
+            on = rows[at] >= 0
+            for f, row, taken in zip(of_file[at[on]].tolist(), rows[at[on]].tolist(), count[on].tolist()):
+                given[f][row] = taken
+        siblings, beside = [{} for _ in range(n)], np.flatnonzero(rows == -2)
+        for f, k, count in zip(of_file[beside].tolist(), kids[beside].tolist(), uses[beside].tolist()):
+            lemma, held = keys[k][0], siblings[f]
+            held[lemma] = held.get(lemma, 0) + count
+        listed = np.flatnonzero(rows >= 0)
+        ends = np.arange(n + 1)
+        token_ends = (2 * np.searchsorted(of_file[listed], ends)).tolist()
+        self.ends = np.searchsorted(of_file, ends).tolist()
+        self.kids, self.uses, self.of_file, self.free = kids, uses, of_file, free
+        self.more = []                  # what the credits and the phrases say: (file, key, is it a phrase's)
+        for at, (_held, _pieces, _bound, credits, phrases) in enumerate(files):
+            self.more += [(at, key, False) for key, _n in credits]
+            self.more += [(at, key, True) for key, _n in phrases]
+        self.files = list(zip(totals.tolist(), baselines.tolist(), (f[3] for f in files), (f[4] for f in files)))
+        rows, uses = rows[listed], uses[listed]
+        out = []
+        for f, (total, baseline, _credits, _phrases) in enumerate(self.files):
+            x, y = token_ends[f] // 2, token_ends[f + 1] // 2
+            tokens = np.empty(2 * (y - x), np.int64)
+            tokens[::2], tokens[1::2] = rows[x:y], uses[x:y]
+            out.append(((total, baseline, tokens.tolist(), given[f], siblings[f]), self.ends[f + 1] - self.ends[f]))
+        return out
+
+    def _found(self, held, kids, of_file):
+        """(places, uses): where each word of `held` (a file's {key: uses}, or None) stands in that file, in order;
+        one that isn't there is left out."""
+        np, number = self.np, self.walk._kids
+        asked = [(f << 32 | number[key], n) for f, uses in enumerate(held) if uses for key, n in uses.items()]
+        if not asked:
+            return np.zeros(0, np.int64), np.zeros(0, np.int64)
+        asked.sort()
+        codes, counts = np.array(asked, np.int64).T
+        some = np.zeros(len(self.walk.keys), bool)      # (few words are ever asked of: only their places are looked at)
+        some[codes & _LOW] = True
+        at = np.flatnonzero(some[kids])
+        here = of_file[at] << 32 | kids[at]
+        place = np.minimum(np.searchsorted(codes, here), len(codes) - 1)
+        hit = codes[place] == here
+        return at[hit], counts[place[hit]]
 
     def rounds(self, known, lemmas, listed, rank):
         """`plan_rules.progressive_pass` over the files, its answer: `known` / `lemmas` the learner's own (not changed),
@@ -1072,11 +1085,12 @@ class FilesRead:
         lemma: a word learned teaches its other readings), so each lemma's first file says it all: no file is walked
         for what the files before it taught."""
         np, keys, number, n = self.np, self.walk.keys, self.walk._kids, len(self.files)
-        lemma_of, lemma, n_lemmas, kids, uses, free, of_file, more, ends = self._laid()
+        lemma_of, kids, uses, free, of_file = self.lemma_of, self.kids, self.uses, self.free, self.of_file
+        lemma, more, ends = self.lemma[kids], self.more, self.ends
         keep = np.zeros(len(keys), bool)
         keep[[number[key] for key in listed if key in number]] = True
         can = np.flatnonzero(keep[kids] & free)
-        first = np.full(n_lemmas, n, np.int64)
+        first = np.full(len(lemma_of), n, np.int64)
         first[lemma[can[::-1]]] = of_file[can[::-1]]        # (backwards: the first file is the one left)
         # a rare compound's part is new while its lemma is; a set phrase while it is itself (and teaches its word's)
         first_of, first_phrase = {}, {}
@@ -1102,7 +1116,7 @@ class FilesRead:
         new_at = np.searchsorted(new, ends).tolist()
         new_keys, new_uses = list(map(keys.__getitem__, kids[new].tolist())), uses[new].tolist()
         out = []
-        for at, (total, baseline, _kids, _uses, _free, credits, phrases) in enumerate(self.files):
+        for at, (total, baseline, credits, phrases) in enumerate(self.files):
             x, y = new_at[at], new_at[at + 1]
             unknown, credited = dict(zip(new_keys[x:y], new_uses[x:y])), {}
             for key, count in credits:

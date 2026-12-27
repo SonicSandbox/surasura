@@ -273,8 +273,13 @@ def test_in_a_sentence_a_rare_compound_is_its_parts_unless_one_is_bound(library,
     def add(self, word, src, number, chars, text_hash, cowords=(), *rest, **options):
         held.setdefault((tuple(word), text_hash), set()).update(map(tuple, cowords))
         return real(self, word, src, number, chars, text_hash, cowords, *rest, **options)
-    monkeypatch.setattr(sentence_table.Packer, "add", add)
+    from app import walk_core
     _run(library, "--min-freq", "3")
+    on_arrays = (library / "results" / "sentences.bin").read_bytes()    # (the walk that ships packs them many at a time)
+    monkeypatch.setattr(sentence_table.Packer, "add", add)
+    monkeypatch.setattr(walk_core, "ON", False)
+    _run(library, "--min-freq", "3")
+    assert (library / "results" / "sentences.bin").read_bytes() == on_arrays
 
     def units_with(word, text):
         return held.get((tuple(word.split("|")), plan_rules.text_hash_of(text)), set())

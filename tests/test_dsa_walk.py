@@ -549,6 +549,19 @@ if hasattr(ti, "WalkFile"):
             seen["tokens"] += len(out[1])
         return out
     ti.WalkFile.__getitem__ = _one
+from app import walk_core
+walk_core.ON = os.environ["DSA_WALK_CORE"] == "1"
+_tokens = walk_core.Batch.tokens
+
+
+def _batch_tokens(self, s):
+    new = s not in self._tokens
+    out = _tokens(self, s)
+    if new:
+        seen["built"] += 1
+        seen["tokens"] += len(out)
+    return out
+walk_core.Batch.tokens = _batch_tokens
 from app import plan_rules
 _pass = plan_rules.progressive_pass
 seen["ranks"] = []
@@ -617,13 +630,19 @@ def test_a_generate_builds_the_tokens_of_only_the_sentences_with_something_to_do
     env = cases.child_env(root)
     env.update(LEVEL_2, SURASURA_FORCE_RUN="1", DSA_WALK_COUNT=str(counted),
                PYTHONPATH=str(hook) + os.pathsep + env["PYTHONPATH"])
-    p = subprocess.run([sys.executable, os.path.join(cases.REPO, "app", "analyzer.py"), f"--language={language}",
-                        "--static", "--no-open"], cwd=cases.REPO, env=env, capture_output=True, text=True,
-                       encoding="utf-8", errors="replace")
-    assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-2000:]
     from tests.test_e_l2g import _the_helper_last
-    _the_helper_last(env, language)             # (the hook counts in the analyzer's main only: never the helper's 0)
-    built = json.loads(counted.read_text(encoding="utf-8"))
+    both = []
+    for core in ("1", "0"):                     # (as it ships, on arrays; then the walk a word at a time)
+        env["DSA_WALK_CORE"] = core
+        p = subprocess.run([sys.executable, os.path.join(cases.REPO, "app", "analyzer.py"), f"--language={language}",
+                            "--static", "--no-open"], cwd=cases.REPO, env=env, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace")
+        assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-2000:]
+        _the_helper_last(env, language)         # (the hook counts in the analyzer's main only: never the helper's 0)
+        both.append(json.loads(counted.read_text(encoding="utf-8")))
+    on_arrays, built = both
+    # (nearly none on arrays: no more than the walk a word at a time)
+    assert on_arrays["built"] <= built["built"] and on_arrays["tokens"] <= built["tokens"], both
     assert size["sentences"] > 300 and len(size["common"]) > 20
     # Before: every sentence (and token) of every counted file, at least. On ids: well under half of them — and some
     # (the main's own count, never an empty one: the helper's zeros once passed here)
@@ -638,7 +657,8 @@ def test_a_generate_builds_the_tokens_of_only_the_sentences_with_something_to_do
 # The finished walk made to take every sentence of a finished file (as before the walk on ids), in the child.
 _EVERY_SENTENCE = r"""
 import json, os
-from app import token_index as ti
+from app import token_index as ti, walk_core
+walk_core.ON = False              # (the walk a word at a time: the lists of the one that ships beside it)
 _mask = ti.WalkFile.sentences
 
 

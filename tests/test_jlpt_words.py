@@ -100,6 +100,14 @@ def test_where_the_question_itself_is_meant_it_stays_in_pieces(words, text, word
     assert word not in words(text)
 
 
+@pytest.mark.parametrize("text", ["誰 かいる。", "久し ぶりだね。", "少なく とも三日はかかる。", "これ から行く。", "何 でも食べる。", "だ から言った。",
+                                  "一 つください。"])
+def test_no_word_is_made_over_a_space(text):
+    # why: the word would be written without the space, and its line no longer found in the file
+    made = analyzer.join_affixes(analyzer.Tagger()(text), analyzer.affix_joins(), library=False)
+    assert all(word.surface in text for word in made)
+
+
 # --- 留まる ---------------------------------------------------------------------------------------------------------- #
 
 @pytest.mark.parametrize("text, reading", [

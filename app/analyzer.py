@@ -2456,14 +2456,14 @@ _WHOLE = {**dict.fromkeys(_THING_HEADS, (_things,)),
 
 
 def _whole_words(words):
-    """`words` with each everyday word the tagger cuts (§ above) made one — the same list when there is none. Only a word
-    whose text can start one is looked at, found in C."""
+    """`words` with each everyday word the tagger cuts (§ above) made one — the same list when there is none; never over
+    a space (誰 か), which the word would lose. Only a word whose text can start one is looked at, found in C."""
     out, last = None, 0
     for i in list(compress(range(len(words)), map(_WHOLE.__contains__, map(_SURFACE, words)))):
         if i < last:
             continue
         found = next(filter(None, (rule(words, i) for rule in _WHOLE[words[i].surface])), None)
-        if found is None:
+        if found is None or any(getattr(w, "white_space", "") for w in words[i + 1:found[0]]):
             continue
         end, lemma, reading, pos1 = found
         run = words[i:end]

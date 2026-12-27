@@ -112,7 +112,7 @@ def index_needed(language, script):
         return False
 
 
-_words_asked = set()            # the languages `_words_open` answered yes for in this window
+_words_asked = set()            # the languages `_words_open` answered for in this window: once, settled or not
 
 
 def _words_open(language):
@@ -120,10 +120,10 @@ def _words_open(language):
     indexer tries again — once a start, never at each focus while the file stays shut."""
     from app import settings_manager
     from app.services import new_words
-    if language in _words_asked or not new_words.is_open(settings_manager.load_settings(), language):
+    if language in _words_asked:
         return False
     _words_asked.add(language)
-    return True
+    return new_words.is_open(settings_manager.load_settings(), language)
 
 
 def _end(proc):

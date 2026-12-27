@@ -470,3 +470,45 @@ def test_with_nothing_to_read_the_list_from_it_says_the_order_is_lost(language):
     assert ls._newest_backup(db, ls.manifest_path(dirs[1])) is None
     assert ls.maintain(language, *dirs, repair=True) == ls.EXIT_DONE
     assert _order(language)[1]["lost"] == ls.ORDER and _aside(db)
+
+
+# --- the one-time step beside it --------------------------------------------------------------------------------------- #
+
+def test_words_known_by_their_pieces_wait_for_a_damaged_library_and_are_marked_once_after_its_repair(monkeypatch):
+    # why: at an update the step (`new_words.settle`) and the damage can meet at the same start. With the library's
+    # lists unreadable the indexer leaves: nothing may be marked or said then, and the step may not be used up either
+    from types import SimpleNamespace
+    from app import anki_sync, indexer, settings_manager
+    from app.qt import shell
+    from app.services import chores, new_words
+    db, dirs, _order_now = _ahead("ja")
+    known = anki_sync._known_path("ja")
+    os.makedirs(os.path.dirname(known), exist_ok=True)
+    with open(known, "w", encoding="utf-8") as f:
+        json.dump({"words": [{"dictForm": w, "knownStatus": "KNOWN"} for w in ("それ", "から", "食べる")]}, f)
+    monkeypatch.setattr("sys.argv", ["indexer", "--language", "ja"])
+    monkeypatch.setattr(chores, "_words_asked", set())
+    held, told = settings_manager.load_settings(), []
+    window = SimpleNamespace(settings=SimpleNamespace(get=lambda: held, reload=settings_manager.load_settings),
+                             _words_marked=lambda _language: None, whole_words_heard=[lambda *a: told.append(a)])
+
+    def bytes_now():
+        with open(known, "rb") as f:
+            return f.read()
+    before = bytes_now()
+    corrupt_table(db, "items")
+    assert not ls.look_over(db)
+    assert not chores.index_needed("ja", "asis") and not chores._words_asked, "its one ask a start isn't used up"
+    indexer.main()
+    shell.Services._whole_words_known(window, "ja")
+    assert bytes_now() == before and new_words.is_open(settings_manager.load_settings(), "ja") and told == []
+
+    assert ls.maintain("ja", *dirs, repair=True) == ls.EXIT_DONE
+    assert chores.index_needed("ja", "asis")
+    indexer.main()
+    shell.Services._whole_words_known(window, "ja")
+    marked = new_words.marked(settings_manager.load_settings(), "ja")
+    assert marked == ["だから", "それから"] and told == [("ja", marked)]
+    after = bytes_now()
+    indexer.main()
+    assert after != before and bytes_now() == after, "once"

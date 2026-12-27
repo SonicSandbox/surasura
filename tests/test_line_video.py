@@ -11,6 +11,7 @@ for while the share is only asleep; a ▶ at another line's time. Real Japanese 
 """
 import os
 import threading
+import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -118,7 +119,7 @@ def test_the_other_languages_journey_is_told_where_instead_of_a_picker_for_the_w
 
 @pytest.mark.parametrize("language", LANGUAGES)
 @pytest.mark.parametrize("marked", [True, False], ids=["marked", "met by this press"])
-def test_a_library_that_needs_a_repair_says_repair_and_where_it_is(language, marked):
+def test_a_library_that_needs_a_repair_says_repair_and_where_it_is(language, marked, monkeypatch):
     store, data_dir = _empty(language)
     asked = []
     with store:
@@ -127,6 +128,8 @@ def test_a_library_that_needs_a_repair_says_repair_and_where_it_is(language, mar
     corrupt_table(db, "items")
     if marked:
         library_store.mark_damaged(db, "a test")
+    look = library_store._look_into                 # a big library's second look: the press waits for its answer
+    monkeypatch.setattr(library_store, "_look_into", lambda *a: (time.sleep(0.5), look(*a)))
     with pytest.raises(door.RouteError) as e:
         play.door_route({"lang": language, "item": item, "lines": [], "ask": True}, _app(asked, language))
     assert e.value.message == play.NEEDS_REPAIR and "Repair at the top of Current" in e.value.message and not asked

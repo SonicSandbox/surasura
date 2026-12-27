@@ -247,6 +247,7 @@ class Chores:
         self._index_cut = False         # a Generate asked it: its end asks the indexer again
         self._handed = {}               # the store copy's stat last handed to a helper, per language
         self._doubted = {}              # REPAIR-3: the damage marker a helper was last asked to look at, per language
+        self._looked_over = set()       # REPAIR-4: the languages whose library was checked since the launch
         self._repaired = []             # ... `callback(language, note)`: a Repair no window has said yet
         self._from_folders = {}         # when a fresh language's build from its folders was last asked, per language
         self._state = State(None, None, 0)
@@ -784,6 +785,10 @@ class Chores:
             if gentle.hold("library-maintain"):
                 self._maintain_again()
                 return
+            if language not in self._looked_over:   # REPAIR-4: damage no read has met yet, looked for once per launch
+                self._looked_over.add(language)     # (this worker's, after the boot: ≤ 150 ms at 100,000 files)
+                if not library_store.look_over(library_store.library_db_path(language, data_dir)):
+                    return                          # marked: every page's line says so, with *Repair*
             store = library_store.open_store(language, data_dir, user_files_dir, role="window", busy_wait=0.0)
             if store is None:
                 return

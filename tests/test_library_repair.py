@@ -7,6 +7,7 @@ then put back); the damaged files are really damaged. Every library is synthetic
 
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -241,7 +242,8 @@ def test_repair_with_a_plain_list_or_none_says_what_went(language):
     assert ls.maintain(language, *dirs, repair=True) == ls.EXIT_DONE
     now, note = _order(language)
     assert note["lost"] == ls.MARKS and len(now) == len(order)
-    os.remove(ls.manifest_path(dirs[1]))
+    os.remove(ls.manifest_path(dirs[1]))                    # (REPAIR-4: its dated backups gone too, or they give the list)
+    shutil.rmtree(os.path.join(dirs[1], ".trash"))
     corrupt_table(db, "items")
     ls.mark_damaged(db, "a test")
     assert ls.maintain(language, *dirs, repair=True) == ls.EXIT_DONE

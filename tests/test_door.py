@@ -281,10 +281,11 @@ def _answer(s):
 
 
 @pytest.mark.parametrize("size", [0, door.MAX_BODY])
-def test_a_refused_calls_answer_arrives_though_its_body_comes_after_it(opened, size):
+def test_a_refused_calls_answer_arrives_though_its_body_comes_after_it(opened, monkeypatch, size):
     """A body that reaches a connection already closed resets it, and Windows then drops an answer not read yet
     (WinError 10053, once on GitHub). The order forced: the refusal is out before any of the body (it waits for
     nothing); the body comes once the door reads it, or has hung up without; the answer is read last."""
+    monkeypatch.setattr(door, "READ_OFF_S", 60, raising=False)     # (were the body read first, the answer would wait)
     closed = _hung_up(opened)
     _asks_for_the_body(opened, closed.turn)
     body = json.dumps({"token": opened.token, "word": "家庭教師"}, ensure_ascii=False).encode("utf-8").ljust(size)
@@ -303,8 +304,9 @@ def test_a_refused_call_that_never_ends_its_body_is_let_go_in_time(opened, monke
     closed = _hung_up(opened)
     with _head_only(opened, door.MAX_BODY, origin="https://example.com") as s:
         assert s.recv(1, socket.MSG_PEEK) == b"H"
-        end = time.monotonic() + 5
-        while not closed.wait(0.02) and time.monotonic() < end:
+        end = time.monotonic() + 8
+        while not closed.wait(0.02):                # (a byte before each limit is up: only one for the whole ends it)
+            assert time.monotonic() < end, "a byte now and then still holds the door"
             try:
                 s.sendall(b"x")
             except OSError:                         # (the door has hung up)

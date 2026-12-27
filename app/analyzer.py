@@ -2150,7 +2150,7 @@ def _join_cut_words(words, aux, particles):
 # unless a month stands before it (五月一日, 五月の一日).
 #
 # Everyday words (`_everyday`): 久しぶり, とんでもない, 相変わらず, 少なくとも, こちらこそ, かしこまりました; いってらっしゃい but not after
-# に, へ, まで or before ます (海に行ってらっしゃい: go); いただきます only as the whole line (はい, では, じゃ may stand before it:
+# a particle (海に行ってらっしゃい: go) or before ます; いただきます only as the whole line (はい, では, じゃ may stand before it:
 # させていただきます is grammar).
 #
 # A question word or a pointing word with its particle (`_pronoun_word`): いつか, 誰か, いつでも, 何でも, それほど, これから, 今にも,

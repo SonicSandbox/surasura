@@ -97,11 +97,26 @@ def index_needed(language, script):
                         or store.get_cached_known(token_index.known_signature(known_file, script)) is None
                         or _figure_stale(store, known_file)     # KNOWN-COUNT: the figure's sentence words
                         or store.lengths_missing()      # HOURS-REAL: a store from before: the indexer's back-fill
-                        or store.sieves_missing())      # PICK-SLOW: likewise
+                        or store.sieves_missing()       # PICK-SLOW: likewise
+                        or _words_open(language))
         finally:
             store.close()
     except Exception:
         return False
+
+
+_words_asked = set()            # the languages `_words_open` answered yes for in this window
+
+
+def _words_open(language):
+    """The words known by their pieces not marked yet (`new_words`: its file was held, or couldn't be written): the
+    indexer tries again — once a start, never at each focus while the file stays shut."""
+    from app import settings_manager
+    from app.services import new_words
+    if language in _words_asked or not new_words.is_open(settings_manager.load_settings(), language):
+        return False
+    _words_asked.add(language)
+    return True
 
 
 def _remove(path):

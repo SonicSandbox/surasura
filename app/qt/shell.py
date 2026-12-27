@@ -335,15 +335,24 @@ class Services:
             applog.log("shell", f"the moved Coverage % after a Generate: {e!r}")
 
     def _whole_words_known(self, language):
-        """(The indexer's thread.) The indexer marked the words made whole that were known by their pieces
-        (`services.new_words`, once a language): settings.json is read again while memory holds the language open, and
-        `whole_words_heard` told (the window's one-time note, its Undo)."""
-        from app.services import new_words
-        if not new_words.is_open(self.settings.get(), language):
-            return
-        words = (self.settings.reload().get(new_words.KEY) or {}).get(language)
+        """(The indexer's thread; a worker, at the start.) The indexer marked the words made whole that were known by
+        their pieces (`services.new_words`, once a language): settings.json is read again while memory holds the
+        language open, and `whole_words_heard` told (the window's one-time note, its Undo). Settled already and the note
+        never shown (the window closed first, or none was open): told now, with the words still marked."""
+        from app.services import new_words, word_marks
+        held = self.settings.get()
+        if new_words.is_open(held, language):
+            words = new_words.marked(self.settings.reload(), language)
+            if words:
+                self._words_marked(language)
+        else:
+            words, seen = new_words.marked(held, language), held.get("hints_seen")
+            if words and not (isinstance(seen, (list, tuple)) and new_words.hint(language) in seen):
+                marks = word_marks.marks(language)
+                words = [word for word in words if marks.get(word) == "known"]
+            else:
+                words = None
         if words:
-            self._words_marked(language)
             for heard in list(self.whole_words_heard):
                 heard(language, list(words))
 
@@ -539,6 +548,7 @@ class Services:
                 self._look_after_setup = True
             elif session is not None:
                 self._opening_look_unless_paused(session)
+        self._whole_words_known(self.language)      # settled while no window was there to say so
         return True
 
     def booted(self):

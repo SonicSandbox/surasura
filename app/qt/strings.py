@@ -245,15 +245,18 @@ READ_ONLY_REASONS = {
 }
 READ_ONLY_IO = "Surasura can't read the library's file — check its drive is there, then restart Surasura"
 # --- REPAIR-3 (every word PROVISIONAL): *Repair* on the read-only line, and what it did
-DAMAGED_LINE = "Read-only: the library needs a repair. Nothing can be moved until then."
+DAMAGED_LINE = "Read-only: the library needs a repair. Your files are safe; nothing can be moved until then."
 REPAIR = "Repair"
 REPAIR_TIP = "Mends your library from what still reads and its last good copy. The damaged files are kept"
 REPAIRING = "Repairing your library…"
 REPAIR_NOT = {
     "busy": "Not repaired yet: something still has your library open. Try again once what's running is done.",
+    "update": "Not repaired yet: an update is waiting. Restart Surasura, then press Repair.",
+    "newer": "Not repaired: this library was saved by a newer Surasura. Update Surasura, then press Repair.",
     "failed": "The repair didn't finish. Nothing more was lost: try again, or use Report a problem.",
 }
 REPAIRED = {
+    "done": "✓ Library repaired",
     "whole": "✓ Nothing was wrong with your library",
     "nothing": "✓ Library repaired · nothing lost",
     "since": "✓ Library repaired · changes since {when} may be missing",
@@ -266,7 +269,7 @@ REPAIRED_TIP = "The damaged files are kept beside your library"
 def repaired(note):
     """What a Repair did, in a line (`library_store.take_repair_note`'s)."""
     from app.services import causes
-    line = REPAIRED.get(note.get("lost")) or REPAIRED["order"]         # (never "nothing lost" for what isn't known)
+    line = REPAIRED.get(note.get("lost")) or REPAIRED["done"]          # (never "nothing lost" for what isn't known)
     return line.format(when=causes.when(note.get("since")) or "your last copy")
 # --- end REPAIR-3
 

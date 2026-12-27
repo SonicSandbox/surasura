@@ -2288,10 +2288,10 @@ class ShellWindow(QMainWindow):
             if self._epoch_shown is not None and epoch != self._epoch_shown:
                 self._forget_picks()
             self._epoch_shown = epoch
+        if view.reason != "damaged" and not self._repairing():
+            self._repair_line(None)                 # REPAIR-3: mended: nothing left to say of it
         if screens.state_key(view) is None:         # round 8 (A-9): the read-only line's trouble ended — its ✕
             self.standing.only(standing_service.READ_ONLY, ())     # answers go, once, here (the pages only read them)
-            if not self._repairing():
-                self._repair_line(None)                 # REPAIR-3: mended: nothing left to say of it
         moved = False
         for name in screens.PAGES:
             page = self.page_widgets.get(name)
@@ -2584,6 +2584,7 @@ class ShellWindow(QMainWindow):
             self.mine.settle_all()
         self._forget_picks()
         self._repair_line((strings.REPAIRING, self) if self._repairing() else None)     # REPAIR-3: this language's own
+        self._repair_lost(None)
         self._follow_language_look()
         for page in self.page_widgets.values():     # ▶ opens a file of this language's library
             set_language = getattr(page, "set_language", None)
@@ -3092,6 +3093,7 @@ class ShellWindow(QMainWindow):
     def _state_dismissed(self, key):
         """✕ on a page's read-only line: hidden on every page for this session, until its reason changes."""
         self._repair_line(None)                         # REPAIR-3: (why the last one didn't finish goes with it)
+        self._repair_lost(None)
         if key and self.standing.hide(key):
             for page in self.page_widgets.values():
                 if isinstance(page, screens.Page):
@@ -3110,20 +3112,31 @@ class ShellWindow(QMainWindow):
                 one.let_handle_go()                                 # let go as they do: `StoreOpener.check`)
         from app.services import chores
 
-        def ended(answer):
-            why = answer["why"]
+        going = threading.Event()
+        self.closing.connect(going.set)                 # (the window closes: the helper goes on, the next start tells it)
+
+        def not_yet(why):
             if language == self.language:
-                self._repair_line((strings.REPAIR_NOT[why], None) if why else (strings.REPAIRING, None))
-                self.services.library.refresh()
+                self._repair_line((strings.REPAIR_NOT[why], None))
+            else:
+                self.toasts.show(self._of_language(language, strings.REPAIR_NOT[why]), long=True)
+
+        def ended(answer):
+            if answer is None:
+                return
+            if answer["why"]:
+                not_yet(answer["why"])
+            elif language == self.language:
+                self._repair_line((strings.REPAIRING, None))        # (until the view of the mended library is here)
+                self.services.library.refresh(mode=True)
             if answer["note"] is not None:              # (none: told already, or the next start tells it)
-                self._say_repaired(answer["note"])
+                self._say_repaired(language, answer["note"])
 
         def failed(info):
             applog.log("shell", f"Repair: {info[0]!r}")
-            if language == self.language:
-                self._repair_line((strings.REPAIR_NOT["failed"], None))
+            not_yet("failed")
         press = qpress.run(button, ("repair", language), chores.repair_library, language, self.services.registry,
-                           then=ended, failed=failed, win=self)
+                           going.is_set, then=ended, failed=failed, win=self)
         if press is not None:
             self._repair_line((strings.REPAIRING, button))
 
@@ -3139,10 +3152,24 @@ class ShellWindow(QMainWindow):
                 page.repair_said = said
                 page.paint_state()
 
-    def _say_repaired(self, note):
-        """What a Repair did, in a toast (once: `library_store.take_repair_note`), whichever language is open now."""
-        self.toasts.show(strings.repaired(note), long=note.get("lost") in ("since", "marks", "order"),
+    def _say_repaired(self, language, note):
+        """What a Repair did, in a toast (once: `library_store.take_repair_note`), its language named when another is
+        open now. What it couldn't bring back stands on every page's line too, until its ✕."""
+        words, lost = strings.repaired(note), note.get("lost") in ("since", "marks", "order")
+        self.toasts.show(self._of_language(language, words), long=lost,
                          tip=strings.REPAIRED_TIP if note.get("aside") else None)
+        if lost and language == self.language:
+            self._repair_lost(words)
+
+    def _of_language(self, language, words):
+        return words if language == self.language else f"{strings.LANGUAGE_NAMES.get(language, language)} · {words}"
+
+    def _repair_lost(self, words):
+        """What a Repair couldn't bring back, on every page's line until its ✕ (None: gone)."""
+        for page in self.page_widgets.values():
+            if isinstance(page, screens.Page) and page.repair_lost != words:
+                page.repair_lost = words
+                page.paint_state()
 
     def show_needs_repair(self):
         """A move refused on a library that needs a repair: its line, hidden by ✕, stands again with *Repair*."""
@@ -3728,7 +3755,7 @@ class ShellWindow(QMainWindow):
         self.bridge.generate_changed.connect(self._show_generate)
         self.bridge.automation_changed.connect(self._show_automation)
         self.bridge.chores_changed.connect(self._show_chores)
-        self.bridge.repaired.connect(lambda told: self._say_repaired(told[1]))
+        self.bridge.repaired.connect(lambda told: self._say_repaired(*told))
         self.bridge.indexed.connect(lambda _language: self._read_level())
         self.bridge.indexed.connect(lambda _language: self._previews_moved())
         self.bridge.attach(updates=s.updates, controller=s.controller, automation=s.automation, chores=s.chores)

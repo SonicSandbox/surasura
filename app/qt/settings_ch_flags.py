@@ -28,6 +28,7 @@ from app.qt import settings_ch_flags_strings as FS
 from app.qt import settings_controls as sc
 from app.qt import settings_page
 from app.qt import settings_strings as S
+from app.qt import strings
 from app.services import setup_wizard
 
 PICTURE = "ahead_picture"
@@ -509,7 +510,7 @@ class FlagsChapter:
         why = self._set_line(setup_wizard.START_SIZES[start][0])
         if not changes and (why or self._asked_line is None):       # nothing written: the tiles say what holds
             self._light()
-        said = FS.LINE_NOT_WRITTEN.format(why=why) if why else S.SAVED     # (the cap and the switch are written)
+        said = FS.LINE_NOT_WRITTEN.format(why=strings.store_reason(why)) if why else S.SAVED     # (the cap and the switch are written)
         page._toast(said, lambda: page._undo(lambda: self._put_back(language, before)))
 
     def _write(self, settings, changes, cap):

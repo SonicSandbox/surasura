@@ -186,6 +186,7 @@ class Page(QWidget):
     state_dismissed = pyqtSignal(str)               # ✕ on the state bar: its key (the window hides it on every page)
     repair_asked = pyqtSignal(object)               # REPAIR-3: *Repair* on the state bar (the button pressed)
     repair_said = None                              # ... (words, the button pressed while it runs): the bar's meanwhile
+    repair_lost = None                              # ... what a Repair couldn't bring back: stands until its ✕
     hidden = None                                   # the window's standing lines hidden this session (standing.Hidden)
     defer_hidden = False                            # a4: while hidden, its list takes the newest view later (`set_view`)
 
@@ -280,6 +281,8 @@ class Page(QWidget):
             line, by = self.repair_said
         elif key is not None and self.hidden is not None and self.hidden.hid(key):  # read only (A-9): the window lets
             line, damaged = "", False                                               # the kind go as its trouble ends
+        if not line and key is None and self.repair_lost:
+            line = key = self.repair_lost
         running, button = by is not None, self.state_bar.repair
         self.state_bar.show_repair(damaged)
         if button.isEnabled() != (by is None or by is button):      # (running: the other pages' can't be pressed)

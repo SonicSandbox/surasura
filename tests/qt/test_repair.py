@@ -60,7 +60,7 @@ def _helper_asked(win, services):
     if services.chores is None:
         services.chores = chores_module.Chores(services.registry, services.settings, services.language)
         win.bridge.attach(chores=services.chores)
-        win.bridge.repaired.connect(lambda told: win._say_repaired(told[1]))
+        win.bridge.repaired.connect(lambda told: win._say_repaired(*told))
     services.chores._maintain()
 
 
@@ -125,8 +125,8 @@ def test_a_library_open_in_the_window_when_it_turns_damaged_is_mended_there(open
     assert wait_until(lambda: _shows(win, strings.DAMAGED_LINE), 10)
     win.page_widgets["finished"].state_bar.repair.click()
     assert wait_until(lambda: toasts, 60), _bars(win)[0].text()
-    assert toasts[0].startswith("✓ Library repaired"), toasts
-    assert wait_until(lambda: all(b.isHidden() for b in _bars(win)), 10)
+    assert "changes since" in toasts[0] and wait_until(lambda: _shows(win, toasts[0]), 10), "what may be missing stands"
+    assert all(b.repair.isHidden() for b in _bars(win))
     with ls.open_store(language, *dirs) as store:
         assert store.ids("now") == order
 
@@ -159,14 +159,14 @@ def test_repair_pressed_on_a_whole_library_says_nothing_was_wrong(opened, toasts
 
 # --- what the line says when it couldn't, and who else asks ------------------------------------------------------------ #
 
-@pytest.mark.parametrize("why", ["busy", "failed"])
+@pytest.mark.parametrize("why", ["busy", "update", "newer", "failed"])
 def test_a_repair_that_did_not_finish_says_why_and_can_be_pressed_again(opened, toasts, monkeypatch, why):
     _library("ja")
     services, win = opened()
     assert wait_until(lambda: _shows(win, strings.DAMAGED_LINE), 10)
     asked, go = [], threading.Event()
 
-    def repair(language, registry):
+    def repair(language, registry, going=None):
         asked.append(language)
         go.wait(20)
         return {"why": why, "note": None}
@@ -192,12 +192,91 @@ def test_a_repair_that_did_not_finish_says_why_and_can_be_pressed_again(opened, 
     assert all(b.isHidden() for b in _bars(win))
 
 
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_start_on_a_damaged_library_shows_the_list_as_it_was_last_seen(opened, language, real_store_helper):
+    """Nothing can be read until it is repaired: an empty page there said the whole library was gone."""
+    db, dirs, order = _library(language, damaged=False)
+    services, win = opened()
+    current = lambda w: w.page_widgets["current"]           # noqa: E731
+    assert wait_until(lambda: current(win).view_model is not None and current(win).view_model.state == "full", 10)
+    cache = services.library.cache_file
+    assert wait_until(lambda: os.path.exists(cache), 20)
+    titles = [r.title for r in current(win).view_model.rows]
+    said = current(win).view_model.subline
+    win.close()
+    services.shutdown(2.0)
+    corrupt_table(db, "trash")
+    ls.maintain(language, *dirs, check_integrity=True)
+    services, win = opened()
+    assert wait_until(lambda: _shows(win, strings.DAMAGED_LINE), 10)
+    services.library.refresh(mode=True)
+    assert not wait_until(lambda: not current(win).view_model.rows, 0.5)
+    assert titles and [r.title for r in current(win).view_model.rows] == titles
+    assert current(win).view_model.subline == said and "nothing added yet" not in said
+    assert current(win).view_model.loading, "no other page says it is empty: nobody knows yet"
+    _bars(win)[0].repair.click()
+    assert wait_until(lambda: current(win).view_model.state == "full", 60), _bars(win)[0].text()
+    assert [r.title for r in current(win).view_model.rows] == titles
+
+
+def test_what_could_not_be_brought_back_stands_until_its_cross(opened):
+    _library("ja", damaged=False)
+    services, win = opened()
+    assert wait_until(lambda: getattr(win.page_widgets["current"].view_model, "state", None) == "full", 10)
+    note = {"lost": ls.MARKS, "aside": "x"}
+    win._say_repaired("ja", note)
+    assert _shows(win, strings.repaired(note)) and all(b.repair.isHidden() for b in _bars(win))
+    services.library.refresh()
+    assert not wait_until(lambda: any(b.isHidden() for b in _bars(win)), 0.3)
+    _bars(win)[1].cross.click()
+    assert all(b.isHidden() for b in _bars(win))
+    win._say_repaired("ja", {"lost": ls.NOTHING})
+    assert all(b.isHidden() for b in _bars(win)), "nothing lost: the toast says it all"
+
+
+def test_another_languages_repair_names_it(opened, toasts, monkeypatch):
+    """Pressed, then the other language opened: its end is said with its name, and never on this one's lines."""
+    _library("ja")
+    services, win = opened()
+    assert wait_until(lambda: _shows(win, strings.DAMAGED_LINE), 10)
+    go = threading.Event()
+    answers = [{"why": "busy", "note": None}, {"why": None, "note": {"lost": ls.MARKS}}]
+
+    def repair(language, registry, going=None):
+        go.wait(20)
+        return answers.pop(0)
+    monkeypatch.setattr(chores_module, "repair_library", repair)
+    for words in (strings.REPAIR_NOT["busy"], strings.REPAIRED["marks"]):
+        win.language = "ja"
+        win._repair(_bars(win)[0].repair)
+        win.language = "zh"
+        win._repair_line(None)
+        go.set()
+        assert wait_until(lambda: toasts and toasts[-1] == f"日本語 · {words}", 10), toasts
+        go.clear()
+        assert all(b.text() == strings.DAMAGED_LINE for b in _bars(win))
+    win.language = "ja"
+
+
+def test_a_drag_or_a_menu_during_a_repair_never_asks_for_a_second_press(opened, monkeypatch):
+    _library("ja")
+    services, win = opened()
+    assert wait_until(lambda: _shows(win, strings.DAMAGED_LINE) and win.moves is not None, 10)
+    go = threading.Event()
+    monkeypatch.setattr(chores_module, "repair_library",
+                        lambda *_a: go.wait(20) and {"why": "failed", "note": None})
+    _bars(win)[0].repair.click()
+    assert win.moves.refused() == strings.REPAIRING
+    go.set()
+    assert wait_until(lambda: _shows(win, strings.REPAIR_NOT["failed"]), 10)
+
+
 def test_a_repair_that_raised_says_so_and_never_keeps_running(opened, monkeypatch):
     _library("ja")
     services, win = opened()
     assert wait_until(lambda: _shows(win, strings.DAMAGED_LINE), 10)
 
-    def broken(language, registry):
+    def broken(language, registry, going=None):
         raise OSError("no such helper")
     monkeypatch.setattr(chores_module, "repair_library", broken)
     _bars(win)[0].repair.click()
@@ -241,6 +320,32 @@ def test_a_repair_whose_window_closed_is_told_at_the_next_start(opened, toasts, 
     assert toasts[0].startswith("✓ Library repaired")
     _helper_asked(win, services)
     assert not wait_until(lambda: len(toasts) > 1, 0.5), "once"
+
+
+def test_a_window_closing_during_a_repair_leaves_its_word_for_the_next_start(real_store_helper):
+    """The helper goes on; the worker that waited for it goes at once (the quit never waits for it), its note untold."""
+    from app.services import jobs as jobs_module
+    db, dirs, order = _library("ja")
+    going = threading.Event()
+    going.set()
+    with open(db, "rb"):
+        assert chores_module.repair_library("ja", jobs_module.JobRegistry(), going.is_set) is None
+    assert wait_until(lambda: not os.path.exists(ls.damaged_marker(db)), 30)
+    with ls.open_store("ja", *dirs) as store:
+        assert ls.repair_note(store, untold=True)["lost"] == ls.NOTHING
+
+
+def test_a_library_whose_copy_a_newer_surasura_saved_says_so(real_store_helper):
+    import json
+    from app.services import jobs as jobs_module
+    db, dirs, order = _library("ja")
+    with open(ls.manifest_path(dirs[1]), encoding="utf-8") as f:
+        doc = json.load(f)
+    doc["surasura_library"]["format"] = ls.COPY_FORMAT + 1
+    with open(ls.manifest_path(dirs[1]), "w", encoding="utf-8") as f:
+        json.dump(doc, f, ensure_ascii=False)
+    assert chores_module.repair_library("ja", jobs_module.JobRegistry())["why"] == "newer"
+    assert os.path.exists(db), "nothing moved"
 
 
 def test_stop_and_quit_ends_a_repair_and_the_next_press_goes_on(monkeypatch, real_store_helper):

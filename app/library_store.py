@@ -1628,8 +1628,9 @@ def _check(conn, pragma):
 
 def _look_again(db_path, pragma="integrity_check"):
     """REPAIR-3: the second look, before any damage is believed: the whole file (its indexes against their rows too)
-    checked on a connection of its own, so nothing the first one kept is read again -> `_check`'s answer. Never on a
-    window's thread: 0.16 s at 20,000 files, 1 s at 100,000."""
+    checked on a connection of its own, so nothing the first one kept is read again -> `_check`'s answer. On the
+    thread of the change or check that failed, never the window's own (its writes have a worker): 0.16 s at 20,000
+    files, 1 s at 100,000."""
     try:
         conn = _read_only(db_path, int(BUSY_AT_OPEN * 1000))
     except sqlite3.Error as exc:
@@ -17357,7 +17358,7 @@ def _image_from_db(path):
         try:
             conn = sqlite3.connect(copy)
         except sqlite3.DatabaseError:
-            return {}
+            return {"meta": None, "items": None}
         try:
             for name in ("meta", "items") + COPY_TABLES + COPY_WHEN_ROWS:
                 try:
@@ -17455,9 +17456,11 @@ def _move_aside(db_path, name, wait=ASIDE_WAIT):
 
 
 def _free_stamp(db_path):
+    """A stamp no file set aside bears yet."""
     stamp = _stamp()
     n = 1
-    while any(os.path.exists(f"{db_path}.corrupt.{stamp}{s}") for s in ("", "-wal", "-shm")):
+    while any(os.path.exists(f"{db_path}.{kind}.{stamp}{s}") for kind in ("corrupt", "unfinished")
+              for s in ("", "-wal", "-shm")):
         stamp = f"{_stamp()}-{n}"
         n += 1
     return stamp
@@ -17524,7 +17527,7 @@ def _repair_image(damaged, norm, data_dir):
     if plain:
         lost = MARKS if norm else ORDER
     elif not any(rows is None for rows in damaged.values()) or 0 <= db_version < copy_version or (
-            db_version == copy_version and not int(dmeta.get("copy_dirty") or 0)):
+            lib and db_version == copy_version and not int(dmeta.get("copy_dirty") or 0)):
         lost = NOTHING                       # every table read, or the copy holds all the database held
     else:
         lost = SINCE if lib else MARKS
@@ -17540,7 +17543,7 @@ def repair_store(db_path, language, data_dir, user_files_dir, lock):
     renamed: unreadable now → nothing done (retried); unusable → set aside, never overwritten unseen.
     REPAIR-3: killed at any point, the next Repair goes on from the same damaged files (the marker names them before
     they move), never from the copy alone; tables that don't fit together (a source newer than the copy) give way to
-    the copy whole; what was lost is kept in `meta` for a window to say (`REPAIR_NOTE`)."""
+    the copy whole, or, with no copy, to the list alone; what was lost is kept in `meta` for a window to say (`REPAIR_NOTE`)."""
     target = manifest_path(user_files_dir)
     doc = read_stat = None
     if os.path.exists(target):
@@ -17586,7 +17589,10 @@ def repair_store(db_path, language, data_dir, user_files_dir, lock):
     store._repairing = True
     try:
         _ensure_schema(store)
-        for last, tables in enumerate((damaged, {**dict.fromkeys(damaged), "meta": damaged.get("meta")})):
+        tries = [damaged, {**dict.fromkeys(damaged), "meta": damaged.get("meta")}]
+        if norm is None:                                          # no copy: the list alone before nothing at all
+            tries.insert(1, dict(tries[1], items=damaged.get("items")))
+        for n, tables in enumerate(tries, 1):
             try:
                 image, meta, lost = _repair_image(tables, norm, data_dir)
                 meta["last_export_stat"] = read_stat if doc is not None else ""
@@ -17601,10 +17607,10 @@ def repair_store(db_path, language, data_dir, user_files_dir, lock):
             except (StoreError, sqlite3.OperationalError, OSError):
                 raise                                             # busy, a full disk: tried again, nothing given up
             except Exception as exc:
-                if last or norm is None:
+                if n == len(tries):
                     raise
                 _log(db_path, f"repair: what the damaged library still reads doesn't fit together "
-                              f"({type(exc).__name__}: {exc}): its copy is used whole")
+                              f"({type(exc).__name__}: {exc}): tried again with less of it")
         try:
             os.remove(damaged_marker(db_path))
         except OSError:
@@ -17627,10 +17633,14 @@ def repair_note(store, untold=False):
 
 
 def take_repair_note(store):
-    """`repair_note` for a window to say, once (kept in `meta`, marked told: Send report reads it)."""
-    note = repair_note(store, untold=True)
-    if note is not None:
-        store.bookkeeping({REPAIR_NOTE: _dumps(dict(note, told=1))})
+    """`repair_note` for a window to say, once, whichever asks first (kept in `meta`, marked told: Send report reads
+    it)."""
+    if repair_note(store, untold=True) is None:
+        return None
+    with store._writing():
+        note = repair_note(store, untold=True)              # (read again in the write: another window took it?)
+        if note is not None:
+            store._set_meta({REPAIR_NOTE: _dumps(dict(note, told=1))})
     return note
 
 

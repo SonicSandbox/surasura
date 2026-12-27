@@ -145,14 +145,17 @@ def test_a_record_whose_json_is_malformed_says_nothing_of_the_file(language, mon
 def test_a_second_look_that_cannot_be_taken_marks_nothing(language, monkeypatch):
     db, dirs, _order_now = _ahead(language)
 
+    asked = []
+
     def held(*_a):
+        asked.append(1)
         raise sqlite3.OperationalError("disk I/O error")
     with ls.open_store(language, *dirs) as store:
         monkeypatch.setattr(ls, "_read_only", held)
         with pytest.raises(sqlite3.DatabaseError):
             with store._writing():
                 raise sqlite3.DatabaseError(MALFORMED)
-    assert not os.path.exists(ls.damaged_marker(db))
+    assert asked and not os.path.exists(ls.damaged_marker(db))
 
 
 # --- 2. a marker one bad read left ----------------------------------------------------------------------------------- #
@@ -277,6 +280,40 @@ def test_tables_that_do_not_fit_together_give_way_to_the_copy(language, tmp_path
     assert ls.maintain(language, *dirs, repair=True) == ls.EXIT_DONE
     now, note = _order(language)
     assert sorted(now) == sorted(order) and note["lost"] == ls.SINCE
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_with_no_copy_the_list_alone_is_brought_back_and_never_called_nothing_lost(language, tmp_path):
+    """The library's copy is gone too and a table is lost. The rest that reads stands; what doesn't fit is let go of,
+    the list before anything else — and it never says *nothing lost*, whatever still reads."""
+    db, dirs, order = _ahead(language)
+    os.remove(ls.manifest_path(dirs[1]))
+    corrupt_table(db, "trash")
+    ls.mark_damaged(db, "a test")
+    assert ls.maintain(language, *dirs, repair=True) == ls.EXIT_DONE
+    now, note = _order(language)
+    assert now == order and note["lost"] == ls.MARKS
+    folder = tmp_path / "动画"
+    folder.mkdir()
+    with ls.open_store(language, *dirs) as store:
+        with store._writing():
+            root = store.conn.execute("INSERT INTO roots (kind, path, created_at) VALUES ('source', ?, ?)",
+                                      (str(folder), ls._now())).lastrowid
+            store.conn.execute("UPDATE items SET root_id = ? WHERE id = ?", (root, order[0]))
+    os.remove(ls.manifest_path(dirs[1]))
+    corrupt_table(db, "roots")                              # its file names a folder nobody has any more: no fit at all
+    ls.mark_damaged(db, "a test")
+    assert ls.maintain(language, *dirs, repair=True) == ls.EXIT_DONE, "never a Repair that fails for ever"
+    assert _order(language)[1]["lost"] in (ls.MARKS, ls.ORDER)
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_library_no_look_can_open_again_never_says_nothing_lost(language):
+    norm = None
+    unread = {"meta": None, "items": None}
+    assert ls._repair_image(unread, norm, "")[2] == ls.ORDER
+    meta_gone = {"meta": None, "items": {"fields": [], "rows": []}, "trash": None}
+    assert ls._repair_image(meta_gone, norm, "")[2] == ls.MARKS
 
 
 # --- a Repair killed in the middle ----------------------------------------------------------------------------------- #
@@ -407,6 +444,9 @@ def test_diagnose_says_what_is_so(language, monkeypatch):
     corrupt_table(db, "trash")
     ls.mark_damaged(db, "a test")
     said = diagnose._library(language, {}, False, None)["store"]
-    assert "until Repair is pressed" in said and "next start" not in said
+    assert "until Repair" in said and "next start" not in said
+    os.rename(db, db + ".corrupt.20261226-150000")          # a Repair cut short: no file stands in its place
+    assert diagnose._library(language, {}, False, None)["store"] == said
+    os.rename(db + ".corrupt.20261226-150000", db)
     assert ls.maintain(language, *dirs, repair=True) == ls.EXIT_DONE
     assert diagnose._library(language, {}, False, None)["last_repair"]["lost"] == ls.SINCE

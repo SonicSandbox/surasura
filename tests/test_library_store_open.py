@@ -1145,9 +1145,9 @@ def test_a_busy_os_write_lock_raises_store_busy_and_frees_the_thread_lock(tmp_pa
 
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_a_malformed_error_inside_a_write_marks_the_store_damaged(language):
-    """The rule: a 'malformed' database error raised inside a write sets the damaged marker, so the next write is
-    refused (StoreReadOnly) until Repair. Without the marker a damaged file would keep taking writes (I2). The file
-    is really damaged here: one wrong read of a whole one marks nothing (`tests/test_library_repair.py`)."""
+    """The rule: a 'malformed' database error met inside a write, and found again at a second look, sets the damaged
+    marker, so the next write is refused (StoreReadOnly) until Repair. Without the marker a damaged file would keep
+    taking writes (I2). One wrong read of a whole file marks nothing: `tests/test_library_repair.py`."""
     store = migrated(language)
     corrupt_table(store.db_path, "trash")
     try:

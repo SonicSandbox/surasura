@@ -58,6 +58,8 @@ MAINTAIN_LABEL = "Tidying your library"
 WHY_INDEX = "Files in your library changed since Surasura last read them"
 WHY_MAINTAIN = "Your library changed: Surasura keeps its own record of it tidy"
 REPAIR_LABEL = "Repairing your library"         # REPAIR-3, PROVISIONAL
+REPAIR_ENDED = {"busy": "something still has your library open", "update": "an update is waiting",
+                "newer": "your library was saved by a newer Surasura", "failed": "the repair didn't finish"}
 WHY_REPAIR = "You pressed Repair"
 LOG_NAME = "indexer-window.log"
 INDEX_YIELD = "indexer-window.yield"        # beside it while a Generate waits for the run (`_yield_index`)
@@ -115,34 +117,39 @@ def _end(proc):
         pass                                    # (it ended by itself meanwhile)
 
 
-def repair_library(language, registry):
+def repair_library(language, registry, going=None):
     """REPAIR-3: *Repair* pressed (its press's worker: it waits for the helper's end). The helper (`maintain --repair`)
     listed as a job: closing the window leaves it running; *Stop and quit* ends it (killed at any step, the next press
     goes on from the same files: `library_store._cut_short`) -> {"why": None — done —, "busy" (something still has the
-    library open, or an update waits) or "failed", "note": what it did (`library_store.take_repair_note`), None once
-    told}."""
+    library open), "update" (one waits: nothing starts), "newer" (its copy is a newer Surasura's) or "failed", "note":
+    what it did (`library_store.take_repair_note`), None once told}. `going()`: the window closes: None at once, the
+    helper left running and its note untold, for the next start to say."""
     from app import library_store
     from app.path_utils import get_data_path, get_user_files_path
     from app.services import causes
     proc = library_store.spawn_maintain(language, "--repair")
     if proc is None:
-        return {"why": "busy", "note": None}                # (an update is staged: nothing starts)
+        return {"why": "update", "note": None}
     job = registry.record("library-maintain", REPAIR_LABEL, cancel=lambda _job: _end(proc), on_quit="detach",
                           cause=causes.Cause(WHY_REPAIR, time.time(), "arrivals"))
-    code = None
-    try:
-        job.started_process(getattr(proc, "pid", None))
-        code = proc.wait()
-    finally:
-        done = code in (library_store.EXIT_DONE, library_store.EXIT_NOTHING)
-        job.finish(ok=done, message=None if done else f"exit code {code}")
-    if not done:
-        return {"why": "busy" if code == library_store.EXIT_BUSY else "failed", "note": None}
+    job.started_process(getattr(proc, "pid", None))
+    while True:
+        try:
+            code = proc.wait(0.5)
+            break
+        except subprocess.TimeoutExpired:
+            if going is not None and going():
+                return None
     data_dir = get_data_path(language)
+    done = library_store.check_mode(language, data_dir)[1] != "damaged"       # (the library's word, never the code's: a
+    why = None if done else {library_store.EXIT_BUSY: "busy",                 # question waiting on a mended one is 4 too)
+                             library_store.EXIT_NEEDS_YOU: "newer"}.get(code, "failed")
+    job.finish(ok=done, message=REPAIR_ENDED.get(why))
+    if not done or (going is not None and going()):
+        return {"why": why, "note": None}
     store = library_store.open_store(language, data_dir, get_user_files_path(language), role="window")
     if store is None:
-        damaged = library_store.check_mode(language, data_dir)[1] == "damaged"
-        return {"why": "failed" if damaged else None, "note": None}
+        return {"why": None, "note": None}
     with store:
         return {"why": None, "note": library_store.take_repair_note(store)}
 

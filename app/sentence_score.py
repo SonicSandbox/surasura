@@ -229,7 +229,10 @@ def cost(columns, moment, low, high, r=None, kept=None):
     mine = placed[row]
 
     # Other new words: a co-word that is not the word itself (`_cost_free`) and not known above it
-    words = np.bincount(line_x[~(moment["known_at"][cow_x] < mine[line_x])], minlength=n)
+    at, place = moment["known_at"], mine
+    if all(not len(a) or -2 ** 31 <= int(a.min()) and int(a.max()) < 2 ** 31 for a in (at, place)):
+        at, place = at.astype(np.int32), place.astype(np.int32)
+    words = np.bincount(line_x[~(at[cow_x] < place[line_x])], minlength=n)
     # New set phrases: a phrase row that is not the word's own and not taught above it
     crowd, crowd_line = free["crowd"], free["crowd_line"]
     new_phrase = free["not_own_phrase"] & ~(placed_now[crowd] < mine[crowd_line])
@@ -288,11 +291,13 @@ def _cost_free(columns, moment, low, high, r, kept):
     lines = np.arange(n, dtype=np.int64)
     cow = columns["cow"].astype(np.int64, copy=False)
     ncow = columns["ncow"].astype(np.int64, copy=False)
-    cow_line = np.repeat(lines, ncow)
-    other = np.flatnonzero(moment["own"][cow] != row[cow_line])      # (a co-word that is its line's own word: never)
-    narrow = np.int32 if n < 2 ** 31 and (not len(cow) or int(cow.max()) < 2 ** 31) else np.int64
-    cow_x, line_x = cow[other].astype(narrow), cow_line[other].astype(narrow)
-    del cow_line, other
+    own = moment["own"]
+    # (32 bits a value from the start where they fit: millions of co-words, and this is the run's peak of memory)
+    narrow = np.int32 if n < 2 ** 31 and all(not len(a) or int(a.max()) < 2 ** 31 for a in (cow, own, row)) else np.int64
+    cow_x, line_x = cow.astype(narrow), np.repeat(lines.astype(narrow), ncow)
+    other = own.astype(narrow)[cow_x] != row.astype(narrow)[line_x]  # (a co-word that is its line's own word: never)
+    cow_x, line_x = cow_x[other], line_x[other]
+    del other
     cow_at = np.zeros(n + 1, np.int64)
     np.cumsum(ncow, out=cow_at[1:])
     crowd = columns["crowd"].astype(np.int64, copy=False)

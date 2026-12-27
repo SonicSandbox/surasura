@@ -811,7 +811,7 @@ class Uses:
         files, types, words = (np.concatenate([p[i] for p in parts]) if parts else np.zeros(0, np.int32)
                                for i in range(3))
         del parts
-        self.order = np.argsort(words, kind="stable")
+        self.order = np.argsort(words, kind="stable").astype(np.int32 if len(words) < 1 << 31 else np.int64)
         self.counts = np.bincount(words, minlength=n_words)
         self.at = np.concatenate([[0], np.cumsum(self.counts)])
         self.files, self.types, self.word = files[self.order], types[self.order], words[self.order]

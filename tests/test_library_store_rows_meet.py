@@ -136,7 +136,9 @@ def test_the_titles_between_two_rows_of_a_book_leave_and_the_two_are_one(languag
     assert _rows(store, book) == [a + b, c, d]
     assert pieces_ok(store) is None
     store.undo(change)
-    assert _rows(store, book) == [a, b, c, d] and [i for i, _t, _p in _state(store)] == [i for i, _t, _p in was]
+    now = _state(store)
+    assert _rows(store, book) == [a, b, c, d] and [r[:2] for r in now] == [r[:2] for r in was]
+    assert [r for r in now if r[0] in book] == [r for r in was if r[0] in book], "each part in its own piece again"
     store.close()
 
 

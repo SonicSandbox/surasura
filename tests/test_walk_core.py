@@ -18,13 +18,16 @@ import sys
 
 import pytest
 
-from app import analyzer
+from app import analyzer, walk_native
 from tests import plan_file_cases as cases
 
 RUN = """
 import sys
-from app import analyzer, walk_core
-walk_core.ON = sys.argv.pop(1) == "on"
+from app import analyzer, walk_core, walk_native
+mode = sys.argv.pop(1)
+walk_core.ON = mode != "off"
+if mode == "python":
+    walk_native._held[:] = [None]
 batches = walk_core.Core.batches
 def said(self, *args, **more):
     print("THE CORE RAN")
@@ -99,11 +102,13 @@ def test_a_generate_with_the_core_writes_every_file_as_the_walk_a_word_at_a_time
     said = _run(root, case, "off", args)
     assert "THE CORE RAN" not in said
     before = _outputs(root)
-    # (the finished show's own walk goes through it too)
-    assert _run(root, case, "on", args).count("THE CORE RAN") == 1 + finished
-    after = _outputs(root)
-    assert sorted(after) == sorted(before) and len(before) >= 8
-    assert [name for name in before if before[name] != after[name]] == []
+    # (in Python, then with the compiled half where it is built)
+    for core in ("python", "on") if walk_native.library() is not None else ("python",):
+        # (the finished show's own walk goes through it too)
+        assert _run(root, case, core, args).count("THE CORE RAN") == 1 + finished
+        after = _outputs(root)
+        assert sorted(after) == sorted(before) and len(before) >= 8
+        assert [name for name in before if before[name] != after[name]] == [], core
 
 
 @pytest.mark.parametrize("text", [

@@ -3018,15 +3018,19 @@ def _beside(spans, i, step):
 
 # A person word with its plural in kanji (俺達, 彼等, 奴等) is that word, as 俺たち and 彼ら are: the 達 / 等 after it is no
 # piece it is glued to. Only a pronoun or 奴: 等 after any other word can be など 'and so on' (猫等).
+# With 達 also 人, 女 and 者 (人達, 女達, 者達: 人たち); with 等 those can be など too.
 _PERSONS = frozenset((("俺", "オレ"), ("僕", "ボク"), ("私", "ワタクシ"), ("私", "ワタシ"), ("君", "キミ"), ("彼", "カレ"),
                       ("我", "ワレ"), ("奴", "ヤツ")))
+_PEOPLE = frozenset((("人", "ヒト"), ("女", "オンナ"), ("者", "モノ")))
 _PLURAL_KANJI = {"達": ("タチ", "ダチ"), "等": ("ラ", "トウ")}      # (奴等's 等 is read トウ by the tagger)
 
 
 def _plural_person(tokens, i):
     """Is tokens[i] a person word with its plural written in kanji right after it (§ above)?"""
-    return ((tokens[i][0], tokens[i][1]) in _PERSONS and i + 1 < len(tokens)
-            and tokens[i + 1][1] in _PLURAL_KANJI.get(tokens[i + 1][2], ()))
+    if i + 1 >= len(tokens) or tokens[i + 1][1] not in _PLURAL_KANJI.get(tokens[i + 1][2], ()):
+        return False
+    word = (tokens[i][0], tokens[i][1])
+    return word in _PERSONS or (tokens[i + 1][2] == "達" and word in _PEOPLE)
 
 
 def _bound_at(text, spans, i, plural=False):

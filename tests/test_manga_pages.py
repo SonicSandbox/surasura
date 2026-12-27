@@ -443,6 +443,35 @@ def test_the_learners_own_volumes_beside_it_are_left_as_they_were(lib, fake, tmp
     assert _as_it_is(one[0]) == one[1] and _as_it_is(two[0]) == two[1]
 
 
+@pytest.mark.parametrize("what", ["held", "cut off"])
+def test_one_that_cant_be_put_back_yet_is_kept_until_it_can(lib, fake, tmp_path, monkeypatch, what):
+    """Why: the copy was let go after one try, so a file held by a cloud client stayed as mokuro left it, for good."""
+    store, _d, src = lib()
+    volume = _page_folder(os.path.join(src, VOLUME))
+    one, _two = _theirs(src, "灯 第01巻", title_uuid="a"), _theirs(src, "海の音", title_uuid="b")
+    fake.set(ocr={"installed": True, "title_id": "t",
+                  "volumes": {VOLUME: {"text": _text("ja", tmp_path), "pages": 45, "pages_failed": 0}}})
+    real = os.replace
+
+    def held(src_, dst):
+        if dst == one[0]:
+            raise PermissionError(13, "held")
+        return real(src_, dst)
+    with monkeypatch.context() as cut:
+        cut.setattr(manga_pages.os, "replace", held)
+        assert _read(volume)["done"]
+        assert _as_it_is(one[0]) != one[1] and not os.path.exists(one[0] + ".part")
+        assert _read(_page_folder(os.path.join(src, "もう一冊"))) != {}          # another read lets no copy go
+    if what == "cut off":
+        with open(one[0], "w", encoding="utf-8") as f:
+            f.write('{"version": "0.2.5", "ti')
+        manga_pages.tidy(store, "ja")
+        assert _as_it_is(one[0]) != one[1], "it may still be being written"
+        _old(one[0], 8)
+    manga_pages.tidy(store, "ja")
+    assert _as_it_is(one[0]) == one[1]
+
+
 def test_a_volume_beside_it_the_learner_replaced_meanwhile_stays_the_new_one(lib, fake, tmp_path):
     _store, _d, src = lib()
     volume = _page_folder(os.path.join(src, VOLUME))

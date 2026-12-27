@@ -5,6 +5,7 @@ import pytest
 from app.connect import anki_miner, runner, setup
 from app.qt import strings
 from app.qt import wizard_strings as W
+from app.services import anki_miner_setup as route
 from app.services import needs as service
 from tests.qt.test_needs_update_miner import ON, UPDATE, _said, stood_in  # noqa: F401  (stood_in: the fixture)
 from tests.qt.test_needs_you import button, entry_of, wait_until, world  # noqa: F401  (the fixture)
@@ -110,24 +111,32 @@ def test_the_setup_pages_button_opens_it_or_says_why_not(make, monkeypatch, open
 
 
 def test_the_updates_question_names_them_before_the_yes(world, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(service, "miner_update", lambda view: dict(UPDATE, reimport=OWN))
+    monkeypatch.setattr(service, "miner_update", lambda view: dict(UPDATE, reimport=OWN, again=["JMdict"]))
     seed, win, writer, ny = world(connect={"jobs": [], "gaps": [], "needs": []})
     button(ny, entry_of(ny, service.MINER_UPDATE).key, "update_miner").click()
     from PyQt6.QtWidgets import QLabel, QPushButton
     said = "\n".join(lab.text() for lab in ny.confirming.findChildren(QLabel))
-    assert W.INSTALL_ASK_REIMPORT.format(n=3) in said
+    assert W.INSTALL_ASK_REIMPORT.format(n=3) in said and W.INSTALL_ASK_AGAIN.format(names="JMdict") in said
     tips = [b.toolTip() for b in ny.confirming.findChildren(QPushButton) if b.text() == W.INSTALL_ASK_YES]
     assert len(tips) == 1 and all(name in tips[0] for name in OWN), "which ones: behind the yes"
 
 
-@pytest.mark.parametrize("answer, own, said", [
-    (("rebuilt", None), [], strings.MINER_REBUILT), (("rebuilt", None), OWN, strings.MINER_REBUILT_OWN),
-    (("failed", "no internet"), [], strings.MINER_REBUILD_LEFT.format(why=" (no internet)"))])
+@pytest.mark.parametrize("answer, own, busy, first, said", [
+    (("rebuilt", None), [], False, strings.NEEDS_MINER_UPDATED_NEXT, strings.MINER_REBUILT),
+    (("rebuilt", None), [], True, route.REBUILD_WAITS, strings.MINER_REBUILT),
+    (("rebuilt", None), OWN, True, route.REBUILD_OWN_WAITS, strings.MINER_REBUILT_OWN),
+    (("failed", "no internet"), [], False, strings.NEEDS_MINER_UPDATED_NEXT,
+     strings.MINER_REBUILD_LEFT.format(why=" (no internet)")),
+    (("busy", None), [], True, route.REBUILD_WAITS,
+     strings.MINER_REBUILD_LEFT.format(why=f" ({strings.MINER_REBUILD_IN_USE})")),
+    (("cancelled", None), [], True, route.REBUILD_WAITS, strings.MINER_REBUILD_LEFT.format(why=""))])
 def test_the_updates_press_goes_on_with_the_dictionaries_and_says_how_it_ended(world, stood_in, monkeypatch,  # noqa: F811
-                                                                               answer, own, said):
+                                                                               answer, own, busy, first, said):
+    """The window the installer opened is named at once: the bar's ring alone wouldn't say to close it."""
     from app.connect import am_release
-    from app.services import anki_miner_setup as route
     ran = []
+    monkeypatch.setattr(route, "_busy", lambda: busy)
+    monkeypatch.setattr(route, "_miner_running", lambda: busy)
     monkeypatch.setattr(am_release, "reimports", lambda version=None, own_=own, own=True: own_ if own else [])
     monkeypatch.setattr(route, "begin_rebuild", lambda settings: True)
     monkeypatch.setattr(route, "rebuild_after_update", lambda registry, settings, lang: ran.append(lang) or answer)
@@ -136,4 +145,4 @@ def test_the_updates_press_goes_on_with_the_dictionaries_and_says_how_it_ended(w
     button(ny, entry_of(ny, service.MINER_UPDATE).key, "update_miner").click()
     ny.confirming.yes.click()
     assert wait_until(lambda: said in stood_in["said"], 5), stood_in["said"]
-    assert strings.NEEDS_MINER_UPDATED_NEXT in stood_in["said"] and ran == ["ja"]
+    assert stood_in["said"] == [first, said] and ran == ["ja"]

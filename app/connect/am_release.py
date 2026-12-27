@@ -273,6 +273,19 @@ def index_of(version):
     return next((i for since, i in DICTIONARY_INDEX if _key(version) >= _key(since)), None) if known(version) else None
 
 
+def downloads_again():
+    """The names (no date) of the recommended dictionaries an update's press downloads again, said before its yes; []
+    when none is. Reads a few small files (a worker's). Never raises."""
+    try:
+        from app import own_dicts
+        from app.connect import setup
+        profile = (setup.read_record().get("anki_miner") or {}).get("profile")
+        return [own_dicts.undated(name) for language in own_dicts.CATALOGUE
+                for name in own_dicts.to_rebuild(language, index_of(APPROVED) or 0, profile)]
+    except Exception:
+        return []
+
+
 def reimports(version=None, own=True):
     """AM-DICT: the names of the learner's own dictionaries that need one re-import after an update to `version` (the
     approved one), [] when none does; `own` False: those its own setup builds again (*Finish its setup*). Reads a few small files (a worker's). Never raises."""

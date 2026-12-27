@@ -114,6 +114,7 @@ def updated(monkeypatch, home):  # noqa: F811
     monkeypatch.setattr(am_release, "installed", lambda: "3.15.0")
     monkeypatch.setattr(M, "_connect_profile", lambda settings: ("AnkiMiner.exe", {}, "p-main"))
     monkeypatch.setattr(M, "_busy", lambda: got["busy"])
+    monkeypatch.setattr(M, "_miner_running", lambda: got["busy"])
     monkeypatch.setattr(M, "_go_on", lambda *a: None)
     monkeypatch.setattr(setup, "follow_install", lambda settings, language, force=False, kick=True:
                         got["follow"].append((setup.HELD.is_set(), kick)))
@@ -168,3 +169,78 @@ def test_an_install_that_didnt_finish_lets_the_follower_go(monkeypatch, result):
     monkeypatch.setattr(M, "install", lambda p, c, e, confirm: confirm() and setup.HELD.is_set() and result)
     assert M.install_as_job(JobRegistry(), None, None, None, confirm=lambda: True) == result
     assert not setup.HELD.is_set()
+
+
+def test_anki_miner_ended_part_way_is_said_plainly_and_the_next_press_goes_on(updated, monkeypatch, caplog):
+    """What the packaged 3.15.0 left when it was ended in the middle of its download."""
+    from app.services.jobs import JobRegistry
+    registry, real = JobRegistry(), anki_miner.run_setup
+    raw = "Anki Miner stopped without an answer (exit code 1)."
+
+    def ended(*_a, **_k):
+        raise anki_miner.AnkiMinerError("crashed", raw)
+    monkeypatch.setattr(anki_miner, "run_setup", ended)
+    assert M.rebuild_after_update(registry, {}, "ja") == (M.SETUP_FAILED, M.REBUILD_CUT) and raw in caplog.text
+    monkeypatch.setattr(anki_miner, "run_setup", real)
+    assert M.begin_rebuild({}) and M.rebuild_after_update(registry, {}, "ja") == (M.REBUILT, None)
+
+
+def test_both_languages_are_rebuilt_before_connect_is_woken(updated, home, monkeypatch):  # noqa: F811
+    """Woken after the first, its run would hold Anki Miner and the second would be turned away."""
+    slot = "opensubtitles-2024-word-frequency-chinese"
+    (home.root / "freqs" / slot).mkdir(parents=True)
+    (home.root / "freqs" / slot / "index.sqlite").write_bytes(b"")
+    zh = {"dictionary_chain": [{"kind": "indexed", "dict_id": "cc-cedict", "enabled": True}],
+          "frequency_chain": [{"source_id": slot, "enabled": True}]}
+    home.config(JA, language_stash={"zh": zh}, **_lists(home))
+    woken = []
+    monkeypatch.setattr(M, "_go_on", lambda settings, language, result: woken.append((language, len(updated["runs"]))))
+    assert M.rebuild(None, {}) == (M.REBUILT, None)
+    assert updated["runs"] == [("ja", "p-main"), ("zh", "p-main")] and woken == [("ja", 2), ("zh", 2)]
+
+
+@pytest.mark.parametrize("miner, says", [(True, M.REBUILD_WAITS), (False, M.REBUILD_LABEL)])
+def test_only_an_open_anki_miner_is_asked_to_be_closed(updated, monkeypatch, miner, says):
+    from app.connect import am_release
+    updated["busy"] = True
+    monkeypatch.setattr(am_release, "reimports", lambda *a, **k: [])
+    monkeypatch.setattr(M, "_miner_running", lambda: miner)
+    assert M.rebuild_waits() == says
+
+
+def test_anki_miners_own_words_of_a_refusal_stay_in_the_log(updated, monkeypatch, caplog):
+    def refused(*_a, **_k):
+        raise anki_miner.AnkiMinerError("failed", r"C:\x\profiles\p.json: bad", code="BAD_PROFILE")
+    monkeypatch.setattr(anki_miner, "run_setup", refused)
+    assert M.rebuild(None, {}) == (M.SETUP_FAILED, None) and "bad" in caplog.text
+
+
+def test_a_list_of_the_wrong_kind_in_its_settings_is_a_no(home):  # noqa: F811
+    home.config(["jmdict-english"], **dict(_lists(home), pitch_chain=5))
+    assert own_dicts.rebuild_keeps("ja") is False
+
+
+def test_a_fault_of_the_rebuild_is_never_shown_raw(updated, monkeypatch, caplog):
+    monkeypatch.setattr(M, "to_rebuild", lambda settings: 1 / 0)
+    assert M.rebuild(None, {}) == (M.SETUP_FAILED, None) and "division by zero" in caplog.text
+
+
+# --- the question before it ------------------------------------------------------------------------------------------ #
+def test_the_question_names_the_download_its_press_adds_and_only_then(home, monkeypatch):  # noqa: F811
+    """What the yes really downloads again: the same rule as the press (`own_dicts.to_rebuild`)."""
+    from app.connect import am_release
+    from app.qt import wizard_strings as W
+    from app.services import needs as service
+    monkeypatch.setattr(am_release, "APPROVED", "3.15.0")
+    home.config(["jmdict-english"], **_lists(home))
+    assert am_release.downloads_again() == ["JMdict"]
+    monkeypatch.setattr(am_release, "update_for", lambda kinds: {"version": "3.15.0", "kinds": ("text",)})
+    monkeypatch.setattr(service, "waiting_kinds", lambda view: {"text"})
+    update = service.miner_update(None)
+    assert update["again"] == ["JMdict"] and "reimport" not in update
+    assert W.install_body(None, update["again"]).splitlines()[-1] == W.INSTALL_ASK_AGAIN.format(names="JMdict")
+    home.config(JA, **_lists(home, off=("jiten",)))
+    assert am_release.downloads_again() == [], "its press leaves these to Finish its setup"
+    home.config(["jmdict-english"], **_lists(home))
+    home.dictionary("jmdict-english", JA["jmdict-english"], index=7)
+    assert am_release.downloads_again() == [] and W.install_body([], []) == W.INSTALL_ASK_BODY

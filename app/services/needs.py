@@ -850,7 +850,7 @@ def _update_version(kind):
     if "update_miner" not in CONNECT_ACTIONS.get(kind, ()):
         return {}
     from app.connect import am_release
-    return {"version": am_release.APPROVED, "reimport": am_release.reimports()}
+    return {"version": am_release.APPROVED, "reimport": am_release.reimports(), "again": am_release.downloads_again()}
 
 
 def _episode_of(by_id, item_id):
@@ -999,8 +999,10 @@ def miner_update(view):
     try:
         from app.connect import am_release
         update = am_release.update_for(kinds)
-        names = am_release.reimports() if update else []        # AM-DICT: said before the yes
-        return dict(update, reimport=names) if names else update
+        if update:                      # AM-DICT: said before the yes
+            said = {"reimport": am_release.reimports(), "again": am_release.downloads_again()}
+            update = dict(update, **{k: names for k, names in said.items() if names})
+        return update
     except Exception:
         return None
 
@@ -1022,7 +1024,8 @@ def _miner_entry(update, rows, seen):
     return Entry(key=key, kind=MINER_UPDATE, title=STRINGS["miner_update_title"].format(version=version, what=what),
                  lines=(), actions=("update_miner",), unseen=key not in seen,
                  say=STRINGS["miner_update_say"].format(n=wait, version=version),
-                 data={"version": version, "kinds": kinds, "titles": n, "reimport": update.get("reimport") or []})
+                 data={"version": version, "kinds": kinds, "titles": n, "reimport": update.get("reimport") or [],
+                       "again": update.get("again") or []})
 
 
 def _no_subs_all(view):

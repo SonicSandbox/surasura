@@ -31,7 +31,9 @@ setup is incomplete: `check`'s items name what), `absent`.
 """
 import contextlib
 import json
+import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1089,7 +1091,8 @@ def run_setup(path, language, profile, progress_path, on_poll=None):
     stopped part-way by Surasura (only a signal stops it cleanly, and a hidden program gets none): not ended when
     Surasura quits (`bind=False`: it finishes by itself), ended only past SETUP_TIMEOUT, an hour (a download that
     stalled; what finished stays installed and the next press resumes the rest). -> its `result`; a setup that
-    installed only part -> AnkiMinerError `failed` naming what didn't install."""
+    installed only part -> AnkiMinerError `failed` naming what didn't install (`_not_installed`; Anki Miner's own
+    words, an address or a socket's error among them, go to the log)."""
     args = ["setup", "--language", language, "--progress", str(progress_path)] + (["--profile", profile]
                                                                                     if profile else [])
     beat = os.path.join(os.path.dirname(str(progress_path)), HEARTBEAT)
@@ -1113,9 +1116,27 @@ def run_setup(path, language, profile, progress_path, on_poll=None):
     result = verdict.get("result") or {}
     pieces = [("its language pack", result.get("language_pack"))] + \
         [(r.get("name") or r.get("id"), r) for r in result.get("resources") or () if isinstance(r, dict)]
-    failed = [f"{name}: {r.get('message') or 'not installed'}" for name, r in pieces
+    failed = [(str(name), str(r.get("message") or "")) for name, r in pieces
               if isinstance(r, dict) and r.get("status") == "failed"]
-    raise AnkiMinerError("failed", "Anki Miner's setup didn't finish" + (" — " + "; ".join(failed) if failed else "."))
+    logging.getLogger(__name__).warning("Anki Miner's setup didn't finish: %s", failed or verdict)
+    raise AnkiMinerError("failed", _not_installed(failed) if failed else "Anki Miner's setup didn't finish.")
+
+
+NOT_DOWNLOADED = "{names} couldn't be downloaded: is this computer online?"
+NOT_THERE_NOW = "{names} couldn't be downloaded: try again later"
+NO_ROOM_FOR = "{names} didn't fit: this computer's disk is full"
+NOT_PUT_IN = "{names} couldn't be installed"
+
+
+def _not_installed(failed):
+    """What its setup couldn't install ([(name, Anki Miner's words)]), in plain words: the first two named."""
+    names = [name for name, _why in failed]
+    named = " and ".join(names) if len(names) < 3 else f"{names[0]} and {len(names) - 1} more"
+    why = " ".join(words for _name, words in failed)
+    say = NO_ROOM_FOR if re.search(r"no space|not enough space|disk is full|Errno 28|WinError 112", why, re.I) else \
+        NOT_THERE_NOW if re.search(r"\b[45]\d\d (client|server) error", why, re.I) else \
+        NOT_DOWNLOADED if re.search(r"failed to download|download truncated", why, re.I) else NOT_PUT_IN
+    return say.format(names=named[:1].upper() + named[1:])
 
 
 # `speech_ready`'s answers, this Connect run: {(path, language, profile): (True / False, when, the model it set on

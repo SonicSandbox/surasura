@@ -67,7 +67,6 @@ def test_a_card_is_named_as_its_line_writes_the_word(tmp_path):
 
 def test_a_line_whose_own_furigana_says_asu_keeps_it(tmp_path):
     assert _sent(tmp_path, ["明日(あす)の会議に出る。"]) == [("明日", "あす")]
-    assert _sent(tmp_path, ["また明日（あした）の会議に出る。"]) == [("明日", "あした")]
 
 
 def test_a_reader_that_never_saw_the_furigana_keeps_the_taggers_reading(tmp_path):

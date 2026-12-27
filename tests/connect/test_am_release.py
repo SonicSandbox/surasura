@@ -520,18 +520,18 @@ def test_the_pin_has_the_shape_the_install_route_compares_with():
     assert am_release.approved_page().endswith(f"/tag/v{am_release.APPROVED}")
 
 
-def test_a_learner_on_3_12_is_offered_3_13_by_its_own_installer():
-    """Michi-AM13: Anki Miner 3.13.0 passed the DevTest drills (Japanese, Chinese, the Stop step) from its
-    source tag, so it is the approved version: a learner on the last approved one (3.12.0) or older is offered 3.13.0,
-    and Install takes only GitHub's 3.13.0 Windows installer, by the digest GitHub lists for it. One made later and
-    installed by hand is still left alone (never a downgrade)."""
-    fetch = Fetch(release("v3.14.0"))       # GitHub already past the pin: still only the approved one is offered
+def test_a_learner_on_3_13_is_offered_3_15_by_its_own_installer():
+    """AM-315: Anki Miner 3.15.0 passed the DevTest drills (Japanese, Chinese, the Stop step, a book, a swap, an
+    audio-only fill) from its source tag, so it is the approved version: a learner on the last approved one (3.13.0),
+    on 3.14.0 (never approved) or older is offered 3.15.0, and Install takes only GitHub's 3.15.0 Windows installer, by
+    the digest GitHub lists for it. One made later and installed by hand is still left alone (never a downgrade)."""
+    fetch = Fetch(release("v3.16.0"))       # GitHub already past the pin: still only the approved one is offered
     am_release.check(ON, now=NOON, fetch=fetch)
     assert fetch.calls == 1
-    offer = {"version": "3.13.0", "url": f"{am_release.RELEASES}/tag/v3.13.0"}
-    assert am_release.notice("3.12.0") == offer, "3.12.0 was the pin before: now it is offered 3.13.0"
-    assert am_release.notice("3.11.0") == offer
-    assert am_release.notice("3.9.0") == offer, "the first two-digit minor: 3.9 is older than 3.13 (never by text)"
-    assert am_release.notice("3.13.0") is None and am_release.notice("3.13.1") is None
-    assert am_release.APPROVED_SHA256 == "bc2b36f1298b3bd60786147456d3980f413e9d33e81e445c07abd688a89d9693", \
-        "AnkiMiner-3.13.0-Windows-x86_64-Setup.exe, as GitHub's release lists its sha256"
+    offer = {"version": "3.15.0", "url": f"{am_release.RELEASES}/tag/v3.15.0"}
+    assert am_release.notice("3.13.0") == offer, "3.13.0 was the pin before: now it is offered 3.15.0"
+    assert am_release.notice("3.14.0") == offer, "never approved, installed by hand: it is offered the approved one"
+    assert am_release.notice("3.9.0") == offer, "the first two-digit minor: 3.9 is older than 3.15 (never by text)"
+    assert am_release.notice("3.15.0") is None and am_release.notice("3.15.1") is None
+    assert am_release.APPROVED_SHA256 == "7b44776622e0599f7e2532b9632e966ced9fae37d68aaa775d9a53e38fe259e3", \
+        "AnkiMiner-3.15.0-Windows-x86_64-Setup.exe, as GitHub's release lists its sha256"

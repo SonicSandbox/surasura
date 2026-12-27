@@ -67,10 +67,32 @@ def test_a_card_is_named_as_its_line_writes_the_word(tmp_path):
 
 def test_a_line_whose_own_furigana_says_asu_keeps_it(tmp_path):
     assert _sent(tmp_path, ["明日(あす)の会議に出る。"]) == [("明日", "あす")]
-    assert _sent(tmp_path, ["明日（あした）の会議に出る。"]) == [("明日", "あした")]
+    assert _sent(tmp_path, ["また明日（あした）の会議に出る。"]) == [("明日", "あした")]
 
 
 def test_a_reader_that_never_saw_the_furigana_keeps_the_taggers_reading(tmp_path):
     # a book's sentences come without their ruby: 明日 stays as it was, never guessed
     read = cues.Cues()
     assert read.formal is None
+
+
+def test_the_accent_drawn_is_the_shown_readings_own():
+    # why: あす falls after its second mora, あした after its third: あす's accent over あした's kana is a wrong word's
+    from app import journey_render
+    assert plan_rules.accent_key("明日", "アス", "アシタ") == ("あした", "アシタ")
+    assert plan_rules.accent_key("明日", "アス", "") == ("明日", "アス")
+    assert plan_rules.accent_key("信ずる", "シンズル", "シンジル") == ("信ずる", "シンズル")
+    pytest.importorskip("modules.junban.readings")
+    pitch = journey_render.Pitch("ja", kanjium={})
+    assert pitch.of(*plan_rules.accent_key("明日", "アス", "アシタ")).split(",")[0] == "3"
+    assert pitch.of(*plan_rules.accent_key("私", "ワタクシ", "ワタシ")).split(",")[0] == "0"
+
+
+def test_the_named_word_keeps_its_old_name_beside_the_new_one(tmp_path):
+    path = tmp_path / "S01E01.srt"
+    path.write_text("1\n00:00:01,000 --> 00:00:03,000\n彼の言葉を信じた。\n", encoding="utf-8")
+    read = cues.read(str(path), "ja")
+    got = pick.pick(read, cues.tokens(read, "ja"), "ja", lambda key: key[0] != "信ずる", mode="unknown")
+    (word,) = got["words"]
+    assert (word["word"], word["reading"]) == ("信ずる", "シンズル")          # the key never moves
+    assert (word["sent"], word["front_reading"]) == (["信じる", "信ずる"], "しんじる")

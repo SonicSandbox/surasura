@@ -122,6 +122,12 @@ def word_reading(word, reading, orth):
     return shown if spelling is not None and orth == spelling else reading
 
 
+def accent_key(word, reading, kana):
+    """The (word, reading) whose accent goes over the reading shown (`kana`, a row's `Kana`): an everyday reading is its
+    own kana word (明日 shown あした takes あした's, never あす's); every other row its key (信じる is said as 信ずる is)."""
+    return (_hiragana(kana), kana) if kana and _EVERYDAY.get((word, reading), ("", ""))[1] == kana else (word, reading)
+
+
 def display_orth(lemma, orths, surfaces=None):
     """The spelling to SHOW for a word: the commonest orthBase seen for it, else the lemma.
 

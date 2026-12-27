@@ -658,8 +658,7 @@ ROWS = {
                           "youtube automatic captions auto hear transcribe speech whisper anki miner"),
     # LINE-SOUND, LINE-SOUND 2 (PROVISIONAL words)
     "youtube_line_sound": ("▶ online lines", "The journey plays the video’s own sound",
-                           "YouTube: downloads each video’s sound. Needs the risk tick.\nNetflix, Disney+: keeps the "
-                           "lines Ukai recorded.\n5 GB at most, only on this computer.",
+                           "YouTube downloads (risk tick), Ukai’s recordings: 5 GB, only on this computer.",
                            "youtube netflix disney ukai recording play line sound audio journey listen download"),
 
     # New arrivals

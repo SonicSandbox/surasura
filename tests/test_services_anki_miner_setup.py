@@ -44,7 +44,8 @@ def _pieces(monkeypatch, anki="ok", ankiweb="ok", miner=None, found=None, known=
     profile = (_c("anki_profile", "ok", 'Connect makes your cards in Anki\'s profile "日本語".') if answered
                else _c("anki_profile", "not-checked", "Checked once Anki is open."))
     monkeypatch.setattr(setup, "_anki_profile",
-                        lambda url, answered_, record, keep, use_open: (profile, "日本語" if answered else None))
+                        lambda url, answered_, record, keep, use_open, settings=None:
+                        (profile, "日本語" if answered else None))
     web = {"ok": _c("ankiweb", "ok", "Anki syncs with AnkiWeb when a session starts."),
            "needs-you": _c("ankiweb", "needs-you", "Anki isn't signed in to AnkiWeb, so your phone won't get the "
                            "cards.", "In Anki: click Sync and sign in", blocks=False)}[ankiweb]

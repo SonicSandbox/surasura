@@ -914,7 +914,7 @@ def _fresh_waits(waits, look):
 def _anki_entry(connect, seen):
     """A3W-6: ONE line while Connect's episodes wait on Anki for you — *Anki isn't open: 19 episodes wait for it* (with
     *Open Anki* where Surasura can start it: `anki_openable`, `read_connect`'s), or *Anki needs you* with Anki's own
-    reason (a permission prompt, another profile). No *Dismiss*: it goes by itself once Anki opens (Connect's next look
+    reason (a permission prompt; another profile, with *Use “B” from now on*: ANKI-PROFILE). No *Dismiss*: it goes by itself once Anki opens (Connect's next look
     gives its episodes another reason). Its key holds the reason: closed again later after it went, it counts again
     (`prune`).
     Mado-N (Sonic 2026-10-31, MA-1 / MA-2): Connect can't tell a closed Anki from AnkiConnect missing (and its answer
@@ -941,10 +941,18 @@ def _anki_entry(connect, seen):
     key = f"anki:{_digest([reason])}:{_SESSION}"     # this window's run: closed again after a restart, it counts again
                                                       # (A-4); `prune` takes an earlier run's key out
     actions = ("open_anki",) if closed and steps != "no_addon" and (connect or {}).get("anki_openable") else ()
+    other = _other_profile(reason)                  # ANKI-PROFILE: (Connect's profile, the one open)
+    if other:
+        actions = ("use_profile",)
     return Entry(key=key, kind=ANKI_WAIT, title=title, lines=(), actions=actions, unseen=key not in seen,
                  say="" if closed else reason,
                  data={"episodes": n, "reason": reason, "closed": closed, "steps": steps,
-                       "running": look.get("running", False)})
+                       "running": look.get("running", False), "use_profile": other[1] if other else None})
+
+
+def _other_profile(reason):
+    from app.connect import anki_session
+    return anki_session.other_profile(reason)
 
 
 def _waiting(e):
@@ -2339,7 +2347,8 @@ def read_connect(language, path=None):
         rec["known_offer"] = known_offer(language)
         rec["green_offer"] = green_offer(language)
         rec["spoiler_offer"] = spoiler_offer(language)
-        if _anki_closed() in _anki_waits(rec):          # A3W-6's *Open Anki*: Anki looked for only then
+        waits = _anki_waits(rec)
+        if _anki_closed() in waits:                     # A3W-6's *Open Anki*: Anki looked for only then
             rec["anki_openable"] = _anki_openable()
             rec["anki_look"] = _anki_look()                 # Mado-N: open without AnkiConnect? (the steps)
         return rec

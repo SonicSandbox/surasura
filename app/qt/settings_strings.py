@@ -405,6 +405,11 @@ ROWS = {
     "connect_open_anki": ("When Anki is closed", "New cards wait until Anki opens; Surasura can open it.",
                           "Opens Anki when you open Surasura, so phone reviews come in.",
                           "closed open anki start session"),
+    # ANKI-PROFILE (PROVISIONAL words)
+    "anki_profile": ("Anki profile", "To use another one, open it in Anki: its button shows here. Cards already made "
+                                     "stay in their profile",
+                     "The Anki profile your new cards go to",
+                     "anki profile user switch second profile which account cards go to wrong profile"),
     "connect_backlog_cap": ("Keep up to", "new cards waiting in Anki, for this language. 0: no limit",
                             "Stops making cards when this many new cards wait. 0: no limit",   # Kyou-SH (PROVISIONAL)
                             "cap backlog waiting keep up to limit"),
@@ -926,6 +931,11 @@ ANKI_WORDS = {
     "denied": "Anki hasn’t let Surasura in yet", "failed": "the last sync from Anki didn’t finish",
     "syncing": "reading Anki…", "checking": "checking…", "unknown": "not checked yet",
 }
+PROFILE_NONE = "not chosen yet"          # ANKI-PROFILE: Connect takes the first one that holds your decks
+PROFILE_NONE_TIP = "Your new cards go to the first Anki profile that holds the decks you chose"
+PROFILE_OPEN_TIP = "Your new cards go to “{name}”: it is open in Anki"
+PROFILE_CLOSED_TIP = "Your new cards go to “{name}”. Anki isn't open now"
+PROFILE_WAITS_TIP = "Your new cards wait for “{name}”: “{open}” is open in Anki"
 ANKI_TIP = "Whether Surasura reaches Anki now, through AnkiConnect"
 CHECK_LIVE_TIP = "Ask Anki now if AnkiConnect answers.\n• It also checks every few seconds."
 INSTALLED_PLAIN = "installed"

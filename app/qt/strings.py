@@ -2019,6 +2019,9 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     # A3W-6: the Anki line's one button (where Surasura can start Anki)
     "open_anki": ("Open Anki",
     "Start Anki on your cards' profile: the waiting episodes' cards are made once it's open"),
+    # ANKI-PROFILE (PROVISIONAL words): the wait for another Anki profile; {name} the one open in Anki now
+    "use_profile": ("Use “{name}” from now on",
+                    "New cards go to “{name}”, and the waiting episodes go on. Cards already made stay where they are"),
     # alpha 4 D2: every card's ⋯, and the line over many cards that share a reason
     "later": ("Not now", "Hide this until tomorrow. If it still needs you then, it comes back"),
     "stop_asking": ("Stop asking", "Don't ask about this while it stays so. If it's fixed and happens again later, "
@@ -2249,6 +2252,11 @@ NEEDS_SKIPPED_OWES = "Skipped: its other words still wait, Try again on its row 
 NEEDS_DISMISSED = "Taken off the list"
 NEEDS_OPENING_ANKI = "Opening Anki · the line goes once it's open"
 NEEDS_ANKI_RUNNING = "Anki is already starting or open"
+# ANKI-PROFILE (PROVISIONAL words): what the press says — Settings › Ahead's too
+PROFILE_USED = "Cards go to “{name}” from now on"
+PROFILE_NO_DECKS = "it has no deck {decks}"         # beside *Anki known words*, where another one is chosen
+PROFILE_DECKS_MORE = "{first} or {n} more"
+PROFILE_NOT_USED = "Couldn't change the Anki profile: nothing changed"
 NEEDS_ANKI_NOT_STARTED = "Anki couldn't be started from here: open it yourself"
 NEEDS_UPDATE_MINER_ASK = "Update Anki Miner to {version}?"
 # Michi-NS (PROVISIONAL words; SPEC §9): *Make them from the audio* and *Find them with hato*

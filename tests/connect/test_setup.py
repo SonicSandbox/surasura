@@ -24,7 +24,7 @@ class StandInAnki:
 
     def __init__(self, monkeypatch, open_=True, profile="日本語", missing=(), timed_out=False):
         self.open, self.profile, self.missing, self.timed_out = open_, profile, list(missing), timed_out
-        self.asked = []
+        self.asked, self.decks = [], ["日本語::Mining", "中文::挖掘"]
         monkeypatch.delenv("SURASURA_NO_ANKI_SYNC", raising=False)
         monkeypatch.setattr(anki_connect, "probe", self.probe)
         monkeypatch.setattr(anki_connect, "invoke", self.invoke)
@@ -44,6 +44,8 @@ class StandInAnki:
             raise anki_connect.AnkiError("closed", kind="offline")
         if action == "getActiveProfile":
             return self.profile
+        if action == "deckNames":
+            return list(self.decks)
         raise AssertionError(f"the setup checks asked Anki for {action}: they only read")
 
 
@@ -171,7 +173,7 @@ def test_use_the_open_profile_moves_connect_to_it(monkeypatch, ready_37):
 def test_the_checks_only_read_anki(monkeypatch, ready_37):
     anki = StandInAnki(monkeypatch)
     setup.checks(_settings(ready_37), "ja")
-    assert {action for action, _ in anki.asked} <= {"probe", "getActiveProfile"}
+    assert {action for action, _ in anki.asked} <= {"probe", "getActiveProfile", "deckNames"}
 
 
 def test_with_anki_switched_off_for_the_run_anki_is_never_asked(monkeypatch, ready_37):

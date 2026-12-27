@@ -161,15 +161,17 @@ def test_a_split_stays_when_a_title_beside_it_or_its_own_middle_part_leaves(lang
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
-def test_titles_put_in_another_order_between_two_rows_of_a_book_leave_the_rows_two(language, tmp_path):
-    """The titles between A and B only change places with each other: they stand between them still, so do the rows."""
+def test_titles_picked_up_and_put_back_between_two_rows_of_a_book_leave_the_rows_two(language, tmp_path):
+    """All that stands between A and B, picked with a title from further down and dropped in the same place: it stands
+    between them still, so the rows stay two."""
     store, a, b, c, d, others = _book(language, tmp_path)
     book = a + b + c + d
     now = _current(store)
     between = now[now.index(a[-1]) + 1:now.index(b[0])]
-    assert len(between) > 1 and not set(between) & set(book), "the setup: several titles between them"
-    store.move(between[::-1], "now", after_id=a[-1])
-    assert _current(store)[now.index(a[-1]) + 1:now.index(b[0])] == between[::-1]
+    assert between and not set(between) & set(book) and others[-1] not in between, "the setup"
+    assert store.move(between + [others[-1]], "now", after_id=a[-1]) is not None
+    now = _current(store)
+    assert now[now.index(a[-1]) + 1:now.index(b[0])] == between + [others[-1]]
     assert _rows(store, book) == [a, b, c, d]
     assert pieces_ok(store) is None
     store.close()

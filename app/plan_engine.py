@@ -1961,7 +1961,7 @@ class Engine:
         """`Kana` for row k showing `orth`: a phrase row's spelling's own reading (`plan_rules.display_reading`) or a
         word's (`word_reading`), as the Generate writes it, where it isn't the row's Reading, else ""."""
         display = self._display.get(k)
-        word, reading = self.plan.keys[k]
+        word, reading = self.plan.keys[k][0], self.plan.keys[k][1]
         if display is None:
             kana = plan_rules.word_reading(word, reading, orth) if self._ja else reading
         else:

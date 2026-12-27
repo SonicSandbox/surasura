@@ -924,3 +924,101 @@ class Unusual:
     def get(self, key):
         number = self.number(key)
         return None if number is None else self.uses.met_as(number, self.file, self.spelled)
+
+
+class FilesRead:
+    """The progressive list's files (`plan_rules.progressive_pass`) on the walk's arrays: each file's words not known
+    before any file, kept as numbers, so a round of the pass asks only what a file adds. `add` is given each file once,
+    in the order; `rounds` runs the pass over them, as often as it is asked."""
+
+    def __init__(self, walk, known, plan_index, plan_lemmas):
+        """`known`: a bool a word, known before any file (or never offered) · `plan_index` {key: its row in the plan},
+        `plan_lemmas` those rows' lemmas."""
+        np, keys = walk.np, walk.keys
+        self.np, self.walk, self.known, self.files = np, walk, known, []
+        # a word's row in the plan, -1: none, -2: none, but known once a row of its lemma is
+        self.row = np.fromiter((plan_index.get(key, -2) if key[0] in plan_lemmas else -1
+                                for key in keys), np.int64, len(keys))
+
+    def add(self, held, pieces, bound, credits, phrases):
+        """A file: `held` its words and their uses (`FileResult.first`), `pieces` / `bound` {key: uses that are pieces
+        of another word, uses a phrase took}, `credits` / `phrases` [(key, uses)] -> the plan's record of it: (Total
+        Count, the baseline known, [row, uses, …], {row: uses a phrase took}, {lemma: uses}), how many words it adds."""
+        np, keys, number = self.np, self.walk.keys, self.walk._kids
+        kids, uses = held
+        known = self.known[kids]
+        total, baseline = int(uses.sum()), int(uses[known].sum())
+        kids, uses = kids[~known], uses[~known].astype(np.int64)
+        if pieces:
+            for key, n in pieces.items():
+                at = np.flatnonzero(kids == number[key])
+                if len(at):
+                    baseline += n
+                    uses[at] -= n
+            left = uses > 0
+            if not left.all():
+                kids, uses = kids[left], uses[left]
+        rows = self.row[kids]
+        listed = rows >= 0
+        tokens = np.stack([rows[listed], uses[listed]], axis=1).ravel().tolist()
+        siblings = {}
+        for k, n in zip(kids[rows == -2].tolist(), uses[rows == -2].tolist()):
+            lemma = keys[k][0]
+            siblings[lemma] = siblings.get(lemma, 0) + n
+        free, given = None, {}
+        if bound:
+            taken = sorted((int(at[0]), n) for at, n in ((np.flatnonzero(kids == number[key]), n)
+                                                         for key, n in bound.items()) if len(at))
+            if taken:
+                free = np.ones(len(kids), bool)
+                for at, n in taken:
+                    free[at] = n < uses[at]     # (met here only inside its phrase: no new word)
+                    if rows[at] >= 0:
+                        given[int(rows[at])] = n
+        self.files.append((total, baseline, kids, uses, free, credits, phrases))
+        return (total, baseline, tokens, given, siblings), len(kids)
+
+    def rounds(self, known, lemmas, listed, rank):
+        """`plan_rules.progressive_pass` over the files, its answer: `known` / `lemmas` the learner's own (not changed),
+        `listed` the keys on the list, `rank` {key: its rank}."""
+        np, keys, number = self.np, self.walk.keys, self.walk._kids
+        n_keys = len(keys)
+        learned, keep = np.zeros(n_keys, bool), np.zeros(n_keys, bool)
+        of_lemma = {key[0]: [] for key in listed}
+        for k, key in enumerate(keys):
+            found = of_lemma.get(key[0])
+            if found is not None:
+                found.append(k)
+        keep[[number[key] for key in listed if key in number]] = True
+        known, lemmas = set(known), set(lemmas)
+        out = []
+        for total, baseline, kids, uses, free, credits, phrases in self.files:
+            now = learned[kids]
+            current = baseline + int(uses[now].sum())
+            new = keep[kids] & ~now
+            if free is not None:
+                new &= free
+            unknown = dict(zip(map(keys.__getitem__, kids[new].tolist()), uses[new].tolist()))
+            credited = {}
+            for key, count in credits:
+                if key in listed and not (key in known or key[0] in lemmas):
+                    credited[key] = credited.get(key, 0) + count
+                    unknown[key] = unknown.get(key, 0) + count
+            for key, count in phrases:
+                if key in listed and key not in known:
+                    credited[key] = credited.get(key, 0) + count
+                    unknown[key] = unknown.get(key, 0) + count
+            rows = []
+            for key in sorted(unknown, key=rank.__getitem__, reverse=True):     # (equal ranks keep the order met)
+                start = (current / total * 100) if total > 0 else 0
+                count = unknown[key]
+                current += count - credited.get(key, 0)
+                end = (current / total * 100) if total > 0 else 0
+                rows.append((key, count, current, round(start, 2), round(end, 2)))
+            for row in rows:
+                key = row[0]
+                known.add(key)
+                lemmas.add(key[0])
+                learned[of_lemma[key[0]]] = True
+            out.append((rows, round((baseline / total * 100) if total > 0 else 0, 2), total))
+        return out

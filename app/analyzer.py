@@ -10063,12 +10063,47 @@ def main():
 
         def _rank(key):
             return _listing[2][key]
+
+        def _listing_now():
+            _listed(None)
+            return _listing[1], _listing[2]
     else:
+        _listing_now = None
         def _listed(key):
             if valid_lrs is not None and key not in valid_lrs:
                 return False
             return word_stats.get(key, _no_stats)["total_count"] >= floor_count
         _rank = _rank_of
+
+    _read_files = [None]            # the pass's files on the walk's arrays (walk_core.FilesRead), read once
+
+    def _progressive_passes():
+        """The progressive pass over every file, for the words listed now, on the walk's arrays; None where it can't be
+        (a file the walk didn't number, a word that waits for its file: Coverage % by episode)."""
+        if not _by_batches or _listing_now is None or _cover_learn_at is not None or (
+                _read_files[0] is None and (plan_prog or file_growth)):
+            return None
+        files = _read_files[0]
+        if files is None:
+            files = _read_files[0] = walk_core.FilesRead(_walk, _known_kids(), plan_index, plan_lemmas)
+            row_of_phrase = {}
+            for file_path, _label, _weight, _source_type in found_files:
+                phrases = []
+                for index, count in file_phrase_cache.get(file_path, {}).items() if phrase_keys else ():
+                    key = row_of_phrase.get(index)
+                    if key is None:
+                        phrase = _phrase_set.entry(index)
+                        key = (phrase.word, phrase.reading)
+                        key = row_of_phrase[index] = key if key in phrase_keys else ()
+                    if key:
+                        phrases.append((key, count))
+                said, growth = files.add(
+                    file_id_cache[file_path], file_piece_cache.get(file_path), file_bound_cache.get(file_path),
+                    [(key, count) for key, count in file_credit_cache.get(file_path, {}).items()
+                     if not (key[0] in ignore_list or _never(key))], phrases)
+                plan_prog.append(said)
+                file_growth.append((said[1], said[0], growth))
+        return files.rounds(known_words_initial, known_lemmas_initial, *_listing_now())
 
     def _finish_table():
         """The sentence table this walk packed (`Packer.finish`), on the plan's rows, sources and co-words' rule (one
@@ -10185,13 +10220,14 @@ def main():
         while True:
             _rows = [r for r in output_rows if (r["Word"], r["Reading"]) not in _left_off]
             valid_lrs = _covered(_rows)
-            if _files_read is None and ONLY_I_PLUS_ONE and _chooser is not None:
+            _passes = _progressive_passes()
+            if _passes is None and _files_read is None and ONLY_I_PLUS_ONE and _chooser is not None:
                 # (each file as the pass reads it: the same at every round, only the words listed change — *Only
                 # i+1*'s rounds built them all again, E-L2G 4; kept for the rounds alone)
                 _files_read = list(_progressive_files())
             # (Coverage % counts sentences: no file stops at a share of its tokens; by episode, a word waits for its file)
             _keep, _files_of = _cover_keep(_listed)
-            _passes = list(plan_rules.progressive_pass(
+            _passes = _passes if _passes is not None else list(plan_rules.progressive_pass(
                 _files_of(_files_read if _files_read is not None else _progressive_files()),
                 set(known_words_initial), set(known_lemmas_initial), itemgetter(0), _keep, _rank))
             if _chooser is None:
@@ -10222,7 +10258,7 @@ def main():
             if not _empty:
                 break
             _left_off |= _empty
-        _files_read = None                  # (the rounds are over: each file as the pass read it, let go)
+        _files_read = _read_files[0] = None     # (the rounds are over: each file as the pass read it, let go)
         if _chooser is not None:
             _chooser.memo.clear()           # (the rounds are over: what they shared — every file's text — let go)
         output_rows, _l2_valid = _rows, valid_lrs

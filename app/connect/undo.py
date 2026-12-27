@@ -34,6 +34,7 @@ log = logging.getLogger("surasura-cli")
 GRACE_S = 5                     # a note changed this long after Connect's own last write is still Connect's
 STILL_RUNNING = "Connect is still making this episode's cards. Undo it once they're made."
 NOTHING = "This batch has no cards to undo."
+ELSEWHERE = "This batch's cards are in another Anki profile{name}: open it in Anki first."      # (PROVISIONAL)
 _SOUND = re.compile(r"\[sound:([^\]]+)\]")
 _IMG = re.compile(r"""<img[^>]*\bsrc=["']([^"']+)["']""", re.IGNORECASE)
 
@@ -175,6 +176,12 @@ def plan(anki, ledger, job_id, language=None):
             out["keep"].append([note_id, words[note_id], why])
         else:
             out["delete"].append(note_id)
+    if out["gone"] and not out["delete"] and not out["keep"]:       # ANKI-PROFILE: never "you had deleted them"
+        elsewhere = ledger.notes_elsewhere(job["language"])
+        if elsewhere and set(out["gone"]) <= elsewhere[1]:
+            from app.connect import setup
+            left = setup.profiles_before()
+            raise Refused(ELSEWHERE.format(name=f" (“{left[0]}”)" if len(left) == 1 else ""))
     return out
 
 

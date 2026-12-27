@@ -12,11 +12,14 @@ word is
                is neither known nor coming up;
 - `absent`   — none of these: the library doesn't hold it yet;
 - `apart`    — a word the tokenizer can't read as one word of its reading (jlpt_data's cause: a phrase, a number, a
-               homograph): never counted known, coming up or missing — one folded row a level, *n words Surasura
-               can't count yet*.
+               homograph): never counted coming up or missing — in the level's fold, *n words Surasura can't count
+               yet*. ✓ there (JLPT-APART) marks that word alone, by its spelling and reading (`mark_id`, kept by
+               `grammar_marks.WORDS`), and it is one of the level's known words from then on: `known` and the words the
+               share is of each grow by one, so a ✓ never lowers a level.
 
 Japanese only: `read` gives None for any other language (no tile, no section). Reads only; nothing here writes —
-the grid's ✓ / ⊘ are the word card's (Kotoba-K, `app/services/word_marks.py`).
+the grid's ✓ is the word card's (Kotoba-K, `app/services/word_marks.py`), a word counted apart's
+`app/services/grammar_marks.py`'s.
 
 Costs: the table is parsed once a process (7,811 lines); `levels` is one dict lookup a word (O(J), J = 7,811);
 `cells` one level's words, sorted once; `read` one aggregate read of the store and the known lists' cached sets.
@@ -31,7 +34,7 @@ LEVELS = ("N5", "N4", "N3", "N2", "N1")
 STATES = ("known", "waiting", "aside", "absent")
 
 # One OpenJLPT word: its level, spelling, reading, the store key it reaches (None when it reaches none) and how
-# (jlpt_data's "." / "form" / "kana" / "L7") — or, with no key, why (a scripts/build_jlpt_data.py CAUSES key).
+# (jlpt_data's "." / "form" / "kana" / "L7" / "line") — or, with no key, why (a scripts/build_jlpt_data.py CAUSES key).
 Word = namedtuple("Word", "level word reading key how")
 # A level's counts: its words in all, and how many in each state; `apart` the words Surasura can't count yet.
 Level = namedtuple("Level", "name total known waiting aside absent apart")
@@ -40,7 +43,8 @@ Level = namedtuple("Level", "name total known waiting aside absent apart")
 Cell = namedtuple("Cell", "word reading key state uses first")
 # What the Stats page reads (`read`): each level's `Level`, the library's counts and the learner's known tests,
 # kept so the section's grid reads the same numbers the tile shows.
-Figures = namedtuple("Figures", "levels counts known aside")
+# `marked`: the words marked ✓ by their spelling and reading (`mark_id`).
+Figures = namedtuple("Figures", "levels counts known aside marked", defaults=(frozenset(),))
 
 _WORDS = []
 _LOCK = threading.Lock()
@@ -57,6 +61,26 @@ def words():
         return list(_WORDS)
 
 
+def mark_id(word):
+    """What a ✓ on a word with no key is kept by: its spelling and reading (年|とし, never ねん's 年)."""
+    return f"{word.word}|{word.reading}"
+
+
+def apart_key(word):
+    """The grid's key of a word with no key of the store's: three parts, so it is never one of those (two)."""
+    return (word.word, word.reading, "apart")
+
+
+def is_apart(key):
+    return len(key) == 3
+
+
+def _own_mark(word, known, marked):
+    """Is `word` known by its own ✓ alone: marked, and not known by a key. A word that gets a key in a later table
+    keeps its ✓ so, as a known word of its level beside whatever else that key is — never making the key known."""
+    return mark_id(word) in marked and not (word.key is not None and known(word.key))
+
+
 def state(key, counts, known, aside):
     """A mapped word's state (STATES): `known(key)` and `aside(key)` the learner's tests, `counts` {key: uses}."""
     if known(key):
@@ -66,13 +90,15 @@ def state(key, counts, known, aside):
     return "waiting" if counts.get(key, 0) > 0 else "absent"
 
 
-def levels(counts, known, aside=lambda key: False):
+def levels(counts, known, aside=lambda key: False, marked=frozenset()):
     """[`Level`] for N5 to N1. A key two words of a level share (帰る and 返る are one word to the tokenizer) counts
-    once in that level; a word counted apart counts only in `apart`. Pure."""
+    once in that level; a word counted apart counts only in `apart` — or in `known`, once it is `marked`. Pure."""
     seen = {name: {} for name in LEVELS}
     apart = dict.fromkeys(LEVELS, 0)
     for word in words():
-        if word.key is None:
+        if marked and _own_mark(word, known, marked):
+            seen[word.level][apart_key(word)] = "known"
+        elif word.key is None:
             apart[word.level] += 1
         elif word.key not in seen[word.level]:
             seen[word.level][word.key] = state(word.key, counts, known, aside)
@@ -86,16 +112,19 @@ def levels(counts, known, aside=lambda key: False):
     return out
 
 
-def cells(level, counts, known, aside=lambda key: False, first=None):
+def cells(level, counts, known, aside=lambda key: False, first=None, marked=frozenset()):
     """(the level's `Cell`s, its words counted apart as `Word`s). Cells in the grid's order: known, then coming up —
     the study order's first meeting first (`first`: {key: its first file's number}), then by uses — then set aside,
     then not in the library; each by its uses, then its spelling. A key two words share is one cell (the first
-    word's). Pure."""
+    word's). A word counted apart that is `marked` is a known cell (its key `apart_key`'s). Pure."""
     first = first or {}
     rank = {name: n for n, name in enumerate(STATES)}
     out, apart, seen = [], [], set()
     for word in words():
         if word.level != level:
+            continue
+        if marked and _own_mark(word, known, marked):
+            out.append(Cell(word.word, word.reading, apart_key(word), "known", 0, None))
             continue
         if word.key is None:
             apart.append(word)
@@ -127,8 +156,10 @@ def read(language, settings=None, store=None, user_files=None):
     got = _library(language, settings, store, user_files)
     if got is None:
         return None
+    from app.services import grammar_marks
     counts, known, aside, _names = got
-    return Figures(levels(counts, known, aside), counts, known, aside)
+    marked = frozenset(grammar_marks.known(language, grammar_marks.WORDS, user_files))
+    return Figures(levels(counts, known, aside, marked), counts, known, aside, marked)
 
 
 def _library(language, settings=None, store=None, user_files=None):

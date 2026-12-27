@@ -1448,7 +1448,8 @@ def preflight(path, language, profile_name, known=None):
     (`choose_profile`), and its `check` for the language. `known`: (version answer, profile id) as this Connect run's
     look-ups read them (LF-mining row 25) — then only `check` is asked, still before every batch. Raises
     AnkiMinerError: `needs-you` when that profile is missing (`choose_profile`), `anki-closed` when Anki isn't
-    reachable, `setup` naming what Anki Miner's own setup lacks."""
+    reachable, `setup` naming what Anki Miner's own setup lacks, `reimport` when that is only the learner's own
+    dictionaries after an update (AM-DICT)."""
     if known is not None:
         info, profile = known
     else:
@@ -1463,8 +1464,15 @@ def preflight(path, language, profile_name, known=None):
     if items.get("anki") and not items["anki"].get("ok"):
         raise AnkiMinerError("anki-closed", "Anki isn't open (or AnkiConnect isn't installed).")
     if not ready.get("ready"):
+        from app import own_dicts
         from app.connect import setup
-        raise AnkiMinerError("setup", "Anki Miner's setup isn't finished — " + (setup._named(unfinished(items, False))
+        failed = unfinished(items, False)
+        waiting = own_dicts.to_reimport(failed, language, profile)
+        if waiting:                 # AM-DICT: the learner's own dictionaries, once what Surasura sets itself is right
+            failed = {name: item for name, item in failed.items() if name not in ("dictionary", "resources")}
+            if not failed:
+                raise AnkiMinerError("reimport", setup.REIMPORT_NEED, verdict={"waiting": waiting, "profile": profile})
+        raise AnkiMinerError("setup", "Anki Miner's setup isn't finished — " + (setup._named(failed)
                                                                                or "it doesn't say what"))
     return info, profile
 

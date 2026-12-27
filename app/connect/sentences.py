@@ -1265,7 +1265,7 @@ def lines_in(language, keys, path, *, young=None):
 
 
 def choose(language, keys, *, here=None, dial=None, never=None, young=None, files=None, reach=None, store=None,
-           books=True, top=TOP, runs=None, used=None):
+           books=True, top=TOP, runs=None, used=None, written=None):
     """The sentences each word's card can be cut from -> {(lemma, reading): [Choice, …]}, best first by the dial
     (the module's docstring); a word with no sentence: []. `keys`: [(lemma, reading)]; `here`: the episode's subtitle
     (Nearest: its lines first; Best: one candidate, kept on a tie); `dial`: NEAREST / BEST, None = the learner's
@@ -1291,7 +1291,10 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
     its lemmas} for keys that are several words (Swap's set phrase, `phrase_runs`) — the library search finds such a
     key as that run of words, however each is inflected (`sentence_corpus.collect`'s `phrases`). `used` (ONE-LINE,
     Sonic 2026-12-17: `ledger.used_lines`, a set of `norm_line` texts): the lines Connect's cards hold now — never
-    any word's choice (a line that gave a card is never another word's sentence), each tested once by its text."""
+    any word's choice (a line that gave a card is never another word's sentence), each tested once by its text.
+    `written` ({key: how it is written}, for every key asked): words with no key of their own (JLPT-APART: 年 とし, 一つ)
+    — no row of the list or the table is theirs, so the library search finds the lines that write them
+    (`sentence_corpus.spelled_at`), under every rule above."""
     from app import settings_manager, sentence_corpus, analyzer, token_index
     keys = list(dict.fromkeys(tuple(k) for k in keys or ()))
     if not keys:
@@ -1318,8 +1321,9 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
             files = [f for f in files if os.path.normcase(os.path.abspath(f)) in allowed]
     nearest = dial == NEAREST and here_key
     try:
-        scored = _scored(language, keys, here_key, never, young, files, reach, books, ai, settings,
-                         only=[here_key] if nearest else None, top=top, used=used)
+        scored = None if written else \
+            _scored(language, keys, here_key, never, young, files, reach, books, ai, settings,
+                    only=[here_key] if nearest else None, top=top, used=used)
     except Exception:                       # the score's path never makes a pick worse than today's: today's
         log.info("Connect: the sentence score wasn't asked (%s)", language, exc_info=True)
         scored = None
@@ -1332,7 +1336,7 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
         keys = [key for key in keys if key not in got]
         if not keys:
             return out
-    if dial == BEST or not here_key:
+    if not written and (dial == BEST or not here_key):
         # The list's candidates first (the module's docstring); a word with no row is looked for in the library below
         kept, rows = _listed(language)
         listed = {key: k for key in keys for k in [_row_of(language, kept, rows, key, never.get(key))]
@@ -1350,7 +1354,7 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
                 return out
     left = set(keys)
     runs = {tuple(key): tuple(run) for key, run in (runs or {}).items() if tuple(key) in left and run}
-    if not here_key and not sentence_corpus.any_said(language, keys, list(runs.values())):
+    if not written and not here_key and not sentence_corpus.any_said(language, keys, list(runs.values())):
         return out                      # words no file ever said: the library isn't listed, no file opened
     if files is None:
         files = sentence_corpus.library_files(language)
@@ -1377,7 +1381,8 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
     if dial == NEAREST and here_key:
         holding = [here_key]
     else:
-        holding = sentence_corpus.files_holding(language, ordered, keys, runs=list(runs.values()), most=MOST_FILES)
+        holding = sentence_corpus.files_writing(language, ordered, list(written.values()), MOST_FILES) if written \
+            else sentence_corpus.files_holding(language, ordered, keys, runs=list(runs.values()), most=MOST_FILES)
         if here_key and here_key not in holding:
             holding = [here_key] + holding
     if not holding:
@@ -1390,7 +1395,7 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
                                         sentence_corpus.length_range(settings), wanted=set(keys), young=young,
                                         phrases=runs or None,
                                         library=sentence_corpus.library_counts(language),
-                                        singles=bool(settings.get("exclude_single", True)))
+                                        singles=bool(settings.get("exclude_single", True)), spelled=written)
     finally:
         tokens.close()
     reached = {}

@@ -58,10 +58,11 @@ class Fakes:
         self.logs = "C:\\logs"
         self.data = "C:\\data\\ja"
         self.piyo = None                             # Kantan-B2: Piyo's last round (None: none yet)
+        self.profile = (None, None)                  # ANKI-PROFILE: (Connect's Anki profile, the one open)
         self.hato_update = (None, None)              # Hato-UP: hato's daily update, nothing to say yet
         for name in ("read_known", "read_level", "read_hato", "read_licence", "read_credits", "probe_anki",
                      "read_skipped", "read_status", "logs_folder", "data_folder", "ready_to_export", "run_export",
-                     "read_piyo", "read_hato_update"):
+                     "read_piyo", "read_hato_update", "read_profile"):
             monkeypatch.setattr(live, name, self._fake(name))
 
     def _fake(self, name):
@@ -93,6 +94,8 @@ class Fakes:
                 return self.hato_update
             if name == "read_piyo":
                 return self.piyo
+            if name == "read_profile":
+                return self.profile
             if name == "ready_to_export":
                 return self.ready
             if name == "run_export":

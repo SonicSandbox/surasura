@@ -57,7 +57,7 @@ LONG = 160                          # characters of Anki Miner's own words said 
 _read_lock = threading.Lock()       # one volume at a time in a process, its install included
 _state_lock = threading.Lock()
 _reading = set()                    # the keys being read by this process
-_MINERS = {}                        # Anki Miner's program -> {"stamp", "miner": (path, profile) or None}
+_MINERS = {}                        # Anki Miner's program -> {"stamp", "miner": (path, profile, its version) or None}
 _NOTES = {}                         # the state file as last read: {its path: {"stamp", "data", "at"}}
 NOTES_FRESH_S = 1.0                 # `note` asks the file's time at most this often
 
@@ -239,7 +239,7 @@ def _rows(language):
 
 # --- Anki Miner ---------------------------------------------------------------------------------------------------- #
 def _miner(settings, path=None):
-    """((its program, the profile its calls name), READY) of the Anki Miner here, or (None, NO_MINER / OLD_MINER). Asked
+    """((its program, the profile its calls name, its version), READY) of the Anki Miner here, or (None, NO_MINER / OLD_MINER). Asked
     again only when its program or settings change (S19); one that can't be asked now: OLD is never said of it."""
     from app.connect import anki_miner
     try:
@@ -262,7 +262,7 @@ def _miner(settings, path=None):
                 profile = anki_miner.choose_profile(info, listed or (), name)
             except anki_miner.AnkiMinerError:
                 profile = None              # a profile it lacks: its active one (reading pages needs no deck)
-            miner = (exe, profile)
+            miner = (exe, profile, info.get("app"))
     except Exception as e:
         log.warning("Anki Miner can't be asked about reading pages now (asked again later): %r", e)
         return None, NO_MINER
@@ -311,11 +311,11 @@ def pressed(language, settings, path=None):
         return None
     if not here:
         miner, _said = _miner(settings, path)
-        return None if miner is None else BY_HAND if _install_on(language, miner[1]) == BY_HAND else NO_READER
+        return None if miner is None else BY_HAND if _install_on(language, *miner[1:]) == BY_HAND else NO_READER
     return READY if models_here(language) else NO_MODELS
 
 
-def _install_on(language, profile):
+def _install_on(language, profile, version):
     """Which Anki Miner profile its `setup --ocr` runs on: it also puts in the dictionaries and lists it recommends, sets
     them first and switches them on, and no option leaves those out. -> `profile`, the learner's, where that changes
     nothing (None: the one Anki Miner uses); OWN_PROFILE, one of its own, where it would (the page reader is one for all
@@ -325,10 +325,10 @@ def _install_on(language, profile):
     if own_dicts.rebuild_keeps(language, profile) and \
             own_dicts.CATALOGUE[language] & set(own_dicts.enabled(language, profile)):      # (first but off: put on)
         return profile
-    return BY_HAND if own_dicts.setup_deletes(language) else OWN_PROFILE       # (OWN_PROFILE is made from the active one)
+    return BY_HAND if own_dicts.setup_deletes(language, version) else OWN_PROFILE       # (OWN_PROFILE is made from the active one)
 
 
-def _own_profile(exe, language, folder):
+def _own_profile(exe, language, version, folder):
     """The id of OWN_PROFILE, made (a copy of the learner's active one, which stays active) or set to `language`, with
     Anki Miner's own `settings-import`; BY_HAND when the learner has made it the active one, or its dictionaries' folder
     (as it was when made) holds one `setup` would delete. Raises AnkiMinerError."""
@@ -340,7 +340,7 @@ def _own_profile(exe, language, folder):
         return BY_HAND
     made = anki_miner.settings_import(exe, language, {}, folder,
                                       **({"profile": found} if found else {"name": OWN_PROFILE}))
-    return BY_HAND if own_dicts.setup_deletes(language, made["profile"]) else made["profile"]
+    return BY_HAND if own_dicts.setup_deletes(language, version, made["profile"]) else made["profile"]
 
 
 def _run(exe, args, out, stop, cancel, poll, timeout, bind):
@@ -424,9 +424,9 @@ def install(language, settings, stop=None, on_progress=None, path=None):
         on_progress(pct)
     try:
         os.makedirs(staging, exist_ok=True)
-        profile = _install_on(language, miner[1])
+        profile = _install_on(language, *miner[1:])
         if profile == OWN_PROFILE:
-            profile = _own_profile(miner[0], language, staging)
+            profile = _own_profile(miner[0], language, miner[2], staging)
         if profile == BY_HAND:
             return IN_ITS_WINDOW
         args = ["setup", "--language", language, "--progress", progress, "--ocr"] + \

@@ -16,7 +16,7 @@ import pytest
 
 from app import library_store as ls
 from app import manga_pages, sources
-from app.connect import am_release, anki_miner
+from app.connect import anki_miner
 from app.services import needs as service
 from app.services import view_rows
 from tests.test_library_store_support import LANGUAGES
@@ -219,7 +219,6 @@ def fake(monkeypatch, tmp_path):
     monkeypatch.setenv("FAKE_ANKI_MINER_LOG", str(log))
     monkeypatch.setenv("ANKI_MINER_HOME", str(tmp_path / "am-home"))
     monkeypatch.setattr(anki_miner, "POLL_S", 0.05)
-    monkeypatch.setattr(am_release, "installed", lambda: "3.15.0")
     models = tmp_path / "am-home" / "uv" / "model_cache"
     (models / "huggingface").mkdir(parents=True)             # (a volume was read here before)
 
@@ -706,6 +705,17 @@ def test_the_install_leaves_the_learners_dictionaries_as_they_were(lib, fake, tm
     (made,), (call,) = fake.calls("settings-import"), fake.calls("setup")
     assert made[made.index("--name") + 1] == manga_pages.OWN_PROFILE and made[made.index("--language") + 1] == language
     assert call[call.index("--profile") + 1] == "p-made"
+
+
+def test_the_version_is_the_one_the_asked_anki_miner_says(lib, fake, tmp_path):
+    """Why: an Anki Miner installed no usual way was taken for one of an unknown version, so its recommended dictionary
+    for an old one, and the learner's of the same title for one about to be deleted: sent to its window for nothing."""
+    _dictionaries(tmp_path / "am-home", "ja", OWN["ja"][0], TWIN["ja"], slot=7)
+    fake.set(ocr={"installed": False}, app="3.15.0")
+    assert manga_pages.pressed("ja", {}, path=FAKE) == manga_pages.NO_READER
+    fake.set(ocr={"installed": False}, app="3.15.0")
+    assert manga_pages.install("ja", {}, path=FAKE) is None
+    assert fake.calls("setup")[0][-1] == "p-made"
 
 
 def test_its_own_profile_is_made_once_and_never_one_the_learner_uses(lib, fake, tmp_path):

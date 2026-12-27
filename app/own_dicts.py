@@ -238,13 +238,14 @@ def after_update(index, own=True):
     return list(names.values())
 
 
-def setup_deletes(language, profile=None, root=None):
+def setup_deletes(language, version, profile=None, root=None):
     """Would Anki Miner's `setup`, on whatever profile, delete a dictionary of the learner's? The folder is one for all
     profiles: once it has put in the recommended dictionary of `language`, it deletes every other one of the same dated
-    title. Never when the recommended one is there and current (nothing is put in). Read only."""
+    title. Never when the recommended one is there and of the index Anki Miner `version` reads (nothing is put in). Read
+    only."""
     from app.connect import am_release
     _config, _entries, dicts = _chain_of(language, profile, root or home())
-    index = am_release.index_of(am_release.installed())
+    index = am_release.index_of(version)
 
     def meta(name):
         return _json(os.path.join(dicts, name, "meta.json")) or _meta(os.path.join(dicts, name, "index.sqlite"))

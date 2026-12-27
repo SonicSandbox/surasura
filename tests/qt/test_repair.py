@@ -4,8 +4,10 @@ What a wrong answer would cost: a library locked with nothing to press (as the 3
 nothing while it works, or never ends because the window itself holds the damaged file open; or a Repair that lost
 something and doesn't say so. Real files, really damaged, ja and zh; nothing opens on the desktop."""
 
+import json
 import os
 import threading
+import time
 
 import pytest
 
@@ -382,3 +384,93 @@ def test_every_ending_has_its_words():
         line = strings.repaired({"lost": lost, "since": None})
         assert line.startswith("✓") and "{" not in line
     assert "nothing lost" not in strings.repaired({"lost": "a kind a later version made"})
+
+
+# --- REPAIR-4: damage only a read of the list meets ------------------------------------------------------------------- #
+
+def _seen_then_damaged(opened, language, part):
+    """`language`'s library shown once and closed, then `part` of its file damaged with nothing marked. -> (db, dirs,
+    order, the titles last shown)."""
+    db, dirs, order = _library(language, damaged=False)
+    for _open in range(2):                                  # (the first one's own sync moves the store: the second's
+        services, win = opened()                            # saved screen is the library's as it stands)
+        page = win.page_widgets["current"]
+        assert wait_until(lambda: page.view_model is not None and page.view_model.state == "full"
+                          and not page.view_model.cached, 10)
+        assert wait_until(lambda: os.path.exists(services.library.cache_file), 20)
+        titles = [r.title for r in page.view_model.rows]
+        win.close()
+        services.shutdown(2.0)
+    ls.maintain(language, *dirs)
+    corrupt_table(db, part)
+    ls._DOUBTS.clear()
+    assert titles and not os.path.exists(ls.damaged_marker(db))
+    return db, dirs, order, titles
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+@pytest.mark.parametrize("part", ["items", "works", "pieces", "items_order"])
+def test_a_damaged_list_ends_at_the_line_with_repair_and_one_press_mends_it(opened, toasts, language, part,
+                                                                            real_store_helper):
+    """The open finds nothing wrong: the reader does. It stood at *Updating your library…* for good, nothing to press."""
+    db, dirs, order, titles = _seen_then_damaged(opened, language, part)
+    services, win = opened()
+    page = win.page_widgets["current"]
+    if part == "items_order":                               # (no read of an open window's needs it: the launch's look)
+        _helper_asked(win, services)
+    assert wait_until(lambda: _shows(win, strings.DAMAGED_LINE), 10), (part, _bars(win)[0].text())
+    assert all(not b.repair.isHidden() for b in _bars(win)) and not page.view_model.busy
+    assert [r.title for r in page.view_model.rows] == titles, "the list as last seen, never an empty page"
+    _bars(win)[0].repair.click()
+    assert wait_until(lambda: toasts, 60), _bars(win)[0].text()
+    assert toasts == [strings.REPAIRED["nothing"]]
+    assert wait_until(lambda: page.view_model.state == "full" and all(b.isHidden() for b in _bars(win)), 20)
+    assert ls_ids(language, dirs) == order
+    assert [n for n in os.listdir(os.path.dirname(db)) if ".corrupt." in n]
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+@pytest.mark.parametrize("when", ["at the start", "while open"])
+def test_a_done_pressed_before_the_damage_is_known_is_taken_back_never_shown_as_kept(opened, language, when, monkeypatch):
+    """`at the start`: on the saved first screen, the library not read yet (the preview's own case)."""
+    if when == "at the start":
+        db, dirs, order, titles = _seen_then_damaged(opened, language, "items")
+        from app.services import library_reader
+
+        def key(reader, _h):                                # (the saved screen is the library's as it stands)
+            with open(reader.cache_file, encoding="utf-8") as f:
+                return json.load(f)["key"]
+        monkeypatch.setattr(library_reader.LibraryReader, "_key_now", key)
+        shown = library_reader.LibraryReader._first_screen
+
+        def first(reader):                                  # (a store busy that instant shows none: no row to press)
+            for _try in range(200):                         # (the reader's own thread: never Qt's loop)
+                shown(reader)
+                if reader.view() is not None:
+                    return
+                time.sleep(0.02)
+        monkeypatch.setattr(library_reader.LibraryReader, "_first_screen", first)
+    else:
+        db, dirs, order = _library(language, damaged=False)
+    go, real = threading.Event(), ls._look_again
+    monkeypatch.setattr(ls, "_look_again", lambda *a: (go.wait(30), real(*a))[1])
+    services, win = opened()
+    page = win.page_widgets["current"]
+    assert wait_until(lambda: page.view_model is not None and page.view_model.rows and win.moves is not None, 10)
+    if when == "while open":
+        assert wait_until(lambda: page.view_model.state == "full" and not page.view_model.cached, 10)
+        corrupt_table(db, "items")
+    row = page.view_model.rows[0]
+    ep = next(e for e in row.episodes if not e.watched)
+    win.moves.done(row, ep)
+    assert ep.id in win.moves.expect_marks, "its ✓ at once, as ever"
+    go.set()
+    assert wait_until(lambda: _shows(win, strings.DAMAGED_LINE), 10), _bars(win)[0].text()
+    assert wait_until(lambda: not win.moves.expect_marks and not services.writer.pending(), 10), win.moves.expect_marks
+    assert page.view_model.rows, "the list still stands"
+    assert not next(e for r in page.view_model.rows for e in r.episodes if e.id == ep.id).watched
+    win.close()
+    services.shutdown(2.0)
+    assert ls.maintain(language, *dirs, repair=True) == ls.EXIT_DONE
+    with ls.open_store(language, *dirs) as store:
+        assert not store.item(ep.id)["watched"] and store.ids("now") == order

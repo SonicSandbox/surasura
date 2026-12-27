@@ -1100,6 +1100,15 @@ class Writer:
                 self.opener.close()                 # a store gone read-only: its handle let go, the mode asked again
             except Exception:
                 pass
+        except lib.sqlite3.DatabaseError as e:
+            # REPAIR-4: a read met damage before anything was written: the press waits for the second look (this worker's
+            # wait, ≤ 1 s) and is tried once more — one bad read loses nothing; a library marked by then refuses it as
+            # any read-only one does, its row back as it was
+            if cmd.get("doubted") or not lib.doubt(store.db_path, e):
+                raise
+            cmd["doubted"] = True
+            lib.doubt_settled(store.db_path)
+            self._busy(cmd)
         finally:
             timer.cancel()
 
@@ -2421,7 +2430,8 @@ def _rows_held(language, data_dir, rels):
                 key = lib.path_key(rel)
                 out[key] = conn.execute("SELECT 1 FROM items WHERE rel_key = ? LIMIT 1", (key,)).fetchone() is not None
         return out
-    except sqlite3.Error:
+    except sqlite3.Error as e:
+        lib.doubt(db_path, e)
         return None
     finally:
         conn.close()
@@ -2451,7 +2461,8 @@ def _held_bytes(language, data_dir, paths):
         return {}
     try:
         rows = lib.same_size_items(conn, [s for _p, s in files])
-    except sqlite3.Error:
+    except sqlite3.Error as e:
+        lib.doubt(db_path, e)
         return {}
     finally:
         conn.close()

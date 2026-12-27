@@ -842,21 +842,28 @@ class LibraryReader:
         held = self._hold.is_set()
         released = self._held_dirty and not held        # the drop: what came in during the drag, built once now
         again = asked > self._answered[0] and not held  # M4.1 B1: the settle's ask, until a view answers it
+        if h is None and reason == "damaged" and self._seen is None and not self._kept:
+            self._keep_last(mode, reason)               # REPAIR-4: found damaged by the first read itself, as at a start
         if h is None and self._kept and mode == "read-only" and self._seen is None:
-            if self._view.reason != reason:             # REPAIR-3: (the last screen kept, its reason another now)
-                self._publish(self._view._replace(reason=reason))
+            if self._view.reason != reason or asked > self._answered[0]:    # REPAIR-3: (the last screen kept, its reason
+                #                                       another now; REPAIR-4: or the window asks: a press was refused)
+                self._publish(self._view._replace(mode=mode, state="read-only", reason=reason, busy=False), asked)
             return
         if h is None:                                   # nothing to read: the last rows stay, under the mode's bar
             numbers = self._seed_moved(None, numbers)   # (the window's command on its way: no feed to say more)
             owed, self._view_owed = self._view_owed, False  # fix round (A4A-2): a view owed is this build (or the drop's)
             # (alpha 9.1: a look that read nothing answers no ask — its rows are the copy's, maybe from before a write)
-            if changed_mode or self._view is None or version != self._numbers_version or released or owed:
+            # REPAIR-4: but a damaged library's rows are all there is until its Repair: they answer it, so a press that was
+            # refused goes from its row (a ✓ stood there, never kept)
+            refused = reason == "damaged" and again
+            if changed_mode or self._view is None or version != self._numbers_version or released or owed or refused:
                 self._numbers_version = version         # the numbers' own version: a new one empties the row cache
                 if held:
                     self._held_dirty = True
                     return
                 self._held_dirty = False
-                self._publish(self._build(numbers, mode, reason, rows_known=self._seen is not None))   # (review B-12)
+                self._publish(self._build(numbers, mode, reason, rows_known=self._seen is not None),    # (review B-12)
+                              asked if reason == "damaged" else None)
             return
         with self._lock:                                # W3.2 Q1: new estimates from the window
             estimates_new, self._estimates_new = self._estimates_new, False
@@ -1670,6 +1677,36 @@ class LibraryReader:
             hand(table)
         return faded
 
+    def _cached_screen(self):
+        """The first screen's cache as written, or None (none, another version's)."""
+        if not self.cache_file or not os.path.exists(self.cache_file):
+            return None
+        from app.services.moves import _patiently     # another reader's replace refuses the open a moment (the
+        with _patiently(open, self.cache_file, "r", -1, "utf-8") as f:   # switch back, a virus scan): again
+            data = json.load(f)
+        return data if isinstance(data, dict) and data.get("version") == CACHE_VERSION else None
+
+    def _show_last(self, data, mode, reason):
+        """REPAIR-3: nothing to read until the library is repaired: the list as it was last shown, under its line —
+        never an empty page (still *loading*: no page says there is nothing in it)."""
+        view = view_rows.from_cache(data.get("view"), language=self.language)
+        if view is not None:
+            self._kept = True
+            self._publish(view._replace(mode=mode, state="read-only", reason=reason))
+
+    def _keep_last(self, mode, reason):
+        """REPAIR-4: `_show_last` for a library found damaged only by the first read: the cache's rows even where the
+        start couldn't take them (written since, or another plan: `_first_screen`)."""
+        if self._view is not None and self._view.cached:
+            self._kept = True                           # (shown already: only its reason is new)
+            return
+        try:
+            data = self._cached_screen()
+        except (OSError, ValueError):
+            return                                      # a cache that can't be read is no cache
+        if data is not None:
+            self._show_last(data, mode, reason)
+
     def _first_screen(self):
         if not self.cache_file or not os.path.exists(self.cache_file):
             return
@@ -1677,17 +1714,11 @@ class LibraryReader:
         damaged = reason == "damaged"
         if not damaged and (mode != "store" or h is None):
             return
-        from app.services.moves import _patiently     # another reader's replace refuses the open a moment (the
-        with _patiently(open, self.cache_file, "r", -1, "utf-8") as f:   # switch back, a virus scan): again
-            data = json.load(f)
-        if not isinstance(data, dict) or data.get("version") != CACHE_VERSION:
+        data = self._cached_screen()
+        if data is None:
             return
-        if damaged:             # REPAIR-3: nothing to read until it is repaired: the list as it was last shown, under
-            view = view_rows.from_cache(data.get("view"), language=self.language)    # its line — never an empty page
-            if view is not None and self._view is None:
-                self._kept = True
-                self._publish(view._replace(mode=mode, state="read-only", reason=reason))      # (still *loading*:
-                #                                                     no page says there is nothing in it)
+        if damaged:
+            self._show_last(data, mode, reason)
             return
         key = self._key_now(h)
         if data.get("key") != key:

@@ -1348,6 +1348,9 @@ FEED_PIECE_FIELDS = ("id", "title", "kind")    # LM11: a full read every piece; 
 # changes; still one contiguous run in one tier). A group never lives in Finished or New arrivals, and one left holding
 # one work's items is a run again (`Store._settle_kinds`).
 JOIN_HOW = ("parts", "titles", "group")
+# PIECES-JOIN (meta, absent = none): where the learner pressed *Split here*, [[the item above, the item below], …].
+# Two rows of one title become one when what stood between them leaves (`Store._close_gaps`), never over one of these
+SPLIT_AT = "split_at"
 NO_GROUP_TIERS = ("graduated", "arrivals")
 TITLES_APART = {        # *Same show as…* refused (`how="titles"`, `merge_works`): the ids say two shows (plain words)
     "anilist_id": "AniList says these are two different shows. Group them instead.",
@@ -1384,6 +1387,7 @@ COPY_META_KEYS = ("soon_line", "auto_band", "rename_asks", "kept_apart", "show_g
                   "keep_watched",                                                          # W-1
                   "audiobook_answers",                                                     # Hon, H-8
                   "side_by_side",                                                          # Kyou-A
+                  SPLIT_AT,                                                                # PIECES-JOIN
                   GROWTH_SINCE)                                                            # Kura-GS
 ITEM_FIELDS = ("id", "root_id", "rel_path", "tier", "availability", "size", "mtime_ns", "added_at",
                "graduated_at", "piece_id", "watched", "mined_at", "pinned", "in_learning_order", "work_id",
@@ -2529,6 +2533,8 @@ class _Command:
         self.back = set()     # items put back: their tombstones go
         self.pieces_left = set()  # pieces items left: deleted when emptied (05 §5.2 rule 7)
         self.repieced = []    # (item_id, old piece, new piece) the settling step wrote, for undo
+        self.was = {}         # item_id -> its tier before the command (`_before`), read by the settling step
+        self.left = []        # (the row above, the row below) of one title, other titles' rows taken from between
         self.piece_fields = []  # LM11: (piece, column, old, new) — a piece's kind or title written, for undo
         self.dropped = []     # LM11: the pieces' rows deleted when emptied, for undo
         self.line_set = False  # set_soon_line: the line moved
@@ -3166,12 +3172,38 @@ class Store:
         if near is None:
             near = self._neighbours(rows)
         near = self._current_edges(rows, near)
+        self._cmd.was.update((r[0], r[1]) for r in rows)
         for r in rows:
             prev_id, next_id = near.get(r[0], (None, None))
             change.items.append({"id": r[0], "tier": r[1], "prev": prev_id, "next": next_id,
                                  "changed_in": r[3], "explicit": explicit, "graduated_at": r[8],
                                  "piece": r[10] if len(r) > 10 else None})
+        self._note_gaps(rows, near)
         return rows
+
+    def _note_gaps(self, rows, near):
+        """Which of the places these rows are taken from had one title above and below and other titles between
+        (`_close_gaps` reads them once the command has settled; read now: a removed row's title is gone then)."""
+        taken, gaps = {r[0] for r in rows}, []
+        for r in rows:
+            above, below = near.get(r[0], (None, None))
+            if above is None or above in taken:
+                continue
+            block = [r[0]]
+            while below in taken and len(block) <= len(rows):
+                block.append(below)
+                below = near.get(below, (None, None))[1]
+            if below is not None:
+                gaps.append((above, below, block))
+
+        def works(ids):
+            return {i: w for chunk in _chunks(sorted(ids), 500) for i, w in self.conn.execute(
+                f"SELECT id, work_id FROM items WHERE id IN ({','.join('?' * len(chunk))})", chunk)}
+        work = works({i for above, below, _b in gaps for i in (above, below)}) if gaps else {}
+        gaps = [g for g in gaps if work.get(g[0]) is not None and work.get(g[0]) == work.get(g[1])]
+        between = works({i for g in gaps for i in g[2]}) if gaps else {}
+        self._cmd.left += [(above, below) for above, below, block in gaps
+                           if all(between.get(i) != work[above] for i in block)]
 
     def _mine_ids(self, n, keep=None):
         """The mine line: the top N of Current's AVAILABLE items (a missing item never counts) that count (W-1: a
@@ -6301,26 +6333,47 @@ class Store:
             inside = lambda b, a: b[1] is not None and b[1] == a[1] and is_group(b[1])     # noqa: E731
             # a whole piece put back beside a piece of its own title becomes part of it (05 §5.2 #4: a season put
             # back together); an undo's pieces stay as they were. LM11: never a group, never into one (but GI1)
+            # A row over the Soon line is two pieces, one a tier: moved as one row it is one again (`was`: they stood in two
+            # tiers; two pieces side by side in one tier are the learner's split and stay two), and a piece the line cuts
+            # where it lands joins by its part on that side.
+            units, unit_of = [], {}                 # [ids, first, last] of each whole piece's run in a tier
             for p, ids in by_piece.items():
                 if any(i in cmd.hints for i in ids) or not whole.get(p) or p in groups:
                     continue
-                firsts = [i for i in ids if i in near and near[i][0][1] != p]
-                lasts = [i for i in ids if i in near and near[i][1][1] != p]
-                if len(firsts) != 1 or len(lasts) != 1:
-                    continue                                    # not one run: the split below decides
-                work = info[ids[0]][2]
-                before, after = near[firsts[0]][0], near[lasts[0]][1]
+                for tier in {info[i][0] for i in ids}:
+                    part = [i for i in ids if info[i][0] == tier]
+                    held_in = set(part)
+                    firsts = [i for i in part if i in near and near[i][0][0] not in held_in]
+                    lasts = [i for i in part if i in near and near[i][1][0] not in held_in]
+                    if len(firsts) == len(lasts) == 1:          # else not one run: the split below decides
+                        unit_of.update(dict.fromkeys(part, len(units)))
+                        units.append([part, firsts[0], lasts[0]])
+            follows = {}
+            for n, (_part, _first, last) in enumerate(units):
+                nxt = near[last][1][0]
+                if nxt in unit_of and info[nxt][2] == info[last][2] and \
+                        cmd.was.get(nxt, info[nxt][0]) != cmd.was.get(last, info[last][0]):
+                    follows[n] = unit_of[nxt]
+            for n in sorted(set(range(len(units))) - set(follows.values())):
+                ids, first, last = list(units[n][0]), units[n][1], units[n][2]
+                while n in follows:
+                    n = follows[n]
+                    ids += units[n][0]
+                    last = units[n][2]
+                p, work = info[first][1], info[first][2]
+                before, after = near[first][0], near[last][1]
                 if inside(before, after):
                     into = before[1]                            # GI1: dropped between two rows of a group: into it
                 else:
-                    into = before[1] if before[1] is not None and before[2] == work and not is_group(before[1]) else \
-                        after[1] if after[1] is not None and after[2] == work and not is_group(after[1]) else None
-                if into is None or into == p:
+                    into = next((o[1] for o in (before, after) if o[1] is not None and o[2] == work and
+                                 not is_group(o[1]) and o[0] not in unit_of), p)
+                moving = [i for i in ids if info[i][1] != into]
+                if not moving:
                     continue
-                self._set_pieces(cmd, [(into, i) for i in ids])
-                cmd.repieced += [(i, p, into) for i in ids]
-                cmd.pieces_left.add(p)
-                for i in ids:
+                self._set_pieces(cmd, [(into, i) for i in moving])
+                cmd.repieced += [(i, info[i][1], into) for i in moving]
+                cmd.pieces_left.update(info[i][1] for i in moving)
+                for i in moving:
                     info[i][1] = into
             # runs of new items: side by side in one tier, one work
             runs, in_run = [], set()
@@ -6392,6 +6445,7 @@ class Store:
                 stale.difference_update(run)
             if stale:                       # none is left (every run took a piece above); never a row on disk with a
                 self._set_pieces(cmd, [(None, i) for i in sorted(stale)])   # piece it left, whatever happens
+        self._close_gaps(cmd)
         self._settle_kinds(cmd, news | cmd.pieces_left)                     # LM11
         if cmd.pieces_left:
             for chunk in _chunks(sorted(cmd.pieces_left), 500):
@@ -6400,6 +6454,36 @@ class Store:
                 cmd.dropped += [tuple(r) for r in conn.execute(           # LM11: its row, for its undo (an id is
                     f"SELECT id, title, kind, created_at FROM pieces WHERE {empty}", chunk)]   # never reused: G3)
                 conn.execute(f"DELETE FROM pieces WHERE {empty}", chunk)
+
+    def _close_gaps(self, cmd):
+        """Two rows of one title become one row when the rows of other titles between them leave (moved, finished,
+        removed): the lower row's piece goes into the upper one's. Only where the command took rows of another title
+        from between the two, and never the two sides of a *Split here* (`SPLIT_AT`); a group is never joined. Undo gives each row its piece back (`repieced`)."""
+        if cmd.kind == "undo":
+            return                                  # it puts every row's own piece back (`_unpiece`)
+        splits = self._splits() if cmd.left and SPLIT_AT in cmd.meta else []
+        side = {}                                   # item -> its piece now, of the items either side of a split
+        for chunk in _chunks(sorted({i for p in splits for i in p}), 500):
+            side.update(self.conn.execute(f"SELECT id, piece_id FROM items WHERE id IN ({','.join('?' * len(chunk))})",
+                                          chunk))
+        splits = [p for p in splits if p[0] in side and p[1] in side]
+        for above, below in cmd.left:
+            got = {r[0]: r for r in self.conn.execute("SELECT id, tier, ord, piece_id, work_id FROM items WHERE id IN "
+                                                      "(?, ?)", (above, below))}
+            a, b = got.get(above), got.get(below)
+            if a is None or b is None or a[1] != b[1] or a[4] is None or a[4] != b[4] or a[3] == b[3] or \
+                    None in (a[3], b[3]) or self._is_group(a[3]) or self._is_group(b[3]):
+                continue
+            after = self._beyond(a[1], (a[0], a[2]), set(), 1, 1)
+            if not after or after[0][0] != b[0]:
+                continue                            # something stands between them still
+            if any({side[x], side[y]} == {a[3], b[3]} for x, y in splits):
+                continue                            # the learner's own split
+            ids = [r[0] for r in self.conn.execute("SELECT id FROM items WHERE piece_id = ?", (b[3],))]
+            self._set_pieces(cmd, [(a[3], i) for i in ids])
+            side.update((i, a[3]) for i in ids if i in side)
+            cmd.repieced += [(i, b[3], a[3]) for i in ids]
+            cmd.pieces_left.add(b[3])
 
     # --- LM11: a piece's kind and name ------------------------------------------------------------------------- #
     def _line_edge(self, tier):
@@ -6516,6 +6600,11 @@ class Store:
         runs.append(run)
         if len(runs) == 1:
             return []
+        if SPLIT_AT in cmd.meta:            # both sides of a *Split here* in one piece: joined again since, so this cut
+            here, splits = {m[0] for m in members}, self._splits()          # is another title's, and may close
+            left = [p for p in splits if not here.issuperset(p)]
+            if left != splits:
+                self._set_meta({SPLIT_AT: _dumps(left)})
         keep = next((r for r in runs if any(m[0] not in placed for m in r)), runs[0])
         made = []
         for r in runs:
@@ -6567,12 +6656,23 @@ class Store:
             self.conn.executemany("UPDATE items SET piece_id = ?, changed_in = ? WHERE id = ?",
                                   [(new_piece, cmd.version, r[0]) for r in moved])
             cmd.feed(r[0] for r in moved)
+            if items[at - 1][1] == items[at][1]:
+                here = [items[at - 1][0], at_item_id]
+                self._set_meta({SPLIT_AT: _dumps([p for p in self._splits() if p != here] + [here])})
             change = self._change(cmd, "split")
             change.pieces = {"items": [(r[0], piece_id, r[3]) for r in moved], "created": [new_piece],
                              "deleted": []}
             cmd.touch()
             self._settle_kinds(cmd, (piece_id, new_piece))         # LM11
             return change
+
+    def _splits(self):
+        """`SPLIT_AT`'s pairs (one it can't read: none)."""
+        row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (SPLIT_AT,)).fetchone()
+        try:
+            return [[int(a), int(b)] for a, b in json.loads(row[0])] if row else []
+        except (TypeError, ValueError):
+            return []
 
     def _part(self, piece_id):
         """A piece's rows (id, tier, ord, changed_in, work_id) in (tier, ord, id)."""
@@ -7307,8 +7407,9 @@ class Store:
         Months title's *Up next*) or inside it (a drag, ↑ ↓) — keeps the show in episode order, as `after-show` reads it
         (after the highest lower episode, before the lowest higher one; the same season), unless the learner chose the
         spot:
-        - a drop beside the title's other rows in Current (above, below or between two of them: the gap with one of
-          them on a side), or no anchor for items coming in from outside Current → the order;
+        - a drop beside one of the title's other rows in Current (above, below or inside it: the gap with one of its
+          items on a side) → the order read in that row alone (`_title_run`: never another row of the title, further
+          up or down); no anchor, for items coming in from outside Current → the order over all of them;
         - a drop away from the title's rows, a drop inside a group (LM11: the learner's own row; `after-show` never
           lands inside one), and *Top* / Up next of items already in Current → where asked; ↑ ↓ are one exact step
           (`nudge`: `in_order=False`);
@@ -7338,22 +7439,57 @@ class Store:
         given = (tier, before_id, after_id, eps)
         if not any(i not in inside for (i,) in self.conn.execute(SHOW_IN_CURRENT_SQL, (work, len(inside) + 1))):
             return given                            # none of the title in Current but the moved items themselves
-        anchor = before_id if before_id is not None else after_id
+        anchor, among = before_id if before_id is not None else after_id, None
         if anchor is not None:
             held = self.conn.execute("SELECT piece_id FROM items WHERE id = ?", (anchor,)).fetchone()
             if held is not None and held[0] is not None and self._is_group(held[0]):
                 return given                        # into a group (LM11, the learner's own row): where it was dropped
             sides = [s for s in self._current_beside(anchor, before_id is not None, inside) or () if s is not None]
-            if not sides or not any(w == work for (w,) in self.conn.execute(
-                    f"SELECT work_id FROM items WHERE id IN ({','.join('?' * len(sides))})", sides)):
+            beside = [r[:3] for r in self.conn.execute(f"SELECT id, tier, ord, work_id FROM items WHERE id IN "
+                                                       f"({','.join('?' * len(sides))})", sides) if r[3] == work]
+            if not beside:
                 return given                        # away from the title's rows: the drop's own
+            among = self._title_run(work, beside)
         elif len(inside) == len(ids):
             return given                            # *Top* / Up next of what's in Current already: the learner's own
         first = min(ids, key=lambda i: eps[i]) if eps else ids[0]       # (a block: from its lowest episode)
-        spot = self._after_show(first, self._show_record(first), set(ids), ordered=True)
+        spot = self._after_show(first, self._show_record(first), set(ids), ordered=True, among=among)
         if spot is None or (tier == "soon" and spot[0] != "soon") or spot[1] in ids or spot[2] in ids:
             return given                            # (never beside one of the block's own rows)
         return spot + (eps,)
+
+    def _title_run(self, work, beside):
+        """The ids of title `work`'s rows standing side by side with `beside` (its rows (id, tier, ord) at a drop's gap)
+        in Current's order, the Soon line no gap: the row the drop touches. The order is read among these alone: a long
+        book in several rows, and a part dropped beside one of them went to another, often back where it stood."""
+        rows = sorted(self.conn.execute(f"SELECT id, tier, ord FROM items WHERE work_id = ? AND +tier IN "
+                                        f"({', '.join(repr(t) for t in CURRENT)})", (work,)),
+                      key=lambda r: (TIERS[r[1]][3], r[2], r[0]))
+        at, out = {r[0]: n for n, r in enumerate(rows)}, set()
+        for row in beside:
+            if row[0] in out:
+                continue
+            ends = []
+            for step, tiers in ((-1, CURRENT[::-1]), (1, CURRENT)):
+                edge = None                         # the first row of another title that way: the run's end
+                for t in tiers[tiers.index(row[1]):]:
+                    past, how = ("AND (ord, id) {} (?, ?)".format("<" if step < 0 else ">"), (row[2], row[0])) \
+                        if t == row[1] else ("", ())
+                    edge = self.conn.execute(
+                        "SELECT id, tier, ord FROM items WHERE tier = ? {} AND work_id IS NOT ? ORDER BY ord {d}, id {d} "
+                        "LIMIT 1".format(past, d="DESC" if step < 0 else "ASC"), (t,) + how + (work,)).fetchone()
+                    if edge is not None:
+                        break
+                ends.append(None if edge is None else (TIERS[edge[1]][3], edge[2], edge[0]))
+            lo, hi = ends
+            n = at[row[0]]
+            for part in (rows[n::-1], rows[n:]):
+                for r in part:
+                    key = (TIERS[r[1]][3], r[2], r[0])
+                    if lo is not None and key < lo or hi is not None and key > hi:
+                        break
+                    out.add(r[0])
+        return out
 
     def _block_episodes(self, ids):
         """{item id: its episode} for a block of one title's items whose records each name an episode of the same
@@ -7381,7 +7517,7 @@ class Store:
         other = found[0][0] if found else None
         return (other, anchor) if before else (anchor, other)
 
-    def _after_show(self, item_id, record, excl=(), ordered=False, zone=CURRENT, named=False):
+    def _after_show(self, item_id, record, excl=(), ordered=False, zone=CURRENT, named=False, among=None):
         """Where `after-show` puts an item (HC-N6, ✅ P2.1-2, Q4-9): (tier, before_id, after_id), or None (it stays).
         Its title's other items, by the episode numbers their records name (the same season: an item whose record
         names another season is another show's, as `connect/rules.py` read it before Decision 1) — a folder's file's
@@ -7391,8 +7527,8 @@ class Store:
         rule's target): only a place read from the order (episode numbers, a list's places, a folder's run) — never
         the last item's fallback or Q4-9's top: None then — among the title's items in `zone` (Current, or 6+ Months
         for a *Goal* rule: `_place_one`). `named` (a placing rule's): an item whose record names no episode is read by
-        its file name's (`_episode_named`)."""
-        spot = self._show_spot(item_id, record, excl, ordered, zone, named)
+        its file name's (`_episode_named`). `among`: only these rows of the title are read (`_title_run`: a drop's)."""
+        spot = self._show_spot(item_id, record, excl, ordered, zone, named, among)
         if spot is None:
             return None
         tier, before_id, after_id = spot
@@ -7448,8 +7584,8 @@ class Store:
                 out[item_id] = found[1]
         return out
 
-    def _show_spot(self, item_id, record, excl, ordered=False, zone=CURRENT, named=False):
-        """`_after_show`'s reading of the title's rows (`ordered`, `zone`, `named`: see there)."""
+    def _show_spot(self, item_id, record, excl, ordered=False, zone=CURRENT, named=False, among=None):
+        """`_after_show`'s reading of the title's rows (`ordered`, `zone`, `named`, `among`: see there)."""
         work = self.conn.execute("SELECT work_id FROM items WHERE id = ?", (item_id,)).fetchone()
         if work is None or work[0] is None:
             return None
@@ -7479,7 +7615,7 @@ class Store:
         others = [r for r in others if r[0] not in apart]
         if not others:
             return None
-        current = [r for r in others if r[1] in zone]
+        current = [r for r in others if r[1] in zone and (among is None or r[0] in among)]
         if not current:
             if not ordered and all(r[1] in ("graduated", "goal") for r in others):
                 return ("now", None, None)                      # Q4-9: a finished title's new episode leads Current

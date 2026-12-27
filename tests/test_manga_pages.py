@@ -272,7 +272,7 @@ def test_a_volume_read_comes_in_at_the_next_look_once_and_its_row_says_the_pages
     (episode,) = job["episodes"]
     assert set(job) <= {"schema", "run_dir", "profile", "language", "episodes"} and job["schema"] == 1
     assert job["language"] == language and set(episode) == {"run_id", "volume"}
-    assert episode["volume"] == os.path.abspath(volume) and os.path.isabs(job["run_dir"])
+    assert os.path.isabs(episode["volume"]) and os.path.isabs(job["run_dir"])
     assert sorted(os.listdir(volume)) == before, "no page changed"
     assert not os.path.exists(job["run_dir"]), "Anki Miner's run folder gone"
     monkeypatch.setattr(sources, "SETTLE_S", 0)          # (its few seconds' wait for a file just written)
@@ -421,123 +421,77 @@ def _as_it_is(path):
         return f.read(), os.stat(path).st_mtime_ns
 
 
-@pytest.mark.parametrize("ending", ["done", "stopped", "a crash"])
-def test_the_learners_own_volumes_beside_it_are_left_as_they_were(lib, fake, tmp_path, monkeypatch, ending):
-    """Why: mokuro gives every `.mokuro` in the folder one title id, so a manga reader showed a shelf of series as one."""
-    store, _d, src = lib()
-    volume = _page_folder(os.path.join(src, VOLUME))
-    one, two = _theirs(src, "灯 第01巻", title_uuid="a"), _theirs(src, "海の音", title_uuid="b")
-    fake.set(ocr={"installed": True, "title_id": "t", "hold": 0.0 if ending == "done" else 20.0,
-                  "volumes": {VOLUME: {"text": _text("ja", tmp_path), "pages": 45, "pages_failed": 0}}})
-    changed = lambda *_a: _as_it_is(one[0]) != one[1] and _as_it_is(two[0]) != two[1]      # noqa: E731
-    if ending == "a crash":
-        with monkeypatch.context() as cut:
-            cut.setattr(manga_pages, "_put_back", lambda _dir: None)
-            cut.setattr(manga_pages.shutil, "rmtree", lambda *_a, **_k: None)
-            assert _read(volume, stop=changed) == {"stopped": True}
-        assert changed()
-        manga_pages.tidy(store, "ja")
-    else:
-        got = _read(volume, stop=changed if ending == "stopped" else None)
-        assert got == ({"stopped": True} if ending == "stopped" else {"done": True, "pages": 45, "pages_failed": 0})
-    assert _as_it_is(one[0]) == one[1] and _as_it_is(two[0]) == two[1]
-
-
-@pytest.mark.parametrize("what", ["held", "cut off"])
-def test_one_that_cant_be_put_back_yet_is_kept_until_it_can(lib, fake, tmp_path, monkeypatch, what):
-    """Why: the copy was let go after one try, so a file held by a cloud client stayed as mokuro left it, for good."""
-    store, _d, src = lib()
-    volume = _page_folder(os.path.join(src, VOLUME))
-    one, _two = _theirs(src, "灯 第01巻", title_uuid="a"), _theirs(src, "海の音", title_uuid="b")
+@pytest.mark.parametrize("language, kind", [("ja", "folder"), ("ja", "cbz"), ("zh", "nested")])
+def test_a_volume_is_read_whatever_its_name_and_only_its_text_comes_into_its_folder(lib, fake, tmp_path, language, kind):
+    """Why: uv's launcher of mokuro turned a Japanese name into `???` on an English Windows, so no manga was read there; and
+    mokuro gives every `.mokuro` in the folder one title id, so a manga reader showed a shelf of series as one."""
+    _store, _d, src = lib(language)
+    name = {"ja": "灯 第02巻", "zh": "城南新闻"}[language]
+    volume = _archive(os.path.join(src, name + ".cbz"), ["1.jpg"]) if kind == "cbz" else _page_folder(
+        os.path.join(src, name))
+    if kind == "nested":
+        _page_folder(os.path.join(volume, "第一章"))
+    title = os.path.basename(src)
+    one = _theirs(src, "灯 第01巻", language, title=title, title_uuid="the series")
+    two = _theirs(src, "海の音", language, title="海の音", title_uuid="b")
+    before = {os.path.relpath(os.path.join(d, f), src) for d, _s, fs in os.walk(src) for f in fs}
     fake.set(ocr={"installed": True, "title_id": "t",
-                  "volumes": {VOLUME: {"text": _text("ja", tmp_path), "pages": 45, "pages_failed": 0}}})
-    real = os.replace
-
-    def held(src_, dst):
-        if dst == one[0]:
-            raise PermissionError(13, "held")
-        return real(src_, dst)
-    with monkeypatch.context() as cut:
-        cut.setattr(manga_pages.os, "replace", held)
-        assert _read(volume)["done"]
-        assert _as_it_is(one[0]) != one[1] and not os.path.exists(one[0] + ".part")
-        assert _read(_page_folder(os.path.join(src, "もう一冊"))) != {}          # another read lets no copy go
-    if what == "cut off":
-        with open(one[0], "w", encoding="utf-8") as f:
-            f.write('{"version": "0.2.5", "ti')
-        manga_pages.tidy(store, "ja")
-        assert _as_it_is(one[0]) != one[1], "it may still be being written"
-        _old(one[0], 8)
-    manga_pages.tidy(store, "ja")
-    assert _as_it_is(one[0]) == one[1]
-
-
-def test_a_volume_beside_it_the_learner_replaced_meanwhile_stays_the_new_one(lib, fake, tmp_path):
-    _store, _d, src = lib()
-    volume = _page_folder(os.path.join(src, VOLUME))
-    (one, _was), _two = _theirs(src, "灯 第01巻", title_uuid="a"), _theirs(src, "海の音", title_uuid="b")
-    fake.set(ocr={"installed": True, "hold": 1.0,
-                  "volumes": {VOLUME: {"text": _text("ja", tmp_path), "pages": 45, "pages_failed": 0}}})
-    new = []
-
-    def replaced(_pct):
-        if not new:
-            new.append(_as_it_is(_mokuro(one, _pages(7), title_uuid="a")))
-    assert _read(volume, on_progress=replaced)["done"]
-    assert _as_it_is(one) == new[0]
-
-
-def test_one_beside_it_that_cant_be_read_is_named_and_nothing_starts(lib, fake):
-    """Why: mokuro stops at it before the first page of any volume there; its words named no file."""
-    _store, _d, src = lib()
-    volume = _page_folder(os.path.join(src, VOLUME))
-    with open(os.path.join(src, "海の音.mokuro"), "w", encoding="utf-8") as f:
-        f.write('{"version": "0.2.5", "pag')
-    fake.set(ocr={"installed": True})
-    assert _read(volume) == {"failed": manga_pages.UNREADABLE.format(name="海の音.mokuro")}
-    assert not fake.calls("ocr") and manga_pages.why("ja", volume).startswith("海の音.mokuro")
+                  "volumes": {name: {"text": _text(language, tmp_path), "pages": 45, "pages_failed": 0}}})
+    assert _read(volume, language)["done"]
+    now = {os.path.relpath(os.path.join(d, f), src) for d, _s, fs in os.walk(src) for f in fs}
+    assert now - before == {name + ".mokuro"} and not before - now
+    assert _as_it_is(one[0]) == one[1] and _as_it_is(two[0]) == two[1]
+    with open(os.path.join(src, name + ".mokuro"), encoding="utf-8") as f:
+        text = json.load(f)
+    assert (text["title"], text["volume"], text["title_uuid"]) == (title, name, "the series")
+    assert os.listdir(manga_pages._stages(language)) == []
 
 
 @pytest.mark.parametrize("ending", ["stopped", "a crash"])
-def test_half_a_mokuro_left_as_the_read_ended_never_hides_the_volume(lib, fake, monkeypatch, ending):
-    """Why: the volume had a `.mokuro`, so it was offered no more, and no text came in from it."""
-    store, _d, src = lib()
-    volume, out = _page_folder(os.path.join(src, VOLUME)), os.path.join(src, VOLUME + ".mokuro")
-    root = store.add_source(src)
-    fake.set(ocr={"installed": True, "half": True})
-    with monkeypatch.context() as cut:
-        if ending == "a crash":
-            cut.setattr(manga_pages, "_stopped", lambda *_a: {"stopped": True})
-        assert _read(volume, stop=lambda: os.path.exists(out)) == {"stopped": True}
-    if ending == "a crash":
-        assert os.path.exists(out)
-        manga_pages.tidy(store, "ja")
-        assert os.path.exists(out), "it may still be being written"
-        _old(out, 8)
-        with manga_pages._state_lock:
-            data = manga_pages._load("ja")
-            data["volumes"][manga_pages._key(volume)]["at"] -= 20
-            manga_pages._save("ja", data)
-        manga_pages.tidy(store, "ja")
-    assert not os.path.exists(out)
-    _look(store, "ja", root, first=True)
-    assert _raw(store) == {VOLUME: 12}
-
-
-def test_a_mokuro_the_learner_put_there_is_never_taken_for_half_a_file(lib, fake):
+def test_a_read_that_ends_early_leaves_nothing_half_done_and_keeps_the_pages_read(lib, fake, monkeypatch, ending):
+    """Why: half a `.mokuro` beside the volume hid it for good; and a long read begun again starts from its first page."""
     store, _d, src = lib()
     volume = _page_folder(os.path.join(src, VOLUME))
-    manga_pages._write("ja", volume, status=manga_pages.RUNNING, path=volume)
-    out = _mokuro(manga_pages.output(volume), _pages(12), bom=True, age=-1)
-    before = open(out, "rb").read()
-    _old(out, 0)
-    with manga_pages._state_lock:
-        data = manga_pages._load("ja")
-        data["volumes"][manga_pages._key(volume)]["at"] -= 60
-        manga_pages._save("ja", data)
-    _old(out, 30)
+    fake.set(ocr={"installed": True, "half": True})
+    half = lambda: any("volume.mokuro" in fs for _p, _s, fs in os.walk(manga_pages._stages("ja")))      # noqa: E731
+    with monkeypatch.context() as cut:
+        if ending == "a crash":
+            cut.setattr(manga_pages, "_no_copies", lambda _l: None)
+        assert _read(volume, stop=half) == {"stopped": True}
+    (kept,) = os.listdir(manga_pages._stages("ja"))
+    kept = os.path.join(manga_pages._stages("ja"), kept)
+    os.makedirs(os.path.join(kept, "_ocr", "volume"), exist_ok=True)
     manga_pages.tidy(store, "ja")
-    assert open(out, "rb").read() == before
+    assert os.listdir(kept) == ["_ocr"] and os.listdir(src) == [VOLUME]
+    assert manga_pages._stage("ja", volume, lambda: False) == os.path.join(kept, "volume")
+    assert os.path.isdir(os.path.join(kept, "_ocr", "volume")), "the next read goes on from it"
+    manga_pages._stage("ja", _page_folder(os.path.join(src, "もう一冊")), lambda: False)
+    assert not os.path.exists(kept), "one volume's at a time"
+
+
+@pytest.mark.parametrize("old_card, got", [(True, {"done": True, "pages": 45, "pages_failed": 0}),
+                                           ("and more", {"failed": manga_pages.NO_PAGE})])
+def test_a_graphics_card_that_reads_no_page_is_left_out_and_no_empty_text_comes_in(
+        lib, fake, tmp_path, monkeypatch, old_card, got):
+    """Why: the PyTorch mokuro gets has nothing for an older NVIDIA card (a GTX 1060): every page failed, and Anki Miner
+    called it done with an empty text."""
+    _store, _d, src = lib()
+    monkeypatch.setattr(manga_pages, "_card", [True])
+    volume = _page_folder(os.path.join(src, VOLUME))
+    fake.set(ocr={"installed": True, "old_card": old_card,
+                  "volumes": {VOLUME: {"text": _text("ja", tmp_path), "pages": 45, "pages_failed": 0}}})
+    assert _read(volume) == got and len(fake.calls("ocr")) == 2
+    assert os.path.exists(manga_pages.output(volume)) is (old_card is True)
+    if old_card is True:
+        assert _read(_page_folder(os.path.join(src, "次の巻")))["done"] and len(fake.calls("ocr")) == 3, "known by now"
+
+
+def test_a_folder_that_takes_no_file_is_said_before_the_long_read(lib, fake, monkeypatch):
+    _store, _d, src = lib()
+    volume = _page_folder(os.path.join(src, VOLUME))
+    monkeypatch.setattr(manga_pages, "_takes_a_file", lambda _v: False)
+    fake.set(ocr={"installed": True})
+    assert _read(volume) == {"failed": manga_pages.CLOSED_FOLDER} and not fake.calls("ocr")
 
 
 def test_no_anki_miner_or_one_without_ocr_never_starts(lib, fake, monkeypatch):

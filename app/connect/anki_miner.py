@@ -892,13 +892,14 @@ def _verdict(returncode, stdout):
     return verdict
 
 
-def start(path, args, out, bind=True, below=False):
+def start(path, args, out, bind=True, below=False, env=None):
     """A long call left running while Connect goes on (Michi-AB Stage B: `sync`, `setup --speech-model` — hours, never
     a look's wait): `<path> --api <args…>` started with its stdout written to the file `out` (its folder must exist),
     stderr nowhere, no window, and bound to this process (`_bind`: it ends with Connect; Anki Miner keeps each audio
     file it finished, so the next start goes on from there) — `bind` False for Anki Miner's own setup, which finishes
     whenever Connect quits (review B-17). `below`: started below normal priority (`_popen`), as a child of the window
-    is (a manga volume's pages, hours of the processor with no graphics card). -> the Popen (`ended` reads its verdict). Raises
+    is (a manga volume's pages, hours of the processor with no graphics card). `env`: what is set for it beside this
+    process's own. -> the Popen (`ended` reads its verdict). Raises
     AnkiMinerError `absent` / `quarantined` / `crashed` as `api` does. It waits for a settings write as `api`'s calls
     do, and a write meets it with `busy` while it runs (`_Calls`, CONNECT-RACE)."""
     flags = CREATE_NO_WINDOW if sys.platform == "win32" else 0
@@ -909,7 +910,8 @@ def start(path, args, out, bind=True, below=False):
         try:
             with open(out, "wb") as f:
                 proc = _popen(_command(path) + ["--api", *args], stdin=subprocess.DEVNULL, stdout=f,
-                              stderr=subprocess.DEVNULL, creationflags=flags, below=below)
+                              stderr=subprocess.DEVNULL, creationflags=flags, below=below,
+                              **({"env": dict(os.environ, **env)} if env else {}))
         except FileNotFoundError:
             raise AnkiMinerError("absent", "Anki Miner isn't installed where Surasura looked.") from None
         except OSError as e:

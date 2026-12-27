@@ -679,6 +679,10 @@ def _ocr(argv, plan):
         def ended(error=None, message=None, file=None):
             return {"run_id": run_id, "ok": error is None, "error": error, "message": message, "file": file,
                     "failure_is_transient": False}
+        if not volume.isascii():        # uv's launcher of mokuro, on a Windows of another language
+            runs.append(ended("OCR_FAILED", "mokuro did not produce x.mokuro:\nInvalid path: " +
+                              volume.encode("ascii", "replace").decode()))
+            continue
         if spec.get("title_id"):
             for name in os.listdir(os.path.dirname(volume)):
                 beside = os.path.join(os.path.dirname(volume), name)
@@ -701,7 +705,9 @@ def _ocr(argv, plan):
             if _cancel_seen(folder, float(spec["hold"])):
                 runs.append(ended("CANCELLED", "The run was cancelled."))
                 continue
-        said = (spec.get("volumes") or {}).get(os.path.basename(volume), "OCR_FAILED")
+        said = next(iter((spec.get("volumes") or {}).values()), "OCR_FAILED")      # (one a plan: its copy's name is plain)
+        if spec.get("old_card") and (spec["old_card"] == "and more" or os.environ.get("CUDA_VISIBLE_DEVICES") != "-1"):
+            said = {"text": {"pages": []}, "pages": 0, "pages_failed": 12}
         if isinstance(said, str):
             runs.append(ended(said, spec.get("message", "mokuro failed")))
             continue

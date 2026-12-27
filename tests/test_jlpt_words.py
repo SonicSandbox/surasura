@@ -76,6 +76,30 @@ def test_an_everyday_word_is_not_read_into_grammar(words, text, word):
     assert word not in words(text)
 
 
+# --- Question and pointing words with a particle --------------------------------------------------------------------- #
+
+@pytest.mark.parametrize("text, word", [
+    ("いつかまた会おう。", "いつか"), ("いつか行きたい。", "いつか"), ("いつでも来てね。", "いつでも"), ("誰か助けて。", "誰か"), ("誰かが来た。", "誰か"),
+    ("だれかいますか。", "誰か"), ("何でも食べる。", "何でも"), ("なんでも聞いてくれ。", "何でも"), ("それほど高くない。", "それほど"),
+    ("それ程強くない。", "それほど"), ("他の誰かなのね。", "誰か"), ("これから出かける。", "これから"), ("今にも泣きそうだ。", "今にも"), ("少しも怖くない。", "少しも"),
+    ("何だか眠い。", "何だか"), ("なんだか変だ。", "何だか"), ("何も食べなかった。", "何も"), ("なにも言わないで。", "何も"),
+])
+def test_a_question_word_with_its_particle_is_one_word(words, text, word):
+    assert word in words(text)
+
+
+@pytest.mark.parametrize("text, word", [
+    ("誰か知ってる？", "誰か"), ("君が誰か分からない。", "誰か"), ("犯人は誰か。", "誰か"), ("いつか教えて。", "いつか"), ("誕生日はいつか。", "いつか"),
+    ("何だか分からない。", "何だか"), ("何が何だか。", "何だか"), ("何でもない。", "何でも"), ("何でもいいよ。", "何でも"), ("いくら何でもひどい。", "何でも"),
+    ("何が何でも勝つ。", "何でも"), ("何もない。", "何も"), ("何もかも失った。", "何も"), ("これから先が長い。", "これから"),
+    ("これから逃げる。", "これから"), ("ほんの少しも残らない。", "少しも"), ("少しもらった。", "少しも"), ("前だれかけの人。", "誰か"),
+    ("完成はいつかな？", "いつか"), ("誰かな？", "誰か"), ("君は誰かね？", "誰か"), ("何でもねえよ。", "何でも"), ("いつかそのうち分かる。", "いつか"),
+    ("何もかんも正しい奴はいない。", "何も"), ("それほどでもない。", "それほど"),
+])
+def test_where_the_question_itself_is_meant_it_stays_in_pieces(words, text, word):
+    assert word not in words(text)
+
+
 # --- Clause openers ------------------------------------------------------------------------------------------------- #
 
 @pytest.mark.parametrize("text, word", [
@@ -133,3 +157,15 @@ def test_a_card_made_before_knows_the_word_and_what_it_knew_then(known, card, pi
 def test_knowing_the_pieces_is_not_knowing_the_word(known):
     lemmas = known("だ", "から", "それ", "ところ")
     assert "から" in lemmas and not {"だから", "それから", "ところで"} & lemmas
+
+
+# --- The example sentences' count of other words -------------------------------------------------------------------- #
+
+@pytest.mark.parametrize("text, others", [("だから猫が好きだ。", 1), ("では猫が寝る。", 1), ("猫が一つ選ぶ。", 1), ("それから猫が寝る。", 2)])
+def test_a_line_is_no_longer_for_a_word_made_of_grammar_or_a_number(text, others):
+    # why: "fewer than two other words" picks a word's example; だ + から and 一 + つ counted as none, それ + から as one
+    from app import sentence_table
+    tokens = [t for _s, found in analyzer.JapaneseTokenizer().tokenize_sentences(text) for t in found]
+    line = sentence_table.LineWords(tokens, text, "ja")
+    assert line.of_word(("猫", "ネコ"))[0] == others
+    assert not {"だから", "一つ"} & sentence_table.grammar_words("ja")

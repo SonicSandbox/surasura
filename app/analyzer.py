@@ -2148,6 +2148,13 @@ def _join_cut_words(words, aux, particles):
 # Everyday words (`_everyday`): 久しぶり, とんでもない, 相変わらず, 少なくとも, こちらこそ, かしこまりました; いってらっしゃい but not after
 # に, へ, まで or before ます (海に行ってらっしゃい: go); いただきます only as the whole line (はい, では, じゃ may stand before it:
 # させていただきます is grammar).
+#
+# A question word or a pointing word with its particle (`_pronoun_word`): いつか, 誰か, いつでも, 何でも, それほど, これから, 今にも,
+# 何だか; 少しも and 何も only with a negative after them. In pieces where the question or the pointing is meant:
+#   'who / when / what it is' (誰か知ってる, 何だか分からない, 犯人は誰か): a word of knowing or asking next (`_asks`), or
+#   が, は before it with nothing behind, かな or かね？ (完成はいつかな, 誰かね？); 前だれ + か;
+#   何でも   in いくら何でも, 何が何でも, 何でもない, 何でもいい;   何も   in 何もない, 何もかも, 何もならない;
+#   これから   before 先, と and a verb of leaving or of telling from it (これから分かる);   ほんの少しも; 何が何だか.
 _OPENERS = {"だから": "ダカラ", "ですから": "デスカラ", "だが": "ダガ", "だけど": "ダケド", "だって": "ダッテ",
             "それから": "ソレカラ", "それでは": "ソレデハ", "それなのに": "ソレナノニ", "ところで": "トコロデ",
             "ところが": "トコロガ", "では": "デハ", "しかしながら": "シカシナガラ", "したがって": "シタガッテ",
@@ -2327,9 +2334,96 @@ def _everyday(words, i):
     return i + 2, "いただきます", "イタダキマス", "感動詞"
 
 
+_KNOWING = frozenset(("知る", "分かる", "判る", "解る", "教える", "聞く", "尋ねる", "言う", "確認", "確かめる", "調べる", "思い出す", "忘れる",
+                      "覚える", "問う", "問題", "なんて", "見当", "不明", "確か", "突き止める", "疑問", "説明", "想像", "決める", "存ずる",
+                      "ご存じ", "御存知", "存じる", "特定", "判断", "当てる", "考える", "見極める", "名乗る", "明かす", "興味", "関係", "気",
+                      "分かり", "重要", "聞こえる"))
+_ON_THE_WAY = frozenset(("は", "も", "を", "、", "って", "まで", "まだ", "よく", "全く", "全然", "もう", "さっぱり", "ちっとも", "当然", "ちゃんと", "今",
+                         "お", "ご", "御", "私", "俺", "僕", "さえ", "すら", "どう", "か"))
+_FROM_THIS = frozenset(("分かる", "判断", "取る", "作る", "言える", "推測", "判明"))
+_NOT = frozenset(("ない", "無い", "ず", "ぬ", "まい", "無し", "駄目", "無駄", "嫌", "御免"))
+
+
+def _asks(words, i):
+    """Is a word of knowing or asking next at words[i:] — (誰か)知ってる, (何だか)分からない: 'who it is'?"""
+    while i < len(words) and (words[i].surface in _ON_THE_WAY
+                              or (_is_mark(words[i]) and words[i].surface[-1:] not in "。！？!?")):
+        i += 1
+    return _lemma_at(words, i) in _KNOWING
+
+
+def _wonders(words, i):
+    """Is the か before words[i:] the end of a question said to oneself or put to another: かな, かね？"""
+    return i < len(words) and words[i].feature.pos1 == "助詞" and (
+        (words[i].surface in ("な", "なあ", "なぁ") and _said_at(words, i + 1) != "の") or (words[i].surface == "ね" and _said_at(words, i + 1) in ("？", "?")))
+
+
+def _denied(words, i):
+    """Does the sentence say no after words[i:]?"""
+    for w in words[i:]:
+        if _is_mark(w) and w.surface[-1:] in "。！？!?":
+            return False
+        if w.feature.lemma in _NOT:
+            return True
+    return False
+
+
+def _pronoun_word(words, i):
+    """A question word or a pointing word with its particle (§ above)."""
+    said, after, third = words[i].surface, _said_at(words, i + 1), _said_at(words, i + 2)
+    before = words[i - 1].surface if i else ""
+    two_before = words[i - 2].surface if i > 1 else ""
+    if said == "いつ" and after == "か":
+        if (_asks(words, i + 2) or _wonders(words, i + 2) or third in ("を", "と", "って", "も", "が", "だ", "です", "なの", "さ")
+                or (third, _said_at(words, i + 3)) == ("その", "うち")
+                or (before in ("が", "は", "って") and _ends(words, i + 2)) or before in ("何", "なん")):
+            return None
+        return i + 2, "いつか", "イツカ", "副詞"
+    if said == "いつ" and (after, third) == ("で", "も"):
+        return i + 3, "いつでも", "イツデモ", "副詞"
+    if said in ("誰", "だれ") and after == "か":
+        if (said == "だれ" and i and words[i - 1].feature.pos1 in ("名詞", "接頭辞")) or _asks(words, i + 2) or _wonders(words, i + 2):
+            return None
+        if third in ("も", "だ", "なんて", "って", "どう", "は") or (before in ("が", "は", "って") and (
+                _ends(words, i + 2) or third not in ("が", "に", "を", "と", "の", "さん", "から", "へ", "他")
+                or (third == "と" and _lemma_at(words, i + 3) == "言う"))):
+            return None
+        return i + 2, "誰か", "ダレカ", "代名詞"
+    if said in ("何", "なん") and (after, third) == ("で", "も"):
+        if (_lemma_at(words, i + 3) in ("無い", "ない", "良い", "有る", "御座る", "彼")
+                or _said_at(words, i + 3) in ("かん", "か", "かでも", "あり", "ねえ", "ねぇ") or before in ("いくら", "幾ら", "でも")
+                or (before == "が" and two_before in ("何", "なに")) or (before == "も" and two_before == "で")):
+            return None
+        return i + 3, "何でも", "ナンデモ", "副詞"
+    if said == "それ" and after in ("ほど", "程"):
+        return (i + 2, "それほど", "ソレホド", "副詞") if (third, _said_at(words, i + 3)) != ("で", "も") else None
+    if said == "これ" and after == "から":
+        lemma = _lemma_at(words, i + 2)
+        if third in ("先", "と") or before in ("まだまだ", "と") or lemma in _LEAVING or lemma in _FROM_THIS:
+            return None
+        return i + 2, "これから", "コレカラ", "副詞"
+    if said in ("少し", "すこし") and after == "も":
+        return (i + 2, "少しも", "スコシモ", "副詞") if before != "ほんの" and _denied(words, i + 2) else None
+    if said == "今" and (after, third) == ("に", "も"):
+        return i + 3, "今にも", "イマニモ", "副詞"
+    if said in ("何", "なん") and (after, third) == ("だ", "か"):
+        if (_asks(words, i + 3) or before in ("が", "か", "だか", "の", "って")
+                or (before in ("は", "これ", "それ") and _ends(words, i + 3))):
+            return None
+        return i + 3, "何だか", "ナンダカ", "副詞"
+    if said in ("何", "なに") and after == "も" and words[i].feature.lForm == "ナニ":
+        if (third in ("か", "かん", "の", "かも") or _lemma_at(words, i + 2) in ("無い", "出る", "成る") or before in ("も", "と", "や")
+                or not _denied(words, i + 2)):
+            return None
+        return i + 2, "何も", "ナニモ", "副詞"
+    return None
+
+
 _WHOLE = {**dict.fromkeys(_THING_HEADS, (_things,)),
-          **dict.fromkeys(("だ", "です", "それ", "ところ", "で", "しかし", "したがっ", "従っ"), (_opener,)),
-          "よっ": (_opener, _things), "また": (_or,), "又": (_or,), "いく": (_how_many,),
+          **dict.fromkeys(("だ", "です", "ところ", "で", "しかし", "したがっ", "従っ"), (_opener,)),
+          "それ": (_opener, _pronoun_word),
+          **dict.fromkeys(("いつ", "誰", "だれ", "何", "なん", "なに", "これ", "少し", "すこし", "今"), (_pronoun_word,)),
+          "いつ": (_things, _pronoun_word), "よっ": (_opener, _things), "また": (_or,), "又": (_or,), "いく": (_how_many,),
           "幾": (_how_many,), "一日": (_one_day,),
           **dict.fromkeys(("久し", "ひさし", "とんでも", "相", "あい", "少なく", "すくなく", "こちら", "此方", "かしこまり", "畏まり", "いっ",
                            "行っ", "いただき", "頂き", "戴き"), (_everyday,))}

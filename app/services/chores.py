@@ -60,6 +60,10 @@ MAINTAIN_LABEL = "Tidying your library"
 # Why each started by itself (the help cards' *Why?*, §5.1): the job's `cause`
 WHY_INDEX = "Files in your library changed since Surasura last read them"
 WHY_MAINTAIN = "Your library changed: Surasura keeps its own record of it tidy"
+REPAIR_LABEL = "Repairing your library"         # REPAIR-3, PROVISIONAL
+REPAIR_ENDED = {"busy": "something still has your library open", "update": "an update is waiting",
+                "newer": "your library was saved by a newer Surasura", "failed": "the repair didn't finish"}
+WHY_REPAIR = "You pressed Repair"
 LOG_NAME = "indexer-window.log"
 INDEX_YIELD = "indexer-window.yield"        # beside it while a Generate waits for the run (`_yield_index`)
 # YARDSTICK (option D, the lead's ruling 2026-12-18): the grammar step after a Japanese Generate — the one-time grammar
@@ -105,6 +109,52 @@ def index_needed(language, script):
             store.close()
     except Exception:
         return False
+
+
+def _end(proc):
+    """A detached helper ended through its own Popen (`Chores._watch`'s rule), if it still runs."""
+    try:
+        if proc.poll() is None:
+            proc.kill()
+    except OSError:
+        pass                                    # (it ended by itself meanwhile)
+
+
+def repair_library(language, registry, going=None):
+    """REPAIR-3: *Repair* pressed (its press's worker: it waits for the helper's end). The helper (`maintain --repair`)
+    listed as a job: closing the window leaves it running; *Stop and quit* ends it (killed at any step, the next press
+    goes on from the same files: `library_store._cut_short`) -> {"why": None — done —, "busy" (something still has the
+    library open), "update" (one waits: nothing starts), "newer" (its copy is a newer Surasura's) or "failed", "note":
+    what it did (`library_store.take_repair_note`), None once told}. `going()`: the window closes: None at once, the
+    helper left running and its note untold, for the next start to say."""
+    from app import library_store
+    from app.path_utils import get_data_path, get_user_files_path
+    from app.services import causes
+    proc = library_store.spawn_maintain(language, "--repair")
+    if proc is None:
+        return {"why": "update", "note": None}
+    job = registry.record("library-maintain", REPAIR_LABEL, cancel=lambda _job: _end(proc), on_quit="detach",
+                          cause=causes.Cause(WHY_REPAIR, time.time(), "arrivals"))
+    job.started_process(getattr(proc, "pid", None))
+    while True:
+        try:
+            code = proc.wait(0.5)
+            break
+        except subprocess.TimeoutExpired:
+            if going is not None and going():
+                return None
+    data_dir = get_data_path(language)
+    done = library_store.check_mode(language, data_dir)[1] != "damaged"       # (the library's word, never the code's: a
+    why = None if done else {library_store.EXIT_BUSY: "busy",                 # question waiting on a mended one is 4 too)
+                             library_store.EXIT_NEEDS_YOU: "newer"}.get(code, "failed")
+    job.finish(ok=done, message=REPAIR_ENDED.get(why))
+    if not done or (going is not None and going()):
+        return {"why": why, "note": None}
+    store = library_store.open_store(language, data_dir, get_user_files_path(language), role="window")
+    if store is None:
+        return {"why": None, "note": None}
+    with store:
+        return {"why": None, "note": library_store.take_repair_note(store)}
 
 
 def _remove(path):
@@ -196,6 +246,8 @@ class Chores:
         self._index_yield = None        # the file that asks the running indexer to end soon (`_yield_index`)
         self._index_cut = False         # a Generate asked it: its end asks the indexer again
         self._handed = {}               # the store copy's stat last handed to a helper, per language
+        self._doubted = {}              # REPAIR-3: the damage marker a helper was last asked to look at, per language
+        self._repaired = []             # ... `callback(language, note)`: a Repair no window has said yet
         self._from_folders = {}         # when a fresh language's build from its folders was last asked, per language
         self._state = State(None, None, 0)
         self._subscribers = []
@@ -229,6 +281,12 @@ class Chores:
         """`callback(State)` when Connect's line or Koe's port changed, on the worker's thread."""
         with self._lock:
             self._subscribers.append(callback)
+
+    def on_repaired(self, callback):
+        """`callback(language, note)`: what a Repair did that no window has said yet (the window closed during it), on
+        the worker's thread."""
+        with self._lock:
+            self._repaired.append(callback)
 
     def on_indexed(self, callback):
         """`callback(language)` after each indexer run, on its thread."""
@@ -710,7 +768,10 @@ class Chores:
             data_dir, user_files_dir = get_data_path(language), get_user_files_path(language)
             if build_only and os.path.exists(library_store.library_db_path(language, data_dir)):
                 return                              # a store file is there: no build, its upkeep waits for the boot
-            mode, _reason = library_store.check_mode(language, data_dir, busy_wait=0.0)
+            mode, reason = library_store.check_mode(language, data_dir, busy_wait=0.0)
+            if reason == "damaged" and not build_only:
+                self._look_again(library_store, language, data_dir)
+                return
             if mode == "json":
                 proc = library_store.spawn_build_if_waiting(language, data_dir, user_files_dir)
                 if proc is None and self._fresh(library_store, language, data_dir, user_files_dir):
@@ -727,6 +788,10 @@ class Chores:
             if store is None:
                 return
             with store:
+                note = library_store.take_repair_note(store) if self._repaired else None    # (somebody to say it)
+                if note is not None:                    # (said before anything else can fail: it is marked told)
+                    for callback in list(self._repaired):
+                        callback(language, note)
                 due, seen = library_store.maintain_due(store, self._handed.get(language, ""))
             if due:
                 proc = library_store.spawn_maintain(language)
@@ -737,6 +802,26 @@ class Chores:
                 self._watch(proc, language)
         except Exception as e:
             print(f"Library store helper check: {e}")
+
+    def _look_again(self, library_store, language, data_dir):
+        """REPAIR-3: a library marked damaged: the helper looks at the whole of it once for each marker, and lets the
+        marker go when nothing is wrong with it (`library_store._let_go`). A damaged one waits for *Repair*."""
+        try:
+            stamp = os.stat(library_store.damaged_marker(library_store.library_db_path(language, data_dir))).st_mtime_ns
+        except OSError:
+            return
+        if self._doubted.get(language) == stamp:
+            return
+        from app.services import gentle
+        if gentle.hold("library-maintain"):
+            self._maintain_again()
+            return
+        proc = library_store.spawn_maintain(language)
+        if proc is not None:
+            self._doubted[language] = stamp
+        elif library_store.take_owed(language):
+            self._maintain_again()
+        self._watch(proc, language)
 
     def _fresh(self, library_store, language, data_dir, user_files_dir):
         """(W3.2 P0, IK0-2) A language with no store and no manifest at all — a fresh install, or a language never

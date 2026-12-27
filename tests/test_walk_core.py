@@ -135,3 +135,62 @@ def test_the_shipped_frequency_list_is_split_at_once():
     text = cases._shipped("ja", "frequency_list_ja_global50k.csv").decode("utf-8-sig")
     columns = analyzer._two_columns(text)
     assert columns is not None and len(columns[0]) == len(columns[1]) > 40_000
+
+
+class _Walk:
+    """What `walk_core.FilesRead` reads of the walk: its words, numbered."""
+
+    def __init__(self, keys):
+        import numpy
+        self.np, self.keys, self._kids = numpy, list(keys), {key: k for k, key in enumerate(keys)}
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_the_progressive_pass_on_arrays_is_the_pass_file_by_file(language):
+    # why: a word is new in one file and known in every later one; the arrays work that file out for every word at
+    # once, and a word put in the wrong file is learned in the wrong episode. Real words, in made-up files that hold
+    # each case many times over: another reading of a lemma, a piece, a phrase's use, a rare compound's part, a set
+    # phrase that is a word of the list too, an empty file
+    import random
+    from app import plan_rules, walk_core
+    from app.path_utils import list_reader
+    text = cases._shipped("ja", "frequency_list_ja_global50k.csv").decode("utf-8-sig")
+    lemmas = [row["Word"] for _n, row in zip(range(70), list_reader(text.splitlines()))]
+    if language == "zh":
+        lemmas = sorted(set(cases._rp2("zh")[0][2]))[:70]
+    for seed in range(60):
+        rng = random.Random(seed)
+        keys = [(w, r) for w in lemmas for r in (("", "ヨミ") if rng.random() < .3 else ("",))]
+        phrases = [(w + "する", "") for w in lemmas[:6]] + rng.sample(keys, 2)
+        walk = _Walk(keys)
+        known = set(rng.sample(keys, 12))
+        known_lemmas = {key[0] for key in known if rng.random() < .8}
+        fixed = walk.np.array([key in known or key[0] in known_lemmas for key in keys])
+        listed = frozenset(key for key in keys + phrases if rng.random() < .6)
+        rank = {key: rng.randrange(9) for key in listed}
+        read = walk_core.FilesRead(walk, fixed, {}, set())
+        plain = []
+        for _file in range(rng.choice((0, 1, 25))):
+            words = rng.sample(range(len(keys)), rng.choice((0, 3, 12)))
+            uses = {k: rng.randint(1, 5) for k in words}
+            pieces = {keys[k]: rng.randint(1, uses[k]) for k in words if not fixed[k] and rng.random() < .15}
+            bound = {keys[k]: rng.randint(1, uses[k]) for k in words if rng.random() < .2}
+            credits = [(key, 1) for key in rng.sample(keys + phrases, 2) if rng.random() < .3]
+            said = [(key, rng.randint(1, 3)) for key in rng.sample(phrases, 2) if rng.random() < .4]
+            total, baseline, fresh = sum(uses.values()), 0, ([], [], [])
+            for k in words:
+                key, n = keys[k], uses[k]
+                if fixed[k]:
+                    baseline += n
+                    continue
+                baseline, n = baseline + pieces.get(key, 0), n - pieces.get(key, 0)
+                if n > 0:
+                    for column, value in zip(fresh, (key, n, bound.get(key, 0))):
+                        column.append(value)
+            plain.append((total, baseline, fresh, (), credits, said))
+            read.add((walk.np.array(words, "int64"), walk.np.array([uses[k] for k in words], "int64")), pieces, bound,
+                     credits, said)
+        for keep in (listed, frozenset(key for key in listed if rng.random() < .7)):    # (*Only i+1*'s next round)
+            want = list(plan_rules.progressive_pass(plain, set(known), set(known_lemmas), lambda key: key[0],
+                                                    keep.__contains__, rank.__getitem__))
+            assert read.rounds(known, known_lemmas, keep, rank) == want, seed

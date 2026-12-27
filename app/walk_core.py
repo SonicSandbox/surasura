@@ -935,7 +935,7 @@ class FilesRead:
         """`known`: a bool a word, known before any file (or never offered) · `plan_index` {key: its row in the plan},
         `plan_lemmas` those rows' lemmas."""
         np, keys = walk.np, walk.keys
-        self.np, self.walk, self.known, self.files = np, walk, known, []
+        self.np, self.walk, self.known, self.files, self._flat = np, walk, known, [], None
         # a word's row in the plan, -1: none, -2: none, but known once a row of its lemma is
         self.row = np.fromiter((plan_index.get(key, -2) if key[0] in plan_lemmas else -1
                                 for key in keys), np.int64, len(keys))
@@ -978,47 +978,82 @@ class FilesRead:
         self.files.append((total, baseline, kids, uses, free, credits, phrases))
         return (total, baseline, tokens, given, siblings), len(kids)
 
+    def _laid(self):
+        """Every file's words, rare compounds' credits and set phrases laid one after another, once for the rounds."""
+        if self._flat is None:
+            np, keys, n = self.np, self.walk.keys, len(self.files)
+            lemma_of = {}
+            lemmas = np.fromiter((lemma_of.setdefault(key[0], len(lemma_of)) for key in keys), np.int64, len(keys))
+            sizes = [len(f[2]) for f in self.files]
+            none = np.zeros(0, np.int64)
+            kids = np.concatenate([f[2] for f in self.files] or [none])
+            uses = np.concatenate([f[3] for f in self.files] or [none])
+            free = np.concatenate([np.ones(k, bool) if f[4] is None else f[4]
+                                   for k, f in zip(sizes, self.files)] or [none.astype(bool)])
+            more = []                   # what the credits and the phrases say: (file, key, is it a phrase's)
+            for at, (_t, _b, _k, _u, _f, credits, phrases) in enumerate(self.files):
+                more += [(at, key, False) for key, _n in credits]
+                more += [(at, key, True) for key, _n in phrases]
+            of_file = np.repeat(np.arange(n), sizes)
+            self._flat = (lemma_of, lemmas[kids], len(lemma_of), kids, uses, free, of_file, more,
+                          np.concatenate([[0], np.cumsum(sizes, dtype=np.int64)]).tolist())
+        return self._flat
+
     def rounds(self, known, lemmas, listed, rank):
         """`plan_rules.progressive_pass` over the files, its answer: `known` / `lemmas` the learner's own (not changed),
-        `listed` the keys on the list, `rank` {key: its rank}."""
-        np, keys, number = self.np, self.walk.keys, self.walk._kids
-        n_keys = len(keys)
-        learned, keep = np.zeros(n_keys, bool), np.zeros(n_keys, bool)
-        of_lemma = {key[0]: [] for key in listed}
-        for k, key in enumerate(keys):
-            found = of_lemma.get(key[0])
-            if found is not None:
-                found.append(k)
+        `listed` the keys on the list, `rank` {key: its rank}. A listed word is new in the first file that uses it (its
+        lemma: a word learned teaches its other readings), so each lemma's first file says it all: no file is walked
+        for what the files before it taught."""
+        np, keys, number, n = self.np, self.walk.keys, self.walk._kids, len(self.files)
+        lemma_of, lemma, n_lemmas, kids, uses, free, of_file, more, ends = self._laid()
+        keep = np.zeros(len(keys), bool)
         keep[[number[key] for key in listed if key in number]] = True
-        known, lemmas = set(known), set(lemmas)
+        can = np.flatnonzero(keep[kids] & free)
+        first = np.full(n_lemmas, n, np.int64)
+        first[lemma[can[::-1]]] = of_file[can[::-1]]        # (backwards: the first file is the one left)
+        # a rare compound's part is new while its lemma is; a set phrase while it is itself (and teaches its word's)
+        first_of, first_phrase = {}, {}
+        for at, key, phrase in more:
+            if key in listed and key not in known and (phrase or key[0] not in lemmas):
+                if key[0] not in first_of:
+                    first_of[key[0]] = at
+                if phrase and key not in first_phrase:
+                    first_phrase[key] = at
+        for word, at in first_of.items():
+            i = lemma_of.get(word)
+            if i is not None:
+                first[i] = first_of[word] = min(int(first[i]), at)
+        rowed = {(key, at) for at, key, phrase in more if not phrase} if first_phrase else ()
+        for key, at in first_phrase.items():        # (a phrase that is a word of its own too: known with that word)
+            begun = first_of[key[0]]
+            if begun < at and ((key, begun) in rowed or (
+                    key in number and (of_file[can[kids[can] == number[key]]] == begun).any())):
+                first_phrase[key] = begun
+        taught = first[lemma]
+        learned = np.bincount(of_file, weights=np.where(taught < of_file, uses, 0), minlength=n).tolist()
+        new = can[taught[can] == of_file[can]]
+        new_at = np.searchsorted(new, ends).tolist()
+        new_keys, new_uses = list(map(keys.__getitem__, kids[new].tolist())), uses[new].tolist()
         out = []
-        for total, baseline, kids, uses, free, credits, phrases in self.files:
-            now = learned[kids]
-            current = baseline + int(uses[now].sum())
-            new = keep[kids] & ~now
-            if free is not None:
-                new &= free
-            unknown = dict(zip(map(keys.__getitem__, kids[new].tolist()), uses[new].tolist()))
-            credited = {}
+        for at, (total, baseline, _kids, _uses, _free, credits, phrases) in enumerate(self.files):
+            x, y = new_at[at], new_at[at + 1]
+            unknown, credited = dict(zip(new_keys[x:y], new_uses[x:y])), {}
             for key, count in credits:
-                if key in listed and not (key in known or key[0] in lemmas):
+                if first_of.get(key[0]) == at and key in listed and key not in known and key[0] not in lemmas:
                     credited[key] = credited.get(key, 0) + count
                     unknown[key] = unknown.get(key, 0) + count
             for key, count in phrases:
-                if key in listed and key not in known:
+                if first_phrase.get(key) == at:
                     credited[key] = credited.get(key, 0) + count
                     unknown[key] = unknown.get(key, 0) + count
             rows = []
-            for key in sorted(unknown, key=rank.__getitem__, reverse=True):     # (equal ranks keep the order met)
-                start = (current / total * 100) if total > 0 else 0
-                count = unknown[key]
-                current += count - credited.get(key, 0)
-                end = (current / total * 100) if total > 0 else 0
-                rows.append((key, count, current, round(start, 2), round(end, 2)))
-            for row in rows:
-                key = row[0]
-                known.add(key)
-                lemmas.add(key[0])
-                learned[of_lemma[key[0]]] = True
+            if unknown:
+                current = baseline + int(learned[at])
+                for key in sorted(unknown, key=rank.__getitem__, reverse=True):     # (equal ranks keep the order met)
+                    start = (current / total * 100) if total > 0 else 0
+                    count = unknown[key]
+                    current += count - credited.get(key, 0)
+                    end = (current / total * 100) if total > 0 else 0
+                    rows.append((key, count, current, round(start, 2), round(end, 2)))
             out.append((rows, round((baseline / total * 100) if total > 0 else 0, 2), total))
         return out

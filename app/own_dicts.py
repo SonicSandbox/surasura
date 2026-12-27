@@ -155,16 +155,16 @@ def reimported(waiting, language, profile=None):
     return True if all(i in now and now[i]["index"] is not None for i in waiting) else None
 
 
-def after_update(index):
-    """The names of the learner's own dictionaries, in every library's language, that an Anki Miner reading `index`
-    won't read until they are re-imported. For its active profile and the one Connect mines with."""
+def after_update(index, own=True):
+    """The names of the learner's own dictionaries (`own` False: its catalogue's), in every library's language, that an
+    Anki Miner reading `index` won't read until they are re-imported. For its active profile and the one Connect mines with."""
     from app.connect import setup
     profile = (setup.read_record().get("anki_miner") or {}).get("profile")
     names = {}
     for language in CATALOGUE:
         for of in dict.fromkeys((profile, None)):
             for dict_id, d in enabled(language, of).items():
-                if d["own"] and d["index"] is not None and d["index"] < index:
+                if d["own"] == own and d["index"] is not None and d["index"] < index:
                     names[dict_id] = d["name"]
     return list(names.values())
 

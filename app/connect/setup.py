@@ -70,8 +70,7 @@ PROFILE_DO = "Surasura makes it for you, a copy of your Anki Miner settings, not
 # only its own; the learner's need its window's *Reimport All* once — the one thing only that window does
 REIMPORT_SAY = "Your own dictionaries need one re-import after Anki Miner's update{named}."
 REIMPORT_DO = "Open Anki Miner and press Reimport All (a few minutes), then close it: your cards go on by themselves"
-REIMPORT_NEED = ("Your own dictionaries need one re-import in Anki Miner: press Reimport All there, then close it. Your "
-                 "cards go on by themselves.")
+REIMPORT_NEED = "Your own dictionaries need one re-import: press Reimport All in Anki Miner, then close it."
 STALE_WORDS = "to be built again after its update"
 UPDATE_DO = ("Update Anki Miner from Surasura (Settings → Tools): its installer brings what's missing, and "
              "Surasura finishes the rest for you")

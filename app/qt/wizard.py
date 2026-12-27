@@ -5165,7 +5165,7 @@ class _AskFromWorker(QObject):
             self.answer_now(False)
             return
         self.card = confirm.ask(self.wiz, S.INSTALL_ASK_TITLE, S.install_body(self.reimport), S.INSTALL_ASK_YES,
-                                S.INSTALL_ASK_YES_TIP, no=S.INSTALL_ASK_NO, no_tip=S.INSTALL_ASK_NO_TIP,
+                                S.install_yes_tip(self.reimport), no=S.INSTALL_ASK_NO, no_tip=S.INSTALL_ASK_NO_TIP,
                                 on_answer=self.answer_now)
         # a card dropped with its window (✕, a hide) answers nothing: its end is the No (AD-4) — after a yes, nothing
         self.card.destroyed.connect(lambda *_a: self.answer_now(False))

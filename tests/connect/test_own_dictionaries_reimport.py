@@ -8,7 +8,7 @@ import sqlite3
 import pytest
 
 from app import own_dicts
-from app.connect import am_release, anki_miner, runner, setup
+from app.connect import actions, am_release, anki_miner, kick, runner, setup
 from app.connect.ledger import Ledger
 from app.services import anki_miner_setup as M
 from app.services import needs as service
@@ -177,13 +177,14 @@ def test_the_wait_ends_by_itself_once_they_are_reimported(home, tmp_path):
     waiting = {i: {"name": JA[i], "index": 6} for i in ("kotowaza", "daijirin")}
     need = runner.Needs(runner.REIMPORT_NEED, setup.REIMPORT_NEED, whole=True)
     need.waiting = (waiting, "p-main")
-    tries, looks = [], []
+    tries, looks, gone = [], [], []
 
     class Steps(FakeSteps):
         def mine(self, lang, job, picked, words, attempt):
             tries.append(job["item_id"])
             if own_dicts.reimported(waiting, "ja", "p-main") is not True:
                 raise need
+            gone.append(ledger.needs("ja", listed=False) == [])
             return super().mine(lang, job, picked, words, attempt)
 
     with Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
@@ -195,7 +196,56 @@ def test_the_wait_ends_by_itself_once_they_are_reimported(home, tmp_path):
         steps = Steps(str(tmp_path), {"line": {"ja": [1, 2]}, "queue": {"ja": [1, 2]}, "words": WORDS})
         runner.run({}, ["ja"], steps=steps, ledger=ledger, sleep=sleep, looks=6)
         assert looks[:4] == [(1, [runner.REIMPORT_NEED])] * 4, "asked once, then only looked at, one of two done too"
-        assert len(tries) > 1 and ledger.needs("ja", listed=False) == []
+        assert gone and all(gone), "the line goes as they are done, not only once a card is made"
+        assert [j["state"] for j in ledger.jobs("ja")] == ["done", "done"], "both episodes, the first one tried too"
+
+
+# --- *Finish its setup*: the episodes that waited go on -------------------------------------------------------------- #
+SETUP_SAY = "Anki Miner's setup isn't finished — dictionary: to be built again after its update"
+
+
+def _waits_on_setup(ledger):
+    ledger.need("ja", actions.SETUP_NEED, SETUP_SAY)
+    for item, resume, reason in ((1, None, SETUP_SAY), (2, "mining", SETUP_SAY), (3, None, "Anki isn't open.")):
+        ledger.set_state(ledger.queue("ja", item, "line", None), "waiting", reason=reason, resume=resume)
+
+
+def _states(ledger):
+    return {j["item_id"]: (j["state"], j["resume"], j["reason"]) for j in ledger.jobs("ja")}
+
+
+@pytest.mark.parametrize("done", [True, False])
+def test_a_finished_setup_lets_every_episode_that_waited_on_it_go_on(tmp_path, done):
+    """Only those; one part-way keeps its step (never its cards made again); the line stays while something is left."""
+    path = str(tmp_path / "ledger.sqlite")
+    with Ledger(path) as ledger:
+        _waits_on_setup(ledger)
+    assert actions.setup_finished("ja", done=done, path=path) == 2
+    with Ledger(path) as ledger:
+        assert _states(ledger) == {1: ("queued", None, None), 2: ("waiting", "mining", None),
+                                   3: ("waiting", None, "Anki isn't open.")}
+        assert [n["kind"] for n in ledger.needs("ja")] == ([] if done else [actions.SETUP_NEED])
+        parked = {j["id"]: None for j in ledger.jobs("ja")}
+
+        class Kicked(FakeSteps):
+            def kicked(self):
+                return True
+        runner._woken(Kicked(str(tmp_path), {}), ledger, parked)
+        assert [ledger.job_by_id(j)["item_id"] for j in parked] == [3], "a running Connect tries them at this kick"
+    assert actions.setup_finished("zh", path=path) == 0 and actions.setup_finished("ja", path=path + "none") == 0
+
+
+@pytest.mark.parametrize("result, waited, kicked, done", [
+    ("set-up", 2, 1, True), ("ready", 2, 1, True), ("rest", 2, 1, False), ("set-up", 0, 0, True),
+    ("failed", 2, 0, None), ("busy", 2, 0, None), ("ask", 2, 0, None)])
+def test_connect_is_woken_only_by_a_setup_that_ended_with_episodes_waiting(monkeypatch, result, waited, kicked, done):
+    kicks, asked = [], []
+    monkeypatch.setattr(kick, "kick", kicks.append)
+    monkeypatch.setattr(actions, "setup_finished", lambda language, done: asked.append((language, done)) or waited)
+    monkeypatch.setattr(M, "finish_setup", lambda *a, **k: (result, None))
+    monkeypatch.setattr(M, "_FAILED", set())
+    assert M.finish_setup_as_job(None, {"a": 1}, "ja") == (result, None)
+    assert len(kicks) == kicked and asked == ([] if done is None else [("ja", done)])
 
 
 # --- where it is said ------------------------------------------------------------------------------------------------ #
@@ -210,9 +260,10 @@ def test_needs_you_opens_anki_miner_for_it():
 def test_the_update_names_what_it_leaves_to_reimport_before_it(monkeypatch, home, approved, names):
     monkeypatch.setattr(am_release, "APPROVED", approved)
     assert am_release.reimports() == names
+    assert len(am_release.reimports(own=False)) == (2 if names else 0), "its own two: Finish its setup's"
     from app.qt import wizard_strings as W
     body = W.install_body(am_release.reimports())
-    assert (body == W.INSTALL_ASK_BODY) is not bool(names) and ("故事ことわざの辞典 and 2 more" in body) is bool(names)
+    assert (body == W.INSTALL_ASK_BODY) is not bool(names) and ("(3)" in body) is bool(names)
     for slot, name in {**JA, **ZH}.items():
         home.dictionary(slot, name, index=7)
     assert am_release.reimports() == [], "done once: never asked again"

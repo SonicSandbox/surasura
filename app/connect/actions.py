@@ -25,6 +25,8 @@
   *Download it* (Anki Miner's own setup downloads it at Connect's next look; then every book paired with its audiobook
   is lined up by itself, and an audiobook's own subtitles are spot-checked) or *Not now* (their cards without sentence
   audio). The answer kept for good (`lineup.set_answer`), the question fixed, every episode it held queued again.
+- `setup_finished(language, done)` (AM-DICT): Anki Miner's setup run by Surasura (*Finish its setup*, wherever it was
+  pressed) — every episode that waited on it queued again, its line fixed once nothing is left (`done`).
 - `book_audiobook(language, need_id)` (Kura-AB2, PROVISIONAL): *Mine without audio* on a book's *Do you have 「…」's
   audiobook?* — kept for that book for good (the ledger's meta), the question fixed, every part it held queued
   again.
@@ -48,6 +50,7 @@ from app.connect import ledger as book
 
 LINE_UP_FIRST = ("「{title}」 is lined up with its audiobook first: its row shows how far. Then its cards get the "
                  "narrator's voice from Add sound.")                    # (AUDIO-FILL, PROVISIONAL words)
+SETUP_NEED = "anki-miner-setup"         # Connect's line for it (`runner._miner_wait_or_needs`: `anki-miner-<kind>`)
 LINED_UP = "「{title}」 is lined up with its audiobook: Add sound gives its cards the narrator's voice."
 
 
@@ -268,6 +271,26 @@ def speech_model(language, need_id, yes, path=None):
         ledger.conn.execute("UPDATE needs SET fixed_at = ? WHERE language = ? AND kind = 'speech-model' AND "
                             "fixed_at IS NULL", (book._now(), language))
     return True
+
+
+def setup_finished(language, done=True, path=None):
+    """AM-DICT: Anki Miner's setup ran (`anki_miner_setup.finish_setup_as_job`): the episodes waiting on it are queued
+    again (one part-way goes on from its step), so a running Connect tries them at its next kick, never only at its
+    next start. `done`: nothing is left, so its line goes too; else the line stays until Connect has asked Anki Miner
+    again. -> how many go on (0: nothing waited, no kick needed — the first run's setup never starts Connect early)."""
+    path = path or book.path()
+    if not os.path.exists(path):
+        return 0
+    with book.Ledger(path) as ledger, ledger.transaction():
+        says = {r[0] for r in ledger.conn.execute("SELECT say FROM needs WHERE language = ? AND kind = ? AND fixed_at "
+                                                  "IS NULL", (language, SETUP_NEED))}
+        waiting = [j for j in ledger.jobs(language, states=("waiting",)) if says and j.get("reason") in says]
+        for job in waiting:
+            step = job.get("resume")        # part-way (a batch reached Anki Miner): it goes on from there, never anew
+            ledger.set_state(job["id"], "waiting" if step else "queued", resume=step, reason=None)
+        if done:
+            ledger.fix(language, kinds=(SETUP_NEED,))
+    return len(waiting)
 
 
 def book_audiobook(language, need_id, path=None, answer=None):

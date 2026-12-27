@@ -27,6 +27,8 @@ TIER_NAMES = ("T0", "T1", "T2", "x")
 
 # The declared T1 starts (file, function, kind, call, target|tier) -> (count, why it is what the learner looks at).
 TIER1 = {
+    ("app/qt/needs.py", "NeedsYou._do_finish_miner_setup", "thread", "window_idle.thread", "run|T1"):
+        (1, "Finish its setup, pressed on the card: its arc turns until it ends (the setup page's own press)"),
     ('app/qt/stats_page.py', 'StatsPage._read_needed', 'pool', 'run_in_worker', 'work|T1'):
         (1, "the Stats tab in view: its words you needed and its JLPT levels"),
     ("app/qt/word_peek.py", "PeekHost._write", "queue", "Worker", "|T1"):

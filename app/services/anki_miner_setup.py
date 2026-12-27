@@ -45,6 +45,7 @@ Every byte from the network goes through ONE function, `_fetch`. Standard librar
 import fnmatch
 import hashlib
 import json
+import logging
 import os
 import shutil
 import sys
@@ -989,7 +990,9 @@ def finish_setup_as_job(registry, settings, language, on_progress=None, chosen=N
     no Cancel (it can't be stopped part-way). The quit never waits for it: Anki Miner finishes by itself
     (`run_setup`, review A2-4). No registry: alone."""
     if registry is None:
-        return finish_setup(settings, language, on_progress, chosen, save)
+        answer = finish_setup(settings, language, on_progress, chosen, save)
+        _go_on(settings, language, answer[0])
+        return answer
     job = registry.record(SETUP_JOB_KIND, SETUP_JOB_LABEL, on_quit="detach")
 
     def progress(stage, stages, item):
@@ -1003,4 +1006,19 @@ def finish_setup_as_job(registry, settings, language, on_progress=None, chosen=N
             _FAILED.add(language)
     finally:
         job.finish(ok=answer[0] in (SET_UP, "ready"), message=answer[1] if answer[0] == SETUP_FAILED else None)
+    _go_on(settings, language, answer[0])
     return answer
+
+
+def _go_on(settings, language, result):
+    """AM-DICT: the episodes that waited on this setup go on now, whichever *Finish its setup* was pressed
+    (`actions.setup_finished`), Connect kicked only when some did. Never raises: the setup's own answer stands."""
+    if result not in (SET_UP, "ready", SET_UP_REST):
+        return
+    try:
+        from app.connect import actions, kick
+        if actions.setup_finished(language, done=result != SET_UP_REST):
+            kick.kick(settings or {})
+    except Exception:
+        logging.getLogger(__name__).warning("The episodes waiting on Anki Miner's setup go on at Connect's next start",
+                                            exc_info=True)

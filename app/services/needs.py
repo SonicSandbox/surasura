@@ -205,7 +205,9 @@ CONNECT_ACTIONS = {"not-timed": ("check_again", "play_timing", "change_video", "
                    # (Michi-U's route: the approved release, asked first; `runner.SWAP_UPDATE_NEED`)
                    "swap-update": ("update_miner",),
                    # AM-DICT: the learner's own dictionaries after Anki Miner's update: its window, once
-                   "anki-miner-reimport": ("open_miner",)}
+                   "anki-miner-reimport": ("open_miner",),
+                   # ... and what Surasura sets up itself (its recommended ones after that update): run from here
+                   "anki-miner-setup": ("finish_miner_setup",)}
 SEEN_VERSION = 1
 _NO_VIDEO_REASON = "No video: its video isn't on this computer (or isn't downloaded yet)."   # runner.NO_VIDEO's words
 

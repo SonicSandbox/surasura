@@ -267,13 +267,13 @@ def installed():
     return max(seen, key=_key) if seen else None
 
 
-def reimports(version=None):
+def reimports(version=None, own=True):
     """AM-DICT: the names of the learner's own dictionaries that need one re-import after an update to `version` (the
-    approved one), [] when none does. Reads a few small files (a worker's). Never raises."""
+    approved one), [] when none does; `own` False: those its own setup builds again (*Finish its setup*). Reads a few small files (a worker's). Never raises."""
     try:
         from app import own_dicts
         index = next((i for since, i in DICTIONARY_INDEX if _key(version or APPROVED) >= _key(since)), None)
-        return own_dicts.after_update(index) if index else []
+        return own_dicts.after_update(index, own) if index else []
     except Exception:
         log.warning("Anki Miner's dictionaries couldn't be looked at", exc_info=True)
         return []

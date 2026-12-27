@@ -1165,7 +1165,8 @@ STAR_LINK = "⭐ Anki Miner on GitHub"
 STAR_LINK_TIP = "Open Anki Miner's page on GitHub in your browser."
 MINER_UPDATE = "Anki Miner {version} is out"
 # AM-DICT (PROVISIONAL words): the learner's own dictionaries need one re-import after that update
-MINER_UPDATE_REIMPORT = "Anki Miner {version} is out · your own dictionaries need one re-import after it"
+MINER_UPDATE_REIMPORT = "Anki Miner {version} is out · then one re-import"
+MINER_UPDATE_REIMPORT_TIP = "\n• Then re-import your own dictionaries ({n}) in Anki Miner: a few minutes, new cards wait"
 MINER_UPDATE_TIP = "Opens Anki Miner's releases page in your browser"
 # *New cards a day* (G1.2-5; NEW_CARDS_FROM_ANKI, CHANGE_IN_ANKI and its tip are above)
 NEW_CARDS_READING = "Reading Anki…"

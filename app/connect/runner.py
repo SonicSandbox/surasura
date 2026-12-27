@@ -912,9 +912,12 @@ def _woken(steps, ledger, parked):
     if not woke:
         return False
     # an answer that queued a parked job again (Stage B: the speech model's question, a restarted line-up) lets it go
-    # again this run — never a job still waiting as it was parked
-    for job_id in [j for j in parked if (ledger.job_by_id(j) or {}).get("state") == "queued"]:
-        del parked[job_id]
+    # again this run — never a job still waiting as it was parked (one part-way keeps waiting, its reason cleared:
+    # `actions.setup_finished`)
+    for job_id in list(parked):
+        job = ledger.job_by_id(job_id) or {}
+        if job.get("state") == "queued" or (job.get("state") == "waiting" and not job.get("reason")):
+            del parked[job_id]
     for job_id in [j for j in parked if (ledger.job_by_id(j) or {}).get("reason") == NOT_PRESTUDIED]:
         del parked[job_id]                  # PRESTUDIED-MINE: any kick (a mark, the switch) — the next look asks again
     if not _paused_now(steps):              # Mado-PZ: resumed (the resume's kick) — a job a pause cut goes on this run

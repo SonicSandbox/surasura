@@ -98,7 +98,7 @@ class Ear:
     """PRESS-WAIT: what a wait of Connect's asks and sleeps on, as a `threading.Event` (`cancel`): `is_set` once the
     wake mark moved past `seen` and `free()` says Connect may go on; `wait` ends at the kick itself (`_ring`: a named
     Windows event), so it looks no oftener than its caller asks. No event (not Windows, another sign-in): the mark is
-    read when each wait ends."""
+    read when each wait ends. A `free` that fails is no wake: the wait goes on, and its sync is sent."""
 
     def __init__(self, seen, free):
         self.seen, self.free = seen, free
@@ -112,7 +112,12 @@ class Ear:
                 self._event = None
 
     def is_set(self):
-        return wake_stamp() != self.seen and self.free()
+        if wake_stamp() == self.seen:
+            return False
+        try:
+            return bool(self.free())
+        except Exception:
+            return False
 
     def wait(self, seconds):
         import time

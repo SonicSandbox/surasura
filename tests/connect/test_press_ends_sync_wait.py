@@ -152,6 +152,16 @@ def test_a_kick_with_an_update_staged_ends_nothing_and_the_sync_goes(tmp_path, l
     assert clock.at - waits.began == 60 and anki.syncs == 1
 
 
+def test_a_look_at_what_stops_connect_that_fails_never_costs_the_sync(tmp_path, ledger, anki, clock, waits):  # noqa: F811
+    steps = Settling(str(tmp_path), {"line": {"ja": [1]}, "queue": {"ja": [1]}})
+
+    def fails():
+        raise OSError("the update's folder can't be looked at")
+    waits.at.update({3: lambda: setattr(steps, "update_staged", fails), 6: kick.wake})
+    _run(tmp_path, ledger, 1, steps=steps)
+    assert clock.at - waits.began == 60 and anki.syncs == 1
+
+
 def _paused(steps, on):
     (steps.circles.add if on else steps.circles.discard)("miner")
 

@@ -139,6 +139,7 @@ def _run(fetch, settings, transcript, stays=(), yields=lambda: False):
         line_sounds.keep(language, video, sound, lines)
     except core.Unfetched as u:
         fetch.why, fetch.say = u.kind, u.say
+        print(f"YouTube: {video}'s sound: {u.kind}: {u.say}")      # (the page says it in plain words; the log keeps YouTube's)
     except ytdlp_manager.Stopped:
         fetch.why = STOPPED
     except Exception as e:

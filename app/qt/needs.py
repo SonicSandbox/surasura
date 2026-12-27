@@ -68,6 +68,7 @@ from app.services import phase
 from app.services.jobs import DONE
 from app.services import settings_io
 from app.services import view_rows
+from app.services import window_idle
 
 # --- the stone (ref-extract row 115: viewBox 24) ------------------------------------------------------------------- #
 _OUTLINE = ((2.4, 10), (6.2, 3.4), (13, 1.4), (20.6, 5.2), (23, 13.2), (19.4, 20.6), (11, 23), (4, 19.6))
@@ -235,6 +236,45 @@ def _small(parent, text, tip, glyph=False):
     return b
 
 
+def profile_words(label, tip, name):
+    """ANKI-PROFILE: the button's words with the profile's name in them (a long one cut; an “&” is shown, never a
+    mnemonic) -> (label, tip)."""
+    return label.format(name=profile_short(name).replace("&", "&&")), tip.format(name=name)
+
+
+def profile_short(name):
+    return name if len(name) <= PROFILE_NAME else name[:PROFILE_NAME - 1].rstrip() + "…"
+
+
+def profile_said(got):
+    """`setup.use_profile`'s answer in words (*Needs you*'s press, Settings › Ahead's) -> (the line, [what this profile
+    still needs before its cards are made])."""
+    got = got or {}
+    if not got.get("ok"):
+        return got.get("say") or strings.PROFILE_NOT_USED, []
+    name, decks, more = got["profile"], got.get("missing_decks") or [], []
+    if decks:
+        first = f"“{decks[0]}”"
+        more.append(strings.PROFILE_NO_DECKS.format(decks=first if len(decks) == 1 else
+                                                    strings.PROFILE_DECKS_MORE.format(first=first, n=len(decks) - 1)))
+    if got.get("miner"):
+        more.append((got["miner"].get("say") or "").rstrip("."))
+    return strings.PROFILE_USED.format(name=name), more
+
+
+def say_profile(win, got, say):
+    """The answer said once, the same from both places (*Needs you*, Settings › Ahead): what the new profile still
+    needs on a toast that stays, with *Anki known words* while a deck is missing; else `say`'s line in the bar."""
+    said, more = profile_said(got)
+    toasts = getattr(win, "toasts", None)
+    if not more or toasts is None:
+        return say(" · ".join([said] + more))
+    from app.qt import anki_window
+    toasts.show(" · ".join([said] + more), long=True, tip="\n".join([said] + more),
+                buttons=[(strings.ANKI_DOOR, strings.ANKI_DOOR_TIP, lambda: anki_window.open_anki(win))]
+                if got.get("missing_decks") else ())
+
+
 def _label(text, name, parent, wrap=True):
     lab = _Words(text, parent)
     lab.setObjectName(name)
@@ -247,6 +287,7 @@ def _label(text, name, parent, wrap=True):
 # round 8 row 45: the buttons whose press turns an arc (`app/qt/press.py`, `NeedsYou._press`) — a card's answers that
 # take it away, one press per card (A-5: the other answer pressed meanwhile asks nothing), then its presses that leave
 # it (a line's own answer, asking hato again, a folder, a program, the logs)
+PROFILE_NAME = 24           # letters of an Anki profile's name a button shows (ANKI-PROFILE)
 ANSWERS = ("mark_known", "leave_known", "keep_all", "leave_them", "mine_anyway", "check_again", "skip_words", "dismiss",
            "make_cards", "first_cards", "first_cards_on", "not_now", "not_now_on", "find_folder", "stop_reading",
            "keep_waiting", "start_fresh", "same_book", "not_book", "no_book", "add_shows", "leave_shows", "get_speech_model",
@@ -273,6 +314,7 @@ PRESSED = ANSWERS + ("voice_setup", "keep_words", "ask_hato", "choose_folder", "
                      "pick_audiobook",
                      "open_anki", "find_book", "choose_video", "choose_file",      # a7: a picker's start looked for
                      "read_pages",                                                 # 06: a volume read by Anki Miner
+                     "use_profile",                                                # ANKI-PROFILE: Anki, Anki Miner asked
                      "make_from_audio", "find_with_hato", "find_with_hato_zh",     # Michi-NS: each a long ask
                      "add_audio",                                                  # Kura-AB3 A2: a line-up asked
                      "add_sound",                                                  # AUDIO-FILL: Anki written
@@ -455,11 +497,15 @@ class NeedsCards(QWidget):
 
     def _button(self, parent, name, entry, line=None, label=None):
         text, tip = strings.NEEDS_ACTIONS[name]
+        if name == "use_profile":               # ANKI-PROFILE: the profile open in Anki, named
+            text, tip = profile_words(text, tip, entry.data["use_profile"])
         icon = strings.NEEDS_ICONS.get(name) if label is None else None
         b = _small(parent, icon[0] if icon else label or text, icon[1] if icon else tip, glyph=bool(icon))
         if icon:                                # NEEDS-PLAY (Sonic, 12-08): ⟳ · ▶ · ✕, its words its name
             b.setAccessibleName(text)
         b.setProperty("action", name)
+        if name == "use_profile":
+            b.setAccessibleName(strings.NEEDS_ACTIONS[name][0].format(name=entry.data["use_profile"]))
         if line is not None:
             b.setProperty("line", line.key)     # round 8 row 45: a line's own answer (its arc on that line's button)
         b.clicked.connect(lambda _c=False, n=name, e=entry, ln=line: self.action.emit(n, e, ln))
@@ -1137,6 +1183,7 @@ class NeedsYou(QObject):
                               "save_logs": _connect_callable("status", "save_logs"),
                               "kick": _connect_callable("kick", "kick"),
                               "open_anki": _connect_callable("open_anki", "for_you"),     # A3W-6
+                              "use_profile": _connect_callable("setup", "use_profile"),   # ANKI-PROFILE
                               "speech_model": _connect_callable("actions", "speech_model"),   # Michi-AB Stage B
                               "book_audiobook": _connect_callable("actions", "book_audiobook"),     # Kura-AB2
                               "skip_words": _connect_callable("actions", "skip_refused"),     # Michi-RM3
@@ -1598,7 +1645,8 @@ class NeedsYou(QObject):
             return name in self.hooks
         if name in self.WRITES:
             return getattr(self.win, "moves", None) is not None
-        if name in ("mine_anyway", "check_again", "ask_hato", "dismiss", "save_logs", "open_anki", "skip_words"):
+        if name in ("mine_anyway", "check_again", "ask_hato", "dismiss", "save_logs", "open_anki", "use_profile",
+                    "skip_words"):
             return self.connect_calls.get(name) is not None
         if name in ("get_speech_model", "no_speech_model"):
             return self.connect_calls.get("speech_model") is not None
@@ -2603,8 +2651,9 @@ class NeedsYou(QObject):
         from app.qt import wizard_strings as W
         version = (entry.data or {}).get("version") or ""
         self.confirming = confirm.ask(
-            self.win, strings.NEEDS_UPDATE_MINER_ASK.format(version=version), W.INSTALL_ASK_BODY, W.INSTALL_ASK_YES,
-            W.INSTALL_ASK_YES_TIP, no=W.INSTALL_ASK_NO, no_tip=W.INSTALL_ASK_NO_TIP,
+            self.win, strings.NEEDS_UPDATE_MINER_ASK.format(version=version),
+            W.install_body((entry.data or {}).get("reimport")), W.INSTALL_ASK_YES,
+            W.install_yes_tip((entry.data or {}).get("reimport")), no=W.INSTALL_ASK_NO, no_tip=W.INSTALL_ASK_NO_TIP,
             on_answer=lambda yes: yes and self._update_miner(entry))
 
     def _update_miner(self, entry):
@@ -2625,18 +2674,80 @@ class NeedsYou(QObject):
             if result == route.INSTALLER_CLOSED:
                 setup.follow_install(thaw(read_settings() or {}), lang, force=True)
             version = am_release.installed()
-            return result, am_release.known(version) and am_release._key(version) >= am_release._key(
-                am_release.APPROVED)
+            updated = am_release.known(version) and am_release._key(version) >= am_release._key(am_release.APPROVED)
+            # AM-DICT: what is still the learner's to press, read once it's updated
+            left = None if not updated else strings.NEEDS_MINER_UPDATED_REIMPORT if am_release.reimports() else \
+                strings.NEEDS_MINER_UPDATED_SETUP if am_release.reimports(own=False) else strings.NEEDS_MINER_UPDATED
+            return result, left
 
         def done(answer):
             from app.qt import wizard_strings as W
             result, updated = answer
-            self._say(strings.NEEDS_MINER_UPDATED if updated else {
+            self._say(updated or {
                 "busy": strings.NEEDS_MINER_BUSY, "opened-releases": W.INSTALL_OPENED,
                 "cancelled": W.INSTALL_STOPPED}.get(
                 result, strings.NEEDS_MINER_NOT_UPDATED))
             self.refresh()
         self._press("update_miner", entry, run, then=done, goes=False)
+
+    def _do_finish_miner_setup(self, entry, _line):
+        """AM-DICT: *Finish its setup* where the cards wait: the setup page's own press
+        (`anki_miner_setup.finish_setup_as_job`: the bar lists it, its words how it ended), on a thread of its own as
+        there (it may outlive the window). The episodes that waited go on by themselves. A deck or note type to
+        choose: the setup page opens at its choice."""
+        from app.qt import wizard_strings as W
+        from app.services import anki_miner_setup as route
+        from app.services.settings import thaw
+        settings = thaw(self.read_settings() or {})
+        p = qpress.begin(self._control("finish_miner_setup", entry), self._press_key("finish_miner_setup", entry),
+                         win=self.win)
+        if p is None:
+            return                                      # one is live
+        services, language = getattr(self.win, "services", None), self.language
+        registry, save = getattr(services, "registry", None), getattr(getattr(services, "settings", None), "set", None)
+
+        def ended(answer):
+            result, detail = answer
+            qpress.end(p, self.win, failed=result in (route.SETUP_FAILED, route.BUSY, "missing"))
+            if not self._alive():
+                return
+            if result == route.ASK:
+                from app.qt import first_run
+                wiz = first_run.open_again(self.win, page="cards") if language == self.language else None
+                if wiz is not None:
+                    wiz.pages[4].show_ask(detail)
+                detail = (detail or {}).get("said") or ""
+            detail = detail or ""
+            if detail and result in (route.SET_UP, route.ASK, route.BUSY):
+                detail = " " + detail
+            self._say(W.SETUP_SAID.get(result, "").format(detail=detail))
+            self.refresh()
+        relay = bridge.Relay(self)
+        relay.said.connect(ended)
+
+        def run():
+            try:
+                relay.call(route.finish_setup_as_job(registry, settings, language, save=save))
+            except Exception as e:
+                relay.call((route.SETUP_FAILED, str(e)))
+        window_idle.thread(run, name="anki-miner-setup", tier=window_idle.T1).start()
+
+    def _do_open_miner(self, entry, _line):
+        """AM-DICT: *Open Anki Miner* for the learner's own dictionaries — its window started on a worker, never a
+        second one beside an open one (Disc-T1). The card goes by itself once they are re-imported."""
+        read_settings, found = self.read_settings, {}
+
+        def target():
+            from app.connect import anki_miner
+            found["open"] = anki_miner.window_open()
+            return None if found["open"] else anki_miner.find(read_settings() or {})
+
+        def then(opened):
+            self._say(strings.NEEDS_MINER_OPENED if opened else strings.NEEDS_MINER_IS_OPEN if found.get("open")
+                      else strings.NEEDS_MINER_NOT_OPENED.format(why=strings.NEEDS_MINER_NOT_FOUND))
+        qpress.open(self.win, target, control=self._control("open_miner", entry),
+                    key=self._press_key("open_miner", entry), then=then,
+                    failed=lambda info: self._say(strings.NEEDS_MINER_NOT_OPENED.format(why=info[0])))
 
     # Michi-NS (3.0.1, SPEC no-subs §3, §7.3): videos with no subtitle
     def _do_make_from_audio(self, entry, line):
@@ -2808,6 +2919,18 @@ class NeedsYou(QObject):
                       strings.NEEDS_OPENING_ANKI if started else strings.NEEDS_ANKI_NOT_STARTED)
         self._press("open_anki", entry, self.connect_calls["open_anki"], self.read_settings() or {}, then=done,
                     goes=False)
+
+    def _do_use_profile(self, entry, _line):
+        """ANKI-PROFILE: *Use “B” from now on* — Connect works in the Anki profile the button names from now on
+        (`setup.use_profile`, a worker: only while it is still the one open), Connect woken; the card goes with the
+        gather after it, and what the new profile lacks is said."""
+        name = entry.data["use_profile"]
+
+        def done(got):
+            say_profile(self.win, got, self._say)
+            self.refresh()
+        self._press("use_profile", entry, self.connect_calls["use_profile"], self.read_settings() or {},
+                    self.language, name, then=done, goes=False)
 
     def _addon(self, card, box, entry):
         """Mado-N (Sonic 2026-10-31, MA-1 / MA-2): the Anki line while Anki is closed — or AnkiConnect missing — wears

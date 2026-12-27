@@ -3,7 +3,8 @@ this computer — pure, Qt-free, read by `app/qt/settings_tools.py` (the window 
 
 **The things** (`THINGS`): AI voice (its runtime, `modules.irodori.runtime.home`), Covers (what their remove deletes
 for this library: its store's fetched covers in `<local data>/covers` and the YouTube window's pictures there; the
-other library's stay, so are not counted: `_covers_size`), Anki Miner (its program's folder and its home), hato (its
+other library's stay, so are not counted: `_covers_size`), YouTube lines (the videos' sounds kept for the journey's ▶:
+`app.line_sounds`), Anki Miner (its program's folder and its home), hato (its
 program's folder, from its tools entry) and YouTube's helper (the managed yt-dlp's folder). Each folder is found by its owner's own code; a folder that
 isn't there, or can't be read, counts 0 — never an error.
 
@@ -23,10 +24,10 @@ import stat
 import time
 from collections import namedtuple
 
-THINGS = ("ai_voice", "covers", "anki_miner", "hato", "youtube")
-REMOVES = ("ai_voice", "covers")            # a line whose owner has a remove of its own (S15, the lead's ruling)
+THINGS = ("ai_voice", "covers", "line_sounds", "anki_miner", "hato", "youtube")
+REMOVES = ("ai_voice", "covers", "line_sounds")            # a line whose owner has a remove of its own (S15, the lead's ruling)
 PANELS = {"anki_miner": "anki_miner", "hato": "hato", "youtube": "youtube"}     # no remove: the line opens its panel
-REMOVE_KEYS = ("irodori:remove", "settings:remove_downloaded_covers")    # the owners' presses (any place they're made)
+REMOVE_KEYS = ("irodori:remove", "settings:remove_downloaded_covers", "line_sounds:remove")    # the owners' presses (any place they're made)
 
 # A thing's size: bytes, and the files counted (Covers says its number)
 Size = namedtuple("Size", "bytes files")
@@ -183,6 +184,9 @@ def measure(settings, language=None, clock=time.perf_counter):
 
 
 def _sized(thing, settings, language):
+    if thing == "line_sounds":                           # LINE-SOUND: the sounds kept for ▶, both languages'
+        from app import line_sounds
+        return Size(*line_sounds.size())
     if thing != "covers":
         return size_of(folders(thing, settings))
     try:

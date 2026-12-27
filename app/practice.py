@@ -96,9 +96,13 @@ def recent_terms(path, language, limit=RECENT):
                 and isinstance(e.get("dictForm"), str) and e["dictForm"].strip()):
             when = _created_ms(e.get("created"))
             if when:
-                dated.append((when, e["dictForm"]))
+                dated.append((when, e["dictForm"], e.get("source")))
     dated.sort(key=lambda pair: pair[0], reverse=True)
-    return [term for _created, term in dated[:limit]]
+    from app.services import word_lists             # a mark names the row's Word (信ずる): said as the list shows it
+    shown = word_lists.library_spellings(language, [term for _created, term, source in dated[:limit]
+                                                    if word_lists.ORIGINS.get(source) == "surasura"])
+    return [shown.get(term, term) if word_lists.ORIGINS.get(source) == "surasura" else term
+            for _created, term, source in dated[:limit]]
 
 
 def practise_terms(path, language, limit=RECENT):

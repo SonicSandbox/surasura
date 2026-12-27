@@ -1561,7 +1561,12 @@ class DragController(QObject):
 
     def _marks_seen(self, view):
         """A view from the reader: the marks whose write landed counted against it (a busy store's last view again,
-        or the first screen's cache, is no view of it)."""
+        or the first screen's cache, is no view of it). REPAIR-4: nor is a damaged library's last screen, but nothing
+        more is written until its Repair: a mark that landed as nothing goes, never a ✓ that isn't kept."""
+        if getattr(view, "reason", None) == "damaged" and getattr(view, "cached", False):
+            for i in [i for i, m in self.expect_marks.items() if m[2] == 1]:
+                del self.expect_marks[i]
+            return
         if getattr(view, "busy", False) or getattr(view, "cached", False) or not getattr(view, "rows", None):
             return
         landed = [i for i, m in self.expect_marks.items() if m[2] is not None]
@@ -1728,7 +1733,11 @@ class DragController(QObject):
         reason = self.writer.reason() or ""
         plain = strings.store_reason(reason)
         text = strings.DRAG_REFUSED.format(reason=plain)
+        if reason == "damaged" and getattr(self.win, "_repairing", bool)():
+            text = strings.REPAIRING                    # (pressed already)
         self.say(text)
+        if reason == "damaged" and hasattr(self.win, "show_needs_repair"):
+            self.win.show_needs_repair()                # REPAIR-3: the line *Repair* stands on, if ✕ hid it
         return text
 
     def say(self, text):
@@ -3388,6 +3397,8 @@ class DragController(QObject):
         if not writable:
             raw = self.writer.reason() or ""
             reason = strings.MENU_REFUSED_TIP.format(reason=strings.READ_ONLY_REASONS.get(raw) or raw)
+            if raw == "damaged" and hasattr(self.win, "show_needs_repair"):
+                self.win.show_needs_repair()            # REPAIR-3: (its greyed entries name *Repair*: it stands there)
         out = []
         door = getattr(getattr(self.win, "duties", None), "journey_button", None)   # the header's *Journey ↗*
         for name in ("up-next", "soon", "goal", "finished", "journey"):

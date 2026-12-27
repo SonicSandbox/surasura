@@ -530,7 +530,8 @@ def test_W1_the_dashboards_save_keeps_the_hints_seen_and_never_writes_them_when_
 
 VALUE_DICTS = {"bands_ppm", "anki_sync_decks", "anki_sync_fields", "junban_word_fields", "junban_backfill_fields",
                "junban_backfill_note_languages", "placing_rules", "strategy_by_language",
-               "target_coverage_by_language", "sentence_target_by_language", "coverage_moved"}
+               "target_coverage_by_language", "sentence_target_by_language", "coverage_moved",
+               "whole_words_known"}
 
 
 def _paths(settings, prefix=""):
@@ -910,7 +911,7 @@ WHILE = {"sentence_target": {"strategy": "coverage"},     # coverage mode only (
 # A valid other value, where "not" or "add one" wouldn't be one.
 FLIPS = {"theme": "Modern Light", "strategy": "coverage", "strategy_by_language": {"ja": "coverage", "zh": "coverage"},
          "target_coverage_by_language": {"ja": 80, "zh": 80}, "sentence_target_by_language": {"ja": 70, "zh": 70},
-         "coverage_moved": {"ja": [90, 62], "zh": [90, 69]},
+         "coverage_moved": {"ja": [90, 62], "zh": [90, 69]}, "whole_words_known": {"ja": ["だから"]},
          "target_language": "zh", "zh_script": "s",
          "source_display": "icon", "word_search_category": "anime", "logic.paren_readings": "any",
          "logic.selection.band": "rare", "logic.selection.bands_ppm": {"very_rare": 3},

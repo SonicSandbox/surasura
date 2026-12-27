@@ -517,7 +517,7 @@ def test_an_automatic_adds_line_is_new_arrivals_own_estimate_counted_once(run, a
     got = stats.stats(w, "youtube", AUTO, arrivals=numbers.figures)
     assert got["in_library"] and got["fresh"] and got["pending"] == stats.COUNTING
     assert got["pct"] is None and got["new"] is None and "arrival" not in got
-    numbers.want([types.SimpleNamespace(item_ids=(item,), rel_paths=(rel,))])
+    numbers.want([types.SimpleNamespace(key="i1", item_ids=(item,), rel_paths=(rel,))])
     import time
     deadline = time.monotonic() + 300
     while numbers.figures(item) is None and time.monotonic() < deadline:
@@ -583,7 +583,7 @@ def test_ukais_line_is_counted_at_once_while_connect_mines_on_a_laptop(run, at, 
     g.ready()
     mine = client.registry.record(jobs.CONNECT_KIND, "Connect: making cards")
     try:
-        numbers.want([types.SimpleNamespace(item_ids=(item,), rel_paths=(rel,))])     # the tray's own ask
+        numbers.want([types.SimpleNamespace(key="i1", item_ids=(item,), rel_paths=(rel,))])     # the tray's own ask
         time.sleep(1.5)
         assert numbers.answers == 0 and not client.running             # waits its turn: Connect first
         got = stats.stats(w, "youtube", AUTO, arrivals=numbers.figures)
@@ -758,7 +758,7 @@ class _Client:
     def __init__(self, answer):
         self.answer, self.asked = answer, []
 
-    def estimate(self, path, placed=(), callback=None, piece=None, pressed=False):
+    def estimate(self, path, placed=(), callback=None, piece=None, pressed=False, show=None):
         self.asked.append(path)
         callback(dict(self.answer))
 
@@ -772,7 +772,7 @@ def test_an_arrival_with_no_percent_a_failed_estimate_another_language_or_moved_
     the line counts until the new answer comes."""
     from app.qt.arrivals import ArrivalNumbers
     item, rel = _auto_add(run)
-    arrival = types.SimpleNamespace(item_ids=(item,), rel_paths=(rel,))
+    arrival = types.SimpleNamespace(key="i1", item_ids=(item,), rel_paths=(rel,))
     known = tmp_path / "KnownWord.json"
     known.write_text(json.dumps(["鵜"], ensure_ascii=False), encoding="utf-8")
     os.utime(known, (cases.MTIME, cases.MTIME))

@@ -113,7 +113,7 @@ TIERS = {
     # for them yet, the bar draws them already
     "library-look": T2, "library-copy": T2,
     # the scheduler's own kinds, held through `gentle.hold` / `wait_turn` with no registry job: behind the scenes
-    "covers": T2, "hato-update": T2, "ytdlp-update": T2,
+    "covers": T2, "hato-update": T2, "ytdlp-update": T2, "line-sound": T2,
 }
 
 

@@ -99,6 +99,9 @@ def test_the_journey_page_opens_presses_and_scrolls_redrawing_and_asking_only_wh
     wc.saw("templates/journey/page.html", "press")
 
     e.call("Emulation.setDeviceMetricsOverride", width=1280, height=300, deviceScaleFactor=1, mobile=False)
+    # (a word whose page is longer than the window: which word stands first is the fixture's)
+    e.evaluate("""(async () => { const J = window.__J, st = document.querySelector("#stage"), n = J.seq(J.S.ep).length;
+      for (let i = 0; i < n && st.scrollHeight <= st.clientHeight + 10; i++) { J.go(J.S.ep, i); await new Promise((r) => setTimeout(r, 40)); } })()""")
     box = e.evaluate("""(() => { const all = [...document.querySelectorAll('*')].filter((n) =>
       n.scrollHeight > n.clientHeight + 10 && /auto|scroll/.test(getComputedStyle(n).overflowY) && n.clientHeight > 60);
       const n = all.sort((a, b) => b.clientWidth - a.clientWidth)[0]; window.__box = n; if (!n) return null;

@@ -509,3 +509,23 @@ def test_the_probe_s_own_cells_carry_every_piece_of_evidence_offscreen(tmp_path,
     assert data["locks"][0]["writes"] > 0
     if job == "landing":                                 # each of its pieces did its work, under its own name
         assert {"window-numbers-ja", "stats-bank", "automation", "journey-landed"} <= set(move["threads"])
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the counters are Windows'")
+def test_a_script_that_cannot_go_on_ends_the_run_at_once_and_says_why(tmp_path):
+    """The window logs an exception and goes on, so the probe's own (here: no Generate to land) left it standing until
+    `--timeout`, its cells saying no more than that: read as a hang of the app for three days."""
+    root = tmp_path / "root"
+    root.mkdir()
+    env = dict(os.environ, SURASURA_TEST_ROOT=str(root), PYTHONPATH=ROOT, PYTHONIOENCODING="utf-8")
+    subprocess.run([sys.executable, "-c", _LIBRARY, "40"], env=env, cwd=ROOT, capture_output=True, timeout=120, check=True)
+    out = tmp_path / "cells.json"
+    env.pop("SURASURA_TEST_ROOT")
+    proc = subprocess.run([sys.executable, PROBE, "--offscreen", "--profile", str(root), "--cells", str(out),
+                           "--library", "made-up", "--size", "40", "--only", "move", "--reps", "1", "--job",
+                           "landing", "--no-ticker", "--timeout", "60"], env=env, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", timeout=300)
+    assert out.exists(), proc.stdout[-2000:] + proc.stderr[-2000:]
+    got = json.loads(out.read_text(encoding="utf-8"))["cells"][0]["got"]
+    assert got["timed_out"] is False
+    assert got["errors"] == ["script: RuntimeError: landing: the profile holds no finished Generate"]

@@ -27,6 +27,10 @@ TIER_NAMES = ("T0", "T1", "T2", "x")
 
 # The declared T1 starts (file, function, kind, call, target|tier) -> (count, why it is what the learner looks at).
 TIER1 = {
+    ("app/qt/needs.py", "NeedsYou._do_finish_miner_setup", "thread", "window_idle.thread", "run|T1"):
+        (1, "Finish its setup, pressed on the card: its arc turns until it ends (the setup page's own press)"),
+    ('app/qt/stats_jlpt.py', 'JlptSection._know_word.done', 'pool', 'run_in_worker', 'undo|T1'):
+        (1, "the word he just marked, taken back while its cell and level bar are in view"),
     ('app/qt/stats_page.py', 'StatsPage._read_needed', 'pool', 'run_in_worker', 'work|T1'):
         (1, "the Stats tab in view: its words you needed and its JLPT levels"),
     ("app/qt/word_peek.py", "PeekHost._write", "queue", "Worker", "|T1"):
@@ -42,6 +46,8 @@ TIER1 = {
         (1, "an Explorer drop's copies: the files he just dropped"),
     ("app/services/play.py", "Looks.__init__", "queue", "Worker", "|T1"): (1, "▶'s looks for the row he points at"),
     ("app/services/search.py", "Searcher.__init__", "queue", "Worker", "|T1"): (1, "the search he is typing"),
+    ("modules/youtube_downloader/line_sound.py", "door_route", "thread", "window_idle.thread", "_run|T1"):
+        (1, "the YouTube line whose ▶ he just pressed: its sound"),
     ("app/services/title_words.py", "TitleWords.__init__", "queue", "Worker", "|T1"):
         (1, "the word card of the title he opened"),
 }

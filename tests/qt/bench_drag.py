@@ -755,6 +755,7 @@ def main_child(a):
                 result["skipped"][f"{name}: no row"] = result["skipped"].get(f"{name}: no row", 0) + 1
             if i is not None:
                 lst.setCurrentIndex(lst.model().index(i, 0))
+                lst.setFocus()                           # (a toast opening hands a key to the widget with the focus)
         at(250, prep)
 
         def press():

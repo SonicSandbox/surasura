@@ -1059,6 +1059,7 @@ class Writer:
             self._numbers_resync()
             return
         self.attempts += 1
+        written = _rows_written(store)
         timer = threading.Timer(self.saving_after, self._stuck, args=(cmd,))
         timer.daemon = True
         timer.start()
@@ -1100,6 +1101,15 @@ class Writer:
                 self.opener.close()                 # a store gone read-only: its handle let go, the mode asked again
             except Exception:
                 pass
+        except lib.sqlite3.DatabaseError as e:
+            # REPAIR-4: a read met damage before anything was written: the press waits for the second look (this worker's
+            # wait, ≤ 1 s) and is tried once more — one bad read loses nothing; a library marked by then refuses it as
+            # any read-only one does, its row back as it was
+            if cmd.get("doubted") or not lib.doubt(store.db_path, e) or                     _rows_written(store) != written:
+                raise
+            cmd["doubted"] = True
+            lib.doubt_settled(store.db_path)
+            self._busy(cmd)
         finally:
             timer.cancel()
 
@@ -2171,6 +2181,11 @@ def _state_of(opener):
     return state() if state is not None else (opener.mode, getattr(opener, "reason", None))
 
 
+def _rows_written(store):
+    """How many rows this thread's handle has written, ever (a stand-in's: 0): a command that wrote is never tried again."""
+    return getattr(getattr(store, "conn", None), "total_changes", 0)
+
+
 def _follows_after(cmd):
     """The commands whose place only the store's rule decides (`Store.nudge`'s group jumps, Soon's slot below its line,
     after-show, a place after an anchor — which falls back to the top when it left Current): the numbers follow them
@@ -2421,7 +2436,8 @@ def _rows_held(language, data_dir, rels):
                 key = lib.path_key(rel)
                 out[key] = conn.execute("SELECT 1 FROM items WHERE rel_key = ? LIMIT 1", (key,)).fetchone() is not None
         return out
-    except sqlite3.Error:
+    except sqlite3.Error as e:
+        lib.doubt(db_path, e)
         return None
     finally:
         conn.close()
@@ -2451,7 +2467,8 @@ def _held_bytes(language, data_dir, paths):
         return {}
     try:
         rows = lib.same_size_items(conn, [s for _p, s in files])
-    except sqlite3.Error:
+    except sqlite3.Error as e:
+        lib.doubt(db_path, e)
         return {}
     finally:
         conn.close()
@@ -2801,6 +2818,8 @@ class Numbers:
         #                                             yet (`landed`): the store's order is behind the engine's meanwhile
         self._moves = 0                             # moves followed, ever (a resync's read of the order outlived by one)
         self._put_off = False                       # a resync came while one was on its way: run once none is
+        self._owed = self._asking = False           # a read found no store to read (`ask_again`); it is asked again now
+        self._again_at = 0.0                        # ... and not before this (`MODE_RECHECK_S` apart)
         self._at = None                             # the store's versions the engine was last found to follow
         self._growth = {}                           # Kura-GS: {item_id: {kind: snapshot}} — the % hover's line
         self._asked = False                         # OPEN-RACE: a load was asked (`load`) ...
@@ -2945,6 +2964,24 @@ class Numbers:
         compared on the worker, worked out again only when it does; a new plan file is read again."""
         self.worker.put(self._resync)
 
+    def owed(self):
+        """(Any thread.) A load or a resync found no store it could read: still to be done (`ask_again`)."""
+        return self._owed
+
+    def ask_again(self):
+        """(The reader's thread, at each look that can read the store.) What no store answered, asked again: a store busy
+        for a moment as the window starts left every row without its *N new* until something moved."""
+        if self._owed and not self._asking and time.monotonic() >= self._again_at:
+            self._asking, self._again_at = True, time.monotonic() + MODE_RECHECK_S
+            self.worker.put(self._again)
+
+    def _again(self):
+        self._asking = False
+        if self._store() is None:
+            return                                  # still owed: a later look asks (no plan read, no wake)
+        self._owed = False
+        self._resync()
+
     def idle(self, timeout=None):
         return self.worker.idle(timeout)
 
@@ -2993,8 +3030,12 @@ class Numbers:
             return frozenset()
 
     def close(self):
-        self.worker.put(self._close_handle)
+        self.let_handle_go()
         self.worker.close()
+
+    def let_handle_go(self):
+        """REPAIR-3: the worker's store handle closed (Repair sets the file aside); its next read opens it again."""
+        self.worker.put(self._close_handle)
 
     def expect(self, landing):
         """(The writer's thread, before a write whose result only the store knows: a nudge, a place by its rule.) The
@@ -3104,7 +3145,7 @@ class Numbers:
 
     def _store(self):
         self.opener.check()
-        return self.opener.handle() if self.opener.mode == "store" else None
+        return self.opener.handle() if _state_of(self.opener)[0] == "store" else None
 
     def _load(self):
         switch = self._gc_switch
@@ -3139,11 +3180,13 @@ class Numbers:
             self._set(None, {}, "plan: another language", key)
             return
         store = self._store()
-        if store is None:                           # asked again at the next resync (no key kept); the start's figures
-            with self._lock:                        # kept meanwhile, faded, for the load that follows (`seed`)
-                seeded = self._seeded
-            self._set(None, Kept(seeded) if seeded else {},
-                      f"no store: {getattr(self.opener, 'reason', None) or self.opener.mode}", None)
+        if store is None:                           # asked again by the reader (`ask_again`) or a resync (no key kept);
+            with self._lock:                        # the start's figures kept meanwhile, faded, for the load that
+                seeded = self._seeded               # follows (`seed`)
+            mode, reason = _state_of(self.opener)
+            self._owed = True                       # (before the reader is woken)
+            self._set(None, Kept(seeded) if seeded else {},   # (a store by now, or one with no handle: only busy)
+                      f"no store: {'busy' if mode == 'store' else reason or mode}", None)
             return
         self._data_dir = getattr(store, "data_dir", None)
         self.worker.put(self._read_growth)          # Kura-GS: after this load, never before its figures
@@ -3257,6 +3300,8 @@ class Numbers:
             return                                  # the same plan still can't be followed: only a Generate changes that
         store = self._store()
         if store is None:
+            self._owed = True
+            self._call_change()                     # (the reader may be asleep until the next change)
             return
         at = _versions_of(store)                    # read before the order: the order read is at least this far
         with self._lock:

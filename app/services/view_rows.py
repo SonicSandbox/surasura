@@ -557,6 +557,7 @@ STRINGS = {
                          "audio come from it.",
     "need_ep": "no {word}", "unit_eps": "episodes", "unit_parts": "parts", "unit_files": "files",
     "subline": "{lang} · {rows} in Current · {files} files", "subline_empty": "{lang} · nothing added yet",
+    "subline_unread": "{lang}",                      # REPAIR-3: a library that can't be read isn't an empty one
     "pct": "{pct}% known", "new": "{n} new",
     "pct_hero": "{pct}% of its words you won't need to learn",     # Kantan-B1: as Up next paints it (strings.py)
     # Kura-GS (PROVISIONAL): the % hover's one growth line — what it was when added (`growth_line`); an item already
@@ -3104,7 +3105,7 @@ def build(items, works, options, numbers=None, cards=None, mining=(), language="
     if rows:
         subline = STRINGS["subline"].format(lang=lang, rows=counts.current_rows, files=counts.current_files)
     elif not items:
-        subline = STRINGS["subline_empty"].format(lang=lang)
+        subline = STRINGS["subline_unread" if mode == "read-only" else "subline_empty"].format(lang=lang)
     else:
         subline = STRINGS["subline"].format(lang=lang, rows=0, files=0)
     if mode == "json":                              # the mode's bar first: a library that can't be used says so

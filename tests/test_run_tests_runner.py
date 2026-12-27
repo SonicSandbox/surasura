@@ -642,9 +642,32 @@ def test_main_with_shard_runs_that_shards_files_verbose_from_the_root(monkeypatc
     monkeypatch.setattr(sys, "argv", ["run_tests.py", *flag])
     with pytest.raises(SystemExit) as exit_info:
         run_tests.main()
-    assert seen["cmd"] == [sys.executable, "-m", "pytest", *run_tests._shard_of(root, "2/4"), "-v", "-ra"]
+    assert seen["cmd"] == [sys.executable, "-m", "pytest", *run_tests._shard_of(root, "2/4"), "-v", "-ra",
+                           *run_tests.STAND_STILL]
     assert seen["kwargs"]["cwd"] == root
     assert exit_info.value.code == code
+
+
+def test_a_shards_test_that_stands_still_ends_it_naming_the_test_and_where_it_stood(tmp_path, monkeypatch):
+    """Five hangs in one test said nothing for 45 minutes each, until GitHub cancelled the job (PIPE-HANG). A real
+    shard, its limit cut to 3 s: it ends by itself, red, with the test's name and the line it stood on."""
+    _core(str(tmp_path), {"test_mizu.py": 1})
+    (tmp_path / "tests" / "test_mizu.py").write_text(
+        "import threading\n\ndef test_水を飲む():\n    pass\n\ndef test_stands_still():\n"
+        "    threading.Event().wait(60)\n\ndef test_after():\n    pass\n", encoding="utf-8")
+    monkeypatch.setattr(run_tests, "STAND_STILL", [run_tests.STAND_STILL[0], "faulthandler_timeout=3",
+                                                   *run_tests.STAND_STILL[2:]])
+    ran = []
+
+    def run(cmd, **kwargs):
+        ran.append(subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=50, **kwargs))
+        return ran[-1]
+    monkeypatch.setattr(run_tests, "_run", run)
+    assert run_tests.run_shard(str(tmp_path), "1/1") == 1
+    said = ran[0].stdout.decode("utf-8", "replace")
+    last = said[said.index("::test_stands_still"):]
+    assert "Timeout (0:00:03)!" in last and "test_mizu.py\", line 7 in test_stands_still" in last
+    assert "test_after" not in said
 
 
 @pytest.mark.parametrize("argv", [["--shard", "0/4"], ["--shard", "5/4"], ["--shard", "a/4"], ["--shard", "4"],
@@ -717,7 +740,8 @@ def test_pr_yml_runs_every_public_module_suite_with_the_shards_install():
                      if len(p.split("/")) > 3 and p.split("/")[2] == "tests"})
     assert suites == ["modules/junban/tests", "modules/ukai/tests", "modules/youtube_downloader/tests"]
     runs = [line.strip() for line in modules.splitlines() if line.strip().startswith("run: python -m pytest")]
-    assert runs == [f"run: python -m pytest {suite} -v -ra -p no:cacheprovider" for suite in suites]
+    still = " ".join(run_tests.STAND_STILL)
+    assert runs == [f"run: python -m pytest {suite} -v -ra -p no:cacheprovider {still}" for suite in suites]
     assert modules.count("if: ${{ !cancelled() }}") == len(suites) - 1
     assert "needs: changes" in modules and "if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}" in modules
 

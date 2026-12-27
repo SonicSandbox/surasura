@@ -341,12 +341,16 @@ class WhatIfCard(motion.Overlay):
         parent.installEventFilter(self)
         self.hide()
 
+    def open_now(self):
+        """Open or opening (hidden until its motion ends): an answer is shown."""
+        return self.isVisible() or motion.opening_of(self) is not None
+
     def show_for(self, row, anchor):
         """Open under `anchor` (the row's rect in the parent) for `row`, its numbers a dash until they come."""
         self.row, self.anchor = row, anchor
         self.setAccessibleName(strings.WHATIF_NAME.format(title=row.title))
         self.show_numbers(None)
-        if not self.isVisible() and motion.opening_of(self) is None:
+        if not self.open_now():
             self.place()
             self.open()
         else:
@@ -373,7 +377,7 @@ class WhatIfCard(motion.Overlay):
                 text = strings.WHATIF_WORDS.format(words=" · ".join(word_text(*w) for w in numbers["words"]))
             self.words.setText(text)
             self.words.setVisible(True)
-        if self.isVisible():
+        if self.open_now():
             self.place()
 
     def place(self):
@@ -673,7 +677,7 @@ class FinishedActions(QObject):
         _token, _row, answers, got = asking
         answers[k] = value
         got.add(k)
-        if len(got) == len(answers) and self.card.isVisible():
+        if len(got) == len(answers) and self.card.open_now():
             self.card.show_numbers(what_if_numbers(answers, self._score()))
 
     def _card_put_back(self):

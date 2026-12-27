@@ -1414,11 +1414,13 @@ GUARD_REFUSED = "attempt to write a readonly database: outside the library store
 
 class _Gate:
     """A guarded connection's state, apart from the connection (no reference cycle: the connection closes when its
-    last reference goes, never at a collection, §6.12). `open` only inside `Store._writing`."""
-    __slots__ = ("open", "wrote", "denied", "writes")
+    last reference goes, never at a collection, §6.12). `open` only inside `Store._writing`; `path` the file's and
+    `checking` during a check of it, for `_met` (REPAIR-4)."""
+    __slots__ = ("open", "wrote", "denied", "writes", "path", "checking")
 
     def __init__(self):
-        self.open = self.wrote = self.denied = False
+        self.open = self.wrote = self.denied = self.checking = False
+        self.path = None
         self.writes = set()
 
     def authorize(self, action, name, value, _db, _trigger):
@@ -1437,7 +1439,40 @@ class _Gate:
 
 class _GuardedCursor(sqlite3.Cursor):
     """Every statement on a store connection runs through here (the connection's `execute`, `executemany`,
-    `executescript` and `cursor()` alike)."""
+    `executescript` and `cursor()` alike), and every row it reads: damage met by any of them is looked into
+    (REPAIR-4, `doubt`), whatever its caller makes of the error. A loop reads a few hundred rows at a time,
+    joined in C: nothing of this runs for every row (so no `__next__` here: no read of the store's is a bare
+    `next(cursor)`)."""
+
+    def _met(self, exc):
+        gate = self.connection.gate
+        if gate.path is not None and not gate.open and not gate.checking:     # (a write looks itself, `_writing`)
+            doubt(gate.path, exc)
+
+    def __iter__(self):
+        return itertools.chain.from_iterable(self._read())
+
+    def _read(self):
+        rows = self.fetchmany(16)                        # (a few first: a loop may stop at its first row)
+        while rows:
+            yield rows
+            rows = self.fetchmany(256)
+
+    def fetchone(self):
+        return self._fetch(sqlite3.Cursor.fetchone)
+
+    def fetchall(self):
+        return self._fetch(sqlite3.Cursor.fetchall)
+
+    def fetchmany(self, *size, **named):
+        return self._fetch(sqlite3.Cursor.fetchmany, *size, **named)
+
+    def _fetch(self, fetch, *args, **named):
+        try:
+            return fetch(self, *args, **named)
+        except sqlite3.DatabaseError as exc:
+            self._met(exc)
+            raise
 
     def _run(self, run, sql, *args):
         gate = self.connection.gate
@@ -1458,6 +1493,7 @@ class _GuardedCursor(sqlite3.Cursor):
             return run(self, sql, *args)
         except sqlite3.DatabaseError as exc:
             if not gate.denied:
+                self._met(exc)
                 raise
             gate.denied = False
             raise sqlite3.OperationalError(GUARD_REFUSED) from exc
@@ -1511,6 +1547,7 @@ def _connect(path, role, busy_ms=5000):
     else:
         conn = sqlite3.connect(path, timeout=LOCK_TIMEOUT, isolation_level=None, factory=_Guarded)
     try:
+        conn.gate.path = path
         conn.execute(f"PRAGMA busy_timeout={int(busy_ms)}")
         conn.execute("PRAGMA synchronous=FULL")
         conn.execute("PRAGMA foreign_keys=ON")
@@ -1594,8 +1631,10 @@ def _close(conn, db_path, role):
 
 
 def _is_malformed(exc):
-    text = str(exc).lower()
-    return "malformed" in text or "not a database" in text
+    """Does SQLite call the file damaged? The token index's one rule (its two damage codes): a record whose JSON is
+    malformed says nothing of the file."""
+    from app.token_index import _damaged
+    return _damaged(exc)
 
 
 def damaged_marker(db_path):
@@ -1604,29 +1643,163 @@ def damaged_marker(db_path):
 
 def mark_damaged(db_path, detail):
     """Record damage in `<db>.damaged` (time and detail): every process sees it at its next open or
-    command and goes read-only until Repair (§6.9). Best effort: the store is already unusable."""
+    command and goes read-only until Repair (§6.9). Called once a second look found it too (REPAIR-3). Best effort:
+    the store is already unusable. A marker there already stays as it is: a Repair cut short keeps its place in it."""
     try:
-        with open(damaged_marker(db_path), "w", encoding="utf-8") as f:
+        with open(damaged_marker(db_path), "x", encoding="utf-8") as f:
             f.write(f"{_now()}\n{detail}\n")
-    except OSError:
+    except OSError:                      # (there already, or it can't be written)
         pass
     library_watch.ring(db_path)          # a window sleeping on its watch looks again and turns read-only (L3.2)
 
 
-def quick_check(conn, db_path):
-    """`PRAGMA quick_check` (§6.2): 'ok', or 'damaged' (the marker written), or 'error' when the check
-    itself raised (an antivirus lock, an I/O error: read-only for this session, not damage)."""
+_ONLY_A_VALUE = re.compile(r"(NULL|NUMERIC|TEXT) value in |CHECK constraint failed in ")     # SQLite's words
+
+
+def _check(conn, pragma):
+    """(answer, detail) of one check of the whole file: 'ok', 'damaged', or 'error' when the check itself raised (an
+    antivirus lock, an I/O error: not damage). A value its own column's rule refuses (`_ONLY_A_VALUE`) is no damage to
+    the file: a library is never locked for it."""
+    gate = getattr(conn, "gate", None)                   # (its error is this check's answer, never a doubt of its own)
+    if gate is not None:
+        gate.checking = True
     try:
-        rows = [r[0] for r in conn.execute("PRAGMA quick_check").fetchall()]
+        rows = [r[0] for r in conn.execute(f"PRAGMA {pragma}").fetchall()]
     except sqlite3.DatabaseError as exc:
-        if _is_malformed(exc):
-            mark_damaged(db_path, f"quick_check: {exc}")
-            return "damaged"
-        return "error"
-    if rows == ["ok"]:
-        return "ok"
-    mark_damaged(db_path, "quick_check:\n" + "\n".join(map(str, rows[:50])))
-    return "damaged"
+        return ("damaged" if _is_malformed(exc) else "error"), str(exc)
+    finally:
+        if gate is not None:
+            gate.checking = False
+    rows = [r for r in rows if r != "ok" and not _ONLY_A_VALUE.match(str(r))]
+    return ("damaged", "\n" + "\n".join(map(str, rows[:50]))) if rows else ("ok", "")
+
+
+STILL_FOR = 1.0                  # s: damage is believed in a file nobody has written for this long
+LOOKS_WHILE_WRITTEN = 3          # ... one that changes under the look is looked at again, this often at most
+
+
+def _look_again(db_path, pragma="integrity_check"):
+    """REPAIR-3: the second look, before any damage is believed: the whole file (its indexes against their rows too)
+    checked on a connection of its own, so nothing the first one kept is read again -> `_check`'s answer. On the
+    thread of the change or check that failed, never the window's own (its writes have a worker): 0.16 s at 20,000
+    files, 1 s at 100,000. REPAIR-4: a file somebody writes meanwhile (a sync, a backup put back) reads as damaged
+    half-way: 'damaged' only once it stood still `STILL_FOR` (waited for here, after damage alone), else 'error'."""
+    for _look in range(LOOKS_WHILE_WRITTEN):
+        stood = _stands(db_path)
+        try:
+            conn = _read_only(db_path, int(BUSY_AT_OPEN * 1000))
+        except sqlite3.Error as exc:
+            return "error", str(exc)
+        try:
+            found, said = _check(conn, pragma)
+        finally:
+            conn.close()
+        if found != "damaged":
+            return found, said
+        time.sleep(_still_in(db_path))
+        if _stands(db_path) == stood:
+            return found, said
+    return "error", f"the file is being written: {said}"
+
+
+def _stands(db_path):
+    """The file as it stands on the disk (which one, its size, when last written), or None: gone."""
+    try:
+        st = os.stat(db_path)
+    except OSError:
+        return None
+    return st.st_ino, st.st_size, st.st_mtime_ns
+
+
+def _still_in(db_path):
+    """Seconds until the file has stood still for `STILL_FOR` (a time ahead of the clock says nothing: 0)."""
+    stood = _stands(db_path)
+    age = time.time() - stood[2] / 1e9 if stood is not None else STILL_FOR
+    return STILL_FOR - age if 0 <= age < STILL_FOR else 0.0
+
+
+DOUBT_AGAIN = 30.0               # s: a file just found whole isn't looked at again for the next bad read of it
+_DOUBTS = {}                     # {file: [the second look's thread, when it last found the file whole or None]}
+_DOUBTS_LOCK = threading.Lock()
+
+
+def doubt(db_path, exc):
+    """REPAIR-4, the one rule for a read that met damage, whichever table or index and whoever read: the whole file is
+    looked at again (`_look_again`), and found damaged there too, it is marked — so every page's line says so, with
+    *Repair*. Every read of a store connection comes here by itself (`_GuardedCursor`); a reader with a connection of
+    its own hands its error on. -> whether `exc` says the file is damaged (busy, locked, an I/O error: False, nothing
+    looked at). Returns at once, the look on a thread of its own (a window's thread may read; T2, as the reader's sync:
+    ≤ 1 s at 100,000 files, only after a damaged read), one a file at a time. Not a daemon: a short-lived program's
+    look is finished before it ends."""
+    if not isinstance(exc, sqlite3.Error) or not _is_malformed(exc):
+        return False
+    if os.path.exists(damaged_marker(db_path)):
+        return True
+    key = os.path.normcase(os.path.abspath(db_path))
+    with _DOUBTS_LOCK:
+        going, whole_at = _DOUBTS.get(key) or (None, None)
+        if (going is not None and going.is_alive()) or \
+                (whole_at is not None and time.monotonic() - whole_at < DOUBT_AGAIN):
+            return True
+        look = window_idle.thread(_look_into, args=(db_path, key, str(exc)), name="library-second-look",
+                                  tier=window_idle.T2, daemon=False)
+        try:
+            look.start()
+        except RuntimeError:                             # (the program is ending: the next one meets it again)
+            return True
+        _DOUBTS[key] = [look, None]
+    return True
+
+
+def _look_into(db_path, key, said):
+    found, again = _look_again(db_path)
+    if found == "damaged":
+        mark_damaged(db_path, f"read: {said}\nagain: {again}")
+    elif found == "ok":
+        with _DOUBTS_LOCK:
+            _DOUBTS[key] = [None, time.monotonic()]
+
+
+def doubt_settled(db_path, timeout=30.0):
+    """Wait for the look `doubt` began at this file, if one goes on (a worker's, never the window's thread) -> whether
+    the file is marked damaged now."""
+    with _DOUBTS_LOCK:
+        look = (_DOUBTS.get(os.path.normcase(os.path.abspath(db_path))) or (None,))[0]
+    if look is not None:
+        look.join(timeout)
+    return os.path.exists(damaged_marker(db_path))
+
+
+def look_over(db_path):
+    """§6.2's check, once per launch (the window's chores, on their worker): damage no read has met yet is found too.
+    `quick_check` on a connection of its own (≤ 150 ms at 100,000 files), then the second look. -> False when damaged."""
+    if os.path.exists(damaged_marker(db_path)):
+        return False
+    found, said = _look_again(db_path, "quick_check")
+    if found == "damaged":
+        _look_into(db_path, os.path.normcase(os.path.abspath(db_path)), f"quick_check: {said}")
+    return not os.path.exists(damaged_marker(db_path))
+
+
+def _forget_pages(conn):
+    """What a connection keeps of the file let go of, so a page it read wrong once is read from the disk again."""
+    try:
+        conn.execute("PRAGMA shrink_memory")
+    except sqlite3.Error:
+        pass
+
+
+def quick_check(conn, db_path):
+    """`PRAGMA quick_check` (§6.2): 'ok', or 'damaged' (a second look found it too: the marker written), or 'error'
+    when it can't be told (the check raised, an antivirus lock, an I/O error: read-only for this session, not damage)."""
+    found, detail = _check(conn, "quick_check")
+    if found == "damaged":
+        found, again = _look_again(db_path)
+        if found == "damaged":
+            mark_damaged(db_path, f"quick_check: {detail}\nagain: {again}")
+        else:
+            _forget_pages(conn)
+    return found
 
 
 def _backup_db(conn, db_path):
@@ -1691,13 +1864,15 @@ def _mode_on(conn):
 def _probe(db_path, busy_wait):
     """(mode, reason) for the database at `db_path`, retrying a busy database for `busy_wait` s. Read on a read-only
     connection, which never checkpoints at its close (§6.12); a database a read-only connection can't read (an error
-    that isn't busy or damage) is read the way it was before L3.3, on a reader's connection closed by `_close`."""
+    that isn't busy or damage) is read the way it was before L3.3, on a reader's connection closed by `_close`.
+    Damage is believed at the second look (REPAIR-3): the same few reads on another new connection, never a check of
+    the file (a window's thread may ask)."""
+    if os.path.exists(damaged_marker(db_path)):          # (before the file: a Repair cut short left none in its place)
+        return "read-only", "damaged"
     if not os.path.exists(db_path):
         return "json", "no store"
-    if os.path.exists(damaged_marker(db_path)):
-        return "read-only", "damaged"
     deadline = time.perf_counter() + busy_wait
-    read_only = True
+    read_only, doubt = True, None
     while True:
         conn, ro = None, read_only
         try:
@@ -1714,12 +1889,28 @@ def _probe(db_path, busy_wait):
                 read_only = False
                 continue
             if _is_malformed(exc):
-                mark_damaged(db_path, f"open: {exc}")
+                if doubt is None:
+                    doubt = exc
+                    continue
+                if _still_in(db_path):               # REPAIR-4: written just now, maybe not to its end: asked again
+                    if time.perf_counter() < deadline:
+                        time.sleep(0.02)
+                        continue
+                    return "read-only", "busy"
+                mark_damaged(db_path, f"open: {doubt}\nagain: {exc}")
                 return "read-only", "damaged"
             return "read-only", f"io: {exc}"
         except sqlite3.DatabaseError as exc:
             if _is_malformed(exc):
-                mark_damaged(db_path, f"open: {exc}")
+                if doubt is None:
+                    doubt = exc
+                    continue
+                if _still_in(db_path):               # REPAIR-4: written just now, maybe not to its end: asked again
+                    if time.perf_counter() < deadline:
+                        time.sleep(0.02)
+                        continue
+                    return "read-only", "busy"
+                mark_damaged(db_path, f"open: {doubt}\nagain: {exc}")
                 return "read-only", "damaged"
             return "read-only", f"io: {exc}"
         finally:
@@ -1888,7 +2079,10 @@ class StoreOpener:
             if self._worker is not None and self._worker.is_alive():
                 return self.mode
         store = getattr(self._local, "store", None)
-        if store is not None and not os.path.exists(damaged_marker(store.db_path)):
+        if store is not None and os.path.exists(damaged_marker(store.db_path)):
+            self.close()                                # (let go of, as `handle`)
+            store = None
+        if store is not None:
             try:
                 if _mode_on(store.conn)[0] == "store":
                     self._state = ("store", None)
@@ -1909,7 +2103,12 @@ class StoreOpener:
         self._state = check_mode(self.language, self.data_dir, busy_wait=BUSY_AT_OPEN)
 
     def handle(self):
-        """This thread's long-lived handle, opened on first use, or None outside store mode."""
+        """This thread's long-lived handle, opened on first use, or None outside store mode. A store marked damaged is
+        let go of here, by each thread that asks (Repair sets the file aside, which Windows refuses while it is open)."""
+        store = getattr(self._local, "store", None)
+        if store is not None and os.path.exists(damaged_marker(store.db_path)):
+            self._state = ("read-only", "damaged")
+            self.close()
         if self.mode != "store":
             return None
         store = getattr(self._local, "store", None)
@@ -2757,8 +2956,12 @@ class Store:
                     committed = True
                     wrote = self.role in OUTSIDE_ROLES and self.conn.total_changes != changes
             except sqlite3.DatabaseError as exc:
-                if _is_malformed(exc):
-                    mark_damaged(self.db_path, f"{self.role}: {exc}")
+                if _is_malformed(exc):           # rolled back by now; looked at again before the lock goes, so no
+                    found, again = _look_again(self.db_path)        # other writer comes between
+                    if found == "damaged":
+                        mark_damaged(self.db_path, f"{self.role}: {exc}\nagain: {again}")
+                    else:
+                        _forget_pages(self.conn)
                 raise
             finally:
                 self._depth = 0
@@ -10851,6 +11054,8 @@ def maintain(language, data_dir=None, user_files_dir=None, from_folders=False, r
                                 check_integrity, export, retry, lock)
     except Exception as exc:
         _log(db_path, f"failed: {type(exc).__name__}: {exc}")
+        if isinstance(exc, sqlite3.Error) and _is_malformed(exc) and doubt_settled(db_path):
+            return EXIT_NEEDS_YOU
         return EXIT_FAILED
     finally:
         if own_lock:
@@ -10859,11 +11064,13 @@ def maintain(language, data_dir=None, user_files_dir=None, from_folders=False, r
 
 def _maintain_locked(db_path, language, data_dir, user_files_dir, from_folders, repair, check_integrity,
                      export, retry, lock):
-    if repair:
-        return repair_store(db_path, language, data_dir, user_files_dir, lock)
-    if os.path.exists(damaged_marker(db_path)):
-        return EXIT_NEEDS_YOU
-    did = False
+    marked = os.path.exists(damaged_marker(db_path))
+    if marked or repair:
+        # REPAIR-3: a library that checks whole is never rebuilt, and never stays locked for one bad read. Not in a
+        # Generate's in-process steps (`export` off): the window's next helper looks
+        if not ((repair or export) and _let_go(db_path)):
+            return repair_store(db_path, language, data_dir, user_files_dir, lock) if repair else EXIT_NEEDS_YOU
+    did = marked
     state = _db_state(db_path)
     if state == "newer":
         return EXIT_NEEDS_YOU
@@ -10886,6 +11093,8 @@ def _maintain_locked(db_path, language, data_dir, user_files_dir, from_folders, 
             did = _widen_covers(store) or did                  # BILIBILI-P7: once a store, its own .bak first
         except Exception as exc:                # (its .bak failed, or its checks: nothing edited) the run goes on
             _log(db_path, f"cover check not widened: {type(exc).__name__}: {exc}")
+        if repair and marked and repair_note(store, untold=True) is None:    # (one killed at its very end left its own)
+            store.bookkeeping({REPAIR_NOTE: _dumps({"at": _now(), "lost": WHOLE})})
         if check_integrity and not did:
             result = quick_check(store.conn, db_path)
             if result != "ok":
@@ -11952,7 +12161,8 @@ def read_only_view(language, data_dir, user_files_dir):
         pending = bool(delta["new"] or delta["renames"] or delta["respell"] or delta["went"] or delta["came"] or
                    delta["asks"])
         return "store", schedule, versions, pending
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
+        doubt(db_path, exc)
         return "unknown", None, None, False
     finally:
         conn.close()
@@ -11972,7 +12182,8 @@ def _auto_row(language, data_dir):
         finally:
             conn.close()
         value = json.loads(row[0]) if row else None
-    except (sqlite3.Error, ValueError, TypeError):
+    except (sqlite3.Error, ValueError, TypeError) as exc:
+        doubt(db_path, exc)
         return None
     return value if isinstance(value, dict) and isinstance(value.get("band"), str) else None
 
@@ -12011,7 +12222,8 @@ def read_state(language, data_dir):
             got = dict(conn.execute("SELECT key, value FROM meta WHERE key IN ('store_id', 'epoch', 'state_version')"))
         finally:
             conn.close()
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
+        doubt(db_path, exc)
         return None
     return (got["store_id"], got["epoch"], got["state_version"]) if len(got) == 3 else None
 
@@ -12037,7 +12249,8 @@ def read_downloaded_covers(language, data_dir):
             return sorted(named - kept)
         finally:
             conn.close()
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
+        doubt(db_path, exc)
         return None
 
 
@@ -12081,7 +12294,8 @@ def read_watched_marks(language, data_dir):
         store.db_path, store.language, store.data_dir, store.user_files_dir = db_path, language, data_dir, None
         store.role, store.conn, store._depth, store._cmd, store._repairing = "reader", conn, 0, None, False
         return store.watched_marks()
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
+        doubt(db_path, exc)
         return UNREAD
     finally:
         conn.close()
@@ -17290,7 +17504,8 @@ Store.transcript_mismatches = _store_transcript_mismatches
 # ------------------------------------------------------------------------------------------------ #
 
 def _image_from_db(path):
-    """Salvage what a damaged database still reads, table by table: {table: {"fields", "rows"} or None}."""
+    """Salvage what a damaged database still reads, table by table: {table: {"fields", "rows"}, or None where it can't
+    be read}; a table the database never had is left out."""
     import shutil
     import tempfile
     work = tempfile.mkdtemp(prefix="surasura_salvage_")
@@ -17303,14 +17518,19 @@ def _image_from_db(path):
         try:
             conn = sqlite3.connect(copy)
         except sqlite3.DatabaseError:
-            return {}
+            return {"meta": None, "items": None}
         try:
             for name in ("meta", "items") + COPY_TABLES + COPY_WHEN_ROWS:
                 try:
                     cur = conn.execute(f"SELECT * FROM {name} ORDER BY rowid")
                     out[name] = {"fields": [d[0] for d in cur.description], "rows": [list(r) for r in cur.fetchall()]}
-                except sqlite3.DatabaseError:
-                    out[name] = None
+                    if "entry" in out[name]["fields"]:        # (a page that reads, its text scribbled on: unreadable too)
+                        entry = out[name]["fields"].index("entry")
+                        for row in out[name]["rows"]:
+                            json.loads(row[entry])
+                except (sqlite3.DatabaseError, ValueError, TypeError) as exc:
+                    if name in ("meta", "items") or "no such table" not in str(exc):
+                        out[name] = None
         finally:
             conn.close()
         return out
@@ -17318,44 +17538,146 @@ def _image_from_db(path):
         shutil.rmtree(work, ignore_errors=True)
 
 
-def repair_store(db_path, language, data_dir, user_files_dir, lock):
-    """Repair (`maintain --repair`): the three files renamed aside (all or none, never deleted); each
-    table salvaged from the damaged database when the whole table still reads and its `state_version`
-    is at least the copy's, else from the copy (a plain manifest gives its lists, as a migration does);
-    the store_id kept, `state_version` above both, a new epoch; then exported through the lock already
-    held, and the marker removed. The manifest is read first and kept in the trash before anything is
-    renamed: unreadable now → nothing done (retried); unusable → set aside, never overwritten unseen."""
-    target = manifest_path(user_files_dir)
-    doc = read_stat = None
-    if os.path.exists(target):
+def _newest_backup(db_path, target):
+    """REPAIR-4: with the list unreadable and no copy to read it from: the newest dated backup that holds one -> (its
+    tables as `_image_from_db` reads them, its copy as `normalise` does — one of the two None —, its time in s), or
+    None. The copies kept in the trash and the store's own `.bak` files; nothing is moved or written."""
+    found = []
+    for folder, start, end in ((os.path.join(os.path.dirname(target), ".trash"), "master_manifest.", ".json"),
+                               (os.path.dirname(db_path), os.path.basename(db_path) + ".bak.", "")):
         try:
-            doc, read_stat, _p = read_manifest(target)
-        except ManifestUnreadable:
-            return EXIT_FAILED                                    # a lock or a placeholder: retried
-        if copy_is_newer(doc):
-            print(f"Repair refused: the library's copy was {NEWER_COPY}; open it there to repair it.")
-            return EXIT_NEEDS_YOU                                 # nothing renamed: a newer copy is never rebuilt from
-        try:
-            backup_to_trash(target, move=doc is None)
+            names = os.listdir(folder)
         except OSError:
-            return EXIT_FAILED
+            continue
+        for name in names:
+            stamp = name[len(start):][:15]
+            if name.startswith(start) and name.endswith(end) and not name.endswith((".part", "-journal", "-wal", "-shm")):
+                try:
+                    at = time.mktime(time.strptime(stamp, "%Y%m%d-%H%M%S"))
+                except (ValueError, OverflowError):
+                    continue
+                found.append((at, name, os.path.join(folder, name), bool(end)))
+    for at, name, path, is_copy in sorted(found, reverse=True):
+        try:
+            if is_copy:
+                doc = read_manifest(path)[0]
+                if doc is not None and not copy_is_newer(doc):
+                    norm = normalise(doc)
+                    if any(norm.tiers.values()):
+                        return None, norm, at
+            else:
+                tables = _image_from_db(path)
+                if tables.get("meta") and (tables.get("items") or {}).get("rows"):
+                    return tables, None, at
+        except Exception as exc:                                  # one that can't be read never stops a Repair
+            _log(db_path, f"repair: the backup {name} can't be read ({type(exc).__name__}: {exc}): the one before it")
+    return None
+
+
+REPAIR_NOTE = "repair_note"      # meta: what the last Repair did, told once by a window (`take_repair_note`)
+# What a Repair lost: the library was whole · nothing · maybe some of what changed after the copy (`since`) · all but
+# the lists (a plain manifest) · the order too (no copy to read)
+WHOLE, NOTHING, SINCE, MARKS, ORDER = "whole", "nothing", "since", "marks", "order"
+ASIDE_WAIT = 10.0                # s: another handle on the damaged file (a window's, Connect's) is waited out this long
+_ASIDE = "aside "                # the marker's line naming where the damaged files are, written before they move
+
+
+def _let_go(db_path):
+    """REPAIR-3 (the maintenance lock held): does the library check whole, every page and index, on a new connection?
+    Then its marker (one bad read's) goes. Never one a Repair was cut short in: the damaged files are aside, and what
+    stands in their place counts only once its one write is there."""
+    if not os.path.exists(db_path):
+        return False
+    try:
+        conn = _read_only(db_path, int(BUSY_AT_OPEN * 1000))
+        try:
+            ready = _mode_on(conn)[0] == "store"
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return False
+    if (not ready and _cut_short(db_path)) or _look_again(db_path)[0] != "ok":
+        return False
+    marker = damaged_marker(db_path)
+    if os.path.exists(marker):
+        try:
+            with open(marker, encoding="utf-8", errors="replace") as f:
+                said = " | ".join(f.read().split("\n"))
+            os.remove(marker)
+        except OSError:
+            return False
+        _log(db_path, f"marked damaged, but it checks whole: let go. The marker said: {said}")
+        library_watch.ring(db_path)
+    return True
+
+
+def _cut_short(db_path):
+    """The stamp of the damaged files a Repair set aside before it was killed, or None. An older version's marker
+    doesn't name them: with no library in its place, the newest set aside."""
+    try:
+        with open(damaged_marker(db_path), encoding="utf-8", errors="replace") as f:
+            named = [line[len(_ASIDE):].strip() for line in f if line.startswith(_ASIDE)]
+    except OSError:
+        return None
+    if named and os.path.exists(f"{db_path}.corrupt.{named[-1]}"):
+        return named[-1]
+    if named or os.path.exists(db_path):
+        return None
+    folder, start = os.path.dirname(db_path), os.path.basename(db_path) + ".corrupt."
+    return max((n[len(start):] for n in os.listdir(folder)
+                if n.startswith(start) and not n.endswith(("-wal", "-shm"))), default=None)
+
+
+def _move_aside(db_path, name, wait=ASIDE_WAIT):
+    """The library's three files renamed to `name` (+ `-wal`, `-shm`), all or none -> whether they were. One held open
+    elsewhere (Windows refuses the rename) is waited out for `wait` s: every process lets a marked library go."""
+    until = time.monotonic() + wait
+    while True:
+        moved = []
+        try:
+            for suffix in ("", "-wal", "-shm"):
+                if os.path.exists(db_path + suffix):
+                    os.rename(db_path + suffix, name + suffix)
+                    moved.append(suffix)
+            return True
+        except OSError:
+            for suffix in reversed(moved):
+                try:
+                    os.rename(name + suffix, db_path + suffix)
+                except OSError:
+                    pass
+        if time.monotonic() >= until:
+            return False
+        time.sleep(0.1)
+
+
+def _free_stamp(db_path):
+    """A stamp no file set aside bears yet."""
     stamp = _stamp()
-    moved = []
-    for suffix in ("", "-wal", "-shm"):
-        if os.path.exists(db_path + suffix):
-            target = f"{db_path}.corrupt.{stamp}{suffix}"
-            try:
-                os.rename(db_path + suffix, target)
-                moved.append((db_path + suffix, target))
-            except OSError:
-                for src, dst in reversed(moved):
-                    try:
-                        os.rename(dst, src)
-                    except OSError:
-                        pass
-                return EXIT_NEEDS_YOU                                 # close other Surasura windows and try again
-    damaged = _image_from_db(f"{db_path}.corrupt.{stamp}") if moved else {}
-    norm = normalise(doc) if doc is not None else None
+    n = 1
+    while any(os.path.exists(f"{db_path}.{kind}.{stamp}{s}") for kind in ("corrupt", "unfinished")
+              for s in ("", "-wal", "-shm")):
+        stamp = f"{_stamp()}-{n}"
+        n += 1
+    return stamp
+
+
+def _meta(tables, key):
+    """A value of a salvaged `meta`, or None."""
+    return {r[0]: r[1] for r in (tables.get("meta") or {"rows": ()})["rows"]}.get(key)
+
+
+def _meta_int(tables, key):
+    """... a whole number, 0 when it can't be read."""
+    try:
+        return int(_meta(tables, key) or 0)
+    except (ValueError, TypeError):
+        return 0
+
+
+def _repair_image(damaged, norm, data_dir):
+    """What a Repair writes, from the tables a damaged database still reads (`damaged`) and the library's copy (`norm`)
+    -> (image, meta without its times, what was lost)."""
     lib = norm.lib if norm else None
     copy_version = int(lib.get("version") or 0) if lib else -1
     dmeta = {}
@@ -17411,15 +17733,107 @@ def repair_store(db_path, language, data_dir, user_files_dir, lock):
     for key, value in dmeta.items():
         if key.startswith("reader") and from_db("meta"):
             meta[key] = value
-    meta["last_export_stat"] = read_stat if doc is not None else ""
+    if plain:
+        lost = MARKS if norm else ORDER
+    elif not any(rows is None for rows in damaged.values()) or 0 <= db_version < copy_version or (
+            lib and db_version == copy_version and not int(dmeta.get("copy_dirty") or 0)):
+        lost = NOTHING                       # every table read, or the copy holds all the database held
+    else:
+        lost = SINCE if lib else MARKS
+    return image, meta, lost
+
+
+def repair_store(db_path, language, data_dir, user_files_dir, lock):
+    """Repair (`maintain --repair`): the three files renamed aside (all or none, never deleted); each
+    table salvaged from the damaged database when the whole table still reads and its `state_version`
+    is at least the copy's, else from the copy (a plain manifest gives its lists, as a migration does);
+    the store_id kept, `state_version` above both, a new epoch; then exported through the lock already
+    held, and the marker removed. The manifest is read first and kept in the trash before anything is
+    renamed: unreadable now → nothing done (retried); unusable → set aside, never overwritten unseen.
+    REPAIR-3: killed at any point, the next Repair goes on from the same damaged files (the marker names them before
+    they move), never from the copy alone; tables that don't fit together (a source newer than the copy) give way to
+    the copy whole, or, with no copy, to the list alone; what was lost is kept in `meta` for a window to say (`REPAIR_NOTE`)."""
+    target = manifest_path(user_files_dir)
+    doc = read_stat = None
+    if os.path.exists(target):
+        try:
+            doc, read_stat, _p = read_manifest(target)
+        except ManifestUnreadable:
+            return EXIT_FAILED                                    # a lock or a placeholder: retried
+        if copy_is_newer(doc):
+            print(f"Repair refused: the library's copy was {NEWER_COPY}; open it there to repair it.")
+            return EXIT_NEEDS_YOU                                 # nothing renamed: a newer copy is never rebuilt from
+        try:
+            backup_to_trash(target, move=doc is None)
+        except OSError:
+            return EXIT_FAILED
+    mark_damaged(db_path, "Repair: the check found damage")       # (there already, as a rule)
+    stamp = _cut_short(db_path)
+    if stamp is None:
+        stamp = _free_stamp(db_path)
+        try:
+            with open(damaged_marker(db_path), "a", encoding="utf-8") as f:
+                f.write(f"{_ASIDE}{stamp}\n")
+                f.flush()
+                os.fsync(f.fileno())
+        except OSError:
+            return EXIT_FAILED
+        if not _move_aside(db_path, f"{db_path}.corrupt.{stamp}"):
+            return EXIT_BUSY                                      # still open elsewhere: nothing moved
+    else:
+        for suffix in ("-wal", "-shm"):                           # killed between two renames: the rest follow
+            if not os.path.exists(db_path) and os.path.exists(db_path + suffix) and \
+                    not os.path.exists(f"{db_path}.corrupt.{stamp}{suffix}"):
+                try:
+                    os.rename(db_path + suffix, f"{db_path}.corrupt.{stamp}{suffix}")
+                except OSError:
+                    return EXIT_BUSY
+        # the new library a kill left half made: aside too, never written on
+        if os.path.exists(db_path) and not _move_aside(db_path, f"{db_path}.unfinished.{_free_stamp(db_path)}"):
+            return EXIT_BUSY
+    aside = f"{db_path}.corrupt.{stamp}"
+    damaged = _image_from_db(aside) if os.path.exists(aside) else {"meta": None, "items": None}
+    norm = normalise(doc) if doc is not None else None
     store = _helper_store(db_path, language, data_dir, user_files_dir)
     store._repairing = True
     try:
         _ensure_schema(store)
-        with store._writing():
-            _write_image(store, image, meta)
-            store._set_meta({"migrated_at": _now()})
-            _line_after_build(store, meta.get("soon_line"))
+        tries = [damaged, {**dict.fromkeys(damaged), "meta": damaged.get("meta")}]
+        backup = _newest_backup(db_path, target) if norm is None and damaged.get("items") is None else None
+        if backup is not None:                                    # the list from the newest backup that has one
+            norm = backup[1]
+            if norm is None:                                      # (the store's own: whole as it was then)
+                tries = [backup[0]] + tries
+            elif (norm.lib or {}).get("store_id") != _meta(damaged, "store_id"):
+                del tries[0]                                      # (another library's ids: none of these tables' rows)
+            _log(db_path, f"repair: no copy of the library to read; its list from the backup of "
+                          f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(backup[2]))}")
+        elif norm is None:                                        # no copy: the list alone before nothing at all
+            tries.insert(1, dict(tries[1], items=damaged.get("items")))
+        for n, tables in enumerate(tries, 1):
+            try:
+                image, meta, lost = _repair_image(tables, norm, data_dir)
+                meta["last_export_stat"] = read_stat if doc is not None else ""
+                if backup is not None and tables is backup[0]:
+                    lost = SINCE
+                    for key in ("epoch", "state_version"):        # above the damaged library's own, as ever
+                        meta[key] = max(int(meta[key]), _meta_int(damaged, key) + 1)
+                note = {"at": _now(), "lost": lost, "aside": os.path.basename(aside)}
+                if lost == SINCE:
+                    note["since"] = int(backup[2]) if backup is not None else \
+                        int(read_stat.split()[0]) // 1_000_000_000
+                with store._writing():
+                    _write_image(store, image, meta)
+                    store._set_meta({"migrated_at": _now(), REPAIR_NOTE: _dumps(note)})
+                    _line_after_build(store, meta.get("soon_line"))
+                break
+            except (StoreError, sqlite3.OperationalError, OSError):
+                raise                                             # busy, a full disk: tried again, nothing given up
+            except Exception as exc:
+                if n == len(tries):
+                    raise
+                _log(db_path, f"repair: what the damaged library still reads doesn't fit together "
+                              f"({type(exc).__name__}: {exc}): tried again with less of it")
         try:
             os.remove(damaged_marker(db_path))
         except OSError:
@@ -17429,6 +17843,28 @@ def repair_store(db_path, language, data_dir, user_files_dir, lock):
     finally:
         store.close()
     return EXIT_DONE
+
+
+def repair_note(store, untold=False):
+    """What the last Repair did: {"at", "lost": WHOLE … ORDER, "since": the copy's time, "aside"[, "told"]} or None
+    (`untold`: None too once a window has said it)."""
+    try:
+        note = json.loads(store.meta().get(REPAIR_NOTE) or "null")
+    except ValueError:
+        return None
+    return note if isinstance(note, dict) and not (untold and note.get("told")) else None
+
+
+def take_repair_note(store):
+    """`repair_note` for a window to say, once, whichever asks first (kept in `meta`, marked told: Send report reads
+    it)."""
+    if repair_note(store, untold=True) is None:
+        return None
+    with store._writing():
+        note = repair_note(store, untold=True)              # (read again in the write: another window took it?)
+        if note is not None:
+            store._set_meta({REPAIR_NOTE: _dumps(dict(note, told=1))})
+    return note
 
 
 # ------------------------------------------------------------------------------------------------ #

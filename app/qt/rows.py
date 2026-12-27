@@ -4147,6 +4147,8 @@ class RowsView(QListView):
                 self._restore = anchor
                 self._apply_restore()
                 self._restore = None                     # tried once: a place gone stays gone (W2.2 review A-15)
+            self._follow_rows(held[0], None)             # the keyboard's row too, when it is still here: the next Alt+↑ / ↓
+            #                                              is its (another library's rows: `ShellWindow._forget_picks`)
         if self.ep_key is not None and self._ep_line(self.ep_key) is None:
             self._set_ep("ep_key", self._ep_home(self.ep_key))    # --- row 28: its episode, or its row's opening, gone
             #                                              (a8: a part folded away: on its fold's line)

@@ -48,11 +48,14 @@ IK S3, S7). What the rows, Finished, the arrivals and *Needs you* ask for, route
   episode linked to another episode's video picks again — on its ⋯ beside *Check again* and on its *Needs you* card
   (`change_video`): the picker at the linked video's folder, the pick linked by the writer (one change, Undo), then its
   timing checked again once that change is saved. Nothing on disk moves.
+- **The journey's ▷** (VIDEO-FOUND; PROVISIONAL words): a line whose video Surasura can't find — `show_video` asks for
+  its folder, kept in *Videos kept elsewhere*, then for the video itself when it isn't there by its name.
 Nothing here reads the store or the settings on the window's thread: the writes are the writer's, the looks a worker's.
 """
 import os
 
 import itertools
+import threading
 
 from PyQt6 import sip
 from PyQt6.QtCore import QObject, QTimer
@@ -64,6 +67,7 @@ from app.qt import press as qpress
 
 OFF_KEYS = frozenset(("connect_enabled", "logic.automation", "automation"))
 MINED = ("in_anki", "deleted")  # Kantan-B2: the statuses of a mined episode (`view_rows`): *Mine again* on its ⋯
+SHOW_WAIT_S = 90.0      # VIDEO-FOUND: a picked folder's read waited for (a share's 4 levels); past it, said
 SETTLE_S = 6.0          # an ask saved, then its pill's press ends (A-4: two of Connect's 3 s looks; PROVISIONAL)
 
 
@@ -155,6 +159,7 @@ class MineActions(QObject):
         self._stops = {}                             # R47: file id -> its Stop's press key
         self._asked = {}                             # round 8 row 45: file id -> (its ask's number, its press's key)
         self._asks = itertools.count(1)
+        self._showing = False                        # VIDEO-FOUND: the journey's ▷ asks for a folder now
         for lst in self.lists:
             lst.press_moved = self.settle
             lst.stop_moved = self.stopped                # --- R47
@@ -669,6 +674,100 @@ class MineActions(QObject):
         if not folder:
             return False
         return bool(settings_sources.add_folder(self.win, self.win, folder))
+
+    def show_video(self, asked):
+        """VIDEO-FOUND, the journey's ▷ (`play.door_route`'s `asked`: the language, the episode's id, rel path, media
+        and label): the window in front, the folder picker at the episode's own folder; the folder picked is kept in
+        *Videos kept elsewhere* (`settings_store`'s write: Connect looks again too), read now, and the episode's video
+        looked for as ▶ looks. Not in it by its name: the video itself asked for, there (*Link…*'s picker and the
+        writer's `link_video`). One at a time; a cancelled picker changes nothing."""
+        lang, label = asked["language"], asked["label"]
+        if getattr(self.win, "language", None) != lang:
+            return
+        self.win.bring_to_front()                    # (pressed again: the picker open already comes back in front)
+        if self._showing:
+            return
+        from app.services import own_folder
+        data, opener = path_utils.get_data_path(lang), own_folder.opener_of(self.win)
+        self._showing = True
+        failed = self._show_failed
+
+        def guarded(step):                           # (a step that breaks lets the next press ask again)
+            def run(got):
+                try:
+                    step(got)
+                except Exception:
+                    self._showing = False
+                    raise
+            return run
+
+        def pick(start):
+            if not self._still(lang):
+                return
+            folder = self.pick_folder(strings.SHOW_VIDEO_TITLE.format(label=label), start or windows.content_folder())
+            if not folder or not self._still(lang):
+                self._showing = False
+                return
+            self.win.say(strings.SHOW_VIDEO_LOOKING.format(label=label))
+            self._keep_videos_in(lang, os.path.normpath(folder))
+            qpress.run(None, ("show-video", "look"), lambda: (_video_patterns(), self._look_there(asked)),
+                       then=guarded(lambda got: found(folder, *got)), failed=failed, win=self.win)
+
+        def found(folder, patterns, path):
+            if not self._still(lang):
+                return
+            if path is None:
+                self.win.say(strings.SHOW_VIDEO_BUSY)
+            elif path:
+                self.win.say(strings.SHOW_VIDEO_FOUND.format(label=label))
+            elif self.win.moves is not None and self.win.moves.refused() is None:
+                video = self.pick_file(strings.SHOW_VIDEO_PICK.format(label=label), folder, patterns)
+                moves = self.win.moves
+                if video and self._still(lang) and moves is not None and moves.refused() is None:
+                    moves._give(drag.Ticket(strings.LINKING_ONE.format(label=label), (), (asked["id"],)),
+                                lambda t: moves.writer.link_video(asked["id"], video, label=t))
+            self._showing = False
+        qpress.run(None, ("show-video", "start"), lambda: own_folder.read(opener, data, (asked["id"],), (asked["rel"],)),
+                   then=guarded(pick), failed=failed, win=self.win)
+
+    def _still(self, lang):
+        """The window is there and on `lang` yet; else the ask is let go."""
+        if not sip.isdeleted(self) and getattr(self.win, "language", None) == lang:
+            return True
+        self._showing = False
+        return False
+
+    def _show_failed(self, info):
+        self._showing = False
+        self.win.say(str(info[0]))
+
+    def _keep_videos_in(self, lang, folder):
+        """`folder` added to `lang`'s *Videos kept elsewhere* (none when it is one already), Connect told as Settings'
+        own row tells it."""
+        from app.connect import settings_values, videos
+        from app.qt import settings_store
+        service = self.win.services.settings
+        before = service.get()
+
+        def add(settings):
+            mine = videos.configured(settings, lang)
+            if os.path.normcase(folder) in {os.path.normcase(os.path.normpath(f)) for f in mine}:
+                return {}
+            return {"connect_video_folders":
+                    settings_values.folders_value(settings.get("connect_video_folders") or [], lang, mine + [folder])}
+        changes = service.set_if(add)
+        if changes:
+            settings_store.kick_on_release(before, changes, service, win=self.win)
+
+    def _look_there(self, asked):
+        """(A worker.) The folders read again, then ▶'s own lookup -> the video's path, "" for none, None: not read yet."""
+        from app.services import play
+        self.win.services.settings.flush(SHOW_WAIT_S)
+        looks, read = self.win.looks, threading.Event()
+        if looks is not None and looks.look_for_videos() and looks.when_videos_looked(read.set) and \
+                not read.wait(SHOW_WAIT_S):
+            return None
+        return play.to_open(asked["language"], asked["id"], asked["rel"], asked["media"])[0] or ""
 
     def _needs_make_cards(self, entry, _line=None):
         """A gap's *Make their cards* (P4.1 WF, IK D-1 lean (a)): Connect's ordinary work, not an ask — so no store

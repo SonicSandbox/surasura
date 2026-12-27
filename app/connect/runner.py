@@ -382,6 +382,7 @@ class Needs(Exception):
     def __init__(self, kind, say, whole=False, standing=False, once=False):
         super().__init__(say)
         self.kind, self.say, self.whole, self.standing, self.once = kind, say, whole, standing, once
+        self.waiting = None                 # AM-DICT: a re-import's (dictionaries, profile)
 
 
 class Skip(Exception):
@@ -502,9 +503,10 @@ def run(loaded, languages, steps=None, ledger=None, sleep=None, cancel=None, loo
             if not work or not outside:
                 # nothing to look at again — unless a kick came during this pass (a video linked while Connect mined
                 # another episode: Michi-VF review B1) and let a parked job go: then one more pass, never an exit
-                # that leaves it parked for a start no one makes (a link puts nothing in the inbox)
+                # that leaves it parked for a start no one makes (a link puts nothing in the inbox). PRESS-WAIT: or left
+                # its ask in the inbox after the pass last read it — never read only by the next Connect, after the sync
                 if not (_woken(steps, ledger, parked) and any(_open_jobs(ledger, lang, parked) or _swap_due(ledger, lang)
-                                                              for lang in languages)):
+                                                              or _unread(steps, lang) for lang in languages)):
                     break
                 continue
             if not _window_open(steps):
@@ -529,7 +531,8 @@ def run(loaded, languages, steps=None, ledger=None, sleep=None, cancel=None, loo
             ledger.close()
         getattr(steps, "end_listening", lambda: None)()     # Michi-T1: a release heard beside the mining ends
         try:
-            steps.settle()                  # a pending sync is sent before Connect exits (P2.3)
+            if steps.settle():              # a pending sync is sent before Connect exits (P2.3)
+                summary.pop("stopped", None)    # PRESS-WAIT: what stopped it is over, and a kick waits: the next starts
         except Exception:
             log.exception("Connect's pending sync wasn't sent")
         _sweep_online(steps)                # Michi-YT: no downloaded video outlives the run
@@ -903,6 +906,19 @@ def _kicked(steps):
         return False
 
 
+def _unread(steps, lang):
+    """PRESS-WAIT: does the inbox hold something the run hasn't read (`Steps.unread`)? A stand-in without the look, or
+    a look that fails (logged), says no: the next Connect reads it (`connect_verbs._loop`)."""
+    unread = getattr(steps, "unread", None)
+    if unread is None:
+        return False
+    try:
+        return bool(unread(lang))
+    except Exception:
+        log.warning("Connect couldn't look whether its inbox holds more; the next one reads it", exc_info=True)
+        return False
+
+
 def _woken(steps, ledger, parked):
     """`_kicked`, and a kick that may have found videos (`kick.VIDEOS`: a look that recorded videos while an episode
     waits on one — *Find its folder…*'s) lets the jobs parked on their video go again this run: a Connect running for
@@ -913,9 +929,12 @@ def _woken(steps, ledger, parked):
     if not woke:
         return False
     # an answer that queued a parked job again (Stage B: the speech model's question, a restarted line-up) lets it go
-    # again this run — never a job still waiting as it was parked
-    for job_id in [j for j in parked if (ledger.job_by_id(j) or {}).get("state") == "queued"]:
-        del parked[job_id]
+    # again this run — never a job still waiting as it was parked (one part-way keeps waiting, its reason cleared:
+    # `actions.setup_finished`)
+    for job_id in list(parked):
+        job = ledger.job_by_id(job_id) or {}
+        if job.get("state") == "queued" or (job.get("state") == "waiting" and not job.get("reason")):
+            del parked[job_id]
     for job_id in [j for j in parked if (ledger.job_by_id(j) or {}).get("reason") == NOT_PRESTUDIED]:
         del parked[job_id]                  # PRESTUDIED-MINE: any kick (a mark, the switch) — the next look asks again
     if not _paused_now(steps):              # Mado-PZ: resumed (the resume's kick) — a job a pause cut goes on this run
@@ -982,7 +1001,7 @@ def _language(steps, ledger, lang, prepared, parked, out):
     only_asked = False          # on battery with a *Mine now* waiting: this pass mines the asked ones alone (M-3)
     held = ON_BATTERY           # ... or a Generate first on a gentle PC (Haya-LD): the rest wait with its reason
     try:
-        wait = _blocked(steps, lang, None)
+        wait = _blocked(steps, lang, None) or _reimport_wait(steps, ledger, lang)
         if wait is not None and wait.reason in (ON_BATTERY, GENERATE_FIRST) and (_swap_due(ledger, lang) or any(
                 j.get("asked_at") for j in _open_jobs(ledger, lang, parked))):
             # PRESS-POWER: a journey press (⇄, *Add now*) is no job yet — `_swap_look`, past this gate, makes it one
@@ -1092,9 +1111,12 @@ def _language(steps, ledger, lang, prepared, parked, out):
         except Needs as n:
             if _need(ledger, lang, n, job):
                 out["needs"].append(n.say)
-            _wait(ledger, job, Wait(n.say, look=False, resume=_resume_of(ledger.job_by_id(job["id"]))), out, parked)
+            again = n.kind == REIMPORT_NEED
+            if again:
+                _reimport_said(steps, ledger, lang, n)
+            _wait(ledger, job, Wait(n.say, look=again, resume=_resume_of(ledger.job_by_id(job["id"]))), out, parked)
             if n.whole:                     # the language's trouble: every episode waits on it, named once
-                return _waiting_all(ledger, lang, parked, out, n.say, False, tried) or outside
+                return _waiting_all(ledger, lang, parked, out, n.say, again, tried) or outside
         except Exception as e:              # R15: a fault of one job never ends the run nor hides it
             _ledger_whole(ledger)           # (but a damaged ledger does: no card is made that it can't record)
             log.exception("Connect's job %s stopped on an error", job["id"])
@@ -1256,6 +1278,9 @@ def _fixed(ledger, lang, kinds=None, item_id=None, keep=()):
 WHOLE_STEPS = {"picking": ("list-unreadable", "no-store", "known-words-unreadable", "mine-words-setting"),
                "mining": ("anki-refused",), "recording": ("no-store",), "filling": ("backfill-deck",),
                "ordering": ("junban-deck",)}
+# AM-DICT: the learner's own dictionaries need Anki Miner's window once after its update (`setup.REIMPORT_NEED`). It
+# ends while Connect runs, so it is looked at again as a wait is, never kept for the next start
+REIMPORT_NEED = "anki-miner-reimport"
 # The words an alpha 6 Connect recorded once per episode for these (`verbs`' constants): fixed as the step goes through
 OLD_SAYS = {"picking": ("UNFINISHED",), "filling": ("BACKFILL_ONE_DECK",), "ordering": ("JUNBAN_ONE_DECK",)}
 
@@ -1270,6 +1295,34 @@ def _need(ledger, lang, need, job):
                            standing=bool(getattr(need, "once", False)))
     _fixed_said(ledger, lang, (need.say,))
     return ledger.need(lang, need.kind, need.say, standing=True)     # a state: never counted again while it stands
+
+
+def _reimport_said(steps, ledger, lang, need):
+    """AM-DICT: the re-import asked for (`need`, a Needs of REIMPORT_NEED): what it waits for kept for the run
+    (`_reimport_wait`), and an older *setup isn't finished* line gone: the rest of its setup is right."""
+    _fixed(ledger, lang, kinds=("anki-miner-setup",))
+    try:
+        steps.reimports = dict(getattr(steps, "reimports", None) or {}, **{lang: (need.say, need.waiting)})
+    except AttributeError:
+        pass
+
+
+def _reimport_wait(steps, ledger, lang):
+    """AM-DICT: a Wait while the dictionaries this run was stopped by are still as they were (a few small files read:
+    no word picked again, Anki Miner not started); None once they are re-imported — the line goes then — or when it
+    can't be told (one switched off, a file being written: Anki Miner is asked again, the line stays till it's right)."""
+    said = (getattr(steps, "reimports", None) or {}).get(lang)
+    if said is None:
+        return None
+    from app import own_dicts
+    say, (waiting, profile) = said[0], said[1] or (None, None)
+    done = own_dicts.reimported(waiting, lang, profile)
+    if done is False:
+        return Wait(say)
+    steps.reimports.pop(lang)
+    if done:
+        _fixed(ledger, lang, kinds=(REIMPORT_NEED,))
+    return None
 
 
 def _through(ledger, lang, step):
@@ -4260,13 +4313,20 @@ class Steps:
         return circle in held[1]
 
     def settle(self):
-        if _circle_paused(self, "anki"):    # Kantan-G: Anki's circle paused — the pending sync stays pending (S2:
-            log.info("Connect: Anki's circle is paused: its pending AnkiWeb sync waits")    # Anki's close carries it)
-            return
-        from app.cli.verbs import _session
-        session = _session(self.loaded)
-        if session is not None:
-            session.settle(self.url, self.loaded)
+        """The run's last step: its pending AnkiWeb sync, waited for. PRESS-WAIT: a kick since the run's last look at
+        its wake mark ends the wait at once, with nothing stopping Connect now (`_stop`): the next Connect, started by
+        that mark (`connect_verbs._loop`), mines what was pressed on the settings as they are then, and its own
+        `settle` sends the one sync (pending in the sync rule's state). -> was it kicked so, by the end?"""
+        from app.connect import kick
+        with kick.Ear(self._woken, lambda: _stop(self) is None) as ear:
+            if _circle_paused(self, "anki"):    # Kantan-G: Anki's circle paused — the pending sync stays pending (S2:
+                log.info("Connect: Anki's circle is paused: its pending AnkiWeb sync waits")    # Anki's close carries it)
+                return ear.is_set()
+            from app.cli.verbs import _session
+            session = _session(self.loaded)
+            if session is not None and not ear.is_set():
+                session.settle(self.url, self.loaded, cancel=ear, sleep=ear.wait)
+            return ear.is_set()
 
     # --- the library --------------------------------------------------------------------------------------- #
     def _store(self, lang):
@@ -4286,6 +4346,11 @@ class Steps:
         with store:
             connect_verbs._store_write(lambda: inbox.consume(store, lang, ledger), WAIT_S)
             connect_verbs._level(store, lang, self.loaded)
+
+    def unread(self, lang):
+        """PRESS-WAIT: does the store hold an event or an ask Connect hasn't read (`connect_verbs._pending`)?"""
+        from app.cli import connect_verbs
+        return connect_verbs._pending(lang)
 
     def made_words(self, lang, job):
         """SWAP-KEEP dup-b: the words the job's pick counts as made, read now (`library.made_words_for`, one store read)."""
@@ -4811,17 +4876,14 @@ class Steps:
         whose time moved are listed again). The folders the store reads as sources (SRC M1: the ones on) are indexed
         as the folders you added are, as deep: a subtitle in `Show/Subs/` finds `Show/ep.mkv`, and a video that came
         after its subtitle is found by name. A source offline keeps what it last listed (the index's own rule)."""
-        from app.connect import library, videos
+        from app.connect import videos
         made = getattr(self, "_video_index", {})
         if lang not in made:
             with self._open(lang) as store:
-                shallow = sorted({os.path.dirname(r["video_path"]) for records in library.pairings(store).values()
-                                  for r in records if isinstance(r, dict) and isinstance(r.get("video_path"), str)
-                                  and r["video_path"]})
-                sources = [s["path"] for s in store.sources(counts=False)]
+                # (the folders you added read again at a videos kick: Michi-VF)
+                shallow, deep, sources = videos.places(store, getattr(self, "_video_folders", None) or self.loaded)
             index = videos.Index(lang)
-            added = getattr(self, "_video_folders", None) or self.loaded     # read again at a videos kick (Michi-VF)
-            index.refresh(shallow, videos.configured(added, lang), sources=sources)
+            index.refresh(shallow, deep, sources=sources)
             made[lang] = index
             self._video_index = made
         return made[lang]
@@ -5552,20 +5614,27 @@ class Steps:
 
     def notes_gone(self, lang):
         """Row 2.4.14: the store's note ids (yours and Connect's) checked against Anki once a run; the gone ones
-        told to the store (`Store.notes_gone`, L3.3). Nothing when Anki doesn't answer, when it is open on another
+        told to the store (`Store.notes_gone`, L3.3), never those of an Anki profile left (`_gone_here`). Nothing when Anki doesn't answer, when it is open on another
         profile now (known-sync and Generate ran since the run's first look), or when every one of 10 or more notes
         reads as gone (another collection answering, never a learner's day: logged, looked at again next run;
         adversary L3.3 wiring #4). Once a run per language (`prepare`'s, or `run`'s for a language with nothing to
         mine): a look Anki didn't answer is asked again."""
         if lang in self._gone_looked:
             return []
-        from app.connect import anki_session, library, shelf
+        from app.connect import anki_session, library, setup, shelf
         with self._open(lang) as store:
             ids = library.note_ids(store)
         anki = self._anki()
+        profile = setup.anki_profile()
         gone = shelf.gone_notes(anki, ids)
         if gone and anki_session.waiting(self.url, self.loaded) is not None:
             return []                       # another profile now: nothing marked, asked again (never `looked`)
+        if profile:
+            if setup.anki_profile() != profile:
+                return []                   # the learner chose another one meanwhile: asked again
+            gone = self._gone_here(lang, profile, gone)
+            if gone is None:
+                return []                   # not kept: nothing marked, asked again next run
         if gone and len(gone) == len(ids) >= ALL_GONE_MIN:
             log.warning("Connect's deleted-card check: Anki has none of the %d notes the library holds; nothing "
                         "marked gone", len(ids))
@@ -5578,6 +5647,31 @@ class Steps:
         self._gone_looked.add(lang)         # only once the look is done: one that raised is asked again
         self._keep_old(lang)
         return gone
+
+    def _gone_here(self, lang, profile, gone):
+        """ANKI-PROFILE: `gone` without the notes of a profile the learner left — a card made there isn't in this
+        one, and nobody deleted it. The first look in another profile than the last look's keeps every note it lacks
+        as *elsewhere* (`Ledger.keep_elsewhere`: one of them found later, imported here, is a note like any other
+        again). No look kept yet: the profile changed before this version only when Connect made a card before it
+        began working here. -> a list, or None when it couldn't be kept (logged)."""
+        from app.connect import setup
+        from app.connect.ledger import Ledger
+        try:
+            with Ledger() as ledger:
+                kept = ledger.notes_elsewhere(lang)
+                if kept is None:
+                    since = setup.profile_since_ms()
+                    moved = bool(gone and since and ledger.made_before(since))
+                    elsewhere = {n for n in gone if n < since} if moved else set()
+                else:
+                    elsewhere = set(gone) if kept[0] != profile else kept[1] & set(gone)
+                if kept != (profile, elsewhere):
+                    ledger.keep_elsewhere(lang, profile, elsewhere)
+            return [n for n in gone if n not in elsewhere]
+        except Exception:
+            log.warning("Connect couldn't keep which cards are in another Anki profile; it looks again next run",
+                        exc_info=True)
+            return None
 
     def _ask_why(self, lang, gone, anki=None):
         """Kyou-DW: the look's gone notes remembered as deleted by you (`deleted.seen`: *Needs you* asks why), before
@@ -7033,7 +7127,10 @@ def _miner_wait_or_needs(error, url=None):
     if error.kind == "absent":
         return Skip("Anki Miner isn't installed")
     from app.cli.verbs import _MINER_CODES
-    return Needs(f"anki-miner-{error.kind}", error.message, whole=_MINER_CODES.get(error.kind) == "needs-you")
+    needs = Needs(f"anki-miner-{error.kind}", error.message, whole=_MINER_CODES.get(error.kind) == "needs-you")
+    if error.kind == "reimport" and isinstance(error.verdict, dict):
+        needs.waiting = (error.verdict.get("waiting"), error.verdict.get("profile"))
+    return needs
 
 
 def one_file(record):

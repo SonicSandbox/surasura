@@ -84,6 +84,7 @@ class Bridge(QObject):
     automation_changed = pyqtSignal(object)      # automatic sync / Generate / 順's State
     chores_changed = pyqtSignal(object)          # the chores' State (Connect's line, Koe's port)
     indexed = pyqtSignal(object)                 # the indexer ran (its language)
+    repaired = pyqtSignal(object)                # REPAIR-3: (language, what a Repair did), told at the next open
     words_marked = pyqtSignal(object)            # a word list's write landed (its language: `Services.words_heard`)
     quit_asked = pyqtSignal(object)              # the update hands over: the window closes
     ukai_asked = pyqtSignal(object)              # 鵜 Ukai asks to pair (`ukai_pairing.Request`): the Allow card
@@ -115,6 +116,9 @@ class Bridge(QObject):
         if chores is not None:
             chores.subscribe(lambda state: self._emit("chores_changed", state))
             chores.on_indexed(lambda language: self._emit("indexed", language))
+            told = getattr(chores, "on_repaired", None)              # (a test's stand-in may have none)
+            if told is not None:
+                told(lambda language, note: self._emit("repaired", (language, note)))
 
     def tell_words(self, language):
         """(Any thread.) `Services.words_heard`'s: a Known, Ignore or Still learning write landed (BRIDGE-2)."""

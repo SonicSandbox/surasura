@@ -21,7 +21,10 @@ class Worker:
     def __init__(self, world):
         self.world, self.asked, self.waiting = world, [], []
 
-    def estimate(self, path, placed=0, callback=None, piece=(), pressed=False):
+    def drop(self, _rid):
+        return False                                # (it has every ask already: each one's answer comes)
+
+    def estimate(self, path, placed=0, callback=None, piece=(), pressed=False, show=None):
         self.asked.append(os.path.basename(path))
         if self.world.paused:                       # (New arrivals' circle paused: unanswered until its resume)
             self.waiting.append(lambda: self.estimate(path, placed, callback, piece, pressed))
@@ -46,8 +49,8 @@ def world(request, tmp_path, monkeypatch):
     for rel in sum(rels, []):
         (w.data / rel).parent.mkdir(parents=True, exist_ok=True)
         (w.data / rel).write_text(rel, encoding="utf-8")
-    w.arrivals = (types.SimpleNamespace(item_ids=(1, 2, 3), rel_paths=tuple(rels[0])),
-                  types.SimpleNamespace(item_ids=(9,), rel_paths=tuple(rels[1])))
+    w.arrivals = (types.SimpleNamespace(key="p1", item_ids=(1, 2, 3), rel_paths=tuple(rels[0])),
+                  types.SimpleNamespace(key="i9", item_ids=(9,), rel_paths=tuple(rels[1])))
     known = tmp_path / "KnownWord.json"
     known.write_text("{}", encoding="utf-8")
     w.known = known
@@ -128,7 +131,7 @@ def test_a_late_answer_asked_before_the_known_words_moved_pushes_no_number_out(w
     late, worker.waiting, worker.world.paused = worker.waiting, [], False
     _touch(world.known)
     (world.data / "new.txt").write_text("新しい", encoding="utf-8")
-    nums.want(world.arrivals + (types.SimpleNamespace(item_ids=(12,), rel_paths=("new.txt",)),))
+    nums.want(world.arrivals + (types.SimpleNamespace(key="i12", item_ids=(12,), rel_paths=("new.txt",)),))
     shown = nums.estimates()
     assert set(shown) == {1, 2, 3, 9, 12}
     for ask in late:
@@ -163,7 +166,7 @@ def test_a_figure_whose_arrival_left_is_kept_no_longer_and_a_new_one_alone_is_as
     nums.save()
     assert worker.asked == [] and len(figures.read(str(world.file))) == 3
     (world.data / "new.txt").write_text("新しい", encoding="utf-8")
-    world.arrivals += (types.SimpleNamespace(item_ids=(12,), rel_paths=("new.txt",)),)
+    world.arrivals += (types.SimpleNamespace(key="i12", item_ids=(12,), rel_paths=("new.txt",)),)
     assert world.open()[1].asked == ["new.txt"]
 
 
@@ -292,7 +295,7 @@ def test_a_long_show_closed_amid_its_count_goes_on_at_the_next_open_beside_numbe
     for rel in rels:
         (world.data / rel).write_text(rel, encoding="utf-8")
     show = tuple(range(101, 101 + n))
-    world.arrivals = (world.arrivals[1], types.SimpleNamespace(item_ids=show, rel_paths=tuple(rels)))
+    world.arrivals = (world.arrivals[1], types.SimpleNamespace(key="p7", item_ids=show, rel_paths=tuple(rels)))
     registry, clients = jobs.JobRegistry(), []
 
     def opened(gate):
@@ -302,11 +305,11 @@ def test_a_long_show_closed_amid_its_count_goes_on_at_the_next_open_beside_numbe
         clients.append(client)
         asked = []
 
-        def estimate(path, placed=0, callback=None, piece=(), pressed=False):
+        def estimate(path, placed=0, callback=None, piece=(), pressed=False, show=None):
             asked.append(os.path.basename(path))
-            client.estimate(path, placed, lambda said: callback(said) if said.get("error")
-                            else figured.estimate(path, placed, callback, piece), piece, pressed)
-        nums._client = types.SimpleNamespace(estimate=estimate)
+            return client.estimate(path, placed, lambda said: callback(said) if said.get("error")
+                                   else figured.estimate(path, placed, callback, piece), piece, pressed, show)
+        nums._client = types.SimpleNamespace(estimate=estimate, drop=client.drop)
         nums.want(world.arrivals)
         return nums, client, asked, handed
 
@@ -364,7 +367,7 @@ def test_the_known_words_moving_amid_a_shows_count_move_the_footers_count_and_ev
     for rel in rels:
         (world.data / rel).write_text(rel, encoding="utf-8")
     show = tuple(range(101, 101 + n))
-    world.arrivals = (world.arrivals[1], types.SimpleNamespace(item_ids=show, rel_paths=tuple(rels)))
+    world.arrivals = (world.arrivals[1], types.SimpleNamespace(key="p7", item_ids=show, rel_paths=tuple(rels)))
 
     def know(count):
         """The first `count` words known; the figures worked out from now on go by them. -> the footer's count."""
@@ -378,15 +381,18 @@ def test_the_known_words_moving_amid_a_shows_count_move_the_footers_count_and_ev
         for one in which:
             (tmp_path / f"gate.{one}").touch()
     assert [know(1), know(1)] == [1, 1]
-    registry, asked = jobs.JobRegistry(), []
+    registry, asked, came = jobs.JobRegistry(), [], []
     client = ArrivalsWorker(registry, world.lang, command=[sys.executable, "-c", _TOLD, str(tmp_path / "gate")])
     nums, figured, _handed = world.open(show=False)
 
-    def estimate(path, placed=0, callback=None, piece=(), pressed=False):
+    def estimate(path, placed=0, callback=None, piece=(), pressed=False, show=None):
         asked.append((os.path.basename(path), pressed))
-        client.estimate(path, placed, lambda said: callback(said) if said.get("error")
-                        else figured.estimate(path, placed, callback, piece), piece, pressed)
-    nums._client = types.SimpleNamespace(estimate=estimate)
+
+        def told(said):
+            callback(said) if said.get("error") else figured.estimate(path, placed, callback, piece)
+            came.append(path)
+        return client.estimate(path, placed, told, piece, pressed, show)
+    nums._client = types.SimpleNamespace(estimate=estimate, drop=client.drop)
     try:
         nums.want(world.arrivals)
         let(1, 2, 3)                                            # the book, two episodes; the third is in the worker
@@ -397,14 +403,17 @@ def test_the_known_words_moving_amid_a_shows_count_move_the_footers_count_and_ev
         assert nums.figures(show[-1]) is None                   # (Ukai's line waits on the last episode)
         assert sorted(name for name, _p in asked[n + 1:]) == sorted(name for name, _p in asked[:n + 1])
         assert [name for name, pressed in asked if pressed] == [os.path.basename(rels[-1])]
-        let(4, 5)                                               # the one that was in the worker, then the press
+        let(4)                                                  # the one that was in the worker: too old to be shown
+        assert _until(lambda: len(came) == 4) and show[2] not in nums.estimates()
+        let(5)                                                  # the press
         assert _until(lambda: set(nums.estimates()) == {show[-1]})
         today = nums.estimates()
-        let(6, 7)                                               # two asked before the words moved, answered late
-        assert _until(lambda: len(client._attempt.sent) == 8) and nums.estimates() == today
+        let(6, 7)                                               # (ASK-ONCE: those that waited as the words moved were
+        assert _until(lambda: set(nums.estimates()) == {9, show[0], show[-1]})      # dropped: the next are today's)
+        today.update(nums.estimates())
         let("all")
         assert _until(lambda: len(nums.estimates()) == n + 1) and not nums._failed
-        assert len(asked) == 2 * (n + 1)
+        assert len(asked) == 2 * (n + 1) and today.items() <= nums.estimates().items()
     finally:
         client.stop()
         registry.quit(timeout=30)

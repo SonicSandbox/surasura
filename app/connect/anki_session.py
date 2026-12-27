@@ -28,6 +28,7 @@ P4.1 row 4.1.1), and never under `SURASURA_NO_ANKI_SYNC` (the test suites, a dev
 no Tk. Every call that talks to Anki runs on a worker.
 """
 import os
+import re
 import time
 
 LOOK_TIMEOUT = 3                # seconds a look waits for Anki (a closed port is refused at once)
@@ -47,6 +48,13 @@ OTHER_PROFILE = 'Waiting for Anki\'s profile "{}": "{}" is open.'
 NO_PROFILE_YET = "Waiting for Anki to say which profile is open."
 NO_PROFILE_DECKS = "Waiting for the Anki profile that holds your decks."
 REVIEWING = "Waiting while you review in Anki."
+_OTHER_PROFILE = re.compile(re.escape(OTHER_PROFILE).replace(r"\{\}", "(.*)") + r"\Z", re.DOTALL)
+
+
+def other_profile(reason):
+    """OTHER_PROFILE's two names -> (Connect's profile, the one that was open), or None for any other reason."""
+    found = _OTHER_PROFILE.match(reason) if isinstance(reason, str) else None
+    return found.groups() if found else None
 
 
 def on(settings):
@@ -239,7 +247,8 @@ def settle(url, settings, cancel=None, sleep=time.sleep, clock=time.time):
     sent when its time comes — a newer write restarts the wait — and never once Anki has closed (its own sync on close
     carried the order). Waits at most the rule's delay + SETTLE_MARGIN_S, and never for a delay over
     SETTLE_MAX_DELAY_S (a process isn't kept alive for hours: Anki's own sync on close carries the order, or the
-    re-plan's host sends it while its preview is on). -> what the sync answered, `anki-closed`, or None (none pending, Connect off,
+    re-plan's host sends it while its preview is on). Cancelled (a press, PRESS-WAIT: `kick.Ear`), the sync stays
+    pending for the next `settle`. -> what the sync answered, `anki-closed`, or None (none pending, Connect off,
     cancelled, out of time)."""
     if not on(settings):
         return None
@@ -255,6 +264,8 @@ def settle(url, settings, cancel=None, sleep=time.sleep, clock=time.time):
         if (cancel is not None and cancel.is_set()) or clock() >= limit:
             return None
         sleep(max(0.2, min(next_look - clock(), 5.0, limit - clock())))
+        if cancel is not None and cancel.is_set():
+            return None                     # never a sync first because its time came too: the press's cards come before
 
 
 def at_window(settings, opening=False, say=None, sleep=time.sleep, clock=time.time, cancel=None):

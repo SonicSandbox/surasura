@@ -157,6 +157,8 @@ body:not(.zh) .rd { margin-top:12px; }
 .pl { width:32px; height:32px; border-radius:7px; border:1px solid var(--line-hi); background:var(--surface); color:var(--accent); cursor:pointer; flex:none; display:grid; place-items:center; margin-top:4px; padding:0; }
 .pl.none { visibility:hidden; }
 .pl.mute { border-color:transparent; background:none; color:var(--ink-dim); cursor:default; }
+.pl.lost { border:1px dashed var(--ink-faint); background:none; color:var(--ink-dim); }   /* ▷: its video isn't found (dashed: not there yet, as ☆) */
+.novid .ln:not(:hover):not(:focus-within) .pl.lost:not(.wait) { visibility:hidden; }   /* a journey with no video at all: only under the pointer */
 .pl.wait > svg { display:none; }   /* a line being cut (clip/cut): the spinner in the triangle's place */
 .fl { margin-left:auto; opacity:0; border:0; background:none; color:var(--ink-faint); cursor:pointer; font-size:14px; min-width:32px; min-height:32px; border-radius:6px; flex:none; }
 .ln:hover .fl, .fl.lit, .fl.wait, .fl.queued { opacity:1; } .fl.lit { color:var(--warn); }
@@ -370,6 +372,8 @@ const BARE = OUTSIDE;
 let SWAP_SHOWN = !OUTSIDE;
 document.documentElement.lang = LANG === "zh" ? "zh" : "ja";
 document.body.classList.toggle("zh", LANG === "zh");
+if (!Array.isArray(HEAD.dirs)) HEAD.dirs = [];
+document.body.classList.toggle("novid", !HEAD.dirs.length);
 $("lname").textContent = (LANG === "zh" ? "中文" : "日本語") + " · Journey";
 
 /* ---- the page's settings (SPEC §1.4): Surasura's keys, written through the door; look ones applied here ---- */
@@ -938,6 +942,7 @@ async function sayHello() {
     } finally { HELLO = null; }                           // (the queue's sending is not waited for: a later focus asks)
     await flushQueue();
     if (changed || had !== JSON.stringify(routes)) { drawWord(); rail.update("all"); }   // only what the answers changed
+    LOOKED.clear(); lostSoon();                          // (come back to: its folder may have been shown meanwhile)
     await carryOldIgnores();
   } finally { drawScope(); D.heard++; }
 }
@@ -1209,7 +1214,9 @@ function lineItem(src) {
   const e = src && src[2] >= 0 ? EPS[src[2]] : null;
   return src && src.length > 5 ? src[5] : e ? e[0] : null;
 }
-function lineId(ln, src) {
+const KEPT_ID = new WeakMap();                          // VIDEO-FOUND: a line given its time here (`findVideo`) keeps the key its ⚑ and asks have
+function lineId(ln, src) { return KEPT_ID.get(ln) || timedId(ln, src); }
+function timedId(ln, src) {
   const at = ln[2], item = lineItem(src);
   if (item != null && typeof at === "number" && isFinite(at)) return `${item}:${Math.round(at * 1000)}`;
   let h = 0x811c9dc5;
@@ -1440,7 +1447,8 @@ function readingHtml(w) {
     const line = showPitch && tones ? `<span class="tones">${[...tones].map((t) => `<b style="background:var(--t${t})"></b>`).join("")} tones ${[...tones].join(" ")} <button class="q" data-help="tones" aria-label="What the tones mean">?</button></span>` : "";
     return `<span class="kana jp">${sy}</span>${line}`;
   }
-  const base = kana(k || r), alt = k && r && kana(k) !== kana(r) ? `<span class="alt">· ${esc(kana(r))}</span>` : "";
+  const jiru = /ジル$/.test(k) && /ズル$/.test(r);       // (しんじる: its old しんずる is no second reading)
+  const base = kana(k || r), alt = k && r && !jiru && kana(k) !== kana(r) ? `<span class="alt">· ${esc(kana(r))}</span>` : "";
   let graph = "";
   if (showPitch) graph = w[8] == null ? "" : pitchSvg(w[8], k || r);
   const none = showPitch && w[8] == null ? `<span class="nop">No pitch data for this word</span>` : "";
@@ -1495,7 +1503,8 @@ function lineHtml(id, w, k, p, sel, meet, pick) {   // line k of the word's, sho
   const label = src ? src[0] : "", kind = src ? src[1] : "", play = src ? src[3] : "";
   const named = Number.isInteger(ln[5]) ? `${label} · p.${ln[5]}` : label;   // M2: a manga line's page (ln[5])
   const pg = Number.isInteger(ln[5]) ? `<span class="pg"><span class="pd">· </span>p.${ln[5]}</span>` : "";   // shown with Icon too
-  const can = play && (PLAYABLE.test(play) || built("clip/cut") && D.routes != null) && ln[2] != null;
+  const heard = videoLine(src);                        // LINE-SOUND: a YouTube line, its video's own sound
+  const can = heard || play && (PLAYABLE.test(play) || built("clip/cut") && D.routes != null) && ln[2] != null;
   const lid = lineId(ln, src), lit = FLAGGED.has(lid), fw = shownWait(FWAIT.get(lid));
   const flag = !OUTSIDE && built("line/flag") ? `<button class="fl ${lit ? "lit" : ""} ${fw}" data-flag="${k}" aria-label="Flag this sentence" data-tip="${lit ? "Flagged for Send report" : "Flag this sentence for Send report"}${fw === "queued" ? "\n" + waitWord() : ""}">⚑</button>` : "";
   // an ask made from this line: its card's now (the render's card line, older, gives way); one waiting: its own tag
@@ -1510,7 +1519,11 @@ function lineHtml(id, w, k, p, sel, meet, pick) {   // line k of the word's, sho
   // marked silent (SPEC § 4.5: the render sets ln[4] only while Always include one with audio is on): in the ▶'s
   // place, never beside a ▶ that plays
   const mute = ln[4] === 1 && !can;
-  return `<div class="ln ${sel ? "sel" : ""}${meet ? " fm" : ""}" data-li="${p}">${mute ? `<span class="pl mute" role="img" aria-label="No audio" data-tip="No audio: nothing to hear this line from\nIts card takes a line you can hear first"><svg class="i" viewBox="0 0 16 16"><path d="M3 6v4h2.5L9 13V3L5.5 6z"/><path d="M11.5 6.5l3 3m0-3l-3 3"/></svg></span>` : `<button class="pl ${can ? "" : "none"}" data-play="${k}" aria-label="Play the line" data-tip="▶ the line${kt("line")}"><svg class="i" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z" fill="currentColor"/></svg></button>`}<div class="lt"><div class="tx">${hl(ln[0], w)}</div><div class="src" data-tip="${esc(named)}">${kindIcon(kind)}<span class="sn">${esc(label)}</span>${pg}</div>${atHtml(w, k)}</div><span class="lm">${cm}</span>${flag}</div>`;
+  // VIDEO-FOUND (PROVISIONAL words): ▷ in the ▶'s place — its video isn't found; a press shows Surasura where
+  const lost = lostLine(src) && !(mute && !HEAD.dirs.length);
+  const pl = lost ? `<button class="pl lost" data-play="${k}" aria-label="Its video isn't found: show where it is" data-tip="Can't find this line's video\nClick: show Surasura its folder${kt("line")}"><svg class="i" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z"/></svg></button>`
+    : mute ? `<span class="pl mute" role="img" aria-label="No audio" data-tip="No audio: nothing to hear this line from\nIts card takes a line you can hear first"><svg class="i" viewBox="0 0 16 16"><path d="M3 6v4h2.5L9 13V3L5.5 6z"/><path d="M11.5 6.5l3 3m0-3l-3 3"/></svg></span>` : `<button class="pl ${can ? "" : "none"} ${heard && SOUNDING.has(lid) ? "wait" : ""}" data-play="${k}" aria-label="Play the line" data-tip="▶ the line${kt("line")}"><svg class="i" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z" fill="currentColor"/></svg></button>`;
+  return `<div class="ln ${sel ? "sel" : ""}${meet ? " fm" : ""}" data-li="${p}">${pl}<div class="lt"><div class="tx">${hl(ln[0], w)}</div><div class="src" data-tip="${esc(named)}">${kindIcon(kind)}<span class="sn">${esc(label)}</span>${pg}</div>${atHtml(w, k)}</div><span class="lm">${cm}</span>${flag}</div>`;
 }
 /* ▶'s page (SCOPE): the line's time in this video ("<Word>\t<Reading>" -> its lines' starts, in the word's own line
    order), and on YouTube a link to that second — a link the browser opens, never a fetch */
@@ -1736,7 +1749,7 @@ function drawWord() {
   setHtml(st, html);
   drawDesk();
   wantCards(i, i >= 0 && on == null);
-  aheadSoon();
+  aheadSoon(); lostSoon();
 }
 function resetSeqEp(i) { SEQ.delete(i); }
 function emptyHtml() {
@@ -2201,7 +2214,10 @@ function openFlag(k, anchor) {
 /* ▶ a line: the learner's own file, where this browser can play it; Connect's clip for the rest (clip/cut) */
 const player = $("player");
 let playEnd = null;
-player.addEventListener("timeupdate", () => { if (playEnd != null && player.currentTime >= playEnd) { player.pause(); playEnd = null; } });
+function endLine() { if (playEnd != null && player.currentTime >= playEnd) { player.pause(); playEnd = null; } }
+player.addEventListener("timeupdate", endLine);         // (about 4 a second: in a page out of sight)
+/* …and each frame while a line plays: `timeupdate` alone lets up to a quarter second of the next line be heard */
+player.addEventListener("playing", () => { const watch = () => { endLine(); if (playEnd != null && !player.paused) requestAnimationFrame(watch); }; watch(); });
 function mediaUrl(p) {                                  // "<dir index>/<path in it>" → its file: URL, or null
   const [dir, ...rest] = p.split("/"), file = rest.join("/"), base = HEAD.dirs[Number(dir)];
   // the render writes each folder's URI with no "/" at its end (`_line_media`, as the old page reads it): one goes between
@@ -2215,19 +2231,55 @@ const CLIP_MS = 35000;
 async function playLine(k) {
   const id = curWordId(), w = id != null && wordNow(id), ln = w && w[9][k];
   if (!ln) return;
-  const src = srcOf(id, ln[1]); if (!src || !src[3]) return;
+  const src = srcOf(id, ln[1]); if (!src) return;
+  playFor = lineId(ln, src);
+  if (videoLine(src)) { playSound(id, k, ln, src); return; }
+  if (lostLine(src)) { showVideo(id, k, src); return; }
+  if (!src[3]) return;
   let url = mediaUrl(src[3]), from = ln[2] || 0, end = ln[3];
   if (!url) {
     if (!live()) { toast("Surasura is closed: this line plays when the journey is open from Surasura."); return; }
     const box = wordBox(), b = box && box.querySelector(`[data-play="${k}"]`);
     if (b) b.classList.add("wait");
-    const a = await doorCall("clip/cut", { line_id: lineId(ln, src) }, CLIP_MS);
+    const a = await doorCall("clip/cut", { line_id: timedId(ln, src) }, CLIP_MS);
     if (b) b.classList.remove("wait");
     if (!a || !a.ok) { toast(a && a.error || "Surasura couldn't cut that line."); return; }
-    if (curWordId() !== id) return;
+    if (curWordId() !== id || playFor !== lineId(ln, src)) return;   // (another ▶ pressed meanwhile plays, never this over it)
     url = `http://127.0.0.1:${DOOR.port}${a.url}`; from = 0; end = null;
   }
-  try { player.src = url; player.currentTime = from; playEnd = end; await player.play(); } catch (e) { toast("This browser can't play that file."); }
+  playFrom(url, from, end);
+}
+/* ▶ a YouTube line (LINE-SOUND): its video's own sound, brought in by Surasura (line/sound) — at once when it is kept
+   (what he studies NOW is, by itself), else its button turns until it is here: the door answers `wait` and is asked
+   again. Only the newest press plays, and only on its word: a sound that came later is kept for the next press. */
+const SOUND_MS = 15 * 60000, SOUND_TOLD_MS = 1500, SOUNDING = new Set();      // the longest wait for one; when it says what it downloads; the lines (`lineId`) waited for
+// (src[4]: its link, so its video is known; src[3]: a file of the learner's own plays as ever; never ▷, `lostLine`)
+let playFor = null;                                     // the line (`lineId`) of the newest ▶ (the word's own: none)
+const videoLine = (src) => !!src && src[1] === "youtube" && !!src[4] && !src[3] && !OUTSIDE && lineItem(src) != null && D.routes != null && built("line/sound");
+function soundWait(lid, on) {
+  if (on) SOUNDING.add(lid); else SOUNDING.delete(lid);
+  const id = curWordId(), w = id != null && wordNow(id), box = wordBox(); if (!w || !box) return;
+  for (const b of box.querySelectorAll("[data-play]")) { const l = w[9][b.dataset.play]; if (l && lineId(l, srcOf(id, l[1])) === lid) b.classList.toggle("wait", on); }
+}
+async function playSound(id, k, ln, src) {
+  if (!live()) { toast("Surasura is closed: this line plays when the journey is open from Surasura."); return; }
+  const lid = lineId(ln, src), until = Date.now() + SOUND_MS;
+  if (SOUNDING.has(lid)) return;                       // (already on its way)
+  soundWait(lid, true);
+  const told = setTimeout(() => { if (curWordId() === id) toast("Getting this video's sound from YouTube… only this first time."); }, SOUND_TOLD_MS);
+  let a = null;
+  try {
+    do { a = await doorCall("line/sound", { item: lineItem(src), text: ln[0] }, CLIP_MS); }
+    while (a && a.ok && a.wait && Date.now() < until);
+  } finally { clearTimeout(told); soundWait(lid, false); }
+  const here = curWordId() === id;
+  if (!a || !a.ok || !a.found) { if (here) toast(a && a.error || (a && a.wait ? "Its sound is still coming: press ▶ again in a while." : "Surasura couldn't play that line.")); return; }
+  if (!here || playFor !== lid) return;
+  playFrom(...a.found);
+}
+async function playFrom(url, from, end) {
+  try { player.src = url; player.currentTime = from; playEnd = end; await player.play(); }
+  catch (e) { if (!e || e.name !== "AbortError") toast("This browser can't play that file."); }   // (another line pressed meanwhile: no fault)
 }
 /* Ahead of a press (J-CLIP; a cut is ~2 s, Anki Miner's own start most of it): idle on a word for AHEAD_MS, its shown
    lines from the open episode that only a cut plays are asked once, in one ask (Surasura cuts them below normal
@@ -2243,16 +2295,77 @@ function aheadSoon() {
     for (const k of shownLines(id, w).ks) {
       const ln = w[9][k], src = srcOf(id, ln[1]);
       if (!src || !src[3] || src[2] !== S.ep || ln[2] == null || mediaUrl(src[3])) continue;
-      const lid = lineId(ln, src);
+      const lid = timedId(ln, src);
       if (lid[0] !== "p" && !AHEADED.has(lid)) { AHEADED.add(lid); ids.push(lid); }
     }
     if (ids.length) doorCall("clip/cut", { line_ids: ids, ahead: true });
+  }, AHEAD_MS);
+}
+/* ▷ a line whose video wasn't found when the page was made (VIDEO-FOUND; the source's 7th value, `Sources.row`): looked
+   for again through `line/video` — quietly while the learner rests on its word (once a visit), and at the press, where
+   Surasura asks for its folder when it still isn't there. Found: its episode's lines get their ▶ here, no Generate. */
+const lostLine = (src) => !!src && src[6] === 1 && src[1] !== "youtube" && !OUTSIDE && built("line/video");
+const LOOKED = new Set(), SHOWN_VIDEO = new Map();     // items looked for this visit; items shown where: looks left while Surasura reads
+const SHOWN_LOOKS = 20, ASK_CHARS = 12000;             // (a call's lines: the door takes 64 KB)
+async function findVideo(id, src, ask) {
+  const d = CHUNKS.get(chunkOfWord(id)), mine = [];
+  for (const x of d.w) for (const ln of x[9] || []) if (d.src[ln[1]] === src) mine.push(ln);
+  let a = null, got = null;
+  for (let i = 0; i < mine.length;) {
+    const part = [];
+    for (let n = 0; i < mine.length && (!part.length || n + mine[i][0].length <= ASK_CHARS); i++) { part.push(mine[i]); n += mine[i][0].length + 3; }
+    a = await doorCall("line/video", Object.assign({ item: lineItem(src), lines: part.map((ln) => ln[0]) }, ask ? { ask: true } : { ahead: true }), CLIP_MS);
+    if (!a || !a.ok || !a.found) { if (!got) return a; break; }
+    got = a;
+    part.forEach((ln, j) => { if (!KEPT_ID.has(ln)) KEPT_ID.set(ln, lineId(ln, src)); [ln[2] = null, ln[3] = null] = a.found[2][j] || []; });
+  }
+  if (!got) return a;
+  const [name, dir] = got.found;
+  let at = HEAD.dirs.indexOf(dir);
+  if (at < 0) { at = HEAD.dirs.push(dir) - 1; document.body.classList.remove("novid"); }
+  src[3] = at + "/" + name; src[6] = 0;
+  LOOKED.delete(lineItem(src)); SHOWN_VIDEO.delete(lineItem(src));   // (its lines in another chunk are looked for when he rests there)
+  drawPart("lines");
+  return got;
+}
+async function showVideo(id, k, src) {
+  if (!live()) { toast("Surasura is closed: open the journey from Surasura to show it where this video is."); return; }
+  const box = wordBox(), b = box && box.querySelector(`[data-play="${k}"]`);
+  if (b) b.classList.add("wait");
+  const a = await findVideo(id, src, true);
+  if (b) b.classList.remove("wait");
+  if (a && a.found) {
+    if (curWordId() !== id) return;
+    if (wordNow(id)[9][k][2] != null) playLine(k); else toast("Found its video, but not where this line is in it.");
+    return;
+  }
+  if (a && a.asked) { SHOWN_VIDEO.set(lineItem(src), SHOWN_LOOKS); LOOKED.delete(lineItem(src)); lostSoon(); }
+  toast(a && a.asked ? "Surasura is asking for its folder." : a && (a.why || a.error) || "Surasura couldn't look for that video.");
+}
+let lostTimer = 0;
+function lostSoon() {
+  clearTimeout(lostTimer);
+  if (!live() || D.routes == null || !built("line/video")) return;
+  lostTimer = setTimeout(async () => {
+    const id = curWordId(), w = id != null && wordNow(id); if (!w) return;
+    let again = false;
+    for (const k of shownLines(id, w).ks) {
+      const src = srcOf(id, w[9][k][1]), item = lineItem(src);
+      if (!lostLine(src) || LOOKED.has(item) || !HEAD.dirs.length && !SHOWN_VIDEO.has(item)) continue;
+      LOOKED.add(item);
+      await findVideo(id, src, false);
+      const left = lostLine(src) ? SHOWN_VIDEO.get(item) || 0 : 0;
+      if (left) { SHOWN_VIDEO.set(item, left - 1); LOOKED.delete(item); again = true; }
+      if (curWordId() !== id) return;                  // (the word now on screen has its own look)
+    }
+    if (again) lostSoon();
   }, AHEAD_MS);
 }
 async function playWord() {
   const id = curWordId(), w = id != null && wordNow(id);
   if (!w || !(w[6] & 8)) return;
   if (!live()) { toast("Surasura is closed: ▶ the word plays from your card when Surasura is open."); return; }
+  playFor = null;
   const a = await doorCall("word/audio", { word: w[0] });
   if (!a || !a.ok) { toast(a && a.error || "No audio on its card."); return; }
   try { player.src = `http://127.0.0.1:${DOOR.port}${a.url}`; playEnd = null; await player.play(); } catch (e) {}
@@ -2910,7 +3023,7 @@ function afterFirstWord() {
 }
 window.__J = { S, page, rail: () => rail, TIMES, D, HS, MARK, MWAIT, PRE, PN, PNWAIT, STEPPED, SHOWN_NEW, isNew, newCount, FLAGGED, ASKS, CHOSEN, setAsks, readSwaps, ASK_POLL_MS, BUSY_RETRY_MS, QUEUE: () => QUEUE, SET, SET_WAIT, SETTINGS, KEYS: () => KEYS, ACTIONS, PRESETS,
   RC, go, step, walk, walkNext, epStep, markWord, pickLine, selLine, chooseLine, hasCard, pickOff, srcOf, shownLines, drawPart, drawActs, drawDesk, redrawMarks, prestudied, setSetting, setFilter, setOrder, toggleFocus, toggleList, search, jumpTo, hello, readState, flushQueue, drawWord,
-  openSettings, openKeys, openFlag, flagLine, closeLayer, doAction, curWordId, wordNow, seq, loadEp, epReady, blob, blobNow, kanjiTip, lineId, lineItem, stoneSvg, setDoor, mediaUrl,
+  openSettings, openKeys, openFlag, flagLine, closeLayer, doAction, curWordId, wordNow, seq, loadEp, epReady, blob, blobNow, kanjiTip, lineId, lineItem, stoneSvg, setDoor, mediaUrl, playWord,
   CHUNKS, SIDX, WORDS, SLN, buildSearch, findLines, goBack, placeNow, goPlace, restoreBack, backView, FOUND: () => ({ F, RES, RESI }), tipText, nextEp, listScrolled, D14_MS, get SWAP_SHOWN() { return SWAP_SHOWN; }, get OUTSIDE() { return OUTSIDE; }, MSIZES, msize, meaningSize, toggleMeaning, worthHtml, drawWorth };
 start();
 </script>

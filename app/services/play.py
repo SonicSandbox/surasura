@@ -950,6 +950,54 @@ def _find(language, rel_path, media, record, listings, find, moved=None, show=No
     return None, WHY["unreadable"] if unread else WHY["no-media"].format(word=word)
 
 
+# --- VIDEO-FOUND: the journey's ▷, a line whose video wasn't found when the page was made --------------------------- #
+LINES_MOST, LINE_CHARS = 2000, 2000         # a page's ask: one episode's lines in one of its chunks
+
+
+def door_route(body, app):
+    """`line/video` {lang, item, lines: [text], ask} -> {found: [play, folder URI, [[start, end], …]]}: the episode's
+    video looked for now, as the render looks (`static_html_generator._line_media`: this module's own lookup), and its
+    lines' times, so the page's ▷ turns ▶ with no Generate; else {found: null, why}, and with `ask` (the learner's
+    press) {…, asked: true}: the window asks for its folder (`Services.ask_video` → `mine_actions.show_video`) — never
+    while its folder only can't be reached just now. The door's thread; writes nothing."""
+    from app import door, library_store, path_utils, settings_manager
+    from app import static_html_generator as gen
+    from app.connect.runner import VIDEO_EXTENSIONS
+    from app.zh_script import effective
+    lang, item, lines = body.get("lang"), body.get("item"), body.get("lines")
+    if lang not in ("ja", "zh") or type(item) is not int or not isinstance(lines, list) or len(lines) > LINES_MOST or \
+            not all(isinstance(t, str) and len(t) <= LINE_CHARS for t in lines):
+        raise door.RouteError("Surasura couldn't read that.", "refused")
+    data_dir = path_utils.get_data_path(lang)
+    store = library_store.open_store(lang, data_dir, path_utils.get_user_files_path(lang), role="reader")
+    if store is None:
+        raise door.RouteError("Your library can't be read just now.", "busy")
+    with store:
+        rel = (store.item(item) or {}).get("rel_path")
+    if not rel:
+        raise door.RouteError("This sentence's file isn't in your library.", "gone")
+    media, dirs = gen._line_media(lang, [rel], cut_kinds=VIDEO_EXTENSIONS)
+    where = (media.get(rel) or ("",))[0]
+    if where:
+        settings = settings_manager.load_settings()
+        timer = gen.AnchorFinder(script=effective(lang, settings.get("zh_script")), language=lang)
+        path = os.path.join(data_dir, *rel.split("/"))
+        folder, _cut, name = where.partition("/")
+        return {"found": [name, dirs[int(folder)], [list(timer.times(path, text)) for text in lines]]}
+    if not body.get("ask"):
+        return {"found": None}
+    known = _rows(lang, [rel])[0].get(rel, _UNKNOWN)
+    why = to_open(lang, item, rel, known[1])[1]
+    if why in _UNSURE:                              # its drive or share is away: nowhere new to show
+        return {"found": None, "why": f"Its video: {why}."}
+    asks = getattr(app.services, "ask_video", None)
+    if asks is None or app.language() != lang:
+        return {"found": None, "why": "Its video isn't in a folder Surasura knows. Add its folder in Surasura: "
+                                      "Settings, Videos kept elsewhere."}
+    asks({"language": lang, "id": item, "rel": rel, "media": known[1], "label": gen.shown_name(path_utils.report_name(rel))})
+    return {"found": None, "asked": True}
+
+
 # --- row 55: whether ▶ shows, each episode's answer kept ----------------------------------------------------------- #
 class Looks:
     """Whether each episode's ▶ has a file to open, kept and looked at again only when it may have changed (S19).

@@ -413,8 +413,9 @@ def test_koe_absent_the_chores_still_run(monkeypatch, timers_on):
     chores.activated()
     chores.koe_changed()
     assert chores.worker.idle(5)
-    assert len(timers) == 8, ("the indexer, the store's helper, Connect's notice, the warm-up, hato's daily update, "
-                              "yt-dlp's weekly update, the grammar step's look, the helper's debounce")
+    assert len(timers) == 9, ("the indexer, the store's helper, Connect's notice, the warm-up, hato's daily update, "
+                              "yt-dlp's weekly update, the YouTube lines' sounds, the grammar step's look, "
+                              "the helper's debounce")
     assert settings.writes == [], "nothing automatic writes settings.json"
     chores.close()
 
@@ -435,7 +436,7 @@ def test_each_start_chore_runs_once_per_start(monkeypatch, timers_on):
     assert notes == [1] and warm == []                      # not at once: its timer
     assert not chores.warmed.is_set()                       # (the start probe's wait: FLAKES row 140)
     assert sorted(t.delay for t in timers) == [C.START_INDEX, C.START_MAINTAIN, C.ARRIVALS_AT, C.WARM_AT, C.HATO_AT,
-                                               C.YTDLP_AT, C.GRAMMAR_AT]
+                                               C.YTDLP_AT, C.GRAMMAR_AT, C.SOUNDS_AT]
     assert C.WARM_AT > max(C.START_INDEX, C.START_MAINTAIN, C.ARRIVALS_AT)
     [t for t in timers if t.delay == C.WARM_AT][0].call()
     assert chores.worker.idle(5)
@@ -525,6 +526,48 @@ def test_without_the_youtube_module_the_weekly_update_is_nothing(monkeypatch, ti
     assert chores.worker.idle(5)
     [t for t in timers if t.delay == C.YTDLP_AT][0].call()
     assert chores._ytdlp_thread is None
+    chores.close()
+
+
+def test_youtube_lines_sounds_start_once_after_the_starts_work_and_end_at_the_quit(monkeypatch, timers_on):
+    """LINE-SOUND: 45 s on, the sounds of NOW's YouTube titles (`line_sound.start`): once a window, never for a closing
+    one; the quit ends them, a ▶'s too when the chore never began."""
+    from modules.youtube_downloader import line_sound
+    started, closed = [], []
+    monkeypatch.setattr(line_sound, "start", lambda settings, registry: started.append((settings(), registry)))
+    monkeypatch.setattr(line_sound, "close", lambda: closed.append(1))
+    monkeypatch.setitem(sys.modules, "modules.koe", None)
+    timers = _Timers()
+    chores, registry, _p = _make(settings=_Settings(target_language="zh"), timers=timers)
+    chores.started()
+    assert chores.worker.idle(5)
+    ring = [t for t in timers if t.delay == C.SOUNDS_AT][0]
+    assert C.SOUNDS_AT > C.YTDLP_AT and started == []
+    ring.call()
+    ring.call()
+    assert started == [({"target_language": "zh"}, registry)] and closed == []
+    chores.halt()
+    chores.close()
+    assert closed
+    late, _r2, _p2 = _make(timers=_Timers())
+    late.halt()
+    late._line_sounds()
+    assert len(started) == 1
+    late.close()
+
+
+@pytest.mark.parametrize("why", ["absent", "raises"])
+def test_the_sounds_never_stop_the_app(monkeypatch, timers_on, capsys, why):
+    from modules.youtube_downloader import line_sound
+    if why == "absent":
+        monkeypatch.setitem(sys.modules, "modules.youtube_downloader", None)
+        monkeypatch.setitem(sys.modules, "modules.youtube_downloader.line_sound", None)
+    else:
+        monkeypatch.setattr(line_sound, "start", lambda *_a: 1 / 0)
+    chores, _r, _p = _make(timers=_Timers())
+    chores._line_sounds()
+    assert chores._sounds_on is False
+    chores.halt()
     chores.close()
 
 

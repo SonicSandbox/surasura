@@ -277,6 +277,10 @@ class Searcher:
         self._worker.put(self._close_handle)
         self._worker.close()
 
+    def let_handle_go(self):
+        """REPAIR-3: the worker's store handle closed (Repair sets the file aside); the next search opens it again."""
+        self._worker.put(self._close_handle)
+
     def _run(self, n, query, callback):
         with self._lock:
             if n != self._asked:

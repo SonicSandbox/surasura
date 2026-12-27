@@ -381,6 +381,9 @@ def test_a_number_never_makes_a_compound(tagger):
     # 3人, 第2話 — every count would become a word of its own.
     counts = _counts("3人が来た。第2話を見た。", tagger)
     assert not any(any(ch.isdigit() for ch in lemma) and len(lemma) > 1 for lemma, _ in counts.ids)
+    # 二つ is one word since ENGINE_REVISION 78: still a count, never the front of a compound with the verb after it
+    counts = _counts("大きなかぎ穴が二つつき、銀いろのホークがある。一つ屋根の下。", tagger)
+    assert not [k for k in counts.keys if k[0] in ("二つつき", "一つ屋根")] and ("二つ", "フタツ") in counts.keys
 
 
 def test_a_verbs_collocation_is_scored_on_the_verbs_own_count(tagger, monkeypatch):

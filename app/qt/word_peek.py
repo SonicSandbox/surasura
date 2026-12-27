@@ -1013,8 +1013,8 @@ class PeekHost(QObject):
         return getattr(self.card.row, "key", None)
 
     def _here(self, key):
-        """The card still shows the row `key` (open): an answer may change what it paints."""
-        return self.card.isVisible() and self._key() == key
+        """The card still shows the row `key` (open or opening): an answer may change what it paints."""
+        return self._shown() and self._key() == key
 
     def _still(self, sent):
         """Of `sent` {word: mark}, the words the card still shows with that mark (no later click on them)."""
@@ -1108,5 +1108,5 @@ class PeekHost(QObject):
         """The card's words asked again after a mark landed: its counts follow the numbers (the marked words kept in
         place while it is open: `title_words.keep_marked`)."""
         row = self.card.row
-        if row is not None and self.card.isVisible():
+        if row is not None and self._shown():
             self._ask(row)

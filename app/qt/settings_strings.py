@@ -405,6 +405,11 @@ ROWS = {
     "connect_open_anki": ("When Anki is closed", "New cards wait until Anki opens; Surasura can open it.",
                           "Opens Anki when you open Surasura, so phone reviews come in.",
                           "closed open anki start session"),
+    # ANKI-PROFILE (PROVISIONAL words)
+    "anki_profile": ("Anki profile", "To use another one, open it in Anki: its button shows here. Cards already made "
+                                     "stay in their profile",
+                     "The Anki profile your new cards go to",
+                     "anki profile user switch second profile which account cards go to wrong profile"),
     "connect_backlog_cap": ("Keep up to", "new cards waiting in Anki, for this language. 0: no limit",
                             "Stops making cards when this many new cards wait. 0: no limit",   # Kyou-SH (PROVISIONAL)
                             "cap backlog waiting keep up to limit"),
@@ -428,13 +433,15 @@ ROWS = {
                        "Starts new cards clean; studied ones stay; Put back… brings these back",
                        "remake make again new cards clean start fresh delete unstudied backlog legacy old rebuild"),
     # a7 (DIAGNOSIS 5): an extra, under More options — the library's folders are always searched. SETTINGS-PASS
-    # (PROVISIONAL words): named for what it holds — only card clips and pictures read it (`connect/videos.py`)
+    # (PROVISIONAL words): named for what it holds. VIDEO-FOUND (PROVISIONAL words): the journey's ▶ reads it too, so it
+    # shows whatever Connect's switch says
     "connect_video_folders": ("Videos kept elsewhere",
-                              "Only for your cards' sound and pictures: where Surasura looks when a video isn't beside "
-                              "its subtitle. Your library's folders are searched already.",
-                              "Folders of videos kept outside your library, for card clips",
+                              "Where Surasura looks when a video isn't beside its subtitle: for ▶ on a line, and for "
+                              "your cards' sound and pictures. Your library's folders are searched already; nothing here is "
+                              "added to it.",
+                              "Folders of videos kept outside your library, for ▶ and card clips",
                               "video folders more videos other drive nas moved pair where videos looked for card clips "
-                              "pictures elsewhere"),
+                              "pictures elsewhere play button line no video not found"),
     "connect_trust_timing": ("Trust my subtitles’ timing",
                              "On: cards are cut at the subtitles' own times, unchecked.",     # FRICTION-SETTINGS C9
                              "Mine only once subtitles are checked in sync. On: trust them.",
@@ -649,6 +656,10 @@ ROWS = {
     "youtube_hear_auto": ("Hear auto-captions", "Anki Miner hears a video’s words before it comes in",
                           "Needs the YouTube risk tick and Anki Miner’s large speech model.",
                           "youtube automatic captions auto hear transcribe speech whisper anki miner"),
+    # LINE-SOUND (PROVISIONAL words)
+    "youtube_line_sound": ("▶ YouTube lines", "The journey plays the video’s own sound",
+                           "Downloads each video’s sound, 5 GB at most. Needs the risk tick.",
+                           "youtube play line sound audio journey listen download"),
 
     # New arrivals
     "placing_rules": ("Where new arrivals go", "A show's next episode joins it; the rest wait in New arrivals.",
@@ -920,6 +931,11 @@ ANKI_WORDS = {
     "denied": "Anki hasn’t let Surasura in yet", "failed": "the last sync from Anki didn’t finish",
     "syncing": "reading Anki…", "checking": "checking…", "unknown": "not checked yet",
 }
+PROFILE_NONE = "not chosen yet"          # ANKI-PROFILE: Connect takes the first one that holds your decks
+PROFILE_NONE_TIP = "Your new cards go to the first Anki profile that holds the decks you chose"
+PROFILE_OPEN_TIP = "Your new cards go to “{name}”: it is open in Anki"
+PROFILE_CLOSED_TIP = "Your new cards go to “{name}”. Anki isn't open now"
+PROFILE_WAITS_TIP = "Your new cards wait for “{name}”: “{open}” is open in Anki"
 ANKI_TIP = "Whether Surasura reaches Anki now, through AnkiConnect"
 CHECK_LIVE_TIP = "Ask Anki now if AnkiConnect answers.\n• It also checks every few seconds."
 INSTALLED_PLAIN = "installed"
@@ -1164,6 +1180,9 @@ NOT_NOW_TIP = "Hide this suggestion."
 STAR_LINK = "⭐ Anki Miner on GitHub"
 STAR_LINK_TIP = "Open Anki Miner's page on GitHub in your browser."
 MINER_UPDATE = "Anki Miner {version} is out"
+# AM-DICT (PROVISIONAL words): the learner's own dictionaries need one re-import after that update
+MINER_UPDATE_REIMPORT = "Anki Miner {version} is out · then one re-import"
+MINER_UPDATE_REIMPORT_TIP = "\n• Then re-import your own dictionaries ({n}) in Anki Miner: a few minutes, new cards wait"
 MINER_UPDATE_TIP = "Opens Anki Miner's releases page in your browser"
 # *New cards a day* (G1.2-5; NEW_CARDS_FROM_ANKI, CHANGE_IN_ANKI and its tip are above)
 NEW_CARDS_READING = "Reading Anki…"

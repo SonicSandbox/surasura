@@ -1,5 +1,5 @@
 """The arrivals worker's client (E2.2 D10, K9; the window's spec 04 §4.1): asks the warm worker process
-(`app_entry.py arrivals-worker`, `app/arrivals_worker.py`) for an arrival's estimate and pick, from any thread, without
+(`app_entry.py arrivals-worker`, `app/arrivals_worker.py`) for an arrival's estimate, from any thread, without
 waiting on it.
 
     worker = ArrivalsWorker(registry, "ja")
@@ -97,7 +97,8 @@ class ArrivalsWorker:
         self._lock = threading.Lock()
         self._ids = itertools.count(1)
         self._pending = {}              # id -> [request, callback, times sent again, the attempt it was sent to]
-        self._outbox = collections.deque()      # ids to write, in the order asked (`_take`: a press's first)
+        self._outbox = collections.deque()      # ids to write (`_take`: a press's first, the rest as `_sort_locked`)
+        self._sorted = True             # ASK-ONCE: nothing asked or dropped since `_outbox` was put in order
         self._more = threading.Condition(self._lock)    # (an id put in the outbox)
         self._job = None                # the live job (True while it is being made)
         self._attempt = None            # HIER-P1: the live worker's `_Attempt` (its generation, what it was sent)
@@ -114,18 +115,30 @@ class ArrivalsWorker:
         self._words = itertools.count(1)        # ... and each word's number: an older word never undoes a newer
 
     # --- asking ----------------------------------------------------------------------------------------------------- #
-    def estimate(self, path, placed=(), callback=None, piece=None, pressed=False):
+    def estimate(self, path, placed=(), callback=None, piece=None, pressed=False, show=None):
         """Ask for the estimate of the file at `path` (`placed`: the files placed since the plan, paths or
         {"path", "tier", "before", "after"}; or, with `piece` — a show's paths, one tuple its files' asks share — an
         index: the piece's first `placed` files, A4: held as the index and expanded only as it is written, so the
         worker reads the same request and keeps its answer under the same key). `pressed`: asked by a press (Finished's
-        *What if*): never held for a turn (Haya-LD) — it goes before the estimates waiting for one. -> the request's
-        id, at once."""
+        *What if*): never held for a turn (Haya-LD) — it goes before the estimates waiting for one. `show`: what its
+        files' asks share however the piece grows between them (ASK-ONCE: `_sort_locked`). -> the request's id, at
+        once."""
         if isinstance(placed, int) and not isinstance(placed, bool):
-            return self._ask({"op": "estimate", "path": os.fspath(path), "placed": placed, "piece": piece or ()},
-                             callback, pressed)
+            return self._ask({"op": "estimate", "path": os.fspath(path), "placed": placed, "piece": piece or (),
+                              "show": show}, callback, pressed)
         placed = [os.fspath(p) if not isinstance(p, dict) else dict(p, path=os.fspath(p["path"])) for p in placed]
         return self._ask({"op": "estimate", "path": os.fspath(path), "placed": placed}, callback, pressed)
+
+    def drop(self, rid):
+        """ASK-ONCE: the request `rid` is wanted no more (its file is asked anew): never sent, its callback never
+        called. -> False when the worker has it already (its answer comes), or it was answered."""
+        with self._lock:
+            if rid not in self._pending or (self._attempt is not None and rid in self._attempt.sent):
+                return False
+            del self._pending[rid]
+            self._sorted = False                    # (its id leaves the outbox there)
+        self._unpress(rid)
+        return True
 
     def study(self, path, title, scope, callback=None, facts=None):
         """鵜 Ukai's ▶ *Study this now* (UKAI-SCORE §8): the journey page's data for the file at `path` alone, as if
@@ -182,6 +195,7 @@ class ArrivalsWorker:
                     self._pressed.add(rid)
                     self._warm_until = max(self._warm_until, time.monotonic() + WARM_S)   # HIER-P1
                 self._outbox.append(rid)
+                self._sorted = False
                 self._more.notify()
                 if pressed:
                     self._wake.set()        # (an estimate napping for its turn sees it now, not at the next look)
@@ -287,7 +301,7 @@ class ArrivalsWorker:
                 log.close()                         # the child holds its own handle
 
     def _take(self, timeout):
-        """HIER-P1 M7: the next id to write — a press's first (in the order asked), else the oldest — or None after
+        """HIER-P1 M7: the next id to write — a press's first (in the order asked), else `_sort_locked`'s — or None after
         `timeout`, or when woken with nothing to write. One taken and not sent goes back to the front (`_put_back`): the
         queue is never rotated. ARR-ONE: an automatic one stays in the queue while the worker holds another; its answer
         wakes this (`_read`)."""
@@ -306,11 +320,35 @@ class ArrivalsWorker:
                     return rid
         if not self._outbox:
             return None
-        entry, attempt = self._pending.get(self._outbox[0]), self._attempt
-        if entry is not None and attempt is not None and attempt.automatic in self._pending \
-                and entry[0].get("op") != "warm":
-            return None
-        return self._outbox.popleft()
+        attempt = self._attempt
+        if attempt is not None and attempt.automatic in self._pending:
+            entry = self._pending.get(self._outbox[0])
+            if entry is None or entry[0].get("op") != "warm":
+                return None
+        elif not self._sorted:                      # (only when one is to go: a show's asks come one by one)
+            self._sort_locked()
+        return self._outbox.popleft() if self._outbox else None
+
+    def _sort_locked(self):
+        """ASK-ONCE: what waits put in order, once for whatever was asked since the last time — each file taken leaves
+        its show with fewer, so the order holds until something new is asked: what is no estimate first, then the show
+        with the fewest files left, then the oldest, a show's own files in their order. A short show found while a long
+        one is counted goes next; the long one goes on when no shorter one waits."""
+        waits = [(rid, self._pending[rid][0]) for rid in self._outbox if rid in self._pending]
+        shows, left, oldest = {}, collections.Counter(), {}
+        for rid, request in waits:
+            show = shows[rid] = request.get("show") or rid
+            left[show] += request.get("op") == "estimate"
+            oldest[show] = min(rid, oldest.get(show, rid))
+
+        def place(waiting):
+            rid, request = waiting
+            if rid in self._pressed:
+                return 0, rid, 0, rid
+            at = request.get("placed")
+            return left[shows[rid]], oldest[shows[rid]], at if isinstance(at, int) else 0, rid
+        self._outbox = collections.deque(rid for rid, _request in sorted(waits, key=place))
+        self._sorted = True
 
     def _put_back(self, rid):
         with self._more:
@@ -377,6 +415,9 @@ class ArrivalsWorker:
                     self._fail(rid, f"The arrivals worker couldn't be asked: {e}")
                     continue
                 with self._lock:
+                    if rid not in self._pending:
+                        taken = None                    # (ASK-ONCE: dropped while it waited its turn)
+                        continue
                     sent.add(rid)                       # before writing: a worker that ends now is asked again after
                     attempt.sent_at[rid] = time.monotonic()     # (after its turn: a hold is no time it took to answer)
                     entry[3] = attempt.number
@@ -653,15 +694,16 @@ def _written(request):
     placed = request.get("placed")
     if not isinstance(placed, int) or isinstance(placed, bool):
         return request
-    out = {k: v for k, v in request.items() if k != "piece"}
+    out = {k: v for k, v in request.items() if k not in ("piece", "show")}
     out["placed"] = [os.fspath(p) for p in tuple(request.get("piece") or ())[:placed]]
     return out
 
 
 def _counted_after(request, other):
-    """ARR-ONE: whether `request` reads `other`'s file: a later one of the same piece (`estimate(..., placed=k, piece=)`)."""
-    k, at = request.get("placed"), other.get("placed")
-    return isinstance(k, int) and isinstance(at, int) and k > at and request.get("piece") == other.get("piece")
+    """ARR-ONE: whether `request` reads `other`'s file: a later one of its piece (`estimate(..., placed=k, piece=)`) —
+    which may have grown since `other` was asked (ASK-ONCE)."""
+    k = request.get("placed")
+    return isinstance(k, int) and other.get("path") in tuple(request.get("piece") or ())[:k]
 
 
 def _end_soon(proc):

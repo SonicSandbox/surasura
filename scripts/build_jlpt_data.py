@@ -6,7 +6,9 @@ Why this exists
 The Stats page's JLPT tile and section count each level's words as Surasura counts words: by the token store's
 (lemma, reading) keys, the analyzer's own. The window never holds the tokenizer, so each JLPT word is read ONCE, here,
 by the app's own tokenizer, and the table ships the key it reaches — the card ladder's rule (app/anki_match.py: the
-word as written first, its lemma second; `one_word` for a word with an ending on it, お皿 -> 皿, 挨拶する -> 挨拶):
+word as written first, its lemma second; `one_word` for a word with an ending on it, お皿 -> 皿, 挨拶する -> 挨拶) —
+or, for a word misread alone, the key it has in OpenJLPT's own example lines of it (`in_a_line`: 金 alone is the name
+キン, in お金が 金 カネ):
 
   VOCAB      every OpenJLPT word, N5 to N1: its level, spelling, reading and the key it reaches — or, for a word the
              tokenizer can't read as ONE word of that reading, the reason (CAUSES), and no key. Those words are
@@ -55,10 +57,10 @@ _KATAKANA = re.compile(r"^[\u30a1-\u30fa\u30fc]+$")
 CAUSES = {
     "number": "a number the tokenizer never counts as a word (一, 百, ゼロ)",
     "affix": "a prefix or suffix the tokenizer never reads alone (再, 号, 相)",
-    "counter": "a number with a counter, read as the counter alone (一日 -> 日, 三つ -> つ)",
+    "counter": "a number with a counter, read as the counter alone (五日 -> 日, 二十日 -> 日)",
     "reading": "the tokenizer reads the spelling as another word (年 とし read ネン, 角 かど read カク)",
     "name": "the tokenizer reads the spelling as a name (大分 だいぶ read オオイタ)",
-    "phrase": "several words to the tokenizer, no one word (それから, いただきます)",
+    "phrase": "several words to the tokenizer, no one word (もう一度, ごめんなさい)",
     "compound": "a compound the tokenizer splits (上等 -> 上 + 等)",
 }
 
@@ -164,11 +166,46 @@ def read_word(reader, word, reading):
     return lemma, key_reading, ""
 
 
+def in_a_line(reader, word, reading, spellings, examples):
+    """(lemma, key reading) of the word in OpenJLPT's own example lines of it — the token written in one of its
+    spellings and read as it, keyed by one of them (金 in お金が: 金 カネ; だまされた: 騙す ダマス), the most met first —
+    else None. `spellings`: its JMdict entry's kanji spellings. A homograph's key is none (二 read in に, the
+    particle; 葦 よし in よし!): its lemma is no spelling of the word."""
+    spelled, sound, met = set(spellings) | {word}, katakana(reading), {}
+    for text in examples:
+        for lemma, key_reading, surface, orth in (t[:4] for t in reader.tokens(text)):
+            if key_reading == sound and lemma in spelled and (orth in spelled or reading in (orth, surface)):
+                met[lemma, key_reading] = met.get((lemma, key_reading), 0) + 1
+    return max(met, key=met.get) if met else None
+
+
+def _kanji_spellings(ids):
+    """{JMdict entry id: its kanji spellings} for `ids`."""
+    import gzip
+    import xml.etree.ElementTree as ET
+    out = {}
+    with gzip.open(os.path.join(LISTS_DIR, "JMdict_e.gz"), "rb") as handle:
+        for _event, el in ET.iterparse(handle, events=("end",)):
+            if el.tag == "entry":
+                seq = int(el.findtext("ent_seq"))
+                if seq in ids:
+                    out[seq] = [_clean(k.findtext("keb")) for k in el.findall("k_ele")]
+                el.clear()
+    return out
+
+
 def vocab_rows(reader):
+    entries = _openjlpt("vocab")
+    read = [read_word(reader, _clean(e["word"]), _clean(e["reading"])) for e in entries]
+    spellings = _kanji_spellings({e.get("jmdict_id") for e, got in zip(entries, read) if not got[0]})
     rows = []
-    for entry in _openjlpt("vocab"):
+    for entry, (lemma, key_reading, how) in zip(entries, read):
         word, reading = _clean(entry["word"]), _clean(entry["reading"])
-        lemma, key_reading, how = read_word(reader, word, reading)
+        if not lemma:
+            got = in_a_line(reader, word, reading, spellings.get(entry.get("jmdict_id"), ()),
+                            [_clean(ex.get("ja")) for ex in entry.get("examples") or ()])
+            if got:
+                lemma, key_reading, how = got[0], got[1], "line"
         rows.append((entry["level"], word, reading, lemma, key_reading, how or "."))
     return rows
 
@@ -313,7 +350,8 @@ Regenerate with:  python scripts/build_jlpt_data.py
 
   VOCAB      {len(vocab):,} words of OpenJLPT {PINNED} ({", ".join(f"{lv} {per_level[lv]:,}" for lv in LEVELS)}), one line each:
              level, word, reading, then the token store's key it reaches — lemma, reading — and how
-             ("." as written, "form", "kana", "L7": scripts/build_jlpt_data.py `read_word`), or an empty key and the
+             ("." as written, "form", "kana", "L7": scripts/build_jlpt_data.py `read_word`; "line" in its own example
+             lines: `in_a_line`), or an empty key and the
              reason it reaches none (`CAUSES`): {", ".join(f"{lv} {apart[lv]}" for lv in LEVELS)} words counted apart.
   GRAMMAR    {len(grammar)} grammar points ({", ".join(f"{lv} {g_level[lv]}" for lv in LEVELS)}): id, level, pattern, meaning, formation,
              flags ("≈" also a plain word: {plain} points; "?" found in none of its own examples: {unfound}, counted

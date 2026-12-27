@@ -8,7 +8,9 @@ real Japanese and Chinese words taken from tests/Test Resources/ (ja = zh: every
 import json
 import os
 import re
+import sqlite3
 import time
+from contextlib import contextmanager
 
 from app import library_store as ls
 
@@ -306,3 +308,55 @@ def laptop_library(language, create=True):
             text = sizes.setdefault(inner, f"{inner}\n")         # a doubled title has the same size twice
             touch(data_dir, rel, text)
     return data_dir, user_files_dir, doc
+
+
+def root_page(db_path, table):
+    """(page size, the root page of `table`), its log folded into the file first."""
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        size = conn.execute("PRAGMA page_size").fetchone()[0]
+        return size, conn.execute("SELECT rootpage FROM sqlite_master WHERE name = ?", (table,)).fetchone()[0]
+    finally:
+        conn.close()
+
+
+def corrupt_table(db_path, table):
+    """The root page of one table really damaged on the disk, every other table still readable. Dated 10 s back: a file
+    written just now isn't believed damaged (`library_store.STILL_FOR`)."""
+    size, root = root_page(db_path, table)
+    with open(db_path, "r+b") as f:
+        f.seek((root - 1) * size)
+        f.write(b"\x0d\xff\xff\xff" + b"\xa5" * (size - 4))
+    os.utime(db_path, (time.time() - 10,) * 2)
+
+
+@contextmanager
+def one_wrong_read(monkeypatch, db_path, table):
+    """REPAIR-3: one read of `table` goes wrong: SQLite itself meets a damaged page and says so, and by the next look
+    the file is what it was, byte for byte. Yields a list: the errors it raised."""
+    size, root = root_page(db_path, table)
+    seen, real = [], ls._is_malformed
+    with open(db_path, "r+b") as f:
+        f.seek((root - 1) * size)
+        keep = f.read(size)
+
+        def put(page):
+            f.seek((root - 1) * size)
+            f.write(page)
+            f.flush()
+
+        def healed(exc):
+            bad = real(exc)
+            if bad and not seen:
+                put(keep)
+            if bad:
+                seen.append(str(exc))
+            return bad
+        put(b"\x0d\xff\xff\xff" + b"\xa5" * (size - 4))
+        monkeypatch.setattr(ls, "_is_malformed", healed)
+        try:
+            yield seen
+        finally:
+            monkeypatch.setattr(ls, "_is_malformed", real)
+            put(keep)

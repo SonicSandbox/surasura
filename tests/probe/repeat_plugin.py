@@ -10,3 +10,15 @@ def pytest_generate_tests(metafunc):
 
 def pytest_collection_modifyitems(items):
     items.sort(key=lambda item: item.callspec.params["repeat_no"])
+
+
+_ERR = os.dup(2)                    # before pytest's capture
+
+
+def pytest_sessionstart(session):
+    if os.environ.get("NO_HANDLER"):            # as the app: no Python handler, Qt prints for itself
+        from PyQt6.QtCore import qInstallMessageHandler
+        qInstallMessageHandler(None)
+        return
+    from tests import harness_guards
+    harness_guards._QT_PREVIOUS[0] = lambda kind, context, message: os.write(_ERR, f"QT-SAID {message}\n".encode())

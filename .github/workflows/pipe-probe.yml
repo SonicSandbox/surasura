@@ -14,10 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "alone", words: "never_ends", burners: 0}
-          - {name: "alone, busy", words: "never_ends", burners: 6}
-          - {name: "after the window", words: "never_ends or comes_forward", burners: 0}
-          - {name: "after the window, busy", words: "never_ends or comes_forward", burners: 4}
+          - {name: "cured, alone", words: "never_ends", burners: 0, suite: tests/qt/test_single_instance.py, none: ""}
+          - {name: "cured, after the window, busy", words: "never_ends or comes_forward", burners: 4, suite: tests/qt/test_single_instance.py, none: ""}
+          - {name: "before, no Python handler, alone", words: "never_ends", burners: 0, suite: tests/qt/test_single_old.py, none: "1"}
+          - {name: "before, no Python handler, busy", words: "never_ends or comes_forward", burners: 4, suite: tests/qt/test_single_old.py, none: "1"}
+          - {name: "before, as it was", words: "never_ends", burners: 0, suite: tests/qt/test_single_old.py, none: ""}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -32,13 +33,7 @@ jobs:
           mcp==2.3.0
       - shell: bash
         run: mkdir -p data/ja data/zh "User Files"
-      - name: What the pipe does here
-        shell: bash
-        env: {TMP: "${{ runner.temp }}", TEMP: "${{ runner.temp }}"}
-        run: |
-          python tests/probe/pipe_probe.py . plain 300 || true
-          python tests/probe/pipe_probe.py . hold 20 || true
       - name: Over and over
         shell: bash
-        env: {TMP: "${{ runner.temp }}", TEMP: "${{ runner.temp }}", REPEAT: "200"}
+        env: {TMP: "${{ runner.temp }}", TEMP: "${{ runner.temp }}", REPEAT: "200", SUITE: "${{ matrix.suite }}", NO_HANDLER: "${{ matrix.none }}"}
         run: python tests/probe/soak.py 4 "${{ matrix.words }}" ${{ matrix.burners }}

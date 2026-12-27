@@ -91,9 +91,12 @@ def test_a_client_that_never_ends_its_line_is_cut_off(qapp):
         assert sock.waitForConnected(2000)
         sock.write(b"x" * (single.MAX_LINE + 10))
         sock.flush()
-        assert wait_until(lambda: sock.state() == QLocalSocket.LocalSocketState.UnconnectedState
-                          or not first._clients, 5)
-        assert first._clients == [] or all(s.state() != s.LocalSocketState.ConnectedState for s, _ in first._clients)
+        # Until the client itself is cut off, never only until the first has let go of it: a client dropped before that
+        # still has Qt's pipe writer, whose failed write a thread of Windows' pool warns about with the writer's lock
+        # held. The harness's message handler is Python, so that thread then waits for the interpreter's lock, which
+        # the drop holds as it waits for the writer's: neither moves again (tests/FLAKES.md, PIPE-HANG).
+        assert wait_until(lambda: sock.state() == QLocalSocket.LocalSocketState.UnconnectedState, 5)
+        assert wait_until(lambda: first._clients == [], 5)
     finally:
         first.release()
 

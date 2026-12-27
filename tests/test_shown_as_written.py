@@ -158,6 +158,21 @@ def test_your_words_shows_a_mark_as_the_library_writes_it_and_a_card_as_its_lear
     assert word_lists.remove("known", "ja", ["信ずる"]).done == ["信ずる"]                         # the key stays the identity
 
 
+def test_the_known_verb_reads_the_forms_over_a_read_only_store(library, monkeypatch):
+    """`surasura-cli known` opens the store `mode=ro` alone, and really reads it: 論ずる, written so here, stays."""
+    import sqlite3
+    from tests import cli_helpers as h
+    h.write_settings()
+    library([("信ずる", MARK), ("論ずる", MARK)])
+    opened, connect = [], sqlite3.connect
+    monkeypatch.setattr(sqlite3, "connect", lambda path, *a, **k: opened.append(str(path)) or connect(path, *a, **k))
+    code, line = h.call("known")
+    assert code == 0, line
+    assert {w["word"]: w["orth"] for w in line["words"]} == {"信ずる": "信じる", "論ずる": "論ずる"}
+    stores = [path for path in opened if "token_store_" in path]
+    assert stores and all("mode=ro" in path for path in stores), stores
+
+
 def test_an_ignored_word_is_shown_so_too_and_its_line_stays(library):
     word_marks.apply("ja", [("信ずる", "ignore")])
     assert [(e.word, e.shown) for e in word_lists.read("ignore", "ja").entries if e.source == "list"] == [("信ずる", "信じる")]

@@ -433,29 +433,44 @@ def known_args(parser):
     add_language(parser)
 
 
+def _read_store(lang):
+    """The token store's reads over a `mode=ro` connection (a reading verb opens every store so; its caller closes
+    `conn`), or None: no store, or another schema's."""
+    import pathlib
+    import sqlite3
+    from app import token_index
+    path = token_index.store_path_for(lang)
+    if not os.path.isfile(path):
+        return None
+    try:
+        conn = sqlite3.connect(pathlib.Path(path).as_uri() + "?mode=ro", uri=True, timeout=5.0)
+    except sqlite3.Error:
+        return None
+    try:
+        if conn.execute("PRAGMA user_version").fetchone()[0] == token_index.SCHEMA_VERSION:
+            reader = token_index.Store.__new__(token_index.Store)
+            reader.conn, reader.language = conn, lang
+            return reader
+    except sqlite3.Error:
+        pass
+    conn.close()
+    return None
+
+
 def _cached_known(lang, script, missed=None):
     """The token store's known-words cache, read `mode=ro`, when it matches KnownWord.json as it is: (tuples, lemmas)
     or None. A store of another schema is read as not built (`token_index.open_reader`): an older one passes the start
     check, and its cache was read by that schema's rules. `missed` (a list): on a miss, the store's per-term cache (G8,
     `Store.known_terms`) is appended to it, so the caller tokenizes only the terms the last read didn't (REVIEW-LAG:
     Connect's look after a Generate read every ~14k known terms again, 6-9 s on a laptop, for a word or two)."""
-    import pathlib
     import sqlite3
     from app import token_index
     from app.path_utils import get_user_files_path
-    path = token_index.store_path_for(lang)
-    if not os.path.isfile(path):
-        return None
     signature = token_index.known_signature(os.path.join(get_user_files_path(lang), "KnownWord.json"), script)
-    try:
-        conn = sqlite3.connect(pathlib.Path(path).as_uri() + "?mode=ro", uri=True, timeout=5.0)
-    except sqlite3.Error:
+    reader = _read_store(lang)
+    if reader is None:
         return None
     try:
-        if conn.execute("PRAGMA user_version").fetchone()[0] != token_index.SCHEMA_VERSION:
-            return None
-        reader = token_index.Store.__new__(token_index.Store)     # its reads, over this read-only connection
-        reader.conn, reader.language = conn, lang
         suffix = reader.known_suffix()
         cached = reader.get_cached_known(signature, suffix)
         if cached is None and missed is not None:
@@ -467,7 +482,7 @@ def _cached_known(lang, script, missed=None):
     except sqlite3.Error:
         return None
     finally:
-        conn.close()
+        reader.conn.close()
 
 
 def _spellings(lang):
@@ -506,7 +521,7 @@ def known(args):
     tuples, _lemmas = cached
     spelled = _spellings(lang)
     from app.services import word_lists
-    written = word_lists.library_spellings(lang, [word for word, _reading in tuples])     # 信ずる: 信じる, as the list
+    written = word_lists.library_spellings(lang, [word for word, _reading in tuples], _read_store)    # 信ずる: 信じる, as the list
     words = [{"word": word, "reading": reading, "orth": written.get(word) or spelled.get(f"{word}|{reading}", word)}
              for word, reading in sorted(tuples)]
     return {"language": lang, "words": words, "count": len(words), "source": source}

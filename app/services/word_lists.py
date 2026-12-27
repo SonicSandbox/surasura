@@ -339,9 +339,10 @@ def _known_words(language, words=None):
     return out
 
 
-def library_spellings(language, words):
+def library_spellings(language, words, opened=None):
     """{word: the spelling the list shows it by} for each of `words` whose own is UniDic's, not the library's: 信ずる,
-    where its texts write 信じる (`plan_rules.library_orth`, over the token store's `forms`)."""
+    where its texts write 信じる (`plan_rules.library_orth`, over the token store's `forms`). `opened`: what opens the
+    store (`token_index.open_reader`; surasura-cli's own opens it `mode=ro`)."""
     from app import plan_rules
     verbs = [w for w in dict.fromkeys(words) if plan_rules.is_jiru(w)] if language == "ja" else []
     if not verbs:
@@ -349,12 +350,12 @@ def library_spellings(language, words):
     forms = {}
     try:
         from app import token_index
-        store = token_index.open_reader(language)
+        store = (opened or token_index.open_reader)(language)
         if store is not None:
             try:
                 forms = store.forms(verbs)
             finally:
-                store.close()
+                store.conn.close()
     except Exception:                               # the store busy or unreadable: as every dictionary writes it
         pass
     shown = {w: plan_rules.library_orth(w, forms.get(w, ())) for w in verbs}

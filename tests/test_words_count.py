@@ -91,7 +91,7 @@ def test_where_the_pieces_can_be_meant_they_stay(words, text, pieces):
 
 
 @pytest.mark.parametrize("text, person", [("俺達は行く。", "俺"), ("彼等を呼べ。", "彼"), ("奴等は敵だ。", "奴"), ("僕等の町だ。", "僕"),
-                                          ("あの人達が来る。", "人"), ("女達が笑う。", "女"), ("若い者達に聞け。", "者")])
+                                          ("あの人達が来る。", "人"), ("女達が笑う。", "女"), ("男達が笑う。", "男"), ("若い者達に聞け。", "者")])
 def test_a_plural_in_kanji_counts_its_person_word_as_kana_does(text, person):
     for spelled in (text, text.replace("達", "たち").replace("等", "ら")):
         (sentence, tokens), = analyzer.JapaneseTokenizer().tokenize_sentences(spelled)

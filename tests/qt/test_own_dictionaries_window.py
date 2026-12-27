@@ -8,6 +8,7 @@ from app.qt import wizard_strings as W
 from app.services import needs as service
 from tests.qt.test_needs_update_miner import UPDATE
 from tests.qt.test_needs_you import button, entry_of, wait_until, world  # noqa: F401  (the fixture)
+from tests.qt.test_wizard import FakeMiner, go_to, make, miner_look  # noqa: F401  (make: the fixture)
 
 OWN = ["故事ことわざの辞典", "大辞林 第四版", "现代汉语词典"]
 WAITS = {"jobs": [], "gaps": [], "needs": [{"id": 4, "kind": runner.REIMPORT_NEED, "say": setup.REIMPORT_NEED,
@@ -30,6 +31,27 @@ def test_the_card_opens_anki_miner_once_and_never_a_second_window(world, monkeyp
     b.click()
     assert wait_until(lambda: said in bar, 5), bar
     assert opened == ([] if open_now else ["C:/AnkiMiner/AnkiMiner.exe"])
+
+
+@pytest.mark.parametrize("open_now, path, said", [
+    (False, "C:/AnkiMiner/AnkiMiner.exe", None), (True, "C:/AnkiMiner/AnkiMiner.exe", W.MINER_ALREADY_OPEN),
+    (False, None, W.MINER_NOT_FOUND)])
+def test_the_setup_pages_button_opens_it_or_says_why_not(make, monkeypatch, open_now, path, said):  # noqa: F811
+    from app.qt import press
+    opened, bar = [], []
+    monkeypatch.setattr(press, "open_now", opened.append)
+    monkeypatch.setattr(anki_miner, "window_open", lambda: open_now)
+    monkeypatch.setattr(anki_miner, "find", lambda settings: path)
+    fix = {"say": setup.REIMPORT_SAY.format(named=""), "do": setup.REIMPORT_DO, "update": False, "setup": False,
+           "reimport": True}
+    wiz, *_ = make(miner=FakeMiner(miner_look("needs-setup", "3.15.0", fix)))
+    monkeypatch.setattr(wiz, "say", bar.append)
+    go_to(wiz, "cards")
+    page = wiz.page
+    assert wait_until(lambda: page.look is not None)
+    assert not page.btn_open.isHidden() and page.btn_setup.isHidden() and page.btn_install.isHidden()
+    page.btn_open.click()
+    assert wait_until(lambda: opened == [path] if said is None else bar[-1:] == [said], 5), (opened, bar)
 
 
 def test_the_updates_question_names_them_before_the_yes(world, monkeypatch):  # noqa: F811

@@ -101,6 +101,26 @@ def test_a_named_dictionary_not_found_on_disk_is_its_windows_and_other_troubles_
     assert own_dicts.reimported({"": None}, "ja") is None, "never told as done"
 
 
+def test_a_file_read_mid_write_or_a_slot_being_replaced_never_reads_as_done(home):
+    waiting = own_dicts.to_reimport(_failed(_stale("故事ことわざの辞典")), "ja")
+    settings = home.root / "gui_config.json"
+    whole = settings.read_bytes()
+    settings.write_bytes(whole[:40])
+    assert own_dicts.reimported(waiting, "ja") is None
+    settings.write_bytes(whole)
+    (home.root / "dicts" / "kotowaza" / "meta.json").unlink()
+    assert own_dicts.reimported(waiting, "ja") is None
+    home.dictionary("kotowaza", "故事ことわざの辞典", index=7)
+    assert own_dicts.reimported(waiting, "ja") is True
+
+
+def test_two_dictionaries_of_one_name_wait_only_for_the_older_index(home):
+    home.dictionary("kotowaza-2", "故事ことわざの辞典", index=7)
+    home.config([*JA, "kotowaza-2"])
+    waiting = own_dicts.to_reimport(_failed(_stale("故事ことわざの辞典")), "ja")
+    assert set(waiting) == {"kotowaza"}
+
+
 # --- the set-up check ----------------------------------------------------------------------------------------------- #
 def _check(monkeypatch, miner, items, language="ja"):
     StandInAnki(monkeypatch)

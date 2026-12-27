@@ -137,16 +137,22 @@ def to_reimport(items, language, profile=None):
     named = {i: d for i, d in enabled(language, profile).items() if any(f"'{d['name']}'" in line for line in lines)}
     if not named:
         return {"": None}
-    return {i: {"name": d["name"], "index": d["index"]} for i, d in named.items() if d["own"]}
+    lowest = {}                     # two of one name: the one of the older index is the one its words mean
+    for d in named.values():
+        lowest[d["name"]] = min(lowest.get(d["name"], d["index"] or 0), d["index"] or 0)
+    return {i: {"name": d["name"], "index": d["index"]} for i, d in named.items()
+            if d["own"] and (d["index"] or 0) == lowest[d["name"]]}
 
 
 def reimported(waiting, language, profile=None):
-    """Is every dictionary of `waiting` (`to_reimport`'s) read by another index now, or switched off or gone? None:
-    it can't be told (none named)."""
+    """Is every dictionary of `waiting` (`to_reimport`'s) of another index now? None: it can't be told here — none
+    named, one switched off, gone, or being replaced just now, the settings unreadable — so Anki Miner is asked."""
     if not waiting or "" in waiting:
         return None
     now = enabled(language, profile)
-    return all(i not in now or now[i]["index"] != d["index"] for i, d in waiting.items())
+    if any(i in now and now[i]["index"] == d["index"] for i, d in waiting.items()):
+        return False
+    return True if all(i in now and now[i]["index"] is not None for i in waiting) else None
 
 
 def after_update(index):

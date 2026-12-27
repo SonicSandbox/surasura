@@ -1289,8 +1289,8 @@ def _reimport_said(steps, ledger, lang, need):
 
 def _reimport_wait(steps, ledger, lang):
     """AM-DICT: a Wait while the dictionaries this run was stopped by are still as they were (a few small files read:
-    no word picked again, Anki Miner not started); None once they are re-imported or switched off — the line goes then
-    — or when it can't be told (Anki Miner is asked again)."""
+    no word picked again, Anki Miner not started); None once they are re-imported — the line goes then — or when it
+    can't be told (one switched off, a file being written: Anki Miner is asked again, the line stays till it's right)."""
     said = (getattr(steps, "reimports", None) or {}).get(lang)
     if said is None:
         return None

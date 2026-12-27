@@ -309,6 +309,7 @@ OPEN_MINER = "Open Anki Miner"
 OPEN_MINER_TIP = ("It asks as it opens: press Reimport All.\n• No question there? Settings → Dictionaries → More → "
                   "Reimport All")
 MINER_ALREADY_OPEN = "Anki Miner is already open."
+MINER_NOT_FOUND = "Couldn't open Anki Miner: it isn't where Surasura looks for it"
 MINER_NOT_OPENED = "Couldn't open Anki Miner: {}"
 INSTALL_ASK_YES = "Download"
 INSTALL_ASK_YES_TIP = "Download Anki Miner's installer and open it."

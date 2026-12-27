@@ -4804,7 +4804,8 @@ class SetupWizard(QWidget):
             found["open"] = anki_miner.window_open()
             return None if found["open"] else anki_miner.find(settings)
         qpress.open(self, target, control=self.pages[4].btn_open, key="wizard:open-miner",
-                    then=lambda opened: self.say(S.MINER_ALREADY_OPEN) if opened is None and found["open"] else None,
+                    then=lambda opened: None if opened else self.say(
+                        S.MINER_ALREADY_OPEN if found["open"] else S.MINER_NOT_FOUND),
                     failed=lambda info: self.say(S.MINER_NOT_OPENED.format(info[0])))
 
     def finish_miner_setup(self):

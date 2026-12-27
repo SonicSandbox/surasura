@@ -440,3 +440,21 @@ def test_a_preset_stored_as_text_is_no_hit_never_an_error(home):
     conn.close()
     _chain(home, ("jitendex", True), ("jmdict-english", True))
     assert own_dicts.lookup([("冒険", "ボウケン")], root=home) == {("冒険", "ボウケン"): ("JMdict", "adventure")}
+
+
+@pytest.mark.parametrize("names, slot, gone", [
+    ((), None, False), (("Jitendex.org [2026-06-06]", "JMdict"), None, False), (("JMdict [2024-03-01]",), None, True),
+    (("JMdict [2024-03-01]",), 7, False), (("JMdict [2024-03-01]",), 6, True)],
+    ids=["none", "another's or undated", "to put in", "there and current", "of an older index"])
+def test_a_dictionary_anki_miners_setup_would_delete_is_known_before(tmp_path, monkeypatch, names, slot, gone):
+    from app.connect import am_release
+    monkeypatch.setattr(am_release, "installed", lambda: "3.15.0")
+    for n, name in enumerate(names):
+        folder = tmp_path / "dicts" / f"own-{n}"
+        folder.mkdir(parents=True)
+        (folder / "meta.json").write_text(json.dumps({"source_name": name, "schema_version": "7"}), encoding="utf-8")
+    if slot:
+        (tmp_path / "dicts" / "jmdict-english").mkdir()
+        (tmp_path / "dicts" / "jmdict-english" / "meta.json").write_text(
+            json.dumps({"source_name": "JMdict [2026-12-27]", "schema_version": str(slot)}), encoding="utf-8")
+    assert own_dicts.setup_deletes("ja", None, str(tmp_path)) is gone

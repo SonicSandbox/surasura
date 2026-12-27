@@ -2840,7 +2840,8 @@ class NeedsYou(QObject):
                     self.win, *asks[answer], no=strings.NEEDS_PAGES_NO, no_tip=strings.NEEDS_PAGES_NO_TIP,
                     on_answer=lambda yes: yes and self._read_pages(entry, line, volume, lang, root, yes=answer))
             else:
-                self._say(strings.NEEDS_PAGES_BUSY if answer == manga_pages.BUSY else strings.NEEDS_PAGES_NO_READER)
+                self._say({manga_pages.BUSY: strings.NEEDS_PAGES_BUSY,
+                           manga_pages.BY_HAND: strings.NEEDS_PAGES_BY_HAND}.get(answer, strings.NEEDS_PAGES_NO_READER))
         self._press("read_pages", entry, lambda: self.pages_pressed(lang, read_settings() or {}), line=line, then=met,
                     goes=False)
 

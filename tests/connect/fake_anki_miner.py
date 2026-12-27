@@ -615,6 +615,30 @@ def _ocr_installed(plan):
     return bool((plan.get("ocr") or {}).get("installed")) or os.path.exists(_ocr_home())
 
 
+def _recommended(argv):
+    """What 3.15's `setup` does beside what it is asked for: its dictionary put in (and another of the same dated title
+    deleted from the folder every profile shares), then first and on in the profile it ran on."""
+    home = os.environ.get("ANKI_MINER_HOME") or "."
+    profile = _profile_of(argv)
+    config = os.path.join(home, *(("gui_config.json",) if profile == "default" else ("profiles", profile + ".json")))
+    slot, title = {"ja": ("jmdict-english", "JMdict"), "zh": ("cc-cedict", "CC-CEDICT")}[argv[argv.index("--language") + 1]]
+    folder = os.path.join(home, "dicts", slot)
+    if not os.path.isdir(folder):
+        for name in os.listdir(os.path.dirname(folder)) if os.path.isdir(os.path.dirname(folder)) else ():
+            with open(os.path.join(os.path.dirname(folder), name, "meta.json"), encoding="utf-8") as f:
+                if json.load(f)["source_name"].startswith(title + " ["):
+                    shutil.rmtree(os.path.join(os.path.dirname(folder), name))
+        os.makedirs(folder)
+        with open(os.path.join(folder, "meta.json"), "w", encoding="utf-8") as f:
+            json.dump({"source_name": title + " [2026-12-27]", "schema_version": "7"}, f)
+    if os.path.isfile(config):
+        with open(config, encoding="utf-8") as f:
+            data = json.load(f)
+        chain = [e for e in data.get("dictionary_chain") or () if e["dict_id"] != slot]
+        with open(config, "w", encoding="utf-8") as f:
+            json.dump(dict(data, dictionary_chain=[{"dict_id": slot, "enabled": True}] + chain), f)
+
+
 def _setup_ocr(argv, plan):
     """`setup --ocr` (Z-22): its two items, `ocr` (mokuro) and `video_ocr`; `ok` false when either failed."""
     progress = argv[argv.index("--progress") + 1]
@@ -634,6 +658,7 @@ def _setup_ocr(argv, plan):
         return said("failed", "not_attempted")
     os.makedirs(os.path.dirname(_ocr_home()), exist_ok=True)
     open(_ocr_home(), "w").close()
+    _recommended(argv)
     return said("installed", "failed" if outcome == "video-failed" else "installed")
 
 
@@ -700,6 +725,8 @@ def _settings_import(argv, plan):
     with open(argv[1], encoding="utf-8") as f:
         values = json.load(f)
     profile = argv[argv.index("--profile") + 1] if "--profile" in argv else None
+    if "--name" in argv:
+        return _ok("settings-import", result={"profile": "p-made", "created": True, "invalid_fields": []})
     if profile is None or profile == plan.get("active_profile"):
         return _failed("settings-import", "BAD_ARGUMENTS", "settings-import never changes the active profile")
     if "asr_model" in values:

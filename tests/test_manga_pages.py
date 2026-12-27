@@ -16,7 +16,7 @@ import pytest
 
 from app import library_store as ls
 from app import manga_pages, sources
-from app.connect import anki_miner
+from app.connect import am_release, anki_miner
 from app.services import needs as service
 from app.services import view_rows
 from tests.test_library_store_support import LANGUAGES
@@ -219,6 +219,7 @@ def fake(monkeypatch, tmp_path):
     monkeypatch.setenv("FAKE_ANKI_MINER_LOG", str(log))
     monkeypatch.setenv("ANKI_MINER_HOME", str(tmp_path / "am-home"))
     monkeypatch.setattr(anki_miner, "POLL_S", 0.05)
+    monkeypatch.setattr(am_release, "installed", lambda: "3.15.0")
     models = tmp_path / "am-home" / "uv" / "model_cache"
     (models / "huggingface").mkdir(parents=True)             # (a volume was read here before)
 
@@ -643,6 +644,108 @@ def test_its_install_is_anki_miners_own_and_judged_by_its_page_reader_alone(lib,
     (call,) = fake.calls("setup")
     assert "--ocr" in call and "--speech-model" not in call and call[call.index("--language") + 1] == language
     assert manga_pages.ready(language, {}, path=FAKE) is True
+
+
+OWN = {"ja": ("大辞林 第四版", "Jitendex.org [2026-06-06]"), "zh": ("现代汉语词典", "汉语大词典 [2025-01-01]")}
+TWIN = {"ja": "JMdict [2024-03-01]", "zh": "CC-CEDICT [2024-03-01]"}
+SLOT = {"ja": "jmdict-english", "zh": "cc-cedict"}
+
+
+def _dictionaries(home, language, *names, slot=None, mines=None, lists=()):
+    """The learner's Anki Miner: `names` on disk in their order, every second one switched off, the recommended one
+    last (`slot`: its index's version); `mines`: the language it mines."""
+    from app import own_dicts
+    chain = []
+    for n, name in enumerate(names + (("the recommended one",) if slot else ())):
+        dict_id = f"own-{n}" if n < len(names) else SLOT[language]
+        folder = home / "dicts" / dict_id
+        folder.mkdir(parents=True)
+        (folder / "meta.json").write_text(json.dumps({"source_name": name, "schema_version": str(slot or 7)},
+                                                     ensure_ascii=False), encoding="utf-8")
+        chain.append({"dict_id": dict_id, "enabled": n % 2 == 0})
+    config = {"language": mines or language, "dictionary_chain": chain}
+    for kind, ids in own_dicts.LISTS[language].items() if lists else ():
+        config[kind] = [{"source_id": i, "enabled": True} for i in ids]
+        for i in ids:
+            folder = home / ("freqs" if kind == "frequency_chain" else "pitch") / i
+            folder.mkdir(parents=True)
+            (folder / "index.sqlite").write_bytes(b"")
+    (home / "gui_config.json").write_text(json.dumps(config), encoding="utf-8")
+
+
+def test_the_folder_a_profile_made_before_names_is_looked_at_too(lib, fake, tmp_path):
+    """Why: that profile keeps the dictionaries' folder of the day it was made."""
+    home, old = tmp_path / "am-home", tmp_path / "old"
+    _dictionaries(home, "ja", *OWN["ja"])
+    _dictionaries(old, "ja", TWIN["ja"])
+    (home / "profiles").mkdir()
+    (home / "profiles" / "p-9.json").write_text(json.dumps({"language": "ja", "dicts_root": str(old / "dicts")}),
+                                                encoding="utf-8")
+    fake.set(ocr={"installed": False}, active_profile="default",
+             profiles=[{"id": "default", "name": "Default", "active": True}, {"id": "p-9", "name": manga_pages.OWN_PROFILE}])
+    assert manga_pages.install("ja", {}, path=FAKE) == manga_pages.IN_ITS_WINDOW and not fake.calls("setup")
+
+
+def _theirs_in(home):
+    """Every file of the learner's dictionaries and settings, as it is."""
+    return {p.relative_to(home).as_posix(): p.read_bytes() for p in [home / "gui_config.json",
+                                                                     *(home / "dicts").glob("own-*/*")]}
+
+
+@pytest.mark.parametrize("language, mines", [("ja", "ja"), ("zh", "zh"), ("zh", "ja")])
+def test_the_install_leaves_the_learners_dictionaries_as_they_were(lib, fake, tmp_path, language, mines):
+    """Why: `setup --ocr` also puts its dictionary first and on in the profile it runs on, so other definitions on every
+    new card; and it refuses a profile that never mined the language (a first Chinese manga)."""
+    home = tmp_path / "am-home"
+    _dictionaries(home, language, *OWN[language], mines=mines)
+    before = _theirs_in(home)
+    fake.set(ocr={"installed": False}, active_profile="default")
+    assert manga_pages.pressed(language, {}, path=FAKE) == manga_pages.NO_READER
+    assert manga_pages.install(language, {}, path=FAKE) is None
+    assert _theirs_in(home) == before
+    (made,), (call,) = fake.calls("settings-import"), fake.calls("setup")
+    assert made[made.index("--name") + 1] == manga_pages.OWN_PROFILE and made[made.index("--language") + 1] == language
+    assert call[call.index("--profile") + 1] == "p-made"
+
+
+def test_its_own_profile_is_made_once_and_never_one_the_learner_uses(lib, fake, tmp_path):
+    _dictionaries(tmp_path / "am-home", "ja", *OWN["ja"])
+    listed = [{"id": "default", "name": "Default", "active": True}, {"id": "p-9", "name": manga_pages.OWN_PROFILE}]
+    fake.set(ocr={"installed": False}, active_profile="default", profiles=listed)
+    assert manga_pages.install("ja", {}, path=FAKE) is None
+    (made,), (call,) = fake.calls("settings-import"), fake.calls("setup")
+    assert "--name" not in made and made[made.index("--profile") + 1] == call[call.index("--profile") + 1] == "p-9"
+    fake.set(ocr={"installed": False}, profiles=[dict(p, active=p["id"] == "p-9") for p in listed])
+    assert manga_pages.install("ja", {}, path=FAKE) == manga_pages.IN_ITS_WINDOW
+    assert len(fake.calls("setup")) == 1
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_learners_own_profile_will_do_where_nothing_of_it_changes(lib, fake, tmp_path, language):
+    """Why: then no profile more in Anki Miner's list."""
+    _dictionaries(tmp_path / "am-home", language, slot=7, lists=True)
+    fake.set(ocr={"installed": False}, profiles=[{"id": "default", "name": "Default", "active": True}])
+    assert manga_pages.install(language, {}, path=FAKE) is None
+    (call,) = fake.calls("setup")
+    assert call[call.index("--profile") + 1] == "default" and not fake.calls("settings-import")
+    path = tmp_path / "am-home" / "gui_config.json"
+    config = json.loads(path.read_text(encoding="utf-8"))
+    config["dictionary_chain"][0]["enabled"] = False
+    path.write_text(json.dumps(config), encoding="utf-8")
+    assert manga_pages.install(language, {}, path=FAKE) is None, "first but switched off: it would be switched on"
+    assert fake.calls("setup")[1][-1] == "p-made"
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_dictionary_its_setup_would_delete_is_kept_and_anki_miners_window_named(lib, fake, tmp_path, language):
+    """Why: every profile shares one folder, and `setup` deletes another dictionary there of the same dated title."""
+    home = tmp_path / "am-home"
+    _dictionaries(home, language, OWN[language][0], TWIN[language])
+    before = _theirs_in(home)
+    fake.set(ocr={"installed": False}, profiles=[{"id": "default", "name": "Default"}])     # (none marked active)
+    assert manga_pages.pressed(language, {}, path=FAKE) == manga_pages.BY_HAND
+    assert manga_pages.install(language, {}, path=FAKE) == manga_pages.IN_ITS_WINDOW
+    assert _theirs_in(home) == before and not fake.calls("setup") and not fake.calls("settings-import")
 
 
 @pytest.mark.parametrize("outcome, why", [("failed", "the download failed"), ("busy", "Anki Miner's window is open")])

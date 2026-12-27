@@ -99,14 +99,16 @@ def test_a_volume_two_folders_list_has_its_press_and_the_folder_that_can_read_it
     assert looked == [(7, ny.language)]
 
 
-def test_a_press_while_one_is_read_or_installed_asks_nothing(page, monkeypatch):
+@pytest.mark.parametrize("met, said", [(manga_pages.BUSY, strings.NEEDS_PAGES_BUSY),
+                                       (manga_pages.BY_HAND, strings.NEEDS_PAGES_BY_HAND)])
+def test_a_press_that_can_start_nothing_says_why_and_asks_nothing(page, monkeypatch, met, said):
     from app.qt import confirm
     got, _win, ny = page
-    got["ready"] = manga_pages.BUSY
+    got["ready"] = met
     monkeypatch.setattr(confirm, "ask", lambda *a, **k: pytest.fail("asked"))
     _button(ny).click()
     assert wait_until(lambda: got["said"], 5)
-    assert got["said"] == [strings.NEEDS_PAGES_BUSY] and not got["read"]
+    assert got["said"] == [said] and not got["read"]
 
 
 def test_the_press_keeps_its_library_when_another_is_shown_before_the_yes(page, monkeypatch):

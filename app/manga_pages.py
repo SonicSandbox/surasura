@@ -39,6 +39,9 @@ FEATURE = "ocr"                     # Anki Miner's `version` names it from 3.13
 JOB_KIND = "read-pages"             # the job registry's kind (`services.jobs.RESOURCES`)
 READY, NO_MINER, OLD_MINER = "ready", "no-miner", "old-miner"        # `offer`
 BUSY, NO_READER, NO_MODELS = "busy", "no-reader", "no-models"        # `pressed`; the last two: what a yes is asked for
+BY_HAND = "by-hand"                 # `pressed`: only Anki Miner's own window installs its page reader with nothing lost
+OWN_PROFILE = "Surasura's page reader"          # PROVISIONAL: the Anki Miner profile `install` runs on (`_install_on`)
+IN_ITS_WINDOW = "install it in Anki Miner: Utilities → Manga OCR → Install mokuro"    # PROVISIONAL
 RUNNING, DONE, FAILED, STOPPED = "running", "done", "failed", "stopped"
 HAS_TEXT = "has-text"               # a `.mokuro` came while it was read
 STATE_VERSION = 1
@@ -299,14 +302,45 @@ def models_here(language):
 
 def pressed(language, settings, path=None):
     """(A worker; the learner's press.) What it meets -> READY; BUSY (a volume is read, or the page reader installed for
-    one); NO_READER / NO_MODELS (a download first: the window asks, and `read` gets the yes); None: Anki Miner can't be
-    asked now."""
+    one); NO_READER / NO_MODELS (a download first: the window asks, and `read` gets the yes); BY_HAND (its page
+    reader is missing, and its `setup` would delete a dictionary of the learner's); None: Anki Miner can't be asked now."""
     if _read_lock.locked():
         return BUSY
     here = ready(language, settings, path)
     if here is None:
         return None
-    return NO_READER if not here else READY if models_here(language) else NO_MODELS
+    if not here:
+        miner, _said = _miner(settings, path)
+        return None if miner is None else BY_HAND if _install_on(language, miner[1]) == BY_HAND else NO_READER
+    return READY if models_here(language) else NO_MODELS
+
+
+def _install_on(language, profile):
+    """Which Anki Miner profile its `setup --ocr` runs on: it also puts in the dictionaries and lists it recommends, sets
+    them first and switches them on, and no option leaves those out. -> `profile`, the learner's, where that changes
+    nothing (None: the one Anki Miner uses); OWN_PROFILE, one of its own, where it would (the page reader is one for all
+    profiles, the order and the switches are each profile's); BY_HAND where it would delete a dictionary of the
+    learner's from the folder all share."""
+    from app import own_dicts
+    if own_dicts.rebuild_keeps(language, profile) and \
+            own_dicts.CATALOGUE[language] & set(own_dicts.enabled(language, profile)):      # (first but off: put on)
+        return profile
+    return BY_HAND if own_dicts.setup_deletes(language) else OWN_PROFILE       # (OWN_PROFILE is made from the active one)
+
+
+def _own_profile(exe, language, folder):
+    """The id of OWN_PROFILE, made (a copy of the learner's active one, which stays active) or set to `language`, with
+    Anki Miner's own `settings-import`; BY_HAND when the learner has made it the active one, or its dictionaries' folder
+    (as it was when made) holds one `setup` would delete. Raises AnkiMinerError."""
+    from app import own_dicts
+    from app.connect import anki_miner
+    listed = anki_miner.profiles(exe)
+    found = anki_miner.profile_id(listed, OWN_PROFILE)
+    if any(p.get("id") == found and p.get("active") for p in listed if found):
+        return BY_HAND
+    made = anki_miner.settings_import(exe, language, {}, folder,
+                                      **({"profile": found} if found else {"name": OWN_PROFILE}))
+    return BY_HAND if own_dicts.setup_deletes(language, made["profile"]) else made["profile"]
 
 
 def _run(exe, args, out, stop, cancel, poll, timeout, bind):
@@ -362,7 +396,8 @@ def _plain(words, else_="Anki Miner couldn't read it"):
 
 def install(language, settings, stop=None, on_progress=None, path=None):
     """(`read`'s first step, only after the learner's yes.) Anki Miner's own `setup --ocr`, its progress in *Finish its
-    setup*'s folder (a Connect told BUSY meanwhile says Anki Miner is finishing its setup). `on_progress(percent)`: None
+    setup*'s folder (a Connect told BUSY meanwhile says Anki Miner is finishing its setup), on the profile that leaves
+    the learner's dictionaries, their order and their switches as they are (`_install_on`). `on_progress(percent)`: None
     while there is no count (a small file is whole all through the big download after it, which gives none). -> None
     once installed; STOPPED; else the reason in plain words."""
     from app.connect import anki_miner
@@ -387,10 +422,15 @@ def install(language, settings, stop=None, on_progress=None, path=None):
         except (OSError, ValueError, TypeError, KeyError):
             return
         on_progress(pct)
-    args = ["setup", "--language", language, "--progress", progress, "--ocr"] + \
-        (["--profile", miner[1]] if miner[1] else [])
     try:
         os.makedirs(staging, exist_ok=True)
+        profile = _install_on(language, miner[1])
+        if profile == OWN_PROFILE:
+            profile = _own_profile(miner[0], language, staging)
+        if profile == BY_HAND:
+            return IN_ITS_WINDOW
+        args = ["setup", "--language", language, "--progress", progress, "--ocr"] + \
+            (["--profile", profile] if profile else [])
         for name in ("cancel", anki_miner.PROGRESS):
             _gone(os.path.join(staging, name))
         verdict = _run(miner[0], args, out, stop, cancel, poll, SETUP_TIMEOUT, bind=False)

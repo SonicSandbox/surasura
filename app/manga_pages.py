@@ -322,8 +322,7 @@ def _install_on(language, profile, version):
     profiles, the order and the switches are each profile's); BY_HAND where it would delete a dictionary of the
     learner's from the folder all share."""
     from app import own_dicts
-    if own_dicts.rebuild_keeps(language, profile) and \
-            own_dicts.CATALOGUE[language] & set(own_dicts.enabled(language, profile)):      # (first but off: put on)
+    if own_dicts.rebuild_keeps(language, profile):
         return profile
     return BY_HAND if own_dicts.setup_deletes(language, version) else OWN_PROFILE       # (OWN_PROFILE is made from the active one)
 

@@ -38,7 +38,9 @@ no use — the clause's accepted imprecision, a free word after a count — 3 ro
 ごん狐 and a café dialogue written for Surasura), so all three goldens were written again from them, and the
 lookup and planner words the old samples held (老婆, 共和国, 席, 少女, 市民, 座る, 譲る, 人間, おだやか, 素直, 大切な) became words of the new
 ones (蜘蛛, 地獄, 糸, 紳士, 狐, 歩く, 助ける, 極楽, 元気, きれい, 立派な). And 2026-12-26 for どうして and すみません, words whose pieces
-don't give their meaning (ENGINE_REVISION 77): the builder's lemma and alias rows of those two — 4 rows new, none gone.)
+don't give their meaning (ENGINE_REVISION 77): the builder's lemma and alias rows of those two — 4 rows new, none gone;
+and once more that day for だから, それから, 一つ, 何でも … (ENGINE_REVISION 78): 17 words' own rows, 一日 read いちにち, and three
+particle lines gone that were pieces of them (は before 帰る and 返る was では, も before 構う was 何でも).)
 """
 import gzip
 import json

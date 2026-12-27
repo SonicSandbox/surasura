@@ -245,6 +245,8 @@ def _is_da(tok, surface):
 
 
 _COMPOUND_POS1 = frozenset(("名詞", "接頭辞", "接尾辞"))
+# A number that is a word of its own to the analyzer (since ENGINE_REVISION 78): still a number to a run of nouns.
+_COUNTS = frozenset(("一つ", "二つ", "三つ", "四つ", "五つ", "六つ", "七つ", "八つ", "九つ", "幾つ"))
 
 # "X の + an empty noun" says nothing about X: 〜のこと ("about X"), 〜のもの, 〜のため, 〜のところ…
 # go with almost any noun, and 実りのこと ×6 made the card's collocation line (2026-09-24 preview).
@@ -270,7 +272,7 @@ def _name_like(tok):
 
 def _run(toks, j):
     """The compound noun `toks[j]` belongs to -> (start, end), or None when it is not one: a lone
-    noun, a run with no noun in it, a number (3人, 第2話 — every count would be a word of its own), or a run of
+    noun, a run with no noun in it, a number (3人, 第2話, 二つつき — every count would be a word of its own), or a run of
     no word at all (Game Over: the list counts neither piece; DNA鑑定 holds a word and is a compound)."""
     s = e = j
     while s > 0 and toks[s - 1].pos1 in _COMPOUND_POS1:
@@ -278,7 +280,7 @@ def _run(toks, j):
     while e + 1 < len(toks) and toks[e + 1].pos1 in _COMPOUND_POS1:
         e += 1
     run = toks[s:e + 1]
-    if (e == s or not any(t.pos1 == "名詞" for t in run) or any(t.pos2 == "数詞" for t in run)
+    if (e == s or not any(t.pos1 == "名詞" for t in run) or any(t.pos2 == "数詞" or t.lemma in _COUNTS for t in run)
             or not any(t.word for t in run)):
         return None
     return s, e

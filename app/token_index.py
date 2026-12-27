@@ -1362,6 +1362,15 @@ HOLDING_SIEVED_AT = 120            # paths `Store.holding` looks at before it as
                                    # whole store's sieves cost about what 500 files' counts do at 20,000)
 
 
+def _heaviest(lines, weights):
+    """{line: the highest of its weights} of two arrays side by side."""
+    out = {}
+    for line, w in zip(lines.tolist(), weights.tolist()):
+        if w > out.get(line, 0):
+            out[line] = w
+    return out
+
+
 class Store:
     _evidence = _EVIDENCE       # the name tables' evidence, as this store's columns can say it (`open_reader`)
 
@@ -1377,6 +1386,7 @@ class Store:
         self.songs_out = None       # are the songs out of the counts: a run's answer (True / False); None reads Settings
         self._songs_read = None     # (the store state read at, meta songs_counted parsed, the share): `_songs_share`
         self._songs_state_now = None    # the state a run's `keep_song_counts` kept its shares under (no settings read again)
+        self.marked = None          # some words' tokens, as a run's walk met them (`walk_core.MarkedTokens`)
         self._types = {}            # type id -> (lemma, reading, surface, orth): the vocabulary rows read so far
 
     def close(self):
@@ -1790,6 +1800,16 @@ class Store:
         `file_tokens` gives them (the name tables applied), read from the type ids alone: no text and no token made.
         `by_type`: `types_weighed(weights)`. None when the file isn't indexed or its row can't be read."""
         np, own = _np(), []
+        marked = self.marked            # (the walk of this run read the file: these words' tokens kept as they went by)
+        held = marked.lines.get(path) if marked is not None and marked.lemmas.issuperset(weights) else None
+        if held is not None:
+            lines, ids = held
+            weight = by_type.take(ids, mode="clip")
+            past = np.flatnonzero(ids >= len(by_type))
+            if len(past):
+                weight[past] = [weights.get(marked.own[i - _RUN][0], 0) if i >= _RUN else 0 for i in ids[past].tolist()]
+            at = np.flatnonzero(weight)
+            return _heaviest(lines[at], weight[at])
 
         def intern(token):              # (a join's token may be in no vocabulary: weighed by its lemma)
             own.append(weights.get(token[0], 0))
@@ -1803,13 +1823,9 @@ class Store:
         if len(past):
             weight[past] = [own[i - _RUN] if i >= _RUN else 0 for i in ids[past].tolist()]
         at = np.flatnonzero(weight)
-        out = {}
-        if len(at):
-            lines = np.searchsorted(np.frombuffer(held[0], np.int32), at, side="right") - 1
-            for line, w in zip(lines.tolist(), weight[at].tolist()):
-                if w > out.get(line, 0):
-                    out[line] = w
-        return out
+        if not len(at):
+            return {}
+        return _heaviest(np.searchsorted(np.frombuffer(held[0], np.int32), at, side="right") - 1, weight[at])
 
     def some_texts(self, asked):
         """{path: sentence numbers} -> {path: {number: text}} — `file_texts`' texts of those sentences alone (sliced

@@ -8901,6 +8901,11 @@ def main():
                 known = _word_state[key] = (word_flags(key, language, known_words_initial, known_lemmas_initial,
                                                        ignore_list, skip_singles), key)
             return known[0]
+        try:                            # the words the list's sentences are weighed by (`ListSentences`)
+            from app.connect.sentences import young_weights
+            _young_words = young_weights(language)
+        except Exception:
+            _young_words = {}
         _core = walk_core.Core(
             _walk, _store, _table, sentences_of=_sentences_of, songs=_songs, state_of=_word_bits, people=_people,
             rare=_rare, units=_view.units, credits=_view.credits, known=_known,
@@ -8913,7 +8918,7 @@ def main():
             spellings=_phrases.spellings if _phrase_set is not None else None, bound_uses=bound_uses,
             line_words=lambda kept, no, tokens, text: sentence_table.line_words(kept, no, tokens, text, language,
                                                                                 _people),
-            counted=_counted, cover=_cover_sets)
+            counted=_counted, cover=_cover_sets, young=_young_words)
         for _batch in _core.batches([(n, f[0]) for n, f in enumerate(found_files, 1)], _starting_file):
             _srcs = _walk.np.array([_source_idx(path, found_files[n - 1][3]) for n, path in _batch.files])
             for (seq_idx, file_path), said in zip(_batch.files, _core.walk_batch(_batch, _srcs)):

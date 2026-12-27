@@ -19,7 +19,7 @@ from array import array
 from collections import Counter
 from itertools import chain
 
-from app.token_index import W_BOUND, W_KNOWN, W_NAMED, W_UNKNOWN, _RUN
+from app.token_index import W_BOUND, W_KNOWN, W_NAMED, W_UNKNOWN, _RUN, _norm
 
 ON = True                       # False: the analyzer's own loop (the tests compare the two)
 BATCH_FILES = 64                # files read at a time, at most
@@ -43,11 +43,34 @@ class _Table:
         return self.held
 
 
+class _Asked(_Table):
+    """The same, only the numbers asked of worked out (a phrase's: most of the dictionary's are never met)."""
+    __slots__ = ("known",)
+
+    def __init__(self, np, dtype, of):
+        super().__init__(np, dtype, of)
+        self.known = np.zeros(0, bool)
+
+    def at(self, numbers):
+        np = self.np
+        if not len(numbers):
+            return np.zeros(0, self.dtype)
+        size = int(numbers.max()) + 1
+        if len(self.held) < size:
+            size = max(size, 2 * len(self.held))
+            self.held = np.concatenate([self.held, np.zeros(size - len(self.held), self.dtype)])
+            self.known = np.concatenate([self.known, np.zeros(size - len(self.known), bool)])
+        if not self.known[numbers].all():
+            for i in np.unique(numbers[~self.known[numbers]]).tolist():
+                self.held[i], self.known[i] = self.of(i), True
+        return self.held[numbers]
+
+
 class Batch:
     """The files of one batch, laid one after another. Sentence numbers and token places are the batch's own;
     `base[f]` is file f's first sentence."""
     __slots__ = ("files", "base", "starts", "ids", "cls", "kid", "file_of", "raw", "text_at", "codes", "totals",
-                 "kept", "words", "walk", "_tokens", "_starts")
+                 "kept", "words", "whole", "walk", "_tokens")
 
     def text(self, s):
         return self.raw[int(self.text_at[s]):int(self.text_at[s + 1])].decode("utf-8")
@@ -95,17 +118,27 @@ class Core:
         self._bound = {}
         if self.phrase_set is not None:
             facts = self.facts
-            self._waits = _Table(np, bool, lambda i: bool(facts(i)[1][0]))
-            self._can = _Table(np, bool, self.phrase_can)
-        self._phrase_ids = _Table(np, np.int32, table._id)
+            def bound(i):
+                self._bound[i] = facts(i)[2]
+                return len(self._bound[i])
+            self._n_bound = _Asked(np, np.int32, bound)
+            self._waits = _Asked(np, bool, lambda i: bool(facts(i)[1][0]))
+            self._can = _Asked(np, bool, self.phrase_can)
         self.uses, self.phrase_uses = Uses(np), Uses(np)
+        # The tokens of the young words, kept as they go by: the list's sentences are weighed by them at the end
+        # (`Store.line_weights`), and every file would be read again for them
+        self.marked = None
+        if self.young:
+            young = self.young
+            self.marked = store.marked = MarkedTokens(frozenset(young), walk.own)
+            self._young = _Table(np, bool, lambda t: types[t] is not None and types[t][0] in young)
+            self._own_young = _Table(np, bool, lambda i: walk.own[i][0] in young)
 
     # ---- reading --------------------------------------------------------------------------------------------- #
     def _read(self, path):
         """(starts, ids, texts' bytes, each text's end, kept words, joined) of a file, the walk's reading order of it:
         the store's, else read as tokens."""
         np, walk = self.np, self.walk
-        held = None
         try:
             held = self.store.file_ids(path, walk.intern, True)
             if held is not None and len(held[0]) >= 2:
@@ -114,11 +147,9 @@ class Core:
                 n = int.from_bytes(raw[:4], "little", signed=True)
                 body = 4 * (n + 1)
                 ends = np.frombuffer(raw, "<i4", n, 4) if n > 0 else np.zeros(0, np.int32)
-                if n != len(starts) - 1 or (n and body + int(ends[-1]) != len(raw)):
-                    held = None
-                else:
+                if n == len(starts) - 1 and (not n or body + int(ends[-1]) == len(raw)):
                     out = [np.frombuffer(starts, np.int32), np.frombuffer(ids, np.int32) if len(ids) else
-                           np.zeros(0, np.int32), raw[body:], ends, words, joined]
+                           np.zeros(0, np.int32), raw[body:], ends, words, joined, True]
                     blank = self.songs.get(path)
                     if blank:
                         gone = sorted(no for no in blank if 0 <= no < n)
@@ -128,13 +159,14 @@ class Core:
                             out[1] = out[1][np.repeat(keep, lengths)]
                             lengths[gone] = 0
                             out[0] = np.concatenate([[0], np.cumsum(lengths)]).astype(np.int32)
-                    if self._sound(out[1]):
-                        return out
-                    held = None
-            else:
-                held = None
+                    return out
         except Exception:
-            held = None                 # read as tokens: the store's own error, if any, raised there
+            pass                        # read as tokens: the store's own error, if any, raised there
+        return self._read_tokens(path)
+
+    def _read_tokens(self, path):
+        """`_read` of a file the store can't give: its tokens the run's own ids."""
+        np, walk = self.np, self.walk
         starts, ids, parts, ends, size = array("i", [0]), array("i"), [], [], 0
         for text, tokens in self.sentences_of(path):
             data = text.encode("utf-8")
@@ -144,14 +176,7 @@ class Core:
             ids.extend(map(walk.intern, tokens))
             starts.append(len(ids))
         return [np.frombuffer(starts, np.int32), np.frombuffer(ids, np.int32) if len(ids) else np.zeros(0, np.int32),
-                b"".join(parts), np.array(ends, np.int32), None, set()]
-
-    def _sound(self, ids):
-        """Does every id name a token? (An id past the vocabulary read at the start: `Walk._states` reads it.)"""
-        if not len(ids):
-            return True
-        return int(ids.min()) >= 1 and (int(ids.max()) < len(self.walk.types)
-                                        or self.walk._states(ids) is not None)
+                b"".join(parts), np.array(ends, np.int32), None, set(), False]
 
     def batches(self, files, before, failed=None):
         """`files` ([(number, path)]) read a batch at a time; `before(number, path)` is called before each file is. A
@@ -179,16 +204,19 @@ class Core:
         b.walk, b._tokens = self.walk, {}
         b.files = [(number, path) for number, path, _got in held]
         got = [g for _n, _p, g in held]
+        ids = np.concatenate([g[1] for g in got])
+        states = self.walk._states(ids)
+        if states is None:              # an id that names no token: that file is read as tokens
+            got = [g if self.walk._states(g[1]) is not None else self._read_tokens(path)
+                   for (_n, path, _g), g in zip(held, got)]
+            ids = np.concatenate([g[1] for g in got])
+            states = self.walk._states(ids)
         counts = [len(g[0]) - 1 for g in got]
         b.base = np.concatenate([[0], np.cumsum(counts, dtype=np.int64)])
         at = np.concatenate([[0], np.cumsum([len(g[1]) for g in got], dtype=np.int64)])
         b.starts = np.concatenate([g[0][:-1] + at[f] for f, g in enumerate(got)] + [at[-1:]])
-        b.ids = np.concatenate([g[1] for g in got])
+        b.ids, (b.cls, b.kid) = ids, states
         b.file_of = np.repeat(np.arange(len(got), dtype=np.int64), counts)
-        states = self.walk._states(b.ids)
-        if states is None:
-            raise ValueError("a type id names no token")        # (each file was asked: `_sound`)
-        b.cls, b.kid = states
         b.raw = b"".join([g[2] for g in got])
         shift = np.concatenate([[0], np.cumsum([len(g[2]) for g in got], dtype=np.int64)])
         b.text_at = np.concatenate([[0]] + [g[3] + shift[f] for f, g in enumerate(got)])
@@ -196,7 +224,8 @@ class Core:
         n = int(b.base[-1])
         b.codes, b.totals = np.zeros(len(b.ids), np.uint16), np.zeros(n, np.int64)
         b.kept, b.words = np.zeros(n, bool), [g[4] for g in got]
-        for f, (starts, ids, _raw, _ends, words, joined) in enumerate(got):
+        b.whole = [g[6] and not self.songs.get(path) for (_n, path, _g), g in zip(held, got)]
+        for f, (starts, ids, _raw, _ends, words, joined, _whole) in enumerate(got):
             if words is None or words.n != counts[f] or not words.n:
                 continue
             s0, s1, t0, t1 = int(b.base[f]), int(b.base[f + 1]), int(at[f]), int(at[f + 1])
@@ -288,15 +317,17 @@ class Core:
 
     def _bound_places(self, starts, index):
         """The tokens standing only inside their phrase (its bound words), each once, for matches at `starts`."""
-        np, held, out = self.np, self._bound, []
-        for i in np.unique(index).tolist():
-            places = held.get(i)
-            if places is None:
-                places = held[i] = self.facts(i)[2]
-            if places:
-                here = starts[index == i]
-                out += [here + k for k in places]
-        return np.unique(np.concatenate(out)) if out else np.zeros(0, np.int64)
+        np = self.np
+        n_bound = self._n_bound.at(index)
+        some = np.flatnonzero(n_bound)
+        if not len(some):
+            return np.zeros(0, np.int64)
+        starts, n_bound = starts[some], n_bound[some]
+        places = np.fromiter(chain.from_iterable(map(self._bound.__getitem__, index[some].tolist())), np.int64,
+                             int(n_bound.sum()))
+        out = np.repeat(starts, n_bound) + places
+        out.sort()
+        return out[np.append(True, out[1:] != out[:-1])]
 
     # ---- the walk ---------------------------------------------------------------------------------------------- #
     def _kid(self, key):
@@ -338,6 +369,10 @@ class Core:
         np, walk = self.np, self.walk
         S, F = len(b.starts) - 1, len(b.files)
         cls, kid, starts, file_of = b.cls, b.kid, b.starts, b.file_of
+        own = b.ids >= _RUN
+        own = own if own.any() else None
+        if self.marked is not None:
+            self._mark(b, own)
         counting = rows is None
         lengths = np.diff(starts)
         sentence = np.repeat(np.arange(S, dtype=np.int64), lengths)
@@ -421,9 +456,8 @@ class Core:
         target = (left > 0) & ~is_rare & can[pair_k]
         t_s, t_k, t_said, t_first = pair_s[target], pair_k[target], said[target], hot[order][heads][target]
         if len(mi):
-            size = int(mi.max()) + 1
             if counting:
-                shown = self._can.upto(size)[mi]
+                shown = self._can.at(mi)
                 known = self.phrase_known.get
                 shown &= np.fromiter((not known(i) for i in mi.tolist()), bool, len(mi))
             else:
@@ -456,7 +490,7 @@ class Core:
         if not shown_keep.all():
             shown = shown[shown_keep]
 
-        self._lines(b, src_of, sentence, hot, unknown, (ms, ma, mz, mi), shown, (t_s, t_k, t_said, t_first),
+        self._lines(b, src_of, own, sentence, hot, unknown, (ms, ma, mz, mi), shown, (t_s, t_k, t_said, t_first),
                     (learn_k, learn_at, n_learn), chars, hashes, over, rare)
         if not counting:
             return None
@@ -590,8 +624,27 @@ class Core:
                 held[k] = table._id(keys[k])
         return held
 
+    def _typed(self, ids, own, table, own_table):
+        """A yes or no a type (`table`; `own_table` the run's own types), for each of `ids`."""
+        out = table.upto(len(self.walk.types)).take(ids, mode="clip")
+        if own is not None:
+            out[own] = own_table.upto(len(self.walk.own))[ids[own] - _RUN]
+        return out
+
+    def _mark(self, b, own):
+        """The batch's young words' tokens kept, file by file (`marked`)."""
+        np = self.np
+        at = np.flatnonzero(self._typed(b.ids, own, self._young, self._own_young))
+        types = b.ids[at]
+        lines = np.searchsorted(b.starts, at, side="right") - 1
+        ends = np.searchsorted(at, b.starts[b.base]).tolist()
+        for f, (_number, path) in enumerate(b.files):
+            if b.whole[f]:              # (a file with songs left out, or read as tokens: weighed from the store)
+                x, y = ends[f], ends[f + 1]
+                self.marked.lines[_norm(path)] = ((lines[x:y] - b.base[f]).astype(np.int32), types[x:y].copy())
+
     # ---- the candidate lines ------------------------------------------------------------------------------------ #
-    def _lines(self, b, src_of, sentence, hot, unknown, matches, shown, targets, learn, chars, hashes, over, rare):
+    def _lines(self, b, src_of, own, sentence, hot, unknown, matches, shown, targets, learn, chars, hashes, over, rare):
         """The batch's candidate lines, put in the table: a word's (`targets`) and a phrase's (`shown` of `matches`)."""
         np, walk, table = self.np, self.walk, self.table
         t_s, t_k, t_said, t_first = targets
@@ -616,12 +669,9 @@ class Core:
         by_token[sentence[hot[self._odd.upto(len(walk.keys))[b.kid[hot]]]]] = True
         uncounted = by_token
         if self.people:
-            own = b.ids >= _RUN
-            person = self._person.upto(len(walk.types)).take(b.ids, mode="clip")
-            if own.any():
-                person[own] = self._own_person.upto(len(walk.own))[b.ids[own] - _RUN]
+            person = self._typed(b.ids, own, self._person, self._own_person)
             by_token = by_token.copy()
-            by_token[sentence[person & (b.codes & 1 != 0)]] = True
+            by_token[sentence[np.flatnonzero(person & (b.codes & 1 != 0))]] = True
         slow = np.flatnonzero(by_token[line_s])
         if len(slow):
             held = (-1, None)
@@ -636,24 +686,20 @@ class Core:
                 else:
                     a = int(b.starts[s])
                     besides[i], begins[i] = held[1].of_span(int(p_a[i - n_words]) - a, int(p_z[i - n_words]) - a)
-        if self.counted is not None:
-            asked = np.unique(line_s)
-            here = int(uncounted[asked].sum())
-            self.counted[0] += len(asked) - here
-            self.counted[1] += here
 
         # the new words beside it: the sentence's, but a phrase's own where a word of its is still new
         used = np.zeros(len(n_learn), bool)
         used[line_s] = True
         groups = np.flatnonzero(used)
+        here = int(uncounted[groups].sum())
+        self.counted[0] += len(groups) - here
+        self.counted[1] += here
         group_of = np.cumsum(used) - 1
         line_group = group_of[line_s]
         sizes = n_learn[groups]
         cow = learn_k[np.repeat(learn_at[groups], sizes) + _within(np, sizes)]
         if len(shown):
-            own_words = self._waits.held[p_i] if len(self._waits.held) > int(p_i.max()) else \
-                self._waits.upto(int(p_i.max()) + 1)[p_i]
-            own_words = own_words | (np.searchsorted(hot, p_z) > np.searchsorted(hot, p_a))
+            own_words = self._waits.at(p_i) | (np.searchsorted(hot, p_z) > np.searchsorted(hot, p_a))
             odd = np.flatnonzero(own_words).tolist()
             if odd:
                 more, more_sizes = [], []
@@ -705,12 +751,21 @@ def _within(np, sizes):
     return np.arange(total) - np.repeat(np.cumsum(sizes) - sizes, sizes)
 
 
+class MarkedTokens:
+    """The tokens of some words (`lemmas`) as the walk met them, for `Store.line_weights`: {path: (each one's sentence,
+    its type id)}; `own` the run's own types."""
+    __slots__ = ("lemmas", "own", "lines")
+
+    def __init__(self, lemmas, own):
+        self.lemmas, self.own, self.lines = lemmas, own, {}
+
+
 class Uses:
     """Every use the walk met, in the order met: its file's number, its type (a phrase's spelling; -1: a use counted
     through a rare compound, never spelled), its word's number."""
 
     def __init__(self, np):
-        self.np, self._parts = np, []
+        self.np, self._parts, self._unusual = np, [], {}
 
     def add(self, files, types, words):
         self._parts.append((files.astype(self.np.int32), types.astype(self.np.int32), words.astype(self.np.int32)))
@@ -806,17 +861,21 @@ class Uses:
         """The spellings `word` was met in in a file, as the plan file's records hold them (`analyzer._plan_file`): one
         (spelling, surface), or [{spelling: None, …}, {surface: None, …}] in the order met — None where they are
         simply the one it was first met in anywhere, or it was met there only inside rare compounds."""
-        np = self.np
-        a, b = int(self.at[word]), int(self.at[word + 1])
-        here = self.files[a:b]
-        types = self.types[a + int(np.searchsorted(here, file)):a + int(np.searchsorted(here, file, side="right"))]
-        types = list(dict.fromkeys(t for t in types.tolist() if t >= 0))
-        if not types:
+        files = self._unusual.get(word)
+        if files is None:               # (the plan asks a word of every file it is in: read once)
+            a, b = int(self.at[word]), int(self.at[word + 1])
+            files, first = {}, None
+            for f, t in zip(self.files[a:b].tolist(), self.types[a:b].tolist()):
+                if t >= 0:
+                    if first is None:
+                        first = t
+                    files.setdefault(f, {})[t] = None
+            files = self._unusual[word] = {f: list(types) for f, types in files.items()
+                                           if len(types) > 1 or first not in types}
+        types = files.get(file)
+        if types is None:
             return None
         if len(types) == 1:
-            everywhere = self.types[a:b]
-            if types[0] == int(everywhere[int(np.argmax(everywhere >= 0))]):
-                return None
             return spelled(types[0])
         pairs = [spelled(t) for t in types]
         return [dict.fromkeys(o for o, _s in pairs), dict.fromkeys(s for _o, s in pairs)]

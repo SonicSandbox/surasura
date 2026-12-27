@@ -1,28 +1,28 @@
 {
  "signatures": {
-  "ja-ordered": "8e9fa867d00d2c8c4d58ee46e9dbfeccbbdc797786bc7a4f376a408477e3ee1c",
-  "ja-moved": "607897168f4cb00676e93c67eeca62faabe2e0fcce7f64b7e8529fac9a53f33d",
-  "zh-ordered": "8a18efee94ade294d17365d014a0a79a0396499aa7587a1124680d3f78792cb9",
-  "ja-empty": "23472ed93b2b9e487b585bca2dfbfca21eefe46f687472b179465f4015bb7d4f"
+  "ja-ordered": "884201d64ac42ffee26bd1861d461326f639a22b910038283c1e044a2e0475f2",
+  "ja-moved": "f8a115808ab74bc42534692428b9772beb1831e2f610bc197b2204ecb0224503",
+  "zh-ordered": "8dc64f420f679af0c377cf97f7279079df46ce82ce9ea685b46a28d2a3a57f48",
+  "ja-empty": "4505389d38f82841209889d5b8edf52442b4088d84e2ae67760b465bfc47ed8c"
  },
  "samples-ja": {
   "analyzed_files.json": "075086d96ec200fdfa1ed573c52e6a6b15febf66dfbf3a4b55baad4d25390275",
-  "file_statistics.json": "d03cc3b150a45686c0ab55cfe23203f6fa24cebebee184d13d1be683c8ef091d",
-  "file_statistics.txt": "ede1d34fbfe942436baa0aa598f63e9b5ca0bed9ce20343e728f3d9efc7a3055",
-  "file_words.json": "f649384115cc1138bb9621846e6316adb222e32fb64123d792fe6c75f4b9d801",
-  "grammar_clear_ja.bin": "6d8350ee814745407ab9c93e5682505c3231d6b163f5d5c7d51f44777e9924d6",
+  "file_statistics.json": "04dbf48e310806579b313db4055a7356ddfbc6c780ae242202a2cfa4f299c38f",
+  "file_statistics.txt": "021b07728ba0adb7f770d40baf17c81facdf2252d2cade69d52cf0fe24214d4a",
+  "file_words.json": "4f9a77a06c4242a23bdbf11c6ffdf29779ed331b524afdcba0ecc50c727ddb68",
+  "grammar_clear_ja.bin": "1b34bd591c90de34d2e155ca162b3d47ad2224ce7085bb0c342ff014959d3f0b",
   "journey_redrawn.json": "7efa2f2e66182aace40842843dbf65775c04df7e4b1549a635d63b2c2c8143a8",
-  "journey_words.json": "825a2466b85555c63793508c33cd0747428cf43b4424d5dcf21403b6d93d86eb",
-  "library_frequency.json": "bd6f9fad5ff5b7e95706d639ce3fe6382a91aae24d6aa1a9d0d996a3576cc2de",
-  "plan_counts.bin": "2bd5d9c5ba1e6ace64c7e7851d3166805ad46972192c844787834285b788036f",
-  "priority_learning_list.csv": "cffd283697c3a881f1f728d53180d050de18f1b631a5ecd4dd760e8491e68b49",
-  "progressive_learning_list.csv": "0687003a5b7ea95159e3ff03f7bda0bb5126a0556147880ea11641a68ddeedac",
-  "reading_list_static.html": "cb96c5bf69bcbd7b27c888d7d967a37b927063ff5d1348d30c195fd5f99b1351",
+  "journey_words.json": "58476aafa5ce7b729195871746a7d51c8d11995a989072d237f2506b1b67fd18",
+  "library_frequency.json": "ee11ac9d58cabf96fb796880b0877956826ea9522bafddc6473128e742d7175f",
+  "plan_counts.bin": "9b3d2add9481a7ecedeade1bfc24f6fda5221334ee4a257c7d74057ae009177d",
+  "priority_learning_list.csv": "60aa118d729c88ce7d11be10628b6f74701ea09d99a60b0d1cdcba8d017e8aeb",
+  "progressive_learning_list.csv": "c11146388b924d5b3d1999463dd4c6f7e6262581cdbfe99c32072133af104f5b",
+  "reading_list_static.html": "e9db78e391f5d59340fe2834ad2f1888a9c35d43f6d466971dd8c9d12f9ce6e4",
   "reading_words.csv": "37de427f05e52525864c7ba4269024eb3d8cdfa1d04c9a384f64e60afd3e693d",
-  "sentences.bin": "db4650223f0c6f3590b13d7e0cc17454f92380621f469f94a02987b27f7ee64f",
-  "shown.json.gz": "064a112da9ca490ecff0f6538772399b726b7fe65a4a5bfd8300bf1eb0c47db9",
+  "sentences.bin": "13990360db7882cc0abc05d5e16b70da4e23029e8335b7007cfdb24d105e21a4",
+  "shown.json.gz": "2da1b5573abb92dddde6fefc5c0b82ddbc7599ee15daefad576f43c8476c0e59",
   "sources.json": "582ed09769f08e68637f2fb169035f46a3836195d24e83551168f30b11185196",
-  "word_stats.json": "4283ca60a67e7f828d0d6a364cb660024c628261c8f3d2e62a1cd273383d5682"
+  "word_stats.json": "0822888fa12c4fba31bec3cd8bcfff6c620f736fed7e165403fb11da917d4288"
  },
  "samples-zh": {
   "analyzed_files.json": "903c2264349c86dc93247fe1812ba0eb72fe3dc2920a4193218cde9375902517",
@@ -37,29 +37,29 @@
   "progressive_learning_list.csv": "e295cb5627f9a75e97fda9a33bf742adb5e61f02f1c043742b532c9fa4f4fbca",
   "reading_list_static.html": "43a5817793c807b31177543f3cfa860fad6259faf06db7cef6fddddc02c6a683",
   "reading_words.csv": "96b920e3845ed40247e0b6ceefe8c19f397ee49af3436f4bd397ebf5c53fbc92",
-  "sentences.bin": "0128ab339da11379e327ef9bd40555dea346041a5749f64928ef8f31c977dc61",
+  "sentences.bin": "5deb5820a23b43cbb209299da55b858377d76d2e58e22d50383e75c44d572d38",
   "shown.json.gz": "1b4ac53fecfe5eb45daf299788ca4b2c2e537ec8450e5e258001757d3c11da0c",
   "sources.json": "bb75932a37ec44bc0b4fede66ebe3ab3b2216affd3f5eef82b271aa6dcb7d72c",
   "word_stats.json": "57c6e05afd374379b83225f5be85951ac9f99a01926d32c6d79f4e6a852c39b4"
  },
  "rp2-ja": {
   "analyzed_files.json": "4cb8a8b1c2af1cf0f1d135a22f6d419f20900f3bb5e779ce084fab8fadd82ea1",
-  "file_statistics.json": "76b272d48bf1615a9b49ff73bbb2c7b54ecd4fde2b41985489c2af3b79afbf35",
-  "file_statistics.txt": "fbfad334275359b8fe61af76d196343ed756c88e5c5a107ae10017eac52e4001",
-  "file_words.json": "d88ffa1a92b8fafd77362f819b672f938b4ab02d6b3decd5d921e7e81cdb520f",
-  "grammar_clear_ja.bin": "8bf9a10918fedd81ded97a4fea1f0e871cc4c0080093e6ecee6f4168922e90b5",
+  "file_statistics.json": "11b2aae58cc5ac9ac326401978cb78f2f4cdf8d324707b2c778992db5f57d115",
+  "file_statistics.txt": "857c298eceb968cee420982fab95e724417ab6e2df0b2c7d9d7c379a3894eb63",
+  "file_words.json": "2cb986cdd6c0faaaba52dc8e7871808eb57c2a296e4e1da7453bda67b573dc8d",
+  "grammar_clear_ja.bin": "73778bd627aee932a4de6f24dcc028fe8e2dd5b3487f8876c4ea5d287a379cc5",
   "journey_redrawn.json": "7efa2f2e66182aace40842843dbf65775c04df7e4b1549a635d63b2c2c8143a8",
-  "journey_words.json": "7ef2ea0807bc440d20aa5f3a8e226c3b5743a8bbcedcc70a08e15101a7c3f738",
-  "library_frequency.json": "0c3832fa41f34d9255b724f609c29a1ce057e3010166ab2957d53992c1a5eae2",
-  "plan_counts.bin": "c6c47f0302a898495d959fc02dc9dfa845fab2d905f47134f709af0686487555",
-  "priority_learning_list.csv": "406ceeade289e943ba03d6fd4b66d623e7ac3b112150c8b93fae370d7b9fe083",
-  "progressive_learning_list.csv": "7c10b0907a03dbad5075f5cdb5bcab9f6864093a6f2103fbe5ed60393ee14851",
-  "reading_list_static.html": "c35b59cba0030aba9a98c4009252e2b76f2792da8341c8ed1db07c6f06e8c1b7",
+  "journey_words.json": "86957e1511eb1917c72af2d6afada1a75e20167a4339aa8c28cedd8ec09ac226",
+  "library_frequency.json": "bfe92510be7aab6729d9d6d72602641259a156ee57cfecb86ba17c1bd39f613d",
+  "plan_counts.bin": "d0406f6fe7617730d75b41da49479d82ab7200046e4cb4fe040dd9173260dd39",
+  "priority_learning_list.csv": "994138caab83e8ba581910e9734687df9a5d610ea40c72d6d02d41d4b77e0d11",
+  "progressive_learning_list.csv": "2944ef3926b5cc083fdb70b4607f71847fc66913d7bab56638e5b6dec573bb01",
+  "reading_list_static.html": "7f94c04a3b46192c547f9c7aefa84d5a1eea939559cf0a042f9ab54737d6cf93",
   "reading_words.csv": "96b920e3845ed40247e0b6ceefe8c19f397ee49af3436f4bd397ebf5c53fbc92",
-  "sentences.bin": "3ded2cd582ab263bc53e08cc25e52e916498fb5c0d551e052c01cbca9f080655",
-  "shown.json.gz": "163b92d80f2649defae8f8060de913853afc795af74ce2a97cf86b3aaa2c76cc",
+  "sentences.bin": "8fbac914cb0bf359c9f19cd83924258150dd7cd83b1976154bbba4f96f89a495",
+  "shown.json.gz": "30c2a8570e2911dc592019d9633da168065afdc78e7f074df3c3deae15908c30",
   "sources.json": "d96f06a703e0deb7e36a75ca24cee601340282315af216ebedda858ee08e50f9",
-  "word_stats.json": "9a4689c5644be16d7807d41dcefe35f329adcefa0099df77a26df32a970fc0a0"
+  "word_stats.json": "8b51b7472ea79532cdfaf672e3c972e8d84a259bc78d28bc3e54cba148cd0fdb"
  },
  "rp2-zh": {
   "analyzed_files.json": "564409e643819d58f00ed155b3ccdb32fc356574653823a4fb47bf43e2257655",
@@ -74,10 +74,10 @@
   "progressive_learning_list.csv": "9376dccb8d9c8c2b5ae045da5cbed7d470a204c67cebcaa41e8e1b6e98240d74",
   "reading_list_static.html": "76ac4e5315e8b5429a04ae278adf3316cadde41a6a600e5de93ccd18ecec0291",
   "reading_words.csv": "96b920e3845ed40247e0b6ceefe8c19f397ee49af3436f4bd397ebf5c53fbc92",
-  "sentences.bin": "f41fb9b31d4e5f3e5554679dfbc0bcfdedf583313f87d7827d89aa918aa07942",
+  "sentences.bin": "b3d734f63f8f372f59654285e79f0de677fcfdeb6d9fa0423bc2f283501b67c2",
   "shown.json.gz": "2b4f97a3f38b9956ab09522bf034efa45e7bae9fc08c547f454c55489bd1b6a7",
   "sources.json": "f0355e8ec8bf48a6f1890f26a71d5d706e65e5a843be1bc6432419ef49a838b2",
   "word_stats.json": "7c9f285755e93880578ac5feff4e905fe7832fd4d130f93ec08c3b555169da0c"
  },
- "_base": "f69d3ec4b9397328ceb108c2a8acfd8648544d47"
+ "_base": "c7447ea598c14803fd025bfb1ea1a35df6a4aca3"
 }

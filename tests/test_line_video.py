@@ -11,19 +11,21 @@ for while the share is only asleep; a ▶ at another line's time. Real Japanese 
 """
 import os
 import threading
+import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
 from app import door
+from app import library_store
 from app import journey_render as jr
 from app import path_utils
 from app import static_html_generator as gen
 from app.services import play
 from tests.test_finished_copies import _copied_before
 from tests.test_journey_render_clips import LINE, _sources_and_lines
-from tests.test_library_store_support import LANGUAGES
+from tests.test_library_store_support import LANGUAGES, corrupt_table
 from tests.test_report_line_player import NIGHT, PLACED
 from tests.test_sources_scan import _SHOWS, _drive, _empty, _fresh_module_state, _video  # noqa: F401
 from tests.test_video_found import _elsewhere, _looks
@@ -113,6 +115,33 @@ def test_the_other_languages_journey_is_told_where_instead_of_a_picker_for_the_w
         item, _rel = _finished(store, data_dir, "zh", f"{_SHOWS['zh'][0]} - 18.zh.srt")
         answer = play.door_route({"lang": "zh", "item": item, "lines": [], "ask": True}, _app(asked, "ja"))
         assert "Videos kept elsewhere" in answer["why"] and not asked
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+@pytest.mark.parametrize("marked", [True, False], ids=["marked", "met by this press"])
+def test_a_library_that_needs_a_repair_says_repair_and_where_it_is(language, marked, monkeypatch):
+    store, data_dir = _empty(language)
+    asked = []
+    with store:
+        item, _rel = _finished(store, data_dir, language, f"{_SHOWS[language][0]} - 18.{language}.srt")
+        db = store.db_path
+    corrupt_table(db, "items")
+    if marked:
+        library_store.mark_damaged(db, "a test")
+    look = library_store._look_into                 # a big library's second look: the press waits for its answer
+    monkeypatch.setattr(library_store, "_look_into", lambda *a: (time.sleep(0.5), look(*a)))
+    with pytest.raises(door.RouteError) as e:
+        play.door_route({"lang": language, "item": item, "lines": [], "ask": True}, _app(asked, language))
+    assert e.value.message == play.NEEDS_REPAIR and "Repair at the top of Current" in e.value.message and not asked
+
+
+def test_a_library_only_busy_never_says_repair(monkeypatch):
+    _store, _data_dir = _empty("ja")
+    _store.close()
+    monkeypatch.setattr(library_store, "open_store_mode", lambda *a, **k: (None, ("read-only", "busy")))
+    with pytest.raises(door.RouteError) as e:
+        play.door_route({"lang": "ja", "item": 1, "lines": []}, _app([], "ja"))
+    assert (e.value.kind, e.value.message) == ("busy", "Your library can't be read just now.")
 
 
 @pytest.mark.parametrize("body", [{}, {"lang": "ko", "item": 1, "lines": []}, {"lang": "ja", "item": True, "lines": []},

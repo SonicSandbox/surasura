@@ -296,9 +296,14 @@ INSTALL_ASK_REIMPORT = "Then press Reimport All in it for your own dictionaries 
 INSTALL_ASK_REIMPORT_TIP = "\n• New cards wait for the re-import: {names}"      # which ones: behind the yes
 
 
-def install_body(names=None):
-    """The question before Anki Miner's download; `names`: the learner's own dictionaries it leaves to re-import."""
-    return f"{INSTALL_ASK_BODY}\n{INSTALL_ASK_REIMPORT.format(n=len(names))}" if names else INSTALL_ASK_BODY
+INSTALL_ASK_AGAIN = "It downloads {names} again too, for the new version."      # (its own setup's, in this press)
+
+
+def install_body(names=None, again=None):
+    """The question before Anki Miner's download; `names`: the learner's own dictionaries it leaves to re-import;
+    `again`: the recommended ones its press downloads again (`am_release.downloads_again`)."""
+    return "\n".join(filter(None, (INSTALL_ASK_BODY, again and INSTALL_ASK_AGAIN.format(names=" and ".join(again)),
+                                   names and INSTALL_ASK_REIMPORT.format(n=len(names)))))
 
 
 def install_yes_tip(names=None):

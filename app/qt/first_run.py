@@ -203,3 +203,27 @@ def _closed(shell, wiz, held, how, back="current"):
             rest.setFocus(Qt.FocusReason.OtherFocusReason)
     except RuntimeError:                                  # the window is going
         pass
+
+
+def rebuild_dictionaries(say, registry, settings, language):
+    """The rest of an Anki Miner update's press (*Needs you*'s, the setup page's): its recommended dictionaries made
+    ready (`anki_miner_setup.rebuild_after_update`; the bar lists it) on a thread of its own, as *Finish its setup* has
+    (it may outlive the window); `say` (a `bridge.Relay`'s call: the bar) tells what it waits for or that it is under way,
+    then how it ended. Called on a worker."""
+    from app.connect import am_release, setup
+    from app.qt import strings
+    from app.services import anki_miner_setup as route
+    from app.services import window_idle
+
+    def run():
+        result, why = route.rebuild_after_update(registry, settings, language)
+        why = why or (strings.MINER_REBUILD_IN_USE if result == route.BUSY else None)
+        said = strings.MINER_REBUILD_LEFT.format(why=f" ({why})" if why else "") if result != route.REBUILT else \
+            strings.MINER_REBUILT_OWN if am_release.reimports() else strings.MINER_REBUILT
+        say(said)
+    try:
+        say(route.rebuild_waits() or strings.NEEDS_MINER_UPDATED_NEXT)
+        window_idle.thread(run, name="anki-miner-rebuild", tier=window_idle.T1).start()
+    except Exception:
+        setup.HELD.clear()              # never kept past a press that couldn't go on
+        raise

@@ -730,3 +730,68 @@ def test_a_name_holding_a_quote_is_never_cut_in_two():
     matcher = person(profiles=['Zoë "Z" Probe']).matcher()      # (macOS and Linux allow one in a folder's name)
     for before in range(18):                                   # (each quote in turn where a piece would end)
         assert "Probe" not in matcher.scrub("あ" * before + 'Zoë "Z" Probe, ' * 3000)
+
+
+# --- REPORT-AT: a harmless line the guard's second reading takes for an email ---------------------------------------- #
+# CP932 writes a full-width space 81 40 and GB18030 / Big5 some letters the same way: an @ to that reading
+HARMLESS = [("ja", "とりあえず待って　C.C. もう帰ろう"), ("ja", "それに　M.A.D の話、聞いた？"),
+            ("zh", "等等我　C.C. 我們走吧")]
+ADDRESSES = ["zoe.probe@example.co.jp", "zoë@example.com", "田中@example.com", "め@example.com", "とう.たろう@example.co.jp",
+             "ゆめ_01@mail.example.com", "陈我@example.cn", "zoe%40example.com", "zoe\\u0040example.com"]
+READ_AS = {"ja": ("cp932",), "zh": ("gb18030", "cp950")}
+
+
+@pytest.mark.parametrize("language, line", HARMLESS)
+def test_a_harmless_line_never_stops_a_report_and_the_text_around_it_stays(tmp_path, language, line):
+    ident = person()
+    raw = f'word,"冒険 {line}",7\n'.encode("utf-8")
+    assert scrub.leaks(_zip(tmp_path, {"results/words.csv": raw}), ident, language), "what the guard met"
+    out = scrub.clean(raw, language, ident)
+    assert scrub.leaks(_zip(tmp_path, {"results/words.csv": out}), ident, language) == []
+    text = out.decode("utf-8")
+    assert text.startswith('word,"冒険 ') and text.endswith(f'{line.split(" ")[-1]}",7\n') and "<email>" in text
+
+
+def _written(address, language):
+    """{how: bytes} of a line holding `address`: in each encoding a report's file is read in, and garbled (its UTF-8 read
+    as each legacy encoding and saved again)."""
+    line = f"連絡 {address} まで" if language == "ja" else f"联系 {address} 谢谢"
+    out = {"utf-8": line.encode("utf-8"), "utf-8-sig": line.encode("utf-8-sig"), "utf-16": line.encode("utf-16"),
+           "utf-16-le": line.encode("utf-16-le"), "utf-16-be": line.encode("utf-16-be"),
+           "a stray byte": b"\xff " + line.encode("utf-8")}
+    for encoding in READ_AS[language]:
+        for how, make in ((encoding, lambda: line.encode(encoding)),
+                          (f"garbled {encoding}", lambda: address.encode("utf-8").decode(encoding).encode("utf-8"))):
+            try:
+                out[how] = make()
+            except UnicodeError:                                # (it can't be written so)
+                pass
+    return out
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+@pytest.mark.parametrize("address", ADDRESSES)
+def test_a_real_address_never_gets_through_however_it_is_written(tmp_path, language, address):
+    """The guard refuses each one as it stands, as it did before; the scrub leaves none of it in any reading."""
+    ident, domain = person(), re.split(r"@|%40|u0040", address)[1]
+    for how, raw in _written(address, language).items():
+        assert scrub.leaks(_zip(tmp_path, {"logs/x.log": raw}), ident, language) == ["logs/x.log"], how
+        out = scrub.clean(raw, language, ident)
+        if out is None:                                         # not read as text: Send leaves the file out
+            continue
+        assert scrub.leaks(_zip(tmp_path, {"logs/x.log": out}), ident, language) == [], how
+        assert b"<email>" in out and all(domain not in v for v in scrub._views(out.decode("utf-8"), language)), how
+
+
+def test_an_address_only_the_second_reading_sees_goes_whole(tmp_path):
+    """`凐` read as CP932 comes back as other bytes: what stands before it is part of the address, and goes too."""
+    garbled = "zoeめ凐め@example.com".encode("utf-8").decode("cp932")
+    assert "@" not in garbled
+    raw = f"mail {garbled} 冒険, 峠".encode("utf-8")
+    assert scrub.clean(raw, "ja", person()).decode("utf-8") == "mail <email> 冒険, 峠"
+
+
+def test_a_garbled_name_still_stops_a_report_beside_a_harmless_line(tmp_path):
+    ident = person(users=["田中"])
+    raw = (HARMLESS[0][1] + "\n" + "田中".encode("utf-8").decode("cp932")).encode("utf-8")
+    assert scrub.leaks(_zip(tmp_path, {"logs/x.log": scrub.clean(raw, "ja", ident)}), ident, "ja") == ["logs/x.log"]

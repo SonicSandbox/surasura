@@ -1212,13 +1212,13 @@ class JlptSection(parts.Slab):
             if beside.panel.cell is not None and beside.panel.cell.key == key:
                 beside.panel.show_look(got, mine)
 
-    def _tally(self, cell, by):
-        """The level's bar follows a ✓ at once (`by` 1; its Undo −1): one more known, one fewer of what the word was
+    def _tally(self, cell, by, name):
+        """The bar of the level `name` follows a ✓ at once (`by` 1; its Undo −1): one more known, one fewer of what the word was
         — a word counted apart joins the words the share is of. The next read says the same."""
         at = {"waiting": 3, "aside": 4, "absent": 5, "apart": 6}.get(cell.state)
         if at is not None:
             self.levels = [(*level[:2], level[2] + by, *(n - by * (i == at) for i, n in enumerate(level[3:], 3)))
-                           if level[0] == self.level else level for level in self.levels]
+                           if level[0] == name else level for level in self.levels]
             self.bars.set_levels(self.levels, self.level)
 
     def _know_word(self, beside=None):
@@ -1230,7 +1230,7 @@ class JlptSection(parts.Slab):
         services = getattr(shell, "services", None)
         if cell is None or services is None or not hasattr(services, "mark_words"):
             return
-        language, key = self.page.language, cell.key
+        language, key, level = self.page.language, cell.key, self.level
         if jlpt.is_apart(key):                            # this word alone: never KnownWord.json (its key is another's)
             from app.services import grammar_marks
             write, marks = grammar_marks.apply, [jlpt.mark_id(cell)]
@@ -1238,7 +1238,7 @@ class JlptSection(parts.Slab):
         else:
             write, marks, more, undo = services.mark_words, [(key[0], "known")], (), services.undo_marks
         self.grid.known_now.add(key)                      # at once: the cell, the panel and the level's bar
-        self._tally(cell, 1)
+        self._tally(cell, 1, level)
         beside.grid.update_key(key)
         beside.panel.show_word(cell, True, self.looks.get(key), beside.panel.mine, key in self.carded)
 
@@ -1246,19 +1246,22 @@ class JlptSection(parts.Slab):
             if sip.isdeleted(self):
                 return
             if result is None or not getattr(result, "done", False) or getattr(result, "error", None):
-                self._unknow(cell)
+                self._unknow(cell, level)
                 return
+            if key not in self.grid.known_now:            # a read begun before the write landed since: it can't know
+                self.load()
             toasts = getattr(shell, "toasts", None)
             if toasts is not None:
                 toasts.show(strings.JLPT_WORD_KNOWN_TOAST.format(word=cell.word),
                             undo=lambda: bridge.run_in_worker(undo, language, result.undo_id, *more[1:],
-                                                              then=lambda _r: self._unknow(cell),
+                                                              then=lambda r: getattr(r, "error", None)
+                                                              or self._unknow(cell, level),
                                                               failed=lambda _i: None, tier=window_idle.T1))
         press.run(beside.panel.know, "jlpt-known:" + "|".join(key), write, language, marks, *more,
-                  then=done, failed=lambda _info: self._unknow(cell), win=shell)
+                  then=done, failed=lambda _info: self._unknow(cell, level), win=shell)
 
-    def _unknow(self, cell):
-        """`cell`'s ✓ taken back (its Undo, or a write that failed): as it was, in place — a read since the ✓ made the
+    def _unknow(self, cell, level):
+        """`cell`'s ✓, given at `level`, taken back (its Undo, or a write that failed): as it was, in place — a read since the ✓ made the
         grids again with the word known: read again."""
         if sip.isdeleted(self):
             return
@@ -1267,7 +1270,7 @@ class JlptSection(parts.Slab):
             self.load()
             return
         self.grid.known_now.discard(key)
-        self._tally(cell, -1)
+        self._tally(cell, -1, level)
         for beside in self._besides():
             beside.grid.update_key(key)
             shown = beside.panel.cell

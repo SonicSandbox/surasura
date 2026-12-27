@@ -97,6 +97,36 @@ def test_undo_before_any_read_puts_the_cell_and_the_bar_back(main, section, monk
     assert section.apart.panel.know.isVisible(), "it can be marked again"
 
 
+def test_undo_from_another_level_gives_the_word_back_to_its_own(main, section, monkeypatch):
+    # Why: ✓ in N5, then N4 opened, then the toast's Undo: N4's bar lost a word it never got, N5 kept one it had not
+    toasts = []
+    monkeypatch.setattr(main.toasts, "show", lambda message, undo=None, **_k: toasts.append((message, undo)))
+    section.toggle_fold()
+    was = list(section.levels)
+    _press(section, "一つ")
+    section.apart.panel.know.click()
+    assert wait_until(lambda: toasts, 10)
+    section.set_level("N4")
+    toasts[0][1]()
+    assert wait_until(lambda: section.levels == was, 10)
+
+
+def test_a_read_begun_before_the_check_does_not_take_it_back(main, section, monkeypatch):
+    # Why: a slow read lands between the press and its write: it doesn't hold the ✓, and the word stood unknown again
+    section.toggle_fold()
+    cell = _press(section, "一つ")
+    real, stale = grammar_marks.apply, section.detail
+
+    def apply(*args):
+        got = real(*args)
+        section.grid.known_now.clear()                      # (what `_landed` of the older read did)
+        return got
+    monkeypatch.setattr(grammar_marks, "apply", apply)
+    section.apart.panel.know.click()
+    assert wait_until(lambda: section.detail is not stale and cell.word not in
+                      [c.word for c in section.apart.grid.cells], 10)
+
+
 def test_a_failed_write_says_not_known(main, section, monkeypatch):
     section.toggle_fold()
     monkeypatch.setattr(grammar_marks, "_write", lambda _l, _d, result, _k: setattr(result, "error", "full") or False)

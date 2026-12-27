@@ -850,9 +850,12 @@ def files_holding(language, files, wanted, runs=(), most=None):
 def files_writing(language, files, words, most):
     """The `files` (in their order) whose sentences write one of `words`, each word's first `most` as it is written and
     its first `most` with what its forms begin with (`_stem`: うな is in many a file without うなる): the texts alone are
-    read (`Store.file_texts`), WRITTEN_LOOK files' at most, and none after every word has its `most`."""
+    read (`Store.file_texts`), WRITTEN_LOOK files' at most, and none after every word has its `most`. A one-kanji word
+    is looked for between no two kanji (年, never 今年's: those would be all of its files)."""
     from app import token_index
     left = {form: most for word in words if word for form in (word, _stem(word))}
+    alone = {form: re.compile(f"(?<![{HAN}]){form}(?![{HAN}])") for form in left
+             if re.fullmatch(f"[{HAN}]", form) and form not in _NUMERALS}
     out = []
     store = token_index.open_store(language)
     try:
@@ -863,7 +866,7 @@ def files_writing(language, files, words, most):
             if texts is None:                       # (a row whose texts can't be read alone)
                 texts = [text for text, _tokens in store.file_tokens(path)]
             whole = "\n".join(texts)
-            found = [form for form in left if form in whole]
+            found = [form for form in left if form in whole and (form not in alone or alone[form].search(whole))]
             for form in found:
                 left[form] -= 1
                 if not left[form]:

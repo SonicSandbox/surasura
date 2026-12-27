@@ -122,6 +122,7 @@ PLACED = {
     # The optional modules' switches and their own tunables (each module's SETTINGS_DEFAULTS).
     "enable_youtube_transcripts": "neither", "youtube_risk_acknowledged": "neither",
     "bilibili_cookies": "neither", "bilibili_risk_acknowledged": "neither", "youtube_hear_auto": "neither",
+    "youtube_line_sound": "neither",
     "enable_koe": "neither", "koe_port": "neither", "koe_voice": "neither", "koe_model": "neither", "koe_style": "neither",
     "koe_temperature": "neither", "koe_daily_cap": "neither",
     "enable_reels": "neither", "reels_context_cues": "neither", "reels_exclude_numerals": "neither",

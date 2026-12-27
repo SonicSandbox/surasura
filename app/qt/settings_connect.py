@@ -135,9 +135,11 @@ def _miner_ended(views):
 def _miner_look(settings, language):
     """(A worker.) -> (`setup.checks`, the star answered, the whitelist file's path, the update notice or None, the
     two decks' line or "")."""
-    from app.connect import anki_miner, setup, status
-    path = anki_miner.whitelist_path(language)
-    return (setup.checks(settings, language), settings_values.star_answered(), path, status.anki_miner_update(),
+    from app.connect import am_release, anki_miner, setup, status
+    path, update = anki_miner.whitelist_path(language), status.anki_miner_update()
+    if update:                      # AM-DICT: what the update asks of the learner, before it
+        update = dict(update, reimport=am_release.reimports())
+    return (setup.checks(settings, language), settings_values.star_answered(), path, update,
             _decks_line(settings, language))
 
 
@@ -587,7 +589,11 @@ class MinerCard(QWidget):
             self.path_field.setText(self.path)
             self.steps.setVisible(bool(state["steps"]))
             self.update_url = update.get("url") if update else None
-            self.update_note.setText(S.MINER_UPDATE.format(version=update["version"]) if update else "")
+            own = (update or {}).get("reimport")
+            self.update_note.setText((S.MINER_UPDATE_REIMPORT if own else S.MINER_UPDATE).format(
+                version=update["version"]) if update else "")
+            self.update_note.setToolTip(S.MINER_UPDATE_TIP + (S.MINER_UPDATE_REIMPORT_TIP.format(n=len(own)) if own
+                                                              else ""))
             self.update_note.setVisible(bool(update))
             self._buttons(state["state"], answered)
         # row 13: installed or browsed since the look → its gate opens (only opens: the look alone says it's absent),

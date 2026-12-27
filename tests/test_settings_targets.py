@@ -160,11 +160,15 @@ def test_a_picture_row_holds_no_setting_and_shows_nothing_until_its_chapter_file
 MERGED = {"update_check_enabled": "updates", "auto_update_enabled": "updates"}
 # rows new since the freeze, found by their own words (S11: *A new episode*) — exempt only where those words match
 ADDED = {"new_episode", "youtube_hear_auto",     # YT3: *Hear auto-captions*, found by its own words (anki miner)
+         "youtube_line_sound",                    # LINE-SOUND: *▶ YouTube lines*, found by its own words (journey)
          "swap_not_ours",                         # SWAP-KEEP: *Cards Surasura didn't make* (its ✎: the sentence)
+         "anki_profile",                          # ANKI-PROFILE: *Anki profile*, found by its own words (anki, profile)
          "update_test_versions",                  # BETA-CHANNEL: *🧪 Test versions*, found by its own words (updates)
          # FRICTION-SETTINGS (C9, C13): reworded rows, found by their new words ("card": "…onto the card", "cards are
          # cut at the subtitles' own times")
-         "junban_write_frequency", "connect_trust_timing"}
+         "junban_write_frequency", "connect_trust_timing",
+         # VIDEO-FOUND: *Videos kept elsewhere* shows with Connect off too (▶ reads it), found by its own words
+         "connect_video_folders"}
 # CARD-BUILD: *front* (a switch under the card, no row) lends *Surasura adds* its words — found by those alone
 FRONT_FOUND = {catalog.CARD_ADDS: CS.FRONT_WORDS}
 

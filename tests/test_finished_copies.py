@@ -322,14 +322,15 @@ def test_a_finished_row_a_source_took_in_is_never_a_copy_to_give_a_video(languag
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_one_copy_takes_one_video_and_a_name_two_copies_share_is_left_alone(language):
     """Two releases' videos of one episode (two folders): the copy takes one, never both; two copies of the same name
-    (two folders copied in) and one video of that name: either could be its — left alone."""
+    (two folders copied in, each its own text) and one video of that name: either could be its — left alone (one text
+    in both: each takes it, `test_video_found.py`)."""
     store, data_dir = _empty(language)
     show, film = _SHOWS[language][0], f"{_SHOWS[language][1]} 劇場版"
     old = _drive("old")
     with store:
         copies = _copied_before(store, data_dir, language, os.path.join(old, show), [f"{show} - 01.{language}.srt"])
-        for where in ("a", "b"):
-            _copied_before(store, data_dir, language, os.path.join(old, where), [f"{film}.{language}.srt"])
+        for where, names in (("a", [f"{film}.{language}.srt"]), ("b", [f"{show} - 09.{language}.srt", f"{film}.{language}.srt"])):
+            _copied_before(store, data_dir, language, os.path.join(old, where), names)     # (a text a place in `names`)
         src = _drive("videos")
         _video(os.path.join(src, "r1", show, f"{show} - 01.mkv"), body=b"release one")
         _video(os.path.join(src, "r2", show, f"[Grp] {show} - 01 (720p).mkv"), body=b"release two")

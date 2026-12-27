@@ -135,7 +135,7 @@ def cant_write(services):
         reason = writer.reason() if writer is not None else None
     except Exception:
         reason = None
-    return S.FRESH_NOT_WRITABLE.format(reason=reason) if reason else None
+    return S.FRESH_NOT_WRITABLE.format(reason=strings.store_reason(reason)) if reason else None
 
 
 def why_not(shell):

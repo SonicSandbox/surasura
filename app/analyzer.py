@@ -7615,6 +7615,7 @@ def settings_signature(settings, language):
         "hide_satoru", "enable_youtube_transcripts", "youtube_risk_acknowledged",
         "bilibili_cookies", "bilibili_risk_acknowledged",      # BILIBILI: the downloader's sign-in, never a run
         "youtube_hear_auto",            # Michi-YT3: a video heard before it comes in — a run reads the files, not it
+        "youtube_line_sound",           # LINE-SOUND: the journey's ▶ on a YouTube line — no line of a list rests on it
         "enable_youtube_preview", "enable_koe", "enable_junban", "enable_reels", "enable_irodori",
         # The app's own and the importers': telemetry, automatic updates, the welcome guide, the
         # EPUB importer's part size and how a book is split, the Content Manager's "Add Words on 'Graduate'". No run

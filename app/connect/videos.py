@@ -14,6 +14,10 @@ are in, plus any you add in Settings; checked when Connect starts; never downloa
   modified time; a folder whose time hasn't moved is never listed again (one `stat`). Built once a run, the first
   time a video is missing — never while every video is where its pairing says — and again when your folders change
   while the run waits (a videos kick: `runner.Steps._videos_again`, Michi-VF).
+- **Kept as the window looks** (VIDEO-FOUND): ▶ reads this index as last saved, so the window refreshes it too, behind
+  the scenes, after each look at the source folders and when *Videos kept elsewhere* changed (`source_looks.SourceLooks`,
+  T2) — what the look listed is handed in (`refresh`'s `seen`), never listed or stat'ed a second time. Connect's own
+  refresh stays: one place for the folders looked in (`places`), one file, written whole by either.
 - **A share whose folder times don't move** (a NAS, a FAT drive; P3.1 row 3.1.7): a video still not found is looked
   for once more, once a run — the folders whose time didn't move listed again, at most RELIST_MAX entries in all (a
   folder with more than are left keeps what it had, and the rest goes on to the next); a second miss in the run lists
@@ -51,6 +55,22 @@ def configured(loaded, lang):
     if isinstance(value, str):
         value = [value]
     return [str(v) for v in value if isinstance(v, str) and v.strip()]
+
+
+def places(store, loaded):
+    """The folders `store`'s language is looked in for videos -> (shallow: the ones its records' videos are in, alone;
+    deep: the ones you added, `configured`; sources: the ones the store reads, SRC M1) — `Index.refresh`'s first three.
+    One rule for Connect's runner and the window. One read of the records' video paths, no record parsed."""
+    named = store.conn.execute("SELECT DISTINCT json_extract(pairing, '$.video_path') FROM pairings "
+                               "WHERE json_valid(pairing)")
+    shallow = sorted({os.path.dirname(v) for (v,) in named if isinstance(v, str) and v})
+    return shallow, configured(loaded, store.language), [s["path"] for s in store.sources(counts=False)]
+
+
+def _drive_gone(path):
+    """Is the drive or share holding `path` not there (a share that doesn't answer, a drive unplugged)? One stat."""
+    drive = os.path.splitdrive(os.path.abspath(path))[0]
+    return bool(drive) and not os.path.exists(drive + os.sep)
 
 
 def index_path(lang):
@@ -119,13 +139,21 @@ class Index:
         self._named_of = {}         # #809: a show's folders named like it, by its show key (again at a refresh)
         self._places_of = {}        # #809: a folder's videos by the SxxEyy they write (again at a refresh)
 
-    def refresh(self, shallow, deep, budget=None, sources=()):
+    def refresh(self, shallow, deep, budget=None, sources=(), seen=None, rest=True, away=(), step=None):
         """Every folder of `shallow` (alone) and `deep` (with subfolders, DEPTH deep), listed again only when its
         modified time moved; folders no longer looked at are dropped from the file. `budget` (a missing video's
         re-list): the folders whose time didn't move are listed again too, at most `budget` entries kept in all — a
         folder with more entries than are left keeps what it had, and what's left goes on to the folders after it.
         `sources` (SRC M1): the folders the store reads, walked as `deep` ones but by a source's skip rule (`_list`'s
-        `skip`, marked `"skip"` on their entries) — except inside a folder of `deep`, which is listed as before."""
+        `skip`, marked `"skip"` on their entries) — except inside a folder of `deep`, which is listed as before.
+        The window's (VIDEO-FOUND): `seen` {folder key: (modified time, its videos, its subfolders — both None for a
+        folder found as it was)}: what a source's look just read, taken as it is, the folder never asked again. `rest`
+        False (a watch's look of one folder): a folder in neither is kept as last listed, unasked; one never listed is.
+        `away`: folders known not to answer: they and all under them kept, unasked; so is a drive or share found gone
+        here (`_drive_gone`), asked once. `step()`: called before each folder (a worker's pause)."""
+        seen = seen or {}
+        away = [os.path.normcase(os.path.abspath(f)) for f in away]
+        gone = {}                   # {a drive or share: not there?}: asked once a refresh, at its first failed stat
         self.roots = (list(shallow), list(deep), list(sources))
         self._named_of, self._places_of = {}, {}
         old, new = self.data["dirs"], {}
@@ -147,11 +175,25 @@ class Index:
                 reached[folder] = depth
             had = old.get(folder)
             skip = bool(theirs) and under(folder, theirs) and not under(folder, own)
-            try:
-                mtime = os.stat(where).st_mtime_ns
-            except OSError:
+            if step is not None:
+                step()
+            read = seen.get(folder)
+            drive = os.path.splitdrive(folder)[0]
+            if read is not None:
+                mtime = read[0]
+            elif gone.get(drive) or under(folder, away):
                 mtime = None
-            again = bool(left) and mtime is not None    # the re-list, under its cap: listed whatever its time says
+            elif had and not rest and bool(had.get("skip")) == skip:
+                mtime = had.get("mtime_ns")
+            else:
+                try:
+                    mtime = os.stat(where).st_mtime_ns
+                except OSError:
+                    mtime = None
+                    if drive not in gone:
+                        gone[drive] = _drive_gone(where)
+            fed = skip and left is None and read is not None and read[1] is not None    # the look's own listing: taken
+            again = fed or bool(left) and mtime is not None     # (the re-list, under its cap: whatever its time says)
             if had and (mtime is None or (had.get("mtime_ns") == mtime and bool(had.get("skip")) == skip)) \
                     and not again:
                 entry = dict(had)           # unchanged, or offline now: kept as listed (never listed again for it)
@@ -159,7 +201,10 @@ class Index:
                 continue                    # never listed and not there: looked at again next run
             else:
                 try:
-                    got = _list(where, left, skip=True) if skip else _list(where, left)
+                    if fed:
+                        got = (read[1], sorted(read[2]), 0)     # (listed by the same skip rule)
+                    else:
+                        got = _list(where, left, skip=True) if skip else _list(where, left)
                 except _Full:
                     got = None              # over what's left of the cap: it keeps what it had, the rest goes on
                 if got is not None and left is not None:
@@ -188,7 +233,7 @@ class Index:
         is only a cache, so the lookup goes on with what this run listed."""
         try:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
-            tmp = self.path + ".tmp"
+            tmp = f"{self.path}.{os.getpid()}.tmp"      # (Connect and the window may both write it)
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(self.data, f, ensure_ascii=False)
             os.replace(tmp, self.path)

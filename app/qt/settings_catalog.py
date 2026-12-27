@@ -140,6 +140,7 @@ FILLED_BY = {
     "ukai_setup": _LIVE,                        # UKAI-SETUP: Ukai inside Surasura, its buttons + steps
     "piyo_phone_link": _LIVE,                   # Piyo on the phone: *Link a phone*
     "connect_needs_miner": _LIVE,               # row 13
+    "anki_profile": _LIVE,                      # ANKI-PROFILE
     "export_frequency_list": _LIVE, "export_reading_words": _LIVE, "export_sentence_list": _LIVE,
     "logs": _LIVE, "data_credits": _LIVE, "version": _LIVE,
     "new_cards_a_day": _CONNECT_ROWS, "connect_enabled": _CONNECT_ROWS, "anki_miner": _CONNECT_ROWS,
@@ -637,6 +638,8 @@ ROWS = (
     # SETTINGS-PASS (3.0.22, PROVISIONAL words): *While cards are made* — how hard Anki Miner works, one choice for what
     # *Clips cut at once* and App › Beta's *Run Anki Miner at low priority* asked (`settings_manager.card_pace`)
     _row("new_cards_from", "ahead", "custom", adv=True),        # Kyou-A: the library's option, a switch the store draws
+    # ANKI-PROFILE (PROVISIONAL words): the Anki profile the cards go to, and *Use “B” from now on* while another is open
+    _row("anki_profile", "ahead", "status", adv=True, when=_CONNECT),
     # Q29: *Your own cards first* — and, under it, the tag that marks them (it keeps them from being suspended either
     # way, so it is never greyed). S12 (Sonic 2026-12-16): one switch, on — On writes False (first), Off True (`FLIPPED`)
     _row("junban_order_all", "ahead", "toggle", ("junban_order_all",), adv=True, when=_all(_CONNECT, _JUNBAN)),
@@ -648,8 +651,8 @@ ROWS = (
     # retired
     _row("connect_every_word", "ahead", "toggle", ("connect_every_word",), adv=True, when=_CONNECT),
     # a7 (DIAGNOSIS 5): the library's own folders are always searched, so a folder here is only an extra —
-    # SETTINGS-PASS: *Videos kept elsewhere* (only card clips and pictures read it, `connect/videos.py`)
-    _row("connect_video_folders", "ahead", "list", ("connect_video_folders",), adv=True, when=_CONNECT),
+    # SETTINGS-PASS: *Videos kept elsewhere* — VIDEO-FOUND: ▶ reads it too, so Connect's switch never hides it
+    _row("connect_video_folders", "ahead", "list", ("connect_video_folders",), adv=True),
     # Kyou-SH2: *Tidy now* (PROVISIONAL) — FRICTION-SETTINGS (UXDEBT-CONNECT 13): only while *Keep up to* sets a limit
     # (0 is none: `tidy.over` never acts then, so the button could only say "nothing to tidy")
     _row("connect_tidy", "ahead", "action", adv=True, when=_all(_CONNECT, _capped)),
@@ -812,6 +815,9 @@ ROWS = (
     # while Anki Miner's speech model hears it (`modules.youtube_downloader.hearing`); acts only with the risk tick on
     # and the large model already there (never downloads one), so the switch alone is enough here
     _row("youtube_hear_auto", "tools", "toggle", ("youtube_hear_auto",), when=_YOUTUBE),
+    # LINE-SOUND (Sonic 12-26; on by default and its words PROVISIONAL): the journey's ▶ on a YouTube line, the video's
+    # own sound kept (`modules.youtube_downloader.line_sound`); acts only with the risk tick on, so the switch is enough
+    _row("youtube_line_sound", "tools", "toggle", ("youtube_line_sound",), when=_YOUTUBE),
     _row("hato", "tools", "status", group="houseki"),
     _row("ukai", "tools", "status", when=_module("ukai_on")),       # UKAI-S2: with the door's switch; under hato's name
     # UKAI-SETUP (3.0.28): Ukai ships inside Surasura — its browser buttons, its folder, the steps behind its ?

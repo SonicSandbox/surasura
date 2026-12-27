@@ -53,7 +53,7 @@ ROWS_OF = {
     "card_order": ("enable_junban", "junban_scope", "junban_phrases", "junban_off_list", "junban_later_flag",
                    "junban_later_suspend", "junban_auto_reorder", "junban_auto_actions", "put_back"),
     "ai_voice": ("ai_audio",),
-    "youtube": ("enable_youtube_transcripts", "youtube_hear_auto"),
+    "youtube": ("enable_youtube_transcripts", "youtube_hear_auto", "youtube_line_sound"),
 }
 TOOL_OF = {row_id: tool for tool, rows in ROWS_OF.items() for row_id in rows}
 # S14: where a row stands in its panel (r2) — in the picture, under the stones (the rows that show the tool's state),
@@ -1191,8 +1191,9 @@ class ToolsSlab(Slab):
             self.measure_again()
 
     def space_press(self, thing):
-        """A line's press: its owner's remove (AI voice: its row's, which asks first; Covers: asked here, their remove
-        having no question of its own), or — a tool with no remove in Surasura — its panel."""
+        """A line's press: its owner's remove (AI voice: its row's, which asks first; Covers and the YouTube lines'
+        sound: asked here, their remove having no question of its own), or — a tool with no remove in Surasura — its
+        panel."""
         if thing in tools_space.PANELS:
             open_tool(self.page, tools_space.PANELS[thing])
             return
@@ -1205,6 +1206,11 @@ class ToolsSlab(Slab):
                 return
             row.start_remove(control=self.space.lines[thing].action, size=size.bytes if size is not None else None)
             return
+        if thing == "line_sounds":
+            self.asking = confirm.ask(self.page, T.SOUNDS_ASK, T.SOUNDS_ASK_BODY.format(
+                size=tools_space.words(size.bytes if size else 0)), T.SOUNDS_YES, T.SOUNDS_YES_TIP,
+                default_no=True, danger=True, on_answer=lambda yes: yes and self._remove_sounds())
+            return
         body = T.COVERS_ASK_BODY_SIZE.format(size=tools_space.words(size.bytes)) if size else T.COVERS_ASK_BODY
         self.asking = confirm.ask(self.page, T.COVERS_ASK, body, T.COVERS_YES, T.COVERS_YES_TIP,
                                   default_no=True, danger=True, on_answer=lambda yes: yes and self._remove_covers())
@@ -1215,6 +1221,12 @@ class ToolsSlab(Slab):
         live = getattr(self.page, "live", None)
         if live is not None and _alive(self):
             live.remove_covers()
+
+    def _remove_sounds(self):
+        """The YouTube lines' sound removed (`settings_live.remove_line_sounds`, on a worker), as `_remove_covers`."""
+        live = getattr(self.page, "live", None)
+        if live is not None and _alive(self):
+            live.remove_line_sounds()
 
     def _tsubasa(self, version):
         if _alive(self):

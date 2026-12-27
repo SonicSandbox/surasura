@@ -262,10 +262,11 @@ def _library(lang, _settings_, _asked, _ident):
     from app import library_store, path_utils
     data_dir = path_utils.get_data_path(lang)
     db = library_store.library_db_path(lang, data_dir)
-    if not os.path.isfile(db):
+    marked = os.path.exists(library_store.damaged_marker(db))       # (first: a Repair cut short leaves no file)
+    if not os.path.isfile(db) and not marked:
         return {"store": "none yet"}
-    if os.path.exists(library_store.damaged_marker(db)):
-        return {"store": "damaged (Surasura repairs it at its next start)"}
+    if marked:
+        return {"store": "marked damaged (read-only until Repair, at the top of Current, or until it checks whole)"}
     conn = sqlite3.connect(pathlib.Path(db).as_uri() + "?mode=ro", uri=True, timeout=1.0, isolation_level=None)
     try:
         conn.execute("PRAGMA query_only=1")
@@ -275,11 +276,17 @@ def _library(lang, _settings_, _asked, _ident):
                                                "WHERE availability != 'available' GROUP BY availability")}
         roots = conn.execute("SELECT path, kind FROM roots WHERE kind IN ('source', 'source-off')").fetchall()
         schema = conn.execute("PRAGMA user_version").fetchone()[0]
+        repaired = conn.execute("SELECT value FROM meta WHERE key = ?", (library_store.REPAIR_NOTE,)).fetchone()
     finally:
         conn.close()
     on = [p for p, k in roots if k == "source"]
     out = {"items": tiers, "not_available": state, "schema": schema,
            "folders": {"read": len(on), "stopped": len(roots) - len(on)}}
+    if repaired:                                            # REPAIR-3: when, and what was lost
+        try:
+            out["last_repair"] = {k: v for k, v in json.loads(repaired[0]).items() if k in ("at", "lost")}
+        except (ValueError, AttributeError):
+            pass
     stamp = os.path.join(path_utils.get_user_data_path(), "results", RUN_STAMP)
     if os.path.isfile(stamp):
         import datetime

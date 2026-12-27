@@ -631,7 +631,8 @@ def test_sent_reports_wait_while_what_goes_is_up(main, receiver):
     _save(w, JA_WHAT)
     _look(w)
     w.goes_send.click()
-    assert wait_until(lambda: w.sent_rows.count() == 1, 15)
+    # its row and the list are two reads: the next save counts the list, so the report sent has left it first
+    assert wait_until(lambda: w.sent_rows.count() == 1 and w.reports == [], 15)
     _save(w, ZH_WHAT)
     _look(w)
     assert not w.sent_box.isEnabled() and not _sent_open(w, "K3Q7PM").isEnabled()

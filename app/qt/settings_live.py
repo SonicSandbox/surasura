@@ -157,6 +157,22 @@ def probe_anki(settings):
     return ankiconnect_addon.look(anki_connect.address(settings_service.thaw(settings)), timeout=PROBE_TIMEOUT)
 
 
+def read_profile(settings):
+    """ANKI-PROFILE: (the Anki profile Connect works in, the one open in Anki now), None for each it can't say: the
+    setup record and one request to Anki."""
+    from app import anki_connect
+    from app.connect import setup
+    mine = setup.anki_profile()
+    if os.environ.get("SURASURA_NO_ANKI_SYNC"):
+        return mine, None
+    try:
+        name = anki_connect.invoke("getActiveProfile", anki_connect.address(settings_service.thaw(settings)),
+                                   timeout=PROBE_TIMEOUT)
+    except anki_connect.AnkiError:
+        name = None
+    return mine, name if isinstance(name, str) and name else None
+
+
 def read_hato():
     """hato's version from its entry in the shared tools folder ("" when it names none), or None: not installed — the
     one look (`services.tools_found`, B2-7)."""
@@ -718,6 +734,7 @@ class Live(QObject):
         self._copies = {}                 # A6: an AI app -> its Copy presses (the latest one sets the name back)
         self._finding = None              # *Find hato…*'s press while it goes (Michi-HD)
         self._hato_follow = None          # (hato's folder, until when its entry is looked at)
+        self._profile_look, self._profile_busy = 0, False      # ANKI-PROFILE: the newest look asked, one under way
         self._piyo_window = None          # Kantan-B2: the window whose activation reads Piyo's last round again
         page.row_built.connect(self._built)
         page.language_set.connect(self._language)
@@ -840,6 +857,17 @@ class Live(QObject):
             watch = addon_steps.Watch(view, addon_steps.ticker(self.shell), self._anki_url, self.check)
             self.parts[row_id] = {"mark": mark, "check": check, "steps": steps, "watch": watch}
             self._paint_anki()
+        elif row_id == "anki_profile":                  # ANKI-PROFILE: the name, and *Use “B”* while another is open
+            mark = sc.StatusMark(False, S.PROFILE_NONE, tooltip=S.PROFILE_NONE_TIP, name=row.label)
+            use = qpress.room(sc.Door(row.label, tooltip=S.PROFILE_OPEN_TIP, name=row.label))     # (its words: painted)
+            use.setVisible(False)
+            use.clicked.connect(lambda _c=False: self.use_profile())
+            slot = self._slot(row_id).layout()
+            slot.addWidget(mark)
+            slot.addWidget(use)
+            self.parts[row_id] = {"mark": mark, "use": use}
+            self._paint_profile()
+            mark.installEventFilter(self)                 # (its fold opened: Anki asked then, never with the page)
         elif row_id == "connect_needs_miner":           # row 13: Anki Miner not found — the way to its card
             door = sc.Door(S.SET_UP_MINER, tooltip=S.SET_UP_MINER_TIP, name=f"{row.label}: {S.SET_UP_MINER}")
             door.clicked.connect(lambda _c=False: self.page.reveal("anki_miner"))
@@ -1130,6 +1158,8 @@ class Live(QObject):
             self.facts["sync"] = sync
             self.facts["report"] = None                   # the newest word wins: this sync's over *Check*'s look
             moved = True
+            if sync != "syncing":
+                self._read_profile()                      # Anki opened, closed or on another profile since
         known = getattr(state, "known", None)
         told = known is not None and getattr(state, "language", None) == self.page.language
         if told:
@@ -1173,6 +1203,10 @@ class Live(QObject):
         """Settings shown, or its window back in front while it shows (a round played in the AI meanwhile): Piyo's
         last round read again (the same worker read; the row repaints only if its words moved)."""
         kind = event.type()
+        if obj is self.parts.get("anki_profile", {}).get("mark"):
+            if kind == QEvent.Type.Show:
+                self._read_profile()
+            return False                                 # (its window's activation is heard below, once)
         if kind == QEvent.Type.Show and obj is self.page:
             self._read_piyo()
             self._read_hato_update()
@@ -1181,14 +1215,79 @@ class Live(QObject):
                 self._read_level()                       # BRIDGE-2: the library moved while Settings was out of sight
         elif kind == QEvent.Type.WindowActivate and self._alive() and self.page.isVisible():
             self._read_piyo()
+            self._read_profile()                         # ANKI-PROFILE: back from Anki's File › Switch Profile
         return False
+
+    def _hear_window(self):
+        if self._piyo_window is None and self.page.window() is not self.page:
+            self._piyo_window = self.page.window()
+            self._piyo_window.installEventFilter(self)     # (its activation: back from the AI app, from Anki)
+
+    # --- ANKI-PROFILE: the profile the cards go to ------------------------------------------------------------------ #
+    def _read_profile(self):
+        """Anki asked which profile is open, on a worker, only while the row is on screen (its fold open)."""
+        if "anki_profile" not in self.parts or not self.parts["anki_profile"]["mark"].isVisible():
+            return
+        self._hear_window()
+        self._profile_look += 1                           # a slower look, or one from before a press, is dropped
+        if self._profile_busy:
+            return                                        # (one at a time: asked again when it answers)
+        self._profile_busy, look = True, self._profile_look
+
+        def done(answer):
+            self._profile_busy = False
+            if look == self._profile_look:
+                self._profile(answer)
+            else:
+                self._read_profile()
+        self._run(read_profile, self._settings(), then=done, failed=lambda _i: setattr(self, "_profile_busy", False))
+
+    def _profile(self, answer):
+        if (self.facts.get("profile") or (None, None)) != answer:     # nothing moved: nothing painted (S19)
+            self.facts["profile"] = answer
+            self._paint_profile()
+
+    def _paint_profile(self):
+        parts = self.parts.get("anki_profile")
+        if parts is None:
+            return
+        from app.qt import needs, strings
+        mine, open_now = self.facts.get("profile") or (None, None)
+        other = open_now if open_now != mine else None         # (none chosen yet: the open one, on this press only)
+        lit, words = bool(mine and open_now == mine), needs.profile_short(mine) if mine else S.PROFILE_NONE
+        if parts["mark"].value() != lit or parts["mark"].words() != words:
+            parts["mark"].set_value(lit, words)
+        tip = (S.PROFILE_NONE_TIP if not mine else S.PROFILE_WAITS_TIP if other else S.PROFILE_OPEN_TIP if lit
+               else S.PROFILE_CLOSED_TIP)
+        parts["mark"].setToolTip(tip.format(name=mine, open=other))
+        if other:
+            text, tip = needs.profile_words(*strings.NEEDS_ACTIONS["use_profile"], other)
+            parts["use"].setText(text)
+            parts["use"].setToolTip(tip)
+            parts["use"].setAccessibleName(strings.NEEDS_ACTIONS["use_profile"][0].format(name=other))
+        parts["use"].setVisible(bool(other))
+
+    def use_profile(self):
+        """*Use “B” from now on* (*Needs you*'s press, `setup.use_profile`): only while B is still open in Anki."""
+        from app.connect import setup
+        from app.qt import needs
+        _mine, name = self.facts.get("profile") or (None, None)
+        if not name:
+            return None
+
+        def done(got):
+            needs.say_profile(self.shell, got, lambda text: self.say(text, "anki_profile"))
+            if got:
+                self._profile_look += 1                   # a look from before the press never paints over its answer
+                self._profile((got.get("profile"), got.get("open")))
+        return self._press("anki_profile", "use", setup.use_profile, settings_service.thaw(self._settings()),
+                           self.page.language, name, then=done,
+                           failed=lambda _info: done(None))
 
     def _read_piyo(self):
         if "round" not in self.parts.get("practice_then", {}):
             return                                        # (its row not built yet: read when it is)
-        if self._piyo_window is None and self.page.window() is not self.page:
-            self._piyo_window = self.page.window()
-            self._piyo_window.installEventFilter(self)     # (its activation: back from the AI app)
+        self._hear_window()
         language = self.page.language
         self._run(read_piyo, language, then=lambda answer, lang=language: self._piyo(lang, answer))
 
@@ -1400,6 +1499,7 @@ class Live(QObject):
 
     def _checked(self, report):
         self._checking = False
+        self._read_profile()
         self.facts["report"] = report if report is not None else {"ok": False}
         self._paint_anki()
 
@@ -2251,6 +2351,14 @@ class Live(QObject):
         return self._press("remove_downloaded_covers", "remove", fetcher.remove_downloaded, then=done,
                            failed=lambda _info: done(None))
     # --- end W3.2 L3
+
+    def remove_line_sounds(self):
+        """*What's taking space?*, the YouTube lines' sound: every kept one gone, on a worker (LINE-SOUND)."""
+        from app import line_sounds
+        return self._press("youtube_line_sound", "remove", line_sounds.remove_all, key="line_sounds:remove",
+                           then=lambda gone: self.say(strings.SOUNDS_LEFT if gone[1] else strings.SOUNDS_REMOVED,
+                                                      "youtube_line_sound"),
+                           failed=lambda _info: self.say(strings.SOUNDS_LEFT, "youtube_line_sound"))
 
     # --- Export ---------------------------------------------------------------------------------------------------- #
     def export(self, row_id):

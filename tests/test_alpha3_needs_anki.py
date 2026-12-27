@@ -46,7 +46,8 @@ def test_a_permission_prompt_or_another_profile_is_the_same_one_line_saying_why(
     entry, = _anki_entries(_record(reason, reason, openable=True))
     assert entry.title == "Anki needs you: 2 episodes wait for it"
     assert entry.say == reason
-    assert entry.actions == (), "Anki is open: there's nothing to open"
+    other = reason.startswith("Waiting for Anki's profile")         # ANKI-PROFILE: *Use “User 1” from now on*
+    assert entry.actions == (("use_profile",) if other else ()), "Anki is open: there's nothing to open"
 
 
 def test_one_episode_is_said_as_one():

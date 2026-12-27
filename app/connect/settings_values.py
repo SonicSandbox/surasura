@@ -143,7 +143,7 @@ def card_state(result):
     # its update first); a profile Surasura makes, its address, its setup are *Finish its setup*'s; what only an update
     # brings is `update` (the card's Install, as *Update Anki Miner…*)
     return {"state": "setup", "say": f"Installed {version or ''} — needs setup".replace("  ", " "),
-            "missing": [c["say"] for c in missing if c.get("say")],
+            "missing": [f"{c['say']} {c['do']}." if c.get("reimport") else c["say"] for c in missing if c.get("say")],
             "steps": profile.get("state") == "needs-you" and bool(profile.get("update")),
             "path": found.get("path"), "version": version,
             "can_set_up": any(bool(c.get("setup")) for c in missing),

@@ -290,6 +290,7 @@ class LibraryReader:
         self._book_audio_of = set()        # ... and the audiobook items that hold one
         self._options = {}
         self._seen = self._epoch = None
+        self._kept = False                 # REPAIR-3: the last screen shown under a damaged library's line
         self._data_version = None
         self._numbers_version = None
         self._built_numbers = None         # the numbers' version the row cache last built with (`numbers.changed`)
@@ -688,8 +689,11 @@ class LibraryReader:
     def stopped(self):
         return self._stop.is_set()
 
-    def refresh(self):
-        """Look now, rather than at the next poll (the window's own change, a test)."""
+    def refresh(self, mode=False):
+        """Look now, rather than at the next poll (the window's own change, a test). `mode`: whether the store can be
+        used asked again too (a Repair ended)."""
+        if mode:
+            self._recheck = True
         self._wake.set()
 
     def stop(self, timeout=2.0):
@@ -802,9 +806,19 @@ class LibraryReader:
         else:
             mode, reason = self._mode
         if mode == "store":
-            return mode, reason, self.opener.handle()
+            h = self.opener.handle()
+            if h is not None or stale:
+                return mode, reason, h
+            self._recheck = True                        # REPAIR-3: gone read-only since it was asked (marked damaged):
+            return self._handle()                       # asked again, so the page says so
         fallback = getattr(self.opener, "fallback_handle", None)
         return mode, reason, (fallback() if fallback is not None else None)
+
+    def let_handle_go(self):
+        """(Any thread.) REPAIR-3: the sync worker's store handle closed once its sync ends (Repair sets the file aside);
+        the reader's own goes at its next look (`StoreOpener.check`)."""
+        if self._syncer is not None:
+            self._syncer.put(self.opener.close)
 
     def _look(self):
         self.looks += 1                                 # W3.2 B
@@ -828,6 +842,10 @@ class LibraryReader:
         held = self._hold.is_set()
         released = self._held_dirty and not held        # the drop: what came in during the drag, built once now
         again = asked > self._answered[0] and not held  # M4.1 B1: the settle's ask, until a view answers it
+        if h is None and self._kept and mode == "read-only" and self._seen is None:
+            if self._view.reason != reason:             # REPAIR-3: (the last screen kept, its reason another now)
+                self._publish(self._view._replace(reason=reason))
+            return
         if h is None:                                   # nothing to read: the last rows stay, under the mode's bar
             numbers = self._seed_moved(None, numbers)   # (the window's command on its way: no feed to say more)
             owed, self._view_owed = self._view_owed, False  # fix round (A4A-2): a view owed is this build (or the drop's)
@@ -1655,13 +1673,21 @@ class LibraryReader:
     def _first_screen(self):
         if not self.cache_file or not os.path.exists(self.cache_file):
             return
-        mode, _reason, h = self._handle()
-        if mode != "store" or h is None:
+        mode, reason, h = self._handle()
+        damaged = reason == "damaged"
+        if not damaged and (mode != "store" or h is None):
             return
         from app.services.moves import _patiently     # another reader's replace refuses the open a moment (the
         with _patiently(open, self.cache_file, "r", -1, "utf-8") as f:   # switch back, a virus scan): again
             data = json.load(f)
         if not isinstance(data, dict) or data.get("version") != CACHE_VERSION:
+            return
+        if damaged:             # REPAIR-3: nothing to read until it is repaired: the list as it was last shown, under
+            view = view_rows.from_cache(data.get("view"), language=self.language)    # its line — never an empty page
+            if view is not None and self._view is None:
+                self._kept = True
+                self._publish(view._replace(mode=mode, state="read-only", reason=reason))      # (still *loading*:
+                #                                                     no page says there is nothing in it)
             return
         key = self._key_now(h)
         if data.get("key") != key:

@@ -211,6 +211,7 @@ def test_page_captions_are_byte_for_byte_the_file_the_downloaders_own_run_writes
         f"({'native auto' if asr else 'manual'})" and head[3] == WATCH
     side = json.load(open(core.sidecar_path(ours), encoding="utf-8"))
     assert side["video_id"] == VIDEO and side["cues"][0][1] == int(caps["cues"][0][0])   # (whole seconds: its times)
+    assert len(side["times"]) == len(side["cues"]) and side["times"][0][0] == round(caps["cues"][0][0] * 1000)   # LINE-SOUND
 
 
 @pytest.mark.parametrize("channel, folder", [("", None), ("<?>", "untitled"), ("CON", "CON_"), ("★☆", "★☆")])

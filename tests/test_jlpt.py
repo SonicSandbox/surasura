@@ -63,11 +63,58 @@ def test_a_jlpt_word_reaches_the_store_key_the_card_ladder_gives_it(word, key):
     ("一日", "counter"),                   # read as 日 alone
     ("三", "number"),
     ("それから", "phrase"),
-    ("年", "reading"),                     # とし, read ネン
+    ("二", "number"),                      # read in に in its own example, the particle: never the word's key
+    ("毎年", "reading"),                    # まいねん, read マイトシ in every line
 ])
 def test_a_word_the_tokenizer_cant_read_as_one_word_of_its_reading_is_counted_apart(word, cause):
     got = _word(word, "N5")
     assert got.key is None and got.how == cause
+
+
+@pytest.mark.parametrize("word, level, key", [
+    ("金", "N3", ("金", "カネ")),            # alone the name キン; お金が is カネ
+    ("年", "N5", ("年", "トシ")),            # alone ネン, 'a year'
+    ("割る", "N3", ("割る", "ワル")),         # alone 割れる
+    ("だます", "N2", ("騙す", "ダマス")),      # alone だ + ます
+    ("大分", "N4", ("大分", "ダイブ")),        # alone the place オオイタ
+])
+def test_a_word_misread_alone_reaches_the_key_its_own_example_lines_give_it(word, level, key):
+    got = _word(word, level)
+    assert got.key == key and got.how == "line"
+
+
+def test_a_homograph_in_a_words_own_examples_never_becomes_its_key():
+    # one wrong key would count every に as 二, every よし! as the reed, every いる as 入る
+    lent = {word.key for word in jlpt.words() if word.how == "line"}
+    assert not lent & {("に", "ニ"), ("た", "タ"), ("よし", "ヨシ"), ("居る", "イル")}
+    sounds = [(word.key[1], word.reading) for word in jlpt.words() if word.how == "line"]
+    assert len(sounds) == 73 and all(key == "".join(chr(ord(c) + 0x60) for c in said) for key, said in sounds)
+
+
+@pytest.mark.parametrize("word, reading, spellings, tokens, key", [
+    # said とし once, ねん twice: the reading decides, never the spelling's count
+    ("年", "とし", ["年", "歳"], [("年", "ネン", "年", "年"), ("年", "トシ", "年", "年"), ("年", "ネン", "年", "年")],
+     ("年", "トシ")),
+    # written and said as the word, but keyed as another (要る): not this word's key
+    ("入る", "いる", ["入る"], [("要る", "イル", "入る", "入る")], None),
+    # two of its own spellings keyed: the most met, wherever it comes
+    ("だます", "だます", ["騙す", "瞞す"], [("瞞す", "ダマス", "だます", "だます"), ("騙す", "ダマス", "だます", "だます"),
+                                      ("騙す", "ダマス", "だます", "だます")], ("騙す", "ダマス")),
+    ("二", "に", ["二"], [("二", "ニ", "弐", "弐")], None),        # its key, but written as no spelling of it
+    ("年", "とし", [], [], None),                               # no example at all
+])
+def test_a_key_from_a_line_is_the_words_own_reading_spelling_and_the_most_met(word, reading, spellings, tokens, key):
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    try:
+        import build_jlpt_data
+    finally:
+        sys.path.remove(os.path.join(ROOT, "scripts"))
+
+    class Lines:                            # a line a token: what the reader found in each example
+        def tokens(self, text):
+            return [tokens[int(text)]]
+
+    assert build_jlpt_data.in_a_line(Lines(), word, reading, spellings, map(str, range(len(tokens)))) == key
 
 
 def test_the_table_matches_what_the_tokenizer_reads_today():
@@ -78,6 +125,9 @@ def test_the_table_matches_what_the_tokenizer_reads_today():
         import build_jlpt_data
         reader = build_jlpt_data.Reader()
         for word in jlpt.words()[::25]:
+            if word.how == "line":          # (read alone it reaches none: its example lines gave the key)
+                assert not build_jlpt_data.read_word(reader, word.word, word.reading)[0], word
+                continue
             lemma, key_reading, how = build_jlpt_data.read_word(reader, word.word, word.reading)
             assert ((lemma, key_reading) if lemma else None, how or ".") == (word.key, word.how), word
     finally:

@@ -699,7 +699,7 @@ def youtube_arrivals(shell, then=None, quiet=False, mark=None, landed=None):
                               **({"landed": told} if told is not None else {}))
         if seq is None:
             relay.deleteLater()
-            raise RuntimeError(strings.YT_READ_ONLY.format(reason=writer.reason()))
+            raise RuntimeError(strings.YT_READ_ONLY.format(reason=strings.store_reason(writer.reason())))
     return complete
 
 

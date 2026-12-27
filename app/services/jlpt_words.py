@@ -104,13 +104,20 @@ def word_span(text, lemma, spelling=""):
     return None
 
 
+def katakana(text):
+    """A reading as the token store writes one: あく is アク."""
+    return "".join(chr(ord(c) + 0x60) if "\u3041" <= c <= "\u3096" else c for c in text)
+
+
 def lines(language, key, spelling="", top=LINES, runs=None):
     """[`Line`] — the learner's lines that hold the word `key` (lemma, reading), the one picker's choice, best first
-    (`sentences.choose`; [] when it finds none). A worker's: it reads the token store and the sentence table
+    (`sentences.choose`; [] when it finds none). A JLPT word counted apart (`jlpt.apart_key`): the lines that write it. A worker's: it reads the token store and the sentence table
     (≈ 10 ms a word warm; under a second the first, its imports). `runs`: a key of several words, as `choose` takes it
     (the journey's search, `word_find`)."""
+    from app import jlpt
     from app.connect import sentences
-    got = sentences.choose(language, [tuple(key)], top=top, runs=runs).get(tuple(key)) or []
+    written = {tuple(key): spelling} if jlpt.is_apart(key) else None
+    got = sentences.choose(language, [tuple(key)], top=top, runs=runs, written=written).get(tuple(key)) or []
     out = []
     for choice in got[:top]:
         text = (choice.text or "").strip()
@@ -120,14 +127,14 @@ def lines(language, key, spelling="", top=LINES, runs=None):
 
 
 def look(language, key, spelling, with_lines=True, settings=None, wanted=None):
-    """(A worker.) The panel's read for one word — `key` (lemma, reading), `spelling` the list's, `settings` the
+    """(A worker.) The panel's read for one word — `key` (lemma, reading; or `jlpt.apart_key`'s), `spelling` the list's, `settings` the
     window's (the journey's *Meanings*): `Look`. A word not in the library (`with_lines` False) is its meaning alone:
     it has no line to show. None, nothing read, when `wanted()` says the panel moved on to another word before this began:
     a pointer resting along a row never queues a read a word (STATS-LAG)."""
     if wanted is not None and not wanted():
         return None
     try:
-        found = meaning(key[0], key[1], spelling, language, settings)
+        found = meaning(key[0], katakana(key[1]), spelling, language, settings)
     except Exception as e:                  # never the panel's fault: it shows the word without a meaning
         print(f"Warning: the word's meaning wasn't read: {e}")
         found = ""

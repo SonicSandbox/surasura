@@ -239,11 +239,41 @@ STATE_LINES = {
                         "yours was changed.",
 }
 READ_ONLY_REASONS = {
-    "damaged": "the library needs a repair — Surasura keeps its last good copy; send it in with Report a problem",
+    "damaged": "the library needs a repair — press Repair at the top of Current",
     "made by a newer Surasura": "your library was saved by a newer Surasura — update Surasura to change it",
     "busy": "another program is saving your library — it opens as soon as that's done",
 }
 READ_ONLY_IO = "Surasura can't read the library's file — check its drive is there, then restart Surasura"
+# --- REPAIR-3 (every word PROVISIONAL): *Repair* on the read-only line, and what it did
+DAMAGED_LINE = "Read-only: the library needs a repair. Your files are safe; nothing can be moved until then."
+REPAIR = "Repair"
+REPAIR_TIP = "Mends your library from what still reads and its last good copy. The damaged files are kept"
+REPAIRING = "Repairing your library…"
+REPAIR_NOT = {
+    "busy": "Not repaired yet: something still has your library open. Try again once what's running is done.",
+    "update": "Not repaired yet: an update is waiting. Restart Surasura, then press Repair.",
+    "newer": "Not repaired: this library was saved by a newer Surasura. Update Surasura, then press Repair.",
+    "failed": "The repair didn't finish. Nothing more was lost: try again, or use Report a problem.",
+}
+REPAIRED = {
+    "done": "✓ Library repaired",
+    "whole": "✓ Nothing was wrong with your library",
+    "nothing": "✓ Library repaired · nothing lost",
+    "since": "✓ Library repaired · changes since {when} may be missing",
+    "marks": "✓ Library repaired · your lists are back; ✓ Done marks, Finished and added folders may be missing",
+    "order": "✓ Library repaired, but its order couldn't be read. Your files are untouched",
+}
+REPAIRED_TIP = "The damaged files are kept beside your library"
+
+
+def repaired(note):
+    """What a Repair did, in a line (`library_store.take_repair_note`'s)."""
+    from app.services import causes
+    line = REPAIRED.get(note.get("lost")) or REPAIRED["done"]          # (never "nothing lost" for what isn't known)
+    return line.format(when=causes.when(note.get("since")) or "your last copy")
+# --- end REPAIR-3
+
+
 STORE_BUSY_NOW = "your library is busy for a moment — try again"          # P-1: a store busy past its wait
 
 
@@ -595,6 +625,13 @@ ROWS_LINK_TIP = "Choose its video: its cards get their pictures and audio from i
 ROWS_FIND_FOLDER = "Find its folder…"
 ROWS_FIND_FOLDER_TIP = "It was in {folder}. Choose its new folder; episodes are found there."
 FIND_FOLDER_TITLE = "Find the folder {label} is in now"
+# VIDEO-FOUND (PROVISIONAL words): the journey's ▷, a line whose video Surasura can't find — the folder picked goes to
+# *Videos kept elsewhere*; not in it by its name, the video itself is asked for
+SHOW_VIDEO_TITLE = "Choose the folder {label}'s video is in"
+SHOW_VIDEO_LOOKING = "Looking for {label}'s video…"
+SHOW_VIDEO_FOUND = "Found {label}'s video: its lines play in your journey now"
+SHOW_VIDEO_PICK = "Not found there by its name: choose the video for {label}"
+SHOW_VIDEO_BUSY = "Still reading that folder: the lines get their ▶ when it's done"
 MINE_ASKED = "{title}: its cards come next"
 # LM11b G5 (K67): a group of videos and other files — only its videos asked
 MINE_ASKED_VIDEOS = "{title}: its videos' cards come next · Anki Miner mines video only, so its other files are left out"
@@ -1966,6 +2003,13 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     # Michi-U: Anki Miner's line (titles wait only for the approved Anki Miner)
     "update_miner": ("Update", "Get the Anki Miner Surasura has tested, free: its installer from its own GitHub "
                                "release, checked before it opens.\n• Asks before it downloads"),
+    # AM-DICT (PROVISIONAL words): the learner's own dictionaries after Anki Miner's update
+    "open_miner": ("Open Anki Miner", "It asks as it opens: press Reimport All, then close it.\n• No question? "
+                                      "Settings → Dictionaries → More → Reimport All, in your cards' language and "
+                                      "profile"),
+    # (the setup page's own button and words, `wizard_strings.FINISH_SETUP`)
+    "finish_miner_setup": ("Finish its setup", "Anki Miner downloads its dictionaries; Surasura sets its deck and note "
+                                               "type.\n• Nothing to open: it runs in the background"),
     # Michi-NS (PROVISIONAL words, SPEC §9): a video with no subtitle — made from its audio, or found online by hato
     "make_from_audio": ("Make them from the audio", "Anki Miner listens to each episode and writes its subtitle on "
                                                     "this computer, one at a time: the row lights up as each one is "
@@ -1982,6 +2026,9 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     # A3W-6: the Anki line's one button (where Surasura can start Anki)
     "open_anki": ("Open Anki",
     "Start Anki on your cards' profile: the waiting episodes' cards are made once it's open"),
+    # ANKI-PROFILE (PROVISIONAL words): the wait for another Anki profile; {name} the one open in Anki now
+    "use_profile": ("Use “{name}” from now on",
+                    "New cards go to “{name}”, and the waiting episodes go on. Cards already made stay where they are"),
     # alpha 4 D2: every card's ⋯, and the line over many cards that share a reason
     "later": ("Not now", "Hide this until tomorrow. If it still needs you then, it comes back"),
     "stop_asking": ("Stop asking", "Don't ask about this while it stays so. If it's fixed and happens again later, "
@@ -2212,6 +2259,11 @@ NEEDS_SKIPPED_OWES = "Skipped: its other words still wait, Try again on its row 
 NEEDS_DISMISSED = "Taken off the list"
 NEEDS_OPENING_ANKI = "Opening Anki · the line goes once it's open"
 NEEDS_ANKI_RUNNING = "Anki is already starting or open"
+# ANKI-PROFILE (PROVISIONAL words): what the press says — Settings › Ahead's too
+PROFILE_USED = "Cards go to “{name}” from now on"
+PROFILE_NO_DECKS = "it has no deck {decks}"         # beside *Anki known words*, where another one is chosen
+PROFILE_DECKS_MORE = "{first} or {n} more"
+PROFILE_NOT_USED = "Couldn't change the Anki profile: nothing changed"
 NEEDS_ANKI_NOT_STARTED = "Anki couldn't be started from here: open it yourself"
 NEEDS_UPDATE_MINER_ASK = "Update Anki Miner to {version}?"
 # Michi-NS (PROVISIONAL words; SPEC §9): *Make them from the audio* and *Find them with hato*
@@ -2239,6 +2291,13 @@ NEEDS_SUBS_BESIDE = "Kept in Surasura's library only: their video folder took no
 NEEDS_HATO_ON = "hato looks for these subtitles now, and for every new video with none from now on"
 NEEDS_HATO_WAITS = "Yes kept · hato's look waits"    # Mado-PZ2: 届 paused holds it (PAUSED_WAITS)
 NEEDS_MINER_UPDATED = "Anki Miner is updated · Surasura makes the waiting cards by itself"
+# AM-DICT (PROVISIONAL words)
+NEEDS_MINER_UPDATED_REIMPORT = "Anki Miner is updated · press Reimport All in it, then close it: your cards go on"
+NEEDS_MINER_UPDATED_SETUP = "Anki Miner is updated · press Finish its setup here once: your cards go on"
+NEEDS_MINER_OPENED = "Opening Anki Miner · press Reimport All, then close it"
+NEEDS_MINER_IS_OPEN = "Anki Miner is already open · Settings → Dictionaries → More → Reimport All, then close it"
+NEEDS_MINER_NOT_FOUND = "it isn't where Surasura looks for it"
+NEEDS_MINER_NOT_OPENED = "Couldn't open Anki Miner: {why}"
 NEEDS_MINER_NOT_UPDATED = "Anki Miner wasn't updated: its installer closed before it finished"
 NEEDS_MINER_BUSY = "Anki Miner is in use (Surasura is making cards with it, or its window is open): Update again once it's free"
 NEEDS_SAVED_LOGS = "Logs saved to {path}"
@@ -2284,6 +2343,8 @@ COVER_PASTE_WHY = {
 }
 COVERS_REMOVED = "Downloaded covers removed. Pictures beside your files come back by themselves"
 COVERS_REMOVE_NONE = "There's no library open, so there are no downloaded covers to remove"
+SOUNDS_REMOVED = "The YouTube lines’ sound is removed"                                  # LINE-SOUND (PROVISIONAL words)
+SOUNDS_LEFT = "Some of it couldn’t be removed: close the journey, then press Remove again"
 # --- end W3.2 L3
 # --- round 8 row 45, P3: the shared press helpers and the main window's sweep (press.py)
 OPEN_IT = "It"
@@ -3058,12 +3119,13 @@ JLPT_FILTER_TIP = "Shows only the words {what}\n• Press it again for every wor
 JLPT_FILTER_WHAT = {"known": "you know", "waiting": "your library holds that you don't know yet",
                     "absent": "your library doesn't hold yet"}
 JLPT_CELL_STATE = {"known": "✓ You know it", "waiting": ("In your library {n}×", "In your library {n}×"),
-                   "aside": "On your Ignore list", "absent": "Not in your library yet"}
+                   "aside": "On your Ignore list", "absent": "Not in your library yet", "apart": "Not counted yet"}
 # STATS-BUILD (Sonic's 1B, 3A + 3B, 2026-12-19; PROVISIONAL words): the panel beside the grid, the grid's groups
 JLPT_PANEL_NAME = "The word you rest on"
 JLPT_PANEL_EMPTY = "Rest on a word: its meaning, your lines"
 JLPT_PANEL_KNOW = "✓"
 JLPT_PANEL_KNOW_TIP = "Known\n• You know this word: it leaves Coming up"
+JLPT_PANEL_KNOW_APART_TIP = "Known\n• You know this word: it counts in its level"
 JLPT_PANEL_CARD = "⛏"
 JLPT_PANEL_CARD_TIP = "Card\n• Anki Miner makes its card from one of your lines"
 JLPT_PANEL_ON_WAY = "⏳"

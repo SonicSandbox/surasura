@@ -653,8 +653,7 @@ ROWS = {
                           "youtube automatic captions auto hear transcribe speech whisper anki miner"),
     # LINE-SOUND (PROVISIONAL words)
     "youtube_line_sound": ("▶ YouTube lines", "The journey plays the video’s own sound",
-                           "Downloads each video’s sound once: NOW by itself, others on your first ▶\n"
-                           "• 5 GB at most: the longest unplayed goes first\n• Needs the YouTube risk tick",
+                           "Downloads each video’s sound, 5 GB at most. Needs the risk tick.",
                            "youtube play line sound audio journey listen download"),
 
     # New arrivals

@@ -32,6 +32,7 @@ ROUTES = ("hello", "state", "words/mark", "words/undo", "episode/prestudied", "e
           "settings/set", "swap/queue", "card/make", "clip/cut", "word/audio", "episode/seen",     # + PRESTUDY-NEW
           "find/words", "find/lines",                                                              # + J-FIND
           "episode/cards",                                                                         # + PRESTUDY-SHOW
+          "line/video",                                                                            # + VIDEO-FOUND
           "line/sound",                                                                            # + LINE-SOUND
           "study/cards")                                                                           # + UKAI-SCORE §8.4
 

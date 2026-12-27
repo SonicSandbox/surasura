@@ -1,4 +1,4 @@
-"""JLPT-APART: the JLPT words Surasura can't count (no key of the token store's: 年 とし, 一つ, それから) marked known one
+"""JLPT-APART: the JLPT words Surasura can't count (no key of the token store's: 毎年 まいねん, 一つ, それから) marked known one
 by one, and the learner's own lines found for them as they are written.
 
 What a wrong answer would cost a learner: a ✓ on 年 (とし) that makes 年 (ねん) known, or one on 一つ that makes つ known; a
@@ -69,6 +69,26 @@ def test_a_word_that_gets_a_key_later_keeps_its_check_and_the_key_stays_as_it_wa
     assert not [c for c in grid if c.key == hiraku.key], "never the same word twice"
     known = jlpt.levels({}, lambda key: key == hiraku.key, marked=marked)[0]
     assert known.known == 1, "known by its key too: counted once"
+
+
+def test_a_check_given_before_the_table_had_its_key_still_shows_that_word_known_in_its_level():
+    # Why: 73 words were counted apart until their own example lines gave them a key (年 とし, 金 かね): a ✓ kept by
+    # spelling and reading before that must not vanish with the update, nor mark the key's other words (止まる / 留まる)
+    keyed = [w for w in jlpt.words() if w.how == "line"]
+    assert {("年", "とし"), ("金", "かね")} <= {(w.word, w.reading) for w in keyed}
+    G.apply("ja", [jlpt.mark_id(w) for w in keyed], True, G.WORDS)      # the file as the older table left it
+    marked, counts = G.known("ja", G.WORDS), {w.key: 3 for w in keyed}
+    for level in jlpt.levels(counts, _none, marked=marked):
+        mine = {(w.word, w.reading) for w in keyed if w.level == level.name}
+        grid, apart = jlpt.cells(level.name, counts, _none, marked=marked)
+        assert {(c.word, c.reading) for c in grid if c.state == "known"} == mine, level.name
+        assert level.known == len(mine) and not mine & {(w.word, w.reading) for w in apart}
+        assert level.waiting == sum(c.state == "waiting" for c in grid)
+    alone = {jlpt.mark_id(_word("留まる", "とどまる"))}
+    other = _word("止まる", "とどまる")
+    assert other.key == _word("留まる", "とどまる").key
+    grid, _apart = jlpt.cells(other.level, counts, _none, marked=alone)
+    assert [c.state for c in grid if c.key == other.key] == ["waiting"], "the key isn't known by the ✓"
 
 
 def test_the_marks_are_a_file_of_their_own_and_the_other_files_stay_as_they_were():

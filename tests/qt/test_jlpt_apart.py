@@ -57,7 +57,7 @@ def test_the_fold_opens_onto_the_same_grid_and_a_check_marks_that_word_alone(mai
     assert isinstance(section.apart, Beside) and isinstance(section.beside, Beside)
     assert wait_until(lambda: section.apart.isVisible() and section.apart.panel.x() > 0, 5)
     assert [c.word for c in section.apart.grid.cells] == [w.word for w in apart]
-    cell = _press(section, "年")
+    cell = _press(section, "毎年")
     panel = section.apart.panel
     assert panel.cell == cell and section.panel.cell is None, "its own panel, beside it"
     assert wait_until(lambda: panel.look is not None, 15) and panel.look.meaning
@@ -69,17 +69,17 @@ def test_the_fold_opens_onto_the_same_grid_and_a_check_marks_that_word_alone(mai
     QTest.mouseClick(panel.know, Qt.MouseButton.LeftButton)
     now = _level(section)
     assert panel.known and (now[2], now[6], now[1]) == (was[2] + 1, was[6] - 1, was[1]), "at once, before the write"
-    assert wait_until(lambda: toasts, 10) and "年" in toasts[0][0]
-    assert grammar_marks.known("ja", grammar_marks.WORDS) == {"年|とし"}
+    assert wait_until(lambda: toasts, 10) and "毎年" in toasts[0][0]
+    assert grammar_marks.known("ja", grammar_marks.WORDS) == {"毎年|まいねん"}
     with open(library, "rb") as f:
-        assert f.read() == raw, "KnownWord.json untouched: ねん stays as it was"
+        assert f.read() == raw, "KnownWord.json untouched: まいとし stays as it was"
     section.load()                                          # the next read (a Generate, a restart): still known
     assert wait_until(lambda: cell.key not in section.grid.known_now, 10)
-    assert _level(section) == now and "年" not in [c.word for c in section.apart.grid.cells]
+    assert _level(section) == now and "毎年" not in [c.word for c in section.apart.grid.cells]
     section._filtered("known")
-    assert ("年", "とし") in [(c.word, c.reading) for c in section.grid.cells]
+    assert ("毎年", "まいねん") in [(c.word, c.reading) for c in section.grid.cells]
     toasts[0][1]()                                          # Undo, after that read
-    assert wait_until(lambda: _level(section) == was and "年" in [c.word for c in section.apart.grid.cells], 10)
+    assert wait_until(lambda: _level(section) == was and "毎年" in [c.word for c in section.apart.grid.cells], 10)
     assert grammar_marks.known("ja", grammar_marks.WORDS) == set()
 
 

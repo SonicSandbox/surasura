@@ -2113,17 +2113,22 @@ def _join_cut_words(words, aux, particles):
 #   ようこそ   always.
 #   すみません (すいません) in kana alone — 済みません is as often 'isn't finished' — opening its clause, after て (遅れて),
 #              本当に, a time word's は (昨日は) or 何度も; never after another は, も, が, で, に (気がすみません, ただではすみません)
-#              or an adverb of 'not yet' (まだ), nor before か.
+#              or an adverb of 'not yet' (まだ), nor before か. After どうも and たびたび it is always the apology, 済みません
+#              and すんません too.
 #   二度と     never beside another number or count (二度と三度, 一度と二度と), nor before は, も, か, の, nor said of what
-#              was said ("twice", he said).
-# Its longer dictionary spellings keep their pieces: どうしても, なかなかどうして, どうもすみません, たびたびすみません (app/phrases.py).
-_FIXED_HEADS = frozenset(("どう", "よう", "すみ", "すい", "度"))
+#              was said ("twice", he said); with no negative after it, nor of a time of so many (月に二度と決めた) or a degree
+#              (気温が２度と低い).
+# どうしても and なかなかどうして, set phrases of their own, keep their pieces; どうもすみません and たびたびすみません are phrases of
+# すみません (app/phrases.py).
+_FIXED_HEADS = frozenset(("どう", "よう", "すみ", "すい", "済み", "すん", "度"))
 _DO_HOW = frozenset(("居る", "有る", "置く", "仕舞う", "行く", "行ける", "呉れる", "貰う", "遣る", "上げる", "差し上げる", "下さる",
-                     "頂く", "頂ける", "参る", "いらっしゃる", "欲しい", "良い", "宜しい", "無い", "頂戴", "御覧"))
+                     "頂く", "頂ける", "参る", "いらっしゃる", "おいで", "欲しい", "良い", "宜しい", "無い", "頂戴", "御覧"))
 _DO_HOW_IN_KANA = frozenset(("来る", "見る", "見せる"))
 _WHY_PARTICLES = frozenset(("か", "の", "ね", "よ", "さ", "な", "って", "と", "かしら", "わ"))
 _ALSO_WORDS = frozenset(("もう", "もっと", "若し"))
-_NOT_FINISHED = frozenset(("未だ", "中々", "もう", "迚も", "到底", "決して", "度々"))
+_NOT_FINISHED = frozenset(("未だ", "中々", "もう", "迚も", "到底", "決して"))
+_MEASURED = frozenset(("気温", "温度", "体温", "水温", "室温", "熱", "角度", "傾き", "緯度", "経度"))
+_PERIODS = frozenset(("日", "週", "月", "年", "一日", "一月", "一年", "一週間", "一晩"))
 _NEVER = frozenset(("ない", "無い", "ず", "まい", "駄目"))
 
 
@@ -2158,9 +2163,13 @@ def _sorry(words, i):
     if i + 3 < len(words) and words[i + 3].surface == "か":
         return False
     if not i:
-        return True
+        return words[i].surface in ("すみ", "すい")
     f, said = words[i - 1].feature, words[i - 1].surface
     before = words[i - 2].feature if i > 1 else None
+    if f.lemma in ("どうも", "度々") or (said == "も" and before is not None and before.lemma == "どう"):
+        return True
+    if words[i].surface not in ("すみ", "すい"):
+        return False
     if said == "に" and f.pos1 in ("助詞", "助動詞"):
         return before is not None and before.lemma == "本当"
     if f.pos1 == "助詞":
@@ -2192,8 +2201,13 @@ def _never_again(words, i):
     f = words[i + 3].feature
     if f.pos2 == "数詞" or (f.pos1 == "助詞" and words[i + 3].surface in ("は", "も", "か", "の")):
         return False
-    return f.lemma != "言う" or any(w.feature.lemma in _NEVER or (w.surface == "な" and w.feature.pos2 == "終助詞")
-                                    for w in words[i + 4:])
+    if any(w.feature.lemma in _NEVER or (w.surface == "な" and w.feature.pos2 == "終助詞") for w in words[i + 3:]):
+        return True
+    if f.lemma == "言う":
+        return False
+    before = [w.feature for w in words[max(0, i - 2):i]]
+    return not (len(before) == 2 and (before[0].lemma in _MEASURED or before[0].pos2 == "数詞"
+                                      or (words[i - 1].surface == "に" and before[0].lemma in _PERIODS)))
 
 
 def _fixed_words(words):

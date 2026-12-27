@@ -59,7 +59,7 @@ INTERRUPTED = "Surasura closed before it was done"
 STOPPED_WHY = "Stopped before it was done"
 NO_PAGE = "Anki Miner couldn't read one of its pages"      # PROVISIONAL
 CLOSED_FOLDER = "its folder takes no new file, and its text goes beside it"           # PROVISIONAL
-NO_ROOM = "not enough room on {drive}: it needs {need} GB for a while, {free} GB is free"                # PROVISIONAL
+NO_ROOM = "not enough room on drive {drive}: it needs {need} GB for a while, {free} GB is free"                # PROVISIONAL
 NO_PAGES = "no page image is in it any more"                   # PROVISIONAL
 DISK_FULL = "this computer's disk is full"
 ROOM = 200 * 2 ** 20                # left free beside a volume's copy
@@ -568,14 +568,20 @@ def _read(language, volume, settings, stop, on_progress, path, yes, on_install, 
                         lambda: anki_miner.cancel(run_dir, run_id), poll, READ_TIMEOUT, bind=True,
                         env=None if card else NO_CARD)
             return said, next((r for r in said.get("runs") or () if isinstance(r, dict) and r.get("run_id") == run_id), None)
+        held = _held(copy)
         verdict, run = ask()
-        if _none_read(run_dir, run_id, run) and card and not over():
-            card = False                                    # its PyTorch has nothing for this card: every page failed
-            log.warning("Anki Miner read no page of %s: again without the graphics card", volume)
-            _card_failed(miner[2])
+        pages, lost = _counts(run_dir, run_id, run)
+        if card and lost and not over():                    # the pages it failed, once more: those read are kept
+            card = False
+            log.warning("Anki Miner read %s pages of %s, %s not: again without the graphics card", pages, volume, lost)
+            if _held(copy) == held:
+                _card_failed(miner[2])                      # its PyTorch has nothing for this card: every page failed
+            _gone(output(copy))
             verdict, run = ask()
-        if _none_read(run_dir, run_id, run):
-            _card_failed(None)                              # (no fault of the card's)
+            pages, lost = _counts(run_dir, run_id, run)
+            if lost and _held(copy) == held:
+                _card_failed(None)                          # (no fault of the card's)
+        if pages == 0:
             return failed(NO_PAGE)
         code = (run or verdict).get("error")
         if run is not None and run.get("ok"):
@@ -610,12 +616,13 @@ def _driver():
 
 
 def _card_reads(version):
-    """Are pages tried on the graphics card? Not once it read none in this process, nor once it read none at CARD_FAILS
-    starts (one alone can be a game holding its memory) with this Anki Miner and this driver, the last less than
-    CARD_AGAIN_S ago."""
-    said = _load(CARD).get("failed") or {}
-    return _card[0] and not (said.get("with") == [version, _driver()] and said.get("times", 0) >= CARD_FAILS and
-                             0 <= time.time() - said.get("at", 0) < CARD_AGAIN_S)
+    """Are pages tried on the graphics card? Not with no NVIDIA driver here; not once it read none in this process; nor
+    once it read none at CARD_FAILS starts (one alone can be a game holding its memory) with this Anki Miner and this
+    driver, the last less than CARD_AGAIN_S ago."""
+    here, said = _driver(), _load(CARD).get("failed") or {}
+    known = said.get("with") == [version, here] and said.get("times", 0) >= CARD_FAILS and \
+        0 <= time.time() - said.get("at", 0) < CARD_AGAIN_S
+    return _card[0] and here is not None and not known
 
 
 def _card_failed(version):
@@ -629,16 +636,23 @@ def _card_failed(version):
         _save(CARD, data)
 
 
-def _none_read(run_dir, run_id, run):
-    """Did a run Anki Miner calls done read no page at all? It writes a `.mokuro` with nothing in it then."""
+def _held(copy):
+    """How many pages mokuro's cache beside the `copy` holds: read, this time or an earlier one."""
+    return sum(len(files) for _here, _folders, files in os.walk(os.path.join(os.path.dirname(copy), "_ocr")))
+
+
+def _counts(run_dir, run_id, run):
+    """(the pages read, the pages not) of a run Anki Miner calls done, those its cache held among the read; (None, 0) of
+    another. With no page read it writes a `.mokuro` with nothing in it, and still says done: (0, 1 or more)."""
     if run is None or not run.get("ok"):
-        return False
+        return None, 0
     try:
         with open(os.path.join(run_dir, run_id, os.path.basename(str(run.get("file") or ""))), encoding="utf-8") as f:
             data = json.load(f)
-        return not int(data["pages"])
+        pages, lost = int(data["pages"]), int(data["pages_failed"])
+        return pages, lost if pages else max(1, lost)
     except (OSError, ValueError, KeyError, TypeError):
-        return False
+        return None, 0
 
 
 def _run_dir(language):
@@ -672,7 +686,7 @@ def _stage(language, volume, over, on_copy=lambda _pct: None):
         os.makedirs(folder, exist_ok=True)
         free, need = shutil.disk_usage(folder).free, total + ROOM
         if free < need:
-            raise OSError(NO_ROOM.format(drive=os.path.splitdrive(folder)[0] or folder,
+            raise OSError(NO_ROOM.format(drive=os.path.splitdrive(folder)[0].rstrip(":") or folder,
                                          need=math.ceil(need * 10 / 2 ** 30) / 10, free=int(free * 10 / 2 ** 30) / 10))
         copy, began, done, said = os.path.join(folder, "volume"), time.monotonic(), 0, None
         into = copy if archive is None else os.path.join(folder, "pages")

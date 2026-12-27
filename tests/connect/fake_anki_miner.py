@@ -100,6 +100,7 @@ Z-15 (`ocr`, 3.13's `cli/api/ocr.py`; `ocr` in `features`) and `setup --ocr`: an
              "hold": 2.0,                                   # seconds it runs (progress written, its cancel seen)
              "linger": 2.0,                                 # seconds it goes on once its .mokuro is written (100 %)
              "title_id": "t",                               # mokuro's `Title.set_uuid`: every `.mokuro` in the folder given it
+             "card_loses": 2,                               # pages lost on the graphics card, read on the processor
              "half": true,                                  # ended (its cancel, a kill) as it writes the `.mokuro`
              "message": "mokuro failed: …"},                # OCR_FAILED's words
      "ocr_setup": "installed" | "failed" | "busy" | "video-failed"    # video-failed: `video_ocr` alone failed
@@ -662,6 +663,17 @@ def _setup_ocr(argv, plan):
     return said("installed", "failed" if outcome == "video-failed" else "installed")
 
 
+def _cache(volume):
+    """Where mokuro keeps the pages it has read of `volume`, a file each."""
+    folder = os.path.join(os.path.dirname(volume), "_ocr", os.path.basename(volume))
+    os.makedirs(folder, exist_ok=True)
+    return folder
+
+
+def _pages_held(volume):
+    return sorted(os.listdir(_cache(volume)))
+
+
 def _ocr(argv, plan):
     """`ocr OCR_FILE` as 3.13's: the job's keys checked, each volume's `.mokuro` written beside it, `ocr-<n>.json`."""
     data, spec = _jobs_file(argv[1]), plan.get("ocr") or {}
@@ -707,7 +719,11 @@ def _ocr(argv, plan):
                 continue
         said = next(iter((spec.get("volumes") or {}).values()), "OCR_FAILED")      # (one a plan: its copy's name is plain)
         if spec.get("old_card") and (spec["old_card"] == "and more" or os.environ.get("CUDA_VISIBLE_DEVICES") != "-1"):
-            said = {"text": {"pages": []}, "pages": 0, "pages_failed": 12}
+            held = _pages_held(volume)                  # mokuro's cache of an earlier try: only the rest fails
+            said = {"text": {"pages": held}, "pages": len(held), "pages_failed": 12}
+        elif spec.get("card_loses") and os.environ.get("CUDA_VISIBLE_DEVICES") != "-1":
+            open(os.path.join(_cache(volume), "read-now.json"), "w").close()
+            said = dict(said, pages=said["pages"] - spec["card_loses"], pages_failed=spec["card_loses"])
         if isinstance(said, str):
             runs.append(ended(said, spec.get("message", "mokuro failed")))
             continue

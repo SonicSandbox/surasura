@@ -1157,6 +1157,7 @@ def _manga_entry(manga, seen, hidden=frozenset()):
         name = os.path.basename(v["path"])
         title = os.path.splitext(name)[0] if name.lower().endswith((".cbz", ".zip")) else name
         why = whys.get(v["path"])
+        why = why and why[:1].upper() + why[1:]
         text = STRINGS["manga_line_outside" if v.get("outside") else "manga_line_why" if why else "manga_line"].format(
             title=title, why=why)
         key = pages_key(v["path"])

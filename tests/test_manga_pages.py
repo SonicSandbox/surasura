@@ -216,6 +216,7 @@ def fake(monkeypatch, tmp_path):
     monkeypatch.setattr(manga_pages, "_MINERS", {})
     monkeypatch.setattr(manga_pages, "_NOTES", {})
     monkeypatch.setattr(manga_pages, "_card", [True])
+    monkeypatch.setattr(manga_pages, "_driver", lambda: "a card's")          # (an NVIDIA card here, whatever this PC has)
     monkeypatch.setenv("FAKE_ANKI_MINER_PLAN", str(plan))
     monkeypatch.setenv("FAKE_ANKI_MINER_LOG", str(log))
     monkeypatch.setenv("ANKI_MINER_HOME", str(tmp_path / "am-home"))
@@ -269,7 +270,8 @@ def test_a_volume_read_comes_in_at_the_next_look_once_and_its_row_says_the_pages
     before = sorted(os.listdir(volume))
     got = _read(volume, language)
     assert got == {"done": True, "pages": 45, "pages_failed": 2}
-    (job,) = jobs
+    job, again = jobs
+    assert again == job, "the pages lost, once more without the graphics card"
     (episode,) = job["episodes"]
     assert set(job) <= {"schema", "run_dir", "profile", "language", "episodes"} and job["schema"] == 1
     assert job["language"] == language and set(episode) == {"run_id", "volume"}
@@ -486,6 +488,35 @@ def test_a_graphics_card_that_reads_no_page_is_left_out_and_no_empty_text_comes_
         assert _read(_page_folder(os.path.join(src, "次の巻")))["done"] and len(fake.calls("ocr")) == 3, "known by now"
 
 
+def test_a_stopped_read_goes_on_with_no_page_lost_on_a_card_that_reads_none(lib, fake, tmp_path):
+    """Why (seen on a GTX 1060): the 6 pages read before the stop hid that the card failed the other 26: *done*."""
+    _store, _d, src = lib()
+    volume = _page_folder(os.path.join(src, VOLUME))
+    kept = os.path.join(os.path.dirname(manga_pages._stage("ja", volume, lambda: False)), "_ocr", "volume")
+    os.makedirs(kept)
+    for n in range(6):
+        open(os.path.join(kept, f"{n:03}.json"), "w").close()
+    fake.set(ocr={"installed": True, "old_card": True,
+                  "volumes": {"x": {"text": _text("ja", tmp_path), "pages": 45, "pages_failed": 0}}})
+    assert _read(volume) == {"done": True, "pages": 45, "pages_failed": 0} and len(fake.calls("ocr")) == 2
+    assert manga_pages._load(manga_pages.CARD)["failed"]["times"] == 1
+
+
+def test_pages_a_good_card_loses_are_read_on_the_processor_and_the_card_is_kept(lib, fake, tmp_path):
+    _store, _d, src = lib()
+    text = {"text": _text("ja", tmp_path), "pages": 45, "pages_failed": 0}
+    fake.set(ocr={"installed": True, "card_loses": 2, "volumes": {"x": text}})
+    assert _read(_page_folder(os.path.join(src, VOLUME))) == {"done": True, "pages": 45, "pages_failed": 0}
+    assert len(fake.calls("ocr")) == 2 and manga_pages._card_reads("3.13.0")
+
+
+def test_a_page_no_one_can_read_is_tried_once_on_a_computer_with_no_graphics_card(lib, fake, tmp_path, monkeypatch):
+    _store, _d, src = lib()
+    monkeypatch.setattr(manga_pages, "_driver", lambda: None)
+    fake.set(ocr={"installed": True, "volumes": {"x": {"text": _text("ja", tmp_path), "pages": 45, "pages_failed": 2}}})
+    assert _read(_page_folder(os.path.join(src, VOLUME)))["pages_failed"] == 2 and len(fake.calls("ocr")) == 1
+
+
 def test_a_reading_with_no_page_in_it_is_never_brought_in(lib, fake):
     _store, _d, src = lib()
     volume = _page_folder(os.path.join(src, VOLUME))
@@ -555,7 +586,7 @@ def test_too_little_room_is_said_before_anything_is_copied(lib, fake, monkeypatc
     fake.set(ocr={"installed": True})
     monkeypatch.setattr(manga_pages.shutil, "disk_usage", lambda _p: type("Usage", (), {"free": 120 * 2 ** 20}))
     got = _read(volume, language)
-    assert "not enough room on" in got["failed"] and "0.2 GB" in got["failed"] and "0.1 GB is free" in got["failed"]
+    assert "not enough room on drive" in got["failed"] and "::" not in got["failed"] and "0.2 GB" in got["failed"] and "0.1 GB is free" in got["failed"]
     assert manga_pages.why(language, volume) == got["failed"] and not fake.calls("ocr")
     assert _all(manga_pages._stages(language)) == []
 
@@ -977,7 +1008,7 @@ def test_one_card_names_each_volume_with_no_text_yet_and_its_press():
 
 def test_a_volume_that_failed_says_why_and_keeps_its_press():
     entry = _entry(RAW, whys={RAW[0]["path"]: "mokuro failed: out of memory"})
-    assert entry.lines[0].text == f"{VOLUME}: No text yet. mokuro failed: out of memory"
+    assert entry.lines[0].text == f"{VOLUME}: No text yet. Mokuro failed: out of memory"
     assert entry.lines[0].actions == ("read_pages",)
 
 

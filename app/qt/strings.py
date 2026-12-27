@@ -3044,12 +3044,13 @@ JLPT_FILTER_TIP = "Shows only the words {what}\n• Press it again for every wor
 JLPT_FILTER_WHAT = {"known": "you know", "waiting": "your library holds that you don't know yet",
                     "absent": "your library doesn't hold yet"}
 JLPT_CELL_STATE = {"known": "✓ You know it", "waiting": ("In your library {n}×", "In your library {n}×"),
-                   "aside": "On your Ignore list", "absent": "Not in your library yet"}
+                   "aside": "On your Ignore list", "absent": "Not in your library yet", "apart": "Not counted yet"}
 # STATS-BUILD (Sonic's 1B, 3A + 3B, 2026-12-19; PROVISIONAL words): the panel beside the grid, the grid's groups
 JLPT_PANEL_NAME = "The word you rest on"
 JLPT_PANEL_EMPTY = "Rest on a word: its meaning, your lines"
 JLPT_PANEL_KNOW = "✓"
 JLPT_PANEL_KNOW_TIP = "Known\n• You know this word: it leaves Coming up"
+JLPT_PANEL_KNOW_APART_TIP = "Known\n• You know this word: it counts in its level"
 JLPT_PANEL_CARD = "⛏"
 JLPT_PANEL_CARD_TIP = "Card\n• Anki Miner makes its card from one of your lines"
 JLPT_PANEL_ON_WAY = "⏳"

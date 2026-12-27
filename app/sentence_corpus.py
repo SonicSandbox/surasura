@@ -226,7 +226,7 @@ class _Word:
 
 
 def collect(files, file_tokens, language, known, window, progress=None, wanted=None, young=None,
-            phrases=None, prefer=None, library=None, singles=True):
+            phrases=None, prefer=None, library=None, singles=True, spelled=None):
     """The streaming pass. `files` are the library's paths in library order; `file_tokens(path)` returns
     that file's cached sentences [(text, [[lemma, reading, surface, orth], ...]), ...] — called once per
     file, and nothing of a file outlives its turn except the few sentences a word keeps (I7).
@@ -254,7 +254,8 @@ def collect(files, file_tokens, language, known, window, progress=None, wanted=N
     the list counts it (analyzer § One-character words) — a one-kanji dictionary word is an entry, its sentences only
     those where it stands on its own, and nothing else of one character is an entry or an unknown in a sentence (a
     card that wants one the list never offers — 簪, 例文 — still gets the sentences it stands on its own in); off,
-    every one-character word counts, as it always has. Returns {(lemma, reading) or name: _Word}."""
+    every one-character word counts, as it always has. `spelled`, {name: how it is written}, finds a word with no key
+    of its own (年 とし, 一つ, それから) where the sentence writes it (`spelled_at`), ranked as a phrase is. Returns {(lemma, reading) or name: _Word}."""
     from app import plan_rules
     from app.analyzer import (LearningView, affix_joins, bound_uses, compound_parts, has_target_language, single_kind,
                               unoffered)
@@ -315,9 +316,15 @@ def collect(files, file_tokens, language, known, window, progress=None, wanted=N
     # none of them is no word's sentence — skipped before its words are weighed (the wanted words' counts, orths and
     # ranks are the same: only sentences holding one of them ever touched them)
     only = wanted is not None and not starts and not written
+    spelled = {name: (word, _stem(word)) for name, word in (spelled or {}).items()}
     for fidx, path in enumerate(files):
         for sidx, (text, tokens) in enumerate(file_tokens(path)):
-            if only and not any((t[0], t[1]) in wanted for t in tokens):
+            here = {}           # a word asked as it is written -> its tokens in THIS sentence
+            for name, (word, stem) in spelled.items():
+                at = spelled_at(text, tokens, word) if stem in text else None
+                if at is not None:
+                    here[name] = at[2]
+            if only and not here and not any((t[0], t[1]) in wanted for t in tokens):
                 continue
             present = {}        # (lemma, reading) -> the surface it has in THIS sentence
             shown = {}          # a one-word target written here -> (its key, its surface)
@@ -366,7 +373,7 @@ def collect(files, file_tokens, language, known, window, progress=None, wanted=N
                         rare.add(key)
 
             size = len(text)
-            if not (lo <= size <= hi) or not (present or alone or shown):
+            if not (lo <= size <= hi) or not (present or alone or shown or here):
                 continue
             unknown_units = None
             if rare:
@@ -417,8 +424,8 @@ def collect(files, file_tokens, language, known, window, progress=None, wanted=N
                 if word is None:
                     word = words[name] = _Word(True)
                 word.best.offer(((others, margin, -recent, fidx, sidx), text, fidx, surface))
-            if starts:
-                for name, span in _phrases_in(tokens, starts, text):
+            if starts or here:
+                for name, span in (*(_phrases_in(tokens, starts, text) if starts else ()), *here.items()):
                     # Its own words are not against it — but the words a set phrase waits for are new ones.
                     waiting = waits.get(name, ())
                     inside = {(t[0], t[1]) for t in span if t[0] not in waiting}
@@ -463,6 +470,51 @@ def _phrases_in(tokens, starts, text=None):
                     text is None or "".join(t[2] for t in tokens[i:i + len(lemmas)]) in text):
                 found.add(name)
                 yield name, tokens[i:i + len(lemmas)]
+
+
+WRITTEN_LOOK = 3000     # the files whose texts are looked through for a word as it is written (≈ 1 ms a file)
+_NUMERALS = frozenset("〇零一二三四五六七八九十百千万億兆0123456789０１２３４５６７８９")
+
+
+def _stem(word):
+    """What every form of `word` as it is written begins with: all but the kana a verb or an adjective changes (開く:
+    開; 役に立つ: 役に立; 煩い: 煩) — any other word whole (それから, 一つ)."""
+    changes = len(word) > 1 and word[-1] in "うくぐすつぬぶむるい" and word[0] not in _NUMERALS
+    return word[:-1] if changes else word
+
+
+def spelled_at(text, tokens, word):
+    """Where the sentence writes `word`, and its tokens there -> (start, end, [token, …]), or None. As written, in any
+    form of its last word (開く in 開いた: that token's own dictionary spelling is 開く), and standing for itself: never
+    a piece of a longer token (年 in 今年, 一 in 一緒) or of a longer number (五日 in 十五日). For a word the
+    tokenizer gives no key (`app/jlpt.py`'s words counted apart): its reading is not told apart, only its writing."""
+    stem = _stem(word)
+    first = text.find(stem)
+    if first < 0:
+        return None
+    spans, at = [], 0
+    for token in tokens:                    # each token's place (a mark or a number between two has none)
+        start = text.find(token[2], at) if token[2] else -1
+        if start >= 0:
+            at = start + len(token[2])
+            spans.append((start, at, token))
+    while first >= 0:
+        end = first + len(word)
+        inside = [s for s in spans if s[1] > first and s[0] < first + len(stem)]
+        last = inside[-1] if inside else None
+        if inside and inside[0][0] < first:
+            end = None                      # begins inside a longer token
+        elif text[first:end] == word and not any(s[0] < end < s[1] for s in spans):
+            pass
+        elif last is not None and text[first:last[0]] + (last[2][3] or "") == word:
+            end = last[1]                   # its last word in another form
+        else:
+            end = None
+        if end is not None and not (word[0] in _NUMERALS and first and text[first - 1] in _NUMERALS
+                                    or word[-1] in _NUMERALS and text[end:end + 1] and text[end] in _NUMERALS):
+            return first, end, [s[2] for s in spans if s[0] >= first and s[1] <= end]
+        first = text.find(stem, first + 1)
+    return None
 
 
 # --------------------------------------------------------------------------------------------- #
@@ -793,6 +845,34 @@ def files_holding(language, files, wanted, runs=(), most=None):
         return store.holding(files, keys=keys, runs=runs, most=most) if keys or runs else []
     finally:
         store.close()
+
+
+def files_writing(language, files, words, most):
+    """The `files` (in their order) whose sentences write one of `words`, each word's first `most` as it is written and
+    its first `most` with what its forms begin with (`_stem`: うな is in many a file without うなる): the texts alone are
+    read (`Store.file_texts`), WRITTEN_LOOK files' at most, and none after every word has its `most`."""
+    from app import token_index
+    left = {form: most for word in words if word for form in (word, _stem(word))}
+    out = []
+    store = token_index.open_store(language)
+    try:
+        for path in (files or ())[:WRITTEN_LOOK]:
+            if not left:
+                break
+            texts = store.file_texts(path)
+            if texts is None:                       # (a row whose texts can't be read alone)
+                texts = [text for text, _tokens in store.file_tokens(path)]
+            whole = "\n".join(texts)
+            found = [form for form in left if form in whole]
+            for form in found:
+                left[form] -= 1
+                if not left[form]:
+                    del left[form]
+            if found:
+                out.append(path)
+    finally:
+        store.close()
+    return out
 
 
 def best_for(language, wanted, progress=None, young=None, phrases=None, prefer=None, files=None):

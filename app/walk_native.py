@@ -39,6 +39,10 @@ def library():
                     lib.walk_read.restype = _L
                     lib.walk_read.argtypes = [_P, _N, _P, _P, _P, _P, ctypes.POINTER(Batch)]
                     lib.walk_texts.restype, lib.walk_texts.argtypes = None, [_P, _P, _P, _N, _P, _P]
+                    lib.walk_files.restype = None
+                    lib.walk_files.argtypes = [_P] * 5 + [_N, _N, ctypes.c_uint8, ctypes.c_uint8] + [_P] * 6
+                    lib.walk_types.restype, lib.walk_types.argtypes = None, [_P] * 5 + [_N]
+                    lib.walk_recount.restype, lib.walk_recount.argtypes = None, [_P, _P, _N] + [_P] * 7
                     _held[0] = lib
             except (OSError, AttributeError):
                 pass                    # not there, not for this PC, or older: the Python does it
@@ -67,6 +71,7 @@ class Reader:
         if not self.walk:
             raise MemoryError("the walk's library")
         self.made = np.zeros(0, np.int32)
+        self.said = (np.zeros(0, bool), np.zeros(0, bool))      # the types given to `recount`: the store's, the run's
 
     def __del__(self):
         walk, self.walk = getattr(self, "walk", None), None
@@ -119,3 +124,51 @@ class Reader:
         """Each `asked` text's characters and CRC-32, put at its number in `chars` (int64) and `hashes` (uint32)."""
         self.lib.walk_texts(raw.ctypes.data, text_at.ctypes.data, asked.ctypes.data, len(asked), chars.ctypes.data,
                             hashes.ctypes.data)
+
+    def files(self, b, n_words, lowest, highest):
+        """A batch's files added up -> (a bool a sentence: does it hold a counted token; each file's counted tokens and
+        known ones, lists; its words in the order first met and their uses, one file after another; each one's end):
+        a counted token's class is `lowest` or more, a known one's `highest` at most."""
+        np, n = self.np, len(b.files)
+        holds, totals, knowns = np.empty(len(b.starts) - 1, bool), np.empty(n, np.int64), np.empty(n, np.int64)
+        words, uses, ends = np.empty(len(b.ids), np.int32), np.empty(len(b.ids), np.int32), np.empty(n, np.int64)
+        self.lib.walk_files(self.walk, b.kid.ctypes.data, b.cls.ctypes.data, b.starts.ctypes.data, b.base.ctypes.data,
+                            n, n_words, lowest, highest, *(a.ctypes.data for a in (holds, totals, knowns, words, uses,
+                                                                                   ends)))
+        size = int(ends[-1])
+        return holds, totals.tolist(), knowns.tolist(), words[:size].copy(), uses[:size].copy(), ends.tolist()
+
+    def recount(self, b, asked, language, run):
+        """The lines `asked` of a batch counted (`sentence_table.LineWords`, no person asked of), where they can be:
+        `codes`, `totals` and `kept` as the indexer's own; the others stay not kept."""
+        np = self.np
+        lo, hi = b.starts[asked], b.starts[asked + 1]
+        sizes = hi - lo
+        ids = b.ids[np.repeat(lo - (np.cumsum(sizes) - sizes), sizes) + np.arange(int(sizes.sum()))]
+        store, own = self.said
+        walk, more = b.walk, []
+        if len(store) < len(walk.types) or len(own) < len(walk.own):
+            store = np.concatenate([store, np.zeros(max(0, len(walk.types) - len(store)), bool)])
+            own = np.concatenate([own, np.zeros(max(0, len(walk.own) - len(own)), bool)])
+            self.said = store, own
+        for said, part, first in ((store, ids[ids < run], 0), (own, ids[ids >= run] - run, run)):
+            new = np.unique(part[~said[part]])
+            said[new] = True
+            more.append(new + first)
+        more = np.concatenate(more).astype(np.int32)
+        if len(more):
+            from app.sentence_table import _AFTER_TE, _lists
+            grammar, particles, helpers, _titles = _lists(language)
+            flags, surfaces = [], []
+            for lemma, _reading, surface, _orth in map(walk.token, more.tolist()):
+                flags.append((1 if lemma in grammar or not any(map(str.isalpha, surface)) else 0)
+                             + (2 if lemma in particles else 0) + (4 if lemma in helpers else 0)
+                             + (8 if surface in _AFTER_TE else 0))
+                surfaces.append(surface.encode("utf-8"))
+            flags = np.array(flags, np.uint8)
+            ends = np.cumsum([len(surface) for surface in surfaces], dtype=np.int64)
+            self.lib.walk_types(self.walk, more.ctypes.data, flags.ctypes.data, b"".join(surfaces), ends.ctypes.data,
+                                len(more))
+        self.lib.walk_recount(self.walk, asked.ctypes.data, len(asked), b.starts.ctypes.data, b.ids.ctypes.data,
+                              b.raw.ctypes.data, b.text_at.ctypes.data, b.codes.ctypes.data, b.totals.ctypes.data,
+                              b.kept.ctypes.data)

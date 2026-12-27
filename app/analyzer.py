@@ -8943,7 +8943,7 @@ def main():
             line_words=lambda kept, no, tokens, text: sentence_table.line_words(kept, no, tokens, text, language,
                                                                                 _people),
             counted=_counted, cover=_cover_sets, young=_young_words,
-            name_rules=sentence_table.name_rules(language))
+            name_rules=sentence_table.name_rules(language), language=language)
         for _batch in _core.batches([(n, f[0]) for n, f in enumerate(found_files, 1)], _starting_file):
             _srcs = _walk.np.array([_source_idx(path, found_files[n - 1][3]) for n, path in _batch.files])
             for (seq_idx, file_path), said in zip(_batch.files, _core.walk_batch(_batch, _srcs)):

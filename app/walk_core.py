@@ -71,7 +71,7 @@ class Batch:
     """The files of one batch, laid one after another. Sentence numbers and token places are the batch's own;
     `base[f]` is file f's first sentence."""
     __slots__ = ("files", "base", "starts", "ids", "cls", "kid", "file_of", "raw", "text_at", "codes", "totals",
-                 "kept", "words", "whole", "walk", "_tokens")
+                 "kept", "words", "whole", "walk", "recounted", "_tokens")
 
     def text(self, s):
         return str(self.raw[int(self.text_at[s]):int(self.text_at[s + 1])], "utf-8")
@@ -233,6 +233,7 @@ class Core:
             for name, values in got.items():
                 setattr(b, name, values)
             b.cls, b.kid = states
+            b.recounted = None
             b.words, b.whole = [None] * len(held), [not blank for blank in songs]
             return b
         for number, path in files:
@@ -255,7 +256,7 @@ class Core:
 
     def _batch(self, held):
         np, b = self.np, Batch()
-        b.walk, b._tokens = self.walk, {}
+        b.walk, b._tokens, b.recounted = self.walk, {}, None
         b.files = [(number, path) for number, path, _got in held]
         got = [g for _n, _p, g in held]
         ids = np.concatenate([g[1] for g in got])
@@ -530,6 +531,12 @@ class Core:
             chars[asked] = np.fromiter(map(len, map(bytes.decode, texts)), np.int64, len(texts))
             hashes[asked] = np.fromiter(map(zlib.crc32, texts), np.uint32, len(texts))
             del texts
+        if self.native is not None and not isinstance(raw, bytes):
+            again = np.flatnonzero(wanted & ~b.kept)
+            if len(again):
+                self.native.recount(b, again, self.language, _RUN)
+                b.recounted = np.zeros(S, bool)
+                b.recounted[again] = True
         if self.people:
             self._calls(b, own, sentence, wanted)
         t_said = np.add.reduceat(b.codes[hot[order]] & 1, heads, dtype=np.int64)[target] if n_hot else t_s
@@ -572,14 +579,21 @@ class Core:
             self.phrase_uses.add(numbers[file_of[ms]], mspell, mi)
 
         # 8. What is said of each file
-        ends = starts[b.base]
-        counted = np.concatenate([[0], np.cumsum(cls >= W_KNOWN)])
-        as_known = np.concatenate([[0], np.cumsum((cls >= W_KNOWN) & (cls <= W_NAMED))])
-        holds = np.flatnonzero(counted[starts[1:]] > counted[starts[:-1]])
+        if self.native is not None:
+            holds, totals, knowns, words, uses, ends = self.native.files(b, len(walk.keys), W_KNOWN, W_NAMED)
+            holds, ends = np.flatnonzero(holds), [0] + ends
+            uses = uses.astype(np.uint16 if not len(uses) or uses.max() < 1 << 16 else np.int32)
+            first = [(words[x:y], uses[x:y]) for x, y in zip(ends, ends[1:])]
+        else:
+            ends = starts[b.base]
+            counted = np.concatenate([[0], np.cumsum(cls >= W_KNOWN)])
+            as_known = np.concatenate([[0], np.cumsum((cls >= W_KNOWN) & (cls <= W_NAMED))])
+            holds = np.flatnonzero(counted[starts[1:]] > counted[starts[:-1]])
+            totals, knowns = np.diff(counted[ends]).tolist(), np.diff(as_known[ends]).tolist()
+            first = [self._first(kid[x:y]) for x, y in zip(ends.tolist(), ends[1:].tolist())]
         unclear = np.flatnonzero(n_learn)
         holds_at, unclear_at = np.searchsorted(holds, b.base), np.searchsorted(unclear, b.base)
         ones = np.bincount(file_of[n_learn == 1], minlength=F).tolist()
-        totals, knowns = np.diff(counted[ends]).tolist(), np.diff(as_known[ends]).tolist()
         out = []
         for f in range(F):
             r = FileResult()
@@ -588,7 +602,7 @@ class Core:
             r.counted_at = holds[holds_at[f]:holds_at[f + 1]] - s0
             r.unclear_at = unclear[unclear_at[f]:unclear_at[f + 1]] - s0
             r.lines, r.unclear, r.one = len(r.counted_at), len(r.unclear_at), ones[f]
-            r.first = self._first(kid[ends[f]:ends[f + 1]])
+            r.first = first[f]
             r.credits = r.phrases = r.bound = r.pieces = r.unlisted = None
             out.append(r)
         for f, k in pieces:
@@ -776,7 +790,7 @@ class Core:
         used = np.zeros(len(n_learn), bool)
         used[line_s] = True
         groups = np.flatnonzero(used)
-        here = int(by_token[groups].sum())
+        here = int((by_token if b.recounted is None else by_token | b.recounted)[groups].sum())
         self.counted[0] += len(groups) - here
         self.counted[1] += here
         group_of = np.cumsum(used) - 1

@@ -1132,16 +1132,18 @@ class Walk:
         """(classes, key numbers) of `ids`, a file's type ids — a type met first here decided now; None when an id names
         no token (a damaged vocabulary: the caller reads the file as tokens)."""
         np = self.np
-        own = ids >= _RUN
-        if own.any():
-            cls, kid = np.empty(len(ids), np.uint8), np.empty(len(ids), np.int32)
-            for part, of in ((~own, self._store_states), (own, self._own_states)):
-                got = of(ids[part])
-                if got is None:
-                    return None
-                cls[part], kid[part] = got
-            return cls, kid
-        return self._store_states(ids)
+        own = np.flatnonzero(ids >= _RUN)
+        if not len(own):
+            return self._store_states(ids)
+        if len(own) == len(ids):
+            return self._own_states(ids)
+        # (the few of the run's own read as some other token of the file's, then put right: no copy of all the rest)
+        rest = ids.copy()
+        rest[own] = ids.min()
+        got = self._store_states(rest)
+        if got is not None:
+            got[0][own], got[1][own] = self._own_states(ids[own])
+        return got
 
     def _store_states(self, ids):
         np = self.np

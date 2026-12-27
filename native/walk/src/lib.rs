@@ -7,6 +7,7 @@ mod names;
 
 use libdeflater::{Crc, DecompressionError, Decompressor};
 use names::Joins;
+use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::slice::from_raw_parts;
 
@@ -29,6 +30,8 @@ pub struct Walk {
     codes: Vec<u16>,
     totals: Vec<i64>,
     kept: Vec<u8>,
+    place: Vec<u32>,
+    types: HashMap<i32, (u8, String)>,
 }
 
 /// The batch, as pointers into the `Walk`. An id below 0 is a join's token: -1 - its number in the order made.
@@ -79,6 +82,8 @@ pub extern "C" fn walk_new(spellings: *const u8, spellings_len: usize, zh: i32, 
             codes: Vec::new(),
             totals: Vec::new(),
             kept: Vec::new(),
+            place: Vec::new(),
+            types: HashMap::new(),
         }))
     })
     .unwrap_or(std::ptr::null_mut())
@@ -332,4 +337,144 @@ impl Walk {
 #[no_mangle]
 pub extern "C" fn walk_version() -> i32 {
     1
+}
+
+/// What a file's tokens add up to. By file: `totals` the tokens of class `known.0` or more, `knowns` those of
+/// `known.0..=known.1`, and its words in the order first met (`words`, up to `ends[f]`) with each one's uses. By
+/// sentence: does it `hold` a counted token?
+///
+/// # Safety
+/// `kid` / `cls` hold every token, `starts` / `base` the batch's; `words` / `uses` have room for every token.
+#[no_mangle]
+pub unsafe extern "C" fn walk_files(walk: *mut Walk, kid: *const i32, cls: *const u8, starts: *const i64,
+                                    base: *const i64, files: usize, words_known: usize, lowest: u8, highest: u8,
+                                    holds: *mut u8, totals: *mut i64, knowns: *mut i64, words: *mut i32,
+                                    uses: *mut i32, ends: *mut i64) {
+    let place = &mut (*walk).place; // a word's place in the file it was last met in, 1 up; 0: not in this file
+    if place.len() < words_known {
+        place.resize(words_known, 0);
+    }
+    let mut n = 0;
+    for f in 0..files {
+        let (first, mut total, mut known) = (n, 0, 0);
+        for s in *base.add(f) as usize..*base.add(f + 1) as usize {
+            let before = total;
+            for t in *starts.add(s) as usize..*starts.add(s + 1) as usize {
+                let (k, c) = (*kid.add(t), *cls.add(t));
+                total += (c >= lowest) as i64;
+                known += (c >= lowest && c <= highest) as i64;
+                let at = &mut place[k as usize];
+                if *at == 0 {
+                    *words.add(n) = k;
+                    *uses.add(n) = 0;
+                    n += 1;
+                    *at = (n - first) as u32;
+                }
+                *uses.add(first + *at as usize - 1) += 1;
+            }
+            *holds.add(s) = (total > before) as u8;
+        }
+        for i in first..n {
+            place[*words.add(i) as usize] = 0;
+        }
+        *totals.add(f) = total;
+        *knowns.add(f) = known;
+        *ends.add(f) = n as i64;
+    }
+}
+
+const GRAMMAR: u8 = 1; // the token's lemma is a grammar word, or its surface holds no letter
+const PARTICLE: u8 = 2; // its lemma is a particle
+const HELPER: u8 = 4; // its lemma is a helping verb
+const AFTER_TE: u8 = 8; // its surface is て, で, …
+const NUMERALS: &str = "〇一二三四五六七八九十百千万億兆"; // sentence_table._NUMERALS
+const LINKS: [char; 4] = ['・', '･', '＝', '=']; // sentence_table._NAME_LINKS
+
+/// `n` types to count lines by (`walk_recount`): each one's `flags` and surface (`text`, up to `ends[i]`).
+///
+/// # Safety
+/// Every pointer holds what is said of it.
+#[no_mangle]
+pub unsafe extern "C" fn walk_types(walk: *mut Walk, ids: *const i32, flags: *const u8, surfaces: *const u8,
+                                    ends: *const i64, n: usize) {
+    let mut from = 0;
+    for i in 0..n {
+        let to = *ends.add(i) as usize;
+        (*walk).types.insert(*ids.add(i), (*flags.add(i), text(surfaces.add(from), to - from).to_string()));
+        from = to;
+    }
+}
+
+/// The lines `asked` counted as `sentence_table.LineWords` counts them with no person: each one's codes, total and
+/// `kept`. One it can't say so of (a name of several pieces, a number only Python knows for one, a very long line)
+/// stays as it was.
+///
+/// # Safety
+/// The arrays are a batch's; every type in the lines was given to `walk_types`.
+#[no_mangle]
+pub unsafe extern "C" fn walk_recount(walk: *const Walk, asked: *const i64, n: usize, starts: *const i64,
+                                      ids: *const i32, raw: *const u8, text_at: *const i64, codes: *mut u16,
+                                      totals: *mut i64, kept: *mut u8) {
+    let mut made: Vec<u16> = Vec::new();
+    for i in 0..n {
+        let s = *asked.add(i) as usize;
+        let (lo, hi) = (*starts.add(s) as usize, *starts.add(s + 1) as usize);
+        let (a, z) = (*text_at.add(s) as usize, *text_at.add(s + 1) as usize);
+        let line = text(raw.add(a), z - a);
+        made.clear();
+        if hi > lo && line_words(&(*walk).types, from_raw_parts(ids.add(lo), hi - lo), line, &mut made).is_some() {
+            let total = made.iter().filter(|&&c| c & 1 != 0).count();
+            if total < UNCOUNTED as usize {
+                std::ptr::copy_nonoverlapping(made.as_ptr(), codes.add(lo), hi - lo);
+                *totals.add(s) = total as i64;
+                *kept.add(s) = 1;
+            }
+        }
+    }
+}
+
+fn line_words(types: &HashMap<i32, (u8, String)>, ids: &[i32], line: &str, out: &mut Vec<u16>) -> Option<()> {
+    let linked = line.contains(LINKS);
+    let (mut pos, mut before) = (0, 0u8);
+    let (mut seen, mut chars) = (0, 0); // the characters of line[..seen]
+    for (i, id) in ids.iter().enumerate() {
+        let (flags, surface) = types.get(id)?;
+        let start = pos;
+        let mut a = pos;
+        if let Some(found) = line[pos..].find(surface.as_str()) {
+            a = pos + found;
+            pos = a + surface.len();
+        } // else a token the line's text doesn't hold: here
+        if linked && i > 0 {
+            let mut gap = line[start..a].chars();
+            if matches!((gap.next(), gap.next()), (Some(c), None) if LINKS.contains(&c)) {
+                return None; // may be one name
+            }
+        }
+        chars += line[seen..a].chars().count();
+        seen = a;
+        if chars >= 1 << 15 {
+            return None;
+        }
+        let mut one = surface.chars();
+        let counts = if flags & GRAMMAR != 0 {
+            false
+        } else if flags & HELPER != 0 && i > 0 && a == start && before & (PARTICLE | AFTER_TE) == PARTICLE | AFTER_TE {
+            false
+        } else if one.next().is_some() && one.next().is_none() && a > 0 {
+            let c = line[..a].chars().next_back()?;
+            if c.is_ascii_digit() || ('０'..='９').contains(&c) || NUMERALS.contains(c) {
+                false
+            } else if c.is_numeric() {
+                return None;
+            } else {
+                true
+            }
+        } else {
+            true
+        };
+        out.push((chars as u16) << 1 | counts as u16);
+        before = *flags;
+    }
+    Some(())
 }

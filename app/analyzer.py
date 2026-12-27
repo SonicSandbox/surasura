@@ -1267,7 +1267,8 @@ def join_affixes(words, joins=None, library=True, compounds=None, cut_words=None
     あ = まあ) and a sound said over and over that the dictionary doesn't know is its sound word (ハァハァハァ is はあはあ);
     then a sound word + と is that word shown with と (ドキッと); then a word the dictionary lists that the tagger cuts
     at its grammar is that word (§ Words the tagger cuts: くだらない, 知らせる, いつも, ちなみに; `cut_words` defaults to
-    `cut_word_tables()`, ({}, {}) joins none); then the Kansai forms (§ Kansai), and a verb's stem + つかれ in kana is
+    `cut_word_tables()`, ({}, {}) joins none), and so are どうして, ようこそ, すみません and 二度と where nothing else can be meant
+    (§ Words whose pieces don't give their meaning); then the Kansai forms (§ Kansai), and a verb's stem + つかれ in kana is
     疲れる (§ 〜つかれた: 歩きつかれた); then a verb's "can …" that JMdict lists as a verb of its own is that verb where it
     takes an object or stands alone in the dictionary form (§ A potential that is a verb of its own: 顔を近づける;
     `own_verbs` defaults to `own_verb_table()`, {} reads none so); then kanji 一 + 杯 is 一杯, as kana いっぱい reads (§ Kanji 一杯; `ippai=False`
@@ -1318,6 +1319,8 @@ def join_affixes(words, joins=None, library=True, compounds=None, cut_words=None
         cut_words = cut_word_tables()
     if cut_words[0] or cut_words[1]:
         words = _join_cut_words(words, cut_words[0], cut_words[1])
+        if not _FIXED_HEADS.isdisjoint(map(_SURFACE, words)):
+            words = _fixed_words(words)
     words = _kansai(words)
     if _TSUKA in map(_SURFACE, words):
         words = _tsukare(words)
@@ -2089,6 +2092,133 @@ def _join_cut_words(words, aux, particles):
         out.extend(words[last:i])
         out.append(word)
         last = end
+    if out is None:
+        return words
+    out.extend(words[last:])
+    return out
+
+
+# --- Words whose pieces don't give their meaning ------------------------------------------------------------------ #
+# UniDic cuts four everyday words into words that aren't said there: どうして 'why' into どう + する + て, ようこそ
+# 'welcome' よい + こそ, すみません 'sorry' すむ 'finish' + ます + ん, 二度と 'never again' 二 + 度 + と — so the list counted
+# する, よい and すむ for them and never offered the word. JMdict lists each as a word of its own. Each is joined only
+# where the pieces can't be meant; anywhere else the tagger's reading stands:
+#   どうして   never before a verb or an ending that makes it 'do how' (どうしている, どうしてくれる, どうして欲しい, どうしていいか,
+#              どうしてた, どうしてんだ; 来る and 見る only written in kana: どうして来たの is 'why'), nor before a particle but a
+#              sentence's own (どうしても, どうしては; どうしてか, どうしてよ are the word).
+#   ようこそ   always.
+#   すみません (すいません) in kana alone — 済みません is as often 'isn't finished' — opening its clause, after て (遅れて),
+#              本当に, a time word's は (昨日は) or 何度も; never after another は, も, が, で, に (気がすみません, ただではすみません)
+#              or an adverb of 'not yet' (まだ), nor before か.
+#   二度と     never beside another number or count (二度と三度, 一度と二度と), nor before は, も, か, の, nor said of what
+#              was said ("twice", he said).
+# Its longer dictionary spellings keep their pieces: どうしても, なかなかどうして, どうもすみません, たびたびすみません (app/phrases.py).
+_FIXED_HEADS = frozenset(("どう", "よう", "すみ", "すい", "度"))
+_DO_HOW = frozenset(("居る", "有る", "置く", "仕舞う", "行く", "行ける", "呉れる", "貰う", "遣る", "上げる", "差し上げる", "下さる",
+                     "頂く", "頂ける", "参る", "いらっしゃる", "欲しい", "良い", "宜しい", "無い", "頂戴", "御覧"))
+_DO_HOW_IN_KANA = frozenset(("来る", "見る", "見せる"))
+_WHY_PARTICLES = frozenset(("か", "の", "ね", "よ", "さ", "な", "って", "と", "かしら", "わ"))
+_ALSO_WORDS = frozenset(("もう", "もっと", "若し"))
+_NOT_FINISHED = frozenset(("未だ", "中々", "もう", "迚も", "到底", "決して", "度々"))
+_NEVER = frozenset(("ない", "無い", "ず", "まい", "駄目"))
+
+
+def _spells(words, i, surfaces):
+    """Are words[i:] the pieces `surfaces`, with no space between them?"""
+    run = words[i:i + len(surfaces)]
+    return (tuple(map(_SURFACE, run)) == surfaces
+            and not any(getattr(w, "white_space", "") for w in run[1:]))
+
+
+def _why(words, i):
+    """Is the どう + し + て at words[i] どうして 'why' (§ above)?"""
+    if words[i + 1].feature.lemma != "為る" or words[i + 2].feature.pos1 != "助詞":
+        return False                                        # (て read as てる: どうしてた, どうしてます)
+    if i and words[i - 1].feature.lemma == "中々":
+        return False
+    if i + 3 >= len(words):
+        return True
+    after = words[i + 3]
+    f = after.feature
+    if after.surface[0] == "も" and f.lemma not in _ALSO_WORDS:
+        return False                                        # (どうしてもって言う: the tagger reads 持って)
+    if f.pos1 == "助詞":
+        return after.surface in _WHY_PARTICLES
+    if f.pos1 in ("助動詞", "接尾辞"):
+        return f.lemma in ("だ", "です")
+    return f.lemma not in _DO_HOW and not (f.lemma in _DO_HOW_IN_KANA and not _KANJI_RE.search(after.surface))
+
+
+def _sorry(words, i):
+    """Is the すみ + ませ + ん at words[i] すみません 'sorry' (§ above)?"""
+    if i + 3 < len(words) and words[i + 3].surface == "か":
+        return False
+    if not i:
+        return True
+    f, said = words[i - 1].feature, words[i - 1].surface
+    before = words[i - 2].feature if i > 1 else None
+    if said == "に" and f.pos1 in ("助詞", "助動詞"):
+        return before is not None and before.lemma == "本当"
+    if f.pos1 == "助詞":
+        if said == "は":
+            return before is not None and before.pos3 == "副詞可能"
+        if said == "も":
+            return before is not None and before.lemma == "度"
+        if said in ("て", "で") and f.pos2 == "接続助詞":
+            return not (i + 3 < len(words) and words[i + 3].surface == "よ")
+        return f.pos2 in ("接続助詞", "終助詞")
+    if f.pos1 == "助動詞":
+        return said not in ("で", "じゃ")
+    if f.pos1 == "形容詞":
+        return not str(f.cForm).startswith("連用形")
+    return f.lemma not in _NOT_FINISHED
+
+
+def _never_again(words, i):
+    """Is the 二 + 度 + と at words[i] 二度と 'never again' (§ above)?"""
+    if i:
+        f = words[i - 1].feature
+        if (f.pos2 in ("数詞", "格助詞") and words[i - 1].surface not in ("に", "を", "へ", "で", "が", "と", "から")
+                or f.pos1 in ("連体詞", "接頭辞") or words[i - 1].surface in ("や", "か")
+                or (words[i - 1].surface == "と" and i > 1 and (words[i - 2].feature.lemma == "度"
+                                                                or words[i - 2].feature.pos2 == "数詞"))):
+            return False
+    if i + 3 >= len(words):
+        return True
+    f = words[i + 3].feature
+    if f.pos2 == "数詞" or (f.pos1 == "助詞" and words[i + 3].surface in ("は", "も", "か", "の")):
+        return False
+    return f.lemma != "言う" or any(w.feature.lemma in _NEVER or (w.surface == "な" and w.feature.pos2 == "終助詞")
+                                    for w in words[i + 4:])
+
+
+def _fixed_words(words):
+    """`words` with each word whose pieces don't give its meaning (§ above) made one — the same list when there is none."""
+    out, last = None, 0
+    for i in list(compress(range(len(words)), map(_FIXED_HEADS.__contains__, map(_SURFACE, words)))):
+        head, start, found = words[i].surface, i, None
+        if head == "どう":
+            if _spells(words, i, ("どう", "し", "て")) and _why(words, i):
+                found = (3, "どうして", "ドウシテ", "副詞")
+        elif head == "よう":
+            if _spells(words, i, ("よう", "こそ")) and words[i].feature.lemma == "良い":
+                found = (2, "ようこそ", "ヨウコソ", "感動詞")
+        elif head == "度":
+            start = i - 1
+            if (i and words[start].surface in ("二", "２", "2") and words[start].feature.pos2 == "数詞"
+                    and _spells(words, start, (words[start].surface, "度", "と")) and _never_again(words, start)):
+                found = (3, "二度と", "ニドト", "副詞")
+        elif _spells(words, i, (head, "ませ", "ん")) and words[i].feature.lemma == "済む" and _sorry(words, i):
+            found = (3, "すみません", "スミマセン", "感動詞")
+        if found is None or start < last:
+            continue
+        size, lemma, reading, pos1 = found
+        run = words[start:start + size]
+        if out is None:
+            out = []
+        out.extend(words[last:start])
+        out.append(_joined(run, "二度と" if head == "度" else "".join(map(_SURFACE, run)), pos1, (lemma, reading)))
+        last = start + size
     if out is None:
         return words
     out.extend(words[last:])

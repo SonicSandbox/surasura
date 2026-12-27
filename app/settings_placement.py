@@ -24,6 +24,7 @@ PLACED = {
     # retired (COVERAGE-SENT): the old word target and the move's record — read only by the move, which its own args
     # sign (`coverage_move`), so no signature reads them
     "target_coverage": "neither", "target_coverage_by_language": "neither", "coverage_moved": "neither",
+    "whole_words_known": "neither",
     "split_length": "neither", "split_books_by": "neither", "known_score": "neither",
     "target_language": "analysis",
     "zh_script": "analysis:zh", "telemetry_enabled": "neither", "words_per_day": "neither",

@@ -862,6 +862,7 @@ NOT_SHOWN = {
     "target_coverage_by_language": "retired (COVERAGE-SENT): the old word target, a language's own; read by the move",
     "sentence_target": "every language's Coverage % until it has its own (`sentence_target_by_language`)",
     "coverage_moved": "state: each language's word target moved over once (COVERAGE-SENT), and its one-time note",
+    "whole_words_known": "state: the words made whole that were known by their pieces, marked known once, and the note",
     "onboarding_completed": "state: the first start's",
     "setup_seen": "state: the version whose setup pages were seen (the wizard, WZ-8)",
     "setup_passed": "state: the setup pages saved before setup finished (the wizard)",

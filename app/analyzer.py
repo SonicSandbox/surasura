@@ -341,7 +341,11 @@ ENSURE_AUDIO_EXAMPLE = False
 #     their meaning); 俺達, 彼等 and 奴等 are uses of 俺, 彼 and 奴, as 俺たち is (`_plural_person`); a fansub's Chinese lines
 #     in a Japanese file count no words (`counted_rows`). SCHEMA_VERSION 47, the known cache reads again
 #     (`token_index.KNOWN_READING` 4).
-ENGINE_REVISION = 77
+# 78: more everyday words the tagger cuts are words where their pieces can't be meant (§ Everyday words cut in pieces):
+#     だから and its like where they open a clause, 一つ to 九つ, いくつ, 久しぶり, いつか, 誰か …; 一日 is いちにち unless a month
+#     stands before it, 留まる とどまる; 男達 counts 男. SCHEMA_VERSION 48, the known cache reads again
+#     (`token_index.KNOWN_READING` 5), and the words known by their pieces start known, once (`services.new_words`).
+ENGINE_REVISION = 78
 COVERAGE_SENTENCES_REV = 66    # the revision from which Coverage % counts sentences (a plan before it counted words)
 
 # Load Logic Settings from settings.json
@@ -2142,7 +2146,7 @@ def _join_cut_words(words, aux, particles):
 # または is 'or' anywhere.
 #
 # A count of things, 一つ to 九つ (ひとつ, １つ: the same row) and いくつ, is one word — but not as the end of a longer number
-# (三十一つ, 1/6つ, 1.5つ), nor in 真っ二つ. A 一日 the tagger reads ツイタチ 'the first of the month' is いちにち 'one day'
+# (三十一つ, 1/6つ, 1.5つ), nor in 真っ二つ, 五つ子. A 一日 the tagger reads ツイタチ 'the first of the month' is いちにち 'one day'
 # unless a month stands before it (五月一日, 五月の一日).
 #
 # Everyday words (`_everyday`): 久しぶり, とんでもない, 相変わらず, 少なくとも, こちらこそ, かしこまりました; いってらっしゃい but not after
@@ -2272,7 +2276,7 @@ def _things(words, i):
     w = words[i]
     found = _THINGS.get(w.surface) or _THINGS.get(w.feature.lemma)
     if (found is None or w.feature.pos2 != "数詞" or i + 1 == len(words) or words[i + 1].surface != "つ"
-            or getattr(words[i + 1], "white_space", "") or _counts_on(words, i)):
+            or getattr(words[i + 1], "white_space", "") or _counts_on(words, i) or _said_at(words, i + 2) == "子"):
         return None
     return i + 2, *found, "名詞"
 
@@ -7627,6 +7631,7 @@ def settings_signature(settings, language):
         # Coverage %'s target by sentences (COVERAGE-SENT): the args carry it (`settings_manager.sentence_target`); the
         # move's record is state the run reads only to decide the move, which its args sign (`coverage_move`)
         "sentence_target", "sentence_target_by_language", "coverage_moved",
+        "whole_words_known",            # state: the words marked known once (`services.new_words`): KnownWord.json signs them
         # Retired: ChineseTokenizer ignores it. A window that saved every default kept writing it
         # back, and each such save cost a full re-analysis.
         "reinforce_segmentation",

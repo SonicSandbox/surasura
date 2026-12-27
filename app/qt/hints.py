@@ -160,6 +160,22 @@ class Hints:
         self.once(f"coverage_moved:{language}", lambda: self.win.toasts.show(
             strings.HINT_COVERAGE_MOVED.format(words=words, sentences=sentences)), per_library=False)
 
+    def whole_words(self, language, words):
+        """Once per language, the note that the words made whole which were known by their pieces were marked known
+        (`services.new_words`), with *Undo*: those marks cleared on a worker."""
+        from app.qt import bridge
+        services, toasts = self.win.services, self.win.toasts
+
+        def undo():
+            def done(result):
+                toasts.show(strings.WHOLE_WORDS_UNDONE if result is not None and result.error is None
+                            else strings.WHOLE_WORDS_UNDO_FAILED)
+            bridge.run_in_worker(services.mark_words, language, [(word, None) for word in words], then=done,
+                                 failed=lambda _info: toasts.show(strings.WHOLE_WORDS_UNDO_FAILED))
+        self.once(f"whole_words:{language}", lambda: toasts.show(
+            strings.WHOLE_WORDS_KNOWN.format(n=len(words), words=", ".join(words[:3])), undo=undo,
+            tip=strings.WHOLE_WORDS_TIP), per_library=False)
+
     def strip(self, states):
         """(The strip's states, each refresh.) The first amber circle."""
         if any(st.needs and st.go is not None for st in states.values()):

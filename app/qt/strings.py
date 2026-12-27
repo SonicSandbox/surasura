@@ -2663,6 +2663,11 @@ HINT_CARD_WAIT = "Cards wait: {reason}"
 HINT_AMBER = "A decision waits for you: press the amber circle"
 HINT_AUTO_GENERATE = "Your journey is catching up by itself"
 # COVERAGE-SENT (PROVISIONAL): once, after the Generate that moved a word target over to sentences
+# Words made whole (だから was だ + から) that were known by their parts, marked known once (PROVISIONAL words)
+WHOLE_WORDS_KNOWN = "✓ {n} words now count whole ({words}, …): known, as you knew their parts"
+WHOLE_WORDS_TIP = "Undo puts them back on your list as new words."
+WHOLE_WORDS_UNDONE = "Put back: they're new words on your list"
+WHOLE_WORDS_UNDO_FAILED = "Couldn't put them back just now."
 HINT_COVERAGE_MOVED = "💬 Coverage % now counts sentences: your {words}% of words → {sentences}% of sentences"
 HINT_WHY = {"first_card_wait": "Anki Miner makes cards only while Anki is open and free",
             "first_amber": "Amber: only you can decide; the circle takes you there.",

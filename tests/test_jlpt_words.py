@@ -41,7 +41,7 @@ def test_a_count_of_things_is_one_word(words, text, word):
     assert word in found and "つ" not in found
 
 
-@pytest.mark.parametrize("text, word", [("真っ二つに割れた。", "二つ"), ("三十一つ", "一つ"), ("1/6つ", "六つ"), ("1.5つ", "五つ"),
+@pytest.mark.parametrize("text, word", [("真っ二つに割れた。", "二つ"), ("三十一つ", "一つ"), ("1/6つ", "六つ"), ("1.5つ", "五つ"), ("五つ子が生まれた。", "五つ"),
                                         ("何一つない。", "一つ"), ("一つ一つ見る。", "一つ")])
 def test_the_end_of_another_word_or_number_is_no_count(words, text, word):
     assert word not in words(text)

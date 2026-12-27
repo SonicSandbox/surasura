@@ -3,12 +3,15 @@
 UniDic files 信じて, 信じた and even 信じる under 信ずる / シンズル, so the list and the cards named a spelling and a reading
 the shows never use. Shown only: the row stays (Word, Reading), and what cards and word lists match by never moves.
 """
+import json
+import os
 from collections import Counter
 
 import pytest
 
-from app import cues, jmdict_data, plan_rules
+from app import cues, jmdict_data, plan_rules, practice, sentence_corpus
 from app.connect import pick
+from app.services import word_find, word_lists, word_marks
 
 
 @pytest.mark.parametrize("lemma, orths, surfaces, shown", [
@@ -95,3 +98,84 @@ def test_the_named_word_keeps_its_old_name_beside_the_new_one(tmp_path):
     (word,) = got["words"]
     assert (word["word"], word["reading"]) == ("信ずる", "シンズル")          # the key never moves
     assert (word["sent"], word["front_reading"]) == (["信じる", "信ずる"], "しんじる")
+
+
+# --- places that hold a word with no line beside it: a mark, a search, Piyo's words (`library_orth`) ---------------- #
+@pytest.mark.parametrize("lemma, forms, shown", [
+    ("信ずる", {"信じ", "信ずれ"}, "信じる"), ("信ずる", {"しんじ"}, "信じる"), ("信ずる", (), "信じる"),
+    ("信ずる", {"信ずれ", "信ぜよ"}, "信ずる"), ("準ずる", {"じゅんずる"}, "準ずる"),       # the じ of its stem says nothing
+    ("混ずる", {"混じ"}, "混ずる"), ("食べる", {"食べ"}, "食べる"), ("肝に銘ずる", {"肝に銘じ"}, "肝に銘ずる")])
+def test_a_word_with_no_counts_is_shown_as_the_library_writes_it(lemma, forms, shown):
+    assert plan_rules.library_orth(lemma, forms) == shown
+
+
+@pytest.fixture
+def library():
+    """A small library, read; `known(entries)` writes KnownWord.json."""
+    root = os.environ["SURASURA_TEST_ROOT"]
+    now = os.path.join(root, "data", "ja", "HighPriority", "夜明けの旅団")
+    os.makedirs(now, exist_ok=True)
+    with open(os.path.join(now, "第1話.txt"), "w", encoding="utf-8") as f:
+        f.write("彼の言葉を信じた。\n恋を論ずれば長くなる。\n私は明日学校へ行く。\n")
+    folder = os.path.join(root, "User Files", "ja")
+    os.makedirs(folder, exist_ok=True)
+
+    def known(entries):
+        with open(os.path.join(folder, "KnownWord.json"), "w", encoding="utf-8") as f:
+            json.dump({"words": [dict({"dictForm": w, "secondary": "", "knownStatus": "KNOWN",
+                                       "created": f"2026-12-{20 - i:02d}T10:00:00"}, **({"source": source} if source else {}))
+                                 for i, (w, source) in enumerate(entries)]}, f, ensure_ascii=False)
+    known([])
+    sentence_corpus.build("ja", os.path.join(root, "c-ja.zip"), progress=lambda message: None)
+    word_find._KNOWN[0] = None
+    yield known
+    word_find._KNOWN[0] = None
+
+
+MARK = word_marks.MARKED_SOURCE
+
+
+def test_your_words_shows_a_mark_as_the_library_writes_it_and_a_card_as_its_learner_did(library):
+    library([("信ずる", MARK), ("論ずる", MARK), ("感ずる", "Anki"), ("私", "Anki"), ("明日", MARK)])
+    entries = word_lists.read("known", "ja").entries
+    assert [(e.word, e.shown, e.reading) for e in entries] == [
+        ("信ずる", "信じる", "しんじる"), ("論ずる", None, "ろんずる"), ("感ずる", None, ""),       # (never said in the library)
+        ("私", None, "わたし"), ("明日", None, "あした")]
+    assert word_lists.remove("known", "ja", ["信ずる"]).done == ["信ずる"]                         # the key stays the identity
+
+
+def test_an_ignored_word_is_shown_so_too_and_its_line_stays(library):
+    word_marks.apply("ja", [("信ずる", "ignore")])
+    assert [(e.word, e.shown) for e in word_lists.read("ignore", "ja").entries if e.source == "list"] == [("信ずる", "信じる")]
+    assert "信ずる" in open(word_lists.list_path("ignore", "ja"), encoding="utf-8").read().split()
+
+
+@pytest.mark.parametrize("query, shown, reading", [
+    ("信じる", "信じる", "しんじる"), ("しんじる", "信じる", "しんじる"), ("信ずる", "信じる", "しんじる"), ("しんずる", "信じる", "しんじる"),
+    ("わたし", "私", "わたし"), ("わたくし", "私", "わたし"), ("あした", "明日", "あした"), ("あす", "明日", "あした")])
+def test_the_search_finds_a_known_word_by_both_its_forms(library, query, shown, reading):
+    library([("信ずる", MARK), ("私", "Anki"), ("明日", "Anki")])
+    (word,) = word_find.find("ja", query)[0]
+    assert (word.shown, word.reading) == (shown, reading)
+
+
+def test_piyos_newest_words_name_a_mark_as_the_list_does(library):
+    library([("信ずる", MARK), ("感ずる", "Anki"), ("学校", MARK)])
+    path = os.path.join(os.environ["SURASURA_TEST_ROOT"], "User Files", "ja", "KnownWord.json")
+    assert practice.recent_terms(path, "ja") == ["信じる", "感ずる", "学校"]
+
+
+def test_an_estimates_page_shows_a_word_as_its_lines_write_it():
+    from app import arrivals_worker
+    line = type("Cue", (), {"text": "彼の言葉を信じた。", "start": 1000})
+    key, other = ("信ずる", "シンズル"), ("明日", "アス")
+    view = type("View", (), {"index": {key: 0}})()
+    rows = arrivals_worker.study_rows({"words": [key, other]}, {"spc": {0: ({"信ずる": 1}, {"信じ": 1})}}, view, None,
+                                      [line], "第1話")
+    assert [(r["Word"], r["Reading"], r["Orth"], r["Kana"]) for r in rows] == [
+        ("信ずる", "シンズル", "信じる", "シンジル"), ("明日", "アス", "明日", "アシタ")]
+    assert rows[0]["Context 1"] == "彼の言葉を信じた。"
+    line.text = "神を信ずる者。"                       # a title that writes the ずる form keeps it
+    (row,) = arrivals_worker.study_rows({"words": [key]}, {"spc": {0: ({"信ずる": 1}, {"信ずる": 1})}}, view, None, [line],
+                                        "第1話")
+    assert (row["Orth"], row["Kana"]) == ("信ずる", "")

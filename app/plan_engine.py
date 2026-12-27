@@ -1928,7 +1928,7 @@ class Engine:
     def _label(self, k, spelled):
         """The spelling a row shows (`Orth`, ties worked out in this order); a word the list doesn't hold: its Word."""
         if self.plan.rows[k] is None:
-            return self.plan.keys[k][0]
+            return plan_rules.library_orth(self.plan.keys[k][0], ())
         return self._spelling(k, spelled)[0] or self.plan.keys[k][0]
 
     @staticmethod

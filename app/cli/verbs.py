@@ -505,7 +505,9 @@ def known(args):
                            detail=str(e)) from None
     tuples, _lemmas = cached
     spelled = _spellings(lang)
-    words = [{"word": word, "reading": reading, "orth": spelled.get(f"{word}|{reading}", word)}
+    from app.services import word_lists
+    written = word_lists.library_spellings(lang, [word for word, _reading in tuples])     # 信ずる: 信じる, as the list
+    words = [{"word": word, "reading": reading, "orth": written.get(word) or spelled.get(f"{word}|{reading}", word)}
              for word, reading in sorted(tuples)]
     return {"language": lang, "words": words, "count": len(words), "source": source}
 

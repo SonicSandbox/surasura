@@ -84,7 +84,7 @@ def formal_words(content):
     return frozenset(word for word, written in _FORMAL.items() if written.search(content))
 
 
-def _is_jiru(lemma):
+def is_jiru(lemma):
     """Is this word (never a set phrase: 肝に銘ずる, 措置を講ずる are named by the phrase data) a じる verb?"""
     return bool(lemma) and lemma.endswith("ずる") and lemma[:-2].endswith(_JIRU) and not _PHRASE_PARTICLE.search(lemma)
 
@@ -92,9 +92,18 @@ def _is_jiru(lemma):
 def written_orth(lemma, orth, surface):
     """One use's dictionary form as its text writes it: 信じた is 信じる, 信ずれば and 信ぜよ 信ずる. `orth` (the tagger's) for
     every other word."""
-    if _is_jiru(lemma) and orth and orth.endswith("ずる") and (surface or "").startswith(orth[:-2] + "じ"):
+    if is_jiru(lemma) and orth and orth.endswith("ずる") and (surface or "").startswith(orth[:-2] + "じ"):
         return orth[:-2] + "じる"
     return orth
+
+
+def library_orth(lemma, forms):
+    """The spelling to show for a word with no counts of its own (a known word, a mark), from the `forms` the library
+    meets it in (`token_index.Store.forms`): a じる verb is 信じる unless every form is a ずる one (信ずれば, 信ぜよ); any other
+    word is `lemma` as it is."""
+    if not is_jiru(lemma) or forms and not any("じ" in form[1:] for form in forms):
+        return lemma
+    return lemma[:-2] + "じる"
 
 
 def _jiru_orth(lemma, orths, surfaces):
@@ -116,7 +125,7 @@ def _jiru_orth(lemma, orths, surfaces):
 def word_reading(word, reading, orth):
     """The reading to show beside a word's spelling `orth` (never a set phrase's: `display_reading`): シンジル for a じる
     verb shown with じる, the everyday ワタシ / アシタ for 私 / 明日 (`_EVERYDAY`), else `reading`. Display only."""
-    if orth and orth.endswith("じる") and reading and reading.endswith("ズル") and _is_jiru(word):
+    if orth and orth.endswith("じる") and reading and reading.endswith("ズル") and is_jiru(word):
         return reading[:-2] + "ジル"
     spelling, shown = _EVERYDAY.get((word, reading), (None, None))
     return shown if spelling is not None and orth == spelling else reading
@@ -151,7 +160,7 @@ def display_orth(lemma, orths, surfaces=None):
     """
     if not orths:
         return lemma
-    if surfaces and _is_jiru(lemma):
+    if surfaces and is_jiru(lemma):
         shown = _jiru_orth(lemma, orths, surfaces)
         if shown:
             return shown

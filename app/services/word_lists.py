@@ -271,6 +271,8 @@ def read(kind, language):
     if kind == "ignore":
         listing.entries += [Entry(w, "known") for w in _known_ignored(language)]
         listing.entries += [Entry(w, "names") for w in _names(language)]
+        shown = library_spellings(language, [e.word for e in listing.entries if e.source == "list"])
+        listing.entries = [e._replace(shown=shown.get(e.word)) if e.source == "list" else e for e in listing.entries]
     listing.entries = _phrase_spellings(listing.entries, language)
     return listing
 
@@ -325,7 +327,11 @@ def _known_words(language, words=None):
             str(e.get("secondary") or "").strip(), ORIGINS.get(e.get("source"), "imported"), None)))
     rows.sort(key=lambda row: (row[0] is not None, row[0] or 0, row[1]), reverse=True)
     out = [entry._replace(created=created) for created, _i, entry in rows]
-    missing = [entry.word for entry in out if not entry.reading]
+    # a mark names the row's Word (信ずる): shown as the list shows it; the learner's own card or import stays as written
+    shown = library_spellings(language, [e.word for e in out if e.origin == "surasura"])
+    if shown:
+        out = [e._replace(shown=shown.get(e.word)) if e.origin == "surasura" else e for e in out]
+    missing = {entry.word: entry.shown for entry in out if not entry.reading}
     found = _library_readings(language, missing) if missing else {}
     if found:
         out = [entry._replace(reading=found[entry.word]) if not entry.reading and entry.word in found else entry
@@ -333,9 +339,42 @@ def _known_words(language, words=None):
     return out
 
 
+def library_spellings(language, words):
+    """{word: the spelling the list shows it by} for each of `words` whose own is UniDic's, not the library's: 信ずる,
+    where its texts write 信じる (`plan_rules.library_orth`, over the token store's `forms`)."""
+    from app import plan_rules
+    verbs = [w for w in dict.fromkeys(words) if plan_rules.is_jiru(w)] if language == "ja" else []
+    if not verbs:
+        return {}
+    forms = {}
+    try:
+        from app import token_index
+        store = token_index.open_reader(language)
+        if store is not None:
+            try:
+                forms = store.forms(verbs)
+            finally:
+                store.close()
+    except Exception:                               # the store busy or unreadable: as every dictionary writes it
+        pass
+    shown = {w: plan_rules.library_orth(w, forms.get(w, ())) for w in verbs}
+    return {w: orth for w, orth in shown.items() if orth != w}
+
+
+def marked_spellings(language):
+    """{a word marked known in Surasura: the spelling it is shown by} (信ずる: 信じる), for the journey's search."""
+    try:
+        _data, words = anki_sync._read_known_file(language)
+    except anki_sync._KnownFileError:
+        return {}
+    return library_spellings(language, [str(e.get("dictForm") or "").strip() for e in words or ()
+                                        if isinstance(e, dict) and ORIGINS.get(e.get("source")) == "surasura"])
+
+
 def _library_readings(language, words):
     """{word: the reading the library uses it with most} from the token store ({}: none there, or it can't be read);
-    Japanese in hiragana, as an entry's own reading is written."""
+    Japanese in hiragana, as an entry's own reading is written, and as the list reads it (`plan_rules.word_reading`: 私
+    わたし). `words`: {word: the spelling it is shown by, None: itself}."""
     try:
         from app import token_index
         store = token_index.open_reader(language)
@@ -348,8 +387,9 @@ def _library_readings(language, words):
     except Exception:
         return {}
     if language == "ja":
+        from app import plan_rules
         from app.journey_render import _hira
-        found = {w: _hira(r) for w, r in found.items()}
+        found = {w: _hira(plan_rules.word_reading(w, r, words[w] or w)) for w, r in found.items()}
     return found
 
 
@@ -667,7 +707,7 @@ def words_in(text, language, kind="ignore"):
     out already); the rest are `new`. Japanese: a one-character word the list never offers there (grammar, a piece of
     a term: `analyzer.unoffered`) is no candidate, as it is no word on the list. Loads the tokenizer: the paste's
     child's (`find_main`), never the window's."""
-    from app import analyzer, settings_manager, token_index, zh_script
+    from app import analyzer, plan_rules, settings_manager, token_index, zh_script
     settings = settings_manager.load_settings()
     try:
         analyzer.LOGIC.update(settings.get("logic", {}))    # the run's switches, as every reader outside a run sets them
@@ -720,7 +760,7 @@ def words_in(text, language, kind="ignore"):
                 status = "left_out"
             else:
                 status = "new"
-            out.append(Candidate(lemma, orth or surface or lemma, status))
+            out.append(Candidate(lemma, plan_rules.written_orth(lemma, orth, surface) or surface or lemma, status))
     return out
 
 

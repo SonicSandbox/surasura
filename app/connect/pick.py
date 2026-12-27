@@ -1176,7 +1176,7 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
         if reason is None and not own_line and all(length(o.cue)[0] for o in usable):
             reason = "too-long"     # LONGSENT-FIX B2: no sentence here within *Never longer than*: it waits
         if reason is not None:
-            not_offered.append({"word": key[0], "reading": key[1], "orth": first.orth, "reason": reason,
+            not_offered.append({"word": key[0], "reading": key[1], "orth": plan_rules.written_orth(key[0], first.orth, first.surface), "reason": reason,
                                 "why": REASONS[reason],
                                 **({"needs": ways(key, said_in)} if reason == "line-taken" else {})})
             continue
@@ -1209,7 +1209,7 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
                 key[0] not in spelled or plan_rules.written_orth(key[0], key[0], best.surface) == best.front)):
             sent.append(key[0])     # Surasura's Word as well, where no word here is written so (IS:235)
         words.append({
-            "word": key[0], "reading": key[1], "orth": best.orth, "surface": best.surface, "sent": sent,
+            "word": key[0], "reading": key[1], "orth": plan_rules.written_orth(key[0], best.orth, best.surface), "surface": best.surface, "sent": sent,
             "front_reading": front_reading(best, key, language, getattr(cues, "formal", None)),
             "kind": "phrase" if best.phrase else "word", "name": bool(name),
             "line_start": seconds(cue.start), "line_end": seconds(cue.end),

@@ -27,11 +27,16 @@ the word stands alone.
 
 **The guard** (`leaks`, §2.3): the written zip opened again, every entry's name and text — decoded as the zip decoded
 it, and its raw bytes as UTF-16LE too — searched for every string in every form (a picture: its text chunks). The
-placeholders themselves are never a hit.
+placeholders themselves are never a hit. Its second reading (`_views`: a garbled name read back) also makes an email of
+harmless text — CP932 writes a full-width space as `81 40`, and `40` is an `@`: `て　C.C.` — which nothing in the bytes
+tells from a garbled real address. So the guard refuses both as ever, and the scrub (`clean`) takes both out first
+(`_second_emails`, REPORT-AT).
 """
+import bisect
 import codecs
 import contextlib
 import getpass
+import itertools
 import json
 import os
 import platform
@@ -52,6 +57,10 @@ ANKI_MINER_DEFAULT = "Surasura"             # connect_anki_miner_profile's defau
 _PLACEHOLDER = re.compile(r"<(?:you|pc|org|install key|telemetry id|email|sid|anki profile \d+)>"
                           r"|\((?:you|pc|org|install key|telemetry id|email|sid|anki profile \d+)\)")
 _EMAIL = r"[\w.+-]+(?:@|%40|\\u0040|\\x40)[\w-]+(?:\.[\w-]+)+"            # (and its escaped @)
+_EMAIL_RX = re.compile(_EMAIL, re.IGNORECASE)
+# what an email's end looks like in bytes: a cheap first look (`_second_emails`)
+_EMAIL_END = re.compile(rb"(?:@|%40|\\u0040|\\x40)[\w\x80-\xff-]+\.[\w\x80-\xff-]", re.IGNORECASE)
+_RUN_ENDS = re.compile(r"""[\s"'<>,;]""")                                   # what a run of text ends at
 _SID = r"S-1-(?:5-21|12-1)(?:-\d+){3,4}"                                   # a local / domain account, an Entra ID one
 _SIDS = ("s-1-5-21", "s-1-12-1")
 _ATS = ("@", "%40", "\\u0040", "\\x40")
@@ -565,14 +574,50 @@ def clean(raw, language=None, ident=None):
         except UnicodeDecodeError:
             raw = ident.scrub(raw.decode("utf-8", "surrogateescape")).encode("utf-8", "surrogateescape")
     text = decode(raw, language)
-    return None if text is None else ident.scrub(text).encode("utf-8")
+    if text is None:
+        return None
+    text = ident.scrub(text)
+    for encoding in _second_encodings(language):
+        text = "".join([_second_emails(piece, encoding) for piece in ident.matcher()._pieces(text)])
+    return text.encode("utf-8")
+
+
+def _second_encodings(language):
+    from app import path_utils
+    return path_utils.LEGACY_ENCODINGS.get(language) or sum(path_utils.LEGACY_ENCODINGS.values(), ())
+
+
+def _second_emails(s, encoding):
+    """`s` with each run of text (between blanks, quotes and commas) that holds an email in the guard's second reading
+    (`_views`) written `<email>`. The whole run: a garbled address may hold a character that doesn't come back, and
+    what stands before it would be left."""
+    raw = s.encode(encoding, "replace")
+    if _EMAIL_END.search(raw) is None:
+        return s
+    back = raw.decode("utf-8", "surrogateescape")                    # (one for one with `raw`, unlike "replace")
+    hits = list(_EMAIL_RX.finditer(back))
+    if not hits:
+        return s
+    ends = list(itertools.accumulate(len(c.encode(encoding, "replace")) for c in s))      # each character's, in `raw`
+    out, at, seen, byte = [], 0, 0, 0
+    for m in hits:
+        first = byte + len(back[seen:m.start()].encode("utf-8", "surrogateescape"))
+        seen, byte = m.end(), first + len(m.group(0).encode("utf-8", "surrogateescape"))
+        a, b = bisect.bisect_right(ends, first), bisect.bisect_left(ends, byte) + 1       # its characters: s[a:b]
+        if b <= at:                                                  # in the run just taken out
+            continue
+        while a > at and not _RUN_ENDS.match(s[a - 1]):
+            a -= 1
+        end = _RUN_ENDS.search(s, b)
+        out += [s[at:max(a, at)], EMAIL]
+        at = end.start() if end else len(s)
+    return "".join(out) + s[at:]
 
 
 def _views(text, language):
     """`text` and the UTF-8 its legacy-encoding reading garbled (for the guard: a garbled name read back)."""
-    from app import path_utils
     out = [text]
-    for encoding in path_utils.LEGACY_ENCODINGS.get(language) or sum(path_utils.LEGACY_ENCODINGS.values(), ()):
+    for encoding in _second_encodings(language):
         back = text.encode(encoding, "replace").decode("utf-8", "replace")
         if back and back != text:
             out.append(back)

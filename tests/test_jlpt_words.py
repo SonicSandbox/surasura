@@ -30,6 +30,30 @@ def _phrases(text):
             for _a, _b, i in found.find(tokens, sentence)]
 
 
+# --- Counts of things, 一日 ------------------------------------------------------------------------------------------ #
+
+@pytest.mark.parametrize("text, word", [
+    ("一つください。", "一つ"), ("ひとつください。", "一つ"), ("１つだけある。", "一つ"), ("1つだけある。", "一つ"), ("リンゴを三つ買った。", "三つ"),
+    ("もう一つある。", "一つ"), ("９つの指輪。", "九つ"), ("いくつですか？", "幾つ"), ("いくつかある。", "幾つ"), ("幾つある？", "幾つ"),
+])
+def test_a_count_of_things_is_one_word(words, text, word):
+    found = words(text)
+    assert word in found and "つ" not in found
+
+
+@pytest.mark.parametrize("text, word", [("真っ二つに割れた。", "二つ"), ("三十一つ", "一つ"), ("1/6つ", "六つ"), ("1.5つ", "五つ"),
+                                        ("何一つない。", "一つ"), ("一つ一つ見る。", "一つ")])
+def test_the_end_of_another_word_or_number_is_no_count(words, text, word):
+    assert word not in words(text)
+
+
+@pytest.mark.parametrize("text, reading", [("一日で終わる。", "イチニチ"), ("五月一日に会う。", "ツイタチ"),
+                                           ("五月の一日に会う。", "ツイタチ")])
+def test_one_day_is_no_first_of_the_month(text, reading):
+    tokens = analyzer.JapaneseTokenizer().tokenize(text)
+    assert [t[1] for t in tokens if t[0] == "一日"] == [reading]
+
+
 # --- Clause openers ------------------------------------------------------------------------------------------------- #
 
 @pytest.mark.parametrize("text, word", [

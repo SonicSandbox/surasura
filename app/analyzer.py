@@ -2140,6 +2140,10 @@ def _join_cut_words(words, aux, particles):
 #   ところが   before ある, 好き, 良い: the 'place' of a clause cut in two; ところがどっこい;
 #   よって, したがって   before a verb, an ending or nothing (よって引き起こされた, 従ってます): によって, 従う.
 # または is 'or' anywhere.
+#
+# A count of things, 一つ to 九つ (ひとつ, １つ: the same row) and いくつ, is one word — but not as the end of a longer number
+# (三十一つ, 1/6つ, 1.5つ), nor in 真っ二つ. A 一日 the tagger reads ツイタチ 'the first of the month' is いちにち 'one day'
+# unless a month stands before it (五月一日, 五月の一日).
 _OPENERS = {"だから": "ダカラ", "ですから": "デスカラ", "だが": "ダガ", "だけど": "ダケド", "だって": "ダッテ",
             "それから": "ソレカラ", "それでは": "ソレデハ", "それなのに": "ソレナノニ", "ところで": "トコロデ",
             "ところが": "トコロガ", "では": "デハ", "しかしながら": "シカシナガラ", "したがって": "シタガッテ",
@@ -2231,8 +2235,58 @@ def _or(words, i):
     return None
 
 
-_WHOLE = {**dict.fromkeys(("だ", "です", "それ", "ところ", "で", "しかし", "したがっ", "従っ", "よっ"), (_opener,)),
-          "また": (_or,), "又": (_or,)}
+_THINGS = {n: (n + "つ", reading) for n, reading in (
+    ("一", "ヒトツ"), ("二", "フタツ"), ("三", "ミッツ"), ("四", "ヨッツ"), ("五", "イツツ"), ("六", "ムッツ"), ("七", "ナナツ"),
+    ("八", "ヤッツ"), ("九", "ココノツ"))}
+_THINGS.update({d: _THINGS[n] for digits in ("123456789", "１２３４５６７８９") for d, n in zip(digits, "一二三四五六七八九")})
+_THING_HEADS = tuple(_THINGS) + ("ひと", "ふた", "みっ", "よっ", "いつ", "むっ", "なな", "やっ", "ここの")
+
+
+def _counts_on(words, i):
+    """Is the number at words[i] the end of a longer one (三十一, 1/6, 1.5), or 真っ二つ's?"""
+    before = words[i - 1] if i else None
+    if before is None or getattr(words[i], "white_space", ""):
+        return False
+    if before.feature.pos2 == "数詞" or _numberish(before.surface[-1:]) or before.surface in ("真っ", "まっ", "何", "数"):
+        return True
+    return i > 1 and before.surface in (".", "．", ",", "，", "/", "／", ":", "：") and (
+        words[i - 2].feature.pos2 == "数詞" or _numberish(words[i - 2].surface[-1:]))
+
+
+def _things(words, i):
+    """一つ to 九つ (§ above)."""
+    w = words[i]
+    found = _THINGS.get(w.surface) or _THINGS.get(w.feature.lemma)
+    if (found is None or w.feature.pos2 != "数詞" or i + 1 == len(words) or words[i + 1].surface != "つ"
+            or getattr(words[i + 1], "white_space", "") or _counts_on(words, i)):
+        return None
+    return i + 2, *found, "名詞"
+
+
+def _how_many(words, i):
+    """いくつ (§ above)."""
+    if (i + 1 < len(words) and words[i + 1].surface == "つ" and words[i].feature.lemma == "幾"
+            and not getattr(words[i + 1], "white_space", "")):
+        return i + 2, "幾つ", "イクツ", "名詞"
+    return None
+
+
+def _one_day(words, i):
+    """一日 'one day' read as the first of a month (§ above)."""
+    if words[i].feature.lForm != "ツイタチ":
+        return None
+    k = i - 1
+    if k > 0 and words[k].surface == "の":
+        k -= 1
+    if k >= 0 and words[k].surface[-1:] == "月":
+        return None
+    return i + 1, "一日", "イチニチ", "名詞"
+
+
+_WHOLE = {**dict.fromkeys(_THING_HEADS, (_things,)),
+          **dict.fromkeys(("だ", "です", "それ", "ところ", "で", "しかし", "したがっ", "従っ"), (_opener,)),
+          "よっ": (_opener, _things), "また": (_or,), "又": (_or,), "いく": (_how_many,),
+          "幾": (_how_many,), "一日": (_one_day,)}
 
 
 def _whole_words(words):
@@ -2247,10 +2301,11 @@ def _whole_words(words):
             continue
         end, lemma, reading, pos1 = found
         run = words[i:end]
+        written = "".join(map(_SURFACE, run))
         if out is None:
             out = []
         out.extend(words[last:i])
-        out.append(_joined(run, "".join(map(_SURFACE, run)), pos1, (lemma, reading)))
+        out.append(_joined(run, lemma if written[0].isdigit() else written, pos1, (lemma, reading)))     # (１つ is 一つ)
         last = end
     if out is None:
         return words

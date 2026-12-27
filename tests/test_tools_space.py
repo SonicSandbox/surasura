@@ -213,6 +213,19 @@ def test_covers_with_no_store_no_library_or_a_damaged_store_count_nothing_and_ne
     assert tools_space._covers_size("ja") == (0, 0)
 
 
+def test_youtube_lines_sound_is_measured_and_its_remove_leaves_nothing(tmp_path):
+    """LINE-SOUND: up to 5 GB must be found here and go on one press; both languages', as the 5 GB are."""
+    from app import line_sounds
+    assert "line_sounds" not in tools_space.measure({}, "ja").sizes, "nothing kept: no line"
+    for language, n in (("ja", 3000), ("zh", 2000)):
+        (tmp_path / "in.m4a").write_bytes(b"\0" * n)
+        line_sounds.keep(language, "dQw4w9WgXcQ", str(tmp_path / "in.m4a"))
+    assert tools_space.measure({}, "ja").sizes["line_sounds"] == (5000, 2)
+    assert "line_sounds" in tools_space.REMOVES and "line_sounds:remove" in tools_space.REMOVE_KEYS
+    line_sounds.remove_all()
+    assert "line_sounds" not in tools_space.measure({}, "ja").sizes
+
+
 def test_ai_voice_s_install_size_is_its_runtimes_own(monkeypatch):
     """The dim *+ 5.0 GB · Install* line says the size AI voice's own row tells before its press (`runtime.SIZE_GB`);
     with its module absent (GitHub's public checkout), no size and so no line."""

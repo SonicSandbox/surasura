@@ -326,8 +326,45 @@ def clean_vtt_cues(raw, keep_timestamps=False):
 
     Reads SRT too (bilibili.tv's format): its cue numbers are dropped like any bare number, and its
     '00:01:02,500' timestamps use a comma where WebVTT uses a dot."""
+    return [(text, sec) for text, sec, _fine in caption_lines(raw, keep_timestamps)]
+
+
+_STAMP_RE = re.compile(r'(?:(\d+):)?(\d+):(\d+)[.,](\d+)')
+_WORD_STAMP_RE = re.compile(r'<(\d+:\d+:\d+\.\d+)>')
+
+
+def _stamp_ms(stamp):
+    """'00:12:03.400' / '12:03,400' -> milliseconds. None if it isn't a timestamp."""
+    m = _STAMP_RE.search(stamp)
+    if m is None:
+        return None
+    h, mins, secs, part = m.groups()
+    return (int(h or 0) * 3600 + int(mins) * 60 + int(secs)) * 1000 + int(part[:3].ljust(3, '0'))
+
+
+def _words_ms(line, text, start):
+    """Where YouTube's automatic captions say each word of `line` (its `<00:00:01.200>` tags) -> [letters of `text`
+    before the word, ms after `start`, ...], flat; [] with none, or a tag before the line's start."""
+    marks, seen = [], 0
+    for part in re.split(r'(<\d+:\d+:\d+\.\d+>)', line):
+        tag = _WORD_STAMP_RE.fullmatch(part)
+        if tag is None:
+            seen += len(TAG.sub('', part))
+            continue
+        at = _stamp_ms(tag.group(1))
+        if at < start or (marks and at < start + marks[-1]):
+            return []
+        if seen < len(text):
+            marks += [seen, at - start]
+    return marks
+
+
+def caption_lines(raw, keep_timestamps=False):
+    """`clean_vtt_cues`' lines, each with its finer times (LINE-SOUND: the journey's ▶ on a YouTube line) ->
+    [(text, whole seconds, [start ms, end ms, words] or None)]: the cue's own start and end, and an automatic
+    caption's word times (`_words_ms`)."""
     out, last, cur_ts = [], None, None
-    cue_start = None
+    cue_start, start_ms, end_ms = None, None, None
     for line in raw.splitlines():
         s = line.strip()
         if not s or s == 'WEBVTT':
@@ -337,18 +374,22 @@ def clean_vtt_cues(raw, keep_timestamps=False):
         if '-->' in s:
             cur_ts = s.split('-->')[0].strip().replace(',', '.').split('.')[0]
             cue_start = ts_seconds(cur_ts)
+            start_ms, end_ms = (_stamp_ms(side) for side in s.split('-->', 1))
             continue
+        tagged = s
         s = TAG.sub('', s).replace('&nbsp;', ' ').strip()
         if not s or s.isdigit():
             continue
         if s == last:
             continue
         last = s
+        fine = [start_ms, end_ms, _words_ms(tagged, s, start_ms)] \
+            if start_ms is not None and end_ms is not None and end_ms > start_ms else None
         if keep_timestamps and cur_ts:
-            out.append((f'[{cur_ts}] {s}', cue_start))
+            out.append((f'[{cur_ts}] {s}', cue_start, fine))
             cur_ts = None
         else:
-            out.append((s, cue_start))
+            out.append((s, cue_start, fine))
     return out
 
 
@@ -436,10 +477,11 @@ def sidecar_path(txt_path):
     return os.path.splitext(txt_path)[0] + SIDECAR_SUFFIX
 
 
-def build_sidecar(info, cues, place=None):
+def build_sidecar(info, cues, place=None, fine=None):
     """Cue payload for a transcript. `cues` is [(text, seconds), ...] from clean_vtt_cues. `place` (Mado-Q): a
     playlist's video's {"id": the list, "index": its place in the list's learning order} — the library reads it to
-    put the list's videos in its order (`series_places`)."""
+    put the list's videos in its order (`series_places`). `fine` (LINE-SOUND): each of `cues`' finer times
+    (`caption_lines`), kept beside them as `times` for the journey's ▶ (`app.line_sounds`)."""
     payload = {
         'video_id': info.get('id', ''),
         # Without the '#…' fragment: yt-dlp tags an episode reached through a bilibili.tv season
@@ -449,6 +491,8 @@ def build_sidecar(info, cues, place=None):
         # Only timed lines are useful for jumping; an untimed one can't be linked to.
         'cues': [[text, sec] for text, sec in cues if sec is not None],
     }
+    if fine and any(fine):
+        payload['times'] = [f for (_text, sec), f in zip(cues, fine) if sec is not None]
     if place:
         payload['playlist'] = dict(place)
     # (BILIBILI-P7) a bilibili.com video's thumbnail address, its title's cover (`covers_online._bilibili`, which
@@ -458,11 +502,11 @@ def build_sidecar(info, cues, place=None):
     return payload
 
 
-def write_sidecar(txt_path, info, cues, place=None):
+def write_sidecar(txt_path, info, cues, place=None, fine=None):
     """Write the cue sidecar next to a transcript. Best-effort — a failure must never lose the
     transcript itself, which is the thing the user actually asked for."""
     try:
-        payload = build_sidecar(info, cues, place)
+        payload = build_sidecar(info, cues, place, fine)
         if not payload['cues'] and not payload['video_id']:
             return False
         with open(sidecar_path(txt_path), 'w', encoding='utf-8') as f:
@@ -569,7 +613,7 @@ _BILIBILI_COM_ARG = re.compile(r'(?:^|[/.@])(?:bilibili\.com|b23\.tv)(?::\d+)?(?
 
 
 _PATH_FLAGS = ('-o', '--output', '--download-archive', '--cookies', '--config-locations',   # (their values: paths
-               '--ffmpeg-location', '--cookies-from-browser')                               # ... or a browser)
+               '--load-info-json', '--ffmpeg-location', '--cookies-from-browser')                               # ... or a browser)
 
 
 def _reaches(args, pattern):
@@ -590,15 +634,17 @@ def _held_site(args):
     return youtube_hold.BILIBILI if _reaches(args, _BILIBILI_COM_ARG) else None
 
 
-def _run_ytdlp(args, timeout=1800, tick=None):
+def _run_ytdlp(args, timeout=1800, tick=None, below=False):
     """One yt-dlp call. A YouTube one (Yt-B, `_reaches_youtube`): one at a time on the computer and a little apart
     (`youtube_hold.turn`; the tick's stall clock starts once its turn came), never made while a hold runs (Held), and
     ended at its bot check ("not a bot" on an ERROR line: `--ignore-errors` would ask for every video left) or its
     session limit ("rate-limited by YouTube for up to an hour"), which holds every YouTube call (`youtube_hold.hold`); a request YouTube turned away (HTTP 429, too many: HOLD-WHY) holds
     only its video (`youtube_hold.back_off`), the call going on. A bilibili.com one (BILIBILI) the same, on bilibili.com's own turn and hold (HTTP
-    412 or 429)."""
+    412 or 429). `below`: the child below normal priority (a sound fetched in the background)."""
     cmd = [ytdlp_manager.get_ytdlp_path()] + args
     extra = {} if tick is None else {"tick": tick}
+    if below:
+        extra["below"] = True
     site = _held_site(args)
     if site is None:
         return ytdlp_manager.run(cmd, timeout, should_stop=_stopping_now(), **extra)
@@ -998,17 +1044,28 @@ NO_SOUND = 'no-sound'                   # Unfetched's kind: no sound track in th
 _NO_FORMAT = ('requested format is not available', 'no video formats found')
 
 
-def fetch_sound(url, here, language, video_id, should_stop=None, timeout=SOUND_S):
+# (LINE-SOUND) The sound the journey's ▶ plays: the same, else a track that names no language (YouTube tags one only where
+# a video has several: 3 of 3 Chinese videos named none, 2026-12-26) — never one tagged with another language, a dub.
+# PLAY_AGAIN: once more in another format when YouTube turned the first one's download away (HTTP 403: seen on 139,
+# never on that video's 140).
+PLAY_FORMAT = SOUND_FORMAT + "/ba[abr<=80][language~=?'^{code}(-|$)']/ba[language~=?'^{code}(-|$)']"
+PLAY_AGAIN = "ba[abr>80][language~=?'^{code}(-|$)']/ba[language~=?'^{code}(-|$)']"
+_FORBIDDEN = 'HTTP Error 403'
+
+
+def fetch_sound(url, here, language, video_id, should_stop=None, timeout=SOUND_S, form=SOUND_FORMAT, below=False,
+                info=False):
     """(Michi-YT3) The sound of one YouTube video (`video_id`) in the library's language (`language`: the app's code)
     into `here` -> its path. Raises Unfetched (HELD, OFFLINE, GONE, NO_SOUND, TOO_LONG, FAILED), or
-    ytdlp_manager.Stopped (`should_stop()` true: the child ended within a poll)."""
+    ytdlp_manager.Stopped (`should_stop()` true: the child ended within a poll). `form`: which of its sounds; `below`:
+    below normal priority; `info`: its info JSON beside it (`fetch_captions` reads it)."""
     os.makedirs(here, exist_ok=True)
-    args = (['--no-playlist', '-f', SOUND_FORMAT.format(code=re.escape(language)), '--no-write-playlist-metafiles',
+    args = (['--no-playlist', '-f', form.format(code=re.escape(language)), '--no-write-playlist-metafiles',
              '--quiet', '--no-warnings', '-o', os.path.join(here.replace('%', '%%'), '%(id)s.%(ext)s')]
-            + SLEEP_REQUESTS + [url])
+            + (['--write-info-json'] if info else []) + SLEEP_REQUESTS + [url])
     try:
         with stopping(should_stop):
-            res = _run_ytdlp(args, timeout=timeout)
+            res = _run_ytdlp(args, timeout=timeout, **({'below': True} if below else {}))
     except Held as e:
         raise Unfetched(HELD, str(e)) from None
     except subprocess.TimeoutExpired:
@@ -1028,6 +1085,51 @@ def fetch_sound(url, here, language, video_id, should_stop=None, timeout=SOUND_S
         if any(n in message for n in needles):
             raise Unfetched(kind, message)
     raise Unfetched(FAILED, message[:200])
+
+
+def fetch_play_sound(url, here, language, video_id, should_stop=None, below=False):
+    """(LINE-SOUND) The sound the journey's ▶ plays, with its info JSON beside it -> its path. As `fetch_sound`, in
+    PLAY_FORMAT; turned away for its format alone (HTTP 403), once more in another one."""
+    ask = dict(should_stop=should_stop, below=below, info=True)
+    try:
+        return fetch_sound(url, here, language, video_id, form=PLAY_FORMAT, **ask)
+    except Unfetched as u:
+        if u.kind != FAILED or _FORBIDDEN not in u.say:
+            raise
+    return fetch_sound(url, here, language, video_id, form=PLAY_AGAIN, **ask)
+
+
+CAPTIONS_S = 120                        # one caption track, its address known
+
+
+def fetch_captions(here, video_id, language, should_stop=None, below=False):
+    """(LINE-SOUND) The one caption track a transcript of this video is read from (`resolve_caption`), for its finer
+    times, by the info JSON `fetch_play_sound` left in `here` (the video's page is not read again) ->
+    `caption_lines`' lines; [] when it can't be had — the sound is what counts. One track, on a call of its own: every
+    Chinese one asked at once was turned away (HTTP 429), and the sound with it. Raises ytdlp_manager.Stopped."""
+    path = os.path.join(here, f'{video_id}.info.json')
+    try:
+        with open(path, encoding='utf-8') as f:
+            info = json.load(f)
+        code, _kind = resolve_caption(info, LANGS[LANG_BY_CODE[language]])
+        if not code:
+            return []
+        with stopping(should_stop):
+            _run_ytdlp(['--skip-download', '--write-subs', '--write-auto-subs', '--sub-langs', f'^{re.escape(code)}$',
+                        '--sub-format', 'vtt', '--quiet', '--no-warnings', '-o',
+                        os.path.join(here.replace('%', '%%'), '%(id)s.%(ext)s'), '--load-info-json', path, url_of(video_id)],
+                       timeout=CAPTIONS_S, **({'below': True} if below else {}))
+        with open(os.path.join(here, f'{video_id}.{code}.vtt'), encoding='utf-8', errors='replace') as f:
+            return caption_lines(f.read())
+    except ytdlp_manager.Stopped:
+        raise
+    except Exception as e:                  # (held meanwhile, turned away, no such track: the whole seconds serve)
+        print(f"YouTube: {video_id}'s caption times couldn't be read: {type(e).__name__}")
+        return []
+
+
+def url_of(video_id):
+    return f'https://www.youtube.com/watch?v={video_id}'
 
 
 def _download_bucket(urls, target_dir, spec, lang, keep_ts, channel_first, log, summary, should_stop=None,
@@ -1129,7 +1231,8 @@ def _download_bucket(urls, target_dir, spec, lang, keep_ts, channel_first, log, 
                 continue
             try:
                 with open(sub_path, encoding='utf-8', errors='replace') as f:
-                    cues = clean_vtt_cues(f.read(), keep_ts)
+                    timed = caption_lines(f.read(), keep_ts)
+                cues, fine = [(text, sec) for text, sec, _fine in timed], [f for _text, _sec, f in timed]
                 lines = [text for text, _sec in cues]
                 if keep_ts:
                     body = '\n'.join(lines)
@@ -1149,14 +1252,14 @@ def _download_bucket(urls, target_dir, spec, lang, keep_ts, channel_first, log, 
                 out_path = os.path.join(target_dir, out_name)
                 if hearing is not None and site == 'youtube' and kind == 'native auto' and hearing.wanted():
                     hearing.hold(info, build_text(info, body, lang, kind),
-                                 build_sidecar(info, cues, (places or {}).get(vid)), out_path)
+                                 build_sidecar(info, cues, (places or {}).get(vid), fine), out_path)
                     summary['waiting'] = summary.get('waiting', 0) + 1
                     log(f"  [waits] (hearing) {out_name}")
                     continue
                 with open(out_path, 'w', encoding='utf-8') as f:
                     f.write(build_text(info, body, lang, kind))
                 # Cue times, so the report can link a sentence to its moment in the video.
-                write_sidecar(out_path, info, cues, (places or {}).get(vid))
+                write_sidecar(out_path, info, cues, (places or {}).get(vid), fine if site == 'youtube' else None)
                 if written is not None:
                     written(out_path)
                 summary['written'] += 1

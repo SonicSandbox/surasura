@@ -115,6 +115,7 @@ def test_every_route_name_of_the_spec_is_in_the_registry_and_nothing_else():
                                         "episode/seen",       # PRESTUDY-NEW (3.0.27): a name added, none changed
                                         "episode/cards",      # PRESTUDY-SHOW: what became of its cards
                                         "find/words", "find/lines",   # J-FIND: the search beyond the page
+                                        "line/sound",         # LINE-SOUND: a YouTube line's own sound
                                         "line/video",         # VIDEO-FOUND: a line whose video isn't found
                                         "line/choose",        # ASK-MOVE-2 (3.0.29): a sentence chosen for a word's card
                                         "study/cards"}        # UKAI-SCORE (3.0.29): ▶ Study this now's 🃏
@@ -129,6 +130,27 @@ def test_a_route_whose_owner_isnt_built_answers_not_yet_through_the_door(tmp_pat
     for route in ("line/flag", "settings/set"):
         status, answer = _post(d, route, {"lang": "ja", "line_id": "a1"})
         assert status == 200 and answer["ok"] is False and answer["kind"] == journey_door.NOT_YET
+
+
+@pytest.mark.parametrize("shown", [True, False, "raises"])
+def test_hello_lists_youtubes_play_only_while_the_learner_allows_it(opened, monkeypatch, shown):
+    """LINE-SOUND: the risk tick off (or its switch): the page draws no ▶ there. An owner that can't say: none either."""
+    from modules.youtube_downloader import line_sound
+
+    def allowed():
+        if shown == "raises":
+            raise OSError("settings.json is being written")
+        return shown
+    monkeypatch.setattr(line_sound, "allowed_now", allowed)
+    _status, answer = _post(opened, "hello", {"lang": "ja"})
+    assert ("line/sound" in answer["routes"]) is (shown is True) and "clip/cut" in answer["routes"]
+
+
+def test_without_the_youtube_module_hello_lists_no_play_for_it(opened, monkeypatch):
+    monkeypatch.setitem(sys.modules, "modules.youtube_downloader", None)
+    monkeypatch.setitem(sys.modules, "modules.youtube_downloader.line_sound", None)
+    _status, answer = _post(opened, "hello", {"lang": "zh"})
+    assert answer["ok"] and "line/sound" not in answer["routes"] and "clip/cut" in answer["routes"]
 
 
 def test_a_module_that_exists_but_fails_to_import_is_a_crash_never_not_yet(monkeypatch):

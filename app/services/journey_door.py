@@ -58,12 +58,16 @@ ROUTES = {
     "card/make": ("app.connect.door_routes", "card_route"),              # Connect, an asked card (J-SWAP)
     "line/choose": ("app.connect.door_routes", "choose_route"),          # Swap, the sentence a word's card takes (ASK-MOVE-2)
     "clip/cut": ("app.connect.door_routes", "clip_route"),               # Connect's clip (`door.serve_file`)
+    "line/sound": ("modules.youtube_downloader.line_sound", "door_route"),   # ▶ on a YouTube line (LINE-SOUND)
     "line/video": ("app.services.play", "door_route"),                   # ▷, a line whose video isn't found (VIDEO-FOUND)
     "word/audio": ("app.connect.door_routes", "audio_route"),            # a card's word audio, read-only
     "find/words": ("app.services.word_find", "words_route"),             # the search: known words (J-FIND)
     "find/lines": ("app.services.word_find", "lines_route"),             # the search: the library's sentences
     "study/cards": ("modules.ukai.study", "door_route"),                 # ▶ Study this now's 🃏 (UKAI-SCORE §8.4)
 }
+
+# A route `hello` lists only while its owner says so (its setting, its yes): route -> (module, `fn() -> bool`)
+SHOWN_WHILE = {"line/sound": ("modules.youtube_downloader.line_sound", "allowed_now")}
 
 # What `state` reads back (SPEC §3.4): key in its answer -> (the owner's module, `fn(lang, since_ns, app)`)
 READERS = {
@@ -189,7 +193,18 @@ def hello(body, app):
     except Exception as e:
         app.log("journey_door.hello", e)
     return {"version": door.VERSION, "lang": app.language(), "library": library_id(lang), "render_stamp": stamp,
-            "routes": sorted(name for name, spec in ROUTES.items() if _built(spec, app))}
+            "routes": sorted(name for name, spec in ROUTES.items() if _built(spec, app) and _shown(name, app))}
+
+
+def _shown(name, app):
+    """Whether the page shows the route's control now (`SHOWN_WHILE`; any other: always)."""
+    if name not in SHOWN_WHILE:
+        return True
+    try:
+        return bool(resolve(SHOWN_WHILE[name])())
+    except Exception as e:
+        app.log("journey_door.shown", e)
+        return False
 
 
 def library_id(lang):

@@ -812,6 +812,9 @@ ROWS = (
     # while Anki Miner's speech model hears it (`modules.youtube_downloader.hearing`); acts only with the risk tick on
     # and the large model already there (never downloads one), so the switch alone is enough here
     _row("youtube_hear_auto", "tools", "toggle", ("youtube_hear_auto",), when=_YOUTUBE),
+    # LINE-SOUND (Sonic 12-26; on by default and its words PROVISIONAL): the journey's ▶ on a YouTube line, the video's
+    # own sound kept (`modules.youtube_downloader.line_sound`); acts only with the risk tick on, so the switch is enough
+    _row("youtube_line_sound", "tools", "toggle", ("youtube_line_sound",), when=_YOUTUBE),
     _row("hato", "tools", "status", group="houseki"),
     _row("ukai", "tools", "status", when=_module("ukai_on")),       # UKAI-S2: with the door's switch; under hato's name
     # UKAI-SETUP (3.0.28): Ukai ships inside Surasura — its browser buttons, its folder, the steps behind its ?

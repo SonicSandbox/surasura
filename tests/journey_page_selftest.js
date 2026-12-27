@@ -16,7 +16,7 @@
   const setItem = Storage.prototype.setItem;
   Storage.prototype.setItem = function (k, v) { STORE.push([performance.now(), k]); return setItem.call(this, k, v); };
   try { new PerformanceObserver((l) => { for (const e of l.getEntries()) LONG.push([e.startTime, e.duration]); }).observe({ type: "longtask", buffered: true }); } catch (e) {}
-  const ROUTES = ["words/mark", "words/undo", "episode/prestudied", "episode/undo", "line/flag", "settings/set", "swap/queue", "card/make", "line/choose", "clip/cut", "line/video", "word/audio", "episode/seen", "find/words", "find/lines"];
+  const ROUTES = ["words/mark", "words/undo", "episode/prestudied", "episode/undo", "line/flag", "settings/set", "swap/queue", "card/make", "line/choose", "clip/cut", "line/video", "word/audio", "episode/seen", "find/words", "find/lines", "line/sound"];
   const PREBY = {};
   let undoN = 0;
   window.__J_FAKE_DOOR = async (route, body) => {
@@ -844,11 +844,61 @@
         await goWord(E, other);                                               // the learner moves on before the cut is back
         release(); await settle(6);
         ok("a word left while its line is cut: nothing plays, nothing waits", PLAYS.length === p0 + 1 && !$$("#stage .pl.wait").length, PLAYS.length - p0);
+        await goWord(E, wi); held = new Promise((r2) => (release = r2));      // LINE-SOUND: another ▶ meanwhile (the word's own: no audio in this fake)
+        const w6 = w[6]; w[6] = w6 | 8;
+        $(`#stage [data-play="${k}"]`).click(); await settle(); J.playWord(); release(); await settle(6);
+        w[6] = w6;
+        ok("another ▶ pressed while a line is cut: the cut never plays over it", PLAYS.length === p0 + 1 && !$$("#stage .pl.wait").length, PLAYS.length - p0);
         delete window.__J_DOOR_HOOK;
         await goWord(E, wi);
         const na = CALLS.length;
         await new Promise((r2) => setTimeout(r2, 1500));                      // idle on it again: asked once, never twice
         ok("…back on that word and idle again: nothing asked ahead a second time", !CALLS.slice(na).some(([, rt, b]) => rt === "clip/cut" && b.ahead && b.line_ids.some((x) => lids.includes(x))), JSON.stringify(CALLS.slice(na).map((c) => c[2])).slice(0, 200));
+      }
+      /* ▶ on a YouTube line (LINE-SOUND): its video's own sound, whichever video it is from */
+      if (!OFFLINE && wi >= 0 && other >= 0) {
+        await goWord(E, wi);
+        const id = J.curWordId(), ln = J.wordNow(id)[9][0], src = J.srcOf(id, ln[1]), was = src.slice(), at = ln[2], til = ln[3];
+        src[1] = "youtube"; src[3] = ""; src[4] = "https://youtu.be/dQw4w9WgXcQ"; src[6] = 1; src[5] = src[5] == null ? 77 : src[5]; ln[2] = ln[3] = null;   // as a render writes one
+        const btn = () => $('#stage [data-play="0"]');
+        await goWord(E, other); await goWord(E, wi);
+        ok("a YouTube line has ▶ though the render gave it no file and no time, never ▷", !!btn() && !btn().classList.contains("none") && !btn().classList.contains("lost"));
+        const FOUND = { ok: true, found: ["file:///C:/s/ja-dQw4w9WgXcQ.m4a", 12.25, 15.5] };
+        let answers = [{ ok: true, wait: true }, FOUND], open, gate = new Promise((r) => (open = r));
+        window.__J_DOOR_HOOK = async (route) => (route === "line/sound" ? (await gate, answers.length > 1 ? answers.shift() : answers[0]) : null);
+        const n0 = CALLS.length, p0 = PLAYS.length, asks = () => CALLS.slice(n0).filter(([, rt]) => rt === "line/sound");
+        const r = await press(() => btn().click());
+        ok("▶ a YouTube line: its button turns at once", btn().classList.contains("wait") && $$("#stage .pl.wait").length === 1 && r.nodes === 1, r.nodes);
+        budget(ok, "▶ a YouTube line (waiting)", r, ["lines"], { lines: 1 });
+        btn().click(); await settle();
+        ok("…a second press asks nothing more", asks().length === 1, asks().length);
+        J.drawWord(); await settle();
+        ok("…a redraw meanwhile keeps it turning", btn().classList.contains("wait"));
+        open(); await settle(8);
+        const p = PLAYS[p0], c = asks();
+        ok("…`wait` is asked again, by its item and its words", c.length === 2 && c[1][2].item === src[5] && c[1][2].text === ln[0] && Object.keys(c[1][2]).length === 2, JSON.stringify(c.map((x) => x[2])));
+        ok("…then the kept sound plays from the line's own start, once", PLAYS.length === p0 + 1 && p[0] === FOUND.found[0] && p[1] === 12.25 && !$$("#stage .pl.wait").length, JSON.stringify(PLAYS.slice(p0)));
+        // a word left while its sound comes: nothing plays there
+        answers = [FOUND]; gate = new Promise((r2) => (open = r2));
+        btn().click(); await settle(); await goWord(E, other); open(); await settle(8);
+        ok("a word left while its sound comes: nothing plays", PLAYS.length === p0 + 1);
+        await goWord(E, wi);
+        // another ▶ pressed while its sound comes: that one plays, never this over it
+        gate = new Promise((r2) => (open = r2));
+        const w6 = J.wordNow(id)[6]; J.wordNow(id)[6] = w6 | 8;       // (the word's own ▶: its card's audio, none in this fake)
+        btn().click(); await settle(); J.playWord(); open(); await settle(8);
+        J.wordNow(id)[6] = w6;
+        ok("another ▶ pressed while its sound comes: nothing plays over it", PLAYS.length === p0 + 1, PLAYS.length - p0);
+        // refused: said in its own words, and the button rests
+        answers = [{ ok: false, error: "This video is gone from YouTube." }]; gate = Promise.resolve();
+        btn().click(); await settle(8);
+        ok("a sound that can't be had: why, in plain words; its button rests", $("#toast").textContent.includes("This video is gone from YouTube.") && !btn().classList.contains("wait") && PLAYS.length === p0 + 1, $("#toast").textContent);
+        // the learner turned it off (hello lists no such route): no ▶ there
+        J.D.routes = J.D.routes.filter((x) => x !== "line/sound"); J.drawWord(); await settle();
+        ok("not allowed (the risk tick, the switch): no ▶ on a YouTube line, and no ▷", btn().classList.contains("none") && !btn().classList.contains("lost"));
+        J.D.routes.push("line/sound");
+        delete window.__J_DOOR_HOOK;
+        src.splice(0, src.length, ...was); ln[2] = at; ln[3] = til; J.drawWord(); await settle();
       }
       pl.play = play0; pl.removeAttribute("src");
     }

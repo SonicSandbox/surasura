@@ -140,3 +140,18 @@ def test_the_stores_helper_goes_below_normal(monkeypatch, real_store_helper):
     with pytest.raises(OSError):
         library_store.spawn_maintain("ja")
     assert len(seen) == 1 and "maintain" in seen[0]
+
+
+@pytest.mark.parametrize("cost,metered", [(0x1, False), (0x0, False), (0x2, True), (0x4, True), (0x10002, True),
+                                          (0x40001, True), (0x80001, False)])
+def test_a_metered_connection_is_what_windows_says_it_is(cost, metered):
+    """LINE-SOUND: a phone's hotspot never pays for the background's downloads (NLM_CONNECTION_COST: 1 unrestricted,
+    2 fixed, 4 variable; the rest are states)."""
+    from app.connect import power
+    assert power.metered("win32", lambda: cost) is metered
+    assert power.metered("darwin", lambda: 0x2) is False
+
+
+def test_a_cost_windows_cant_say_is_not_metered():
+    from app.connect import power
+    assert power.metered("win32", lambda: 1 / 0) is False

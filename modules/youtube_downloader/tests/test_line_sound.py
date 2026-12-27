@@ -430,11 +430,16 @@ def test_a_press_stops_the_backgrounds_sound_and_one_for_that_very_video_takes_i
 
 def test_the_learners_own_download_stops_the_background(monkeypatch):
     _library("ja", [(ONE, "now")])
-    _ytdlp(monkeypatch, wait=threading.Event())
+    calls = _ytdlp(monkeypatch, wait=threading.Event())
     registry = _Registry()
     out = []
     worker = threading.Thread(target=lambda: out.append(_attempt(registry=registry)), daemon=True)
     worker.start()
+    for _ in range(500):
+        if calls:
+            break
+        time.sleep(0.01)
+    assert calls and out == [], "under way"
     registry._live = [types.SimpleNamespace(kind="youtube", automatic=False)]
     worker.join(5)
     assert out == [own.WAIT]

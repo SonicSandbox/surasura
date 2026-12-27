@@ -844,6 +844,11 @@
         await goWord(E, other);                                               // the learner moves on before the cut is back
         release(); await settle(6);
         ok("a word left while its line is cut: nothing plays, nothing waits", PLAYS.length === p0 + 1 && !$$("#stage .pl.wait").length, PLAYS.length - p0);
+        await goWord(E, wi); held = new Promise((r2) => (release = r2));      // LINE-SOUND: another ▶ meanwhile (the word's own: no audio in this fake)
+        const w6 = w[6]; w[6] = w6 | 8;
+        $(`#stage [data-play="${k}"]`).click(); await settle(); J.playWord(); release(); await settle(6);
+        w[6] = w6;
+        ok("another ▶ pressed while a line is cut: the cut never plays over it", PLAYS.length === p0 + 1 && !$$("#stage .pl.wait").length, PLAYS.length - p0);
         delete window.__J_DOOR_HOOK;
         await goWord(E, wi);
         const na = CALLS.length;

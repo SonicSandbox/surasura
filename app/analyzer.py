@@ -4192,8 +4192,10 @@ def load_yomitan_frequency_list(csv_path, script="asis", language=None):
         return word_to_rank
     
     try:
-        lines = read_text(csv_path, language).splitlines()
-        word_to_rank = _plain_frequency_list(lines, script)
+        text = read_text(csv_path, language)
+        columns = _two_columns(text) if script == "asis" else None
+        lines = text.splitlines() if columns is None else ()
+        word_to_rank = _plain_frequency_list(lines, script, columns)
         if word_to_rank is not None:
             print(f"Loaded {len(word_to_rank)} words from {os.path.basename(csv_path)}")
             return word_to_rank
@@ -4222,19 +4224,41 @@ def load_yomitan_frequency_list(csv_path, script="asis", language=None):
 _CUT_IN_LINES_RE = re.compile(r'-|[^\S\n]')     # where `_sanitize_term` would cut or strip, in words joined by "\n"
 
 
-def _plain_frequency_list(lines, script="asis"):
+def _two_columns(text):
+    """(words, ranks), the two columns as lists of strings, of a list with no quote and as many fields in every row as
+    in its header — split at once — or None: read by the csv reader."""
+    if '"' in text:
+        return None
+    text = text.replace("\r\n", "\n")
+    head, _, rows = text.partition("\n")
+    names = head.split(",")
+    if (names.count("Word") != 1 or names.count("Rank") != 1
+            or len(text.splitlines()) != text.count("\n") + (not text.endswith("\n"))):
+        return None                                 # (a line end only splitlines knows: \r, U+2028 …)
+    fields = rows.rstrip("\n").replace("\n", ",\n,").split(",")
+    wide = len(names)
+    ends = fields[wide::wide + 1]
+    if len(fields) % (wide + 1) != wide or ends.count("\n") != len(ends):
+        return None                                 # a row of more or fewer fields, or an empty line
+    return fields[names.index("Word")::wide + 1], fields[names.index("Rank")::wide + 1]
+
+
+def _plain_frequency_list(lines, script="asis", columns=None):
     """`load_yomitan_frequency_list`'s answer for a list whose every row is whole and ranked, a column at a time: a
     250,000-word list is a second of a Generate read row by row, and only the listed words are looked up in it. None
-    for any other list: read row by row."""
+    for any other list: read row by row. `columns`: its two columns when they are known (`_two_columns`)."""
     if script != "asis":
         return None
-    reader = list_reader(lines, header=False)
-    head = next(reader, None)
-    if not head or head.count("Word") != 1 or head.count("Rank") != 1:
-        return None
-    rows = [row for row in reader if row]           # (an empty line is no row, as csv.DictReader reads one)
     try:
-        words, ranks = map(list, zip(*map(itemgetter(head.index("Word"), head.index("Rank")), rows)))
+        if columns is not None:
+            words, ranks = columns
+        else:
+            reader = list_reader(lines, header=False)
+            head = next(reader, None)
+            if not head or head.count("Word") != 1 or head.count("Rank") != 1:
+                return None
+            rows = [row for row in reader if row]   # (an empty line is no row, as csv.DictReader reads one)
+            words, ranks = map(list, zip(*map(itemgetter(head.index("Word"), head.index("Rank")), rows)))
         ranks = list(map(int, ranks))
     except (IndexError, ValueError):
         return None                                 # a short row, no row at all, a rank that is no number

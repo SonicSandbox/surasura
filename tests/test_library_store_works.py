@@ -284,9 +284,8 @@ def test_pieces_follow_their_rules(language):
     loose = next(i for i in goal if not store.item(i)["parent_folder"])
     store.move([loose], "goal", after_id=m2[1])                 # a foreign drop inside p2: split there
     assert _members(store, p2) == m2[:2] and _piece(store, m2[2]) == _piece(store, m2[3]) != p2
-    store.move([loose], "goal")                                 # moved away again: the split stays split
-    tail = _piece(store, m2[2])
-    assert _members(store, tail) == m2[2:]
+    store.move([loose], "goal")                                 # moved away again: one piece again (PIECES-JOIN)
+    assert _members(store, p2) == m2
     store.move([m1[3]], "goal", after_id=store.ids("goal")[-1])  # an episode moved out: a piece of its own
     alone = _piece(store, m1[3])
     assert alone != p1 and _members(store, alone) == [m1[3]]

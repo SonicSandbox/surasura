@@ -43,6 +43,8 @@ WHY = {
     "no-link": "its video's address wasn't kept",                 # an online video's: no id, no page (try a9.1)
     "ledger-busy": "Connect's record can't be read just now",     # NEEDS-PLAY: busy or damaged (`timing_open`)
 }
+# the journey's ▷ and a YouTube line's ▶, pressed in a library that needs a repair (PROVISIONAL words)
+NEEDS_REPAIR = "Your library needs a repair: in Surasura, press Repair at the top of Current."
 # an online item's `source_type` -> its site's name
 SITES = {"youtube": "YouTube", "bilibili": "bilibili", "netflix": "Netflix", "disneyplus": "Disney+"}   # bilibili:
 # .tv's and .com's alike (BILIBILI, 3.0.27; PROVISIONAL words)
@@ -954,13 +956,34 @@ def _find(language, rel_path, media, record, listings, find, moved=None, show=No
 LINES_MOST, LINE_CHARS = 2000, 2000         # a page's ask: one episode's lines in one of its chunks
 
 
+def item_path(language, item, busy):
+    """A title's place in the library for a press on the journey's page (None: it isn't there). Raises door.RouteError
+    when the library can't be read: NEEDS_REPAIR when it is damaged (met by this very read too: the second look is
+    waited for), else `busy`."""
+    from app import door, library_store, path_utils
+    data_dir = path_utils.get_data_path(language)
+    try:
+        store = library_store.open_store_mode(language, data_dir, path_utils.get_user_files_path(language), role="reader")[0]
+        if store is not None:
+            with store:
+                return (store.item(item) or {}).get("rel_path")
+    except Exception as e:
+        print(f"Play: the title's place couldn't be read ({e!r})")
+    raise door.RouteError(*((NEEDS_REPAIR, "damaged") if _damaged(language) else (busy, "busy")))
+
+
+def _damaged(language):
+    from app import library_store, path_utils
+    return library_store.doubt_settled(library_store.library_db_path(language, path_utils.get_data_path(language)), 5.0)
+
+
 def door_route(body, app):
     """`line/video` {lang, item, lines: [text], ask} -> {found: [play, folder URI, [[start, end], …]]}: the episode's
     video looked for now, as the render looks (`static_html_generator._line_media`: this module's own lookup), and its
     lines' times, so the page's ▷ turns ▶ with no Generate; else {found: null, why}, and with `ask` (the learner's
     press) {…, asked: true}: the window asks for its folder (`Services.ask_video` → `mine_actions.show_video`) — never
     while its folder only can't be reached just now. The door's thread; writes nothing."""
-    from app import door, library_store, path_utils, settings_manager
+    from app import door, path_utils, settings_manager
     from app import static_html_generator as gen
     from app.connect.runner import VIDEO_EXTENSIONS
     from app.zh_script import effective
@@ -968,12 +991,7 @@ def door_route(body, app):
     if lang not in ("ja", "zh") or type(item) is not int or not isinstance(lines, list) or len(lines) > LINES_MOST or \
             not all(isinstance(t, str) and len(t) <= LINE_CHARS for t in lines):
         raise door.RouteError("Surasura couldn't read that.", "refused")
-    data_dir = path_utils.get_data_path(lang)
-    store = library_store.open_store(lang, data_dir, path_utils.get_user_files_path(lang), role="reader")
-    if store is None:
-        raise door.RouteError("Your library can't be read just now.", "busy")
-    with store:
-        rel = (store.item(item) or {}).get("rel_path")
+    rel = item_path(lang, item, "Your library can't be read just now.")
     if not rel:
         raise door.RouteError("This sentence's file isn't in your library.", "gone")
     media, dirs = gen._line_media(lang, [rel], cut_kinds=VIDEO_EXTENSIONS)
@@ -981,13 +999,15 @@ def door_route(body, app):
     if where:
         settings = settings_manager.load_settings()
         timer = gen.AnchorFinder(script=effective(lang, settings.get("zh_script")), language=lang)
-        path = os.path.join(data_dir, *rel.split("/"))
+        path = os.path.join(path_utils.get_data_path(lang), *rel.split("/"))
         folder, _cut, name = where.partition("/")
         return {"found": [name, dirs[int(folder)], [list(timer.times(path, text)) for text in lines]]}
     if not body.get("ask"):
         return {"found": None}
     known = _rows(lang, [rel])[0].get(rel, _UNKNOWN)
     why = to_open(lang, item, rel, known[1])[1]
+    if why == WHY["unreadable"] and _damaged(lang):         # (its title read, its video's record not)
+        raise door.RouteError(NEEDS_REPAIR, "damaged")
     if why in _UNSURE:                              # its drive or share is away: nowhere new to show
         return {"found": None, "why": f"Its video: {why}."}
     asks = getattr(app.services, "ask_video", None)

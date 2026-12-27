@@ -179,6 +179,7 @@ def test_an_area_is_its_part_only_and_anki_is_asked_only_when_its_part_is(world,
 def test_a_part_the_scrub_would_miss_is_left_out_whole(world, monkeypatch):
     # the guard reads every part again: a name the scrub let through (here: no scrub at all) leaves that part out
     monkeypatch.setattr(scrub.Identity, "scrub", lambda self, s: s)
+    monkeypatch.setattr(scrub, "_second_emails", lambda s, encoding: s)
     out = diagnose.diagnose(language="ja")
     assert out["app"] == diagnose.LEFT                                  # its log names the person
     assert _strings_in(json.dumps(out, ensure_ascii=False), world[0]) == []

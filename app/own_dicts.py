@@ -29,11 +29,13 @@ import zlib
 TEXT_MAX = 1200                 # characters a definition keeps on the page
 ROWS_MAX = 6                    # an entry's rows (its senses) read at most
 # in `Memo`'s keys: bump when a definition's text or a Kanjium entry is read another way. 2: schema 7 read (a 3.0.22
-# memo kept a reimported dictionary's every word as a clean miss under its new stamp: never served again)
-FORMAT = 2
+# memo kept a reimported dictionary's every word as a clean miss under its new stamp: never served again). 3: furigana
+# left out (OWN-RUBY)
+FORMAT = 3
 MEMO_DIR = "journey"            # `Memo`'s folder in the local data folder: own-<language>.json
 REDIRECT = "⟶"                  # Anki Miner's redirect row: a negative sequence whose content holds the arrow
 _BREAKS = frozenset(("br", "div", "li", "p", "tr", "ol", "ul", "dd", "dt"))
+_RUBY = frozenset(("rt", "rp", "rtc"))         # a word's furigana, and the brackets for a browser that can't draw it
 
 
 def home():
@@ -285,17 +287,37 @@ def stamp(links):
 
 
 class _Text(html.parser.HTMLParser):
+    """The text without its furigana (OWN-RUBY: 友人, never 友人ゆうじん). An `<rt>` ends at its own end tag, the next
+    `<rt>` / `<rp>` or its `</ruby>`; one that never ends there keeps its text: nothing after it is ever lost."""
+
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.parts = []
+        self.ruby = None                # where the open `<rt>` / `<rp>` began in `parts`
+
+    def _ruby_ends(self):
+        if self.ruby is not None:
+            del self.parts[self.ruby:]
+            self.ruby = None
+
+    def _mark(self, tag):
+        if tag in _BREAKS - {"br"} or tag == "ruby":
+            self.ruby = None            # (it never ended: its text stays)
+        if tag in _BREAKS:
+            self.parts.append("\n")
 
     def handle_starttag(self, tag, attrs):
-        if tag in _BREAKS:
-            self.parts.append("\n")
+        if tag in _RUBY:
+            self._ruby_ends()
+            self.ruby = len(self.parts)
+        else:
+            self._mark(tag)
 
     def handle_endtag(self, tag):
-        if tag in _BREAKS:
-            self.parts.append("\n")
+        if tag in _RUBY or tag == "ruby":
+            self._ruby_ends()
+        else:
+            self._mark(tag)
 
     def handle_data(self, data):
         self.parts.append(data)

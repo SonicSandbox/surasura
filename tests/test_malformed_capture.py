@@ -29,3 +29,23 @@ def test_a_damaged_database_is_told_from_a_whole_one_and_neither_is_touched(tmp_
     assert "integrity_check" in second and "['ok']" not in second, said
     assert (whole.read_bytes(), damaged.read_bytes()) == before
     assert conftest.damaged_databases(str(tmp_path / "nothing")).startswith("threads")
+
+
+def test_words_written_into_a_databases_log_are_shown_though_a_copy_reads_as_whole(tmp_path):
+    """The sightings' own damage: Tcl's words over a frame of the -wal (tests/quiet_windows.py). A copy's check says ok."""
+    path = tmp_path / "library_ja.db"
+    _store(path)
+    conn = sqlite3.connect(path, isolation_level=None)
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+        for title in ("夏祭り", "修学旅行", "卒業式"):
+            conn.execute("INSERT INTO items (title) VALUES (?)", (title,))
+        assert "each this log's" in conftest.damaged_databases(str(tmp_path))
+        with open(str(path) + "-wal", "r+b") as f:
+            f.seek(32 + 4120)                                   # the second frame
+            f.write(b'invalid command name "1220591132736check_queue"')
+        said = conftest.damaged_databases(str(tmp_path))
+    finally:
+        conn.close()
+    assert "integrity_check ['ok']" in said, said
+    assert "frame 2 isn't this log's" in said and "check_queue" in said, said

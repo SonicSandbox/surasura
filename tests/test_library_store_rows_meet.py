@@ -115,3 +115,107 @@ def test_two_parts_the_learner_split_stay_two_when_picked_and_moved_together(lan
     assert _rows(store, a + b + c + d) == [c[:3], c[3:], a, b, d]
     assert pieces_ok(store) is None
     store.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+@pytest.mark.parametrize("how", ["moved", "finished", "removed"])
+def test_the_titles_between_two_rows_of_a_book_leave_and_the_two_are_one(language, how, tmp_path):
+    """The titles between A and B dragged to the top, or finished: A and B stand side by side, one row. One Undo puts
+    the titles back between them and the rows are two again."""
+    store, a, b, c, d, others = _book(language, tmp_path)
+    book = a + b + c + d
+    store.move(b, "now", after_id=others[3], in_order=False)            # one title between A and B, both in NOW
+    assert _rows(store, book) == [a, b, c, d] and store.item(b[0])["tier"] == "now", "the setup"
+    was = _state(store)
+    now = _current(store)
+    between = now[now.index(a[-1]) + 1:now.index(b[0])]
+    assert between and not set(between) & set(book), "the setup: another title stands between them"
+    change = {"moved": lambda: store.move(between, "now", before_id=others[0]),
+              "finished": lambda: store.set_tier(between, "graduated"),
+              "removed": lambda: store.remove(between)}[how]()
+    assert _rows(store, book) == [a + b, c, d]
+    assert pieces_ok(store) is None
+    store.undo(change)
+    assert _rows(store, book) == [a, b, c, d] and [i for i, _t, _p in _state(store)] == [i for i, _t, _p in was]
+    store.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_split_stays_when_a_title_beside_it_or_its_own_middle_part_leaves(language, tmp_path):
+    """C split in three by the learner: the title under it moved away, then its middle third dragged off: the first and
+    the last third stay two rows."""
+    store, a, b, c, d, others = _book(language, tmp_path)
+    book = a + b + c + d
+    piece = store.item(c[0])["piece_id"]
+    store.split(piece, c[4])
+    store.split(piece, c[2])
+    now = _current(store)
+    beside = now[now.index(c[-1]) + 1]
+    assert beside not in book, "the setup: another title under C"
+    store.move([beside], "now", before_id=others[0])
+    assert _rows(store, book) == [a, b, c[:2], c[2:4], c[4:], d]
+    store.move(c[2:4], "now", before_id=others[0])
+    assert _rows(store, book) == [c[2:4], a, b, c[:2], c[4:], d]
+    assert pieces_ok(store) is None
+    store.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+@pytest.mark.parametrize("how", ["moved", "finished", "removed"])
+def test_a_split_the_learner_pressed_stays_when_a_title_put_between_its_two_parts_leaves(language, how, tmp_path):
+    """Split here, another title dropped in between, and it leaves again: the split is the learner's, so the two parts
+    stay two, whichever of them stands above."""
+    store, a, b, c, d, others = _book(language, tmp_path)
+    book = a + b + c + d
+    store.split(store.item(c[0])["piece_id"], c[3])
+    store.move([others[0]], "soon", after_id=c[2])
+    assert _rows(store, book) == [a, b, c[:3], c[3:], d], "the setup: a title inside the split"
+    {"moved": lambda: store.move([others[0]], "now", before_id=others[1]),
+     "finished": lambda: store.set_tier([others[0]], "graduated"),
+     "removed": lambda: store.remove([others[0]])}[how]()
+    now = _current(store)
+    assert now[now.index(c[2]) + 1] == c[3], "the setup: side by side again"
+    assert _rows(store, book) == [a, b, c[:3], c[3:], d]
+    assert pieces_ok(store) is None
+    store.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_split_joined_again_by_the_learner_is_forgotten(language, tmp_path):
+    """Split here, then the two parts joined: a title dropped at that very place later, and gone again, leaves one row.
+    An Undo of the join gives the split back, and it holds as before."""
+    store, a, b, c, d, others = _book(language, tmp_path)
+    book = a + b + c + d
+    piece = store.item(c[0])["piece_id"]
+    store.split(piece, c[3])
+    joined = store.join([piece, store.item(c[3])["piece_id"]])
+    store.undo(joined)
+    store.move([others[0]], "soon", after_id=c[2])
+    store.move([others[0]], "now", before_id=others[1])
+    assert _rows(store, book) == [a, b, c[:3], c[3:], d], "the join undone: the split holds"
+    store.join([piece, store.item(c[3])["piece_id"]])
+    store.move([others[0]], "soon", after_id=c[2])
+    assert _rows(store, book) == [a, b, c[:3], c[3:], d], "the setup: a title between them"
+    store.move([others[0]], "now", before_id=others[1])
+    assert _rows(store, book) == [a, b, c, d]
+    assert pieces_ok(store) is None
+    store.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_two_rows_an_older_version_left_side_by_side_stay_until_one_is_dropped_on_the_other(language, tmp_path):
+    """Rows that already stood side by side carry no sign of whose split they are: nothing joins them by itself (a move
+    elsewhere, a finish), one dropped on the other (the window's join) does, and one Undo makes them two again."""
+    store, a, b, c, d, others = _book(language, tmp_path)
+    book = a + b + c + d
+    store.split(store.item(c[0])["piece_id"], c[3])
+    store.bookkeeping({ls.SPLIT_AT: "[]"})                      # as an older version's split: not remembered
+    store.move([others[0]], "now", after_id=others[1])
+    store.set_tier([others[-1]], "graduated")
+    assert _rows(store, book) == [a, b, c[:3], c[3:], d]
+    change = store.join([store.item(c[0])["piece_id"], store.item(c[3])["piece_id"]])
+    assert _rows(store, book) == [a, b, c, d]
+    store.undo(change)
+    assert _rows(store, book) == [a, b, c[:3], c[3:], d]
+    assert pieces_ok(store) is None
+    store.close()

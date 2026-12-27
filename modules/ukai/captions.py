@@ -129,22 +129,24 @@ def _stamp(seconds):
 
 
 def _cleaned(c):
-    """The lines as the downloader reads a caption file (`clean_vtt_cues`): [(text, start second)]."""
+    """The lines as the downloader reads a caption file (`caption_lines`): [(text, start second, its finer times)]."""
     from modules.youtube_downloader import downloader as core
     vtt = "WEBVTT\n\n" + "".join(f"{_stamp(start)} --> {_stamp(end)}\n{text}\n\n" for start, end, text in c["cues"])
-    return core.clean_vtt_cues(vtt, False)
+    return core.caption_lines(vtt, False)
 
 
 def transcript(c, language):
     """-> (info, text, sidecar payload): the downloader's own `build_text` / `build_sidecar` over the lines read as it
-    reads a caption file (`clean_vtt_cues`: tags out, a line repeated at once kept once, its start in whole seconds),
-    its body one flowing paragraph (`' '.join`, its run for Ukai's links: no timestamps)."""
+    reads a caption file (`caption_lines`: tags out, a line repeated at once kept once, its start in whole seconds, its
+    finer times beside them for the journey's ▶), its body one flowing paragraph (`' '.join`, its run for Ukai's
+    links: no timestamps)."""
     from modules.youtube_downloader import downloader as core
-    cues = _cleaned(c)
+    lines = _cleaned(c)
+    cues, fine = [(text, sec) for text, sec, _f in lines], [f for _t, _s, f in lines]
     info = info_of(c)
     lang = core.LANG_BY_CODE.get(language, core.DEFAULT_LANG)
     body = " ".join(text for text, _sec in cues)
-    return info, core.build_text(info, body, lang, KINDS[c["asr"]]), core.build_sidecar(info, cues)
+    return info, core.build_text(info, body, lang, KINDS[c["asr"]]), core.build_sidecar(info, cues, None, fine)
 
 
 def write(path, text, payload):

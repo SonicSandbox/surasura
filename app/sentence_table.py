@@ -333,6 +333,28 @@ class Packer:
         if phrases:
             self._phr.extend(phrases)
 
+    def add_many(self, words, sources, numbers, chars, hashes, over, besides, starts, groups, group_sizes, cowords,
+                 phrase_counts, phrases):
+        """`add` for many lines at once, given as arrays (`walk_core`): `words` and `cowords` the ids `_id` gives their
+        keys; a line's co-words its group's (`groups`: a number from 0 up), the groups' `group_sizes` long, one after
+        another in `cowords`; its set phrases the next `phrase_counts` of `phrases`."""
+        np = _np()
+        lines = np.empty(len(words), _LINE_COLUMNS)
+        group_sizes = np.asarray(group_sizes, np.int64)
+        for name, values in (("word", words), ("src", sources), ("number", numbers), ("chars", chars),
+                             ("ncow", group_sizes[groups]), ("nphr", phrase_counts), ("hash", hashes),
+                             ("marks", np.where(over, OVER, 0)), ("besides", np.minimum(besides, 255)),
+                             ("starts", np.minimum(starts, STARTS_PAST))):
+            lines[name] = values
+        first = len(self._gat)
+        at = len(self._cow) + np.cumsum(group_sizes) - group_sizes
+        self._gat.frombytes(at.astype(np.int32).tobytes())
+        self._cow.frombytes(np.asarray(cowords, np.int32).tobytes())
+        self._grp.frombytes((np.asarray(groups) + first).astype(np.int32).tobytes())
+        self._phr.frombytes(np.asarray(phrases, np.int32).tobytes())
+        self._lines += lines.tobytes()
+        self._held = (object(), -1, 0)
+
     def fill(self, first, numbers):
         """The two numbers of the lines from `first` on (`numbers`: two bytes a line, as `numbers_of` makes them),
         packed 0 by the walk while another core worked them out (`Cores`)."""

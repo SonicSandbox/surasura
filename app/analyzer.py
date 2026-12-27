@@ -49,6 +49,7 @@ from app import child_io
 from app.unicode_ranges import HAN, KANA, KANA_LETTERS
 from app import plan_rules  # the rules a Generate and the fast re-plan share (Orth / Forms, the progressive pass)
 from app import sentence_cover   # Coverage % by sentences (COVERAGE-SENT): pure, numpy handed in
+from app import walk_core    # the walk, a batch of files at a time: numpy taken from the walk it is given
 
 # Default Weights (Overwritten by settings.json if present)
 WEIGHT_HIGH = 10
@@ -8759,6 +8760,7 @@ def main():
     # Release 2 (2) keeps the table alone (SPEC § 3.6): no shortlist and no first sentence a file are kept — the list's
     # sentences are the one reader's over it (`ListSentences`, after the list below).
     _table = _cores = None
+    _by_batches = False
     _shortlists = plan_rules.SENTENCE_TABLE < 2
     if plan_rules.SENTENCE_TABLE >= 1 and _plan_on:
         from app import sentence_table
@@ -8774,7 +8776,13 @@ def main():
         _counted = [0, 0]           # lines read from those counts · lines counted here
         # The lines' two numbers on other cores (E-CORES: sentence_table.Cores; one process on one core, a small
         # library or no store): the walk offers the same lines in the same order, the numbers written in at the end.
-        _cores = sentence_table.Cores.start(len(found_files), _store, language, _people, settings=_settings)
+        # A batch of files at a time (walk_core), where everything it reads was fixed before the walk: the token store,
+        # the cut-off, every file's set phrases and whole-number weights. The loops below run where it wasn't.
+        _by_batches = (walk_core.ON and not _shortlists and _store is not None and _reachable is not None
+                       and (_phrase_set is None or _phrase_uses is not None)
+                       and all(type(weight) is int for _f, _l, weight, _t in found_files))
+        _cores = None if _by_batches else sentence_table.Cores.start(len(found_files), _store, language, _people,
+                                                                     settings=_settings)
         if _cores is not None:
             _file_words = None      # the workers read the kept counts themselves
 
@@ -8847,13 +8855,105 @@ def main():
         from app import jlpt as _jlpt
         _grammar = _jlpt.ClearLines()
 
-    # --- AGGREGATION PASS ---
-    for seq_idx, (file_path, label, weight, source_type) in enumerate(found_files, 1):
+    def _starting_file(seq_idx, file_path):
         _progress("Reading your files", seq_idx - 1, len(found_files))
         try:
             print(f"Processing {os.path.basename(file_path)}...")
         except UnicodeEncodeError:
             print(f"Processing file {seq_idx}...")
+
+    def _file_said(seq_idx, file_path, total, known, ks, sentences, counted_at, unclear_at, unlisted):
+        """A file walked: its line in the report's file table, and its part of the grammar's and Coverage %'s."""
+        coverage = (known / total * 100) if total > 0 else 0
+        file_ks.append(ks)
+        file_row = _row_path(file_path, data_dir)
+        if _grammar is not None:
+            _grammar.file(file_path, file_row, seq_idx, sentences, counted_at, unclear_at)
+        file_stats.append({
+            "File": os.path.basename(file_path),
+            "Path": file_row,
+            "Total Words": total,
+            "Known Count": known,
+            "Coverage (%)": round(coverage, 2),
+            "Known Sentences (%)": known_sentences_pct(file_ks[-1])
+        })
+        if unlisted:
+            # The one-kanji words here the list can't offer (§ One-character words) — a name read as a common noun
+            # (スバル), a rare word (簪) — for the report to name, most used first: [spelling, lemma, uses where it stands
+            # on its own], by lemma.
+            by_lemma = {}
+            for (lemma, _reading), spelled in unlisted.items():
+                found = by_lemma.get(lemma)
+                if found is None:
+                    found = by_lemma[lemma] = Counter()
+                found.update(spelled)
+            file_stats[-1]["Not On List"] = sorted(
+                ([max(spelled.items(), key=lambda item: (item[1], item[0]))[0], lemma, sum(spelled.values())]
+                 for lemma, spelled in by_lemma.items()), key=lambda row: (-row[2], row[1]))[:UNLISTED_SHOWN]
+
+    # --- The walk, a batch of files at a time (GENERATE-5X; app/walk_core.py) ---------------------------------------- #
+    # The same numbers as the loop below makes, from arrays over a batch of files: the walk's rules are this loop's.
+    _core = None
+    if _by_batches:
+        def _word_bits(key):
+            known = _word_state.get(key)
+            if known is None:
+                known = _word_state[key] = (word_flags(key, language, known_words_initial, known_lemmas_initial,
+                                                       ignore_list, skip_singles), key)
+            return known[0]
+        _core = walk_core.Core(
+            _walk, _store, _table, sentences_of=_sentences_of, songs=_songs, state_of=_word_bits, people=_people,
+            rare=_rare, units=_view.units, credits=_view.credits, known=_known,
+            skipped=lambda key: _known(key) or _never(key), reachable=_reachable, max_chars=max_chars,
+            phrase_set=_phrase_set, found=_phrases_found, facts=_phrase_facts, phrase_known=_phrase_known,
+            known_whole=lambda phrase, spelled: _phrases.known_whole(phrase, spelled, known_words_initial,
+                                                                     known_lemmas_initial, ignore_list),
+            phrase_can=lambda index: (_phrase_uses[index] >= floor_count if _phrase_on is None
+                                      else index in _phrase_on),
+            spellings=_phrases.spellings if _phrase_set is not None else None, bound_uses=bound_uses,
+            line_words=lambda kept, no, tokens, text: sentence_table.line_words(kept, no, tokens, text, language,
+                                                                                _people),
+            counted=_counted, cover=_cover_sets)
+        for _batch in _core.batches([(n, f[0]) for n, f in enumerate(found_files, 1)], _starting_file):
+            _srcs = _walk.np.array([_source_idx(path, found_files[n - 1][3]) for n, path in _batch.files])
+            for (seq_idx, file_path), said in zip(_batch.files, _core.walk_batch(_batch, _srcs)):
+                file_id_cache[file_path] = said.first
+                for held, cache in ((said.credits, file_credit_cache), (said.phrases, file_phrase_cache),
+                                    (said.bound, file_bound_cache), (said.pieces, file_piece_cache)):
+                    if held:
+                        cache[file_path] = held
+                _file_said(seq_idx, file_path, said.total, said.known,
+                           (said.lines, said.lines - said.unclear, said.one), said.sentences, said.counted_at,
+                           said.unclear_at, said.unlisted)
+        _file_series = [_series_name(f[0], data_dir) for f in found_files]
+        library_series.update(_file_series)
+        spoken_file_count = sum(f[3] in _SPOKEN for f in found_files)
+        # Every word's and phrase's totals, from the uses the walk kept
+        _of_file = {"names": [""] + [os.path.basename(f[0]) for f in found_files], "series": [""] + _file_series,
+                    "spoken": [False] + [f[3] in _SPOKEN for f in found_files],
+                    "tiers": [3] + [("HighPriority", "LowPriority", "GoalContent").index(f[1]) for f in found_files],
+                    "weights": [0] + [f[2] for f in found_files]}
+
+        def _type_said(t):
+            return _walk.token(t)[2:][::-1]
+        _core.uses.close(len(_walk.keys))
+        for k, entry in _core.uses.entries(word_stats.default_factory, _type_said, **_of_file):
+            word_stats[_walk.keys[k]] = entry
+        _core.phrase_uses.close(len(_phrase_set.entries) if _phrase_set is not None else 0)
+        for index, entry in _core.phrase_uses.entries(word_stats.default_factory, lambda n: _core.spelling[n][1:],
+                                                      **_of_file):
+            phrase_stats[index] = entry
+        if _plan_on:
+            for n, (kids, uses) in enumerate(_core.uses.per_file(_core.can_be_rows(), len(found_files))):
+                if n:
+                    plan_files.append((dict(zip(map(_walk.keys.__getitem__, kids), uses)),
+                                       walk_core.Unusual(_core.uses, n, _walk._kids.get, _type_said),
+                                       walk_core.Unusual(_core.phrase_uses, n, lambda index: index,
+                                                         lambda s: _core.spelling[s][1:]), {}, {}))
+
+    # --- AGGREGATION PASS ---
+    for seq_idx, (file_path, label, weight, source_type) in enumerate(() if _by_batches else found_files, 1):
+        _starting_file(seq_idx, file_path)
         src_idx = _source_idx(file_path, source_type)
 
         # Its sentences on ids (`_walked`, above): the totals, the known count and the multiset of every (lemma,
@@ -9252,34 +9352,11 @@ def main():
             file_bound_cache[file_path] = file_bound
         if file_pieces:
             file_piece_cache[file_path] = file_pieces
-        coverage = (file_known_words / file_total_words * 100) if file_total_words > 0 else 0
-        file_ks.append((file_lines, file_lines - file_unclear, file_one))
-        file_row = _row_path(file_path, data_dir)
-        if _grammar is not None:
-            _grammar.file(file_path, file_row, seq_idx, len(walked), file_counted_at, file_unclear_at)
         if _cover_sets is not None:
             _cover_sets.end_file()
-        file_stats.append({
-            "File": os.path.basename(file_path),
-            "Path": file_row,
-            "Total Words": file_total_words,
-            "Known Count": file_known_words,
-            "Coverage (%)": round(coverage, 2),
-            "Known Sentences (%)": known_sentences_pct(file_ks[-1])
-        })
-        if file_unlisted:
-            # The one-kanji words here the list can't offer (§ One-character words) — a name read as a common noun
-            # (スバル), a rare word (簪) — for the report to name, most used first: [spelling, lemma, uses where it stands
-            # on its own], by lemma.
-            by_lemma = {}
-            for (lemma, _reading), spelled in file_unlisted.items():
-                found = by_lemma.get(lemma)
-                if found is None:
-                    found = by_lemma[lemma] = Counter()
-                found.update(spelled)
-            file_stats[-1]["Not On List"] = sorted(
-                ([max(spelled.items(), key=lambda item: (item[1], item[0]))[0], lemma, sum(spelled.values())]
-                 for lemma, spelled in by_lemma.items()), key=lambda row: (-row[2], row[1]))[:UNLISTED_SHOWN]
+        _file_said(seq_idx, file_path, file_total_words, file_known_words,
+                   (file_lines, file_lines - file_unclear, file_one), len(walked), file_counted_at, file_unclear_at,
+                   file_unlisted)
 
     # (The token store stays open until the end of the run so we can record the run-signature.)
     _progress("Reading your files", len(found_files), len(found_files))
@@ -9401,11 +9478,20 @@ def main():
                 _phrases_found.update(_store.phrase_matches([path for _rank, path, _type in _finished]))
             except Exception:
                 pass                        # searched for below, sentence by sentence
-        for rank, file_path, source_type in _finished:
+        def _place_finished(rank, file_path, source_type):
             src_idx = _source_idx(file_path, source_type)
             while len(src_place) < len(source_list):
                 src_place.append((plan_rules.NOT_FINISHED, 0))
             src_place[src_idx] = (rank, 0)
+            return src_idx
+        if _by_batches:
+            for _batch in _core.batches(
+                    [(n, f[1]) for n, f in enumerate(_finished)], lambda n, _path: _place_finished(*_finished[n]),
+                    lambda e: print(f"Warning: a finished file couldn't be read for example sentences ({e}).")):
+                _core.walk_batch(_batch, _walk.np.array([_source_idx(path, None) for _n, path in _batch.files]),
+                                 (_listed_kids, _phrase_row_of.__contains__))
+        for rank, file_path, source_type in () if _by_batches else _finished:
+            src_idx = _place_finished(rank, file_path, source_type)
             try:
                 walked = _walked(file_path)
                 if _table is not None and _cores is not None:

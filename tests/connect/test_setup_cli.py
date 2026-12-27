@@ -80,10 +80,14 @@ def test_use_anki_profile_moves_connect_to_the_open_profile(set_up, monkeypatch)
     code, result = h.call("setup")
     assert code == 0 and result["anki_profile"] == "日本語"
     opened["profile"] = "DevTest"
+    from app.connect import kick
+    woken = []
+    monkeypatch.setattr(kick, "kick", lambda *_a, **_k: woken.append(setup.anki_profile()))
     code, result = h.call("setup")
     assert code == 0 and result["anki_profile"] == "日本語" and result["checks"][1]["state"] == "waiting"
     code, result = h.call("setup", "--use-anki-profile")
     assert code == 0 and result["anki_profile"] == "DevTest" and setup.anki_profile() == "DevTest"
+    assert woken == ["DevTest"], "the waiting episodes go on now, not at Connect's next look"
 
 
 def test_setup_is_listed_in_the_command_lines_help():

@@ -2217,10 +2217,9 @@ NEEDS_OPENING_ANKI = "Opening Anki · the line goes once it's open"
 NEEDS_ANKI_RUNNING = "Anki is already starting or open"
 # ANKI-PROFILE (PROVISIONAL words): what the press says — Settings › Ahead's too
 PROFILE_USED = "Cards go to “{name}” from now on"
-PROFILE_NO_DECKS = "“{name}” has no deck {decks}: choose where your known words come from again"
+PROFILE_NO_DECKS = "it has no deck {decks}"         # beside *Anki known words*, where another one is chosen
 PROFILE_DECKS_MORE = "{first} or {n} more"
 PROFILE_NOT_USED = "Couldn't change the Anki profile: nothing changed"
-PROFILE_MINER = "One thing left before cards are made: {say}"
 NEEDS_ANKI_NOT_STARTED = "Anki couldn't be started from here: open it yourself"
 NEEDS_UPDATE_MINER_ASK = "Update Anki Miner to {version}?"
 # Michi-NS (PROVISIONAL words; SPEC §9): *Make them from the audio* and *Find them with hato*

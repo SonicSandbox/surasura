@@ -254,10 +254,10 @@ def profile_said(got):
     name, decks, more = got["profile"], got.get("missing_decks") or [], []
     if decks:
         first = f"“{decks[0]}”"
-        more.append(strings.PROFILE_NO_DECKS.format(name=name, decks=first if len(decks) == 1 else
+        more.append(strings.PROFILE_NO_DECKS.format(decks=first if len(decks) == 1 else
                                                     strings.PROFILE_DECKS_MORE.format(first=first, n=len(decks) - 1)))
     if got.get("miner"):
-        more.append(strings.PROFILE_MINER.format(say=got["miner"].get("say") or "").rstrip("."))
+        more.append((got["miner"].get("say") or "").rstrip("."))
     return strings.PROFILE_USED.format(name=name), more
 
 

@@ -67,8 +67,8 @@ def test_what_the_new_profile_lacks_is_said_plainly():
     said, more = needs.profile_said(_used(missing_decks=["日本語::Mining", "中文::挖掘", "Kaishi 1.5k"],
                                           miner={"say": "Anki Miner still needs its note type (Lapis)."}))
     assert said == "Cards go to “日本語 2” from now on"
-    assert more == ["“日本語 2” has no deck “日本語::Mining” or 2 more: choose where your known words come from again",
-                    "One thing left before cards are made: Anki Miner still needs its note type (Lapis)"]
+    assert more == ["it has no deck “日本語::Mining” or 2 more",
+                    "Anki Miner still needs its note type (Lapis)"]
     assert needs.profile_said(None) == (strings.PROFILE_NOT_USED, [])
 
 

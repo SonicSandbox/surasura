@@ -1774,6 +1774,43 @@ class Store:
             return []
         return _read_texts(row[0]) if row[0] else None
 
+    def types_weighed(self, weights):
+        """The vocabulary's weights by type id, an array: a token's whose lemma `weights` ({lemma: weight}) names, else
+        0 — what `line_weights` reads a file's lines by."""
+        out, lemmas = _np().zeros((self.conn.execute("SELECT MAX(id) FROM types").fetchone()[0] or 0) + 1), list(weights)
+        for at in range(0, len(lemmas), 500):
+            batch = lemmas[at:at + 500]
+            for number, lemma in self.conn.execute(
+                    f"SELECT id, lemma FROM types WHERE lemma IN ({','.join('?' * len(batch))})", batch):
+                out[number] = weights[lemma]
+        return out
+
+    def line_weights(self, path, weights, by_type):
+        """{sentence number: the highest of `weights` among its tokens' lemmas} of `path`'s sentences holding one, as
+        `file_tokens` gives them (the name tables applied), read from the type ids alone: no text and no token made.
+        `by_type`: `types_weighed(weights)`. None when the file isn't indexed or its row can't be read."""
+        np, own = _np(), []
+
+        def intern(token):              # (a join's token may be in no vocabulary: weighed by its lemma)
+            own.append(weights.get(token[0], 0))
+            return _RUN + len(own) - 1
+        held = self.file_ids(path, intern, words=False)
+        if held is None:
+            return None
+        ids = np.frombuffer(held[1], np.int32) if len(held[1]) else np.zeros(0, np.int32)
+        weight = by_type.take(ids, mode="clip")
+        past = np.flatnonzero(ids >= len(by_type))
+        if len(past):
+            weight[past] = [own[i - _RUN] if i >= _RUN else 0 for i in ids[past].tolist()]
+        at = np.flatnonzero(weight)
+        out = {}
+        if len(at):
+            lines = np.searchsorted(np.frombuffer(held[0], np.int32), at, side="right") - 1
+            for line, w in zip(lines.tolist(), weight[at].tolist()):
+                if w > out.get(line, 0):
+                    out[line] = w
+        return out
+
     def some_texts(self, asked):
         """{path: sentence numbers} -> {path: {number: text}} — `file_texts`' texts of those sentences alone (sliced
         out of `texts` by their offsets: only those decoded), one query a batch of files: {} for a file the store

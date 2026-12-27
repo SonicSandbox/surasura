@@ -813,7 +813,8 @@ def _choose(tab, language, keys, n, moment, length, never, order, only, heard_fi
 
     tokens = [lent]             # (the caller's store, left open; else one of its own, opened at the first text, closed)
     # (a file's text, its check and its stamp: the same for every ask of one pick)
-    read, there, stamps, part = (shared.setdefault(name, {}) for name in ("read", "there", "stamps", "part"))
+    read, there, stamps, part, weighed = (shared.setdefault(name, {}) for name in ("read", "there", "stamps", "part",
+                                                                                   "weighed"))
 
     def store():
         if tokens[0] is None:
@@ -919,7 +920,23 @@ def _choose(tab, language, keys, n, moment, length, never, order, only, heard_fi
 
     def young_in(src, number):
         """The youngest word the line holds that is no row of the list, read from the token store: a word known before
-        the Generate is no co-word of the table (a row's young weight is the cost's, by its place)."""
+        the Generate is no co-word of the table (a row's young weight is the cost's, by its place). Read from the
+        file's type ids (`Store.line_weights`: no text, no token made); where they can't be, from its tokens (`held`)."""
+        at = files[src][1]
+        lines = weighed.get(at, _LATER)
+        if lines is _LATER:
+            lines, cache = None, store()
+            if at not in read and getattr(cache, "line_weights", None) is not None:
+                try:
+                    if None not in weighed:         # (no file's path: the words that are no row, and their type ids)
+                        words = {lemma: weight for lemma, weight in young_of.items() if lemma not in by_lemma}
+                        weighed[None] = words, cache.types_weighed(words)
+                    lines = cache.line_weights(at, *weighed[None])
+                except Exception:
+                    lines = None
+            weighed[at] = lines
+        if lines is not None:
+            return lines.get(number, 0.0)
         weights = held(src)[1]
         return weights[number] if weights is not None and 0 <= number < len(weights) else 0.0
 
@@ -1026,10 +1043,9 @@ def _choose(tab, language, keys, n, moment, length, never, order, only, heard_fi
                     ordered = [first] + [line for line in ordered if line is not first]
             return ordered[:n], later
 
-        lazy = not young_of
         waiting = {}
         for key, k in asked.items():
-            out[key], later = walk(k, lazy)
+            out[key], later = walk(k, True)
             if later:
                 waiting[key] = (k, later)
         if waiting:

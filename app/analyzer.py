@@ -4191,7 +4191,13 @@ def load_yomitan_frequency_list(csv_path, script="asis", language=None):
         return word_to_rank
     
     try:
-        reader = list_reader(read_text(csv_path, language).splitlines())
+        lines = read_text(csv_path, language).splitlines()
+        word_to_rank = _plain_frequency_list(lines, script)
+        if word_to_rank is not None:
+            print(f"Loaded {len(word_to_rank)} words from {os.path.basename(csv_path)}")
+            return word_to_rank
+        word_to_rank = {}
+        reader = list_reader(lines)
         for row in reader:
             try:
                 # Sanitize to match analysis lemmas ONLY when JA term sanitization is active.
@@ -4211,6 +4217,42 @@ def load_yomitan_frequency_list(csv_path, script="asis", language=None):
     
     print(f"Loaded {len(word_to_rank)} words from {os.path.basename(csv_path)}")
     return word_to_rank
+
+_CUT_IN_LINES_RE = re.compile(r'-|[^\S\n]')     # where `_sanitize_term` would cut or strip, in words joined by "\n"
+
+
+def _plain_frequency_list(lines, script="asis"):
+    """`load_yomitan_frequency_list`'s answer for a list whose every row is whole and ranked, a column at a time: a
+    250,000-word list is a second of a Generate read row by row, and only the listed words are looked up in it. None
+    for any other list: read row by row."""
+    if script != "asis":
+        return None
+    reader = list_reader(lines, header=False)
+    head = next(reader, None)
+    if not head or head.count("Word") != 1 or head.count("Rank") != 1:
+        return None
+    rows = [row for row in reader if row]           # (an empty line is no row, as csv.DictReader reads one)
+    try:
+        words, ranks = map(list, zip(*map(itemgetter(head.index("Word"), head.index("Rank")), rows)))
+        ranks = list(map(int, ranks))
+    except (IndexError, ValueError):
+        return None                                 # a short row, no row at all, a rank that is no number
+    joined = "\n".join(words)
+    if joined.count("\n") != len(words) - 1:
+        return None
+    if SANITIZE_JA:
+        if _CUT_IN_LINES_RE.search(joined):
+            words = [_sanitize_term(w) if _CUT_IN_LINES_RE.search(w) else w for w in words]
+    else:
+        words = [w.strip() for w in words]
+    out = dict(zip(words, ranks))
+    if len(out) != len(words):                      # a word met again keeps its commoner rank (S4.0)
+        out = {}
+        for word, rank in zip(words, ranks):
+            if out.get(word, rank) >= rank:
+                out[word] = rank
+    return out
+
 
 def get_tier_from_rank(rank):
     """

@@ -58,6 +58,7 @@ ROUTES = {
     "card/make": ("app.connect.door_routes", "card_route"),              # Connect, an asked card (J-SWAP)
     "line/choose": ("app.connect.door_routes", "choose_route"),          # Swap, the sentence a word's card takes (ASK-MOVE-2)
     "clip/cut": ("app.connect.door_routes", "clip_route"),               # Connect's clip (`door.serve_file`)
+    "line/video": ("app.services.play", "door_route"),                   # ▷, a line whose video isn't found (VIDEO-FOUND)
     "word/audio": ("app.connect.door_routes", "audio_route"),            # a card's word audio, read-only
     "find/words": ("app.services.word_find", "words_route"),             # the search: known words (J-FIND)
     "find/lines": ("app.services.word_find", "lines_route"),             # the search: the library's sentences

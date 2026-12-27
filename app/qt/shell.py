@@ -174,6 +174,7 @@ class Services:
         self.closing = threading.Event()  # set at quit: a Generate still waiting for `results` starts nothing
         self.quit_hook = None             # the window's: the update hands over (called on a worker)
         self.say = None                   # the window's: a line for its bottom bar (any thread; Q4-16's session look)
+        self.ask_video = None             # the window's: where a line's video is, asked of the learner (VIDEO-FOUND)
         self.anki_look = None             # Q4-4 / Q4-16: the window's session look (default `anki_session.at_window`;
         #                                   a test's stand-in)
         self.anki_session_thread = None   # the look's thread at the window's start (`_look_at_anki`), once started
@@ -2095,6 +2096,9 @@ class ShellWindow(QMainWindow):
         self._session_lines = bridge.Relay(self)          # Q4-16: the session's look's lines (*Opening Anki…*), the bar
         self._session_lines.said.connect(self._session_said)
         services.say = self._session_lines.call
+        self._video_relay = bridge.Relay(self)            # VIDEO-FOUND: the journey's ▷ (`play.door_route`) asks here
+        self._video_relay.said.connect(lambda asked: self.mine is not None and self.mine.show_video(asked))
+        services.ask_video = self._video_relay.call
         if services.has_duties():
             self._attach_duties()
 
@@ -3339,6 +3343,8 @@ class ShellWindow(QMainWindow):
                 refresh("connect")
         if {"connect_enabled", "logic.automation", "connect_anki_miner_path"} & set(keys or ()):
             self._path_repaint()                        # the cards step's press follows its switches (Mado-EZP)
+        if "connect_video_folders" in keys and self.looks is not None:      # VIDEO-FOUND: ▶ reads them, Connect on or off
+            self.looks.look_for_videos()
         if {"youtube_risk_acknowledged", "bilibili_risk_acknowledged", "bilibili_cookies"} & set(keys or ()):
             from app.qt import settings_store           # ticked, wherever it was (`online._asks`): a card pressed on the
             #                                             journey that waited for it is made now
@@ -4927,8 +4933,15 @@ class ShellWindow(QMainWindow):
             looks.on_result = self._looks_said
             looks.on_ended = lambda told, why: self._ended_relay.call((told, why))
             looks.on_progress = lambda path, found, shows: self._progress_relay.call((path, found, shows))
+            looks.on_videos = self._videos_moved
         self._follow_folders(looks)
         return looks
+
+    def _videos_moved(self):
+        """(The looks' index worker.) VIDEO-FOUND: a video turned up or left: the ▶ of the episodes on screen follow."""
+        moved = getattr(getattr(self.services.library, "play", None), "index_moved", None)
+        if moved is not None:
+            moved()
 
     def _follow_folders(self, looks):
         """SRC W1b / K7 / A4B-8: each arrival from a source folder names its folder (where its original sits, the

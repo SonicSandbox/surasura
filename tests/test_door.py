@@ -8,6 +8,8 @@ import http.client
 import json
 import os
 import re
+import socket
+import threading
 import time
 
 from pathlib import Path
@@ -227,9 +229,99 @@ def test_any_host_but_its_own_address_is_refused(opened, host):
     assert status == 403 and opened.calls == []
 
 
-def test_a_body_over_64_kb_is_refused_unread(opened):
-    status, _h, _data = _request(opened, "POST", "/v1/echo", raw=b"x" * (door.MAX_BODY + 1))
-    assert status == 413 and opened.calls == []
+def _hung_up(d):
+    """Set once the door has closed a call's connection: a test forces the order with it, never with a sleep."""
+    closed, real = threading.Event(), d._server.shutdown_request
+    closed.turn = threading.Event()                 # (the body's turn to be sent: `_asks_for_the_body` sets it too)
+
+    def shutdown_request(request):
+        real(request)
+        closed.set()
+        closed.turn.set()
+
+    d._server.shutdown_request = shutdown_request
+    return closed
+
+
+def _asks_for_the_body(d, asked):
+    """Set `asked` once the door begins to read a call's body (its head is read by line)."""
+    class Body:
+        def __init__(self, rfile):
+            self._rfile = rfile
+
+        def __getattr__(self, name):
+            if name in ("read", "read1"):
+                asked.set()
+            return getattr(self._rfile, name)
+
+    class Handler(d._server.RequestHandlerClass):
+        def setup(self):
+            super().setup()
+            self.rfile = Body(self.rfile)
+
+    d._server.RequestHandlerClass = Handler
+
+
+def _head_only(d, length, origin="null"):
+    """A POST whose head is sent and whose body isn't yet -> its socket."""
+    s = socket.create_connection(("127.0.0.1", d.port), timeout=10)
+    s.sendall((f"POST /v1/echo HTTP/1.1\r\nHost: 127.0.0.1:{d.port}\r\nOrigin: {origin}\r\n"
+               f"Content-Type: text/plain\r\nContent-Length: {length}\r\n\r\n").encode())
+    return s
+
+
+def _answer(s):
+    """The whole answer, to the connection's end (a reset raises)."""
+    data = b""
+    while True:
+        chunk = s.recv(4096)
+        if not chunk:
+            return data
+        data += chunk
+
+
+@pytest.mark.parametrize("size", [0, door.MAX_BODY])
+def test_a_refused_calls_answer_arrives_though_its_body_comes_after_it(opened, size):
+    """A body that reaches a connection already closed resets it, and Windows then drops an answer not read yet
+    (WinError 10053, once on GitHub). The order forced: the refusal is out before any of the body (it waits for
+    nothing); the body comes once the door reads it, or has hung up without; the answer is read last."""
+    closed = _hung_up(opened)
+    _asks_for_the_body(opened, closed.turn)
+    body = json.dumps({"token": opened.token, "word": "家庭教師"}, ensure_ascii=False).encode("utf-8").ljust(size)
+    with _head_only(opened, len(body), origin="https://example.com") as s:
+        assert s.recv(1, socket.MSG_PEEK) == b"H"
+        assert closed.turn.wait(10)
+        s.sendall(body)
+        assert closed.wait(10)
+        assert _answer(s).startswith(b"HTTP/1.0 403")
+    assert opened.calls == [] and opened.errors == []
+
+
+def test_a_refused_call_that_never_ends_its_body_is_let_go_in_time(opened, monkeypatch):
+    # a byte now and then would hold a thread for as long as it liked if only each read had a limit
+    monkeypatch.setattr(door, "READ_OFF_S", 0.3)
+    closed = _hung_up(opened)
+    with _head_only(opened, door.MAX_BODY, origin="https://example.com") as s:
+        assert s.recv(1, socket.MSG_PEEK) == b"H"
+        end = time.monotonic() + 5
+        while not closed.wait(0.02) and time.monotonic() < end:
+            try:
+                s.sendall(b"x")
+            except OSError:                         # (the door has hung up)
+                break
+        assert closed.wait(1)
+    assert opened.calls == []
+
+
+@pytest.mark.parametrize("origin, status", [("null", b"413"), ("https://example.com", b"403")])
+def test_a_body_over_64_kb_is_refused_unread(opened, monkeypatch, origin, status):
+    # its head alone gets the answer and the door hangs up: were it to read any of the body off, it would wait here
+    monkeypatch.setattr(door, "READ_OFF_S", 60, raising=False)
+    closed = _hung_up(opened)
+    with _head_only(opened, door.MAX_BODY + 1, origin) as s:
+        assert _answer(s).startswith(b"HTTP/1.0 " + status)
+        assert closed.wait(5)
+    assert opened.calls == []
 
 
 def test_a_body_that_isnt_json_or_isnt_an_object_is_refused(opened):

@@ -2144,6 +2144,10 @@ def _join_cut_words(words, aux, particles):
 # A count of things, 一つ to 九つ (ひとつ, １つ: the same row) and いくつ, is one word — but not as the end of a longer number
 # (三十一つ, 1/6つ, 1.5つ), nor in 真っ二つ. A 一日 the tagger reads ツイタチ 'the first of the month' is いちにち 'one day'
 # unless a month stands before it (五月一日, 五月の一日).
+#
+# Everyday words (`_everyday`): 久しぶり, とんでもない, 相変わらず, 少なくとも, こちらこそ, かしこまりました; いってらっしゃい but not after
+# に, へ, まで or before ます (海に行ってらっしゃい: go); いただきます only as the whole line (はい, では, じゃ may stand before it:
+# させていただきます is grammar).
 _OPENERS = {"だから": "ダカラ", "ですから": "デスカラ", "だが": "ダガ", "だけど": "ダケド", "だって": "ダッテ",
             "それから": "ソレカラ", "それでは": "ソレデハ", "それなのに": "ソレナノニ", "ところで": "トコロデ",
             "ところが": "トコロガ", "では": "デハ", "しかしながら": "シカシナガラ", "したがって": "シタガッテ",
@@ -2283,10 +2287,52 @@ def _one_day(words, i):
     return i + 1, "一日", "イチニチ", "名詞"
 
 
+def _said_at(words, i):
+    return words[i].surface if i < len(words) else ""
+
+
+_BEFORE_THE_MEAL = frozenset(("では", "それでは", "じゃ", "じゃあ", "はい", "さあ", "うん", "わあ", "わーい", "で", "は"))
+
+
+def _everyday(words, i):
+    """An everyday word cut in pieces (§ above)."""
+    said, after, third = words[i].surface, _said_at(words, i + 1), _said_at(words, i + 2)
+    if said in ("久し", "ひさし"):
+        return (i + 2, "久しぶり", "ヒサシブリ", "名詞") if after in ("ぶり", "振り") else None
+    if said == "とんでも":
+        return (i + 2, "とんでもない", "トンデモナイ", "形容詞") if _lemma_at(words, i + 1) in ("無い", "ない") else None
+    if said in ("相", "あい"):
+        return ((i + 3, "相変わらず", "アイカワラズ", "副詞") if _lemma_at(words, i + 1) == "変わる" and third == "ず"
+                else None)
+    if said in ("少なく", "すくなく"):
+        end = i + 2 if after == "とも" else i + 3 if (after, third) == ("と", "も") else None
+        return (end, "少なくとも", "スクナクトモ", "副詞") if end else None
+    if said in ("こちら", "此方"):
+        return (i + 2, "こちらこそ", "コチラコソ", "感動詞") if after == "こそ" and third not in ("が", "は") else None
+    if said in ("かしこまり", "畏まり"):
+        return (i + 3, "かしこまりました", "カシコマリマシタ", "感動詞") if (after, third) == ("まし", "た") else None
+    if said in ("いっ", "行っ"):
+        if (after != "てらっしゃい" or (_lemma_at(words, i + 2) == "ます" and third != "ませ")
+                or (i and words[i - 1].surface in ("に", "へ", "まで", "を", "と", "で", "て"))):
+            return None
+        return i + 2, "いってらっしゃい", "イッテラッシャイ", "感動詞"
+    if after != "ます" or not _ends(words, i + 2):      # (いただき, 頂き, 戴き)
+        return None
+    k = i
+    while k and (words[k - 1].surface in _BEFORE_THE_MEAL
+                 or (_is_mark(words[k - 1]) and words[k - 1].surface[-1:] not in "。！？!?｡")):
+        k -= 1
+    if k and words[k - 1].surface[-1:] not in "。！？!?｡":
+        return None
+    return i + 2, "いただきます", "イタダキマス", "感動詞"
+
+
 _WHOLE = {**dict.fromkeys(_THING_HEADS, (_things,)),
           **dict.fromkeys(("だ", "です", "それ", "ところ", "で", "しかし", "したがっ", "従っ"), (_opener,)),
           "よっ": (_opener, _things), "また": (_or,), "又": (_or,), "いく": (_how_many,),
-          "幾": (_how_many,), "一日": (_one_day,)}
+          "幾": (_how_many,), "一日": (_one_day,),
+          **dict.fromkeys(("久し", "ひさし", "とんでも", "相", "あい", "少なく", "すくなく", "こちら", "此方", "かしこまり", "畏まり", "いっ",
+                           "行っ", "いただき", "頂き", "戴き"), (_everyday,))}
 
 
 def _whole_words(words):
@@ -2305,7 +2351,10 @@ def _whole_words(words):
         if out is None:
             out = []
         out.extend(words[last:i])
-        out.append(_joined(run, lemma if written[0].isdigit() else written, pos1, (lemma, reading)))     # (１つ is 一つ)
+        conjugates = pos1 in ("動詞", "形容詞")
+        out.append(_joined(run, lemma if written[0].isdigit() or conjugates else written, pos1, (lemma, reading)))  # (１つ)
+        if pos1 == "形容詞":
+            out[-1].feature = out[-1].feature._replace(cType="形容詞")
         last = end
     if out is None:
         return words

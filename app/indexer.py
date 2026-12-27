@@ -428,7 +428,7 @@ def _index(language, fills=True):
                 try:
                     from app.sentence_corpus import known_sets
                     analyzer.SANITIZE_JA = True
-                    if new_words.settle(language, *known_sets(language, store, settings)):
+                    if new_words.settle(language, *known_sets(language, store, settings)) is not None:
                         known_sets(language, store, settings)
                 except Exception as e:
                     print(f"Indexer: words known by their pieces not marked now ({e}); next time.")

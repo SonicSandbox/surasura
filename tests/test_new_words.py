@@ -321,3 +321,85 @@ def test_the_line_names_its_words():
     from app.qt.strings import whole_words_known
     assert "14 words" in whole_words_known(list(new_words.PIECES)[:14]) and "…" in whole_words_known(["だから"] * 4)
     assert "…" not in whole_words_known(["だから", "一つ"]) and "だから now counts" in whole_words_known(["だから"])
+
+
+# --- the learner's own ✓ from the JLPT page (KnownJlptWords.json) -------------------------------------------------- #
+def _checks(*spelled):
+    """The JLPT page's ✓ on each word, as it was given while the word had no key."""
+    from app import jlpt
+    from app.services import grammar_marks
+    ids = [jlpt.mark_id(w) for w in jlpt.words() if w.word in spelled]
+    assert len(ids) == len(spelled)
+    grammar_marks.apply("ja", ids, True, grammar_marks.WORDS)
+
+
+def _checked():
+    from app.services import grammar_marks
+    return {i.split("|")[0] for i in grammar_marks.known("ja", grammar_marks.WORDS)}
+
+
+def test_a_check_from_the_jlpt_page_is_known_on_the_list_too_and_undo_leaves_it(files):
+    # why: the learner said it themselves; the line's Undo takes back what Surasura concluded, never their word
+    _checks("久しぶり", "誰か", "一つ", "いくつ")
+    tuples = {("久しい", "ヒサシイ"), ("振り", "ブリ"), *_pieces("誰か", "それほど")}
+    before = open(anki_sync._known_path("ja"), "rb").read()
+    marked = new_words.settle("ja", tuples, set())
+    assert marked == ["それほど"]                              # the line's words: the step's own alone
+    assert _known() == {"食べる", "それほど", "久しぶり", "誰か", "一つ", "幾つ"}
+    copies = [n for n in os.listdir(os.path.join(files, ".trash")) if n.startswith("KnownWord.")]
+    assert [open(os.path.join(files, ".trash", n), "rb").read() for n in copies] == [before]      # one write, one copy
+    new_words.undo("ja", marked, word_marks.apply)
+    assert _known() == {"食べる", "久しぶり", "誰か", "一つ", "幾つ"} and _checked() == {"久しぶり", "誰か", "一つ", "いくつ"}
+
+
+def test_a_check_that_would_make_another_word_known_stays_on_the_jlpt_page(files):
+    # why: a known すみません makes 済む known, and よって 因る: words the learner never said they know
+    _checks("すみません", "よって", "一日", "もう一度")        # (一日 is ついたち too; もう一度 has no key)
+    assert new_words.settle("ja", {("ます", "マス")}, set()) == []
+    assert _known() == {"食べる"} and _checked() == {"すみません", "よって", "一日", "もう一度"}
+
+
+def test_a_checked_word_ignored_or_still_learning_stays_as_it_is(files):
+    _checks("何でも", "いつでも")
+    new_words.settle("ja", _pieces("何でも", "いつでも"), set(), {"何でも"})
+    assert _known() == {"食べる"} and word_marks.states("ja", ["何でも", "いつでも"]) == {"何でも": "ignore", "いつでも": "learning"}
+
+
+def test_a_run_stopped_midway_loses_no_check(files, monkeypatch):
+    # why: only the step's own words are written down in settings.json: a ✓ read once and not marked would be gone
+    _checks("久しぶり")
+    tuples = {("久しい", "ヒサシイ"), ("振り", "ブリ"), *_pieces("それほど")}
+    with monkeypatch.context() as m:                        # stopped after the words were written down, before the marks
+        m.setattr(word_marks, "apply", lambda *_a, **_k: (_ for _ in ()).throw(KeyboardInterrupt()))
+        with pytest.raises(KeyboardInterrupt):
+            new_words.settle("ja", tuples, set())
+    assert _known() == {"食べる"}
+    with monkeypatch.context() as m:                        # ... then after the marks, before their record
+        _keep_fails(m, 2)
+        assert new_words.settle("ja", tuples, set()) is None
+    assert {"久しぶり", "それほど"} <= _known()
+    assert new_words.settle("ja", tuples, {"久しぶり", "それほど"}) == ["それほど"]
+
+
+def test_checks_that_cant_be_read_leave_the_step_open(files):
+    from app.services import grammar_marks
+    _checks("久しぶり")
+    with open(grammar_marks.path("ja", grammar_marks.WORDS), "wb") as f:
+        f.write(b'{"version": 1, ')
+    assert new_words.settle("ja", _pieces("それほど"), set()) is None
+    assert new_words.is_open(settings_manager.load_settings(), "ja") and _known() == {"食べる"}
+
+
+def test_every_checked_word_is_a_jlpt_key_and_its_pieces_are_all_it_makes_known(tmp_path):
+    # why: a piece missing here is a word made known in silence; a key two words share would mark both
+    from app import analyzer, jlpt
+    analyzer.SANITIZE_JA = True
+    tokenizer = analyzer.JapaneseTokenizer(library=False)
+    path = tmp_path / "KnownWord.json"
+    for word, pieces in new_words.CHECKED.items():
+        rows = {(w.word, w.reading) for w in jlpt.words() if w.key is not None and w.key[0] == word}
+        assert len(rows) == 1, (word, rows)
+        path.write_text(json.dumps({"words": [{"dictForm": word, "knownStatus": "KNOWN"}]}), encoding="utf-8")
+        tuples, lemmas = analyzer.load_known_words(str(path), tokenizer)
+        made = {t for t in tuples if t[0] != word and (len(t[0]) > 1 or analyzer.single_kind(t) == 2)}
+        assert word in lemmas and made == set(pieces), word

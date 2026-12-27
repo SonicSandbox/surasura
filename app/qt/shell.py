@@ -344,7 +344,7 @@ class Services:
         held = self.settings.get()
         if new_words.is_open(held, language):
             words = new_words.marked(self.settings.reload(), language)
-            if words:
+            if words is not None:               # (the learner's own ✓s from the JLPT page are marked unsaid)
                 self._words_marked(language)
         else:
             words, seen = new_words.marked(held, language), held.get("hints_seen")

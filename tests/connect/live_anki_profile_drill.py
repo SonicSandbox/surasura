@@ -55,10 +55,10 @@ def _args():
 
 def main():
     a = _args()
-    code = os.path.abspath(a.code)
-    sys.path.insert(0, code)
+    sys.path.insert(0, os.path.abspath(a.code))
     from app.path_utils import refuse_real_profile
     refuse_real_profile()           # never the real data folders
+    code = os.path.abspath(a.code)
     if a.profile != "DevTest":
         sys.exit("REFUSED: the drill runs on the DevTest profile only")
     home = os.path.realpath(os.environ.get("ANKI_MINER_HOME") or os.path.expanduser("~/.anki_miner"))

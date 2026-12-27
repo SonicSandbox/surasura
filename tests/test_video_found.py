@@ -23,7 +23,7 @@ from app.connect import videos
 from app.connect.library import pairing_of
 from app.services import play, source_looks
 from tests.test_finished_copies import _copied_before, _rows, _video_of
-from tests.test_library_store_support import LANGUAGES
+from tests.test_library_store_support import LANGUAGES, corrupt_table
 from tests.test_sources_scan import (_SHOWS, _drive, _empty, _fresh_module_state, _look, _text, _video,  # noqa: F401
                                      _write)
 
@@ -316,3 +316,32 @@ def test_one_of_the_two_rows_removed_leaves_the_others_video(language):
             store.remove([gone])
             result = _look(store, language, root, full=True)
             assert _video_of(store, stays) == os.path.abspath(video) and result["added"] == 0
+
+
+# --- beside Repair ---------------------------------------------------------------------------------------------------- #
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_index_worker_lets_the_library_go_for_a_repair_and_looks_on_after_it(language, monkeypatch):
+    """The index's worker keeps its own handle between looks, as the others do: were it kept while *Repair* sets the
+    damaged file aside, Windows would refuse, and Repair would say something still has the library open, for good."""
+    store, data_dir = _empty(language)
+    show = _SHOWS[language][0]
+    with store:
+        name = f"{show} - 18.{language}.srt"
+        item = _copied_before(store, data_dir, language, os.path.join(_drive("old"), show), [name])[name]
+        db, user = store.db_path, store.user_files_dir
+        looks = _looks(language, store, data_dir)
+    share = _drive("share")
+    _elsewhere(monkeypatch, language, share)
+    try:
+        assert looks.look_for_videos() and looks.idle(30)            # the worker has opened the library
+        corrupt_table(db, "trash")
+        ls.mark_damaged(db, "a test")
+        looks.let_handle_go()
+        assert looks.idle(30)
+        assert ls.maintain(language, data_dir, user, repair=True) == ls.EXIT_DONE
+        video = _video(os.path.join(share, show, f"{show} - 18.mkv"))
+        assert looks.look_for_videos() and looks.idle(30)            # the mended library, opened again
+        with ls.open_store(language, data_dir, user) as mended:
+            assert _plays(language, mended, item) == os.path.abspath(video)
+    finally:
+        looks.close()

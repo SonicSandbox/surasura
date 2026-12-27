@@ -18,6 +18,7 @@ from app import library_store
 from modules.youtube_downloader import downloader as core
 from modules.youtube_downloader import line_sound as own
 from modules.youtube_downloader import ytdlp_manager
+from tests.test_library_store_support import corrupt_table
 
 ONE, TWO, THREE = "dQw4w9WgXcQ", "aB3_-xYz012", "Zz9Yy8Xx7Ww"
 VTT = {"ja": ("WEBVTT\n\n00:00:01.700 --> 00:00:03.400\n今日は秋葉原に来ています。\n\n"
@@ -426,6 +427,60 @@ def test_a_press_stops_the_backgrounds_sound_and_one_for_that_very_video_takes_i
     worker.join(5)
     assert out == [own.FETCHED] and _press(ids[ONE])["found"]
     assert [c[:2] for c in calls if c[0] == "sound"] == [("sound", ONE)]
+
+
+def _library_files():
+    """Every file of the library's own folders and its bytes; the sounds' folder is none of them."""
+    root = os.environ["SURASURA_TEST_ROOT"]
+    out = {}
+    for top in ("data", "User Files"):
+        for folder, _subs, names in os.walk(os.path.join(root, top)):
+            for name in names:
+                with open(os.path.join(folder, name), "rb") as f:
+                    out[os.path.relpath(os.path.join(folder, name), root)] = f.read()
+    return out
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_library_that_needs_a_repair_gets_no_background_sound_and_stays_as_it_is(monkeypatch, language):
+    """Its titles in NOW can't be read then: nothing is asked of YouTube, and nothing is written into the library."""
+    _library(language, [(ONE, "now")])
+    calls = _ytdlp(monkeypatch)
+    db = library_store.library_db_path(language, path_utils.get_data_path(language))
+    corrupt_table(db, "trash")
+    library_store.mark_damaged(db, "a test")
+    before = _library_files()
+    assert _attempt(settings=dict(ON, target_language=language)) == own.LATER
+    assert calls == [] and _library_files() == before and line_sounds.path_of(language, ONE) is None
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_sound_on_its_way_never_stands_in_a_repairs_way(monkeypatch, language):
+    """The library turns damaged while the background fetches: *Repair* sets the file aside at once (Windows refuses
+    that while anybody holds it), and the sound still lands in its own folder, never in the library."""
+    _library(language, [(ONE, "now")])
+    go, out = threading.Event(), []
+    calls = _ytdlp(monkeypatch, wait=go)
+    data, user = path_utils.get_data_path(language), path_utils.get_user_files_path(language)
+    db = library_store.library_db_path(language, data)
+    worker = threading.Thread(target=lambda: out.append(_attempt(settings=dict(ON, target_language=language))), daemon=True)
+    worker.start()
+    try:
+        for _ in range(500):
+            if calls:
+                break
+            time.sleep(0.01)
+        assert calls and out == [], "under way"
+        corrupt_table(db, "trash")
+        library_store.mark_damaged(db, "a test")
+        assert library_store.maintain(language, data, user, repair=True) == library_store.EXIT_DONE
+        assert not os.path.exists(library_store.damaged_marker(db)) and out == [], "mended with the sound still on its way"
+        before = _library_files()
+    finally:
+        go.set()
+        worker.join(10)
+    assert out == [own.FETCHED] and line_sounds.path_of(language, ONE)
+    assert _library_files() == before
 
 
 def test_the_learners_own_download_stops_the_background(monkeypatch):

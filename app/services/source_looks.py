@@ -1369,7 +1369,7 @@ class SourceLooks:
     def let_handle_go(self):
         """(Any thread.) REPAIR-3: each worker's store handle closed once what it runs ends (Repair sets the file aside);
         its next look opens the library again."""
-        for worker in (self._worker, self._tracks, self._hato, self._asks):
+        for worker in (self._worker, self._tracks, self._hato, self._asks, self._videos):
             worker.put(self._let_go)
 
     def _let_go(self, watches=()):

@@ -91,11 +91,27 @@ def test_a_client_that_never_ends_its_line_is_cut_off(qapp):
         assert sock.waitForConnected(2000)
         sock.write(b"x" * (single.MAX_LINE + 10))
         sock.flush()
-        assert wait_until(lambda: sock.state() == QLocalSocket.LocalSocketState.UnconnectedState
-                          or not first._clients, 5)
-        assert first._clients == [] or all(s.state() != s.LocalSocketState.ConnectedState for s, _ in first._clients)
+        # Until the client itself is cut off, never only until the first has let go of it: a client dropped before that
+        # still has Qt's pipe writer, whose failed write a thread of Windows' pool warns about with the writer's lock
+        # held. The harness's message handler is Python, so that thread then waits for the interpreter's lock, which
+        # the drop holds as it waits for the writer's: neither moves again (tests/FLAKES.md, PIPE-HANG).
+        assert wait_until(lambda: sock.state() == QLocalSocket.LocalSocketState.UnconnectedState, 5)
+        assert wait_until(lambda: first._clients == [], 5)
     finally:
         first.release()
+
+
+def test_the_app_hands_qts_messages_to_no_python_handler():
+    """The harness does, and froze here for it (above). In the app the same handler could freeze the window, or a
+    second start, on a pipe whose other end has gone."""
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    files = [os.path.join(root, "app_entry.py")]
+    for top in ("app", "modules"):
+        for folder, _dirs, names in os.walk(os.path.join(root, top)):
+            files += [os.path.join(folder, n) for n in names
+                      if n.endswith(".py") and "tests" not in os.path.relpath(folder, root).split(os.sep)]
+    assert len(files) > 100
+    assert [f for f in files if "qInstallMessageHandler" in open(f, encoding="utf-8").read()] == []
 
 
 def test_a_left_over_lock_file_with_no_holder_is_taken(qapp):

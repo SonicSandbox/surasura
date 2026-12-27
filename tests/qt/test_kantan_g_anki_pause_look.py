@@ -26,6 +26,9 @@ class _Saved:
     def get(self):
         return self.values
 
+    def reload(self):
+        return self.values
+
     def set(self, changes):
         self.values.update(changes)
 

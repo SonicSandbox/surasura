@@ -232,7 +232,8 @@ def test_known_sync_with_connect_off_is_as_before(known, kicks):
     with patched:
         code, line = h.call("known-sync")
     assert code == 0 and line["added"] > 0, line
-    assert "sync" not in anki.log and "getActiveProfile" not in anki.log, anki.log
+    # (ANKI-PROFILE: the profile the words are read from is asked once, whoever makes the cards)
+    assert "sync" not in anki.log and anki.log.count("getActiveProfile") == 1, anki.log
 
 
 # --------------------------------------------------------------------------- #

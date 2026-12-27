@@ -128,6 +128,7 @@ LEFT_TOP = "left the top 20"            # a job's reason once its episode left t
 # next look at the inbox names the top 20's episodes with no cards; `aside_at`: when the damaged one was set aside
 JOBS_LOST, ASIDE_AT = "jobs_lost:", "aside_at"
 READ_AS = "read_as"             # meta: the readings table the kept pairs were last read by (`_read_again`)
+ELSEWHERE = "notes_elsewhere:"          # meta, `notes_elsewhere:<lang>`: the notes of an Anki profile left (ANKI-PROFILE)
 HELD_BACK = "held_back:"                # meta, `held_back:<lang>`: the gap that asks about those an older Surasura let pass
 _SCHEMA_SQL = (
     "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
@@ -1027,6 +1028,25 @@ class Ledger:
     def jobs_lost(self, language):
         """LEDGER-ASIDE: were the jobs lost with a damaged ledger, nothing asked about it yet (`inbox.consume`)?"""
         return self.conn.execute("SELECT 1 FROM meta WHERE key = ?", (JOBS_LOST + language,)).fetchone() is not None
+
+    def notes_elsewhere(self, language):
+        """ANKI-PROFILE: the deleted-card look's last answer about profiles -> (the Anki profile it looked in, {ids of
+        the library's notes that are in another profile}), or None before its first look."""
+        row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (ELSEWHERE + language,)).fetchone()
+        try:
+            kept = json.loads(row[0]) if row else None
+            return (kept["profile"], {int(n) for n in kept["notes"]}) if kept else None
+        except (ValueError, KeyError, TypeError):
+            return None
+
+    def keep_elsewhere(self, language, profile, notes):
+        self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (
+            ELSEWHERE + language, json.dumps({"profile": profile, "notes": sorted(notes)}, ensure_ascii=False)))
+
+    def made_before(self, note_id):
+        """Did Connect make a card older than `note_id` (Anki's note ids count time)? One indexed look."""
+        return self.conn.execute("SELECT 1 FROM outcomes WHERE outcome = 'made' AND note_id < ? LIMIT 1",
+                                 (int(note_id),)).fetchone() is not None
 
     def last_read(self, language):
         """When Connect last read the language's placement log, or None."""

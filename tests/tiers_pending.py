@@ -356,7 +356,6 @@ PENDING = {
     ('app/qt/start_gate.py', 'Gate.try_again', 'pool', 'run_in_worker', 'first_run.state'): (1, 'T1'),
     ('app/qt/stats_jlpt.py', 'JlptSection.__init__', 'timer', 'QTimer', ''): (1, 'T1'),
     ('app/qt/stats_jlpt.py', 'JlptSection._know', 'pool', 'run_in_worker', 'grammar_marks.apply'): (1, 'T1'),
-    ('app/qt/stats_jlpt.py', 'JlptSection._know_word.done', 'pool', 'run_in_worker', 'services.undo_marks'): (1, 'T1'),
     ('app/qt/stats_jlpt.py', 'JlptSection._peek', 'pool', 'run_in_worker', 'jlpt_words.look'): (1, 'T1'),
     ('app/qt/stats_jlpt.py', 'JlptSection._undo', 'pool', 'run_in_worker', 'grammar_marks.undo'): (1, 'T1'),
     ('app/qt/stats_jlpt.py', 'JlptSection.load', 'pool', 'run_in_worker', '_detail'): (1, 'T1'),

@@ -161,6 +161,21 @@ def test_a_split_stays_when_a_title_beside_it_or_its_own_middle_part_leaves(lang
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
+def test_titles_put_in_another_order_between_two_rows_of_a_book_leave_the_rows_two(language, tmp_path):
+    """The titles between A and B only change places with each other: they stand between them still, so do the rows."""
+    store, a, b, c, d, others = _book(language, tmp_path)
+    book = a + b + c + d
+    now = _current(store)
+    between = now[now.index(a[-1]) + 1:now.index(b[0])]
+    assert len(between) > 1 and not set(between) & set(book), "the setup: several titles between them"
+    store.move(between[::-1], "now", after_id=a[-1])
+    assert _current(store)[now.index(a[-1]) + 1:now.index(b[0])] == between[::-1]
+    assert _rows(store, book) == [a, b, c, d]
+    assert pieces_ok(store) is None
+    store.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
 @pytest.mark.parametrize("how", ["moved", "finished", "removed"])
 def test_a_split_the_learner_pressed_stays_when_a_title_put_between_its_two_parts_leaves(language, how, tmp_path):
     """Split here, another title dropped in between, and it leaves again: the split is the learner's, so the two parts

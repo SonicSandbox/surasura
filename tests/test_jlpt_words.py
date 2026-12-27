@@ -1,0 +1,89 @@
+"""Everyday words the tagger cuts in pieces (だから, ところで …), each one word where nothing else can be meant
+(analyzer.py § Everyday words cut in pieces; ENGINE_REVISION 78)."""
+import json
+
+import pytest
+
+from app import analyzer, phrases
+
+
+@pytest.fixture(scope="module")
+def words():
+    tagger, joins = analyzer.Tagger(), analyzer.affix_joins()
+    return lambda text: [analyzer.word_lemma(w) for w in analyzer.join_affixes(tagger(text), joins, library=False)]
+
+
+@pytest.fixture
+def known(tmp_path):
+    def read(*terms):
+        path = tmp_path / "KnownWord.json"
+        path.write_text(json.dumps({"words": [{"dictForm": t, "knownStatus": "KNOWN"} for t in terms]},
+                                   ensure_ascii=False), encoding="utf-8")
+        return analyzer.load_known_words(str(path), analyzer.JapaneseTokenizer())[1]
+    return read
+
+
+def _phrases(text):
+    """The set phrases found in `text`."""
+    found = phrases.load()
+    return [found.entry(i).display for sentence, tokens in analyzer.JapaneseTokenizer().tokenize_sentences(text)
+            for _a, _b, i in found.find(tokens, sentence)]
+
+
+# --- Clause openers ------------------------------------------------------------------------------------------------- #
+
+@pytest.mark.parametrize("text, word", [
+    ("だから言ったでしょう。", "だから"), ("そうか、だから来たんだ。", "だから"), ("「だから、違うって」", "だから"), ("だから？", "だから"),
+    ("ですから、もう一度説明します。", "ですから"), ("だが、誰も来なかった。", "だが"), ("だけど今日は忙しい。", "だけど"),
+    ("だって眠いんだもん。", "だって"), ("だって…。", "だって"), ("だってさ、僕も行きたいよ。", "だって"),
+    ("それから家に帰った。", "それから"), ("それからはずっと一人だ。", "それから"), ("ところで、明日は暇？", "ところで"),
+    ("ところが、雨が降ってきた。", "ところが"), ("では始めよう。", "では"), ("それでは、始めましょう。", "それでは"),
+    ("それでは皆様、こちらへ。", "それでは"), ("それなのに誰も来ない。", "それなのに"), ("しかしながら、時間がない。", "しかしながら"),
+    ("したがって、結論は同じだ。", "したがって"), ("従って、結論は同じだ。", "したがって"), ("よって、無罪とする。", "よって"),
+    ("または電話でもいい。", "または"), ("電話またはメールで知らせて。", "または"), ("電話又はメールで知らせて。", "または"),
+])
+def test_a_conjunction_made_of_grammar_is_one_word_where_it_opens_a_clause(words, text, word):
+    assert word in words(text)
+
+
+@pytest.mark.parametrize("text, word", [
+    ("猫だから寝ている。", "だから"), ("「猫」だから寝ている。", "だから"), ('"猫"だから寝ている。', "だから"), ("学生…だから。", "だから"),
+    ("だからこそ行く。", "だから"), ("だからって泣くな。", "だから"), ("だからと言って泣くな。", "だから"), ("お願いですから。", "ですから"),
+    ("俺は学生だが、暇だ。", "だが"), ("猫だけど賢い。", "だけど"), ("子供だって知ってる。", "だって"), ("何だって？", "だって"),
+    ("だって？", "だって"), ("だってよ。", "だって"), ("だってさ。", "だって"), ("だって思ってるんだ。", "だって"), ("確率は85%だって言われた。", "だって"),
+    ("今では誰もいない。", "では"), ("ではない。", "では"), ("ではまた。", "では"), ("37%では足りない。", "では"),
+    ("それでは意味がない。", "それでは"), ("それでは、無理だ。", "それでは"), ("それでは、効率が良くない。", "それでは"), ("それではまた。", "それでは"),
+    ("話はそれからだ。", "それから"), ("それから離れろ。", "それから"), ("それからは逃げられない。", "それから"), ("それからの日々。", "それから"),
+    ("静かなところで話そう。", "ところで"), ("読んだところで同じだ。", "ところで"), ("ところがどっこい。", "ところが"), ("ところがある。", "ところが"),
+    ("法によって守る。", "よって"), ("よって守られた。", "よって"), ("私に従ってください。", "したがって"), ("従ってます。", "したがって"),
+    ("またはるかに遠い。", "または"),
+])
+def test_where_its_pieces_can_be_meant_they_stay(words, text, word):
+    assert word not in words(text)
+
+
+@pytest.mark.parametrize("text, phrase", [("ではまた明日。", "ではまた"), ("それではまた明日。", "ではまた"), ("それについて話そう。", "について"),
+                                          ("それによって変わる。", "による")])
+def test_the_set_phrases_beside_them_are_found(text, phrase):
+    assert phrase in _phrases(text)
+
+
+@pytest.mark.parametrize("text", ["それに乗る。", "それに触らないで。", "それに気づいた。", "それについて話そう。", "それに比べて楽だ。"])
+def test_that_before_a_verb_that_takes_ni_is_no_besides(words, text):
+    found = words(text)
+    assert "それに" not in found and found[:2] == ["其れ", "に"]
+
+
+@pytest.mark.parametrize("text", ["それに、雨も降っている。", "それに彼は若い。", "それに言いたいことがある。", "それに疲れたわ。"])
+def test_besides_stays_besides(words, text):
+    assert words(text)[0] == "それに"
+
+
+@pytest.mark.parametrize("card, pieces", [("だから", {"だ", "から"}), ("それから", {"其れ", "から"}), ("ところで", {"所", "で"})])
+def test_a_card_made_before_knows_the_word_and_what_it_knew_then(known, card, pieces):
+    assert {card} | pieces <= known(card)
+
+
+def test_knowing_the_pieces_is_not_knowing_the_word(known):
+    lemmas = known("だ", "から", "それ", "ところ")
+    assert "から" in lemmas and not {"だから", "それから", "ところで"} & lemmas

@@ -1323,6 +1323,7 @@ def join_affixes(words, joins=None, library=True, compounds=None, cut_words=None
         cut_words = cut_word_tables()
     if cut_words[0] or cut_words[1]:
         words = _join_cut_words(words, cut_words[0], cut_words[1])
+        words = _whole_words(words)
         if not _FIXED_HEADS.isdisjoint(map(_SURFACE, words)):
             words = _fixed_words(words)
     words = _kansai(words)
@@ -1982,6 +1983,7 @@ def _join_sokuon_to(words, pos1s=None):
 # parts (knowing それ, と and も is no knowing それとも).
 _CUT_CONTENT = frozenset(("名詞", "代名詞", "副詞", "形状詞", "連体詞", "接続詞", "感動詞"))
 _CLOSERS = frozenset("」』）)】〕〉》］]｝}’”〟")      # a closing bracket or quote: a quoted name takes a particle
+_MEASURES = frozenset("%％‰℃°")           # a measure's sign ends its number: 50%でも is 50% + で + も
 _CUT_HEADS = (None, None, frozenset(), frozenset(), frozenset())   # (aux, particles, their first words, either)
 
 
@@ -2012,7 +2014,8 @@ def _clause_start(words, i):
     if not i:
         return True
     before = words[i - 1]
-    return before.feature.pos1 in ("補助記号", "空白") and not (before.surface and before.surface[-1] in _CLOSERS)
+    return (before.feature.pos1 in ("補助記号", "空白")
+            and not (before.surface and (before.surface[-1] in _CLOSERS or before.surface[-1] in _MEASURES)))
 
 
 def _aux_word(words, i, aux):
@@ -2048,6 +2051,22 @@ def _blocked(words, i, end, longer):
     return False
 
 
+# それに right before a verb that takes に is それ + に, no それに 'besides': それに乗る, それについて, それによると. A verb that
+# can go on with either (それに言いたいことがある, それに疲れた) isn't here, and a space between them says 'besides' as often.
+_NI_VERBS = frozenset(("乗る", "乗せる", "つく", "因る", "関する", "対する", "気付く", "比べる", "答える", "応える", "触る", "触れる",
+                       "従う", "慣れる", "取り組む", "耐える", "続く", "応ずる", "似る", "立ち向かう", "関わる", "しがみ付く",
+                       "掛かる", "掛ける", "こだわる", "備える", "合わせる", "越す", "引き替える", "向き合う", "向かい合う",
+                       "加える", "加わる", "屈する", "当て嵌まる", "かまける", "伴う", "基づく", "逆らう", "反する", "値する",
+                       "沿う", "適する", "打ち勝つ", "免ずる", "見合う", "頼る", "甘える", "甘んずる", "縋る", "類する",
+                       "当たる", "近付く", "付き合う", "取り掛かる", "勝る", "見舞われる", "巻き込む"))
+
+
+def _takes_ni(after):
+    """Is `after`, the word right after それに, a verb it is the に of (§ above)?"""
+    return (after.feature.pos1 == "動詞" and after.feature.lemma in _NI_VERBS
+            and not getattr(after, "white_space", ""))
+
+
 def _particle_word(words, i, particles):
     """(end, key) of the longest word + particles (or particles opening a clause) at words[i] that `particles`
     holds, unless a longer dictionary spelling holds it here — or None."""
@@ -2063,6 +2082,8 @@ def _particle_word(words, i, particles):
         entry = particles.get(key)
         if entry is not None:
             if bool(entry[4]) != (first == "助詞") or (entry[5] and _blocked(words, i, end, entry[5])):
+                return None
+            if key == "それに" and end < n and _takes_ni(words[end]):
                 return None
             return end, key
     return None
@@ -2095,6 +2116,141 @@ def _join_cut_words(words, aux, particles):
             out = []
         out.extend(words[last:i])
         out.append(word)
+        last = end
+    if out is None:
+        return words
+    out.extend(words[last:])
+    return out
+
+
+# --- Everyday words cut in pieces --------------------------------------------------------------------------------- #
+# More words JMdict lists whole that UniDic cuts, each joined only where nothing else can be meant: `_WHOLE` names, by the
+# text of its first piece, the rules that look at it. A rule gives (end, lemma, reading, part of speech) or None, and the
+# first that finds a word wins. Like the words above, each counts as itself, never as known through its pieces.
+#
+# A conjunction made of grammar, where it opens a sentence or a clause (`_clause_start`: a mark before it, never a closing
+# quote, never a mere space — 俺はコサックだから has a word before it): だから, それから, ところで, だが … Left in pieces:
+#   after a pause mark with nothing following (学生…だから。), the clause before it goes on;
+#   だから, ですから   before こそ, って, と言う: expressions of their own;
+#   だって   as hearsay (だってよ。 だってさ。 だって思ってる) or a question (だって？);
+#   では   before ない, ある (its noun stood in the subtitle before) and in ではまた, a phrase of its own;
+#   それでは   but before a word one goes on with (始める, なぜ, 皆さん) or a mark — then with nothing after it that says
+#              what 'with that' is or isn't (それでは、無理だ; それでは、効率が良くない);
+#   それから   before の, と, だ and a verb of leaving (それから逃げる: それ is a thing);
+#   ところが   before ある, 好き, 良い: the 'place' of a clause cut in two; ところがどっこい;
+#   よって, したがって   before a verb, an ending or nothing (よって引き起こされた, 従ってます): によって, 従う.
+# または is 'or' anywhere.
+_OPENERS = {"だから": "ダカラ", "ですから": "デスカラ", "だが": "ダガ", "だけど": "ダケド", "だって": "ダッテ",
+            "それから": "ソレカラ", "それでは": "ソレデハ", "それなのに": "ソレナノニ", "ところで": "トコロデ",
+            "ところが": "トコロガ", "では": "デハ", "しかしながら": "シカシナガラ", "したがって": "シタガッテ",
+            "従って": "シタガッテ", "よって": "ヨッテ"}
+_OPENER_SIZE = max(map(len, _OPENERS))
+_SENTENCE_ENDS = frozenset("。．.！!？?…⋯・｡")
+_EITHER_SIDE = frozenset("\"'−-＞>")    # a mark that opens or closes: glued to a word before it, it closes
+_LEAVING = frozenset(("離れる", "逃げる", "逃れる", "抜け出す", "抜ける", "守る", "離す", "降りる", "学ぶ", "得る", "外す",
+                      "遠ざかる", "隠れる", "出る", "脱する", "目"))
+_THEN_ON = frozenset(("皆さん", "皆様", "次", "早速", "始める", "失礼", "失敬", "続ける", "参る", "御免", "さようなら", "お休み",
+                      "何故", "紹介", "発表", "質問", "本日", "今日"))
+_WITH_THAT = frozenset(("足りる", "意味", "困る", "駄目", "済む", "無い", "ない", "有る", "御座る", "行ける", "成る", "遅い",
+                        "不十分", "十分", "無理", "同じ", "いけない", "つまらない", "不味い", "満足", "納得", "良い", "解決",
+                        "仕方", "しょうが"))
+
+
+def _is_mark(word):
+    return word.feature.pos1 in ("補助記号", "空白")
+
+
+def _ends(words, i):
+    """Does the sentence end at words[i], or trail off there?"""
+    return i >= len(words) or (_is_mark(words[i]) and words[i].surface[:1] in _SENTENCE_ENDS)
+
+
+def _lemma_at(words, i):
+    return words[i].feature.lemma if i < len(words) else None
+
+
+def _opener(words, i):
+    """The conjunction made of grammar that opens a clause at words[i] (§ above)."""
+    if not _clause_start(words, i):
+        return None
+    if (i > 1 and words[i - 1].surface in _EITHER_SIDE and not getattr(words[i - 1], "white_space", "")
+            and not _is_mark(words[i - 2])):
+        return None                     # ("猫"だから, ニッキ−だって: the mark ends the word before it)
+    written, end, found = words[i].surface, i + 1, None
+    while (end < len(words) and len(written) < _OPENER_SIZE and not getattr(words[end], "white_space", "")
+           and (words[end].feature.pos1 in ("助詞", "助動詞"))):
+        written += words[end].surface
+        end += 1
+        if written in _OPENERS:
+            found = end, written
+    if found is None or not _goes_on(words, i, *found):
+        return None
+    end, written = found
+    return end, "したがって" if written == "従って" else written, _OPENERS[written], "接続詞"
+
+
+def _goes_on(words, i, end, written):
+    """Does the clause go on after words[i:end] as the conjunction `written` takes it (§ above)?"""
+    last = _ends(words, end)
+    if i and last and words[i - 1].surface[-1:] not in "。！？!?｡":
+        return False
+    after = words[end] if end < len(words) else None
+    said, lemma = (after.surface, after.feature.lemma) if after is not None else ("", None)
+    if written in ("だから", "ですから"):
+        return not (said in ("こそ", "って") or (said == "と" and _lemma_at(words, end + 1) == "言う"))
+    if written == "だって":
+        return not (said in ("？", "?") or lemma == "思う" or (said in ("よ", "さ", "ね") and _ends(words, end + 1)))
+    if written == "では":
+        return said != "また" and lemma not in ("ない", "無い", "有る", "御座る")
+    if written == "それでは":
+        if after is None or lemma in _THEN_ON:
+            return True
+        if not _is_mark(after):
+            return False
+        for k in range(end + 1, len(words)):
+            if _is_mark(words[k]) and words[k].surface[-1:] in "。！？!?｡":
+                break
+            if words[k].feature.lemma in _WITH_THAT:
+                return False
+        return _lemma_at(words, end + 1) != "又"
+    if written == "それから":
+        if said in ("は", "も"):
+            lemma = _lemma_at(words, end + 1)           # (それからは逃れられない)
+        return said not in ("の", "と") and lemma not in _LEAVING and lemma not in ("だ", "です")
+    if written == "ところが":
+        return lemma not in ("有る", "無い", "ない", "好き", "良い") and not said.startswith("どっこい")
+    if written in ("よって", "したがって", "従って"):
+        return after is None or not (last or after.feature.pos1 in ("動詞", "助動詞", "助詞"))
+    return True
+
+
+def _or(words, i):
+    """または / 又は 'or'."""
+    if i + 1 < len(words) and words[i + 1].surface == "は" and not getattr(words[i + 1], "white_space", ""):
+        return i + 2, "または", "マタハ", "接続詞"
+    return None
+
+
+_WHOLE = {**dict.fromkeys(("だ", "です", "それ", "ところ", "で", "しかし", "したがっ", "従っ", "よっ"), (_opener,)),
+          "また": (_or,), "又": (_or,)}
+
+
+def _whole_words(words):
+    """`words` with each everyday word the tagger cuts (§ above) made one — the same list when there is none. Only a word
+    whose text can start one is looked at, found in C."""
+    out, last = None, 0
+    for i in list(compress(range(len(words)), map(_WHOLE.__contains__, map(_SURFACE, words)))):
+        if i < last:
+            continue
+        found = next(filter(None, (rule(words, i) for rule in _WHOLE[words[i].surface])), None)
+        if found is None:
+            continue
+        end, lemma, reading, pos1 = found
+        run = words[i:end]
+        if out is None:
+            out = []
+        out.extend(words[last:i])
+        out.append(_joined(run, "".join(map(_SURFACE, run)), pos1, (lemma, reading)))
         last = end
     if out is None:
         return words

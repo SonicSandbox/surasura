@@ -420,7 +420,7 @@ def test_E4_a_read_only_store_refuses_the_downloads_and_says_they_wait_in_proces
         complete = windows.youtube_arrivals(FakeShell(writer))
         with pytest.raises(RuntimeError) as got:
             complete([path])
-        assert str(got.value) == strings.YT_READ_ONLY.format(reason="damaged")
+        assert str(got.value) == strings.YT_READ_ONLY.format(reason=strings.store_reason("damaged"))
         assert writer.pending() == 0
     finally:
         writer.finish(time.monotonic() + 2)

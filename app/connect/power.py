@@ -90,6 +90,49 @@ def on_battery(platform=None, status=None):
     return bool(answer) and answer.get("ac") == AC_OFFLINE
 
 
+COST_METERED = 0x2 | 0x4 | 0x10000 | 0x20000 | 0x40000      # NLM_CONNECTION_COST: fixed, variable, over the limit,
+#                                                             congested, roaming (0: unknown, 0x1: unrestricted)
+
+
+def metered(platform=None, cost=None):
+    """Does Windows say this connection is metered now (Settings › Network, a phone's hotspot)? Only Windows says (off
+    Windows, or no answer: False). `cost`: a stand-in for Windows' answer (tests)."""
+    if (platform or sys.platform) != "win32":
+        return False
+    try:
+        return bool((cost or _connection_cost)() & COST_METERED)
+    except Exception:
+        return False
+
+
+def _connection_cost():
+    """Windows' cost of the connection it uses now: `INetworkCostManager.GetCost` (its Network List Manager, COM)."""
+    import ctypes
+    import uuid
+    from ctypes import wintypes
+    ole32 = ctypes.WinDLL("ole32")
+    guid = lambda text: (ctypes.c_byte * 16)(*uuid.UUID(text).bytes_le)     # noqa: E731
+    began = ole32.CoInitializeEx(None, 0)               # (this thread's; 0, 1: ours to end — else it was begun already)
+    try:
+        manager = ctypes.c_void_p()
+        made = ole32.CoCreateInstance(guid("DCB00C01-570F-4A9B-8D69-199FDBA5723B"), None, 0x17,
+                                      guid("DCB00008-570F-4A9B-8D69-199FDBA5723B"), ctypes.byref(manager))
+        if made != 0 or not manager:
+            return 0
+        table = ctypes.cast(ctypes.cast(manager, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+        release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(table[2])
+        get_cost = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD),
+                                      ctypes.c_void_p)(table[3])
+        try:
+            cost = wintypes.DWORD(0)
+            return cost.value if get_cost(manager, ctypes.byref(cost), None) == 0 else 0
+        finally:
+            release(manager)
+    finally:
+        if began in (0, 1):
+            ole32.CoUninitialize()
+
+
 def lower_priority(platform=None, set_class=None, nice=None):
     """Connect's process to below-normal priority (its children inherit it) -> True when lowered. `set_class` /
     `nice`: stand-ins for the OS calls (tests)."""

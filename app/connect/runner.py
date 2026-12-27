@@ -4809,17 +4809,14 @@ class Steps:
         whose time moved are listed again). The folders the store reads as sources (SRC M1: the ones on) are indexed
         as the folders you added are, as deep: a subtitle in `Show/Subs/` finds `Show/ep.mkv`, and a video that came
         after its subtitle is found by name. A source offline keeps what it last listed (the index's own rule)."""
-        from app.connect import library, videos
+        from app.connect import videos
         made = getattr(self, "_video_index", {})
         if lang not in made:
             with self._open(lang) as store:
-                shallow = sorted({os.path.dirname(r["video_path"]) for records in library.pairings(store).values()
-                                  for r in records if isinstance(r, dict) and isinstance(r.get("video_path"), str)
-                                  and r["video_path"]})
-                sources = [s["path"] for s in store.sources(counts=False)]
+                # (the folders you added read again at a videos kick: Michi-VF)
+                shallow, deep, sources = videos.places(store, getattr(self, "_video_folders", None) or self.loaded)
             index = videos.Index(lang)
-            added = getattr(self, "_video_folders", None) or self.loaded     # read again at a videos kick (Michi-VF)
-            index.refresh(shallow, videos.configured(added, lang), sources=sources)
+            index.refresh(shallow, deep, sources=sources)
             made[lang] = index
             self._video_index = made
         return made[lang]

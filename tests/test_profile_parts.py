@@ -43,6 +43,7 @@ CALL_SITES = {
     "app/indexer.py": 2,              # CLOSED-1: what was asked to be read (install: indexing/, moves); a run's folder
     "app/instance_name.py": 3,        # ... + the open window's lock, looked at (install: window-*.lock)
     "app/library_store.py": 4,
+    "app/line_sounds.py": 1,          # LINE-SOUND: the YouTube lines' sound (install: line-sounds/, stays)
     "app/locks.py": 8,
     "app/path_utils.py": 19,
     "app/piyo_phone/link.py": 1,      # Piyo on the phone: its certificate and linked phones (PARTS)
@@ -125,7 +126,7 @@ def _part_of(path, parts=None):
 
 def _writers():
     """(what writes it, its path, a folder?) — each from the code's own path function under the test root."""
-    from app import arrival_figures, report, send_report, telemetry, updater, youtube_hold
+    from app import arrival_figures, line_sounds, report, send_report, telemetry, updater, youtube_hold
     from app.cli import contract, events
     from app.connect import anki_miner, kick, known_signal, ledger, lineup
     from app.services import airing, first_run, library_reader, moves, needs, settings_io
@@ -173,6 +174,7 @@ def _writers():
         ("the telemetry id", os.path.join(path_utils.get_persistent_user_data_path(), "telemetry_id.json"), False),
         ("the telemetry URL", os.path.join(path_utils.persistent_root(), telemetry.URL_CACHE), False),
         ("YouTube's hold", youtube_hold._path(), False),       # Yt-B: the computer's, not the profile's
+        ("the YouTube lines' sound", line_sounds.root(), True),      # LINE-SOUND
         ("Ukai's pairing", ukai_pairing.path(), False),         # UKAI-S1: its token stays with the browser's Ukai
         ("Ukai's folder", ukai_setup.folder(), True),           # UKAI-SETUP: the browser loads it from there for good
         ("Piyo's plugin", piyo_hooks.plugin_folder(), True),    # ADAPT-991: Claude Code's marketplace reads it there
@@ -213,7 +215,7 @@ def _writers():
 STAYS = {"the one-window lock", "the update's state", "the update's folder", "the CLI's log", "the CLI's events",
          "a lock", "the telemetry id", "the telemetry URL", "the start gate's note", "the import's note", "the library move's note",
          "the installs note", "the library note", "the update marker", "the update lock", "the journal", "yt-dlp",
-         "YouTube's hold", "Ukai's pairing", "Ukai's folder", "Ukai's folder's record", "Piyo's plugin"}
+         "YouTube's hold", "Ukai's pairing", "Ukai's folder", "Ukai's folder's record", "Piyo's plugin", "the YouTube lines' sound"}
 
 
 def test_every_place_the_code_names_a_data_root_is_counted_here():

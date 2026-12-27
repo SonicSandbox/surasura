@@ -32,6 +32,8 @@ def state_line(view):
         return strings.STATE_LINES["getting-ready"]
     if view.state == "read-only":
         reason = view.reason or ""
+        if reason == "damaged":
+            return strings.DAMAGED_LINE                 # (its *Repair* stands beside it)
         plain = strings.store_reason(reason)
         return strings.STATE_LINES["read-only"].format(reason=plain)
     if view.busy:
@@ -152,7 +154,8 @@ def show_in_folder(path):
 
 # --- small parts ------------------------------------------------------------------------------------------------- #
 class StateBar(standing_qt.StandingLine):
-    """The page's thin state bar: its words across the page, a read-only line's ✕ at its right end."""
+    """The page's thin state bar: its words across the page, a read-only line's ✕ at its right end — and, on a library
+    that needs one, *Repair* before it (REPAIR-3): it stays while its press runs, its arc in it (`press.py`)."""
 
     def __init__(self, parent=None):
         super().__init__("statebartext", parent, fill=True, margins=(0, 0, 6, 0))
@@ -160,6 +163,16 @@ class StateBar(standing_qt.StandingLine):
         self.label.setWordWrap(False)
         self.label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.add_answer("repair", strings.REPAIR, strings.REPAIR_TIP)
+        self.repair = qpress.room(self.answers.pop("repair"))       # (shown by `show_repair`, never with the ✕)
+        self.repair.setVisible(False)
+        keeps = self.cross.sizePolicy()
+        keeps.setRetainSizeWhenHidden(True)             # (*Repair* stays under the pointer as the ✕ goes and comes)
+        self.cross.setSizePolicy(keeps)
+
+    def show_repair(self, on):
+        if self.repair.isHidden() == bool(on):
+            self.repair.setVisible(bool(on))
 
 
 def same_objects(a, b):
@@ -171,6 +184,9 @@ class Page(QWidget):
     message = pyqtSignal(str)                       # a line for the bottom bar (a file that couldn't open)
     not_found = pyqtSignal(int)                     # an episode whose ▶ press found nothing: looked at again (row 55 A-7)
     state_dismissed = pyqtSignal(str)               # ✕ on the state bar: its key (the window hides it on every page)
+    repair_asked = pyqtSignal(object)               # REPAIR-3: *Repair* on the state bar (the button pressed)
+    repair_said = None                              # ... (words, the button pressed while it runs): the bar's meanwhile
+    repair_lost = None                              # ... what a Repair couldn't bring back: stands until its ✕
     hidden = None                                   # the window's standing lines hidden this session (standing.Hidden)
     defer_hidden = False                            # a4: while hidden, its list takes the newest view later (`set_view`)
 
@@ -198,6 +214,7 @@ class Page(QWidget):
         box.addLayout(head)
         self.state_bar = StateBar(self)
         self.state_bar.dismissed.connect(lambda: self.state_dismissed.emit(state_key(self.view_model) or ""))
+        self.state_bar.repair.clicked.connect(lambda _c=False: self.repair_asked.emit(self.state_bar.repair))
         box.addWidget(self.state_bar)
         self.list = rows.RowsView(strings.LIST_NAMES.get(name, heading), tooltips=tooltips, parent=self)
         self.list.play_requested.connect(self._play)
@@ -258,10 +275,21 @@ class Page(QWidget):
         ended and came back); repainted only when it changes."""
         view = self.view_model
         line, key = state_line(view), state_key(view)
-        if key is not None and self.hidden is not None and self.hidden.hid(key):    # read only (A-9): the window lets
-            line = ""                                                               # the kind go as its trouble ends
-        if line != self.state_bar.text() or self.state_bar.isHidden() == bool(line):   # only when it changes
-            self.state_bar.show_line(line, closable=key is not None)
+        by = None
+        damaged = line == strings.DAMAGED_LINE
+        if damaged and self.repair_said is not None:    # REPAIR-3: pressed: what it is doing, or why it didn't
+            line, by = self.repair_said
+        elif key is not None and self.hidden is not None and self.hidden.hid(key):  # read only (A-9): the window lets
+            line, damaged = "", False                                               # the kind go as its trouble ends
+        if not line and key is None and self.repair_lost:
+            line = key = self.repair_lost
+        running, button = by is not None, self.state_bar.repair
+        self.state_bar.show_repair(damaged)
+        if button.isEnabled() != (by is None or by is button):      # (running: the other pages' can't be pressed)
+            button.setEnabled(by is None or by is button)
+        if line != self.state_bar.text() or self.state_bar.isHidden() == bool(line) \
+                or self.state_bar.cross.isHidden() != (running or not (line and key is not None)):   # only when it
+            self.state_bar.show_line(line, closable=key is not None and not running)                 # changes
 
     def _media_of(self, episode):
         """The media type of the row an episode is in (looked up on a click, not kept per view: a view at 20,000 files

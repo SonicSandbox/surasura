@@ -3013,8 +3013,12 @@ class Numbers:
             return frozenset()
 
     def close(self):
-        self.worker.put(self._close_handle)
+        self.let_handle_go()
         self.worker.close()
+
+    def let_handle_go(self):
+        """REPAIR-3: the worker's store handle closed (Repair sets the file aside); its next read opens it again."""
+        self.worker.put(self._close_handle)
 
     def expect(self, landing):
         """(The writer's thread, before a write whose result only the store knows: a nudge, a place by its rule.) The

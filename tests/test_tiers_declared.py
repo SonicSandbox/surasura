@@ -42,6 +42,8 @@ TIER1 = {
         (1, "an Explorer drop's copies: the files he just dropped"),
     ("app/services/play.py", "Looks.__init__", "queue", "Worker", "|T1"): (1, "▶'s looks for the row he points at"),
     ("app/services/search.py", "Searcher.__init__", "queue", "Worker", "|T1"): (1, "the search he is typing"),
+    ("modules/youtube_downloader/line_sound.py", "door_route", "thread", "window_idle.thread", "_run|T1"):
+        (1, "the YouTube line whose ▶ he just pressed: its sound"),
     ("app/services/title_words.py", "TitleWords.__init__", "queue", "Worker", "|T1"):
         (1, "the word card of the title he opened"),
 }

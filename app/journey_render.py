@@ -1010,7 +1010,7 @@ class Sources:
     the browser can play it — the old journey's helpers reused (`static_html_generator`: the source map, `_line_media`'s
     memo, the times-only `AnchorFinder`, `shown_name`, `_video_link`), so their memos stay one."""
 
-    def __init__(self, language, source_map=None, ep_of=None, media=None, timer=None, books=None):
+    def __init__(self, language, source_map=None, ep_of=None, media=None, timer=None, books=None, videos=()):
         self.language = language
         self.map = source_map or {}
         self.ep_of = ep_of or {}               # {an episode's key: its index} (`build`'s: its path, or an older
@@ -1019,6 +1019,8 @@ class Sources:
         self.timer = timer
         self.books = books                      # BOOK-PLAY: (the book sources' rel paths, {rel: [lines]} -> {(rel,
                                                 # line): [where, start, end]}: `static_html_generator._book_media`)
+        self.videos = videos                    # VIDEO-FOUND: the rel paths whose lines a video plays: one with none
+        #                                         found is marked (`row`'s 7th), and the page offers to be shown where
         self.titles = {}                        # {file name: its shown name}: the head's, so each is made once
         self.items = {}                         # {rel path: the store's item id}: a line id's first half
         self._rows = {}
@@ -1047,7 +1049,10 @@ class Sources:
             if title is None:
                 title = self.titles[name] = shown_name(name)
             ep = self.ep_of.get(rel.replace("\\", "/") if self.by_path else name, -1)
-            found = self._rows[key] = [title, kind, ep, play, link, self.items.get(rel.replace("\\", "/"))]
+            item = self.items.get(rel.replace("\\", "/"))
+            found = self._rows[key] = [title, kind, ep, play, link, item]
+            if item is not None and rel in self.videos and rel not in self.media:
+                found.append(1)                 # (one found that nothing plays keeps its `media` row: never marked)
         return found
 
     def book_lines(self, texts, rels):
@@ -1893,8 +1898,9 @@ def render(language, rows=None, priority=None, stats=None, *, settings=None, fac
         swapped = swap.in_place_words(language)
     except Exception:
         swapped = set()
-    media, dirs, timer = {}, [], None
+    media, dirs, timer, with_video = {}, [], None, ()
     if settings.get("line_player", True) and timed:
+        with_video = {rel for rel in timed if source_map[rel].get("type") == "subtitle"}
         from app.connect.runner import VIDEO_EXTENSIONS     # the one cutter's videos: the page cuts their lines (J-CLIP)
         media, dirs = gen._line_media(language, timed, os.path.join(gen.RESULTS_DIR, gen.LINE_MEDIA_MEMO),
                                       cut_kinds=VIDEO_EXTENSIONS, library=library)
@@ -1927,7 +1933,7 @@ def render(language, rows=None, priority=None, stats=None, *, settings=None, fac
     def own(keys):                              # Yours: `build` asks only when *Meanings* is not English
         return own_dicts.lookup(keys, memo=own_memo)
     memo = WordMemo(os.path.join(gen.RESULTS_DIR, WORD_MEMO), *memo_keys(language), names_key())
-    sources = Sources(language, source_map, None, media, timer, books)
+    sources = Sources(language, source_map, None, media, timer, books, with_video)
     nothing, pressed = connect_stones(language)
     out = build(language, rows, stats, priority, facts, settings, backlog=backlog, cards=cards, swapped=swapped,
                 known=sorted(known) if known is not None else _known_terms(language, script, store, settings),

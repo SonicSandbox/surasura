@@ -24,8 +24,8 @@ import tkinter as tk
 
 from app import library_store as ls
 from tests import services_helpers as h
-from tests.test_library_store_support import (LANGUAGES, library, migrated, names, read_doc, roots,
-                                              subprocess_env, touch, write_manifest)
+from tests.test_library_store_support import (LANGUAGES, corrupt_table, library, migrated, names, read_doc,
+                                              roots, subprocess_env, touch, write_manifest)
 
 BENCH = bool(os.environ.get("SURASURA_STORE_BENCH"))
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -470,6 +470,7 @@ def test_repair_from_the_notice_closes_the_dashboards_own_handles_first(dashboar
         order = store.ids("now")
     assert app._library_handle(language) is not None                         # the dashboard's own handle, open
     db = ls.library_db_path(language, data_dir)
+    corrupt_table(db, "trash")
     ls.mark_damaged(db, "test")
     app._update_library_notice()
     assert app.library_notice.winfo_manager() == "pack" and "repair" in app.library_notice_var.get()

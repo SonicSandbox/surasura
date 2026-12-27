@@ -6,6 +6,7 @@ its panel; AI voice's panel foot says its size; the list's *Space* line says the
 
 What a wrong answer would cost: gigabytes walked on the window's thread as Settings opens, a remove with no question,
 a second delete path beside the owner's, a size still shown for what was removed, Space over a search's results."""
+import os
 import threading
 
 import pytest
@@ -16,6 +17,7 @@ from app.qt import confirm
 from app.qt import press as qpress
 from app.qt import settings_tools as st
 from app.qt import settings_tools_strings as T
+from app.qt import strings
 from app.services import tools_space
 from tests.qt.conftest import wait_until
 from tests.qt.test_settings_page import ALL_ON, every_door, make_page  # noqa: F401 (every_door: a fixture)
@@ -118,7 +120,8 @@ def test_one_line_per_thing_biggest_first_with_the_total_and_the_free_space(qapp
     assert slab.space.lines["ai_voice"].bar.share == 100 and 0 < slab.space.lines["youtube"].bar.share < 5
     assert [l.ruled for t, l in slab.space.lines.items() if t in _shown(slab)] == [False, True, True, True, True]
     # only an owner with a remove of its own offers *Remove*; the rest open their panel (the lead's ruling)
-    assert {t for t, l in slab.space.lines.items() if l.action.text() == T.SPACE_REMOVE} == {"ai_voice", "covers"}
+    assert {t for t, l in slab.space.lines.items() if l.action.text() == T.SPACE_REMOVE} == {"ai_voice", "covers",
+                                                                                                   "line_sounds"}
     assert all(l.action.text() == T.SPACE_OPEN and l.action.toolTip() for t, l in slab.space.lines.items()
                if t in ("anki_miner", "hato", "youtube"))
     page.close()
@@ -295,6 +298,29 @@ def test_covers_remove_yes_runs_their_own_remove_and_measures_again_once_it_ends
     presses[0].done()
     assert wait_until(lambda: slab.space.space is answer["space"], 5)
     assert len(calls) == 2 and "covers" not in _shown(slab)
+    page.close()
+
+
+def test_the_youtube_lines_sound_asks_first_then_goes_and_is_measured_again(qapp, measured, monkeypatch, tmp_path):
+    """LINE-SOUND: No removes nothing; Yes removes every kept sound on a worker, and the card is measured again."""
+    from app import line_sounds
+    calls, answer = measured
+    (tmp_path / "in.m4a").write_bytes(b"\0" * 900)
+    kept = line_sounds.keep("ja", "dQw4w9WgXcQ", str(tmp_path / "in.m4a"))
+    answer["space"] = tools_space.Space(dict(FOUND.sizes, line_sounds=tools_space.Size(1_200_000_000, 240)), 212 * GB, 0.2)
+    asked = _answer(monkeypatch, False)
+    page, _store = make_page(ALL_ON, "ja")
+    slab = _tools(page)
+    assert wait_until(lambda: "line_sounds" in _shown(slab), 5)
+    slab.space.lines["line_sounds"].action.click()
+    (title, body, _yes, how), = asked
+    assert title == T.SOUNDS_ASK and "1.2 GB" in body and "stay" in body and how["default_no"] and how["danger"]
+    QApplication.processEvents()
+    assert os.path.exists(kept)
+    _answer(monkeypatch, True)
+    slab.space.lines["line_sounds"].action.click()
+    assert wait_until(lambda: not os.path.exists(kept) and len(calls) == 2, 5)
+    assert strings.SOUNDS_REMOVED in page.live.said
     page.close()
 
 

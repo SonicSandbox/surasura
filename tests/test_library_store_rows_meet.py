@@ -15,7 +15,7 @@ import pytest
 
 from app import library_store as ls
 from tests.test_library_store_sources import _found
-from tests.test_library_store_support import LANGUAGES, migrated, names, pieces_ok, roots
+from tests.test_library_store_support import LANGUAGES, corrupt_table, migrated, names, pieces_ok, roots
 
 
 def _book(language, tmp_path):
@@ -236,5 +236,33 @@ def test_two_rows_an_older_version_left_side_by_side_stay_until_one_is_dropped_o
     assert _rows(store, book) == [a, b, c, d]
     store.undo(change)
     assert _rows(store, book) == [a, b, c[:3], c[3:], d]
+    assert pieces_ok(store) is None
+    store.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+@pytest.mark.parametrize("table", ["items", "meta", "trash"])
+def test_a_repair_keeps_the_learners_split_and_the_rows_still_meet(language, table, tmp_path):
+    """The library damaged and repaired between the split and the title's leaving. *Repair* takes each part from the
+    damaged file or from the copy: the split must come back with the rows it names, or two parts the learner parted are
+    joined (or two rows of a book never meet again)."""
+    store, a, b, c, d, others = _book(language, tmp_path)
+    book = a + b + c + d
+    store.split(store.item(c[0])["piece_id"], c[3])
+    store.move([others[0]], "soon", after_id=c[2])
+    between = [i for i in others if _current(store).index(c[-1]) < _current(store).index(i) < _current(store).index(d[0])]
+    assert _rows(store, book) == [a, b, c[:3], c[3:], d] and between, "the setup"
+    before, db = _state(store), store.db_path
+    store.close()
+    assert ls.maintain(language, *roots(language)) == ls.EXIT_DONE
+    corrupt_table(db, table)
+    ls.mark_damaged(db, "a test")
+    assert ls.maintain(language, *roots(language), repair=True) == ls.EXIT_DONE
+    store = ls.open_store(language, *roots(language))
+    assert _state(store) == before, "the setup: the same rows after the repair"
+    store.move([others[0]], "now", before_id=others[1])
+    assert _rows(store, book) == [a, b, c[:3], c[3:], d], "the learner's split stands"
+    store.move(between, "now", before_id=others[1])
+    assert _rows(store, book) == [a, b, c[:3], c[3:] + d], "the rows no split parts are one"
     assert pieces_ok(store) is None
     store.close()

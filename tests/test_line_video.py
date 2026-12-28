@@ -156,6 +156,31 @@ def test_play_on_a_line_that_is_cut_says_repair_too_when_the_library_needs_one(l
     assert (e.value.kind, e.value.message) == ("damaged", play.NEEDS_REPAIR)
 
 
+@pytest.mark.parametrize("language", LANGUAGES)
+@pytest.mark.parametrize("marked", [True, False], ids=["marked", "met by this press"])
+@pytest.mark.parametrize("route", ["swap_route", "card_route", "choose_route"])
+@pytest.mark.parametrize("timed", [True, False], ids=["the page's time", "its text alone"])
+def test_a_card_asked_from_a_line_says_repair_too_when_the_library_needs_one(language, marked, route, timed, monkeypatch):
+    # ⇄, *Mine this line* and a sentence chosen look the line up in the same library: they said it was gone, or busy
+    from app import cues, settings_manager
+    from app.connect import door_routes, kick
+    store, data_dir = _empty(language)
+    with store:
+        item, _rel = _finished(store, data_dir, language, f"{_SHOWS[language][0]} - 18.{language}.srt")
+        db = store.db_path
+    corrupt_table(db, "items")
+    if marked:
+        library_store.mark_damaged(db, "a test")
+    cue = next(iter(cues.read(REAL[language], language)))
+    monkeypatch.setattr(settings_manager, "load_settings", lambda *a, **k: {"connect_enabled": True})
+    monkeypatch.setattr(kick, "kick", lambda *a, **k: pytest.fail("Connect started for a press that asked nothing"))
+    body = {"lang": language, "word": {"ja": "準備", "zh": "夜市"}[language], "item": item, "line": cue.text,
+            "line_id": f"{item}:{round(cues.seconds(cue.start) * 1000)}" if timed else "2166136261"}         # (the page's own key)
+    with pytest.raises(door.RouteError) as e:
+        getattr(door_routes, route)(body, None)
+    assert (e.value.kind, e.value.message) == ("damaged", play.NEEDS_REPAIR)
+
+
 def test_a_library_only_busy_never_says_repair(monkeypatch):
     _store, _data_dir = _empty("ja")
     _store.close()

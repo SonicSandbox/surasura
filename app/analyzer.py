@@ -4506,7 +4506,7 @@ def read_known_words(store, known_file, known_sig, tokenizer, keep=True, missed=
         except Exception:
             terms = None
     held = set(terms) if terms is not None else None
-    figure = {} if store and keep else None
+    figure = {"last": (store.cached_figure() or (None,))[0]} if store and keep else None
     known = load_known_words(known_file, tokenizer, terms, figure=figure)
     if store and keep:
         try:
@@ -4784,9 +4784,9 @@ def load_known_words(json_path, tokenizer, terms=None, figure=None):
     `tokenizer` (G8: what one term gives depends on the term alone — and on what `Store.known_terms` keys it on — so a
     term met before isn't tokenized again). `terms`, a dict: {term: (its (lemma, reading)s, its lemmas)} read from,
     then left holding this file's terms alone (the store keeps it); a term repeated in the file is read once.
-    `figure`, a dict: given "signature" (the file's `known_signature`, taken before this read) and "record", the
-    known-words figure's sentence words worked out from the lemmas read here (`anki_sync.figure_record`, KNOWN-COUNT:
-    no term read twice)."""
+    `figure`, a dict ("last": the record before this one, or None): given "signature" (the file's `known_signature`,
+    taken before this read) and "record", the known-words figure's sentence words worked out from the lemmas read here
+    (`anki_sync.figure_record`, KNOWN-COUNT: no term read twice)."""
     try:
         print(f"Loading known words from {json_path}...")
     except UnicodeEncodeError:
@@ -4934,7 +4934,7 @@ def load_known_words(json_path, tokenizer, terms=None, figure=None):
                     rows.append((anki_sync._norm(entry.get("dictForm")), held[1], entry.get("created"),
                                  bool(entry.get(anki_sync.SENTENCE)), held[0]))
     if rows is not None:
-        figure.update(signature=signature, record=anki_sync.figure_record(rows, language))
+        figure.update(signature=signature, record=anki_sync.figure_record(rows, language, last=figure.get("last")))
     known_tuples, known_lemmas = all_tuples, all_lemmas
     if terms is not None:
         terms.clear()

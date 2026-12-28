@@ -480,10 +480,31 @@ def _whole_readings(tuples):
     return frozenset(anki_match.fold_kana(r) for r in said if len(r) == most)
 
 
-def twins(rows, language):
+def _pairs(last):
+    """(`_one_entry` with the answers the record before, `last`, was given; the answers of this one, for the next):
+    opening the dictionary was most of a record's cost, and few learned words bring a pair it hasn't answered. Kept as
+    [the dictionary's revision, {the pair and its readings: the answer}]: another revision's are asked again."""
+    from app import anki_match, jmdict_data
+    held = last.get("pairs") if isinstance(last, dict) else None
+    held = held[1] if isinstance(held, list) and held[:1] == [jmdict_data.REVISION] else {}
+    pairs = {}
+
+    def one_entry(a, b, reading_a, reading_b):
+        key = "\t".join((a, b, ",".join(sorted(reading_a)), ",".join(sorted(reading_b))))
+        answer = held.get(key)
+        if answer is None:
+            answer = _one_entry(a, b, reading_a, reading_b)
+            if anki_match._dictionary_entries() is None:
+                return answer                   # (a dictionary that can't be read answers nothing to keep)
+        pairs[key] = answer
+        return answer
+    return one_entry, [jmdict_data.REVISION, pairs]
+
+
+def twins(rows, language, one_entry=_one_entry):
     """[[a word row's key, the key of the earlier row it is one word with], …] of `rows`, [(key, its (lemma,
     reading)s)] in the file's order (word rows only). A row joins a group only when it is one word with every row of
-    it (みる never makes 見る and 観る one)."""
+    it (みる never makes 見る and 観る one). `one_entry`: rule (2)'s answer (`_pairs`)."""
     if language != "ja":
         return []
     readings, groups, by_reading, out = {}, [], {}, []
@@ -495,7 +516,7 @@ def twins(rows, language):
         found = by_reading.get(next(iter(said)), ()) if len(said) == 1 else sorted(
             {id(g): g for r in said for g in by_reading.get(r, ())}.values(), key=lambda g: g[0][1])
         for group in found:             # (one reading: its groups are in the file's order already)
-            if all(_written_alike(key, other) and _one_entry(key, other, said, readings[other])
+            if all(_written_alike(key, other) and one_entry(key, other, said, readings[other])
                    for other, _ in group):
                 joined = group
                 break
@@ -522,7 +543,7 @@ def _folded(record, word_keys):
     return frozenset(a for a, b in twin_pairs(record) if a in word_keys and b in word_keys)
 
 
-def figure_record(rows, language, per_sentence=False):
+def figure_record(rows, language, per_sentence=False, last=None):
     """The figure's record from one read of the known words: `rows`, [(a known row's NFKC dictForm, the lemmas the
     analyzer read it as, its `created`[, marked a sentence (`SENTENCE`)[, its (lemma, reading)s]])] in the file's order
     -> {"words": the words only sentence rows make known, "first": [[a sentence row's `created`, how many of them it
@@ -531,7 +552,8 @@ def figure_record(rows, language, per_sentence=False):
     (`taught`: one that has become a word row since is counted there), "twins": the word rows that are one word with an
     earlier one (`twins`)}. A sentence row whose read gives nothing but itself is one word (an "Also read" line holding a word).
     `per_sentence`: also "own", {a sentence row's key: [the words only it makes known]} (CONNECT-IPLUS1: what a
-    sentence taught that no word row and no other sentence holds)."""
+    sentence taught that no word row and no other sentence holds). `last`: the record before this one, for its
+    dictionary answers ("pairs", kept in this one: `_pairs`)."""
     covered, sentences, word_rows = set(), [], []
     marked = {row[0] for row in rows if len(row) > 3 and row[3] and row[0]}
     for row in rows:
@@ -562,7 +584,10 @@ def figure_record(rows, language, per_sentence=False):
         if added:
             first.append([created if isinstance(created, (str, int, float)) else None, len(added)])
             listed.append(added)
-    record = {"words": len(only), "first": first, "only": listed, "twins": twins(word_rows, language)}
+    one_entry, pairs = _pairs(last) if language == "ja" else (None, None)
+    record = {"words": len(only), "first": first, "only": listed, "twins": twins(word_rows, language, one_entry)}
+    if pairs:
+        record["pairs"] = pairs
     if per_sentence:
         mine = {}
         for word, keys in holders.items():

@@ -88,6 +88,31 @@ def test_two_kana_spellings_and_chinese_are_never_twins():
     assert anki_sync.twins(_word_rows(["书", "書"], "zh"), "zh") == []
 
 
+def test_the_next_record_asks_the_dictionary_only_of_a_new_pair(monkeypatch):
+    # Why: opening the dictionary was most of the figure's cost in every Generate after a word is learned — and the
+    # answers it gave last time stand, for the same dictionary and the same readings alone.
+    from app import anki_match, jmdict_data
+    words = [w for pair in ONE_WORD + TWO_WORDS for w in pair]
+    rows = [(key, {key}, None, False, said) for key, said in _word_rows(words + ["みる", "たべる", "食べる"])]
+    before = anki_sync.figure_record(rows[:-1], "ja")
+    before = json.loads(json.dumps(before, ensure_ascii=False))     # (as the token store gives it back)
+    real, asked = anki_sync._one_entry, []
+    monkeypatch.setattr(anki_sync, "_one_entry", lambda *a: asked.append(a[:2]) or real(*a))
+    alone = anki_sync.figure_record(rows, "ja")
+    every = len(asked)
+    asked.clear()
+    assert anki_sync.figure_record(rows, "ja", last=before) == alone
+    assert asked == [("食べる", "たべる")] and every > 5
+    asked.clear()
+    other = dict(before, pairs=["another revision", dict.fromkeys(before["pairs"][1], True)])
+    for last in (other, dict(before, pairs=None), dict(before, pairs={}), None):
+        assert anki_sync.figure_record(rows, "ja", last=last) == alone
+    assert len(asked) == 4 * every, "another dictionary's answers, or none kept: every pair asked"
+    # a dictionary that can't be read answers no, and that is never kept
+    monkeypatch.setattr(anki_match, "_dictionary_entries", lambda: None)
+    assert anki_sync.figure_record(rows, "ja")["pairs"][1] == {}
+
+
 def test_the_figure_counts_twins_once_and_generate_still_knows_both(ja_resources_dir):
     _resources_line(ja_resources_dir, JA_SENTENCE)
     path = _write("ja", ["虐め", "近付く", "速い", "早い", "いじめ", "近づく", JA_SENTENCE])
